@@ -1444,8 +1444,11 @@ class WifiRemoteController internal constructor(
      * The user asked to end the attempt (the connection overlay's Cancel). The preparation
      * layer is told first, so that a camera preparation still in flight reports the user's
      * decision; the attempt then ends exactly as [disconnect] ends it. Every other way an
-     * attempt ends — Back, the background policy, a lost link, a shutdown — says nothing and
-     * is reported as an ordinary cancellation.
+     * attempt ends — Back, the background policy, a shutdown — says nothing and is reported as
+     * an ordinary cancellation. A link that drops outside a cancellation is not a cancel at
+     * all: the preparation keeps its stage-specific end ([WifiPrepareEnd.linkLost] while the
+     * credentials are polled, [WifiPrepareEnd.startFailed] while the start write waits, and
+     * [WifiPrepareEnd.ready] once only the optional BSSID read is outstanding).
      */
     fun disconnectOnUserRequest(identifier: String? = null) {
         val id = _owner.value ?: return

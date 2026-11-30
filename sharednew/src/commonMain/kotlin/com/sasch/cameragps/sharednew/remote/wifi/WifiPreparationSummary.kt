@@ -18,7 +18,12 @@ internal enum class WifiPrepareEnd {
     /** The camera was not ready for location transmission, so nothing was attempted. */
     bluetoothRequired,
 
-    /** The BLE link was gone before anything was attempted, or dropped while waiting for the camera. */
+    /**
+     * The BLE link was gone before anything was attempted, or dropped while the SSID/password
+     * polls waited for the camera. A drop in another stage ends differently: while the Wi-Fi
+     * start write is outstanding it is [startFailed], and once the credentials are read and only
+     * the optional BSSID read is outstanding the preparation still ends as [ready].
+     */
     linkLost,
 
     /** The camera lacks a characteristic the preparation needs. */
@@ -27,7 +32,11 @@ internal enum class WifiPrepareEnd {
     /** The camera's Wi-Fi was stopping and never reached a state in which it may be started again. */
     stopWaitFailed,
 
-    /** The Wi-Fi start command could not be delivered. */
+    /**
+     * The Wi-Fi start command could not be delivered, or its write was still outstanding when
+     * the link dropped (the lane hands it back as cancelled). The start therefore never counted
+     * as accepted; the later SSID/password polls report [linkLost] instead.
+     */
     startFailed,
 
     /** The camera reported a Wi-Fi startup error. */

@@ -338,6 +338,9 @@ class SonyWifiBootstrapTest {
         private val channel = Channel<BleTransportEvent>(Channel.UNLIMITED)
         override val events = channel.receiveAsFlow()
         var connected = true
+
+        /** The write is handed to the transport but never answered by the camera. */
+        var holdWrites = false
         val writes = mutableListOf<String>()
 
         override fun isConnected(identifier: String) = connected
@@ -351,7 +354,9 @@ class SonyWifiBootstrapTest {
 
         override fun initiateWrite(identifier: String, characteristicUuid: String, value: ByteArray): Boolean {
             writes += characteristicUuid
-            channel.trySend(BleTransportEvent.CharacteristicWritten(identifier, characteristicUuid, BleOperationStatus.Success))
+            if (!holdWrites) {
+                channel.trySend(BleTransportEvent.CharacteristicWritten(identifier, characteristicUuid, BleOperationStatus.Success))
+            }
             return true
         }
 
@@ -406,6 +411,42 @@ class SonyWifiBootstrapTest {
         assertEquals(1, lines.size)
         assertEquals("linkLost", fields(lines.single()).getValue("end"))
         assertEquals("ssid", fields(lines.single()).getValue("stage"))
+    }
+
+    @Test
+    fun aPhysicalDisconnectWhileTheWifiStartWriteWaitsSealsStartFailedOnce() = runTest {
+        // The same real queue and Disconnected event as above, but the link drops while the start
+        // command's write is the operation in flight: the lane hands that write back as Cancelled,
+        // so the start was never accepted and the stage ends as startFailed rather than linkLost.
+        val transport = QueueTransport().apply { holdWrites = true }
+        val queue = BleOperationQueue(transport, backgroundScope)
+        val port = object : WifiBootstrapBlePort {
+            override fun isConnected(identifier: String) = transport.isConnected(identifier)
+            override fun hasCharacteristic(identifier: String, characteristicUuid: String) =
+                transport.hasCharacteristic(identifier, characteristicUuid)
+
+            override suspend fun execute(identifier: String, operation: BleOperation) =
+                queue.execute(identifier, operation)
+        }
+        backgroundScope.launch { transport.events.collect { queue.onTransportEvent(it) } }
+        runCurrent()
+        val lines = mutableListOf<String>()
+        val preparing = async {
+            runCatching { SonyWifiBootstrap(port, credentialPollMs = 10, summarySink = lines::add).prepare("camera") }
+        }
+        runCurrent()
+        assertEquals(listOf(Sony.WIFI_ON_UUID), transport.writes)
+
+        transport.connected = false
+        transport.emit(BleTransportEvent.Disconnected("camera", 133))
+        runCurrent()
+
+        assertTrue(preparing.isCompleted)
+        // The start was not accepted, so the attempt returns no credentials instead of throwing.
+        assertNull(preparing.await().getOrNull())
+        assertEquals(1, lines.size)
+        assertEquals("startFailed", fields(lines.single()).getValue("end"))
+        assertEquals("start", fields(lines.single()).getValue("stage"))
     }
 
     @Test

@@ -246,6 +246,12 @@ CharacteristicWritten 抵达此入口。本补丁不引入新的句柄退休方�
 不再充当载荷检查的证据。纯 GPS 用例让假传输在 wifiMtuRequest 返回 517，并驱动首个位置写确认后再
 断言零 RequestMtu；晚 MTU 事件反例的通用读改为 CC09。
 
+**审阅后修订（2026-12-01）**　DD30/DD31 的成功分支与失败分支一样，先要匹配到队列交回的握手写：
+同特征、载荷为 `GPS_ENABLE_COMMAND`、当前阶段正是该步写出的阶段（EnablingGps / LockingGps）。
+解锁或释放写已应答、lane 清掉它之后才到达的同 UUID 成功不再算一次解锁/锁定应答，不会多排一条
+DD31；解锁成功本身也照此判定。新增用例在两次应答之间插入 `runCurrent()`，覆盖 lane 已清除的
+路径：晚到的释放成功、晚到的解锁成功。
+
 ### 5. 每次尝试一条本地诊断摘要
 
 **位置与接口**　共享 `CameraSessionOrchestrator.kt:434,585`、`CameraTimeSyncController.kt:158`、
@@ -289,6 +295,17 @@ Android `AndroidBleTransport.kt:504` 已输出原始失败码及缓存 MTU。
 服务关闭、控制器关闭等——为 `cancelled`。准备期间 BLE 链路物理掉线不是取消异常：在途操作由拆掉的
 lane 以 `BleOperationResult.Cancelled` 值交回，引导随后自行检测到链路已断，以 `end=linkLost`
 封口（既有业务路径，等待 SSID/密码等步骤期间都走这里）。找不到在途准备的标记随即丢弃。
+
+**审阅后修订（2026-12-01）**　排队中的发现按入队时的轮次归属，而不是发起时：发现操作在
+`queue.execute` 时携带其轮次标记，队列在把它交给 transport 之前复核该轮是否仍是当前轮。轮次已被
+替换的发现以 `Cancelled` 只交回原调用方并静默丢弃，既不会作为新轮的发现计一次完成，也不给新轮
+加一次 retry。拆 lane 时的 `Cancelled` 同理只属于等待方：worker 不再把该值交给通用报告，观察者
+收不到这条 finish，每个令牌仍至多一次报告。Wi-Fi 终态按阶段区分：SSID/密码轮询期间链路消失为
+`linkLost`；`WIFI_ON` 写等待期间掉线由拆掉的 lane 交回 `Cancelled`，写未记为已接受，准备以
+`startFailed` 封口；凭据已读齐、只剩 BSSID 读时掉线仍带空 BSSID 返回，并以 `ready` 封口。
+已知局限（本轮不改行为，待真机确认）：同一 pending MTU 窗口先收到 `MtuChanged` 失败、再收到成功时，
+第二条按 `Duplicate` 忽略；Android transport 已按成功事件更新自己的缓存，而用于展示与摘要的
+registry MTU 仍可能停在旧值或失败。
 
 ### 6. 版本与回归门禁
 
