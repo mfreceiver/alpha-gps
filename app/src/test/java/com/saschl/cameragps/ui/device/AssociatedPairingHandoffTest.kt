@@ -7,6 +7,7 @@ import com.saschl.cameragps.ui.pairing.PendingPairingRequest
 import com.saschl.cameragps.ui.pairing.PairingRequestSource
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -35,6 +36,8 @@ class AssociatedPairingHandoffTest {
             "insert:$CAMERA",
             "system:$ASSOCIATION",
             "enablePlaceholder:$CAMERA",
+            // The association is read once more after the enable committed.
+            "system:$ASSOCIATION",
             "observe:$CAMERA#$ASSOCIATION",
             "refresh",
         )
@@ -309,6 +312,7 @@ class AssociatedPairingHandoffTest {
                 "insert:$CAMERA",
                 "system:$ASSOCIATION",
                 "enablePlaceholder:$CAMERA",
+                "system:$ASSOCIATION",
                 "refresh",
             ),
             off.log,
@@ -327,6 +331,40 @@ class AssociatedPairingHandoffTest {
         assertFalse(rig.dao.table.single().deviceEnabled)
         assertTrue(rig.log.none { it.startsWith("observe:") })
         assertTrue(rig.log.none { it.startsWith("enablePlaceholder:") })
+    }
+
+    @Test
+    fun anEnableThatOutlivesTheAssociationIsTakenBack() = runBlocking {
+        // The conditional enable committed, but the DAO had not returned it yet when the camera was
+        // removed and associated again under the same address. The row is switched off again before
+        // anything is observed: an enabled row would reconnect the old association at the next
+        // foreground resume, which reads it by address.
+        val rig = Rig()
+        rig.dao.enableGate = CompletableDeferred()
+        val handoff = async(start = CoroutineStart.UNDISPATCHED) { rig.handoff.finish(target) }
+        assertEquals("the enable is committed and the caller still waits", true, rig.dao.table.single().deviceEnabled)
+
+        rig.systemHas = PairingAssociation(CAMERA, ASSOCIATION + 1)
+        rig.dao.enableGate!!.complete(Unit)
+
+        assertEquals(AssociatedPairingResult.AssociationChanged, handoff.await())
+        assertFalse("the enable for the replaced association is taken back", rig.dao.table.single().deviceEnabled)
+        assertTrue(rig.log.none { it.startsWith("observe:") })
+        assertEquals(
+            listOf(
+                "system:$ASSOCIATION",
+                "findEnabled:$CAMERA",
+                "insert:$CAMERA",
+                "system:$ASSOCIATION",
+                "enablePlaceholder:$CAMERA",
+                "system:${ASSOCIATION + 1}",
+                "enable:$CAMERA=false",
+                "refresh",
+            ),
+            rig.log,
+        )
+        // The camera is still there for the user: the failed handoff brought the list up to date.
+        assertEquals(CAMERA, rig.listed.single())
     }
 
     @Test

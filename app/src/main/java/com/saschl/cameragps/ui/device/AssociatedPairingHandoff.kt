@@ -29,8 +29,9 @@ internal enum class AssociatedPairingResult {
 
     /**
      * The association is no longer the one that was paired (removed, created anew under the same
-     * address, or not confirmable right now). Nothing is observed for it, and nothing is saved
-     * either unless it changed while the record was being saved.
+     * address, or not confirmable right now). Nothing is observed for it, and a record written
+     * before the change stays switched off: either it was never enabled, or the enable was taken
+     * back once the system turned out to have another association.
      */
     AssociationChanged,
 
@@ -71,10 +72,15 @@ internal fun AssociatedPairingResult.asHandoffResult(): PairingHandoffResult = w
  *    again does a conditional update enable it, and only while the row is still that placeholder
  *    ([CameraDeviceDAO.enablePlaceholder]): an explicit Connect, a rename/keep-active, a manual
  *    disconnect or a removal the user made meanwhile wins, and nothing is overruled.
- * 4. A row the conditional update did not enable because it is already enabled was taken over by
+ * 4. The enable itself can commit for an association that was replaced while it was written. The
+ *    association is therefore read once more right after it, and an enable the system no longer
+ *    backs is taken back ([CameraDeviceDAO.setDeviceEnabled]) before anything is observed: a row
+ *    keyed by address would otherwise be the old association's ticket back into the automatic
+ *    entrances (the foreground resume connects enabled rows by address).
+ * 5. A row the conditional update did not enable because it is already enabled was taken over by
  *    that explicit Connect; its presence observation is left to that path.
- * 5. The app's main switch must be on.
- * 6. Only then is the presence observation started, exactly once.
+ * 6. The app's main switch must be on.
+ * 7. Only then is the presence observation started, exactly once.
  *
  * Every handoff that ended, the failed ones included, brings the association list up to date:
  * a result that points the user at the camera page needs the camera to be in the list.
@@ -162,6 +168,13 @@ internal class AssociatedPairingHandoff(
             } else {
                 AssociatedPairingResult.Skipped
             }
+        }
+        // The enable may have committed for an association that was replaced while it was written.
+        // Take it back: the row is keyed by address, so an enabled one would be the old
+        // association's ticket into the automatic entrances. Nothing is observed then either.
+        if (!identity.isStill(association)) {
+            devices.setDeviceEnabled(target.address, false)
+            return AssociatedPairingResult.AssociationChanged
         }
         if (!appEnabled()) return AssociatedPairingResult.AppDisabled
         return observe(target)

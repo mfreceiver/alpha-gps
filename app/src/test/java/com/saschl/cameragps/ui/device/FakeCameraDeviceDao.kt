@@ -20,6 +20,12 @@ internal class FakeCameraDeviceDao : CameraDeviceDAO {
     /** When set, a save waits here until the test lets it go. */
     var insertGate: CompletableDeferred<Unit>? = null
 
+    /**
+     * When set, the conditional enable has been written but waits here before it returns, as the
+     * database does while the caller is still suspended.
+     */
+    var enableGate: CompletableDeferred<Unit>? = null
+
     /** When set, a save fails with it (e.g. the database is locked). */
     var insertFailure: RuntimeException? = null
 
@@ -73,6 +79,8 @@ internal class FakeCameraDeviceDao : CameraDeviceDAO {
         }
         if (!isPlaceholder) return 0
         update(id) { it.copy(deviceEnabled = true) }
+        // The write is committed, but the caller has not seen the result yet.
+        enableGate?.await()
         return 1
     }
 
