@@ -141,6 +141,26 @@ class CameraLocationLinkingTest {
     }
 
     @Test
+    fun missingMtuCallbackAllowsWifiBootstrapAfterThreeSeconds() = runTest {
+        val f = Fixture(backgroundScope)
+        f.connect("A")
+        runCurrent()
+        f.transport.operations.clear()
+        f.transport.wifiMtu = 517
+        val setup = async { f.orchestrator.prepareCameraWifi("A") }
+        advanceTimeBy(2_999)
+        assertEquals(listOf(BleOperation.RequestMtu(517)), f.transport.operations.map { it.second })
+
+        advanceTimeBy(1)
+        runCurrent()
+        val start = f.transport.operations[1].second
+        assertTrue(start is BleOperation.Write)
+        assertEquals(Sony.WIFI_ON_UUID, start.characteristicUuid)
+        assertTrue(setup.isCompleted)
+        assertEquals("DIRECT-camera", setup.await()?.ssid)
+    }
+
+    @Test
     fun wifiWithoutManualMtuNegotiationKeepsExistingSequence() = runTest {
         val f = Fixture(backgroundScope)
         f.connect("A")

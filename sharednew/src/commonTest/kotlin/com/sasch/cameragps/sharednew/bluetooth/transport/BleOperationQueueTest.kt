@@ -4,6 +4,7 @@ import com.diamondedge.logging.FixedLogLevel
 import com.diamondedge.logging.KmLogging
 import com.diamondedge.logging.PlatformLogger
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
@@ -13,7 +14,11 @@ import kotlinx.coroutines.test.runTest
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -21,6 +26,7 @@ class BleOperationQueueTest {
     private class Transport : BlePeripheralTransport {
         override val events = emptyFlow<BleTransportEvent>()
         val writes = mutableListOf<String>()
+        val reads = mutableListOf<String>()
         override fun isConnected(identifier: String) = true
         override fun hasCharacteristic(identifier: String, characteristicUuid: String) = true
         override fun supportsWriteWithResponse(identifier: String, characteristicUuid: String) =
@@ -29,9 +35,58 @@ class BleOperationQueueTest {
             writes += characteristicUuid
             return true
         }
-        override fun initiateRead(identifier: String, characteristicUuid: String) = true
+        override fun initiateRead(identifier: String, characteristicUuid: String): Boolean {
+            reads += characteristicUuid
+            return true
+        }
+
         override fun initiateSubscribe(identifier: String, characteristicUuid: String, enable: Boolean) = true
         override fun initiateDiscoverServices(identifier: String) = true
+        override fun initiateMtuRequest(identifier: String, mtu: Int) = true
+    }
+
+    @Test
+    fun mtuTimeoutReleasesLaneAndLateCallbackDoesNotCompleteRead() = runTest {
+        val transport = Transport()
+        val queue = BleOperationQueue(transport, backgroundScope, mtuTimeoutMs = 1_250)
+        val mtu = async { queue.execute("A", BleOperation.RequestMtu(517)) }
+        runCurrent()
+        val read = async { queue.execute("A", BleOperation.Read("credentials")) }
+        advanceTimeBy(1_249)
+        assertFalse(mtu.isCompleted)
+        assertTrue(transport.reads.isEmpty())
+
+        advanceTimeBy(1)
+        runCurrent()
+        assertTrue(mtu.isCompleted)
+        assertEquals(BleOperationResult.Timeout, mtu.await())
+        assertEquals(listOf("credentials"), transport.reads)
+
+        assertNull(queue.onTransportEvent(BleTransportEvent.MtuChanged("A", 185, BleOperationStatus.Success)))
+        runCurrent()
+        assertFalse(read.isCompleted)
+
+        val value = byteArrayOf(1, 2, 3)
+        queue.onTransportEvent(
+            BleTransportEvent.CharacteristicRead("A", "credentials", value, BleOperationStatus.Success)
+        )
+        runCurrent()
+        assertTrue(read.isCompleted)
+        assertContentEquals(value, assertIs<BleOperationResult.Success>(read.await()).value)
+    }
+
+    @Test
+    fun mtuCallbackCompletesRequestWithSuccess() = runTest {
+        val queue = BleOperationQueue(Transport(), backgroundScope)
+        val operation = BleOperation.RequestMtu(517)
+        val result = async { queue.execute("A", operation) }
+        runCurrent()
+
+        val matched = queue.onTransportEvent(BleTransportEvent.MtuChanged("A", 185, BleOperationStatus.Success))
+        assertEquals(operation, matched)
+        runCurrent()
+        assertTrue(result.isCompleted)
+        assertEquals(BleOperationResult.Success(), result.await())
     }
 
     @Test

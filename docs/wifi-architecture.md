@@ -93,7 +93,9 @@ There are three entry paths:
 > connection is the only supported path and that fallback is obsolete (kept only until its code is
 > removed).
 
-For automatic setup, [SonyWifiBootstrap][bootstrap] uses the existing BLE operation queue to start
+Before automatic setup, Android explicitly requests a larger BLE MTU if the cached MTU is below 68.
+The queue waits up to three seconds for the MTU callback before continuing with setup.
+[SonyWifiBootstrap][bootstrap] uses the existing BLE operation queue to start
 Wi-Fi and read the SSID/password, with optional BSSID and status
 reads. [AutomaticWifiRemoteConnector][automatic] then owns the OS network request. An available
 network is not yet sufficient: it waits for a usable camera address before opening the camera

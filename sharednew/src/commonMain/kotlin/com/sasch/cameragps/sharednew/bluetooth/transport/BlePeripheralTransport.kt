@@ -129,7 +129,7 @@ interface BlePeripheralTransport {
     /** Clear read/notification bookkeeping after success, timeout or cancellation. No BLE I/O. */
     fun finishRead(identifier: String, characteristicUuid: String) = Unit
 
-    /** Null when the platform negotiates automatically or the link is already large enough. */
+    /** MTU to request before reading Wi-Fi credentials, or null if the cached MTU suffices or explicit requests are unsupported. */
     fun wifiMtuRequest(identifier: String): Int? = null
 
     fun initiateMtuRequest(identifier: String, mtu: Int): Boolean = false

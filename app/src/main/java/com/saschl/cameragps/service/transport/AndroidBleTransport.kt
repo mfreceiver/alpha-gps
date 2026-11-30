@@ -26,6 +26,13 @@ import timber.log.Timber
 import java.util.Collections
 import java.util.UUID
 
+internal fun wifiMtuRequestFor(cachedMtu: Int?): Int? {
+    // The reported credential-read failure was logged without an MTU change.
+    // A response that fills MTU - 1 bytes triggers a Read Blob. Leave room so the
+    // longest password (3 header bytes + 63 password bytes) fits without a continuation.
+    return if (cachedMtu == null || cachedMtu < 68) 517 else null
+}
+
 /**
  * Android implementation of [BlePeripheralTransport] over BluetoothGatt.
  *
@@ -258,11 +265,8 @@ class AndroidBleTransport(
 
     override fun currentMtu(identifier: String): Int? = registry.entry(identifier.uppercase())?.mtu
 
-    override fun wifiMtuRequest(identifier: String): Int? {
-        val connection = registry.entry(identifier.uppercase()) ?: return null
-        // SSID/password values include a three-byte header; avoid fragmented credential reads.
-        return if (Build.VERSION.SDK_INT < Build.VERSION_CODES.CINNAMON_BUN && connection.mtu < 67) 517 else null
-    }
+    override fun wifiMtuRequest(identifier: String): Int? =
+        wifiMtuRequestFor(currentMtu(identifier))
 
     @SuppressLint("MissingPermission")
     override fun initiateMtuRequest(identifier: String, mtu: Int): Boolean {

@@ -51,6 +51,7 @@ class BleOperationQueue(
     private val scope: CoroutineScope,
     private val operationTimeoutMs: Long = DEFAULT_OPERATION_TIMEOUT_MS,
     private val discoveryTimeoutMs: Long = DEFAULT_DISCOVERY_TIMEOUT_MS,
+    private val mtuTimeoutMs: Long = DEFAULT_MTU_TIMEOUT_MS,
     /** Recheck eligibility at execution time: queued location packets may have become obsolete. */
     private val shouldExecute: (String, BleOperation) -> Boolean = { _, _ -> true },
     /**
@@ -204,6 +205,7 @@ class BleOperationQueue(
 
     private fun timeoutFor(op: BleOperation): Long = when (op) {
         is BleOperation.DiscoverServices -> discoveryTimeoutMs
+        is BleOperation.RequestMtu -> mtuTimeoutMs
         else -> operationTimeoutMs
     }
 
@@ -263,6 +265,9 @@ class BleOperationQueue(
 
     companion object {
         const val DEFAULT_OPERATION_TIMEOUT_MS = 15_000L
+
+        /** Bound the wait for a missing MTU callback before Wi-Fi bootstrap begins. */
+        const val DEFAULT_MTU_TIMEOUT_MS = 3_000L
 
         /** Discovery includes the iOS pairing gate, which may retry 3× with 3s delays. */
         const val DEFAULT_DISCOVERY_TIMEOUT_MS = 30_000L
