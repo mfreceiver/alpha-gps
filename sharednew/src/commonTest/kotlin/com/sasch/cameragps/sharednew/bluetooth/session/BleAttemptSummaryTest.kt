@@ -141,6 +141,52 @@ class BleAttemptSummaryTest {
     }
 
     @Test
+    fun aRepeatedUnlockAnswerAdvancesTheHandshakeOnce() = runTest {
+        val f = Fixture(backgroundScope, testScheduler)
+        val t = f.transport
+        t.hold("A", DD30)
+        f.connect("A")
+        runCurrent()
+        assertEquals(BleSessionPhase.EnablingGps, f.session("A").phase)
+
+        // The unlock write is answered and the same success arrives again before the lane
+        // retires it: the second one is a repeat, not a second unlock.
+        t.answerWrite("A", DD30)
+        t.emit(BleTransportEvent.CharacteristicWritten("A", DD30, BleOperationStatus.Success))
+        runCurrent()
+
+        assertTrue(f.session("A").isLocationReady)
+        val line = fields(f.summaries().single())
+        assertEquals("ready", line["end"])
+        assertEquals("0", line["retries"])
+        assertEquals(1, t.writes.count { it.first.equals(DD31, true) })
+    }
+
+    @Test
+    fun aRepeatedReleaseAnswerDoesNotUnlockGpsASecondTime() = runTest {
+        val f = Fixture(backgroundScope, testScheduler)
+        val t = f.transport
+        f.connect("A")
+        runCurrent()
+        assertTrue(f.session("A").isLocationReady)
+        val lockWrites = t.writes.count { it.first.equals(DD31, true) }
+
+        // The location-lock release shares DD30 with the handshake's unlock write. It is
+        // answered, and the same success arrives again before the lane retires it.
+        t.hold("A", DD30)
+        assertTrue(f.orchestrator.port.writeCharacteristic("A", DD30, Sony.LOCATION_LOCK_RELEASE_COMMAND))
+        runCurrent()
+        t.answerWrite("A", DD30)
+        t.emit(BleTransportEvent.CharacteristicWritten("A", DD30, BleOperationStatus.Success))
+        runCurrent()
+
+        // Neither callback unlocks GPS: no DD31 write follows and the Ready session stays as it was.
+        assertEquals("ready", fields(f.summaries().single())["end"])
+        assertEquals(BleSessionPhase.Transmitting, f.session("A").phase)
+        assertEquals(lockWrites, t.writes.count { it.first.equals(DD31, true) })
+    }
+
+    @Test
     fun twoDevicesAndRetryStaySeparate() = runTest {
         val f = Fixture(backgroundScope, testScheduler)
         val t = f.transport
@@ -696,6 +742,9 @@ class BleAttemptSummaryTest {
 
         val connected = mutableSetOf<String>()
 
+        /** Every write handed to the transport, in initiation order. */
+        val writes = mutableListOf<Pair<String, ByteArray>>()
+
         /** Lower-cased UUIDs of the characteristics the camera has; no CC0D or CC0E unless a test adds them. */
         val present = mutableSetOf(
             DD01, DD21, DD30, DD31, CC13,
@@ -779,6 +828,7 @@ class BleAttemptSummaryTest {
         }
 
         override fun initiateWrite(identifier: String, characteristicUuid: String, value: ByteArray): Boolean {
+            writes += characteristicUuid to value
             if (!waiting(identifier, characteristicUuid)) answerWrite(identifier, characteristicUuid)
             return true
         }

@@ -20,7 +20,6 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
-import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -66,7 +65,10 @@ class BleOperationQueueTest {
         assertEquals(BleOperationResult.Timeout, mtu.await())
         assertEquals(listOf(Sony.CAMERA_STATUS_UUID), transport.reads)
 
-        assertNull(queue.onTransportEvent(BleTransportEvent.MtuChanged("A", 185, BleOperationStatus.Success)))
+        assertEquals(
+            BleTransportRouting.None,
+            queue.onTransportEvent(BleTransportEvent.MtuChanged("A", 185, BleOperationStatus.Success)),
+        )
         runCurrent()
         assertFalse(read.isCompleted)
 
@@ -87,7 +89,7 @@ class BleOperationQueueTest {
         runCurrent()
 
         val matched = queue.onTransportEvent(BleTransportEvent.MtuChanged("A", 185, BleOperationStatus.Success))
-        assertEquals(operation, matched)
+        assertEquals(BleTransportRouting.Matched(operation), matched)
         runCurrent()
         assertTrue(result.isCompleted)
         assertEquals(BleOperationResult.Success(), result.await())
@@ -104,15 +106,23 @@ class BleOperationQueueTest {
         // The camera's answer, then a stale failure for the same characteristic delivered at
         // once: the lane has not yet woken up to retire the answered operation.
         assertEquals(
-            operation,
+            BleTransportRouting.Matched(operation),
             queue.onTransportEvent(BleTransportEvent.CharacteristicWritten("A", "shared", BleOperationStatus.Success)),
         )
-        assertNull(queue.onTransportEvent(BleTransportEvent.CharacteristicWritten("A", "shared", BleOperationStatus.Failure)))
+        // A repeat of the answer while the lane still holds the answered operation: told apart
+        // from an event that matches nothing.
+        assertEquals(
+            BleTransportRouting.Duplicate(operation),
+            queue.onTransportEvent(BleTransportEvent.CharacteristicWritten("A", "shared", BleOperationStatus.Failure)),
+        )
         runCurrent()
         assertEquals(BleOperationResult.Success(), result.await())
 
         // Once the lane has moved on, the same late failure is just as unmatched.
-        assertNull(queue.onTransportEvent(BleTransportEvent.CharacteristicWritten("A", "shared", BleOperationStatus.Failure)))
+        assertEquals(
+            BleTransportRouting.None,
+            queue.onTransportEvent(BleTransportEvent.CharacteristicWritten("A", "shared", BleOperationStatus.Failure)),
+        )
     }
 
     @Test

@@ -24,6 +24,7 @@ import com.sasch.cameragps.sharednew.bluetooth.transport.BleOperationResult
 import com.sasch.cameragps.sharednew.bluetooth.transport.BleOperationStatus
 import com.sasch.cameragps.sharednew.bluetooth.transport.BlePeripheralTransport
 import com.sasch.cameragps.sharednew.bluetooth.transport.BleTransportEvent
+import com.sasch.cameragps.sharednew.bluetooth.transport.BleTransportRouting
 import com.sasch.cameragps.sharednew.database.devices.CameraDeviceDAO
 import com.sasch.cameragps.sharednew.database.logging.attemptClockMs
 import com.sasch.cameragps.sharednew.remote.wifi.CameraWifiCredentials
@@ -195,8 +196,12 @@ class CameraSessionOrchestrator(
             transport.events.collect { event ->
                 // Completion matching must run before any other routing so the
                 // queue can release its lane for the next operation.
-                val completedOperation = queue.onTransportEvent(event)
-                handleTransportEvent(event, completedOperation)
+                val routing = queue.onTransportEvent(event)
+                // A repeat of an answer the queue already accepted tells nothing new. Routing it
+                // again would advance the handshake twice: the unsequenced DD30 success would
+                // unlock GPS a second time.
+                if (routing is BleTransportRouting.Duplicate) return@collect
+                handleTransportEvent(event, (routing as? BleTransportRouting.Matched)?.operation)
             }
         }
         scope.launch {

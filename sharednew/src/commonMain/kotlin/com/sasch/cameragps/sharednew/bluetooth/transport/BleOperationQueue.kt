@@ -39,6 +39,24 @@ sealed interface BleOperationResult {
 class BleOperationToken
 
 /**
+ * How [BleOperationQueue.onTransportEvent] routed one transport event to the lane's pending
+ * operation, so its caller can tell the three cases apart.
+ */
+sealed interface BleTransportRouting {
+    /** The event answered [operation]: the lane was waiting on it and has now its result. */
+    data class Matched(val operation: BleOperation) : BleTransportRouting
+
+    /**
+     * The event repeats the answer of [operation], which the lane still holds until its
+     * worker wakes. It completed nothing and must not be routed as a new answer.
+     */
+    data class Duplicate(val operation: BleOperation) : BleTransportRouting
+
+    /** The event answers nothing the lane waits on. */
+    data object None : BleTransportRouting
+}
+
+/**
  * Serializes all BLE operations per device onto a single lane.
  *
  * BLE stacks allow only one outstanding GATT operation per connection; before
@@ -195,29 +213,30 @@ class BleOperationQueue(
     /**
      * Completion matching. Must be called for EVERY transport event, before the
      * event is routed anywhere else.
-     * Returns the matched operation so callers can distinguish different
-     * commands written to the same characteristic (e.g. acquire/release).
+     * Returns how the event routed, so callers can distinguish different
+     * commands written to the same characteristic (e.g. acquire/release) and can drop a
+     * repeat of an answer the queue already accepted.
      *
      * Only the callback that completes an operation's wait matches it. The lane keeps the
      * operation until its worker wakes, so a duplicate callback for the same characteristic
      * arriving in between would still look like a match; it completed nothing and returns
-     * `null`.
+     * [BleTransportRouting.Duplicate] instead.
      *
      * A matched callback is also what tells [onOperationFinished]: the answer is that
      * operation's result from the moment the queue accepts it, whether or not the worker
      * (or the link) is still there when it would otherwise be reported.
      */
-    fun onTransportEvent(event: BleTransportEvent): BleOperation? {
+    fun onTransportEvent(event: BleTransportEvent): BleTransportRouting {
         if (event is BleTransportEvent.Disconnected) {
             cancelOperations(event.identifier, "disconnected")
-            return null
+            return BleTransportRouting.None
         }
 
-        val pending = lanes[event.identifier.uppercase()]?.pending ?: return null
-        val result = matchCompletion(pending.operation, event) ?: return null
-        if (!pending.result.complete(result)) return null
+        val pending = lanes[event.identifier.uppercase()]?.pending ?: return BleTransportRouting.None
+        val result = matchCompletion(pending.operation, event) ?: return BleTransportRouting.None
+        if (!pending.result.complete(result)) return BleTransportRouting.Duplicate(pending.operation)
         pending.report(event.identifier, result)
-        return pending.operation
+        return BleTransportRouting.Matched(pending.operation)
     }
 
     /**
