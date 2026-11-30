@@ -5,10 +5,16 @@ import com.diamondedge.logging.KmLogging
 import com.diamondedge.logging.Logger
 import com.diamondedge.logging.PlatformLogger
 import com.sasch.cameragps.sharednew.bluetooth.transport.BleOperation
+import com.sasch.cameragps.sharednew.bluetooth.transport.BleOperationQueue
 import com.sasch.cameragps.sharednew.bluetooth.transport.BleOperationResult
 import com.sasch.cameragps.sharednew.bluetooth.transport.BleOperationStatus
+import com.sasch.cameragps.sharednew.bluetooth.transport.BlePeripheralTransport
+import com.sasch.cameragps.sharednew.bluetooth.transport.BleTransportEvent
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -325,6 +331,81 @@ class SonyWifiBootstrapTest {
         assertEquals("unavailable" to "status", endOf(FakeBle().apply { absent = Sony.WIFI_SSID_UUID }))
         assertEquals("stopWaitFailed" to "status", endOf(FakeBle().apply { fallbackStatus = status(3) }, stoppingTimeoutMs = 30))
         assertEquals("startFailed" to "start", endOf(FakeBle().apply { refuseStart = true }))
+    }
+
+    /** A transport whose writes are answered and whose SSID read waits, so the link can drop mid-read. */
+    private class QueueTransport : BlePeripheralTransport {
+        private val channel = Channel<BleTransportEvent>(Channel.UNLIMITED)
+        override val events = channel.receiveAsFlow()
+        var connected = true
+        val writes = mutableListOf<String>()
+
+        override fun isConnected(identifier: String) = connected
+
+        // Without CC09 and CC0C the bootstrap writes the start command, then reads credentials.
+        override fun hasCharacteristic(identifier: String, characteristicUuid: String) =
+            !characteristicUuid.equals(Sony.CAMERA_STATUS_UUID, true) &&
+                !characteristicUuid.equals(Sony.WIFI_BSSID_UUID, true)
+
+        override fun supportsWriteWithResponse(identifier: String, characteristicUuid: String) = true
+
+        override fun initiateWrite(identifier: String, characteristicUuid: String, value: ByteArray): Boolean {
+            writes += characteristicUuid
+            channel.trySend(BleTransportEvent.CharacteristicWritten(identifier, characteristicUuid, BleOperationStatus.Success))
+            return true
+        }
+
+        override fun initiateRead(identifier: String, characteristicUuid: String): Boolean {
+            if (characteristicUuid.equals(Sony.WIFI_SSID_UUID, true)) return true
+            channel.trySend(
+                BleTransportEvent.CharacteristicRead(identifier, characteristicUuid, byteArrayOf(), BleOperationStatus.Failure),
+            )
+            return true
+        }
+
+        override fun initiateSubscribe(identifier: String, characteristicUuid: String, enable: Boolean) = true
+        override fun initiateDiscoverServices(identifier: String) = true
+
+        fun emit(event: BleTransportEvent) {
+            channel.trySend(event)
+        }
+    }
+
+    @Test
+    fun aPhysicalDisconnectWhileReadingCredentialsSealsLinkLostOnce() = runTest {
+        // The real queue and a real Disconnected event: the lane hands the in-flight SSID read
+        // back as Cancelled, and the bootstrap sees for itself that the link is gone.
+        val transport = QueueTransport()
+        val queue = BleOperationQueue(transport, backgroundScope)
+        val port = object : WifiBootstrapBlePort {
+            override fun isConnected(identifier: String) = transport.isConnected(identifier)
+            override fun hasCharacteristic(identifier: String, characteristicUuid: String) =
+                transport.hasCharacteristic(identifier, characteristicUuid)
+
+            override suspend fun execute(identifier: String, operation: BleOperation) =
+                queue.execute(identifier, operation)
+        }
+        backgroundScope.launch { transport.events.collect { queue.onTransportEvent(it) } }
+        runCurrent()
+        val lines = mutableListOf<String>()
+        val preparing = async {
+            runCatching { SonyWifiBootstrap(port, credentialPollMs = 10, summarySink = lines::add).prepare("camera") }
+        }
+        runCurrent()
+        assertEquals(listOf(Sony.WIFI_ON_UUID), transport.writes)
+
+        transport.connected = false
+        transport.emit(BleTransportEvent.Disconnected("camera", 133))
+        advanceTimeBy(20)
+        runCurrent()
+
+        // The accepted start no longer reaches credentials, and the attempt ends as linkLost —
+        // not as the caller's cancellation — in exactly one line.
+        assertTrue(preparing.isCompleted)
+        assertTrue(preparing.await().isFailure)
+        assertEquals(1, lines.size)
+        assertEquals("linkLost", fields(lines.single()).getValue("end"))
+        assertEquals("ssid", fields(lines.single()).getValue("stage"))
     }
 
     @Test

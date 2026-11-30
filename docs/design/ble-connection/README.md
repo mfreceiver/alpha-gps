@@ -280,8 +280,10 @@ Android `AndroidBleTransport.kt:504` 已输出原始失败码及缓存 MTU。
 抛出的异常（含 CancellationException）在同步诊断调用边界吞掉，不改变协议控制流，真正的调用方取消
 仍在准备协程边界重抛。Wi-Fi 早退原因在预算块退出后统一封口一次。用户取消标记的来源是照片连接
 叠层的取消按钮：控制器在取消当前 job 之前告知准备层，仅该路径的 Wi-Fi prepare summary 以
-`end=userCancelled` 结束；Back、后台策略、BLE 断连与服务关闭仍为 `cancelled`，找不到在途准备的
-标记随即丢弃。
+`end=userCancelled` 结束（仅此一路径）。准备协程被取消——Back、返回或离开页面、退后台策略、
+服务关闭、控制器关闭等——为 `cancelled`。准备期间 BLE 链路物理掉线不是取消异常：在途操作由拆掉的
+lane 以 `BleOperationResult.Cancelled` 值交回，引导随后自行检测到链路已断，以 `end=linkLost`
+封口（既有业务路径，等待 SSID/密码等步骤期间都走这里）。找不到在途准备的标记随即丢弃。
 
 ### 6. 版本与回归门禁
 
