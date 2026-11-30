@@ -55,6 +55,10 @@ class SonyWifiBootstrapTest {
         var connected = true
         var ssidReads = 0
         var hasBssid = true
+        /** A characteristic the camera lacks; null when it has every one the bootstrap knows. */
+        var absent: String? = null
+        /** The Wi-Fi start write (and only it) is refused. */
+        var refuseStart = false
         val statuses = ArrayDeque<ByteArray>()
         var fallbackStatus: ByteArray = byteArrayOf()
         var emptySsid = false
@@ -67,7 +71,7 @@ class SonyWifiBootstrapTest {
 
         override fun isConnected(identifier: String) = connected
         override fun hasCharacteristic(identifier: String, characteristicUuid: String) =
-            hasBssid || characteristicUuid != Sony.WIFI_BSSID_UUID
+            characteristicUuid != absent && (hasBssid || characteristicUuid != Sony.WIFI_BSSID_UUID)
 
         override suspend fun execute(identifier: String, operation: BleOperation): BleOperationResult {
             operations += operation
@@ -88,6 +92,8 @@ class SonyWifiBootstrapTest {
                     Sony.WIFI_BSSID_UUID -> BleOperationResult.Success("01:02:03:04:05:06".encodeToByteArray())
                     else -> error("Unexpected read")
                 }
+                is BleOperation.Write -> if (refuseStart) BleOperationResult.Failure(BleOperationStatus.Failure)
+                else BleOperationResult.Success()
                 else -> BleOperationResult.Success()
             }
         }
@@ -298,6 +304,27 @@ class SonyWifiBootstrapTest {
         assertEquals("password", fields(shortLines.single())["stage"])
         assertEquals("0", fields(shortLines.single())["cc07ReadFailures"])
         assertEquals("1", fields(shortLines.single())["cc07ParseFailures"])
+    }
+
+    @Test
+    fun everyEarlyExitIsSealedOnceWithItsOwnCause() = runTest {
+        suspend fun endOf(ble: FakeBle, stoppingTimeoutMs: Long = 10_000): Pair<String, String> {
+            val lines = mutableListOf<String>()
+            SonyWifiBootstrap(
+                ble, credentialPollMs = 10, stoppingTimeoutMs = stoppingTimeoutMs, summarySink = lines::add,
+            ).prepare("camera")
+            assertEquals(1, lines.size, "one line per preparation")
+            val line = fields(lines.single())
+            return line.getValue("end") to line.getValue("stage")
+        }
+
+        // The link is already gone; a characteristic the bootstrap needs is missing; the camera's
+        // Wi-Fi never finished stopping; the start command is refused. Each is its own outcome,
+        // not the generic failure, and each is one line.
+        assertEquals("linkLost" to "status", endOf(FakeBle().apply { connected = false }))
+        assertEquals("unavailable" to "status", endOf(FakeBle().apply { absent = Sony.WIFI_SSID_UUID }))
+        assertEquals("stopWaitFailed" to "status", endOf(FakeBle().apply { fallbackStatus = status(3) }, stoppingTimeoutMs = 30))
+        assertEquals("startFailed" to "start", endOf(FakeBle().apply { refuseStart = true }))
     }
 
     @Test

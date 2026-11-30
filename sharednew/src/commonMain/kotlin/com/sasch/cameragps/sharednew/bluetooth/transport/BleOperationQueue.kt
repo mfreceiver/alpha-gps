@@ -30,6 +30,15 @@ sealed interface BleOperationResult {
 }
 
 /**
+ * One operation handed to the transport by a [BleOperationQueue], as its observers tell
+ * operations apart: the token a start observer receives comes back with that operation's one
+ * finish notification. It is an identity and nothing else. [BleOperation]s compare by value —
+ * a retried handshake writes the same bytes to the same characteristic — so an operation
+ * cannot say which of two equal operations a result belongs to.
+ */
+class BleOperationToken
+
+/**
  * Serializes all BLE operations per device onto a single lane.
  *
  * BLE stacks allow only one outstanding GATT operation per connection; before
@@ -55,45 +64,66 @@ class BleOperationQueue(
     /** Recheck eligibility at execution time: queued location packets may have become obsolete. */
     private val shouldExecute: (String, BleOperation) -> Boolean = { _, _ -> true },
     /**
-     * Observer for every operation that was actually started: called once with its final result
-     * (including [BleOperationResult.Cancelled] when the link dropped mid-flight). Operations
-     * skipped by [shouldExecute] are not reported. Must not throw or block; exceptions are swallowed.
+     * Observer of the outcome of every operation reported to [onOperationStarted], exactly
+     * once per [BleOperationToken]: the transport's answer (told the moment it is matched,
+     * before the caller resumes), [BleOperationResult.NotInitiated] or
+     * [BleOperationResult.Timeout]. A lane torn down under a started operation (a disconnect,
+     * [cancelOperations], [shutdown]) ends it as [BleOperationResult.Cancelled] for its caller
+     * alone; the observers are not told.
+     *
+     * Must not throw or block. Whatever it throws, a [CancellationException] included, is
+     * swallowed: an observer is diagnostics and can neither break the lane nor strand a waiter.
      */
-    private val onOperationFinished: (String, BleOperation, BleOperationResult) -> Unit = { _, _, _ -> },
+    private val onOperationFinished: (String, BleOperation, BleOperationResult, BleOperationToken) -> Unit = { _, _, _, _ -> },
     /**
-     * Observer for every operation at the moment the transport accepted it: after
-     * [shouldExecute] and a successful initiation, always followed by one
-     * [onOperationFinished]. Parked work that was dropped or skipped is never reported.
-     * Must not throw or block; exceptions are swallowed.
+     * Observer for every operation the queue hands to the transport, after [shouldExecute]:
+     * whether or not the transport accepts it, exactly one [onOperationFinished] follows with
+     * the same [BleOperationToken]. Parked work that was dropped or skipped is never reported.
+     *
+     * Must not throw or block. Whatever it throws, a [CancellationException] included, is
+     * swallowed: an observer is diagnostics and can neither break the lane nor strand a waiter.
      */
-    private val onOperationStarted: (String, BleOperation) -> Unit = { _, _ -> },
+    private val onOperationStarted: (String, BleOperation, BleOperationToken) -> Unit = { _, _, _ -> },
 ) {
     private val log = logging()
 
-    private fun notifyFinished(identifier: String, operation: BleOperation, result: BleOperationResult) {
+    private fun notifyFinished(
+        identifier: String,
+        operation: BleOperation,
+        result: BleOperationResult,
+        token: BleOperationToken,
+    ) {
         try {
-            onOperationFinished(identifier, operation, result)
-        } catch (cancelled: CancellationException) {
-            throw cancelled
+            onOperationFinished(identifier, operation, result, token)
         } catch (_: Exception) {
-            // Observers are diagnostics only and must never break the operation lane.
+            // Observers are diagnostics only. Nothing they throw — not even a CancellationException,
+            // which would end this coroutine as if it had been cancelled — may reach the lane.
         }
     }
 
-    private fun notifyStarted(identifier: String, operation: BleOperation) {
+    private fun notifyStarted(identifier: String, operation: BleOperation, token: BleOperationToken) {
         try {
-            onOperationStarted(identifier, operation)
-        } catch (cancelled: CancellationException) {
-            throw cancelled
+            onOperationStarted(identifier, operation, token)
         } catch (_: Exception) {
-            // Observers are diagnostics only and must never break the operation lane.
+            // Observers are diagnostics only. Nothing they throw — not even a CancellationException,
+            // which would end this coroutine as if it had been cancelled — may reach the lane.
         }
     }
 
-    private class QueuedOperation(
-        val operation: BleOperation,
-        val result: CompletableDeferred<BleOperationResult> = CompletableDeferred(),
-    )
+    private class QueuedOperation(val operation: BleOperation) {
+        val token = BleOperationToken()
+        val result: CompletableDeferred<BleOperationResult> = CompletableDeferred()
+
+        /** Set with the one report of this operation's outcome; a later report tells nothing. */
+        var reported = false
+    }
+
+    /** Tells the observers [result] unless they already have this operation's outcome. */
+    private fun QueuedOperation.report(identifier: String, result: BleOperationResult) {
+        if (reported) return
+        reported = true
+        notifyFinished(identifier, operation, result, token)
+    }
 
     private inner class DeviceLane(val identifier: String) {
         val channel = Channel<QueuedOperation>(Channel.UNLIMITED)
@@ -108,23 +138,23 @@ class BleOperationQueue(
                 }
 
                 log.d { "${queued.operation.describe()} on $identifier: initiating" }
+                notifyStarted(identifier, queued.operation, queued.token)
                 if (!initiate(identifier, queued.operation)) {
                     log.w { "Could not initiate ${queued.operation.describe()} on $identifier" }
                     queued.result.complete(BleOperationResult.NotInitiated)
-                    notifyFinished(identifier, queued.operation, BleOperationResult.NotInitiated)
+                    queued.report(identifier, BleOperationResult.NotInitiated)
                     continue
                 }
 
                 pending = queued
                 try {
-                    notifyStarted(identifier, queued.operation)
                     val result = withTimeout(timeoutFor(queued.operation)) { queued.result.await() }
                     log.d { "${queued.operation.describe()} on $identifier: ${result.describe()}" }
-                    notifyFinished(identifier, queued.operation, result)
+                    queued.report(identifier, result)
                 } catch (_: TimeoutCancellationException) {
                     log.w { "${queued.operation.describe()} on $identifier timed out" }
                     queued.result.complete(BleOperationResult.Timeout)
-                    notifyFinished(identifier, queued.operation, BleOperationResult.Timeout)
+                    queued.report(identifier, BleOperationResult.Timeout)
                 } finally {
                     val operation = queued.operation
                     if (operation is BleOperation.Read) {
@@ -172,6 +202,10 @@ class BleOperationQueue(
      * operation until its worker wakes, so a duplicate callback for the same characteristic
      * arriving in between would still look like a match; it completed nothing and returns
      * `null`.
+     *
+     * A matched callback is also what tells [onOperationFinished]: the answer is that
+     * operation's result from the moment the queue accepts it, whether or not the worker
+     * (or the link) is still there when it would otherwise be reported.
      */
     fun onTransportEvent(event: BleTransportEvent): BleOperation? {
         if (event is BleTransportEvent.Disconnected) {
@@ -181,7 +215,9 @@ class BleOperationQueue(
 
         val pending = lanes[event.identifier.uppercase()]?.pending ?: return null
         val result = matchCompletion(pending.operation, event) ?: return null
-        return if (pending.result.complete(result)) pending.operation else null
+        if (!pending.result.complete(result)) return null
+        pending.report(event.identifier, result)
+        return pending.operation
     }
 
     /**

@@ -97,13 +97,15 @@ class CameraSessionOrchestrator(
     private val rssiMonitor = RssiMonitor(transport, registry, scope, report = { id, rssi -> liveStatus.onRssi(id, rssi) })
 
     private val queue: BleOperationQueue =
-        BleOperationQueue(transport, scope, onOperationFinished = { id, operation, result ->
+        BleOperationQueue(transport, scope, onOperationFinished = { id, operation, result, token ->
             // Only the GATT outcome counts as "written"; queueing is counted separately.
-            handshakes.onOperationFinished(id, operation, result)
+            handshakes.onOperationFinished(operation, result, token)
             if (operation is BleOperation.Write && result !is BleOperationResult.Cancelled &&
                 operation.characteristicUuid.equals(SonyBluetoothConstants.CHARACTERISTIC_UUID, true)
             ) liveStatus.onGpsWriteResult(id, result is BleOperationResult.Success)
-        }, onOperationStarted = { id, operation -> handshakes.onOperationStarted(id, operation) },
+        }, onOperationStarted = { id, operation, token ->
+            handshakes.onOperationStarted(id, operation, token)
+        },
             shouldExecute = { id, operation ->
             // Parked location packets require a completed handshake. Camera-reported
             // location status is advisory and does not gate transmission.

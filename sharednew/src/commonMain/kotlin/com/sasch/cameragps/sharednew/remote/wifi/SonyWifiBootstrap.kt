@@ -76,17 +76,17 @@ internal class SonyWifiBootstrap(
         var stage = "activation"
         var lastStatus: Pair<Int, Int>? = null
         var loggedFailure = false
-        var exitedEarly = false
+        /** Why the budget block gave up before it read usable credentials; null when it ran out of time. */
+        var earlyExit: WifiPrepareEnd? = null
         /** Moves to [next] in the failure log and to [summaryStage] on the summary. */
         fun enterStage(next: String, summaryStage: WifiPrepareStage) {
             stage = next
             summary.stage(summaryStage)
         }
 
-        /** Records why the preparation gave up before it read usable credentials. */
+        /** Leaves the budget block without credentials; the cause is sealed once, after the block. */
         fun giveUp(end: WifiPrepareEnd): CameraWifiCredentials? {
-            exitedEarly = true
-            summary.finish(end)
+            earlyExit = end
             return null
         }
 
@@ -228,8 +228,8 @@ internal class SonyWifiBootstrap(
             CameraWifiCredentials(ssid, password, bssid)
         }
         if (credentials == null) {
-            // An early exit recorded its own cause; a null without one is the time budget expiring.
-            summary.finish(if (exitedEarly) WifiPrepareEnd.failed else WifiPrepareEnd.timeout)
+            // The budget block records why it left; the one seal of the line happens here.
+            summary.finish(earlyExit ?: WifiPrepareEnd.timeout)
             log.w { "Camera Wi-Fi setup failed during $stage; startAccepted=$startAccepted" }
             if (startAccepted || alreadyOn) throw WifiRemoteConnectException(WifiRemoteFailure.CameraCredentialsUnavailable)
         } else {

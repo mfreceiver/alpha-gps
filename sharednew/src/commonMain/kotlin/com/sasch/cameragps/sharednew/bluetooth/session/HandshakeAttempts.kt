@@ -4,6 +4,7 @@ import com.sasch.cameragps.sharednew.bluetooth.BleFailure
 import com.sasch.cameragps.sharednew.bluetooth.SonyBluetoothConstants
 import com.sasch.cameragps.sharednew.bluetooth.transport.BleOperation
 import com.sasch.cameragps.sharednew.bluetooth.transport.BleOperationResult
+import com.sasch.cameragps.sharednew.bluetooth.transport.BleOperationToken
 import com.sasch.cameragps.sharednew.bluetooth.transport.summaryLabel
 import com.sasch.cameragps.sharednew.database.logging.AttemptSummary
 import com.sasch.cameragps.sharednew.database.logging.attemptClockMs
@@ -32,15 +33,21 @@ internal enum class HandshakeStep(val field: String, val characteristicUuid: Str
  *
  * An attempt is owned by (identifier, connection generation, discovery sequence). A retry on
  * the same handle starts a new sequence and seals the previous owner first, so two devices or
- * two consecutive attempts never count each other's steps. Step results come from the
- * operation queue, which reports every operation it starts once with its final result.
+ * two consecutive attempts never count each other's steps.
+ *
+ * Step results come from the operation queue, which reports every operation it hands to the
+ * transport with a [BleOperationToken] and that operation's outcome under the same token. The
+ * round that is current when an operation starts owns it, whatever the queue later says about
+ * it: the timeout of a step a replaced round left waiting is neither a retry nor a result of
+ * the round that replaced it, because sealing a round forgets its operations.
  *
  * A step field holds the offset in milliseconds from the attempt's start at which the step
  * last completed, and that last result (`dd21=930ms/ok`); a retry only adds to `retries`. A
  * step the camera does not have is `missing`, one the attempt never reached is `notRun`, and
- * one still waiting for its answer when the attempt ended is `pending`. Offsets are
- * completion times: the difference between neighbouring steps includes the time the later
- * one spent queued behind other operations.
+ * one still waiting for its answer when the attempt ended is `pending`. An answer the queue
+ * accepted counts at once, so a link that drops right behind it leaves the step answered.
+ * Offsets are completion times: the difference between neighbouring steps includes the time
+ * the later one spent queued behind other operations.
  */
 internal class HandshakeAttempts(
     private val nowMs: () -> Long = ::attemptClockMs,
@@ -59,9 +66,15 @@ internal class HandshakeAttempts(
         /** Lower-cased UUIDs of the handshake characteristics the camera has; null until discovery succeeded. */
         var present: Set<String>? = null
         val retries: Int get() = steps.values.sumOf { (it.completions - 1).coerceAtLeast(0) }
+
+        /** Tokens of the operations this round started and has not been told the outcome of. */
+        val waiting = mutableSetOf<BleOperationToken>()
     }
 
     private val attempts = mutableMapOf<String, Attempt>()
+
+    /** The round that started an operation, by the token the queue issued for it. */
+    private val owners = mutableMapOf<BleOperationToken, Attempt>()
     private val generations = mutableMapOf<String, Long>()
     private val sequences = mutableMapOf<String, Int>()
 
@@ -83,15 +96,23 @@ internal class HandshakeAttempts(
             .mapTo(mutableSetOf()) { it.lowercase() }
     }
 
-    fun onOperationStarted(identifier: String, operation: BleOperation) {
-        val step = stepOf(operation) ?: return
-        attempts[identifier.uppercase()]?.steps?.getValue(step)?.started = true
-    }
-
-    /** Records the last completion of a handshake step; earlier completions of the same step only count as retries. */
-    fun onOperationFinished(identifier: String, operation: BleOperation, result: BleOperationResult) {
+    /** The device's current round handed [operation] to the transport: the round keeps its [token]. */
+    fun onOperationStarted(identifier: String, operation: BleOperation, token: BleOperationToken) {
         val step = stepOf(operation) ?: return
         val attempt = attempts[identifier.uppercase()] ?: return
+        attempt.steps.getValue(step).started = true
+        owners[token] = attempt
+        attempt.waiting += token
+    }
+
+    /**
+     * Records the outcome of the operation [token] was issued for on the round that started it,
+     * if that round is still open; earlier completions of the same step only count as retries.
+     */
+    fun onOperationFinished(operation: BleOperation, result: BleOperationResult, token: BleOperationToken) {
+        val step = stepOf(operation) ?: return
+        val attempt = owners.remove(token) ?: return
+        attempt.waiting -= token
         val record = attempt.steps.getValue(step)
         record.started = true
         record.completions++
@@ -104,8 +125,13 @@ internal class HandshakeAttempts(
         seal(attempts.remove(identifier.uppercase()), end, failure)
     }
 
-    /** The device's connection ended (disconnect, clear) while a round was still unfinished. */
-    fun retire(identifier: String) = finish(identifier, BleHandshakeEnd.cancelled)
+    /** The device's connection ended (disconnect, clear): the unfinished round and its round counters go. */
+    fun retire(identifier: String) {
+        val id = identifier.uppercase()
+        finish(id, BleHandshakeEnd.cancelled)
+        generations.remove(id)
+        sequences.remove(id)
+    }
 
     /** Seals every unfinished attempt and forgets the rounds counted so far. */
     fun clear() {
@@ -117,6 +143,9 @@ internal class HandshakeAttempts(
     /** Writes and seals the line of [attempt]. */
     private fun seal(attempt: Attempt?, end: BleHandshakeEnd, failure: BleFailure?) {
         if (attempt == null) return
+        // Whatever the queue still owes this round is no longer anybody's result.
+        attempt.waiting.forEach(owners::remove)
+        attempt.waiting.clear()
         val summary = attempt.summary
         summary.put("gen", attempt.generation.toString())
         summary.put("seq", attempt.sequence.toString())

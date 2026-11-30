@@ -3,6 +3,7 @@ package com.sasch.cameragps.sharednew.bluetooth.transport
 import com.diamondedge.logging.FixedLogLevel
 import com.diamondedge.logging.KmLogging
 import com.diamondedge.logging.PlatformLogger
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
@@ -23,7 +24,8 @@ import kotlin.test.assertTrue
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class BleOperationQueueTest {
-    private class Transport : BlePeripheralTransport {
+    /** [refused] names a write the transport refuses to start; every other operation is accepted and never answered. */
+    private class Transport(private val refused: String? = null) : BlePeripheralTransport {
         override val events = emptyFlow<BleTransportEvent>()
         val writes = mutableListOf<String>()
         val reads = mutableListOf<String>()
@@ -33,7 +35,7 @@ class BleOperationQueueTest {
             true
         override fun initiateWrite(identifier: String, characteristicUuid: String, value: ByteArray): Boolean {
             writes += characteristicUuid
-            return true
+            return characteristicUuid != refused
         }
         override fun initiateRead(identifier: String, characteristicUuid: String): Boolean {
             reads += characteristicUuid
@@ -118,7 +120,7 @@ class BleOperationQueueTest {
         val queue = BleOperationQueue(
             transport, backgroundScope,
             shouldExecute = { _, op -> !(op is BleOperation.Write && op.characteristicUuid == "skipped") },
-            onOperationFinished = { _, op, result ->
+            onOperationFinished = { _, op, result, _ ->
                 finished += (op as BleOperation.Write).characteristicUuid to result
             },
         )
@@ -146,7 +148,7 @@ class BleOperationQueueTest {
         val transport = Transport()
         val queue = BleOperationQueue(
             transport, backgroundScope,
-            onOperationFinished = { _, _, _ -> error("observer bug") },
+            onOperationFinished = { _, _, _, _ -> error("observer bug") },
         )
         launch { queue.execute("A", BleOperation.Write("first", byteArrayOf(1))) }
         runCurrent()
@@ -155,6 +157,68 @@ class BleOperationQueueTest {
         launch { queue.execute("A", BleOperation.Write("second", byteArrayOf(1))) }
         runCurrent()
         assertEquals(listOf("first", "second"), transport.writes)
+    }
+
+    @Test
+    fun anObserverThatThrowsACancellationExceptionNeitherEndsTheLaneNorStrandsAWaiter() = runTest {
+        val transport = Transport()
+        val queue = BleOperationQueue(
+            transport, backgroundScope,
+            onOperationStarted = { _, _, _ -> throw CancellationException("the start observer cancelled") },
+            onOperationFinished = { _, _, _, _ -> throw CancellationException("the finish observer cancelled") },
+        )
+        val first = async { queue.execute("A", BleOperation.Write("first", byteArrayOf(1))) }
+        val second = async { queue.execute("A", BleOperation.Write("second", byteArrayOf(1))) }
+        runCurrent()
+        queue.onTransportEvent(BleTransportEvent.CharacteristicWritten("A", "first", BleOperationStatus.Success))
+        runCurrent()
+        queue.onTransportEvent(BleTransportEvent.CharacteristicWritten("A", "second", BleOperationStatus.Success))
+        runCurrent()
+
+        // The observers' exceptions are their own: neither the lane's worker nor a waiter is cancelled by them.
+        assertEquals(BleOperationResult.Success(), first.await())
+        assertEquals(BleOperationResult.Success(), second.await())
+        assertEquals(listOf("first", "second"), transport.writes)
+    }
+
+    @Test
+    fun observersAreToldOncePerOperationUnderTheSameToken() = runTest {
+        val transport = Transport(refused = "refused")
+        val started = mutableMapOf<BleOperation, BleOperationToken>()
+        val finished = mutableListOf<Triple<BleOperation, BleOperationResult, BleOperationToken>>()
+        val queue = BleOperationQueue(
+            transport, backgroundScope, operationTimeoutMs = 1_000,
+            onOperationStarted = { _, operation, token -> started[operation] = token },
+            onOperationFinished = { _, operation, result, token -> finished += Triple(operation, result, token) },
+        )
+        val refused = BleOperation.Write("refused", byteArrayOf(1))
+        val answered = BleOperation.Write("answered", byteArrayOf(1))
+        val silent = BleOperation.Write("silent", byteArrayOf(1))
+
+        /** The reports the finish observer should have, with the types the observer itself uses. */
+        fun told(vararg reports: Triple<BleOperation, BleOperationResult, BleOperationToken>) = reports.toList()
+
+        // Handed to the transport, which refused it: told as started, then finished as NotInitiated.
+        launch { queue.execute("A", refused) }
+        runCurrent()
+        assertEquals(listOf(refused), started.keys.toList())
+        assertEquals(told(Triple(refused, BleOperationResult.NotInitiated, started.getValue(refused))), finished)
+
+        // Answered: told when the answer is matched, not when the worker gets to it, and not twice.
+        launch { queue.execute("A", answered) }
+        runCurrent()
+        queue.onTransportEvent(BleTransportEvent.CharacteristicWritten("A", "answered", BleOperationStatus.Success))
+        assertEquals(told(Triple(answered, BleOperationResult.Success(), started.getValue(answered))), finished.drop(1))
+        runCurrent()
+        assertEquals(2, finished.size)
+
+        // Never answered: the queue's own timeout, under the token the start was reported with.
+        launch { queue.execute("A", silent) }
+        runCurrent()
+        advanceTimeBy(1_000)
+        runCurrent()
+        assertEquals(told(Triple(silent, BleOperationResult.Timeout, started.getValue(silent))), finished.drop(2))
+        assertEquals(3, finished.size)
     }
 
     @BeforeTest fun silenceLogs() { KmLogging.setLoggers() }

@@ -1,6 +1,5 @@
 package com.sasch.cameragps.sharednew.database.logging
 
-import kotlinx.coroutines.CancellationException
 import kotlin.time.TimeSource
 
 private val attemptClockOrigin = TimeSource.Monotonic.markNow()
@@ -44,7 +43,15 @@ internal class AttemptSummary private constructor(
         if (!sealed) fields[name] = value
     }
 
-    /** Seals the attempt and emits `"<kind> summary attempt=<number> end=<outcome> <fields…>", at most once. */
+    /**
+     * Seals the attempt and emits `"<kind> summary attempt=<number> end=<outcome> <fields…>",
+     * at most once.
+     *
+     * The sink is a diagnostic like the summary itself: whatever it throws, a
+     * [CancellationException] included, is swallowed here. A line that cannot be emitted
+     * neither fails the attempt it describes nor passes the sink's exception off as a
+     * cancellation of the caller.
+     */
     fun finish(outcome: Enum<*>) {
         if (sealed) return
         sealed = true
@@ -52,8 +59,6 @@ internal class AttemptSummary private constructor(
         for ((name, value) in fields) line.append(' ').append(name).append('=').append(value)
         try {
             emit(line.toString())
-        } catch (cancelled: CancellationException) {
-            throw cancelled
         } catch (_: Exception) {
             // Diagnostics only: a failing sink must never change the outcome of the attempt it describes.
         }

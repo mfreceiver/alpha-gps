@@ -12,6 +12,7 @@ import com.sasch.cameragps.sharednew.bluetooth.transport.BlePeripheralTransport
 import com.sasch.cameragps.sharednew.bluetooth.transport.BleTransportEvent
 import com.sasch.cameragps.sharednew.database.devices.CameraDevice
 import com.sasch.cameragps.sharednew.database.devices.CameraDeviceDAO
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
@@ -273,6 +274,91 @@ class BleAttemptSummaryTest {
     }
 
     @Test
+    fun anAcceptedAnswerFollowedAtOnceByADisconnectLeavesTheStepAnswered() = runTest {
+        val f = Fixture(backgroundScope, testScheduler)
+        val t = f.transport
+        t.hold("A", DD30)
+        f.connect("A")
+        runCurrent()
+        assertEquals(BleSessionPhase.EnablingGps, f.session("A").phase)
+
+        // The camera answers the unlock write, and the link drops before the lane wakes to retire it.
+        t.connected -= "A"
+        t.answerWrite("A", DD30)
+        t.emit(BleTransportEvent.Disconnected("A", 133))
+        runCurrent()
+
+        val line = fields(f.summaries().single())
+        assertEquals("cancelled", line["end"])
+        assertEquals("0ms/ok", line["dd30"]) // accepted is accepted, even if the worker never saw it
+        assertEquals("notRun", line["dd31"]) // parked behind the answered write, never started
+    }
+
+    @Test
+    fun theLateTimeoutOfAReplacedRoundStaysWithThatRound() = runTest {
+        val f = Fixture(backgroundScope, testScheduler)
+        val t = f.transport
+        t.hold("A", DD21)
+        f.connect("A")
+        runCurrent()
+        assertEquals(BleSessionPhase.ReadingConfig, f.session("A").phase)
+
+        // The same handle reports a second connection: a new round, while the old one still
+        // waits for its config read.
+        f.connect("A")
+        runCurrent()
+        assertEquals(1, f.summaries().size)
+        t.release("A", DD21) // the new round's own config read is answered; the old one keeps waiting
+        advanceTimeBy(15_000)
+        runCurrent()
+        assertTrue(f.session("A").isLocationReady)
+
+        val old = fields(f.summaries()[0])
+        assertEquals("cancelled", old["end"])
+        assertEquals("1", old["gen"])
+        assertEquals("pending", old["dd21"])
+
+        // The old read's timeout lands in the new round's timeline and changes nothing there:
+        // the new round's DD21 is its first and only completion of that step.
+        val current = fields(f.summaries()[1])
+        assertEquals("ready", current["end"])
+        assertEquals("2", current["gen"])
+        assertEquals("15000ms/ok", current["dd21"])
+        assertEquals("0", current["retries"])
+    }
+
+    @Test
+    fun aSummarySinkThatCancelsChangesNoProtocolPath() = runTest {
+        // A sink that throws a CancellationException, as a cancelled emitting coroutine would.
+        val lines = mutableListOf<String>()
+        val f = Fixture(backgroundScope, testScheduler) { line ->
+            lines += line
+            throw CancellationException("the summary sink cancelled")
+        }
+        val t = f.transport
+        f.connect("A")
+        runCurrent()
+
+        // Ready sealed the round before the session started, and the start still happened.
+        assertTrue(f.session("A").isLocationReady)
+        assertTrue(f.source.active)
+        assertEquals(1, lines.size)
+        assertTrue(lines.single().startsWith("Handshake summary "))
+
+        // A preparation ends in its own result instead of the sink's cancellation.
+        assertEquals("DIRECT-camera", f.orchestrator.prepareCameraWifi("A")?.ssid)
+        assertEquals(2, lines.size)
+        assertEquals("ready", wifiFields(lines[1])["end"])
+
+        // The collection that routes the coordinator's events outlived both lines.
+        t.connected -= "A"
+        t.emit(BleTransportEvent.Disconnected("A", 133))
+        runCurrent()
+        assertTrue(f.orchestrator.sessions.value.isEmpty())
+        assertEquals(2, lines.size)
+    }
+
+    @Test
     fun discoveryTimeoutEndsTheSummaryWithEveryLaterStepNotRun() = runTest {
         val f = Fixture(backgroundScope, testScheduler)
         f.transport.hold("A", DISCOVER)
@@ -381,21 +467,22 @@ class BleAttemptSummaryTest {
         val CC13 = Sony.TIME_SYNC_CHARACTERISTIC_UUID
     }
 
-    private class Fixture(scope: CoroutineScope, scheduler: TestCoroutineScheduler) {
+    /** [sink] replaces the default one, which collects the lines; the attempt clock is the test's virtual time. */
+    private class Fixture(
+        scope: CoroutineScope,
+        scheduler: TestCoroutineScheduler,
+        sink: ((String) -> Unit)? = null,
+    ) {
         val lines = mutableListOf<String>()
+        val source = FakeSource()
         val transport = FakeTransport()
         val orchestrator = CameraSessionOrchestrator(
             transport = transport,
-            locationSource = object : LocationSource {
-                override val locations = flowOf<GeoLocation>()
-                override fun start() = true
-                override fun stop() = Unit
-                override fun hasPreciseAuthorization() = true
-            },
+            locationSource = source,
             deviceDao = FakeDao(),
             scope = scope,
             attemptNowMs = { scheduler.currentTime },
-            attemptSink = { line -> lines += line },
+            attemptSink = sink ?: { line -> lines += line },
         ).also { it.start() }
 
         fun connect(id: String) {
@@ -404,6 +491,22 @@ class BleAttemptSummaryTest {
         }
 
         fun session(id: String) = orchestrator.registry.get(id)!!
+    }
+
+    /** A location source that never has a fix; [active] tells whether the session started it. */
+    private class FakeSource : LocationSource {
+        override val locations = flowOf<GeoLocation>()
+        var active = false
+        override fun start(): Boolean {
+            active = true
+            return true
+        }
+
+        override fun stop() {
+            active = false
+        }
+
+        override fun hasPreciseAuthorization() = true
     }
 
     /** Answers every operation at once unless the test holds or refuses it. */
@@ -432,6 +535,11 @@ class BleAttemptSummaryTest {
 
         fun hold(id: String, vararg steps: String) {
             steps.forEach { held += "$id:${it.lowercase()}" }
+        }
+
+        /** Lets the steps be answered at once again; an operation already waiting keeps waiting. */
+        fun release(id: String, vararg steps: String) {
+            steps.forEach { held -= "$id:${it.lowercase()}" }
         }
 
         fun emit(event: BleTransportEvent) {

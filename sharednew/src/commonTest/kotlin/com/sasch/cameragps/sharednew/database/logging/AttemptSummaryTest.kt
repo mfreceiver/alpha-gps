@@ -1,5 +1,6 @@
 package com.sasch.cameragps.sharednew.database.logging
 
+import kotlinx.coroutines.CancellationException
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -51,6 +52,23 @@ class AttemptSummaryTest {
         // Already sealed: the sink is not consulted again, so the caller's cleanup path stays untouched too.
         attempt.finish(End.cancelled)
 
+        assertEquals(1, calls)
+    }
+
+    @Test
+    fun aSinkThatThrowsACancellationExceptionDoesNotCancelTheAttemptThatEmits() {
+        var calls = 0
+        val attempt = AttemptSummary.begin(
+            "Cancelling sink", nowMs = { 0L },
+            emit = { calls++; throw CancellationException("the sink cancelled") },
+        )
+
+        // Emitting the line must not throw: the sink's exception is not a cancellation of the
+        // protocol path that seals the attempt.
+        attempt.finish(End.ready)
+
+        // Sealed all the same, so the cleanup path that follows is not sent through the sink again.
+        attempt.finish(End.cancelled)
         assertEquals(1, calls)
     }
 }
