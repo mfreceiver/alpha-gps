@@ -50,6 +50,13 @@ internal class HandshakeRound(val generation: Long, val sequence: Int)
  * it: the timeout of a step a replaced round left waiting is neither a retry nor a result of
  * the round that replaced it, because sealing a round forgets its operations.
  *
+ * Discovery is the one exception: it is bound to its round already when it is enqueued, not
+ * when it starts. Two later connection events can queue two discoveries behind the first one;
+ * by the time the lane reaches them, both rounds that queued them may have been replaced. A
+ * discovery whose round is no longer current is dropped before it reaches the transport (the
+ * queue's `shouldExecute` gate sees the round the enqueue attached), so it neither appears as
+ * the newer round's discovery nor adds a retry to it.
+ *
  * A step field holds the offset in milliseconds from the attempt's start at which the step
  * last completed, and that last result (`dd21=930ms/ok`); a retry only adds to `retries`. A
  * step the camera does not have is `missing`, one the attempt never reached is `notRun`, and

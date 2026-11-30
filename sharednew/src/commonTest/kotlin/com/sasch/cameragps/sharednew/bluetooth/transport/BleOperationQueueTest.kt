@@ -163,7 +163,7 @@ class BleOperationQueueTest {
         val finished = mutableListOf<Pair<String, BleOperationResult>>()
         val queue = BleOperationQueue(
             transport, backgroundScope,
-            shouldExecute = { _, op -> !(op is BleOperation.Write && op.characteristicUuid == "skipped") },
+            shouldExecute = { _, op, _ -> !(op is BleOperation.Write && op.characteristicUuid == "skipped") },
             onOperationFinished = { _, op, result, _ ->
                 finished += (op as BleOperation.Write).characteristicUuid to result
             },

@@ -113,27 +113,32 @@ class CameraSessionOrchestrator(
         }, onOperationStarted = { id, operation, token ->
             handshakes.onOperationStarted(id, operation, token)
         },
-            shouldExecute = { id, operation ->
-            // Parked location packets require a completed handshake. Camera-reported
-            // location status is advisory and does not gate transmission.
-            when {
-                operation !is BleOperation.Write -> true
-                operation.characteristicUuid.equals(SonyBluetoothConstants.REMOTE_CHARACTERISTIC_UUID, true) &&
-                    registry.get(id)?.wifiRemote?.phase?.let {
-                        it != com.sasch.cameragps.sharednew.remote.wifi.WifiRemotePhase.Idle &&
-                            it != com.sasch.cameragps.sharednew.remote.wifi.WifiRemotePhase.Failed
-                    } == true -> listOf(SonyBluetoothConstants.FULL_SHUTTER_UP_COMMAND,
+            shouldExecute = { id, operation, binding ->
+                // A discovery belongs to the round that enqueued it, not to whatever round is
+                // current when the lane reaches it: once that round was replaced the operation is
+                // dropped before it can be counted as the newer round's discovery.
+                if (operation is BleOperation.DiscoverServices) {
+                    binding !is HandshakeRound || handshakes.isCurrent(id, binding)
+                } else when {
+                    // Parked location packets require a completed handshake. Camera-reported
+                    // location status is advisory and does not gate transmission.
+                    operation !is BleOperation.Write -> true
+                    operation.characteristicUuid.equals(SonyBluetoothConstants.REMOTE_CHARACTERISTIC_UUID, true) &&
+                        registry.get(id)?.wifiRemote?.phase?.let {
+                            it != com.sasch.cameragps.sharednew.remote.wifi.WifiRemotePhase.Idle &&
+                                it != com.sasch.cameragps.sharednew.remote.wifi.WifiRemotePhase.Failed
+                        } == true -> listOf(SonyBluetoothConstants.FULL_SHUTTER_UP_COMMAND,
                         SonyBluetoothConstants.HALF_SHUTTER_UP_COMMAND, SonyBluetoothConstants.AF_ON_UP_COMMAND)
                         .any { it.contentEquals(operation.value) }
-                operation.characteristicUuid.equals(
-                    SonyBluetoothConstants.CHARACTERISTIC_UUID,
-                    true
-                ) ->
-                registry.get(id)?.isLocationReady == true
+                    operation.characteristicUuid.equals(
+                        SonyBluetoothConstants.CHARACTERISTIC_UUID,
+                        true
+                    ) ->
+                        registry.get(id)?.isLocationReady == true
 
-                else -> true
-            }
-    })
+                    else -> true
+                }
+            })
     /** The queued GATT port; internal so tests can park a non-handshake write on the real lane. */
     internal val port = QueuedBleGattPort(queue, transport, registry)
     private val autoCorrection = CameraAutoCorrectionController(port, registry, scope)
@@ -528,7 +533,10 @@ class CameraSessionOrchestrator(
         if (registry.get(id)?.phase == BleSessionPhase.Disconnected) return
         val round = handshakes.begin(id, registry.currentGeneration(id))
         registry.updateIfPresent(id) { it.copy(phase = BleSessionPhase.DiscoveringServices) }
-        when (val discovery = queue.execute(id, BleOperation.DiscoverServices)) {
+        // The operation carries its round from the moment it is queued: if a newer round begins
+        // while it waits, the queue drops it before the transport sees it, so it can neither be
+        // reported as the new round's discovery nor count as its retry.
+        when (val discovery = queue.execute(id, BleOperation.DiscoverServices, round)) {
             is BleOperationResult.Success -> {
                 if (!handshakes.isCurrent(id, round)) return
                 handshakes.onServicesDiscovered(id) { uuid -> transport.hasCharacteristic(id, uuid) }

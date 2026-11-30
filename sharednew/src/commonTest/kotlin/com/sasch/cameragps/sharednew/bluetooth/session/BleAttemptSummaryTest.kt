@@ -492,6 +492,46 @@ class BleAttemptSummaryTest {
     }
 
     @Test
+    fun aDiscoveryQueuedByAReplacedRoundIsDroppedBeforeItStarts() = runTest {
+        val f = Fixture(backgroundScope, testScheduler)
+        val t = f.transport
+        t.hold("A", DISCOVER)
+        f.connect("A")
+        runCurrent()
+        assertEquals(BleSessionPhase.DiscoveringServices, f.session("A").phase)
+
+        // Two more connection events on the same handle while the first discovery holds the lane:
+        // each starts a newer round, seals the one before it, and parks its own discovery behind
+        // the one in flight.
+        f.connect("A")
+        runCurrent()
+        f.connect("A")
+        runCurrent()
+        assertEquals(listOf("cancelled", "cancelled"), f.summaries().map { fields(it)["end"] })
+        // Only the first round's discovery ever reached the transport; the two parked ones wait.
+        assertEquals(1, t.discovers)
+
+        // The first round's discovery is answered after its round was replaced. The second
+        // round's parked discovery must be dropped — its round is gone — and only the third
+        // round's own discovery may reach the transport.
+        t.release("A", DISCOVER)
+        t.emit(BleTransportEvent.ServicesDiscovered("A", true))
+        runCurrent()
+
+        assertTrue(f.session("A").isLocationReady)
+        assertEquals(2, t.discovers)
+        val lines = f.summaries()
+        assertEquals(listOf("cancelled", "cancelled", "ready"), lines.map { fields(it)["end"] })
+        val current = fields(lines[2])
+        assertEquals("3", current["gen"])
+        assertEquals("1", current["seq"])
+        // The current round's discovery is its own first completion, not a retry of the two
+        // discoveries its predecessors queued.
+        assertEquals("0ms/ok", current["discovery"])
+        assertEquals("0", current["retries"])
+    }
+
+    @Test
     fun aSummarySinkThatCancelsChangesNoProtocolPath() = runTest {
         // A sink that throws a CancellationException, as a cancelled emitting coroutine would.
         val lines = mutableListOf<String>()
@@ -782,6 +822,9 @@ class BleAttemptSummaryTest {
         var mtu: Int? = null
         var wifiMtu: Int? = null
 
+        /** Every discovery the queue handed to this transport, however many rounds queued one. */
+        var discovers = 0
+
         fun key(id: String, uuid: String) = "$id:${uuid.lowercase()}"
 
         fun hold(id: String, vararg steps: String) {
@@ -839,6 +882,7 @@ class BleAttemptSummaryTest {
         override fun initiateMtuRequest(identifier: String, mtu: Int) = true
 
         override fun initiateDiscoverServices(identifier: String): Boolean {
+            discovers++
             if (waiting(identifier, DISCOVER)) return true
             emit(BleTransportEvent.ServicesDiscovered(identifier, true))
             return true

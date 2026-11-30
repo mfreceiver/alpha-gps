@@ -79,8 +79,14 @@ class BleOperationQueue(
     private val operationTimeoutMs: Long = DEFAULT_OPERATION_TIMEOUT_MS,
     private val discoveryTimeoutMs: Long = DEFAULT_DISCOVERY_TIMEOUT_MS,
     private val mtuTimeoutMs: Long = DEFAULT_MTU_TIMEOUT_MS,
-    /** Recheck eligibility at execution time: queued location packets may have become obsolete. */
-    private val shouldExecute: (String, BleOperation) -> Boolean = { _, _ -> true },
+    /**
+     * Recheck eligibility at execution time: queued location packets may have become obsolete.
+     * [binding] is the opaque tag the enqueueing caller attached to the operation (see
+     * [execute]), so a caller can drop work whose owner was replaced while it waited; a dropped
+     * operation is handed back to its caller as [BleOperationResult.Cancelled] and never reaches
+     * the transport or the observers.
+     */
+    private val shouldExecute: (String, BleOperation, Any?) -> Boolean = { _, _, _ -> true },
     /**
      * Observer of the outcome of every operation reported to [onOperationStarted], at most
      * once per [BleOperationToken]: the transport's answer (told the moment it is matched,
@@ -129,7 +135,7 @@ class BleOperationQueue(
         }
     }
 
-    private class QueuedOperation(val operation: BleOperation) {
+    private class QueuedOperation(val operation: BleOperation, val binding: Any? = null) {
         val token = BleOperationToken()
         val result: CompletableDeferred<BleOperationResult> = CompletableDeferred()
 
@@ -154,7 +160,7 @@ class BleOperationQueue(
             for (queued in channel) {
                 if (queued.result.isCompleted) continue // cancelled while parked
 
-                if (!shouldExecute(identifier, queued.operation)) {
+                if (!shouldExecute(identifier, queued.operation, queued.binding)) {
                     queued.result.complete(BleOperationResult.Cancelled)
                     continue
                 }
@@ -192,9 +198,13 @@ class BleOperationQueue(
 
     /**
      * Enqueue [op] and suspend until it completes, fails, times out or is cancelled.
+     *
+     * [binding] is an opaque tag for [shouldExecute]: the caller can attach the owner the
+     * operation was queued for, and the queue then rechecks it at execution time. It never
+     * reaches the observers and takes no part in completion matching.
      */
-    suspend fun execute(identifier: String, op: BleOperation): BleOperationResult {
-        val queued = QueuedOperation(op)
+    suspend fun execute(identifier: String, op: BleOperation, binding: Any? = null): BleOperationResult {
+        val queued = QueuedOperation(op, binding)
         val lane = laneFor(identifier)
         if (!lane.channel.trySend(queued).isSuccess) {
             return BleOperationResult.Cancelled
@@ -209,9 +219,10 @@ class BleOperationQueue(
 
     /**
      * Fire-and-forget enqueue. Returns `false` if the operation could not be queued.
+     * [binding] has the same meaning as in [execute].
      */
-    fun enqueue(identifier: String, op: BleOperation): Boolean {
-        return laneFor(identifier).channel.trySend(QueuedOperation(op)).isSuccess
+    fun enqueue(identifier: String, op: BleOperation, binding: Any? = null): Boolean {
+        return laneFor(identifier).channel.trySend(QueuedOperation(op, binding)).isSuccess
     }
 
     /**
