@@ -167,6 +167,11 @@ class BleOperationQueue(
      * event is routed anywhere else.
      * Returns the matched operation so callers can distinguish different
      * commands written to the same characteristic (e.g. acquire/release).
+     *
+     * Only the callback that completes an operation's wait matches it. The lane keeps the
+     * operation until its worker wakes, so a duplicate callback for the same characteristic
+     * arriving in between would still look like a match; it completed nothing and returns
+     * `null`.
      */
     fun onTransportEvent(event: BleTransportEvent): BleOperation? {
         if (event is BleTransportEvent.Disconnected) {
@@ -176,8 +181,7 @@ class BleOperationQueue(
 
         val pending = lanes[event.identifier.uppercase()]?.pending ?: return null
         val result = matchCompletion(pending.operation, event) ?: return null
-        pending.result.complete(result)
-        return pending.operation
+        return if (pending.result.complete(result)) pending.operation else null
     }
 
     /**

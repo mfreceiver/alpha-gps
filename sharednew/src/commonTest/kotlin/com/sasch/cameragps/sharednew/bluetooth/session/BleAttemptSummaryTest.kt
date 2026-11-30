@@ -26,6 +26,7 @@ import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import com.sasch.cameragps.sharednew.bluetooth.SonyBluetoothConstants as Sony
 
@@ -107,6 +108,26 @@ class BleAttemptSummaryTest {
         runCurrent()
         f.orchestrator.shutdownAll()
         assertEquals(1, f.lines.size)
+    }
+
+    @Test
+    fun aDuplicateCallbackBehindTheAcceptedAnswerNeitherEndsTheHandshakeNorItsSummary() = runTest {
+        val f = Fixture(backgroundScope, testScheduler)
+        val t = f.transport
+        t.hold("A", DD30)
+        f.connect("A")
+        runCurrent()
+        assertEquals(BleSessionPhase.EnablingGps, f.session("A").phase)
+
+        // The unlock write is answered, and a stale failure for the same characteristic follows
+        // at once, before the lane wakes to retire the answered write.
+        t.answerWrite("A", DD30)
+        t.emit(BleTransportEvent.CharacteristicWritten("A", DD30, BleOperationStatus.Failure))
+        runCurrent()
+
+        assertTrue(f.session("A").isLocationReady)
+        assertNull(f.session("A").failure)
+        assertEquals(listOf("ready"), f.summaries().map { fields(it).getValue("end") })
     }
 
     @Test

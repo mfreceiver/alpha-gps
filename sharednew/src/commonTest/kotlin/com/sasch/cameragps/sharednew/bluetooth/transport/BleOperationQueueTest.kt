@@ -90,6 +90,28 @@ class BleOperationQueueTest {
     }
 
     @Test
+    fun aDuplicateCallbackMatchesNothingOnceTheOperationHasItsAnswer() = runTest {
+        val transport = Transport()
+        val queue = BleOperationQueue(transport, backgroundScope)
+        val operation = BleOperation.Write("shared", byteArrayOf(1))
+        val result = async { queue.execute("A", operation) }
+        runCurrent()
+
+        // The camera's answer, then a stale failure for the same characteristic delivered at
+        // once: the lane has not yet woken up to retire the answered operation.
+        assertEquals(
+            operation,
+            queue.onTransportEvent(BleTransportEvent.CharacteristicWritten("A", "shared", BleOperationStatus.Success)),
+        )
+        assertNull(queue.onTransportEvent(BleTransportEvent.CharacteristicWritten("A", "shared", BleOperationStatus.Failure)))
+        runCurrent()
+        assertEquals(BleOperationResult.Success(), result.await())
+
+        // Once the lane has moved on, the same late failure is just as unmatched.
+        assertNull(queue.onTransportEvent(BleTransportEvent.CharacteristicWritten("A", "shared", BleOperationStatus.Failure)))
+    }
+
+    @Test
     fun observerSeesFinalResultsOfStartedOperationsOnly() = runTest {
         val transport = Transport()
         val finished = mutableListOf<Pair<String, BleOperationResult>>()
