@@ -16,9 +16,12 @@ import com.sasch.cameragps.sharednew.ui.device.DeviceDetailViewModel
 import com.sasch.cameragps.sharednew.ui.device.DeviceLiveStatusSource
 import com.saschl.cameragps.AppServices
 import com.saschl.cameragps.service.AssociatedDeviceCompat
+import com.saschl.cameragps.service.getCompanionAssociations
+import com.saschl.cameragps.ui.pairing.PairingAssociation
 import com.saschl.cameragps.ui.pairing.startDevicePresenceObservation
 import com.saschl.cameragps.ui.pairing.stopDevicePresenceObservation
 import kotlinx.coroutines.flow.Flow
+import timber.log.Timber
 
 /** The orchestrator's live-status hub as the device page sees it (read-only + signal lease). */
 private class OrchestratorLiveStatusSource(private val orchestrator: CameraSessionOrchestrator) :
@@ -77,6 +80,29 @@ internal fun deviceDetailDataSource(dao: CameraDeviceDAO): DeviceDetailDataSourc
 }
 
 /**
+ * The presence observation of one camera page, resolved from the system each time it is started or
+ * stopped. The page's ViewModel is per address and can outlive the association it was created for,
+ * so a device object captured then must not be reused: a camera removed and associated again under
+ * the same address would otherwise be observed (or stopped) under the old association's id.
+ */
+internal class PresenceObservationTarget(
+    private val associationOf: (address: String) -> PairingAssociation?,
+    private val start: (PairingAssociation) -> Unit,
+    private val stop: (PairingAssociation) -> Unit,
+) {
+    /** [enabled] is the user's Connect/Disconnect intent for [address]. */
+    fun set(address: String, enabled: Boolean) {
+        val association = associationOf(address) ?: run {
+            // Nothing to observe: the permission is gone or the camera is no longer associated.
+            // Leaving it untouched is what a stale identity would have got wrong.
+            Timber.w("No current association for the camera; presence observation left as it is")
+            return
+        }
+        if (enabled) start(association) else stop(association)
+    }
+}
+
+/**
  * The one [DeviceDetailViewModel] of a camera, keyed by its address in the current
  * ViewModelStoreOwner: the device page and the device list's ⓘ dialog get the same instance (same
  * pending connect/disconnect state, same persisted intents), never a copy of the wiring.
@@ -90,14 +116,26 @@ internal fun rememberDeviceDetailViewModel(
     return viewModel(key = device.address) {
         val dao = LogDatabase.getRoomDatabase(getDatabaseBuilder(context)).cameraDeviceDao()
         val orchestrator = AppServices.from(context).orchestrator
+        val presence = PresenceObservationTarget(
+            // Read from the companion manager at the moment of the change, never from this
+            // composable's camera object: the ViewModel (and this lambda) outlives a replacement.
+            associationOf = { address ->
+                deviceManager.getCompanionAssociations()
+                    .firstOrNull { it.address.equals(address, ignoreCase = true) }
+                    ?.let { PairingAssociation(it.address, it.id) }
+            },
+            start = { association ->
+                startDevicePresenceObservation(deviceManager, association.address, association.associationId)
+            },
+            stop = { association ->
+                stopDevicePresenceObservation(deviceManager, association.address, association.associationId)
+            },
+        )
         DeviceDetailViewModel(
             dataSource = deviceDetailDataSource(dao),
             serviceActions = AndroidDeviceDetailServiceActions(
                 context.applicationContext,
-                observePresence = { enabled ->
-                    if (enabled) startDevicePresenceObservation(deviceManager, device)
-                    else stopDevicePresenceObservation(deviceManager, device)
-                },
+                observePresence = { enabled -> presence.set(device.address, enabled) },
             ),
             cameraSettings = orchestrator,
             liveStatusSource = OrchestratorLiveStatusSource(orchestrator),

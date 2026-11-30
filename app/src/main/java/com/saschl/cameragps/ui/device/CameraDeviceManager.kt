@@ -303,17 +303,21 @@ fun CameraDeviceManager(
         // them.) Each gate belongs to its page or dialog and is retired with it.
         val pageConnectGate = selectedDevice?.let { pageCamera ->
             val pageViewModel = rememberDeviceDetailViewModel(pageCamera, deviceManager)
-            remember(pageCamera.address) {
+            // Keyed by the association, not only the address: a camera removed and associated
+            // again under the same address is another one, with its own gate.
+            remember(pageCamera.address, pageCamera.id) {
+                val pageAssociation = associationIdentity.of(pageCamera)
                 DeviceConnectGate(
                     address = pageCamera.address,
                     readBondState = { readBondState(context, pageCamera.address) },
                     connect = { pageViewModel.connect(pageCamera.address) },
                     requestPairing = {
                         pairingRequests.request(
-                            associationIdentity.of(pageCamera),
+                            pageAssociation,
                             PairingRequestSource.DeviceConnect,
                         )
                     },
+                    isCurrent = { associationIdentity.isStill(pageAssociation) },
                 )
             }
         }
@@ -324,17 +328,19 @@ fun CameraDeviceManager(
         }
         val infoConnectGate = infoCamera?.let { dialogCamera ->
             val dialogViewModel = rememberDeviceDetailViewModel(dialogCamera, deviceManager)
-            remember(dialogCamera.address) {
+            remember(dialogCamera.address, dialogCamera.id) {
+                val dialogAssociation = associationIdentity.of(dialogCamera)
                 DeviceConnectGate(
                     address = dialogCamera.address,
                     readBondState = { readBondState(context, dialogCamera.address) },
                     connect = { dialogViewModel.connect(dialogCamera.address) },
                     requestPairing = {
                         pairingRequests.request(
-                            associationIdentity.of(dialogCamera),
+                            dialogAssociation,
                             PairingRequestSource.DeviceConnect,
                         )
                     },
+                    isCurrent = { associationIdentity.isStill(dialogAssociation) },
                 )
             }
         }

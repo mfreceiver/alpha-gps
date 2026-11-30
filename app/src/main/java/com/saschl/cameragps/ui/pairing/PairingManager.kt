@@ -349,12 +349,24 @@ fun stopDevicePresenceObservation(
     device: AssociatedDeviceCompat
 ) {
     Timber.i("Stopping device presence observation for ${device.name}")
+    stopDevicePresenceObservation(deviceManager, device.address, device.id)
+}
+
+/**
+ * Same, for an association resolved at the time of the call. A page's ViewModel can outlive the
+ * association it was created for, so its presence changes must not use an object captured earlier.
+ */
+internal fun stopDevicePresenceObservation(
+    deviceManager: CompanionDeviceManager,
+    address: String,
+    associationId: Int,
+) {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) {
         deviceManager.stopObservingDevicePresence(
-            ObservingDevicePresenceRequest.Builder().setAssociationId(device.id).build()
+            ObservingDevicePresenceRequest.Builder().setAssociationId(associationId).build()
         )
     } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
         @Suppress("DEPRECATION")
-        deviceManager.stopObservingDevicePresence(device.address)
+        deviceManager.stopObservingDevicePresence(address)
     }
 }

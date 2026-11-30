@@ -100,6 +100,8 @@ class DeviceConnectPairingTest {
             requestPairing = {
                 requests.request(identity.of(page.address, ASSOCIATION), PairingRequestSource.DeviceConnect)
             },
+            // The page's camera as the system has it right now, like the host's gate.
+            isCurrent = { identity.isStill(association) },
         )
 
         fun refresh() {
@@ -207,6 +209,33 @@ class DeviceConnectPairingTest {
             association.address,
             cameraOf(older, listOf(PairingAssociation(CAMERA, 12345)), standIn = null)?.address,
         )
+    }
+
+    @Test
+    fun aReplacedAssociationIsNeitherConnectedNorPairedByTheStalePage() {
+        // The system now has another association under the page's address (removed and associated
+        // again). The old page must not connect it directly, and must not open a pairing request
+        // for the old association either: the refreshed list/page takes over.
+        for (bond in listOf(PairingBondState.Bonded, PairingBondState.Unbonded)) {
+            val page = Page(CAMERA)
+            val screen = Screen(page, bond = bond)
+            screen.systemHas = PairingAssociation(CAMERA, ASSOCIATION + 1)
+
+            screen.gate.connectRequested(CAMERA)
+
+            assertTrue(bond.name, page.connects.isEmpty())
+            assertFalse(bond.name, page.enabled)
+            assertNull(bond.name, screen.pending)
+            assertEquals(bond.name, 0, screen.attempts)
+        }
+
+        // Removed altogether: the same.
+        val removed = Screen(Page(CAMERA), bond = PairingBondState.Bonded)
+        removed.systemHas = null
+        removed.gate.connectRequested(CAMERA)
+        assertTrue(removed.page.connects.isEmpty())
+        assertFalse(removed.page.enabled)
+        assertNull(removed.pending)
     }
 
     @Test

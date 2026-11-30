@@ -12,7 +12,9 @@ import com.saschl.cameragps.ui.pairing.PairingBondState
  * - [connectRequested]: the bond is read first. A paired camera takes the existing manual connect
  *   at once; an unpaired or bonding one opens a pairing request instead (a confirmation, or taking
  *   over the pairing the system is already running). Bluetooth off, a missing permission or an
- *   unusable camera are shown by that request; the user retries once it is fixed.
+ *   unusable camera are shown by that request; the user retries once it is fixed. Either way the
+ *   system's association is checked first: a camera removed, or associated again under the same
+ *   address, is another one and is neither connected nor paired on behalf of this page's.
  * - [pairingBonded]: the request this page asked for ended in a bond. The camera is connected
  *   once, without a second tap, and only while this page still owns it.
  * - [retire]: the page is gone (Back, camera removed, another page shown). From then on a late
@@ -23,6 +25,13 @@ internal class DeviceConnectGate(
     private val readBondState: () -> PairingBondState,
     private val connect: () -> Unit,
     private val requestPairing: () -> Unit,
+    /**
+     * Whether the system still has this page's association (same address, and where the platform
+     * has ids, the same id). The page's camera object is the one it was made for; the check keeps a
+     * tap on a page that outlived a removal/re-association from reaching the camera now at that
+     * address.
+     */
+    private val isCurrent: () -> Boolean = { true },
 ) {
     private var retired = false
 
@@ -32,6 +41,9 @@ internal class DeviceConnectGate(
     /** The page's Connect button was tapped for [candidate]. */
     fun connectRequested(candidate: String) {
         if (retired || !owns(candidate)) return
+        // Another association under the same address is not this page's camera: no bond read, no
+        // pairing request and no connect for it. The refreshed list/page takes over from here.
+        if (!isCurrent()) return
         if (readBondState() == PairingBondState.Bonded) {
             connect()
             return
