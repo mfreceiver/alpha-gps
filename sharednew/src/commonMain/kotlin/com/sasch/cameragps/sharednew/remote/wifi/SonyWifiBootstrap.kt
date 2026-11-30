@@ -42,10 +42,12 @@ internal class SonyWifiBootstrap(
     /** Receives the summary line of a preparation that started its own summary; the default logs it at INFO. */
     private val summarySink: ((String) -> Unit)? = null,
     /**
-     * Whether the caller holds an explicit record that the user asked to end the preparation.
-     * Only then is a cancellation reported as [WifiPrepareEnd.userCancelled]: a disconnect, a
-     * Back navigation and a scope teardown all arrive here as the same CancellationException,
-     * and none of them may be passed off as the user's decision without such a record.
+     * Whether the caller holds a record that the user asked to end the preparation (the
+     * orchestrator keeps one for the preparation in flight and sets it when the Wi-Fi
+     * controller reports the connection overlay's Cancel). Only then is a cancellation
+     * reported as [WifiPrepareEnd.userCancelled]: a disconnect, a Back navigation and a
+     * scope teardown all arrive here as the same CancellationException, and none of them may
+     * be passed off as the user's decision without such a record.
      */
     private val userCancelRequested: () -> Boolean = { false },
 ) {

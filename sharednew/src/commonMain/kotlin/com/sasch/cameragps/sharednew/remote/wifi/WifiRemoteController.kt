@@ -184,6 +184,12 @@ class WifiRemoteController internal constructor(
     private val backgroundDownloadTimeoutMs: Long = 30 * 60 * 1_000L,
     /** Receives (identifier, percent) once per session when the camera reports its battery level. */
     private val onBatteryRead: (String, Int) -> Unit = { _, _ -> },
+    /**
+     * Told, just before the attempt on a device is cancelled, that the user asked to end it
+     * ([disconnectOnUserRequest]). The camera preparation uses it to tell the user's Cancel from
+     * every other way an attempt ends; the default hears nothing.
+     */
+    private val onUserCancelRequested: (String) -> Unit = {},
     /** Where the thumbnail letterbox diagnostics scan runs (a child of the loader); tests swap it. */
     private val diagnosticsDispatcher: CoroutineDispatcher = Dispatchers.Default,
     private val letterboxScan: (IntArray, Int, Int, () -> Unit) -> LetterboxBarCounts =
@@ -1432,6 +1438,20 @@ class WifiRemoteController internal constructor(
         // Nothing exists to close while only the phone preflight runs: cancelling it publishes nothing.
         if (!preflightActive) registry.updateWifiRemote(id, WifiRemoteState(phase = WifiRemotePhase.Closing))
         job?.cancel()
+    }
+
+    /**
+     * The user asked to end the attempt (the connection overlay's Cancel). The preparation
+     * layer is told first, so that a camera preparation still in flight reports the user's
+     * decision; the attempt then ends exactly as [disconnect] ends it. Every other way an
+     * attempt ends — Back, the background policy, a lost link, a shutdown — says nothing and
+     * is reported as an ordinary cancellation.
+     */
+    fun disconnectOnUserRequest(identifier: String? = null) {
+        val id = _owner.value ?: return
+        if (identifier != null && !id.equals(identifier, true)) return
+        if (job != null) onUserCancelRequested(id)
+        disconnect(identifier)
     }
 
     suspend fun closeAndJoin(identifier: String? = null) {

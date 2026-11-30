@@ -89,6 +89,12 @@ class CameraSessionOrchestrator(
     private val emitAttempt: (String) -> Unit = attemptSink ?: { line -> log.i { line } }
     private val handshakes = HandshakeAttempts(attemptNowMs, emitAttempt)
 
+    /** The camera Wi-Fi preparation in flight on a device, and whether the user asked to end it. */
+    private class WifiPreparation(val summary: WifiPreparationSummary, var userCancelled: Boolean = false)
+
+    /** Per upper-cased address, for the duration of [prepareCameraWifi] only. */
+    private val wifiPreparations = mutableMapOf<String, WifiPreparation>()
+
     val registry = CameraSessionRegistry()
 
     /** Per-camera live status (time correction, GPS write counters, signal, MTU, battery); read-only for UI. */
@@ -243,34 +249,60 @@ class CameraSessionOrchestrator(
     /**
      * Requests a larger MTU when the cached one is too small for the credentials, then reads
      * them. One summary line covers both steps: it starts here, before the MTU request, and the
-     * bootstrap seals it with its own result.
+     * bootstrap seals it with its own result. A cancellation ends the line as `cancelled`,
+     * unless the user asked for it (see [noteWifiPreparationCancelledByUser]).
      */
     internal suspend fun prepareCameraWifi(identifier: String): CameraWifiCredentials? {
-        val summary = WifiPreparationSummary.begin(attemptNowMs, emitAttempt).apply {
-            cachedMtu = { registry.get(identifier)?.mtu ?: transport.currentMtu(identifier) }
-        }
-        if (registry.get(identifier)?.phase != BleSessionPhase.Transmitting) {
-            summary.finish(WifiPrepareEnd.bluetoothRequired)
-            throw WifiRemoteConnectException(WifiRemoteFailure.BluetoothRequired)
-        }
+        val preparation = WifiPreparation(
+            WifiPreparationSummary.begin(attemptNowMs, emitAttempt).apply {
+                cachedMtu = { registry.get(identifier)?.mtu ?: transport.currentMtu(identifier) }
+            },
+        )
+        val id = identifier.uppercase()
+        wifiPreparations[id] = preparation
+        val summary = preparation.summary
         try {
-            summary.stage(WifiPrepareStage.mtu)
-            transport.wifiMtuRequest(identifier)?.let { mtu ->
-                summary.mtuRequested(mtu)
-                val result = queue.execute(identifier, BleOperation.RequestMtu(mtu))
-                log.i { "Wi-Fi BLE MTU request=$mtu result=$result" }
-                summary.mtuResult(result)
+            if (registry.get(identifier)?.phase != BleSessionPhase.Transmitting) {
+                summary.finish(WifiPrepareEnd.bluetoothRequired)
+                throw WifiRemoteConnectException(WifiRemoteFailure.BluetoothRequired)
             }
-            return SonyWifiBootstrap(port, summary = summary).prepare(identifier)
-        } catch (cancelled: CancellationException) {
-            // The caller's cancellation propagates untouched; it ends the attempt where it stands.
-            summary.finish(WifiPrepareEnd.cancelled)
-            throw cancelled
-        } catch (failed: Throwable) {
-            summary.finish(WifiPrepareEnd.failed)
-            throw failed
+            try {
+                summary.stage(WifiPrepareStage.mtu)
+                transport.wifiMtuRequest(identifier)?.let { mtu ->
+                    summary.mtuRequested(mtu)
+                    val result = queue.execute(identifier, BleOperation.RequestMtu(mtu))
+                    log.i { "Wi-Fi BLE MTU request=$mtu result=$result" }
+                    summary.mtuResult(result)
+                }
+                return SonyWifiBootstrap(
+                    port, summary = summary, userCancelRequested = { preparation.userCancelled },
+                ).prepare(identifier)
+            } catch (cancelled: CancellationException) {
+                // The caller's cancellation propagates untouched; it ends the attempt where it stands.
+                summary.finish(
+                    if (preparation.userCancelled) WifiPrepareEnd.userCancelled else WifiPrepareEnd.cancelled,
+                )
+                throw cancelled
+            } catch (failed: Throwable) {
+                summary.finish(WifiPrepareEnd.failed)
+                throw failed
+            }
+        } finally {
+            if (wifiPreparations[id] === preparation) wifiPreparations.remove(id)
         }
     }
+
+    /**
+     * The user asked to end the camera Wi-Fi preparation in flight on [identifier] (the
+     * connection overlay's Cancel). It is still cancelled like any other attempt; only its
+     * summary then ends as `userCancelled` instead of `cancelled`. A request that finds no
+     * preparation in flight — the attempt is elsewhere, or already over — is dropped at once,
+     * so it can never colour a later preparation.
+     */
+    internal fun noteWifiPreparationCancelledByUser(identifier: String) {
+        wifiPreparations[identifier.uppercase()]?.userCancelled = true
+    }
+
     fun releaseWifiControls(identifier: String) = remoteControl.releaseWifiControls(identifier)
 
     /**

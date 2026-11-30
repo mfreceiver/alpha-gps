@@ -40,7 +40,11 @@ internal enum class WifiPrepareEnd {
     timeout,
     cancelled,
 
-    /** Cancelled while the caller held an explicit record that the user asked for it. */
+    /**
+     * Cancelled because the user asked for it: the connection overlay's Cancel, which the
+     * Wi-Fi controller records on the preparation before it cancels the attempt. Every other
+     * cancellation — Back, the background policy, a lost link, a shutdown — stays [cancelled].
+     */
     userCancelled,
 
     /** Any other failure. */

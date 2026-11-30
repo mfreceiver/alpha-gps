@@ -12,11 +12,17 @@ import com.sasch.cameragps.sharednew.bluetooth.transport.BlePeripheralTransport
 import com.sasch.cameragps.sharednew.bluetooth.transport.BleTransportEvent
 import com.sasch.cameragps.sharednew.database.devices.CameraDevice
 import com.sasch.cameragps.sharednew.database.devices.CameraDeviceDAO
+import com.sasch.cameragps.sharednew.remote.wifi.AutomaticWifiRemoteConnector
+import com.sasch.cameragps.sharednew.remote.wifi.CameraNetworkEvent
+import com.sasch.cameragps.sharednew.remote.wifi.CameraNetworkRequest
+import com.sasch.cameragps.sharednew.remote.wifi.WifiRemoteController
+import com.sasch.cameragps.sharednew.remote.wifi.WifiRemotePhase
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.test.TestCoroutineScheduler
@@ -444,6 +450,90 @@ class BleAttemptSummaryTest {
         assertEquals("skipped", refusedLine["mtuResult"])
         assertEquals("unknown", refusedLine["cachedMtu"])
         assertEquals(4, wifiLines().size)
+
+        // The handshake summary of the connection is unaffected by the preparations that followed it.
+        assertEquals(1, f.summaries().size)
+    }
+
+    @Test
+    fun onlyTheConnectionOverlaysCancelEndsAWifiPreparationAsUserCancelled() = runTest {
+        val f = Fixture(backgroundScope, testScheduler)
+        f.connect("A")
+        runCurrent()
+        assertTrue(f.session("A").isLocationReady)
+        /** The network request of every attempt; never answered, so an attempt with credentials waits for it. */
+        val request = object : CameraNetworkRequest<Unit> {
+            private val channel = Channel<CameraNetworkEvent<Unit>>(Channel.UNLIMITED)
+            override val events: Flow<CameraNetworkEvent<Unit>> = channel.receiveAsFlow()
+            override fun close() = Unit
+        }
+        // Wired as the Android shell wires it: the preparation and the user's Cancel both reach the orchestrator.
+        val controller = WifiRemoteController(
+            backgroundScope, f.orchestrator.registry, { _, _ -> error("the manual connector is not used") },
+            f.orchestrator::claimWifiControls, f.orchestrator::releaseWifiControls,
+            automaticConnector = AutomaticWifiRemoteConnector(
+                prepare = f.orchestrator::prepareCameraWifi,
+                request = { request },
+                openCamera = { _, _, _ -> error("the camera session is never opened") },
+            ),
+            onUserCancelRequested = f.orchestrator::noteWifiPreparationCancelledByUser,
+        )
+        fun preparations() = f.lines.filter { it.startsWith("Wi-Fi prepare summary ") }.map(::wifiFields)
+        val ssid = Sony.WIFI_SSID_UUID
+
+        /** The camera answers the SSID read a cancelled attempt left in flight, as a real link would; the lane is free again. */
+        fun answerOrphanedRead() {
+            f.transport.answerRead("A", ssid)
+            runCurrent()
+        }
+
+        // The overlay's Cancel while the camera's SSID is awaited.
+        f.transport.hold("A", ssid)
+        controller.connectAutomatically("A")
+        runCurrent()
+        assertEquals(WifiRemotePhase.PreparingCamera, f.session("A").wifiRemote.phase)
+        assertTrue(preparations().isEmpty())
+        controller.disconnectOnUserRequest("A")
+        runCurrent()
+        assertNull(controller.owner.value)
+        assertEquals("userCancelled", preparations().single()["end"])
+        assertEquals("ssid", preparations().single()["stage"])
+        answerOrphanedRead()
+
+        // Leaving the screen (Back) in the same situation, then the background policy.
+        controller.connectAutomatically("A")
+        runCurrent()
+        assertEquals(WifiRemotePhase.PreparingCamera, f.session("A").wifiRemote.phase)
+        controller.onRemoteScreenDisposed("A")
+        runCurrent()
+        answerOrphanedRead()
+        controller.connectAutomatically("A")
+        runCurrent()
+        assertEquals(WifiRemotePhase.PreparingCamera, f.session("A").wifiRemote.phase)
+        controller.onAppVisibilityChanged(false)
+        runCurrent()
+        controller.onAppVisibilityChanged(true)
+        assertEquals(listOf("userCancelled", "cancelled", "cancelled"), preparations().map { it["end"] })
+        answerOrphanedRead()
+
+        // A Cancel that finds no preparation in flight — the network approval is awaited — marks nothing, so the
+        // next preparation, ended by Back, is an ordinary cancellation.
+        f.transport.release("A", ssid)
+        controller.connectAutomatically("A")
+        runCurrent()
+        assertEquals(WifiRemotePhase.AwaitingNetworkApproval, f.session("A").wifiRemote.phase)
+        controller.disconnectOnUserRequest("A")
+        runCurrent()
+        assertNull(controller.owner.value)
+        f.transport.hold("A", ssid)
+        controller.connectAutomatically("A")
+        runCurrent()
+        controller.onRemoteScreenDisposed("A")
+        runCurrent()
+        assertEquals(
+            listOf("userCancelled", "cancelled", "cancelled", "ready", "cancelled"),
+            preparations().map { it["end"] },
+        )
 
         // The handshake summary of the connection is unaffected by the preparations that followed it.
         assertEquals(1, f.summaries().size)

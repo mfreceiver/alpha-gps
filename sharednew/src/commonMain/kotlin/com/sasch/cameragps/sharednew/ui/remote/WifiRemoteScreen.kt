@@ -765,9 +765,10 @@ fun WifiRemoteScreen(viewModel: WifiRemoteViewModel, onConnect: (String) -> Unit
                 frame = shownFrame,
                 networkPermissionMessage = networkPermissionMessage,
                 // Cancel ends the attempt and goes back to the device page; so does leaving a
-                // failure (entering again is the retry).
+                // failure (entering again is the retry). This button is the one way of leaving
+                // that is recorded as the user's own request.
                 onCancel = {
-                    controller.disconnect(id)
+                    controller.disconnectOnUserRequest(id)
                     onClose()
                 },
                 onDismiss = onClose,
