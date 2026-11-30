@@ -81,8 +81,12 @@ internal interface PairingPlatform {
     /** Asks the system to pair the target; false when it did not start. */
     fun createBond(): Boolean
 
-    /** Delivers the target's bond broadcasts to [onSignal] until the returned handle is called. */
-    fun registerSignalListener(onSignal: (PairingBondSignal) -> Unit): () -> Unit
+    /**
+     * Delivers the target's bond broadcasts to [onSignal] until the returned handle is called.
+     * Null when the platform could not listen: nothing is then read, started or waited for, and
+     * the request fails in a way the user can retry.
+     */
+    fun registerSignalListener(onSignal: (PairingBondSignal) -> Unit): (() -> Unit)?
 }
 
 internal fun interface PairingScheduler {
@@ -101,7 +105,8 @@ internal data class PairingOwner(val address: String, val attempt: Int)
  * pairing and when the wait runs out. A broadcast only prompts that read.
  *
  * - The listener is registered before the first read, so nothing that the first read or
- *   `createBond()` races is missed.
+ *   `createBond()` races is missed. A platform that cannot listen fails the request in a way the
+ *   user can retry; without the listener nothing is read, started or waited for.
  * - An unbonded camera only shows the confirmation. `createBond()` runs after the user asked for
  *   it and the bond was read again: bonded completes at once, bonding is observed, unbonded starts
  *   the pairing. A pairing found in flight is never started a second time.
@@ -146,7 +151,8 @@ internal class PairingAttempt(
     fun start() {
         if (started) return
         started = true
-        unregister = platform.registerSignalListener(::onSignal)
+        // Nothing is read, started or waited for without the listener.
+        if (!listen()) return
         read(initial = true)
     }
 
@@ -161,6 +167,8 @@ internal class PairingAttempt(
             PairingStage.Confirm, PairingStage.Failed, PairingStage.Incomplete -> {
                 stopDeadline()
                 seenBonding = false
+                // A request that failed because it could not listen tries the listener again first.
+                if (!listen()) return
                 read(initial = false)
             }
             else -> Unit
@@ -217,6 +225,20 @@ internal class PairingAttempt(
             }
             else -> block(state)
         }
+    }
+
+    /**
+     * Makes sure the bond broadcasts reach this request. False, and the request is a failure the
+     * user can retry, when the platform cannot listen: a pairing is never started and never
+     * waited for without the listener.
+     */
+    private fun listen(): Boolean {
+        if (unregister != null) return true
+        unregister = platform.registerSignalListener(::onSignal)
+        if (unregister != null) return true
+        logWaitEnded("failed", "no-listener")
+        setStage(PairingStage.Failed)
+        return false
     }
 
     private fun read(initial: Boolean) {

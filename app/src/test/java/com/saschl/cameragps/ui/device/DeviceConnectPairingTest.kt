@@ -32,7 +32,7 @@ class DeviceConnectPairingTest {
         val association = PairingAssociation(CAMERA, ASSOCIATION)
     }
 
-    /** The page of one camera: what its Connect button ends up doing. */
+    /** The page of one camera: what its Connect button and its Photo transfer entry end up doing. */
     private class Page(val address: String) {
         var enabled = false
         val connects = mutableListOf<String>()
@@ -41,6 +41,13 @@ class DeviceConnectPairingTest {
             enabled = true
             connects += address
         }
+
+        /**
+         * "Photo transfer" on a camera whose Bluetooth is not ready. It connects the way the
+         * Connect button of a paired camera does (the shared view model's own connect), on its
+         * own: it is not routed through the page's Connect gate.
+         */
+        fun photoTransfer() = connect()
     }
 
     /**
@@ -322,6 +329,34 @@ class DeviceConnectPairingTest {
             screen.pending,
         )
         assertTrue(screen.page.connects.isEmpty())
+    }
+
+    @Test
+    fun autoEntryAndThePhotoEntryNeverOpenAPairingRequest() {
+        // A single camera whose pairing is lost: its page opens by itself, and from the list.
+        // Neither way in asks anything of the gate.
+        val page = Page(CAMERA)
+        val screen = Screen(page, bond = PairingBondState.Unbonded)
+        assertTrue(screen.gate.owns(CAMERA))
+        assertNull(screen.pending)
+        assertEquals(0, screen.attempts)
+
+        // "Photo transfer" connects directly, like the Connect button of a paired camera (the
+        // shared view model's connect; see DevicePageTest). It never opens a pairing request: the
+        // missing bond is then reported on the page, where Connect repairs it.
+        page.photoTransfer()
+        assertEquals(listOf(CAMERA), page.connects)
+        assertTrue(page.enabled)
+        assertNull("the photo entry opens no pairing request", screen.pending)
+        assertEquals(0, screen.attempts)
+        assertTrue(screen.dao.events.isEmpty())
+
+        // Nothing else on the page does either: not a bond reported for a request nobody made,
+        // not a tap that belongs to another camera.
+        screen.gate.pairingBonded()
+        screen.gate.connectRequested(OTHER_CAMERA)
+        assertNull(screen.pending)
+        assertEquals(0, screen.attempts)
     }
 
     @Test

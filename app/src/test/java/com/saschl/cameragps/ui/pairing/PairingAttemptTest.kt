@@ -115,14 +115,72 @@ class PairingAttemptTest {
 
         assertEquals(listOf(PairingOutcome.Bonded), rig.outcomes)
         val events = rig.platform.events
+        val listened = events.indexOfFirst { it == "listen" }
+        // The listener is there before anything else: before the first read and before the pairing
+        // call, so nothing that the first read or createBond() races is missed.
+        assertEquals("the listener comes first: $events", 0, listened)
         assertTrue(
-            "the listener must be there before the first read and the pairing call: $events",
-            events.indexOfFirst { it == "listen" } in 0 until events.indexOfFirst { it == "createBond" },
+            "the listener must be there before the first read: $events",
+            listened < events.indexOfFirst { it.startsWith("read:") },
+        )
+        assertTrue(
+            "the listener must be there before the pairing call: $events",
+            listened < events.indexOfFirst { it == "createBond" },
+        )
+        assertEquals(
+            "first read, read at the confirm, read on the broadcast: $events",
+            listOf("read:Unbonded", "read:Unbonded", "read:Bonded"),
+            events.filter { it.startsWith("read:") },
         )
         // Consumed: nothing stays registered or armed.
         assertEquals(0, rig.platform.listenerCount)
         assertTrue(rig.scheduler.live.isEmpty())
         assertFalse(rig.attempt.isActive)
+    }
+
+    @Test
+    fun aRequestThatCannotListenFailsAndTriesTheListenerAgainOnRetry() {
+        val rig = Rig(PairingBondState.Unbonded)
+        rig.platform.listenFails = true
+        rig.attempt.start()
+
+        // A failure the user can retry. Nothing was read, started or waited for.
+        assertEquals(PairingStage.Failed, rig.attempt.stage)
+        assertEquals(listOf("listen-refused"), rig.platform.events)
+        assertEquals(0, rig.platform.createBondCalls)
+        assertTrue(rig.scheduler.live.isEmpty())
+        assertEquals(listOf("Pairing attempt #1 wait ended: failed (no-listener)"), rig.endings)
+        assertTrue(rig.outcomes.isEmpty())
+
+        // Still no listener: the retry fails the same way, and still reads nothing.
+        rig.attempt.confirm()
+        assertEquals(PairingStage.Failed, rig.attempt.stage)
+        assertEquals(listOf("listen-refused", "listen-refused"), rig.platform.events)
+        assertEquals(0, rig.platform.createBondCalls)
+        assertTrue(rig.scheduler.live.isEmpty())
+
+        // The platform can listen again: the retry registers it first, then reads, pairs and
+        // completes like any other request.
+        rig.platform.listenFails = false
+        rig.attempt.confirm()
+        assertEquals(PairingStage.Waiting, rig.attempt.stage)
+        assertEquals(
+            "the listener, then the read, then the pairing call: ${rig.platform.events}",
+            listOf("listen-refused", "listen-refused", "listen", "read:Unbonded", "createBond"),
+            rig.platform.events,
+        )
+        assertEquals(1, rig.platform.listenerCount)
+        rig.platform.becomes(PairingBondState.Bonded)
+        assertEquals(listOf(PairingOutcome.Bonded), rig.outcomes)
+        assertEquals(0, rig.platform.listenerCount)
+
+        // Leaving such a failure is the user's cancel, as from any other.
+        val left = Rig(PairingBondState.Unbonded)
+        left.platform.listenFails = true
+        left.attempt.start()
+        left.attempt.cancel()
+        assertEquals(listOf(PairingOutcome.Cancelled), left.outcomes)
+        assertEquals(listOf("Pairing attempt #1 wait ended: failed (no-listener)", "Pairing attempt #1 ended: cancelled (user)"), left.endings)
     }
 
     @Test

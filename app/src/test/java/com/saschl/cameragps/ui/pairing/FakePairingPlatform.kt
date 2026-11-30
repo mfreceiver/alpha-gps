@@ -15,6 +15,9 @@ internal class FakePairingPlatform(var bond: PairingBondState) : PairingPlatform
     /** Runs inside createBond(), before it returns: what the stack may do synchronously. */
     var onCreateBond: () -> Boolean = { true }
 
+    /** When set, the platform cannot listen, as when a receiver registration fails. */
+    var listenFails = false
+
     private val listeners = mutableListOf<(PairingBondSignal) -> Unit>()
 
     val listenerCount: Int get() = listeners.size
@@ -30,7 +33,11 @@ internal class FakePairingPlatform(var bond: PairingBondState) : PairingPlatform
         return onCreateBond()
     }
 
-    override fun registerSignalListener(onSignal: (PairingBondSignal) -> Unit): () -> Unit {
+    override fun registerSignalListener(onSignal: (PairingBondSignal) -> Unit): (() -> Unit)? {
+        if (listenFails) {
+            events += "listen-refused"
+            return null
+        }
         listeners += onSignal
         events += "listen"
         return {

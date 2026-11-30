@@ -96,7 +96,7 @@ private class AndroidPairingPlatform(
     }
 
     @SuppressLint("MissingPermission")
-    override fun registerSignalListener(onSignal: (PairingBondSignal) -> Unit): () -> Unit {
+    override fun registerSignalListener(onSignal: (PairingBondSignal) -> Unit): (() -> Unit)? {
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
                 if (intent?.action != BluetoothDevice.ACTION_BOND_STATE_CHANGED) return
@@ -126,9 +126,10 @@ private class AndroidPairingPlatform(
                 ContextCompat.RECEIVER_NOT_EXPORTED,
             )
         } catch (e: RuntimeException) {
-            // Without the listener the request still ends at its deadline; nothing is left hanging.
+            // Reported to the request as "no listener": it fails in a way the user can retry,
+            // instead of starting a pairing whose broadcasts nobody would hear.
             Timber.w(e, "Could not listen for the bond state")
-            return {}
+            return null
         }
         return {
             runCatching { context.unregisterReceiver(receiver) }
