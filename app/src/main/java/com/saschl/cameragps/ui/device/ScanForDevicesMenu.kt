@@ -56,7 +56,6 @@ import com.sasch.cameragps.sharednew.ui.theme.AlphaType
 import com.saschl.cameragps.service.AssociatedDeviceCompat
 import com.saschl.cameragps.ui.BluetoothWarningCard
 import com.saschl.cameragps.ui.LocationWarningCard
-import com.saschl.cameragps.ui.pairing.isDevicePaired
 import com.saschl.cameragps.utils.DeviceAssociationUtils
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -71,8 +70,11 @@ fun ScanForDevicesMenu(
     isBluetoothEnabled: Boolean,
     isLocationEnabled: Boolean,
     associatedDevices: List<AssociatedDeviceCompat>,
-    onSetPairingDevice: (AssociatedDeviceCompat) -> Unit,
-    onDeviceAssociated: (AssociatedDeviceCompat) -> Unit,
+    /**
+     * Every new association goes here, paired or not: the pairing flow reads the real bond and
+     * completes an already paired camera without asking.
+     */
+    onPairingRequested: (AssociatedDeviceCompat) -> Unit,
     onTroubleshootingClick: (GuideTopic?) -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
@@ -93,7 +95,7 @@ fun ScanForDevicesMenu(
                     val bluetoothManager = context.getSystemService<BluetoothManager>()
                     val adapter = bluetoothManager?.adapter
                     DeviceAssociationUtils.getAssociationResult(intent, adapter)?.let { device ->
-                        // Device association successful, now check if pairing is needed
+                        // A camera that is associated already is not paired a second time.
                         if (associatedDevices.any { existingDevice -> existingDevice.address == device.address }) {
                             Timber.i("Device ${device.name} already associated, skipping pairing")
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -106,13 +108,10 @@ fun ScanForDevicesMenu(
                             }
                             return@let
                         }
-                        if (!isDevicePaired(adapter, device.address)) {
-                            Timber.i("Device ${device.name} associated but not paired, initiating pairing")
-                            onSetPairingDevice(device)
-                        } else {
-                            Timber.i("Device ${device.name} already paired, completing association")
-                            onDeviceAssociated(device)
-                        }
+                        // Whether the camera is paired is decided by the pairing flow, from the
+                        // bond store at that moment; a list snapshot is not good enough for it.
+                        Timber.i("Device ${device.name} associated, handing it to the pairing flow")
+                        onPairingRequested(device)
                         issue = ScanIssue.None
                     }
                 }

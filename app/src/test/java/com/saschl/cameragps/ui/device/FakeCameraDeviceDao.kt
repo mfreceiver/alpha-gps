@@ -1,0 +1,74 @@
+package com.saschl.cameragps.ui.device
+
+import com.sasch.cameragps.sharednew.database.devices.CameraDevice
+import com.sasch.cameragps.sharednew.database.devices.CameraDeviceDAO
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+
+/**
+ * Only what the pairing handoff reads and writes. Every call is recorded in order, so a test can
+ * tell that the observation came after the save and that it came once.
+ */
+internal class FakeCameraDeviceDao : CameraDeviceDAO {
+    val table = mutableListOf<CameraDevice>()
+    val events = mutableListOf<String>()
+
+    /** Runs at the end of insertDevice(): what may change while a save is under way. */
+    var afterInsert: () -> Unit = {}
+
+    /** When set, a save waits here until the test lets it go. */
+    var insertGate: CompletableDeferred<Unit>? = null
+
+    private fun row(address: String): CameraDevice? = table.firstOrNull { it.mac == address.uppercase() }
+
+    override suspend fun getAllCameraDevices(): List<CameraDevice> = table.toList()
+
+    override fun observeAllDevices(): Flow<List<CameraDevice>> = MutableStateFlow(table.toList())
+
+    override suspend fun insertDevice(device: CameraDevice) {
+        events += "insert:${device.mac}"
+        // OnConflictStrategy.IGNORE: a row that is there keeps everything the user set on it.
+        if (row(device.mac) == null) table += device
+        insertGate?.await()
+        afterInsert()
+    }
+
+    override suspend fun setDeviceName(deviceId: String, name: String, isCustom: Boolean) {
+        events += "name:$deviceId"
+    }
+
+    override suspend fun getDeviceName(address: String): String? = row(address)?.deviceName
+
+    override suspend fun deleteDevice(device: CameraDevice) {
+        events += "delete:${device.mac}"
+        table.removeAll { it.mac == device.mac }
+    }
+
+    override suspend fun setDeviceEnabled(deviceId: String, enabled: Boolean) {
+        events += "enable:$deviceId=$enabled"
+    }
+
+    override suspend fun isDeviceAlwaysOnEnabled(address: String) = row(address)?.alwaysOnEnabled ?: false
+
+    override suspend fun setAlwaysOnEnabled(deviceId: String, enabled: Boolean) {
+        events += "alwaysOn:$deviceId=$enabled"
+    }
+
+    override suspend fun isDeviceEnabled(address: String) = row(address)?.deviceEnabled ?: false
+
+    override suspend fun findDeviceEnabled(address: String): Boolean? {
+        events += "findEnabled:$address"
+        return row(address)?.deviceEnabled
+    }
+
+    override suspend fun getAlwaysOnEnabledDeviceCount(): Int = table.count { it.alwaysOnEnabled }
+
+    override suspend fun getKeepActiveDeviceCount(): Int = table.count { it.alwaysOnEnabled && it.deviceEnabled }
+
+    override suspend fun getEnabledDeviceCount(): Int = table.count { it.deviceEnabled }
+
+    override suspend fun setRemoteControlEnabled(deviceId: String, enabled: Boolean): Int = 0
+
+    override suspend fun isRemoteControlEnabled(address: String) = false
+}

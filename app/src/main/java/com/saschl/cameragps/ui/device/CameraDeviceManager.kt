@@ -18,6 +18,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -57,9 +58,13 @@ import com.saschl.cameragps.service.LocationSenderService
 import com.saschl.cameragps.service.coordinator.DeviceRemovalCoordinator
 import com.saschl.cameragps.service.getAssociatedDevices
 import com.saschl.cameragps.ui.EnhancedLocationPermissionBox
+import com.saschl.cameragps.ui.pairing.PendingPairingRequest
+import com.saschl.cameragps.ui.pairing.PendingPairingRequestSaver
+import com.saschl.cameragps.ui.pairing.PairingManager
+import com.saschl.cameragps.ui.pairing.PairingRequestSource
 import com.saschl.cameragps.ui.pairing.startDevicePresenceObservation
 import com.sasch.cameragps.sharednew.ui.help.GuideTopic
-import kotlinx.coroutines.delay
+import com.saschl.cameragps.utils.PreferencesManager
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
@@ -103,6 +108,18 @@ fun CameraDeviceManager(
     // single-camera shortcut below does not bounce them straight back in.
     var autoOpenDismissed by rememberSaveable { mutableStateOf(false) }
 
+    // Pairing requests live here, above the list/detail switch: opening a camera's page (also the
+    // automatic one for a single camera) or recreating the screen must not swallow a request that
+    // is being waited for. What is saved is only the address, where it came from and its number;
+    // a restored request re-reads the association and the bond, it never starts a second pairing.
+    var pendingPairing by rememberSaveable(stateSaver = PendingPairingRequestSaver) {
+        mutableStateOf<PendingPairingRequest?>(null)
+    }
+    var pairingAttempts by rememberSaveable { mutableIntStateOf(0) }
+    // The camera the system picker just returned. It stands in for its request until the refreshed
+    // association list has it by address; from then on the list's entry is used.
+    var pickedCamera by remember { mutableStateOf<AssociatedDeviceCompat?>(null) }
+
     // With exactly one saved camera the list adds nothing: open its detail screen
     // directly (computed, not an effect, so the list never flashes first).
     val effectiveDeviceAddress = selectedDeviceAddress ?: if (SCREENSHOT_MODE) {
@@ -112,6 +129,12 @@ fun CameraDeviceManager(
     }
 
     val selectedDevice = associatedDevices.firstOrNull() { it.address == effectiveDeviceAddress }
+
+    val pendingRequest = pendingPairing
+    val pendingCamera = pendingRequest?.let { request ->
+        associatedDevices.firstOrNull { it.address.equals(request.address, ignoreCase = true) }
+            ?: pickedCamera?.takeIf { it.address.equals(request.address, ignoreCase = true) }
+    }
 
     var isBluetoothEnabled by remember {
         mutableStateOf(adapter?.isEnabled == true)
@@ -198,11 +221,53 @@ fun CameraDeviceManager(
             color = AlphaTheme.colors.textSecondary,
         )
     } else {
+        val refreshAssociations: () -> Unit = {
+            associatedDevices = deviceManager.getAssociatedDevices(adapter)
+        }
+
+        // A new association ends here: saving, enabling and observing the camera, or only refreshing
+        // the list when the user left its pairing.
+        val pairingHandoff = remember(deviceManager, adapter) {
+            AssociatedPairingHandoff(
+                devices = devicesDao,
+                appEnabled = { PreferencesManager.isAppEnabled(context) },
+                associationIdOf = { address ->
+                    deviceManager.getAssociatedDevices(adapter)
+                        .firstOrNull { it.address.equals(address, ignoreCase = true) }?.id
+                },
+                compareAssociationId = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU,
+                startObservation = { address, associationId ->
+                    startDevicePresenceObservation(deviceManager, address, associationId)
+                },
+                refreshAssociations = refreshAssociations,
+            )
+        }
+        val pairingRequests = remember(deviceManager, adapter) {
+            DevicePairingRequests(
+                current = { pendingPairing },
+                publish = { pendingPairing = it },
+                nextAttempt = {
+                    pairingAttempts += 1
+                    pairingAttempts
+                },
+                newAssociation = pairingHandoff,
+            )
+        }
+
+        // A request only outlives its owner while the camera it waits for is still associated.
+        LaunchedEffect(pendingRequest, pendingCamera?.address) {
+            val request = pendingRequest ?: return@LaunchedEffect
+            if (pendingCamera == null) pairingRequests.cameraGone(request)
+        }
+
         // Shared by the detail screen's Remove button and the list's swipe-to-delete
         val disassociateDevice: (AssociatedDeviceCompat) -> Unit = { device ->
             associatedDevices.find { ass -> ass.address == device.address }
                 ?.let { foundDevice ->
                     Timber.i("Disassociating device: ${foundDevice.name} (${foundDevice.address})")
+                    // A pairing waited for on this camera ends with the camera.
+                    pairingRequests.cameraRemoved(foundDevice.address)
+                    if (pickedCamera.addressMatches(foundDevice.address)) pickedCamera = null
                     scope.launch {
 
                         AppServices.from(context).wifiRemote.closeAndJoin(foundDevice.address)
@@ -259,22 +324,10 @@ fun CameraDeviceManager(
                         isBluetoothEnabled = isBluetoothEnabled,
                         isLocationEnabled = isLocationEnabled,
                         associatedDevices = associatedDevices,
-                        onDeviceAssociated = {
+                        onPairingRequested = { camera ->
                             if (!SCREENSHOT_MODE) {
-                                scope.launch {
-                                    devicesDao.insertDevice(
-                                        CameraDevice(
-                                            deviceName = it.name,
-                                            mac = it.address.uppercase(),
-                                            alwaysOnEnabled = false,
-                                            deviceEnabled = true,
-                                        )
-                                    )
-                                    delay(1000) // give the system a short time to breathe
-                                    startDevicePresenceObservation(deviceManager, it)
-                                    // Refresh the devices list to update pairing state
-                                    associatedDevices = deviceManager.getAssociatedDevices(adapter)
-                                }
+                                pickedCamera = camera
+                                pairingRequests.request(camera.address)
                             }
                         },
                         onConnect = { device ->
@@ -305,6 +358,29 @@ fun CameraDeviceManager(
                             )
                         }
                     }
+            }
+        }
+
+        // The pairing dialog. It belongs to this screen, not to the list or the page behind it, so
+        // neither the automatic step into a single camera's page nor a recreated screen swallows it.
+        pendingRequest?.let { request ->
+            pendingCamera?.let { camera ->
+                PairingManager(
+                    request = request,
+                    deviceName = camera.name,
+                    onBonded = {
+                        pairingRequests.bonded(
+                            request = request,
+                            camera = AssociatedPairingTarget(camera.address, camera.name, camera.id),
+                        )
+                    },
+                    onClosed = {
+                        pairingRequests.closed(request)
+                        if (pickedCamera.addressMatches(request.address)) pickedCamera = null
+                    },
+                    // A request blocked on Bluetooth being off reads again once it is back.
+                    surroundingsChanged = isBluetoothEnabled,
+                )
             }
         }
 
@@ -351,3 +427,7 @@ fun CameraDeviceManager(
             }
     }
 }
+
+/** Whether [this] is the camera with [address]; false for no camera. */
+private fun AssociatedDeviceCompat?.addressMatches(address: String): Boolean =
+    this?.address?.equals(address, ignoreCase = true) == true

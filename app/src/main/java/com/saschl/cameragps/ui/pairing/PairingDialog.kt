@@ -1,5 +1,9 @@
 package com.saschl.cameragps.ui.pairing
 
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -10,25 +14,37 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import cameragps.sharednew.generated.resources.Res
 import cameragps.sharednew.generated.resources._1_turn_on_your_camera
 import cameragps.sharednew.generated.resources._2_go_to_camera_settings_and_enable_bluetooth_pairing_mode
 import cameragps.sharednew.generated.resources._3_make_sure_the_camera_is_discoverable
+import cameragps.sharednew.generated.resources.app_settings
+import cameragps.sharednew.generated.resources.bluetooth_connect_permanently_denied
+import cameragps.sharednew.generated.resources.bluetooth_connect_required_title
+import cameragps.sharednew.generated.resources.bluetooth_disabled_title
 import cameragps.sharednew.generated.resources.camera_pairing_required_title
 import cameragps.sharednew.generated.resources.cancel
 import cameragps.sharednew.generated.resources.continue_label
+import cameragps.sharednew.generated.resources.dialog_ok
 import cameragps.sharednew.generated.resources.done
 import cameragps.sharednew.generated.resources.failed_to_pair_with_device
 import cameragps.sharednew.generated.resources.once_your_camera_is_ready_tap_continue_to_start_pairing
+import cameragps.sharednew.generated.resources.open_bluetooth_settings
+import cameragps.sharednew.generated.resources.pairing_bluetooth_off_message
 import cameragps.sharednew.generated.resources.pairing_camera_title
 import cameragps.sharednew.generated.resources.pairing_complete_title
+import cameragps.sharednew.generated.resources.pairing_connect_manually
 import cameragps.sharednew.generated.resources.pairing_failed_hint_camera_pairing
 import cameragps.sharednew.generated.resources.pairing_failed_hint_intro
 import cameragps.sharednew.generated.resources.pairing_failed_hint_pairing_mode
 import cameragps.sharednew.generated.resources.pairing_failed_hint_phone_pairing
 import cameragps.sharednew.generated.resources.pairing_failed_title
+import cameragps.sharednew.generated.resources.pairing_incomplete_message
+import cameragps.sharednew.generated.resources.pairing_incomplete_title
+import cameragps.sharednew.generated.resources.pairing_target_unavailable
 import cameragps.sharednew.generated.resources.pairing_with_device_please_wait
 import cameragps.sharednew.generated.resources.successfully_paired_with_device
 import cameragps.sharednew.generated.resources.to_pair_with_your_camera_please
@@ -41,44 +57,100 @@ import com.sasch.cameragps.sharednew.ui.theme.AlphaTheme
 import com.sasch.cameragps.sharednew.ui.theme.AlphaType
 import org.jetbrains.compose.resources.stringResource
 
+/** The views of the pairing dialog. */
+internal enum class PairingView {
+    Confirm,
+    Waiting,
+    Failed,
+    Incomplete,
+    BluetoothOff,
+    PermissionMissing,
+    Unavailable,
+    Succeeded,
+    ConnectManually,
+}
+
+/** The view for a stage and, once the bond is confirmed, for the host's part. Null: no dialog. */
+internal fun pairingView(stage: PairingStage, handoff: PairingHandoff?): PairingView? = when (handoff) {
+    PairingHandoff.Running -> PairingView.Waiting
+    is PairingHandoff.Done -> when (handoff.result) {
+        PairingHandoffResult.Completed -> PairingView.Succeeded
+        PairingHandoffResult.ConnectManually -> PairingView.ConnectManually
+    }
+    null -> when (stage) {
+        PairingStage.Confirm -> PairingView.Confirm
+        PairingStage.Waiting -> PairingView.Waiting
+        PairingStage.Failed -> PairingView.Failed
+        PairingStage.Incomplete -> PairingView.Incomplete
+        PairingStage.BluetoothOff -> PairingView.BluetoothOff
+        PairingStage.PermissionMissing -> PairingView.PermissionMissing
+        PairingStage.Unavailable -> PairingView.Unavailable
+        PairingStage.Reading, PairingStage.Bonded, PairingStage.Cancelled -> null
+    }
+}
+
+/**
+ * The one pairing dialog, an in-page overlay for every step of a request.
+ *
+ * - [onConfirm]: Continue on the confirmation, Try again after a failed or incomplete wait.
+ * - [onCancel]: leaving the request. Allowed while waiting too: it only ends the local wait, the
+ *   system's own pairing is not cancelled. Null once the bond is confirmed and only the host's
+ *   part is still running: there is nothing left to leave.
+ * - [onClose]: Done on a result.
+ */
 @Composable
-fun PairingConfirmationDialogWithLoading(
+internal fun PairingDialog(
     deviceName: String,
-    isPairing: Boolean,
-    pairingResult: PairingResult?,
+    view: PairingView,
     onConfirm: () -> Unit,
-    onDismiss: () -> Unit,
-    onRetry: () -> Unit,
+    onCancel: (() -> Unit)?,
+    onClose: () -> Unit,
 ) {
-    val title = when {
-        isPairing -> stringResource(Res.string.pairing_camera_title)
-        pairingResult == PairingResult.SUCCESS -> stringResource(Res.string.pairing_complete_title)
-        pairingResult == PairingResult.FAILED -> stringResource(Res.string.pairing_failed_title)
-        else -> stringResource(Res.string.camera_pairing_required_title)
+    val context = LocalContext.current
+    val title = when (view) {
+        PairingView.Confirm -> stringResource(Res.string.camera_pairing_required_title)
+        PairingView.Waiting -> stringResource(Res.string.pairing_camera_title)
+        PairingView.Failed, PairingView.Unavailable -> stringResource(Res.string.pairing_failed_title)
+        PairingView.Incomplete -> stringResource(Res.string.pairing_incomplete_title)
+        PairingView.BluetoothOff -> stringResource(Res.string.bluetooth_disabled_title)
+        PairingView.PermissionMissing -> stringResource(Res.string.bluetooth_connect_required_title)
+        PairingView.Succeeded, PairingView.ConnectManually -> stringResource(Res.string.pairing_complete_title)
     }
-    val confirm = when {
-        isPairing -> null // No buttons during pairing
-        pairingResult == PairingResult.SUCCESS -> DialogAction(stringResource(Res.string.done), onDismiss)
-        pairingResult == PairingResult.FAILED -> DialogAction(stringResource(Res.string.try_again), onRetry)
-        else -> DialogAction(stringResource(Res.string.continue_label), onConfirm)
+    val done = view == PairingView.Succeeded || view == PairingView.ConnectManually
+    val confirm = when (view) {
+        PairingView.Confirm -> DialogAction(stringResource(Res.string.continue_label), onConfirm)
+        PairingView.Failed, PairingView.Incomplete -> DialogAction(stringResource(Res.string.try_again), onConfirm)
+        // Nothing to pair until the user changed something outside the app; the request reads
+        // again on its own when the user comes back.
+        PairingView.BluetoothOff -> DialogAction(stringResource(Res.string.open_bluetooth_settings), onClick = {
+            context.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
+        })
+        PairingView.PermissionMissing -> DialogAction(stringResource(Res.string.app_settings), onClick = {
+            openAppSettings(context)
+        })
+        // Nothing to pair here: closing is the way back to the camera page.
+        PairingView.Unavailable -> DialogAction(stringResource(Res.string.dialog_ok), onClick = onCancel ?: onClose)
+        PairingView.Succeeded, PairingView.ConnectManually -> DialogAction(stringResource(Res.string.done), onClose)
+        PairingView.Waiting -> null
     }
-    val dismiss = if (!isPairing && pairingResult != PairingResult.SUCCESS) {
-        DialogAction(stringResource(Res.string.cancel), onDismiss)
+    // While the request is still the user's to leave there is a Cancel; a result only has Done.
+    val dismiss = if (onCancel != null && !done) {
+        DialogAction(stringResource(Res.string.cancel), onCancel)
     } else {
         null
     }
     CapsuleDialog(
-        onDismissRequest = if (isPairing) { {} } else onDismiss, // Prevent dismissal during pairing
+        onDismissRequest = { if (done) onClose() else onCancel?.invoke() },
         title = title,
         confirm = confirm,
         dismiss = dismiss,
-        dismissOnBack = !isPairing,
-        dismissOnScrimClick = !isPairing,
+        // A stray tap on the scrim must not end a running pairing; Back still may.
+        dismissOnBack = done || onCancel != null,
+        dismissOnScrimClick = view != PairingView.Waiting,
     ) {
         val colors = AlphaTheme.colors
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { when {
-            isPairing -> {
-                // Show loading state
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { when (view) {
+            PairingView.Waiting -> {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.Center,
@@ -100,8 +172,7 @@ fun PairingConfirmationDialogWithLoading(
                 }
             }
 
-            pairingResult == PairingResult.SUCCESS -> {
-                // Show success state
+            PairingView.Succeeded -> {
                 PairingText(
                     stringResource(Res.string.successfully_paired_with_device, deviceName),
                     color = colors.success,
@@ -110,8 +181,15 @@ fun PairingConfirmationDialogWithLoading(
                 )
             }
 
-            pairingResult == PairingResult.FAILED -> {
-                // Show failure state with camera-side troubleshooting steps (the dialog scrolls)
+            PairingView.ConnectManually -> {
+                PairingText(
+                    stringResource(Res.string.pairing_connect_manually, deviceName),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+
+            PairingView.Failed -> {
+                // Camera-side troubleshooting steps (the dialog scrolls)
                 PairingText(
                     stringResource(Res.string.failed_to_pair_with_device, deviceName),
                     color = colors.danger,
@@ -123,8 +201,23 @@ fun PairingConfirmationDialogWithLoading(
                 PairingText(stringResource(Res.string.pairing_failed_hint_phone_pairing), secondary = true)
             }
 
-            else -> {
-                // Show initial instructions
+            PairingView.Incomplete -> {
+                PairingText(stringResource(Res.string.pairing_incomplete_message, deviceName))
+            }
+
+            PairingView.BluetoothOff -> {
+                PairingText(stringResource(Res.string.pairing_bluetooth_off_message))
+            }
+
+            PairingView.PermissionMissing -> {
+                PairingText(stringResource(Res.string.bluetooth_connect_permanently_denied))
+            }
+
+            PairingView.Unavailable -> {
+                PairingText(stringResource(Res.string.pairing_target_unavailable))
+            }
+
+            PairingView.Confirm -> {
                 PairingText(stringResource(Res.string.to_pair_with_your_camera_please, deviceName))
                 PairingText(stringResource(Res.string._1_turn_on_your_camera))
                 PairingText(stringResource(Res.string._2_go_to_camera_settings_and_enable_bluetooth_pairing_mode))
@@ -136,6 +229,14 @@ fun PairingConfirmationDialogWithLoading(
             }
         } }
     }
+}
+
+/** The app's page in the system settings, where the Nearby devices permission is granted. */
+private fun openAppSettings(context: Context) {
+    val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+        data = Uri.fromParts("package", context.packageName, null)
+    }
+    context.startActivity(intent)
 }
 
 @Composable

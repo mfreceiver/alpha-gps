@@ -17,10 +17,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -47,10 +43,8 @@ import com.sasch.cameragps.sharednew.ui.theme.AlphaType
 import com.saschl.cameragps.service.AssociatedDeviceCompat
 import com.saschl.cameragps.ui.AssociatedDevicesList
 import com.saschl.cameragps.ui.getPermissionDescription
-import com.saschl.cameragps.ui.pairing.PairingManager
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
-import timber.log.Timber
 
 @OptIn(ExperimentalMaterial3Api::class)
 @SuppressLint("MissingPermission")
@@ -60,15 +54,17 @@ fun DevicesScreen(
     isBluetoothEnabled: Boolean,
     isLocationEnabled: Boolean,
     associatedDevices: List<AssociatedDeviceCompat>,
-    onDeviceAssociated: (AssociatedDeviceCompat) -> Unit,
+    /**
+     * A camera the system picker just associated. The host owns its pairing, so the request
+     * survives leaving this list (e.g. when a single camera opens its page directly).
+     */
+    onPairingRequested: (AssociatedDeviceCompat) -> Unit,
     onConnect: (AssociatedDeviceCompat) -> Unit,
     onDisassociate: (AssociatedDeviceCompat) -> Unit,
     onSettingsClick: () -> Unit = {},
     onTroubleshootingClick: (GuideTopic?) -> Unit = {},
 ) {
     val context = LocalContext.current
-    // State for managing pairing after association
-    var pendingPairingDevice by remember { mutableStateOf<AssociatedDeviceCompat?>(null) }
 
     val requiredPermissions = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
         listOf(
@@ -130,8 +126,7 @@ fun DevicesScreen(
                     isBluetoothEnabled,
                     isLocationEnabled,
                     associatedDevices,
-                    onSetPairingDevice = { device -> pendingPairingDevice = device },
-                    onDeviceAssociated = onDeviceAssociated,
+                    onPairingRequested = onPairingRequested,
                     onTroubleshootingClick = onTroubleshootingClick
                 )
             },
@@ -142,25 +137,6 @@ fun DevicesScreen(
                 onConnect = onConnect,
                 onDisassociate = onDisassociate,
                 onOpenTroubleshooting = { onTroubleshootingClick(null) },
-            )
-        }
-
-        // Handle pairing for newly associated device
-        pendingPairingDevice?.let { device ->
-            PairingManager(
-                device = device,
-                deviceManager = deviceManager,
-                onPairingComplete = {
-                    Timber.i("Pairing completed for newly associated device ${device.name}")
-                    onDeviceAssociated(device)
-                    pendingPairingDevice = null
-                },
-                onPairingCancelled = {
-                    Timber.i("Pairing cancelled for newly associated device ${device.name}")
-                    // Still add the device even if pairing was cancelled
-                    onDeviceAssociated(device)
-                    pendingPairingDevice = null
-                }
             )
         }
     }

@@ -2,7 +2,6 @@ package com.saschl.cameragps.ui.pairing
 
 import android.Manifest
 import android.annotation.SuppressLint
-import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
 import android.companion.CompanionDeviceManager
@@ -11,11 +10,14 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.os.Build
 import androidx.annotation.RequiresPermission
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -23,250 +25,314 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
+import androidx.core.content.IntentCompat
 import androidx.core.content.getSystemService
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.saschl.cameragps.service.AssociatedDeviceCompat
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import timber.log.Timber
-import java.util.Locale
-
-@RequiresPermission(Manifest.permission.BLUETOOTH_CONNECT)
-fun isDevicePaired(adapter: BluetoothAdapter?, deviceAddress: String): Boolean {
-    
-    // To avoid weird state if bluetooth is disabled
-    if (adapter?.isEnabled != true) return true
-
-    return adapter.bondedDevices?.any {
-        it.address == deviceAddress.uppercase(Locale.getDefault())
-    } ?: false
-
-}
-
-@RequiresPermission(allOf = [Manifest.permission.BLUETOOTH_CONNECT])
-fun initiateBluetoothPairing(device: BluetoothDevice): Boolean {
-    return try {
-        @Suppress("MissingPermission") // Permission is checked by caller
-        device.createBond()
-    } catch (e: SecurityException) {
-        Timber.e(e, "Failed to initiate pairing due to security exception")
-        false
-    } catch (e: Exception) {
-        Timber.e(e, "Failed to initiate pairing")
-        false
-    }
-}
-
-@RequiresPermission(Manifest.permission.BLUETOOTH_CONNECT)
-@Composable
-fun BondingStateListener(
-    device: BluetoothDevice,
-    onBondingSuccess: () -> Unit,
-    onBondingFailed: () -> Unit
-) {
-    val context = LocalContext.current
-    val currentOnBondingSuccess by rememberUpdatedState(onBondingSuccess)
-    val currentOnBondingFailed by rememberUpdatedState(onBondingFailed)
-
-    DisposableEffect(device) {
-        val bondingReceiver = object : BroadcastReceiver() {
-            override fun onReceive(context: Context?, intent: Intent?) {
-                when (intent?.action) {
-                    BluetoothDevice.ACTION_BOND_STATE_CHANGED -> {
-                        val bondState = intent.getIntExtra(
-                            BluetoothDevice.EXTRA_BOND_STATE,
-                            BluetoothDevice.BOND_NONE
-                        )
-                        val bondedDevice =
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                intent.getParcelableExtra(
-                                    BluetoothDevice.EXTRA_DEVICE,
-                                    BluetoothDevice::class.java
-                                )
-                            } else {
-                                @Suppress("DEPRECATION")
-                                intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE)
-                            }
-
-                        if (bondedDevice?.address == device.address) {
-                            when (bondState) {
-                                BluetoothDevice.BOND_BONDED -> {
-                                    currentOnBondingSuccess()
-                                }
-
-                                BluetoothDevice.BOND_NONE -> {
-                                    currentOnBondingFailed()
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        val filter = IntentFilter(BluetoothDevice.ACTION_BOND_STATE_CHANGED)
-        context.registerReceiver(bondingReceiver, filter)
-
-        onDispose {
-            context.unregisterReceiver(bondingReceiver)
-        }
-    }
-}
-
-// =============================================================================
-// High-Level Pairing Manager
-// =============================================================================
 
 /**
- * A centralized pairing manager that handles the complete pairing flow for devices.
- * This component manages pairing dialogs, state transitions, and device presence observation.
+ * The real bond state of [address] right now: the permission, the adapter, Bluetooth power, then
+ * the bond itself. It is the only thing a decision is ever made on. A list may show a snapshot of
+ * it; a camera that was paired stays paired only until someone removes the pairing.
  */
-@RequiresPermission(Manifest.permission.BLUETOOTH_CONNECT)
+@SuppressLint("MissingPermission") // the permission is the first thing this reads
+internal fun readBondState(context: Context, address: String): PairingBondState {
+    if (ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) !=
+        PackageManager.PERMISSION_GRANTED
+    ) {
+        return PairingBondState.PermissionMissing
+    }
+    val adapter = context.getSystemService<BluetoothManager>()?.adapter
+        ?: return PairingBondState.Unavailable
+    if (!adapter.isEnabled) return PairingBondState.BluetoothOff
+    return try {
+        when (adapter.getRemoteDevice(address).bondState) {
+            BluetoothDevice.BOND_BONDED -> PairingBondState.Bonded
+            BluetoothDevice.BOND_BONDING -> PairingBondState.Bonding
+            else -> PairingBondState.Unbonded
+        }
+    } catch (e: SecurityException) {
+        // Revoked between the check above and the call.
+        PairingBondState.PermissionMissing
+    } catch (e: IllegalArgumentException) {
+        // Not a Bluetooth address.
+        PairingBondState.Unavailable
+    }
+}
+
+/** The bond reads, the pairing call and the bond broadcasts of one address, as Android has them. */
+private class AndroidPairingPlatform(
+    private val context: Context,
+    private val address: String,
+) : PairingPlatform {
+    override fun readBondState(): PairingBondState = readBondState(context, address)
+
+    // The permission is read by readBondState() first; a revocation under the call is caught there.
+    @SuppressLint("MissingPermission")
+    override fun createBond(): Boolean {
+        val adapter = context.getSystemService<BluetoothManager>()?.adapter ?: return false
+        if (!adapter.isEnabled) return false
+        val device = try {
+            adapter.getRemoteDevice(address)
+        } catch (e: IllegalArgumentException) {
+            return false
+        }
+        return try {
+            device.createBond()
+        } catch (e: SecurityException) {
+            Timber.w(e, "The Bluetooth permission went away before the pairing could start")
+            false
+        } catch (e: Exception) {
+            Timber.w(e, "The system did not start the pairing")
+            false
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    override fun registerSignalListener(onSignal: (PairingBondSignal) -> Unit): () -> Unit {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                if (intent?.action != BluetoothDevice.ACTION_BOND_STATE_CHANGED) return
+                val address = try {
+                    IntentCompat.getParcelableExtra(intent, BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
+                        ?.address.orEmpty()
+                } catch (e: SecurityException) {
+                    Timber.w(e, "A bond broadcast arrived without the Bluetooth permission")
+                    return
+                }
+                onSignal(
+                    PairingBondSignal(
+                        address = address,
+                        state = intent.bondBroadcast(BluetoothDevice.EXTRA_BOND_STATE),
+                        previous = intent.bondBroadcast(BluetoothDevice.EXTRA_PREVIOUS_BOND_STATE),
+                    ),
+                )
+            }
+        }
+        try {
+            // Only the system sends this broadcast. The bond store, not the broadcast, decides
+            // anything, so a broadcast that is not about this camera changes nothing either.
+            ContextCompat.registerReceiver(
+                context,
+                receiver,
+                IntentFilter(BluetoothDevice.ACTION_BOND_STATE_CHANGED),
+                ContextCompat.RECEIVER_NOT_EXPORTED,
+            )
+        } catch (e: RuntimeException) {
+            // Without the listener the request still ends at its deadline; nothing is left hanging.
+            Timber.w(e, "Could not listen for the bond state")
+            return {}
+        }
+        return {
+            runCatching { context.unregisterReceiver(receiver) }
+                .onFailure { Timber.w(it, "Could not unregister the bond state receiver") }
+        }
+    }
+
+    private fun Intent.bondBroadcast(extra: String): PairingBondBroadcast =
+        when (getIntExtra(extra, Int.MIN_VALUE)) {
+            BluetoothDevice.BOND_NONE -> PairingBondBroadcast.None
+            BluetoothDevice.BOND_BONDING -> PairingBondBroadcast.Bonding
+            BluetoothDevice.BOND_BONDED -> PairingBondBroadcast.Bonded
+            else -> PairingBondBroadcast.Other
+        }
+}
+
+/** Deadlines run on the composition's own scope: leaving the composition cancels them with it. */
+private class CompositionPairingScheduler(private val scope: CoroutineScope) : PairingScheduler {
+    override fun schedule(delayMillis: Long, block: () -> Unit): () -> Unit {
+        val job = scope.launch {
+            delay(delayMillis)
+            block()
+        }
+        return { job.cancel() }
+    }
+}
+
+/** What the host did once the bond of a request was confirmed. */
+internal sealed interface PairingHandoff {
+    /** The host is still working; the dialog keeps waiting. */
+    data object Running : PairingHandoff
+
+    data class Done(val result: PairingHandoffResult) : PairingHandoff
+}
+
+@Stable
+private class PairingDialogState {
+    var stage by mutableStateOf<PairingStage>(PairingStage.Reading)
+        private set
+    var handoff by mutableStateOf<PairingHandoff?>(null)
+        private set
+
+    /** A step of this request has been shown; a camera that was already paired keeps this false. */
+    var shown by mutableStateOf(false)
+        private set
+
+    fun onStage(stage: PairingStage) {
+        this.stage = stage
+        if (stage.isDialogStage) shown = true
+    }
+
+    /** The bond is confirmed and the host takes over. */
+    fun handingOver() {
+        handoff = PairingHandoff.Running
+    }
+
+    /** The host finished its part. */
+    fun handedOver(result: PairingHandoffResult) {
+        handoff = PairingHandoff.Done(result)
+    }
+}
+
+/**
+ * Runs one pairing [request] for the camera called [deviceName] and shows its dialog as an in-page
+ * overlay.
+ *
+ * The request is owned by this composition: a new owner starts a new attempt, and leaving the
+ * composition retires the attempt (listener gone, deadline cancelled, nothing reported). The
+ * attempt is started by an effect of the composition itself; the bond check is never handed to
+ * another scope.
+ *
+ * - [onBonded] is the success exit. It runs once per request, after the bond store confirmed the
+ *   bond for this address; the dialog keeps waiting until it returns.
+ * - [onClosed] is the cancel exit: the user left the request, or closed its result. A camera that
+ *   was already paired asks nothing of the user, so nothing is shown and nothing stays open.
+ *
+ * A request that was already taken when this composition found it (restored after a process
+ * death) is never handed over again: only a result the user still has to act on is shown.
+ *
+ * A request that could do nothing (Bluetooth off, permission missing) reads the bond again when the
+ * user comes back to the app and whenever [surroundingsChanged] changes (the host passes its
+ * Bluetooth state): that is how the user gets on after fixing it. Like the first read, it only
+ * asks for a confirmation and never starts a pairing by itself.
+ */
 @Composable
-fun PairingManager(
-    device: AssociatedDeviceCompat,
-    deviceManager: CompanionDeviceManager,
-    onPairingComplete: () -> Unit = {},
-    onPairingCancelled: () -> Unit = {}
+internal fun PairingManager(
+    request: PendingPairingRequest,
+    deviceName: String,
+    onBonded: suspend () -> PairingHandoffResult,
+    onClosed: () -> Unit,
+    /** A different value means something outside the request changed, e.g. Bluetooth came back. */
+    surroundingsChanged: Any? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val owner = request.owner
+    val currentOnBonded by rememberUpdatedState(onBonded)
+    val currentOnClosed by rememberUpdatedState(onClosed)
 
-    var pairingDialogState by remember(device) {
-        mutableStateOf(PairingDialogState.Hidden)
-    }
-
-    // Check if pairing is needed when device changes
-    LaunchedEffect(device) {
-        scope.launch {
-            val bluetoothManager = context.getSystemService<BluetoothManager>()
-            val adapter = bluetoothManager?.adapter
-            val bluetoothDevice = device.device ?: adapter?.getRemoteDevice(device.address)
-
-            if (bluetoothDevice != null && !isDevicePaired(adapter, device.address)) {
-                Timber.i("Device ${device.name} not paired, showing pairing confirmation dialog")
-                pairingDialogState = PairingDialogState(device = device, isVisible = true)
-            } else if (isDevicePaired(adapter, device.address)) {
-                Timber.i("Device ${device.name} is already paired")
-                //startDevicePresenceObservation(deviceManager, device)
-                onPairingComplete()
+    val state = remember(owner) {
+        PairingDialogState().also { dialog ->
+            if (request.consumed) {
+                dialog.handedOver(request.result ?: PairingHandoffResult.ConnectManually)
             }
         }
     }
-
-    // Show pairing dialog when needed
-    if (pairingDialogState.isVisible && pairingDialogState.device != null) {
-        PairingConfirmationDialogWithLoading(
-            deviceName = pairingDialogState.device!!.name,
-            isPairing = pairingDialogState.isPairing,
-            pairingResult = pairingDialogState.pairingResult,
-            onConfirm = {
-                handlePairingConfirmation(
-                    context = context,
-                    device = device,
-                    currentState = pairingDialogState,
-                    onStateUpdate = { pairingDialogState = it }
-                )
-            },
-            onDismiss = {
-                Timber.i("User cancelled pairing for ${device.name}")
-                pairingDialogState = PairingDialogState.Hidden
-                onPairingCancelled()
-            },
-            onRetry = {
-                pairingDialogState = pairingDialogState.copy(
-                    isPairing = false,
-                    pairingResult = null
-                )
-            }
-        )
-    }
-
-    // Listen for bonding state changes
-    if (pairingDialogState.isPairing && pairingDialogState.device != null) {
-        val bluetoothManager = context.getSystemService<BluetoothManager>()
-        val adapter = bluetoothManager?.adapter
-        val bluetoothDevice = pairingDialogState.device!!.device ?: adapter?.getRemoteDevice(
-            pairingDialogState.device!!.address
-        )
-
-        if (bluetoothDevice != null) {
-            BondingStateListener(
-                device = bluetoothDevice,
-                onBondingSuccess = {
-                    Timber.i("Pairing successful for ${device.name}")
-                    pairingDialogState = pairingDialogState.copy(
-                        isPairing = false,
-                        pairingResult = PairingResult.SUCCESS
-                    )
-
-                    scope.launch {
-                        onPairingComplete()
+    val attempt = remember(owner) {
+        PairingAttempt(
+            owner = owner,
+            platform = AndroidPairingPlatform(context.applicationContext, owner.address),
+            scheduler = CompositionPairingScheduler(scope),
+            onStageChanged = state::onStage,
+            onFinished = { outcome ->
+                when (outcome) {
+                    PairingOutcome.Bonded -> {
+                        state.handingOver()
+                        // The host's part runs in the composition's scope: it ends with the request.
+                        scope.launch {
+                            val result = try {
+                                currentOnBonded()
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                // The camera is paired; only the host's part failed. End the wait and
+                                // point at Connect instead of leaving the dialog spinning.
+                                Timber.e(e, "Pairing handoff failed")
+                                PairingHandoffResult.ConnectManually
+                            }
+                            state.handedOver(result)
+                        }
                     }
-                },
-                onBondingFailed = {
-                    Timber.w("Pairing failed for ${device.name}")
-                    pairingDialogState = pairingDialogState.copy(
-                        isPairing = false,
-                        pairingResult = PairingResult.FAILED
-                    )
+
+                    PairingOutcome.Cancelled -> currentOnClosed()
                 }
-            )
-        }
-    }
-}
-
-/**
- * Handles the pairing confirmation logic
- */
-@SuppressLint("MissingPermission")
-private fun handlePairingConfirmation(
-    context: Context,
-    device: AssociatedDeviceCompat,
-    currentState: PairingDialogState,
-    onStateUpdate: (PairingDialogState) -> Unit
-) {
-    onStateUpdate(currentState.copy(isPairing = true))
-
-    val bluetoothManager = context.getSystemService<BluetoothManager>()
-    val adapter = bluetoothManager?.adapter
-    val bluetoothDevice = device.device ?: adapter?.getRemoteDevice(device.address)
-
-    if (bluetoothDevice != null) {
-        Timber.i("User confirmed pairing for ${device.name}, initiating pairing")
-        val pairingResult = initiateBluetoothPairing(bluetoothDevice)
-        if (!pairingResult) {
-            Timber.w("Failed to initiate pairing for ${device.name}")
-            onStateUpdate(
-                currentState.copy(
-                    isPairing = false,
-                    pairingResult = PairingResult.FAILED
-                )
-            )
-        }
-    } else {
-        onStateUpdate(
-            currentState.copy(
-                isPairing = false,
-                pairingResult = PairingResult.FAILED
-            )
+            },
+            log = { Timber.i(it) },
         )
     }
+
+    DisposableEffect(owner) {
+        if (!request.consumed) attempt.start()
+        onDispose { attempt.retire() }
+    }
+
+    // Coming back from the system Bluetooth or permission settings, or Bluetooth coming back on
+    // its own: a request that could do nothing reads the bond again. Nothing else is re-read
+    // without the user asking.
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val lifecycleState by lifecycleOwner.lifecycle.currentStateFlow.collectAsState()
+    LaunchedEffect(owner, lifecycleState, surroundingsChanged) {
+        if (lifecycleState == Lifecycle.State.RESUMED) attempt.resume()
+    }
+
+    val view = pairingView(state.stage, state.handoff)
+    // After the bond: only a dialog the user has seen stays open, except for the one asking to
+    // connect by hand.
+    val visible = when (view) {
+        null -> false
+        PairingView.ConnectManually -> true
+        else -> state.shown
+    }
+    if (visible && view != null) {
+        PairingDialog(
+            deviceName = deviceName,
+            view = view,
+            onConfirm = attempt::confirm,
+            // Once the bond is confirmed the attempt is over; only the host's part may still run.
+            onCancel = if (state.handoff == null) attempt::cancel else null,
+            onClose = onClosed,
+        )
+    }
+    // Paired without asking anything, and nothing is left for the user: the request closes itself
+    // instead of staying open where nobody sees it.
+    if (view == PairingView.Succeeded && !state.shown) {
+        LaunchedEffect(owner) { currentOnClosed() }
+    }
 }
 
-/**
- * Starts device presence observation after successful pairing
- */
+@RequiresPermission(allOf = [Manifest.permission.BLUETOOTH_CONNECT])
 fun startDevicePresenceObservation(
     deviceManager: CompanionDeviceManager,
     device: AssociatedDeviceCompat
 ) {
-    Timber.i("Starting device presence observation for ${device.name}")
+    startDevicePresenceObservation(deviceManager, device.address, device.id)
+}
+
+/**
+ * Same, for an association read from the system at the time of the call. [associationId] is the
+ * companion association id where the platform has one (API 33+); before that only [address]
+ * identifies the camera.
+ */
+internal fun startDevicePresenceObservation(
+    deviceManager: CompanionDeviceManager,
+    address: String,
+    associationId: Int,
+) {
+    Timber.i("Starting device presence observation")
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) {
         deviceManager.startObservingDevicePresence(
-            ObservingDevicePresenceRequest.Builder().setAssociationId(device.id).build()
+            ObservingDevicePresenceRequest.Builder().setAssociationId(associationId).build()
         )
     } else {
         @Suppress("DEPRECATION")
-        deviceManager.startObservingDevicePresence(device.address)
+        deviceManager.startObservingDevicePresence(address)
     }
 }
 

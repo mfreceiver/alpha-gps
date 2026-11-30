@@ -269,6 +269,15 @@
     <string name="pairing_with_device_please_wait">Pairing with %1$s, please wait…</string>
     <string name="successfully_paired_with_device">Successfully paired with %1$s.</string>
     <string name="failed_to_pair_with_device">Failed to pair with %1$s.</string>
+    <!-- Bluetooth is off where a camera is to be paired; the request reads again once it is back on or the user returns -->
+    <string name="pairing_bluetooth_off_message">Bluetooth is off. Turn it on and come back to pair the camera.</string>
+    <!-- The local wait for the system pairing ended before the system did -->
+    <string name="pairing_incomplete_title">Pairing not completed yet</string>
+    <string name="pairing_incomplete_message">%1$s has not finished pairing. If the system pairing prompt is still open, finish it first and then tap ‘Try again’. Otherwise put the camera in pairing mode and try again.</string>
+    <!-- The camera cannot be paired from here at all (no usable address or Bluetooth adapter) -->
+    <string name="pairing_target_unavailable">This camera cannot be paired right now. Go back to the camera page and try again.</string>
+    <!-- Paired, but the app could not start connecting on its own -->
+    <string name="pairing_connect_manually">%1$s is paired, but it did not start connecting on its own. Tap Connect on its camera page to connect.</string>
     <string name="done">Done</string>
     <string name="try_again">Try again</string>
     <string name="continue_label">Continue</string>
