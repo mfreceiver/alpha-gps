@@ -238,6 +238,11 @@ Connect 请求配对成功后弹层自动收起并直接连接，不显示「配
 也不发连接**——此时没有任何东西确认该地址上的相机仍是本页的关联。授权返回后同一请求继续，交接时的
 关联身份核对照常执行。设备页与列表 ⓘ 弹窗的两处 gate 用同一规则。
 
+**自定义名与 `N/A` 占位（2026-12-01）**　详情读取名称时一并取 `deviceNameIsCustom`
+（`DeviceDetailStateStore.kt` 的 `load` 与 `storedName`，数据源换成 `getStoredDeviceName`）：只有
+「未自定义且等于 `N/A`」才回退关联名，用户把相机改名为 `N/A` 后立即显示与重新进入页面都显示 `N/A`。
+Android 侧用既有的 `getAllCameraDevices` 取整行（相机行很少），不改 Room 列、不加迁移。
+
 ### 4. GPS 握手写被拒时退出等待并允许重试
 
 **位置与接口**　共享 `bluetooth/session/CameraSessionOrchestrator.kt:317–350,461–477` 与

@@ -399,7 +399,7 @@ class DevicePageTest {
             alwaysOn = enabled
         }
 
-        override suspend fun getDeviceName(deviceId: String): String? = null
+        override suspend fun getStoredDeviceName(deviceId: String): StoredDeviceName? = null
         override suspend fun setDeviceName(deviceId: String, name: String) = Unit
     }
 
@@ -412,7 +412,7 @@ class DevicePageTest {
         override suspend fun isAlwaysOnEnabled(deviceId: String) = false
         override suspend fun setDeviceEnabled(deviceId: String, enabled: Boolean) { this.enabled = enabled; log += "enabled=$enabled" }
         override suspend fun setAlwaysOnEnabled(deviceId: String, enabled: Boolean) = Unit
-        override suspend fun getDeviceName(deviceId: String): String? = null
+        override suspend fun getStoredDeviceName(deviceId: String): StoredDeviceName? = null
         override suspend fun setDeviceName(deviceId: String, name: String) = Unit
     }
 

@@ -17,11 +17,20 @@ interface DeviceDetailDataSource {
     suspend fun isAlwaysOnEnabled(deviceId: String): Boolean
     suspend fun setDeviceEnabled(deviceId: String, enabled: Boolean)
     suspend fun setAlwaysOnEnabled(deviceId: String, enabled: Boolean)
-    suspend fun getDeviceName(deviceId: String): String?
+
+    /**
+     * The name stored for the camera and whether a person chose it; null when the camera has no
+     * row. Only the flag tells the database's placeholder name ("N/A", written by a row made for a
+     * setting) from a name the user gave the camera themselves.
+     */
+    suspend fun getStoredDeviceName(deviceId: String): StoredDeviceName?
 
     /** Persists a name a person chose, so it is never replaced by a hardware name. */
     suspend fun setDeviceName(deviceId: String, name: String)
 }
+
+/** A stored camera name: [name] and whether it is the user's own ([isCustom]). */
+data class StoredDeviceName(val name: String, val isCustom: Boolean)
 
 interface DeviceDetailServiceActions {
     fun startAlwaysOn(deviceAddress: String)
@@ -77,8 +86,9 @@ class DeviceDetailStateStore(
         _uiState.update {
             it.copy(
                 // A row made by a setting starts with the database's placeholder name; that is not
-                // a name the user chose, so the association's name is shown instead.
-                deviceName = storedName(dataSource.getDeviceName(normalized)) ?: deviceName.orEmpty(),
+                // a name the user chose, so the association's name is shown instead. A name the
+                // user chose is theirs even when it is "N/A".
+                deviceName = storedName(dataSource.getStoredDeviceName(normalized)) ?: deviceName.orEmpty(),
                 isAlwaysOnEnabled = alwaysOn,
                 isDeviceEnabled = enabled,
             )
@@ -130,7 +140,12 @@ class DeviceDetailStateStore(
         /** The name a row made only for its settings starts with (see CameraDevice). */
         const val PLACEHOLDER_DEVICE_NAME = "N/A"
 
-        fun storedName(name: String?): String? =
-            name?.trim()?.takeIf { it.isNotEmpty() && it != PLACEHOLDER_DEVICE_NAME }
+        /**
+         * The name the page shows for a stored row: its own name, except the database's placeholder
+         * while nobody chose a name. A camera renamed to "N/A" keeps it.
+         */
+        fun storedName(stored: StoredDeviceName?): String? = stored?.name?.trim()?.takeIf { name ->
+            name.isNotEmpty() && (stored.isCustom || name != PLACEHOLDER_DEVICE_NAME)
+        }
     }
 }

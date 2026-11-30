@@ -67,6 +67,29 @@ class DeviceDetailRenameTest {
     }
 
     /**
+     * "N/A" is filtered only while nobody chose it: a camera renamed to "N/A" is called "N/A", when
+     * it is renamed and again after the page is closed and reopened (a fresh load).
+     */
+    @Test
+    fun aCameraRenamedToNaKeepsThatNameWhenThePageIsLoadedAgain() = runTest {
+        val source = FakeDataSource()
+        val store = DeviceDetailStateStore(source)
+
+        store.setDeviceName("AA:BB", "N/A")
+        assertEquals("N/A", store.uiState.value.deviceName)
+
+        val reopened = DeviceDetailStateStore(source)
+        reopened.load("AA:BB", deviceName = "ILCE-6700")
+        assertEquals("N/A", reopened.uiState.value.deviceName)
+
+        // The platform placeholder of a row made for a setting is still not a name to show.
+        val unnamed = FakeDataSource(names = mutableMapOf("AA:CC" to "N/A"))
+        val unnamedStore = DeviceDetailStateStore(unnamed)
+        unnamedStore.load("AA:CC", deviceName = "ILCE-6700")
+        assertEquals("ILCE-6700", unnamedStore.uiState.value.deviceName)
+    }
+
+    /**
      * Opening a camera's page is not what gives the camera its record. A camera that was associated
      * but never paired has none; the page shows it with the association's name, nothing on, and
      * reads it as not enabled, however often it is opened.
@@ -110,10 +133,12 @@ class DeviceDetailRenameTest {
 
     /**
      * A camera's rows as the contract has them: a setting makes one through ensureDeviceExists,
-     * and nothing but setDeviceEnabled(true) ever enables it.
+     * and nothing but setDeviceEnabled(true) ever enables it. [names] is the name of a row made for
+     * a setting (never chosen by a person), [customNames] one the user gave.
      */
     private class FakeDataSource(
         val names: MutableMap<String, String> = mutableMapOf(),
+        val customNames: MutableSet<String> = mutableSetOf(),
     ) : DeviceDetailDataSource {
         val ensured = mutableListOf<String>()
         val enabledWrites = mutableListOf<Boolean>()
@@ -135,10 +160,12 @@ class DeviceDetailRenameTest {
             if (enabled) alwaysOnRows += deviceId else alwaysOnRows -= deviceId
         }
 
-        override suspend fun getDeviceName(deviceId: String) = names[deviceId]
+        override suspend fun getStoredDeviceName(deviceId: String) =
+            names[deviceId]?.let { StoredDeviceName(it, isCustom = deviceId in customNames) }
 
         override suspend fun setDeviceName(deviceId: String, name: String) {
             names[deviceId] = name
+            customNames += deviceId
         }
     }
 }

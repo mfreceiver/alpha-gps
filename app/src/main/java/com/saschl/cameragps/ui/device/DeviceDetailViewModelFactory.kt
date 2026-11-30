@@ -14,6 +14,7 @@ import com.sasch.cameragps.sharednew.database.getDatabaseBuilder
 import com.sasch.cameragps.sharednew.ui.device.DeviceDetailDataSource
 import com.sasch.cameragps.sharednew.ui.device.DeviceDetailViewModel
 import com.sasch.cameragps.sharednew.ui.device.DeviceLiveStatusSource
+import com.sasch.cameragps.sharednew.ui.device.StoredDeviceName
 import com.saschl.cameragps.AppServices
 import com.saschl.cameragps.service.AssociatedDeviceCompat
 import com.saschl.cameragps.service.getCompanionAssociations
@@ -69,7 +70,13 @@ internal fun deviceDetailDataSource(dao: CameraDeviceDAO): DeviceDetailDataSourc
             dao.setAlwaysOnEnabled(deviceId, enabled)
         }
 
-        override suspend fun getDeviceName(deviceId: String) = dao.getDeviceName(deviceId)
+        // The name and the flag that says a person chose it: a custom "N/A" stays the camera's
+        // name, while a row made only for a setting still shows the association's name. The rows
+        // are few and read whole, so the flag needs no query of its own (and no database change).
+        override suspend fun getStoredDeviceName(deviceId: String) =
+            dao.getAllCameraDevices()
+                .firstOrNull { it.mac.equals(deviceId, ignoreCase = true) }
+                ?.let { StoredDeviceName(it.deviceName, it.deviceNameIsCustom) }
 
         // Database only: the CompanionDeviceManager association keeps its own
         // name, which Android never shows to the user once a custom one exists.
