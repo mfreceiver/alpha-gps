@@ -508,30 +508,36 @@ class CameraSessionOrchestrator(
         }
     }
 
+    /**
+     * One discovery round and, when it succeeds, the handshake that follows it.
+     *
+     * The round is kept as an identity. A later connection event on the same handle starts a
+     * newer round while this one may still wait for its discovery; the old round's line is
+     * sealed as cancelled the moment the newer round begins. When the answer, the failure or
+     * the timeout of the old discovery arrives, nothing is written on its behalf — neither the
+     * session's phase or failure, nor a handshake start — because all of it would land on the
+     * round that replaced it. Every outcome below therefore goes to the device's current round
+     * alone; a disconnect or a shutdown retires the round the same way.
+     */
     private suspend fun runDiscoveryAndHandshake(id: String) {
         if (registry.get(id)?.phase == BleSessionPhase.Disconnected) return
-        handshakes.begin(id, registry.currentGeneration(id))
+        val round = handshakes.begin(id, registry.currentGeneration(id))
         registry.updateIfPresent(id) { it.copy(phase = BleSessionPhase.DiscoveringServices) }
-        when (queue.execute(id, BleOperation.DiscoverServices)) {
+        when (val discovery = queue.execute(id, BleOperation.DiscoverServices)) {
             is BleOperationResult.Success -> {
+                if (!handshakes.isCurrent(id, round)) return
                 handshakes.onServicesDiscovered(id) { uuid -> transport.hasCharacteristic(id, uuid) }
-                if (registry.get(id)?.phase != BleSessionPhase.Disconnected) {
-                    sessionCoordinator.beginHandshake(id)
-                }
+                sessionCoordinator.beginHandshake(id)
             }
-            is BleOperationResult.Cancelled -> Unit // disconnected meanwhile
-            is BleOperationResult.Timeout -> {
-                if (registry.get(id)?.phase == BleSessionPhase.Disconnected) return
-                log.e { "Service discovery timed out for $id" }
-                val failure = BleFailure(BleFailureReason.Timeout, BleFailureStage.DiscoverServices)
-                registry.recordFailure(id, failure)
-                registry.updateIfPresent(id) { it.copy(phase = BleSessionPhase.Error, failure = failure) }
-                handshakes.finish(id, BleHandshakeEnd.error, failure)
-            }
+            is BleOperationResult.Cancelled -> Unit // the lane was torn down meanwhile
             else -> {
-                if (registry.get(id)?.phase == BleSessionPhase.Disconnected) return
-                log.e { "Service discovery failed for $id" }
-                val failure = BleFailure(BleFailureReason.GattFailure, BleFailureStage.DiscoverServices)
+                if (!handshakes.isCurrent(id, round)) return
+                val timedOut = discovery is BleOperationResult.Timeout
+                if (timedOut) log.e { "Service discovery timed out for $id" } else log.e { "Service discovery failed for $id" }
+                val failure = BleFailure(
+                    if (timedOut) BleFailureReason.Timeout else BleFailureReason.GattFailure,
+                    BleFailureStage.DiscoverServices,
+                )
                 registry.recordFailure(id, failure)
                 registry.updateIfPresent(id) { it.copy(phase = BleSessionPhase.Error, failure = failure) }
                 handshakes.finish(id, BleHandshakeEnd.error, failure)

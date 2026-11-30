@@ -25,7 +25,9 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestCoroutineScheduler
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -33,6 +35,7 @@ import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import com.sasch.cameragps.sharednew.bluetooth.SonyBluetoothConstants as Sony
@@ -330,6 +333,93 @@ class BleAttemptSummaryTest {
         assertEquals("ready", current["end"])
         assertEquals("2", current["gen"])
         assertEquals("15000ms/ok", current["dd21"])
+        assertEquals("0", current["retries"])
+    }
+
+    /**
+     * The phases the registry shows [id]'s session in, as a collector of the sessions sees
+     * them. The collector is running once this returns.
+     */
+    private fun TestScope.observedPhases(f: Fixture, id: String): List<BleSessionPhase> {
+        val phases = mutableListOf<BleSessionPhase>()
+        backgroundScope.launch { f.orchestrator.sessions.collect { sessions -> sessions[id]?.let { phases += it.phase } } }
+        runCurrent()
+        return phases
+    }
+
+    @Test
+    fun aSupersededDiscoveryRoundCannotEndTheRoundThatReplacedIt() = runTest {
+        val f = Fixture(backgroundScope, testScheduler)
+        val t = f.transport
+        val phases = observedPhases(f, "A")
+
+        // The first round hangs on its service discovery.
+        t.hold("A", DISCOVER)
+        f.connect("A")
+        runCurrent()
+        assertEquals(BleSessionPhase.DiscoveringServices, f.session("A").phase)
+
+        // The same handle reports a second connection: a new round, whose discovery parks
+        // behind the first one's on the lane and is answered as soon as it is its turn.
+        t.release("A", DISCOVER)
+        f.connect("A")
+        runCurrent()
+        assertEquals(1, f.summaries().size)
+        assertEquals(2, f.session("A").connectionGeneration)
+
+        // The first round's discovery times out. That ends nothing but its own wait: the round
+        // that replaced it runs its handshake to Ready, with no Error and no failure on the way.
+        advanceTimeBy(30_000)
+        runCurrent()
+        assertTrue(f.session("A").isLocationReady)
+        assertEquals(BleSessionPhase.Transmitting, f.session("A").phase)
+        assertFalse(phases.contains(BleSessionPhase.Error))
+        assertNull(f.session("A").failure)
+        assertNull(f.orchestrator.registry.failures.value["A"])
+
+        val lines = f.summaries()
+        assertEquals(listOf("cancelled", "ready"), lines.map { fields(it).getValue("end") })
+        val superseded = fields(lines[0])
+        assertEquals("1", superseded["gen"])
+        assertEquals("1", superseded["seq"])
+        assertEquals("pending", superseded["discovery"])
+        val current = fields(lines[1])
+        assertEquals("2", current["gen"])
+        assertEquals("1", current["seq"])
+        assertEquals("30000ms/ok", current["discovery"])
+        assertEquals("30000ms/ok", current["dd31"])
+        assertEquals("0", current["retries"])
+    }
+
+    @Test
+    fun aSupersededDiscoveryRoundDoesNotStartASecondHandshake() = runTest {
+        val f = Fixture(backgroundScope, testScheduler)
+        val t = f.transport
+        val phases = observedPhases(f, "A")
+        t.hold("A", DISCOVER)
+        f.connect("A")
+        runCurrent()
+        t.release("A", DISCOVER)
+        f.connect("A")
+        runCurrent()
+        assertEquals(1, f.summaries().size)
+
+        // The first round's discovery succeeds after the second round began. Its answer only
+        // frees the lane for the second round's own discovery: the superseded round must not
+        // start a handshake on top of the one the current round starts.
+        t.emit(BleTransportEvent.ServicesDiscovered("A", true))
+        runCurrent()
+        assertTrue(f.session("A").isLocationReady)
+        assertFalse(phases.contains(BleSessionPhase.Error))
+
+        val lines = f.summaries()
+        assertEquals(listOf("cancelled", "ready"), lines.map { fields(it).getValue("end") })
+        val current = fields(lines[1])
+        assertEquals("2", current["gen"])
+        assertEquals("1", current["seq"])
+        assertEquals("0ms/ok", current["discovery"])
+        // One subscription and one config read: a second handshake would count as retries.
+        assertEquals("0ms/ok", current["dd01"])
         assertEquals("0", current["retries"])
     }
 

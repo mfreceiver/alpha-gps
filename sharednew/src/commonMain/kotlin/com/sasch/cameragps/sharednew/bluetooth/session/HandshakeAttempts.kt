@@ -28,6 +28,15 @@ internal enum class HandshakeStep(val field: String, val characteristicUuid: Str
 }
 
 /**
+ * One discovery round of a device, as [HandshakeAttempts.begin] hands it to the coroutine that
+ * runs the round. It is an identity and nothing else: the coroutine keeps the round it started
+ * and asks [HandshakeAttempts.isCurrent] before it writes an outcome, so a round that was
+ * replaced meanwhile (a later connection event on the same handle) cannot end the round that
+ * replaced it. The generation and sequence are the ones its summary line reports.
+ */
+internal class HandshakeRound(val generation: Long, val sequence: Int)
+
+/**
  * One summary per handshake attempt: from the start of a discovery round to Ready / Error /
  * Cancelled (a disconnect, or the round being replaced by a newer one on the same handle).
  *
@@ -60,7 +69,7 @@ internal class HandshakeAttempts(
         var result = ""
     }
 
-    private class Attempt(val generation: Long, val sequence: Int, val summary: AttemptSummary) {
+    private class Attempt(val round: HandshakeRound, val summary: AttemptSummary) {
         val steps = HandshakeStep.entries.associateWithTo(mutableMapOf()) { StepRecord() }
 
         /** Lower-cased UUIDs of the handshake characteristics the camera has; null until discovery succeeded. */
@@ -78,15 +87,28 @@ internal class HandshakeAttempts(
     private val generations = mutableMapOf<String, Long>()
     private val sequences = mutableMapOf<String, Int>()
 
-    /** Starts a discovery round on [identifier]; an unfinished round of that device is sealed as cancelled. */
-    fun begin(identifier: String, generation: Long) {
+    /**
+     * Starts a discovery round on [identifier]; an unfinished round of that device is sealed as
+     * cancelled. Returns the new round, to be shown to [isCurrent] before its outcome is written.
+     */
+    fun begin(identifier: String, generation: Long): HandshakeRound {
         val id = identifier.uppercase()
         seal(attempts.remove(id), BleHandshakeEnd.cancelled, null)
         val sequence = if (generations[id] == generation) (sequences[id] ?: 0) + 1 else 1
         generations[id] = generation
         sequences[id] = sequence
-        attempts[id] = Attempt(generation, sequence, AttemptSummary.begin(KIND, nowMs, emit))
+        val round = HandshakeRound(generation, sequence)
+        attempts[id] = Attempt(round, AttemptSummary.begin(KIND, nowMs, emit))
+        return round
     }
+
+    /**
+     * Whether [round] is still the open round of [identifier]. Once the round was sealed —
+     * replaced by a newer round, ended, retired or cleared — it is not, and no outcome may be
+     * written for it anymore: the device's session and summary then belong to another round.
+     */
+    fun isCurrent(identifier: String, round: HandshakeRound): Boolean =
+        attempts[identifier.uppercase()]?.round === round
 
     /** Discovery succeeded: remembers which handshake characteristics this camera has. */
     fun onServicesDiscovered(identifier: String, isPresent: (String) -> Boolean) {
@@ -147,8 +169,8 @@ internal class HandshakeAttempts(
         attempt.waiting.forEach(owners::remove)
         attempt.waiting.clear()
         val summary = attempt.summary
-        summary.put("gen", attempt.generation.toString())
-        summary.put("seq", attempt.sequence.toString())
+        summary.put("gen", attempt.round.generation.toString())
+        summary.put("seq", attempt.round.sequence.toString())
         for (step in HandshakeStep.entries) summary.put(step.field, describe(step, attempt))
         summary.put("retries", attempt.retries.toString())
         summary.put("total", "${summary.elapsedMs()}ms")
