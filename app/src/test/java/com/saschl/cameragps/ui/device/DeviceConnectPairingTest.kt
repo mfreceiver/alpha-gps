@@ -74,6 +74,9 @@ class DeviceConnectPairingTest {
         /** The association the system has for the page's camera right now; null: none. */
         var systemHas: PairingAssociation? = association
 
+        /** The list read is blocked by the missing permission: the association is unknown. */
+        var associationBlocked = false
+
         val identity = AssociationIdentity(
             idsIdentify = idsIdentify,
             associationOf = { address -> systemHas?.takeIf { it.address.equals(address, ignoreCase = true) } },
@@ -101,7 +104,13 @@ class DeviceConnectPairingTest {
                 requests.request(identity.of(page.address, ASSOCIATION), PairingRequestSource.DeviceConnect)
             },
             // The page's camera as the system has it right now, like the host's gate.
-            isCurrent = { identity.isStill(association) },
+            associationState = {
+                when {
+                    associationBlocked -> AssociationState.Blocked
+                    identity.isStill(association) -> AssociationState.Current
+                    else -> AssociationState.Changed
+                }
+            },
         )
 
         fun refresh() {
@@ -268,28 +277,39 @@ class DeviceConnectPairingTest {
     }
 
     @Test
-    fun anUnreadableAssociationStillLetsTheBondReadShowThePermissionPrompt() {
+    fun anUnreadableAssociationOnlyLetsTheBondReadShowThePermissionPrompt() {
         // The list read is blocked by the missing permission: the association is unknown, not
-        // replaced. The tap must reach the bond read so the dialog can offer the permission.
+        // replaced. The tap must reach the prompt that offers the permission.
         val page = Page(CAMERA)
         val screen = Screen(page, bond = PairingBondState.PermissionMissing)
-        val gate = DeviceConnectGate(
-            address = CAMERA,
-            readBondState = { PairingBondState.PermissionMissing },
-            connect = { page.connect() },
-            requestPairing = {
-                screen.requests.request(
-                    screen.identity.of(CAMERA, ASSOCIATION),
-                    PairingRequestSource.DeviceConnect,
-                )
-            },
-            isCurrent = { null },
-        )
-
-        gate.connectRequested(CAMERA)
+        screen.associationBlocked = true
+        screen.gate.connectRequested(CAMERA)
 
         assertEquals(PairingRequestSource.DeviceConnect, screen.pending?.source)
         assertTrue(page.connects.isEmpty())
+    }
+
+    @Test
+    fun aBlockedAssociationIsNeverConnectedEvenWhenTheBondReadsAsPaired() {
+        // While the association cannot be read, the bond is no permission to connect: nothing
+        // confirmed that the camera at this address is still this page's association. The tap only
+        // opens the prompt, whose own bond read shows the permission and the way to grant it.
+        val page = Page(CAMERA)
+        val screen = Screen(page, bond = PairingBondState.Bonded)
+        screen.associationBlocked = true
+
+        screen.gate.connectRequested(CAMERA)
+
+        assertTrue(page.connects.isEmpty())
+        assertFalse(page.enabled)
+        assertEquals(PairingRequestSource.DeviceConnect, screen.pending?.source)
+        assertEquals(1, screen.attempts)
+
+        // Once it can be read again, the same request confirms the association and connects.
+        screen.associationBlocked = false
+        assertEquals(PairingHandoffResult.Completed, runBlocking { screen.bondConfirmed(screen.pending!!) })
+        assertEquals(listOf(CAMERA), page.connects)
+        assertTrue(page.enabled)
     }
 
     @Test

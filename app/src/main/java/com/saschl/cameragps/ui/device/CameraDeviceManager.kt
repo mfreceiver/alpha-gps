@@ -344,11 +344,15 @@ fun CameraDeviceManager(
                             PairingRequestSource.DeviceConnect,
                         )
                     },
-                    isCurrent = {
-                        // Blocked list read: the association is unknown, not changed. The bond read
-                        // then shows the permission prompt instead of the tap doing nothing.
-                        if (associationsUnreadableState.value) null
-                        else associationIdentity.isStill(pageAssociation)
+                    associationState = {
+                        // A blocked list read leaves the association unknown, not changed: only the
+                        // prompt path is open then, and it never connects (the bond may read as
+                        // paired while nothing confirmed that it is still this camera).
+                        when {
+                            associationsUnreadableState.value -> AssociationState.Blocked
+                            associationIdentity.isStill(pageAssociation) -> AssociationState.Current
+                            else -> AssociationState.Changed
+                        }
                     },
                 )
             }
@@ -372,9 +376,12 @@ fun CameraDeviceManager(
                             PairingRequestSource.DeviceConnect,
                         )
                     },
-                    isCurrent = {
-                        if (associationsUnreadableState.value) null
-                        else associationIdentity.isStill(dialogAssociation)
+                    associationState = {
+                        when {
+                            associationsUnreadableState.value -> AssociationState.Blocked
+                            associationIdentity.isStill(dialogAssociation) -> AssociationState.Current
+                            else -> AssociationState.Changed
+                        }
                     },
                 )
             }
