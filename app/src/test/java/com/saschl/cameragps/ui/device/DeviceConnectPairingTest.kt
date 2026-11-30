@@ -2,6 +2,7 @@ package com.saschl.cameragps.ui.device
 
 import com.saschl.cameragps.ui.pairing.FakePairingPlatform
 import com.saschl.cameragps.ui.pairing.FakePairingScheduler
+import com.saschl.cameragps.ui.pairing.PairingAssociation
 import com.saschl.cameragps.ui.pairing.PairingAttempt
 import com.saschl.cameragps.ui.pairing.PairingBondState
 import com.saschl.cameragps.ui.pairing.PairingHandoffResult
@@ -26,6 +27,9 @@ class DeviceConnectPairingTest {
         const val CAMERA = "AA:BB:CC:DD:EE:21"
         const val OTHER_CAMERA = "AA:BB:CC:DD:EE:22"
         const val ASSOCIATION = 7
+
+        /** The association the page's camera was when its Connect button was tapped. */
+        val association = PairingAssociation(CAMERA, ASSOCIATION)
     }
 
     /** The page of one camera: what its Connect button ends up doing. */
@@ -46,6 +50,7 @@ class DeviceConnectPairingTest {
     private class Screen(
         val page: Page,
         var bond: PairingBondState,
+        idsIdentify: Boolean = true,
         restored: PendingPairingRequest? = null,
         attemptsSoFar: Int = 0,
     ) {
@@ -53,32 +58,50 @@ class DeviceConnectPairingTest {
         var attempts = attemptsSoFar
         val dao = FakeCameraDeviceDao()
         var refreshes = 0
+
+        /** When set, bringing the association list up to date fails the way a missing permission makes it. */
+        var refreshFailure: RuntimeException? = null
+
+        /** The association the system has for the page's camera right now; null: none. */
+        var systemHas: PairingAssociation? = association
+
+        val identity = AssociationIdentity(
+            idsIdentify = idsIdentify,
+            associationOf = { address -> systemHas?.takeIf { it.address.equals(address, ignoreCase = true) } },
+        )
         private val handoff = AssociatedPairingHandoff(
             devices = dao,
             appEnabled = { true },
-            associationIdOf = { ASSOCIATION },
-            compareAssociationId = true,
+            identity = identity,
             startObservation = { _, _ -> },
-            refreshAssociations = { refreshes += 1 },
+            refreshAssociations = ::refresh,
         )
         val requests = DevicePairingRequests(
             current = { pending },
             publish = { pending = it },
             nextAttempt = { ++attempts },
+            identity = identity,
             newAssociation = handoff,
-            refreshAssociations = { refreshes += 1 },
+            refreshAssociations = ::refresh,
         )
         val gate = DeviceConnectGate(
             address = page.address,
             readBondState = { bond },
             connect = { page.connect() },
-            requestPairing = { requests.request(page.address, PairingRequestSource.DeviceConnect) },
+            requestPairing = {
+                requests.request(identity.of(page.address, ASSOCIATION), PairingRequestSource.DeviceConnect)
+            },
         )
+
+        fun refresh() {
+            refreshes += 1
+            refreshFailure?.let { throw it }
+        }
 
         /** What the screen does once the bond of [request] is confirmed. */
         suspend fun bondConfirmed(request: PendingPairingRequest): PairingHandoffResult = requests.bonded(
             request = request,
-            camera = AssociatedPairingTarget(page.address, "Test camera", ASSOCIATION),
+            deviceName = "Test camera",
             reconnect = { gate.pairingBonded() },
         )
     }
@@ -92,6 +115,7 @@ class DeviceConnectPairingTest {
         val request = screen.pending!!
         assertEquals(PairingRequestSource.DeviceConnect, request.source)
         assertEquals(CAMERA, request.address)
+        assertEquals(ASSOCIATION, request.associationId)
         assertTrue(screen.page.connects.isEmpty())
         assertFalse(screen.page.enabled)
 
@@ -109,6 +133,71 @@ class DeviceConnectPairingTest {
         // The same bond reported again reconnects nothing.
         assertEquals(PairingHandoffResult.Completed, screen.bondConfirmed(request))
         assertEquals(listOf(CAMERA), screen.page.connects)
+    }
+
+    @Test
+    fun aReplacedAssociationIsNeitherHandedOverNorConnected() = runBlocking {
+        // The page asked on association 7; the system has another one under the same address now
+        // (removed and associated again while the request was waited for).
+        val screen = Screen(Page(CAMERA), bond = PairingBondState.Unbonded)
+        screen.gate.connectRequested(CAMERA)
+        val request = screen.pending!!
+        screen.systemHas = PairingAssociation(CAMERA, ASSOCIATION + 1)
+
+        assertEquals(PairingHandoffResult.ConnectManually, screen.bondConfirmed(request))
+        // Not connected, so not enabled either; the user is told to tap Connect, which then goes
+        // through as a paired camera.
+        assertTrue(screen.page.connects.isEmpty())
+        assertFalse(screen.page.enabled)
+        assertTrue(screen.dao.events.isEmpty())
+        // The list still learns that the camera is paired now.
+        assertEquals(1, screen.refreshes)
+        assertEquals(request.copy(consumed = true, result = PairingHandoffResult.ConnectManually), screen.pending)
+
+        // Removed altogether: the same, and the request ends the same way.
+        val removed = Screen(Page(CAMERA), bond = PairingBondState.Unbonded)
+        removed.gate.connectRequested(CAMERA)
+        val removedRequest = removed.pending!!
+        removed.systemHas = null
+        assertEquals(PairingHandoffResult.ConnectManually, removed.bondConfirmed(removedRequest))
+        assertTrue(removed.page.connects.isEmpty())
+
+        // Before API 33 the address alone identifies the association: the same camera.
+        val older = Screen(Page(CAMERA), bond = PairingBondState.Unbonded, idsIdentify = false)
+        older.gate.connectRequested(CAMERA)
+        assertEquals(-1, older.pending!!.associationId)
+        older.systemHas = PairingAssociation(CAMERA, 12345)
+        assertEquals(PairingHandoffResult.Completed, older.bondConfirmed(older.pending!!))
+        assertEquals(listOf(CAMERA), older.page.connects)
+    }
+
+    @Test
+    fun aRequestForAReplacedAssociationLosesItsCamera() {
+        val identity = AssociationIdentity(idsIdentify = true, associationOf = { null })
+        val made = PendingPairingRequest(CAMERA, PairingRequestSource.NewAssociation, attempt = 1, associationId = ASSOCIATION)
+        val other = PairingAssociation(CAMERA, ASSOCIATION + 1)
+        fun cameraOf(identity: AssociationIdentity, listed: List<PairingAssociation>, standIn: PairingAssociation?): PairingAssociation? =
+            pairingCameraOf<PairingAssociation>(identity, made, listed, standIn) { it }
+
+        // The list has the association the request was made for.
+        assertEquals(association, cameraOf(identity, listOf(association), standIn = null))
+        // Under the same address the list has another association: that is not this request's
+        // camera, and nothing is left to pair.
+        assertNull(cameraOf(identity, listOf(other), standIn = null))
+        assertNull(cameraOf(identity, emptyList(), standIn = null))
+
+        // Until the list has the camera, the one the picker returned stands in; it too must be the
+        // association the request was made for.
+        assertEquals(association, cameraOf(identity, emptyList(), standIn = association))
+        assertNull(cameraOf(identity, listOf(other), standIn = other))
+
+        // Before API 33 the address alone identifies it.
+        val older = AssociationIdentity(idsIdentify = false, associationOf = { null })
+        assertEquals(-1, older.of(association.address, ASSOCIATION).associationId)
+        assertEquals(
+            association.address,
+            cameraOf(older, listOf(PairingAssociation(CAMERA, 12345)), standIn = null)?.address,
+        )
     }
 
     @Test
@@ -177,6 +266,32 @@ class DeviceConnectPairingTest {
     }
 
     @Test
+    fun aListThatCannotBeRefreshedEndsTheRequestAllTheSame() = runBlocking {
+        // The user cancels a first pairing while the association list cannot be read (the Nearby
+        // devices permission went away). The request is gone before the list is tried.
+        val cancelled = Screen(Page(CAMERA), bond = PairingBondState.Unbonded)
+        cancelled.refreshFailure = SecurityException("Nearby devices permission revoked")
+        cancelled.requests.request(association, PairingRequestSource.NewAssociation)
+        val request = cancelled.pending!!
+        cancelled.requests.closed(request)
+        assertNull("the request the user left is gone, whatever its refresh did", cancelled.pending)
+        assertEquals(1, cancelled.refreshes)
+        assertTrue(cancelled.dao.table.isEmpty())
+
+        // A Connect request whose list cannot be read still connects, still refreshes first, and
+        // still ends.
+        val connect = Screen(Page(CAMERA), bond = PairingBondState.Unbonded)
+        connect.refreshFailure = SecurityException("Nearby devices permission revoked")
+        connect.gate.connectRequested(CAMERA)
+        val connectRequest = connect.pending!!
+        assertEquals(PairingHandoffResult.Completed, connect.bondConfirmed(connectRequest))
+        assertEquals(listOf(CAMERA), connect.page.connects)
+        assertTrue(connect.page.enabled)
+        assertEquals(1, connect.refreshes)
+        assertEquals(connectRequest.copy(consumed = true, result = PairingHandoffResult.Completed), connect.pending)
+    }
+
+    @Test
     fun autoEntryDoesNotPrompt() {
         // The page of a camera whose pairing is lost is shown, straight away for a single camera
         // or from the list. Nothing happens by itself.
@@ -188,7 +303,7 @@ class DeviceConnectPairingTest {
         // another page, not for another camera, not for a request that is not this screen's.
         screen.requests.pageLeft(OTHER_CAMERA)
         screen.requests.cameraRemoved(OTHER_CAMERA)
-        val foreign = PendingPairingRequest(OTHER_CAMERA, PairingRequestSource.DeviceConnect, attempt = 1)
+        val foreign = PendingPairingRequest(OTHER_CAMERA, PairingRequestSource.DeviceConnect, attempt = 1, associationId = 9)
         screen.requests.closed(foreign)
         screen.requests.cameraGone(foreign)
         assertNull(screen.pending)
@@ -203,7 +318,7 @@ class DeviceConnectPairingTest {
         // Only the page's own Connect button opens a request, and it does not connect by itself.
         screen.gate.connectRequested(CAMERA)
         assertEquals(
-            PendingPairingRequest(CAMERA, PairingRequestSource.DeviceConnect, attempt = 1),
+            PendingPairingRequest(CAMERA, PairingRequestSource.DeviceConnect, attempt = 1, associationId = ASSOCIATION),
             screen.pending,
         )
         assertTrue(screen.page.connects.isEmpty())

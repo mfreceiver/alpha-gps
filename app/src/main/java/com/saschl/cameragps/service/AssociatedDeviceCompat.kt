@@ -7,6 +7,7 @@ import android.companion.AssociationInfo
 import android.companion.CompanionDeviceManager
 import android.os.Build
 import androidx.annotation.RequiresApi
+import timber.log.Timber
 import java.util.Locale
 
 /**
@@ -20,55 +21,130 @@ data class AssociatedDeviceCompat(
     var isPaired: Boolean = true
 )
 
+/**
+ * An association as the companion manager keeps it: the identity of a camera ([id] on API 33+, its
+ * [address]) and the name the system stored for it, if any. Reading this asks the companion
+ * manager only, never Bluetooth, so it needs no Nearby devices permission on the app's side.
+ */
+internal data class CompanionAssociation(
+    val id: Int,
+    val address: String,
+    val displayName: String?,
+    /** The Bluetooth device on API 34+, where the system hands it out; null before that. */
+    val device: BluetoothDevice? = null,
+)
 
-@SuppressLint("MissingPermission")
-internal fun CompanionDeviceManager.getAssociatedDevices(adapter: BluetoothAdapter): List<AssociatedDeviceCompat> {
-    val isBluetoothOn = adapter.isEnabled
-    val associatedDevice = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        myAssociations.map {
-            it.toAssociatedDevice(adapter).apply {
-                // Check if device is Bluetooth paired
-                isPaired = if (isBluetoothOn) {
-                    adapter.bondedDevices.any { bondedDevice ->
-                        bondedDevice.address.equals(address, ignoreCase = true)
-                    }
+/**
+ * The associations the companion manager has for this app.
+ *
+ * An association the system gives no address for is left out: there is nothing to show or reach
+ * for it (it is not a Bluetooth device, or the system withholds the address because the Nearby
+ * devices permission is missing). A companion manager that refuses to answer for the same reason
+ * gives an empty list, so nothing here ever takes the screen down; the missing permission is
+ * reported where the user can act on it, by the pairing request's own bond read.
+ */
+@SuppressLint("MissingPermission") // the one permission-protected read is caught and reported, not assumed
+internal fun CompanionDeviceManager.getCompanionAssociations(): List<CompanionAssociation> = try {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        myAssociations.mapNotNull { info ->
+            CompanionAssociation(
+                id = info.id,
+                address = info.deviceMacAddress?.toString()?.uppercase(Locale.getDefault())
+                    ?: return@mapNotNull null,
+                displayName = info.displayName?.toString()?.takeIf { it.isNotBlank() },
+                device = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    info.associatedDevice?.bleDevice?.device
                 } else {
-                    true
-                }
-            }
+                    null
+                },
+            )
         }
     } else {
         // Before Android 34 we can only get the MAC.
         @Suppress("DEPRECATION")
         associations.map {
-            val deviceAddress = it.uppercase(Locale.getDefault())
-            AssociatedDeviceCompat(
-                id = -1,
-                address = deviceAddress,
-                name = adapter.getRemoteDevice(it.uppercase()).name ?: "N/A",
-                device = null,
-                isPaired = if (isBluetoothOn) {
-                    adapter.bondedDevices.any { bondedDevice ->
-                        bondedDevice.address == deviceAddress
-                    }
-                } else {
-                    true
-                }
-            )
+            CompanionAssociation(id = -1, address = it.uppercase(Locale.getDefault()), displayName = null)
         }
     }
-    return associatedDevice
+} catch (e: SecurityException) {
+    Timber.w(e, "The associations cannot be read without the Bluetooth permission")
+    emptyList()
 }
 
+/**
+ * The associated cameras as the device list shows them: their identity from the companion manager
+ * ([getCompanionAssociations]), and from the Bluetooth adapter how they are called and whether
+ * they are paired.
+ *
+ * The Bluetooth part needs the Nearby devices permission, so each of its reads is guarded on its
+ * own ([bluetoothName], [bondedAddresses]): a name or a pairing that cannot be read right now
+ * never costs a camera its row, and never throws into the caller.
+ */
+@SuppressLint("MissingPermission")
+internal fun CompanionDeviceManager.getAssociatedDevices(adapter: BluetoothAdapter): List<AssociatedDeviceCompat> {
+    val associatedDevice = getCompanionAssociations()
+    if (associatedDevice.isEmpty()) return emptyList()
+
+    val isBluetoothOn = adapter.isEnabled
+    val bonded = bondedAddresses(adapter)
+    return associatedDevice.map { association ->
+        AssociatedDeviceCompat(
+            id = association.id,
+            address = association.address,
+            // Android 13 stores no displayName for chooser-based associations (only
+            // self-managed ones get it; Android 14+ persists the chooser name), so fall
+            // back to the Bluetooth stack's cached name for the bonded device.
+            name = association.displayName
+                ?: bluetoothName(adapter, association.address)
+                ?: "N/A",
+            device = association.device,
+            isPaired = listIsPaired(association.address, bonded, isBluetoothOn),
+        )
+    }
+}
+
+/**
+ * Whether the device list counts [address] as paired. Not known (the paired devices cannot be
+ * read, or Bluetooth is off) is not the same as not paired, so it is not reported as that: the
+ * pairing is decided for real by the bond read of a pairing request, never by this.
+ */
+internal fun listIsPaired(address: String, bonded: List<String>?, bluetoothOn: Boolean): Boolean =
+    bonded == null || !bluetoothOn || bonded.any { it.equals(address, ignoreCase = true) }
+
+/** The addresses of the paired devices, or null when they cannot be read right now. */
+private fun bondedAddresses(adapter: BluetoothAdapter): List<String>? = try {
+    adapter.bondedDevices?.map { it.address }
+} catch (e: SecurityException) {
+    Timber.w(e, "The paired devices cannot be read without the Bluetooth permission")
+    null
+}
+
+/** The name the Bluetooth stack cached for a device; null when there is none or it cannot be read. */
+private fun bluetoothName(adapter: BluetoothAdapter, address: String): String? = try {
+    adapter.getRemoteDevice(address).name
+} catch (e: SecurityException) {
+    Timber.w(e, "The name of a camera cannot be read without the Bluetooth permission")
+    null
+} catch (e: IllegalArgumentException) {
+    // Not a Bluetooth address.
+    null
+}
 
 @SuppressLint("MissingPermission")
 @RequiresApi(Build.VERSION_CODES.TIRAMISU)
 internal fun AssociationInfo.toAssociatedDevice(adapter: BluetoothAdapter?): AssociatedDeviceCompat {
-    val address = deviceMacAddress?.toString()?.uppercase(Locale.getDefault())
+    // Without the Nearby devices permission the system may give no address here; the pairing
+    // request that follows reports the missing permission from its own bond read.
+    val address = try {
+        deviceMacAddress?.toString()?.uppercase(Locale.getDefault())
+    } catch (e: SecurityException) {
+        Timber.w(e, "The address of the associated camera cannot be read without the Bluetooth permission")
+        null
+    }
     // Android 13 stores no displayName for chooser-based associations (only
     // self-managed ones get it; Android 14+ persists the chooser name), so fall
     // back to the Bluetooth stack's cached name for the bonded device.
-    val cachedName = address?.let { adapter?.getRemoteDevice(it)?.name }
+    val cachedName = address?.let { adapter?.let { adapter -> bluetoothName(adapter, it) } }
     return AssociatedDeviceCompat(
         id = id,
         address = address ?: "N/A",

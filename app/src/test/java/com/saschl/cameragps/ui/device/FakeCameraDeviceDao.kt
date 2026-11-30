@@ -7,8 +7,8 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 
 /**
- * Only what the pairing handoff reads and writes. Every call is recorded in order, so a test can
- * tell that the observation came after the save and that it came once.
+ * Only what the pairing handoff and the camera page read and write. Every call is recorded in
+ * order, so a test can tell that the observation came after the save and that it came once.
  */
 internal class FakeCameraDeviceDao : CameraDeviceDAO {
     val table = mutableListOf<CameraDevice>()
@@ -21,6 +21,11 @@ internal class FakeCameraDeviceDao : CameraDeviceDAO {
     var insertGate: CompletableDeferred<Unit>? = null
 
     private fun row(address: String): CameraDevice? = table.firstOrNull { it.mac == address.uppercase() }
+
+    /** What a setting changes lands in the row, as it would in the database. */
+    private fun update(address: String, change: (CameraDevice) -> CameraDevice) {
+        table.replaceAll { if (it.mac == address.uppercase()) change(it) else it }
+    }
 
     override suspend fun getAllCameraDevices(): List<CameraDevice> = table.toList()
 
@@ -36,6 +41,7 @@ internal class FakeCameraDeviceDao : CameraDeviceDAO {
 
     override suspend fun setDeviceName(deviceId: String, name: String, isCustom: Boolean) {
         events += "name:$deviceId"
+        update(deviceId) { it.copy(deviceName = name, deviceNameIsCustom = isCustom) }
     }
 
     override suspend fun getDeviceName(address: String): String? = row(address)?.deviceName
@@ -47,12 +53,14 @@ internal class FakeCameraDeviceDao : CameraDeviceDAO {
 
     override suspend fun setDeviceEnabled(deviceId: String, enabled: Boolean) {
         events += "enable:$deviceId=$enabled"
+        update(deviceId) { it.copy(deviceEnabled = enabled) }
     }
 
     override suspend fun isDeviceAlwaysOnEnabled(address: String) = row(address)?.alwaysOnEnabled ?: false
 
     override suspend fun setAlwaysOnEnabled(deviceId: String, enabled: Boolean) {
         events += "alwaysOn:$deviceId=$enabled"
+        update(deviceId) { it.copy(alwaysOnEnabled = enabled) }
     }
 
     override suspend fun isDeviceEnabled(address: String) = row(address)?.deviceEnabled ?: false

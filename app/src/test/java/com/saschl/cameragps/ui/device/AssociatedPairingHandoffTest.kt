@@ -1,6 +1,7 @@
 package com.saschl.cameragps.ui.device
 
 import com.sasch.cameragps.sharednew.database.devices.CameraDevice
+import com.saschl.cameragps.ui.pairing.PairingAssociation
 import com.saschl.cameragps.ui.pairing.PairingHandoffResult
 import com.saschl.cameragps.ui.pairing.PendingPairingRequest
 import com.saschl.cameragps.ui.pairing.PairingRequestSource
@@ -10,42 +11,77 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * The production handoff of a new association, with the DAO, the presence observation and the
- * refresh of the association list replaced by records.
+ * The production handoff of a new association, with the DAO, the presence observation, the
+ * system's associations and the refresh of the association list replaced by records.
  */
 class AssociatedPairingHandoffTest {
 
     private companion object {
         const val CAMERA = "AA:BB:CC:DD:EE:11"
         const val ASSOCIATION = 7
+        val association = PairingAssociation(CAMERA, ASSOCIATION)
         val target = AssociatedPairingTarget(address = CAMERA, name = "Test camera", associationId = ASSOCIATION)
+
+        /** What a full, successful handoff reads and does, in order. */
+        val OBSERVED = listOf(
+            "system:$ASSOCIATION",
+            "insert:$CAMERA",
+            "findEnabled:$CAMERA",
+            "system:$ASSOCIATION",
+            "observe:$CAMERA#$ASSOCIATION",
+            "refresh",
+        )
     }
 
-    /** The handoff and everything it touches; all calls land in one log, in order. */
-    private class Rig(val appOn: Boolean = true, val compareAssociationId: Boolean = true) {
+    /**
+     * The handoff and everything it touches; all calls land in one log, in order. [listed] is the
+     * association list as the screen would show it; [Rig.refresh] brings it up to date.
+     */
+    private class Rig(val appOn: Boolean = true, idsIdentify: Boolean = true) {
         val dao = FakeCameraDeviceDao()
         val log: MutableList<String> get() = dao.events
-        var associationId: Int? = ASSOCIATION
+
+        /** The cameras the association list shows right now. */
+        val listed = mutableListOf<String>()
+
+        /** The association the system has for the camera right now; null: none. */
+        var systemHas: PairingAssociation? = association
         var associationFailure: RuntimeException? = null
         var observationFailure: RuntimeException? = null
+        var refreshFailure: RuntimeException? = null
+
+        val identity = AssociationIdentity(
+            idsIdentify = idsIdentify,
+            associationOf = { address ->
+                val current = systemHas
+                log += "system:${current?.associationId}"
+                associationFailure?.let { throw it }
+                current?.takeIf { it.address.equals(address, ignoreCase = true) }
+            },
+        )
+
+        /** Brings [listed] up to date — unless it fails, in which case the list stays as it was. */
+        fun refresh() {
+            log += "refresh"
+            refreshFailure?.let { throw it }
+            systemHas?.let { if (it.address !in listed) listed += it.address }
+        }
+
         val handoff = AssociatedPairingHandoff(
             devices = dao,
             appEnabled = { appOn },
-            associationIdOf = {
-                associationFailure?.let { throw it }
-                associationId
-            },
-            compareAssociationId = compareAssociationId,
+            identity = identity,
             startObservation = { address, associationId ->
                 log += "observe:$address#$associationId"
                 observationFailure?.let { throw it }
             },
-            refreshAssociations = { log += "refresh" },
+            refreshAssociations = ::refresh,
         )
     }
 
@@ -63,15 +99,16 @@ class AssociatedPairingHandoffTest {
                 published += it
             },
             nextAttempt = { ++attempts },
+            identity = rig.identity,
             newAssociation = rig.handoff,
-            refreshAssociations = { rig.log += "refresh" },
+            refreshAssociations = rig::refresh,
         )
     }
 
     @Test
     fun cancelOnlyRefreshesAssociation() = runBlocking {
         val screen = Screen(Rig())
-        screen.requests.request(CAMERA, PairingRequestSource.NewAssociation)
+        screen.requests.request(association, PairingRequestSource.NewAssociation)
         val request = screen.pending!!
         screen.requests.closed(request)
 
@@ -80,14 +117,17 @@ class AssociatedPairingHandoffTest {
         assertTrue("nothing is saved for a cancelled pairing", screen.rig.dao.table.isEmpty())
 
         // The association is still there, so the same camera can be paired again later.
-        screen.requests.request(CAMERA, PairingRequestSource.NewAssociation)
+        screen.requests.request(association, PairingRequestSource.NewAssociation)
         val again = checkNotNull(screen.pending)
         assertEquals(PairingRequestSource.NewAssociation, again.source)
         assertEquals(2, again.attempt)
-        assertEquals(PairingHandoffResult.Completed, screen.requests.bonded(again, target, reconnect = null))
+        assertEquals(
+            PairingHandoffResult.Completed,
+            screen.requests.bonded(again, deviceName = target.name, reconnect = null),
+        )
         assertEquals(
             "saved, read back, observed once, then the list refreshed",
-            listOf("insert:$CAMERA", "findEnabled:$CAMERA", "observe:$CAMERA#$ASSOCIATION", "refresh"),
+            OBSERVED,
             screen.rig.log.drop(1),
         )
         assertEquals(again.copy(consumed = true, result = PairingHandoffResult.Completed), screen.pending)
@@ -102,8 +142,8 @@ class AssociatedPairingHandoffTest {
         assertEquals(AssociatedPairingResult.Observing, result)
         assertEquals(PairingHandoffResult.Completed, result.asHandoffResult())
         assertEquals(
-            "saved, read back, then observed exactly once, then the list refreshed",
-            listOf("insert:$CAMERA", "findEnabled:$CAMERA", "observe:$CAMERA#$ASSOCIATION", "refresh"),
+            "the association confirmed, saved, read back, confirmed again, observed exactly once, then the list refreshed",
+            OBSERVED,
             rig.log,
         )
         val saved = rig.dao.table.single()
@@ -115,12 +155,12 @@ class AssociatedPairingHandoffTest {
     @Test
     fun theSameResultIsHandedOverOnce() = runBlocking {
         val screen = Screen(Rig())
-        screen.requests.request(CAMERA, PairingRequestSource.NewAssociation)
+        screen.requests.request(association, PairingRequestSource.NewAssociation)
         val request = screen.pending!!
 
-        assertEquals(PairingHandoffResult.Completed, screen.requests.bonded(request, target, reconnect = null))
+        assertEquals(PairingHandoffResult.Completed, screen.requests.bonded(request, target.name, reconnect = null))
         // A second report of the same bond (a recreated page, a late caller) registers nothing again.
-        assertEquals(PairingHandoffResult.Completed, screen.requests.bonded(request, target, reconnect = null))
+        assertEquals(PairingHandoffResult.Completed, screen.requests.bonded(request, target.name, reconnect = null))
         // The request is taken before anything suspends, and the result is kept with it.
         assertEquals(
             listOf(
@@ -133,9 +173,9 @@ class AssociatedPairingHandoffTest {
 
         // A result for a request that was replaced before it arrived belongs to nobody.
         val replaced = request.copy(attempt = 2)
-        screen.requests.request(CAMERA, PairingRequestSource.NewAssociation)
+        screen.requests.request(association, PairingRequestSource.NewAssociation)
         assertEquals(replaced, screen.pending)
-        assertEquals(PairingHandoffResult.Completed, screen.requests.bonded(request, target, reconnect = null))
+        assertEquals(PairingHandoffResult.Completed, screen.requests.bonded(request, target.name, reconnect = null))
 
         assertEquals(1, screen.rig.log.count { it.startsWith("insert:") })
         assertEquals(1, screen.rig.log.count { it.startsWith("observe:") })
@@ -156,7 +196,10 @@ class AssociatedPairingHandoffTest {
             deviceNameIsCustom = true,
         )
         assertEquals(AssociatedPairingResult.Skipped, off.handoff.finish(target))
-        assertEquals(listOf("insert:$CAMERA", "findEnabled:$CAMERA"), off.log)
+        assertEquals(
+            listOf("system:$ASSOCIATION", "insert:$CAMERA", "findEnabled:$CAMERA", "refresh"),
+            off.log,
+        )
         val kept = off.dao.table.single()
         assertEquals("My camera", kept.deviceName)
         assertEquals(false, kept.deviceEnabled)
@@ -167,7 +210,10 @@ class AssociatedPairingHandoffTest {
         gone.dao.afterInsert = { gone.dao.table.clear() }
         assertEquals(AssociatedPairingResult.Skipped, gone.handoff.finish(target))
         assertTrue(gone.dao.table.isEmpty())
-        assertEquals(listOf("insert:$CAMERA", "findEnabled:$CAMERA"), gone.log)
+        assertEquals(
+            listOf("system:$ASSOCIATION", "insert:$CAMERA", "findEnabled:$CAMERA", "refresh"),
+            gone.log,
+        )
 
         // Either way the user is told to connect by hand.
         assertEquals(PairingHandoffResult.ConnectManually, AssociatedPairingResult.Skipped.asHandoffResult())
@@ -176,49 +222,91 @@ class AssociatedPairingHandoffTest {
     @Test
     fun failedObservationLeavesManualConnectAvailable() = runBlocking {
         val rig = Rig()
+        // The picker just returned this camera: the list does not have it yet.
+        assertTrue(rig.listed.isEmpty())
         rig.observationFailure = SecurityException("Nearby devices permission revoked")
         val result = rig.handoff.finish(target)
 
         assertEquals(AssociatedPairingResult.ObservationFailed, result)
         assertEquals(PairingHandoffResult.ConnectManually, result.asHandoffResult())
-        // Tried once, not retried, and the list was not refreshed on a failed handoff.
-        assertEquals(listOf("insert:$CAMERA", "findEnabled:$CAMERA", "observe:$CAMERA#$ASSOCIATION"), rig.log)
+        // Tried once, not retried.
+        assertEquals(1, rig.log.count { it.startsWith("observe:") })
         // The camera is saved and enabled, so Connect on its page connects it.
         assertTrue(rig.dao.table.single().deviceEnabled)
+        // That page is reachable: the failed handoff brought the list up to date all the same.
+        assertEquals(CAMERA, rig.listed.single())
+        assertEquals(OBSERVED, rig.log)
     }
 
     @Test
-    fun aChangedAssociationOrASwitchedOffAppSkipsObservation() = runBlocking {
+    fun aChangedAssociationIsNotHandedOver() = runBlocking {
         // Removed and associated again under the same address: not the association that was paired.
         val anew = Rig()
-        anew.associationId = ASSOCIATION + 1
+        anew.systemHas = PairingAssociation(CAMERA, ASSOCIATION + 1)
         assertEquals(AssociatedPairingResult.AssociationChanged, anew.handoff.finish(target))
         assertEquals(PairingHandoffResult.ConnectManually, AssociatedPairingResult.AssociationChanged.asHandoffResult())
+        // Checked before anything is saved, so no record brings the old association back as an
+        // enabled camera. The list still learns what the system has now.
+        assertTrue(anew.dao.table.isEmpty())
+        assertEquals(listOf("system:${ASSOCIATION + 1}", "refresh"), anew.log)
 
         val removed = Rig()
-        removed.associationId = null
+        removed.systemHas = null
         assertEquals(AssociatedPairingResult.AssociationChanged, removed.handoff.finish(target))
+        assertTrue(removed.dao.table.isEmpty())
+        assertEquals(listOf("system:null", "refresh"), removed.log)
+
+        // The association cannot be read at all (e.g. the permission went away): not confirmed.
+        val unreadable = Rig()
+        unreadable.associationFailure = SecurityException("Nearby devices permission revoked")
+        assertEquals(AssociatedPairingResult.AssociationChanged, unreadable.handoff.finish(target))
+        assertTrue(unreadable.dao.table.isEmpty())
+        assertEquals(listOf("system:$ASSOCIATION", "refresh"), unreadable.log)
+
+        // Changed while the record was being saved: it is saved, but nothing is observed for it.
+        val duringSave = Rig()
+        duringSave.dao.afterInsert = { duringSave.systemHas = PairingAssociation(CAMERA, ASSOCIATION + 1) }
+        assertEquals(AssociatedPairingResult.AssociationChanged, duringSave.handoff.finish(target))
+        assertTrue(duringSave.dao.table.isNotEmpty())
+        assertTrue(duringSave.log.none { it.startsWith("observe:") })
+        assertEquals(
+            listOf("system:$ASSOCIATION", "insert:$CAMERA", "findEnabled:$CAMERA", "system:${ASSOCIATION + 1}", "refresh"),
+            duringSave.log,
+        )
 
         // Before API 33 the address alone identifies the association.
-        val older = Rig(compareAssociationId = false)
-        older.associationId = -1
+        val older = Rig(idsIdentify = false)
+        older.systemHas = PairingAssociation(CAMERA, -1)
         assertEquals(AssociatedPairingResult.Observing, older.handoff.finish(target))
-        assertEquals(listOf("observe:$CAMERA#-1", "refresh"), older.log.takeLast(2))
+        assertEquals(listOf("observe:$CAMERA#$ASSOCIATION", "refresh"), older.log.takeLast(2))
 
         // The app's main switch is off: saved and enabled, but nothing is started for it.
         val off = Rig(appOn = false)
         assertEquals(AssociatedPairingResult.AppDisabled, off.handoff.finish(target))
         assertEquals(PairingHandoffResult.Completed, AssociatedPairingResult.AppDisabled.asHandoffResult())
-        assertEquals(listOf("insert:$CAMERA", "findEnabled:$CAMERA"), off.log)
-        assertEquals(listOf("insert:$CAMERA", "findEnabled:$CAMERA"), removed.log)
+        assertEquals(
+            listOf("system:$ASSOCIATION", "insert:$CAMERA", "findEnabled:$CAMERA", "system:$ASSOCIATION", "refresh"),
+            off.log,
+        )
     }
 
     @Test
-    fun anAssociationThatCannotBeReadIsNotObserved() = runBlocking {
+    fun aListThatCannotBeRefreshedDoesNotHoldUpTheHandoff() = runBlocking {
         val rig = Rig()
-        rig.associationFailure = SecurityException("Nearby devices permission revoked")
-        assertEquals(AssociatedPairingResult.AssociationChanged, rig.handoff.finish(target))
-        assertEquals(listOf("insert:$CAMERA", "findEnabled:$CAMERA"), rig.log)
+        rig.refreshFailure = SecurityException("Nearby devices permission revoked")
+
+        // The camera is observed; only the list stays as it was.
+        assertEquals(AssociatedPairingResult.Observing, rig.handoff.finish(target))
+        assertEquals("refresh", rig.log.last())
+        assertTrue(rig.listed.isEmpty())
+        // A cancel ends without a throw as well.
+        rig.handoff.cancel()
+        assertEquals(2, rig.log.count { it == "refresh" })
+
+        val failing = Rig()
+        failing.observationFailure = SecurityException("Nearby devices permission revoked")
+        failing.refreshFailure = SecurityException("Nearby devices permission revoked")
+        assertEquals(AssociatedPairingResult.ObservationFailed, failing.handoff.finish(target))
     }
 
     @Test
@@ -226,7 +314,7 @@ class AssociatedPairingHandoffTest {
         val rig = Rig()
         rig.dao.insertGate = CompletableDeferred()
         val save = launch(start = CoroutineStart.UNDISPATCHED) { rig.handoff.finish(target) }
-        assertEquals(listOf("insert:$CAMERA"), rig.log)
+        assertEquals(listOf("system:$ASSOCIATION", "insert:$CAMERA"), rig.log)
 
         save.cancelAndJoin()
 

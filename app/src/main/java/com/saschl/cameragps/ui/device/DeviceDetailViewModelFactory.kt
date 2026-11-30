@@ -32,12 +32,26 @@ private class OrchestratorLiveStatusSource(private val orchestrator: CameraSessi
     override fun observePhoneLocation(): Flow<PhoneLocationFix?> = orchestrator.liveStatus.phoneLocation
 }
 
-private fun createAndroidDataSource(dao: CameraDeviceDAO): DeviceDetailDataSource {
+/**
+ * The camera page's rows as Android stores them.
+ *
+ * The row a setting makes for a camera that had none is not enabled. Only a confirmed pairing
+ * and the page's Connect button ([DeviceDetailViewModel.connect], through `setDeviceEnabled`)
+ * enable a camera: a camera that was associated but never paired has no enabled record to
+ * reconnect on its own, until the user says so.
+ */
+internal fun deviceDetailDataSource(dao: CameraDeviceDAO): DeviceDetailDataSource {
     return object : DeviceDetailDataSource {
         override suspend fun ensureDeviceExists(deviceId: String, deviceName: String?) {
-            // Companion/pairing flows own the row's settings, but a rename needs
-            // a row to update: insert-if-absent never touches an existing one.
-            dao.insertDevice(CameraDevice(mac = deviceId.uppercase()))
+            // Companion/pairing flows own the row's settings, but a rename or a
+            // switch needs a row to update: insert-if-absent never touches an
+            // existing one, and the row it creates starts switched off.
+            dao.insertDevice(
+                CameraDevice(
+                    mac = deviceId.uppercase(),
+                    deviceEnabled = false,
+                )
+            )
         }
 
         override suspend fun isDeviceEnabled(deviceId: String) = dao.isDeviceEnabled(deviceId)
@@ -77,7 +91,7 @@ internal fun rememberDeviceDetailViewModel(
         val dao = LogDatabase.getRoomDatabase(getDatabaseBuilder(context)).cameraDeviceDao()
         val orchestrator = AppServices.from(context).orchestrator
         DeviceDetailViewModel(
-            dataSource = createAndroidDataSource(dao),
+            dataSource = deviceDetailDataSource(dao),
             serviceActions = AndroidDeviceDetailServiceActions(
                 context.applicationContext,
                 observePresence = { enabled ->

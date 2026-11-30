@@ -2,6 +2,7 @@ package com.saschl.cameragps.ui.device
 
 import com.sasch.cameragps.sharednew.database.devices.CameraDevice
 import com.sasch.cameragps.sharednew.database.devices.CameraDeviceDAO
+import com.saschl.cameragps.ui.pairing.PairingAssociation
 import com.saschl.cameragps.ui.pairing.PairingHandoffResult
 import kotlinx.coroutines.CancellationException
 import timber.log.Timber
@@ -22,7 +23,11 @@ internal enum class AssociatedPairingResult {
     /** The saved camera is switched off (the user's own disconnect) or its record is gone. */
     Skipped,
 
-    /** The association was removed or created anew meanwhile, so it is no longer the one that was paired. */
+    /**
+     * The association is no longer the one that was paired (removed, created anew under the same
+     * address, or not confirmable right now). Nothing is observed for it, and nothing is saved
+     * either unless it changed while the record was being saved.
+     */
     AssociationChanged,
 
     /** The app is switched off in its settings; nothing is started for it. */
@@ -48,27 +53,31 @@ internal fun AssociatedPairingResult.asHandoffResult(): PairingHandoffResult = w
  *
  * The success entrance [finish] runs once per request, after the bond store confirmed the bond:
  *
- * 1. Insert the camera if it is new (conflicts are ignored, so an existing row keeps its name and
- *    settings, whatever the user chose before).
- * 2. Read back what was really saved. A row that is switched off, or that vanished meanwhile,
+ * 1. The association must still be the one that was paired ([AssociationIdentity.isStill]): it is
+ *    read from the system at this moment, and where the platform has association ids they must
+ *    match too, so a camera that was removed and associated again under the same address is not
+ *    saved, enabled or observed on behalf of the old one. This comes first: a camera that is no
+ *    longer associated gets no record, which would otherwise bring it back as an enabled camera.
+ * 2. Insert the camera if it is new (conflicts are ignored, so an existing row keeps its name and
+ *    settings, whatever the user chose before). This is one of the two entrances that create an
+ *    enabled record; the other is the camera page's Connect button.
+ * 3. Read back what was really saved. A row that is switched off, or that vanished meanwhile,
  *    ends the handoff: nothing is started for a camera the user switched off.
- * 3. The association must still be the one that was paired. It is read from the system at this
- *    moment, and where the platform has association ids they must match too, so a camera that was
- *    removed and associated again under the same address is not observed on behalf of the old one.
- * 4. The app's main switch must be on.
- * 5. Only then is the presence observation started, exactly once, and the list refreshed.
+ * 4. The association is read again, because the two calls above suspended.
+ * 5. The app's main switch must be on.
+ * 6. Only then is the presence observation started, exactly once.
  *
- * The reads happen after the suspending database calls, so they see what those calls committed, and
- * nothing suspends between the last check and the observation. A cancellation of the caller is not
- * swallowed.
+ * Every handoff that ended, the failed ones included, brings the association list up to date:
+ * a result that points the user at the camera page needs the camera to be in the list.
+ *
+ * Nothing suspends between the last checks and the observation. A cancellation of the caller is
+ * not swallowed, and a cancelled handoff refreshes nothing.
  */
 internal class AssociatedPairingHandoff(
     private val devices: CameraDeviceDAO,
     private val appEnabled: () -> Boolean,
-    /** The association id registered for the address right now; null when there is none. */
-    private val associationIdOf: (address: String) -> Int?,
-    /** Whether association ids identify an association on this platform (API 33+). */
-    private val compareAssociationId: Boolean,
+    /** Tells whether the system still has the association a request was made for. */
+    private val identity: AssociationIdentity,
     private val startObservation: (address: String, associationId: Int) -> Unit,
     private val refreshAssociations: () -> Unit,
 ) {
@@ -77,11 +86,22 @@ internal class AssociatedPairingHandoff(
      * nothing is saved, enabled, observed or restarted; only the list is brought up to date.
      */
     fun cancel() {
-        refreshAssociations()
+        refresh()
     }
 
     /** Success entrance; see the class description for the order of the checks. */
     suspend fun finish(target: AssociatedPairingTarget): AssociatedPairingResult {
+        val result = handOver(target)
+        refresh()
+        return result
+    }
+
+    private suspend fun handOver(target: AssociatedPairingTarget): AssociatedPairingResult {
+        val association = PairingAssociation(target.address, target.associationId)
+        // Read from the system as it is now. An association that cannot be confirmed is not the
+        // one that was paired, and gets nothing.
+        if (!identity.isStill(association)) return AssociatedPairingResult.AssociationChanged
+
         devices.insertDevice(
             CameraDevice(
                 deviceName = target.name,
@@ -93,23 +113,13 @@ internal class AssociatedPairingHandoff(
         // Null (the row is gone) and false (switched off) both end here: nothing is started for them.
         if (devices.findDeviceEnabled(target.address) != true) return AssociatedPairingResult.Skipped
 
-        // The association is read from the system as it is now. Without the Bluetooth permission
-        // it cannot be confirmed, and an association that cannot be confirmed is not observed.
-        val associationId = try {
-            associationIdOf(target.address)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: RuntimeException) {
-            Timber.w(e, "Could not read the association of the paired camera")
-            null
-        } ?: return AssociatedPairingResult.AssociationChanged
-        if (compareAssociationId && associationId != target.associationId) {
-            return AssociatedPairingResult.AssociationChanged
-        }
+        // The two calls above suspended, so the association is read once more here; nothing
+        // suspends between this read and the observation.
+        if (!identity.isStill(association)) return AssociatedPairingResult.AssociationChanged
         if (!appEnabled()) return AssociatedPairingResult.AppDisabled
 
         try {
-            startObservation(target.address, associationId)
+            startObservation(target.address, target.associationId)
         } catch (e: CancellationException) {
             throw e
         } catch (e: RuntimeException) {
@@ -118,7 +128,18 @@ internal class AssociatedPairingHandoff(
             Timber.w(e, "Could not start observing the paired camera")
             return AssociatedPairingResult.ObservationFailed
         }
-        refreshAssociations()
         return AssociatedPairingResult.Observing
+    }
+
+    /**
+     * The list is brought up to date as well as it can be. A list that cannot be read right now
+     * is logged, not thrown: it must not hold up the request that ended, or the user who left it.
+     */
+    private fun refresh() {
+        try {
+            refreshAssociations()
+        } catch (e: RuntimeException) {
+            Timber.w(e, "Could not refresh the associations")
+        }
     }
 }

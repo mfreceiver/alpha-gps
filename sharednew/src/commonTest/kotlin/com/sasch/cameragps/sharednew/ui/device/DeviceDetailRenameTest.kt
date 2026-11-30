@@ -3,6 +3,7 @@ package com.sasch.cameragps.sharednew.ui.device
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class DeviceDetailRenameTest {
@@ -50,19 +51,75 @@ class DeviceDetailRenameTest {
         assertEquals("ILCE-6700", store.uiState.value.deviceName)
     }
 
+    /**
+     * Opening a camera's page is not what gives the camera its record. A camera that was associated
+     * but never paired has none; the page shows it with the association's name, nothing on, and
+     * reads it as not enabled, however often it is opened.
+     */
+    @Test
+    fun loadNeverMakesARow() = runTest {
+        val source = FakeDataSource()
+        val store = DeviceDetailStateStore(source)
+
+        store.load("AA:BB", deviceName = "ILCE-7M4")
+        store.load("AA:BB", deviceName = "ILCE-7M4") // e.g. again after a rotation
+
+        assertTrue(source.ensured.isEmpty(), "the page must not create the row: ${source.ensured}")
+        val state = store.uiState.value
+        assertEquals("ILCE-7M4", state.deviceName)
+        assertFalse(state.isAlwaysOnEnabled)
+        assertFalse(state.isDeviceEnabled, "a camera without a row is not enabled")
+    }
+
+    /** A setting makes the row a camera without one needs, and leaves that row not enabled. */
+    @Test
+    fun settingsMakeARowWithoutEnablingIt() = runTest {
+        val source = FakeDataSource()
+        val store = DeviceDetailStateStore(source)
+
+        store.setDeviceName("aa:bb", "Beach camera")
+        store.setAlwaysOnEnabled("aa:bb", true)
+        store.load("AA:BB")
+
+        assertTrue(source.ensured.containsAll(listOf("AA:BB")))
+        assertTrue(source.enabledWrites.isEmpty(), "a setting must not enable the camera: ${source.enabledWrites}")
+        assertFalse(store.uiState.value.isDeviceEnabled)
+        assertTrue(store.uiState.value.isAlwaysOnEnabled)
+        assertEquals("Beach camera", store.uiState.value.deviceName)
+
+        // Only an explicit enable does (the page's Connect button).
+        store.setDeviceEnabled("AA:BB", true)
+        assertEquals(listOf(true), source.enabledWrites)
+        assertTrue(store.uiState.value.isDeviceEnabled)
+    }
+
+    /**
+     * A camera's rows as the contract has them: a setting makes one through ensureDeviceExists,
+     * and nothing but setDeviceEnabled(true) ever enables it.
+     */
     private class FakeDataSource(
         val names: MutableMap<String, String> = mutableMapOf(),
     ) : DeviceDetailDataSource {
         val ensured = mutableListOf<String>()
+        val enabledWrites = mutableListOf<Boolean>()
+        private val enabledRows = mutableSetOf<String>()
+        private val alwaysOnRows = mutableSetOf<String>()
 
         override suspend fun ensureDeviceExists(deviceId: String, deviceName: String?) {
             ensured += deviceId
         }
 
-        override suspend fun isDeviceEnabled(deviceId: String) = true
-        override suspend fun isAlwaysOnEnabled(deviceId: String) = false
-        override suspend fun setDeviceEnabled(deviceId: String, enabled: Boolean) = Unit
-        override suspend fun setAlwaysOnEnabled(deviceId: String, enabled: Boolean) = Unit
+        override suspend fun isDeviceEnabled(deviceId: String) = deviceId in enabledRows
+        override suspend fun isAlwaysOnEnabled(deviceId: String) = deviceId in alwaysOnRows
+        override suspend fun setDeviceEnabled(deviceId: String, enabled: Boolean) {
+            enabledWrites += enabled
+            if (enabled) enabledRows += deviceId else enabledRows -= deviceId
+        }
+
+        override suspend fun setAlwaysOnEnabled(deviceId: String, enabled: Boolean) {
+            if (enabled) alwaysOnRows += deviceId else alwaysOnRows -= deviceId
+        }
+
         override suspend fun getDeviceName(deviceId: String) = names[deviceId]
 
         override suspend fun setDeviceName(deviceId: String, name: String) {

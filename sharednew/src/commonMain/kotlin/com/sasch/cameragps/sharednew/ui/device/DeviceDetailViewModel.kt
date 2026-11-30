@@ -95,6 +95,8 @@ class DeviceDetailViewModel(
         _pending.value = PendingConnection.Connecting
         pendingJob?.cancel()
         pendingJob = viewModelScope.launch {
+            // Makes the camera's row enabled if it had none: an explicit Connect, like a confirmed
+            // pairing, is one of the two entrances that enable a camera.
             stateStore.setDeviceEnabled(id, true)
             serviceActions.setPresenceObservation(id, true)
             serviceActions.connect(id)

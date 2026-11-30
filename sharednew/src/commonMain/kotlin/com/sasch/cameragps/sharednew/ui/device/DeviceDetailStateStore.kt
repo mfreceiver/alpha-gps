@@ -6,6 +6,12 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 
 interface DeviceDetailDataSource {
+    /**
+     * Makes sure the camera has a row, so that a setting can be stored on it. It must never touch
+     * an existing row, and a row it creates must not be enabled: only a confirmed pairing and the
+     * camera page's Connect button enable a camera, so renaming a camera that was never paired
+     * must not connect it.
+     */
     suspend fun ensureDeviceExists(deviceId: String, deviceName: String? = null)
     suspend fun isDeviceEnabled(deviceId: String): Boolean
     suspend fun isAlwaysOnEnabled(deviceId: String): Boolean
@@ -46,17 +52,23 @@ class DeviceDetailStateStore(
 
     /**
      * Loads the row and publishes its real flags: "disabled" is the user's manual disconnect and
-     * must survive leaving and re-opening the screen. [reEnableDisabled] exists only for iOS,
-     * which has no connect button yet and so must not leave a device disabled for good.
+     * must survive leaving and re-opening the screen. Opening the page creates nothing: a camera
+     * without a row (associated, but its pairing was never completed) is read as not enabled and
+     * keeps its platform name, and its Connect button stays available. The row is made by the
+     * paths that enable the camera ([setDeviceEnabled] through the Connect button) or by a setting
+     * the user changes on it ([setDeviceName], [setAlwaysOnEnabled]), never by this.
+     * [reEnableDisabled] exists only for iOS, which has no connect button yet and so must not
+     * leave a device disabled for good.
      *
      * @return true when a previously disabled device was re-enabled ([reEnableDisabled]).
      */
     suspend fun load(deviceId: String, deviceName: String? = null, reEnableDisabled: Boolean = false): Boolean {
         val normalized = deviceId.uppercase()
-        dataSource.ensureDeviceExists(normalized, deviceName)
         var enabled = dataSource.isDeviceEnabled(normalized)
         var reEnabled = false
         if (!enabled && reEnableDisabled) {
+            // The one way of re-enabling that has no Connect button behind it still makes the row.
+            dataSource.ensureDeviceExists(normalized, deviceName)
             dataSource.setDeviceEnabled(normalized, true)
             enabled = true
             reEnabled = true
@@ -72,6 +84,10 @@ class DeviceDetailStateStore(
         return reEnabled
     }
 
+    /**
+     * The camera's enabled flag: the page's Connect button sets it, a manual disconnect clears
+     * it. The row is made if the camera had none, so the flag lands either way.
+     */
     suspend fun setDeviceEnabled(deviceId: String, enabled: Boolean, deviceName: String? = null) {
         val normalized = deviceId.uppercase()
         dataSource.ensureDeviceExists(normalized, deviceName)
@@ -79,6 +95,7 @@ class DeviceDetailStateStore(
         _uiState.update { it.copy(isDeviceEnabled = enabled) }
     }
 
+    /** A setting only: the row it makes for a camera that had none is not enabled. */
     suspend fun setAlwaysOnEnabled(deviceId: String, enabled: Boolean, deviceName: String? = null) {
         val normalized = deviceId.uppercase()
         dataSource.ensureDeviceExists(normalized, deviceName)
@@ -86,6 +103,7 @@ class DeviceDetailStateStore(
         _uiState.update { it.copy(isAlwaysOnEnabled = enabled) }
     }
 
+    /** A setting only: the row it makes for a camera that had none is not enabled. */
     suspend fun setDeviceName(deviceId: String, name: String) {
         val normalized = deviceId.uppercase()
         val trimmed = name.trim()
