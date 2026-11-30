@@ -648,7 +648,7 @@
     <string name="bg_rule_disconnect_body">先关闭该相机的 Wi-Fi，再断开它的蓝牙；之后保持断开，点“连接”前不会自动重连。其他相机不受影响。</string>
     <string name="bg_rules_footnote">蓝牙、GPS 与后台服务仅在仍有相机需要时保持运行。系统或手机厂商仍可能停止后台应用，请参见“电池和后台设置”。</string>
     <string name="q_alert_open_guide">排障步骤</string>
-    <string name="ble_failure_bond_lost">手机与相机的配对已解除，需重新配对后再连接。</string>
+    <string name="ble_failure_bond_lost">手机与相机的配对已解除。请在相机上开启蓝牙配对模式，然后点此页的“连接”重新配对。</string>
     <string name="ble_failure_auth_failed">相机未完成身份验证，请检查两端配对记录。</string>
     <string name="ble_failure_timeout">等待相机响应超时，请确认相机已开机并靠近手机。</string>
     <string name="ble_failure_out_of_range">目前检测不到相机，请确认已开机并靠近手机。</string>

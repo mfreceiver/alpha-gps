@@ -6,6 +6,9 @@ import androidx.compose.runtime.saveable.Saver
 internal enum class PairingRequestSource {
     /** A camera the user just associated through the system picker. */
     NewAssociation,
+
+    /** The Connect button of a saved camera's page, whose pairing was lost. */
+    DeviceConnect,
 }
 
 /** How the part of the host that follows a confirmed bond ended. */

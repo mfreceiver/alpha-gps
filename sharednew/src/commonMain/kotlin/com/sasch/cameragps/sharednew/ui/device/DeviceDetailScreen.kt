@@ -151,6 +151,7 @@ fun DeviceDetailContent(
     onGpsRecoveryResolved: () -> Unit = {},
     onOpenTroubleshooting: ((GuideTopic) -> Unit)? = null,
     contentPadding: PaddingValues = PaddingValues(0.dp),
+    onConnectRequested: (() -> Unit)? = null,
 ) {
     val sessions by viewModel.sessions.collectAsState()
     val session = sessions[deviceId.uppercase()]
@@ -242,7 +243,9 @@ fun DeviceDetailContent(
             live = live,
             phoneFix = phoneFix,
             nowMillis = now,
-            onConnect = { viewModel.connect(deviceId) },
+            // The page's Connect button. The host may take it over, e.g. to pair a camera whose
+            // pairing was lost first; null keeps the direct manual connect.
+            onConnect = onConnectRequested ?: { viewModel.connect(deviceId) },
             onCancelConnecting = { viewModel.cancelConnecting(deviceId) },
             onOpenTroubleshooting = onOpenTroubleshooting,
         )

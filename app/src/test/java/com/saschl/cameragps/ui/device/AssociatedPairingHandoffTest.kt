@@ -64,13 +64,14 @@ class AssociatedPairingHandoffTest {
             },
             nextAttempt = { ++attempts },
             newAssociation = rig.handoff,
+            refreshAssociations = { rig.log += "refresh" },
         )
     }
 
     @Test
     fun cancelOnlyRefreshesAssociation() = runBlocking {
         val screen = Screen(Rig())
-        screen.requests.request(CAMERA)
+        screen.requests.request(CAMERA, PairingRequestSource.NewAssociation)
         val request = screen.pending!!
         screen.requests.closed(request)
 
@@ -79,11 +80,11 @@ class AssociatedPairingHandoffTest {
         assertTrue("nothing is saved for a cancelled pairing", screen.rig.dao.table.isEmpty())
 
         // The association is still there, so the same camera can be paired again later.
-        screen.requests.request(CAMERA)
+        screen.requests.request(CAMERA, PairingRequestSource.NewAssociation)
         val again = checkNotNull(screen.pending)
         assertEquals(PairingRequestSource.NewAssociation, again.source)
         assertEquals(2, again.attempt)
-        assertEquals(PairingHandoffResult.Completed, screen.requests.bonded(again, target))
+        assertEquals(PairingHandoffResult.Completed, screen.requests.bonded(again, target, reconnect = null))
         assertEquals(
             "saved, read back, observed once, then the list refreshed",
             listOf("insert:$CAMERA", "findEnabled:$CAMERA", "observe:$CAMERA#$ASSOCIATION", "refresh"),
@@ -114,12 +115,12 @@ class AssociatedPairingHandoffTest {
     @Test
     fun theSameResultIsHandedOverOnce() = runBlocking {
         val screen = Screen(Rig())
-        screen.requests.request(CAMERA)
+        screen.requests.request(CAMERA, PairingRequestSource.NewAssociation)
         val request = screen.pending!!
 
-        assertEquals(PairingHandoffResult.Completed, screen.requests.bonded(request, target))
+        assertEquals(PairingHandoffResult.Completed, screen.requests.bonded(request, target, reconnect = null))
         // A second report of the same bond (a recreated page, a late caller) registers nothing again.
-        assertEquals(PairingHandoffResult.Completed, screen.requests.bonded(request, target))
+        assertEquals(PairingHandoffResult.Completed, screen.requests.bonded(request, target, reconnect = null))
         // The request is taken before anything suspends, and the result is kept with it.
         assertEquals(
             listOf(
@@ -132,9 +133,9 @@ class AssociatedPairingHandoffTest {
 
         // A result for a request that was replaced before it arrived belongs to nobody.
         val replaced = request.copy(attempt = 2)
-        screen.requests.request(CAMERA)
+        screen.requests.request(CAMERA, PairingRequestSource.NewAssociation)
         assertEquals(replaced, screen.pending)
-        assertEquals(PairingHandoffResult.Completed, screen.requests.bonded(request, target))
+        assertEquals(PairingHandoffResult.Completed, screen.requests.bonded(request, target, reconnect = null))
 
         assertEquals(1, screen.rig.log.count { it.startsWith("insert:") })
         assertEquals(1, screen.rig.log.count { it.startsWith("observe:") })

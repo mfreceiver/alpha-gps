@@ -62,6 +62,7 @@ import com.saschl.cameragps.ui.pairing.PendingPairingRequest
 import com.saschl.cameragps.ui.pairing.PendingPairingRequestSaver
 import com.saschl.cameragps.ui.pairing.PairingManager
 import com.saschl.cameragps.ui.pairing.PairingRequestSource
+import com.saschl.cameragps.ui.pairing.readBondState
 import com.saschl.cameragps.ui.pairing.startDevicePresenceObservation
 import com.sasch.cameragps.sharednew.ui.help.GuideTopic
 import com.saschl.cameragps.utils.PreferencesManager
@@ -251,13 +252,43 @@ fun CameraDeviceManager(
                     pairingAttempts
                 },
                 newAssociation = pairingHandoff,
+                refreshAssociations = refreshAssociations,
             )
         }
 
-        // A request only outlives its owner while the camera it waits for is still associated.
-        LaunchedEffect(pendingRequest, pendingCamera?.address) {
+        // The shown camera page's Connect button: the only entry that may pair a saved camera again,
+        // and the only one that may re-enable it.
+        val connectGate = selectedDevice?.let { pageCamera ->
+            val pageViewModel = rememberDeviceDetailViewModel(pageCamera, deviceManager)
+            remember(pageCamera.address) {
+                DeviceConnectGate(
+                    address = pageCamera.address,
+                    readBondState = { readBondState(context, pageCamera.address) },
+                    connect = { pageViewModel.connect(pageCamera.address) },
+                    requestPairing = {
+                        pairingRequests.request(pageCamera.address, PairingRequestSource.DeviceConnect)
+                    },
+                )
+            }
+        }
+        // The page is gone (Back, camera removed, another page shown): from now on a late bond of its
+        // request reconnects nothing.
+        DisposableEffect(connectGate) {
+            onDispose { connectGate?.retire() }
+        }
+
+        // A request only outlives its owner while its camera is still there: the association must
+        // still exist, and a Connect request also needs the camera page that asked for it.
+        LaunchedEffect(pendingRequest, pendingCamera?.address, selectedDevice?.address) {
             val request = pendingRequest ?: return@LaunchedEffect
-            if (pendingCamera == null) pairingRequests.cameraGone(request)
+            if (pendingCamera == null) {
+                pairingRequests.cameraGone(request)
+            } else if (
+                request.source == PairingRequestSource.DeviceConnect &&
+                !selectedDevice.addressMatches(request.address)
+            ) {
+                pairingRequests.pageLeft(request.address)
+            }
         }
 
         // Shared by the detail screen's Remove button and the list's swipe-to-delete
@@ -327,7 +358,7 @@ fun CameraDeviceManager(
                         onPairingRequested = { camera ->
                             if (!SCREENSHOT_MODE) {
                                 pickedCamera = camera
-                                pairingRequests.request(camera.address)
+                                pairingRequests.request(camera.address, PairingRequestSource.NewAssociation)
                             }
                         },
                         onConnect = { device ->
@@ -354,6 +385,13 @@ fun CameraDeviceManager(
                         onClose = {
                             selectedDeviceAddress = null
                             autoOpenDismissed = true
+                            // Leaving the page ends a pairing its Connect button asked for.
+                            pairingRequests.pageLeft(selectedDevice.address)
+                        },
+                        // The page's Connect button goes through its gate: a camera whose
+                        // pairing was lost is paired again before it is connected.
+                        onConnectRequested = connectGate?.let { gate ->
+                            { address -> gate.connectRequested(address) }
                         },
                             )
                         }
@@ -372,6 +410,11 @@ fun CameraDeviceManager(
                         pairingRequests.bonded(
                             request = request,
                             camera = AssociatedPairingTarget(camera.address, camera.name, camera.id),
+                            // Only the camera page that asked reconnects, and only while it is still
+                            // the page being shown.
+                            reconnect = connectGate
+                                ?.takeIf { it.owns(request.address) }
+                                ?.let { gate -> { gate.pairingBonded() } },
                         )
                     },
                     onClosed = {

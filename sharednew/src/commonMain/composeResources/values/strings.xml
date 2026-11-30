@@ -680,7 +680,7 @@
     <string name="bg_rule_disconnect_body">That camera’s Wi-Fi is closed first, then its Bluetooth. It stays off and does not reconnect until you tap Connect. Other cameras are not affected.</string>
     <string name="bg_rules_footnote">Bluetooth, GPS and the background service keep going only while a camera still needs them. Android or the phone maker may stop background apps regardless; see Battery &amp; Background Settings.</string>
     <string name="q_alert_open_guide">Fix steps</string>
-    <string name="ble_failure_bond_lost">Pairing with this camera was removed. Pair it again to reconnect.</string>
+    <string name="ble_failure_bond_lost">Pairing with this camera was removed. Turn on Bluetooth pairing mode on the camera, then tap Connect on this page to pair again.</string>
     <string name="ble_failure_auth_failed">Camera authentication failed. Check pairing on both devices.</string>
     <string name="ble_failure_timeout">Camera did not respond in time. Make sure it is powered on and nearby.</string>
     <string name="ble_failure_out_of_range">Camera is not detected nearby. Check power and move closer.</string>

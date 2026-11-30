@@ -27,7 +27,7 @@ class PendingPairingRequestTest {
 
     @Test
     fun aWaitingRequestSurvivesSavedState() {
-        val waiting = PendingPairingRequest(CAMERA, PairingRequestSource.NewAssociation, attempt = 3)
+        val waiting = PendingPairingRequest(CAMERA, PairingRequestSource.DeviceConnect, attempt = 3)
         val saved = save(waiting)
 
         assertTrue("saved state only holds plain values: $saved", saved is List<*>)
@@ -74,9 +74,9 @@ class PendingPairingRequestTest {
 
     @Test
     fun theOwnerTellsAttemptsOfOneAddressApart() {
-        val first = PendingPairingRequest(CAMERA, PairingRequestSource.NewAssociation, attempt = 1)
-        val again = PendingPairingRequest(CAMERA, PairingRequestSource.NewAssociation, attempt = 2)
+        val first = PendingPairingRequest(CAMERA, PairingRequestSource.DeviceConnect, attempt = 1)
+        val again = PendingPairingRequest(CAMERA, PairingRequestSource.DeviceConnect, attempt = 2)
         assertTrue(first.owner != again.owner)
-        assertTrue(first.owner != PendingPairingRequest(OTHER_CAMERA, PairingRequestSource.NewAssociation, attempt = 1).owner)
+        assertTrue(first.owner != PendingPairingRequest(OTHER_CAMERA, PairingRequestSource.DeviceConnect, attempt = 1).owner)
     }
 }

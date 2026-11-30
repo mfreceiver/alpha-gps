@@ -42,6 +42,10 @@ import org.jetbrains.compose.resources.stringResource
  * Device page host (design v3): title = camera name, back and Ⓘ as icon buttons on a transparent
  * [GlassTopBar] over the app's [com.sasch.cameragps.sharednew.ui.components.glass.GlassBackground]. Back only
  * leaves the page; Bluetooth stays as it is (a disconnect is an explicit, confirmed action).
+ *
+ * [onConnectRequested] takes the page's Connect button over, by address: the host then reads the
+ * real bond first and pairs the camera before connecting it if the pairing was lost. Null keeps
+ * the direct manual connect.
  */
 @Composable
 @RequiresPermission(Manifest.permission.BLUETOOTH_CONNECT)
@@ -52,6 +56,7 @@ fun DeviceDetailScreen(
     associationId: Int,
     onClose: () -> Unit,
     onOpenTroubleshooting: (GuideTopic?) -> Unit = {},
+    onConnectRequested: ((address: String) -> Unit)? = null,
 ) {
     var wifiRemoteOpen by rememberSaveable(device.address) { mutableStateOf(false) }
     // R1/R2 remote shooting: in-page routes (the picker never connects by itself).
@@ -140,6 +145,7 @@ fun DeviceDetailScreen(
             deviceId = device.address,
             deviceName = device.name,
             contentPadding = innerPadding,
+            onConnectRequested = onConnectRequested?.let { request -> { request(device.address) } },
         )
     }
 
