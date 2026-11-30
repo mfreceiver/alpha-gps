@@ -60,12 +60,29 @@ class BleOperationQueue(
      * skipped by [shouldExecute] are not reported. Must not throw or block; exceptions are swallowed.
      */
     private val onOperationFinished: (String, BleOperation, BleOperationResult) -> Unit = { _, _, _ -> },
+    /**
+     * Observer for every operation at the moment the transport accepted it: after
+     * [shouldExecute] and a successful initiation, always followed by one
+     * [onOperationFinished]. Parked work that was dropped or skipped is never reported.
+     * Must not throw or block; exceptions are swallowed.
+     */
+    private val onOperationStarted: (String, BleOperation) -> Unit = { _, _ -> },
 ) {
     private val log = logging()
 
     private fun notifyFinished(identifier: String, operation: BleOperation, result: BleOperationResult) {
         try {
             onOperationFinished(identifier, operation, result)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // Observers are diagnostics only and must never break the operation lane.
+        }
+    }
+
+    private fun notifyStarted(identifier: String, operation: BleOperation) {
+        try {
+            onOperationStarted(identifier, operation)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
@@ -100,6 +117,7 @@ class BleOperationQueue(
 
                 pending = queued
                 try {
+                    notifyStarted(identifier, queued.operation)
                     val result = withTimeout(timeoutFor(queued.operation)) { queued.result.await() }
                     log.d { "${queued.operation.describe()} on $identifier: ${result.describe()}" }
                     notifyFinished(identifier, queued.operation, result)

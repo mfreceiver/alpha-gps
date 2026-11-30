@@ -6,6 +6,8 @@ import com.diamondedge.logging.Logger
 import com.diamondedge.logging.PlatformLogger
 import com.sasch.cameragps.sharednew.bluetooth.transport.BleOperation
 import com.sasch.cameragps.sharednew.bluetooth.transport.BleOperationResult
+import com.sasch.cameragps.sharednew.bluetooth.transport.BleOperationStatus
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceTimeBy
@@ -56,8 +58,12 @@ class SonyWifiBootstrapTest {
         val statuses = ArrayDeque<ByteArray>()
         var fallbackStatus: ByteArray = byteArrayOf()
         var emptySsid = false
+
+        /** Scripted SSID read answers, used before the default behaviour. */
+        val ssidReplies = ArrayDeque<BleOperationResult>()
         var passwordReads = 0
         var delayPassword = false
+        var password = "secret-pass"
 
         override fun isConnected(identifier: String) = connected
         override fun hasCharacteristic(identifier: String, characteristicUuid: String) =
@@ -70,14 +76,14 @@ class SonyWifiBootstrapTest {
                     Sony.CAMERA_STATUS_UUID -> BleOperationResult.Success(statuses.removeFirstOrNull() ?: fallbackStatus)
                     Sony.WIFI_SSID_UUID -> {
                         ssidReads++
-                        if (emptySsid || ssidReads == 1) BleOperationResult.Failure(
-                            com.sasch.cameragps.sharednew.bluetooth.transport.BleOperationStatus.Failure
-                        ) else BleOperationResult.Success(byteArrayOf(3, 0, 0) + "DIRECT-A6700".encodeToByteArray())
+                        if (ssidReplies.isNotEmpty()) ssidReplies.removeFirst()
+                        else if (emptySsid || ssidReads == 1) BleOperationResult.Failure(BleOperationStatus.Failure)
+                        else BleOperationResult.Success(byteArrayOf(3, 0, 0) + "DIRECT-A6700".encodeToByteArray())
                     }
                     Sony.WIFI_PASSWORD_UUID -> {
                         passwordReads++
                         BleOperationResult.Success(if (delayPassword && passwordReads == 1) byteArrayOf()
-                            else byteArrayOf(3, 0, 0) + "secret-pass".encodeToByteArray())
+                            else byteArrayOf(3, 0, 0) + password.encodeToByteArray())
                     }
                     Sony.WIFI_BSSID_UUID -> BleOperationResult.Success("01:02:03:04:05:06".encodeToByteArray())
                     else -> error("Unexpected read")
@@ -246,6 +252,143 @@ class SonyWifiBootstrapTest {
         job.cancel()
         runCurrent()
         assertEquals(1, ble.operations.filterIsInstance<BleOperation.Write>().size)
+    }
+
+    /** The `key=value` pairs of a preparation summary, without its fixed head. */
+    private fun fields(line: String): Map<String, String> =
+        line.split(" ").drop(3).associate { it.substringBefore("=") to it.substringAfter("=") }
+
+    private val summaryKeys = setOf(
+        "attempt", "end", "stage", "mtuRequest", "mtuResult", "cc06ReadFailures", "cc06ParseFailures",
+        "cc07ReadFailures", "cc07ParseFailures", "cachedMtu", "total",
+    )
+
+    @Test
+    fun rejectedReadAndMalformedValueCountSeparately() = runTest {
+        val ble = FakeBle().apply {
+            ssidReplies.addAll(listOf(
+                BleOperationResult.Failure(BleOperationStatus.Failure), // the read itself was refused
+                BleOperationResult.Success(byteArrayOf()), // read fine, payload unusable
+            ))
+        }
+        val lines = mutableListOf<String>()
+        val credentials = SonyWifiBootstrap(ble, credentialPollMs = 10, summarySink = lines::add).prepare("camera")!!
+        assertEquals("DIRECT-A6700", credentials.ssid)
+        assertEquals(3, ble.ssidReads)
+        assertEquals(1, lines.size)
+        assertTrue(lines.single().startsWith("Wi-Fi prepare summary attempt="))
+        assertEquals(summaryKeys, fields(lines.single()).keys)
+        assertEquals(
+            mapOf(
+                "end" to "ready", "stage" to "bssid",
+                "cc06ReadFailures" to "1", "cc06ParseFailures" to "1",
+                "cc07ReadFailures" to "0", "cc07ParseFailures" to "0",
+            ),
+            fields(lines.single()).filterKeys { it in setOf("end", "stage", "cc06ReadFailures", "cc06ParseFailures", "cc07ReadFailures", "cc07ParseFailures") },
+        )
+
+        // A value that parses but is not a usable password is one more parse failure.
+        val short = FakeBle().apply { password = "short" }
+        val shortLines = mutableListOf<String>()
+        val error = assertFailsWith<WifiRemoteConnectException> {
+            SonyWifiBootstrap(short, summarySink = shortLines::add).prepare("camera")
+        }
+        assertEquals(WifiRemoteFailure.CameraCredentialsUnavailable, error.failure)
+        assertEquals("credentialsUnavailable", fields(shortLines.single())["end"])
+        assertEquals("password", fields(shortLines.single())["stage"])
+        assertEquals("0", fields(shortLines.single())["cc07ReadFailures"])
+        assertEquals("1", fields(shortLines.single())["cc07ParseFailures"])
+    }
+
+    @Test
+    fun timeoutDiffersFromCallerCancellation() = runTest {
+        // The preparation's own budget: an initial read and 100 polls, still only one summary line.
+        val slow = FakeBle().apply { fallbackStatus = status(1) }
+        val slowLines = mutableListOf<String>()
+        val error = assertFailsWith<WifiRemoteConnectException> {
+            SonyWifiBootstrap(
+                slow, overallTimeoutMs = 1_000, credentialPollMs = 10,
+                nowMs = { testScheduler.currentTime }, summarySink = slowLines::add,
+            ).prepare("camera")
+        }
+        assertEquals(WifiRemoteFailure.CameraCredentialsUnavailable, error.failure)
+        // An initial read plus one poll every 10 ms; whether the last poll still runs is not fixed.
+        assertTrue(
+            slow.operations.count { it is BleOperation.Read && it.characteristicUuid == Sony.CAMERA_STATUS_UUID } in 100..102,
+        )
+        assertEquals(1, slowLines.size)
+        assertEquals(
+            mapOf("end" to "timeout", "stage" to "status", "total" to "1000ms"),
+            fields(slowLines.single()).filterKeys { it in setOf("end", "stage", "total") },
+        )
+
+        // The caller's cancellation is rethrown and never reported as a timeout.
+        val cancelled = FakeBle().apply { fallbackStatus = status(1) }
+        val cancelledLines = mutableListOf<String>()
+        var rethrown = false
+        val job = launch {
+            try {
+                SonyWifiBootstrap(cancelled, credentialPollMs = 10, summarySink = cancelledLines::add).prepare("camera")
+            } catch (cancellation: CancellationException) {
+                rethrown = true
+                throw cancellation
+            }
+        }
+        advanceTimeBy(25)
+        job.cancel()
+        runCurrent()
+        assertTrue(rethrown)
+        assertEquals(1, cancelledLines.size)
+        assertEquals("cancelled", fields(cancelledLines.single())["end"])
+
+        // Only the caller's own record that the user asked to leave makes it a user cancellation.
+        val user = FakeBle().apply { fallbackStatus = status(1) }
+        val userLines = mutableListOf<String>()
+        val left = launch {
+            SonyWifiBootstrap(
+                user, credentialPollMs = 10, summarySink = userLines::add, userCancelRequested = { true },
+            ).prepare("camera")
+        }
+        advanceTimeBy(25)
+        left.cancel()
+        runCurrent()
+        assertEquals("userCancelled", fields(userLines.single())["end"])
+    }
+
+    @Test
+    fun summaryExcludesPayloadEvenOnFailure() = runTest {
+        // The camera delivered its SSID and a password; the attempt still fails on the password's length.
+        val ble = FakeBle().apply { password = "short"; ssidReads = 1 }
+        val lines = mutableListOf<String>()
+        assertFailsWith<WifiRemoteConnectException> {
+            SonyWifiBootstrap(ble, nowMs = { testScheduler.currentTime }, summarySink = lines::add).prepare("camera")
+        }
+        assertEquals(1, lines.size)
+        val line = lines.single()
+        assertEquals(summaryKeys, fields(line).keys)
+        assertEquals(
+            mapOf(
+                "mtuRequest" to "none", "mtuResult" to "skipped", "cachedMtu" to "unknown", "total" to "0ms",
+                "cc06ReadFailures" to "0", "cc06ParseFailures" to "0", "cc07ReadFailures" to "0",
+                "cc07ParseFailures" to "1",
+            ),
+            fields(line).filterKeys { it !in setOf("attempt", "end", "stage") },
+        )
+        // Neither the credentials, nor their lengths, nor any other payload or message is in the line.
+        for (secret in listOf("DIRECT-A6700", "short", "01:02:03:04:05:06", "CameraWifiCredentials", "ByteArray")) {
+            assertFalse(line.contains(secret), "summary leaked \"$secret\": $line")
+        }
+
+        // A failure before any credential was read: one line as well.
+        val failing = FakeBle().apply {
+            statuses.addAll(listOf(byteArrayOf(4, 0, 1, 0, 0), byteArrayOf(4, 0, 1, 0, 5)))
+        }
+        val failingLines = mutableListOf<String>()
+        assertNull(SonyWifiBootstrap(failing, summarySink = failingLines::add).prepare("camera"))
+        assertEquals(1, failingLines.size)
+        // The start command was accepted; the camera's error surfaced while its status was polled.
+        assertEquals("cameraError", fields(failingLines.single())["end"])
+        assertEquals("status", fields(failingLines.single())["stage"])
     }
 
     @Test

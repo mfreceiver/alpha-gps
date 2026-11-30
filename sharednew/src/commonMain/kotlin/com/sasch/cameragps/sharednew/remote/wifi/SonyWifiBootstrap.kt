@@ -4,6 +4,7 @@ import com.diamondedge.logging.logging
 import com.sasch.cameragps.sharednew.bluetooth.SonyBluetoothConstants
 import com.sasch.cameragps.sharednew.bluetooth.transport.BleOperation
 import com.sasch.cameragps.sharednew.bluetooth.transport.BleOperationResult
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.time.TimeSource
@@ -33,15 +34,62 @@ internal class SonyWifiBootstrap(
     private val stoppingTimeoutMs: Long = 10_000,
     private val restartGraceMs: Long = 4_000,
     private val nowMs: () -> Long = { wifiBootstrapClockOrigin.elapsedNow().inWholeMilliseconds },
+    /**
+     * The summary of this preparation. The orchestrator passes the one it started before its
+     * MTU request so the line covers that result too; a bootstrap used on its own starts its own.
+     */
+    private val summary: WifiPreparationSummary? = null,
+    /** Receives the summary line of a preparation that started its own summary; the default logs it at INFO. */
+    private val summarySink: ((String) -> Unit)? = null,
+    /**
+     * Whether the caller holds an explicit record that the user asked to end the preparation.
+     * Only then is a cancellation reported as [WifiPrepareEnd.userCancelled]: a disconnect, a
+     * Back navigation and a scope teardown all arrive here as the same CancellationException,
+     * and none of them may be passed off as the user's decision without such a record.
+     */
+    private val userCancelRequested: () -> Boolean = { false },
 ) {
     private val log = logging()
 
+    /**
+     * Reads the camera's Wi-Fi credentials or gives up; see [readCredentials] for the stages.
+     * The one-line summary of the attempt is sealed on every exit, and the caller's
+     * cancellation propagates untouched.
+     */
     suspend fun prepare(identifier: String): CameraWifiCredentials? {
+        val summary = this.summary
+            ?: WifiPreparationSummary.begin(nowMs, summarySink ?: { line -> log.i { line } })
+        return try {
+            readCredentials(identifier, summary)
+        } catch (cancelled: CancellationException) {
+            summary.finish(if (userCancelRequested()) WifiPrepareEnd.userCancelled else WifiPrepareEnd.cancelled)
+            throw cancelled
+        } catch (failed: Throwable) {
+            summary.finish(WifiPrepareEnd.failed)
+            throw failed
+        }
+    }
+
+    private suspend fun readCredentials(identifier: String, summary: WifiPreparationSummary): CameraWifiCredentials? {
         var startAccepted = false
         var alreadyOn = false
         var stage = "activation"
         var lastStatus: Pair<Int, Int>? = null
         var loggedFailure = false
+        var exitedEarly = false
+        /** Moves to [next] in the failure log and to [summaryStage] on the summary. */
+        fun enterStage(next: String, summaryStage: WifiPrepareStage) {
+            stage = next
+            summary.stage(summaryStage)
+        }
+
+        /** Records why the preparation gave up before it read usable credentials. */
+        fun giveUp(end: WifiPrepareEnd): CameraWifiCredentials? {
+            exitedEarly = true
+            summary.finish(end)
+            return null
+        }
+
         suspend fun readStatus(): Pair<Int, Int>? {
             val result = ble.execute(identifier, BleOperation.Read(SonyBluetoothConstants.CAMERA_STATUS_UUID))
             val status = (result as? BleOperationResult.Success)?.value?.let(::parseWifiStatus)
@@ -56,11 +104,12 @@ internal class SonyWifiBootstrap(
             return status
         }
         val credentials = withTimeoutOrNull(overallTimeoutMs) {
-            if (!ble.isConnected(identifier)) return@withTimeoutOrNull null
+            summary.stage(WifiPrepareStage.status)
+            if (!ble.isConnected(identifier)) return@withTimeoutOrNull giveUp(WifiPrepareEnd.linkLost)
             if (!ble.hasCharacteristic(identifier, SonyBluetoothConstants.WIFI_ON_UUID) ||
                 !ble.hasCharacteristic(identifier, SonyBluetoothConstants.WIFI_SSID_UUID) ||
                 !ble.hasCharacteristic(identifier, SonyBluetoothConstants.WIFI_PASSWORD_UUID)
-            ) return@withTimeoutOrNull null
+            ) return@withTimeoutOrNull giveUp(WifiPrepareEnd.unavailable)
 
             if (ble.hasCharacteristic(identifier, SonyBluetoothConstants.CAMERA_STATUS_UUID)) {
                 ble.execute(
@@ -70,7 +119,7 @@ internal class SonyWifiBootstrap(
                 val initialStatus = readStatus()
                 alreadyOn = initialStatus?.first == 2
                 if (initialStatus?.first == 3) {
-                    stage = "waiting for Wi-Fi to stop"
+                    enterStage("waiting for Wi-Fi to stop", WifiPrepareStage.status)
                     log.i { "Camera Wi-Fi stopping; waiting before start state=${initialStatus.first} err=${initialStatus.second}" }
                     val stopped = withTimeoutOrNull(stoppingTimeoutMs) {
                         while (ble.isConnected(identifier)) {
@@ -87,20 +136,21 @@ internal class SonyWifiBootstrap(
                     } == true
                     if (!stopped) {
                         log.w { "Camera Wi-Fi stop wait failed state=${lastStatus?.first} err=${lastStatus?.second}" }
-                        return@withTimeoutOrNull null
+                        return@withTimeoutOrNull giveUp(WifiPrepareEnd.stopWaitFailed)
                     }
                 }
             }
             if (alreadyOn) log.i { "Camera Wi-Fi already on; skipping start command" }
             if (!alreadyOn) {
+                summary.stage(WifiPrepareStage.start)
                 if (ble.execute(
                         identifier, BleOperation.Write(
                             SonyBluetoothConstants.WIFI_ON_UUID, SonyBluetoothConstants.WIFI_ON_COMMAND,
                         )
                     ) !is BleOperationResult.Success
-                ) return@withTimeoutOrNull null
+                ) return@withTimeoutOrNull giveUp(WifiPrepareEnd.startFailed)
                 startAccepted = true
-                stage = "camera status"
+                enterStage("camera status", WifiPrepareStage.status)
                 log.i { "Camera accepted Wi-Fi start command; waiting for connection details" }
 
                 if (ble.hasCharacteristic(identifier, SonyBluetoothConstants.CAMERA_STATUS_UUID)) {
@@ -112,7 +162,7 @@ internal class SonyWifiBootstrap(
                         if (status.first == 0 && status.second in 2..5) {
                             startAccepted = false
                             log.w { "Camera reported Wi-Fi startup error=${status.second}" }
-                            return@withTimeoutOrNull null
+                            return@withTimeoutOrNull giveUp(WifiPrepareEnd.cameraError)
                         }
                         if (status.first == 1) {
                             stalledSinceMs = null
@@ -125,42 +175,48 @@ internal class SonyWifiBootstrap(
                         ) {
                             log.i { "Camera Wi-Fi start stalled; retrying state=${status.first} err=${status.second}" }
                             retried = true
+                            summary.stage(WifiPrepareStage.start)
                             if (ble.execute(
                                     identifier, BleOperation.Write(
                                         SonyBluetoothConstants.WIFI_ON_UUID, SonyBluetoothConstants.WIFI_ON_COMMAND,
                                     )
                                 ) !is BleOperationResult.Success
-                            ) return@withTimeoutOrNull null
+                            ) return@withTimeoutOrNull giveUp(WifiPrepareEnd.startFailed)
+                            summary.stage(WifiPrepareStage.status)
                         }
                         delay(credentialPollMs)
                     }
                 }
             }
 
-            stage = "SSID"
+            enterStage("SSID", WifiPrepareStage.ssid)
             var ssid: String? = null
             while (ssid == null && ble.isConnected(identifier)) {
-                ssid = (ble.execute(
-                    identifier,
-                    BleOperation.Read(SonyBluetoothConstants.WIFI_SSID_UUID)
+                ssid = credential(
+                    ble.execute(identifier, BleOperation.Read(SonyBluetoothConstants.WIFI_SSID_UUID)),
+                    summary, isSsid = true,
                 )
-                        as? BleOperationResult.Success)?.value?.let(::parsePrefixedAscii)
                 if (ssid == null) delay(credentialPollMs)
             }
-            if (ssid == null) return@withTimeoutOrNull null
+            if (ssid == null) return@withTimeoutOrNull giveUp(WifiPrepareEnd.linkLost)
 
-            stage = "password"
+            enterStage("password", WifiPrepareStage.password)
             var password: String? = null
             while (password == null && ble.isConnected(identifier)) {
-                password = (ble.execute(
-                    identifier,
-                    BleOperation.Read(SonyBluetoothConstants.WIFI_PASSWORD_UUID)
+                password = credential(
+                    ble.execute(identifier, BleOperation.Read(SonyBluetoothConstants.WIFI_PASSWORD_UUID)),
+                    summary, isSsid = false,
                 )
-                        as? BleOperationResult.Success)?.value?.let(::parsePrefixedAscii)
                 if (password == null) delay(credentialPollMs)
             }
-            if (password == null || ssid.length !in 1..32 || password.length !in 8..63) return@withTimeoutOrNull null
-            stage = "BSSID"
+            if (password == null) return@withTimeoutOrNull giveUp(WifiPrepareEnd.linkLost)
+            // A read that succeeded still counts as a parse failure when the value is unusable.
+            if (ssid.length !in 1..32) summary.parseFailed(isSsid = true)
+            if (password.length !in 8..63) summary.parseFailed(isSsid = false)
+            if (ssid.length !in 1..32 || password.length !in 8..63) {
+                return@withTimeoutOrNull giveUp(WifiPrepareEnd.credentialsUnavailable)
+            }
+            enterStage("BSSID", WifiPrepareStage.bssid)
             val bssid =
                 if (ble.hasCharacteristic(identifier, SonyBluetoothConstants.WIFI_BSSID_UUID)) {
                     (ble.execute(
@@ -172,12 +228,31 @@ internal class SonyWifiBootstrap(
             CameraWifiCredentials(ssid, password, bssid)
         }
         if (credentials == null) {
+            // An early exit recorded its own cause; a null without one is the time budget expiring.
+            summary.finish(if (exitedEarly) WifiPrepareEnd.failed else WifiPrepareEnd.timeout)
             log.w { "Camera Wi-Fi setup failed during $stage; startAccepted=$startAccepted" }
             if (startAccepted || alreadyOn) throw WifiRemoteConnectException(WifiRemoteFailure.CameraCredentialsUnavailable)
         } else {
+            summary.finish(WifiPrepareEnd.ready)
             log.i { "Camera Wi-Fi connection details read successfully" }
         }
         return credentials
+    }
+
+    /**
+     * The credential a successful read carried, or null when the camera has not provided it
+     * yet. A refused read and a successful read with an empty or unusable payload are counted
+     * separately on the summary; to the polling loop both simply mean "not yet".
+     */
+    private fun credential(result: BleOperationResult, summary: WifiPreparationSummary, isSsid: Boolean): String? {
+        if (result !is BleOperationResult.Success) {
+            summary.readFailed(isSsid)
+            return null
+        }
+        return result.value?.let(::parsePrefixedAscii) ?: run {
+            summary.parseFailed(isSsid)
+            null
+        }
     }
 
     private fun parsePrefixedAscii(value: ByteArray): String? =

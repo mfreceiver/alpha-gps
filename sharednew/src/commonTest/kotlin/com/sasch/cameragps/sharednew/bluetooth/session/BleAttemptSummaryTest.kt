@@ -1,0 +1,501 @@
+package com.sasch.cameragps.sharednew.bluetooth.session
+
+import com.diamondedge.logging.FixedLogLevel
+import com.diamondedge.logging.KmLogging
+import com.diamondedge.logging.PlatformLogger
+import com.sasch.cameragps.sharednew.bluetooth.BleSessionPhase
+import com.sasch.cameragps.sharednew.bluetooth.location.GeoLocation
+import com.sasch.cameragps.sharednew.bluetooth.location.LocationSource
+import com.sasch.cameragps.sharednew.bluetooth.transport.BleOperation
+import com.sasch.cameragps.sharednew.bluetooth.transport.BleOperationStatus
+import com.sasch.cameragps.sharednew.bluetooth.transport.BlePeripheralTransport
+import com.sasch.cameragps.sharednew.bluetooth.transport.BleTransportEvent
+import com.sasch.cameragps.sharednew.database.devices.CameraDevice
+import com.sasch.cameragps.sharednew.database.devices.CameraDeviceDAO
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.test.TestCoroutineScheduler
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlin.test.AfterTest
+import kotlin.test.BeforeTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+import com.sasch.cameragps.sharednew.bluetooth.SonyBluetoothConstants as Sony
+
+/**
+ * The one-line summary of a handshake attempt, read through the injected sink. The fake
+ * transport answers every step instantly unless a test holds it, and the attempt clock is the
+ * test's virtual time, so each field can be pinned to the moment its step completed.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+class BleAttemptSummaryTest {
+    @BeforeTest
+    fun silenceLogs() {
+        KmLogging.setLoggers()
+    }
+
+    @AfterTest
+    fun restoreLogs() {
+        KmLogging.setLoggers(PlatformLogger(FixedLogLevel(true)))
+    }
+
+    /** The `key=value` pairs of a summary line, without its fixed head. */
+    private fun fields(line: String): Map<String, String> =
+        line.split(" ").drop(2).associate { it.substringBefore("=") to it.substringAfter("=") }
+
+    /** The `key=value` pairs of a Wi-Fi preparation line, without its fixed head. */
+    private fun wifiFields(line: String): Map<String, String> =
+        line.split(" ").drop(3).associate { it.substringBefore("=") to it.substringAfter("=") }
+
+    private fun Fixture.summaries() = lines.filter { it.startsWith("Handshake summary ") }
+
+    private val handshakeFields = setOf(
+        "attempt", "end", "gen", "seq", "discovery", "dd01", "dd21", "dd30", "dd31", "cc0d", "cc0e", "cc13",
+        "retries", "total",
+    )
+
+    @Test
+    fun readyAndCleanupEmitOnce() = runTest {
+        val f = Fixture(backgroundScope, testScheduler)
+        val t = f.transport
+        t.hold("A", DISCOVER, DD01, DD21, DD30, DD31, CC13)
+        f.connect("A")
+        runCurrent()
+        assertTrue(f.lines.isEmpty())
+
+        /** Lets [ms] pass, then answers the step in flight. */
+        fun step(ms: Long, answer: () -> Unit) {
+            advanceTimeBy(ms)
+            runCurrent()
+            answer()
+            runCurrent()
+        }
+        step(100) { t.emit(BleTransportEvent.ServicesDiscovered("A", true)) }
+        step(50) { t.answerSubscribe("A", DD01) }
+        step(30) { t.answerRead("A", DD21) }
+        step(20) { t.answerWrite("A", DD30) }
+        step(10) { t.answerWrite("A", DD31) }
+        assertTrue(f.lines.isEmpty()) // not Ready yet: there is nothing to summarize
+        step(40) { t.answerWrite("A", CC13) }
+
+        assertTrue(f.session("A").isLocationReady)
+        assertEquals(1, f.lines.size)
+        assertTrue(f.lines.single().startsWith("Handshake summary attempt="))
+        assertEquals(handshakeFields, fields(f.lines.single()).keys)
+        // Offsets are completion times measured from the start of the discovery round.
+        assertEquals(
+            mapOf(
+                "end" to "ready", "gen" to "1", "seq" to "1",
+                "discovery" to "100ms/ok", "dd01" to "150ms/ok", "dd21" to "180ms/ok",
+                "dd30" to "200ms/ok", "dd31" to "210ms/ok",
+                "cc0d" to "missing", "cc0e" to "missing", // this camera has neither characteristic
+                "cc13" to "250ms/ok", "retries" to "0", "total" to "250ms",
+            ),
+            fields(f.lines.single()) - "attempt",
+        )
+
+        // Ready already sealed the attempt: the disconnect and the shutdown that follow add nothing.
+        t.connected -= "A"
+        t.emit(BleTransportEvent.Disconnected("A", null))
+        runCurrent()
+        f.orchestrator.shutdownAll()
+        assertEquals(1, f.lines.size)
+    }
+
+    @Test
+    fun twoDevicesAndRetryStaySeparate() = runTest {
+        val f = Fixture(backgroundScope, testScheduler)
+        val t = f.transport
+        // Device A waits for its config read while device B is refused and then retried.
+        t.hold("A", DD21)
+        f.connect("A")
+        runCurrent()
+        t.refuseNext.add(t.key("B", DD30))
+        f.connect("B")
+        runCurrent()
+        assertEquals(BleSessionPhase.Error, f.session("B").phase)
+        assertEquals(BleSessionPhase.ReadingConfig, f.session("A").phase)
+        assertEquals(1, f.summaries().size)
+
+        f.orchestrator.retryDiscoveryAndHandshake("b")
+        runCurrent()
+        assertTrue(f.session("B").isLocationReady)
+
+        advanceTimeBy(1_000)
+        runCurrent()
+        t.answerRead("A", DD21)
+        runCurrent()
+        assertTrue(f.session("A").isLocationReady)
+
+        val lines = f.summaries()
+        assertEquals(3, lines.size)
+        val attempts = lines.map { fields(it).getValue("attempt").toInt() }
+        assertEquals(3, attempts.toSet().size) // one process-wide number per attempt
+
+        // B, first round: the refused unlock write is its last completed step.
+        val refused = fields(lines[0])
+        assertEquals(
+            mapOf(
+                "end" to "error", "reason" to "GattFailure", "stage" to "Handshake", "gen" to "1", "seq" to "1",
+                "discovery" to "0ms/ok", "dd01" to "0ms/ok", "dd21" to "0ms/ok", "dd30" to "0ms/failed",
+                "dd31" to "notRun", "cc0d" to "missing", "cc0e" to "missing", "cc13" to "notRun",
+                "retries" to "0", "total" to "0ms",
+            ),
+            refused - "attempt",
+        )
+        assertEquals(handshakeFields + setOf("reason", "stage"), refused.keys)
+
+        // B, retry: a new discovery round on the same handle, counted from its own start.
+        val retried = fields(lines[1]) - "attempt"
+        assertEquals("ready", retried["end"])
+        assertEquals("1", retried["gen"])
+        assertEquals("2", retried["seq"])
+        assertEquals("0ms/ok", retried["dd30"])
+        assertEquals("0ms/ok", retried["dd31"])
+
+        // A: only its own timeline. B's two rounds left no trace and count as no retry.
+        val slow = fields(lines[2]) - "attempt"
+        assertEquals(
+            mapOf(
+                "end" to "ready", "gen" to "1", "seq" to "1",
+                "discovery" to "0ms/ok", "dd01" to "0ms/ok", "dd21" to "1000ms/ok",
+                "dd30" to "1000ms/ok", "dd31" to "1000ms/ok",
+                "cc0d" to "missing", "cc0e" to "missing", "cc13" to "1000ms/ok",
+                "retries" to "0", "total" to "1000ms",
+            ),
+            slow,
+        )
+    }
+
+    @Test
+    fun retriesCapabilityResultsAndUnfinishedStepsAreRecorded() = runTest {
+        // A refused config read is retried once: the line keeps the last result and counts the retry.
+        val retried = Fixture(backgroundScope, testScheduler)
+        retried.transport.refuseNext.add(retried.transport.key("A", DD21))
+        retried.connect("A")
+        runCurrent()
+        assertTrue(retried.session("A").isLocationReady)
+        val retriedLine = fields(retried.summaries().single())
+        assertEquals("0ms/ok", retriedLine["dd21"])
+        assertEquals("1", retriedLine["retries"])
+
+        // CC0D is reduced to what the read established, whatever its bytes or status were. Only an
+        // explicit "unsupported" skips the time-setting steps; an unknown result still runs them.
+        for (case in listOf(
+            CapabilityCase(byteArrayOf(3, 0, 4, 1), BleOperationStatus.Success, "supported", "0ms/ok"),
+            CapabilityCase(byteArrayOf(3, 0, 4, 0), BleOperationStatus.Success, "unsupported", "notRun"),
+            CapabilityCase(byteArrayOf(9, 0, 4, 1), BleOperationStatus.Success, "malformed", "0ms/ok"),
+            CapabilityCase(byteArrayOf(3, 0, 4, 1), BleOperationStatus.Failure, "readFailure", "0ms/ok"),
+        )) {
+            val f = Fixture(backgroundScope, testScheduler)
+            f.transport.present += listOf(Sony.CAMERA_SUPPORT_UUID, Sony.INITIAL_SETTING_RESULT_UUID)
+            f.transport.hold("A", CC0D)
+            f.connect("A")
+            runCurrent()
+            f.transport.answerRead("A", CC0D, case.value, case.status)
+            runCurrent()
+            assertTrue(f.session("A").isLocationReady)
+            val line = fields(f.summaries().single())
+            assertEquals("0ms/${case.expected}", line["cc0d"])
+            assertEquals(case.laterSteps, line["cc0e"]) // the CC0E subscription is a step of its own
+            assertEquals(case.laterSteps, line["cc13"])
+        }
+
+        // A step that never gets its answer times out in the queue; the handshake still completes.
+        val silent = Fixture(backgroundScope, testScheduler)
+        silent.transport.present += Sony.CAMERA_SUPPORT_UUID
+        silent.transport.hold("A", CC0D)
+        silent.connect("A")
+        runCurrent()
+        assertTrue(silent.summaries().isEmpty())
+        advanceTimeBy(15_000)
+        runCurrent()
+        assertTrue(silent.session("A").isLocationReady)
+        val silentLine = fields(silent.summaries().single())
+        assertEquals("15000ms/timeout", silentLine["cc0d"])
+        assertEquals("0ms/ok", silentLine["dd31"])
+        assertEquals("15000ms/ok", silentLine["cc13"])
+
+        // A link that drops while a step is in flight ends the attempt with that step still pending.
+        val dropped = Fixture(backgroundScope, testScheduler)
+        dropped.transport.hold("A", DD30)
+        dropped.connect("A")
+        runCurrent()
+        dropped.transport.connected -= "A"
+        dropped.transport.emit(BleTransportEvent.Disconnected("A", 133))
+        runCurrent()
+        val droppedLine = fields(dropped.summaries().single())
+        assertEquals("cancelled", droppedLine["end"])
+        assertEquals("pending", droppedLine["dd30"])
+        assertEquals("notRun", droppedLine["dd31"])
+        assertEquals("missing", droppedLine["cc0d"])
+
+        // A second connection event on the same device replaces the unfinished round.
+        val replaced = Fixture(backgroundScope, testScheduler)
+        replaced.transport.hold("A", DD21)
+        replaced.connect("A")
+        runCurrent()
+        replaced.connect("A")
+        runCurrent()
+        assertEquals(1, replaced.summaries().size)
+        val replacedLine = fields(replaced.summaries().single())
+        assertEquals("cancelled", replacedLine["end"])
+        assertEquals("1", replacedLine["gen"])
+        assertEquals("pending", replacedLine["dd21"])
+    }
+
+    @Test
+    fun discoveryTimeoutEndsTheSummaryWithEveryLaterStepNotRun() = runTest {
+        val f = Fixture(backgroundScope, testScheduler)
+        f.transport.hold("A", DISCOVER)
+        f.connect("A")
+        runCurrent()
+        assertTrue(f.lines.isEmpty())
+        advanceTimeBy(30_001)
+        runCurrent()
+        assertEquals(BleSessionPhase.Error, f.session("A").phase)
+        assertEquals(
+            mapOf(
+                "end" to "error", "reason" to "Timeout", "stage" to "DiscoverServices", "gen" to "1", "seq" to "1",
+                "discovery" to "30000ms/timeout", "dd01" to "notRun", "dd21" to "notRun", "dd30" to "notRun",
+                "dd31" to "notRun", "cc0d" to "notRun", "cc0e" to "notRun", "cc13" to "notRun",
+                "retries" to "0", "total" to "30000ms",
+            ),
+            fields(f.summaries().single()) - "attempt",
+        )
+    }
+
+    @Test
+    fun wifiSummaryCoversTheMtuRequestMadeBeforeTheBootstrap() = runTest {
+        val f = Fixture(backgroundScope, testScheduler)
+        f.connect("A")
+        runCurrent()
+        val t = f.transport
+        val wifiKeys = setOf(
+            "attempt", "end", "stage", "mtuRequest", "mtuResult", "cc06ReadFailures", "cc06ParseFailures",
+            "cc07ReadFailures", "cc07ParseFailures", "cachedMtu", "total",
+        )
+        fun wifiLines() = f.lines.filter { it.startsWith("Wi-Fi prepare summary ") }
+
+        // No callback within the queue's three seconds: the bootstrap still runs and the line says so.
+        t.mtu = 23
+        t.wifiMtu = 517
+        val timedOut = async { f.orchestrator.prepareCameraWifi("A") }
+        advanceTimeBy(3_000)
+        runCurrent()
+        assertEquals("DIRECT-camera", timedOut.await()?.ssid)
+        assertEquals(1, wifiLines().size)
+        val timeoutLine = wifiFields(wifiLines().single())
+        assertEquals(wifiKeys, timeoutLine.keys)
+        assertEquals(
+            mapOf(
+                "end" to "ready", "stage" to "bssid", "mtuRequest" to "517", "mtuResult" to "timeout",
+                "cc06ReadFailures" to "0", "cc06ParseFailures" to "0", "cc07ReadFailures" to "0",
+                "cc07ParseFailures" to "0", "cachedMtu" to "23", "total" to "3000ms",
+            ),
+            timeoutLine - "attempt",
+        )
+
+        // Negotiated: the line carries the value the link uses afterwards, not the one it started with.
+        val negotiated = async { f.orchestrator.prepareCameraWifi("A") }
+        runCurrent()
+        t.emit(BleTransportEvent.MtuChanged("A", 517, BleOperationStatus.Success))
+        runCurrent()
+        assertEquals("DIRECT-camera", negotiated.await()?.ssid)
+        val negotiatedLine = wifiFields(wifiLines().last()) - "attempt"
+        assertEquals("ready", negotiatedLine["end"])
+        assertEquals("ok", negotiatedLine["mtuResult"])
+        assertEquals("517", negotiatedLine["cachedMtu"])
+        assertEquals("0ms", negotiatedLine["total"])
+
+        // Leaving while the MTU answer is still awaited ends the attempt in the MTU stage.
+        val left = async { f.orchestrator.prepareCameraWifi("A") }
+        runCurrent()
+        left.cancel()
+        runCurrent()
+        val leftLine = wifiFields(wifiLines().last()) - "attempt"
+        assertEquals("cancelled", leftLine["end"])
+        assertEquals("mtu", leftLine["stage"])
+        assertEquals("517", leftLine["mtuRequest"])
+        assertEquals("pending", leftLine["mtuResult"])
+        assertEquals(3, wifiLines().size)
+
+        // Without a transmitting camera nothing is requested; the attempt still has its line.
+        val failure = async { runCatching { f.orchestrator.prepareCameraWifi("B") } }
+        runCurrent()
+        assertTrue(failure.await().isFailure)
+        val refusedLine = wifiFields(wifiLines().last()) - "attempt"
+        assertEquals("bluetoothRequired", refusedLine["end"])
+        assertEquals("none", refusedLine["mtuRequest"])
+        assertEquals("skipped", refusedLine["mtuResult"])
+        assertEquals("unknown", refusedLine["cachedMtu"])
+        assertEquals(4, wifiLines().size)
+
+        // The handshake summary of the connection is unaffected by the preparations that followed it.
+        assertEquals(1, f.summaries().size)
+    }
+
+    /** One CC0D answer: the bytes and status the camera gave, the normalized result, and what the CC0E/CC13 steps then show. */
+    private class CapabilityCase(
+        val value: ByteArray,
+        val status: BleOperationStatus,
+        val expected: String,
+        val laterSteps: String,
+    )
+
+    private companion object {
+        const val DISCOVER = "discover"
+        val DD01 = Sony.CHARACTERISTIC_LOCATION_ENABLED_IN_CAMERA
+        val DD21 = Sony.CHARACTERISTIC_READ_UUID
+        val DD30 = Sony.CHARACTERISTIC_ENABLE_UNLOCK_GPS_COMMAND
+        val DD31 = Sony.CHARACTERISTIC_ENABLE_LOCK_GPS_COMMAND
+        val CC0D = Sony.CAMERA_SUPPORT_UUID
+        val CC13 = Sony.TIME_SYNC_CHARACTERISTIC_UUID
+    }
+
+    private class Fixture(scope: CoroutineScope, scheduler: TestCoroutineScheduler) {
+        val lines = mutableListOf<String>()
+        val transport = FakeTransport()
+        val orchestrator = CameraSessionOrchestrator(
+            transport = transport,
+            locationSource = object : LocationSource {
+                override val locations = flowOf<GeoLocation>()
+                override fun start() = true
+                override fun stop() = Unit
+                override fun hasPreciseAuthorization() = true
+            },
+            deviceDao = FakeDao(),
+            scope = scope,
+            attemptNowMs = { scheduler.currentTime },
+            attemptSink = { line -> lines += line },
+        ).also { it.start() }
+
+        fun connect(id: String) {
+            transport.connected += id
+            transport.emit(BleTransportEvent.Connected(id))
+        }
+
+        fun session(id: String) = orchestrator.registry.get(id)!!
+    }
+
+    /** Answers every operation at once unless the test holds or refuses it. */
+    private class FakeTransport : BlePeripheralTransport {
+        private val channel = Channel<BleTransportEvent>(Channel.UNLIMITED)
+        override val events = channel.receiveAsFlow()
+
+        val connected = mutableSetOf<String>()
+
+        /** Lower-cased UUIDs of the characteristics the camera has; no CC0D or CC0E unless a test adds them. */
+        val present = mutableSetOf(
+            DD01, DD21, DD30, DD31, CC13,
+            Sony.WIFI_ON_UUID, Sony.WIFI_SSID_UUID, Sony.WIFI_PASSWORD_UUID,
+        ).mapTo(mutableSetOf()) { it.lowercase() }
+
+        /** "<device>:<step>" pairs whose answer waits for the test; a step is a UUID or "discover". */
+        private val held = mutableSetOf<String>()
+
+        /** "<device>:<uuid>" reads and writes whose next answer is a refusal. */
+        val refuseNext = mutableSetOf<String>()
+
+        var mtu: Int? = null
+        var wifiMtu: Int? = null
+
+        fun key(id: String, uuid: String) = "$id:${uuid.lowercase()}"
+
+        fun hold(id: String, vararg steps: String) {
+            steps.forEach { held += "$id:${it.lowercase()}" }
+        }
+
+        fun emit(event: BleTransportEvent) {
+            channel.trySend(event)
+        }
+
+        fun answerRead(id: String, uuid: String, value: ByteArray? = null, status: BleOperationStatus = BleOperationStatus.Success) =
+            emit(
+                BleTransportEvent.CharacteristicRead(
+                    id, uuid, value ?: when (uuid.lowercase()) {
+                        Sony.WIFI_SSID_UUID -> byteArrayOf(3, 0, 0) + "DIRECT-camera".encodeToByteArray()
+                        Sony.WIFI_PASSWORD_UUID -> byteArrayOf(3, 0, 0) + "password".encodeToByteArray()
+                        CC0D.lowercase() -> byteArrayOf(3, 0, 4, 1)
+                        else -> byteArrayOf(0, 0, 0, 0, 2)
+                    },
+                    if (refuseNext.remove(key(id, uuid))) BleOperationStatus.Failure else status,
+                )
+            )
+
+        fun answerWrite(id: String, uuid: String, status: BleOperationStatus = BleOperationStatus.Success) =
+            emit(
+                BleTransportEvent.CharacteristicWritten(
+                    id, uuid,
+                    if (refuseNext.remove(key(id, uuid))) BleOperationStatus.Failure else status,
+                )
+            )
+
+        fun answerSubscribe(id: String, uuid: String, status: BleOperationStatus = BleOperationStatus.Success) =
+            emit(BleTransportEvent.SubscriptionChanged(id, uuid, true, status))
+
+        private fun waiting(id: String, step: String) = "$id:${step.lowercase()}" in held
+
+        override fun isConnected(identifier: String) = identifier in connected
+
+        override fun hasCharacteristic(identifier: String, characteristicUuid: String) =
+            characteristicUuid.lowercase() in present
+
+        override fun supportsWriteWithResponse(identifier: String, characteristicUuid: String) =
+            hasCharacteristic(identifier, characteristicUuid)
+
+        override fun currentMtu(identifier: String) = mtu.takeIf { identifier in connected }
+
+        override fun wifiMtuRequest(identifier: String) = wifiMtu
+
+        /** Never answered by the fake: the queue's own bound, or a test's MtuChanged event, ends the wait. */
+        override fun initiateMtuRequest(identifier: String, mtu: Int) = true
+
+        override fun initiateDiscoverServices(identifier: String): Boolean {
+            if (waiting(identifier, DISCOVER)) return true
+            emit(BleTransportEvent.ServicesDiscovered(identifier, true))
+            return true
+        }
+
+        override fun initiateRead(identifier: String, characteristicUuid: String): Boolean {
+            if (!waiting(identifier, characteristicUuid)) answerRead(identifier, characteristicUuid)
+            return true
+        }
+
+        override fun initiateWrite(identifier: String, characteristicUuid: String, value: ByteArray): Boolean {
+            if (!waiting(identifier, characteristicUuid)) answerWrite(identifier, characteristicUuid)
+            return true
+        }
+
+        override fun initiateSubscribe(identifier: String, characteristicUuid: String, enable: Boolean): Boolean {
+            if (!waiting(identifier, characteristicUuid)) answerSubscribe(identifier, characteristicUuid)
+            return true
+        }
+    }
+
+    private class FakeDao : CameraDeviceDAO {
+        override suspend fun getAllCameraDevices() = emptyList<CameraDevice>()
+        override fun observeAllDevices() = flowOf(emptyList<CameraDevice>())
+        override suspend fun insertDevice(device: CameraDevice) = Unit
+        override suspend fun setDeviceName(deviceId: String, name: String, isCustom: Boolean) = Unit
+        override suspend fun getDeviceName(address: String): String? = null
+        override suspend fun deleteDevice(device: CameraDevice) = Unit
+        override suspend fun setDeviceEnabled(deviceId: String, enabled: Boolean) = Unit
+        override suspend fun isDeviceAlwaysOnEnabled(address: String) = false
+        override suspend fun setAlwaysOnEnabled(deviceId: String, enabled: Boolean) = Unit
+        override suspend fun isDeviceEnabled(address: String) = true
+        override suspend fun findDeviceEnabled(address: String): Boolean? = true
+        override suspend fun getAlwaysOnEnabledDeviceCount() = 0
+        override suspend fun getKeepActiveDeviceCount() = 0
+        override suspend fun getEnabledDeviceCount() = 0
+        override suspend fun setRemoteControlEnabled(deviceId: String, enabled: Boolean) = 0
+        override suspend fun isRemoteControlEnabled(address: String) = false
+    }
+}

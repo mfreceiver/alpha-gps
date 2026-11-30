@@ -25,10 +25,15 @@ import com.sasch.cameragps.sharednew.bluetooth.transport.BleOperationStatus
 import com.sasch.cameragps.sharednew.bluetooth.transport.BlePeripheralTransport
 import com.sasch.cameragps.sharednew.bluetooth.transport.BleTransportEvent
 import com.sasch.cameragps.sharednew.database.devices.CameraDeviceDAO
+import com.sasch.cameragps.sharednew.database.logging.attemptClockMs
 import com.sasch.cameragps.sharednew.remote.wifi.CameraWifiCredentials
 import com.sasch.cameragps.sharednew.remote.wifi.SonyWifiBootstrap
+import com.sasch.cameragps.sharednew.remote.wifi.WifiPrepareEnd
+import com.sasch.cameragps.sharednew.remote.wifi.WifiPrepareStage
+import com.sasch.cameragps.sharednew.remote.wifi.WifiPreparationSummary
 import com.sasch.cameragps.sharednew.remote.wifi.WifiRemoteConnectException
 import com.sasch.cameragps.sharednew.remote.wifi.WifiRemoteFailure
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.delay
@@ -69,8 +74,20 @@ class CameraSessionOrchestrator(
     isTransmissionAllowed: () -> Boolean = { true },
     /** Optional storage of the last GPS write time (see [CameraLiveStatusHub]); in-memory when omitted. */
     statusPersistence: CameraStatusPersistence = CameraStatusPersistence.None,
+    /** Monotonic clock of the attempt summaries; tests substitute virtual time. */
+    attemptNowMs: () -> Long = ::attemptClockMs,
+    /** Receives the one-line attempt summaries; the default logs each at INFO. */
+    attemptSink: ((String) -> Unit)? = null,
 ) : CameraAutoCorrectionControls {
     private val log = logging()
+
+    /**
+     * One local summary line per handshake attempt and per Wi-Fi preparation, on a monotonic
+     * clock; see [HandshakeAttempts]. The default sink logs each line at INFO.
+     */
+    private val attemptNowMs: () -> Long = attemptNowMs
+    private val emitAttempt: (String) -> Unit = attemptSink ?: { line -> log.i { line } }
+    private val handshakes = HandshakeAttempts(attemptNowMs, emitAttempt)
 
     val registry = CameraSessionRegistry()
 
@@ -82,10 +99,12 @@ class CameraSessionOrchestrator(
     private val queue: BleOperationQueue =
         BleOperationQueue(transport, scope, onOperationFinished = { id, operation, result ->
             // Only the GATT outcome counts as "written"; queueing is counted separately.
+            handshakes.onOperationFinished(id, operation, result)
             if (operation is BleOperation.Write && result !is BleOperationResult.Cancelled &&
                 operation.characteristicUuid.equals(SonyBluetoothConstants.CHARACTERISTIC_UUID, true)
             ) liveStatus.onGpsWriteResult(id, result is BleOperationResult.Success)
-        }, shouldExecute = { id, operation ->
+        }, onOperationStarted = { id, operation -> handshakes.onOperationStarted(id, operation) },
+            shouldExecute = { id, operation ->
             // Parked location packets require a completed handshake. Camera-reported
             // location status is advisory and does not gate transmission.
             when {
@@ -219,15 +238,36 @@ class CameraSessionOrchestrator(
 
     suspend fun claimWifiControls(identifier: String) = remoteControl.claimWifiControls(identifier)
 
+    /**
+     * Requests a larger MTU when the cached one is too small for the credentials, then reads
+     * them. One summary line covers both steps: it starts here, before the MTU request, and the
+     * bootstrap seals it with its own result.
+     */
     internal suspend fun prepareCameraWifi(identifier: String): CameraWifiCredentials? {
+        val summary = WifiPreparationSummary.begin(attemptNowMs, emitAttempt).apply {
+            cachedMtu = { registry.get(identifier)?.mtu ?: transport.currentMtu(identifier) }
+        }
         if (registry.get(identifier)?.phase != BleSessionPhase.Transmitting) {
+            summary.finish(WifiPrepareEnd.bluetoothRequired)
             throw WifiRemoteConnectException(WifiRemoteFailure.BluetoothRequired)
         }
-        transport.wifiMtuRequest(identifier)?.let { mtu ->
-            val result = queue.execute(identifier, BleOperation.RequestMtu(mtu))
-            log.i { "Wi-Fi BLE MTU request=$mtu result=$result" }
+        try {
+            summary.stage(WifiPrepareStage.mtu)
+            transport.wifiMtuRequest(identifier)?.let { mtu ->
+                summary.mtuRequested(mtu)
+                val result = queue.execute(identifier, BleOperation.RequestMtu(mtu))
+                log.i { "Wi-Fi BLE MTU request=$mtu result=$result" }
+                summary.mtuResult(result)
+            }
+            return SonyWifiBootstrap(port, summary = summary).prepare(identifier)
+        } catch (cancelled: CancellationException) {
+            // The caller's cancellation propagates untouched; it ends the attempt where it stands.
+            summary.finish(WifiPrepareEnd.cancelled)
+            throw cancelled
+        } catch (failed: Throwable) {
+            summary.finish(WifiPrepareEnd.failed)
+            throw failed
         }
-        return SonyWifiBootstrap(port).prepare(identifier)
     }
     fun releaseWifiControls(identifier: String) = remoteControl.releaseWifiControls(identifier)
 
@@ -287,6 +327,7 @@ class CameraSessionOrchestrator(
         registry.markBleDisconnected(id)
         locationManager.updateTracking()
         liveStatus.onSessionEnded(id)
+        handshakes.retire(id)
     }
 
     fun shutdownAll(preserveFailures: Boolean = false) {
@@ -297,6 +338,7 @@ class CameraSessionOrchestrator(
         locationManager.shutdown()
         rssiMonitor.shutdown()
         if (preserveFailures) registry.clearSessions() else registry.clear()
+        handshakes.clear()
     }
 
     // ---- Transport event routing ----
@@ -434,9 +476,11 @@ class CameraSessionOrchestrator(
 
     private suspend fun runDiscoveryAndHandshake(id: String) {
         if (registry.get(id)?.phase == BleSessionPhase.Disconnected) return
+        handshakes.begin(id, registry.currentGeneration(id))
         registry.updateIfPresent(id) { it.copy(phase = BleSessionPhase.DiscoveringServices) }
         when (queue.execute(id, BleOperation.DiscoverServices)) {
             is BleOperationResult.Success -> {
+                handshakes.onServicesDiscovered(id) { uuid -> transport.hasCharacteristic(id, uuid) }
                 if (registry.get(id)?.phase != BleSessionPhase.Disconnected) {
                     sessionCoordinator.beginHandshake(id)
                 }
@@ -448,6 +492,7 @@ class CameraSessionOrchestrator(
                 val failure = BleFailure(BleFailureReason.Timeout, BleFailureStage.DiscoverServices)
                 registry.recordFailure(id, failure)
                 registry.updateIfPresent(id) { it.copy(phase = BleSessionPhase.Error, failure = failure) }
+                handshakes.finish(id, BleHandshakeEnd.error, failure)
             }
             else -> {
                 if (registry.get(id)?.phase == BleSessionPhase.Disconnected) return
@@ -455,6 +500,7 @@ class CameraSessionOrchestrator(
                 val failure = BleFailure(BleFailureReason.GattFailure, BleFailureStage.DiscoverServices)
                 registry.recordFailure(id, failure)
                 registry.updateIfPresent(id) { it.copy(phase = BleSessionPhase.Error, failure = failure) }
+                handshakes.finish(id, BleHandshakeEnd.error, failure)
             }
         }
     }
@@ -568,6 +614,7 @@ class CameraSessionOrchestrator(
             registry.recordFailure(identifier, failure)
             registry.updateIfPresent(identifier) { it.copy(phase = BleSessionPhase.Error, failure = failure) }
             _events.tryEmit(OrchestratorEvent.PairingFailed(identifier))
+            handshakes.finish(identifier, BleHandshakeEnd.error, failure)
             return
         }
         log.w { "Auth error for $identifier, retry $attempts/${pairingPolicy.maxRetries}" }
@@ -605,6 +652,7 @@ class CameraSessionOrchestrator(
                     val failure = BleFailure(BleFailureReason.GattFailure, BleFailureStage.Handshake)
                     registry.recordFailure(event.identifier, failure)
                     registry.updateIfPresent(event.identifier) { it.copy(phase = event.phase, failure = failure) }
+                    handshakes.finish(event.identifier, BleHandshakeEnd.error, failure)
                 } else {
                     registry.updateIfPresent(event.identifier) { it.copy(phase = event.phase) }
                 }
@@ -618,10 +666,12 @@ class CameraSessionOrchestrator(
         val id = identifier.uppercase()
         if (!shouldRemainConnected(id)) {
             log.i { "Device $id should not remain connected, skipping session start" }
+            handshakes.finish(id, BleHandshakeEnd.cancelled)
             return
         }
         log.i { "Handshake complete for $id" }
         registry.updateIfPresent(id) { it.copy(phase = BleSessionPhase.Transmitting) }
+        handshakes.finish(id, BleHandshakeEnd.ready)
         locationManager.onDeviceReady(id)
         timeSync.onDeviceReady(id)
         autoCorrection.refresh(id)

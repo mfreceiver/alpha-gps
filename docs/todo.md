@@ -12,10 +12,15 @@
 
 ## P1
 
+### 真机核对：v0.6.5 握手写被拒进入错误态与尝试摘要
+- 做什么：装含 v0.6.5 第 4、5 项的版本，在小米与旧手机上各做四组。① **DD30/DD31 被拒后的界面与重试**：相机拒绝 GPS 解锁/锁定写时，设备页不再停在「连接中」，状态卡改为 GATT 失败提示（`ble_failure_gatt`）；保持连接点「连接」应重新发现并握手到就绪、恢复位置写入。记录拒绝→出错的耗时与重试次数；相机何时会拒绝写入只能实测，复现不了就记「未复现」。② **握手慢**：两机各保留至少三次冷连与一次重连的日志；每次握手在运行日志（INFO 默认可见）应恰有一条 `Handshake summary attempt=N end=… gen=… seq=… discovery=… dd01=… dd21=… dd30=… dd31=… cc0d=… cc0e=… cc13=… retries=… total=…`，记下各步完成偏移（偏移是完成时刻，相邻差值含排队时间）。先由摘要定位相邻完成点间的最大间隙，定位不到再开 DEBUG 核对该步 enqueue / initiating / 回调、auth 重试与发现耗时；某步为 `pending`/`timeout` 或整条摘要缺失（握手未结束）就记录未知。对照 v0.6.4 那次约 4.5 s 的握手，看最大间隙落在哪一步。③ **纯 GPS**：两机都不进照片传输，确认每次连接恰有一条握手摘要、全程无 `RequestMtu`、无 `Wi-Fi prepare summary` 行；对照 v0.6.3/0.6.4 的发现→Ready、Ready→新鲜 fix、fix→首个位置写确认；旧 fix、室内无 fix、移至有定位环境分别记录；无定位期间 BLE 可就绪，不能把等待 fix 计为握手变慢。CC0D 仍可能读失败（摘要 `cc0d=readFailure`，既有 `BLE read failed` 行带原始 status），校时应仍由相机确认。④ **Wi-Fi**：两机测从纯 GPS 转照片，缓存低时请求 MTU；每次准备恰有一条 `Wi-Fi prepare summary attempt=N end=… stage=… mtuRequest=… mtuResult=… cc06ReadFailures=… cc06ParseFailures=… cc07ReadFailures=… cc07ParseFailures=… cachedMtu=… total=…`，与日志里的 MTU 实际值、CC09 状态、既有 `BLE read failed` 行（原始 144/157 与缓存 MTU）按时间戳对照；记录实际 MTU、CC09、CC06/07 最终结果（readFailure / parseFailure 次数）、网络批准、PTP ready、相册可浏览，旧机即使 MTU 小于 517 也按实际结果判定。取消重进须是新的尝试（新的 attempt 编号）；取消的行是 `end=cancelled`——目前没有把「用户明确取消」传到准备层的依据，不会出现 `userCancelled`，要区分时看相邻的 `disconnect requested` 日志。100 次以上轮询也只允许一条摘要行。
+- 验收：①被拒后不再永久显示连接中，一次显式重试可成功；②③④每次握手、每次照片准备各至多一条摘要，字段齐全、编号递增，两台设备与连续两次尝试不串计，行内无地址、设备名、SSID/密码/BSSID、长度或载荷；不满足的项记录日志与采样条件。
+- 依据：`CameraSessionOrchestrator.kt:508-556`（匹配与拒绝判定）、`BleSessionCoordinator.kt:137`（进入 Error）、`DevicePagePresentation.kt:284`（GattFailure 提示）、`LocationSenderService.kt:359-364`（已连接 Error 句柄上点连接的重试）；`HandshakeAttempts.kt:45`、`AttemptSummary.kt:27`（一次性封口）、`BleOperationQueue.kt:69`（started 观察者）；`CameraSessionOrchestrator.kt:246`（MTU 阶段）、`SonyWifiBootstrap.kt:59-87`、`WifiPreparationSummary.kt:65-103`、`AndroidBleTransport.kt:518`（原始失败码）。宿主测试 `BleAttemptSummaryTest`、`AttemptSummaryTest`、`SonyWifiBootstrapTest` 只用假传输验证字段与时序。
+
 ### 真机核对：显式 MTU 请求（v0.6.4）的旧手机与纯 GPS 回归
-- 做什么：v0.6.4 在原先出问题的小米（Android 17）机上已确认修复（显式请求后 MTU=517，CC09/CC06 读取成功，相册打开）。剩余两项回归：①旧手机（Android 17 以下）复测照片传输；②新旧手机各做一次纯 GPS 场景（不进照片传输，不触发 MTU 请求），对比 v0.6.3 的连接、握手、校时与 GPS 首包耗时。另有两点观察，再现时用 DEBUG 级别抓日志：握手阶段 DD01 订阅失败一次（仅告警，不阻断），同一次握手耗时约 4.5 秒（早先约 0.7 秒）；握手阶段 CC0D 读取发生在 MTU 请求之前，仍报 144（不阻断校时，相机已应用时间）。
-- 验收：旧手机能读到连接信息并打开相册；纯 GPS 场景无新增延迟或失败；上述两点若再现，有 DEBUG 日志说明原因，且不阻断握手与校时。
-- 依据：`AndroidBleTransport.kt:268`（缓存 MTU 决策）、`CameraSessionOrchestrator.kt:221`（Wi-Fi 准备流程）、`BleOperationQueue.kt:206`（独立超时）、`CameraSessionOrchestrator.kt:510`（DD01 订阅失败仅告警）、`CameraTimeSyncController.kt:158`（CC0D 读取）。
+- 做什么：v0.6.4 在原先出问题的小米（Android 17）机上已确认修复（显式请求后 MTU=517，CC09/CC06 读取成功，相册打开）。剩余两项回归：①旧手机（Android 17 以下）复测照片传输；②新旧手机各做一次纯 GPS 场景（不进照片传输，不触发 MTU 请求），对比 v0.6.3 的连接、握手、校时与 GPS 首包耗时。另有两点观察，再现时优先看每次握手的 `Handshake summary` 行（INFO 默认可见，含各步完成偏移）：握手阶段 DD01 订阅失败一次（仅告警，不阻断），同一次握手耗时约 4.5 秒（早先约 0.7 秒）；握手阶段 CC0D 读取发生在 MTU 请求之前，仍报 144（不阻断校时，相机已应用时间；摘要中为 `cc0d=readFailure`）。摘要定位不到相邻完成点间的间隙时，再开 DEBUG 抓该步 enqueue / initiating / 回调。
+- 验收：旧手机能读到连接信息并打开相册；纯 GPS 场景无新增延迟或失败；上述两点若再现，有握手摘要行（必要时再加 DEBUG 日志）说明原因，且不阻断握手与校时。
+- 依据：`AndroidBleTransport.kt:268`（缓存 MTU 决策）、`CameraSessionOrchestrator.kt:246`（Wi-Fi 准备流程）、`BleOperationQueue.kt:224`（独立超时）、`CameraSessionOrchestrator.kt:602`（DD01 订阅失败仅告警）、`CameraTimeSyncController.kt:158`（CC0D 读取）。
 
 ### 真机核对：预览动画、选区顶栏与 Wi-Fi 重进诊断
 - 做什么：安装含本轮改动的版本，在 A/B/C 窗口双击放大/复位、捏合松手复位并检查动画与平移边界；切换选区观察顶栏标签、窄屏及大字体下位置和照片不跳动；安装 v0.3.4 后复测 Wi-Fi 退出重进并采集新的运行日志，若用含诊断改动的后续构建则记录 CC09 状态变化。
