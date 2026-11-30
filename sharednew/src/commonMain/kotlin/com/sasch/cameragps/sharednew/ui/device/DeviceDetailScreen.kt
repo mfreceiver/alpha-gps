@@ -61,6 +61,7 @@ import cameragps.sharednew.generated.resources.m2_error_24px
 import cameragps.sharednew.generated.resources.m2_photo_library_24px
 import cameragps.sharednew.generated.resources.m2_photo_transfer
 import cameragps.sharednew.generated.resources.m2_photo_transfer_bt_failed
+import cameragps.sharednew.generated.resources.m2_photo_transfer_connect_first
 import cameragps.sharednew.generated.resources.m2_photo_transfer_hint
 import cameragps.sharednew.generated.resources.m2_photo_transfer_hint_bt_first
 import cameragps.sharednew.generated.resources.m2_schedule_24px
@@ -504,6 +505,18 @@ private fun PhotoTransferEntryBlock(
                     color = AlphaTheme.colors.danger,
                 )
             }
+        } else if (entry == PhotoTransferEntry.NeedsConnect && !bluetoothReady) {
+            // The camera is not switched on (manual disconnect or an unfinished pairing): the
+            // photo entry never enables it by itself, so it points at the page's Connect button.
+            Text(
+                stringResource(Res.string.m2_photo_transfer_connect_first),
+                style = AlphaType.Caption,
+                color = AlphaTheme.colors.textSecondary,
+                textAlign = TextAlign.Center,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            )
         } else {
             Text(
                 stringResource(

@@ -114,16 +114,69 @@ class DevicePageTest {
         val model = model(calls, controls)
 
         model.requestPhotoTransfer("aa:bb")
-        // Same path as the Connect button (re-enables a manually disconnected camera).
-        assertEquals(listOf("enabled=true", "observe AA:BB true", "connect AA:BB"), calls)
+        // The camera was already switched on: the entry connects it like the Connect button but
+        // does not write the flag again (the older behavior re-enabled it here).
+        assertEquals(listOf("observe AA:BB true", "connect AA:BB"), calls)
         assertEquals(PhotoTransferEntry.ConnectingBluetooth, model.photoTransfer.value)
 
         model.requestPhotoTransfer("aa:bb") // repeated tap while waiting
-        assertEquals(3, calls.size)
+        assertEquals(2, calls.size)
 
         controls.set(session(BleSessionPhase.Connecting))
         controls.set(session(BleSessionPhase.SyncingTime))
         assertEquals(PhotoTransferEntry.ConnectingBluetooth, model.photoTransfer.value)
+        controls.set(session(BleSessionPhase.Transmitting))
+        assertEquals(PhotoTransferEntry.Ready, model.photoTransfer.value)
+    }
+
+    /**
+     * A camera without a record (associated, its pairing never completed) is not switched on by
+     * the photo entry: no record is made, no presence observation is registered and the service is
+     * not started. The page points at Connect instead.
+     */
+    @Test
+    fun photoTransferDoesNotSwitchOnACameraWithoutARecord() = withMain {
+        val calls = mutableListOf<String>()
+        val source = Records(recorded = false)
+        val model = DeviceDetailViewModel(source, Actions(calls), Controls(emptyMap()))
+
+        model.requestPhotoTransfer("AA:BB")
+
+        assertEquals(PhotoTransferEntry.NeedsConnect, model.photoTransfer.value)
+        assertEquals(emptyList<String>(), calls)
+        assertEquals(emptyList<Boolean>(), source.enabledWrites)
+        assertEquals(emptyList<String>(), source.ensured)
+        assertEquals(PendingConnection.None, model.pending.value)
+    }
+
+    /** A manual disconnect is the user's persisted intent; the photo entry must not lift it. */
+    @Test
+    fun photoTransferDoesNotLiftAManualDisconnect() = withMain {
+        val calls = mutableListOf<String>()
+        val source = Records(recorded = true, enabled = false)
+        val model = DeviceDetailViewModel(source, Actions(calls), Controls(emptyMap()))
+
+        model.requestPhotoTransfer("AA:BB")
+
+        assertEquals(PhotoTransferEntry.NeedsConnect, model.photoTransfer.value)
+        assertEquals(emptyList<String>(), calls)
+        assertEquals(emptyList<Boolean>(), source.enabledWrites)
+        assertEquals(PendingConnection.None, model.pending.value)
+    }
+
+    /** An already enabled camera is connected by the photo entry, without enabling it again. */
+    @Test
+    fun photoTransferConnectsAnAlreadyEnabledCamera() = withMain {
+        val calls = mutableListOf<String>()
+        val source = Records(recorded = true, enabled = true)
+        val controls = Controls(emptyMap())
+        val model = DeviceDetailViewModel(source, Actions(calls), controls)
+
+        model.requestPhotoTransfer("AA:BB")
+        assertEquals(PhotoTransferEntry.ConnectingBluetooth, model.photoTransfer.value)
+        assertEquals(listOf("observe AA:BB true", "connect AA:BB"), calls)
+        assertEquals(emptyList<Boolean>(), source.enabledWrites)
+
         controls.set(session(BleSessionPhase.Transmitting))
         assertEquals(PhotoTransferEntry.Ready, model.photoTransfer.value)
     }
@@ -145,7 +198,7 @@ class DevicePageTest {
         calls.clear()
         model.requestPhotoTransfer("AA:BB")
         assertEquals(PhotoTransferEntry.ConnectingBluetooth, model.photoTransfer.value)
-        assertEquals(listOf("enabled=true", "observe AA:BB true", "connect AA:BB"), calls)
+        assertEquals(listOf("observe AA:BB true", "connect AA:BB"), calls)
     }
 
     @Test
@@ -242,7 +295,7 @@ class DevicePageTest {
     @Test
     fun cancelWhileConnectingIsAPersistedManualDisconnect() = withMain {
         val calls = mutableListOf<String>()
-        val source = Flags(enabled = false, log = calls)
+        val source = Flags(enabled = true, log = calls)
         val controls = Controls(emptyMap())
         val model = DeviceDetailViewModel(source, Actions(calls), controls)
 
@@ -317,6 +370,37 @@ class DevicePageTest {
         override fun connect(deviceAddress: String) { log += "connect $deviceAddress" }
         override fun disconnect(deviceAddress: String) { log += "disconnect $deviceAddress" }
         override fun setPresenceObservation(deviceAddress: String, enabled: Boolean) { log += "observe $deviceAddress $enabled" }
+    }
+
+    /**
+     * A small in-memory row: [recorded] says whether the camera has one at all, [enabled] what it
+     * says. A missing row reads as not enabled, like the page's own load.
+     */
+    private class Records(
+        private val recorded: Boolean,
+        var enabled: Boolean = true,
+    ) : DeviceDetailDataSource {
+        val ensured = mutableListOf<String>()
+        val enabledWrites = mutableListOf<Boolean>()
+        private var alwaysOn = false
+
+        override suspend fun ensureDeviceExists(deviceId: String, deviceName: String?) {
+            ensured += deviceId
+        }
+
+        override suspend fun isDeviceEnabled(deviceId: String) = recorded && enabled
+        override suspend fun isAlwaysOnEnabled(deviceId: String) = recorded && alwaysOn
+        override suspend fun setDeviceEnabled(deviceId: String, enabled: Boolean) {
+            enabledWrites += enabled
+            this.enabled = enabled
+        }
+
+        override suspend fun setAlwaysOnEnabled(deviceId: String, enabled: Boolean) {
+            alwaysOn = enabled
+        }
+
+        override suspend fun getDeviceName(deviceId: String): String? = null
+        override suspend fun setDeviceName(deviceId: String, name: String) = Unit
     }
 
     private class Flags(

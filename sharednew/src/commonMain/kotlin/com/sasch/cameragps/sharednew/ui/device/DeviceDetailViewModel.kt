@@ -89,7 +89,14 @@ class DeviceDetailViewModel(
     }
 
     /** Manual connect: re-enable, restore the presence observation, then connect explicitly. */
-    fun connect(device: String) {
+    fun connect(device: String) = requestConnect(device, enableDevice = true)
+
+    /**
+     * [enableDevice] is false for an entry that already checked (and must not change) the stored
+     * flag, i.e. the photo transfer entry: it then only restores the presence observation and starts
+     * the service, so it can never overrule a manual disconnect it raced with.
+     */
+    private fun requestConnect(device: String, enableDevice: Boolean) {
         val id = device.uppercase()
         if (_pending.value != PendingConnection.None) return
         _pending.value = PendingConnection.Connecting
@@ -97,7 +104,7 @@ class DeviceDetailViewModel(
         pendingJob = viewModelScope.launch {
             // Makes the camera's row enabled if it had none: an explicit Connect, like a confirmed
             // pairing, is one of the two entrances that enable a camera.
-            stateStore.setDeviceEnabled(id, true)
+            if (enableDevice) stateStore.setDeviceEnabled(id, true)
             serviceActions.setPresenceObservation(id, true)
             serviceActions.connect(id)
             // The session registry takes over as soon as the attempt starts (or fails).
@@ -130,11 +137,15 @@ class DeviceDetailViewModel(
     private var photoTransferJob: Job? = null
 
     /**
-     * Tap on "Photo transfer". Bluetooth ready → [PhotoTransferEntry.Ready] at once. Otherwise
-     * connect Bluetooth first (exactly like the Connect button: re-enables the camera) and wait
-     * until the link is ready for Wi-Fi ([BleSessionPhase.Transmitting]); a failed attempt or the
-     * timeout ends in [PhotoTransferEntry.Failed]. The page then starts the Wi-Fi flow, which owns
-     * everything after this point. A new tap after a failure is the retry.
+     * Tap on "Photo transfer". Bluetooth ready → [PhotoTransferEntry.Ready] at once. A link that is
+     * already being set up is waited for. Otherwise the camera may be connected directly, but only
+     * if the user already switched it on: a camera that was manually disconnected, or that was never
+     * paired (no stored record), is not enabled from here; the entry stays in
+     * [PhotoTransferEntry.NeedsConnect] and points at the page's Connect button. That is the same
+     * rule as the Connect button, without its pairing dialog. Once a link is being set up, the
+     * entry waits until it is ready for Wi-Fi ([BleSessionPhase.Transmitting]); a failed attempt or
+     * the timeout ends in [PhotoTransferEntry.Failed]. The page then starts the Wi-Fi flow, which
+     * owns everything after this point. A new tap after a failure is the retry.
      */
     fun requestPhotoTransfer(device: String) {
         val id = device.uppercase()
@@ -146,12 +157,21 @@ class DeviceDetailViewModel(
                 _photoTransfer.value = PhotoTransferEntry.Ready
                 return
             }
-            PhotoTransferAction.ConnectFirst -> connect(id)
-            PhotoTransferAction.Wait -> Unit
+            PhotoTransferAction.ConnectFirst, PhotoTransferAction.Wait -> Unit
         }
         _photoTransfer.value = PhotoTransferEntry.ConnectingBluetooth
         photoTransferJob?.cancel()
         photoTransferJob = viewModelScope.launch {
+            if (action == PhotoTransferAction.ConnectFirst) {
+                // A manual disconnect and an unfinished pairing both leave the camera switched
+                // off: the photo entry must not lift that intent by enabling it here.
+                if (!stateStore.isDeviceEnabled(id)) {
+                    _photoTransfer.value = PhotoTransferEntry.NeedsConnect
+                    return@launch
+                }
+                // Already on: connect without writing the flag again.
+                requestConnect(id, enableDevice = false)
+            }
             // An Error/Disconnected left over from an earlier attempt must not fail this one:
             // only count it after this attempt was seen running.
             var attemptSeen = action == PhotoTransferAction.Wait

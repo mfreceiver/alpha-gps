@@ -125,7 +125,18 @@ fun photoTransferAction(status: DeviceConnectionStatus, pending: PendingConnecti
  * flow and acknowledges it with `photoTransferOpened`. [Failed] shows a short red line until the
  * next tap (a tap is the retry).
  */
-enum class PhotoTransferEntry { Idle, ConnectingBluetooth, Ready, Failed }
+enum class PhotoTransferEntry {
+    Idle,
+    ConnectingBluetooth,
+    Ready,
+    Failed,
+
+    /**
+     * Bluetooth is not ready, but the camera is switched off or was never paired: the entry does
+     * not connect it by itself, and points at the page's Connect button instead.
+     */
+    NeedsConnect,
+}
 
 /** Battery as the device page shows it. The page never opens a Wi-Fi session just to read it. */
 sealed interface BatteryDisplay {

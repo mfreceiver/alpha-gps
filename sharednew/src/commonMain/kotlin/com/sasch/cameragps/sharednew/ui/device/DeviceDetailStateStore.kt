@@ -95,6 +95,12 @@ class DeviceDetailStateStore(
         _uiState.update { it.copy(isDeviceEnabled = enabled) }
     }
 
+    /**
+     * The stored flag, for an entry that must decide from it without changing it (the photo
+     * transfer entry): a camera without a row reads as not enabled, exactly as the page does.
+     */
+    suspend fun isDeviceEnabled(deviceId: String): Boolean = dataSource.isDeviceEnabled(deviceId.uppercase())
+
     /** A setting only: the row it makes for a camera that had none is not enabled. */
     suspend fun setAlwaysOnEnabled(deviceId: String, enabled: Boolean, deviceName: String? = null) {
         val normalized = deviceId.uppercase()

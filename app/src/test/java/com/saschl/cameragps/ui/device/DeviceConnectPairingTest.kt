@@ -43,11 +43,13 @@ class DeviceConnectPairingTest {
         }
 
         /**
-         * "Photo transfer" on a camera whose Bluetooth is not ready. It connects the way the
-         * Connect button of a paired camera does (the shared view model's own connect), on its
-         * own: it is not routed through the page's Connect gate.
+         * "Photo transfer" on a camera whose Bluetooth is not ready. It is not routed through the
+         * page's Connect gate; like the shared view model, it only connects a camera that is
+         * already switched on and never enables one by itself.
          */
-        fun photoTransfer() = connect()
+        fun photoTransfer() {
+            if (enabled) connect()
+        }
     }
 
     /**
@@ -341,12 +343,15 @@ class DeviceConnectPairingTest {
         assertNull(screen.pending)
         assertEquals(0, screen.attempts)
 
-        // "Photo transfer" connects directly, like the Connect button of a paired camera (the
-        // shared view model's connect; see DevicePageTest). It never opens a pairing request: the
-        // missing bond is then reported on the page, where Connect repairs it.
+        // "Photo transfer" never opens a pairing request. It does not switch on a camera the user
+        // has not enabled (see DevicePageTest for the real view model), and for an already enabled
+        // camera it connects directly, without going through this page's Connect gate.
+        page.photoTransfer()
+        assertTrue("a switched-off camera is not connected from the photo entry", page.connects.isEmpty())
+        assertFalse(page.enabled)
+        page.enabled = true
         page.photoTransfer()
         assertEquals(listOf(CAMERA), page.connects)
-        assertTrue(page.enabled)
         assertNull("the photo entry opens no pairing request", screen.pending)
         assertEquals(0, screen.attempts)
         assertTrue(screen.dao.events.isEmpty())

@@ -485,6 +485,7 @@
     <string name="m2_photo_transfer_hint">浏览并下载相机里的照片</string>
     <string name="m2_photo_transfer_hint_bt_first">将先连接蓝牙，再开始传输</string>
     <string name="m2_photo_transfer_bt_failed">蓝牙未能连接</string>
+    <string name="m2_photo_transfer_connect_first">请先点「连接」开启这台相机</string>
     <string name="m2_info_bluetooth">蓝牙</string>
     <string name="m2_info_address">地址</string>
     <string name="m2_info_location">位置写入</string>

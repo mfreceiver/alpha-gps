@@ -517,6 +517,7 @@
     <string name="m2_photo_transfer_hint">Browse and download photos from the camera</string>
     <string name="m2_photo_transfer_hint_bt_first">Bluetooth connects first, then the transfer starts</string>
     <string name="m2_photo_transfer_bt_failed">Bluetooth could not connect</string>
+    <string name="m2_photo_transfer_connect_first">Tap Connect first to turn this camera on</string>
     <string name="m2_info_bluetooth">Bluetooth</string>
     <string name="m2_info_address">Address</string>
     <string name="m2_info_location">Location writing</string>
