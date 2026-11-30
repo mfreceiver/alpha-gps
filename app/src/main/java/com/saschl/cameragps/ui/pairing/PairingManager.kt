@@ -204,7 +204,9 @@ private class PairingDialogState {
  * - [onBonded] is the success exit. It runs once per request, after the bond store confirmed the
  *   bond for this address; the dialog keeps waiting until it returns.
  * - [onClosed] is the cancel exit: the user left the request, or closed its result. A camera that
- *   was already paired asks nothing of the user, so nothing is shown and nothing stays open.
+ *   was already paired asks nothing of the user, so nothing is shown and nothing stays open. The
+ *   same goes for a request a Connect button asked for once it succeeded: its page shows the
+ *   connection that was started, so the request closes without a result to dismiss.
  *
  * A request that was already taken when this composition found it (restored after a process
  * death) is never handed over again: only a result the user still has to act on is shown.
@@ -284,12 +286,13 @@ internal fun PairingManager(
     }
 
     val view = pairingView(state.stage, state.handoff)
-    // After the bond: only a dialog the user has seen stays open, except for the one asking to
-    // connect by hand.
-    val visible = when (view) {
-        null -> false
-        PairingView.ConnectManually -> true
-        else -> state.shown
+    // A success closes by itself where there is nothing left for the user; everything else that
+    // is shown is a step the user has seen, or the one result they have to act on.
+    val closesByItself = closesByItself(view, state.shown, request.source)
+    val visible = when {
+        view == null -> false
+        closesByItself -> false
+        else -> view == PairingView.ConnectManually || state.shown
     }
     if (visible && view != null) {
         PairingDialog(
@@ -301,9 +304,9 @@ internal fun PairingManager(
             onClose = onClosed,
         )
     }
-    // Paired without asking anything, and nothing is left for the user: the request closes itself
-    // instead of staying open where nobody sees it.
-    if (view == PairingView.Succeeded && !state.shown) {
+    // A camera that was paired already, and a Connect request whose camera is being connected
+    // now: the request closes itself instead of staying open where nobody needs it.
+    if (closesByItself) {
         LaunchedEffect(owner) { currentOnClosed() }
     }
 }

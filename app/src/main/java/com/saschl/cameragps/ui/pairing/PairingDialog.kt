@@ -90,6 +90,21 @@ internal fun pairingView(stage: PairingStage, handoff: PairingHandoff?): Pairing
 }
 
 /**
+ * Whether a view that is never shown closes the request by itself. Only a success is ever
+ * silent:
+ *
+ * - a camera that was paired already: no step was shown ([shown] is false), so nothing is left
+ *   for the user to close;
+ * - a request of a camera page's or a dialog's Connect button ([source] DeviceConnect): the page
+ *   shows the connection its result starts, so a "paired" result with a Done button would only be
+ *   in the way.
+ *
+ * A result the user has to act on (connect by hand), and every step the user has seen, stays.
+ */
+internal fun closesByItself(view: PairingView?, shown: Boolean, source: PairingRequestSource): Boolean =
+    view == PairingView.Succeeded && (!shown || source == PairingRequestSource.DeviceConnect)
+
+/**
  * The one pairing dialog, an in-page overlay for every step of a request.
  *
  * - [onConfirm]: Continue on the confirmation, Try again after a failed or incomplete wait.

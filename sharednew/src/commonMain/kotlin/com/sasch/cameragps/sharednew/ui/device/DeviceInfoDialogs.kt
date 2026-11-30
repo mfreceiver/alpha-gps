@@ -140,6 +140,9 @@ fun locationWritingActive(session: CameraSession?): Boolean = session?.phase == 
  * help here. Used by the device page and by the device list's ⓘ (also for a camera that is not
  * connected). Delete only ever goes through [onDelete] after the confirmation route; a null
  * [onDelete] hides it.
+ *
+ * [onConnectRequested] takes the Info dialog's Connect control over, e.g. to pair a camera whose
+ * pairing was lost before it is connected; null keeps the direct manual connect.
  */
 @Composable
 fun DeviceDialogs(
@@ -149,6 +152,7 @@ fun DeviceDialogs(
     deviceId: String,
     deviceName: String,
     onDelete: (() -> Unit)?,
+    onConnectRequested: (() -> Unit)? = null,
 ) {
     when (route) {
         DeviceDialogRoute.None -> Unit
@@ -173,7 +177,9 @@ fun DeviceDialogs(
                         open()
                     }
                 },
-                onConnect = { viewModel.connect(deviceId) },
+                // The dialog's Connect control. The host may take it over, e.g. to pair a camera
+                // whose pairing was lost first; null keeps the direct manual connect.
+                onConnect = onConnectRequested ?: { viewModel.connect(deviceId) },
                 onCancelConnecting = { viewModel.cancelConnecting(deviceId) },
                 onDisconnect = { onRoute(DeviceDialogRoute.ConfirmDisconnect) },
                 keepActive = state.isAlwaysOnEnabled,

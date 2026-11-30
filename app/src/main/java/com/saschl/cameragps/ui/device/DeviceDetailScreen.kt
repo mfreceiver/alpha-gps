@@ -43,9 +43,10 @@ import org.jetbrains.compose.resources.stringResource
  * [GlassTopBar] over the app's [com.sasch.cameragps.sharednew.ui.components.glass.GlassBackground]. Back only
  * leaves the page; Bluetooth stays as it is (a disconnect is an explicit, confirmed action).
  *
- * [onConnectRequested] takes the page's Connect button over, by address: the host then reads the
+ * [onConnectRequested] takes the page's Connect control over, by address: the host then reads the
  * real bond first and pairs the camera before connecting it if the pairing was lost. Null keeps
- * the direct manual connect.
+ * the direct manual connect. It is the same for both Connect controls of the page, the status
+ * card's and the Ⓘ dialog's.
  */
 @Composable
 @RequiresPermission(Manifest.permission.BLUETOOTH_CONNECT)
@@ -157,5 +158,8 @@ fun DeviceDetailScreen(
         deviceName = resolvedName,
         // Still the caller's second confirmation path: the route's confirm step runs first.
         onDelete = { onDisassociate(device) },
+        // The Ⓘ dialog's Connect goes through the page's gate too, like the status card's: a
+        // camera whose pairing was lost is paired again before it is connected.
+        onConnectRequested = onConnectRequested?.let { request -> { request(device.address) } },
     )
 }

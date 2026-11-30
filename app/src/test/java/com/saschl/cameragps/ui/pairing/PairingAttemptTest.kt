@@ -480,4 +480,36 @@ class PairingAttemptTest {
             pairingView(PairingStage.Bonded, PairingHandoff.Done(PairingHandoffResult.ConnectManually)),
         )
     }
+
+    @Test
+    fun onlyASilentSuccessClosesByItself() {
+        // A camera that was paired already: no step was shown, nothing stays open.
+        for (source in PairingRequestSource.entries) {
+            assertTrue(source.name, closesByItself(PairingView.Succeeded, shown = false, source = source))
+        }
+
+        // A request a Connect button asked for closes by itself once it succeeded: its page or
+        // dialog shows the connection that was started, so there is nothing to dismiss.
+        assertTrue(closesByItself(PairingView.Succeeded, shown = true, source = PairingRequestSource.DeviceConnect))
+        // A first pairing the user confirmed still shows its result, which they close.
+        assertFalse(closesByItself(PairingView.Succeeded, shown = true, source = PairingRequestSource.NewAssociation))
+
+        // A result the user has to act on, every step they have seen, and no view at all: never.
+        for (source in PairingRequestSource.entries) {
+            assertFalse("$source", closesByItself(PairingView.ConnectManually, shown = true, source = source))
+            assertFalse("$source", closesByItself(PairingView.ConnectManually, shown = false, source = source))
+            for (view in listOf(
+                null,
+                PairingView.Confirm,
+                PairingView.Waiting,
+                PairingView.Failed,
+                PairingView.Incomplete,
+                PairingView.BluetoothOff,
+                PairingView.PermissionMissing,
+                PairingView.Unavailable,
+            )) {
+                assertFalse("$source $view", closesByItself(view, shown = true, source = source))
+            }
+        }
+    }
 }

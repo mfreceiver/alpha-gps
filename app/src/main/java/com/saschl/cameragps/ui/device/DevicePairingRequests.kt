@@ -22,6 +22,32 @@ internal fun <T> pairingCameraOf(
 ): T? = listed.firstOrNull { identity.matches(request.association, associationOf(it)) }
     ?: standIn?.takeIf { identity.matches(request.association, associationOf(it)) }
 
+/** What a pending request lost, when it no longer has what it was waiting in or for. */
+internal enum class LostRequest {
+    /** Its camera is not in the list as the association it was made for. */
+    Camera,
+
+    /** The camera page or the ⓘ dialog whose Connect button asked for it is gone. */
+    Owner,
+}
+
+/**
+ * Whether the pending [request] still has what it needs, from what the screen shows right now:
+ *
+ * - [cameraThere]: the list has the camera as the association the request was made for. Without
+ *   it any request is over, a first pairing's too.
+ * - [ownerShown]: the camera page or the list's ⓘ dialog whose Connect button asked is still
+ *   shown. Only a Connect request needs an owner; a first pairing belongs to the screen itself.
+ *
+ * Null: nothing is lost.
+ */
+internal fun lostRequestOf(request: PendingPairingRequest, cameraThere: Boolean, ownerShown: Boolean): LostRequest? =
+    when {
+        !cameraThere -> LostRequest.Camera
+        request.source == PairingRequestSource.DeviceConnect && !ownerShown -> LostRequest.Owner
+        else -> null
+    }
+
 /**
  * The pairing requests of the device screen: which one is pending, where it came from and who may
  * act on its result.
@@ -37,14 +63,15 @@ internal fun <T> pairingCameraOf(
  *   the same bond over twice. Before anything is done in its name, the system's association is
  *   checked against the one the request was made for: a camera that was removed and associated
  *   again under the same address is another one. A new association is saved and observed by
- *   [AssociatedPairingHandoff.finish]; a Connect request reconnects through the page that asked,
- *   which the caller passes in because only that page knows whether it is still there.
+ *   [AssociatedPairingHandoff.finish]; a Connect request reconnects through the page or the ⓘ
+ *   dialog that asked, which the caller passes in because only that one knows whether it is
+ *   still shown.
  * - [closed] is the cancel exit: the user left the request, or closed its result. The request is
  *   gone before anything else is done, so whatever follows cannot leave it behind. A new
  *   association then only has its list refreshed; nothing is saved, enabled, observed or
  *   restarted for it.
  * - [pageLeft], [cameraRemoved] and [cameraGone] end a request that lost what it was waiting in or
- *   for. Nothing is reported for it.
+ *   for (see [lostRequestOf]). Nothing is reported for it.
  */
 internal class DevicePairingRequests(
     private val current: () -> PendingPairingRequest?,
@@ -70,8 +97,8 @@ internal class DevicePairingRequests(
 
     /**
      * The bond of [request] was confirmed; [deviceName] is what the camera is called right now.
-     * [reconnect] connects the camera the way its page's Connect button does, or is null when no
-     * page owns the request any more.
+     * [reconnect] connects the camera the way the Connect button that asked does, or is null when
+     * no camera page or ⓘ dialog owns the request any more.
      */
     suspend fun bonded(
         request: PendingPairingRequest,
@@ -91,9 +118,10 @@ internal class DevicePairingRequests(
             }
 
             PairingRequestSource.DeviceConnect -> {
-                // Only the page that asked for it reconnects, and only while it is still the page
-                // being shown; and only if the camera is still the association the request was
-                // made for. A page that is gone, or another association, leaves the camera as it was.
+                // Only the camera page or ⓘ dialog that asked for it reconnects, and only while
+                // it is still shown; and only if the camera is still the association the request
+                // was made for. An owner that is gone, or another association, leaves the camera
+                // as it was.
                 val associationThere = identity.isStill(open.association)
                 // The list shows whether a camera is paired; it was read before this bond existed.
                 // The list is brought up to date first, so a list that cannot be read right now
@@ -127,7 +155,7 @@ internal class DevicePairingRequests(
         if (!open.consumed && open.source == PairingRequestSource.NewAssociation) newAssociation.cancel()
     }
 
-    /** The page of [address] is gone (Back, another page shown): a request its Connect button asked for ends with it. */
+    /** The page or the ⓘ dialog of [address] is gone (Back, closed, another page shown): a request its Connect button asked for ends with it. */
     fun pageLeft(address: String) {
         val open = current() ?: return
         if (open.source == PairingRequestSource.DeviceConnect && open.address.equals(address, ignoreCase = true)) {

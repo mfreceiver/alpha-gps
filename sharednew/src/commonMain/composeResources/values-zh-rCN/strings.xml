@@ -192,7 +192,7 @@
     <string name="device_already_associated">该设备已关联。</string>
     <string name="device_association_removed_retry">该设备此前已关联过。为避免重复已解除关联。请重试。</string>
     <string name="device_management">设备管理</string>
-    <string name="not_paired_tap_to_pair_again">尚未配对，请在蓝牙设置中配对设备</string>
+    <string name="not_paired_tap_to_pair_again">尚未配对。点开相机，点“连接”重新配对。</string>
     <string name="language_system">系统语言</string>
     <string name="bluetooth_connect_grant_button">授予蓝牙权限</string>
     <string name="bluetooth_connect_permanently_denied">蓝牙权限已被永久拒绝。请前往“应用设置”→“权限”→“附近设备”，手动开启该权限。</string>
@@ -231,7 +231,7 @@
     <string name="guide_repair_step_camera_path">MENU → 网络 → 蓝牙 → 管理配对设备</string>
     <string name="guide_repair_step_sony_app">如果仍安装了索尼应用程序，请同时删除其中的相机：</string>
     <string name="guide_repair_step_sony_app_path">Creators' App → 相机 → 设置 → 取消配对</string>
-    <string name="guide_repair_step_pair_again">在 AlphaGPS 中重新设置相机：将其置于配对模式并开始新的扫描。</string>
+    <string name="guide_repair_step_pair_again">在 AlphaGPS 中重新配对相机：让相机进入配对模式，点开相机后点“连接”。如果相机已不在列表里，重新添加即可。</string>
     <string name="guide_remote_title">使用遥控后位置联动失效或变灰</string>
     <string name="guide_remote_description">部分相机（如 α6400）不能同时使用蓝牙遥控和位置链接——当遥控功能打开时，连接或 GPS 传输会停止工作。其他型号的表现尚未验证。</string>
     <string name="guide_remote_step_camera">在相机上，关闭蓝牙遥控：</string>

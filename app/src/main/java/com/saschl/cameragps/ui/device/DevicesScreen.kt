@@ -63,6 +63,14 @@ fun DevicesScreen(
     onDisassociate: (AssociatedDeviceCompat) -> Unit,
     onSettingsClick: () -> Unit = {},
     onTroubleshootingClick: (GuideTopic?) -> Unit = {},
+    /** The camera whose ⓘ dialog is open, kept by the host; the list reports every change of it. */
+    infoAddress: String? = null,
+    onInfoAddressChange: (String?) -> Unit = {},
+    /**
+     * Takes the ⓘ dialog's Connect control over by address, the same way the camera page's
+     * Connect is taken over; null keeps the direct manual connect.
+     */
+    onConnectRequested: ((address: String) -> Unit)? = null,
 ) {
     val context = LocalContext.current
 
@@ -137,6 +145,9 @@ fun DevicesScreen(
                 onConnect = onConnect,
                 onDisassociate = onDisassociate,
                 onOpenTroubleshooting = { onTroubleshootingClick(null) },
+                infoAddress = infoAddress,
+                onInfoAddressChange = onInfoAddressChange,
+                onConnectRequested = onConnectRequested,
             )
         }
     }

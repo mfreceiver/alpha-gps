@@ -360,6 +360,84 @@ class DeviceConnectPairingTest {
     }
 
     @Test
+    fun theListInfoDialogConnectsThroughAGateOfItsOwn() = runBlocking {
+        // The ⓘ dialog of a camera whose pairing was lost. Its Connect control goes through a
+        // gate for the dialog's camera (the host makes it the way it makes the page's), on the
+        // dialog's own view model: the camera is paired first, then connected once, without a
+        // second tap.
+        val page = Page(CAMERA)
+        val screen = Screen(page, bond = PairingBondState.Unbonded)
+        val dialogGate = DeviceConnectGate(
+            address = CAMERA,
+            readBondState = { screen.bond },
+            connect = { page.connect() },
+            requestPairing = {
+                screen.requests.request(screen.identity.of(CAMERA, ASSOCIATION), PairingRequestSource.DeviceConnect)
+            },
+        )
+        dialogGate.connectRequested(CAMERA)
+        val request = screen.pending!!
+        assertEquals(PairingRequestSource.DeviceConnect, request.source)
+        assertTrue(page.connects.isEmpty())
+
+        assertEquals(
+            PairingHandoffResult.Completed,
+            screen.requests.bonded(request, deviceName = "Test camera", reconnect = { dialogGate.pairingBonded() }),
+        )
+        assertEquals(listOf(CAMERA), page.connects)
+        assertTrue(page.enabled)
+        assertEquals(1, screen.refreshes)
+
+        // The dialog is closed while its request is still waiting: its gate is retired with it,
+        // so a bond that completes later reconnects nothing.
+        val waiting = Page(CAMERA)
+        val open = Screen(waiting, bond = PairingBondState.Unbonded)
+        val gate = DeviceConnectGate(
+            address = CAMERA,
+            readBondState = { open.bond },
+            connect = { waiting.connect() },
+            requestPairing = {
+                open.requests.request(open.identity.of(CAMERA, ASSOCIATION), PairingRequestSource.DeviceConnect)
+            },
+        )
+        gate.connectRequested(CAMERA)
+        val openRequest = open.pending!!
+        open.requests.pageLeft(CAMERA)
+        gate.retire()
+        assertNull(open.pending)
+        open.requests.bonded(openRequest, deviceName = "Test camera", reconnect = { gate.pairingBonded() })
+        assertTrue(waiting.connects.isEmpty())
+
+        // A paired camera connects straight from the dialog, as from the page.
+        val paired = Page(CAMERA)
+        val bonded = Screen(paired, bond = PairingBondState.Bonded)
+        DeviceConnectGate(
+            address = CAMERA,
+            readBondState = { bonded.bond },
+            connect = { paired.connect() },
+            requestPairing = { error("a paired camera needs no pairing request") },
+        ).connectRequested(CAMERA)
+        assertEquals(listOf(CAMERA), paired.connects)
+        assertNull(bonded.pending)
+    }
+
+    @Test
+    fun aConnectRequestIsKeptByThePageOrTheInfoDialogThatAskedForIt() {
+        val connect = PendingPairingRequest(CAMERA, PairingRequestSource.DeviceConnect, attempt = 1, associationId = ASSOCIATION)
+        val first = PendingPairingRequest(CAMERA, PairingRequestSource.NewAssociation, attempt = 1, associationId = ASSOCIATION)
+
+        // The camera page asked and is still shown; or the list's ⓘ dialog asked and is still open.
+        assertNull(lostRequestOf(connect, cameraThere = true, ownerShown = true))
+        // Neither is shown any more (dialog closed, Back, another page): the request ends with its owner.
+        assertEquals(LostRequest.Owner, lostRequestOf(connect, cameraThere = true, ownerShown = false))
+        // A first pairing belongs to the screen, not to a page or a dialog.
+        assertNull(lostRequestOf(first, cameraThere = true, ownerShown = false))
+        // Without its camera any request is over.
+        assertEquals(LostRequest.Camera, lostRequestOf(connect, cameraThere = false, ownerShown = true))
+        assertEquals(LostRequest.Camera, lostRequestOf(first, cameraThere = false, ownerShown = false))
+    }
+
+    @Test
     fun aRecreatedPageConnectsTheRequestItStillOwns() = runBlocking {
         // The page is recreated (a rotation, a process death) while its request is waited for.
         val page = Page(CAMERA)

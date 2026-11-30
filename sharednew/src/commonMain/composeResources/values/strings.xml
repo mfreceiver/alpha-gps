@@ -170,7 +170,7 @@
     <string name="guide_repair_step_camera_path">MENU → Network → Bluetooth → Manage Paired Device</string>
     <string name="guide_repair_step_sony_app">If a Sony app is still installed, remove the camera there as well:</string>
     <string name="guide_repair_step_sony_app_path">Creators' App → Cameras → Setup → Unpair</string>
-    <string name="guide_repair_step_pair_again">Set up the camera again in AlphaGPS: put it into pairing mode and start a new scan.</string>
+    <string name="guide_repair_step_pair_again">Pair the camera again in AlphaGPS: put it into pairing mode, open the camera and tap Connect. If the camera is no longer in the list, add it again.</string>
     <string name="guide_remote_title">Location linking stops or grays out when using remote</string>
     <string name="guide_remote_description">On some cameras (e.g. the α6400), the Bluetooth remote and location linking cannot be used at the same time — with the remote on, the connection or GPS transfer stops working. Behavior on other models has not been verified.</string>
     <string name="guide_remote_step_camera">On the camera, switch the Bluetooth remote off:</string>
@@ -220,7 +220,7 @@
     <string name="device_association_removed_retry">The device was already associated. The association was removed to prevent duplicates. Please try again.</string>
     <string name="back">Back</string>
     <string name="device_icon">Device icon</string>
-    <string name="not_paired_tap_to_pair_again">Not paired, please pair the device in the bluetooth settings</string>
+    <string name="not_paired_tap_to_pair_again">Not paired. Open the camera and tap Connect to pair again.</string>
     <string name="to_pair_with_your_camera_please">To pair with your camera \'%1$s\', please:</string>
     <string name="_1_turn_on_your_camera">\n1. Turn on your camera</string>
     <string name="_2_go_to_camera_settings_and_enable_bluetooth_pairing_mode">2. Go to camera settings and enable Bluetooth/Pairing mode</string>

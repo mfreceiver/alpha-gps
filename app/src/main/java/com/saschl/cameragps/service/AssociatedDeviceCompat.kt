@@ -24,7 +24,7 @@ data class AssociatedDeviceCompat(
 /**
  * An association as the companion manager keeps it: the identity of a camera ([id] on API 33+, its
  * [address]) and the name the system stored for it, if any. Reading this asks the companion
- * manager only, never Bluetooth, so it needs no Nearby devices permission on the app's side.
+ * manager only, never Bluetooth.
  */
 internal data class CompanionAssociation(
     val id: Int,

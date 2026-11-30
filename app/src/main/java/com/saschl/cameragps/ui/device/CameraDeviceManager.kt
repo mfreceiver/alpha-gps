@@ -136,6 +136,11 @@ fun CameraDeviceManager(
     // single-camera shortcut below does not bounce them straight back in.
     var autoOpenDismissed by rememberSaveable { mutableStateOf(false) }
 
+    // The camera whose ⓘ dialog is open in the device list (survives rotation; null = closed).
+    // It lives here because the dialog's Connect control goes through the same gate as the camera
+    // page's, and that gate is made here.
+    var infoCameraAddress by rememberSaveable { mutableStateOf<String?>(null) }
+
     // Pairing requests live here, above the list/detail switch: opening a camera's page (also the
     // automatic one for a single camera) or recreating the screen must not swallow a request that
     // is being waited for. What is saved is only the address, where it came from and its number;
@@ -158,6 +163,14 @@ fun CameraDeviceManager(
     }
 
     val selectedDevice = associatedDevices.firstOrNull() { it.address == effectiveDeviceAddress }
+    // The ⓘ dialog exists only while the list is shown.
+    val infoCamera = if (selectedDevice == null) {
+        infoCameraAddress?.let { address ->
+            associatedDevices.firstOrNull { it.address.equals(address, ignoreCase = true) }
+        }
+    } else {
+        null
+    }
 
     val pendingRequest = pendingPairing
     // The camera a request is about is the association the request was made for, as the list has
@@ -284,9 +297,11 @@ fun CameraDeviceManager(
             )
         }
 
-        // The shown camera page's Connect button: the only entry that may pair a saved camera again,
-        // and the only one that may re-enable it.
-        val connectGate = selectedDevice?.let { pageCamera ->
+        // Two Connect buttons may pair a saved camera again, and they are the only entries that
+        // may re-enable it: the shown camera page's, and the one in the list's ⓘ dialog. (The
+        // photo transfer entry, automatic reconnects and service callbacks never come through
+        // them.) Each gate belongs to its page or dialog and is retired with it.
+        val pageConnectGate = selectedDevice?.let { pageCamera ->
             val pageViewModel = rememberDeviceDetailViewModel(pageCamera, deviceManager)
             remember(pageCamera.address) {
                 DeviceConnectGate(
@@ -302,24 +317,50 @@ fun CameraDeviceManager(
                 )
             }
         }
-        // The page is gone (Back, camera removed, another page shown): from now on a late bond of its
-        // request reconnects nothing.
-        DisposableEffect(connectGate) {
-            onDispose { connectGate?.retire() }
+        // The page is gone (Back, camera removed, another page shown): from now on a late bond of
+        // its request reconnects nothing.
+        DisposableEffect(pageConnectGate) {
+            onDispose { pageConnectGate?.retire() }
         }
+        val infoConnectGate = infoCamera?.let { dialogCamera ->
+            val dialogViewModel = rememberDeviceDetailViewModel(dialogCamera, deviceManager)
+            remember(dialogCamera.address) {
+                DeviceConnectGate(
+                    address = dialogCamera.address,
+                    readBondState = { readBondState(context, dialogCamera.address) },
+                    connect = { dialogViewModel.connect(dialogCamera.address) },
+                    requestPairing = {
+                        pairingRequests.request(
+                            associationIdentity.of(dialogCamera),
+                            PairingRequestSource.DeviceConnect,
+                        )
+                    },
+                )
+            }
+        }
+        // The dialog is closed (or its camera is gone): the same for its request.
+        DisposableEffect(infoConnectGate) {
+            onDispose { infoConnectGate?.retire() }
+        }
+        // Only one of the two exists at a time: the dialog lives in the list, the page replaces it.
+        val connectGate = pageConnectGate ?: infoConnectGate
 
-        // A request only outlives its owner while its camera is still there: the association must
-        // still be the one it was made for, and a Connect request also needs the camera page that
-        // asked for it.
-        LaunchedEffect(pendingRequest, pendingCamera?.address, selectedDevice?.address) {
+        // A request only outlives its owner while its camera is still there as the association it
+        // was made for, and a Connect request only while the page or the ⓘ dialog that asked for
+        // it is still shown.
+        LaunchedEffect(pendingRequest, pendingCamera?.address, selectedDevice?.address, infoCamera?.address) {
             val request = pendingRequest ?: return@LaunchedEffect
-            if (pendingCamera == null) {
-                pairingRequests.cameraGone(request)
-            } else if (
-                request.source == PairingRequestSource.DeviceConnect &&
-                !selectedDevice.addressMatches(request.address)
+            when (
+                lostRequestOf(
+                    request = request,
+                    cameraThere = pendingCamera != null,
+                    ownerShown = selectedDevice.addressMatches(request.address) ||
+                        infoCamera.addressMatches(request.address),
+                )
             ) {
-                pairingRequests.pageLeft(request.address)
+                LostRequest.Camera -> pairingRequests.cameraGone(request)
+                LostRequest.Owner -> pairingRequests.pageLeft(request.address)
+                null -> Unit
             }
         }
 
@@ -403,7 +444,13 @@ fun CameraDeviceManager(
                         },
                         onDisassociate = disassociateDevice,
                         onSettingsClick = onSettingsClick,
-                        onTroubleshootingClick = onTroubleshootingClick
+                        onTroubleshootingClick = onTroubleshootingClick,
+                        infoAddress = infoCameraAddress,
+                        onInfoAddressChange = { infoCameraAddress = it },
+                        // The ⓘ dialog's Connect goes through its own gate, like the page's.
+                        onConnectRequested = infoConnectGate?.let { gate ->
+                            { address -> gate.connectRequested(address) }
+                        },
                     )
                 }
             } else {
