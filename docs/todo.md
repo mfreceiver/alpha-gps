@@ -12,6 +12,11 @@
 
 ## P1
 
+### v0.6.5 剩余实现：配对交接与设备页恢复配对（开发暂停）
+- 做什么：按 `docs/design/ble-connection/README.md` 继续实现第 1、2、3 项与第 6 项（`versionCode` → 25）。第 4、5 项已完成（`e2f8079`、`1e1611b`），不要重做。第 1 项：统一 bond 检查（`readBondState`），先注册监听再 `createBond`，等待上限 60 秒后重读系统状态，成功回调必须有该地址本次 Bonded 观测；第 2 项：只有真正绑定成功才保存设备并开启 presence 观察，取消只清 pending 与刷新关联，移除无依据的 1 秒延时；第 3 项：设备页「连接」可恢复未绑定设备（覆盖 BondLost 与中途取消），更新 `ble_failure_bond_lost` 两种语言文案；第 6 项：`gradle.properties` 的 `versionCode` 25。规格给出了文件位置、用例名与验收标准。
+- 验收：规格第 1–3 项的用例全过；`./gradlew --no-daemon :sharednew:testAndroidHostTest :app:testDebugUnitTest :app:assembleDebug :app:compileDebugAndroidTestKotlin` 与 `scripts/ui_style_guard.sh` 通过；真机按规格「真机验收与复盘方法」中首次配对、取消/拒绝/蓝牙关、bond 消失与相机离线、生命周期各项核对。
+- 依据：`docs/design/ble-connection/README.md`（第 1–3、6 项）；基线提交 `1e1611b`。
+
 ### 真机核对：v0.6.5 握手写被拒进入错误态与尝试摘要
 - 做什么：装含 v0.6.5 第 4、5 项的版本，在小米与旧手机上各做四组。① **DD30/DD31 被拒后的界面与重试**：相机拒绝 GPS 解锁/锁定写时，设备页不再停在「连接中」，状态卡改为 GATT 失败提示（`ble_failure_gatt`）；保持连接点「连接」应重新发现并握手到就绪、恢复位置写入。记录拒绝→出错的耗时与重试次数；相机何时会拒绝写入只能实测，复现不了就记「未复现」。② **握手慢**：两机各保留至少三次冷连与一次重连的日志；每次握手在运行日志（INFO 默认可见）应恰有一条 `Handshake summary attempt=N end=… gen=… seq=… discovery=… dd01=… dd21=… dd30=… dd31=… cc0d=… cc0e=… cc13=… retries=… total=…`，记下各步完成偏移（偏移是完成时刻，相邻差值含排队时间）。先由摘要定位相邻完成点间的最大间隙，定位不到再开 DEBUG 核对该步 enqueue / initiating / 回调、auth 重试与发现耗时；某步为 `pending`/`timeout` 或整条摘要缺失（握手未结束）就记录未知。对照 v0.6.4 那次约 4.5 s 的握手，看最大间隙落在哪一步。③ **纯 GPS**：两机都不进照片传输，确认每次连接恰有一条握手摘要、全程无 `RequestMtu`、无 `Wi-Fi prepare summary` 行；对照 v0.6.3/0.6.4 的发现→Ready、Ready→新鲜 fix、fix→首个位置写确认；旧 fix、室内无 fix、移至有定位环境分别记录；无定位期间 BLE 可就绪，不能把等待 fix 计为握手变慢。CC0D 仍可能读失败（摘要 `cc0d=readFailure`，既有 `BLE read failed` 行带原始 status），校时应仍由相机确认。④ **Wi-Fi**：两机测从纯 GPS 转照片，缓存低时请求 MTU；每次准备恰有一条 `Wi-Fi prepare summary attempt=N end=… stage=… mtuRequest=… mtuResult=… cc06ReadFailures=… cc06ParseFailures=… cc07ReadFailures=… cc07ParseFailures=… cachedMtu=… total=…`，与日志里的 MTU 实际值、CC09 状态、既有 `BLE read failed` 行（原始 144/157 与缓存 MTU）按时间戳对照；记录实际 MTU、CC09、CC06/07 最终结果（readFailure / parseFailure 次数）、网络批准、PTP ready、相册可浏览，旧机即使 MTU 小于 517 也按实际结果判定。取消重进须是新的尝试（新的 attempt 编号）；取消的行是 `end=cancelled`——目前没有把「用户明确取消」传到准备层的依据，不会出现 `userCancelled`，要区分时看相邻的 `disconnect requested` 日志。100 次以上轮询也只允许一条摘要行。
 - 验收：①被拒后不再永久显示连接中，一次显式重试可成功；②③④每次握手、每次照片准备各至多一条摘要，字段齐全、编号递增，两台设备与连续两次尝试不串计，行内无地址、设备名、SSID/密码/BSSID、长度或载荷；不满足的项记录日志与采样条件。
