@@ -111,9 +111,12 @@ internal data class PairingOwner(val address: String, val attempt: Int)
  *   it and the bond was read again: bonded completes at once, bonding is observed, unbonded starts
  *   the pairing. A pairing found in flight is never started a second time.
  * - While waiting, the request fails only when the camera was seen bonding and is unbonded again,
- *   or when the system announced the end of a bonding and the store still says unbonded.
- * - The wait is bounded. At the deadline the bond is read once more; anything but bonded ends in
- *   [PairingStage.Incomplete], and only the user's retry reads again.
+ *   or when the system announced the end of a bonding and the store still says unbonded. A store
+ *   that cannot be read any more (the permission went away, Bluetooth was switched off) ends the
+ *   wait with that reason, not as a timeout: the user is sent to where it can be fixed.
+ * - The wait is bounded. At the deadline the bond is read once more; bonded completes it, a state
+ *   that cannot be read keeps its reason, and anything else ends in [PairingStage.Incomplete], and
+ *   only the user's retry reads again.
  * - A terminal outcome is consumed before it is reported, so a late deadline, a repeated
  *   broadcast, a second tap or a recomposition can neither start a second pairing nor report twice.
  *
@@ -179,6 +182,11 @@ internal class PairingAttempt(
      * The user came back to the app, e.g. from the system Bluetooth or permission settings. A
      * request that could do nothing reads the bond again; like the first read, it only asks for a
      * confirmation and never starts a pairing by itself. A wait that ran out still needs the retry.
+     *
+     * A running wait reads again too, but only to notice a state that blocks it (Bluetooth off, the
+     * permission, an unusable target): the host calls this when it sees that the association list
+     * can no longer be read, and the user must get that reason instead of a timeout. A store that
+     * is still bonding, bonded or unbonded is left to its broadcast and to the deadline.
      */
     @Synchronized
     fun resume() {
@@ -186,6 +194,7 @@ internal class PairingAttempt(
         when (stage) {
             PairingStage.BluetoothOff, PairingStage.PermissionMissing, PairingStage.Unavailable ->
                 read(initial = true)
+            PairingStage.Waiting -> recheckWait()
             else -> Unit
         }
     }
@@ -285,13 +294,31 @@ internal class PairingAttempt(
         cancelDeadline = scheduler.schedule(waitTimeoutMillis) { onDeadline(thisWait) }
     }
 
+    /** Reads the bond of a running wait again, only to notice that something blocks it. */
+    private fun recheckWait() {
+        when (val state = platform.readBondState()) {
+            PairingBondState.BluetoothOff,
+            PairingBondState.PermissionMissing,
+            PairingBondState.Unavailable,
+            -> block(state)
+            else -> Unit
+        }
+    }
+
     @Synchronized
     private fun onDeadline(thisWait: Int) {
         // A deadline of an earlier wait, or one that fired after the wait ended, is late.
         if (!isActive || stage != PairingStage.Waiting || thisWait != wait) return
         cancelDeadline = null
-        when (platform.readBondState()) {
+        when (val state = platform.readBondState()) {
             PairingBondState.Bonded -> end(PairingOutcome.Bonded, "bonded", "deadline-read", report = true)
+            // A wait that ended because the bond cannot be read (the permission went away,
+            // Bluetooth was switched off) is not a timeout: the dialog keeps that reason and offers
+            // the way to fix it instead of asking the user to retry a pairing that cannot run.
+            PairingBondState.BluetoothOff,
+            PairingBondState.PermissionMissing,
+            PairingBondState.Unavailable,
+            -> block(state)
             else -> {
                 logWaitEnded("incomplete", "deadline")
                 setStage(PairingStage.Incomplete)

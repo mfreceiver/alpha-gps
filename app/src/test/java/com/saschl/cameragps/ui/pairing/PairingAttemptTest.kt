@@ -298,6 +298,51 @@ class PairingAttemptTest {
     }
 
     @Test
+    fun aWaitThatLosesThePermissionKeepsThatReasonInsteadOfTimingOut() {
+        // A wait in progress; nothing announces the end. The Bluetooth permission is revoked, so
+        // the bond can no longer be read.
+        val revoked = Rig(PairingBondState.Bonding)
+        revoked.attempt.start()
+        assertEquals(PairingStage.Waiting, revoked.attempt.stage)
+
+        revoked.platform.bond = PairingBondState.PermissionMissing
+        revoked.attempt.resume()
+
+        assertEquals(PairingStage.PermissionMissing, revoked.attempt.stage)
+        assertEquals(listOf("Pairing attempt #1 wait ended: blocked (PermissionMissing)"), revoked.endings)
+        assertTrue(revoked.outcomes.isEmpty())
+        assertTrue("the wait is not left armed", revoked.scheduler.live.isEmpty())
+
+        // The permission is granted again: the same request reads the bond and completes, once.
+        revoked.platform.bond = PairingBondState.Bonded
+        revoked.attempt.resume()
+        assertEquals(listOf(PairingOutcome.Bonded), revoked.outcomes)
+
+        // The deadline keeps the reason too: a wait whose bond cannot be read is not a timeout.
+        val deadline = Rig(PairingBondState.Bonding)
+        deadline.attempt.start()
+        deadline.platform.bond = PairingBondState.PermissionMissing
+        deadline.scheduler.advanceBy(PAIRING_WAIT_TIMEOUT_MILLIS)
+
+        assertEquals(PairingStage.PermissionMissing, deadline.attempt.stage)
+        assertEquals(listOf("Pairing attempt #1 wait ended: blocked (PermissionMissing)"), deadline.endings)
+        assertTrue(deadline.outcomes.isEmpty())
+        // Only the user's retry (or a return with the permission) reads again: bonded then completes.
+        deadline.platform.bond = PairingBondState.Bonded
+        deadline.attempt.resume()
+        assertEquals(listOf(PairingOutcome.Bonded), deadline.outcomes)
+
+        // A wait that is only bonding is not ended by coming back: the broadcast and the deadline
+        // still decide it.
+        val running = Rig(PairingBondState.Bonding)
+        running.attempt.start()
+        running.attempt.resume()
+        assertEquals(PairingStage.Waiting, running.attempt.stage)
+        assertEquals(1, running.scheduler.live.size)
+        assertTrue(running.outcomes.isEmpty())
+    }
+
+    @Test
     fun cancelAndSwitchIgnoreLateEvents() {
         // The user leaves while the system is still pairing.
         val rig = Rig(PairingBondState.Unbonded)

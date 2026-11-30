@@ -213,8 +213,10 @@ private class PairingDialogState {
  *
  * A request that could do nothing (Bluetooth off, permission missing) reads the bond again when the
  * user comes back to the app and whenever [surroundingsChanged] changes (the host passes its
- * Bluetooth state): that is how the user gets on after fixing it. Like the first read, it only
- * asks for a confirmation and never starts a pairing by itself.
+ * Bluetooth state and whether the association list can still be read): that is how the user gets on
+ * after fixing it. Like the first read, it only asks for a confirmation and never starts a pairing
+ * by itself. The same change makes a running wait notice that the bond cannot be read any more, so
+ * the dialog keeps that reason (and its way to fix it) instead of timing out.
  */
 @Composable
 internal fun PairingManager(
@@ -222,7 +224,10 @@ internal fun PairingManager(
     deviceName: String,
     onBonded: suspend () -> PairingHandoffResult,
     onClosed: () -> Unit,
-    /** A different value means something outside the request changed, e.g. Bluetooth came back. */
+    /**
+     * A different value means something outside the request changed, e.g. Bluetooth came back or
+     * the association list can no longer be read.
+     */
     surroundingsChanged: Any? = null,
 ) {
     val context = LocalContext.current

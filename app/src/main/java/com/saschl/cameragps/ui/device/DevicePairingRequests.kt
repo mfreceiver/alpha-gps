@@ -23,6 +23,42 @@ internal fun <T> pairingCameraOf(
 ): T? = listed.firstOrNull { identity.matches(request.association, associationOf(it)) }
     ?: standIn?.takeIf { identity.matches(request.association, associationOf(it)) }
 
+/**
+ * What a readable association list says about a request whose camera the system picker returned,
+ * while the list had not shown it yet ([pairingCameraOf]'s stand-in).
+ */
+internal enum class PickedCameraState {
+    /** The list has no association under that address: the picker's camera still stands in. */
+    Unlisted,
+
+    /** The list has the association the request was made for: the stand-in is not needed any more. */
+    Listed,
+
+    /**
+     * The list has another association under the same address (removed and associated again):
+     * the camera the request was made for is gone, whatever the picker returned.
+     */
+    Replaced,
+}
+
+/**
+ * Whether the camera the picker returned is still what the request waits for, after a list read
+ * that worked. [PickedCameraState.Listed] and [PickedCameraState.Replaced] both mean it is not:
+ * the stand-in only covers the time between the picker's answer and the list's first word about it,
+ * so a replacement is noticed at once instead of being hidden by the old camera object.
+ */
+internal fun <T> pickedCameraStateOf(
+    identity: AssociationIdentity,
+    request: PendingPairingRequest,
+    listed: List<T>,
+    associationOf: (T) -> PairingAssociation,
+): PickedCameraState = when {
+    listed.any { identity.matches(request.association, associationOf(it)) } -> PickedCameraState.Listed
+    listed.any { associationOf(it).address.equals(request.address, ignoreCase = true) } ->
+        PickedCameraState.Replaced
+    else -> PickedCameraState.Unlisted
+}
+
 /** What a pending request lost, when it no longer has what it was waiting in or for. */
 internal enum class LostRequest {
     /** Its camera is not in the list as the association it was made for. */

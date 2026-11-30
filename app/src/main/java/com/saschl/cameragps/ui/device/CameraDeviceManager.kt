@@ -161,9 +161,10 @@ fun CameraDeviceManager(
         mutableStateOf<PendingPairingRequest?>(null)
     }
     var pairingAttempts by rememberSaveable { mutableIntStateOf(0) }
-    // The camera the system picker just returned. It stands in for its request until the refreshed
-    // association list has it; once the list did, it is dropped (see below), so a camera that
-    // leaves the list later takes its request with it.
+    // The camera the system picker just returned. It stands in for its request only until the
+    // refreshed association list first speaks about the address; once the list has the camera, or
+    // has another association under the same address, it is dropped (see below), so a camera that
+    // leaves the list later takes its request with it and a replacement is noticed at once.
     var pickedCamera by remember { mutableStateOf<AssociatedDeviceCompat?>(null) }
     // The name of the last camera the pending request was resolved to. A result that outlives its
     // camera (e.g. the association was replaced) still shows it instead of the raw address.
@@ -207,13 +208,16 @@ fun CameraDeviceManager(
         }
     }
 
-    // Once the refreshed list has the camera the picker returned, its stand-in is dropped.
-    LaunchedEffect(pendingRequest, associatedDevices) {
+    // Once the refreshed list has spoken about the address the picker returned, its stand-in is
+    // dropped: either as the camera the request was made for, or as another association under the
+    // same address, which the stand-in must not hide from the request (it then loses its camera).
+    // A read the permission blocked says nothing: the list on screen is the previous one.
+    LaunchedEffect(pendingRequest, associatedDevices, associationsUnreadable) {
         val request = pendingRequest ?: return@LaunchedEffect
-        val standIn = pickedCamera ?: return@LaunchedEffect
-        val listed = associatedDevices.any { associationIdentity.matches(request.association, associationIdentity.of(it)) }
-        if (listed && associationIdentity.matches(request.association, associationIdentity.of(standIn))) {
-            pickedCamera = null
+        if (pickedCamera == null || associationsUnreadable) return@LaunchedEffect
+        when (pickedCameraStateOf(associationIdentity, request, associatedDevices) { associationIdentity.of(it) }) {
+            PickedCameraState.Listed, PickedCameraState.Replaced -> pickedCamera = null
+            PickedCameraState.Unlisted -> Unit
         }
     }
 
@@ -565,8 +569,10 @@ fun CameraDeviceManager(
                         if (pickedCamera.addressMatches(request.address)) pickedCamera = null
                         pendingCameraName = null
                     },
-                    // A request blocked on Bluetooth being off reads again once it is back.
-                    surroundingsChanged = isBluetoothEnabled,
+                    // A request blocked on Bluetooth reads again once it is back; a wait whose list
+                    // became unreadable (the permission went away) re-reads too, so it shows that
+                    // reason instead of running into the deadline.
+                    surroundingsChanged = listOf(isBluetoothEnabled, associationsUnreadable),
                 )
             }
         }

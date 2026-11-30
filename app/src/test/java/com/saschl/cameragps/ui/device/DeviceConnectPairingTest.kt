@@ -240,6 +240,27 @@ class DeviceConnectPairingTest {
         assertEquals(association, cameraOf(identity, emptyList(), standIn = association))
         assertNull(cameraOf(identity, listOf(other), standIn = other))
 
+        // The stand-in only covers the time until the list first speaks about the address. A
+        // readable list that has the request's association (Listed) or another one under the same
+        // address (Replaced) drops it; only an empty list leaves it standing (Unlisted). The host
+        // drops it for both the first two, so a replacement ends the request instead of the old
+        // camera object hiding it.
+        assertEquals(
+            PickedCameraState.Listed,
+            pickedCameraStateOf(identity, made, listOf(association)) { it },
+        )
+        assertEquals(
+            PickedCameraState.Replaced,
+            pickedCameraStateOf(identity, made, listOf(other)) { it },
+        )
+        assertEquals(
+            PickedCameraState.Unlisted,
+            pickedCameraStateOf(identity, made, emptyList<PairingAssociation>()) { it },
+        )
+        // Dropped: the request has no camera left and is ended as such (nothing is shown for it).
+        assertNull(cameraOf(identity, listOf(other), standIn = null))
+        assertEquals(LostRequest.Camera, lostRequestOf(made, cameraThere = false, ownerShown = true))
+
         // Before API 33 the address alone identifies it.
         val older = AssociationIdentity(idsIdentify = false, associationOf = { null })
         assertEquals(-1, older.of(association.address, ASSOCIATION).associationId)
