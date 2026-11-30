@@ -38,3 +38,20 @@ class DeviceDisconnectCoordinator(
  * unknown camera (no row yet) is not blocked.
  */
 fun isConnectAllowed(enabledFlag: Boolean?): Boolean = enabledFlag != false
+
+/** What the service does with an automatic presence/start command, from its stored flag. */
+enum class PresenceConnectAction {
+    /** Try to connect. The transport still requires the bond; a never-paired camera gets no GATT. */
+    Attempt,
+
+    /** The user switched this camera off: do nothing, not even start the service for it. */
+    Ignore,
+}
+
+/**
+ * The service's presence entry: a camera without a record (null) is not the same as one the user
+ * switched off. A bonded camera that was never given a row is attempted here (the transport's
+ * `BOND_BONDED` gate rejects an unpaired one); only the persisted "off" blocks the attempt.
+ */
+fun presenceConnectAction(enabledFlag: Boolean?): PresenceConnectAction =
+    if (isConnectAllowed(enabledFlag)) PresenceConnectAction.Attempt else PresenceConnectAction.Ignore

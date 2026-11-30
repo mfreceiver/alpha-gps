@@ -27,7 +27,9 @@ import com.saschl.cameragps.service.coordinator.ConnectionDemandGate
 import com.saschl.cameragps.service.coordinator.DeviceDisconnectCoordinator
 import com.saschl.cameragps.service.coordinator.ServicePresenceCoordinator
 import com.saschl.cameragps.service.coordinator.bootReconnectTargets
+import com.saschl.cameragps.service.coordinator.PresenceConnectAction
 import com.saschl.cameragps.service.coordinator.isConnectAllowed
+import com.saschl.cameragps.service.coordinator.presenceConnectAction
 import com.saschl.cameragps.service.coordinator.ServiceShutdownCoordinator
 import com.saschl.cameragps.service.transport.AndroidBleTransport
 import com.saschl.cameragps.utils.PreferencesManager
@@ -334,7 +336,9 @@ class LocationSenderService : LifecycleService() {
                 // Re-read the user's intent at execution time: a camera the user disconnected by
                 // hand stays disconnected for every entry point (CDM appearance, notification,
                 // explicit Connect queued before the disconnect) until they connect it again.
-                if (!isConnectAllowed(services.deviceDao.findDeviceEnabled(command.address))) {
+                if (presenceConnectAction(services.deviceDao.findDeviceEnabled(command.address)) ==
+                    PresenceConnectAction.Ignore
+                ) {
                     Timber.i("Ignoring connect for ${command.address}: the device is disabled")
                     if (connectionDemandGate.mayStopService()) {
                         requestShutdown(startId)
@@ -420,9 +424,12 @@ class LocationSenderService : LifecycleService() {
         val upperMac = device.mac.uppercase()
         val associatedName = runCatching {
             val cdm = getSystemService(CompanionDeviceManager::class.java) ?: return@runCatching null
-            cdm.getAssociatedDevices(bluetoothManager.adapter)
-                .firstOrNull { it.address.equals(upperMac, ignoreCase = true) }
-                ?.name?.usable()
+            when (val read = cdm.getAssociatedDevices(this, bluetoothManager.adapter)) {
+                is AssociatedDevicesRead.Loaded -> read.devices
+                    .firstOrNull { it.address.equals(upperMac, ignoreCase = true) }
+                    ?.name?.usable()
+                AssociatedDevicesRead.PermissionMissing -> null
+            }
         }.getOrNull()
         if (associatedName != null) return associatedName
 
