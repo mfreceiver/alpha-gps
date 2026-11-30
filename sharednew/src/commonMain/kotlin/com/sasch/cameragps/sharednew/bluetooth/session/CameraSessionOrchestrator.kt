@@ -106,7 +106,8 @@ class CameraSessionOrchestrator(
                 else -> true
             }
     })
-    private val port = QueuedBleGattPort(queue, transport, registry)
+    /** The queued GATT port; internal so tests can park a non-handshake write on the real lane. */
+    internal val port = QueuedBleGattPort(queue, transport, registry)
     private val autoCorrection = CameraAutoCorrectionController(port, registry, scope)
     private val timeSync = CameraTimeSyncController(
         port, registry, scope,
@@ -333,7 +334,7 @@ class CameraSessionOrchestrator(
                         completedOperation.characteristicUuid.equals(
                             SonyBluetoothConstants.CHARACTERISTIC_ENABLE_UNLOCK_GPS_COMMAND, true,
                         ) && completedOperation.value.contentEquals(SonyBluetoothConstants.LOCATION_LOCK_RELEASE_COMMAND)
-                if (!isLocationLockRelease) handleWritten(event)
+                if (!isLocationLockRelease) handleWritten(event, completedOperation)
             }
 
             is BleTransportEvent.CharacteristicRead -> {
@@ -458,7 +459,7 @@ class CameraSessionOrchestrator(
         }
     }
 
-    private fun handleWritten(event: BleTransportEvent.CharacteristicWritten) {
+    private fun handleWritten(event: BleTransportEvent.CharacteristicWritten, completedOperation: BleOperation?) {
         val id = event.identifier.uppercase()
         when (event.status) {
             BleOperationStatus.AuthError -> retryAfterAuthError(id) {
@@ -468,13 +469,44 @@ class CameraSessionOrchestrator(
 
             else -> {
                 resetPairingRetries(id)
-                sessionCoordinator.onCharacteristicWrite(
-                    id,
-                    event.characteristicUuid,
-                    event.status == BleOperationStatus.Success,
-                )
+                if (event.status == BleOperationStatus.Failure &&
+                    isRejectedGpsSetupWrite(id, event.characteristicUuid, completedOperation)
+                ) {
+                    sessionCoordinator.onGpsSetupWriteFailed(id)
+                } else {
+                    sessionCoordinator.onCharacteristicWrite(
+                        id,
+                        event.characteristicUuid,
+                        event.status == BleOperationStatus.Success,
+                    )
+                }
             }
         }
+    }
+
+    /**
+     * Whether a failed write callback answers the handshake's own GPS setup write, i.e. the
+     * step the session is waiting for:
+     * - [completed] is the queued operation the callback matched. A late duplicate or a write
+     *   issued outside the queue completes nothing and must not end the handshake.
+     * - It carries `GPS_ENABLE_COMMAND`: DD30 is shared with the location-lock release
+     *   command, which is not part of the handshake.
+     * - The session phase is the one that wrote it (EnablingGps for DD30, LockingGps for
+     *   DD31), so a rejection that arrives after the handshake moved on is ignored.
+     */
+    private fun isRejectedGpsSetupWrite(id: String, characteristicUuid: String, completed: BleOperation?): Boolean {
+        val write = completed as? BleOperation.Write ?: return false
+        if (!write.value.contentEquals(SonyBluetoothConstants.GPS_ENABLE_COMMAND)) return false
+        val expectedPhase = when {
+            characteristicUuid.equals(SonyBluetoothConstants.CHARACTERISTIC_ENABLE_UNLOCK_GPS_COMMAND, true) ->
+                BleSessionPhase.EnablingGps
+
+            characteristicUuid.equals(SonyBluetoothConstants.CHARACTERISTIC_ENABLE_LOCK_GPS_COMMAND, true) ->
+                BleSessionPhase.LockingGps
+
+            else -> return false
+        }
+        return registry.get(id)?.phase == expectedPhase
     }
 
     private fun handleRead(event: BleTransportEvent.CharacteristicRead) {

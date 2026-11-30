@@ -3,9 +3,13 @@ package com.sasch.cameragps.sharednew.bluetooth.session
 import com.diamondedge.logging.FixedLogLevel
 import com.diamondedge.logging.KmLogging
 import com.diamondedge.logging.PlatformLogger
+import com.sasch.cameragps.sharednew.bluetooth.BleFailure
+import com.sasch.cameragps.sharednew.bluetooth.BleFailureReason
+import com.sasch.cameragps.sharednew.bluetooth.BleFailureStage
 import com.sasch.cameragps.sharednew.bluetooth.BleSessionPhase
 import com.sasch.cameragps.sharednew.bluetooth.location.GeoLocation
 import com.sasch.cameragps.sharednew.bluetooth.location.LocationSource
+import com.sasch.cameragps.sharednew.bluetooth.status.TimeSyncOutcome
 import com.sasch.cameragps.sharednew.bluetooth.transport.BleOperation
 import com.sasch.cameragps.sharednew.bluetooth.transport.BleOperationStatus
 import com.sasch.cameragps.sharednew.bluetooth.transport.BlePeripheralTransport
@@ -28,6 +32,8 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Clock
 import com.sasch.cameragps.sharednew.bluetooth.SonyBluetoothConstants as Sony
@@ -239,6 +245,172 @@ class CameraLocationLinkingTest {
             assertTrue(f.session("A").isLocationReady)
             f.orchestrator.shutdownAll()
         }
+    }
+
+    @Test
+    fun rejectedUnlockAndLockReachHandshakeError() = runTest {
+        for (lock in listOf(false, true)) {
+            val f = Fixture(backgroundScope)
+            if (lock) f.transport.gpsLockWriteStatus = BleOperationStatus.Failure
+            else f.transport.gpsUnlockWriteStatus = BleOperationStatus.Failure
+            f.connect("A")
+            runCurrent()
+
+            // The failure is answered, so the queue moves on and the handshake must not wait forever.
+            assertEquals(BleSessionPhase.Error, f.session("A").phase)
+            assertEquals(
+                BleFailure(BleFailureReason.GattFailure, BleFailureStage.Handshake),
+                f.session("A").failure,
+            )
+            assertEquals(f.session("A").failure, f.orchestrator.liveStatus.statusOf("A")?.lastFailure)
+            assertEquals(if (lock) 2 else 1, f.gpsSetupWrites().size) // nothing follows the rejected step
+            assertTrue(f.transport.operations.none { (_, op) ->
+                op is BleOperation.Write && op.characteristicUuid == Sony.TIME_SYNC_CHARACTERISTIC_UUID
+            })
+            f.fix()
+            runCurrent()
+            assertFalse(f.source.active)
+            assertTrue(f.transport.locationWrites().isEmpty())
+            f.orchestrator.shutdownAll()
+        }
+    }
+
+    @Test
+    fun retryAfterRejectedLockRediscoversAndReachesReady() = runTest {
+        val f = Fixture(backgroundScope)
+        f.transport.gpsLockWriteStatus = BleOperationStatus.Failure
+        f.connect("A")
+        runCurrent()
+        assertEquals(BleSessionPhase.Error, f.session("A").phase)
+
+        // The user taps Connect on the already-connected Error handle: discovery and handshake rerun.
+        f.transport.gpsLockWriteStatus = BleOperationStatus.Success
+        f.transport.operations.clear()
+        f.orchestrator.retryDiscoveryAndHandshake("a")
+        runCurrent()
+
+        assertTrue(f.session("A").isLocationReady)
+        assertNull(f.session("A").failure)
+        assertNull(f.orchestrator.liveStatus.statusOf("A")?.lastFailure)
+        assertEquals(1, f.transport.operations.count { it.second == BleOperation.DiscoverServices })
+        assertEquals(
+            listOf(
+                Sony.CHARACTERISTIC_ENABLE_UNLOCK_GPS_COMMAND,
+                Sony.CHARACTERISTIC_ENABLE_LOCK_GPS_COMMAND,
+            ),
+            f.gpsSetupWrites().map { it.characteristicUuid },
+        )
+        f.fix()
+        runCurrent()
+        assertEquals(1, f.transport.locationWrites().size)
+    }
+
+    @Test
+    fun releaseOrUnmatchedFailureDoesNotAbortSetup() = runTest {
+        // A rejected location-lock release shares DD30 with the unlock write but is not the handshake's.
+        val release = Fixture(backgroundScope)
+        release.transport.holdReads = true
+        release.transport.failLockReleaseWrites = true
+        release.connect("A")
+        runCurrent()
+        assertTrue(
+            release.orchestrator.port.writeCharacteristic(
+                "A", Sony.CHARACTERISTIC_ENABLE_UNLOCK_GPS_COMMAND, Sony.LOCATION_LOCK_RELEASE_COMMAND,
+            )
+        )
+        release.transport.completeRead("A")
+        runCurrent()
+        assertTrue(release.session("A").isLocationReady)
+        assertEquals(2, release.gpsSetupWrites().size)
+
+        // A duplicate DD30 failure completing no queued write while the lock write is pending.
+        val stale = Fixture(backgroundScope)
+        stale.transport.holdGpsLockWrites = true
+        stale.connect("A")
+        runCurrent()
+        assertEquals(BleSessionPhase.LockingGps, stale.session("A").phase)
+        stale.transport.emit(
+            BleTransportEvent.CharacteristicWritten(
+                "A", Sony.CHARACTERISTIC_ENABLE_UNLOCK_GPS_COMMAND, BleOperationStatus.Failure,
+            )
+        )
+        runCurrent()
+        assertEquals(BleSessionPhase.LockingGps, stale.session("A").phase)
+        assertNull(stale.session("A").failure)
+        stale.transport.completeWrite("A", Sony.CHARACTERISTIC_ENABLE_LOCK_GPS_COMMAND)
+        runCurrent()
+        assertTrue(stale.session("A").isLocationReady)
+
+        // Another characteristic failing while GPS setup is in flight.
+        val other = Fixture(backgroundScope)
+        other.transport.holdGpsUnlockWrites = true
+        other.transport.failRemoteWrites = true
+        other.connect("A")
+        runCurrent()
+        other.notify("A", Sony.REMOTE_STATUS_UUID, byteArrayOf(2, 0xA0.toByte(), 0))
+        runCurrent()
+        assertTrue(other.orchestrator.triggerRemoteShutter("A"))
+        other.transport.completeWrite("A", Sony.CHARACTERISTIC_ENABLE_UNLOCK_GPS_COMMAND)
+        runCurrent()
+        assertTrue(other.transport.remoteWrites().isNotEmpty())
+        assertTrue(other.session("A").isLocationReady)
+    }
+
+    @Test
+    fun authFailureStillRetries() = runTest {
+        val f = Fixture(backgroundScope)
+        val events = mutableListOf<OrchestratorEvent>()
+        backgroundScope.launch { f.orchestrator.events.collect { events += it } }
+        runCurrent()
+        f.transport.gpsUnlockWriteStatus = BleOperationStatus.AuthError
+        f.connect("A")
+        runCurrent()
+
+        // An authentication error keeps the pairing retry branch: counted, never a handshake Error.
+        assertEquals(1, f.session("A").pairingRetryCount)
+        assertNotEquals(BleSessionPhase.Error, f.session("A").phase)
+        assertNull(f.session("A").failure)
+
+        f.transport.gpsUnlockWriteStatus = BleOperationStatus.Success
+        advanceTimeBy(3_001)
+        runCurrent()
+        assertTrue(f.session("A").isLocationReady)
+        assertEquals(0, f.session("A").pairingRetryCount)
+        assertNull(f.session("A").failure)
+        // The rejected attempt is not resumed mid-way: the retried handshake runs unlock and lock again.
+        assertEquals(
+            listOf(
+                Sony.CHARACTERISTIC_ENABLE_UNLOCK_GPS_COMMAND,
+                Sony.CHARACTERISTIC_ENABLE_UNLOCK_GPS_COMMAND,
+                Sony.CHARACTERISTIC_ENABLE_LOCK_GPS_COMMAND,
+            ),
+            f.gpsSetupWrites().map { it.characteristicUuid },
+        )
+        assertEquals(
+            2,
+            f.transport.operations.count { (_, op) ->
+                op is BleOperation.Read && op.characteristicUuid == Sony.CHARACTERISTIC_READ_UUID
+            },
+        )
+        assertFalse(events.any { it is OrchestratorEvent.PairingFailed })
+    }
+
+    @Test
+    fun pureGpsFlowRequestsNoMtuAndConfirmsTimeAfterCc0dReadFailure() = runTest {
+        val f = Fixture(backgroundScope)
+        f.transport.hasCameraSupport = true
+        f.transport.cameraSupportReadStatus = BleOperationStatus.Failure
+        f.transport.hasTimeResult = true
+        f.transport.timeResult = byteArrayOf(7, 0, 4, 1, 0, 0, 0, 0)
+        f.connect("A")
+        runCurrent()
+
+        assertTrue(f.session("A").isLocationReady)
+        assertEquals(TimeSyncOutcome.Applied, f.orchestrator.liveStatus.statusOf("A")?.timeSync?.outcome)
+        assertEquals(1, f.transport.operations.count { (_, op) ->
+            op is BleOperation.Read && op.characteristicUuid == Sony.CAMERA_SUPPORT_UUID
+        })
+        assertEquals(0, f.transport.operations.count { it.second is BleOperation.RequestMtu })
     }
 
     @Test
@@ -836,6 +1008,15 @@ class CameraLocationLinkingTest {
         fun notify(id: String, uuid: String, bytes: ByteArray) =
             transport.emit(BleTransportEvent.CharacteristicChanged(id, uuid, bytes))
 
+        /** The handshake's own DD30/DD31 writes (GPS_ENABLE_COMMAND), never a lock release. */
+        fun gpsSetupWrites(): List<BleOperation.Write> =
+            transport.operations.map { it.second }.filterIsInstance<BleOperation.Write>().filter {
+                it.characteristicUuid in setOf(
+                    Sony.CHARACTERISTIC_ENABLE_UNLOCK_GPS_COMMAND,
+                    Sony.CHARACTERISTIC_ENABLE_LOCK_GPS_COMMAND,
+                ) && it.value.contentEquals(Sony.GPS_ENABLE_COMMAND)
+            }
+
         fun fix() {
             source.channel.trySend(
                 GeoLocation(
@@ -885,6 +1066,13 @@ class CameraLocationLinkingTest {
         var holdReads = false
         var holdLocationWrites = false
         var holdGpsUnlockWrites = false
+        var holdGpsLockWrites = false
+        var failLockReleaseWrites = false
+        var gpsUnlockWriteStatus = BleOperationStatus.Success
+        var gpsLockWriteStatus = BleOperationStatus.Success
+        var hasCameraSupport = false
+        var cameraSupportReadStatus = BleOperationStatus.Success
+        var timeResult: ByteArray? = null
         var wifiMtu: Int? = null
         override fun wifiMtuRequest(identifier: String) = wifiMtu
         override fun initiateMtuRequest(identifier: String, mtu: Int): Boolean {
@@ -906,7 +1094,7 @@ class CameraLocationLinkingTest {
         override fun isConnected(identifier: String) = identifier in connected
         override fun hasCharacteristic(identifier: String, characteristicUuid: String) =
             if (characteristicUuid == Sony.CAMERA_STATUS_UUID) hasCameraStatus
-            else if (characteristicUuid == Sony.CAMERA_SUPPORT_UUID) false
+            else if (characteristicUuid == Sony.CAMERA_SUPPORT_UUID) hasCameraSupport
             else if (characteristicUuid == Sony.INITIAL_SETTING_RESULT_UUID) hasTimeResult
             else if (CameraAutoCorrectionSetting.fromUuid(characteristicUuid) != null) hasAutoCorrection
             else characteristicUuid != Sony.CHARACTERISTIC_LOCATION_ENABLED_IN_CAMERA || hasLocationStatus
@@ -942,7 +1130,16 @@ class CameraLocationLinkingTest {
                 )
                 return true
             }
-            if (CameraAutoCorrectionSetting.fromUuid(characteristicUuid) != null) {
+            if (characteristicUuid == Sony.CAMERA_SUPPORT_UUID) {
+                emit(
+                    BleTransportEvent.CharacteristicRead(
+                        identifier,
+                        characteristicUuid,
+                        byteArrayOf(3, 0, 4, 1),
+                        cameraSupportReadStatus,
+                    )
+                )
+            } else if (CameraAutoCorrectionSetting.fromUuid(characteristicUuid) != null) {
                 if (holdSettingReads) return true
                 emit(
                     BleTransportEvent.CharacteristicRead(
@@ -971,6 +1168,7 @@ class CameraLocationLinkingTest {
         ): Boolean {
             operations += identifier to BleOperation.Write(characteristicUuid, value)
             if (characteristicUuid == Sony.TIME_SYNC_CHARACTERISTIC_UUID) {
+                timeResult?.let { emit(BleTransportEvent.CharacteristicChanged(identifier, Sony.INITIAL_SETTING_RESULT_UUID, it)) }
                 if (rejectTimeWrite) return false
                 if (!holdTimeWrite) emit(
                     BleTransportEvent.CharacteristicWritten(
@@ -983,7 +1181,25 @@ class CameraLocationLinkingTest {
             }
             if (rejectSettingWrites && CameraAutoCorrectionSetting.fromUuid(characteristicUuid) != null) return false
             if (holdSettingWrites && CameraAutoCorrectionSetting.fromUuid(characteristicUuid) != null) return true
-            if (holdGpsUnlockWrites && characteristicUuid == Sony.CHARACTERISTIC_ENABLE_UNLOCK_GPS_COMMAND) return true
+            val unlock = characteristicUuid == Sony.CHARACTERISTIC_ENABLE_UNLOCK_GPS_COMMAND
+            val lock = characteristicUuid == Sony.CHARACTERISTIC_ENABLE_LOCK_GPS_COMMAND
+            if (unlock || lock) {
+                // DD30 is shared with the location-lock release, which is not a handshake step.
+                val release = unlock && value.contentEquals(Sony.LOCATION_LOCK_RELEASE_COMMAND)
+                val held = if (unlock) holdGpsUnlockWrites else holdGpsLockWrites
+                if (!held) emit(
+                    BleTransportEvent.CharacteristicWritten(
+                        identifier,
+                        characteristicUuid,
+                        when {
+                            release -> if (failLockReleaseWrites) BleOperationStatus.Failure else BleOperationStatus.Success
+                            unlock -> gpsUnlockWriteStatus
+                            else -> gpsLockWriteStatus
+                        },
+                    )
+                )
+                return true
+            }
             if (!holdLocationWrites || characteristicUuid != Sony.CHARACTERISTIC_UUID) completeWrite(
                 identifier,
                 characteristicUuid

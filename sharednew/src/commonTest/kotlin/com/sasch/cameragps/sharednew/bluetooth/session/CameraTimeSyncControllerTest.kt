@@ -247,10 +247,13 @@ class CameraTimeSyncControllerTest {
     fun unreadableCapabilityFallsBackToCharacteristicPresence() = runTest {
         val f = Fixture(backgroundScope)
         f.transport.readStatus = BleOperationStatus.Failure
+        f.transport.earlyResult = result()
         f.start("A")
         runCurrent()
         assertEquals(1, f.transport.writes().size)
         assertEquals(listOf("A"), f.completed)
+        // A failed CC0D read only leaves the support unknown; the camera can still confirm the time.
+        assertEquals(TimeSyncOutcome.Applied, f.outcomes.last().first)
     }
 
     @Test

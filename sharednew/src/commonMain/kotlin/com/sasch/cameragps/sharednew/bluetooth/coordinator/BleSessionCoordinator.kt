@@ -97,6 +97,10 @@ class BleSessionCoordinator(
      *
      * The platform shell should handle authentication/pairing errors itself and
      * only forward successful (or non-auth-error) writes here.
+     *
+     * A rejected GPS setup write reaches the orchestrator as [onGpsSetupWriteFailed]; the
+     * `success = false` branches below only see callbacks that complete no queued
+     * handshake write (a late duplicate, or a command that shares the characteristic).
      */
     fun onCharacteristicWrite(identifier: String, characteristicUuid: String, success: Boolean) {
         val id = identifier.uppercase()
@@ -121,6 +125,19 @@ class BleSessionCoordinator(
                 remoteControlCoordinator.onRemoteControlWriteResponse(id, success)
             }
         }
+    }
+
+    /**
+     * The camera rejected the handshake's own GPS setup write (DD30 or DD31 carrying
+     * `GPS_ENABLE_COMMAND`). The write already has its answer, so the operation lane moves
+     * on; the handshake ends in [BleSessionPhase.Error] instead of waiting for a step that is
+     * never scheduled after a failed write. The orchestrator does the matching (only it sees
+     * which queued operation a callback completed) and maps the phase to a retryable failure.
+     */
+    internal fun onGpsSetupWriteFailed(identifier: String) {
+        val id = identifier.uppercase()
+        log.w { "Handshake[$id]: GPS setup write rejected, ending the handshake" }
+        emitPhase(id, BleSessionPhase.Error)
     }
 
     /**
