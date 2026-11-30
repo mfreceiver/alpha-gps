@@ -10,6 +10,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -123,6 +124,37 @@ class BleOperationQueueTest {
             BleTransportRouting.None,
             queue.onTransportEvent(BleTransportEvent.CharacteristicWritten("A", "shared", BleOperationStatus.Failure)),
         )
+    }
+
+    @Test
+    fun anAnswerIsReportedBeforeItsWaiterResumes() = runTest(UnconfinedTestDispatcher()) {
+        val order = mutableListOf<String>()
+        val queue = BleOperationQueue(
+            Transport(), backgroundScope,
+            onOperationFinished = { _, operation, _, _ ->
+                order += "reported:${(operation as BleOperation.Write).characteristicUuid}"
+            },
+        )
+        val first = launch { queue.execute("A", BleOperation.Write("first", byteArrayOf(1))) }
+        runCurrent()
+
+        // The lane is busy with the first write, so the second's waiter is registered before the
+        // worker reaches it. The unconditioned dispatcher resumes that waiter inside complete().
+        val second = launch {
+            queue.execute("A", BleOperation.Write("second", byteArrayOf(1)))
+            order += "resumed:second"
+        }
+        runCurrent()
+        queue.onTransportEvent(BleTransportEvent.CharacteristicWritten("A", "first", BleOperationStatus.Success))
+        runCurrent()
+        order.clear()
+
+        queue.onTransportEvent(BleTransportEvent.CharacteristicWritten("A", "second", BleOperationStatus.Success))
+        second.join()
+        first.join()
+
+        // The summary of a step is recorded before the caller that may seal the attempt resumes.
+        assertEquals(listOf("reported:second", "resumed:second"), order)
     }
 
     @Test

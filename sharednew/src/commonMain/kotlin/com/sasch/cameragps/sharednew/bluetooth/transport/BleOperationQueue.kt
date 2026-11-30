@@ -82,21 +82,22 @@ class BleOperationQueue(
     /** Recheck eligibility at execution time: queued location packets may have become obsolete. */
     private val shouldExecute: (String, BleOperation) -> Boolean = { _, _ -> true },
     /**
-     * Observer of the outcome of every operation reported to [onOperationStarted], exactly
+     * Observer of the outcome of every operation reported to [onOperationStarted], at most
      * once per [BleOperationToken]: the transport's answer (told the moment it is matched,
      * before the caller resumes), [BleOperationResult.NotInitiated] or
      * [BleOperationResult.Timeout]. A lane torn down under a started operation (a disconnect,
      * [cancelOperations], [shutdown]) ends it as [BleOperationResult.Cancelled] for its caller
-     * alone; the observers are not told.
+     * alone, and there may be no finish notification at all.
      *
      * Must not throw or block. Whatever it throws, a [CancellationException] included, is
      * swallowed: an observer is diagnostics and can neither break the lane nor strand a waiter.
      */
     private val onOperationFinished: (String, BleOperation, BleOperationResult, BleOperationToken) -> Unit = { _, _, _, _ -> },
     /**
-     * Observer for every operation the queue hands to the transport, after [shouldExecute]:
-     * whether or not the transport accepts it, exactly one [onOperationFinished] follows with
-     * the same [BleOperationToken]. Parked work that was dropped or skipped is never reported.
+     * Observer for every operation the queue hands to the transport, after [shouldExecute].
+     * Each token gets at most one start and at most one [onOperationFinished] with the same
+     * [BleOperationToken]; a lane torn down under the operation may leave it without that
+     * finish notification. Parked work that was dropped or skipped is never reported.
      *
      * Must not throw or block. Whatever it throws, a [CancellationException] included, is
      * swallowed: an observer is diagnostics and can neither break the lane nor strand a waiter.
@@ -131,6 +132,9 @@ class BleOperationQueue(
     private class QueuedOperation(val operation: BleOperation) {
         val token = BleOperationToken()
         val result: CompletableDeferred<BleOperationResult> = CompletableDeferred()
+
+        /** A transport callback has answered this operation; the first one wins. */
+        var answered = false
 
         /** Set with the one report of this operation's outcome; a later report tells nothing. */
         var reported = false
@@ -212,7 +216,8 @@ class BleOperationQueue(
 
     /**
      * Completion matching. Must be called for EVERY transport event, before the
-     * event is routed anywhere else.
+     * event is routed anywhere else, from the orchestrator's single collection coroutine:
+     * this method reads and writes the lanes' state there, without locks.
      * Returns how the event routed, so callers can distinguish different
      * commands written to the same characteristic (e.g. acquire/release) and can drop a
      * repeat of an answer the queue already accepted.
@@ -224,7 +229,10 @@ class BleOperationQueue(
      *
      * A matched callback is also what tells [onOperationFinished]: the answer is that
      * operation's result from the moment the queue accepts it, whether or not the worker
-     * (or the link) is still there when it would otherwise be reported.
+     * (or the link) is still there when it would otherwise be reported. That report happens
+     * before the waiter is woken: an immediate dispatcher resumes the waiter inside
+     * [CompletableDeferred.complete], and a step that triggers Ready must already be in the
+     * summary that Ready seals.
      */
     fun onTransportEvent(event: BleTransportEvent): BleTransportRouting {
         if (event is BleTransportEvent.Disconnected) {
@@ -234,8 +242,10 @@ class BleOperationQueue(
 
         val pending = lanes[event.identifier.uppercase()]?.pending ?: return BleTransportRouting.None
         val result = matchCompletion(pending.operation, event) ?: return BleTransportRouting.None
-        if (!pending.result.complete(result)) return BleTransportRouting.Duplicate(pending.operation)
+        if (pending.answered) return BleTransportRouting.Duplicate(pending.operation)
+        pending.answered = true
         pending.report(event.identifier, result)
+        pending.result.complete(result)
         return BleTransportRouting.Matched(pending.operation)
     }
 

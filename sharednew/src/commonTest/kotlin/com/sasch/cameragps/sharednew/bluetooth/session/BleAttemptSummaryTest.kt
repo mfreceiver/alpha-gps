@@ -27,6 +27,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestCoroutineScheduler
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -138,6 +139,27 @@ class BleAttemptSummaryTest {
         assertTrue(f.session("A").isLocationReady)
         assertNull(f.session("A").failure)
         assertEquals(listOf("ready"), f.summaries().map { fields(it).getValue("end") })
+    }
+
+    @Test
+    fun anAnswerThatTriggersReadyIsRecordedBeforeItsWaiterResumes() = runTest(UnconfinedTestDispatcher()) {
+        val f = Fixture(backgroundScope, testScheduler)
+        val t = f.transport
+        // Every handshake step waits for the test, so each answer arrives while its lane waits;
+        // the unconditioned dispatcher resumes the answer's waiters inside the matching call.
+        t.hold("A", DISCOVER, DD01, DD21, DD30, DD31, CC13)
+        f.connect("A")
+        runCurrent()
+        t.emit(BleTransportEvent.ServicesDiscovered("A", true))
+        t.answerSubscribe("A", DD01)
+        t.answerRead("A", DD21)
+        t.answerWrite("A", DD30)
+        t.answerWrite("A", DD31)
+        t.answerWrite("A", CC13)
+        runCurrent()
+
+        assertTrue(f.session("A").isLocationReady)
+        assertEquals("0ms/ok", fields(f.summaries().single())["cc13"])
     }
 
     @Test
