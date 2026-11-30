@@ -40,6 +40,7 @@ class DeviceRemovalCoordinatorTest {
         }
 
         override suspend fun setDeviceEnabled(deviceId: String, enabled: Boolean) = Unit
+        override suspend fun enablePlaceholder(deviceId: String, placeholderName: String) = 0
 
         override suspend fun isDeviceAlwaysOnEnabled(address: String) = false
 

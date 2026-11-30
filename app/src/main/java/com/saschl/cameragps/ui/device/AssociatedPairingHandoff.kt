@@ -17,7 +17,11 @@ internal data class AssociatedPairingTarget(
 
 /** How the host's part after a confirmed bond ended. */
 internal enum class AssociatedPairingResult {
-    /** The camera is saved, enabled and observed: the system connects it when it appears. */
+    /**
+     * The camera is saved and enabled, and the system will connect it when it appears. The
+     * observation is started here, unless an explicit Connect the user made meanwhile took the
+     * camera over and already started it.
+     */
     Observing,
 
     /** The saved camera is switched off (the user's own disconnect) or its record is gone. */
@@ -58,12 +62,17 @@ internal fun AssociatedPairingResult.asHandoffResult(): PairingHandoffResult = w
  *    match too, so a camera that was removed and associated again under the same address is not
  *    saved, enabled or observed on behalf of the old one. This comes first: a camera that is no
  *    longer associated gets no record, which would otherwise bring it back as an enabled camera.
- * 2. Insert the camera if it is new (conflicts are ignored, so an existing row keeps its name and
- *    settings, whatever the user chose before). This is one of the two entrances that create an
- *    enabled record; the other is the camera page's Connect button.
- * 3. Read back what was really saved. A row that is switched off, or that vanished meanwhile,
- *    ends the handoff: nothing is started for a camera the user switched off.
- * 4. The association is read again, because the two calls above suspended.
+ * 2. An existing row keeps its name and settings (conflicts are ignored). A row that is switched
+ *    off, or that vanished meanwhile, ends the handoff: nothing is started for a camera the user
+ *    switched off. This is one of the two entrances that create an enabled record; the other is
+ *    the camera page's Connect button.
+ * 3. A new row is first written switched off, so that it cannot make the camera eligible for an
+ *    automatic connection while the handoff is still running. Only after the association was read
+ *    again does a conditional update enable it, and only while the row is still that placeholder
+ *    ([CameraDeviceDAO.enablePlaceholder]): an explicit Connect, a rename/keep-active, a manual
+ *    disconnect or a removal the user made meanwhile wins, and nothing is overruled.
+ * 4. A row the conditional update did not enable because it is already enabled was taken over by
+ *    that explicit Connect; its presence observation is left to that path.
  * 5. The app's main switch must be on.
  * 6. Only then is the presence observation started, exactly once.
  *
@@ -89,9 +98,22 @@ internal class AssociatedPairingHandoff(
         refresh()
     }
 
-    /** Success entrance; see the class description for the order of the checks. */
+    /**
+     * Success entrance; see the class description for the order of the checks. Every ending,
+     * including one that throws, brings the list up to date; a caller's cancellation is passed on
+     * and refreshes nothing.
+     */
     suspend fun finish(target: AssociatedPairingTarget): AssociatedPairingResult {
-        val result = handOver(target)
+        val result = try {
+            handOver(target)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: RuntimeException) {
+            // E.g. the row access failed: the request still ends, and its list is made current so
+            // the camera can be reached again.
+            refresh()
+            throw e
+        }
         refresh()
         return result
     }
@@ -102,22 +124,50 @@ internal class AssociatedPairingHandoff(
         // one that was paired, and gets nothing.
         if (!identity.isStill(association)) return AssociatedPairingResult.AssociationChanged
 
+        val existing = devices.findDeviceEnabled(target.address)
+        if (existing != null) {
+            // Null (the row is gone) and false (switched off) both end here: nothing is started for
+            // them. An existing row is never enabled or changed by this handoff.
+            if (!existing) return AssociatedPairingResult.Skipped
+            // The read above suspended, so the association is read once more here; nothing suspends
+            // between this read and the observation.
+            if (!identity.isStill(association)) return AssociatedPairingResult.AssociationChanged
+            if (!appEnabled()) return AssociatedPairingResult.AppDisabled
+            return observe(target)
+        }
+
+        // A new record stays switched off until the association was checked once more: until then
+        // it must not make the camera eligible for an automatic connection.
         devices.insertDevice(
             CameraDevice(
                 deviceName = target.name,
                 mac = target.address.uppercase(),
                 alwaysOnEnabled = false,
-                deviceEnabled = true,
+                deviceEnabled = false,
             )
         )
-        // Null (the row is gone) and false (switched off) both end here: nothing is started for them.
-        if (devices.findDeviceEnabled(target.address) != true) return AssociatedPairingResult.Skipped
 
-        // The two calls above suspended, so the association is read once more here; nothing
-        // suspends between this read and the observation.
+        // The save suspended, so the association is read again before anything is enabled; a
+        // placeholder whose association changed stays switched off.
         if (!identity.isStill(association)) return AssociatedPairingResult.AssociationChanged
-        if (!appEnabled()) return AssociatedPairingResult.AppDisabled
 
+        // Conditional: an explicit Connect enables it first; a manual disconnect, a rename/keep
+        // active or a removal leaves the row as the user made it.
+        val enabled = devices.enablePlaceholder(target.address, target.name)
+        if (enabled == 0) {
+            return if (devices.findDeviceEnabled(target.address) == true) {
+                // An explicit Connect the user made while the save ran already enabled the camera
+                // and started everything for it; this handoff must not start a second observation.
+                AssociatedPairingResult.Observing
+            } else {
+                AssociatedPairingResult.Skipped
+            }
+        }
+        if (!appEnabled()) return AssociatedPairingResult.AppDisabled
+        return observe(target)
+    }
+
+    private fun observe(target: AssociatedPairingTarget): AssociatedPairingResult {
         try {
             startObservation(target.address, target.associationId)
         } catch (e: CancellationException) {
@@ -138,6 +188,8 @@ internal class AssociatedPairingHandoff(
     private fun refresh() {
         try {
             refreshAssociations()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: RuntimeException) {
             Timber.w(e, "Could not refresh the associations")
         }

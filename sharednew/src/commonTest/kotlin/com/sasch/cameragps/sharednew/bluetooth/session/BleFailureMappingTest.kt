@@ -60,6 +60,7 @@ class BleFailureMappingTest {
         override suspend fun getDeviceName(address: String): String? = null
         override suspend fun deleteDevice(device: CameraDevice) = Unit
         override suspend fun setDeviceEnabled(deviceId: String, enabled: Boolean) = Unit
+        override suspend fun enablePlaceholder(deviceId: String, placeholderName: String) = 0
         override suspend fun isDeviceAlwaysOnEnabled(address: String): Boolean = false
         override suspend fun setAlwaysOnEnabled(deviceId: String, enabled: Boolean) = Unit
         override suspend fun isDeviceEnabled(address: String): Boolean = true

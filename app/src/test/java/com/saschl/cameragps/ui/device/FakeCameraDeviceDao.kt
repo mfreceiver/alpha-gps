@@ -56,6 +56,22 @@ internal class FakeCameraDeviceDao : CameraDeviceDAO {
         update(deviceId) { it.copy(deviceEnabled = enabled) }
     }
 
+    /** The conditional enable of the pairing handoff: only a row still in its placeholder state. */
+    override suspend fun enablePlaceholder(deviceId: String, placeholderName: String): Int {
+        events += "enablePlaceholder:$deviceId"
+        val id = deviceId.uppercase()
+        val isPlaceholder = table.any {
+            it.mac == id &&
+                !it.deviceEnabled &&
+                it.deviceName == placeholderName &&
+                !it.alwaysOnEnabled &&
+                !it.deviceNameIsCustom
+        }
+        if (!isPlaceholder) return 0
+        update(id) { it.copy(deviceEnabled = true) }
+        return 1
+    }
+
     override suspend fun isDeviceAlwaysOnEnabled(address: String) = row(address)?.alwaysOnEnabled ?: false
 
     override suspend fun setAlwaysOnEnabled(deviceId: String, enabled: Boolean) {

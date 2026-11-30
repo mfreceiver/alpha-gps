@@ -40,6 +40,21 @@ interface CameraDeviceDAO {
     @Query("UPDATE camera_devices SET deviceEnabled = :enabled WHERE mac = UPPER(:deviceId)")
     suspend fun setDeviceEnabled(deviceId: String, enabled: Boolean)
 
+    /**
+     * Enables the camera only while its row is still the switched-off placeholder a pairing
+     * handoff inserted: still disabled, still the name it was given, no "keep active" and no custom
+     * name. A row the user enabled already is left alone; one they renamed, turned keep-active on,
+     * disconnected or removed stays as it is.
+     *
+     * @return 1 when this call enabled the placeholder, 0 otherwise.
+     */
+    @Query(
+        "UPDATE camera_devices SET deviceEnabled = 1 WHERE mac = UPPER(:deviceId) " +
+            "AND deviceEnabled = 0 AND deviceName = :placeholderName " +
+            "AND alwaysOnEnabled = 0 AND deviceNameIsCustom = 0"
+    )
+    suspend fun enablePlaceholder(deviceId: String, placeholderName: String): Int
+
     @Query("SELECT alwaysOnEnabled FROM camera_devices WHERE mac = UPPER(:address)")
     suspend fun isDeviceAlwaysOnEnabled(address: String): Boolean
 

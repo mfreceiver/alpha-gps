@@ -4,6 +4,7 @@ import com.saschl.cameragps.ui.pairing.PairingAssociation
 import com.saschl.cameragps.ui.pairing.PairingHandoffResult
 import com.saschl.cameragps.ui.pairing.PendingPairingRequest
 import com.saschl.cameragps.ui.pairing.PairingRequestSource
+import kotlinx.coroutines.CancellationException
 import timber.log.Timber
 
 /**
@@ -192,6 +193,8 @@ internal class DevicePairingRequests(
     private fun refresh() {
         try {
             refreshAssociations()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: RuntimeException) {
             Timber.w(e, "Could not refresh the associations")
         }

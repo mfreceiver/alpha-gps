@@ -31,9 +31,10 @@ class AssociatedPairingHandoffTest {
         /** What a full, successful handoff reads and does, in order. */
         val OBSERVED = listOf(
             "system:$ASSOCIATION",
-            "insert:$CAMERA",
             "findEnabled:$CAMERA",
+            "insert:$CAMERA",
             "system:$ASSOCIATION",
+            "enablePlaceholder:$CAMERA",
             "observe:$CAMERA#$ASSOCIATION",
             "refresh",
         )
@@ -197,7 +198,7 @@ class AssociatedPairingHandoffTest {
         )
         assertEquals(AssociatedPairingResult.Skipped, off.handoff.finish(target))
         assertEquals(
-            listOf("system:$ASSOCIATION", "insert:$CAMERA", "findEnabled:$CAMERA", "refresh"),
+            listOf("system:$ASSOCIATION", "findEnabled:$CAMERA", "refresh"),
             off.log,
         )
         val kept = off.dao.table.single()
@@ -211,7 +212,15 @@ class AssociatedPairingHandoffTest {
         assertEquals(AssociatedPairingResult.Skipped, gone.handoff.finish(target))
         assertTrue(gone.dao.table.isEmpty())
         assertEquals(
-            listOf("system:$ASSOCIATION", "insert:$CAMERA", "findEnabled:$CAMERA", "refresh"),
+            listOf(
+                "system:$ASSOCIATION",
+                "findEnabled:$CAMERA",
+                "insert:$CAMERA",
+                "system:$ASSOCIATION",
+                "enablePlaceholder:$CAMERA",
+                "findEnabled:$CAMERA",
+                "refresh",
+            ),
             gone.log,
         )
 
@@ -263,14 +272,23 @@ class AssociatedPairingHandoffTest {
         assertTrue(unreadable.dao.table.isEmpty())
         assertEquals(listOf("system:$ASSOCIATION", "refresh"), unreadable.log)
 
-        // Changed while the record was being saved: it is saved, but nothing is observed for it.
+        // Changed while the record was being saved: the placeholder is saved switched off, and
+        // nothing is observed or enabled for it.
         val duringSave = Rig()
         duringSave.dao.afterInsert = { duringSave.systemHas = PairingAssociation(CAMERA, ASSOCIATION + 1) }
         assertEquals(AssociatedPairingResult.AssociationChanged, duringSave.handoff.finish(target))
-        assertTrue(duringSave.dao.table.isNotEmpty())
+        val placeholder = duringSave.dao.table.single()
+        assertFalse("a placeholder whose association changed stays switched off", placeholder.deviceEnabled)
         assertTrue(duringSave.log.none { it.startsWith("observe:") })
+        assertTrue(duringSave.log.none { it.startsWith("enablePlaceholder:") })
         assertEquals(
-            listOf("system:$ASSOCIATION", "insert:$CAMERA", "findEnabled:$CAMERA", "system:${ASSOCIATION + 1}", "refresh"),
+            listOf(
+                "system:$ASSOCIATION",
+                "findEnabled:$CAMERA",
+                "insert:$CAMERA",
+                "system:${ASSOCIATION + 1}",
+                "refresh",
+            ),
             duringSave.log,
         )
 
@@ -285,9 +303,58 @@ class AssociatedPairingHandoffTest {
         assertEquals(AssociatedPairingResult.AppDisabled, off.handoff.finish(target))
         assertEquals(PairingHandoffResult.Completed, AssociatedPairingResult.AppDisabled.asHandoffResult())
         assertEquals(
-            listOf("system:$ASSOCIATION", "insert:$CAMERA", "findEnabled:$CAMERA", "system:$ASSOCIATION", "refresh"),
+            listOf(
+                "system:$ASSOCIATION",
+                "findEnabled:$CAMERA",
+                "insert:$CAMERA",
+                "system:$ASSOCIATION",
+                "enablePlaceholder:$CAMERA",
+                "refresh",
+            ),
             off.log,
         )
+    }
+
+    @Test
+    fun aNewRecordIsInertUntilTheAssociationIsConfirmed() = runBlocking {
+        // The first association check passed, but the camera was removed and associated again
+        // under the same address while the row was being written. The record that remains stays
+        // switched off, so no entrance reconnects the old association on its own.
+        val rig = Rig()
+        rig.dao.afterInsert = { rig.systemHas = PairingAssociation(CAMERA, ASSOCIATION + 1) }
+
+        assertEquals(AssociatedPairingResult.AssociationChanged, rig.handoff.finish(target))
+        assertFalse(rig.dao.table.single().deviceEnabled)
+        assertTrue(rig.log.none { it.startsWith("observe:") })
+        assertTrue(rig.log.none { it.startsWith("enablePlaceholder:") })
+    }
+
+    @Test
+    fun anExplicitConnectDuringTheSaveIsNotOverruled() = runBlocking {
+        // The user tapped Connect while the placeholder save was suspended: that path enabled the
+        // row and started everything. The conditional enable changes nothing and this handoff
+        // starts no second observation.
+        val rig = Rig()
+        rig.dao.afterInsert = { rig.dao.table.replaceAll { it.copy(deviceEnabled = true) } }
+
+        assertEquals(AssociatedPairingResult.Observing, rig.handoff.finish(target))
+        assertTrue(rig.dao.table.single().deviceEnabled)
+        assertTrue(rig.log.none { it.startsWith("observe:") })
+    }
+
+    @Test
+    fun aSettingDuringTheSaveIsNotOverwrittenByEnablingTheCamera() = runBlocking {
+        // Another setting made its own row while the save was running (here: a rename). The
+        // conditional enable does not match it any more, so the camera stays off and unobserved.
+        val rig = Rig()
+        rig.dao.afterInsert = {
+            rig.dao.table.replaceAll { it.copy(deviceName = "My camera", deviceNameIsCustom = true) }
+        }
+
+        assertEquals(AssociatedPairingResult.Skipped, rig.handoff.finish(target))
+        assertFalse(rig.dao.table.single().deviceEnabled)
+        assertEquals("My camera", rig.dao.table.single().deviceName)
+        assertTrue(rig.log.none { it.startsWith("observe:") })
     }
 
     @Test
@@ -314,7 +381,7 @@ class AssociatedPairingHandoffTest {
         val rig = Rig()
         rig.dao.insertGate = CompletableDeferred()
         val save = launch(start = CoroutineStart.UNDISPATCHED) { rig.handoff.finish(target) }
-        assertEquals(listOf("system:$ASSOCIATION", "insert:$CAMERA"), rig.log)
+        assertEquals(listOf("system:$ASSOCIATION", "findEnabled:$CAMERA", "insert:$CAMERA"), rig.log)
 
         save.cancelAndJoin()
 
