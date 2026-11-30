@@ -3,6 +3,7 @@ package com.sasch.cameragps.sharednew.bluetooth.transport
 import com.diamondedge.logging.FixedLogLevel
 import com.diamondedge.logging.KmLogging
 import com.diamondedge.logging.PlatformLogger
+import com.sasch.cameragps.sharednew.bluetooth.SonyBluetoothConstants as Sony
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
@@ -53,7 +54,8 @@ class BleOperationQueueTest {
         val queue = BleOperationQueue(transport, backgroundScope, mtuTimeoutMs = 1_250)
         val mtu = async { queue.execute("A", BleOperation.RequestMtu(517)) }
         runCurrent()
-        val read = async { queue.execute("A", BleOperation.Read("credentials")) }
+        // What the Wi-Fi bootstrap reads first once the lane is free: the camera's status.
+        val read = async { queue.execute("A", BleOperation.Read(Sony.CAMERA_STATUS_UUID)) }
         advanceTimeBy(1_249)
         assertFalse(mtu.isCompleted)
         assertTrue(transport.reads.isEmpty())
@@ -62,7 +64,7 @@ class BleOperationQueueTest {
         runCurrent()
         assertTrue(mtu.isCompleted)
         assertEquals(BleOperationResult.Timeout, mtu.await())
-        assertEquals(listOf("credentials"), transport.reads)
+        assertEquals(listOf(Sony.CAMERA_STATUS_UUID), transport.reads)
 
         assertNull(queue.onTransportEvent(BleTransportEvent.MtuChanged("A", 185, BleOperationStatus.Success)))
         runCurrent()
@@ -70,7 +72,7 @@ class BleOperationQueueTest {
 
         val value = byteArrayOf(1, 2, 3)
         queue.onTransportEvent(
-            BleTransportEvent.CharacteristicRead("A", "credentials", value, BleOperationStatus.Success)
+            BleTransportEvent.CharacteristicRead("A", Sony.CAMERA_STATUS_UUID, value, BleOperationStatus.Success)
         )
         runCurrent()
         assertTrue(read.isCompleted)
