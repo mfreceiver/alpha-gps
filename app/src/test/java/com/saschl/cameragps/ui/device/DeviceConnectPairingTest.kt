@@ -268,6 +268,31 @@ class DeviceConnectPairingTest {
     }
 
     @Test
+    fun anUnreadableAssociationStillLetsTheBondReadShowThePermissionPrompt() {
+        // The list read is blocked by the missing permission: the association is unknown, not
+        // replaced. The tap must reach the bond read so the dialog can offer the permission.
+        val page = Page(CAMERA)
+        val screen = Screen(page, bond = PairingBondState.PermissionMissing)
+        val gate = DeviceConnectGate(
+            address = CAMERA,
+            readBondState = { PairingBondState.PermissionMissing },
+            connect = { page.connect() },
+            requestPairing = {
+                screen.requests.request(
+                    screen.identity.of(CAMERA, ASSOCIATION),
+                    PairingRequestSource.DeviceConnect,
+                )
+            },
+            isCurrent = { null },
+        )
+
+        gate.connectRequested(CAMERA)
+
+        assertEquals(PairingRequestSource.DeviceConnect, screen.pending?.source)
+        assertTrue(page.connects.isEmpty())
+    }
+
+    @Test
     fun alreadyBondedConnectsDirectly() {
         val screen = Screen(Page(CAMERA), bond = PairingBondState.Bonded)
         screen.gate.connectRequested(CAMERA)

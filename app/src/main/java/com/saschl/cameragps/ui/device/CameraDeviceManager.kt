@@ -22,6 +22,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
@@ -96,9 +97,9 @@ fun CameraDeviceManager(
     val lifecycleState by lifecycleOwner.lifecycle.currentStateFlow.collectAsState()
 
     // Which cameras there are comes from the companion manager, and from Bluetooth how they are
-    // called and whether they are paired. The read guards itself against a missing Nearby devices
-    // permission (an empty list then), so the screen comes up either way; the permission itself is
-    // reported where the user can act on it, by a pairing request's own bond read.
+    // called and whether they are paired. The read tells a missing Nearby devices permission apart
+    // from an empty association list, so the screen keeps what it showed either way; the permission
+    // itself is reported where the user can act on it, by a pairing request's own bond read.
     //
     // The list is built from the associations alone; a camera's record in the app is not made for
     // it here. An associated camera without a record shows as its association names it, not
@@ -121,6 +122,9 @@ fun CameraDeviceManager(
     var associationsUnreadable by remember {
         mutableStateOf(initialAssociations is AssociatedDevicesRead.PermissionMissing)
     }
+    // The gates are remembered per camera; this holder lets them read the current value without
+    // being rebuilt whenever a read is blocked or works again.
+    val associationsUnreadableState = rememberUpdatedState(associationsUnreadable)
 
     // How a camera is told apart from one that was removed and associated again under the same
     // address (by association id on API 33+, by the address alone before), and which association
@@ -340,7 +344,12 @@ fun CameraDeviceManager(
                             PairingRequestSource.DeviceConnect,
                         )
                     },
-                    isCurrent = { associationIdentity.isStill(pageAssociation) },
+                    isCurrent = {
+                        // Blocked list read: the association is unknown, not changed. The bond read
+                        // then shows the permission prompt instead of the tap doing nothing.
+                        if (associationsUnreadableState.value) null
+                        else associationIdentity.isStill(pageAssociation)
+                    },
                 )
             }
         }
@@ -363,7 +372,10 @@ fun CameraDeviceManager(
                             PairingRequestSource.DeviceConnect,
                         )
                     },
-                    isCurrent = { associationIdentity.isStill(dialogAssociation) },
+                    isCurrent = {
+                        if (associationsUnreadableState.value) null
+                        else associationIdentity.isStill(dialogAssociation)
+                    },
                 )
             }
         }

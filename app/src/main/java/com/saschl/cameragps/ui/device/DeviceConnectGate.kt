@@ -27,11 +27,13 @@ internal class DeviceConnectGate(
     private val requestPairing: () -> Unit,
     /**
      * Whether the system still has this page's association (same address, and where the platform
-     * has ids, the same id). The page's camera object is the one it was made for; the check keeps a
-     * tap on a page that outlived a removal/re-association from reaching the camera now at that
-     * address.
+     * has ids, the same id): true/false, or null when the association cannot be read at all (the
+     * Nearby devices permission is missing). The page's camera object is the one it was made for;
+     * the check keeps a tap on a page that outlived a removal/re-association from reaching the
+     * camera now at that address. An unreadable association is not a changed one: the tap goes on
+     * to the bond read, which shows the missing permission and the way to grant it.
      */
-    private val isCurrent: () -> Boolean = { true },
+    private val isCurrent: () -> Boolean? = { true },
 ) {
     private var retired = false
 
@@ -43,7 +45,7 @@ internal class DeviceConnectGate(
         if (retired || !owns(candidate)) return
         // Another association under the same address is not this page's camera: no bond read, no
         // pairing request and no connect for it. The refreshed list/page takes over from here.
-        if (!isCurrent()) return
+        if (isCurrent() == false) return
         if (readBondState() == PairingBondState.Bonded) {
             connect()
             return
