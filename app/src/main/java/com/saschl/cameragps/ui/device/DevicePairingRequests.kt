@@ -39,11 +39,23 @@ internal enum class LostRequest {
  *   it any request is over, a first pairing's too.
  * - [ownerShown]: the camera page or the list's ⓘ dialog whose Connect button asked is still
  *   shown. Only a Connect request needs an owner; a first pairing belongs to the screen itself.
+ * - [associationsReadable]: the list could be read at all. A read blocked by a missing permission
+ *   is not an empty system, so nothing is ended on it; the request continues once it is granted.
+ *
+ * A request whose bond was already taken and reported (or that has a terminal result) is never
+ * ended here: its result is shown on its own even when the association it was made for is gone.
  *
  * Null: nothing is lost.
  */
-internal fun lostRequestOf(request: PendingPairingRequest, cameraThere: Boolean, ownerShown: Boolean): LostRequest? =
+internal fun lostRequestOf(
+    request: PendingPairingRequest,
+    cameraThere: Boolean,
+    ownerShown: Boolean,
+    associationsReadable: Boolean = true,
+): LostRequest? =
     when {
+        request.consumed || request.result != null -> null
+        !associationsReadable -> null
         !cameraThere -> LostRequest.Camera
         request.source == PairingRequestSource.DeviceConnect && !ownerShown -> LostRequest.Owner
         else -> null

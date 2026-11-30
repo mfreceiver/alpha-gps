@@ -76,7 +76,9 @@ class DeviceDetailStateStore(
         val alwaysOn = dataSource.isAlwaysOnEnabled(normalized)
         _uiState.update {
             it.copy(
-                deviceName = dataSource.getDeviceName(normalized) ?: deviceName.orEmpty(),
+                // A row made by a setting starts with the database's placeholder name; that is not
+                // a name the user chose, so the association's name is shown instead.
+                deviceName = storedName(dataSource.getDeviceName(normalized)) ?: deviceName.orEmpty(),
                 isAlwaysOnEnabled = alwaysOn,
                 isDeviceEnabled = enabled,
             )
@@ -122,5 +124,13 @@ class DeviceDetailStateStore(
 
     fun setButtonEnabled(enabled: Boolean) {
         _uiState.update { it.copy(buttonEnabled = enabled) }
+    }
+
+    private companion object {
+        /** The name a row made only for its settings starts with (see CameraDevice). */
+        const val PLACEHOLDER_DEVICE_NAME = "N/A"
+
+        fun storedName(name: String?): String? =
+            name?.trim()?.takeIf { it.isNotEmpty() && it != PLACEHOLDER_DEVICE_NAME }
     }
 }

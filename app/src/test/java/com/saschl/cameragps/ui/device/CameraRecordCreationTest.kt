@@ -124,6 +124,21 @@ class CameraRecordCreationTest {
     }
 
     @Test
+    fun keepActiveBeforeOpeningThePageKeepsTheAssociationName() = runBlocking {
+        val camera = Camera()
+
+        // "Keep active" on a camera without a record makes a row with the database's placeholder
+        // name. Opening the page afterwards must show the association's name, not that placeholder.
+        camera.store.setAlwaysOnEnabled(CAMERA, true)
+        camera.store.load(CAMERA, "ILCE-7M4")
+
+        val state = camera.store.uiState.value
+        assertEquals("ILCE-7M4", state.deviceName)
+        assertTrue(state.isAlwaysOnEnabled)
+        assertFalse("keep active alone does not enable the camera", state.isDeviceEnabled)
+    }
+
+    @Test
     fun aConfirmedPairingEnablesTheCamera() = runBlocking {
         val camera = Camera()
         camera.requests.request(association, PairingRequestSource.NewAssociation)

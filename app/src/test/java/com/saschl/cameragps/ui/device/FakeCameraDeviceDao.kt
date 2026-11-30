@@ -20,6 +20,9 @@ internal class FakeCameraDeviceDao : CameraDeviceDAO {
     /** When set, a save waits here until the test lets it go. */
     var insertGate: CompletableDeferred<Unit>? = null
 
+    /** When set, a save fails with it (e.g. the database is locked). */
+    var insertFailure: RuntimeException? = null
+
     private fun row(address: String): CameraDevice? = table.firstOrNull { it.mac == address.uppercase() }
 
     /** What a setting changes lands in the row, as it would in the database. */
@@ -33,6 +36,7 @@ internal class FakeCameraDeviceDao : CameraDeviceDAO {
 
     override suspend fun insertDevice(device: CameraDevice) {
         events += "insert:${device.mac}"
+        insertFailure?.let { throw it }
         // OnConflictStrategy.IGNORE: a row that is there keeps everything the user set on it.
         if (row(device.mac) == null) table += device
         insertGate?.await()

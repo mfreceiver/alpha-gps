@@ -377,6 +377,19 @@ class AssociatedPairingHandoffTest {
     }
 
     @Test
+    fun aHandoffThatFailsStillBringsTheListUpToDate() = runBlocking {
+        val rig = Rig()
+        rig.dao.insertFailure = RuntimeException("the database is locked")
+
+        val failure = runCatching { rig.handoff.finish(target) }.exceptionOrNull()
+
+        assertTrue("the failure is passed on", failure is RuntimeException)
+        assertEquals("the list is refreshed before the failure leaves", "refresh", rig.log.last())
+        assertEquals(1, rig.log.count { it == "refresh" })
+        assertTrue(rig.dao.table.isEmpty())
+    }
+
+    @Test
     fun aCancelledCallerIsNotSwallowed() = runBlocking {
         val rig = Rig()
         rig.dao.insertGate = CompletableDeferred()

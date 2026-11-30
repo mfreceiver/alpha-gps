@@ -52,6 +52,21 @@ class DeviceDetailRenameTest {
     }
 
     /**
+     * A row a setting made may still carry the database's placeholder name. That is not a name the
+     * user chose, so the page shows the association's name instead (e.g. keep-active was turned on
+     * before the page was opened).
+     */
+    @Test
+    fun loadFallsBackToThePlatformNameForAnUnnamedPlaceholder() = runTest {
+        val source = FakeDataSource(names = mutableMapOf("AA:BB" to "N/A"))
+        val store = DeviceDetailStateStore(source)
+
+        store.load("AA:BB", deviceName = "ILCE-6700")
+
+        assertEquals("ILCE-6700", store.uiState.value.deviceName)
+    }
+
+    /**
      * Opening a camera's page is not what gives the camera its record. A camera that was associated
      * but never paired has none; the page shows it with the association's name, nothing on, and
      * reads it as not enabled, however often it is opened.

@@ -1,12 +1,16 @@
 package com.saschl.cameragps.service
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
 import android.companion.AssociationInfo
 import android.companion.CompanionDeviceManager
+import android.content.Context
+import android.content.pm.PackageManager
 import android.os.Build
 import androidx.annotation.RequiresApi
+import androidx.core.content.ContextCompat
 import timber.log.Timber
 import java.util.Locale
 
@@ -43,8 +47,28 @@ internal data class CompanionAssociation(
  * gives an empty list, so nothing here ever takes the screen down; the missing permission is
  * reported where the user can act on it, by the pairing request's own bond read.
  */
+/**
+ * What a read of the associated cameras gave: the cameras, or a reason there are none to show.
+ * A missing permission is not the same as a system that has no association: the screen must not
+ * treat the cameras it cannot see right now as removed.
+ */
+internal sealed interface AssociatedDevicesRead {
+    data class Loaded(val devices: List<AssociatedDeviceCompat>) : AssociatedDevicesRead
+
+    /** The Nearby devices permission is missing (or went away under the read). */
+    data object PermissionMissing : AssociatedDevicesRead
+}
+
+/** The list to show after a read: a blocked read keeps what was on screen before it. */
+internal fun AssociatedDevicesRead.keepPrevious(
+    previous: List<AssociatedDeviceCompat>,
+): List<AssociatedDeviceCompat> = when (this) {
+    is AssociatedDevicesRead.Loaded -> devices
+    AssociatedDevicesRead.PermissionMissing -> previous
+}
+
 @SuppressLint("MissingPermission") // the one permission-protected read is caught and reported, not assumed
-internal fun CompanionDeviceManager.getCompanionAssociations(): List<CompanionAssociation> = try {
+private fun CompanionDeviceManager.readCompanionAssociations(): List<CompanionAssociation>? = try {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
         myAssociations.mapNotNull { info ->
             CompanionAssociation(
@@ -68,8 +92,11 @@ internal fun CompanionDeviceManager.getCompanionAssociations(): List<CompanionAs
     }
 } catch (e: SecurityException) {
     Timber.w(e, "The associations cannot be read without the Bluetooth permission")
-    emptyList()
+    null
 }
+
+internal fun CompanionDeviceManager.getCompanionAssociations(): List<CompanionAssociation> =
+    readCompanionAssociations().orEmpty()
 
 /**
  * The associated cameras as the device list shows them: their identity from the companion manager
@@ -81,26 +108,38 @@ internal fun CompanionDeviceManager.getCompanionAssociations(): List<CompanionAs
  * never costs a camera its row, and never throws into the caller.
  */
 @SuppressLint("MissingPermission")
-internal fun CompanionDeviceManager.getAssociatedDevices(adapter: BluetoothAdapter): List<AssociatedDeviceCompat> {
-    val associatedDevice = getCompanionAssociations()
-    if (associatedDevice.isEmpty()) return emptyList()
+internal fun CompanionDeviceManager.getAssociatedDevices(
+    context: Context,
+    adapter: BluetoothAdapter,
+): AssociatedDevicesRead {
+    // Checked up front: without it the system may hand out an empty list (or no address per
+    // association), which must not read as "no camera is associated any more".
+    if (ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) !=
+        PackageManager.PERMISSION_GRANTED
+    ) {
+        return AssociatedDevicesRead.PermissionMissing
+    }
+    val associatedDevice = readCompanionAssociations() ?: return AssociatedDevicesRead.PermissionMissing
+    if (associatedDevice.isEmpty()) return AssociatedDevicesRead.Loaded(emptyList())
 
     val isBluetoothOn = adapter.isEnabled
     val bonded = bondedAddresses(adapter)
-    return associatedDevice.map { association ->
-        AssociatedDeviceCompat(
-            id = association.id,
-            address = association.address,
-            // Android 13 stores no displayName for chooser-based associations (only
-            // self-managed ones get it; Android 14+ persists the chooser name), so fall
-            // back to the Bluetooth stack's cached name for the bonded device.
-            name = association.displayName
-                ?: bluetoothName(adapter, association.address)
-                ?: "N/A",
-            device = association.device,
-            isPaired = listIsPaired(association.address, bonded, isBluetoothOn),
-        )
-    }
+    return AssociatedDevicesRead.Loaded(
+        associatedDevice.map { association ->
+            AssociatedDeviceCompat(
+                id = association.id,
+                address = association.address,
+                // Android 13 stores no displayName for chooser-based associations (only
+                // self-managed ones get it; Android 14+ persists the chooser name), so fall
+                // back to the Bluetooth stack's cached name for the bonded device.
+                name = association.displayName
+                    ?: bluetoothName(adapter, association.address)
+                    ?: "N/A",
+                device = association.device,
+                isPaired = listIsPaired(association.address, bonded, isBluetoothOn),
+            )
+        }
+    )
 }
 
 /**

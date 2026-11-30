@@ -183,6 +183,35 @@ class DeviceConnectPairingTest {
     }
 
     @Test
+    fun aBlockedListOrATerminalResultDoesNotEndTheRequest() {
+        val request = PendingPairingRequest(CAMERA, PairingRequestSource.DeviceConnect, attempt = 1, associationId = ASSOCIATION)
+
+        // The list could not be read (permission): the camera being "not in it" says nothing.
+        assertNull(
+            lostRequestOf(request, cameraThere = false, ownerShown = false, associationsReadable = false),
+        )
+        // A taken request is waiting for the host's result; it must not be dropped mid-handoff.
+        assertNull(lostRequestOf(request.copy(consumed = true), cameraThere = false, ownerShown = false))
+        // A published result is shown even when its camera or owner is gone.
+        assertNull(
+            lostRequestOf(
+                request.copy(consumed = true, result = PairingHandoffResult.ConnectManually),
+                cameraThere = false,
+                ownerShown = false,
+            ),
+        )
+        // Without those, the previous rules still end a request that lost its camera or owner.
+        assertEquals(
+            LostRequest.Camera,
+            lostRequestOf(request, cameraThere = false, ownerShown = true),
+        )
+        assertEquals(
+            LostRequest.Owner,
+            lostRequestOf(request, cameraThere = true, ownerShown = false),
+        )
+    }
+
+    @Test
     fun aRequestForAReplacedAssociationLosesItsCamera() {
         val identity = AssociationIdentity(idsIdentify = true, associationOf = { null })
         val made = PendingPairingRequest(CAMERA, PairingRequestSource.NewAssociation, attempt = 1, associationId = ASSOCIATION)

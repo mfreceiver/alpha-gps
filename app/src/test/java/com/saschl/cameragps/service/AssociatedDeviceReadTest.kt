@@ -1,5 +1,6 @@
 package com.saschl.cameragps.service
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -10,6 +11,25 @@ class AssociatedDeviceReadTest {
     private companion object {
         const val CAMERA = "AA:BB:CC:DD:EE:FF"
         const val OTHER = "11:22:33:44:55:66"
+    }
+
+    @Test
+    fun aPermissionBlockedReadKeepsTheListWhileAnEmptyReadEmptiesIt() {
+        val camera = AssociatedDeviceCompat(id = 1, address = CAMERA, name = "Camera", device = null)
+
+        assertEquals(
+            "a blocked read is not an empty system",
+            listOf(camera),
+            AssociatedDevicesRead.PermissionMissing.keepPrevious(listOf(camera)),
+        )
+        assertEquals(
+            emptyList<AssociatedDeviceCompat>(),
+            AssociatedDevicesRead.Loaded(emptyList()).keepPrevious(listOf(camera)),
+        )
+        assertEquals(
+            emptyList<AssociatedDeviceCompat>(),
+            AssociatedDevicesRead.PermissionMissing.keepPrevious(emptyList()),
+        )
     }
 
     @Test

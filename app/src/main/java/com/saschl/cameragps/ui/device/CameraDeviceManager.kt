@@ -53,11 +53,13 @@ import com.sasch.cameragps.sharednew.whatsnew.WhatsNewDialog
 import com.sasch.cameragps.sharednew.whatsnew.WhatsNewState
 import com.saschl.cameragps.AppServices
 import com.saschl.cameragps.service.AssociatedDeviceCompat
+import com.saschl.cameragps.service.AssociatedDevicesRead
 import com.saschl.cameragps.service.BluetoothStateBroadcastReceiver
 import com.saschl.cameragps.service.LocationSenderService
 import com.saschl.cameragps.service.coordinator.DeviceRemovalCoordinator
 import com.saschl.cameragps.service.getAssociatedDevices
 import com.saschl.cameragps.service.getCompanionAssociations
+import com.saschl.cameragps.service.keepPrevious
 import com.saschl.cameragps.ui.EnhancedLocationPermissionBox
 import com.saschl.cameragps.ui.pairing.PendingPairingRequest
 import com.saschl.cameragps.ui.pairing.PendingPairingRequestSaver
@@ -104,14 +106,20 @@ fun CameraDeviceManager(
     // confirmed pairing (AssociatedPairingHandoff) or by the user's Connect on the camera page, so
     // a cancelled first pairing leaves no record behind: no camera reconnects on the app's next
     // start that the user never finished pairing.
+    val initialAssociations = remember(deviceManager, adapter) {
+        when {
+            SCREENSHOT_MODE -> AssociatedDevicesRead.Loaded(mockDevices)
+            deviceManager != null && adapter != null -> deviceManager.getAssociatedDevices(context, adapter)
+            else -> AssociatedDevicesRead.Loaded(emptyList())
+        }
+    }
     var associatedDevices by remember {
-        mutableStateOf(
-            when {
-                SCREENSHOT_MODE -> mockDevices
-                deviceManager != null && adapter != null -> deviceManager.getAssociatedDevices(adapter)
-                else -> emptyList()
-            }
-        )
+        mutableStateOf(initialAssociations.keepPrevious(emptyList()))
+    }
+    // A read blocked by the missing permission keeps the previous list; the bookkeeping below must
+    // not read "not in the list" as "camera removed" while that is the case.
+    var associationsUnreadable by remember {
+        mutableStateOf(initialAssociations is AssociatedDevicesRead.PermissionMissing)
     }
 
     // How a camera is told apart from one that was removed and associated again under the same
@@ -153,6 +161,9 @@ fun CameraDeviceManager(
     // association list has it; once the list did, it is dropped (see below), so a camera that
     // leaves the list later takes its request with it.
     var pickedCamera by remember { mutableStateOf<AssociatedDeviceCompat?>(null) }
+    // The name of the last camera the pending request was resolved to. A result that outlives its
+    // camera (e.g. the association was replaced) still shows it instead of the raw address.
+    var pendingCameraName by remember { mutableStateOf<String?>(null) }
 
     // With exactly one saved camera the list adds nothing: open its detail screen
     // directly (computed, not an effect, so the list never flashes first).
@@ -183,6 +194,13 @@ fun CameraDeviceManager(
             standIn = pickedCamera,
             associationOf = { camera -> associationIdentity.of(camera) },
         )
+    }
+
+    LaunchedEffect(pendingRequest?.owner, pendingCamera?.name) {
+        when {
+            pendingRequest == null -> pendingCameraName = null
+            pendingCamera != null -> pendingCameraName = pendingCamera.name
+        }
     }
 
     // Once the refreshed list has the camera the picker returned, its stand-in is dropped.
@@ -240,7 +258,9 @@ fun CameraDeviceManager(
         if (SCREENSHOT_MODE || deviceManager == null || adapter == null) return@LaunchedEffect
         when (lifecycleState) {
             Lifecycle.State.RESUMED -> {
-                associatedDevices = deviceManager.getAssociatedDevices(adapter)
+                val read = deviceManager.getAssociatedDevices(context, adapter)
+                associationsUnreadable = read is AssociatedDevicesRead.PermissionMissing
+                associatedDevices = read.keepPrevious(associatedDevices)
                 isBluetoothEnabled = adapter.isEnabled
                 isLocationEnabled =
                     locationManager?.isProviderEnabled(LocationManager.GPS_PROVIDER) == true ||
@@ -267,7 +287,10 @@ fun CameraDeviceManager(
         )
     } else {
         val refreshAssociations: () -> Unit = {
-            associatedDevices = deviceManager.getAssociatedDevices(adapter)
+            val read = deviceManager.getAssociatedDevices(context, adapter)
+            associationsUnreadable = read is AssociatedDevicesRead.PermissionMissing
+            // A read the permission blocked is not an empty system: the list on screen stays.
+            associatedDevices = read.keepPrevious(associatedDevices)
         }
 
         // A new association ends here: saving, enabling and observing the camera, or only refreshing
@@ -354,7 +377,13 @@ fun CameraDeviceManager(
         // A request only outlives its owner while its camera is still there as the association it
         // was made for, and a Connect request only while the page or the ⓘ dialog that asked for
         // it is still shown.
-        LaunchedEffect(pendingRequest, pendingCamera?.address, selectedDevice?.address, infoCamera?.address) {
+        LaunchedEffect(
+            pendingRequest,
+            pendingCamera?.address,
+            selectedDevice?.address,
+            infoCamera?.address,
+            associationsUnreadable,
+        ) {
             val request = pendingRequest ?: return@LaunchedEffect
             when (
                 lostRequestOf(
@@ -362,6 +391,8 @@ fun CameraDeviceManager(
                     cameraThere = pendingCamera != null,
                     ownerShown = selectedDevice.addressMatches(request.address) ||
                         infoCamera.addressMatches(request.address),
+                    // A list the permission blocked cannot tell a removed camera from a hidden one.
+                    associationsReadable = !associationsUnreadable,
                 )
             ) {
                 LostRequest.Camera -> pairingRequests.cameraGone(request)
@@ -417,8 +448,7 @@ fun CameraDeviceManager(
                             context.startService(serviceIntent)
                         }.remove(CameraDevice(foundDevice.address.uppercase()))
 
-                        associatedDevices =
-                            deviceManager.getAssociatedDevices(adapter)
+                        refreshAssociations()
                     }
                     selectedDeviceAddress = null
                     // Removing one of several cameras must not auto-open the one left over.
@@ -491,14 +521,19 @@ fun CameraDeviceManager(
         // The pairing dialog. It belongs to this screen, not to the list or the page behind it, so
         // neither the automatic step into a single camera's page nor a recreated screen swallows it.
         pendingRequest?.let { request ->
-            pendingCamera?.let { camera ->
+            val camera = pendingCamera
+            // A terminal result is shown even when the association it was made for is gone, and a
+            // request whose list the permission blocked is shown as well, so its dialog (with the
+            // way to the permission) stays reachable until the system can be read again.
+            if (camera != null || request.consumed || associationsUnreadable) {
+                val cameraName = camera?.name ?: pendingCameraName ?: request.address
                 PairingManager(
                     request = request,
-                    deviceName = camera.name,
+                    deviceName = cameraName,
                     onBonded = {
                         pairingRequests.bonded(
                             request = request,
-                            deviceName = camera.name,
+                            deviceName = cameraName,
                             // Only the camera page that asked reconnects, and only while it is still
                             // the page being shown.
                             reconnect = connectGate
@@ -509,6 +544,7 @@ fun CameraDeviceManager(
                     onClosed = {
                         pairingRequests.closed(request)
                         if (pickedCamera.addressMatches(request.address)) pickedCamera = null
+                        pendingCameraName = null
                     },
                     // A request blocked on Bluetooth being off reads again once it is back.
                     surroundingsChanged = isBluetoothEnabled,
