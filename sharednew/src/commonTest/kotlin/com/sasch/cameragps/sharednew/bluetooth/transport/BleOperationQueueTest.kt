@@ -265,6 +265,28 @@ class BleOperationQueueTest {
         assertEquals(3, finished.size)
     }
 
+    @Test
+    fun aTornDownLaneCancelsItsCallerWithoutReportingToTheObserver() = runTest(UnconfinedTestDispatcher()) {
+        val transport = Transport()
+        val finished = mutableListOf<BleOperationResult>()
+        val queue = BleOperationQueue(
+            transport, backgroundScope,
+            onOperationFinished = { _, _, result, _ -> finished += result },
+        )
+        val waiter = async { queue.execute("A", BleOperation.Write("first", byteArrayOf(1))) }
+        runCurrent()
+        assertEquals(listOf("first"), transport.writes)
+
+        // The unconditioned dispatcher lets the worker resume inside the teardown's complete(),
+        // so it would reach its own report before cancelOperations returns.
+        queue.cancelOperations("A", "disconnected")
+        runCurrent()
+
+        assertEquals(BleOperationResult.Cancelled, waiter.await())
+        // The caller gets its Cancelled; the finish observer hears nothing about the teardown.
+        assertTrue(finished.isEmpty())
+    }
+
     @BeforeTest fun silenceLogs() { KmLogging.setLoggers() }
     @AfterTest fun restoreLogs() { KmLogging.setLoggers(PlatformLogger(FixedLogLevel(true))) }
 

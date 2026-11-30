@@ -93,7 +93,7 @@ class BleOperationQueue(
      * before the caller resumes), [BleOperationResult.NotInitiated] or
      * [BleOperationResult.Timeout]. A lane torn down under a started operation (a disconnect,
      * [cancelOperations], [shutdown]) ends it as [BleOperationResult.Cancelled] for its caller
-     * alone, and there may be no finish notification at all.
+     * alone: that teardown is never reported here, however soon the caller resumes.
      *
      * Must not throw or block. Whatever it throws, a [CancellationException] included, is
      * swallowed: an observer is diagnostics and can neither break the lane nor strand a waiter.
@@ -178,7 +178,10 @@ class BleOperationQueue(
                 try {
                     val result = withTimeout(timeoutFor(queued.operation)) { queued.result.await() }
                     log.d { "${queued.operation.describe()} on $identifier: ${result.describe()}" }
-                    queued.report(identifier, result)
+                    // A lane torn down under an operation completes it with Cancelled for its
+                    // caller alone. That is not the operation's own outcome, so it is not
+                    // reported; this also holds when the caller resumes inside that teardown.
+                    if (result != BleOperationResult.Cancelled) queued.report(identifier, result)
                 } catch (_: TimeoutCancellationException) {
                     log.w { "${queued.operation.describe()} on $identifier timed out" }
                     queued.result.complete(BleOperationResult.Timeout)
