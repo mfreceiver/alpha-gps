@@ -568,12 +568,21 @@ class CameraSessionOrchestrator(
 
             else -> {
                 resetPairingRetries(id)
-                if (event.status == BleOperationStatus.Failure &&
-                    isRejectedGpsSetupWrite(id, event.characteristicUuid, completedOperation)
-                ) {
-                    sessionCoordinator.onGpsSetupWriteFailed(id)
-                } else {
-                    sessionCoordinator.onCharacteristicWrite(
+                val isGpsSetup = gpsSetupPhaseOf(event.characteristicUuid) != null
+                when {
+                    // A matched rejection of the step the session waits for ends the handshake.
+                    event.status == BleOperationStatus.Failure &&
+                        isAnsweredGpsSetupWrite(id, event.characteristicUuid, completedOperation) ->
+                        sessionCoordinator.onGpsSetupWriteFailed(id)
+
+                    // The answer of that step arrived earlier and the lane has already retired it.
+                    // A repeat is no second answer: advancing the coordinator again would unlock
+                    // GPS a second time or write a second DD31.
+                    isGpsSetup &&
+                        !isAnsweredGpsSetupWrite(id, event.characteristicUuid, completedOperation) ->
+                        Unit
+
+                    else -> sessionCoordinator.onCharacteristicWrite(
                         id,
                         event.characteristicUuid,
                         event.status == BleOperationStatus.Success,
@@ -584,27 +593,34 @@ class CameraSessionOrchestrator(
     }
 
     /**
-     * Whether a failed write callback answers the handshake's own GPS setup write, i.e. the
-     * step the session is waiting for:
+     * The phase in which the handshake wrote its own GPS setup command to [characteristicUuid],
+     * or null when that characteristic is not one of its two setup steps.
+     */
+    private fun gpsSetupPhaseOf(characteristicUuid: String): BleSessionPhase? = when {
+        characteristicUuid.equals(SonyBluetoothConstants.CHARACTERISTIC_ENABLE_UNLOCK_GPS_COMMAND, true) ->
+            BleSessionPhase.EnablingGps
+
+        characteristicUuid.equals(SonyBluetoothConstants.CHARACTERISTIC_ENABLE_LOCK_GPS_COMMAND, true) ->
+            BleSessionPhase.LockingGps
+
+        else -> null
+    }
+
+    /**
+     * Whether a DD30/DD31 callback answers the handshake's own GPS setup write, i.e. the step the
+     * session is waiting for, so only that answer may advance or end the handshake:
      * - [completed] is the queued operation the callback matched. A late duplicate or a write
-     *   issued outside the queue completes nothing and must not end the handshake.
+     *   issued outside the queue completes nothing: a success must not schedule the next step
+     *   again, a failure must not end the handshake.
      * - It carries `GPS_ENABLE_COMMAND`: DD30 is shared with the location-lock release
      *   command, which is not part of the handshake.
      * - The session phase is the one that wrote it (EnablingGps for DD30, LockingGps for
-     *   DD31), so a rejection that arrives after the handshake moved on is ignored.
+     *   DD31), so a callback that arrives after the handshake moved on is ignored.
      */
-    private fun isRejectedGpsSetupWrite(id: String, characteristicUuid: String, completed: BleOperation?): Boolean {
+    private fun isAnsweredGpsSetupWrite(id: String, characteristicUuid: String, completed: BleOperation?): Boolean {
         val write = completed as? BleOperation.Write ?: return false
         if (!write.value.contentEquals(SonyBluetoothConstants.GPS_ENABLE_COMMAND)) return false
-        val expectedPhase = when {
-            characteristicUuid.equals(SonyBluetoothConstants.CHARACTERISTIC_ENABLE_UNLOCK_GPS_COMMAND, true) ->
-                BleSessionPhase.EnablingGps
-
-            characteristicUuid.equals(SonyBluetoothConstants.CHARACTERISTIC_ENABLE_LOCK_GPS_COMMAND, true) ->
-                BleSessionPhase.LockingGps
-
-            else -> return false
-        }
+        val expectedPhase = gpsSetupPhaseOf(characteristicUuid) ?: return false
         return registry.get(id)?.phase == expectedPhase
     }
 

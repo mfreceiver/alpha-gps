@@ -209,6 +209,54 @@ class BleAttemptSummaryTest {
     }
 
     @Test
+    fun aReleaseSuccessThatArrivesAfterTheLaneClearedDoesNotUnlockGpsAgain() = runTest {
+        val f = Fixture(backgroundScope, testScheduler)
+        val t = f.transport
+        f.connect("A")
+        runCurrent()
+        assertTrue(f.session("A").isLocationReady)
+        val lockWrites = t.writes.count { it.first.equals(DD31, true) }
+
+        // The location-lock release shares DD30 with the handshake. Its success is accepted, and
+        // the lane retires it before the same success arrives once more; the repeat completes no
+        // queued operation and must not reach the coordinator as a second unlock.
+        t.hold("A", DD30)
+        assertTrue(f.orchestrator.port.writeCharacteristic("A", DD30, Sony.LOCATION_LOCK_RELEASE_COMMAND))
+        runCurrent()
+        t.answerWrite("A", DD30)
+        runCurrent()
+        t.emit(BleTransportEvent.CharacteristicWritten("A", DD30, BleOperationStatus.Success))
+        runCurrent()
+
+        assertEquals(BleSessionPhase.Transmitting, f.session("A").phase)
+        assertEquals(lockWrites, t.writes.count { it.first.equals(DD31, true) })
+    }
+
+    @Test
+    fun anUnlockSuccessThatArrivesAfterTheLaneClearedDoesNotScheduleASecondLock() = runTest {
+        val f = Fixture(backgroundScope, testScheduler)
+        val t = f.transport
+        t.hold("A", DD30)
+        f.connect("A")
+        runCurrent()
+        assertEquals(BleSessionPhase.EnablingGps, f.session("A").phase)
+
+        // The handshake's unlock is answered and the lane retires it before the same success is
+        // delivered again. The late repeat must not schedule another lock write.
+        t.answerWrite("A", DD30)
+        runCurrent()
+        assertTrue(f.session("A").isLocationReady)
+        val lockWrites = t.writes.count { it.first.equals(DD31, true) }
+        assertEquals(1, lockWrites)
+
+        t.emit(BleTransportEvent.CharacteristicWritten("A", DD30, BleOperationStatus.Success))
+        runCurrent()
+
+        assertEquals(BleSessionPhase.Transmitting, f.session("A").phase)
+        assertEquals(lockWrites, t.writes.count { it.first.equals(DD31, true) })
+    }
+
+    @Test
     fun twoDevicesAndRetryStaySeparate() = runTest {
         val f = Fixture(backgroundScope, testScheduler)
         val t = f.transport
