@@ -11,11 +11,17 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.dp
@@ -87,6 +93,41 @@ class ViewerZoomComposeTest {
         compose.runOnIdle { assertEquals(1f, zoom.value.scale) }
         compose.onNodeWithTag("strip").performTouchInput { swipeUp(startY = centerY, endY = centerY - 150f) }
         compose.runOnIdle { assertTrue("fit strip swipe did not open drawer", drawer.open) }
+    }
+
+    @Test
+    fun accessibilityAndKeyboardUseTheSameBoundedZoom() {
+        val zoom = ViewerZoomState()
+        val bitmap = ImageBitmap(400, 400)
+        compose.setContent {
+            val pager = rememberPagerState { 1 }
+            CameraGpsTheme {
+                ViewerPager(
+                    pager, listOf(capture), WifiRemoteState(), { bitmap }, { false }, true, zoom, Modifier.size(300.dp),
+                )
+            }
+        }
+        val photo = compose.onNodeWithContentDescription(capture.name)
+        fun performAction(label: String) {
+            val action = photo.fetchSemanticsNode().config[SemanticsActions.CustomActions].single { it.label == label }
+            compose.runOnIdle { assertTrue(action.action()) }
+            compose.waitForIdle()
+        }
+
+        performAction("Zoom in")
+        compose.runOnIdle { assertEquals(2.5f, zoom.value.scale) }
+        performAction("Pan right")
+        compose.runOnIdle { assertTrue(zoom.value.offset.x < 0f) }
+        performAction("Reset zoom")
+        compose.runOnIdle { assertEquals(ViewerZoom(), zoom.value) }
+
+        photo.requestFocus()
+        photo.performKeyInput { pressKey(Key.Equals) }
+        compose.runOnIdle { assertEquals(2.5f, zoom.value.scale) }
+        photo.performKeyInput { pressKey(Key.DirectionLeft) }
+        compose.runOnIdle { assertTrue(zoom.value.offset.x > 0f) }
+        photo.performKeyInput { pressKey(Key.Zero) }
+        compose.runOnIdle { assertEquals(ViewerZoom(), zoom.value) }
     }
 
     @Test

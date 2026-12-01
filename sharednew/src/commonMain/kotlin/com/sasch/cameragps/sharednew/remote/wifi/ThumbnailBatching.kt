@@ -20,24 +20,52 @@ internal fun demandedThumbnailBatch(
     visible: List<Int>, margin: List<Int>, settled: Set<Int>, batchSize: Int = THUMBNAIL_BATCH_SIZE,
 ): List<Int> = (visible.sorted() + margin).distinct().filter { it !in settled }.take(batchSize)
 
-/**
- * Upper bound of decoded thumbnails kept for the displayed day. A day is no longer paged, so without
- * a bound scrolling through a long day would keep every bitmap; ≈300 small bitmaps stay well below
- * the memory a few full previews take.
- */
-internal const val THUMBNAIL_CACHE_LIMIT = 300
+/** Shared estimated decoded pixel budget for date covers and day thumbnails. */
+internal const val THUMBNAIL_CACHE_BYTES = 32L * 1024 * 1024
 
 /**
- * Which cached thumbnails to drop once [cache] exceeds [limit]: the oldest-inserted first (cache maps
- * keep insertion order), never one in [keep] (the current visible + margin demand). Returns an empty
- * list while within the limit. Dropped thumbnails are simply fetched again when scrolled back to.
+ * Adds a bitmap and trims both caches before publication. Inactive-page images go first,
+ * followed by offscreen items, prefetch margin, and finally visible items if necessary.
+ * Ties are resolved by insertion order.
  */
-internal fun <T> thumbnailsToEvict(
-    cache: Map<Long, T>, keep: Set<Long>, limit: Int = THUMBNAIL_CACHE_LIMIT,
-): List<Long> {
-    val excess = cache.size - limit.coerceAtLeast(0)
-    if (excess <= 0) return emptyList()
-    return cache.keys.asSequence().filter { it !in keep }.take(excess).toList()
+internal fun <T> cacheThumbnail(
+    active: Map<Long, T>,
+    inactive: Map<Long, T>,
+    handle: Long,
+    bitmap: T,
+    visible: Set<Long>,
+    margin: Set<Long>,
+    bytes: (T) -> Long,
+    limit: Long = THUMBNAIL_CACHE_BYTES,
+): Pair<Map<Long, T>, Map<Long, T>> {
+    val size = bytes(bitmap)
+    if (size > limit) return active to inactive
+
+    val updated = active + (handle to bitmap)
+    var excess = updated.values.sumOf(bytes) + inactive.values.sumOf(bytes) - limit
+    if (excess <= 0) return updated to inactive
+
+    val dropInactive = mutableSetOf<Long>()
+    for ((id, item) in inactive) {
+        if (excess <= 0) break
+        dropInactive += id
+        excess -= bytes(item)
+    }
+    val dropActive = mutableSetOf<Long>()
+    if (excess > 0) {
+        val byPriority = updated.keys.sortedBy { when (it) {
+            in visible -> 2
+            in margin -> 1
+            else -> 0
+        } }
+        for (id in byPriority) {
+            if (excess <= 0) break
+            dropActive += id
+            excess -= bytes(updated.getValue(id))
+        }
+    }
+    if (handle in dropActive) return active to inactive
+    return (updated - dropActive) to (inactive - dropInactive)
 }
 
 /** Visible capture indices plus the neighbouring-row margin, clamped to the page. */

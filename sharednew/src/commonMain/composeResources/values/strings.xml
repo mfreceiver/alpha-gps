@@ -341,6 +341,7 @@
     <string name="wifi_remote_permission">Connection permission was denied. Allow Nearby devices in the app’s permission settings, or precise Location on older Android versions, then try again.</string>
     <string name="wifi_connection_failed">Couldn’t open a Wi-Fi connection to the camera.</string>
     <string name="wifi_remote_failed">Could not connect. Check the camera IP, keep its smartphone connection active, and close other camera-control apps.</string>
+    <string name="wifi_remote_initialization_timeout">Camera initialization timed out. Check that the camera is ready and try again.</string>
     <string name="wifi_remote_lost">The camera connection was lost. Join its Wi-Fi again and reconnect.</string>
     <string name="wifi_remote_other_camera">Another Wi-Fi photo transfer session is open. Close it before connecting this camera.</string>
     <string name="wifi_remote_auto_setup">Keep the camera connected by Bluetooth and close Creators’ App. AlphaGPS will start camera Wi-Fi and ask your phone to connect.</string>
@@ -416,7 +417,8 @@
     <string name="wifi_remote_batch_summary">Downloaded %1$d, skipped %2$d (%3$s)</string>
     <string name="wifi_remote_batch_summary_no_skip">Downloaded %1$d</string>
     <string name="wifi_remote_batch_skip_hint">%1$d will be skipped (%2$s)</string>
-    <string name="wifi_remote_preview_photo">Preview</string>
+    <string name="wifi_remote_selection_named_photo">Selection for %1$s</string>
+    <string name="wifi_remote_preview_named_photo">Preview %1$s</string>
     <string name="wifi_remote_viewer_select">Select this photo</string>
     <string name="wifi_remote_viewer_deselect">Deselect this photo</string>
     <string name="wifi_remote_viewer_previous_photo">Previous photo</string>
@@ -570,6 +572,13 @@
     <string name="m7_viewer_download_busy">Download busy</string>
     <string name="m7_viewer_download_too_large">Over size limit</string>
     <string name="m7_viewer_download_format">Download %1$s</string>
+    <string name="m7_viewer_zoom_in">Zoom in</string>
+    <string name="m7_viewer_zoom_reset">Reset zoom</string>
+    <string name="m7_viewer_pan_left">Pan left</string>
+    <string name="m7_viewer_pan_right">Pan right</string>
+    <string name="m7_viewer_pan_up">Pan up</string>
+    <string name="m7_viewer_pan_down">Pan down</string>
+    <string name="m7_viewer_downloading_unknown">Downloading…</string>
     <string name="m7_viewer_downloading">Downloading %1$s</string>
     <string name="m7_viewer_other_transfer">Another download is running.</string>
     <string name="m7_viewer_selected_count">%1$d selected</string>

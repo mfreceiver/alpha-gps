@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -60,16 +59,13 @@ fun GlassProgressCircle(
     val trackColor = if (color.isSpecified) color.copy(alpha = color.alpha * 0.22f) else track
     val rotation = if (progress == null) {
         val transition = rememberInfiniteTransition(label = "glassProgress")
-        val angle by transition.animateFloat(
+        transition.animateFloat(
             initialValue = 0f,
             targetValue = 360f,
             animationSpec = infiniteRepeatable(tween(900, easing = LinearEasing), RepeatMode.Restart),
             label = "glassProgressAngle",
         )
-        angle
-    } else {
-        0f
-    }
+    } else null
     Canvas(
         modifier
             .size(size.diameter)
@@ -79,7 +75,7 @@ fun GlassProgressCircle(
         val inset = stroke / 2f
         val arcSize = Size(this.size.width - stroke, this.size.height - stroke)
         drawArc(trackColor, 0f, 360f, useCenter = false, topLeft = Offset(inset, inset), size = arcSize, style = Stroke(stroke))
-        val start = if (progress == null) rotation - 90f else -90f
+        val start = (rotation?.value ?: 0f) - 90f
         val sweep = if (progress == null) 100f else progressSweep(progress)
         drawArc(
             indicator, start, sweep, useCenter = false,
@@ -101,16 +97,13 @@ fun GlassProgressLinear(
     val (track, accent) = glassProgressColors(AlphaTheme.colors, onPhoto)
     val phase = if (progress == null) {
         val transition = rememberInfiniteTransition(label = "glassLinear")
-        val p by transition.animateFloat(
+        transition.animateFloat(
             initialValue = 0f,
             targetValue = 1f,
             animationSpec = infiniteRepeatable(tween(1200, easing = LinearEasing), RepeatMode.Restart),
             label = "glassLinearPhase",
         )
-        p
-    } else {
-        0f
-    }
+    } else null
     Canvas(
         modifier
             .fillMaxWidth()
@@ -119,13 +112,13 @@ fun GlassProgressLinear(
     ) {
         val r = CornerRadius(size.height / 2f)
         drawRoundRect(track, cornerRadius = r)
-        if (progress == null) {
+        if (phase != null) {
             val w = size.width * 0.3f
-            val x = (size.width + w) * phase - w
+            val x = (size.width + w) * phase.value - w
             val left = x.coerceAtLeast(0f)
             val right = (x + w).coerceAtMost(size.width)
             if (right > left) drawRoundRect(accent, topLeft = Offset(left, 0f), size = Size(right - left, size.height), cornerRadius = r)
-        } else {
+        } else if (progress != null) {
             val w = size.width * progressSweep(progress) / 360f
             if (w > 0f) drawRoundRect(accent, size = Size(w, size.height), cornerRadius = r)
         }

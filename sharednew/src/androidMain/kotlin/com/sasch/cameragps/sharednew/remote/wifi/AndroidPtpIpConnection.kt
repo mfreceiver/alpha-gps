@@ -29,7 +29,11 @@ internal class AndroidPtpIpConnection(socket: Socket) : PtpIpPacketConnection by
 
 internal class AndroidCameraByteConnection(private val socket: Socket) : CameraByteConnection {
     override suspend fun write(bytes: ByteArray) = withContext(Dispatchers.IO) {
-        socket.getOutputStream().write(bytes)
+        try {
+            socket.getOutputStream().write(bytes)
+        } catch (failure: IOException) {
+            throw CameraByteStreamClosed(failure)
+        }
     }
 
     override suspend fun read(): ByteArray? = withContext(Dispatchers.IO) {
@@ -38,6 +42,7 @@ internal class AndroidCameraByteConnection(private val socket: Socket) : CameraB
             currentCoroutineContext().ensureActive()
             val count = try { socket.getInputStream().read(buffer) }
             catch (_: SocketTimeoutException) { continue }
+            catch (failure: IOException) { throw CameraByteStreamClosed(failure) }
             return@withContext if (count < 0) null else buffer.copyOf(count)
         }
         @Suppress("UNREACHABLE_CODE")

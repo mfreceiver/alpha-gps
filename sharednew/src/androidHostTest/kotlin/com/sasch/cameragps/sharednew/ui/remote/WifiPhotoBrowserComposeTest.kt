@@ -5,16 +5,20 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
 import com.sasch.cameragps.sharednew.bluetooth.session.CameraSessionRegistry
+import com.sasch.cameragps.sharednew.remote.wifi.DateGroup
 import com.sasch.cameragps.sharednew.remote.wifi.WifiCameraPhoto
 import com.sasch.cameragps.sharednew.remote.wifi.WifiDownloadFormatSetting
 import com.sasch.cameragps.sharednew.remote.wifi.WifiImageTransferState
@@ -57,12 +61,13 @@ class WifiPhotoBrowserComposeTest {
         browser: WifiPhotoBrowserState,
         options: WifiGridOptions = WifiGridOptions(),
         format: WifiDownloadFormatSetting = WifiDownloadFormatSetting.Default,
+        dateKey: String? = "2026-11-27",
     ) {
         registry.upsert(cameraId) {
             it.copy(
                 wifiRemote = WifiRemoteState(
                     phase = WifiRemotePhase.Ready,
-                    photoBrowser = browser.copy(open = true, dateKey = "2026-11-27"),
+                    photoBrowser = browser.copy(open = true, dateKey = dateKey),
                 ),
             )
         }
@@ -82,6 +87,48 @@ class WifiPhotoBrowserComposeTest {
                 }
             }
         }
+    }
+
+    @Test
+    fun dateListKeepsScrollAcrossADayRoundTripAndResetsOnCatalogReplacement() {
+        val dates = (1..28).map { DateGroup("2026-11-${it.toString().padStart(2, '0')}", 1) }
+        val browser = WifiPhotoBrowserState(open = true, dates = dates, browserGeneration = 3)
+        showBrowser(browser, dateKey = null)
+        val day = dates[14].key
+        compose.onNode(hasScrollToIndexAction()).performScrollToIndex(14)
+        val row = compose.onNodeWithText(day)
+        val before = row.fetchSemanticsNode().boundsInRoot
+
+        fun publish(next: WifiPhotoBrowserState) {
+            compose.runOnIdle {
+                registry.updateIfPresent(cameraId) { it.copy(wifiRemote = it.wifiRemote.copy(photoBrowser = next)) }
+            }
+        }
+
+        publish(browser.copy(dateKey = day, photos = listOf(raw), pageRevision = 1))
+        row.assertDoesNotExist()
+        publish(browser.copy(pageRevision = 2))
+        assertEquals(before, row.fetchSemanticsNode().boundsInRoot)
+        publish(browser.copy(pageRevision = 3, browserGeneration = 4))
+        compose.onNodeWithText(dates.first().key).assertExists()
+        row.assertDoesNotExist()
+    }
+
+    @Test
+    fun gridBodyAndBothNamedActionsHaveNoClickOrLongClickWhileBusy() {
+        showBrowser(WifiPhotoBrowserState(photos = listOf(raw)))
+        val nodes = listOf("A", "Preview A", "Selection for A").map { compose.onNodeWithContentDescription(it) }
+        val longClick = SemanticsMatcher.keyIsDefined(SemanticsActions.OnLongClick)
+        for (node in nodes) node.assert(hasClickAction())
+        nodes.first().assert(longClick)
+        compose.runOnIdle {
+            registry.updateIfPresent(cameraId) {
+                it.copy(wifiRemote = it.wifiRemote.copy(
+                    imageTransfer = WifiImageTransferState(WifiImageTransferStatus.Downloading, filename = raw.filename),
+                ))
+            }
+        }
+        for (node in nodes) node.assertIsNotEnabled().assert(!hasClickAction()).assert(!longClick)
     }
 
     @Test

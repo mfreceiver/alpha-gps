@@ -46,6 +46,7 @@ enum class WifiRemotePhase {
 
 enum class WifiRemoteFailure {
     CameraUnavailable,
+    InitializationTimeout,
     CameraRefused,
     NetworkPermissionDenied,
     NetworkConnectionFailed,

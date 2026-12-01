@@ -126,7 +126,7 @@ internal class SonyImageTransfer(
             capabilities.extendedInfo.supportsProperty(TRANSFER_ENABLED)
     private var modeRequested = false
     private var snapshot = CatalogSnapshot.EMPTY
-    private var pagePhotos = emptyList<WifiCameraPhoto>()
+    private var pagePhotos = emptyMap<Long, WifiCameraPhoto>()
 
     /**
      * Date-grouped browser: enumerates the whole card (the only camera traffic needed to know the
@@ -135,7 +135,7 @@ internal class SonyImageTransfer(
      */
     suspend fun openCatalog(): List<DateGroup> {
         enumerate()
-        pagePhotos = emptyList()
+        pagePhotos = emptyMap()
         return snapshot.dates
     }
 
@@ -144,14 +144,14 @@ internal class SonyImageTransfer(
      * also recorded as the displayed set: thumbnails and previews only answer for handles of that day.
      */
     fun dayPhotos(dateKey: String): CameraPhotoPage =
-        snapshot.day(dateKey).also { pagePhotos = it.photos }
+        snapshot.day(dateKey).also { pagePhotos = it.photos.associateBy(WifiCameraPhoto::handle) }
 
     private suspend fun enumerate() {
         check(supported)
         val started = TimeSource.Monotonic.markNow()
         catalog?.let {
             snapshot = CatalogSnapshot.EMPTY
-            pagePhotos = emptyList()
+            pagePhotos = emptyMap()
             snapshot = CatalogSnapshot.of(it.enumerate())
             logCatalog(started)
             return
@@ -188,7 +188,7 @@ internal class SonyImageTransfer(
             )
         }
         snapshot = CatalogSnapshot.of(groupCameraPhotos(photos.sortedByDescending { it.capturedAt }))
-        pagePhotos = emptyList()
+        pagePhotos = emptyMap()
         logCatalog(started)
     }
 
@@ -202,7 +202,7 @@ internal class SonyImageTransfer(
 
     suspend fun thumbnail(handle: Long, stats: ThumbnailStatsSink? = null): ImageBitmap? {
         if (!(catalog?.hasThumbnails ?: capabilities.deviceInfo.supports(GET_THUMB)) ||
-            (pagePhotos.none { it.handle == handle } && !snapshot.isCoverHandle(handle))
+            (handle !in pagePhotos && !snapshot.isCoverHandle(handle))
         ) return null
         return try {
             val requestStarted = TimeSource.Monotonic.markNow()
@@ -224,7 +224,7 @@ internal class SonyImageTransfer(
     }
 
     suspend fun preview(handle: Long): ImageBitmap? {
-        val photo = pagePhotos.firstOrNull { it.handle == handle } ?: return null
+        val photo = pagePhotos[handle] ?: return null
         if (photo.mimeType == "image/x-sony-arw") {
             try {
                 val embedded = SonyArwPreview.read(photo.size) { offset, length ->
@@ -268,7 +268,7 @@ internal class SonyImageTransfer(
      * [PhotoMetadataLoader]). Only handles of the displayed page are addressable, like previews.
      */
     suspend fun metadataHead(handle: Long, length: Int): ByteArray {
-        val photo = pagePhotos.firstOrNull { it.handle == handle }
+        val photo = pagePhotos[handle]
             ?: throw PtpTransportException(WifiTransferFailureReason.CatalogChanged)
         require(length in 1..MAX_METADATA_HEAD_BYTES && length <= photo.size) { "Invalid metadata read length" }
         return try {
@@ -427,13 +427,13 @@ internal class SonyImageTransfer(
     }
 
     suspend fun closeBrowser() {
-        catalog?.let { it.close(); pagePhotos = emptyList(); return }
+        catalog?.let { it.close(); pagePhotos = emptyMap(); return }
         if (!modeRequested) return
         // A failed exit must not restart shutter/live view while the camera is still in transfer mode.
         accepted(commands.executeNoData(SET_TRANSFER_MODE, listOf(2L, 0L, 0L)))
         modeRequested = false
         snapshot = CatalogSnapshot.EMPTY
-        pagePhotos = emptyList()
+        pagePhotos = emptyMap()
     }
 
     private suspend fun data(

@@ -21,7 +21,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -107,6 +107,7 @@ private fun daySubtitle(key: String): String {
 @Composable
 internal fun WifiPhotoDateList(
     browser: WifiPhotoBrowserState,
+    gridState: LazyGridState,
     enabled: Boolean,
     onOpen: (String) -> Unit,
     onRetry: () -> Unit,
@@ -140,7 +141,6 @@ internal fun WifiPhotoDateList(
 
         else -> {
             val columns = if (windowClass == WindowClass.Landscape) 2 else 1
-            val gridState = rememberLazyGridState()
             LaunchedEffect(gridState, browser.browserGeneration, browser.dates) {
                 snapshotFlow {
                     gridState.layoutInfo.visibleItemsInfo.mapNotNull { info ->

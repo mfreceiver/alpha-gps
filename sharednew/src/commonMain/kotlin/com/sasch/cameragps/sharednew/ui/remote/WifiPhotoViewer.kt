@@ -121,6 +121,16 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.hideFromAccessibility
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.isTraversalGroup
@@ -146,6 +156,13 @@ import cameragps.sharednew.generated.resources.check_24px
 import cameragps.sharednew.generated.resources.download_24px
 import cameragps.sharednew.generated.resources.m7_viewer_download_format
 import cameragps.sharednew.generated.resources.m7_viewer_downloading
+import cameragps.sharednew.generated.resources.m7_viewer_downloading_unknown
+import cameragps.sharednew.generated.resources.m7_viewer_pan_down
+import cameragps.sharednew.generated.resources.m7_viewer_pan_up
+import cameragps.sharednew.generated.resources.m7_viewer_pan_right
+import cameragps.sharednew.generated.resources.m7_viewer_pan_left
+import cameragps.sharednew.generated.resources.m7_viewer_zoom_reset
+import cameragps.sharednew.generated.resources.m7_viewer_zoom_in
 import cameragps.sharednew.generated.resources.m7_viewer_file_size
 import cameragps.sharednew.generated.resources.m7_viewer_filmstrip_item
 import cameragps.sharednew.generated.resources.m7_viewer_histogram
@@ -190,7 +207,6 @@ import com.sasch.cameragps.sharednew.remote.wifi.WifiPhotoDownload
 import com.sasch.cameragps.sharednew.remote.wifi.WifiRemoteState
 import com.sasch.cameragps.sharednew.remote.wifi.WifiTransferFailureReason
 import com.sasch.cameragps.sharednew.remote.wifi.formatByteSize
-import com.sasch.cameragps.sharednew.remote.wifi.groupCameraPhotos
 import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleButton
 import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleRole
 import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleSize
@@ -235,6 +251,7 @@ private val WideStripMaxWidth = 420.dp
 private val StripShape = RoundedCornerShape(20.dp)
 private val DrawerShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
 private val FilmstripCell = 40.dp
+private val FilmstripTouchTarget = 48.dp
 private val FilmstripShape = RoundedCornerShape(6.dp)
 
 /**
@@ -263,7 +280,7 @@ internal fun WifiPhotoViewer(
     val transfer = state.imageTransfer
     /** Null = "ask each time": the download button opens the format chooser. */
     val policy = downloadFormat.policy
-    val captures = remember(browser.photos) { groupCameraPhotos(browser.photos) }
+    val captures = viewModel.captureIndex(browser).captures
     val controller = viewModel.controller
     val thumbnails by controller.thumbnails.collectAsState()
     val preview by controller.photoPreview.collectAsState()
@@ -728,6 +745,53 @@ internal fun ViewerPager(
                             }
                         }
                     }
+                    fun moveZoom(factor: Float = 1f, x: Float = 0f, y: Float = 0f): Boolean {
+                        val center = Offset(viewport.width / 2f, viewport.height / 2f)
+                        val target = viewerZoomTransform(
+                            zoom, factor, Offset(center.x * x, center.y * y), center, viewport, imageSize,
+                        )
+                        if (target == zoom) return false
+                        animateZoom(target)
+                        return true
+                    }
+                    val zoomLabel = stringResource(Res.string.m7_viewer_zoom_in)
+                    val resetLabel = stringResource(Res.string.m7_viewer_zoom_reset)
+                    val leftLabel = stringResource(Res.string.m7_viewer_pan_left)
+                    val rightLabel = stringResource(Res.string.m7_viewer_pan_right)
+                    val upLabel = stringResource(Res.string.m7_viewer_pan_up)
+                    val downLabel = stringResource(Res.string.m7_viewer_pan_down)
+                    fun resetZoom(): Boolean {
+                        if (zoom == ViewerZoom() && animationJob?.isActive != true) return false
+                        animateZoom(ViewerZoom())
+                        return true
+                    }
+                    val zoomControls = if (active) Modifier
+                        .onKeyEvent { event ->
+                            if (event.type != KeyEventType.KeyDown) false
+                            else when (event.key) {
+                                Key.Equals, Key.Plus -> moveZoom(factor = 2.5f)
+                                Key.Minus, Key.Zero -> resetZoom()
+                                Key.DirectionLeft -> zoom.scale > 1f && moveZoom(x = 1f)
+                                Key.DirectionRight -> zoom.scale > 1f && moveZoom(x = -1f)
+                                Key.DirectionUp -> zoom.scale > 1f && moveZoom(y = 1f)
+                                Key.DirectionDown -> zoom.scale > 1f && moveZoom(y = -1f)
+                                else -> false
+                            }
+                        }
+                        .focusable()
+                        .semantics {
+                            contentDescription = capture.name
+                            customActions = buildList {
+                                if (zoom.scale < 4f) add(CustomAccessibilityAction(zoomLabel) { moveZoom(factor = 2.5f) })
+                                if (zoom.scale > 1f) {
+                                    add(CustomAccessibilityAction(resetLabel, ::resetZoom))
+                                    add(CustomAccessibilityAction(leftLabel) { moveZoom(x = 1f) })
+                                    add(CustomAccessibilityAction(rightLabel) { moveZoom(x = -1f) })
+                                    add(CustomAccessibilityAction(upLabel) { moveZoom(y = 1f) })
+                                    add(CustomAccessibilityAction(downLabel) { moveZoom(y = -1f) })
+                                }
+                            }
+                        } else Modifier
                     LaunchedEffect(active, imageSize, viewport) {
                         animationJob?.cancel()
                         if (active) {
@@ -736,6 +800,7 @@ internal fun ViewerPager(
                     }
                     Box(
                         Modifier.fillMaxSize().clipToBounds()
+                            .then(zoomControls)
                             .onSizeChanged { viewport = Size(it.width.toFloat(), it.height.toFloat()) }
                             .pointerInput(capture.id, active, imageSize) {
                                 if (active) detectTapGestures(onDoubleTap = { point ->
@@ -767,7 +832,7 @@ internal fun ViewerPager(
                             },
                     ) {
                         Image(
-                            image, contentDescription = capture.name,
+                            image, contentDescription = null,
                             modifier = Modifier.fillMaxSize().graphicsLayer {
                                 scaleX = if (active) zoom.scale else 1f
                                 scaleY = if (active) zoom.scale else 1f
@@ -1051,6 +1116,8 @@ private fun ColumnScope.ViewerDetailsContent(
     }
     val pending = viewerPendingExifFields(details)
     val values = details.exif.toMap()
+    val loading = if (pending.isNotEmpty()) stringResource(Res.string.m7_viewer_metadata_loading) else null
+    val firstPending = pending.firstOrNull()
     details.capturedAt?.let { DetailRow(stringResource(Res.string.b1_detail_captured), it) }
     details.resolutionText?.let { DetailRow(stringResource(Res.string.b1_detail_resolution), it) }
     ViewerExifField.entries.filter { !it.inGrid }.forEach { field ->
@@ -1062,13 +1129,21 @@ private fun ColumnScope.ViewerDetailsContent(
                     stringResource(Res.string.d1_exif_focal_35mm, value, details.focalLength35mm)
                 else value,
             )
-            field in pending -> PlaceholderRow(exifFieldLabel(field))
+            field in pending -> PlaceholderRow(
+                exifFieldLabel(field), Modifier.exifPlaceholderSemantics(loading.takeIf { field == firstPending }),
+            )
         }
     }
     val grid = ViewerExifField.entries.filter { it.inGrid && (it in values || it in pending) }
     grid.chunked(2).forEach { pair ->
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            pair.forEach { field -> ExifGridCell(exifFieldLabel(field), values[field], Modifier.weight(1f)) }
+            pair.forEach { field ->
+                val value = values[field]
+                val cell = Modifier.weight(1f)
+                ExifGridCell(exifFieldLabel(field), value, if (value == null) {
+                    cell.exifPlaceholderSemantics(loading.takeIf { field == firstPending })
+                } else cell.semantics(mergeDescendants = true) {})
+            }
             if (pair.size == 1) Spacer(Modifier.weight(1f))
         }
     }
@@ -1105,7 +1180,7 @@ private fun exifFieldLabel(field: ViewerExifField): String = stringResource(
 @Composable
 private fun DetailRow(label: String, value: String) {
     Row(
-        Modifier.fillMaxWidth().heightIn(min = DetailRowHeight),
+        Modifier.fillMaxWidth().heightIn(min = DetailRowHeight).semantics(mergeDescendants = true) {},
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -1117,9 +1192,9 @@ private fun DetailRow(label: String, value: String) {
 
 /** A [DetailRow] whose value is still being read: same height, a bar instead of the value. */
 @Composable
-private fun PlaceholderRow(label: String) {
+private fun PlaceholderRow(label: String, modifier: Modifier) {
     Row(
-        Modifier.fillMaxWidth().height(DetailRowHeight),
+        modifier.fillMaxWidth().height(DetailRowHeight),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -1141,13 +1216,19 @@ private fun ExifGridCell(label: String, value: String?, modifier: Modifier) {
     }
 }
 
+private fun Modifier.exifPlaceholderSemantics(loading: String?): Modifier = clearAndSetSemantics {
+    if (loading == null) hideFromAccessibility()
+    else {
+        contentDescription = loading
+        liveRegion = LiveRegionMode.Polite
+    }
+}
+
 @Composable
 private fun PlaceholderBar(modifier: Modifier) {
-    val loading = stringResource(Res.string.m7_viewer_metadata_loading)
     Box(
         modifier.height(10.dp).clip(RoundedCornerShape(5.dp))
             .background(AlphaTheme.colors.onPhoto.copy(alpha = 0.14f))
-            .semantics { contentDescription = loading }
     )
 }
 
@@ -1451,8 +1532,10 @@ private fun DownloadProgressCapsule(transfer: WifiImageTransferState, onCancel: 
             )
             val title = if (transfer.status == WifiImageTransferStatus.Converting) {
                 stringResource(Res.string.wifi_remote_converting_jpeg)
+            } else if (fraction == null) {
+                stringResource(Res.string.m7_viewer_downloading_unknown)
             } else {
-                stringResource(Res.string.m7_viewer_downloading, "${((fraction ?: 0f) * 100).toInt()}%")
+                stringResource(Res.string.m7_viewer_downloading, "${(fraction * 100).toInt()}%")
             }
             val bytes = if (transfer.totalBytes > 0) {
                 formatByteSize(transfer.bytesReceived) + " / " + formatByteSize(transfer.totalBytes)
@@ -1547,8 +1630,7 @@ private fun ViewerFilmstrip(
     if (captures.size < 2) return
     LazyRow(
         state = state,
-        modifier = modifier.height(FilmstripCell + 8.dp).alpha(if (enabled) 1f else 0.5f),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        modifier = modifier.height(FilmstripTouchTarget).alpha(if (enabled) 1f else 0.5f),
         contentPadding = PaddingValues(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -1556,22 +1638,27 @@ private fun ViewerFilmstrip(
             val isCurrent = index == current
             val label = stringResource(Res.string.m7_viewer_filmstrip_item, index + 1, captures.size)
             Box(
-                Modifier.size(FilmstripCell).clip(FilmstripShape)
-                    .background(AlphaTheme.colors.thumbnailFrame)
-                    .then(
-                        if (isCurrent) Modifier.border(
-                            2.dp, AlphaTheme.colors.thumbnailBadgeStroke, FilmstripShape
-                        ) else Modifier
-                    )
+                Modifier.size(FilmstripTouchTarget)
                     .clickable(enabled = enabled && !isCurrent, role = Role.Button) { onSelect(index) }
                     .semantics {
                         contentDescription = label
                         selected = isCurrent
                     },
+                contentAlignment = Alignment.Center,
             ) {
-                thumbnails[capture.thumbnail.handle]?.let {
-                    // Fitted whole like the grid tiles: the strip never crops a photo.
-                    FittedThumbnail(it, Modifier.fillMaxSize().alpha(if (isCurrent) 1f else 0.62f))
+                Box(
+                    Modifier.size(FilmstripCell).clip(FilmstripShape)
+                        .background(AlphaTheme.colors.thumbnailFrame)
+                        .then(
+                            if (isCurrent) Modifier.border(
+                                2.dp, AlphaTheme.colors.thumbnailBadgeStroke, FilmstripShape,
+                            ) else Modifier
+                        )
+                ) {
+                    thumbnails[capture.thumbnail.handle]?.let {
+                        // Fitted whole like the grid tiles: the strip never crops a photo.
+                        FittedThumbnail(it, Modifier.fillMaxSize().alpha(if (isCurrent) 1f else 0.62f))
+                    }
                 }
             }
         }

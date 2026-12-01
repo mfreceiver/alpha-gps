@@ -302,7 +302,7 @@ class WifiRemoteController internal constructor(
     private val thumbDemand = MutableStateFlow(ThumbnailDemand(-1, emptyList(), emptyList()))
     private data class CoverDemand(val generation: Long, val handles: List<Long>)
     private val coverDemand = MutableStateFlow(CoverDemand(-1L, emptyList()))
-    private val settledCoverHandles = HashSet<Long>()
+    private val failedCoverHandles = HashSet<Long>()
     /** Monotonic catalog generation: every (re)open or refresh starts a new one. */
     private var browserGeneration = 0L
     /** Full handle index of pages that loaded successfully within the current generation. */
@@ -789,7 +789,7 @@ class WifiRemoteController internal constructor(
             dateCoverJob?.cancelAndJoin()
             dateCoverJob = null
             coverDemand.value = CoverDemand(-1L, emptyList())
-            settledCoverHandles.clear()
+            failedCoverHandles.clear()
             photoCatalog = emptyMap()
             _thumbnails.value = emptyMap()
             _dateCoverThumbnails.value = emptyMap()
@@ -902,7 +902,8 @@ class WifiRemoteController internal constructor(
      */
     private suspend fun fetchThumbnail(
         connection: WifiRemoteConnection, pageOffset: Int, index: Int, photo: WifiCameraPhoto,
-        pageStats: ThumbnailPageStats
+        pageStats: ThumbnailPageStats,
+        publish: (ImageBitmap) -> Boolean,
     ): ThumbnailFetch? {
         var fetchedBytes = 0L
         var itemMs = 0L
@@ -921,14 +922,15 @@ class WifiRemoteController internal constructor(
             thumbLog.w { "page=$pageOffset handle=${photo.handle} failed: ${failure.message}" }
             null
         } ?: return null
-        val bitmapEstBytes = bitmap.width.toLong() * bitmap.height * 4
+        val bitmapEstBytes = thumbnailBytes(bitmap)
         pageStats.record(ThumbnailSample(itemMs, fetchedBytes, bitmapEstBytes))
         thumbLog.d {
             "page=$pageOffset #$index handle=${photo.handle} cid=${photo.captureId ?: "-"} " +
                     "bytes=$fetchedBytes reqMs=$itemMs bitmap=${bitmap.width}x${bitmap.height} " +
                     "estBytes=$bitmapEstBytes"
         }
-        _thumbnails.value += photo.handle to bitmap
+        currentCoroutineContext().ensureActive()
+        if (!publish(bitmap)) return ThumbnailFetch(fetchedBytes, itemMs)
         // Fire-and-forget: the pixel scan runs away from this loader so it can never delay the
         // next thumbnail, and nothing ever waits for it (it runs on a worker thread, so a loader that
         // had to join it would be held up by real time). It is not orphaned either: every cancel of a
@@ -983,8 +985,8 @@ class WifiRemoteController internal constructor(
     }
 
     /**
-     * Reports the cover handles currently visible in the date list. Lazily requests at most one
-     * thumbnail per day per catalog generation, serialized behind [thumbnailHolds] and guarded by
+     * Reports the cover handles currently visible in the date list. Loads missing visible covers,
+     * serialized behind [thumbnailHolds] and guarded by
      * [browserGeneration] so stale responses never overwrite a refreshed or disconnected session.
      */
     fun requestDateCovers(identifier: String, generation: Long, visibleHandles: List<Long>) {
@@ -998,7 +1000,7 @@ class WifiRemoteController internal constructor(
         val distinct = visibleHandles.distinct()
         coverDemand.value = CoverDemand(generation, distinct)
         if (dateCoverJob?.isActive == true) return
-        val hasPending = distinct.any { it !in settledCoverHandles && it !in _dateCoverThumbnails.value }
+        val hasPending = distinct.any { it !in failedCoverHandles && it !in _dateCoverThumbnails.value }
         if (!hasPending) return
         val connection = activeConnection ?: return
         dateCoverJob = sessionScope?.launch { loadDateCovers(connection, id, generation) }
@@ -1009,12 +1011,17 @@ class WifiRemoteController internal constructor(
         id: String,
         generation: Long,
     ) {
+        var lastDemand: CoverDemand? = null
+        val attempted = HashSet<Long>()
         while (true) {
             val demand = coverDemand.value
             if (demand.generation != generation || generation != browserGeneration) break
-            val next = demand.handles.firstOrNull {
-                it !in settledCoverHandles && it !in _dateCoverThumbnails.value
+            if (demand != lastDemand) {
+                lastDemand = demand
+                attempted.clear()
+                attempted += demand.handles.filter { it in _dateCoverThumbnails.value }
             }
+            val next = demand.handles.firstOrNull { it !in failedCoverHandles && it !in attempted }
             if (next == null) {
                 val seen = demand
                 val updated = coverDemand.first { it != seen }
@@ -1026,8 +1033,8 @@ class WifiRemoteController internal constructor(
             val current = coverDemand.value
             if (current.generation != generation || generation != browserGeneration) break
             if (next !in current.handles) continue
-            if (next in settledCoverHandles || next in _dateCoverThumbnails.value) continue
-            settledCoverHandles += next
+            if (next in failedCoverHandles || next in _dateCoverThumbnails.value) continue
+            attempted += next
             val bitmap = try {
                 connection.photoThumbnail(next)
             } catch (_: TimeoutCancellationException) {
@@ -1039,10 +1046,19 @@ class WifiRemoteController internal constructor(
             } catch (failure: Exception) {
                 thumbLog.w { "cover handle=$next failed: ${failure.message}" }
                 null
-            } ?: continue
+            }
             currentCoroutineContext().ensureActive()
             if (generation == browserGeneration && _owner.value == id) {
-                _dateCoverThumbnails.value += next to bitmap
+                if (bitmap == null) {
+                    failedCoverHandles += next
+                } else {
+                    val (covers, grid) = cacheThumbnail(
+                        _dateCoverThumbnails.value, _thumbnails.value, next, bitmap,
+                        coverDemand.value.handles.toSet(), emptySet(), ::thumbnailBytes,
+                    )
+                    _thumbnails.value = grid
+                    _dateCoverThumbnails.value = covers
+                }
             }
         }
     }
@@ -1052,34 +1068,45 @@ class WifiRemoteController internal constructor(
      * traffic until the grid reports what is visible, then serves visible captures first and their
      * margin second, at most [THUMBNAIL_BATCH_SIZE] per batch. Before every request it re-checks that
      * the target is still wanted and not yet cached; the request in flight is never cancelled because
-     * the viewport moved. Fetched or failed captures are settled for this page: failures are not
-     * retried until the page is loaded again. [thumbnailsLoading] is true while the current demand
-     * still has pending captures (also while paused by a hold), never for far-away tiles.
+     * the viewport moved. Failed captures are not retried until the page is loaded again.
+     * Evicted captures can be requested again after the viewport changes. [thumbnailsLoading] is true
+     * while the current demand has pending captures, including while paused by a hold.
      */
     private suspend fun loadThumbnailsOnDemand(
         connection: WifiRemoteConnection, pageOffset: Int, revision: Long,
         captures: List<WifiCameraCapture>
     ) {
         val indexOf = captures.withIndex().associate { it.value.id to it.index }
-        val indexOfHandle = captures.withIndex().associate { it.value.thumbnail.handle to it.index }
-        val settled = HashSet<Int>()
+        val failed = HashSet<Int>()
+        val seen = HashSet<Int>()
+        // An oversized viewport can evict part of itself. Visit it once per demand so the loader
+        // does not endlessly refetch entries it had to drop to stay within budget.
+        val attempted = HashSet<Int>()
+        var lastDemand: ThumbnailDemand? = null
         val pageStats = ThumbnailPageStats(pageOffset, captures.size)
         var batchNumber = 0
         fun window(demand: ThumbnailDemand): Pair<List<Int>, List<Int>> =
             if (demand.pageRevision != revision) emptyList<Int>() to emptyList()
             else demand.visible.mapNotNull { indexOf[it] } to demand.margin.mapNotNull { indexOf[it] }
 
-        fun pick(demand: ThumbnailDemand): List<Int> =
-            window(demand).let { (visible, margin) -> demandedThumbnailBatch(visible, margin, settled) }
+        fun pick(demand: ThumbnailDemand): List<Int> {
+            val (visible, margin) = window(demand)
+            if (demand != lastDemand) {
+                lastDemand = demand
+                attempted.clear()
+                attempted += (visible + margin).filter { captures[it].thumbnail.handle in _thumbnails.value }
+            }
+            return demandedThumbnailBatch(visible.filterNot(failed::contains), margin.filterNot(failed::contains), attempted)
+        }
         try {
             while (true) {
                 var demand = thumbDemand.value
                 var batch = pick(demand)
                 while (batch.isEmpty()) {
                     _thumbnailsLoading.value = false
-                    if (settled.size == captures.size) pageStats.takeSummary()?.let { line -> thumbLog.i { line } }
-                    val seen = demand
-                    demand = thumbDemand.first { it != seen }
+                    if (seen.size == captures.size) pageStats.takeSummary()?.let { line -> thumbLog.i { line } }
+                    val previous = demand
+                    demand = thumbDemand.first { it != previous }
                     batch = pick(demand)
                 }
                 _thumbnailsLoading.value = true
@@ -1090,18 +1117,31 @@ class WifiRemoteController internal constructor(
                 var bytes = 0L
                 for (index in batch) {
                     thumbnailHolds.first { it == 0 }
-                    val wanted = window(thumbDemand.value).let { (visible, margin) ->
-                        index in visible || index in margin
-                    }
-                    if (!wanted) continue
+                    currentCoroutineContext().ensureActive()
+                    if (thumbDemand.value != demand) break
                     val photo = captures[index].thumbnail
-                    settled += index
+                    attempted += index
+                    seen += index
                     if (photo.handle in _thumbnails.value) continue
-                    val fetch = fetchThumbnail(connection, pageOffset, index, photo, pageStats) ?: continue
+                    val fetch = fetchThumbnail(connection, pageOffset, index, photo, pageStats) { bitmap ->
+                        val (visible, margin) = window(thumbDemand.value)
+                        val (grid, covers) = cacheThumbnail(
+                            _thumbnails.value, _dateCoverThumbnails.value, photo.handle, bitmap,
+                            visible.map { captures[it].thumbnail.handle }.toSet(),
+                            margin.map { captures[it].thumbnail.handle }.toSet(),
+                            ::thumbnailBytes,
+                        )
+                        _dateCoverThumbnails.value = covers
+                        _thumbnails.value = grid
+                        photo.handle in grid
+                    }
+                    if (fetch == null) {
+                        failed += index
+                        continue
+                    }
                     fetched++
                     requestMs += fetch.ms
                     bytes += fetch.bytes
-                    evictFarThumbnails(captures, indexOfHandle, settled, window(thumbDemand.value))
                 }
                 thumbLog.i {
                     thumbnailBatchLine(
@@ -1119,21 +1159,7 @@ class WifiRemoteController internal constructor(
         }
     }
 
-    /**
-     * Keeps the decoded thumbnails of an (unpaged, possibly long) day bounded: beyond
-     * [THUMBNAIL_CACHE_LIMIT] the oldest ones outside the current demand are dropped and un-settled,
-     * so scrolling back to them asks for them again instead of showing a permanent placeholder.
-     */
-    private fun evictFarThumbnails(
-        captures: List<WifiCameraCapture>, indexOfHandle: Map<Long, Int>, settled: MutableSet<Int>,
-        window: Pair<List<Int>, List<Int>>,
-    ) {
-        val keep = (window.first + window.second).mapNotNull { captures.getOrNull(it)?.thumbnail?.handle }.toSet()
-        val evicted = thumbnailsToEvict(_thumbnails.value, keep)
-        if (evicted.isEmpty()) return
-        _thumbnails.value -= evicted.toSet()
-        evicted.forEach { handle -> indexOfHandle[handle]?.let(settled::remove) }
-    }
+    private fun thumbnailBytes(bitmap: ImageBitmap): Long = bitmap.width.toLong() * bitmap.height * 4
 
     fun showPhotoPreview(identifier: String, handle: Long) {
         val id = identifier.uppercase()
@@ -1308,7 +1334,7 @@ class WifiRemoteController internal constructor(
             dateCoverJob?.cancelAndJoin()
             dateCoverJob = null
             coverDemand.value = CoverDemand(-1L, emptyList())
-            settledCoverHandles.clear()
+            failedCoverHandles.clear()
             connection.closePhotoBrowser()
             photoCatalog = emptyMap()
             _thumbnails.value = emptyMap()
@@ -1393,6 +1419,9 @@ class WifiRemoteController internal constructor(
                     )
                 }
             } catch (failure: Exception) {
+                if (failure is WifiRemoteConnectException && failure.failure == WifiRemoteFailure.InitializationTimeout) {
+                    throw failure
+                }
                 // No protocol/store signal is available at this level; keep the generic cause.
                 log.w { "photo work failed: ${failure::class.simpleName}" }
                 updateReady(id) {
@@ -1573,7 +1602,7 @@ class WifiRemoteController internal constructor(
             thumbJob = null
             dateCoverJob = null
             coverDemand.value = CoverDemand(-1L, emptyList())
-            settledCoverHandles.clear()
+            failedCoverHandles.clear()
             _thumbnailsLoading.value = false
             thumbnailHolds.value = 0
             photoPreviewJob = null
