@@ -416,6 +416,22 @@ class SonyImageTransferTest : WifiLoggingTest() {
     }
 
     @Test
+    fun downloadAfterCommandQueueClosesReportsProtocolFailure() = runTest {
+        val transport = Transport()
+        val queue = PtpIpCommandQueue(transport, backgroundScope)
+        val transfer = SonyImageTransfer(queue, ready()) { error("No destination on a closed queue") }
+        val dates = transfer.openCatalog()
+        val page = transfer.dayPhotos(dates.single().key)
+        val photo = page.photos.first()
+        queue.close()
+
+        val result = transfer.download(photo.handle) { error("No progress on a closed queue") }
+
+        assertEquals(WifiImageTransferStatus.Failed, result.status)
+        assertEquals(WifiTransferFailureReason.Protocol, result.failureReason)
+    }
+
+    @Test
     fun metadataConnectionFailureReportsProtocolNotCatalogChanged() = runTest {
         val transport = Transport()
         val queue = PtpIpCommandQueue(transport, backgroundScope)

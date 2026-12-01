@@ -329,7 +329,10 @@ class WifiRemoteController internal constructor(
         host: String,
         purpose: WifiSessionPurpose = WifiSessionPurpose.Browse,
     ) {
-        start(identifier, WifiRemotePhase.OpeningSession, purpose = purpose) { _, sessionScope ->
+        start(
+            identifier, WifiRemotePhase.OpeningSession, purpose = purpose,
+            phonePreconditions = automaticConnector?.phonePreconditions,
+        ) { _, sessionScope ->
             connector.open(host.trim(), sessionScope, purpose)
         }
     }
@@ -339,16 +342,9 @@ class WifiRemoteController internal constructor(
         purpose: WifiSessionPurpose = WifiSessionPurpose.Browse,
     ) {
         val automatic = automaticConnector ?: return
-        // Phone-side preconditions are the first step of the managed attempt: a disabled phone
-        // Wi-Fi (or location services on API <= 32) must not wake the camera via BLE control
-        // takeover and must not flash "preparing camera" first. The check runs inside the same
-        // job/attempt gate as a normal start (so Back/disconnect cancel it, a repeated call is
-        // ignored and a late result cannot touch a newer session). The connector re-checks as a
-        // belt-and-braces guard for any caller that reaches it directly.
-        val preconditions = automatic.phonePreconditions
         start(
             identifier, WifiRemotePhase.PreparingCamera, purpose = purpose,
-            preflight = preconditions?.let { radio -> { checkPhonePreconditions(radio) } },
+            phonePreconditions = automatic.phonePreconditions,
         ) { id, sessionScope ->
             automatic.open(id, sessionScope, purpose) { phase ->
                 log.i { "Wi-Fi remote attempt=$attempt phase=$phase purpose=$purpose" }
@@ -479,7 +475,7 @@ class WifiRemoteController internal constructor(
     }
 
     /**
-     * Starts one managed connection attempt. With a [preflight] the attempt first runs it inside the
+     * Starts one managed connection attempt. With [phonePreconditions] the attempt checks them inside the
      * job — before [phase] is published and before the BLE controls are claimed. A failing preflight
      * publishes `Failed` directly (no phase, no claim, no release); a cancelled one (disconnect, Back,
      * backgrounding) publishes nothing and starts nothing. The job/attempt gate is held for the whole
@@ -487,7 +483,7 @@ class WifiRemoteController internal constructor(
      */
     private fun start(identifier: String, phase: WifiRemotePhase,
                       purpose: WifiSessionPurpose = WifiSessionPurpose.Browse,
-                      preflight: (suspend () -> WifiRemoteFailure?)? = null,
+                      phonePreconditions: WifiPreconditions? = null,
                       open: suspend (String, CoroutineScope) -> WifiRemoteConnection) {
         if (job != null) {
             log.w { "Wi-Fi remote connect ignored: previous attempt=$attempt is still active or closing" }
@@ -505,13 +501,13 @@ class WifiRemoteController internal constructor(
         _owner.value = id
         _image.value = null
         _liveViewFrame.value = null
-        if (preflight == null) registry.updateWifiRemote(id, WifiRemoteState(phase = phase, purpose = purpose))
-        preflightActive = preflight != null
+        if (phonePreconditions == null) registry.updateWifiRemote(id, WifiRemoteState(phase = phase, purpose = purpose))
+        preflightActive = phonePreconditions != null
         var entered = false
         var preflightFailure: WifiRemoteFailure? = null
         val connecting = scope.launch(start = CoroutineStart.LAZY) {
-            if (preflight != null) {
-                val failure = preflight()
+            if (phonePreconditions != null) {
+                val failure = checkPhonePreconditions(phonePreconditions)
                 // A result that arrives after cancel/disconnect or for an older attempt is dropped.
                 currentCoroutineContext().ensureActive()
                 if (attempt != thisAttempt) return@launch
