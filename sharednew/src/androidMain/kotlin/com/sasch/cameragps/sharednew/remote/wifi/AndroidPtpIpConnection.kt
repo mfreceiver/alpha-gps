@@ -10,6 +10,7 @@ import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.net.SocketException
 import java.net.SocketTimeoutException
 import javax.net.SocketFactory
 
@@ -71,11 +72,11 @@ internal class AndroidCameraByteConnection(private val socket: Socket) : CameraB
                     }
                 }
                 currentCoroutineContext().ensureActive()
-                val causes = generateSequence(failure) { it.cause }.take(16).toList()
+                val causes = failure.causeChain().toList()
                 if (failure is Exception && causes.none { it is CancellationException } &&
                     causes.any { it is IOException || it is SecurityException }) {
                     throw WifiRemoteConnectException(
-                        WifiRemoteFailure.NetworkConnectionFailed,
+                        cameraConnectFailure(failure),
                         failure
                     )
                 }
@@ -83,4 +84,19 @@ internal class AndroidCameraByteConnection(private val socket: Socket) : CameraB
             }
         }
     }
+}
+
+private val vpnSocketBindingDenied = Regex(
+    """Binding socket to network \d+ failed: EPERM\b""", RegexOption.IGNORE_CASE,
+)
+
+private fun Throwable.causeChain(): Sequence<Throwable> {
+    val visited = HashSet<Throwable>()
+    return generateSequence(this) { it.cause }.takeWhile(visited::add)
+}
+
+internal fun cameraConnectFailure(cause: Throwable): WifiRemoteFailure {
+    val blocked = cause.causeChain()
+        .any { it is SocketException && vpnSocketBindingDenied.containsMatchIn(it.message.orEmpty()) }
+    return if (blocked) WifiRemoteFailure.NetworkBlockedByVpn else WifiRemoteFailure.NetworkConnectionFailed
 }

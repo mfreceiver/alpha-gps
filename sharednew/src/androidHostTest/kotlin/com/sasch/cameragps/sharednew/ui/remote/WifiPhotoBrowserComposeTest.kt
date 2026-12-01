@@ -1,5 +1,7 @@
 package com.sasch.cameragps.sharednew.ui.remote
 
+import android.view.accessibility.AccessibilityManager
+import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -40,8 +42,12 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import kotlin.time.AbstractLongTimeSource
+import kotlin.time.DurationUnit
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w360dp-h640dp")
@@ -55,7 +61,10 @@ class WifiPhotoBrowserComposeTest {
     private val controller = WifiRemoteController(
         CoroutineScope(Dispatchers.Main), registry, { _, _ -> error("No camera connection expected") }, {}, {},
     )
-    private val viewModel = WifiRemoteViewModel(cameraId, controller)
+    private val timeSource = object : AbstractLongTimeSource(DurationUnit.MILLISECONDS) {
+        override fun read(): Long = compose.mainClock.currentTime
+    }
+    private val viewModel = WifiRemoteViewModel(cameraId, controller, timeSource)
     private val raw = WifiCameraPhoto(1, "A.ARW", 25_000_000, "image/x-sony-arw", "", captureId = "a")
     private val liveRegion = SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite)
 
@@ -64,6 +73,8 @@ class WifiPhotoBrowserComposeTest {
         options: WifiGridOptions = WifiGridOptions(),
         format: WifiDownloadFormatSetting = WifiDownloadFormatSetting.Default,
         dateKey: String? = "2026-11-27",
+        showTopBar: Boolean = false,
+        onDownload: (List<WifiPhotoDownload>) -> Unit = { error("No camera download expected") },
     ) {
         registry.upsert(cameraId) {
             it.copy(
@@ -78,14 +89,20 @@ class WifiPhotoBrowserComposeTest {
             val sessions by controller.sessions.collectAsState()
             CameraGpsTheme {
                 GlassBackground(contentIsBackdropSource = false) {
-                    WifiPhotoBrowser(
-                        state = sessions.getValue(cameraId).wifiRemote,
-                        viewModel = viewModel,
-                        onDownload = { error("No camera download expected") },
-                        downloadFormat = format,
-                        gridOptions = gridOptions,
-                        onGridOptionsChange = { gridOptions = it },
-                    )
+                    Column {
+                        val state = sessions.getValue(cameraId).wifiRemote
+                        if (showTopBar) {
+                            WifiPhotoBrowserTopBar(state, viewModel, gridOptions, { gridOptions = it }, {})
+                        }
+                        WifiPhotoBrowser(
+                            state = state,
+                            viewModel = viewModel,
+                            onDownload = onDownload,
+                            downloadFormat = format,
+                            gridOptions = gridOptions,
+                            onGridOptionsChange = { gridOptions = it },
+                        )
+                    }
                 }
             }
         }
@@ -262,12 +279,13 @@ class WifiPhotoBrowserComposeTest {
     }
 
     @Test
-    fun resultAndSkipHintLeaveTheLastRowReachableAndDismissPreservesSelection() {
+    fun skippedOnlyResultLeavesTheLastRowReachableAndCanBeDismissedImmediately() {
         val photos = (1L..36).map { handle ->
             raw.copy(handle = handle, filename = "PHOTO_$handle.ARW", captureId = "capture-$handle")
         }
         showBrowser(WifiPhotoBrowserState(photos = photos), format = WifiDownloadFormatSetting.Jpg)
         compose.runOnIdle { viewModel.togglePhotoSelection("capture-1") }
+        compose.onNodeWithText("1 will be skipped", substring = true).assertDoesNotExist()
         compose.onNodeWithText("Nothing to download").performClick()
 
         val summary = compose.onNodeWithText("Downloaded 0, skipped 1 (1 without JPG)")
@@ -278,8 +296,66 @@ class WifiPhotoBrowserComposeTest {
 
         compose.onNodeWithContentDescription("Dismiss").performClick()
         summary.assertDoesNotExist()
-        assertEquals(setOf("capture-1"), viewModel.selectedPhotoIds)
-        compose.onNodeWithText("Nothing to download").assertExists()
+        assertTrue(viewModel.selectedPhotoIds.isEmpty())
+        compose.onNodeWithText("Nothing to download").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Dismiss").assertDoesNotExist()
+    }
+
+    private fun completeJpegBatch() {
+        val jpeg = raw.copy(filename = "A.JPG", mimeType = "image/jpeg")
+        showBrowser(
+            WifiPhotoBrowserState(photos = listOf(jpeg)),
+            format = WifiDownloadFormatSetting.JpgRaw,
+            showTopBar = true,
+            onDownload = { downloads ->
+                registry.updateIfPresent(cameraId) {
+                    it.copy(wifiRemote = it.wifiRemote.copy(
+                        imageTransfer = WifiImageTransferState(
+                            WifiImageTransferStatus.Saved, completedFiles = 1, totalFiles = 1,
+                        ),
+                        photoBrowser = it.wifiRemote.photoBrowser.copy(savedDownloads = downloads.toSet()),
+                    ))
+                }
+            },
+        )
+        compose.runOnIdle { viewModel.togglePhotoSelection("a") }
+        compose.onNodeWithText("1 selected").assertExists()
+        compose.onNodeWithContentDescription("Cancel selection").assertExists()
+        compose.onNodeWithText("Download 1 files", substring = true).performClick()
+        compose.onNodeWithText("Downloaded 1").assert(liveRegion)
+        compose.onNodeWithText("1 selected").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Cancel selection").assertDoesNotExist()
+        compose.onNodeWithText("2026-11-27").assertExists()
+        compose.onNodeWithText("Download 1 files", substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun savedBatchExitsSelectionModeAndResultDisappearsAfterFiveSeconds() {
+        completeJpegBatch()
+        compose.mainClock.autoAdvance = false
+        val remaining = compose.runOnIdle {
+            viewModel.batchResultRemaining(checkNotNull(viewModel.batchResult)).inWholeMilliseconds
+        }
+        compose.mainClock.advanceTimeBy(remaining - 1, ignoreFrameDuration = true)
+        val summary = compose.onNodeWithText("Downloaded 1")
+        summary.assertExists()
+        compose.mainClock.advanceTimeBy(1, ignoreFrameDuration = true)
+        compose.mainClock.advanceTimeByFrame()
+        summary.assertDoesNotExist()
+        compose.onNodeWithContentDescription("Dismiss").assertDoesNotExist()
+        compose.onNodeWithText("2026-11-27").assertExists()
+    }
+
+    @Test
+    fun accessibilityKeepsTheSavedResultUntilDismissed() {
+        val manager = RuntimeEnvironment.getApplication().getSystemService(AccessibilityManager::class.java)
+        shadowOf(manager).setEnabled(true)
+        completeJpegBatch()
+        compose.mainClock.advanceTimeBy(20_000)
+        val summary = compose.onNodeWithText("Downloaded 1")
+        summary.assertExists()
+        compose.onNodeWithContentDescription("Dismiss").performClick()
+        summary.assertDoesNotExist()
     }
 
     @Test

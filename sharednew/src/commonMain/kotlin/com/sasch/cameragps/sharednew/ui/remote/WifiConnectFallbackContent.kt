@@ -42,6 +42,8 @@ import cameragps.sharednew.generated.resources.wifi_remote_preparing
 import cameragps.sharednew.generated.resources.wifi_remote_settings
 import cameragps.sharednew.generated.resources.wifi_remote_setup
 import cameragps.sharednew.generated.resources.wifi_remote_setup_detect_address
+import cameragps.sharednew.generated.resources.wifi_remote_vpn_hint
+import cameragps.sharednew.generated.resources.wifi_remote_vpn_settings
 import com.sasch.cameragps.sharednew.remote.wifi.WifiRemoteFailure
 import com.sasch.cameragps.sharednew.remote.wifi.WifiRemotePhase
 import com.sasch.cameragps.sharednew.remote.wifi.WifiRemoteState
@@ -83,6 +85,7 @@ internal fun WifiConnectFallbackContent(
     notice: String? = null,
     connectionBlocked: Boolean = false,
     onAppSettings: (() -> Unit)? = null,
+    onVpnSettings: (() -> Unit)? = null,
     wifiSettingsLabel: String = stringResource(Res.string.wifi_remote_settings),
     openingSessionMessage: String = stringResource(Res.string.wifi_remote_opening),
     idleMessage: String? = null,
@@ -108,11 +111,16 @@ internal fun WifiConnectFallbackContent(
                 val (actionLabel, onAction) = when (failure) {
                     WifiRemoteFailure.NetworkPermissionDenied -> stringResource(Res.string.mw_connect_grant) to onAppSettings
                     WifiRemoteFailure.WifiDisabled -> wifiSettingsLabel to onWifiSettings
+                    WifiRemoteFailure.NetworkBlockedByVpn -> stringResource(Res.string.wifi_remote_vpn_settings) to onVpnSettings
                     else -> null to null
                 }
                 GlassWarningCard(
                     title = stringResource(Res.string.mw_connect_failed),
-                    message = wifiFailureMessage(failure, networkPermissionMessage),
+                    message = if (failure == WifiRemoteFailure.NetworkBlockedByVpn) {
+                        stringResource(Res.string.wifi_remote_vpn_hint)
+                    } else {
+                        wifiFailureMessage(failure, networkPermissionMessage)
+                    },
                     tone = StatusTone.Error,
                     actionLabel = actionLabel,
                     actionModifier = Modifier.fillMaxWidth(),

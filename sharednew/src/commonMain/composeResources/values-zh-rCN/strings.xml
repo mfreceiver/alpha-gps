@@ -327,6 +327,9 @@
     <string name="wifi_remote_join_failed">手机无法连接相机 Wi-Fi，或连接请求遭拒。请重试并允许连接，或选择手动连接。</string>
     <string name="wifi_remote_address_failed">已连接 Wi-Fi，但无法找到相机地址。请使用相机 IP 地址手动连接。</string>
     <string name="wifi_remote_wifi_disabled">请开启手机 Wi-Fi 后重试。</string>
+    <string name="wifi_remote_vpn_blocked">无法连接相机：手机 VPN 拦截了本地网络</string>
+    <string name="wifi_remote_vpn_hint">请关闭 VPN，或在 VPN 应用中允许本应用绕过后重试。</string>
+    <string name="wifi_remote_vpn_settings">打开 VPN 设置</string>
     <string name="wifi_remote_location_required">此 Android 版本要求开启手机定位服务，才能自动连接 Wi-Fi。</string>
     <string name="wifi_remote_browse">浏览相机照片</string>
     <string name="wifi_remote_browser_title">相机照片</string>

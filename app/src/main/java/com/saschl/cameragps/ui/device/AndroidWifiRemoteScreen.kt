@@ -1,6 +1,7 @@
 package com.saschl.cameragps.ui.device
 
 import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
@@ -63,6 +64,7 @@ fun AndroidWifiRemoteScreen(identifier: String, entryConnectAttempted: MutableSt
         },
         onAcknowledgeExperimentalNotice = { PreferencesManager.acknowledgeWifiRemoteNotice(context) },
         onAppSettings = openAppSettings,
+        onVpnSettings = { context.openVpnSettings() },
         onDownloadPhotos = { downloads -> controller.downloadPhotos(identifier, downloads) },
         onWifiSettings = {
             // Android 10+: the inline Wi-Fi panel keeps the user in flow; older devices (or a
@@ -101,4 +103,14 @@ internal fun Context.activity(): Activity? = when (this) {
     is Activity -> this
     is ContextWrapper -> baseContext.activity()
     else -> null
+}
+
+internal fun Context.openVpnSettings() {
+    try {
+        startActivity(Intent(Settings.ACTION_VPN_SETTINGS))
+    } catch (_: ActivityNotFoundException) {
+        // Some Android builds do not offer a VPN settings activity.
+    } catch (_: SecurityException) {
+        // Some Android builds restrict access to the VPN settings activity.
+    }
 }

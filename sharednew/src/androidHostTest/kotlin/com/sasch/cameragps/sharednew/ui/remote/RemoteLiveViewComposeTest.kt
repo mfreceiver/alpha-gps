@@ -416,33 +416,87 @@ class RemoteLiveViewComposeTest {
     }
 
     @Test
+    fun wifiRemoteVpnFailureWaitsForSettingsAndOffersBluetoothFallback() {
+        var vpnSettingsOpened = 0
+        var fellBackToBle = false
+        showWifiRemoteFailure(
+            WifiRemoteFailure.NetworkBlockedByVpn,
+            onVpnSettings = { vpnSettingsOpened++ },
+            onFallbackToBle = { fellBackToBle = true },
+        )
+        compose.mainClock.advanceTimeBy(20_000)
+        compose.onNodeWithText("The phone’s VPN blocked access to the camera").assertExists()
+        compose.onNodeWithText("Turn the VPN off, or let this app bypass it in the VPN app, then try again.")
+            .assertExists()
+        compose.onNodeWithText("Return").assertIsEnabled()
+        compose.onNodeWithText("Tap outside the card to return.").assertDoesNotExist()
+        compose.onNodeWithText("Open VPN settings").performClick()
+        compose.runOnIdle {
+            assertEquals(1, vpnSettingsOpened)
+            assertEquals(false, fellBackToBle)
+        }
+        compose.onNodeWithText("Use Bluetooth shutter instead").assertIsEnabled().performClick()
+        compose.runOnIdle { assertEquals(true, fellBackToBle) }
+    }
+
+    @Test
+    fun dismissedWifiRemoteVpnFailureShowsHintAndSettingsInConnectionControls() {
+        var vpnSettingsOpened = 0
+        showWifiRemoteFailure(
+            WifiRemoteFailure.NetworkBlockedByVpn,
+            onFallbackToBle = {},
+            onVpnSettings = { vpnSettingsOpened++ },
+        )
+        compose.onNodeWithText("Connect automatically").assertDoesNotExist()
+        compose.onRoot().performTouchInput { click(Offset(10f, 400f)) }
+        compose.onNodeWithText("The phone’s VPN blocked access to the camera").assertDoesNotExist()
+        compose.onNodeWithText("Connect automatically").assertExists()
+        compose.onNodeWithText("Turn the VPN off, or let this app bypass it in the VPN app, then try again.")
+            .assertExists()
+        compose.onNodeWithText("Open VPN settings").performClick()
+        compose.runOnIdle { assertEquals(1, vpnSettingsOpened) }
+    }
+
+    @Test
+    fun dismissedWifiRemoteVpnFailureShowsHintWithoutASettingsCallback() {
+        showWifiRemoteFailure(WifiRemoteFailure.NetworkBlockedByVpn, onFallbackToBle = {})
+        compose.onNodeWithText("Use Bluetooth shutter instead").assertIsEnabled()
+        compose.onNodeWithText("Return").assertIsEnabled()
+        compose.onNodeWithText("Open VPN settings").assertDoesNotExist()
+        compose.onRoot().performTouchInput { click(Offset(10f, 400f)) }
+        compose.onNodeWithText("The phone’s VPN blocked access to the camera").assertDoesNotExist()
+        compose.onNodeWithText("Connect automatically").assertExists()
+        compose.onNodeWithText("Turn the VPN off, or let this app bypass it in the VPN app, then try again.")
+            .assertExists()
+        compose.onNodeWithText("Open VPN settings").assertDoesNotExist()
+    }
+
+    @Test
     fun wifiRemoteFailureOffersBluetoothShutterFallback() {
+        var fellBackToBle = false
+        showWifiRemoteFailure(WifiRemoteFailure.NetworkConnectionFailed, onFallbackToBle = { fellBackToBle = true })
+        compose.onNodeWithText("Use Bluetooth shutter instead").assertExists().performClick()
+        assertEquals(true, fellBackToBle)
+    }
+
+    private fun showWifiRemoteFailure(
+        failure: WifiRemoteFailure,
+        onFallbackToBle: () -> Unit,
+        onVpnSettings: (() -> Unit)? = null,
+    ) {
         val id = "CAMERA"
         val registry = CameraSessionRegistry().apply {
             upsert(id) {
                 it.copy(
                     wifiRemote = WifiRemoteState(
                         phase = WifiRemotePhase.Failed,
-                        failure = WifiRemoteFailure.NetworkConnectionFailed,
+                        failure = failure,
                         purpose = WifiSessionPurpose.RemoteControl,
                     ),
                 )
             }
         }
-        val controller = WifiRemoteController(
-            CoroutineScope(EmptyCoroutineContext), registry,
-            connector = { _, _ -> error("Unexpected connection") },
-            claimControls = {}, releaseControls = {},
-            automaticConnector = object : WifiAutomaticConnector {
-                override val phonePreconditions = null
-                override suspend fun open(
-                    identifier: String,
-                    scope: CoroutineScope,
-                    onPhase: (WifiRemotePhase) -> Unit,
-                ) = error("Unexpected connection")
-            },
-        )
-        var fellBackToBle = false
+        val controller = connectionScreenController(registry)
         compose.setContent {
             CameraGpsTheme(darkTheme = false) {
                 WifiRemoteControlScreen(
@@ -450,12 +504,11 @@ class RemoteLiveViewComposeTest {
                     onConnect = { _ -> },
                     onWifiSettings = {},
                     onClose = {},
-                    onFallbackToBle = { fellBackToBle = true },
+                    onFallbackToBle = onFallbackToBle,
+                    onVpnSettings = onVpnSettings,
                 )
             }
         }
-        compose.onNodeWithText("Use Bluetooth shutter instead").assertExists().performClick()
-        assertEquals(true, fellBackToBle)
     }
 
 }

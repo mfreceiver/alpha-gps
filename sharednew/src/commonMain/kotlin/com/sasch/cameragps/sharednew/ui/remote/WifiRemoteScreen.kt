@@ -22,6 +22,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
 import androidx.navigationevent.NavigationEventInfo
 import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
@@ -50,6 +51,7 @@ import com.sasch.cameragps.sharednew.remote.wifi.WifiDownloadPlan
 import com.sasch.cameragps.sharednew.remote.wifi.WifiFormatChoice
 import com.sasch.cameragps.sharednew.remote.wifi.WifiFormatPolicy
 import com.sasch.cameragps.sharednew.remote.wifi.WifiImageTransferState
+import com.sasch.cameragps.sharednew.remote.wifi.WifiImageTransferStatus
 import com.sasch.cameragps.sharednew.remote.wifi.WifiPhotoBrowserState
 import com.sasch.cameragps.sharednew.remote.wifi.WifiPhotoDownload
 import com.sasch.cameragps.sharednew.remote.wifi.WifiRemoteVisit
@@ -58,6 +60,7 @@ import com.sasch.cameragps.sharednew.remote.wifi.WifiSessionPurpose
 import com.sasch.cameragps.sharednew.remote.wifi.WifiRemotePhase
 import com.sasch.cameragps.sharednew.remote.wifi.WifiRemoteState
 import com.sasch.cameragps.sharednew.remote.wifi.WifiShutdownStatus
+import com.sasch.cameragps.sharednew.remote.wifi.WifiSkipReason
 import com.sasch.cameragps.sharednew.remote.wifi.batchFormatChoices
 import com.sasch.cameragps.sharednew.remote.wifi.groupCameraPhotos
 import com.sasch.cameragps.sharednew.remote.wifi.isCaptureFullySaved
@@ -74,9 +77,16 @@ import com.sasch.cameragps.sharednew.ui.components.glass.GlassTopBar
 import com.sasch.cameragps.sharednew.ui.components.glass.isScrolledUnderTopBar
 import com.sasch.cameragps.sharednew.ui.theme.AlphaTheme
 import com.sasch.cameragps.sharednew.ui.theme.AlphaType
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
 
 /**
  * Entering the photo-transfer screen from the device page acts as a tap on the
@@ -100,7 +110,21 @@ internal fun shouldAutoConnectOnEntry(
 
 private val entryLog = logging("WifiBrowseEntry")
 
-class WifiRemoteViewModel(val identifier: String, val controller: WifiRemoteController) : ViewModel() {
+internal class WifiBatchResult(val summary: WifiBatchSummary) {
+    var shownAt: TimeMark? = null
+}
+
+private val BatchResultDuration = 5.seconds
+
+class WifiRemoteViewModel internal constructor(
+    val identifier: String,
+    val controller: WifiRemoteController,
+    private val timeSource: TimeSource,
+    private val observerScope: CoroutineScope? = null,
+) : ViewModel() {
+    constructor(identifier: String, controller: WifiRemoteController) :
+        this(identifier, controller, TimeSource.Monotonic)
+
     val visit = WifiRemoteVisit(identifier, WifiSessionPurpose.Browse)
     var host by mutableStateOf("")
 
@@ -261,6 +285,8 @@ class WifiRemoteViewModel(val identifier: String, val controller: WifiRemoteCont
         // Only captures on the current page can be toggled. The selection itself survives day changes.
         val index = captureIndex(state.photoBrowser)
         val capture = index.indexById[captureId]?.let(index.captures::get) ?: return false
+        // A terminal result can arrive just before the observer resumes.
+        noteBatchCompletion()
         // A manual toggle ends any running drag's authority over the selection.
         selectionGestureToken++
         liveSelectionSession = null
@@ -304,6 +330,7 @@ class WifiRemoteViewModel(val identifier: String, val controller: WifiRemoteCont
         val index = visibleIndex ?: captureIndex(browser)
         if (!index.matches(browser)) return null
         val anchor = index.indexById[anchorId] ?: return null
+        noteBatchCompletion()
         // Beginning a new gesture retires any older one: overlapping long-presses leave only the
         // newest session with authority over the selection, and the retired gesture's applied
         // anchor is rolled back to its initial selection first.
@@ -356,6 +383,7 @@ class WifiRemoteViewModel(val identifier: String, val controller: WifiRemoteCont
     }
 
     fun clearPhotoSelection() {
+        noteBatchCompletion()
         selectionGestureToken++
         liveSelectionSession = null
         selectedPhotos = emptyMap()
@@ -364,11 +392,15 @@ class WifiRemoteViewModel(val identifier: String, val controller: WifiRemoteCont
 
     /**
      * Drops any selected captures that are hidden by the "only unsaved" filter, so the selection
-     * count and batch actions never operate on invisible tiles. Preserves [batchSummary].
+     * count and batch actions normally operate on visible tiles. Preserve a submitted batch's
+     * selection for retry, even if a partial save hid some tiles. Preserves [batchSummary].
      */
     fun pruneHiddenSelection(onlyUnsaved: Boolean, saved: Set<WifiPhotoDownload>) {
         if (!onlyUnsaved || selectedPhotos.isEmpty()) return
-        val remaining = selectedPhotos.filterValues { !isCaptureFullySaved(it, saved) }
+        val batchSelection = pendingBatch?.selection.orEmpty()
+        val remaining = selectedPhotos.filter { (id, capture) ->
+            id in batchSelection || !isCaptureFullySaved(capture, saved)
+        }
         if (remaining.size != selectedPhotos.size) {
             selectionGestureToken++
             liveSelectionSession = null
@@ -399,24 +431,18 @@ class WifiRemoteViewModel(val identifier: String, val controller: WifiRemoteCont
         state: WifiRemoteState,
         onDownload: (List<WifiPhotoDownload>) -> Unit,
     ) {
-        if (selectedPhotos.isEmpty()) return
-        if (state.imageTransfer.busy) return
-        val plan = batchPlan(policy, state)
+        noteBatchCompletion()
+        val liveState = sessionState() ?: state
+        if (selectedPhotos.isEmpty() || liveState.imageTransfer.busy) return
+        val plan = batchPlan(policy, liveState)
+        val selection = selectedPhotoIds.toSet()
+        clearPendingBatchRetry()
         if (plan.files.isEmpty()) {
-            // A local no-op result must be visible even when the previous transfer ended
-            // Failed or Cancelled: that terminal line would otherwise keep masking the fresh
-            // "downloaded 0, skipped N" summary (only Idle/Saved results are shown alongside
-            // one). Clearing resets to Idle; busy is already excluded above and no Saved is
-            // faked for the plan itself.
-            clearPendingBatchRetry()
             controller.clearPhotoTransferResult(identifier)
-            recordBatchSummary(plan.toSummary())
+            settleBatch(plan.toSummary(), selection)
         } else {
-            pendingBatchDownloads = plan.downloads
-            pendingBatchGeneration = state.photoBrowser.browserGeneration
-            pendingBatchSkipped = plan.skipped
-            recordBatchSummary(plan.toSummary())
-            onDownload(plan.downloads)
+            pendingBatch = PendingBatch(plan.downloads, liveState.photoBrowser.browserGeneration, plan.skipped, selection)
+            startBatchAttempt(plan.downloads, liveState, onDownload)
         }
     }
 
@@ -432,36 +458,47 @@ class WifiRemoteViewModel(val identifier: String, val controller: WifiRemoteCont
     private fun sessionState() = controller.sessions.value[visit.identifier]?.wifiRemote
         ?.takeIf { !browseOnly || it.purpose == visit.purpose }
 
-    /**
-     * Downloads submitted by the most recent batch in the current connection & catalog generation,
-     * used only for session-scoped "Retry failed" on the batch card. Never persisted across
-     * disconnects or catalog refreshes.
-     */
-    private var pendingBatchDownloads by mutableStateOf<List<WifiPhotoDownload>>(emptyList())
-    private var pendingBatchGeneration by mutableStateOf<Long?>(null)
-    private var pendingBatchSkipped by mutableStateOf<Map<com.sasch.cameragps.sharednew.remote.wifi.WifiSkipReason, Int>>(emptyMap())
+    private data class PendingBatch(
+        val downloads: List<WifiPhotoDownload>,
+        val generation: Long,
+        val skipped: Map<WifiSkipReason, Int>,
+        val selection: Set<String>,
+    )
+
+    private data class BatchAttempt(
+        val downloads: List<WifiPhotoDownload>,
+        val precedingTransfer: WifiImageTransferState,
+    )
+
+    private var pendingBatch by mutableStateOf<PendingBatch?>(null)
+    private var batchAttempt: BatchAttempt? = null
+    private var batchObserver: Job? = null
+
+    private fun stopBatchObservation() {
+        batchAttempt = null
+        batchObserver?.cancel()
+        batchObserver = null
+    }
 
     internal fun clearPendingBatchRetry() {
-        pendingBatchDownloads = emptyList()
-        pendingBatchGeneration = null
-        pendingBatchSkipped = emptyMap()
+        stopBatchObservation()
+        pendingBatch = null
     }
 
-    /**
-     * Failed/uncompleted items from the latest batch in this live session & catalog generation.
-     * Empty once disconnected, catalog-refreshed, or all items are saved.
-     */
+    /** Failed or uncompleted files from the latest batch in the current catalog. */
     internal fun retryableBatchDownloads(state: WifiRemoteState): List<WifiPhotoDownload> {
-        if (state.phase != WifiRemotePhase.Ready || !state.photoBrowser.open) return emptyList()
-        if (state.photoBrowser.browserGeneration != pendingBatchGeneration) return emptyList()
-        return pendingBatchDownloads.filter { it !in state.photoBrowser.savedDownloads }
+        val batch = pendingBatch ?: return emptyList()
+        if (state.phase != WifiRemotePhase.Ready || !state.photoBrowser.open ||
+            batch.generation != state.photoBrowser.browserGeneration
+        ) return emptyList()
+        return batch.downloads.filter { it !in state.photoBrowser.savedDownloads }
     }
 
-    /** Retries only the still-unsaved items from the latest batch in the current live session & catalog generation. */
     internal fun retryFailedBatchDownloads(
         state: WifiRemoteState,
         onDownload: (List<WifiPhotoDownload>) -> Unit,
     ) {
+        noteBatchCompletion()
         val liveState = sessionState() ?: state
         if (liveState.imageTransfer.busy) return
         val remaining = retryableBatchDownloads(liveState)
@@ -469,42 +506,44 @@ class WifiRemoteViewModel(val identifier: String, val controller: WifiRemoteCont
             clearPendingBatchRetry()
             return
         }
-        recordBatchSummary(WifiBatchSummary(remaining.size, pendingBatchSkipped))
-        onDownload(remaining)
+        startBatchAttempt(remaining, liveState, onDownload)
+    }
+
+    private fun startBatchAttempt(
+        downloads: List<WifiPhotoDownload>,
+        state: WifiRemoteState,
+        onDownload: (List<WifiPhotoDownload>) -> Unit,
+    ) {
+        val batch = checkNotNull(pendingBatch)
+        stopBatchObservation()
+        recordBatchSummary(WifiBatchSummary(downloads.size, batch.skipped))
+        batchAttempt = BatchAttempt(downloads, state.imageTransfer)
+        batchObserver = (observerScope ?: viewModelScope).launch {
+            controller.sessions.collect { noteBatchCompletion() }
+        }
+        onDownload(downloads)
+        noteBatchCompletion()
     }
 
     internal fun dismissTransferResult() {
+        recordBatchSummary(null)
         clearPendingBatchRetry()
         controller.clearPhotoTransferResult(identifier)
     }
 
-    /**
-     * Skip counts of the JPG-only batch the user just started; shown as "Downloaded N,
-     * skipped M" once the transfer completes. Cleared whenever the selection changes.
-     */
+    /** The requested batch summary; it becomes visible only after a successful settlement. */
     internal var batchSummary by mutableStateOf<WifiBatchSummary?>(null)
         private set
-
-    /**
-     * The batch whose summary has already been observed complete. Lives in the ViewModel
-     * (not composition) so a preview round-trip — which removes the browser composable and
-     * clears the transfer result — cannot lose the finished batch line. Reset whenever a
-     * new batch summary is recorded; a null batchSummary renders it moot.
-     */
-    private var settledBatchSummary: WifiBatchSummary? = null
+    internal var batchResult by mutableStateOf<WifiBatchResult?>(null)
+        private set
+    private var settledTransfer: WifiImageTransferState? = null
 
     internal fun recordBatchSummary(summary: WifiBatchSummary?) {
-        settledBatchSummary = null
+        batchResult = null
         batchSummary = summary
     }
 
-    /**
-     * Single-photo download entry (viewer page / details sheet). Drops any batch summary
-     * first: the summary describes a different transfer, and a leftover one-file batch
-     * summary must never settle off this single file's result ("downloaded 1" while the
-     * batch's own file was never saved). Batch downloads go through [recordBatchSummary]
-     * plus the caller's batch button instead.
-     */
+    /** Single-photo downloads replace any previous batch result and cannot settle that batch. */
     internal fun downloadSingleCapture(
         downloads: List<WifiPhotoDownload>,
         onDownload: (List<WifiPhotoDownload>) -> Unit,
@@ -515,25 +554,62 @@ class WifiRemoteViewModel(val identifier: String, val controller: WifiRemoteCont
     }
 
     /**
-     * Latches the current batch summary as complete if the transfer finished it. Must be
-     * called before anything clears the transfer result (preview/viewer round-trips);
-     * does nothing when no batch is pending or it already settled.
+     * Observe terminal state independently of the browser. Actions that can immediately clear a
+     * terminal result also check synchronously before doing so.
      */
-    internal fun noteBatchCompletion() {
-        val summary = batchSummary ?: return
-        if (settledBatchSummary != null) return
-        if (summary.isComplete(currentImageTransfer())) settledBatchSummary = summary
+    private fun noteBatchCompletion() {
+        val attempt = batchAttempt ?: return
+        val batch = checkNotNull(pendingBatch)
+        val state = sessionState()
+        if (state?.phase != WifiRemotePhase.Ready || !state.photoBrowser.open ||
+            batch.generation != state.photoBrowser.browserGeneration
+        ) {
+            clearPendingBatchRetry()
+            recordBatchSummary(null)
+            return
+        }
+        val transfer = state.imageTransfer
+        if (transfer === attempt.precedingTransfer || transfer.busy ||
+            transfer.status == WifiImageTransferStatus.Idle
+        ) return
+
+        stopBatchObservation()
+        if (transfer.status == WifiImageTransferStatus.Saved &&
+            state.photoBrowser.savedDownloads.containsAll(attempt.downloads)
+        ) {
+            clearPendingBatchRetry()
+            settleBatch(WifiBatchSummary(transfer.completedFiles, batch.skipped), batch.selection, transfer)
+        }
     }
 
-    /** True when the "Downloaded N, skipped M" line should show instead of the transfer status. */
-    internal fun batchSummarySettled(): Boolean {
-        val summary = batchSummary ?: return false
-        return settledBatchSummary === summary || summary.isComplete(currentImageTransfer())
+    private fun settleBatch(
+        summary: WifiBatchSummary,
+        selection: Set<String>,
+        transfer: WifiImageTransferState? = null,
+    ) {
+        endRangeSelection()
+        selectedPhotos = selectedPhotos - selection
+        settledTransfer = transfer
+        batchSummary = summary
+        batchResult = WifiBatchResult(summary)
     }
 
-    private fun currentImageTransfer(): WifiImageTransferState =
-        sessionState()?.imageTransfer
-            ?: WifiImageTransferState()
+    /** Consumed batch saves must never reappear as a generic transfer line after dismissal. */
+    internal fun showsTransfer(transfer: WifiImageTransferState): Boolean =
+        transfer.status != WifiImageTransferStatus.Idle && transfer !== settledTransfer
+
+    internal fun batchSummarySettled(): Boolean = batchResult != null
+
+    internal fun noteBatchResultShown(result: WifiBatchResult) {
+        if (batchResult === result && result.shownAt == null) result.shownAt = timeSource.markNow()
+    }
+
+    internal fun batchResultRemaining(result: WifiBatchResult): Duration =
+        BatchResultDuration - (result.shownAt?.elapsedNow() ?: Duration.ZERO)
+
+    internal fun expireBatchResult(result: WifiBatchResult) {
+        if (batchResult === result && batchResultRemaining(result) <= Duration.ZERO) recordBatchSummary(null)
+    }
 
     fun reconcilePhotoSelection() {
         val state = sessionState()
@@ -544,7 +620,7 @@ class WifiRemoteViewModel(val identifier: String, val controller: WifiRemoteCont
             closePhoto()
         } else {
             val generation = state.photoBrowser.browserGeneration
-            if (pendingBatchGeneration != null && pendingBatchGeneration != generation) {
+            if (pendingBatch?.generation?.let { it != generation } == true) {
                 clearPendingBatchRetry()
             }
             if (selectedGeneration != null && selectedGeneration != generation) {
@@ -612,6 +688,7 @@ class WifiRemoteViewModel(val identifier: String, val controller: WifiRemoteCont
      * be left, and that is now said out loud ([backBlockedNotice]) instead of ignoring the press.
      */
     fun navigateBack(onClose: () -> Unit) {
+        noteBatchCompletion()
         val state = sessionState()
         val browser = state?.photoBrowser
         when {
@@ -631,6 +708,7 @@ class WifiRemoteViewModel(val identifier: String, val controller: WifiRemoteCont
     }
 
     override fun onCleared() {
+        stopBatchObservation()
         controller.onRemoteScreenDisposed(visit)
     }
 
@@ -673,6 +751,7 @@ fun WifiRemoteScreen(viewModel: WifiRemoteViewModel, onConnect: (String) -> Unit
                      networkPermissionMessage: String = stringResource(Res.string.wifi_remote_permission),
                      openingSessionMessage: String = stringResource(Res.string.wifi_remote_opening),
                      onAppSettings: (() -> Unit)? = null,
+                     onVpnSettings: (() -> Unit)? = null,
                      downloadFormat: WifiDownloadFormatSetting = WifiDownloadFormatSetting.Default,
                      gridOptions: WifiGridOptions = WifiGridOptions(),
                      onGridOptionsChange: (WifiGridOptions) -> Unit = {},
@@ -791,6 +870,7 @@ fun WifiRemoteScreen(viewModel: WifiRemoteViewModel, onConnect: (String) -> Unit
                 onDismiss = close,
                 onAppSettings = onAppSettings,
                 onWifiSettings = onWifiSettings,
+                onVpnSettings = onVpnSettings,
                 modifier = Modifier.systemBarsPadding(),
                 totalSteps = WifiConnectStep.entries.size,
             )
@@ -825,6 +905,7 @@ fun WifiRemoteScreen(viewModel: WifiRemoteViewModel, onConnect: (String) -> Unit
                 networkPermissionMessage = networkPermissionMessage,
                 openingSessionMessage = openingSessionMessage,
                 onAppSettings = onAppSettings,
+                onVpnSettings = onVpnSettings,
             )
         }
     }
@@ -870,6 +951,7 @@ private fun WifiConnectionControls(
     networkPermissionMessage: String,
     openingSessionMessage: String,
     onAppSettings: (() -> Unit)?,
+    onVpnSettings: (() -> Unit)?,
 ) {
     val controller = viewModel.controller
     val id = viewModel.identifier.uppercase()
@@ -917,6 +999,7 @@ private fun WifiConnectionControls(
             notice = if (otherCamera) stringResource(Res.string.wifi_remote_other_camera) else null,
             connectionBlocked = otherCamera,
             onAppSettings = onAppSettings,
+            onVpnSettings = onVpnSettings,
             wifiSettingsLabel = wifiSettingsLabel,
             openingSessionMessage = openingSessionMessage,
             idleMessage = shutdownMessage?.let { stringResource(it) },

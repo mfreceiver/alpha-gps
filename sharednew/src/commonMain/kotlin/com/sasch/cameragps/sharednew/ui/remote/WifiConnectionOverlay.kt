@@ -89,6 +89,9 @@ import cameragps.sharednew.generated.resources.wifi_remote_location_required
 import cameragps.sharednew.generated.resources.wifi_remote_lost
 import cameragps.sharednew.generated.resources.wifi_remote_setup_failed
 import cameragps.sharednew.generated.resources.wifi_remote_wifi_disabled
+import cameragps.sharednew.generated.resources.wifi_remote_vpn_blocked
+import cameragps.sharednew.generated.resources.wifi_remote_vpn_hint
+import cameragps.sharednew.generated.resources.wifi_remote_vpn_settings
 import com.sasch.cameragps.sharednew.remote.wifi.WifiRemoteFailure
 import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleButton
 import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleRole
@@ -126,6 +129,7 @@ internal fun wifiFailureText(failure: WifiRemoteFailure?): StringResource = when
     WifiRemoteFailure.InvalidAddress -> Res.string.wifi_remote_invalid_ip
     WifiRemoteFailure.JoinCameraWifi -> Res.string.wifi_remote_join_wifi
     WifiRemoteFailure.NetworkConnectionFailed -> Res.string.wifi_connection_failed
+    WifiRemoteFailure.NetworkBlockedByVpn -> Res.string.wifi_remote_vpn_blocked
     WifiRemoteFailure.InitializationTimeout -> Res.string.wifi_remote_initialization_timeout
     WifiRemoteFailure.NetworkLost -> Res.string.wifi_remote_lost
     WifiRemoteFailure.BluetoothRequired -> Res.string.wifi_remote_bluetooth_required
@@ -143,8 +147,7 @@ internal fun wifiFailureText(failure: WifiRemoteFailure?): StringResource = when
  * three steps. Photo transfer passes a fourth step for reading the catalog.
  *
  * [onCancel] ends the active attempt. [onDismiss] leaves a failed or unsupported attempt via the
- * background or the existing timeout. A missing permission or disabled Wi-Fi with a settings
- * action waits for input.
+ * background or the existing timeout. A failure that needs a settings change waits for input.
  */
 @Composable
 internal fun WifiConnectionOverlay(
@@ -155,6 +158,7 @@ internal fun WifiConnectionOverlay(
     onAppSettings: (() -> Unit)?,
     modifier: Modifier = Modifier,
     onWifiSettings: (() -> Unit)? = null,
+    onVpnSettings: (() -> Unit)? = null,
     totalSteps: Int = WifiConnectStep.ReadCatalog.ordinal,
     fallbackActionLabel: String? = null,
     onFallbackAction: (() -> Unit)? = null,
@@ -163,8 +167,9 @@ internal fun WifiConnectionOverlay(
     val permission = frame.needsPermissionAction() && onAppSettings != null
     val wifiSettingsAction = frame is WifiConnectionFrame.Failed &&
         frame.failure == WifiRemoteFailure.WifiDisabled && onWifiSettings != null
+    val vpnBlocked = frame is WifiConnectionFrame.Failed && frame.failure == WifiRemoteFailure.NetworkBlockedByVpn
     val hasFallback = ended && fallbackActionLabel != null && onFallbackAction != null
-    val waitsForSettings = permission || wifiSettingsAction || hasFallback
+    val waitsForSettings = permission || wifiSettingsAction || vpnBlocked || hasFallback
     val readsCatalog = totalSteps > WifiConnectStep.ReadCatalog.ordinal
     val presentedFrame = if (!readsCatalog && frame is WifiConnectionFrame.Progress && frame.step == WifiConnectStep.ReadCatalog) {
         WifiConnectionFrame.Progress(WifiConnectStep.JoinCamera)
@@ -233,8 +238,9 @@ internal fun WifiConnectionOverlay(
                             onDismiss = onDismiss,
                             onAppSettings = onAppSettings,
                             onWifiSettings = onWifiSettings,
-                            fallbackActionLabel = fallbackActionLabel,
-                            onFallbackAction = onFallbackAction,
+                            onVpnSettings = onVpnSettings,
+                            fallbackActionLabel = fallbackActionLabel.takeIf { hasFallback },
+                            onFallbackAction = onFallbackAction.takeIf { hasFallback },
                         )
                     }
                 }
@@ -272,8 +278,14 @@ private fun frameTexts(
         } else {
             stringResource(Res.string.remote_mode_wifi_title) to stringResource(Res.string.remote_wifi_live_unsupported)
         }
-        is WifiConnectionFrame.Failed ->
-            stringResource(Res.string.mw_connect_failed) to wifiFailureMessage(frame.failure, networkPermissionMessage)
+        is WifiConnectionFrame.Failed -> {
+            val message = wifiFailureMessage(frame.failure, networkPermissionMessage)
+            if (frame.failure == WifiRemoteFailure.NetworkBlockedByVpn) {
+                message to stringResource(Res.string.wifi_remote_vpn_hint)
+            } else {
+                stringResource(Res.string.mw_connect_failed) to message
+            }
+        }
     }
 
 @Composable
@@ -356,6 +368,7 @@ private fun FrameAction(
     onDismiss: () -> Unit,
     onAppSettings: (() -> Unit)?,
     onWifiSettings: (() -> Unit)?,
+    onVpnSettings: (() -> Unit)?,
     fallbackActionLabel: String?,
     onFallbackAction: (() -> Unit)?,
 ) {
@@ -390,11 +403,23 @@ private fun FrameAction(
                         text = stringResource(Res.string.c1_open_wifi_settings), onClick = onWifiSettings,
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    !hasFallback -> Text(
-                        stringResource(Res.string.mw_connect_tap_to_return), style = AlphaType.Body,
-                        textAlign = TextAlign.Center,
-                        color = AlphaTheme.colors.textSecondary,
-                    )
+                    else -> {
+                        if (frame is WifiConnectionFrame.Failed && frame.failure == WifiRemoteFailure.NetworkBlockedByVpn &&
+                            onVpnSettings != null
+                        ) {
+                            CapsuleButton(
+                                text = stringResource(Res.string.wifi_remote_vpn_settings), onClick = onVpnSettings,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                        if (!hasFallback) {
+                            Text(
+                                stringResource(Res.string.mw_connect_tap_to_return), style = AlphaType.Body,
+                                textAlign = TextAlign.Center,
+                                color = AlphaTheme.colors.textSecondary,
+                            )
+                        }
+                    }
                 }
                 if (hasFallback) {
                     CapsuleButton(

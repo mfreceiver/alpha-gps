@@ -302,12 +302,12 @@ The Wi-Fi screen enters the grouped browser automatically once the session is re
   `wifiConnectionFrame()` in [WifiBrowserModel.kt][browser-model] maps the unchanged controller
   phases to frames: `PreparingCamera` → prepare, `AwaitingNetworkApproval` → approve,
   `JoiningNetwork`/`OpeningSession` → join, `Ready` with the first catalog read still running →
-  read catalog, then a short green “ready” frame before the day list. A `Failed` frame on this
-  screen (browse keeps the full step count) ends only by a tap, Back, or Cancel — it never times
-  out, so the reason for a refused or interrupted entry stays readable; the remote-shooting screen,
-  which passes no catalog step, still auto-dismisses after 5 s (the permission failure instead
-  offers app settings and waits); there is no help or retry button — entering again is the retry.
-  Cancel ends the session.
+  read catalog, then a short green “ready” frame before the day list. Browse failures stay visible
+  until the user leaves. Remote-shooting failures can return to the connection controls after a
+  reading timeout that starts at 5 seconds and scales with the message length. Settings actions and
+  accessibility can keep the card visible. Both modes keep the VPN failure card visible even when
+  Android has no VPN settings activity. The user can tap outside the card to leave it. Cancel ends
+  an attempt in progress.
 - **Day list.** `openCatalog()` enumerates the whole card once (it always did: the v4 content
   catalog and `GET_OBJECT_HANDLES` both list every object, and the result is kept in memory as a
   `CatalogSnapshot`). The days and their counts come from that snapshot, so the list adds no camera
@@ -336,9 +336,22 @@ The Wi-Fi screen enters the grouped browser automatically once the session is re
   `NoRaw`), never replaced by another format — and JPG + RAW downloads every original file. "Ask each
   time" (the default since 0.3.1) opens an in-page chooser (JPG / RAW / JPG + RAW, each planned by the
   same `planDownloads` with its count, size and skips) before the batch starts, and the viewer asks the
-  same way only when the photo has more than one format; the pick is used once and not stored. The
-  batch summary is recorded before the batch is submitted, so a
-  summary latched by an earlier batch can neither reappear nor settle on the new batch's result.
+  same way only when the photo has more than one format. Each pick is used once.
+- **Batch settlement.** The ViewModel records the submitted selection, the downloads and the skip
+  counts. It observes session updates even when the grid is absent. Once the files in the attempt
+  are saved, it removes the submitted captures from the selection, including those skipped for an
+  unavailable format, saved files or the size limit. An empty plan records a local result with zero
+  downloads and removes the same selection. Failed or cancelled attempts preserve selection,
+  including when a partial save hides tiles under “only unsaved.” A successful retry removes the
+  original selection snapshot, reports the files saved by that retry and keeps the original skip
+  counts.
+- **Batch result row.** The grid has one result row with download and skip counts and a dismiss
+  button. The format chooser still displays the skips each option would produce. When selection is
+  empty, the normal date title returns and selection actions disappear. The result row has a
+  five-second deadline from its first display, stored in the ViewModel. Returning from the viewer
+  shows only the remaining time or omits an expired result. Accessibility keeps the row visible
+  until dismissal or a subsequent action replaces the result. A new selection or download clears
+  the previous result. The progress, failure and retry controls remain tied to transfer state.
 
 ## Downloading and saving
 
@@ -567,6 +580,14 @@ Connection failures and feature failures are distinct. An unexpected network or 
 loss ends the connection; a failed preview can leave capture available. Browser/transfer errors stay
 in their feature state so the user can retry or return. Shutter timeouts remain uncertain rather
 than prompting a blind retry.
+
+On Android, both Browse and RemoteControl open their PTP sockets through
+`AndroidCameraByteConnection`. A `SocketException` in the cause chain with
+`Binding socket to network … failed: EPERM` becomes `NetworkBlockedByVpn`. Other connection I/O
+and security failures remain `NetworkConnectionFailed`. The PTP opener records the failure type and
+`vpnBlocked` locally. The card tells the user to turn off the VPN or allow AlphaGPS to bypass it.
+The “Open VPN settings” action asks Android to open its VPN page. The Android host handles a
+missing settings activity without closing the failure card.
 
 Per-camera connection and feature state lives in `CameraSession.wifiRemote` using
 [WifiRemoteState][state]. Large image payloads live in the controller's separate

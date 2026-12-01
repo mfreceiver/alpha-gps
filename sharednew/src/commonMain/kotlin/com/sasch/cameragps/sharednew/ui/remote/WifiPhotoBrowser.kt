@@ -90,7 +90,6 @@ import cameragps.sharednew.generated.resources.wifi_remote_browser_all_saved
 import cameragps.sharednew.generated.resources.wifi_remote_browser_show_all
 import cameragps.sharednew.generated.resources.wifi_remote_browser_empty
 import cameragps.sharednew.generated.resources.wifi_remote_browser_failed
-import cameragps.sharednew.generated.resources.wifi_remote_batch_skip_hint
 import cameragps.sharednew.generated.resources.wifi_remote_batch_summary
 import cameragps.sharednew.generated.resources.wifi_remote_batch_summary_no_skip
 import cameragps.sharednew.generated.resources.wifi_remote_selection_named_photo
@@ -153,9 +152,11 @@ import com.sasch.cameragps.sharednew.ui.theme.AlphaType
 import com.sasch.cameragps.sharednew.ui.theme.GlassLevel
 import cameragps.sharednew.generated.resources.wifi_remote_back_busy
 import cameragps.sharednew.generated.resources.wifi_remote_batch_retry_failed
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
+import kotlin.time.Duration
 
 @Composable
 internal fun WifiPhotoBrowser(
@@ -273,17 +274,23 @@ internal fun WifiPhotoBrowser(
         viewModel.batchPlan(policy ?: WifiFormatPolicy.Original, state)
     }
     var askingBatchFormat by remember { mutableStateOf(false) }
-    val summary = viewModel.batchSummary
-    // Completion is latched in the ViewModel (noteBatchCompletion), so a preview round-trip — which
-    // clears the transfer result — keeps the finished batch line. A busy/failed/cancelled transfer
-    // always shows its own status instead.
-    val showSummary = summary != null && shouldShowBatchSummary(viewModel.batchSummarySettled(), transfer)
-    val showTransfer = transfer.busy || transfer.status != WifiImageTransferStatus.Idle
-    val dismissResult = {
-        viewModel.recordBatchSummary(null)
-        viewModel.dismissTransferResult()
+    val result = viewModel.batchResult?.takeIf { !datesScreen && shouldShowBatchSummary(true, transfer) }
+    val accessibilityEnabled = rememberAccessibilityEnabled()
+    val summary = result?.takeIf {
+        accessibilityEnabled || viewModel.batchResultRemaining(it) > Duration.ZERO
+    }?.summary
+    if (result != null) {
+        LaunchedEffect(viewModel, result, accessibilityEnabled) {
+            viewModel.noteBatchResultShown(result)
+            if (!accessibilityEnabled) {
+                delay(viewModel.batchResultRemaining(result))
+                viewModel.expireBatchResult(result)
+            }
+        }
     }
-    val bottomBar = !datesScreen && (selecting || showSummary || showTransfer)
+    val showTransfer = viewModel.showsTransfer(transfer)
+    val dismissResult = viewModel::dismissTransferResult
+    val bottomBar = !datesScreen && (selecting || summary != null || showTransfer)
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val snackbar = rememberGlassSnackbarHostState()
     val backBlockedMessage = stringResource(Res.string.wifi_remote_back_busy)
@@ -434,7 +441,7 @@ internal fun WifiPhotoBrowser(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 when {
-                    showTransfer && !showSummary -> {
+                    showTransfer && summary == null -> {
                         val retryable = if (!transfer.busy) viewModel.retryableBatchDownloads(state) else emptyList()
                         GlassFloatingBar(
                             Modifier.widthIn(max = 480.dp).fillMaxWidth(),
@@ -463,8 +470,9 @@ internal fun WifiPhotoBrowser(
                             )
                         }
                     }
-                    showSummary -> GlassFloatingBar(
+                    summary != null -> GlassFloatingBar(
                         Modifier.widthIn(max = 480.dp).fillMaxWidth(),
+                        level = GlassLevel.Viewer,
                         shape = AlphaShapes.row,
                         contentPadding = PaddingValues(start = 20.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
                     ) {
@@ -476,36 +484,18 @@ internal fun WifiPhotoBrowser(
                                 summary.skippedCount, skipReasonsText(summary.skipped)
                             ),
                             style = AlphaType.Body,
-                            color = if (summary.downloaded > 0) AlphaTheme.colors.success else AlphaTheme.colors.textSecondary,
+                            color = AlphaTheme.colors.onPhoto,
                             modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
                         )
                         GlassIconButton(
                             painterResource(Res.drawable.close_24px),
                             contentDescription = stringResource(Res.string.dismiss_button),
                             onClick = dismissResult,
+                            tint = AlphaTheme.colors.onPhoto,
                         )
                     }
                 }
                 if (selecting && !transfer.busy) {
-                    // Under "ask each time" the skips depend on the format: the chooser lists them.
-                    if (policy != null && plan.skippedCount > 0) {
-                        GlassFloatingBar(
-                            Modifier.widthIn(max = 480.dp),
-                            level = GlassLevel.Viewer,
-                            shape = AlphaShapes.row,
-                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                        ) {
-                            Text(
-                                stringResource(
-                                    Res.string.wifi_remote_batch_skip_hint,
-                                    plan.skippedCount, skipReasonsText(plan.skipped),
-                                ),
-                                style = AlphaType.Caption,
-                                color = AlphaTheme.colors.onPhotoSecondary,
-                                textAlign = TextAlign.Center,
-                            )
-                        }
-                    }
                     // A plan with nothing in it stays tappable: the tap records the
                     // "downloaded 0, skipped N" result instead of doing nothing.
                     // The glass primary capsule floats on its own: no extra bar ring around it and no

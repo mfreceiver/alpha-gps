@@ -64,5 +64,6 @@ fun AndroidWifiRemoteControlScreen(
         onClose = onClose,
         onFallbackToBle = onFallbackToBle,
         onAppSettings = openAppSettings,
+        onVpnSettings = { context.openVpnSettings() },
     )
 }

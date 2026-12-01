@@ -172,6 +172,7 @@ fun WifiRemoteControlScreen(
     onClose: () -> Unit,
     onFallbackToBle: (() -> Unit)? = null,
     onAppSettings: (() -> Unit)? = null,
+    onVpnSettings: (() -> Unit)? = null,
     networkPermissionMessage: String = stringResource(Res.string.wifi_remote_permission),
     visit: WifiRemoteVisit = remember(identifier) { WifiRemoteVisit(identifier, WifiSessionPurpose.RemoteControl) },
 ) {
@@ -279,6 +280,7 @@ fun WifiRemoteControlScreen(
                 },
                 onAppSettings = onAppSettings,
                 onWifiSettings = onWifiSettings,
+                onVpnSettings = onVpnSettings,
                 fallbackActionLabel = onFallbackToBle?.let { stringResource(Res.string.remote_wifi_fallback_ble) },
                 onFallbackAction = onFallbackToBle?.let { fallback ->
                     {
@@ -318,6 +320,7 @@ fun WifiRemoteControlScreen(
                 onBack = close,
                 networkPermissionMessage = networkPermissionMessage,
                 onAppSettings = onAppSettings,
+                onVpnSettings = onVpnSettings,
             )
         }
     }
@@ -774,6 +777,7 @@ private fun RemoteConnectControls(
     onBack: () -> Unit,
     networkPermissionMessage: String,
     onAppSettings: (() -> Unit)?,
+    onVpnSettings: (() -> Unit)?,
 ) {
     val scroll = rememberScrollState()
     val scrolled by remember { derivedStateOf { scroll.value > 0 } }
@@ -814,6 +818,7 @@ private fun RemoteConnectControls(
             notice = blockedMessage,
             connectionBlocked = blockedMessage != null,
             onAppSettings = onAppSettings,
+            onVpnSettings = onVpnSettings,
         )
     }
 }

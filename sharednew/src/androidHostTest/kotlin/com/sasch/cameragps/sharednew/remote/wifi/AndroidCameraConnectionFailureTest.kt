@@ -54,6 +54,38 @@ class AndroidCameraConnectionFailureTest {
     }
 
     @Test
+    fun recognizesAndroidVpnBindingDenialThroughIOExceptionAndSecurityException() = runBlocking {
+        val direct = SocketException("Binding socket to network 112 failed: EPERM (Operation not permitted)")
+        val wrapped = IOException(
+            "Socket creation failed",
+            SecurityException("Network rejected the socket", SocketException("binding socket to network 7 failed: eperm")),
+        )
+        for (cause in listOf(direct, wrapped)) {
+            assertEquals(WifiRemoteFailure.NetworkBlockedByVpn, cameraConnectFailure(cause))
+            val reported = assertFailsWith<WifiRemoteConnectException> {
+                AndroidCameraByteConnection.open(Factory { throw cause }, "camera.invalid", 1)
+            }
+            assertEquals(WifiRemoteFailure.NetworkBlockedByVpn, reported.failure)
+        }
+    }
+
+    @Test
+    fun otherSocketFailuresKeepTheirGenericNetworkClassification() {
+        for (cause in listOf(
+            SocketException("Connection refused"),
+            SocketException("Network is unreachable"),
+            SocketTimeoutException("Connection timed out"),
+            SocketException("Binding socket to network 112 failed: EACCES"),
+            SocketException("Binding socket to network 112 failed: EPERM_OTHER"),
+            SocketException("EPERM (Operation not permitted)"),
+            IOException("Binding socket to network 112 failed: EPERM"),
+            SecurityException("Connection denied"),
+        )) {
+            assertEquals(WifiRemoteFailure.NetworkConnectionFailed, cameraConnectFailure(cause))
+        }
+    }
+
+    @Test
     fun failedConnectClosesSocketAndKeepsOriginalFailureIfCleanupAlsoFails() = runBlocking {
         val failure = IOException("Connection failed")
         var closed = false

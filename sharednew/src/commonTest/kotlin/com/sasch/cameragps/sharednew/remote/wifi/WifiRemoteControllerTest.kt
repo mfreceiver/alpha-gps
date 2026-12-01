@@ -1444,113 +1444,95 @@ class WifiRemoteControllerTest : WifiLoggingTest() {
     }
 
     @Test
-    fun batchSummarySettlesOnceCompleteAndSurvivesPreviewRoundTrips() = runTest {
+    fun successfulBatchSettlesOffscreenAndKeepsItsFirstDisplayDeadlineAcrossPreview() = runTest {
         val registry = CameraSessionRegistry()
-        val connection = pagedConnection()
+        val connection = plannerConnection()
         connection.downloadResults = Channel(Channel.UNLIMITED)
         val controller =
             WifiRemoteController(backgroundScope, registry, { _, _ -> connection }, {}, {})
-        val model = WifiRemoteViewModel("camera", controller)
+        val model = WifiRemoteViewModel("camera", controller, testScheduler.timeSource, backgroundScope)
         controller.connect("camera", "127.0.0.1")
         runCurrent()
         openFirstDay(controller)
-        model.togglePhotoSelection("photo:0")
-        model.togglePhotoSelection("photo:1")
-        // Real batch flow: record the plan's summary, then actually download it.
-        model.recordBatchSummary(WifiBatchSummary(2, emptyMap()))
-        assertFalse(model.batchSummarySettled(), "a pending batch must not show the summary yet")
-        controller.downloadPhotos("camera", listOf(WifiPhotoDownload(0), WifiPhotoDownload(2)))
-        runCurrent()
-        assertFalse(model.batchSummarySettled(), "an in-flight batch must not show the summary")
-        repeat(2) {
-            connection.downloadResults!!.send(WifiImageTransferState(WifiImageTransferStatus.Saved))
-            runCurrent()
+        listOf("jr", "h", "big").forEach(model::togglePhotoSelection)
+        model.requestBatchDownload(WifiFormatPolicy.JpegOnly, registry.get("camera")!!.wifiRemote) {
+            controller.downloadPhotos("camera", it)
         }
-        val transfer = registry.get("camera")!!.wifiRemote.imageTransfer
-        assertEquals(WifiImageTransferStatus.Saved, transfer.status)
-        assertTrue(model.batchSummarySettled(), "a finished batch must be settled")
-        // Preview round-trip: the viewer clears the transfer result, but the VM keeps the
-        // settled state and the selection.
-        model.previewPhoto("photo:0")
-        assertEquals(0, model.viewedPhotoIndex)
-        assertTrue(model.batchSummarySettled(), "opening the viewer must keep the settled summary")
+        runCurrent()
+        assertFalse(model.batchSummarySettled())
+        assertEquals(setOf("jr", "h", "big"), model.selectedPhotoIds)
+
+        connection.downloadResults!!.send(WifiImageTransferState(WifiImageTransferStatus.Saved))
+        runCurrent()
+        val state = registry.get("camera")!!.wifiRemote
+        assertEquals(WifiImageTransferStatus.Saved, state.imageTransfer.status)
+        assertTrue(model.selectedPhotoIds.isEmpty(), "downloaded and skipped captures leave the selection")
+        val result = checkNotNull(model.batchResult)
+        assertEquals(WifiBatchSummary(1, mapOf(WifiSkipReason.NoJpeg to 1, WifiSkipReason.TooLarge to 1)), result.summary)
+
+        advanceTimeBy(9_000)
+        assertEquals(5.seconds, model.batchResultRemaining(result), "the clock starts on first display")
+        model.noteBatchResultShown(result)
+        advanceTimeBy(2_000)
+        model.previewPhoto("jr")
+        assertNotNull(model.viewedPhotoIndex)
         model.closePhoto()
         assertNull(model.viewedPhotoIndex)
-        assertTrue(model.batchSummarySettled(), "returning to the grid must keep the settled summary")
-        assertEquals(
-            listOf("photo:0", "photo:1"), model.selectedPhotoIds.toList(),
-            "a preview round-trip must not touch the selection"
-        )
+        assertTrue(model.batchResult === result)
+        model.noteBatchResultShown(result)
+        assertEquals(3.seconds, model.batchResultRemaining(result))
+
+        model.previewPhoto("jr")
+        advanceTimeBy(3_001)
+        model.closePhoto()
+        assertTrue(model.batchResultRemaining(result) < 0.seconds)
+        model.expireBatchResult(result)
+        assertNull(model.batchResult)
+        assertFalse(model.showsTransfer(state.imageTransfer), "the generic Saved line cannot replace an expired summary")
         controller.closeAndJoin()
     }
 
     @Test
-    fun batchSummarySettlementResetsForNewBatchesFailuresAndSelectionChanges() = runTest {
+    fun failedAndCancelledBatchesKeepTheirSelectionUntilRetrySucceeds() = runTest {
         val registry = CameraSessionRegistry()
-        val connection = pagedConnection()
+        val connection = plannerConnection()
         connection.downloadResults = Channel(Channel.UNLIMITED)
         val controller =
             WifiRemoteController(backgroundScope, registry, { _, _ -> connection }, {}, {})
-        val model = WifiRemoteViewModel("camera", controller)
+        val model = WifiRemoteViewModel("camera", controller, testScheduler.timeSource, backgroundScope)
+        fun state() = registry.get("camera")!!.wifiRemote
+        val download: (List<WifiPhotoDownload>) -> Unit = { controller.downloadPhotos("camera", it) }
         controller.connect("camera", "127.0.0.1")
         runCurrent()
         openFirstDay(controller)
-        // Batch A (one file) runs to completion and latches.
-        model.togglePhotoSelection("photo:0")
-        model.recordBatchSummary(WifiBatchSummary(1, emptyMap()))
-        controller.downloadPhotos("camera", listOf(WifiPhotoDownload(0)))
+        model.togglePhotoSelection("h")
+        model.togglePhotoSelection("jr")
+        model.requestBatchDownload(WifiFormatPolicy.Original, state(), download)
         runCurrent()
         connection.downloadResults!!.send(WifiImageTransferState(WifiImageTransferStatus.Saved))
-        runCurrent()
-        assertTrue(model.batchSummarySettled(), "the finished batch must be settled")
-        // Preview round-trip: the transfer result is cleared back to Idle, the latch stays.
-        model.previewPhoto("photo:0")
-        model.closePhoto()
-        assertEquals(
-            WifiImageTransferStatus.Idle,
-            registry.get("camera")!!.wifiRemote.imageTransfer.status,
-            "the preview round-trip must clear the transfer result",
-        )
-        assertTrue(model.batchSummarySettled(), "the latch must survive the preview round-trip")
-        // Batch B: equal value, different instance — recording it must reset the settled state.
-        model.togglePhotoSelection("photo:1")
-        model.recordBatchSummary(WifiBatchSummary(1, emptyMap()))
-        assertFalse(model.batchSummarySettled(), "a new batch must reset the settled state")
-        controller.downloadPhotos("camera", listOf(WifiPhotoDownload(2)))
-        runCurrent()
-        assertFalse(model.batchSummarySettled(), "an in-flight batch must not settle")
         connection.downloadResults!!.send(WifiImageTransferState(WifiImageTransferStatus.Failed))
         runCurrent()
-        assertFalse(model.batchSummarySettled(), "a failed batch must not settle")
-        controller.downloadPhotos("camera", listOf(WifiPhotoDownload(2)))
+        assertEquals(WifiImageTransferStatus.Failed, state().imageTransfer.status)
+        assertNull(model.batchResult)
+        model.pruneHiddenSelection(onlyUnsaved = true, saved = state().photoBrowser.savedDownloads)
+        assertEquals(setOf("h", "jr"), model.selectedPhotoIds, "a partial save must preserve the batch selection")
+
+        model.togglePhotoSelection("big")
+        model.retryFailedBatchDownloads(state(), download)
         runCurrent()
-        assertFalse(model.batchSummarySettled(), "a retried batch must not settle while in flight")
-        connection.downloadResults!!.send(WifiImageTransferState(WifiImageTransferStatus.Cancelled))
+        controller.cancelPhotoOperation("camera")
         runCurrent()
-        assertFalse(model.batchSummarySettled(), "a cancelled batch must not settle")
-        // Batch C truly succeeds: another preview round-trip must latch the NEW summary —
-        // impossible if recording it never cleared the old settled instance.
-        model.togglePhotoSelection("photo:2")
-        model.recordBatchSummary(WifiBatchSummary(1, emptyMap()))
-        controller.downloadPhotos("camera", listOf(WifiPhotoDownload(4)))
+        assertEquals(WifiImageTransferStatus.Cancelled, state().imageTransfer.status)
+        assertNull(model.batchResult)
+        assertEquals(setOf("h", "jr", "big"), model.selectedPhotoIds)
+
+        model.retryFailedBatchDownloads(state(), download)
         runCurrent()
-        connection.downloadResults!!.send(WifiImageTransferState(WifiImageTransferStatus.Saved))
+        repeat(2) { connection.downloadResults!!.send(WifiImageTransferState(WifiImageTransferStatus.Saved)) }
         runCurrent()
-        assertTrue(model.batchSummarySettled(), "the finished retry must settle again")
-        model.previewPhoto("photo:2")
-        model.closePhoto()
-        assertEquals(
-            WifiImageTransferStatus.Idle,
-            registry.get("camera")!!.wifiRemote.imageTransfer.status,
-        )
-        assertTrue(
-            model.batchSummarySettled(),
-            "a settled new batch must survive a preview round-trip (old latch must not block re-latching)",
-        )
-        // Changing the selection clears the summary entirely.
-        model.togglePhotoSelection("photo:3")
-        assertNull(model.batchSummary)
-        assertFalse(model.batchSummarySettled())
+        assertEquals(WifiImageTransferStatus.Saved, state().imageTransfer.status)
+        assertEquals(setOf("big"), model.selectedPhotoIds, "a selection made after submission survives the retry")
+        assertEquals(WifiBatchSummary(2, emptyMap()), model.batchResult?.summary)
         controller.closeAndJoin()
     }
 
@@ -1561,14 +1543,15 @@ class WifiRemoteControllerTest : WifiLoggingTest() {
         connection.downloadResults = Channel(Channel.UNLIMITED)
         val controller =
             WifiRemoteController(backgroundScope, registry, { _, _ -> connection }, {}, {})
-        val model = WifiRemoteViewModel("camera", controller)
+        val model = WifiRemoteViewModel("camera", controller, testScheduler.timeSource, backgroundScope)
         controller.connect("camera", "127.0.0.1")
         runCurrent()
         openFirstDay(controller)
         // A one-file batch for photo:0 fails.
         model.togglePhotoSelection("photo:0")
-        model.recordBatchSummary(WifiBatchSummary(1, emptyMap()))
-        controller.downloadPhotos("camera", listOf(WifiPhotoDownload(0)))
+        model.requestBatchDownload(WifiFormatPolicy.JpegOnly, registry.get("camera")!!.wifiRemote) {
+            controller.downloadPhotos("camera", it)
+        }
         runCurrent()
         connection.downloadResults!!.send(WifiImageTransferState(WifiImageTransferStatus.Failed))
         runCurrent()
@@ -1600,14 +1583,15 @@ class WifiRemoteControllerTest : WifiLoggingTest() {
         connection.downloadResults = Channel(Channel.UNLIMITED)
         val controller =
             WifiRemoteController(backgroundScope, registry, { _, _ -> connection }, {}, {})
-        val model = WifiRemoteViewModel("camera", controller)
+        val model = WifiRemoteViewModel("camera", controller, testScheduler.timeSource, backgroundScope)
         controller.connect("camera", "127.0.0.1")
         runCurrent()
         openFirstDay(controller)
         // Batch A completes and latches.
         model.togglePhotoSelection("photo:0")
-        model.recordBatchSummary(WifiBatchSummary(1, emptyMap()))
-        controller.downloadPhotos("camera", listOf(WifiPhotoDownload(0)))
+        model.requestBatchDownload(WifiFormatPolicy.JpegOnly, registry.get("camera")!!.wifiRemote) {
+            controller.downloadPhotos("camera", it)
+        }
         runCurrent()
         connection.downloadResults!!.send(WifiImageTransferState(WifiImageTransferStatus.Saved))
         runCurrent()
@@ -1632,7 +1616,7 @@ class WifiRemoteControllerTest : WifiLoggingTest() {
         connection.downloadResults = Channel(Channel.UNLIMITED)
         val controller =
             WifiRemoteController(backgroundScope, registry, { _, _ -> connection }, {}, {})
-        val model = WifiRemoteViewModel("camera", controller)
+        val model = WifiRemoteViewModel("camera", controller, testScheduler.timeSource, backgroundScope)
         controller.connect("camera", "127.0.0.1")
         runCurrent()
         openFirstDay(controller)
@@ -1656,7 +1640,9 @@ class WifiRemoteControllerTest : WifiLoggingTest() {
         runCurrent()
         assertEquals(WifiImageTransferStatus.Idle, state().imageTransfer.status)
         assertTrue(model.batchSummarySettled(), "batch A is latched across the preview")
-        // Original batch B, same selection: only the RAW files are still missing.
+        // Reselect the same captures for Original batch B: only the RAW files are still missing.
+        model.togglePhotoSelection("photo:0")
+        model.togglePhotoSelection("photo:1")
         val summaryB = model.batchPlan(WifiFormatPolicy.Original, state()).toSummary()
         var submitted: List<WifiPhotoDownload>? = null
         model.requestBatchDownload(WifiFormatPolicy.Original, state()) { downloads ->
@@ -1686,7 +1672,7 @@ class WifiRemoteControllerTest : WifiLoggingTest() {
         connection.downloadResults = Channel(Channel.UNLIMITED)
         val controller =
             WifiRemoteController(backgroundScope, registry, { _, _ -> connection }, {}, {})
-        val model = WifiRemoteViewModel("camera", controller)
+        val model = WifiRemoteViewModel("camera", controller, testScheduler.timeSource, backgroundScope)
         controller.connect("camera", "127.0.0.1")
         runCurrent()
         openFirstDay(controller)
@@ -3222,7 +3208,7 @@ class WifiRemoteControllerTest : WifiLoggingTest() {
         val registry = CameraSessionRegistry()
         val controller =
             WifiRemoteController(backgroundScope, registry, { _, _ -> pagedConnection() }, {}, {})
-        val model = WifiRemoteViewModel("camera", controller)
+        val model = WifiRemoteViewModel("camera", controller, testScheduler.timeSource, backgroundScope)
         controller.connect("camera", "127.0.0.1")
         runCurrent()
         openFirstDay(controller)
@@ -3236,7 +3222,7 @@ class WifiRemoteControllerTest : WifiLoggingTest() {
         // One JPG per capture, never the RAW companions.
         assertEquals(listOf(listOf(WifiPhotoDownload(0), WifiPhotoDownload(2))), started)
         assertEquals(2, model.batchSummary?.downloaded)
-        // The selection survives so the result line can be shown over it.
+        // The selection remains until the submitted download succeeds.
         assertEquals(setOf("photo:0", "photo:1"), model.selectedPhotoIds)
         controller.closeAndJoin()
     }
@@ -3246,7 +3232,7 @@ class WifiRemoteControllerTest : WifiLoggingTest() {
         val registry = CameraSessionRegistry()
         val controller =
             WifiRemoteController(backgroundScope, registry, { _, _ -> pagedConnection() }, {}, {})
-        val model = WifiRemoteViewModel("camera", controller)
+        val model = WifiRemoteViewModel("camera", controller, testScheduler.timeSource, backgroundScope)
         controller.connect("camera", "127.0.0.1")
         runCurrent()
         openFirstDay(controller)
@@ -3272,7 +3258,7 @@ class WifiRemoteControllerTest : WifiLoggingTest() {
         val registry = CameraSessionRegistry()
         val controller =
             WifiRemoteController(backgroundScope, registry, { _, _ -> pagedConnection() }, {}, {})
-        val model = WifiRemoteViewModel("camera", controller)
+        val model = WifiRemoteViewModel("camera", controller, testScheduler.timeSource, backgroundScope)
         controller.connect("camera", "127.0.0.1")
         runCurrent()
         openFirstDay(controller)
@@ -4002,7 +3988,7 @@ class WifiRemoteControllerTest : WifiLoggingTest() {
     fun jpegOnlyBatchOfOnlyHeifIsASettledNoOpSummaryAndNeverStartsADownload() = runTest {
         val registry = CameraSessionRegistry()
         val controller = WifiRemoteController(backgroundScope, registry, { _, _ -> plannerConnection() }, {}, {})
-        val model = WifiRemoteViewModel("camera", controller)
+        val model = WifiRemoteViewModel("camera", controller, testScheduler.timeSource, backgroundScope)
         controller.connect("camera", "127.0.0.1")
         runCurrent()
         openFirstDay(controller)
@@ -4015,6 +4001,7 @@ class WifiRemoteControllerTest : WifiLoggingTest() {
         assertTrue(started.isEmpty(), "no empty download is submitted, no transcode fallback")
         assertEquals(WifiBatchSummary(0, mapOf(WifiSkipReason.NoJpeg to 1)), model.batchSummary)
         assertTrue(model.batchSummarySettled(), "a local no-op result is settled on its own")
+        assertTrue(model.selectedPhotoIds.isEmpty(), "a skipped-only batch exits selection mode")
         assertEquals(WifiImageTransferStatus.Idle, registry.get("camera")!!.wifiRemote.imageTransfer.status)
         controller.closeAndJoin()
     }
@@ -4034,7 +4021,7 @@ class WifiRemoteControllerTest : WifiLoggingTest() {
         )
         val controller =
             WifiRemoteController(backgroundScope, registry, { _, _ -> connection }, {}, {})
-        val model = WifiRemoteViewModel("camera", controller)
+        val model = WifiRemoteViewModel("camera", controller, testScheduler.timeSource, backgroundScope)
         controller.connect("camera", "127.0.0.1")
         runCurrent()
         openFirstDay(controller)
@@ -4060,7 +4047,7 @@ class WifiRemoteControllerTest : WifiLoggingTest() {
     fun originalBatchWithNothingLeftIsALocalSummaryAndStartsNothing() = runTest {
         val registry = CameraSessionRegistry()
         val controller = WifiRemoteController(backgroundScope, registry, { _, _ -> plannerConnection() }, {}, {})
-        val model = WifiRemoteViewModel("camera", controller)
+        val model = WifiRemoteViewModel("camera", controller, testScheduler.timeSource, backgroundScope)
         controller.connect("camera", "127.0.0.1")
         runCurrent()
         openFirstDay(controller)
@@ -4101,7 +4088,7 @@ class WifiRemoteControllerTest : WifiLoggingTest() {
     fun rawOnlyBatchFetchesOnlyRawsAndCountsPhotosWithoutRawAsSkipped() = runTest {
         val registry = CameraSessionRegistry()
         val controller = WifiRemoteController(backgroundScope, registry, { _, _ -> plannerConnection() }, {}, {})
-        val model = WifiRemoteViewModel("camera", controller)
+        val model = WifiRemoteViewModel("camera", controller, testScheduler.timeSource, backgroundScope)
         controller.connect("camera", "127.0.0.1")
         runCurrent()
         openFirstDay(controller)
@@ -4120,7 +4107,7 @@ class WifiRemoteControllerTest : WifiLoggingTest() {
     fun rawOnlyBatchWithoutAnyRawIsASettledNoOpSummary() = runTest {
         val registry = CameraSessionRegistry()
         val controller = WifiRemoteController(backgroundScope, registry, { _, _ -> plannerConnection() }, {}, {})
-        val model = WifiRemoteViewModel("camera", controller)
+        val model = WifiRemoteViewModel("camera", controller, testScheduler.timeSource, backgroundScope)
         controller.connect("camera", "127.0.0.1")
         runCurrent()
         openFirstDay(controller)
@@ -4139,7 +4126,7 @@ class WifiRemoteControllerTest : WifiLoggingTest() {
     fun askBatchChoicesPlanEachFormatOverTheSelectionAndThePickRunsLikeAFixedSetting() = runTest {
         val registry = CameraSessionRegistry()
         val controller = WifiRemoteController(backgroundScope, registry, { _, _ -> plannerConnection() }, {}, {})
-        val model = WifiRemoteViewModel("camera", controller)
+        val model = WifiRemoteViewModel("camera", controller, testScheduler.timeSource, backgroundScope)
         controller.connect("camera", "127.0.0.1")
         runCurrent()
         openFirstDay(controller)
@@ -4187,7 +4174,7 @@ class WifiRemoteControllerTest : WifiLoggingTest() {
     fun retryableBatchDownloadsAreScopedToCurrentSessionAndCatalogGeneration() = runTest {
         val registry = CameraSessionRegistry()
         val controller = WifiRemoteController(backgroundScope, registry, { _, _ -> plannerConnection() }, {}, {})
-        val model = WifiRemoteViewModel("camera", controller)
+        val model = WifiRemoteViewModel("camera", controller, testScheduler.timeSource, backgroundScope)
         controller.connect("camera", "127.0.0.1")
         runCurrent()
         openFirstDay(controller)

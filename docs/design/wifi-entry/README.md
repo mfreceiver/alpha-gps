@@ -1,6 +1,6 @@
 # Wi-Fi 入口与用途会话实现决定
 
-适用基线为 v0.8.0（`ae0b4d6`）及 2026-12-01 工作区补丁。行号以该工作区为准。Android 页面位于 app 的 `ui/device`，共享状态机位于 sharednew 的 `remote/wifi`，共享页面位于 `ui/device`、`ui/remote`。本决定补充[设备页入口架构](../../wifi-architecture.md#entering-wi-fi-from-the-device-page)及[遥控拍摄设计](../remote-control/README.md)。第 6 节逐项标出尚需实现的部分。
+适用基线为 v0.8.0（`ae0b4d6`），并记录截至 v0.8.3 候选版的相关变更。Android 页面位于 app 的 `ui/device`，共享状态机位于 sharednew 的 `remote/wifi`，共享页面位于 `ui/device`、`ui/remote`。本决定补充[设备页入口架构](../../wifi-architecture.md#entering-wi-fi-from-the-device-page)及[遥控拍摄设计](../remote-control/README.md)。第 6 节逐项标出尚需实现的部分。
 
 ## 1. 两个现场问题及成功判据
 
@@ -29,6 +29,7 @@
 | 手机 Wi-Fi 关 / 系统位置关 / 预检抛错 | 分别提示打开 Wi-Fi（有设置入口）、开启系统位置、连接检查失败。已知异常保留类型，未知映射 ProtocolError。恢复后显式重试，预检失败前后 BLE 遥控接管次数均为零。见 `WifiRemoteController.kt:364,531`、`WifiConnectionOverlay.kt:121`。 |
 | 权限拒绝 / 结果缺项 | NetworkPermissionDenied，说明所需权限，提供应用设置；返回后再试。有同机运行会话时用本页提示，禁止用入口失败覆盖原状态。见 `WifiEntry.kt:63,86`、`WifiRemoteController.kt:1517`、`WifiBrowserModel.kt:104`。 |
 | 授权中真正退后台 / 后台请求开始 | Failed(EntryInterrupted) 是本次入口已结束的原因；提示「连接已中断。请回到此页后重试」。应用无连接副作用，迟到授权只消费结果。普通已连接会话随后台策略结束，经正常 Closing/Idle。见 `WifiEntry.kt:79,91`、`WifiRemoteController.kt:250,462,513`。 |
+| Android 绑定相机网络被拒（EPERM） | 遥控与传输照片的 PTP 套接字共用 `NetworkBlockedByVpn` 分类。失败卡提示关闭 VPN 或允许 AlphaGPS 绕过，「打开 VPN 设置」请求打开系统 VPN 页面。两种用途都保留卡片直至用户离开，点卡片外可返回。见 `AndroidPtpIpConnection.kt`、`WifiConnectionOverlay.kt`。 |
 | 加网拒绝、相机不可达或 PTP 拒绝 | 按具体 failure 提示检查机身 Wi-Fi、批准请求或关闭其他控制端；浏览失败留在原页直到用户离开；遥控普通失败可定时退到连接控件，有设置动作或无障碍需要时保留操作机会，也可退回 BLE 快门。见 `WifiConnectionOverlay.kt:121,174`、`WifiRemoteControlScreen.kt:260`。 |
 
 **旋转、进程重建与销毁**。路由和「本次进入已尝试」属于可保存 UI；host、pending、interrupted 可描述授权请求，回调闭包、网络句柄、控制权和 BLE 等待协程仅在内存。配置变更跳过停页清理，同进程重绑 Activity Result，只消费同一次结果。进程死亡后可恢复页面，但旧操作应显示已中断，用户再点后才开新网络。目前 saveable 字段不能证明进程连续性；切换确认也可能在旋转后消失。具体补齐见第 6 节。参见 `AndroidWifiRemoteScreen.kt:34`、`WifiEntry.kt:59,91,97`、`WifiRemoteControlScreen.kt:185`。
@@ -60,6 +61,8 @@
 
 **0xd312 的实机裁决**。同手机、相机、固件、起始机身状态及网络条件，对比仅差历史 0xd312 启用/释放序列的两个本地构建。拍摄态、回看态、结束照片传输后各独立重复；每次移动镜头、持续至少 60 秒、拍一张，检查先后帧、机身回看开关、PTP 是否保持及退出后机身是否可正常操作。若去掉后正常，保留；若两组都显示回看但机身退出回看后恢复，保留提示并记录机身限制。仅当无 0xd312 的版本在原可用机型上可重复丢失取景或控制，恢复序列能在同条件消除且排除 HTTP/加网差异时，回退该项并保留其它入口修复。无法归因则保留未决，不能以“首帧通过”签核。参见 `SonyLiveViewStream.kt:73,97`、`SonyLiveViewStreamTest.kt:123,137,148`。
 
+**照片批次结果**。ViewModel 观察会话状态。批次保存成功时，从选择里移除本次提交的整份快照，包括计划跳过的照片。失败或取消保留选择，重试成功后移除原快照。被全部跳过的批次在本地结算为「已下载 0 个」并清除对应选择。选择为空时顶栏恢复日期，底部只显示结果行。网格移除了独立的跳过胶囊，跳过数量及原因随结果显示。「每次询问」的格式选项仍显示各自计划。结果行首次出现后显示 5 秒，可点 ✕ 提前关闭。读屏开启时保留结果，预览往返沿用同一计时起点。见 `WifiRemoteScreen.kt`、`WifiPhotoBrowser.kt`。
+
 ## 5. 验证矩阵
 
 | 层与基线 | 对应增量及判定 |
@@ -69,7 +72,8 @@
 | 流与协议单测 `WifiRemotePurposeAndLiveViewTest.kt:165,217,249`、`SonyLiveViewStreamTest.kt:123`、`CameraHttpTransportTest.kt:39` | 保留换用途、重开仅 HTTP、阻塞释放和 0xd313 顺序；分别截断定长 body、chunk 和 CRLF，检查分类，断言流失败时 PTP open 次数不变。用假时钟区分首帧前超时、2 秒停帧后恢复、手动重试期间 Back；快门事件不重放。 |
 | Compose `WifiConnectionOverlayComposeTest.kt:61,78`、`RemoteLiveViewComposeTest.kt:127,143` | 保留浏览失败常驻和暂停时可拍；补其它用途 Failed 不显示、占用解除后显式重试、切换弹层恢复且取消不抢占、流正常时更多设置仍可找到回看指引。 |
 | Android `PhotoTransferRouteTest.kt:17`、`WifiEntry.kt:79` | 已有固定栈开/关测试只验证 NavEntry。补 Activity 重建、缺失关联再出现、权限请求中旋转后重复结果、真实 STOP 后迟到批准、以新进程身份恢复 pending。断言路由开一次、launcher 与网络 start 各自准确计数；恢复失效请求可再次点击，不能卡在 busy。 |
-| 实机 P1 | 见第 7 节。模拟器的授权/导航测试无法判定机身输出的内容、固件兼容性或真实 Wi-Fi 切网行为。 |
+| 批次与 VPN 回归 | Host 测试覆盖选择快照、预览往返计时、读屏、EPERM 分类和两种用途的失败卡。 |
+| 实机诊断 | 可按第 4 节复测。主机测试无法判定机身输出内容、固件兼容性或真实 Wi-Fi 切网行为。 |
 
 ## 6. 与工作区的差异及实施顺序
 
@@ -88,18 +92,12 @@
 
 ## 7. 发布门槛与对外口径
 
-**实机 P1 是发布前应完成的验证，但用户已明确按“astra 设计 → sol 开发 → neon 审阅通过后发版”执行**；neon 复审通过后以 v0.8.2 作为候选修复版发布（v0.8.1 只在主仓库发布，GitHub 因指纹扫描未发布，故统一改为 0.8.2），P1 结果决定是否需要后续修复版。在报告问题的相机登记手机系统、构建、机型、固件、初始模式与本地时间，记录以下结果。无法取得相机或无法区分回看画面时，保留 P1。参见 `docs/todo.md:13`、`docs/wifi-architecture.md:576`。
-
-- BLE 已就绪从详情点照片、快速双击、返回再进、暂失关联后恢复，各次可追到唯一目标页或操作提示；授权时旋转、切后台后批准、回前台再点，确认无后台 start。
-- 拍摄态、回看态、照片传输刚结束三种起点分别遥控至少 60 秒。移动镜头并拍一张，记录退出机身回看前后是否有运动、首帧尺寸与时间、是否再现约 13 秒截断；出现时记录 HTTP 分型、PTP 状态及第二次打开来源。显式重试后验证运动与快门可用，断开后机身恢复。需要判断 0xd312 回归时执行第 4 节单变量对照。
-- 下载中尝试切遥控；Home 与回前台、划卡和根 Back 分别验证下载保留与取消、BLE/GPS 连续。清理过程中立即再进同机，两用途均不可误关新会话。依据 `WifiRemoteController.kt:270,440`、`AppExitGate.kt:121`。
-
-候选构建须执行以下命令并全绿。编译 androidTest 后，另在支持的设备上实际运行入口/重建用例；四项 Gradle 任务本身不执行仪器测试。任务提供的基线结果为共享/应用 1083+158、样式违规 0，Android 15 模拟器原导航用例 1/1。这些是基线记录，不能替代候选验证。见 `AGENTS.md` 的构建与发版约定、`PhotoTransferRouteTest.kt:17`。
+实机复测不再是发布条件（用户于 2026-12-02 决定）。候选版门槛为以下四个 Gradle 任务、UI 样式守卫和 `git diff --check` 全部通过。仪器测试纳入编译。
 
 ```sh
-./gradlew --no-daemon :sharednew:testAndroidHostTest :app:testDebugUnitTest :app:assembleDebug :app:compileDebugAndroidTestKotlin
-scripts/ui_style_guard.sh
+./gradlew --no-daemon --max-workers=2 :sharednew:testAndroidHostTest :app:testDebugUnitTest :app:assembleDebug :app:compileDebugAndroidTestKotlin
+./scripts/ui_style_guard.sh
 git diff --check
 ```
 
-**已定为 v0.8.2**。用户可感知的是已连接时照片入口立即响应、失败原因可操作、回看有机身操作指引、取景重试不与旧流争抢控制。验证完成后按实测机型描述恢复情况，不承诺所有机型可自动退出回看。若以后加入经过能力验证的机身模式切换或新的遥控操作，再作为 v0.9.0 的独立功能评审。当前 code=29，实际发版须按上一 tag 递增并单独确认。见 `gradle.properties:27`、`SonyLiveViewStream.kt:73`、`WifiRemoteController.kt:1687`。
+v0.8.2 已于 2026-12-01 发布，包含照片入口响应、机身回看指引与取景重试修复。v0.8.3 候选版收敛照片批次结果界面，并在遥控与照片传输中提示 VPN 拦截和对应的设置操作。

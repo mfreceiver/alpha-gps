@@ -102,6 +102,74 @@ class WifiConnectionOverlayComposeTest {
     }
 
     @Test
+    fun vpnFailureWaitsEvenWithoutASettingsActionAndAllowsBackgroundDismissal() {
+        frame = WifiConnectionFrame.Failed(WifiRemoteFailure.NetworkBlockedByVpn)
+        show()
+        compose.mainClock.advanceTimeBy(20_000)
+        compose.onNodeWithText("The phone’s VPN blocked access to the camera").assertExists()
+        compose.onNodeWithText("Turn the VPN off, or let this app bypass it in the VPN app, then try again.")
+            .assertExists()
+        compose.onNodeWithText("Open VPN settings").assertDoesNotExist()
+        compose.onNodeWithText("Tap outside the card to return.").assertExists()
+        compose.runOnIdle { assertEquals(0, dismissed) }
+        compose.onRoot().performTouchInput { click(Offset(4f, 4f)) }
+        compose.runOnIdle { assertEquals(1, dismissed) }
+    }
+
+    @Test
+    fun browseVpnFailureShowsSettingsActionAndWaitsForTheUser() {
+        val registry = CameraSessionRegistry().apply {
+            upsert("CAMERA") {
+                it.copy(wifiRemote = WifiRemoteState(
+                    phase = WifiRemotePhase.Failed,
+                    failure = WifiRemoteFailure.NetworkBlockedByVpn,
+                    purpose = WifiSessionPurpose.Browse,
+                ))
+            }
+        }
+        val controller = WifiRemoteController(
+            CoroutineScope(EmptyCoroutineContext), registry,
+            connector = { _, _ -> error("Unexpected connection") },
+            claimControls = {}, releaseControls = {},
+            automaticConnector = object : WifiAutomaticConnector {
+                override val phonePreconditions = null
+                override suspend fun open(
+                    identifier: String,
+                    scope: CoroutineScope,
+                    onPhase: (WifiRemotePhase) -> Unit,
+                ) = error("Unexpected connection")
+            },
+        )
+        val model = WifiRemoteViewModel("camera", controller)
+        var vpnSettingsOpened = 0
+        compose.setContent {
+            CameraGpsTheme {
+                WifiRemoteScreen(
+                    model,
+                    onConnect = { error("Unexpected start") },
+                    onWifiSettings = {},
+                    onClose = { dismissed++ },
+                    isExperimentalNoticeAcknowledged = { true },
+                    onAcknowledgeExperimentalNotice = {},
+                    onVpnSettings = { vpnSettingsOpened++ },
+                )
+            }
+        }
+        compose.mainClock.advanceTimeBy(20_000)
+        compose.onNodeWithText("The phone’s VPN blocked access to the camera").assertExists()
+        compose.onNodeWithText("Turn the VPN off, or let this app bypass it in the VPN app, then try again.")
+            .assertExists()
+        compose.onNodeWithText("Tap outside the card to return.").assertExists()
+        compose.onNodeWithText("Use Bluetooth shutter instead").assertDoesNotExist()
+        compose.onNodeWithText("Return").assertDoesNotExist()
+        compose.onNodeWithText("Open VPN settings").performClick()
+        compose.runOnIdle {
+            assertEquals(1, vpnSettingsOpened)
+            assertEquals(0, dismissed)
+        }
+    }
+
+    @Test
     fun remoteFailureDoesNotAppearInTheBrowseConnectionOverlay() {
         val registry = CameraSessionRegistry().apply {
             upsert("CAMERA") {

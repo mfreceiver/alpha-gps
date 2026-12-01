@@ -51,6 +51,7 @@ enum class WifiRemoteFailure {
     NetworkPermissionDenied,
     EntryInterrupted,
     NetworkConnectionFailed,
+    NetworkBlockedByVpn,
     NetworkLost,
     AnotherController,
     ProtocolError,

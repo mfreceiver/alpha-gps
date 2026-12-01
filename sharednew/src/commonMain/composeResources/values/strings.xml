@@ -362,6 +362,9 @@
     <string name="wifi_remote_join_failed">Your phone could not join camera Wi-Fi or the request was declined. Retry and approve the connection, or use manual connection.</string>
     <string name="wifi_remote_address_failed">Connected to Wi-Fi but could not find the camera address. Use manual connection with the camera IP.</string>
     <string name="wifi_remote_wifi_disabled">Turn on phone Wi-Fi, then try again.</string>
+    <string name="wifi_remote_vpn_blocked">The phone’s VPN blocked access to the camera</string>
+    <string name="wifi_remote_vpn_hint">Turn the VPN off, or let this app bypass it in the VPN app, then try again.</string>
+    <string name="wifi_remote_vpn_settings">Open VPN settings</string>
     <string name="wifi_remote_location_required">This Android version requires phone Location to be turned on for automatic Wi-Fi joining.</string>
     <string name="wifi_remote_browse">Browse camera photos</string>
     <string name="wifi_remote_browser_title">Camera photos</string>

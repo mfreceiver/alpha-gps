@@ -114,6 +114,7 @@ internal class PtpIpSessionOpener(
             throw cancelled
         } catch (failure: WifiRemoteConnectException) {
             log.w { "Wi-Fi PTP connection failed: ${failure.failure}; cause=${failure.cause}" }
+            log.i { "Wi-Fi PTP connection category: vpnBlocked=${failure.failure == WifiRemoteFailure.NetworkBlockedByVpn}" }
             throw failure
         } catch (failure: Exception) {
             log.w { "Wi-Fi PTP handshake failed: ${failure.message}" }
