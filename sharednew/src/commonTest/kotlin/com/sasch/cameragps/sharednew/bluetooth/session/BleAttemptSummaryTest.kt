@@ -420,6 +420,38 @@ class BleAttemptSummaryTest {
     }
 
     @Test
+    fun delayedAuthRetryCannotStartWorkInAReconnectedGeneration() = runTest {
+        val f = Fixture(backgroundScope, testScheduler, pairingPolicy =
+            PairingRetryPolicy(firstRetryDelayMs = 0, retryDelayMs = 3_000))
+        val t = f.transport
+        t.hold("A", DD31)
+        f.connect("A")
+        runCurrent()
+        repeat(2) {
+            t.answerWrite("A", DD31, BleOperationStatus.AuthError)
+            runCurrent()
+        }
+        assertEquals(2, f.session("A").pairingRetryCount)
+        t.emit(BleTransportEvent.Disconnected("A", null))
+        runCurrent()
+        t.release("A", DD31)
+        f.connect("A")
+        runCurrent()
+        assertTrue(f.session("A").isLocationReady)
+        val writes = t.writes.toList()
+        assertEquals(listOf("cancelled", "ready"), f.summaries().map { fields(it)["end"] })
+        val ready = fields(f.summaries().last())
+        assertEquals("2", ready["gen"])
+        assertEquals("0", ready["retries"])
+
+        advanceTimeBy(3_001)
+        runCurrent()
+        assertEquals(writes, t.writes)
+        assertEquals(2, f.summaries().size)
+        assertTrue(f.session("A").isLocationReady)
+    }
+
+    @Test
     fun theLateTimeoutOfAReplacedRoundStaysWithThatRound() = runTest {
         val f = Fixture(backgroundScope, testScheduler)
         val t = f.transport
@@ -807,6 +839,7 @@ class BleAttemptSummaryTest {
     private class Fixture(
         scope: CoroutineScope,
         scheduler: TestCoroutineScheduler,
+        pairingPolicy: PairingRetryPolicy = PairingRetryPolicy(),
         sink: ((String) -> Unit)? = null,
     ) {
         val lines = mutableListOf<String>()
@@ -817,6 +850,7 @@ class BleAttemptSummaryTest {
             locationSource = source,
             deviceDao = FakeDao(),
             scope = scope,
+            pairingPolicy = pairingPolicy,
             attemptNowMs = { scheduler.currentTime },
             attemptSink = sink ?: { line -> lines += line },
         ).also { it.start() }

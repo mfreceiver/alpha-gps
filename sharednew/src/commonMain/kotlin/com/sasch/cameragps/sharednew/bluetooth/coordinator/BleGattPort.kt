@@ -1,5 +1,6 @@
 package com.sasch.cameragps.sharednew.bluetooth.coordinator
 
+import com.sasch.cameragps.sharednew.bluetooth.SonyBluetoothConstants
 import com.sasch.cameragps.sharednew.bluetooth.session.CameraAutoCorrectionSetting
 import com.sasch.cameragps.sharednew.bluetooth.session.CameraSettingState
 
@@ -22,6 +23,10 @@ interface BleGattPort {
         characteristicUuid: String,
         value: ByteArray
     ): Boolean
+
+    /** Queue the newest location, checking [canSend] again when it reaches the transport. */
+    fun writeLatestLocation(identifier: String, value: ByteArray, canSend: () -> Boolean): Boolean =
+        canSend() && writeCharacteristic(identifier, SonyBluetoothConstants.CHARACTERISTIC_UUID, value)
 
     /**
      * Subscribe to notifications for [characteristicUuid] on device [identifier].

@@ -17,6 +17,7 @@ internal class QueuedBleGattPort(
     private val queue: BleOperationQueue,
     private val transport: BlePeripheralTransport,
     private val registry: CameraSessionRegistry,
+    private val handshakeRoundFor: (String) -> HandshakeRound? = { null },
 ) : BleGattPort, WifiBootstrapBlePort {
 
     override suspend fun execute(identifier: String, operation: BleOperation) =
@@ -40,15 +41,21 @@ internal class QueuedBleGattPort(
         characteristicUuid: String,
         value: ByteArray,
     ): Boolean =
-        queue.enqueue(identifier.uppercase(), BleOperation.Write(characteristicUuid, value))
+        queue.enqueue(identifier.uppercase(), BleOperation.Write(characteristicUuid, value), handshakeRoundFor(identifier))
+
+    override fun writeLatestLocation(identifier: String, value: ByteArray, canSend: () -> Boolean): Boolean =
+        queue.enqueueLatestLocation(
+            identifier, BleOperation.Write(SonyBluetoothConstants.CHARACTERISTIC_UUID, value), canSend,
+        )
 
     override fun readCharacteristic(identifier: String, characteristicUuid: String): Boolean =
-        queue.enqueue(identifier.uppercase(), BleOperation.Read(characteristicUuid))
+        queue.enqueue(identifier.uppercase(), BleOperation.Read(characteristicUuid), handshakeRoundFor(identifier))
 
     override fun subscribeToNotifications(identifier: String, characteristicUuid: String): Boolean =
         queue.enqueue(
             identifier.uppercase(),
-            BleOperation.Subscribe(characteristicUuid, enable = true)
+            BleOperation.Subscribe(characteristicUuid, enable = true),
+            handshakeRoundFor(identifier),
         )
 
     override fun isConnected(identifier: String): Boolean =

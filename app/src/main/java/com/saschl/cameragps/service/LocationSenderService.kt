@@ -327,9 +327,7 @@ class LocationSenderService : LifecycleService() {
                 Timber.i("Manual disconnect of ${command.address}")
                 orchestrator.onManualDisconnect(command.address)
                 disconnectCoordinator.disconnect(command.address)
-                if (connectionDemandGate.mayStopService()) {
-                    requestShutdown(startId)
-                }
+                connectionDemandGate.stopIfUnneeded(startId, ::requestShutdown)
             }
 
             is ServiceCommand.Connect -> {
@@ -340,9 +338,7 @@ class LocationSenderService : LifecycleService() {
                     PresenceConnectAction.Ignore
                 ) {
                     Timber.i("Ignoring connect for ${command.address}: the device is disabled")
-                    if (connectionDemandGate.mayStopService()) {
-                        requestShutdown(startId)
-                    }
+                    connectionDemandGate.stopIfUnneeded(startId, ::requestShutdown)
                     return
                 }
                 // A qualifying connection request starts a new session: any exit teardown that is
@@ -359,6 +355,7 @@ class LocationSenderService : LifecycleService() {
                         .getOrDefault(AndroidBleTransport.ConnectStartResult.GattFailure)
                     if (result != AndroidBleTransport.ConnectStartResult.Started) {
                         orchestrator.onConnectFailed(command.address, result.toFailureReason())
+                        connectionDemandGate.stopIfUnneeded(startId, ::requestShutdown)
                     }
                 } else if (orchestrator.registry.get(command.address.uppercase())?.phase ==
                     com.sasch.cameragps.sharednew.bluetooth.BleSessionPhase.Error &&

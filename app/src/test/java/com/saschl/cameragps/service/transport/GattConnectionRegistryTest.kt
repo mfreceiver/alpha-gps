@@ -76,28 +76,36 @@ class GattConnectionRegistryTest {
         val releaseCallback = CountDownLatch(1)
         val retireFinished = AtomicBoolean(false)
 
-        val callbackThread = thread {
+        val callbackThread = thread(isDaemon = true) {
             registry.update(gatt, "AA") {
                 insideCallback.countDown()
-                releaseCallback.await(5, TimeUnit.SECONDS)
+                releaseCallback.await()
                 it.isActive = true
             }
         }
 
         assertTrue(insideCallback.await(5, TimeUnit.SECONDS))
 
-        val retireThread = thread {
+        val retireThread = thread(isDaemon = true) {
             registry.retire("AA")
             retireFinished.set(true)
         }
 
-        // While the callback holds the monitor, retirement must not complete.
-        Thread.sleep(100)
-        assertFalse(retireFinished.get())
-
-        releaseCallback.countDown()
-        callbackThread.join(5000)
-        retireThread.join(5000)
+        try {
+            // Wait until retirement actually contends for the monitor held by the callback.
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (retireThread.state != Thread.State.BLOCKED &&
+                !retireFinished.get() && System.nanoTime() < deadline
+            ) {
+                Thread.yield()
+            }
+            assertEquals(Thread.State.BLOCKED, retireThread.state)
+            assertFalse(retireFinished.get())
+        } finally {
+            releaseCallback.countDown()
+            callbackThread.join(5000)
+            retireThread.join(5000)
+        }
         assertTrue(retireFinished.get())
         assertNull(registry.entry("AA"))
 

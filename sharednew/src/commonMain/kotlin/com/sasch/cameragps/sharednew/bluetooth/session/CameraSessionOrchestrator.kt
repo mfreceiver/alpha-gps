@@ -7,7 +7,6 @@ import com.sasch.cameragps.sharednew.bluetooth.BleFailureStage
 import com.sasch.cameragps.sharednew.bluetooth.BleSessionPhase
 import com.sasch.cameragps.sharednew.bluetooth.SonyBluetoothConstants
 import com.sasch.cameragps.sharednew.bluetooth.coordinator.BleSessionCoordinator
-import com.sasch.cameragps.sharednew.bluetooth.coordinator.BleSessionEvent
 import com.sasch.cameragps.sharednew.bluetooth.coordinator.BleShutterState
 import com.sasch.cameragps.sharednew.bluetooth.coordinator.RemoteCommand
 import com.sasch.cameragps.sharednew.bluetooth.coordinator.RemoteControlCoordinator
@@ -36,6 +35,8 @@ import com.sasch.cameragps.sharednew.remote.wifi.WifiRemoteConnectException
 import com.sasch.cameragps.sharednew.remote.wifi.WifiRemoteFailure
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -89,6 +90,7 @@ class CameraSessionOrchestrator(
     private val attemptNowMs: () -> Long = attemptNowMs
     private val emitAttempt: (String) -> Unit = attemptSink ?: { line -> log.i { line } }
     private val handshakes = HandshakeAttempts(attemptNowMs, emitAttempt)
+    private val authRetryJobs = mutableMapOf<String, Job>()
 
     /** The camera Wi-Fi preparation in flight on a device, and whether the user asked to end it. */
     private class WifiPreparation(val summary: WifiPreparationSummary, var userCancelled: Boolean = false)
@@ -114,11 +116,8 @@ class CameraSessionOrchestrator(
             handshakes.onOperationStarted(id, operation, token)
         },
             shouldExecute = { id, operation, binding ->
-                // A discovery belongs to the round that enqueued it, not to whatever round is
-                // current when the lane reaches it: once that round was replaced the operation is
-                // dropped before it can be counted as the newer round's discovery.
-                if (operation is BleOperation.DiscoverServices) {
-                    binding !is HandshakeRound || handshakes.isCurrent(id, binding)
+                if (binding is HandshakeRound && !isCurrentRound(id, binding)) {
+                    false
                 } else when {
                     // Parked location packets require a completed handshake. Camera-reported
                     // location status is advisory and does not gate transmission.
@@ -152,8 +151,22 @@ class CameraSessionOrchestrator(
         currentGeneration = registry::currentGeneration,
         onBleShutterStateChanged = registry::updateBleShutter,
     )
-    private val sessionCoordinator =
-        BleSessionCoordinator(port, remoteControl, timeSync::synchronize)
+    private val handshakePort = QueuedBleGattPort(queue, transport, registry, handshakes::currentRound)
+    private val sessionCoordinator = BleSessionCoordinator(
+        handshakePort,
+        remoteControl,
+        synchronizeTime = { id, complete ->
+            val round = handshakes.currentRound(id)
+            timeSync.synchronize(id) {
+                if (round != null && isCurrentRound(id, round)) complete()
+            }
+        },
+        onPhaseChanged = ::handleHandshakePhase,
+        onHandshakeComplete = { id ->
+            val round = handshakes.currentRound(id)
+            if (round != null) scope.launch { handleHandshakeComplete(id, round) }
+        },
+    )
 
     val locationManager = LocationTransmissionManager(
         source = locationSource,
@@ -206,11 +219,8 @@ class CameraSessionOrchestrator(
                 // again would advance the handshake twice: the unsequenced DD30 success would
                 // unlock GPS a second time.
                 if (routing is BleTransportRouting.Duplicate) return@collect
-                handleTransportEvent(event, (routing as? BleTransportRouting.Matched)?.operation)
+                handleTransportEvent(event, routing as? BleTransportRouting.Matched)
             }
-        }
-        scope.launch {
-            sessionCoordinator.events.collect { handleSessionEvent(it) }
         }
         scope.launch {
             locationManager.events.collect { event ->
@@ -364,6 +374,8 @@ class CameraSessionOrchestrator(
 
     fun clearDevice(identifier: String) {
         val id = identifier.uppercase()
+        authRetryJobs.remove(id)?.cancel()
+        handshakes.retire(id)
         autoCorrection.clear(id)
         timeSync.clear(id)
         queue.cancelOperations(id, "session cleared")
@@ -371,10 +383,12 @@ class CameraSessionOrchestrator(
         registry.markBleDisconnected(id)
         locationManager.updateTracking()
         liveStatus.onSessionEnded(id)
-        handshakes.retire(id)
     }
 
     fun shutdownAll(preserveFailures: Boolean = false) {
+        authRetryJobs.values.forEach { it.cancel() }
+        authRetryJobs.clear()
+        handshakes.clear()
         autoCorrection.clearAll()
         timeSync.clearAll()
         sessionCoordinator.clearAllSessions()
@@ -382,12 +396,14 @@ class CameraSessionOrchestrator(
         locationManager.shutdown()
         rssiMonitor.shutdown()
         if (preserveFailures) registry.clearSessions() else registry.clear()
-        handshakes.clear()
     }
 
     // ---- Transport event routing ----
 
-    private fun handleTransportEvent(event: BleTransportEvent, completedOperation: BleOperation?) {
+    private fun handleTransportEvent(event: BleTransportEvent, matched: BleTransportRouting.Matched?) {
+        val completedOperation = matched?.operation
+        val round = matched?.binding as? HandshakeRound
+        if (round != null && !isCurrentRound(event.identifier, round)) return
         when (event) {
             is BleTransportEvent.Connected -> handleConnected(event.identifier)
 
@@ -414,26 +430,20 @@ class CameraSessionOrchestrator(
                         true
                     )
                 ) return
-                // DD30 is shared by lock acquisition and release. A release
-                // completion must not advance/restart the GPS-enable handshake.
-                val isLocationLockRelease = completedOperation is BleOperation.Write &&
-                        completedOperation.characteristicUuid.equals(
-                            SonyBluetoothConstants.CHARACTERISTIC_ENABLE_UNLOCK_GPS_COMMAND, true,
-                        ) && completedOperation.value.contentEquals(SonyBluetoothConstants.LOCATION_LOCK_RELEASE_COMMAND)
-                if (!isLocationLockRelease) handleWritten(event, completedOperation)
+                handleWritten(event, completedOperation, round)
             }
 
             is BleTransportEvent.CharacteristicRead -> {
-                if (event.characteristicUuid.equals(
-                        SonyBluetoothConstants.CHARACTERISTIC_READ_UUID,
-                        true
-                    )
-                ) handleRead(
-                    event
-                )
+                if (round != null && completedOperation is BleOperation.Read &&
+                    event.characteristicUuid.equals(SonyBluetoothConstants.CHARACTERISTIC_READ_UUID, true)
+                ) handleRead(event, round)
             }
 
-            is BleTransportEvent.SubscriptionChanged -> handleSubscriptionChanged(event)
+            is BleTransportEvent.SubscriptionChanged -> {
+                if (round != null && completedOperation is BleOperation.Subscribe) {
+                    handleSubscriptionChanged(event, round)
+                }
+            }
 
             is BleTransportEvent.CharacteristicChanged -> handleCharacteristicChanged(event)
 
@@ -488,9 +498,7 @@ class CameraSessionOrchestrator(
         }
         _events.tryEmit(OrchestratorEvent.DeviceConnected(id))
 
-        scope.launch {
-            runDiscoveryAndHandshake(id)
-        }
+        startDiscoveryAndHandshake(id, generation)
     }
 
     /** Clears failure state on explicit user disconnect, even when no GATT handle was active. */
@@ -513,9 +521,14 @@ class CameraSessionOrchestrator(
                 failure = null,
             )
         }
-        scope.launch {
-            runDiscoveryAndHandshake(id)
-        }
+        startDiscoveryAndHandshake(id, registry.currentGeneration(id))
+    }
+
+    private fun startDiscoveryAndHandshake(id: String, generation: Long) {
+        authRetryJobs.remove(id)?.cancel()
+        val round = handshakes.begin(id, generation)
+        registry.updateIfPresent(id) { it.copy(phase = BleSessionPhase.DiscoveringServices) }
+        scope.launch { runDiscoveryAndHandshake(id, round) }
     }
 
     /**
@@ -529,22 +542,20 @@ class CameraSessionOrchestrator(
      * round that replaced it. Every outcome below therefore goes to the device's current round
      * alone; a disconnect or a shutdown retires the round the same way.
      */
-    private suspend fun runDiscoveryAndHandshake(id: String) {
-        if (registry.get(id)?.phase == BleSessionPhase.Disconnected) return
-        val round = handshakes.begin(id, registry.currentGeneration(id))
-        registry.updateIfPresent(id) { it.copy(phase = BleSessionPhase.DiscoveringServices) }
+    private suspend fun runDiscoveryAndHandshake(id: String, round: HandshakeRound) {
+        if (!isCurrentRound(id, round)) return
         // The operation carries its round from the moment it is queued: if a newer round begins
         // while it waits, the queue drops it before the transport sees it, so it can neither be
         // reported as the new round's discovery nor count as its retry.
         when (val discovery = queue.execute(id, BleOperation.DiscoverServices, round)) {
             is BleOperationResult.Success -> {
-                if (!handshakes.isCurrent(id, round)) return
+                if (!isCurrentRound(id, round)) return
                 handshakes.onServicesDiscovered(id) { uuid -> transport.hasCharacteristic(id, uuid) }
                 sessionCoordinator.beginHandshake(id)
             }
             is BleOperationResult.Cancelled -> Unit // the lane was torn down meanwhile
             else -> {
-                if (!handshakes.isCurrent(id, round)) return
+                if (!isCurrentRound(id, round)) return
                 val timedOut = discovery is BleOperationResult.Timeout
                 if (timedOut) log.e { "Service discovery timed out for $id" } else log.e { "Service discovery failed for $id" }
                 val failure = BleFailure(
@@ -558,37 +569,25 @@ class CameraSessionOrchestrator(
         }
     }
 
-    private fun handleWritten(event: BleTransportEvent.CharacteristicWritten, completedOperation: BleOperation?) {
+    private fun handleWritten(
+        event: BleTransportEvent.CharacteristicWritten,
+        completedOperation: BleOperation?,
+        round: HandshakeRound?,
+    ) {
         val id = event.identifier.uppercase()
-        when (event.status) {
-            BleOperationStatus.AuthError -> retryAfterAuthError(id) {
-                // Restart the handshake after pairing settles (previous iOS behavior)
-                sessionCoordinator.beginHandshake(id)
-            }
-
-            else -> {
-                resetPairingRetries(id)
-                val isGpsSetup = gpsSetupPhaseOf(event.characteristicUuid) != null
-                when {
-                    // A matched rejection of the step the session waits for ends the handshake.
-                    event.status == BleOperationStatus.Failure &&
-                        isAnsweredGpsSetupWrite(id, event.characteristicUuid, completedOperation) ->
-                        sessionCoordinator.onGpsSetupWriteFailed(id)
-
-                    // The answer of that step arrived earlier and the lane has already retired it.
-                    // A repeat is no second answer: advancing the coordinator again would unlock
-                    // GPS a second time or write a second DD31.
-                    isGpsSetup &&
-                        !isAnsweredGpsSetupWrite(id, event.characteristicUuid, completedOperation) ->
-                        Unit
-
-                    else -> sessionCoordinator.onCharacteristicWrite(
-                        id,
-                        event.characteristicUuid,
-                        event.status == BleOperationStatus.Success,
-                    )
+        if (gpsSetupPhaseOf(event.characteristicUuid) != null) {
+            if (round == null || !isAnsweredGpsSetupWrite(id, event.characteristicUuid, completedOperation)) return
+            when (event.status) {
+                BleOperationStatus.AuthError -> retryAfterAuthError(id, round) {
+                    sessionCoordinator.beginHandshake(id)
                 }
+
+                BleOperationStatus.Failure -> sessionCoordinator.onGpsSetupWriteFailed(id)
+
+                BleOperationStatus.Success -> sessionCoordinator.onCharacteristicWrite(id, event.characteristicUuid, true)
             }
+        } else {
+            sessionCoordinator.onCharacteristicWrite(id, event.characteristicUuid, event.status == BleOperationStatus.Success)
         }
     }
 
@@ -624,122 +623,98 @@ class CameraSessionOrchestrator(
         return registry.get(id)?.phase == expectedPhase
     }
 
-    private fun handleRead(event: BleTransportEvent.CharacteristicRead) {
+    private fun handleRead(event: BleTransportEvent.CharacteristicRead, round: HandshakeRound) {
         val id = event.identifier.uppercase()
+        val session = registry.get(id) ?: return
+        if (session.phase != BleSessionPhase.ReadingConfig) return
         when (event.status) {
-            BleOperationStatus.AuthError -> retryAfterAuthError(id) {
-                port.readCharacteristic(id, event.characteristicUuid)
+            BleOperationStatus.AuthError -> retryAfterAuthError(id, round) {
+                handshakePort.readCharacteristic(id, event.characteristicUuid)
             }
 
             BleOperationStatus.Failure -> {
-                val isConfigRead = event.characteristicUuid.equals(
-                    SonyBluetoothConstants.CHARACTERISTIC_READ_UUID,
-                    ignoreCase = true,
-                )
-                val session = registry.get(id)
-                if (isConfigRead && session != null && !session.hasRetriedConfigRead) {
-                    // One-shot retry for the intermittent GATT 133 read failure
+                if (!session.hasRetriedConfigRead) {
                     log.w { "Config read failed for $id, retrying once" }
                     registry.updateIfPresent(id) { it.copy(hasRetriedConfigRead = true) }
-                    port.readCharacteristic(id, event.characteristicUuid)
+                    handshakePort.readCharacteristic(id, event.characteristicUuid)
                 } else {
                     sessionCoordinator.onCharacteristicRead(id, event.value, false)
                 }
             }
 
-            BleOperationStatus.Success -> {
-                resetPairingRetries(id)
-                sessionCoordinator.onCharacteristicRead(id, event.value, true)
-            }
+            BleOperationStatus.Success -> sessionCoordinator.onCharacteristicRead(id, event.value, true)
         }
     }
 
-    private fun handleSubscriptionChanged(event: BleTransportEvent.SubscriptionChanged) {
-        // Optional time-setting subscriptions consume their own result, without restarting GPS setup.
-        if (event.characteristicUuid.equals(
-                SonyBluetoothConstants.INITIAL_SETTING_RESULT_UUID,
-                true
-            )
-        ) return
+    private fun handleSubscriptionChanged(event: BleTransportEvent.SubscriptionChanged, round: HandshakeRound) {
         val id = event.identifier.uppercase()
         when (event.status) {
-            BleOperationStatus.AuthError -> retryAfterAuthError(id) {
-                port.subscribeToNotifications(id, event.characteristicUuid)
+            BleOperationStatus.AuthError -> retryAfterAuthError(id, round) {
+                handshakePort.subscribeToNotifications(id, event.characteristicUuid)
             }
 
             BleOperationStatus.Failure ->
                 log.w { "Subscription change failed for $id (${event.characteristicUuid})" }
 
-            BleOperationStatus.Success -> resetPairingRetries(id)
+            BleOperationStatus.Success -> Unit
         }
     }
 
-    private fun retryAfterAuthError(identifier: String, retry: () -> Unit) {
+    private fun isCurrentRound(identifier: String, round: HandshakeRound): Boolean =
+        registry.currentGeneration(identifier) == round.generation && handshakes.isCurrent(identifier, round)
+
+    private fun retryAfterAuthError(identifier: String, round: HandshakeRound, retry: () -> Unit) {
+        if (!isCurrentRound(identifier, round)) return
         val session = registry.get(identifier) ?: return
+        // This count belongs to the discovery round, including every handshake restart on it.
         val attempts = session.pairingRetryCount + 1
+        authRetryJobs.remove(identifier)?.cancel()
         if (attempts > pairingPolicy.maxRetries) {
             log.e { "Pairing retries exhausted for $identifier" }
             val failure = BleFailure(BleFailureReason.AuthenticationFailed, BleFailureStage.Handshake)
             registry.recordFailure(identifier, failure)
             registry.updateIfPresent(identifier) { it.copy(phase = BleSessionPhase.Error, failure = failure) }
-            _events.tryEmit(OrchestratorEvent.PairingFailed(identifier))
             handshakes.finish(identifier, BleHandshakeEnd.error, failure)
+            _events.tryEmit(OrchestratorEvent.PairingFailed(identifier))
             return
         }
         log.w { "Auth error for $identifier, retry $attempts/${pairingPolicy.maxRetries}" }
         registry.updateIfPresent(identifier) { it.copy(pairingRetryCount = attempts) }
-        scope.launch {
-            val delayMs = if (attempts == 1) {
-                pairingPolicy.firstRetryDelayMs
-            } else {
-                pairingPolicy.retryDelayMs
-            }
-            if (delayMs > 0) {
-                delay(delayMs.milliseconds)
-            }
-            if (transport.isConnected(identifier)) {
-                retry()
-            }
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            val delayMs = if (attempts == 1) pairingPolicy.firstRetryDelayMs else pairingPolicy.retryDelayMs
+            if (delayMs > 0) delay(delayMs.milliseconds)
+            authRetryJobs.remove(identifier)
+            if (isCurrentRound(identifier, round) && transport.isConnected(identifier)) retry()
+        }
+        authRetryJobs[identifier] = job
+        job.start()
+    }
+
+    private fun handleHandshakePhase(id: String, phase: BleSessionPhase) {
+        if (phase == BleSessionPhase.Error) {
+            authRetryJobs.remove(id)?.cancel()
+            val failure = BleFailure(BleFailureReason.GattFailure, BleFailureStage.Handshake)
+            registry.recordFailure(id, failure)
+            registry.updateIfPresent(id) { it.copy(phase = phase, failure = failure) }
+            handshakes.finish(id, BleHandshakeEnd.error, failure)
+        } else {
+            // Publish the next phase before its operation can produce a callback.
+            registry.updateIfPresent(id) { it.copy(phase = phase) }
         }
     }
 
-    private fun resetPairingRetries(identifier: String) {
-        val session = registry.get(identifier) ?: return
-        if (session.pairingRetryCount != 0) {
-            registry.updateIfPresent(identifier) { it.copy(pairingRetryCount = 0) }
-        }
-    }
-
-    // ---- Coordinator event routing ----
-
-    private suspend fun handleSessionEvent(event: BleSessionEvent) {
-        when (event) {
-            is BleSessionEvent.PhaseChanged -> {
-                val current = registry.get(event.identifier) ?: return
-                if (current.phase == BleSessionPhase.Disconnected) return
-                if (event.phase == BleSessionPhase.Error) {
-                    val failure = BleFailure(BleFailureReason.GattFailure, BleFailureStage.Handshake)
-                    registry.recordFailure(event.identifier, failure)
-                    registry.updateIfPresent(event.identifier) { it.copy(phase = event.phase, failure = failure) }
-                    handshakes.finish(event.identifier, BleHandshakeEnd.error, failure)
-                } else {
-                    registry.updateIfPresent(event.identifier) { it.copy(phase = event.phase) }
-                }
-            }
-
-            is BleSessionEvent.HandshakeComplete -> handleHandshakeComplete(event.identifier)
-        }
-    }
-
-    private suspend fun handleHandshakeComplete(identifier: String) {
-        val id = identifier.uppercase()
-        if (!shouldRemainConnected(id)) {
+    private suspend fun handleHandshakeComplete(id: String, round: HandshakeRound) {
+        if (!isCurrentRound(id, round)) return
+        val remainConnected = shouldRemainConnected(id)
+        if (!isCurrentRound(id, round)) return
+        authRetryJobs.remove(id)?.cancel()
+        if (!remainConnected) {
             log.i { "Device $id should not remain connected, skipping session start" }
             handshakes.finish(id, BleHandshakeEnd.cancelled)
             return
         }
         log.i { "Handshake complete for $id" }
-        registry.updateIfPresent(id) { it.copy(phase = BleSessionPhase.Transmitting) }
+        registry.updateIfPresent(id) { it.copy(phase = BleSessionPhase.Transmitting, pairingRetryCount = 0) }
         handshakes.finish(id, BleHandshakeEnd.ready)
         locationManager.onDeviceReady(id)
         timeSync.onDeviceReady(id)

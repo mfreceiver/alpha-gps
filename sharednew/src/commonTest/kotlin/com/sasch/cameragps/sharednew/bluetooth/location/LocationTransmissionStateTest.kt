@@ -190,6 +190,73 @@ class LocationTransmissionStateTest {
         assertFailsWith<CancellationException> { f.manager.shutdown() }
     }
 
+    @Test
+    fun expiresCachedFixForBothCamerasAndRejectsLateSamplesByMonotonicTime() = runTest {
+        val f = Fixture(backgroundScope)
+        f.source.elapsed = { testScheduler.currentTime }
+        f.manager.onDeviceReady("A")
+        runCurrent()
+        val first = fix().copy(elapsedRealtimeMillis = 0)
+        f.source.locations.emit(first)
+        runCurrent()
+        assertEquals(listOf("A"), f.queued)
+
+        advanceTimeBy(35_001)
+        runCurrent()
+        assertFalse(f.manager.isTransmitting.value)
+        val countAtExpiry = f.queued.size
+        f.ready += "B"
+        f.manager.onDeviceReady("B")
+        // A wall-clock correction makes this stale Android fix look new in wall time.
+        f.source.locations.emit(first.copy(timestampMillis = first.timestampMillis + 40_000))
+        runCurrent()
+        assertEquals(countAtExpiry, f.queued.size)
+
+        val fresh = first.copy(latitude = 53.0, elapsedRealtimeMillis = 35_000)
+        f.source.locations.emit(fresh)
+        runCurrent()
+        assertEquals(listOf("A", "B"), f.queued.drop(countAtExpiry))
+        val freshPacket = f.port.packets.last()
+        assertTrue(freshPacket != f.port.packets.first())
+
+        f.source.locations.emit(fresh.copy(latitude = 54.0, elapsedRealtimeMillis = 34_000))
+        advanceTimeBy(SonyBluetoothConstants.LOCATION_UPDATE_INTERVAL_MS)
+        runCurrent()
+        assertEquals(listOf(freshPacket, freshPacket), f.port.packets.takeLast(2))
+    }
+
+    @Test
+    fun retriesFailedRegistrationOnlyWhileAReadyCameraNeedsTracking() = runTest {
+        val f = Fixture(backgroundScope)
+        f.source.canStart = false
+        f.manager.onDeviceReady("A")
+        runCurrent()
+        assertFalse(f.manager.isActive.value)
+        assertEquals(1, f.source.startCalls)
+
+        f.source.canStart = true
+        advanceTimeBy(SonyBluetoothConstants.LOCATION_UPDATE_INTERVAL_MS)
+        runCurrent()
+        assertTrue(f.manager.isActive.value)
+        assertEquals(2, f.source.startCalls)
+        f.source.locations.emit(fix())
+        runCurrent()
+        assertEquals(listOf("A"), f.queued)
+
+        f.ready.clear()
+        f.manager.updateTracking()
+        assertFalse(f.manager.isActive.value)
+        f.source.canStart = false
+        f.ready += "A"
+        f.manager.onDeviceReady("A")
+        assertEquals(3, f.source.startCalls)
+        f.ready.clear()
+        f.manager.updateTracking()
+        advanceTimeBy(30_000)
+        runCurrent()
+        assertEquals(3, f.source.startCalls)
+    }
+
     private class Fixture(scope: CoroutineScope, observer: ((PhoneLocationFix?) -> Unit)? = null) {
         var observerFailures = 0
         val source = FakeSource()
@@ -218,7 +285,13 @@ class LocationTransmissionStateTest {
     private class FakeSource : LocationSource {
         override val locations = MutableSharedFlow<GeoLocation>()
         var canStart = true
-        override fun start() = canStart
+        var elapsed: () -> Long? = { null }
+        var startCalls = 0
+        override fun elapsedRealtimeMillis() = elapsed()
+        override fun start(): Boolean {
+            startCalls++
+            return canStart
+        }
         override fun stop() = Unit
         override fun hasPreciseAuthorization() = true
     }
@@ -231,12 +304,14 @@ class LocationTransmissionStateTest {
         ) = Unit
         var acceptWrites = true
         var writes = 0
+        val packets = mutableListOf<List<Byte>>()
         override fun writeCharacteristic(
             identifier: String,
             characteristicUuid: String,
             value: ByteArray
         ): Boolean {
             writes++
+            packets += value.toList()
             return acceptWrites
         }
 
