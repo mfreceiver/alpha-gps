@@ -8,9 +8,14 @@
 > 5. 按优先级排序（P1 > P2 > P3），同级按紧迫程度。每次编辑后检查是否有已过期条目。
 > 6. 流程与背景说明不放这里（放 README 或 docs/ 下对应文档）；这里只放“还没做的事”。
 
-最后整理：2026-11-11（基线 v0.1.4，versionCode 见 gradle.properties）
+最后整理：2026-12-01（基线 v0.7.0，versionCode 见 gradle.properties）
 
 ## P1
+
+### 真机冒烟：v0.7.0（36 项审计修复 + 审阅 R01–R06）
+- 做什么：装 v0.7.0（versionCode 26），小米与一台旧机各过一遍：①纯 GPS 连接回归（R01 按步骤 auth 重试、R04 定位器逐个回退）：设备页点「连接」到就绪、位置写入照常，每次握手仍恰一条 `Handshake summary`；反复连断几次制造 AuthError（如 DD01+DD21 相机），握手应继续推进、不永久停在「连接中」（复现不了记「未复现」）。②照片传输回归（R03 会话退休、R06 mkdirs）：相册→日期→网格→预览→单张/批量下载各一次；HEIF 机型转换下载后重进不重复转换，`adb shell ls files/camera-jpeg-conversion` 无孤儿临时文件。③UX 批观感：日期网格滚动后返回位置保持；忙时格子反馈一致；预览页 Snackbar 时长跟随系统无障碍时长；胶片条相邻项不再贴边；危险按钮 200% 字体不省略；双击放大/复位动画连续。④R04 的 FUSED 不可用机型多数无法制造，复现不了记「未复现」。
+- 验收：逐项无异常；摘要行数与字段照旧（每尝试至多一条）；观感不满意项回到对应审计条目处理。
+- 依据：v0.7.0 已发（ee8021c..8b69895，双源资产 sha256 对账一致）；修复为 549e8cc 等审阅修复与三批 36 项（逻辑与回归已由 `CameraLocationLinkingTest.pendingConfigReadRetrySurvivesLaterSubscriptionAuthError`、`PlatformLocationSourceTest`、各批 JVM 用例覆盖，观感与真实链路需真机）。
 
 ### 真机核对：v0.6.5 首次配对交接与设备页恢复配对
 - 做什么：装含 v0.6.5 第 1–3 项的版本，在小米与一台 API <37 手机上各做四组，记录实际系统版本、相机型号和固件。① **首次配对**：系统选择器返回新关联 → 应用内确认 → 系统配对 → 详情 → 发现 → 握手，连接由 presence 驱动（成功出口不直接启动前台服务，出现慢时手点「连接」应可连）；另测先在系统设置中配好再添加，应不弹确认、只交接一次，已有记录的名字与设置不被覆盖；在列表取消配对后再从同一相机的页面点「连接」完成配对。运行日志（INFO 默认可见）每个请求有 `Pairing attempt #N …` 终态行：成功 `ended: bonded (…)`、系统拒绝 `wait ended: failed (bond-none)`、60 秒到期 `wait ended: incomplete (deadline)`、用户取消 `ended: cancelled (user)`；新关联交接另有一行 `Pairing handoff of a new association ended: …`：`Observing` 为正常，`Skipped` / `AssociationChanged` / `ObservationFailed` 时对话框提示「已配对但未自动连接，请在相机页点连接」，`AppDisabled` 按完成处理；设备页「连接」触发的配对成功后是 `Pairing handoff of a Connect request ended: reconnected`。② **蓝牙关、授权撤销、拒绝、取消、无广播**：配对中关闭蓝牙再打开（从设置页返回、下拉快捷开关两种方式各一次）、撤销附近设备权限、系统窗口拒绝或取消、相机不广播——都应能退出并在同一关联重试，无假成功；制造本地 60 秒先到期、系统随后才完成的情况，点「重试」应读到真实状态并只完成一次。③ **bond 消失、相机离线**：在系统蓝牙设置里忘记相机 → 页面出现 `ble_failure_bond_lost` 提示 → 相机进入配对模式 → 点「连接」→ 确认 → 完成后自动连接、无需二次点击；取消配对、返回列表、移除相机后均不恢复 `deviceEnabled`，已有手动断开状态在主动点「连接」前持续有效；相机不在范围时点「连接」再「取消」，随后开机靠近，确认没有残余 GATT 或自动连接（#11）。④ **生命周期**：确认或等待中按 Home、锁屏、切应用再返回，旋转屏幕，单相机自动进详情——进行中的请求不被吞掉（旋转后等待继续，已确认的连接意图仍生效）；划卡/根页 Back 不触发任何新的 BLE/GATT/FGS 关闭回调，Wi-Fi 后台语义不变；照片传输按钮、自动重连、服务回调都不弹配对窗。⑤ **记录与关联身份（审阅修订后）**：首次配对中取消后，相机仍在列表里（取关联名、显示「未连接」并标「尚未配对」）；退后台再返回、划卡后重开、单相机自动进详情，均不自动连接、不出现 `ble_failure_bond_lost`（原行为是会建启用记录并在恢复时报 BondLost）；在该相机页重命名、打开「保持活跃」后仍不自动连接，只有点「连接」才建启用记录并连接。同地址关联被替换（相机被移除后又经「添加相机」重新关联，而旧请求仍在等待）后旧请求失效：日志为 `Pairing handoff of a new association ended: AssociationChanged` 或 `Pairing handoff of a Connect request ended: association changed`，不建记录、不连接，提示点「连接」。撤销附近设备权限后返回：列表与设备页不崩溃，配对提示为权限缺失（`wait ended: blocked (PermissionMissing)`），重新授权后可在同一关联继续。配对接收器注册失败（通常无法真机制造，复现不了就记「未复现」）时，请求进入可重试的「配对失败」（日志 `Pairing attempt #N wait ended: failed (no-listener)`），期间不读 bond、不发起配对，点「重试」先重新注册监听。设备页（状态卡与 Ⓘ 弹窗）和列表 ⓘ 弹窗点「连接」触发的配对成功后，配对弹层自动收起并直接开始连接（不再出现「配对完成」+「完成」）；从 ⓘ 弹窗发起时配对弹层叠在弹窗之上，收起后回到弹窗显示「取消」（连接中），旋转后仍在。断开连接后从 ⓘ 弹窗点「连接」同样走该闸。照片传输入口对无记录或已手动静默（`deviceEnabled=false`）的相机只显示「请先点『连接』开启这台相机」，不建启用记录、不注册 presence、不启动服务；点「连接」后才连接。首次配对写入占位记录期间同地址关联被替换时，占位记录保持停用，旧交接结束后该相机没有新增自动连接资格（恢复、presence 与自动重连都不连它），只有用户点「连接」才建启用记录。撤销附近设备权限后打开列表/返回：原配对请求不被清掉，提示仍为权限缺失并可去授权，授权后在同一关联继续；已发布为「请手动连接」的结果即使旧关联已不在列表也仍显示。先在某相机页打开「保持活跃」再打开该相机详情：名称为关联名而不是 `N/A`。⑥ **无记录相机的 presence（G6）**：在系统蓝牙设置里已配好相机、但应用里没有任何记录时，让相机出现，服务应实际尝试连接（日志出现连接尝试；缺少记录不等于「已关闭」）。旧版遗留观察或延迟回调是否真的会在无记录时投递也要记录；复现不了就记「未复现」。
@@ -85,11 +90,16 @@
 ### 37. 真机核对：设置页分组与下载格式“每次询问”弹层（批 R）
 - 做什么：装新版后验证：①设置页四组（通用：应用启用/语言/触感反馈/重新显示欢迎页；照片传输：下载格式；通知与后台：事件音效/电池与后台/开机自启；帮助与诊断：帮助/运行日志/更新日志），组标题为小号次要色文字、一组一张玻璃卡、无分隔线，亮暗主题与大字体下不截断；设置页已无日志级别；②运行日志页顶栏下“日志级别”行点开页内玻璃菜单（非系统弹窗），选中项有勾，切换后立即生效（VERBOSE/DEBUG 时新日志立刻出现）且重进应用保持，复制/清空不受影响；③下载格式四选一：从 0.3.0 升级的用户保持原选择（原片→JPG + RAW、仅 JPG→JPG），新装默认“每次询问”；④“每次询问”：预览页 JPG+RAW 照片点“下载”弹出页内选择（仅列该张实有格式与大小，默认选中 JPG，取消不下载），只有一种格式时直接下载；信息条显示“JPG x MB / RAW y MB”，网格格子不显示大小；选择模式悬浮按钮“下载所选 N 张”弹出 JPG / RAW / JPG + RAW 三项，各显示文件数、大小与将跳过数量，选区里没有 RAW 时 RAW 置灰，确认后进度/汇总/失败即停/重试剩余与固定格式一致；⑤RAW：只下 ARW，无 RAW 的照片在批量里跳过并汇总“N 个无 RAW”、格子带警示图标、预览页信息条“仅 JPG”并提示“此照片没有 RAW”，可手动“下载 JPG”；⑥TalkBack：弹层打开时焦点进入弹层、背后不可达，关闭后回到“下载”按钮；日志级别行朗读“日志级别，INFO”。
 - 验收：逐项无异常；弹层与菜单均为页内叠层，没有系统窗口。
-- 依据：批 R 提交（`WifiFormatPolicy.kt` 的 `WifiDownloadFormatSetting`/`RawOnly`/`NoRaw`/`batchFormatChoices`/`singleFormatChoices`，`WifiFormatChooser.kt`，`WifiPhotoViewer.kt` 的 `ViewerDownloadArea`，`WifiPhotoBrowser.kt`，`SharedLogViewerScreen.kt` 的 `LogLevelSelector`，`SettingsScreen.kt`，`PreferencesManager.wifiDownloadFormat`）；JVM 已覆盖：`WifiFormatPolicyTest`、`WifiPhotoViewerModelTest`、`WifiRemoteControllerTest`（RAW/询问批量）、`WifiFormatChooserTest`、`LogLevelOptionsTest`、`WifiDownloadFormatPreferencesTest`（app，含旧值迁移），`WifiFormatChooserComposeTest`（Robolectric：预览页询问弹层的选择/取消/单格式直下与批量行文案/置灰）；批量悬浮按钮→弹层的接线、日志级别菜单、设置页布局与焦点回位没有 Compose 用例，需真机。另：`ViewerDetailsDrawerComposeTest.kt:161-218` 用 `Dispatchers.Default` + `waitUntil` 5s + 两处 `Thread.sleep(600)`（等待“不再发生读取/重组”的负向断言窗口），建议改为统一测试调度器（可控虚拟时间）或显式完成信号；`WifiFormatChooserComposeTest` 未覆盖网格“下载所选 N 张”→chooser 的接线（上文已承认）。
+- 依据：批 R 提交（`WifiFormatPolicy.kt` 的 `WifiDownloadFormatSetting`/`RawOnly`/`NoRaw`/`batchFormatChoices`/`singleFormatChoices`，`WifiFormatChooser.kt`，`WifiPhotoViewer.kt` 的 `ViewerDownloadArea`，`WifiPhotoBrowser.kt`，`SharedLogViewerScreen.kt` 的 `LogLevelSelector`，`SettingsScreen.kt`，`PreferencesManager.wifiDownloadFormat`）；JVM 已覆盖：`WifiFormatPolicyTest`、`WifiPhotoViewerModelTest`、`WifiRemoteControllerTest`（RAW/询问批量）、`WifiFormatChooserTest`、`LogLevelOptionsTest`、`WifiDownloadFormatPreferencesTest`（app，含旧值迁移），`WifiFormatChooserComposeTest`（Robolectric：预览页询问弹层的选择/取消/单格式直下与批量行文案/置灰）；批量悬浮按钮→弹层的接线、日志级别菜单、设置页布局与焦点回位没有 Compose 用例，需真机。另：`ViewerDetailsDrawerComposeTest.kt` 的固定 `Thread.sleep` 已在 v0.7.0 移除，负向断言改用 `compose.waitUntil(5_000)` 轮询（:183,:185,:189,:208,:209）；若再显脆弱可改统一测试调度器（可控虚拟时间）。`WifiFormatChooserComposeTest` 未覆盖网格“下载所选 N 张”→chooser 的接线（上文已承认）。
 
 
 
 ## P2
+
+### 补测：审计修复缺专项断言的 6 项（v0.7.0 审阅 R05）
+- 做什么：为 v0.7.0 修复中缺专项断言的项补 JVM 用例：UX08 未知总量进度文案（不显示 0%）；UX11 单占位播报语义；UX06 胶片条相邻触区 ≥48dp（Compose 几何断言）；Perf09 外层玻璃取样源开关（照片网格不作为取样源时不进入 backdrop）；Perf03 拖选热路径不整日重建（重组计数）；Perf04 下载计划重算受 attempted/failed 过滤。
+- 验收：每条用例对未守卫的行为改动能先红后绿；全量验证与 `scripts/ui_style_guard.sh` 不回归。
+- 依据：v0.7.0 发版前审阅 R05（`review-v0.7.0.md`）；对应实现位置 `WifiPhotoBrowser.kt`、`WifiPhotoViewer.kt`、`WifiRemoteScreen.kt`、`GlassBackground.kt`、`WifiRemoteController.kt`。
 
 ### 发版流程：GitHub 推送前的指纹扫描仍靠人工
 - 做什么：把 AGENTS.md 要求的「推送前对待推 tag/分支全部可达对象做指纹扫描」落进发版脚本（在 `publish_github` 的推送前一步）：扫描私有主机名与端口、主发布仓库的产品名、私有邮箱、`/home/<user>/` 绝对路径，非空 fail-closed；排除 `scripts/*_test.sh` 里的 `/home/user`、`$SB/home` 等沙箱占位路径和 AGENTS.md 自身列举该规则的文字。
