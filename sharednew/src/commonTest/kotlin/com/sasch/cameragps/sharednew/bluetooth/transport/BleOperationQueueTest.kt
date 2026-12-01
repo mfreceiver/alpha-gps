@@ -30,15 +30,19 @@ class BleOperationQueueTest {
         override val events = emptyFlow<BleTransportEvent>()
         val writes = mutableListOf<String>()
         val reads = mutableListOf<String>()
+        val writeValues = mutableListOf<Pair<String, Byte>>()
+        var throwOnRead = false
         override fun isConnected(identifier: String) = true
         override fun hasCharacteristic(identifier: String, characteristicUuid: String) = true
         override fun supportsWriteWithResponse(identifier: String, characteristicUuid: String) =
             true
         override fun initiateWrite(identifier: String, characteristicUuid: String, value: ByteArray): Boolean {
             writes += characteristicUuid
+            value.firstOrNull()?.let { writeValues += identifier to it }
             return characteristicUuid != refused
         }
         override fun initiateRead(identifier: String, characteristicUuid: String): Boolean {
+            if (throwOnRead) error("platform rejected read")
             reads += characteristicUuid
             return true
         }
@@ -46,6 +50,95 @@ class BleOperationQueueTest {
         override fun initiateSubscribe(identifier: String, characteristicUuid: String, enable: Boolean) = true
         override fun initiateDiscoverServices(identifier: String) = true
         override fun initiateMtuRequest(identifier: String, mtu: Int) = true
+    }
+
+    @Test
+    fun synchronousReadExceptionCompletesItsCallerAndBothLanesKeepWorking() = runTest {
+        val transport = Transport().apply { throwOnRead = true }
+        val queue = BleOperationQueue(transport, backgroundScope)
+        val failed = async { queue.execute("A", BleOperation.Read("read")) }
+        val next = async { queue.execute("A", BleOperation.Write("next", byteArrayOf(1))) }
+        val other = async { queue.execute("B", BleOperation.Write("other", byteArrayOf(1))) }
+        runCurrent()
+        assertEquals(BleOperationResult.NotInitiated, failed.await())
+        assertEquals(listOf("next", "other"), transport.writes)
+        queue.onTransportEvent(BleTransportEvent.CharacteristicWritten("A", "next", BleOperationStatus.Success))
+        queue.onTransportEvent(BleTransportEvent.CharacteristicWritten("B", "other", BleOperationStatus.Success))
+        assertEquals(BleOperationResult.Success(), next.await())
+        assertEquals(BleOperationResult.Success(), other.await())
+    }
+
+    @Test
+    fun workerExitSettlesCurrentAndParkedOperationsAndAllowsANewLane() = runTest {
+        var failLane = true
+        val queue = BleOperationQueue(Transport(), backgroundScope, shouldExecute = { _, _, _ ->
+            check(!failLane)
+            true
+        })
+        val current = async { queue.execute("A", BleOperation.Read("read")) }
+        val parked = async { queue.execute("A", BleOperation.Read("parked")) }
+        runCurrent()
+        assertEquals(BleOperationResult.Cancelled, current.await())
+        assertEquals(BleOperationResult.Cancelled, parked.await())
+
+        failLane = false
+        val next = async { queue.execute("A", BleOperation.Read("next")) }
+        runCurrent()
+        val bytes = byteArrayOf(1)
+        queue.onTransportEvent(BleTransportEvent.CharacteristicRead("A", "next", bytes, BleOperationStatus.Success))
+        assertContentEquals(bytes, assertIs<BleOperationResult.Success>(next.await()).value)
+    }
+
+    @Test
+    fun slowLocationLaneKeepsOnlyTheNewestParkedPacketAndDoesNotBlockAnotherCamera() = runTest {
+        val transport = Transport()
+        val finished = mutableListOf<BleOperationResult>()
+        val queue = BleOperationQueue(transport, backgroundScope, onOperationFinished = { id, operation, result, _ ->
+            if (id == "A" && operation is BleOperation.Write) finished += result
+        })
+        val gps = Sony.CHARACTERISTIC_UUID
+        fun queueFix(id: String, value: Int, canSend: () -> Boolean = { true }) {
+            assertTrue(queue.enqueueLatestLocation(id, BleOperation.Write(gps, byteArrayOf(value.toByte())), canSend))
+        }
+
+        queueFix("A", 0)
+        runCurrent()
+        queueFix("A", 1)
+        val wifi = async { queue.execute("A", BleOperation.Read(Sony.CAMERA_STATUS_UUID)) }
+        val wifiStatus = byteArrayOf(1)
+        repeat(29) {
+            queueFix("A", it + 2)
+            advanceTimeBy(Sony.LOCATION_UPDATE_INTERVAL_MS)
+            runCurrent()
+            if (testScheduler.currentTime == 30_000L) {
+                queue.onTransportEvent(BleTransportEvent.CharacteristicRead(
+                    "A", Sony.CAMERA_STATUS_UUID, wifiStatus, BleOperationStatus.Success,
+                ))
+                runCurrent()
+                assertContentEquals(wifiStatus, assertIs<BleOperationResult.Success>(wifi.await()).value)
+            }
+        }
+        queueFix("A", 31)
+        // Earlier eligible writes timed out, but the control read entered the lane on time.
+        // Settle the most recent in-flight write before verifying what survived in the slot.
+        assertTrue(wifi.isCompleted)
+        assertEquals(listOf(Sony.CAMERA_STATUS_UUID), transport.reads)
+        assertTrue(transport.writeValues.count { it.first == "A" } < 15)
+        queueFix("B", 80)
+        runCurrent()
+        assertEquals("B" to 80.toByte(), transport.writeValues.last())
+        queue.onTransportEvent(BleTransportEvent.CharacteristicWritten("B", gps, BleOperationStatus.Success))
+
+        val count = transport.writeValues.size
+        queue.onTransportEvent(BleTransportEvent.CharacteristicWritten("A", gps, BleOperationStatus.Success))
+        runCurrent()
+        assertEquals(listOf("A" to 31.toByte()), transport.writeValues.drop(count))
+        queueFix("A", 32) { false }
+        queue.onTransportEvent(BleTransportEvent.CharacteristicWritten("A", gps, BleOperationStatus.Success))
+        runCurrent()
+        assertEquals(count + 1, transport.writeValues.size)
+        assertEquals(transport.writeValues.count { it.first == "A" }, finished.size)
+        assertTrue(finished.all { it == BleOperationResult.Timeout || it == BleOperationResult.Success() })
     }
 
     @Test

@@ -77,6 +77,7 @@ class LocationTransmissionManager(
 
     private var latest: GeoLocation? = null
     private var hasSessionLocation = false
+    private var retryJob: Job? = null
     private var collectJob: Job? = null
     private var periodicJob: Job? = null
 
@@ -123,15 +124,23 @@ class LocationTransmissionManager(
     private fun startIfNeeded() {
         if (!isTransmissionAllowed()) return
         if (readySessions().isEmpty()) return
-        if (_isActive.value) return
+        if (retryJob != null || tryStart()) return
 
-        // Discard a fix cached from a previous session if it is too old
-        latest = latest?.takeIf { hasSessionLocation || !isTooOld(it) }
-
-        if (!source.start()) {
-            log.e { "Location source could not be started, cannot begin transmission" }
-            return
+        // Registration can fail while settings or permissions are changing. Only retry
+        // while a ready camera still needs the source.
+        log.w { "Location source unavailable; waiting to retry registration" }
+        retryJob = scope.launch {
+            while (isActive) {
+                delay(SonyBluetoothConstants.LOCATION_UPDATE_INTERVAL_MS.milliseconds)
+                if (readySessions().isEmpty() || !isTransmissionAllowed() || tryStart()) break
+            }
+            retryJob = null
         }
+    }
+
+    private fun tryStart(): Boolean {
+        if (_isActive.value) return true
+        if (!source.start()) return false
         _isActive.value = true
         log.i { "Starting location transmission" }
 
@@ -141,21 +150,25 @@ class LocationTransmissionManager(
         periodicJob = scope.launch {
             while (isActive) {
                 delay(SonyBluetoothConstants.LOCATION_UPDATE_INTERVAL_MS.milliseconds)
-                val current = latest
+                val current = latest?.takeIf(::isFreshFix)
                 if (current != null) {
                     log.d { "Periodic timer – sending location to ready sessions" }
                     runCatching { sendToReadySessions(current) }
                         .onFailure { log.e(it, msg = { "Error sending location" }) }
                 } else {
-                    log.w { "Periodic timer – no location available to send" }
+                    _isTransmitting.value = false
+                    log.w { "Periodic timer – no fresh location available to send" }
                     _events.trySend(LocationEvent.NoLocationAvailable)
                 }
             }
         }
+        return true
     }
 
     private fun stopUpdates() {
         _isTransmitting.value = false
+        retryJob?.cancel()
+        retryJob = null
         if (_isActive.value) {
             source.stop()
             log.i { "Stopped location transmission" }
@@ -169,14 +182,15 @@ class LocationTransmissionManager(
     }
 
     private fun onNewLocation(location: GeoLocation) {
-        // Display side channel first; the gating and sending below are unchanged.
+        // The display reports what the phone delivered, independently of transmission.
         publishFix(PhoneLocationFix(location.horizontalAccuracyMeters, location.timestampMillis))
-        if (!isTransmissionAllowed()) return
+        if (!isTransmissionAllowed() || !isFreshFix(location)) return
         val current = latest
         if (!shouldUpdateLocation(location, current)) return
 
-        val hadLocationBefore = current != null
+        val hadSessionLocation = hasSessionLocation
         hasSessionLocation = true
+        latest = location
 
         // Send right away when there was no usable fix yet; otherwise the
         // periodic loop picks the new fix up on its next tick.
@@ -184,21 +198,15 @@ class LocationTransmissionManager(
             runCatching { sendToReadySessions(location) }
                 .onFailure { log.e(it, msg = { "Error sending location" }) }
         }
-        latest = location
 
-        if (!hadLocationBefore) {
+        if (!hadSessionLocation) {
             _events.trySend(LocationEvent.FirstFixAcquired)
         }
     }
 
     private fun sendImmediateIfCached(identifier: String) {
-        if (!isTransmissionAllowed()) return
         if (identifier !in readySessions()) return
-        latest?.let {
-            if (hasSessionLocation || isFreshFix(it)) {
-                sendToDevice(identifier, it)
-            }
-        }
+        latest?.let { sendToDevice(identifier, it) }
     }
 
     private fun sendToReadySessions(location: GeoLocation) {
@@ -206,6 +214,7 @@ class LocationTransmissionManager(
     }
 
     private fun sendToDevice(identifier: String, location: GeoLocation) {
+        if (!canSend(location)) return
         val config = configFor(identifier) ?: LocationDataConfig(shouldSendTimeZoneAndDst = false)
         val packet = LocationPacketBuilder.buildLocationDataPacket(
             config,
@@ -214,31 +223,33 @@ class LocationTransmissionManager(
             PlatformTimeZoneInfo(),
         )
         val queued =
-            port.writeCharacteristic(identifier, SonyBluetoothConstants.CHARACTERISTIC_UUID, packet)
+            port.writeLatestLocation(identifier, packet) { canSend(location) }
         if (queued) onPacketQueued(identifier)
         if (queued && _isActive.value) _isTransmitting.value = true
     }
 
     private fun shouldUpdateLocation(new: GeoLocation, current: GeoLocation?): Boolean {
         current ?: return true
+        val newElapsed = new.elapsedRealtimeMillis
+        val currentElapsed = current.elapsedRealtimeMillis
+        val sampleDelta = if (newElapsed != null && currentElapsed != null) {
+            newElapsed - currentElapsed
+        } else {
+            new.timestampMillis - current.timestampMillis
+        }
+        if (sampleDelta < 0) return false
+        if (!isFreshFix(current)) return true
         if (new.horizontalAccuracyMeters < 0 || current.horizontalAccuracyMeters < 0) return true
 
         val accuracyDifference = new.horizontalAccuracyMeters - current.horizontalAccuracyMeters
         if (accuracyDifference <= SonyBluetoothConstants.ACCURACY_THRESHOLD_METERS) return true
 
-        val ageMs = new.timestampMillis - current.timestampMillis
-        return ageMs / 1000 > MAX_IMMEDIATE_FIX_AGE_SECONDS
+        return sampleDelta > MAX_LOCATION_FIX_AGE_MS
     }
 
-    private fun isTooOld(location: GeoLocation): Boolean =
-        (nowMillis() - location.timestampMillis) / 1000 > MAX_IMMEDIATE_FIX_AGE_SECONDS
+    private fun canSend(location: GeoLocation): Boolean =
+        _isActive.value && isTransmissionAllowed() && isFreshFix(location)
 
     private fun isFreshFix(location: GeoLocation): Boolean =
-        (nowMillis() - location.timestampMillis) / 1000 <= MAX_IMMEDIATE_FIX_AGE_SECONDS
-
-    private fun nowMillis(): Long = Clock.System.now().toEpochMilliseconds()
-
-    private companion object {
-        const val MAX_IMMEDIATE_FIX_AGE_SECONDS = 30
-    }
+        source.isFresh(location, Clock.System.now().toEpochMilliseconds())
 }

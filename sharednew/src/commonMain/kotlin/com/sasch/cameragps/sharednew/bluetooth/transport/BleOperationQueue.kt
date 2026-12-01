@@ -5,10 +5,10 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * A single BLE operation to be executed sequentially on one device.
@@ -44,7 +44,7 @@ class BleOperationToken
  */
 sealed interface BleTransportRouting {
     /** The event answered [operation]: the lane was waiting on it and has now its result. */
-    data class Matched(val operation: BleOperation) : BleTransportRouting
+    data class Matched(val operation: BleOperation, val binding: Any? = null) : BleTransportRouting
 
     /**
      * The event repeats the answer of [operation], which the lane still holds until its
@@ -135,12 +135,13 @@ class BleOperationQueue(
         }
     }
 
-    private class QueuedOperation(val operation: BleOperation, val binding: Any? = null) {
+    private class QueuedOperation(
+        var operation: BleOperation,
+        val binding: Any? = null,
+        var locationCanSend: (() -> Boolean)? = null,
+    ) {
         val token = BleOperationToken()
         val result: CompletableDeferred<BleOperationResult> = CompletableDeferred()
-
-        /** A transport callback has answered this operation; the first one wins. */
-        var answered = false
 
         /** Set with the one report of this operation's outcome; a later report tells nothing. */
         var reported = false
@@ -154,46 +155,78 @@ class BleOperationQueue(
     }
 
     private inner class DeviceLane(val identifier: String) {
-        val channel = Channel<QueuedOperation>(Channel.UNLIMITED)
+        val channel = Channel<QueuedOperation>(Channel.UNLIMITED) {
+            it.result.complete(BleOperationResult.Cancelled)
+        }
         var pending: QueuedOperation? = null
+        var parkedLocation: QueuedOperation? = null
+
         val worker: Job = scope.launch {
-            for (queued in channel) {
-                if (queued.result.isCompleted) continue // cancelled while parked
-
-                if (!shouldExecute(identifier, queued.operation, queued.binding)) {
-                    queued.result.complete(BleOperationResult.Cancelled)
-                    continue
-                }
-
-                log.d { "${queued.operation.describe()} on $identifier: initiating" }
-                notifyStarted(identifier, queued.operation, queued.token)
-                if (!initiate(identifier, queued.operation)) {
-                    log.w { "Could not initiate ${queued.operation.describe()} on $identifier" }
-                    queued.result.complete(BleOperationResult.NotInitiated)
-                    queued.report(identifier, BleOperationResult.NotInitiated)
-                    continue
-                }
-
-                pending = queued
-                try {
-                    val result = withTimeout(timeoutFor(queued.operation)) { queued.result.await() }
-                    log.d { "${queued.operation.describe()} on $identifier: ${result.describe()}" }
-                    // A lane torn down under an operation completes it with Cancelled for its
-                    // caller alone. That is not the operation's own outcome, so it is not
-                    // reported; this also holds when the caller resumes inside that teardown.
-                    if (result != BleOperationResult.Cancelled) queued.report(identifier, result)
-                } catch (_: TimeoutCancellationException) {
-                    log.w { "${queued.operation.describe()} on $identifier timed out" }
-                    queued.result.complete(BleOperationResult.Timeout)
-                    queued.report(identifier, BleOperationResult.Timeout)
-                } finally {
-                    val operation = queued.operation
-                    if (operation is BleOperation.Read) {
-                        transport.finishRead(identifier, operation.characteristicUuid)
-                    }
+            try {
+                for (queued in channel) {
+                    if (parkedLocation === queued) parkedLocation = null
+                    pending = queued
+                    runOperation(queued)
                     pending = null
                 }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (e: Exception) {
+                log.e(e) { "BLE operation lane failed for $identifier" }
+            } finally {
+                if (lanes[identifier] === this@DeviceLane) lanes.remove(identifier)
+                close()
             }
+        }
+
+        private suspend fun runOperation(queued: QueuedOperation) {
+            if (queued.result.isCompleted) return // cancelled while parked
+
+            val operation = queued.operation
+            if (queued.locationCanSend?.invoke() == false ||
+                !shouldExecute(identifier, operation, queued.binding)
+            ) {
+                queued.result.complete(BleOperationResult.Cancelled)
+                return
+            }
+
+            log.d { "${operation.describe()} on $identifier: initiating" }
+            notifyStarted(identifier, operation, queued.token)
+            val initiated = try {
+                initiate(identifier, operation)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (e: Exception) {
+                log.w(e) { "Transport threw initiating ${operation.describe()} on $identifier" }
+                false
+            }
+            if (!initiated) {
+                log.w { "Could not initiate ${operation.describe()} on $identifier" }
+                queued.report(identifier, BleOperationResult.NotInitiated)
+                queued.result.complete(BleOperationResult.NotInitiated)
+                return
+            }
+
+            try {
+                val result = withTimeoutOrNull(timeoutFor(operation)) { queued.result.await() }
+                if (result == null) {
+                    log.w { "${operation.describe()} on $identifier timed out" }
+                    queued.report(identifier, BleOperationResult.Timeout)
+                    queued.result.complete(BleOperationResult.Timeout)
+                } else {
+                    log.d { "${operation.describe()} on $identifier: ${result.describe()}" }
+                }
+            } finally {
+                if (operation is BleOperation.Read) {
+                    transport.finishRead(identifier, operation.characteristicUuid)
+                }
+            }
+        }
+
+        fun close() {
+            channel.cancel()
+            parkedLocation = null
+            pending?.result?.complete(BleOperationResult.Cancelled)
         }
     }
 
@@ -207,6 +240,7 @@ class BleOperationQueue(
      * reaches the observers and takes no part in completion matching.
      */
     suspend fun execute(identifier: String, op: BleOperation, binding: Any? = null): BleOperationResult {
+        if (!scope.isActive) return BleOperationResult.Cancelled
         val queued = QueuedOperation(op, binding)
         val lane = laneFor(identifier)
         if (!lane.channel.trySend(queued).isSuccess) {
@@ -225,7 +259,24 @@ class BleOperationQueue(
      * [binding] has the same meaning as in [execute].
      */
     fun enqueue(identifier: String, op: BleOperation, binding: Any? = null): Boolean {
-        return laneFor(identifier).channel.trySend(QueuedOperation(op, binding)).isSuccess
+        return scope.isActive &&
+            laneFor(identifier).channel.trySend(QueuedOperation(op, binding)).isSuccess
+    }
+
+    /** Replace a parked location without adding channel entries or disturbing control command order. */
+    internal fun enqueueLatestLocation(identifier: String, op: BleOperation.Write, canSend: () -> Boolean): Boolean {
+        if (!scope.isActive) return false
+        val lane = laneFor(identifier)
+        lane.parkedLocation?.let {
+            it.operation = op
+            it.locationCanSend = canSend
+            return true
+        }
+        val queued = QueuedOperation(op, locationCanSend = canSend)
+        lane.parkedLocation = queued
+        if (lane.channel.trySend(queued).isSuccess) return true
+        lane.parkedLocation = null
+        return false
     }
 
     /**
@@ -256,11 +307,10 @@ class BleOperationQueue(
 
         val pending = lanes[event.identifier.uppercase()]?.pending ?: return BleTransportRouting.None
         val result = matchCompletion(pending.operation, event) ?: return BleTransportRouting.None
-        if (pending.answered) return BleTransportRouting.Duplicate(pending.operation)
-        pending.answered = true
+        if (pending.reported) return BleTransportRouting.Duplicate(pending.operation)
         pending.report(event.identifier, result)
         pending.result.complete(result)
-        return BleTransportRouting.Matched(pending.operation)
+        return BleTransportRouting.Matched(pending.operation, pending.binding)
     }
 
     /**
@@ -269,12 +319,7 @@ class BleOperationQueue(
     fun cancelOperations(identifier: String, reason: String) {
         val lane = lanes.remove(identifier.uppercase()) ?: return
         log.d { "Cancelling BLE operations for $identifier: $reason" }
-        lane.pending?.result?.complete(BleOperationResult.Cancelled)
-        lane.channel.close()
-        while (true) {
-            val parked = lane.channel.tryReceive().getOrNull() ?: break
-            parked.result.complete(BleOperationResult.Cancelled)
-        }
+        lane.close()
         lane.worker.cancel()
     }
 

@@ -5,8 +5,8 @@ import android.content.Context
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
-import android.os.Build
 import android.os.Looper
+import android.os.SystemClock
 import com.sasch.cameragps.sharednew.bluetooth.SonyBluetoothConstants.LOCATION_UPDATE_INTERVAL_MS
 import com.sasch.cameragps.sharednew.bluetooth.location.GeoLocation
 import com.sasch.cameragps.sharednew.bluetooth.location.LocationSource
@@ -15,152 +15,106 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.receiveAsFlow
 import timber.log.Timber
 
-/**
- * Android [LocationSource] backed only by the platform [LocationManager] —
- * no Play Services. Owns only provider plumbing — gating and periodic sends
- * live in the shared LocationTransmissionManager.
- */
-class PlatformLocationSource(
-    private val context: Context,
+/** Platform LocationManager plumbing. The shared manager owns delivery and retry policy. */
+class PlatformLocationSource internal constructor(
+    private val providers: PlatformLocationProviders,
+    private val elapsedNow: () -> Long,
+    private val wallNow: () -> Long,
 ) : LocationSource {
+    constructor(context: Context) : this(
+        AndroidLocationProviders(context), SystemClock::elapsedRealtime, System::currentTimeMillis,
+    )
 
     private val locationChannel = Channel<GeoLocation>(Channel.UNLIMITED)
     override val locations: Flow<GeoLocation> = locationChannel.receiveAsFlow()
 
-    private var started = false
-    private var locationManager: LocationManager? = null
-    private var locationListener: LocationListener? = null
+    private var registration: (() -> Unit)? = null
+    private var generation = 0L
 
-    @SuppressLint("MissingPermission")
+    override fun elapsedRealtimeMillis(): Long = elapsedNow()
+
     override fun start(): Boolean {
-        if (started) return true
-        if (!hasAnyLocationProviderEnabled(context)) {
-            Timber.e("No location providers enabled, cannot start location updates")
+        if (registration != null) return true
+        val provider = try {
+            PROVIDERS.firstOrNull(providers::isEnabled)
+        } catch (_: SecurityException) {
+            null
+        } ?: return false
+
+        val owner = ++generation
+        registration = try {
+            providers.register(provider) { if (owner == generation) locationChannel.trySend(it) }
+        } catch (e: SecurityException) {
+            Timber.w(e, "Location registration denied")
+            return false
+        } catch (e: IllegalArgumentException) {
+            Timber.w(e, "Location provider unavailable during registration")
             return false
         }
-        locationManager = context.getSystemService(LocationManager::class.java)
 
-        return try {
-            startPlatformLocationUpdates()
-            started = true
-            true
-        } catch (e: Exception) {
-            Timber.e(e, "Failed to start location updates")
-            false
-        }
+        // A stale candidate must never hide a fresh one. Prefer the most recent fix.
+        val now = wallNow()
+        val initial = PROVIDERS.mapNotNull { name ->
+            try {
+                providers.lastKnown(name)?.takeIf { isFresh(it, now) }
+            } catch (_: SecurityException) {
+                null
+            } catch (_: IllegalArgumentException) {
+                null // Provider is absent on this device.
+            }
+        }.maxByOrNull { it.elapsedRealtimeMillis ?: it.timestampMillis }
+        if (initial != null) locationChannel.trySend(initial)
+        return true
     }
 
     override fun stop() {
-        locationListener?.let { listener ->
-            locationManager?.removeUpdates(listener)
-            locationListener = null
+        generation++
+        val unregister = registration
+        registration = null
+        try {
+            unregister?.invoke()
+        } catch (e: SecurityException) {
+            Timber.w(e, "Location permission lost during removal")
         }
-        started = false
+        while (locationChannel.tryReceive().isSuccess) {
+            // Clear fixes buffered for the registration that just ended.
+        }
     }
 
     override fun hasPreciseAuthorization(): Boolean = true
 
-    // --- private helpers ---
-
-    private fun emitLocation(location: Location) {
-        locationChannel.trySend(
-            GeoLocation(
-                latitude = location.latitude,
-                longitude = location.longitude,
-                horizontalAccuracyMeters = location.accuracy.toDouble(),
-                timestampMillis = location.time,
-            )
+    private companion object {
+        private val PROVIDERS = listOf(
+            LocationManager.FUSED_PROVIDER, LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER,
         )
     }
-
-    @SuppressLint("MissingPermission")
-    private fun startPlatformLocationUpdates() {
-        val locManager = locationManager ?: run {
-            Timber.e("LocationManager not initialized")
-            return
-        }
-
-        val lastKnownLocation = locManager.getLastKnownLocation(LocationManager.GPS_PROVIDER)
-            ?: locManager.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
-
-        if (lastKnownLocation != null) {
-            if (isLocationTooOld(lastKnownLocation)) {
-                Timber.w("Ignoring stale initial location from platform provider")
-            } else {
-                Timber.d("Emitting initial location from platform provider")
-                emitLocation(lastKnownLocation)
-            }
-        }
-
-        val listener = object : LocationListener {
-            override fun onLocationChanged(location: Location) {
-                Timber.d("Got a new location from platform provider")
-                emitLocation(location)
-            }
-
-            override fun onProviderEnabled(provider: String) {
-                Timber.i("Location provider enabled: $provider")
-            }
-
-            override fun onProviderDisabled(provider: String) {
-                Timber.w("Location provider disabled: $provider")
-            }
-        }
-
-        locationListener = listener
-
-        if (locManager.isProviderEnabled(LocationManager.FUSED_PROVIDER)) {
-            locManager.requestLocationUpdates(
-                LocationManager.FUSED_PROVIDER,
-                LOCATION_UPDATE_INTERVAL_MS,
-                10f,
-                listener,
-                Looper.getMainLooper(),
-            )
-            Timber.i("Started location updates from FUSED provider")
-        } else {
-            Timber.w("FUSED provider not available, falling back to GPS")
-            requestGpsLocationUpdates(locManager, listener)
-        }
-    }
-
-    @SuppressLint("MissingPermission")
-    private fun requestGpsLocationUpdates(locManager: LocationManager, listener: LocationListener) {
-        if (locManager.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
-            locManager.requestLocationUpdates(
-                LocationManager.GPS_PROVIDER,
-                LOCATION_UPDATE_INTERVAL_MS,
-                0f,
-                listener,
-                Looper.getMainLooper(),
-            )
-            Timber.i("Started location updates from GPS provider")
-        } else if (locManager.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
-            locManager.requestLocationUpdates(
-                LocationManager.NETWORK_PROVIDER,
-                LOCATION_UPDATE_INTERVAL_MS,
-                0f,
-                listener,
-                Looper.getMainLooper(),
-            )
-            Timber.i("GPS disabled, using Network provider as fallback")
-        } else {
-            Timber.e("No location providers available")
-        }
-    }
 }
 
-internal fun hasAnyLocationProviderEnabled(context: Context): Boolean {
-    val manager = context.getSystemService(LocationManager::class.java)
-    val gpsEnabled = manager?.isProviderEnabled(LocationManager.GPS_PROVIDER) == true
-    val networkEnabled = manager?.isProviderEnabled(LocationManager.NETWORK_PROVIDER) == true
-    return gpsEnabled || networkEnabled
+internal interface PlatformLocationProviders {
+    fun isEnabled(provider: String): Boolean
+    fun lastKnown(provider: String): GeoLocation?
+    fun register(provider: String, onLocation: (GeoLocation) -> Unit): () -> Unit
 }
 
-internal fun isLocationTooOld(location: Location): Boolean {
-    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        location.elapsedRealtimeAgeMillis > 30000
-    } else {
-        (System.currentTimeMillis() - location.time) > 30000
+@SuppressLint("MissingPermission")
+private class AndroidLocationProviders(context: Context) : PlatformLocationProviders {
+    private val manager = context.getSystemService(LocationManager::class.java)
+
+    override fun isEnabled(provider: String) = manager?.isProviderEnabled(provider) == true
+
+    override fun lastKnown(provider: String) = manager?.getLastKnownLocation(provider)?.toFix()
+
+    override fun register(provider: String, onLocation: (GeoLocation) -> Unit): () -> Unit {
+        val locationManager = requireNotNull(manager)
+        val listener = LocationListener { onLocation(it.toFix()) }
+        // Zero minimum distance lets a stationary phone keep refreshing the fix.
+        locationManager.requestLocationUpdates(
+            provider, LOCATION_UPDATE_INTERVAL_MS, 0f, listener, Looper.getMainLooper(),
+        )
+        return { locationManager.removeUpdates(listener) }
     }
+
+    private fun Location.toFix() = GeoLocation(
+        latitude, longitude, accuracy.toDouble(), time, elapsedRealtimeNanos / 1_000_000L,
+    )
 }

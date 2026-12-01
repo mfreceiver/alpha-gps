@@ -271,13 +271,13 @@ class AndroidBleTransport(
     @SuppressLint("MissingPermission")
     override fun initiateMtuRequest(identifier: String, mtu: Int): Boolean {
         val connection = registry.entry(identifier.uppercase()) ?: return false
-        return connection.isActive && connection.gatt.requestMtu(mtu)
+        return connection.isActive && startGattOperation { connection.gatt.requestMtu(mtu) }
     }
 
     @SuppressLint("MissingPermission")
     override fun initiateReadRssi(identifier: String): Boolean {
         val connection = registry.entry(identifier.uppercase()) ?: return false
-        return connection.isActive && connection.gatt.readRemoteRssi()
+        return connection.isActive && startGattOperation { connection.gatt.readRemoteRssi() }
     }
 
     override fun hasCharacteristic(identifier: String, characteristicUuid: String): Boolean {
@@ -303,7 +303,7 @@ class AndroidBleTransport(
         // The GATT handle survives disconnects for autoConnect; it is not proof of a live link.
         if (!connection.isActive) return false
         val characteristic = findCharacteristic(connection.gatt, characteristicUuid) ?: return false
-        return writeCharacteristicCompat(connection.gatt, characteristic, value)
+        return startGattOperation { writeCharacteristicCompat(connection.gatt, characteristic, value) }
     }
 
     @SuppressLint("MissingPermission")
@@ -314,7 +314,7 @@ class AndroidBleTransport(
         // The read forces link re-encryption on a fresh reconnect: a long gap
         // until the read response is the stack encrypting, not the queue
         Timber.d("Issuing read of %s to the stack", characteristicUuid)
-        return connection.gatt.readCharacteristic(characteristic)
+        return startGattOperation { connection.gatt.readCharacteristic(characteristic) }
     }
 
     @SuppressLint("MissingPermission")
@@ -331,22 +331,32 @@ class AndroidBleTransport(
             characteristic.getDescriptor(UUID.fromString(SonyBluetoothConstants.CCCD_UUID))
                 ?: return false
 
-        if (!connection.gatt.setCharacteristicNotification(characteristic, enable)) return false
+        if (!startGattOperation { connection.gatt.setCharacteristicNotification(characteristic, enable) }) return false
 
-        pendingSubscribeEnable["$address:${characteristicUuid.lowercase()}"] = enable
+        val key = "$address:${characteristicUuid.lowercase()}"
+        pendingSubscribeEnable[key] = enable
         val descriptorValue = if (enable) {
             BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
         } else {
             BluetoothGattDescriptor.DISABLE_NOTIFICATION_VALUE
         }
-        return writeDescriptorCompat(connection.gatt, descriptor, descriptorValue)
+        val started = startGattOperation { writeDescriptorCompat(connection.gatt, descriptor, descriptorValue) }
+        if (!started) pendingSubscribeEnable.remove(key)
+        return started
     }
 
     @SuppressLint("MissingPermission")
     override fun initiateDiscoverServices(identifier: String): Boolean {
         val connection = registry.entry(identifier.uppercase()) ?: return false
         if (!connection.isActive) return false
-        return connection.gatt.discoverServices()
+        return startGattOperation { connection.gatt.discoverServices() }
+    }
+
+    private inline fun startGattOperation(start: () -> Boolean): Boolean = try {
+        start()
+    } catch (e: SecurityException) {
+        Timber.w(e, "Bluetooth permission lost before GATT operation could start")
+        false
     }
 
     // ---------------------------------------------------------------------------
