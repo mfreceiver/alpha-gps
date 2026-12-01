@@ -50,12 +50,9 @@ internal class HandshakeRound(val generation: Long, val sequence: Int)
  * it: the timeout of a step a replaced round left waiting is neither a retry nor a result of
  * the round that replaced it, because sealing a round forgets its operations.
  *
- * Discovery is the one exception: it is bound to its round already when it is enqueued, not
- * when it starts. Two later connection events can queue two discoveries behind the first one;
- * by the time the lane reaches them, both rounds that queued them may have been replaced. A
- * discovery whose round is no longer current is dropped before it reaches the transport (the
- * queue's `shouldExecute` gate sees the round the enqueue attached), so it neither appears as
- * the newer round's discovery nor adds a retry to it.
+ * Discovery and the coordinator's setup operations also carry their round when enqueued. The
+ * queue drops those operations when their round was replaced before they start, so they cannot
+ * be counted in the newer round's summary.
  *
  * A step field holds the offset in milliseconds from the attempt's start at which the step
  * last completed, and that last result (`dd21=930ms/ok`); a retry only adds to `retries`. A
@@ -116,6 +113,8 @@ internal class HandshakeAttempts(
      */
     fun isCurrent(identifier: String, round: HandshakeRound): Boolean =
         attempts[identifier.uppercase()]?.round === round
+
+    fun currentRound(identifier: String): HandshakeRound? = attempts[identifier.uppercase()]?.round
 
     /** Discovery succeeded: remembers which handshake characteristics this camera has. */
     fun onServicesDiscovered(identifier: String, isPresent: (String) -> Boolean) {

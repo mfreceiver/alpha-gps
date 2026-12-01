@@ -1048,12 +1048,113 @@ class CameraLocationLinkingTest {
         assertTrue(f.transport.remoteWrites().isEmpty())
     }
 
-    private class Fixture(scope: CoroutineScope) {
+    @Test
+    fun slowCameraResumesAtNewestFixWhileOtherCameraKeepsReceivingUpdates() = runTest {
+        val f = Fixture(backgroundScope)
+        f.source.elapsed = { testScheduler.currentTime }
+        f.connect("A")
+        f.connect("B")
+        runCurrent()
+        f.transport.slowLocationDevices += "A"
+
+        f.fix(elapsed = testScheduler.currentTime)
+        runCurrent()
+        repeat(24) {
+            f.fix(latitude = 52.0 + it / 100.0, elapsed = testScheduler.currentTime)
+            runCurrent()
+            advanceTimeBy(Sony.LOCATION_UPDATE_INTERVAL_MS)
+            runCurrent()
+        }
+        // Both cameras remain ready, but only B receives every tick.
+        assertEquals(25, f.transport.locationWrites().count { it.first == "B" })
+        assertEquals(9, f.transport.locationWrites().count { it.first == "A" })
+        f.fix(latitude = 53.0, elapsed = testScheduler.currentTime)
+        runCurrent()
+        advanceTimeBy(Sony.LOCATION_UPDATE_INTERVAL_MS)
+        runCurrent()
+        val writes = f.transport.locationWrites()
+        val latestPacket = (writes.last { it.first == "B" }.second as BleOperation.Write).value
+        val beforeRecovery = writes.count { it.first == "A" }
+        f.transport.slowLocationDevices.clear()
+        f.transport.completeWrite("A", Sony.CHARACTERISTIC_UUID)
+        runCurrent()
+        val writesAfterRecovery = f.transport.locationWrites().filter { it.first == "A" }
+        assertEquals(beforeRecovery + 1, writesAfterRecovery.size)
+        assertTrue(latestPacket.contentEquals((writesAfterRecovery.last().second as BleOperation.Write).value))
+    }
+
+    @Test
+    fun successfulUnlockDoesNotRefillTheAuthBudgetForLock() = runTest {
+        val f = Fixture(backgroundScope, PairingRetryPolicy(maxRetries = 2, retryDelayMs = 100, firstRetryDelayMs = 0))
+        val failures = mutableListOf<OrchestratorEvent.PairingFailed>()
+        backgroundScope.launch {
+            f.orchestrator.events.collect { if (it is OrchestratorEvent.PairingFailed) failures += it }
+        }
+        runCurrent()
+        f.transport.gpsLockWriteStatus = BleOperationStatus.AuthError
+        f.connect("A")
+        runCurrent()
+        assertEquals(4, f.gpsSetupWrites().size) // Original attempt and the immediate retry.
+        advanceTimeBy(101)
+        runCurrent()
+        assertEquals(6, f.gpsSetupWrites().size)
+        assertEquals(BleSessionPhase.Error, f.session("A").phase)
+        assertEquals(BleFailureReason.AuthenticationFailed, f.session("A").failure?.reason)
+        assertEquals(listOf(OrchestratorEvent.PairingFailed("A")), failures)
+
+        advanceTimeBy(1_000)
+        runCurrent()
+        assertEquals(6, f.gpsSetupWrites().size)
+        f.transport.holdGpsLockWrites = true
+        f.orchestrator.retryDiscoveryAndHandshake("A")
+        runCurrent()
+        assertEquals(0, f.session("A").pairingRetryCount)
+        f.transport.completeWrite("A", Sony.CHARACTERISTIC_ENABLE_LOCK_GPS_COMMAND, BleOperationStatus.AuthError)
+        runCurrent()
+        assertEquals(1, f.session("A").pairingRetryCount)
+        f.transport.completeWrite("A", Sony.CHARACTERISTIC_ENABLE_LOCK_GPS_COMMAND)
+        runCurrent()
+        assertTrue(f.session("A").isLocationReady)
+        assertEquals(1, failures.size)
+    }
+
+    @Test
+    fun lateAndUnownedConfigAnswersNeverRestartGpsSetup() = runTest {
+        val f = Fixture(backgroundScope)
+        f.transport.holdGpsUnlockWrites = true
+        f.connect("A")
+        runCurrent()
+        for (phase in listOf(BleSessionPhase.EnablingGps, BleSessionPhase.Transmitting)) {
+            assertEquals(phase, f.session("A").phase)
+            val setup = f.gpsSetupWrites().size
+            // Even a matched queue operation must belong to this round's config step.
+            f.transport.holdReads = true
+            f.orchestrator.port.readCharacteristic("A", Sony.CHARACTERISTIC_READ_UUID)
+            runCurrent()
+            for (status in BleOperationStatus.entries) {
+                f.transport.emit(BleTransportEvent.CharacteristicRead(
+                    "A", Sony.CHARACTERISTIC_READ_UUID, byteArrayOf(0, 0, 0, 0, 2), status,
+                ))
+            }
+            runCurrent()
+            assertEquals(phase, f.session("A").phase)
+            assertEquals(setup, f.gpsSetupWrites().size)
+            assertEquals(0, f.session("A").pairingRetryCount)
+            assertFalse(f.session("A").hasRetriedConfigRead)
+            if (phase == BleSessionPhase.EnablingGps) {
+                f.transport.holdReads = false
+                f.transport.completeWrite("A", Sony.CHARACTERISTIC_ENABLE_UNLOCK_GPS_COMMAND)
+                runCurrent()
+            }
+        }
+    }
+
+    private class Fixture(scope: CoroutineScope, pairingPolicy: PairingRetryPolicy = PairingRetryPolicy()) {
         val source = FakeSource()
         val transport = FakeTransport()
         val dao = FakeDao()
         val orchestrator =
-            CameraSessionOrchestrator(transport, source, dao, scope).also { it.start() }
+            CameraSessionOrchestrator(transport, source, dao, scope, pairingPolicy).also { it.start() }
 
         fun connect(id: String) {
             transport.connected.add(id)
@@ -1073,14 +1174,9 @@ class CameraLocationLinkingTest {
                 ) && it.value.contentEquals(Sony.GPS_ENABLE_COMMAND)
             }
 
-        fun fix() {
+        fun fix(latitude: Double = 52.52, elapsed: Long? = null) {
             source.channel.trySend(
-                GeoLocation(
-                    52.52,
-                    13.405,
-                    5.0,
-                    Clock.System.now().toEpochMilliseconds()
-                )
+                GeoLocation(latitude, 13.405, 5.0, Clock.System.now().toEpochMilliseconds(), elapsed)
             )
         }
     }
@@ -1088,6 +1184,8 @@ class CameraLocationLinkingTest {
     private class FakeSource : LocationSource {
         val channel = Channel<GeoLocation>(Channel.UNLIMITED)
         override val locations = channel.receiveAsFlow()
+        var elapsed: () -> Long? = { null }
+        override fun elapsedRealtimeMillis() = elapsed()
         var active = false
         override fun start(): Boolean {
             active = true; return true
@@ -1121,6 +1219,7 @@ class CameraLocationLinkingTest {
         val settingValues = mutableMapOf<String, ByteArray>()
         var holdReads = false
         var holdLocationWrites = false
+        val slowLocationDevices = mutableSetOf<String>()
         var holdGpsUnlockWrites = false
         var holdGpsLockWrites = false
         /** DD30/DD31 writes of some other command, neither GPS_ENABLE_COMMAND nor the lock release. */
@@ -1265,10 +1364,9 @@ class CameraLocationLinkingTest {
                 )
                 return true
             }
-            if (!holdLocationWrites || characteristicUuid != Sony.CHARACTERISTIC_UUID) completeWrite(
-                identifier,
-                characteristicUuid
-            )
+            val holdLocation = characteristicUuid == Sony.CHARACTERISTIC_UUID &&
+                (holdLocationWrites || identifier in slowLocationDevices)
+            if (!holdLocation) completeWrite(identifier, characteristicUuid)
             return true
         }
 
