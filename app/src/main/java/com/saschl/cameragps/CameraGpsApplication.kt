@@ -8,6 +8,11 @@ import com.saschl.cameragps.service.FileTree
 import com.saschl.cameragps.service.GlobalExceptionHandler
 import com.saschl.cameragps.service.TimberLogger
 import com.saschl.cameragps.utils.PreferencesManager
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import timber.log.Timber
 
 /**
@@ -18,12 +23,19 @@ import timber.log.Timber
  */
 class CameraGpsApplication : Application() {
 
+    val logTree = FileTree()
+    lateinit var preferencesLoaded: Job
+        private set
+
     val services: AppServices by lazy { AppServices(this) }
 
     override fun onCreate() {
         super.onCreate()
 
-        Timber.plant(FileTree(PreferencesManager.logLevel(this)))
+        Timber.plant(logTree)
+        preferencesLoaded = CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            logTree.setMinPriority(PreferencesManager.logLevel(this@CameraGpsApplication))
+        }
         // Keep Logcat/tag generation and also route shared logs into the in-app
         // process-local buffer and consent-controlled Timber trees. Trees own their thresholds.
         KmLogging.setLoggers(PlatformLogger(FixedLogLevel(true)), TimberLogger())

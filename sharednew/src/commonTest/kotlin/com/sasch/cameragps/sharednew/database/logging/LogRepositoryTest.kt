@@ -1,12 +1,40 @@
 package com.sasch.cameragps.sharednew.database.logging
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 class LogRepositoryTest {
+    @Test
+    fun keepsStableEqualTimestampOrderAndDropsAnOlderEntryAtTheTrimBoundary() = runTest {
+        val repository = LogRepository()
+        repeat(1000) { repository.insertLog((it / 2).toLong(), 4, null, "$it", null) }
+        repository.insertLog(-1, 4, null, "too old", null)
+        val expected = (499 downTo 250).flatMap { listOf(it * 2, it * 2 + 1) }.map(Int::toString)
+        assertEquals(expected, repository.getRecentLogs(2000).first().map { it.message })
+    }
+
+    @Test
+    fun preservesAllOutOfOrderWritesFromConcurrentProducers() = runTest {
+        val repository = LogRepository()
+        coroutineScope {
+            repeat(4) { producer ->
+                launch(Dispatchers.Default) {
+                    repeat(200) { index ->
+                        val timestamp = (index * 4 + producer).toLong()
+                        repository.insertLog(timestamp, 4, null, "$timestamp", null)
+                    }
+                }
+            }
+        }
+        assertEquals((799L downTo 0L).toList(), repository.getRecentLogs(1000).first().map { it.timestamp })
+    }
+
     @Test
     fun trimsToNewest500OnlyAfterExceeding1000AndClears() = runTest {
         val repository = LogRepository()

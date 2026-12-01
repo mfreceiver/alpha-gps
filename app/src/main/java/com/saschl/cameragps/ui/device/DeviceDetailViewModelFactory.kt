@@ -7,10 +7,8 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.sasch.cameragps.sharednew.bluetooth.location.PhoneLocationFix
 import com.sasch.cameragps.sharednew.bluetooth.session.CameraSessionOrchestrator
 import com.sasch.cameragps.sharednew.bluetooth.status.CameraLiveStatus
-import com.sasch.cameragps.sharednew.database.LogDatabase
 import com.sasch.cameragps.sharednew.database.devices.CameraDevice
 import com.sasch.cameragps.sharednew.database.devices.CameraDeviceDAO
-import com.sasch.cameragps.sharednew.database.getDatabaseBuilder
 import com.sasch.cameragps.sharednew.ui.device.DeviceDetailDataSource
 import com.sasch.cameragps.sharednew.ui.device.DeviceDetailViewModel
 import com.sasch.cameragps.sharednew.ui.device.DeviceLiveStatusSource
@@ -121,8 +119,8 @@ internal fun rememberDeviceDetailViewModel(
 ): DeviceDetailViewModel {
     val context = LocalContext.current
     return viewModel(key = device.address) {
-        val dao = LogDatabase.getRoomDatabase(getDatabaseBuilder(context)).cameraDeviceDao()
-        val orchestrator = AppServices.from(context).orchestrator
+        val services = AppServices.from(context)
+        val orchestrator = services.orchestrator
         val presence = PresenceObservationTarget(
             // Read from the companion manager at the moment of the change, never from this
             // composable's camera object: the ViewModel (and this lambda) outlives a replacement.
@@ -139,7 +137,7 @@ internal fun rememberDeviceDetailViewModel(
             },
         )
         DeviceDetailViewModel(
-            dataSource = deviceDetailDataSource(dao),
+            dataSource = deviceDetailDataSource(services.deviceDao),
             serviceActions = AndroidDeviceDetailServiceActions(
                 context.applicationContext,
                 observePresence = { enabled -> presence.set(device.address, enabled) },

@@ -23,12 +23,11 @@ import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ProcessLifecycleOwner
+import androidx.lifecycle.lifecycleScope
 import androidx.navigation3.runtime.NavEntry
 import androidx.navigation3.runtime.NavKey
 import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.ui.NavDisplay
-import com.sasch.cameragps.sharednew.database.LogDatabase
-import com.sasch.cameragps.sharednew.database.getDatabaseBuilder
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassBackground
 import com.sasch.cameragps.sharednew.ui.logs.SharedLogViewerScreen
 import com.sasch.cameragps.sharednew.ui.theme.CameraGpsTheme
@@ -46,30 +45,32 @@ import com.sasch.cameragps.sharednew.ui.device.LocalOpenBackgroundConditions
 import com.saschl.cameragps.service.FileTree
 import com.saschl.cameragps.utils.PreferencesManager
 import com.saschl.cameragps.utils.logging.AndroidLogFormatter
+import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import timber.log.Timber
 
 class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        installSplashScreen()
+        val splash = installSplashScreen()
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        // A relaunch right after exit must not be undone by the previous exit's late
-        // teardown — including one the old activity instance schedules after this point.
+        // Restamp the activity before an old owner can deliver a late exit callback.
         AppServices.from(this).beginAppSession(this)
 
-        setContent {
-            CameraGpsTheme {
-                // App-wide G0 canvas + blur source + in-tree dialog layer (design v3): every
-                // CapsuleDialog in the app blurs the page behind it. A screen whose content must
-                // not be sampled (photo grid) nests its own
-                // GlassBackground(contentIsBackdropSource = false), which overrides this one for
-                // its subtree.
-                GlassBackground {
-                    AppContent()
+        val app = application as CameraGpsApplication
+        var contentInstalled = false
+        splash.setKeepOnScreenCondition { !contentInstalled }
+        lifecycleScope.launch {
+            app.preferencesLoaded.join()
+            setContent {
+                CameraGpsTheme {
+                    GlassBackground {
+                        AppContent()
+                    }
                 }
             }
+            contentInstalled = true
         }
     }
 
@@ -95,8 +96,6 @@ class MainActivity : AppCompatActivity() {
     @Composable
     private fun AppContent() {
         val context = LocalContext.current
-        val cameraDeviceDAO =
-            LogDatabase.getRoomDatabase(getDatabaseBuilder(context)).cameraDeviceDao()
         val logRepository = FileTree.logRepository
         val lifecycleState by ProcessLifecycleOwner.get().lifecycle.currentStateFlow.collectAsState()
 
@@ -170,7 +169,7 @@ class MainActivity : AppCompatActivity() {
                         Timber.w("Location permission missing, not resuming transmission")
                         return@LaunchedEffect
                     }
-                    cameraDeviceDAO.getAllCameraDevices().forEach {
+                    AppServices.from(context).deviceDao.getAllCameraDevices().forEach {
                         // Exiting the app disconnects the camera, so opening it again must
                         // reconnect (a nearby camera raises no new presence event).
                         val shouldTransmissionStart =
@@ -294,8 +293,7 @@ class MainActivity : AppCompatActivity() {
                                 onLogLevelChange = { level ->
                                     logLevel = level
                                     PreferencesManager.setLogLevel(context, level)
-                                    Timber.uprootAll()
-                                    Timber.plant(FileTree(level))
+                                    (application as CameraGpsApplication).logTree.setMinPriority(level)
                                 },
                             )
                         }

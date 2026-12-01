@@ -80,8 +80,10 @@ object PreferencesManager {
     }
 
 
-    fun logLevel(context: Context): Int {
-        return getPreferences(context).getInt(KEY_LOG_LEVEL, Log.INFO)
+    fun logLevel(context: Context): Int = try {
+        getPreferences(context).getInt(KEY_LOG_LEVEL, Log.INFO)
+    } catch (_: ClassCastException) {
+        Log.INFO
     }
 
     fun setLogLevel(context: Context, logLevel: Int) {

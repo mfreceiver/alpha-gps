@@ -19,8 +19,21 @@ class LogRepository {
     ) {
         val entry = LogEntry(timestamp = timestamp, priority = priority, tag = tag, message = message, exception = exception)
         logs.update { current ->
-            val updated = (current + entry).sortedByDescending { it.timestamp }
-            if (updated.size > 1000) updated.take(500) else updated
+            // Insert after existing entries with the same timestamp, even for out-of-order input.
+            var low = 0
+            var high = current.size
+            while (low < high) {
+                val middle = (low + high) / 2
+                if (current[middle].timestamp >= timestamp) low = middle + 1
+                else high = middle
+            }
+            val size = if (current.size == 1000) 500 else current.size + 1
+            if (low >= size) current.take(size)
+            else buildList(size) {
+                addAll(current.subList(0, low))
+                add(entry)
+                addAll(current.subList(low, size - 1))
+            }
         }
     }
 

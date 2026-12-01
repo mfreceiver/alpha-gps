@@ -87,7 +87,7 @@ class LocationSenderService : LifecycleService() {
 
     private val disconnectCoordinator by lazy {
         DeviceDisconnectCoordinator(
-            closeWifi = { address -> services.wifiRemote.closeAndJoin(address) },
+            closeWifi = { address -> services.closeWifiIfStarted(address) },
             closeLink = { address -> transport.disconnectDevice(address) },
         )
     }
@@ -183,7 +183,7 @@ class LocationSenderService : LifecycleService() {
             Timber.e(e, "Failed to unregister Bluetooth state receiver")
         }
         if (hasForegroundSession) {
-            com.saschl.cameragps.AppServices.from(this).wifiRemote.disconnect()
+            services.disconnectWifiIfStarted()
             orchestrator.shutdownAll(preserveFailures = true)
             transport.disconnectAll()
         }

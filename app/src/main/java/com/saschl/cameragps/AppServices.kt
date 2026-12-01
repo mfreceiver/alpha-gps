@@ -29,8 +29,8 @@ import kotlinx.coroutines.launch
  * borrows it for the duration of a foreground session and still tears BLE down
  * in its onDestroy.
  *
- * First access must happen on the main thread (all current call sites do):
- * the orchestrator event subscription has to exist before the first connect.
+ * BLE, Wi-Fi and activity ownership are confined to main. The companion service can acquire
+ * the DAO on IO without starting the orchestrator or transport.
  */
 class AppServices(context: Context) {
 
@@ -42,24 +42,42 @@ class AppServices(context: Context) {
      */
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
-    val deviceDao: CameraDeviceDAO =
+    val deviceDao: CameraDeviceDAO by lazy {
         LogDatabase.getRoomDatabase(getDatabaseBuilder(appContext)).cameraDeviceDao()
+    }
 
-    val bluetoothManager: BluetoothManager = appContext.getSystemService()!!
+    val bluetoothManager: BluetoothManager by lazy { appContext.getSystemService()!! }
 
-    val transport = AndroidBleTransport(appContext, bluetoothManager)
+    val transport by lazy { AndroidBleTransport(appContext, bluetoothManager) }
 
-    val orchestrator = CameraSessionOrchestrator(
-        transport = transport,
-        locationSource = createLocationSource(appContext),
-        deviceDao = deviceDao,
-        scope = scope,
-        // First auth-error retry immediately: on Android the error only means
-        // encryption is still re-establishing, and the retry queues behind it.
-        // A 3s first delay would stall every reconnect handshake.
-        pairingPolicy = PairingRetryPolicy(firstRetryDelayMs = 0),
-        statusPersistence = SharedPrefsCameraStatusPersistence(appContext),
-    )
+    val orchestrator: CameraSessionOrchestrator by lazy {
+        CameraSessionOrchestrator(
+            transport = transport,
+            locationSource = createLocationSource(appContext),
+            deviceDao = deviceDao,
+            scope = scope,
+            // On Android the first auth error can mean encryption is still re-establishing.
+            pairingPolicy = PairingRetryPolicy(firstRetryDelayMs = 0),
+            statusPersistence = SharedPrefsCameraStatusPersistence(appContext),
+        ).also { orchestrator ->
+            orchestrator.start()
+            scope.launch {
+                orchestrator.events.collect { event ->
+                    when (event) {
+                        is OrchestratorEvent.PairingFailed ->
+                            _pairingFailedDevice.value = event.identifier
+
+                        is OrchestratorEvent.HandshakeCompleted ->
+                            if (_pairingFailedDevice.value.equals(event.identifier, ignoreCase = true)) {
+                                _pairingFailedDevice.value = null
+                            }
+
+                        else -> Unit
+                    }
+                }
+            }
+        }
+    }
 
     /**
      * Address of the last device whose pairing was rejected by the camera (auth
@@ -68,14 +86,25 @@ class AppServices(context: Context) {
      * with the same device clears the source and re-arms the dialog.
      */
     private val _pairingFailedDevice = MutableStateFlow<String?>(null)
-    val wifiRemote = createAndroidWifiRemoteController(
-        appContext, scope, orchestrator,
-    )
     val pairingFailedDevice: StateFlow<String?> = _pairingFailedDevice
 
-    private val exitCoordinator = AppExitCoordinator(
-        closeWifi = { wifiRemote.closeAndJoin() },
-    )
+    private var appVisible = true
+    private val wifiRemoteDelegate = lazy {
+        createAndroidWifiRemoteController(appContext, scope, orchestrator).also {
+            it.onAppVisibilityChanged(appVisible)
+        }
+    }
+    val wifiRemote by wifiRemoteDelegate
+
+    suspend fun closeWifiIfStarted(address: String? = null) {
+        if (wifiRemoteDelegate.isInitialized()) wifiRemote.closeAndJoin(address)
+    }
+
+    fun disconnectWifiIfStarted() {
+        if (wifiRemoteDelegate.isInitialized()) wifiRemote.disconnect()
+    }
+
+    private val exitCoordinator = AppExitCoordinator(closeWifi = { closeWifiIfStarted() })
 
     /**
      * Explicit exit ends Wi-Fi even during downloads, never BLE/GPS or the foreground service.
@@ -102,33 +131,12 @@ class AppServices(context: Context) {
 
     /** Immediate Activity ON_START/ON_STOP, ignoring configuration changes and stale owners. */
     fun setAppVisible(owner: Any, visible: Boolean) {
-        if (activityOwner === owner) wifiRemote.onAppVisibilityChanged(visible)
+        if (activityOwner !== owner) return
+        appVisible = visible
+        if (wifiRemoteDelegate.isInitialized()) wifiRemote.onAppVisibilityChanged(visible)
     }
 
     private val exitGate = AppExitGate(scope)
-
-    init {
-        orchestrator.start()
-        scope.launch {
-            orchestrator.events.collect { event ->
-                when (event) {
-                    is OrchestratorEvent.PairingFailed ->
-                        _pairingFailedDevice.value = event.identifier
-
-                    is OrchestratorEvent.HandshakeCompleted ->
-                        if (_pairingFailedDevice.value.equals(
-                                event.identifier,
-                                ignoreCase = true
-                            )
-                        ) {
-                            _pairingFailedDevice.value = null
-                        }
-
-                    else -> Unit
-                }
-            }
-        }
-    }
 
     companion object {
         fun from(context: Context): AppServices =

@@ -42,9 +42,7 @@ import cameragps.sharednew.generated.resources.pairing_failed_hint_intro
 import cameragps.sharednew.generated.resources.pairing_failed_hint_pairing_mode
 import cameragps.sharednew.generated.resources.pairing_failed_hint_phone_pairing
 import cameragps.sharednew.generated.resources.pairing_failed_title
-import com.sasch.cameragps.sharednew.database.LogDatabase
 import com.sasch.cameragps.sharednew.database.devices.CameraDevice
-import com.sasch.cameragps.sharednew.database.getDatabaseBuilder
 import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleDialog
 import com.sasch.cameragps.sharednew.ui.components.glass.DialogAction
 import com.sasch.cameragps.sharednew.ui.device.autoOpenDeviceAddress
@@ -87,9 +85,7 @@ fun CameraDeviceManager(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val deviceManager = context.getSystemService<CompanionDeviceManager>()
-    val devicesDao = LogDatabase.getRoomDatabase(
-        getDatabaseBuilder(context)
-    ).cameraDeviceDao()
+    val services = AppServices.from(context)
     val adapter = context.getSystemService<BluetoothManager>()?.adapter
     val locationManager = context.getSystemService<LocationManager>()
 
@@ -232,7 +228,7 @@ fun CameraDeviceManager(
         )
     }
 
-    val pairingFailedAddress by AppServices.from(context).pairingFailedDevice.collectAsState()
+    val pairingFailedAddress by services.pairingFailedDevice.collectAsState()
     // Suppresses re-showing the pairing-failure dialog for the same device: the failed
     // camera keeps auto-reconnecting and may exhaust its pairing retries repeatedly.
     // AppServices clears pairingFailedDevice on a successful handshake, which re-arms it.
@@ -305,7 +301,7 @@ fun CameraDeviceManager(
         // the list when the user left its pairing.
         val pairingHandoff = remember(deviceManager, adapter) {
             AssociatedPairingHandoff(
-                devices = devicesDao,
+                devices = services.deviceDao,
                 appEnabled = { PreferencesManager.isAppEnabled(context) },
                 identity = associationIdentity,
                 startObservation = { address, associationId ->
@@ -434,7 +430,7 @@ fun CameraDeviceManager(
                     if (pickedCamera.addressMatches(foundDevice.address)) pickedCamera = null
                     scope.launch {
 
-                        AppServices.from(context).wifiRemote.closeAndJoin(foundDevice.address)
+                        services.closeWifiIfStarted(foundDevice.address)
 
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) {
                             deviceManager.stopObservingDevicePresence(
@@ -459,7 +455,7 @@ fun CameraDeviceManager(
                         // Delete must commit before the shutdown request: the service
                         // judges from the enabled-device count and must not see the
                         // removed device anymore (DeviceRemovalCoordinator serializes this).
-                        DeviceRemovalCoordinator(devicesDao) { address ->
+                        DeviceRemovalCoordinator(services.deviceDao) { address ->
                             val serviceIntent = Intent(
                                 context.applicationContext,
                                 LocationSenderService::class.java
