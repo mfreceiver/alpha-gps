@@ -4,6 +4,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -54,6 +55,20 @@ class ConnectionDemandGateTest {
             // The re-check after the suspend read must see B's handle and keep the service.
             assertFalse(decision!!)
         }
+
+    @Test
+    fun `failed connect stops only its own start and only with no remaining demand`() = runBlocking {
+        val fixture = Fixture()
+        val stops = mutableListOf<Int>()
+        fixture.gate.stopIfUnneeded(17) { stops += it }
+        fixture.handles += 1
+        fixture.gate.stopIfUnneeded(18) { stops += it }
+        fixture.handles.clear()
+        fixture.keepActive = true
+        fixture.gate.stopIfUnneeded(19) { stops += it }
+
+        assertEquals(listOf(17), stops)
+    }
 
     private class Fixture {
         val handles = mutableSetOf<Int>()
