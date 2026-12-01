@@ -150,6 +150,8 @@ private class SonyWifiConnection(
     override val canWriteProperties: Boolean
         get() = canReadProperties &&
                 current?.ready?.deviceInfo?.supports(SonyPtpOperation.SDIO_SET_EXT_DEVICE_PROP_VALUE) == true
+    override val isPtpOpen: Boolean
+        get() = !disconnected.value && current?.ptp?.events?.isClosed?.value == false
     override val lost: Flow<Unit> = merge(networkLost.onEach { report?.record("network lost") }, disconnected.filter { it }.map { })
     override val propertyChangedEvents: Flow<Unit> = flow {
         val session = current ?: return@flow
@@ -326,14 +328,18 @@ private class SonyWifiConnection(
 
     override val hasLiveViewStream: Boolean get() = !browseOnly
 
-    override val liveViewFrames: Flow<WifiLiveViewFrame> = flow {
+    override val liveViewFrames: Flow<WifiLiveViewFrame> get() = streamLiveView(null)
+
+    override fun liveViewFrames(diagnostics: WifiLiveViewDiagnostics): Flow<WifiLiveViewFrame> =
+        streamLiveView(diagnostics)
+
+    private fun streamLiveView(diagnostics: WifiLiveViewDiagnostics?): Flow<WifiLiveViewFrame> = flow {
         if (browseOnly) return@flow
         val session = checkNotNull(current)
         check(session.ready.purpose == SonySessionPurpose.RemoteShooting)
-        log.i { "Wi-Fi live view resolving camera endpoint" }
         report?.record("waiting for first frame")
         var first = true
-        emitAll(session.preview.decodedFrames(session.endpoint.resolve(host)).onEach {
+        emitAll(session.preview.decodedFrames(session.endpoint.resolve(host, diagnostics), diagnostics).onEach {
             if (first) {
                 first = false
                 report?.record("first frame")

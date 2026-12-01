@@ -81,7 +81,7 @@ The platform app graph owns one [WifiRemoteController][controller]. Android's
 Wi-Fi camera operation at a time and keeps ownership until cleanup finishes, so a new attempt cannot
 overlap a closing connection.
 
-There are three entry paths:
+There are two active entry paths:
 
 | Entry point                                                   | What happens before opening PTP                                                                                                                                                                  |
 |---------------------------------------------------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
@@ -118,6 +118,45 @@ PreparingCamera → AwaitingNetworkApproval → JoiningNetwork → OpeningSessio
 Manual entry skips the steps it does not need. `Ready` means the protocol connection opened; live
 view has its own `Waiting`, `Streaming`, or `Failed`
 status. Being connected does not guarantee that the camera supports every feature.
+
+### Entering Wi-Fi from the device page
+
+The device page starts Wi-Fi work through one shared entry pipeline instead of calling the
+controller directly. Both Android hosts (`AndroidWifiRemoteScreen` for photo transfer,
+`AndroidWifiRemoteControlScreen` for remote shooting) obtain their request lambda from
+`rememberWifiEntry(visit, controller, onAppSettings)` in
+`app/src/main/java/com/saschl/cameragps/ui/device/WifiEntry.kt`, where the `WifiRemoteVisit`
+carries the camera and the purpose. The pipeline owns the user gesture, so the two screens cannot
+drift apart:
+
+- A tap while a permission dialog is still open is reported as busy; it does not queue a second start.
+- Missing network permission is requested once and the result continues the same request. The
+  pending request is saveable, so a configuration change keeps it and the result is consumed once;
+  a real `ON_STOP` (or a request restored from another process) ends it as
+  `WifiRemoteFailure.EntryInterrupted` instead of reconnecting in the background, and a late result
+  from the retired request cannot consume a newer one.
+- Controller refusals (another camera owns Wi-Fi, a download is running, the app is in the
+  background) surface as a message; no entry path returns silently.
+
+The purpose travels with the session, not only with the screen. `WifiSessionPurpose.Browse` and
+`RemoteControl` reach the connector, are stored in `WifiRemoteState.purpose`, and are compared by
+`WifiRemoteController` (`attemptPurpose`, `WifiRemoteVisit`, `switchPurpose`,
+`exitVisit`/`reuseVisit`, `disconnect(identifier, expectedPurpose)`,
+`onRemoteScreenDisposed(visit)`). Entry results are explicit (`WifiEntryResult`: `Started`,
+`Reused`, `OtherCamera`, `DownloadBusy`, `Interrupted`, `SetupUnavailable`, `SessionChanged`). A
+screen therefore reads only the state published for its own purpose, and disposing one screen
+closes only its own session, even when the same camera is entered again for the same purpose. A
+refused request keeps the owner and the download and can be retried once the blocker is gone. Browse
+failures stay on screen until the user leaves them; a remote-control failure still auto-dismisses.
+
+Navigation into the browser is one-shot and observed. `MainActivity` keeps the photo route in a
+Compose `MutableState<String?>`: the Navigation 3 device entry reads `route.value` inside its
+content, because Navigation 3 reuses that entry while the back stack is unchanged, and passing the
+plain route value froze it at composition time. `DeviceDetailViewModel.requestPhotoTransfer` takes
+an `onOpen` callback, opens at most once per explicit connect it waits for, and reports
+`PhotoTransferEntry.Disconnecting` instead of ignoring a tap while a disconnect settles. If the
+routed camera is missing from the association list, the device page shows an explicit unavailable
+dialog instead of silently staying put.
 
 ## Opening the PTP session
 
@@ -178,6 +217,18 @@ the HTTP stream, and feeds received bytes into
 `SonyLiveViewFrameDecoder`. That decoder extracts frames from Sony's framing; image decoding then
 produces the `ImageBitmap` displayed by Compose. A one-frame buffer drops older waiting frames so
 the preview does not accumulate a backlog. Legacy sessions skip the modern preview-enable controls.
+The stream does not request post-capture review (`0xd312`): remote shooting consumes only the live
+image, and nothing in the app ever displayed a postview frame. Whether that request influenced the
+cameras that mirrored their playback screen is still an open real-device question
+([todo](todo.md)).
+
+`WifiLiveViewDiagnostics` (shared `remote/wifi`) labels each attempt with a local stream sequence
+and its trigger (`Initial`, `RetryButton`, `CatalogClosed`), and logs the endpoint source, the
+enable result, the first frame size, the end category (e.g. `HttpTruncated.Body|Chunk|FramingLine`,
+`HttpStatus.503`, `Eof`, `DecodeFailed`, `FrameTimeout`, `ControlLost`) with the age of the last
+frame and whether PTP was still open. A truncated body, a chunk, and a framing line are distinct
+failure kinds; a clean end of an unbounded preview stream is `Eof`, not truncation. An explicit
+retry waits for the previous stream's control release before opening the next one.
 
 Cancelling `previewJob` closes the HTTP stream and releases the preview controls in `finally`. **It
 leaves PTP open** so the app can browse photos or start another preview. The active HTTP
@@ -251,9 +302,12 @@ The Wi-Fi screen enters the grouped browser automatically once the session is re
   `wifiConnectionFrame()` in [WifiBrowserModel.kt][browser-model] maps the unchanged controller
   phases to frames: `PreparingCamera` → prepare, `AwaitingNetworkApproval` → approve,
   `JoiningNetwork`/`OpeningSession` → join, `Ready` with the first catalog read still running →
-  read catalog, then a short green “ready” frame before the day list. `Failed` shows a red icon and
-  ends by a tap, Back, or after 5 s (the permission failure instead offers app settings and waits);
-  there is no help or retry button — entering again is the retry. Cancel ends the session.
+  read catalog, then a short green “ready” frame before the day list. A `Failed` frame on this
+  screen (browse keeps the full step count) ends only by a tap, Back, or Cancel — it never times
+  out, so the reason for a refused or interrupted entry stays readable; the remote-shooting screen,
+  which passes no catalog step, still auto-dismisses after 5 s (the permission failure instead
+  offers app settings and waits); there is no help or retry button — entering again is the retry.
+  Cancel ends the session.
 - **Day list.** `openCatalog()` enumerates the whole card once (it always did: the v4 content
   catalog and `GET_OBJECT_HANDLES` both list every object, and the result is kept in memory as a
   `CatalogSnapshot`). The days and their counts come from that snapshot, so the list adds no camera
@@ -527,6 +581,7 @@ investigating that feature.
 | Question                                                      | Starting point                                                                                                                            |
 |---------------------------------------------------------------|-------------------------------------------------------------------------------------------------------------------------------------------|
 | Who owns Connect, Browse, Back, Disconnect, and UI state?     | [WifiRemoteController][controller]: `runSession`, `browsePhotos`, `leavePhotoBrowser`.                                                    |
+| Who starts Wi-Fi from the device page, and what happens to a refused or interrupted tap? | `app/src/main/java/com/saschl/cameragps/ui/device/WifiEntry.kt` (`rememberWifiEntry`), then `WifiRemoteController.switchPurpose` / `start`. |
 | What stays alive when we switch modes?                        | [SonyWifiSession][sony-session]: `SonyWifiConnection`, private `Session`, `replaceSession`, `close`.                                      |
 | What opens the sockets versus the camera protocol session?    | [PtpIpSessionOpener][opener], then [SonyPtpInitializer][initializer].                                                                     |
 | How do requests stay ordered and responses find their caller? | [PtpIpCommandQueue][queue]: one worker, transaction IDs, deferred results; [PtpIpEventMonitor][events] for asynchronous events.           |
@@ -545,9 +600,10 @@ currently covers remote/live-view flows, not gallery browsing/downloads. Fake-pr
 establish real-camera compatibility.
 
 For on-device investigation, use the [Android testing guide](wifi-remote-android-testing.md). Useful
-log stages are `Wi-Fi remote attempt=…`, `Wi-Fi PTP switching to …`,
-`Wi-Fi Sony stage=…`, and `Wi-Fi live view …`: they identify the ownership, session-selection,
-initialization, and preview layers respectively.
+log stages are `Wi-Fi entry purpose=…` (device-page entry decision), `Wi-Fi remote attempt=…`,
+`Wi-Fi PTP switching to …`, `Wi-Fi Sony stage=…`, and `Wi-Fi live view …` (including its
+`trigger=`, `end=`, `lastFrameAgeMs=` and `ptpReady=` fields): they identify the ownership,
+session-selection, initialization, and preview layers respectively.
 
 [controller]: ../sharednew/src/commonMain/kotlin/com/sasch/cameragps/sharednew/remote/wifi/WifiRemoteController.kt
 [sony-session]: ../sharednew/src/commonMain/kotlin/com/sasch/cameragps/sharednew/remote/wifi/SonyWifiSession.kt

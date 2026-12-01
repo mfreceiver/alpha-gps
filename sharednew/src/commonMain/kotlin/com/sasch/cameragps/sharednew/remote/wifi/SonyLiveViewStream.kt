@@ -1,12 +1,10 @@
 package com.sasch.cameragps.sharednew.remote.wifi
 
 import androidx.compose.ui.graphics.ImageBitmap
-import com.diamondedge.logging.logging
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -31,6 +29,9 @@ internal fun interface SonyLiveViewHttpTransport {
     suspend fun open(endpoint: SonyLiveViewEndpoint): SonyLiveViewByteStream
 }
 
+internal class SonyLiveViewEof : Exception()
+internal class SonyLiveViewDecodeFailed : Exception()
+
 internal class SonyLiveViewHttpStatus(val status: Int) : Exception("Live-view HTTP status $status")
 
 /** Collect on the session's Main.immediate scope. Leaving collection releases preview controls. */
@@ -41,22 +42,33 @@ internal class SonyLiveViewStream(
     private val http: SonyLiveViewHttpTransport,
     private val decodeDispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) {
-    private val log = logging()
     private var collecting = false
 
     fun images(endpoint: SonyLiveViewEndpoint): Flow<ImageBitmap> =
         decodedFrames(endpoint).map { it.image }
 
-    fun decodedFrames(endpoint: SonyLiveViewEndpoint): Flow<WifiLiveViewFrame> = frames(endpoint).map { frame ->
+    fun decodedFrames(
+        endpoint: SonyLiveViewEndpoint,
+        diagnostics: WifiLiveViewDiagnostics? = null,
+    ): Flow<WifiLiveViewFrame> = frames(endpoint, diagnostics).map { frame ->
         val decoded = withContext(decodeDispatcher) {
-            frame.imageBytes.decodeToImageBitmap().also {
-                require(it.width == frame.width && it.height == frame.height) { "Invalid decoded image size" }
+            try {
+                frame.imageBytes.decodeToImageBitmap().also {
+                    require(it.width == frame.width && it.height == frame.height)
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                throw SonyLiveViewDecodeFailed()
             }
         }
         WifiLiveViewFrame(image = decoded, jpegBytes = frame.imageBytes)
     }
 
-    fun frames(endpoint: SonyLiveViewEndpoint): Flow<SonyLiveViewFrame> = flow {
+    fun frames(
+        endpoint: SonyLiveViewEndpoint,
+        diagnostics: WifiLiveViewDiagnostics? = null,
+    ): Flow<SonyLiveViewFrame> = flow {
         coroutineScope {
             check(!collecting) { "Live view is already running" }
             val enableControls = capabilities.isRemoteWithTransfer
@@ -66,40 +78,28 @@ internal class SonyLiveViewStream(
             }
             collecting = true
             var stream: SonyLiveViewByteStream? = null
-            var postviewAttempted = false
             var liveviewAttempted = false
             val eventWatcher = launch {
                 events.isClosed.first { it }
                 error("Live-view event channel closed")
             }
             try {
-                if (enableControls && capabilities.extendedInfo.supportsControl(POSTVIEW_ENABLE)) {
-                    postviewAttempted = true
-                    coroutineScope {
-                        val result = async(start = CoroutineStart.UNDISPATCHED) {
-                            events.awaitControlResult(POSTVIEW_ENABLE, timeoutMs = 1_000)
-                        }
-                        try {
-                            if (accepted(control(POSTVIEW_ENABLE, true))) result.await()
-                        } finally {
-                            result.cancel()
-                        }
-                    }
-                }
+                // Remote shooting consumes only the live image. Do not request post-capture
+                // review (0xd312); a valid JPEG alone cannot identify the camera's display mode.
                 if (enableControls) {
                     liveviewAttempted = true
-                    check(accepted(control(SonyPtpControlCode.LIVE_VIEW_ENABLE, true))) { "Live-view enable failed" }
-                }
-                log.i { "Wi-Fi live view opening HTTP stream; enableControls=$enableControls" }
-                val opened = openWithRetry(endpoint)
+                    val enabled = control(SonyPtpControlCode.LIVE_VIEW_ENABLE, true)
+                    diagnostics?.event("enable ${enabled.diagnosticSummary()}")
+                    check(accepted(enabled)) { "Live-view enable failed" }
+                } else diagnostics?.event("enable=notRequired")
+                val opened = openWithRetry(endpoint, diagnostics)
                 stream = opened
-                log.i { "Wi-Fi live-view HTTP ready; waiting for first frame" }
                 val decoder = SonyLiveViewFrameDecoder()
                 while (true) {
                     val frames = withTimeout(10_000.milliseconds) {
                         var decoded = emptyList<SonyLiveViewFrame>()
                         while (decoded.isEmpty()) {
-                            val chunk = opened.read() ?: error("Live-view stream closed")
+                            val chunk = opened.read() ?: throw SonyLiveViewEof()
                             require(chunk.isNotEmpty() && chunk.size <= 64 * 1024) { "Invalid live-view chunk" }
                             decoded = withContext(decodeDispatcher) { decoder.feed(chunk) }
                         }
@@ -114,13 +114,12 @@ internal class SonyLiveViewStream(
                         stream?.close()
                     } finally {
                         try {
-                            if (liveviewAttempted) control(SonyPtpControlCode.LIVE_VIEW_ENABLE, false)
-                        } finally {
-                            try {
-                                if (postviewAttempted) control(POSTVIEW_ENABLE, false)
-                            } finally {
-                                collecting = false
+                            if (liveviewAttempted) {
+                                val released = control(SonyPtpControlCode.LIVE_VIEW_ENABLE, false)
+                                diagnostics?.event("release ${released.diagnosticSummary()}")
                             }
+                        } finally {
+                            collecting = false
                         }
                     }
                 }
@@ -128,17 +127,23 @@ internal class SonyLiveViewStream(
         }
     }.buffer(capacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
 
-    private suspend fun openWithRetry(endpoint: SonyLiveViewEndpoint): SonyLiveViewByteStream {
+    private suspend fun openWithRetry(
+        endpoint: SonyLiveViewEndpoint,
+        diagnostics: WifiLiveViewDiagnostics?,
+    ): SonyLiveViewByteStream {
         var opened: SonyLiveViewByteStream? = null
         try {
             return withTimeout(15_000.milliseconds) {
                 repeat(3) { attempt ->
+                    val trigger = if (attempt == 0) diagnostics?.trigger else "Http503Retry"
+                    diagnostics?.event("httpOpen=${attempt + 1} trigger=$trigger")
                     try {
                         val stream = http.open(endpoint)
                         opened = stream
+                        diagnostics?.event("httpStatus=200")
                         return@withTimeout stream
                     } catch (failure: SonyLiveViewHttpStatus) {
-                        log.w { "Wi-Fi live-view HTTP attempt=${attempt + 1} status=${failure.status}" }
+                        diagnostics?.event("httpStatus=${failure.status}")
                         if (failure.status != 503 || attempt == 2) throw failure
                         delay(500.milliseconds)
                     }
@@ -155,13 +160,10 @@ internal class SonyLiveViewStream(
         val params = if ((capabilities.vendorCodeVersion ?: 0) >= 310) listOf(code.toLong(), 1L)
         else listOf(code.toLong())
         return commands.executeDataOut(SonyPtpOperation.SDIO_CONTROL_DEVICE, params,
-            byteArrayOf(if (down) 2 else 1, 0), operationTimeoutMs = 3_000).also {
-            log.i { "Wi-Fi live-view control=0x${code.toString(16)} enabled=$down ${it.diagnosticSummary()}" }
-        }
+            byteArrayOf(if (down) 2 else 1, 0), operationTimeoutMs = 3_000)
     }
 
     private fun accepted(result: PtpIpTransactionResult) =
         result is PtpIpTransactionResult.Response && result.response.code == 0x2001
 
-    private companion object { const val POSTVIEW_ENABLE = 0xd312 }
 }

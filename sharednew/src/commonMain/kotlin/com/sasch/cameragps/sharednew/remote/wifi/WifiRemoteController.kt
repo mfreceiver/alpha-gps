@@ -94,7 +94,9 @@ internal interface WifiRemoteConnection {
     val hasLiveViewStream: Boolean get() = true
     val images: Flow<ImageBitmap>
     val liveViewFrames: Flow<WifiLiveViewFrame> get() = images.map { WifiLiveViewFrame(it) }
+    fun liveViewFrames(diagnostics: WifiLiveViewDiagnostics): Flow<WifiLiveViewFrame> = liveViewFrames
     val lost: Flow<Unit>
+    val isPtpOpen: Boolean get() = true
     val propertyChangedEvents: Flow<Unit> get() = emptyFlow()
     suspend fun probeProperties(): PropertyProbeStatus = PropertyProbeStatus.Unsupported
     suspend fun readShootingProperties(): CameraPropertiesSnapshot? = null
@@ -172,6 +174,20 @@ data class WifiPhotoPreview(
     val loading: Boolean = true
 )
 
+/** A single route visit. The controller binds it to a session attempt when it accepts the entry. */
+class WifiRemoteVisit(identifier: String, val purpose: WifiSessionPurpose) {
+    val identifier = identifier.uppercase()
+    internal var retired = false
+
+    /** The page that created this visit has left, so its late results must stay silent. */
+    val isRetired: Boolean
+        get() = retired
+}
+
+enum class WifiEntryResult {
+    Started, Reused, OtherCamera, DownloadBusy, Interrupted, SetupUnavailable, SessionChanged,
+}
+
 /** App-owned, Main.immediate-confined. Images stay separate from per-camera session state. */
 class WifiRemoteController internal constructor(
     private val scope: CoroutineScope,
@@ -213,7 +229,12 @@ class WifiRemoteController internal constructor(
         diagnosticJobs.forEach { it.cancel() }
         diagnosticJobs.clear()
     }
+    private var attemptPurpose = WifiSessionPurpose.Browse
     private var attempt = 0
+    val entryAttempt: Int get() = attempt
+    private data class VisitBinding(val visit: WifiRemoteVisit, val attempt: Int)
+    private var binding: VisitBinding? = null
+    private var foregroundEpoch = 0L
     val supportsAutomaticConnection get() = automaticConnector != null
     val supportsManualSetup get() = manualSetupConnector != null
     val supportsAddressDiscovery get() = connector.supportsAddressDiscovery
@@ -239,6 +260,7 @@ class WifiRemoteController internal constructor(
     private var photoPreviewJob: Job? = null
     private var sessionScope: CoroutineScope? = null
     private var activeConnection: WifiRemoteConnection? = null
+    private var controlLinkLost = false
     private var previewJob: Job? = null
     private var photoJob: Job? = null
     private var userDownloadInProgress = false
@@ -248,18 +270,57 @@ class WifiRemoteController internal constructor(
 
     /** Activity visibility is app-owned, not tied to the browser composition's lifetime. */
     fun onAppVisibilityChanged(visible: Boolean) {
+        if (!visible && isForeground) foregroundEpoch++
         isForeground = visible
         applyBackgroundPolicy()
     }
 
-    /** Navigation closes Wi-Fi; background disposal must not cancel an accepted download or another purpose's session. */
-    fun onRemoteScreenDisposed(identifier: String, expectedPurpose: WifiSessionPurpose? = null) {
-        val id = identifier.uppercase()
-        if (!_owner.value.equals(id, true)) return
-        val currentPurpose = registry.get(id)?.wifiRemote?.purpose
-        if (expectedPurpose != null && currentPurpose != expectedPurpose) return
-        if (isForeground) disconnect(identifier) else applyBackgroundPolicy()
+    fun ownsVisit(visit: WifiRemoteVisit): Boolean {
+        val current = binding ?: return false
+        return !visit.retired && current.visit === visit && current.attempt == attempt &&
+            _owner.value == visit.identifier && attemptPurpose == visit.purpose
     }
+
+    private fun bindVisit(visit: WifiRemoteVisit) {
+        binding?.visit?.takeUnless { it === visit }?.retired = true
+        binding = VisitBinding(visit, attempt)
+    }
+
+    /** Reattach a visible route that is already showing this purpose (including a retained download). */
+    fun reuseVisit(visit: WifiRemoteVisit): Boolean {
+        if (!isForeground || visit.retired || _owner.value != visit.identifier ||
+            attemptPurpose != visit.purpose || job?.isActive != true
+        ) return false
+        val phase = registry.get(visit.identifier)?.wifiRemote?.phase
+        if (!preflightActive && (phase == null || phase == WifiRemotePhase.Idle ||
+                phase == WifiRemotePhase.Failed || phase == WifiRemotePhase.Closing)
+        ) return false
+        bindVisit(visit)
+        return true
+    }
+
+    fun exitVisit(visit: WifiRemoteVisit, userCancelledConnection: Boolean = false) {
+        val ownsSession = ownsVisit(visit)
+        visit.retired = true
+        if (!ownsSession) return
+        if (userCancelledConnection) disconnectOnUserRequest(visit.identifier, visit.purpose)
+        else disconnect(visit.identifier, visit.purpose)
+    }
+
+    /** Background disposal preserves an accepted download; both disposal paths retire the visit. */
+    fun onRemoteScreenDisposed(visit: WifiRemoteVisit) {
+        val ownsSession = ownsVisit(visit)
+        visit.retired = true
+        if (!ownsSession) return
+        binding = null
+        if (isForeground) disconnect(visit.identifier, visit.purpose) else applyBackgroundPolicy()
+    }
+
+    /** Entry decisions must also see a reserved owner whose preflight has not published a phase. */
+    fun entryState(identifier: String, published: WifiRemoteState): WifiRemoteState =
+        if (preflightActive && _owner.value.equals(identifier, true)) {
+            WifiRemoteState(phase = WifiRemotePhase.PreparingCamera, purpose = attemptPurpose)
+        } else published
 
     private fun cancelBackgroundDownloadTimer() {
         backgroundEpoch++
@@ -324,26 +385,28 @@ class WifiRemoteController internal constructor(
     val metadata: StateFlow<PhotoMetadataState> = metadataLoader.state
     private var manualJoin: CompletableDeferred<Unit>? = null
 
-    fun connect(
+    internal fun connect(
         identifier: String,
         host: String,
         purpose: WifiSessionPurpose = WifiSessionPurpose.Browse,
+        visit: WifiRemoteVisit? = null,
     ) {
         start(
-            identifier, WifiRemotePhase.OpeningSession, purpose = purpose,
+            identifier, WifiRemotePhase.OpeningSession, purpose = purpose, visit = visit,
             phonePreconditions = automaticConnector?.phonePreconditions,
         ) { _, sessionScope ->
             connector.open(host.trim(), sessionScope, purpose)
         }
     }
 
-    fun connectAutomatically(
+    internal fun connectAutomatically(
         identifier: String,
         purpose: WifiSessionPurpose = WifiSessionPurpose.Browse,
+        visit: WifiRemoteVisit? = null,
     ) {
         val automatic = automaticConnector ?: return
         start(
-            identifier, WifiRemotePhase.PreparingCamera, purpose = purpose,
+            identifier, WifiRemotePhase.PreparingCamera, purpose = purpose, visit = visit,
             phonePreconditions = automatic.phonePreconditions,
         ) { id, sessionScope ->
             automatic.open(id, sessionScope, purpose) { phase ->
@@ -376,12 +439,13 @@ class WifiRemoteController internal constructor(
         WifiRemoteFailure.ProtocolError
     }
 
-    fun prepareManualConnection(
+    internal fun prepareManualConnection(
         identifier: String,
         purpose: WifiSessionPurpose = WifiSessionPurpose.Browse,
+        visit: WifiRemoteVisit? = null,
     ) {
         val setup = manualSetupConnector ?: return
-        start(identifier, WifiRemotePhase.PreparingCamera, purpose = purpose) { id, sessionScope ->
+        start(identifier, WifiRemotePhase.PreparingCamera, purpose = purpose, visit = visit) { id, sessionScope ->
             val credentials = setup.prepare(id)
                 ?: throw WifiRemoteConnectException(WifiRemoteFailure.CameraSetupFailed)
             currentCoroutineContext().ensureActive()
@@ -397,6 +461,8 @@ class WifiRemoteController internal constructor(
                 )
                 log.i { "Wi-Fi remote attempt=$attempt waiting for manual network join" }
                 joined.await()
+                currentCoroutineContext().ensureActive()
+                if (!isForeground) throw WifiRemoteConnectException(WifiRemoteFailure.EntryInterrupted)
                 setup.open(credentials, sessionScope, purpose)
             } finally {
                 manualJoin = null
@@ -404,55 +470,74 @@ class WifiRemoteController internal constructor(
         }
     }
 
-    fun continueManualConnection(identifier: String) {
+    fun continueManualConnection(visit: WifiRemoteVisit) {
+        if (ownsVisit(visit)) continueManualConnection(visit.identifier, visit.purpose)
+    }
+
+    internal fun continueManualConnection(
+        identifier: String,
+        expectedPurpose: WifiSessionPurpose = WifiSessionPurpose.Browse,
+    ) {
         val current = registry.get(identifier)?.wifiRemote ?: return
-        if (_owner.value.equals(identifier, true) &&
+        if (isForeground && _owner.value.equals(identifier, true) &&
+            attemptPurpose == expectedPurpose && current.purpose == expectedPurpose &&
             current.phase == WifiRemotePhase.AwaitingManualNetwork
         ) {
             registry.updateWifiRemote(
                 identifier,
-                WifiRemoteState(phase = WifiRemotePhase.OpeningSession, purpose = current.purpose)
+                WifiRemoteState(phase = WifiRemotePhase.OpeningSession, purpose = expectedPurpose),
             )
             manualJoin?.complete(Unit)
         }
     }
 
-    /**
-     * R2: Establish or switch a Wi-Fi session for [purpose].
-     * - If another camera owns Wi-Fi or an accepted user download is in progress, refuses (`false`).
-     * - If the same camera is already active/connecting with [purpose], reuses it (`true`).
-     * - If the same camera is active/connecting with a different purpose, closes and joins the
-     *   old session (discarding old frames, catalog, and handles) before starting [purpose].
-     */
-    suspend fun switchPurpose(
+    internal suspend fun switchPurpose(
         identifier: String,
         purpose: WifiSessionPurpose,
         host: String? = null,
-    ): Boolean {
-        val id = identifier.uppercase()
-        val currentOwner = _owner.value
-        if (currentOwner != null && currentOwner != id) return false
-        val current = registry.get(id)?.wifiRemote
-        if (userDownloadInProgress || current?.imageTransfer?.busy == true) return false
-        if (currentOwner == id && current != null &&
-            current.purpose == purpose &&
-            current.phase != WifiRemotePhase.Idle &&
-            current.phase != WifiRemotePhase.Failed &&
-            current.phase != WifiRemotePhase.Closing
-        ) {
-            return true
+    ): WifiEntryResult = switchPurpose(WifiRemoteVisit(identifier, purpose), host)
+
+    /** Revalidate after joining the previous attempt. A concurrent winner is never preempted. */
+    suspend fun switchPurpose(
+        visit: WifiRemoteVisit,
+        host: String? = null,
+        expectedAttempt: Int = attempt,
+        isCurrent: () -> Boolean = { true },
+    ): WifiEntryResult {
+        val id = visit.identifier
+        val purpose = visit.purpose
+        val epoch = foregroundEpoch
+        fun refusal(): WifiEntryResult? = when {
+            !isForeground || epoch != foregroundEpoch || visit.retired || !isCurrent() -> WifiEntryResult.Interrupted
+            _owner.value != null && _owner.value != id -> WifiEntryResult.OtherCamera
+            userDownloadInProgress || (_owner.value == id && registry.get(id)?.wifiRemote?.imageTransfer?.busy == true) ->
+                WifiEntryResult.DownloadBusy
+            else -> null
         }
-        if (currentOwner == id || job != null) {
+        fun result(value: WifiEntryResult): WifiEntryResult {
+            log.i { "Wi-Fi entry purpose=$purpose result=$value attempt=$attempt" }
+            return value
+        }
+
+        refusal()?.let { return result(it) }
+        if (reuseVisit(visit)) return result(WifiEntryResult.Reused)
+        if (host == null && !supportsAutomaticConnection && !supportsManualSetup) {
+            return result(WifiEntryResult.SetupUnavailable)
+        }
+        if (attempt != expectedAttempt) return result(WifiEntryResult.SessionChanged)
+        if (job != null) {
             closeAndJoin(id)
+            currentCoroutineContext().ensureActive()
+            refusal()?.let { return result(it) }
+            if (reuseVisit(visit)) return result(WifiEntryResult.Reused)
+            if (job != null || attempt != expectedAttempt) return result(WifiEntryResult.SessionChanged)
         }
-        if (!isForeground) return false
         when {
-            host != null -> connect(id, host, purpose)
-            supportsAutomaticConnection -> connectAutomatically(id, purpose)
-            supportsManualSetup -> prepareManualConnection(id, purpose)
-            else -> return false
+            host != null -> connect(id, host, purpose, visit)
+            supportsAutomaticConnection -> connectAutomatically(id, purpose, visit)
+            else -> prepareManualConnection(id, purpose, visit)
         }
-        return true
+        return result(WifiEntryResult.Started)
     }
 
     /**
@@ -468,10 +553,8 @@ class WifiRemoteController internal constructor(
             !state.supportsLiveView || state.photoBrowser.open || photoJob != null ||
             (state.preview != WifiPreviewStatus.Failed && !state.liveViewPaused)
         ) return
-        previewJob?.cancel()
-        previewJob = null
         updateReady(id) { it.copy(preview = WifiPreviewStatus.Waiting, liveViewPaused = false) }
-        startPreview(id, connection, parent)
+        startPreview(id, connection, parent, LiveViewTrigger.RetryButton)
     }
 
     /**
@@ -484,33 +567,38 @@ class WifiRemoteController internal constructor(
     private fun start(identifier: String, phase: WifiRemotePhase,
                       purpose: WifiSessionPurpose = WifiSessionPurpose.Browse,
                       phonePreconditions: WifiPreconditions? = null,
+                      visit: WifiRemoteVisit? = null,
                       open: suspend (String, CoroutineScope) -> WifiRemoteConnection) {
         if (job != null) {
-            log.w { "Wi-Fi remote connect ignored: previous attempt=$attempt is still active or closing" }
+            log.w { "Wi-Fi remote connect ignored: purpose=$purpose previous attempt=$attempt activePurpose=$attemptPurpose foreground=$isForeground" }
             return
         }
         // A connection is user-initiated from a visible activity; stale background callbacks
         // (for example a permission result) cannot silently start a new network request.
-        if (!isForeground) return
+        if (!isForeground) {
+            entryFailed(identifier, purpose, WifiRemoteFailure.EntryInterrupted)
+            return
+        }
+        attemptPurpose = purpose
         cancelBackgroundDownloadTimer()
         attempt++
         val thisAttempt = attempt
+        binding = visit?.let { VisitBinding(it, thisAttempt) }
         log.i { "Wi-Fi remote attempt=$attempt starting phase=$phase purpose=$purpose" }
         val id = identifier.uppercase()
-        if (registry.get(id) == null) registry.upsert(id) { it.copy(phase = BleSessionPhase.Disconnected) }
-        _owner.value = id
-        _image.value = null
-        _liveViewFrame.value = null
-        if (phonePreconditions == null) registry.updateWifiRemote(id, WifiRemoteState(phase = phase, purpose = purpose))
         preflightActive = phonePreconditions != null
         var entered = false
         var preflightFailure: WifiRemoteFailure? = null
         val connecting = scope.launch(start = CoroutineStart.LAZY) {
+            if (!isForeground) {
+                preflightFailure = WifiRemoteFailure.EntryInterrupted
+                return@launch
+            }
             if (phonePreconditions != null) {
                 val failure = checkPhonePreconditions(phonePreconditions)
                 // A result that arrives after cancel/disconnect or for an older attempt is dropped.
                 currentCoroutineContext().ensureActive()
-                if (attempt != thisAttempt) return@launch
+                if (attempt != thisAttempt || !isForeground) return@launch
                 preflightActive = false
                 if (failure != null) {
                     log.i { "Wi-Fi remote attempt=$thisAttempt skipped by preflight: $failure" }
@@ -531,10 +619,18 @@ class WifiRemoteController internal constructor(
                     id, if (failure == null) WifiRemoteState()
                     else WifiRemoteState(WifiRemotePhase.Failed, failure, purpose = purpose)
                 )
-                _owner.value = null
+                binding = null
                 job = null
+                _owner.value = null
             }
         }
+        if (job !== connecting) return
+        if (registry.get(id) == null) registry.upsert(id) { it.copy(phase = BleSessionPhase.Disconnected) }
+        _image.value = null
+        _liveViewFrame.value = null
+        _owner.value = id
+        if (job !== connecting) return
+        if (phonePreconditions == null) registry.updateWifiRemote(id, WifiRemoteState(phase = phase, purpose = purpose))
         connecting.start()
     }
 
@@ -1348,7 +1444,7 @@ class WifiRemoteController internal constructor(
                     imageTransfer = WifiImageTransferState(), preview = WifiPreviewStatus.Waiting
                 )
             }
-            startPreview(id, connection, sessionScope!!)
+            startPreview(id, connection, sessionScope!!, LiveViewTrigger.CatalogClosed)
         }
     }
 
@@ -1455,14 +1551,17 @@ class WifiRemoteController internal constructor(
         work.start()
     }
 
-    fun disconnect(identifier: String? = null) {
+    fun disconnect(identifier: String? = null, expectedPurpose: WifiSessionPurpose? = null) {
+        if (expectedPurpose != null && expectedPurpose != attemptPurpose) return
         val id = _owner.value ?: return
         if (identifier != null && !id.equals(identifier, true)) return
+        val activeJob = job?.takeUnless { it.isCancelled || it.isCompleted } ?: return
+        binding = null
         cancelBackgroundDownloadTimer()
         log.i { "Wi-Fi remote attempt=$attempt disconnect requested" }
         // Nothing exists to close while only the phone preflight runs: cancelling it publishes nothing.
-        if (!preflightActive) registry.updateWifiRemote(id, WifiRemoteState(phase = WifiRemotePhase.Closing))
-        job?.cancel()
+        if (!preflightActive) registry.updateWifiRemote(id, WifiRemoteState(phase = WifiRemotePhase.Closing, purpose = attemptPurpose))
+        activeJob.cancel()
     }
 
     /**
@@ -1475,11 +1574,12 @@ class WifiRemoteController internal constructor(
      * credentials are polled, [WifiPrepareEnd.startFailed] while the start write waits, and
      * [WifiPrepareEnd.ready] once only the optional BSSID read is outstanding).
      */
-    fun disconnectOnUserRequest(identifier: String? = null) {
+    fun disconnectOnUserRequest(identifier: String? = null, expectedPurpose: WifiSessionPurpose? = null) {
+        if (expectedPurpose != null && expectedPurpose != attemptPurpose) return
         val id = _owner.value ?: return
         if (identifier != null && !id.equals(identifier, true)) return
-        if (job != null) onUserCancelRequested(id)
-        disconnect(identifier)
+        if (job?.isActive == true) onUserCancelRequested(id)
+        disconnect(identifier, expectedPurpose)
     }
 
     suspend fun closeAndJoin(identifier: String? = null) {
@@ -1489,10 +1589,15 @@ class WifiRemoteController internal constructor(
         closing?.join()
     }
 
-    fun permissionDenied(identifier: String) {
-        if (job != null) return
+    fun entryFailed(visit: WifiRemoteVisit, failure: WifiRemoteFailure) {
+        if (!visit.retired) entryFailed(visit.identifier, visit.purpose, failure)
+    }
+
+    private fun entryFailed(identifier: String, purpose: WifiSessionPurpose, failure: WifiRemoteFailure) {
+        log.w { "Wi-Fi entry purpose=$purpose failure=$failure foreground=$isForeground active=${job != null}" }
+        if (_owner.value.equals(identifier, ignoreCase = true)) return
         if (registry.get(identifier) == null) registry.upsert(identifier) { it.copy(phase = BleSessionPhase.Disconnected) }
-        registry.updateWifiRemote(identifier, WifiRemoteState(WifiRemotePhase.Failed, WifiRemoteFailure.NetworkPermissionDenied))
+        registry.updateWifiRemote(identifier, WifiRemoteState(WifiRemotePhase.Failed, failure, purpose = purpose))
     }
 
     private suspend fun runSession(
@@ -1506,13 +1611,18 @@ class WifiRemoteController internal constructor(
         try {
             log.i { "Wi-Fi remote attempt=$attempt claiming BLE remote controls" }
             claimControls(id)
+            currentCoroutineContext().ensureActive()
             log.i { "Wi-Fi remote attempt=$attempt BLE remote controls claimed" }
             coroutineScope {
                 val opened = open(id, this)
                 connection = opened
-                log.i { "Wi-Fi remote attempt=$attempt ready; starting live view" }
+                currentCoroutineContext().ensureActive()
+                log.i { "Wi-Fi remote attempt=$attempt ready purpose=$purpose liveView=${opened.hasLiveViewStream}" }
                 val requests = Channel<Unit>(Channel.RENDEZVOUS)
                 captureRequests = requests
+                sessionScope = this
+                activeConnection = opened
+                controlLinkLost = false
                 registry.updateWifiRemote(
                     id,
                     WifiRemoteState(
@@ -1530,10 +1640,9 @@ class WifiRemoteController internal constructor(
                 )
                 launch {
                     opened.lost.first()
+                    controlLinkLost = true
                     throw WifiRemoteConnectException(WifiRemoteFailure.NetworkLost)
                 }
-                sessionScope = this
-                activeConnection = opened
                 launch {
                     val percent = try { opened.readBatteryPercent() }
                     catch (cancelled: CancellationException) { throw cancelled }
@@ -1632,12 +1741,13 @@ class WifiRemoteController internal constructor(
                         _image.value = null
                         _liveViewFrame.value = null
                         registry.updateWifiRemote(
-                            id, if (failure == null) WifiRemoteState(wifiShutdown = shutdown)
-                            else WifiRemoteState(WifiRemotePhase.Failed, failure)
+                            id, if (failure == null) WifiRemoteState(wifiShutdown = shutdown, purpose = purpose)
+                            else WifiRemoteState(WifiRemotePhase.Failed, failure, purpose = purpose)
                         )
                         releaseControls(id)
-                        _owner.value = null
+                        binding = null
                         job = null
+                        _owner.value = null
                         log.i { "Wi-Fi remote attempt=$attempt cleanup complete; failure=$failure shutdown=$shutdown" }
                     }
                 }
@@ -1645,7 +1755,12 @@ class WifiRemoteController internal constructor(
         }
     }
 
-    private fun startPreview(id: String, connection: WifiRemoteConnection, parent: CoroutineScope) {
+    private fun startPreview(
+        id: String,
+        connection: WifiRemoteConnection,
+        parent: CoroutineScope,
+        trigger: LiveViewTrigger = LiveViewTrigger.Initial,
+    ) {
         if (!connection.hasLiveViewStream) {
             log.i { "Wi-Fi live view not used for this connection (photo transfer only)" }
             updateReady(id) {
@@ -1658,16 +1773,22 @@ class WifiRemoteController internal constructor(
             }
             return
         }
-        previewJob = parent.launch {
+        val previous = previewJob
+        previewJob = parent.launch(start = CoroutineStart.UNDISPATCHED) {
+            // A paused stream can still own the HTTP socket and LIVE_VIEW_ENABLE. Its teardown
+            // must finish before the next collector enables the same controls.
+            if (previous != null) {
+                withContext(NonCancellable) { previous.cancelAndJoin() }
+                currentCoroutineContext().ensureActive()
+            }
+            val diagnostics = WifiLiveViewDiagnostics(attempt, trigger)
             var receivedFrame = false
             var staleWatchdog: Job? = null
-            log.i { "Wi-Fi live view starting" }
+            var end = "Eof"
             try {
-                connection.liveViewFrames.collect { frame ->
-                    if (!receivedFrame) {
-                        log.i { "Wi-Fi live view first image ${frame.image.width}x${frame.image.height}" }
-                        receivedFrame = true
-                    }
+                connection.liveViewFrames(diagnostics).collect { frame ->
+                    diagnostics.frame(frame)
+                    receivedFrame = true
                     staleWatchdog?.cancel()
                     staleWatchdog = launch {
                         delay(liveViewStaleTimeoutMs)
@@ -1689,15 +1810,26 @@ class WifiRemoteController internal constructor(
                 }
                 updateReady(id) { it.copy(hasLiveView = false, liveViewPaused = false, preview = WifiPreviewStatus.Failed) }
             } catch (cancelled: CancellationException) {
+                end = if (controlLinkLost) "ControlLost" else "Cancelled"
                 currentCoroutineContext().ensureActive()
-                log.w { "Wi-Fi live view timed out: ${cancelled.message}" }
+                end = if (cancelled is TimeoutCancellationException) {
+                    if (receivedFrame) "FrameTimeout" else "FirstFrameTimeout"
+                } else "StreamCancelled"
                 updateReady(id) { it.copy(hasLiveView = false, liveViewPaused = false, preview = WifiPreviewStatus.Failed) }
             } catch (failure: Exception) {
-                log.w { "Wi-Fi live view failed: ${failure.message}" }
+                end = when (failure) {
+                    is CameraHttpTruncated -> "HttpTruncated.${failure.part}"
+                    is SonyLiveViewHttpStatus -> "HttpStatus.${failure.status}"
+                    is SonyLiveViewEof -> "Eof"
+                    is SonyLiveViewDecodeFailed -> "DecodeFailed"
+                    else -> failure::class.simpleName ?: "StreamError"
+                }
                 updateReady(id) { it.copy(hasLiveView = false, liveViewPaused = false, preview = WifiPreviewStatus.Failed) }
             } finally {
                 staleWatchdog?.cancel()
-                log.i { "Wi-Fi live view stopped; receivedFrame=$receivedFrame" }
+                val ptpReady = !controlLinkLost && connection.isPtpOpen &&
+                    registry.get(id)?.wifiRemote?.phase == WifiRemotePhase.Ready
+                diagnostics.end(end, ptpReady)
                 _image.value = null
                 _liveViewFrame.value = null
             }

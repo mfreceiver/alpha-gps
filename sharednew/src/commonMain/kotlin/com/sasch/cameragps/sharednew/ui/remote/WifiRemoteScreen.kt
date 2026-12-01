@@ -16,6 +16,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -51,7 +52,9 @@ import com.sasch.cameragps.sharednew.remote.wifi.WifiFormatPolicy
 import com.sasch.cameragps.sharednew.remote.wifi.WifiImageTransferState
 import com.sasch.cameragps.sharednew.remote.wifi.WifiPhotoBrowserState
 import com.sasch.cameragps.sharednew.remote.wifi.WifiPhotoDownload
+import com.sasch.cameragps.sharednew.remote.wifi.WifiRemoteVisit
 import com.sasch.cameragps.sharednew.remote.wifi.WifiRemoteController
+import com.sasch.cameragps.sharednew.remote.wifi.WifiSessionPurpose
 import com.sasch.cameragps.sharednew.remote.wifi.WifiRemotePhase
 import com.sasch.cameragps.sharednew.remote.wifi.WifiRemoteState
 import com.sasch.cameragps.sharednew.remote.wifi.WifiShutdownStatus
@@ -95,7 +98,10 @@ internal fun shouldAutoConnectOnEntry(
         supportsAutomaticConnection &&
         (phase == WifiRemotePhase.Idle || phase == WifiRemotePhase.Failed) && !otherCamera
 
+private val entryLog = logging("WifiBrowseEntry")
+
 class WifiRemoteViewModel(val identifier: String, val controller: WifiRemoteController) : ViewModel() {
+    val visit = WifiRemoteVisit(identifier, WifiSessionPurpose.Browse)
     var host by mutableStateOf("")
 
     /** Cross-page selection snapshot: capture id -> metadata, in selection (insertion) order. */
@@ -124,7 +130,7 @@ class WifiRemoteViewModel(val identifier: String, val controller: WifiRemoteCont
      * selection mode changes, and [closePhoto] leaves them alone too.
      */
     fun previewPhoto(captureId: String) {
-        val state = controller.sessions.value[identifier.uppercase()]?.wifiRemote ?: return
+        val state = sessionState() ?: return
         if (!state.photoBrowser.open) return
         // Opening the viewer while a catalog load or download is in flight would clear the
         // transfer result and, with it, the pending batch summary line. Refuse instead.
@@ -139,15 +145,17 @@ class WifiRemoteViewModel(val identifier: String, val controller: WifiRemoteCont
     }
 
     fun closePhoto() {
-        noteBatchCompletion()
-        controller.clearPhotoTransferResult(identifier)
+        if (!browseOnly || controller.ownsVisit(visit)) {
+            noteBatchCompletion()
+            controller.clearPhotoTransferResult(identifier)
+            controller.clearPhotoPreview(identifier)
+        }
         viewedPhotoIndex = null
-        controller.clearPhotoPreview(identifier)
     }
 
     fun viewPhotoAt(index: Int) {
         if (viewedPhotoIndex == null) return
-        val state = controller.sessions.value[identifier.uppercase()]?.wifiRemote ?: return
+        val state = sessionState() ?: return
         val browser = state.photoBrowser
         if (!browser.open) return
         noteBatchCompletion()
@@ -166,7 +174,7 @@ class WifiRemoteViewModel(val identifier: String, val controller: WifiRemoteCont
      * on the day list or while no browser is open. Index `i` here is the viewer's [viewedPhotoIndex].
      */
     internal fun dayCaptures(): List<WifiCameraCapture> {
-        val browser = controller.sessions.value[identifier.uppercase()]?.wifiRemote?.photoBrowser
+        val browser = sessionState()?.photoBrowser
             ?: return emptyList()
         if (!browser.open) return emptyList()
         return captureIndex(browser).captures
@@ -194,7 +202,7 @@ class WifiRemoteViewModel(val identifier: String, val controller: WifiRemoteCont
      * transfer is running.
      */
     fun openDate(dateKey: String) {
-        val state = controller.sessions.value[identifier.uppercase()]?.wifiRemote ?: return
+        val state = sessionState() ?: return
         val browser = state.photoBrowser
         if (!browser.open || browser.dateKey != null) return
         if (browser.loading || state.imageTransfer.busy) return
@@ -210,7 +218,8 @@ class WifiRemoteViewModel(val identifier: String, val controller: WifiRemoteCont
     fun confirmClearSelectionAndBack() {
         if (!confirmClearSelectionBack) return
         confirmClearSelectionBack = false
-        val state = controller.sessions.value[identifier.uppercase()]?.wifiRemote ?: return
+        if (browseOnly && !controller.ownsVisit(visit)) return
+        val state = sessionState() ?: return
         val browser = state.photoBrowser
         if (!browser.open || browser.dateKey == null) return
         if (browser.loading || state.imageTransfer.busy) { backBlockedNotice = true; return }
@@ -247,7 +256,7 @@ class WifiRemoteViewModel(val identifier: String, val controller: WifiRemoteCont
     }
 
     internal fun tryTogglePhotoSelection(captureId: String): Boolean {
-        val state = controller.sessions.value[identifier.uppercase()]?.wifiRemote ?: return false
+        val state = sessionState() ?: return false
         if (!state.photoBrowser.open || state.photoBrowser.failed || state.photoBrowser.loading || state.imageTransfer.busy) return false
         // Only captures on the current page can be toggled. The selection itself survives day changes.
         val index = captureIndex(state.photoBrowser)
@@ -289,7 +298,7 @@ class WifiRemoteViewModel(val identifier: String, val controller: WifiRemoteCont
         anchorId: String,
         visibleIndex: CaptureIndex? = null,
     ): RangeSelectionSession? {
-        val state = controller.sessions.value[identifier.uppercase()]?.wifiRemote ?: return null
+        val state = sessionState() ?: return null
         val browser = state.photoBrowser
         if (!browser.open || browser.failed || browser.loading || state.imageTransfer.busy || viewedPhotoIndex != null) return null
         val index = visibleIndex ?: captureIndex(browser)
@@ -326,7 +335,7 @@ class WifiRemoteViewModel(val identifier: String, val controller: WifiRemoteCont
         visibleIndex: CaptureIndex? = null,
     ): Boolean {
         if (session.token != selectionGestureToken) return false
-        val state = controller.sessions.value[identifier.uppercase()]?.wifiRemote ?: return false
+        val state = sessionState() ?: return false
         val browser = state.photoBrowser
         if (!browser.open || browser.failed || browser.loading || state.imageTransfer.busy || viewedPhotoIndex != null) return false
         if (visibleIndex != null && visibleIndex !== session.index) return false
@@ -412,13 +421,16 @@ class WifiRemoteViewModel(val identifier: String, val controller: WifiRemoteCont
     }
 
     /** Explicit disconnect from the top bar: end the session and return to the caller. */
-    fun disconnectAndExit(onClose: () -> Unit) {
+    fun disconnectAndExit(userCancelledConnection: Boolean = false, onClose: () -> Unit) {
         clearPendingBatchRetry()
         clearPhotoSelection()
         closePhoto()
-        controller.disconnect(identifier)
+        controller.exitVisit(visit, userCancelledConnection)
         onClose()
     }
+
+    private fun sessionState() = controller.sessions.value[visit.identifier]?.wifiRemote
+        ?.takeIf { !browseOnly || it.purpose == visit.purpose }
 
     /**
      * Downloads submitted by the most recent batch in the current connection & catalog generation,
@@ -450,7 +462,7 @@ class WifiRemoteViewModel(val identifier: String, val controller: WifiRemoteCont
         state: WifiRemoteState,
         onDownload: (List<WifiPhotoDownload>) -> Unit,
     ) {
-        val liveState = controller.sessions.value[identifier.uppercase()]?.wifiRemote ?: state
+        val liveState = sessionState() ?: state
         if (liveState.imageTransfer.busy) return
         val remaining = retryableBatchDownloads(liveState)
         if (remaining.isEmpty()) {
@@ -520,11 +532,11 @@ class WifiRemoteViewModel(val identifier: String, val controller: WifiRemoteCont
     }
 
     private fun currentImageTransfer(): WifiImageTransferState =
-        controller.sessions.value[identifier.uppercase()]?.wifiRemote?.imageTransfer
+        sessionState()?.imageTransfer
             ?: WifiImageTransferState()
 
     fun reconcilePhotoSelection() {
-        val state = controller.sessions.value[identifier.uppercase()]?.wifiRemote
+        val state = sessionState()
         if (state?.phase != WifiRemotePhase.Ready || !state.photoBrowser.open) {
             clearPendingBatchRetry()
             clearPhotoSelection()
@@ -559,7 +571,7 @@ class WifiRemoteViewModel(val identifier: String, val controller: WifiRemoteCont
 
     /** Marks [catalogShown] once a ready session's browser is open and no longer reading. */
     fun noteCatalogShown() {
-        val state = controller.sessions.value[identifier.uppercase()]?.wifiRemote
+        val state = sessionState()
         if (state == null || state.phase != WifiRemotePhase.Ready) {
             catalogShown = false
             return
@@ -581,13 +593,15 @@ class WifiRemoteViewModel(val identifier: String, val controller: WifiRemoteCont
      * intermediate transition state was ever observed.
      */
     fun maybeAutoEnterBrowser() {
-        val state = controller.sessions.value[identifier.uppercase()]?.wifiRemote
-        if (state == null || state.phase != WifiRemotePhase.Ready) {
+        val state = sessionState()
+        if (state?.purpose != WifiSessionPurpose.Browse || state.phase != WifiRemotePhase.Ready) {
             autoEnteredBrowser = false
             catalogShown = false
             return
         }
-        if (!browseOnly || autoEnteredBrowser || state.photoBrowser.open || !state.canTransferImages) return
+        if (!browseOnly || !controller.ownsVisit(visit) || autoEnteredBrowser ||
+            state.photoBrowser.open || !state.canTransferImages
+        ) return
         autoEnteredBrowser = true
         controller.browseDates(identifier)
     }
@@ -598,43 +612,26 @@ class WifiRemoteViewModel(val identifier: String, val controller: WifiRemoteCont
      * be left, and that is now said out loud ([backBlockedNotice]) instead of ignoring the press.
      */
     fun navigateBack(onClose: () -> Unit) {
-        val browser = controller.sessions.value[identifier.uppercase()]?.wifiRemote?.photoBrowser
+        val state = sessionState()
+        val browser = state?.photoBrowser
         when {
+            browseOnly && !controller.ownsVisit(visit) -> disconnectAndExit(onClose = onClose)
             viewedPhotoIndex != null -> closePhoto()
             browser?.open == true && browser.dateKey != null -> {
-                val state = controller.sessions.value[identifier.uppercase()]!!.wifiRemote
                 if (browser.loading || state.imageTransfer.busy) backBlockedNotice = true
                 else if (selectedPhotoIds.isNotEmpty()) confirmClearSelectionBack = true
                 else controller.showDates(identifier)
             }
             selectedPhotoIds.isNotEmpty() -> clearPhotoSelection()
-            browser?.open == true -> {
-                val state = controller.sessions.value[identifier.uppercase()]!!.wifiRemote
-                val busy = state.photoBrowser.loading || state.imageTransfer.busy
-                if (browseOnly) {
-                    // Browse-only has no remote-shooting screen to go "back" to: leaving
-                    // the browser means ending the Wi-Fi session and returning to the caller
-                    // (the device screen) — not to a "connect" page the user would have to
-                    // click through again. Reading the day list is still part of connecting
-                    // (the overlay's cancel), so it ends the session too; only a running
-                    // download has to be cancelled explicitly first.
-                    if (!state.imageTransfer.busy) {
-                        controller.disconnect(identifier)
-                        onClose()
-                    } else {
-                        backBlockedNotice = true
-                    }
-                } else {
-                    controller.leavePhotoBrowser(identifier)
-                }
-            }
+            browser?.open == true && !browseOnly -> controller.leavePhotoBrowser(identifier)
+            browser?.open == true && state.imageTransfer.busy -> backBlockedNotice = true
+            browseOnly -> disconnectAndExit(onClose = onClose)
             else -> onClose()
         }
     }
 
     override fun onCleared() {
-        logging("WifiRemoteViewModel").d { "Wi-Fi remote ViewModel cleared -> applying screen disposal policy" }
-        controller.onRemoteScreenDisposed(identifier)
+        controller.onRemoteScreenDisposed(visit)
     }
 
     // ---- Viewer metadata (M7) ---------------------------------------------------------------------
@@ -671,6 +668,7 @@ fun WifiRemoteScreen(viewModel: WifiRemoteViewModel, onConnect: (String) -> Unit
                      onAcknowledgeExperimentalNotice: () -> Unit,
                      onConnectAutomatically: () -> Unit = {},
                      autoConnectOnEntry: Boolean = false,
+                     onAutoEntryConsumed: () -> Unit = {},
                      wifiSettingsLabel: String = stringResource(Res.string.wifi_remote_settings),
                      networkPermissionMessage: String = stringResource(Res.string.wifi_remote_permission),
                      openingSessionMessage: String = stringResource(Res.string.wifi_remote_opening),
@@ -693,24 +691,34 @@ fun WifiRemoteScreen(viewModel: WifiRemoteViewModel, onConnect: (String) -> Unit
     val sessions by controller.sessions.collectAsState()
     val owner by controller.owner.collectAsState()
     val id = viewModel.identifier.uppercase()
-    val state = sessions[id]?.wifiRemote ?: WifiRemoteState()
+    val state = sessions[id]?.wifiRemote?.takeIf { it.purpose == WifiSessionPurpose.Browse } ?: WifiRemoteState()
     val ready = state.phase == WifiRemotePhase.Ready
     val otherCamera = owner != null && owner != id
-    // Deliberately not saveable: "once" means once per screen entry, so leaving and
-    // re-entering allows a fresh automatic attempt (e.g. after a Failed session);
-    // within one entry the flag prevents a retry loop.
-    var autoConnectAttempted by remember { mutableStateOf(false) }
+    // Refusing an occupied entry also consumes automatic connection for this route.
+    // The controls become available when the owner leaves, without starting a connection.
+    var autoConnectAttempted by rememberSaveable(id) { mutableStateOf(false) }
+    LaunchedEffect(viewModel) {
+        controller.reuseVisit(viewModel.visit)
+    }
     LaunchedEffect(noticeAcknowledged, state.phase, otherCamera) {
-        if (shouldAutoConnectOnEntry(
-                autoConnectOnEntry, autoConnectAttempted, noticeAcknowledged,
-                controller.supportsAutomaticConnection, state.phase, otherCamera
-            )
-        ) {
+        entryLog.i {
+            "Wi-Fi entry purpose=Browse notice=$noticeAcknowledged phase=${state.phase} " +
+                "otherCamera=$otherCamera auto=$autoConnectOnEntry attempted=$autoConnectAttempted"
+        }
+        val shouldConnect = shouldAutoConnectOnEntry(
+            autoConnectOnEntry, autoConnectAttempted, noticeAcknowledged,
+            controller.supportsAutomaticConnection, state.phase, otherCamera,
+        )
+        val blocked = autoConnectOnEntry && !autoConnectAttempted && noticeAcknowledged &&
+            controller.supportsAutomaticConnection && otherCamera
+        if (shouldConnect || blocked) {
             autoConnectAttempted = true
-            onConnectAutomatically()
+            onAutoEntryConsumed()
+            if (shouldConnect) onConnectAutomatically()
         }
     }
     val back = { viewModel.navigateBack(onClose) }
+    val close = { viewModel.disconnectAndExit(onClose = onClose) }
     val browserStateHolder = rememberSaveableStateHolder()
     NavigationBackHandler(
         state = rememberNavigationEventState(NavigationEventInfo.None),
@@ -721,8 +729,8 @@ fun WifiRemoteScreen(viewModel: WifiRemoteViewModel, onConnect: (String) -> Unit
     // no live view or shutter to show first. The once-per-connection guard lives in the
     // ViewModel: leaving the browser (back) must not re-open it.
     viewModel.browseOnly = true
-    LaunchedEffect(ready, state.photoBrowser.open, state.canTransferImages) {
-        viewModel.maybeAutoEnterBrowser()
+    LaunchedEffect(ready, state.photoBrowser.open, state.canTransferImages, noticeAcknowledged) {
+        if (noticeAcknowledged) viewModel.maybeAutoEnterBrowser()
     }
     LaunchedEffect(ready, state.photoBrowser.open, state.photoBrowser.loading, state.photoBrowser.dates) {
         viewModel.noteCatalogShown()
@@ -767,7 +775,7 @@ fun WifiRemoteScreen(viewModel: WifiRemoteViewModel, onConnect: (String) -> Unit
                     onAcknowledgeExperimentalNotice()
                     noticeAcknowledged = true
                 },
-                onCancel = onClose,
+                onCancel = close,
             )
         }
         when {
@@ -779,11 +787,8 @@ fun WifiRemoteScreen(viewModel: WifiRemoteViewModel, onConnect: (String) -> Unit
                 // Cancel ends the attempt and goes back to the device page; so does leaving a
                 // failure (entering again is the retry). This button is the one way of leaving
                 // that is recorded as the user's own request.
-                onCancel = {
-                    controller.disconnectOnUserRequest(id)
-                    onClose()
-                },
-                onDismiss = onClose,
+                onCancel = { viewModel.disconnectAndExit(userCancelledConnection = true, onClose = onClose) },
+                onDismiss = close,
                 onAppSettings = onAppSettings,
                 onWifiSettings = onWifiSettings,
                 modifier = Modifier.systemBarsPadding(),
@@ -903,8 +908,8 @@ private fun WifiConnectionControls(
             onAutoConnect = onConnectAutomatically,
             onManualConnect = { onConnect(viewModel.host) },
             onWifiSettings = onWifiSettings,
-            onContinueManualJoin = { controller.continueManualConnection(id) },
-            onDisconnect = { controller.disconnect(id) },
+            onContinueManualJoin = { controller.continueManualConnection(viewModel.visit) },
+            onDisconnect = onBack,
             networkPermissionMessage = networkPermissionMessage,
             modifier = Modifier.fillMaxSize(),
             contentPadding = padding,
@@ -919,7 +924,7 @@ private fun WifiConnectionControls(
             if (state.canTransferImages) {
                 CapsuleButton(
                     text = stringResource(Res.string.wifi_remote_browse),
-                    onClick = { controller.browseDates(id) },
+                    onClick = { if (controller.ownsVisit(viewModel.visit)) controller.browseDates(id) },
                     role = CapsuleRole.Tonal,
                     modifier = Modifier.fillMaxWidth(),
                 )

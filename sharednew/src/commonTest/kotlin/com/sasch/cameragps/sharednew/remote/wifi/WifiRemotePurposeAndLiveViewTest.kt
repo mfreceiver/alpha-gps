@@ -17,6 +17,7 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -52,7 +53,9 @@ class WifiRemotePurposeAndLiveViewTest : WifiLoggingTest() {
         override val hasLiveViewStream = purpose == WifiSessionPurpose.RemoteControl
         val framesChannel = Channel<WifiLiveViewFrame>(Channel.UNLIMITED)
         var failNextPreview = false
+        var previewCleanup: CompletableDeferred<Unit>? = null
         var previewOpenCount = 0
+        var firstFrameTimeoutMs: Long? = null
         var captureCount = 0
         var captureGate: CompletableDeferred<WifiCaptureStatus>? = null
         var closed = false
@@ -64,8 +67,11 @@ class WifiRemotePurposeAndLiveViewTest : WifiLoggingTest() {
                 failNextPreview = false
                 error("live view stream error")
             }
-            for (frame in framesChannel) {
-                emit(frame)
+            try {
+                firstFrameTimeoutMs?.let { emit(withTimeout(it) { framesChannel.receive() }) }
+                for (frame in framesChannel) emit(frame)
+            } finally {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { previewCleanup?.await() }
             }
         }
         private val losses = Channel<Unit>(Channel.CONFLATED)
@@ -188,22 +194,22 @@ class WifiRemotePurposeAndLiveViewTest : WifiLoggingTest() {
             diagnosticsDispatcher = UnconfinedTestDispatcher(testScheduler),
         )
 
-        assertTrue(controller.switchPurpose(id, WifiSessionPurpose.Browse))
+        assertEquals(WifiEntryResult.Started, controller.switchPurpose(id, WifiSessionPurpose.Browse))
         runCurrent()
         assertEquals(1, connections.size)
         assertEquals(WifiSessionPurpose.Browse, registry.get(id)!!.wifiRemote.purpose)
 
         // Same purpose reuses existing session.
-        assertTrue(controller.switchPurpose(id, WifiSessionPurpose.Browse))
+        assertEquals(WifiEntryResult.Reused, controller.switchPurpose(id, WifiSessionPurpose.Browse))
         runCurrent()
         assertEquals(1, connections.size)
 
         // Another camera cannot preempt.
-        assertFalse(controller.switchPurpose("11:22:33:44:55:66", WifiSessionPurpose.RemoteControl))
+        assertEquals(WifiEntryResult.OtherCamera, controller.switchPurpose("11:22:33:44:55:66", WifiSessionPurpose.RemoteControl))
         assertEquals(1, connections.size)
 
         // Switching to RemoteControl closes Browse first, then opens RemoteControl.
-        assertTrue(controller.switchPurpose(id, WifiSessionPurpose.RemoteControl))
+        assertEquals(WifiEntryResult.Started, controller.switchPurpose(id, WifiSessionPurpose.RemoteControl))
         runCurrent()
         assertTrue(connections[0].closed)
         assertEquals(2, connections.size)
@@ -215,10 +221,11 @@ class WifiRemotePurposeAndLiveViewTest : WifiLoggingTest() {
         val id = "AA:BB:CC:DD:EE:FF"
         val registry = CameraSessionRegistry()
         val conn = TestConnection(WifiSessionPurpose.RemoteControl).apply { failNextPreview = true }
+        var ptpOpens = 0
         val controller = WifiRemoteController(
             scope = backgroundScope,
             registry = registry,
-            connector = WifiRemoteConnector { _, _ -> conn },
+            connector = WifiRemoteConnector { _, _ -> ptpOpens++; conn },
             claimControls = {},
             releaseControls = {},
             diagnosticsDispatcher = UnconfinedTestDispatcher(testScheduler),
@@ -239,7 +246,75 @@ class WifiRemotePurposeAndLiveViewTest : WifiLoggingTest() {
         runCurrent()
 
         assertEquals(2, conn.previewOpenCount)
+        assertEquals(1, ptpOpens)
+        assertEquals(0, conn.captureCount)
         assertEquals(WifiPreviewStatus.Streaming, registry.get(id)!!.wifiRemote.preview)
+    }
+
+    @Test
+    fun retryPausedStreamWaitsForPreviousControlCleanup() = runTest {
+        val registry = CameraSessionRegistry()
+        val conn = TestConnection(WifiSessionPurpose.RemoteControl)
+        val controller = WifiRemoteController(backgroundScope, registry, { _, _ -> conn }, {}, {},
+            liveViewStaleTimeoutMs = 10)
+        controller.connect("camera", "127.0.0.1", WifiSessionPurpose.RemoteControl)
+        conn.framesChannel.send(WifiLiveViewFrame(TestBitmap()))
+        advanceTimeBy(11)
+        runCurrent()
+        assertTrue(registry.get("camera")!!.wifiRemote.liveViewPaused)
+        val cleanup = CompletableDeferred<Unit>()
+        conn.previewCleanup = cleanup
+        controller.retryLiveView("camera")
+        runCurrent()
+        assertEquals(1, conn.previewOpenCount)
+        cleanup.complete(Unit)
+        runCurrent()
+        assertEquals(2, conn.previewOpenCount)
+        controller.disconnect()
+    }
+
+    @Test
+    fun firstFrameTimeoutDoesNotMarkPreviewPausedOrClosePtp() = runTest {
+        val registry = CameraSessionRegistry()
+        val conn = TestConnection(WifiSessionPurpose.RemoteControl).apply { firstFrameTimeoutMs = 10_000 }
+        var opens = 0
+        val controller = WifiRemoteController(backgroundScope, registry, { _, _ -> opens++; conn }, {}, {})
+        controller.connect("camera", "127.0.0.1", WifiSessionPurpose.RemoteControl)
+        runCurrent()
+        advanceTimeBy(2_001)
+        assertFalse(registry.get("camera")!!.wifiRemote.liveViewPaused)
+        advanceTimeBy(8_000)
+        runCurrent()
+        val state = registry.get("camera")!!.wifiRemote
+        assertEquals(WifiPreviewStatus.Failed, state.preview)
+        assertTrue(state.isControlReady)
+        assertNull(controller.liveViewFrame.value)
+        assertEquals(1, opens)
+        assertFalse(conn.closed)
+    }
+
+    @Test
+    fun backWhileAButtonRetryWaitsForReleasePreventsTheSecondHttpOpen() = runTest {
+        val registry = CameraSessionRegistry()
+        val conn = TestConnection(WifiSessionPurpose.RemoteControl)
+        val controller = WifiRemoteController(backgroundScope, registry, { _, _ -> conn }, {}, {})
+        val visit = WifiRemoteVisit("camera", WifiSessionPurpose.RemoteControl)
+        assertEquals(WifiEntryResult.Started, controller.switchPurpose(visit, "127.0.0.1"))
+        conn.framesChannel.send(WifiLiveViewFrame(TestBitmap()))
+        advanceTimeBy(2_001)
+        assertTrue(registry.get("camera")!!.wifiRemote.liveViewPaused)
+        val cleanup = CompletableDeferred<Unit>()
+        conn.previewCleanup = cleanup
+        controller.retryLiveView("camera")
+        runCurrent()
+        assertEquals(WifiPreviewStatus.Waiting, registry.get("camera")!!.wifiRemote.preview)
+        controller.exitVisit(visit)
+        cleanup.complete(Unit)
+        runCurrent()
+        assertEquals(1, conn.previewOpenCount)
+        assertEquals(0, conn.captureCount)
+        assertTrue(conn.closed)
+        assertNull(controller.owner.value)
     }
 
     @Test

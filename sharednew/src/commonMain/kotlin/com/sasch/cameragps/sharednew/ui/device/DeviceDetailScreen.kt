@@ -223,14 +223,6 @@ fun DeviceDetailContent(
         }
     }
 
-    // Bluetooth became ready for a pending "Photo transfer" tap: hand over to the Wi-Fi flow.
-    LaunchedEffect(photoTransfer) {
-        if (photoTransfer == PhotoTransferEntry.Ready) {
-            viewModel.photoTransferOpened()
-            onWifiRemote?.invoke()
-        }
-    }
-
     // Leaving the page drops a pending "connect, then open" (Bluetooth itself stays as it is).
     DisposableEffect(deviceId) {
         onDispose { viewModel.abandonPhotoTransfer() }
@@ -282,8 +274,7 @@ fun DeviceDetailContent(
                     PhotoTransferEntryBlock(
                         entry = photoTransfer,
                         bluetoothReady = status == DeviceConnectionStatus.Connected,
-                        enabled = pending != PendingConnection.Disconnecting,
-                        onClick = { viewModel.requestPhotoTransfer(deviceId) },
+                        onClick = { viewModel.requestPhotoTransfer(deviceId, onWifiRemote) },
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
@@ -501,7 +492,6 @@ private fun LocationMetrics(live: CameraLiveStatus?, phoneFix: PhoneLocationFix?
 private fun PhotoTransferEntryBlock(
     entry: PhotoTransferEntry,
     bluetoothReady: Boolean,
-    enabled: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -510,7 +500,15 @@ private fun PhotoTransferEntryBlock(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        if (entry == PhotoTransferEntry.Failed) {
+        if (entry == PhotoTransferEntry.Disconnecting) {
+            Text(
+                stringResource(Res.string.m2_bt_disconnecting),
+                style = AlphaType.Caption,
+                color = AlphaTheme.colors.textSecondary,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            )
+        } else if (entry == PhotoTransferEntry.Failed) {
             // Red icon + short text, no fill; tapping the button again is the retry.
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -559,7 +557,7 @@ private fun PhotoTransferEntryBlock(
             role = CapsuleRole.Primary,
             size = CapsuleSize.Medium,
             icon = painterResource(Res.drawable.m2_photo_library_24px),
-            enabled = enabled,
+            enabled = entry != PhotoTransferEntry.Opening,
             loading = entry == PhotoTransferEntry.ConnectingBluetooth,
             modifier = Modifier.fillMaxWidth(),
         )

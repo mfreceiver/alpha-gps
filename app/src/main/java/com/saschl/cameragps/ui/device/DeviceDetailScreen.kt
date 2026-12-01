@@ -7,6 +7,7 @@ import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
 import androidx.annotation.RequiresPermission
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -58,6 +59,7 @@ fun DeviceDetailScreen(
     associationId: Int,
     onClose: () -> Unit,
     photoTransferOpen: Boolean,
+    photoEntryAttempted: MutableState<Boolean>,
     onPhotoTransferOpenChange: (Boolean) -> Unit,
     onOpenTroubleshooting: (GuideTopic?) -> Unit = {},
     onConnectRequested: ((address: String) -> Unit)? = null,
@@ -68,7 +70,7 @@ fun DeviceDetailScreen(
     val viewModel = rememberDeviceDetailViewModel(device, deviceManager)
     val resolvedName = viewModel.uiState.collectAsState().value.deviceName.ifEmpty { device.name }
     if (photoTransferOpen) {
-        AndroidWifiRemoteScreen(device.address, onClose = { onPhotoTransferOpenChange(false) })
+        AndroidWifiRemoteScreen(device.address, photoEntryAttempted, onClose = { onPhotoTransferOpenChange(false) })
         return
     }
     when (remoteRouteOf(remoteRoute)) {
@@ -143,7 +145,10 @@ fun DeviceDetailScreen(
 
         DeviceDetailContent(
             onWifiRemote = { onPhotoTransferOpenChange(true) },
-            onRemoteControl = { remoteRoute = RemoteRoute.Wifi.name },
+            onRemoteControl = {
+                timber.log.Timber.i("Wi-Fi entry purpose=RemoteControl routeOpen=true")
+                remoteRoute = RemoteRoute.Wifi.name
+            },
             gpsRecoveryBaseline = gpsRecoveryBaseline,
             onGpsRecoveryResolved = { gpsRecoveryBaseline = null },
             onOpenTroubleshooting = onOpenTroubleshooting,

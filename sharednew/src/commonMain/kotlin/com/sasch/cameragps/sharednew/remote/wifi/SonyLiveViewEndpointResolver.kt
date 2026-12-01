@@ -1,17 +1,13 @@
 package com.sasch.cameragps.sharednew.remote.wifi
 
-import com.diamondedge.logging.logging
-
 internal class SonyLiveViewEndpointResolver(
     private val commands: PtpIpCommandQueue,
     private val capabilities: SonyPtpInitializationResult.Ready,
 ) {
-    private val log = logging()
-
-    suspend fun resolve(cameraHost: String): SonyLiveViewEndpoint {
+    suspend fun resolve(cameraHost: String, diagnostics: WifiLiveViewDiagnostics? = null): SonyLiveViewEndpoint {
         capabilities.deviceDescription?.let { dd ->
             SonyLiveViewEndpoint.findInDeviceDescription(dd, cameraHost)?.let {
-                log.i { "Wi-Fi live-view endpoint source=description" }
+                diagnostics?.event("endpointSource=description")
                 return it
             }
         }
@@ -30,7 +26,7 @@ internal class SonyLiveViewEndpointResolver(
         val url = property?.stringValue
         check(property?.enabled == true && !url.isNullOrEmpty()) { "Camera has no available preview URL" }
         return SonyLiveViewEndpoint.fromUrl(url, cameraHost).also {
-            log.i { "Wi-Fi live-view endpoint source=property" }
+            diagnostics?.event("endpointSource=property")
         }
     }
 

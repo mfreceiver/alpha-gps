@@ -1,5 +1,6 @@
 package com.sasch.cameragps.sharednew.ui.device
 
+import com.diamondedge.logging.logging
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.sasch.cameragps.sharednew.bluetooth.BleSessionPhase
@@ -26,6 +27,7 @@ class DeviceDetailViewModel(
     private val liveStatusSource: DeviceLiveStatusSource = DeviceLiveStatusSource.None,
 ) : ViewModel() {
 
+    private val log = logging()
     val sessions = cameraSettings.sessions
 
     fun observeSession(device: String) = device.uppercase().let { address ->
@@ -91,6 +93,7 @@ class DeviceDetailViewModel(
                 }
             }
             _pending.value = PendingConnection.None
+            if (_photoTransfer.value == PhotoTransferEntry.Disconnecting) _photoTransfer.value = PhotoTransferEntry.Idle
         }
     }
 
@@ -143,7 +146,7 @@ class DeviceDetailViewModel(
     private var photoTransferJob: Job? = null
 
     /**
-     * Tap on "Photo transfer". Bluetooth ready → [PhotoTransferEntry.Ready] at once. A link that is
+     * Tap on "Photo transfer". Bluetooth ready → call [onOpen] at once. A link that is
      * already being set up is waited for. Otherwise the camera may be connected directly, but only
      * if the user already switched it on: a camera that was manually disconnected, or that was never
      * paired (no stored record), is not enabled from here; the entry stays in
@@ -153,14 +156,26 @@ class DeviceDetailViewModel(
      * the timeout ends in [PhotoTransferEntry.Failed]. The page then starts the Wi-Fi flow, which
      * owns everything after this point. A new tap after a failure is the retry.
      */
-    fun requestPhotoTransfer(device: String) {
+    fun requestPhotoTransfer(device: String, onOpen: () -> Unit) {
         val id = device.uppercase()
-        if (_photoTransfer.value == PhotoTransferEntry.ConnectingBluetooth) return
-        val action = photoTransferAction(deviceConnectionStatus(sessions.value[id]), _pending.value)
+        val session = sessions.value[id]
+        val status = deviceConnectionStatus(session)
+        val action = photoTransferAction(status, _pending.value)
+        val existing = _photoTransfer.value
+        val inProgress = existing == PhotoTransferEntry.ConnectingBluetooth || existing == PhotoTransferEntry.Opening
+        log.i {
+            "Wi-Fi entry purpose=Browse ble=${session?.phase} pending=${_pending.value} " +
+                "entry=$existing decision=${if (inProgress) "AlreadyRequested" else action.name}"
+        }
+        if (inProgress) return
         when (action) {
-            PhotoTransferAction.Ignore -> return
+            PhotoTransferAction.Ignore -> {
+                _photoTransfer.value = PhotoTransferEntry.Disconnecting
+                return
+            }
             PhotoTransferAction.Open -> {
-                _photoTransfer.value = PhotoTransferEntry.Ready
+                _photoTransfer.value = PhotoTransferEntry.Opening
+                onOpen()
                 return
             }
             PhotoTransferAction.ConnectFirst, PhotoTransferAction.Wait -> Unit
@@ -172,6 +187,7 @@ class DeviceDetailViewModel(
                 // A manual disconnect and an unfinished pairing both leave the camera switched
                 // off: the photo entry must not lift that intent by enabling it here.
                 if (!stateStore.isDeviceEnabled(id)) {
+                    log.i { "Wi-Fi entry purpose=Browse refused: camera disabled or unpaired" }
                     _photoTransfer.value = PhotoTransferEntry.NeedsConnect
                     return@launch
                 }
@@ -180,7 +196,7 @@ class DeviceDetailViewModel(
             }
             // An Error/Disconnected left over from an earlier attempt must not fail this one:
             // only count it after this attempt was seen running.
-            var attemptSeen = action == PhotoTransferAction.Wait
+            var attemptSeen = status == DeviceConnectionStatus.Connecting
             val settled = withTimeoutOrNull(PHOTO_TRANSFER_CONNECT_TIMEOUT) {
                 sessions.first { map ->
                     val phase = map[id]?.phase
@@ -191,17 +207,11 @@ class DeviceDetailViewModel(
                         (phase == null || phase == BleSessionPhase.Disconnected || phase == BleSessionPhase.Error))
                 }
             }
-            _photoTransfer.value = if (settled?.get(id)?.phase == BleSessionPhase.Transmitting) {
-                PhotoTransferEntry.Ready
-            } else {
-                PhotoTransferEntry.Failed
-            }
+            val ready = settled?.get(id)?.phase == BleSessionPhase.Transmitting
+            log.i { "Wi-Fi entry purpose=Browse waitReady=$ready ble=${sessions.value[id]?.phase}" }
+            _photoTransfer.value = if (ready) PhotoTransferEntry.Opening else PhotoTransferEntry.Failed
+            if (ready) onOpen()
         }
-    }
-
-    /** The page opened the Wi-Fi flow for a [PhotoTransferEntry.Ready]. */
-    fun photoTransferOpened() {
-        if (_photoTransfer.value == PhotoTransferEntry.Ready) _photoTransfer.value = PhotoTransferEntry.Idle
     }
 
     /**
@@ -209,6 +219,9 @@ class DeviceDetailViewModel(
      * its own. The Bluetooth connection itself is left alone.
      */
     fun abandonPhotoTransfer() {
+        if (_photoTransfer.value == PhotoTransferEntry.ConnectingBluetooth) {
+            log.i { "Wi-Fi entry purpose=Browse cancelled while waiting for Bluetooth" }
+        }
         photoTransferJob?.cancel()
         photoTransferJob = null
         _photoTransfer.value = PhotoTransferEntry.Idle

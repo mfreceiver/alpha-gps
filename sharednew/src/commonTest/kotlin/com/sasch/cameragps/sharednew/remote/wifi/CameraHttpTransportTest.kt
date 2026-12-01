@@ -36,9 +36,19 @@ class CameraHttpTransportTest : WifiLoggingTest() {
     @Test fun unframedBodyEndsAtEof() = runTest {
         assertEquals("abc", open(Connection("HTTP/1.0 200 OK\r\n\r\nabc")).body())
     }
-    @Test fun rejectsTruncatedBodies() = runTest {
-        for (body in listOf("Content-Length: 9\r\n\r\nabc", "Transfer-Encoding: chunked\r\n\r\n9\r\nabc")) {
-            assertFailsWith<IllegalStateException> { open(Connection("HTTP/1.1 200 OK\r\n$body")).body() }
+    @Test fun classifiesTruncatedBodyChunkAndFramingLine() = runTest {
+        val cases = listOf(
+            "Content-Length: 9\r\n\r\nabc" to CameraHttpPart.Body,
+            "Content-Length: 9223372036854775807\r\n\r\n" to CameraHttpPart.Body,
+            "Transfer-Encoding: chunked\r\n\r\n9\r\nabc" to CameraHttpPart.Chunk,
+            "Transfer-Encoding: chunked\r\n\r\n3\r\nabc\r" to CameraHttpPart.FramingLine,
+            "Content-Length: 9\r" to CameraHttpPart.FramingLine,
+        )
+        for ((response, part) in cases) {
+            val failure = assertFailsWith<CameraHttpTruncated> {
+                open(Connection("HTTP/1.1 200 OK\r\n$response")).body()
+            }
+            assertEquals(part, failure.part)
         }
     }
     @Test fun closesConnectionOnInvalidHeaders() = runTest {

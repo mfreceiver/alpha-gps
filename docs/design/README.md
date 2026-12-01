@@ -7,6 +7,7 @@ AlphaGPS 的 UI/UX 设计方案。这里的内容不改动应用代码，只描�
 | 版本 | PDF | 页数 | 范围 | 状态 |
 |---|---|---|---|---|
 | **v3**（第三轮修订 · 定稿） | [`ui-v3/ui-design-v3.pdf`](ui-v3/ui-design-v3.pdf) | 35 | 全应用界面重设计（玻璃风格、固定蓝色、亮/暗；仅 Android 12+、仅 arm64、仅 en + zh-rCN、单一构建） | **当前生效**（已与 0.2.0 实现对齐） |
+| v0.8.0 后续补丁 | [Wi-Fi 入口与用途会话实现决定](wifi-entry/README.md) | — | 设备页照片与遥控入口、会话所有权、机身回看与取景重试 | 实现基线与发布验收 |
 
 - v3 说明与每页摘要：[`ui-v3/README.md`](ui-v3/README.md)
 - 遥控拍摄当前实现决定：[`remote-control/README.md`](remote-control/README.md)（0.5.0 起；研究稿与实现冲突时按该文件裁决）

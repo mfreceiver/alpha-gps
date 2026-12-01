@@ -13,6 +13,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
@@ -164,7 +165,11 @@ class WifiRemoteControllerTest : WifiLoggingTest() {
             captures++
             return try { result.await() } finally { cleanup += "capture" }
         }
-        override suspend fun close() { cleanup += "connection" }
+        var closeGate: CompletableDeferred<Unit>? = null
+        override suspend fun close() {
+            cleanup += "connection"
+            closeGate?.await()
+        }
         override suspend fun turnOffWifi(): WifiShutdownStatus {
             if (!shutdownEnabled) return WifiShutdownStatus.NotRequested
             cleanup += "wifi-off"
@@ -461,6 +466,7 @@ class WifiRemoteControllerTest : WifiLoggingTest() {
         val gate = CompletableDeferred<Boolean>()
         val f = preflightFixture(ScriptedRadio { gate.await() })
         f.controller.connectAutomatically("camera")
+        assertEquals(WifiEntryResult.Reused, f.controller.switchPurpose("camera", WifiSessionPurpose.Browse))
         f.controller.connectAutomatically("camera")
         f.controller.connectAutomatically("other")
         runCurrent()
@@ -533,6 +539,174 @@ class WifiRemoteControllerTest : WifiLoggingTest() {
     }
 
     @Test
+    fun pageDisposalAndViewModelClearCannotCloseANewSamePurposeVisit() = runTest {
+        for (disposeFirst in listOf(true, false)) {
+            val connections = mutableListOf<Connection>()
+            var releases = 0
+            var claims = 0
+            val controller = WifiRemoteController(
+                backgroundScope, CameraSessionRegistry(),
+                { _, _ -> Connection().also(connections::add) },
+                { claims++ }, { releases++ },
+            )
+            val model = WifiRemoteViewModel("camera", controller)
+            val store = ViewModelStore().apply { put("old", model) }
+            assertEquals(WifiEntryResult.Started, controller.switchPurpose(model.visit, "127.0.0.1"))
+            runCurrent()
+            if (disposeFirst) controller.onRemoteScreenDisposed(model.visit)
+            else model.disconnectAndExit {}
+            val next = WifiRemoteVisit("camera", WifiSessionPurpose.Browse)
+            assertEquals(WifiEntryResult.Started, controller.switchPurpose(next, "127.0.0.1"))
+            runCurrent()
+            store.clear()
+            controller.onRemoteScreenDisposed(model.visit)
+            controller.exitVisit(model.visit, userCancelledConnection = true)
+            runCurrent()
+            assertTrue(controller.ownsVisit(next))
+            assertEquals(2, claims)
+            assertEquals(1, releases)
+            assertEquals(1, connections.first().cleanup.count { it == "connection" })
+            assertFalse("connection" in connections.last().cleanup)
+            controller.exitVisit(next)
+            runCurrent()
+            assertEquals(2, releases)
+            assertEquals(1, connections.last().cleanup.count { it == "connection" })
+        }
+    }
+
+    @Test
+    fun reusingTheAttemptTransfersDisposalOwnershipToTheLatestVisit() = runTest {
+        val connection = Connection()
+        var releases = 0
+        val controller = WifiRemoteController(
+            backgroundScope, CameraSessionRegistry(), { _, _ -> connection }, {}, { releases++ },
+        )
+        val old = WifiRemoteVisit("camera", WifiSessionPurpose.RemoteControl)
+        val current = WifiRemoteVisit("camera", WifiSessionPurpose.RemoteControl)
+        assertEquals(WifiEntryResult.Started, controller.switchPurpose(old, "127.0.0.1"))
+        runCurrent()
+        assertEquals(WifiEntryResult.Reused, controller.switchPurpose(current, "127.0.0.1"))
+        controller.onRemoteScreenDisposed(old)
+        controller.exitVisit(old)
+        runCurrent()
+        assertEquals(0, releases)
+        assertTrue(controller.ownsVisit(current))
+        controller.onRemoteScreenDisposed(current)
+        controller.exitVisit(current)
+        runCurrent()
+        assertEquals(1, releases)
+        assertEquals(1, connection.cleanup.count { it == "connection" })
+    }
+
+    @Test
+    fun entryRefusalsPreserveTheOwnerAndAllowAnExplicitRetryForBothPurposes() = runTest {
+        for (purpose in WifiSessionPurpose.entries) {
+            val (controller, registry, connection) = backgroundFixture()
+            val same = WifiRemoteVisit("camera", purpose)
+            val other = WifiRemoteVisit("other", purpose)
+            assertEquals(WifiEntryResult.OtherCamera, controller.switchPurpose(other, "127.0.0.1"))
+            controller.downloadPhoto("camera", 42)
+            // Refuse even before the accepted download publishes progress.
+            assertEquals(WifiEntryResult.DownloadBusy, controller.switchPurpose(same, "127.0.0.1"))
+            controller.onAppVisibilityChanged(false)
+            assertEquals(WifiEntryResult.Interrupted, controller.switchPurpose(same, "127.0.0.1"))
+            runCurrent()
+            assertEquals("CAMERA", controller.owner.value)
+            assertFalse("connection" in connection.cleanup)
+            controller.onAppVisibilityChanged(true)
+            connection.downloadResults!!.send(WifiImageTransferState(WifiImageTransferStatus.Saved))
+            runCurrent()
+            assertEquals(WifiSessionPurpose.Browse, registry.get("camera")!!.wifiRemote.purpose)
+            val result = controller.switchPurpose(same)
+            if (purpose == WifiSessionPurpose.Browse) {
+                assertEquals(WifiEntryResult.Reused, result)
+            } else {
+                assertEquals(WifiEntryResult.SetupUnavailable, result)
+                assertFalse("connection" in connection.cleanup)
+                assertEquals(WifiEntryResult.Started, controller.switchPurpose(same, "127.0.0.1"))
+                runCurrent()
+            }
+            assertTrue(controller.ownsVisit(same))
+            controller.closeAndJoin()
+        }
+    }
+
+    @Test
+    fun switchRevalidatesAfterJoiningAndDoesNotPreemptAConcurrentWinner() = runTest {
+        for (interrupted in listOf(false, true)) {
+            val gate = CompletableDeferred<Unit>()
+            var opens = 0
+            val controller = WifiRemoteController(
+                backgroundScope, CameraSessionRegistry(),
+                { _, _ -> Connection().also { if (++opens == 1) it.closeGate = gate } },
+                {}, {},
+            )
+            controller.connect("camera", "127.0.0.1")
+            runCurrent()
+            val next = WifiRemoteVisit("camera", WifiSessionPurpose.RemoteControl)
+            val first = async { controller.switchPurpose(next, "127.0.0.1") }
+            runCurrent()
+            val concurrent = async { controller.switchPurpose(WifiRemoteVisit("camera", WifiSessionPurpose.Browse), "127.0.0.1") }
+            runCurrent()
+            assertFalse(first.isCompleted)
+            assertFalse(concurrent.isCompleted)
+            if (interrupted) {
+                controller.onAppVisibilityChanged(false)
+                controller.onAppVisibilityChanged(true)
+            }
+            gate.complete(Unit)
+            runCurrent()
+            if (interrupted) {
+                assertEquals(WifiEntryResult.Interrupted, first.await())
+                assertEquals(WifiEntryResult.Interrupted, concurrent.await())
+                assertEquals(1, opens)
+                assertNull(controller.owner.value)
+            } else {
+                assertEquals(WifiEntryResult.Started, first.await())
+                assertEquals(WifiEntryResult.SessionChanged, concurrent.await())
+                assertEquals(2, opens)
+                assertTrue(controller.ownsVisit(next))
+            }
+            controller.closeAndJoin()
+        }
+    }
+
+    @Test
+    fun delayedContinueAndExitCannotAffectTheOtherPurpose() = runTest {
+        for (purpose in WifiSessionPurpose.entries) {
+            val registry = CameraSessionRegistry()
+            var opens = 0
+            val setup = object : WifiManualSetupConnector {
+                override suspend fun prepare(identifier: String) = CameraWifiCredentials("camera", "password", null)
+                override suspend fun open(credentials: CameraWifiCredentials, scope: CoroutineScope): WifiRemoteConnection =
+                    Connection().also { opens++ }
+            }
+            val controller = WifiRemoteController(
+                backgroundScope, registry, { _, _ -> error("manual setup expected") }, {}, {},
+                manualSetupConnector = setup,
+            )
+            val old = WifiRemoteVisit("camera", purpose)
+            val next = WifiRemoteVisit("camera", WifiSessionPurpose.entries.first { it != purpose })
+            assertEquals(WifiEntryResult.Started, controller.switchPurpose(old))
+            runCurrent()
+            assertEquals(WifiEntryResult.Started, controller.switchPurpose(next))
+            runCurrent()
+            controller.continueManualConnection(old)
+            controller.onRemoteScreenDisposed(old)
+            controller.exitVisit(old)
+            runCurrent()
+            assertEquals(0, opens)
+            assertEquals(WifiRemotePhase.AwaitingManualNetwork, registry.get("camera")!!.wifiRemote.phase)
+            controller.continueManualConnection(next)
+            runCurrent()
+            assertEquals(1, opens)
+            assertEquals(WifiRemotePhase.Ready, registry.get("camera")!!.wifiRemote.phase)
+            controller.exitVisit(next)
+            runCurrent()
+        }
+    }
+
+    @Test
     fun homeWithoutDownloadClosesOnlyWifiOwnerAndNeverEitherCamerasGps() = runTest {
         val (controller, registry, connection) = backgroundFixture()
         controller.onAppVisibilityChanged(false)
@@ -549,10 +723,12 @@ class WifiRemoteControllerTest : WifiLoggingTest() {
     @Test
     fun homeDuringBatchRetainsWholeBatchThenClosesAfterFinalSave() = runTest {
         val (controller, registry, connection) = backgroundFixture()
+        val visit = WifiRemoteVisit("camera", WifiSessionPurpose.Browse)
+        assertTrue(controller.reuseVisit(visit))
         controller.downloadPhotos("camera", listOf(WifiPhotoDownload(42), WifiPhotoDownload(43)))
         runCurrent()
         controller.onAppVisibilityChanged(false)
-        controller.onRemoteScreenDisposed("camera")
+        controller.onRemoteScreenDisposed(visit)
         runCurrent()
         assertEquals("CAMERA", controller.owner.value)
         assertFalse("connection" in connection.cleanup)
@@ -572,7 +748,9 @@ class WifiRemoteControllerTest : WifiLoggingTest() {
         for (background in listOf(true, false)) {
             val (controller, registry, connection) = backgroundFixture()
             val store = ViewModelStore()
-            store.put("remote", WifiRemoteViewModel("camera", controller))
+            val model = WifiRemoteViewModel("camera", controller)
+            assertTrue(controller.reuseVisit(model.visit))
+            store.put("remote", model)
             controller.downloadPhoto("camera", 42)
             runCurrent()
             if (background) controller.onAppVisibilityChanged(false)
@@ -687,13 +865,15 @@ class WifiRemoteControllerTest : WifiLoggingTest() {
     @Test
     fun backgroundDeadlineIsBoundedAndRepeatedStopOrDisposeCannotExtendIt() = runTest {
         val (controller, registry, connection) = backgroundFixture(timeoutMs = 1_000)
+        val visit = WifiRemoteVisit("camera", WifiSessionPurpose.Browse)
+        assertTrue(controller.reuseVisit(visit))
         controller.downloadPhoto("camera", 42)
         runCurrent()
         controller.onAppVisibilityChanged(false)
         runCurrent()
         advanceTimeBy(600)
         controller.onAppVisibilityChanged(false)
-        controller.onRemoteScreenDisposed("camera")
+        controller.onRemoteScreenDisposed(visit)
         advanceTimeBy(400)
         runCurrent()
         assertNull(controller.owner.value)
@@ -729,12 +909,13 @@ class WifiRemoteControllerTest : WifiLoggingTest() {
     @Test
     fun backgroundRejectsLateConnectAndDoesNotCloseADifferentDevicesSession() = runTest {
         val (controller, registry, _) = backgroundFixture()
-        controller.onRemoteScreenDisposed("other")
+        controller.onRemoteScreenDisposed(WifiRemoteVisit("other", WifiSessionPurpose.Browse))
         assertEquals("CAMERA", controller.owner.value)
         controller.onAppVisibilityChanged(false)
         runCurrent()
         controller.connect("other", "127.0.0.1")
         runCurrent()
+        assertEquals(WifiRemoteFailure.EntryInterrupted, registry.get("other")?.wifiRemote?.failure)
         assertNull(controller.owner.value)
         assertEquals(setOf("CAMERA", "OTHER"), registry.readyIdentifiers())
     }
@@ -2803,7 +2984,7 @@ class WifiRemoteControllerTest : WifiLoggingTest() {
         val controller =
             WifiRemoteController(backgroundScope, registry, { _, _ -> connection }, {}, {})
         val model = WifiRemoteViewModel("camera", controller).apply { browseOnly = true }
-        controller.connect("camera", "127.0.0.1")
+        assertEquals(WifiEntryResult.Started, controller.switchPurpose(model.visit, "127.0.0.1"))
         runCurrent()
         assertEquals(WifiRemotePhase.Ready, registry.get("camera")?.wifiRemote?.phase)
         // The screen effect auto-enters the browser exactly once per connection.
@@ -2856,7 +3037,7 @@ class WifiRemoteControllerTest : WifiLoggingTest() {
         val controller =
             WifiRemoteController(backgroundScope, registry, { _, _ -> connection }, {}, {})
         val model = WifiRemoteViewModel("camera", controller).apply { browseOnly = true }
-        controller.connect("camera", "127.0.0.1")
+        assertEquals(WifiEntryResult.Started, controller.switchPurpose(model.visit, "127.0.0.1"))
         runCurrent()
         model.maybeAutoEnterBrowser()
         runCurrent()
@@ -2869,7 +3050,7 @@ class WifiRemoteControllerTest : WifiLoggingTest() {
         // once-flag, or the next connection never auto-enters.
         assertNull(registry.get("camera"))
         model.maybeAutoEnterBrowser()
-        controller.connect("camera", "127.0.0.1")
+        assertEquals(WifiEntryResult.Started, controller.switchPurpose(model.visit, "127.0.0.1"))
         runCurrent()
         assertEquals(WifiRemotePhase.Ready, registry.get("camera")?.wifiRemote?.phase)
         model.maybeAutoEnterBrowser()
@@ -3115,6 +3296,7 @@ class WifiRemoteControllerTest : WifiLoggingTest() {
         val model = WifiRemoteViewModel("camera", controller)
         controller.connect("camera", "127.0.0.1")
         runCurrent()
+        assertTrue(controller.reuseVisit(model.visit))
         openFirstDay(controller)
         model.togglePhotoSelection("photo:0")
         var exits = 0
@@ -3578,7 +3760,7 @@ class WifiRemoteControllerTest : WifiLoggingTest() {
         val registry = CameraSessionRegistry()
         val controller = WifiRemoteController(backgroundScope, registry, { _, _ -> connection }, {}, {})
         val model = WifiRemoteViewModel("camera", controller).apply { browseOnly = true }
-        controller.connect("camera", "127.0.0.1")
+        assertEquals(WifiEntryResult.Started, controller.switchPurpose(model.visit, "127.0.0.1"))
         runCurrent()
         model.maybeAutoEnterBrowser()
         runCurrent()
@@ -3617,7 +3799,7 @@ class WifiRemoteControllerTest : WifiLoggingTest() {
         val registry = CameraSessionRegistry()
         val controller = WifiRemoteController(backgroundScope, registry, { _, _ -> connection }, {}, {})
         val model = WifiRemoteViewModel("camera", controller).apply { browseOnly = true }
-        controller.connect("camera", "127.0.0.1")
+        assertEquals(WifiEntryResult.Started, controller.switchPurpose(model.visit, "127.0.0.1"))
         runCurrent()
         model.maybeAutoEnterBrowser()
         runCurrent()

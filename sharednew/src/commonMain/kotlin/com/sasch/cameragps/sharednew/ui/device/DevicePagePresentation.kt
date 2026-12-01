@@ -120,15 +120,12 @@ fun photoTransferAction(status: DeviceConnectionStatus, pending: PendingConnecti
     else -> PhotoTransferAction.ConnectFirst
 }
 
-/**
- * Photo-transfer entry state of the device page. [Ready] is a one-shot: the page opens the Wi-Fi
- * flow and acknowledges it with `photoTransferOpened`. [Failed] shows a short red line until the
- * next tap (a tap is the retry).
- */
+/** Presentation of the Bluetooth prerequisite for photo transfer. */
 enum class PhotoTransferEntry {
     Idle,
     ConnectingBluetooth,
-    Ready,
+    Opening,
+    Disconnecting,
     Failed,
 
     /**

@@ -1,5 +1,7 @@
 package com.sasch.cameragps.sharednew.remote.wifi
 
+import com.diamondedge.logging.KmLogging
+import com.diamondedge.logging.Logger
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
@@ -29,8 +31,6 @@ class SonyLiveViewStreamTest : WifiLoggingTest() {
             if (packet.type == 12) {
                 val value = packet.body[4].toInt()
                 controls += code to value
-                if (code == 0xd312 && value == 2) events.packets.trySend(PtpIpPacket(8,
-                    byteArrayOf(0x22, 0xc2.toByte(), 0, 0, 0, 0, 0x12, 0xd3.toByte(), 7, 0x92.toByte(), 1, 0, 0, 0)))
                 val response = if (rejectEnable && code == 0xd313 && value == 2) 0x2019 else 0x2001
                 responses.trySend(PtpIpPacket(7, byteArrayOf(response.toByte(), (response ushr 8).toByte()) +
                     packet.body.copyOfRange(0, 4)))
@@ -123,7 +123,42 @@ class SonyLiveViewStreamTest : WifiLoggingTest() {
         assertContentEquals(testJpeg(), frame.imageBytes)
         assertEquals(2, attempts)
         assertTrue(stream.closed)
-        assertEquals(listOf(0xd312 to 2, 0xd313 to 2, 0xd313 to 1, 0xd312 to 1), fixture.camera.controls)
+        assertEquals(listOf(0xd313 to 2, 0xd313 to 1), fixture.camera.controls)
+        fixture.close()
+    }
+
+    @Test
+    fun logsHttp503AndButtonReopenWithTheirStreamAndAttempt() = runTest {
+        val messages = mutableListOf<String>()
+        KmLogging.setLoggers(object : Logger {
+            override fun verbose(tag: String, msg: String) = Unit
+            override fun debug(tag: String, msg: String) = Unit
+            override fun info(tag: String, msg: String) { messages += msg }
+            override fun warn(tag: String, msg: String, t: Throwable?) = Unit
+            override fun error(tag: String, msg: String, t: Throwable?) = Unit
+            override fun isLoggingVerbose() = false
+            override fun isLoggingDebug() = false
+            override fun isLoggingInfo() = true
+            override fun isLoggingWarning() = false
+            override fun isLoggingError() = false
+        })
+        var opens = 0
+        val fixture = Fixture(this) {
+            if (++opens == 1) throw SonyLiveViewHttpStatus(503)
+            Stream().apply { frame() }
+        }
+        fixture.preview.frames(endpoint, WifiLiveViewDiagnostics(17, LiveViewTrigger.Initial)).first()
+        fixture.preview.frames(endpoint, WifiLiveViewDiagnostics(17, LiveViewTrigger.RetryButton)).first()
+        val byStream = messages.filter { it.startsWith("Wi-Fi live view attempt=17 stream=") }
+            .groupBy { it.substringAfter("stream=").substringBefore(' ') }.values.toList()
+        assertEquals(2, byStream.size)
+        assertTrue(byStream[0].any { it.endsWith("httpOpen=2 trigger=Http503Retry") })
+        assertTrue(byStream[1].any { it.endsWith("httpOpen=1 trigger=RetryButton") })
+        for (stream in byStream) {
+            assertEquals(1, stream.count { " enable response=0x2001" in it })
+            assertEquals(1, stream.count { " release response=0x2001" in it })
+            assertTrue(stream.all { " elapsedMs=" in it && "http://" !in it && "127.0.0.1" !in it })
+        }
         fixture.close()
     }
 
@@ -137,7 +172,7 @@ class SonyLiveViewStreamTest : WifiLoggingTest() {
         runCurrent()
         assertTrue(outcome.await().isFailure)
         assertTrue(stream.closed)
-        assertEquals(listOf(0xd313 to 1, 0xd312 to 1), fixture.camera.controls.takeLast(2))
+        assertEquals(listOf(0xd313 to 2, 0xd313 to 1), fixture.camera.controls)
         fixture.close()
     }
 
@@ -148,7 +183,7 @@ class SonyLiveViewStreamTest : WifiLoggingTest() {
         fixture.camera.rejectEnable = true
         assertFailsWith<IllegalStateException> { fixture.preview.frames(endpoint).first() }
         assertEquals(0, opens)
-        assertEquals(listOf(0xd313 to 1, 0xd312 to 1), fixture.camera.controls.takeLast(2))
+        assertEquals(listOf(0xd313 to 2, 0xd313 to 1), fixture.camera.controls)
         fixture.close()
     }
 

@@ -79,6 +79,7 @@ import cameragps.sharednew.generated.resources.wifi_remote_address_failed
 import cameragps.sharednew.generated.resources.wifi_remote_bluetooth_required
 import cameragps.sharednew.generated.resources.wifi_remote_browse_unsupported
 import cameragps.sharednew.generated.resources.wifi_remote_credentials_failed
+import cameragps.sharednew.generated.resources.wifi_entry_interrupted
 import cameragps.sharednew.generated.resources.wifi_remote_failed
 import cameragps.sharednew.generated.resources.wifi_remote_invalid_ip
 import cameragps.sharednew.generated.resources.wifi_remote_join_failed
@@ -121,6 +122,7 @@ internal fun wifiFailureMessage(failure: WifiRemoteFailure?, networkPermissionMe
     else stringResource(wifiFailureText(failure))
 
 internal fun wifiFailureText(failure: WifiRemoteFailure?): StringResource = when (failure) {
+    WifiRemoteFailure.EntryInterrupted -> Res.string.wifi_entry_interrupted
     WifiRemoteFailure.InvalidAddress -> Res.string.wifi_remote_invalid_ip
     WifiRemoteFailure.JoinCameraWifi -> Res.string.wifi_remote_join_wifi
     WifiRemoteFailure.NetworkConnectionFailed -> Res.string.wifi_connection_failed
@@ -171,7 +173,7 @@ internal fun WifiConnectionOverlay(
     val accessibilityEnabled = rememberAccessibilityEnabled()
     val autoDismissMs = connectionFailureAutoDismissMs(hint.length, accessibilityEnabled)
     val dismissNow by rememberUpdatedState(onDismiss)
-    if (ended && !waitsForSettings && autoDismissMs != null) {
+    if (ended && !readsCatalog && !waitsForSettings && autoDismissMs != null) {
         LaunchedEffect(frame, autoDismissMs) {
             delay(autoDismissMs)
             dismissNow()

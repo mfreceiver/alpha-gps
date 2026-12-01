@@ -49,6 +49,7 @@ enum class WifiRemoteFailure {
     InitializationTimeout,
     CameraRefused,
     NetworkPermissionDenied,
+    EntryInterrupted,
     NetworkConnectionFailed,
     NetworkLost,
     AnotherController,

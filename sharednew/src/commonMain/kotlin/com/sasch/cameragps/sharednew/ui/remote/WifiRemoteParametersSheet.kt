@@ -54,6 +54,7 @@ import kotlin.math.abs
 import androidx.navigationevent.NavigationEventInfo
 import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
+import cameragps.sharednew.generated.resources.remote_wifi_playback_hint
 import cameragps.sharednew.generated.resources.Res
 import cameragps.sharednew.generated.resources.baseline_view_list_24
 import cameragps.sharednew.generated.resources.close_24px
@@ -761,6 +762,7 @@ internal fun RemoteMoreSettingsDrawer(
                         .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
+                    Text(stringResource(Res.string.remote_wifi_playback_hint), style = AlphaType.Body, color = colors.onPhotoSecondary)
                     if (secondary.isEmpty()) {
                         Text(
                             text = stringResource(Res.string.remote_params_empty),

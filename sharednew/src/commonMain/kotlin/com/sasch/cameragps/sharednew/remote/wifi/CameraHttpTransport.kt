@@ -1,10 +1,14 @@
 package com.sasch.cameragps.sharednew.remote.wifi
 
-import com.diamondedge.logging.logging
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlin.time.Duration.Companion.seconds
+
+internal enum class CameraHttpPart { Body, Chunk, FramingLine }
+
+internal class CameraHttpTruncated(val part: CameraHttpPart, remaining: Long? = null) :
+    IllegalStateException("Camera HTTP truncated: $part remaining=$remaining")
 
 internal class CameraHttpTransport(
     private val connect: suspend (host: String, port: Int) -> CameraByteConnection,
@@ -16,7 +20,6 @@ internal class CameraHttpTransport(
         val port = authority.substringAfter(':', "80").toInt()
         val suffix = address.removePrefix(authority)
         val path = if (suffix.startsWith('/')) suffix else "/$suffix"
-        logging("CameraHttpTransport").i { "Wi-Fi live-view HTTP opening $host:$port" }
         val connection = connect(host, port)
         try {
             connection.write(("GET $path HTTP/1.1\r\nHost: $authority\r\n" +
@@ -33,7 +36,7 @@ private class CameraHttpBody(private val connection: CameraByteConnection) : Son
     private var buffer = ByteArray(0)
     private var offset = 0
     private var chunked = false
-    private var remaining = Long.MAX_VALUE
+    private var remaining: Long? = null
     private var chunkRemaining = 0L
     private var chunkTerminator = false
     private var ended = false
@@ -42,7 +45,6 @@ private class CameraHttpBody(private val connection: CameraByteConnection) : Son
         val status = line().split(' ')
         require(status.size >= 2 && status[0] in listOf("HTTP/1.1", "HTTP/1.0")) { "Invalid camera HTTP status" }
         val code = status[1].toIntOrNull() ?: error("Invalid camera HTTP status")
-        logging("CameraHttpTransport").i { "Wi-Fi live-view HTTP response=$code" }
         if (code != 200) throw SonyLiveViewHttpStatus(code)
         val headers = mutableMapOf<String, String>()
         var bytes = 0
@@ -81,15 +83,16 @@ private class CameraHttpBody(private val connection: CameraByteConnection) : Son
             chunkTerminator = true
         }
         if (!fill()) {
-            check(!chunked && remaining == Long.MAX_VALUE) { "Camera HTTP truncated" }
+            if (chunked) throw CameraHttpTruncated(CameraHttpPart.Chunk, chunkRemaining)
+            if (remaining != null) throw CameraHttpTruncated(CameraHttpPart.Body, remaining)
             ended = true
             return@withTimeout null
         }
-        val count = minOf(buffer.size - offset, 16 * 1024,
-            minOf(if (chunked) chunkRemaining else remaining, Int.MAX_VALUE.toLong()).toInt())
+        val limit = if (chunked) chunkRemaining else remaining ?: Long.MAX_VALUE
+        val count = minOf((buffer.size - offset).toLong(), 16 * 1024L, limit).toInt()
         val bytes = buffer.copyOfRange(offset, offset + count)
         offset += count
-        if (chunked) chunkRemaining -= count else if (remaining != Long.MAX_VALUE) remaining -= count
+        if (chunked) chunkRemaining -= count else remaining = remaining?.minus(count)
         bytes
     }
 
@@ -105,7 +108,7 @@ private class CameraHttpBody(private val connection: CameraByteConnection) : Son
     private suspend fun line(): String {
         val text = StringBuilder()
         while (true) {
-            check(fill()) { "Camera HTTP truncated" }
+            if (!fill()) throw CameraHttpTruncated(CameraHttpPart.FramingLine)
             val byte = buffer[offset++].toInt() and 255
             if (byte == 10) {
                 require(text.endsWith("\r")) { "Invalid camera HTTP line" }

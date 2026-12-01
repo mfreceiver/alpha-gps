@@ -31,6 +31,8 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.getSystemService
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import cameragps.sharednew.generated.resources.wifi_entry_missing_camera
+import cameragps.sharednew.generated.resources.wifi_remote_blocked_heading
 import cameragps.sharednew.generated.resources.Res
 import cameragps.sharednew.generated.resources.device_pairing_unavailable
 import cameragps.sharednew.generated.resources.dismiss_button
@@ -170,21 +172,16 @@ fun CameraDeviceManager(
 
     // With exactly one saved camera the list adds nothing: open its detail screen
     // directly (computed, not an effect, so the list never flashes first).
-    val effectiveDeviceAddress = selectedDeviceAddress ?: if (SCREENSHOT_MODE) {
+    // Keep auto-entry consumed even if a transient association read removes the detail
+    // composable. The returned browser offers a retry instead of reopening a retired session.
+    val photoEntryAttempted = rememberSaveable(photoTransferAddress) { mutableStateOf(false) }
+    val effectiveDeviceAddress = photoTransferAddress ?: selectedDeviceAddress ?: if (SCREENSHOT_MODE) {
         null
     } else {
         autoOpenDeviceAddress(associatedDevices.map { it.address }, autoOpenDismissed)
     }
 
-    val selectedDevice = associatedDevices.firstOrNull() { it.address == effectiveDeviceAddress }
-    LaunchedEffect(selectedDevice?.address, photoTransferAddress, associationsUnreadable) {
-        if (!associationsUnreadable && photoTransferAddress != null &&
-            selectedDevice?.address != photoTransferAddress
-        ) {
-            onPhotoTransferRoute(null)
-        }
-    }
-
+    val selectedDevice = associatedDevices.firstOrNull { it.address.equals(effectiveDeviceAddress, ignoreCase = true) }
     // The ⓘ dialog exists only while the list is shown.
     val infoCamera = if (selectedDevice == null) {
         infoCameraAddress?.let { address ->
@@ -477,6 +474,9 @@ fun CameraDeviceManager(
                             context.startService(serviceIntent)
                         }.remove(CameraDevice(foundDevice.address.uppercase()))
 
+                        if (photoTransferAddress.equals(foundDevice.address, ignoreCase = true)) {
+                            onPhotoTransferRoute(null)
+                        }
                         refreshAssociations()
                     }
                     selectedDeviceAddress = null
@@ -504,6 +504,12 @@ fun CameraDeviceManager(
                         },
                         onConnect = { device ->
                             if (!SCREENSHOT_MODE) {
+                                if (photoTransferAddress != null &&
+                                    !photoTransferAddress.equals(device.address, ignoreCase = true)
+                                ) {
+                                    Timber.i("Wi-Fi entry route closed: another camera selected")
+                                    onPhotoTransferRoute(null)
+                                }
                                 selectedDeviceAddress = device.address
                             }
                         },
@@ -527,8 +533,12 @@ fun CameraDeviceManager(
                     // is still associated at all.
                     DeviceDetailScreen(
                         device = page,
-                        photoTransferOpen = photoTransferAddress == page.address,
-                        onPhotoTransferOpenChange = { open -> onPhotoTransferRoute(page.address.takeIf { open }) },
+                        photoEntryAttempted = photoEntryAttempted,
+                        photoTransferOpen = page.address.equals(photoTransferAddress, ignoreCase = true),
+                        onPhotoTransferOpenChange = { open ->
+                            Timber.i("Wi-Fi entry purpose=Browse routeOpen=$open")
+                            onPhotoTransferRoute(page.address.takeIf { open })
+                        },
                         deviceManager = deviceManager,
                         associationId = page.id,
                         onDisassociate = disassociateDevice,
@@ -546,6 +556,18 @@ fun CameraDeviceManager(
                         },
                     )
                 }
+            }
+        }
+
+        // An empty association read can be transient. Keep the saved route until the camera
+        // reappears or the user explicitly leaves it.
+        if (photoTransferAddress != null && selectedDevice == null) {
+            LaunchedEffect(photoTransferAddress, associationsUnreadable) {
+                Timber.w("Wi-Fi entry purpose=Browse camera missing unreadable=$associationsUnreadable count=${associatedDevices.size}")
+            }
+            PhotoTransferMissingCameraNotice {
+                Timber.i("Wi-Fi entry purpose=Browse missing camera dismissed")
+                onPhotoTransferRoute(null)
             }
         }
 
@@ -632,3 +654,15 @@ fun CameraDeviceManager(
 /** Whether [this] is the camera with [address]; false for no camera. */
 private fun AssociatedDeviceCompat?.addressMatches(address: String): Boolean =
     this?.address?.equals(address, ignoreCase = true) == true
+
+
+@Composable
+internal fun PhotoTransferMissingCameraNotice(onLeave: () -> Unit) {
+    CapsuleDialog(
+        onDismissRequest = onLeave,
+        title = stringResource(Res.string.wifi_remote_blocked_heading),
+        message = stringResource(Res.string.wifi_entry_missing_camera),
+        confirm = DialogAction(stringResource(Res.string.dismiss_button), onClick = onLeave),
+        dismiss = null,
+    )
+}

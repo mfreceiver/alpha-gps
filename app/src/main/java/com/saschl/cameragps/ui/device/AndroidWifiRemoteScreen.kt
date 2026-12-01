@@ -4,26 +4,20 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.os.Build
 import android.provider.Settings
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
-import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LifecycleEventEffect
-import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.viewmodel.compose.rememberViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.sasch.cameragps.sharednew.ui.remote.WifiRemoteScreen
 import com.sasch.cameragps.sharednew.ui.remote.WifiRemoteViewModel
@@ -31,89 +25,44 @@ import com.saschl.cameragps.AppServices
 import com.saschl.cameragps.utils.PreferencesManager
 
 @Composable
-fun AndroidWifiRemoteScreen(identifier: String, onClose: () -> Unit) {
+fun AndroidWifiRemoteScreen(identifier: String, entryConnectAttempted: MutableState<Boolean>, onClose: () -> Unit) {
     val context = LocalContext.current
     val activity = remember(context) { context.activity() }
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
     val controller = AppServices.from(context).wifiRemote
     val owner by controller.owner.collectAsState()
     KeepScreenOnWhileRemoteActive(owner.equals(identifier, ignoreCase = true))
-    val model: WifiRemoteViewModel = viewModel(key = "wifi-remote-${identifier.uppercase()}") {
+    val model: WifiRemoteViewModel = viewModel(viewModelStoreOwner = rememberViewModelStoreOwner(), key = identifier.uppercase()) {
         WifiRemoteViewModel(identifier.uppercase(), controller)
     }
-    var pendingHost by rememberSaveable { mutableStateOf<String?>(null) }
-    var pendingAutomatic by rememberSaveable { mutableStateOf(false) }
-    // A restored browser must not auto-reconnect after its background session was closed.
-    var entryConnectAttempted by rememberSaveable(identifier) { mutableStateOf(false) }
-    fun startCameraSetup() {
-        if (controller.supportsAutomaticConnection) controller.connectAutomatically(identifier)
-        else controller.prepareManualConnection(identifier)
-    }
-    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
-        val host = pendingHost
-        val automatic = pendingAutomatic
-        pendingHost = null
-        pendingAutomatic = false
-        if (automatic || host != null) {
-            if (grants.values.any { !it }) controller.permissionDenied(identifier)
-            else if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
-                if (automatic) startCameraSetup() else controller.connect(identifier, host!!)
-            }
-        }
-    }
-    val close = { controller.disconnect(identifier); onClose() }
-    LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
-        if (activity?.isChangingConfigurations != true) {
-            pendingHost = null
-            pendingAutomatic = false
-        }
-    }
-    // The app-owned policy survives composition disposal during a background download.
-    // Explicit Back/close above still cancels immediately, just like task removal.
-    DisposableEffect(identifier) {
-        onDispose {
-            if (activity?.isChangingConfigurations != true) controller.onRemoteScreenDisposed(identifier)
-        }
-    }
-    val connect: (String?) -> Unit = { host ->
-        entryConnectAttempted = true
-        val required = buildList {
-            if (Build.VERSION.SDK_INT >= 37) add("android.permission.ACCESS_LOCAL_NETWORK")
-            if (host == null) {
-                if (Build.VERSION.SDK_INT >= 33) add("android.permission.NEARBY_WIFI_DEVICES")
-                else {
-                    add("android.permission.ACCESS_FINE_LOCATION")
-                    add("android.permission.ACCESS_COARSE_LOCATION")
-                }
-            }
-        }
-        val missing = required.filter { ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED }
-        if (missing.isNotEmpty()) {
-            pendingHost = host
-            pendingAutomatic = host == null
-            // Android 12 requires fine and coarse to be requested together.
-            permission.launch(required.toTypedArray())
-        } else if (host == null) startCameraSetup() else controller.connect(identifier, host)
-    }
-    var gridOptions by remember { mutableStateOf(PreferencesManager.getWifiGridOptions(context)) }
-    // Frame timing of the viewer's details drawer ("AlphaViewer" in the Run log), only while it opens.
-    val onViewerDetailsVisibleChanged = rememberViewerFrameMetricsProbe(activity?.window)
-    WifiRemoteScreen(model, onConnect = { connect(it) }, onConnectAutomatically = { connect(null) },
-        autoConnectOnEntry = !entryConnectAttempted,
-        isExperimentalNoticeAcknowledged = {
-            PreferencesManager.isWifiRemoteNoticeAcknowledged(
-                context
-            )
-        },
-        onAcknowledgeExperimentalNotice = { PreferencesManager.acknowledgeWifiRemoteNotice(context) },
-        onAppSettings = {
+    val openAppSettings = remember(context) {
+        {
             context.startActivity(
                 Intent(
                     Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                     "package:${context.packageName}".toUri()
                 )
             )
+            Unit
+        }
+    }
+    val start = rememberWifiEntry(model.visit, controller, onAppSettings = openAppSettings)
+    val connect: (String?) -> Unit = { host ->
+        entryConnectAttempted.value = true
+        start(host)
+    }
+    var gridOptions by remember { mutableStateOf(PreferencesManager.getWifiGridOptions(context)) }
+    // Frame timing of the viewer's details drawer ("AlphaViewer" in the Run log), only while it opens.
+    val onViewerDetailsVisibleChanged = rememberViewerFrameMetricsProbe(activity?.window)
+    WifiRemoteScreen(model, onConnect = { connect(it) }, onConnectAutomatically = { connect(null) },
+        autoConnectOnEntry = !entryConnectAttempted.value,
+        onAutoEntryConsumed = { entryConnectAttempted.value = true },
+        isExperimentalNoticeAcknowledged = {
+            PreferencesManager.isWifiRemoteNoticeAcknowledged(
+                context
+            )
         },
+        onAcknowledgeExperimentalNotice = { PreferencesManager.acknowledgeWifiRemoteNotice(context) },
+        onAppSettings = openAppSettings,
         onDownloadPhotos = { downloads -> controller.downloadPhotos(identifier, downloads) },
         onWifiSettings = {
             // Android 10+: the inline Wi-Fi panel keeps the user in flow; older devices (or a
@@ -132,7 +81,7 @@ fun AndroidWifiRemoteScreen(identifier: String, onClose: () -> Unit) {
             gridOptions = it
             PreferencesManager.setWifiGridOptions(context, it)
         },
-        onClose = close,
+        onClose = onClose,
         onViewerDetailsVisibleChanged = onViewerDetailsVisibleChanged)
 }
 
@@ -148,7 +97,7 @@ internal fun KeepScreenOnWhileRemoteActive(active: Boolean) {
     }
 }
 
-private fun Context.activity(): Activity? = when (this) {
+internal fun Context.activity(): Activity? = when (this) {
     is Activity -> this
     is ContextWrapper -> baseContext.activity()
     else -> null

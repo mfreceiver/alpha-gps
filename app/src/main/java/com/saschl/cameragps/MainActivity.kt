@@ -10,6 +10,7 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -66,11 +67,11 @@ class MainActivity : AppCompatActivity() {
             app.preferencesLoaded.join()
             setContent {
                 CameraGpsTheme {
-                    var photoTransferAddress by rememberSaveable { mutableStateOf<String?>(null) }
+                    val photoTransferAddress = rememberSaveable { mutableStateOf<String?>(null) }
                     // Photo transfer owns its local sources. The app-wide source must also
                     // detach so Haze never records the grid through an ancestor.
-                    GlassBackground(contentIsBackdropSource = photoTransferAddress == null) {
-                        AppContent(photoTransferAddress) { photoTransferAddress = it }
+                    GlassBackground(contentIsBackdropSource = photoTransferAddress.value == null) {
+                        AppContent(photoTransferAddress)
                     }
                 }
             }
@@ -98,7 +99,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     @Composable
-    private fun AppContent(photoTransferAddress: String?, onPhotoTransferRoute: (String?) -> Unit) {
+    private fun AppContent(photoTransferAddress: MutableState<String?>) {
         val context = LocalContext.current
         val logRepository = FileTree.logRepository
         val lifecycleState by ProcessLifecycleOwner.get().lifecycle.currentStateFlow.collectAsState()
@@ -264,12 +265,12 @@ class MainActivity : AppCompatActivity() {
                 }
 
                 AppDestination.Devices -> {
-                        NavEntry(AppDestination.Devices) {
+                        devicesNavEntry(photoTransferAddress) { address, route ->
                             EnhancedLocationPermissionBox {
                                 CameraDeviceManager(
                                     whatsNew = whatsNew,
-                                    photoTransferAddress = photoTransferAddress,
-                                    onPhotoTransferRoute = onPhotoTransferRoute,
+                                    photoTransferAddress = address,
+                                    onPhotoTransferRoute = route,
                                     onSettingsClick = {
                                         backStack.add(AppDestination.Settings)
                                     },
@@ -277,7 +278,8 @@ class MainActivity : AppCompatActivity() {
                                         backStack.add(AppDestination.Troubleshooting(topic))
                                     }
                                 )
-                            }                    }
+                            }
+                        }
                     }
 
                     AppDestination.Logs -> {
@@ -314,6 +316,14 @@ class MainActivity : AppCompatActivity() {
             }
         }
     }
+}
+
+/** Navigation 3 retains this entry until the back stack changes. Observe the route in its content. */
+internal fun devicesNavEntry(
+    route: MutableState<String?>,
+    content: @Composable (String?, (String?) -> Unit) -> Unit,
+): NavEntry<NavKey> = NavEntry(AppDestination.Devices) {
+    content(route.value) { route.value = it }
 }
 
 private sealed interface AppDestination : NavKey {

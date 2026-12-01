@@ -9,6 +9,7 @@ import com.sasch.cameragps.sharednew.bluetooth.session.CameraAutoCorrectionSetti
 import com.sasch.cameragps.sharednew.bluetooth.session.CameraSession
 import com.sasch.cameragps.sharednew.bluetooth.status.CameraBattery
 import com.sasch.cameragps.sharednew.bluetooth.status.CameraLiveStatus
+import com.sasch.cameragps.sharednew.remote.wifi.WifiLoggingTest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -35,7 +36,7 @@ import kotlin.time.Duration.Companion.seconds
 
 /** Device page (M2): connection slot, photo-transfer entry, battery and age display. */
 @OptIn(ExperimentalCoroutinesApi::class)
-class DevicePageTest {
+class DevicePageTest : WifiLoggingTest() {
     private val connected = DeviceConnectionStatus.Connected
     private val connecting = DeviceConnectionStatus.Connecting
     private val disconnected = DeviceConnectionStatus.Disconnected
@@ -157,37 +158,39 @@ class DevicePageTest {
 
     @Test
     fun photoTransferOnAReadyLinkOpensAtOnceWithoutTouchingBluetooth() = withMain {
+        var opens = 0
         val calls = mutableListOf<String>()
         val model = model(calls, Controls(mapOf(ID to session(BleSessionPhase.Transmitting))))
 
-        model.requestPhotoTransfer("aa:bb")
-        assertEquals(PhotoTransferEntry.Ready, model.photoTransfer.value)
+        model.requestPhotoTransfer("aa:bb") { opens++ }
+        assertEquals(1, opens)
         assertEquals(emptyList(), calls)
-
-        model.photoTransferOpened()
+        model.requestPhotoTransfer("aa:bb") { error("Repeated tap before page disposal") }
+        model.abandonPhotoTransfer()
         assertEquals(PhotoTransferEntry.Idle, model.photoTransfer.value)
     }
 
     @Test
     fun photoTransferConnectsBluetoothFirstAndOpensOnceTheLinkIsReady() = withMain {
+        var opens = 0
         val calls = mutableListOf<String>()
         val controls = Controls(emptyMap())
         val model = model(calls, controls)
 
-        model.requestPhotoTransfer("aa:bb")
+        model.requestPhotoTransfer("aa:bb") { opens++ }
         // The camera was already switched on: the entry connects it like the Connect button but
         // does not write the flag again (the older behavior re-enabled it here).
         assertEquals(listOf("observe AA:BB true", "connect AA:BB"), calls)
         assertEquals(PhotoTransferEntry.ConnectingBluetooth, model.photoTransfer.value)
 
-        model.requestPhotoTransfer("aa:bb") // repeated tap while waiting
+        model.requestPhotoTransfer("aa:bb") { error("Unexpected navigation") } // repeated tap while waiting
         assertEquals(2, calls.size)
 
         controls.set(session(BleSessionPhase.Connecting))
         controls.set(session(BleSessionPhase.SyncingTime))
         assertEquals(PhotoTransferEntry.ConnectingBluetooth, model.photoTransfer.value)
         controls.set(session(BleSessionPhase.Transmitting))
-        assertEquals(PhotoTransferEntry.Ready, model.photoTransfer.value)
+        assertEquals(1, opens)
     }
 
     /**
@@ -201,7 +204,7 @@ class DevicePageTest {
         val source = Records(recorded = false)
         val model = DeviceDetailViewModel(source, Actions(calls), Controls(emptyMap()))
 
-        model.requestPhotoTransfer("AA:BB")
+        model.requestPhotoTransfer("AA:BB") { error("Unexpected navigation") }
 
         assertEquals(PhotoTransferEntry.NeedsConnect, model.photoTransfer.value)
         assertEquals(emptyList<String>(), calls)
@@ -217,7 +220,7 @@ class DevicePageTest {
         val source = Records(recorded = true, enabled = false)
         val model = DeviceDetailViewModel(source, Actions(calls), Controls(emptyMap()))
 
-        model.requestPhotoTransfer("AA:BB")
+        model.requestPhotoTransfer("AA:BB") { error("Unexpected navigation") }
 
         assertEquals(PhotoTransferEntry.NeedsConnect, model.photoTransfer.value)
         assertEquals(emptyList<String>(), calls)
@@ -228,18 +231,44 @@ class DevicePageTest {
     /** An already enabled camera is connected by the photo entry, without enabling it again. */
     @Test
     fun photoTransferConnectsAnAlreadyEnabledCamera() = withMain {
+        var opens = 0
         val calls = mutableListOf<String>()
         val source = Records(recorded = true, enabled = true)
         val controls = Controls(emptyMap())
         val model = DeviceDetailViewModel(source, Actions(calls), controls)
 
-        model.requestPhotoTransfer("AA:BB")
+        model.requestPhotoTransfer("AA:BB") { opens++ }
         assertEquals(PhotoTransferEntry.ConnectingBluetooth, model.photoTransfer.value)
         assertEquals(listOf("observe AA:BB true", "connect AA:BB"), calls)
         assertEquals(emptyList<Boolean>(), source.enabledWrites)
 
         controls.set(session(BleSessionPhase.Transmitting))
-        assertEquals(PhotoTransferEntry.Ready, model.photoTransfer.value)
+        assertEquals(1, opens)
+    }
+
+    @Test
+    fun transferWaitsForAnExplicitConnectThatHasNotPublishedItsFirstPhaseYet() = withMain {
+        val calls = mutableListOf<String>()
+        val controls = Controls(emptyMap())
+        val model = model(calls, controls)
+        model.connect(ID)
+        var opens = 0
+        model.requestPhotoTransfer(ID) { opens++ }
+        assertEquals(PhotoTransferEntry.ConnectingBluetooth, model.photoTransfer.value)
+        controls.set(session(BleSessionPhase.Transmitting))
+        assertEquals(1, opens)
+        assertEquals(1, calls.count { it.startsWith("connect") })
+    }
+
+    @Test
+    fun photoEntryExplainsPendingDisconnectAndRetiresTheHintWhenItSettles() = withMain {
+        val controls = Controls(mapOf(ID to session(BleSessionPhase.Transmitting)))
+        val model = model(mutableListOf(), controls)
+        model.disconnect(ID)
+        model.requestPhotoTransfer(ID) { error("Unexpected navigation") }
+        assertEquals(PhotoTransferEntry.Disconnecting, model.photoTransfer.value)
+        controls.set(session(BleSessionPhase.Disconnected))
+        assertEquals(PhotoTransferEntry.Idle, model.photoTransfer.value)
     }
 
     @Test
@@ -249,7 +278,7 @@ class DevicePageTest {
         val controls = Controls(mapOf(ID to session(BleSessionPhase.Error)))
         val model = model(calls, controls)
 
-        model.requestPhotoTransfer("AA:BB")
+        model.requestPhotoTransfer("AA:BB") { error("Unexpected navigation") }
         assertEquals(PhotoTransferEntry.ConnectingBluetooth, model.photoTransfer.value)
 
         controls.set(session(BleSessionPhase.Connecting))
@@ -257,7 +286,7 @@ class DevicePageTest {
         assertEquals(PhotoTransferEntry.Failed, model.photoTransfer.value)
 
         calls.clear()
-        model.requestPhotoTransfer("AA:BB")
+        model.requestPhotoTransfer("AA:BB") { error("Unexpected navigation") }
         assertEquals(PhotoTransferEntry.ConnectingBluetooth, model.photoTransfer.value)
         assertEquals(listOf("observe AA:BB true", "connect AA:BB"), calls)
     }
@@ -266,7 +295,7 @@ class DevicePageTest {
     fun aCameraThatNeverAnswersFailsAfterTheTimeout() = withMain {
         val model = model(mutableListOf(), Controls(emptyMap()))
 
-        model.requestPhotoTransfer("AA:BB")
+        model.requestPhotoTransfer("AA:BB") { error("Unexpected navigation") }
         advanceTimeBy(29.seconds)
         assertEquals(PhotoTransferEntry.ConnectingBluetooth, model.photoTransfer.value)
         advanceTimeBy(2.seconds)
@@ -279,7 +308,7 @@ class DevicePageTest {
         val controls = Controls(emptyMap())
         val model = model(calls, controls)
 
-        model.requestPhotoTransfer("AA:BB")
+        model.requestPhotoTransfer("AA:BB") { error("Unexpected navigation") }
         calls.clear() // drop the initial connect; a late event must not issue a new one
         advanceTimeBy(31.seconds)
         assertEquals(PhotoTransferEntry.Failed, model.photoTransfer.value)
@@ -298,7 +327,7 @@ class DevicePageTest {
         val controls = Controls(emptyMap())
         val model = model(calls, controls)
 
-        model.requestPhotoTransfer("AA:BB")
+        model.requestPhotoTransfer("AA:BB") { error("Unexpected navigation") }
         assertEquals(PhotoTransferEntry.ConnectingBluetooth, model.photoTransfer.value)
         controls.set(session(BleSessionPhase.Connecting))
         calls.clear()
@@ -317,11 +346,12 @@ class DevicePageTest {
 
     @Test
     fun aTransmittingDuringARetrySatisfiesTheNewAttempt() = withMain {
+        var opens = 0
         val calls = mutableListOf<String>()
         val controls = Controls(emptyMap())
         val model = model(calls, controls)
 
-        model.requestPhotoTransfer("AA:BB")
+        model.requestPhotoTransfer("AA:BB") { opens++ }
         advanceTimeBy(31.seconds)
         assertEquals(PhotoTransferEntry.Failed, model.photoTransfer.value)
 
@@ -331,11 +361,11 @@ class DevicePageTest {
         // truthfully reports the link carrying location data, which is exactly the precondition
         // the new request waits for; a stale Error/Disconnected is already excluded by the
         // attemptSeen rule (see requestPhotoTransfer).
-        model.requestPhotoTransfer("AA:BB")
+        model.requestPhotoTransfer("AA:BB") { opens++ }
         assertEquals(PhotoTransferEntry.ConnectingBluetooth, model.photoTransfer.value)
         controls.set(session(BleSessionPhase.Connecting))
         controls.set(session(BleSessionPhase.Transmitting))
-        assertEquals(PhotoTransferEntry.Ready, model.photoTransfer.value)
+        assertEquals(1, opens)
     }
 
     @Test
@@ -344,7 +374,7 @@ class DevicePageTest {
         val controls = Controls(emptyMap())
         val model = model(calls, controls)
 
-        model.requestPhotoTransfer("AA:BB")
+        model.requestPhotoTransfer("AA:BB") { error("Unexpected navigation") }
         model.abandonPhotoTransfer()
         controls.set(session(BleSessionPhase.Transmitting))
 
@@ -354,13 +384,28 @@ class DevicePageTest {
     }
 
     @Test
+    fun aNewPhotoEntryAfterAbandonConsumesReadyExactlyOnce() = withMain {
+        val controls = Controls(emptyMap())
+        val model = model(mutableListOf(), controls)
+        var oldOpens = 0
+        var newOpens = 0
+        model.requestPhotoTransfer(ID) { oldOpens++ }
+        model.abandonPhotoTransfer()
+        model.requestPhotoTransfer(ID) { newOpens++ }
+        controls.set(session(BleSessionPhase.Transmitting))
+        model.requestPhotoTransfer(ID) { newOpens++ }
+        assertEquals(0, oldOpens)
+        assertEquals(1, newOpens)
+    }
+
+    @Test
     fun cancelWhileConnectingIsAPersistedManualDisconnect() = withMain {
         val calls = mutableListOf<String>()
         val source = Flags(enabled = true, log = calls)
         val controls = Controls(emptyMap())
         val model = DeviceDetailViewModel(source, Actions(calls), controls)
 
-        model.requestPhotoTransfer("AA:BB")
+        model.requestPhotoTransfer("AA:BB") { error("Unexpected navigation") }
         assertEquals(PendingConnection.Connecting, model.pending.value)
         controls.set(session(BleSessionPhase.Connecting)) // the link is being set up (autoConnect)
         assertEquals(ConnectionAction.CancelConnecting, connectionAction(deviceConnectionStatus(controls.sessions.value[ID]), model.pending.value))

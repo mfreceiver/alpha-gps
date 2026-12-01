@@ -31,7 +31,6 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -51,6 +50,7 @@ import androidx.compose.ui.unit.dp
 import androidx.navigationevent.NavigationEventInfo
 import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
+import cameragps.sharednew.generated.resources.remote_wifi_playback_hint
 import cameragps.sharednew.generated.resources.Res
 import cameragps.sharednew.generated.resources.arrow_back_24px
 import cameragps.sharednew.generated.resources.back
@@ -61,7 +61,6 @@ import cameragps.sharednew.generated.resources.refresh_24px
 import cameragps.sharednew.generated.resources.remote_mode_wifi_desc
 import cameragps.sharednew.generated.resources.remote_mode_wifi_title
 import cameragps.sharednew.generated.resources.remote_shutter_cd
-import cameragps.sharednew.generated.resources.remote_wifi_busy
 import cameragps.sharednew.generated.resources.remote_focus_action
 import cameragps.sharednew.generated.resources.remote_focus_cd
 import cameragps.sharednew.generated.resources.remote_focus_done
@@ -112,17 +111,16 @@ import com.sasch.cameragps.sharednew.remote.wifi.WifiCaptureStatus
 import com.sasch.cameragps.sharednew.remote.wifi.WifiLiveViewFrame
 import com.sasch.cameragps.sharednew.remote.wifi.WifiPreviewStatus
 import com.sasch.cameragps.sharednew.remote.wifi.WifiRemoteController
+import com.sasch.cameragps.sharednew.remote.wifi.WifiRemoteVisit
 import com.sasch.cameragps.sharednew.remote.wifi.WifiRemotePhase
 import com.sasch.cameragps.sharednew.remote.wifi.WifiRemoteState
 import com.sasch.cameragps.sharednew.remote.wifi.WifiSessionPurpose
-import com.sasch.cameragps.sharednew.ui.components.ScreenContent
 import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleButton
 import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleDialog
 import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleRole
 import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleSize
 import com.sasch.cameragps.sharednew.ui.components.glass.DialogAction
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassBackground
-import com.sasch.cameragps.sharednew.ui.components.glass.GlassCard
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassFloatingBar
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassIconButton
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassProgressCircle
@@ -130,11 +128,9 @@ import com.sasch.cameragps.sharednew.ui.components.glass.GlassProgressSize
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassShutterButton
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassSurface
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassTopBar
-import com.sasch.cameragps.sharednew.ui.components.glass.GlassWarningCard
 import com.sasch.cameragps.sharednew.ui.components.glass.InfoTag
 import com.sasch.cameragps.sharednew.ui.components.glass.InfoTagStyle
 import com.sasch.cameragps.sharednew.ui.components.glass.glassSource
-import com.sasch.cameragps.sharednew.ui.components.glass.overlayFocusLevel
 import com.sasch.cameragps.sharednew.ui.components.glass.rememberGlassBackdrop
 import com.sasch.cameragps.sharednew.ui.theme.AlphaDimens
 import com.sasch.cameragps.sharednew.ui.theme.AlphaShapes
@@ -145,11 +141,9 @@ import com.sasch.cameragps.sharednew.ui.theme.GlassLevel
 import com.sasch.cameragps.sharednew.ui.theme.LocalGlassRenderMode
 import com.sasch.cameragps.sharednew.ui.theme.WindowClass
 import com.sasch.cameragps.sharednew.ui.theme.windowClassOf
-import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
-internal enum class WifiRemoteNotice { OtherCamera, DownloadBusy, Busy }
 
 /** Whether the live-view overlay should show the neutral "paused" label with its retry action. */
 internal fun wifiLiveViewNeedsRetry(state: WifiRemoteState): Boolean =
@@ -166,103 +160,109 @@ internal fun wifiShutterEnabled(state: WifiRemoteState): Boolean =
  * (with a manual-IP fallback page) and then only the live image, the shutter and the single-shot
  * status. No R3 parameter controls live here.
  *
- * [ensureNetworkPermission] runs [proceed] once the platform's network permissions are in place.
+ * [onConnect] asks the platform to start the remote-shooting entry for this host.
  */
 @Composable
 fun WifiRemoteControlScreen(
     identifier: String,
     controller: WifiRemoteController,
     hapticsEnabled: Boolean,
-    ensureNetworkPermission: (host: String?, proceed: () -> Unit) -> Unit,
+    onConnect: (host: String?) -> Unit,
     onWifiSettings: () -> Unit,
     onClose: () -> Unit,
     onFallbackToBle: (() -> Unit)? = null,
     onAppSettings: (() -> Unit)? = null,
     networkPermissionMessage: String = stringResource(Res.string.wifi_remote_permission),
+    visit: WifiRemoteVisit = remember(identifier) { WifiRemoteVisit(identifier, WifiSessionPurpose.RemoteControl) },
 ) {
-    val id = identifier.uppercase()
+    val id = visit.identifier
     val sessions by controller.sessions.collectAsState()
     val owner by controller.owner.collectAsState()
-    val state = sessions[id]?.wifiRemote ?: WifiRemoteState()
-    val scope = rememberCoroutineScope()
+    val published = sessions[id]?.wifiRemote ?: WifiRemoteState()
+    val entryState = controller.entryState(id, published)
+    val state = published.takeIf { it.purpose == WifiSessionPurpose.RemoteControl } ?: WifiRemoteState()
+    val entryAction = wifiRemoteEntryAction(entryState, owner, id)
+    val blockedMessage = when (entryAction) {
+        WifiRemoteEntryAction.BlockedOtherCamera -> stringResource(Res.string.wifi_remote_other_camera)
+        WifiRemoteEntryAction.BlockedDownload -> stringResource(Res.string.remote_wifi_download_busy)
+        else -> null
+    }
     var handled by rememberSaveable(id) { mutableStateOf(false) }
-    var ownsRemoteSession by rememberSaveable(id) { mutableStateOf(false) }
-    var notice by remember { mutableStateOf<WifiRemoteNotice?>(null) }
-    var confirmSwitch by remember { mutableStateOf(false) }
-    var host by remember { mutableStateOf("") }
-    var manual by remember { mutableStateOf(false) }
-    var failureDismissed by remember(state.phase) { mutableStateOf(false) }
+    var confirmSwitch by rememberSaveable(id) { mutableStateOf(false) }
+    var confirmHost by rememberSaveable(id) { mutableStateOf<String?>(null) }
+    var host by rememberSaveable(id) { mutableStateOf("") }
+    var manual by rememberSaveable(id) { mutableStateOf(false) }
+    // Scoped to one failure episode: leaving Failed, or failing again with another reason, re-arms
+    // the overlay. A stopped attempt must not resurrect the failure the user already dismissed.
+    var failureDismissed by remember(state.phase, state.failure) { mutableStateOf(false) }
 
-    fun start(hostArg: String?) {
-        notice = null
-        ensureNetworkPermission(hostArg) {
-            ownsRemoteSession = true
-            scope.launch {
-                if (!controller.switchPurpose(id, WifiSessionPurpose.RemoteControl, hostArg)) {
-                    ownsRemoteSession = false
-                    notice = WifiRemoteNotice.Busy
-                }
-            }
+    fun requestConnection(hostArg: String?) {
+        // Any explicit request owns the entry from now on; a later Wait -> Start transition must
+        // not fire a second, automatic request on top of it.
+        handled = true
+        val current = controller.sessions.value[id]?.wifiRemote ?: WifiRemoteState()
+        val decision = wifiRemoteEntryAction(controller.entryState(id, current), controller.owner.value, id)
+        if (decision == WifiRemoteEntryAction.ConfirmSwitch) {
+            confirmHost = hostArg
+            confirmSwitch = true
+        } else {
+            onConnect(hostArg)
         }
     }
 
-    LaunchedEffect(state.phase, state.purpose, state.imageTransfer.busy, owner) {
-        if (handled) return@LaunchedEffect
-        when (wifiRemoteEntryAction(state, owner, id)) {
-            WifiRemoteEntryAction.Wait -> Unit
-            WifiRemoteEntryAction.Start -> {
-                handled = true
-                if (controller.supportsAutomaticConnection || controller.supportsManualSetup) start(null) else manual = true
-            }
-            WifiRemoteEntryAction.ConfirmSwitch -> {
-                handled = true
-                confirmSwitch = true
-            }
-            WifiRemoteEntryAction.Reuse -> {
-                handled = true
-                ownsRemoteSession = state.purpose == WifiSessionPurpose.RemoteControl
-            }
-            WifiRemoteEntryAction.BlockedOtherCamera -> {
-                handled = true
-                notice = WifiRemoteNotice.OtherCamera
-            }
-            WifiRemoteEntryAction.BlockedDownload -> {
-                handled = true
-                notice = WifiRemoteNotice.DownloadBusy
-            }
+    // A restored confirmation without the Browse session it referred to (process death) would offer
+    // to close a session that no longer exists.
+    LaunchedEffect(entryState.phase) {
+        if (entryState.phase == WifiRemotePhase.Idle || entryState.phase == WifiRemotePhase.Failed) {
+            confirmSwitch = false
+        }
+    }
+
+    LaunchedEffect(entryAction) {
+        if (handled || entryAction == WifiRemoteEntryAction.Wait) return@LaunchedEffect
+        handled = true
+        when (entryAction) {
+            WifiRemoteEntryAction.Start ->
+                if (controller.supportsAutomaticConnection || controller.supportsManualSetup) requestConnection(null)
+                else manual = true
+            WifiRemoteEntryAction.ConfirmSwitch -> confirmSwitch = true
+            WifiRemoteEntryAction.Reuse -> controller.reuseVisit(visit)
+            else -> Unit
         }
     }
 
     val close = {
-        if (ownsRemoteSession && state.purpose == WifiSessionPurpose.RemoteControl) {
-            controller.disconnect(id)
-        }
+        controller.exitVisit(visit)
         onClose()
+    }
+    val cancelSwitch = {
+        confirmSwitch = false
+        close()
     }
     NavigationBackHandler(
         state = rememberNavigationEventState(NavigationEventInfo.None),
         isBackEnabled = true,
-        onBackCompleted = if (ownsRemoteSession && !confirmSwitch && state.purpose == WifiSessionPurpose.RemoteControl && state.phase == WifiRemotePhase.Ready) close else onClose,
+        onBackCompleted = if (confirmSwitch) cancelSwitch else close,
     )
 
     val ready = state.phase == WifiRemotePhase.Ready
-    val showLiveView = ready && state.purpose == WifiSessionPurpose.RemoteControl && !confirmSwitch
+    val showLiveView = ready && !confirmSwitch
     val frame = if (ready || confirmSwitch || !controller.supportsAutomaticConnection) null else wifiConnectionFrame(
         state,
-        awaitingAutoConnect = !handled && notice == null,
+        awaitingAutoConnect = !handled && entryAction == WifiRemoteEntryAction.Start,
         catalogShown = true,
     )?.takeUnless { failureDismissed && state.phase == WifiRemotePhase.Failed }
 
     GlassBackground(contentIsBackdropSource = !showLiveView) {
         if (confirmSwitch) {
             CapsuleDialog(
-                onDismissRequest = onClose,
+                onDismissRequest = cancelSwitch,
                 title = stringResource(Res.string.remote_wifi_switch_title),
                 message = stringResource(Res.string.remote_wifi_switch_message),
-                dismiss = DialogAction(stringResource(Res.string.cancel_button), onClose),
+                dismiss = DialogAction(stringResource(Res.string.cancel_button), cancelSwitch),
                 confirm = DialogAction(stringResource(Res.string.remote_wifi_switch_confirm), onClick = {
                     confirmSwitch = false
-                    start(null)
+                    onConnect(confirmHost)
                 }),
             )
         }
@@ -270,18 +270,19 @@ fun WifiRemoteControlScreen(
             frame != null -> WifiConnectionOverlay(
                 frame = frame,
                 networkPermissionMessage = networkPermissionMessage,
-                onCancel = close,
+                onCancel = {
+                    controller.exitVisit(visit, userCancelledConnection = true)
+                    onClose()
+                },
                 onDismiss = {
-                    if (state.phase == WifiRemotePhase.Failed) failureDismissed = true else onClose()
+                    if (state.phase == WifiRemotePhase.Failed) failureDismissed = true else close()
                 },
                 onAppSettings = onAppSettings,
                 onWifiSettings = onWifiSettings,
                 fallbackActionLabel = onFallbackToBle?.let { stringResource(Res.string.remote_wifi_fallback_ble) },
                 onFallbackAction = onFallbackToBle?.let { fallback ->
                     {
-                        if (ownsRemoteSession && state.purpose == WifiSessionPurpose.RemoteControl) {
-                            controller.disconnect(id)
-                        }
+                        controller.exitVisit(visit)
                         fallback()
                     }
                 },
@@ -292,29 +293,29 @@ fun WifiRemoteControlScreen(
                 frame = controller.liveViewFrame.collectAsState(),
                 hapticsEnabled = hapticsEnabled,
                 onBack = close,
-                onShutter = { controller.capture(id) },
-                onRetryLiveView = { controller.retryLiveView(id) },
-                onProbe = { controller.probeProperties(id) },
-                onFocus = { controller.focus(id) },
-                onToggleMovie = { controller.toggleMovieRecord(id) },
-                onRefreshProperties = { controller.refreshProperties(id) },
-                onSetProperty = { key, raw -> controller.setCameraProperty(id, key, raw) },
-                onClearWriteStatus = { controller.clearPropertyWriteStatus(id) },
+                onShutter = { if (controller.ownsVisit(visit)) controller.capture(id) },
+                onRetryLiveView = { if (controller.ownsVisit(visit)) controller.retryLiveView(id) },
+                onProbe = { if (controller.ownsVisit(visit)) controller.probeProperties(id) },
+                onFocus = { if (controller.ownsVisit(visit)) controller.focus(id) },
+                onToggleMovie = { if (controller.ownsVisit(visit)) controller.toggleMovieRecord(id) },
+                onRefreshProperties = { if (controller.ownsVisit(visit)) controller.refreshProperties(id) },
+                onSetProperty = { key, raw -> if (controller.ownsVisit(visit)) controller.setCameraProperty(id, key, raw) },
+                onClearWriteStatus = { if (controller.ownsVisit(visit)) controller.clearPropertyWriteStatus(id) },
             )
             else -> RemoteConnectControls(
                 state = state,
                 controller = controller,
-                notice = notice,
+                blockedMessage = blockedMessage,
                 host = host,
                 onHostChange = { host = it.take(64) },
                 manual = manual,
                 onToggleManual = { manual = !manual },
-                onAutoConnect = { start(null) },
-                onManualConnect = { start(host) },
+                onAutoConnect = { requestConnection(null) },
+                onManualConnect = { requestConnection(host) },
                 onWifiSettings = onWifiSettings,
-                onContinueManualJoin = { controller.continueManualConnection(id) },
-                onDisconnect = { controller.disconnect(id) },
-                onBack = if (state.phase == WifiRemotePhase.Idle || state.phase == WifiRemotePhase.Failed) onClose else close,
+                onContinueManualJoin = { controller.continueManualConnection(visit) },
+                onDisconnect = close,
+                onBack = close,
                 networkPermissionMessage = networkPermissionMessage,
                 onAppSettings = onAppSettings,
             )
@@ -634,6 +635,7 @@ private fun RemoteLiveStatus(
                 }
                 InfoTag(stringResource(status), style = InfoTagStyle.OnPhoto, maxLines = 3)
                 if (paused) {
+                    InfoTag(stringResource(Res.string.remote_wifi_playback_hint), style = InfoTagStyle.OnPhoto, maxLines = 4)
                     CapsuleButton(
                         text = stringResource(Res.string.remote_wifi_live_retry),
                         onClick = onRetryLiveView,
@@ -759,7 +761,7 @@ private fun RemoteCaptureControls(
 private fun RemoteConnectControls(
     state: WifiRemoteState,
     controller: WifiRemoteController,
-    notice: WifiRemoteNotice?,
+    blockedMessage: String?,
     host: String,
     onHostChange: (String) -> Unit,
     manual: Boolean,
@@ -773,15 +775,6 @@ private fun RemoteConnectControls(
     networkPermissionMessage: String,
     onAppSettings: (() -> Unit)?,
 ) {
-    val busy = state.phase != WifiRemotePhase.Idle && state.phase != WifiRemotePhase.Failed
-    val blocked = notice == WifiRemoteNotice.OtherCamera || notice == WifiRemoteNotice.DownloadBusy
-    val existingBrowseSession = busy && state.purpose == WifiSessionPurpose.Browse
-    val noticeMessage = when (notice) {
-        WifiRemoteNotice.OtherCamera -> stringResource(Res.string.wifi_remote_other_camera)
-        WifiRemoteNotice.DownloadBusy -> stringResource(Res.string.remote_wifi_download_busy)
-        WifiRemoteNotice.Busy -> stringResource(Res.string.remote_wifi_busy)
-        null -> null
-    }
     val scroll = rememberScrollState()
     val scrolled by remember { derivedStateOf { scroll.value > 0 } }
     Scaffold(
@@ -801,54 +794,26 @@ private fun RemoteConnectControls(
             )
         },
     ) { padding ->
-        if (existingBrowseSession) {
-            ScreenContent(
-                modifier = Modifier.fillMaxSize().padding(padding).overlayFocusLevel()
-                    .verticalScroll(scroll)
-                    .padding(horizontal = AlphaDimens.screenMargin, vertical = 12.dp),
-                maxWidth = 560.dp,
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(AlphaDimens.cardGap)) {
-                    noticeMessage?.let {
-                        GlassWarningCard(
-                            title = stringResource(Res.string.wifi_remote_blocked_heading),
-                            message = it,
-                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                        )
-                    }
-                    if (notice == null) {
-                        GlassCard(Modifier.fillMaxWidth()) {
-                            Text(
-                                stringResource(Res.string.remote_mode_wifi_desc),
-                                style = AlphaType.Body,
-                                color = AlphaTheme.colors.textSecondary,
-                            )
-                        }
-                    }
-                }
-            }
-        } else {
-            WifiConnectFallbackContent(
-                state = state,
-                supportsAutomaticConnection = controller.supportsAutomaticConnection,
-                supportsManualSetup = controller.supportsManualSetup,
-                supportsAddressDiscovery = controller.supportsAddressDiscovery,
-                host = host,
-                onHostChange = onHostChange,
-                manual = manual,
-                onToggleManual = onToggleManual,
-                onAutoConnect = onAutoConnect,
-                onManualConnect = onManualConnect,
-                onWifiSettings = onWifiSettings,
-                onContinueManualJoin = onContinueManualJoin,
-                onDisconnect = onDisconnect,
-                networkPermissionMessage = networkPermissionMessage,
-                modifier = Modifier.fillMaxSize().padding(padding),
-                scrollState = scroll,
-                notice = noticeMessage,
-                connectionBlocked = blocked,
-                onAppSettings = onAppSettings,
-            )
-        }
+        WifiConnectFallbackContent(
+            state = state,
+            supportsAutomaticConnection = controller.supportsAutomaticConnection,
+            supportsManualSetup = controller.supportsManualSetup,
+            supportsAddressDiscovery = controller.supportsAddressDiscovery,
+            host = host,
+            onHostChange = onHostChange,
+            manual = manual,
+            onToggleManual = onToggleManual,
+            onAutoConnect = onAutoConnect,
+            onManualConnect = onManualConnect,
+            onWifiSettings = onWifiSettings,
+            onContinueManualJoin = onContinueManualJoin,
+            onDisconnect = onDisconnect,
+            networkPermissionMessage = networkPermissionMessage,
+            modifier = Modifier.fillMaxSize().padding(padding),
+            scrollState = scroll,
+            notice = blockedMessage,
+            connectionBlocked = blockedMessage != null,
+            onAppSettings = onAppSettings,
+        )
     }
 }

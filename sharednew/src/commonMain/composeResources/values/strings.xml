@@ -343,7 +343,7 @@
     <string name="wifi_remote_failed">Could not connect. Check the camera IP, keep its smartphone connection active, and close other camera-control apps.</string>
     <string name="wifi_remote_initialization_timeout">Camera initialization timed out. Check that the camera is ready and try again.</string>
     <string name="wifi_remote_lost">The camera connection was lost. Join its Wi-Fi again and reconnect.</string>
-    <string name="wifi_remote_other_camera">Another Wi-Fi photo transfer session is open. Close it before connecting this camera.</string>
+    <string name="wifi_remote_other_camera">Another camera is using Wi-Fi. Disconnect it before connecting this camera.</string>
     <string name="wifi_remote_auto_setup">Keep the camera connected by Bluetooth and close Creators’ App. AlphaGPS will start camera Wi-Fi and ask your phone to connect.</string>
     <string name="wifi_remote_auto_connect">Connect automatically</string>
     <string name="wifi_remote_prepare_only_hint">Enable the camera’s Wi-Fi over Bluetooth, then join its network in phone settings. The camera IP will be detected after you join.</string>
@@ -750,6 +750,10 @@
     <string name="remote_wifi_download_busy">A download is in progress and cannot be interrupted. Finish or cancel it first.</string>
     <string name="remote_wifi_busy">Wi-Fi is busy right now. Try again later.</string>
     <string name="remote_wifi_live_cd">Live view</string>
+    <string name="wifi_entry_missing_camera">This camera is missing from the device list. Wait for it to reappear or return to the list.</string>
+    <string name="wifi_entry_setup_unavailable">Automatic setup is unavailable. Join the camera’s Wi-Fi and enter its address.</string>
+    <string name="wifi_entry_interrupted">Connection interrupted. Return to this page and try again.</string>
+    <string name="remote_wifi_playback_hint">If the preview shows a saved photo, leave playback on the camera to return to shooting.</string>
     <string name="remote_wifi_live_paused">Live view paused</string>
     <string name="remote_wifi_live_retry">Reconnect live view</string>
     <string name="remote_wifi_live_waiting">Starting live view…</string>

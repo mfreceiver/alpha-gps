@@ -17,6 +17,8 @@ import com.sasch.cameragps.sharednew.remote.wifi.CameraNetworkEvent
 import com.sasch.cameragps.sharednew.remote.wifi.CameraNetworkRequest
 import com.sasch.cameragps.sharednew.remote.wifi.WifiRemoteController
 import com.sasch.cameragps.sharednew.remote.wifi.WifiRemotePhase
+import com.sasch.cameragps.sharednew.remote.wifi.WifiRemoteVisit
+import com.sasch.cameragps.sharednew.remote.wifi.WifiSessionPurpose
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -782,7 +784,10 @@ class BleAttemptSummaryTest {
         controller.connectAutomatically("A")
         runCurrent()
         assertEquals(WifiRemotePhase.PreparingCamera, f.session("A").wifiRemote.phase)
-        controller.onRemoteScreenDisposed("A")
+        WifiRemoteVisit("A", WifiSessionPurpose.Browse).let { visit ->
+            assertTrue(controller.reuseVisit(visit))
+            controller.onRemoteScreenDisposed(visit)
+        }
         runCurrent()
         answerOrphanedRead()
         controller.connectAutomatically("A")
@@ -806,7 +811,10 @@ class BleAttemptSummaryTest {
         f.transport.hold("A", ssid)
         controller.connectAutomatically("A")
         runCurrent()
-        controller.onRemoteScreenDisposed("A")
+        WifiRemoteVisit("A", WifiSessionPurpose.Browse).let { visit ->
+            assertTrue(controller.reuseVisit(visit))
+            controller.onRemoteScreenDisposed(visit)
+        }
         runCurrent()
         assertEquals(
             listOf("userCancelled", "cancelled", "cancelled", "ready", "cancelled"),

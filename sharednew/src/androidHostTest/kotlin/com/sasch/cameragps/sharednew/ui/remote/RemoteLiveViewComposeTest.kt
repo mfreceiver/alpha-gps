@@ -2,6 +2,7 @@ package com.sasch.cameragps.sharednew.ui.remote
 
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -11,9 +12,11 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.click
@@ -26,6 +29,8 @@ import com.sasch.cameragps.sharednew.remote.wifi.CameraShootingPropertyKey
 import com.sasch.cameragps.sharednew.remote.wifi.PropertyProbeStatus
 import com.sasch.cameragps.sharednew.remote.wifi.WifiAutomaticConnector
 import com.sasch.cameragps.sharednew.remote.wifi.WifiCaptureStatus
+import com.sasch.cameragps.sharednew.remote.wifi.WifiImageTransferState
+import com.sasch.cameragps.sharednew.remote.wifi.WifiImageTransferStatus
 import com.sasch.cameragps.sharednew.remote.wifi.WifiLiveViewFrame
 import com.sasch.cameragps.sharednew.remote.wifi.WifiPreviewStatus
 import com.sasch.cameragps.sharednew.remote.wifi.WifiRemoteController
@@ -133,36 +138,177 @@ class RemoteLiveViewComposeTest {
         }
         compose.onNodeWithContentDescription("Live view").assertExists()
         compose.onNodeWithText("Live view paused").assertHasNoClickAction()
+        compose.onNodeWithText("If the preview shows a saved photo, leave playback on the camera to return to shooting.").assertExists()
         compose.onNodeWithText("Reconnect live view").performClick()
         compose.onNodeWithContentDescription("Shutter").assertIsEnabled().performClick()
         assertEquals(1, retries)
         assertEquals(1, shots)
     }
     @Test
+    fun streamingViewKeepsPlaybackInstructionsInMoreSettings() {
+        frame.value = WifiLiveViewFrame(ImageBitmap(32, 32))
+        state.value = state.value.copy(preview = WifiPreviewStatus.Streaming, hasLiveView = true)
+        show()
+        val hint = "If the preview shows a saved photo, leave playback on the camera to return to shooting."
+        compose.onNodeWithText(hint).assertDoesNotExist()
+        compose.onNodeWithContentDescription("More camera settings").performClick()
+        compose.onNodeWithText(hint).assertExists()
+    }
+
+    @Test
+    fun finishingADownloadEnablesExplicitRetryWithoutAutoSwitching() {
+        val id = "CAMERA"
+        val registry = CameraSessionRegistry().apply {
+            upsert(id) {
+                it.copy(wifiRemote = WifiRemoteState(
+                    phase = WifiRemotePhase.Ready,
+                    imageTransfer = WifiImageTransferState(WifiImageTransferStatus.Downloading),
+                ))
+            }
+        }
+        val controller = connectionScreenController(registry)
+        var requests = 0
+        compose.setContent {
+            CameraGpsTheme {
+                WifiRemoteControlScreen(id, controller, false, { requests++ }, {}, {})
+            }
+        }
+        val connect = compose.onNodeWithText("Connect automatically")
+        compose.onNodeWithText("A download is in progress and cannot be interrupted. Finish or cancel it first.").assertExists()
+        connect.assertIsNotEnabled()
+        compose.runOnIdle {
+            registry.updateWifiRemote(id, WifiRemoteState(phase = WifiRemotePhase.Ready))
+        }
+        connect.assertIsEnabled()
+        compose.runOnIdle { assertEquals(0, requests) }
+        connect.performClick()
+        compose.onNodeWithText("Switch to remote shooting?").assertExists()
+        compose.onNodeWithText("Cancel").performClick()
+        compose.runOnIdle {
+            assertEquals(0, requests)
+            assertEquals(WifiRemotePhase.Ready, registry.get(id)?.wifiRemote?.phase)
+        }
+    }
+
+    @Test
+    fun browseFailureDoesNotAppearInTheRemoteConnectionOverlay() {
+        val id = "CAMERA"
+        val registry = CameraSessionRegistry().apply {
+            upsert(id) {
+                it.copy(wifiRemote = WifiRemoteState(
+                    phase = WifiRemotePhase.Failed,
+                    failure = WifiRemoteFailure.NetworkPermissionDenied,
+                    purpose = WifiSessionPurpose.Browse,
+                ))
+            }
+        }
+        val controller = connectionScreenController(registry)
+        var requests = 0
+        compose.setContent {
+            CameraGpsTheme {
+                WifiRemoteControlScreen(id, controller, false, { requests++ }, {}, {}, onAppSettings = {})
+            }
+        }
+        compose.onNodeWithText("Grant permission").assertDoesNotExist()
+        compose.onNodeWithText("Connect automatically").assertIsEnabled()
+        compose.runOnIdle { assertEquals(1, requests) }
+    }
+
+    @Test
+    fun dismissedFailureStaysClosedWhenTheUserRequestsAnotherConnection() {
+        val id = "CAMERA"
+        val registry = CameraSessionRegistry().apply {
+            upsert(id) {
+                it.copy(wifiRemote = WifiRemoteState(
+                    phase = WifiRemotePhase.Failed,
+                    failure = WifiRemoteFailure.EntryInterrupted,
+                    purpose = WifiSessionPurpose.RemoteControl,
+                ))
+            }
+        }
+        val controller = connectionScreenController(registry)
+        var requests = 0
+        compose.setContent {
+            CameraGpsTheme {
+                WifiRemoteControlScreen(id, controller, false, { requests++ }, {}, {}, onAppSettings = {})
+            }
+        }
+        val interrupted = "Connection interrupted. Return to this page and try again."
+        compose.onNodeWithText(interrupted).assertExists()
+        compose.runOnIdle { assertEquals(1, requests) }
+        // The overlay owns the screen until the user leaves the failure behind.
+        compose.onNodeWithText("Connect automatically").assertDoesNotExist()
+        compose.onRoot().performTouchInput { click(Offset(10f, 400f)) }
+        compose.onNodeWithText("Connect automatically").assertExists()
+        compose.onNodeWithText("Connect automatically").performClick()
+        // The tap asks for a fresh attempt; the failure the user already left must not come back
+        // over the connection page (only the page's own warning card keeps the reason).
+        compose.onNodeWithText("Connect automatically").assertExists()
+        compose.onNodeWithText(interrupted).assertExists()
+        compose.runOnIdle { assertEquals(2, requests) }
+    }
+
+    @Test
+    fun aTapDuringWaitOwnsTheEntrySoALaterStartDoesNotRequestAgain() {
+        val id = "CAMERA"
+        val registry = CameraSessionRegistry().apply {
+            upsert(id) {
+                it.copy(wifiRemote = WifiRemoteState(
+                    phase = WifiRemotePhase.Closing,
+                    purpose = WifiSessionPurpose.Browse,
+                ))
+            }
+        }
+        val controller = connectionScreenController(registry)
+        var requests = 0
+        compose.setContent {
+            CameraGpsTheme {
+                WifiRemoteControlScreen(id, controller, false, { requests++ }, {}, {}, onAppSettings = {})
+            }
+        }
+        compose.onNodeWithText("Connect automatically").performClick()
+        compose.runOnIdle { assertEquals(1, requests) }
+        // The old session finishes its cleanup and the camera reports the interruption. The entry
+        // action turns into Start, but the explicit tap already owns this entry.
+        compose.runOnIdle {
+            registry.updateWifiRemote(id, WifiRemoteState(
+                phase = WifiRemotePhase.Failed,
+                failure = WifiRemoteFailure.EntryInterrupted,
+                purpose = WifiSessionPurpose.RemoteControl,
+            ))
+        }
+        compose.onNodeWithText("Connection interrupted. Return to this page and try again.").assertExists()
+        compose.runOnIdle { assertEquals(1, requests) }
+    }
+
+    private fun connectionScreenController(registry: CameraSessionRegistry) = WifiRemoteController(
+        CoroutineScope(EmptyCoroutineContext), registry,
+        connector = { _, _ -> error("Unexpected connection") },
+        claimControls = {}, releaseControls = {},
+        automaticConnector = object : WifiAutomaticConnector {
+            override val phonePreconditions = null
+            override suspend fun open(
+                identifier: String,
+                scope: CoroutineScope,
+                onPhase: (WifiRemotePhase) -> Unit,
+            ) = error("Unexpected connection")
+        },
+    )
+
+    @Test
     fun switchConfirmationCoversTheConnectionPageAndCancelsWithoutConnecting() {
         val id = "CAMERA"
         val registry = CameraSessionRegistry().apply {
             upsert(id) { it.copy(wifiRemote = WifiRemoteState(phase = WifiRemotePhase.Ready)) }
         }
-        val controller = WifiRemoteController(
-            CoroutineScope(EmptyCoroutineContext), registry,
-            connector = { _, _ -> error("Unexpected connection") },
-            claimControls = {}, releaseControls = {},
-            automaticConnector = object : WifiAutomaticConnector {
-                override val phonePreconditions = null
-                override suspend fun open(
-                    identifier: String,
-                    scope: CoroutineScope,
-                    onPhase: (WifiRemotePhase) -> Unit,
-                ) = error("Unexpected connection")
-            },
-        )
+        val controller = connectionScreenController(registry)
+        val restoration = StateRestorationTester(compose)
         var closed = false
-        compose.setContent {
+        restoration.setContent {
             CameraGpsTheme(darkTheme = false) {
                 WifiRemoteControlScreen(
                     id, controller, hapticsEnabled = false,
-                    ensureNetworkPermission = { _, _ -> error("Unexpected permission request") },
+                    onConnect = { _ -> error("Unexpected permission request") },
                     onWifiSettings = {},
                     onClose = { closed = true },
                 )
@@ -172,10 +318,19 @@ class RemoteLiveViewComposeTest {
         compose.onNodeWithText("Switch to remote shooting?").assertExists()
         compose.onNodeWithText("Wi-Fi live view", useUnmergedTree = true).assertExists()
         compose.onNodeWithText("Wi-Fi live view").assertDoesNotExist()
+        compose.runOnIdle {
+            registry.updateWifiRemote(id, WifiRemoteState(
+                phase = WifiRemotePhase.Ready,
+                imageTransfer = WifiImageTransferState(WifiImageTransferStatus.Downloading),
+            ))
+        }
+        restoration.emulateSavedInstanceStateRestore()
+        compose.onNodeWithText("Switch to remote shooting?").assertExists()
         compose.onNodeWithText("Cancel").performClick()
         compose.runOnIdle {
             assertEquals(true, closed)
             assertEquals(WifiSessionPurpose.Browse, registry.get(id)?.wifiRemote?.purpose)
+            assertEquals(WifiImageTransferStatus.Downloading, registry.get(id)?.wifiRemote?.imageTransfer?.status)
         }
     }
 
@@ -292,7 +447,7 @@ class RemoteLiveViewComposeTest {
             CameraGpsTheme(darkTheme = false) {
                 WifiRemoteControlScreen(
                     id, controller, hapticsEnabled = false,
-                    ensureNetworkPermission = { _, _ -> },
+                    onConnect = { _ -> },
                     onWifiSettings = {},
                     onClose = {},
                     onFallbackToBle = { fellBackToBle = true },
