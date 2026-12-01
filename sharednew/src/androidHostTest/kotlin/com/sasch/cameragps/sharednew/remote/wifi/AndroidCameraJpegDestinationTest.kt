@@ -4,6 +4,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
+import java.io.File
 import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -22,6 +23,37 @@ class AndroidCameraJpegDestinationTest {
         override suspend fun write(bytes: ByteArray) { this.bytes += bytes.toList() }
         override suspend fun commit() { committed = true }
         override suspend fun abort() { aborted = true }
+    }
+
+    @Test
+    fun newProcessReclaimsOnlyOrphanedConversionFilesAndKeepsActiveDestinations() = runTest {
+        val cache = Files.createTempDirectory("conversion-cache-test").toFile()
+        try {
+            val oldDirectory = CameraConversionCache().directory(cache)
+            val oldSource = File.createTempFile("alpha-heif-", ".hif", oldDirectory)
+            val oldJpeg = File.createTempFile("alpha-jpeg-", ".jpg", oldDirectory)
+            val legacyTemp = File.createTempFile("alpha-heif-", ".hif", cache)
+            val otherCacheFile = File(cache, "alpha-heif-preview.hif").apply { writeText("keep") }
+            val unrelated = File(oldDirectory, "unrelated.jpg").apply { writeText("keep") }
+
+            val current = CameraConversionCache()
+            val directory = current.directory(cache)
+            assertEquals(oldDirectory, directory)
+            assertTrue(listOf(oldSource, oldJpeg, legacyTemp).none { it.exists() })
+            assertTrue(listOf(otherCacheFile, unrelated).all { it.exists() })
+
+            val converted = Destination()
+            val destination = AndroidCameraJpegDestination.create(directory, info,
+                CameraImageStore { converted }) { source, target -> target.writeBytes(source.readBytes()) }
+            try {
+                destination.write(byteArrayOf(1, 2, 3, 4))
+                assertEquals(directory, current.directory(cache))
+                destination.prepare()
+                destination.commit()
+                assertContentEquals(byteArrayOf(1, 2, 3, 4), converted.bytes.toByteArray())
+                assertEquals(listOf(unrelated), directory.listFiles()!!.toList())
+            } finally { destination.abort() }
+        } finally { cache.deleteRecursively() }
     }
 
     @Test

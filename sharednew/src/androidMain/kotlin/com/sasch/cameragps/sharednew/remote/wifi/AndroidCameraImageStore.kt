@@ -8,12 +8,19 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 
 internal class AndroidCameraImageStore(private val context: Context) : CameraImageStore {
+    private companion object {
+        val conversionCache = CameraConversionCache()
+    }
+
     override val canConvertHeif: Boolean get() = true
 
     override suspend fun createJpeg(info: SonyImageInfo): CameraImageDestination {
         check(canConvertHeif)
         require(info.mimeType == "image/heif")
-        return AndroidCameraJpegDestination.create(context.cacheDir, info, this, ::convertAndroidHeifToJpeg)
+        return withContext(NonCancellable) {
+            val directory = withContext(Dispatchers.IO) { conversionCache.directory(context.cacheDir) }
+            AndroidCameraJpegDestination.create(directory, info, this@AndroidCameraImageStore, ::convertAndroidHeifToJpeg)
+        }
     }
 
     // Creation returns ownership even if cancelled during blocking storage I/O.
