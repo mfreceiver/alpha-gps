@@ -297,9 +297,13 @@ class WifiRemoteControllerTest : WifiLoggingTest() {
     }
 
     /** Phone radio double whose Wi-Fi check is scripted per call (1-based) and may suspend. */
-    private class ScriptedRadio(val wifi: suspend (call: Int) -> Boolean) : WifiPreconditions {
+    private class ScriptedRadio(
+        private val locationEnabled: Boolean = true,
+        private val wifi: suspend (call: Int) -> Boolean,
+    ) : WifiPreconditions {
         var calls = 0
         override suspend fun isWifiEnabled(): Boolean = wifi(++calls)
+        override suspend fun isLocationEnabled(): Boolean = locationEnabled
     }
 
     private class PreflightFixture(
@@ -309,6 +313,7 @@ class WifiRemoteControllerTest : WifiLoggingTest() {
         var claims = 0
         var releases = 0
         var opens = 0
+        val openedHosts = mutableListOf<String>()
     }
 
     private fun TestScope.preflightFixture(radio: ScriptedRadio): PreflightFixture {
@@ -322,12 +327,93 @@ class WifiRemoteControllerTest : WifiLoggingTest() {
         lateinit var fixture: PreflightFixture
         val connection = Connection()
         val controller = WifiRemoteController(
-            backgroundScope, registry, { _, _ -> error("manual connector unused") },
+            backgroundScope, registry, { host, _ ->
+                fixture.opens++
+                fixture.openedHosts += host
+                connection
+            },
             { fixture.claims++ }, { fixture.releases++ },
             automaticConnector = testAutomaticConnector(radio) { _, _, _ -> fixture.opens++; connection },
         )
         fixture = PreflightFixture(registry, radio, controller, phases)
         return fixture
+    }
+
+    @Test
+    fun addressConnectUsesTheSamePreflightFailuresAsAutomaticConnectBeforeClaimingBle() = runTest {
+        val failures = listOf(
+            WifiRemoteFailure.WifiDisabled to ScriptedRadio { false },
+            WifiRemoteFailure.LocationServicesRequired to ScriptedRadio(locationEnabled = false) { true },
+        )
+        for ((failure, radio) in failures) {
+            val f = preflightFixture(radio)
+            f.controller.connectAutomatically("camera")
+            runCurrent()
+            assertEquals(failure, f.registry.get("camera")!!.wifiRemote.failure)
+
+            f.phases.clear()
+            f.controller.connect("camera", "127.0.0.1")
+            runCurrent()
+            assertEquals(WifiRemotePhase.Failed, f.registry.get("camera")!!.wifiRemote.phase)
+            assertEquals(failure, f.registry.get("camera")!!.wifiRemote.failure)
+            assertEquals(2, radio.calls)
+            assertTrue(f.phases.all { it == WifiRemotePhase.Failed })
+            assertEquals(0, f.claims)
+            assertEquals(0, f.releases)
+            assertEquals(0, f.opens)
+            assertNull(f.controller.owner.value)
+        }
+    }
+
+    @Test
+    fun addressConnectClaimsAndOpensTheTrimmedHostWhenPreflightPasses() = runTest {
+        val f = preflightFixture(ScriptedRadio { true })
+
+        f.controller.connect("camera", " 127.0.0.1 ")
+        runCurrent()
+
+        assertEquals(1, f.radio.calls)
+        assertEquals(1, f.claims)
+        assertEquals(listOf("127.0.0.1"), f.openedHosts)
+        assertTrue(WifiRemotePhase.OpeningSession in f.phases)
+        assertEquals(WifiRemotePhase.Ready, f.registry.get("camera")!!.wifiRemote.phase)
+        f.controller.closeAndJoin()
+    }
+
+    @Test
+    fun cancelledPreflightThatStillReturnsCannotClaimOrOpenAndAllowsReconnect() = runTest {
+        val gate = CompletableDeferred<Boolean>()
+        var firstCheckReturned = false
+        val f = preflightFixture(ScriptedRadio { call ->
+            if (call == 1) withContext(NonCancellable) {
+                gate.await().also { firstCheckReturned = true }
+            } else true
+        })
+        f.controller.connectAutomatically("camera")
+        runCurrent()
+        assertEquals(1, f.radio.calls)
+        f.controller.disconnect("camera")
+        runCurrent()
+        assertFalse(firstCheckReturned)
+        assertEquals(0, f.claims)
+        assertEquals(0, f.opens)
+
+        gate.complete(true)
+        runCurrent()
+        assertTrue(firstCheckReturned)
+        assertEquals(0, f.claims)
+        assertEquals(0, f.releases)
+        assertEquals(0, f.opens)
+        assertTrue(f.phases.all { it == WifiRemotePhase.Idle }, "phases seen: ${f.phases}")
+        assertNull(f.controller.owner.value)
+
+        f.controller.connectAutomatically("camera")
+        runCurrent()
+        assertEquals(2, f.radio.calls)
+        assertEquals(1, f.claims)
+        assertEquals(1, f.opens)
+        assertEquals(WifiRemotePhase.Ready, f.registry.get("camera")!!.wifiRemote.phase)
+        f.controller.closeAndJoin()
     }
 
     @Test
@@ -3222,6 +3308,7 @@ class WifiRemoteControllerTest : WifiLoggingTest() {
     /** Collects dispatched work until the test drains it, so "queued but not yet run" is observable. */
     private class ManualDispatcher : CoroutineDispatcher() {
         private val queue = ArrayDeque<Runnable>()
+        val pending get() = queue.size
         override fun dispatch(context: kotlin.coroutines.CoroutineContext, block: Runnable) { queue.addLast(block) }
         fun drain() { while (queue.isNotEmpty()) queue.removeFirst().run() }
     }
@@ -3239,6 +3326,7 @@ class WifiRemoteControllerTest : WifiLoggingTest() {
 
     private suspend fun TestScope.probedDayController(
         connection: Connection, registry: CameraSessionRegistry, probe: DiagnosticsProbe,
+        dateKey: String = UNKNOWN_DATE_KEY,
     ): WifiRemoteController {
         connection.thumbnailImage = PreviewBitmap(160, 120)
         val controller = WifiRemoteController(
@@ -3249,9 +3337,11 @@ class WifiRemoteControllerTest : WifiLoggingTest() {
         runCurrent()
         controller.browseDates("camera")
         runCurrent()
-        controller.browseDate("camera", UNKNOWN_DATE_KEY)
+        controller.browseDate("camera", dateKey)
         runCurrent()
-        controller.requestThumbnails("camera", registry.revision(), photoIds(0..5), emptyList())
+        val browser = registry.get("camera")!!.wifiRemote.photoBrowser
+        val visibleIds = groupCameraPhotos(browser.photos).take(6).map { it.id }
+        controller.requestThumbnails("camera", browser.pageRevision, visibleIds, emptyList())
         runCurrent()
         return controller
     }
@@ -3281,19 +3371,48 @@ class WifiRemoteControllerTest : WifiLoggingTest() {
     }
 
     @Test
-    fun aPendingLetterboxScanNeverHoldsUpADayChangeAndIsCancelledByIt() = runTest {
+    fun changingDaysCancelsQueuedScansWithoutEndingTheReadySession() = runTest {
+        val probe = DiagnosticsProbe()
+        val registry = CameraSessionRegistry()
+        val controller = probedDayController(datedConnection(), registry, probe, "2024-05-01")
+        val oldBrowser = registry.get("camera")!!.wifiRemote.photoBrowser
+        assertEquals(1, probe.dispatcher.pending)
+        assertEquals(0, probe.scans)
+
+        controller.browseDate("camera", "2024-05-02")
+        runCurrent()
+        val state = registry.get("camera")!!.wifiRemote
+        assertEquals(WifiRemotePhase.Ready, state.phase)
+        assertEquals("2024-05-02", state.photoBrowser.dateKey)
+        assertEquals(oldBrowser.browserGeneration, state.photoBrowser.browserGeneration)
+        assertTrue(state.photoBrowser.pageRevision > oldBrowser.pageRevision)
+        probe.dispatcher.drain()
+        assertEquals(0, probe.scans)
+
+        controller.requestThumbnails("camera", registry.revision(), listOf("b"), emptyList())
+        runCurrent()
+        probe.dispatcher.drain()
+        assertEquals(1, probe.scans, "the current day still schedules diagnostics")
+        controller.closeAndJoin()
+    }
+
+    @Test
+    fun refreshingTheCatalogCancelsQueuedScansWithoutEndingTheReadySession() = runTest {
         val probe = DiagnosticsProbe()
         val registry = CameraSessionRegistry()
         val controller = probedDayController(pagedConnection(), registry, probe)
-        val oldRevision = registry.revision()
-        // The scans are queued on a dispatcher that never runs here (a slow worker thread in real
-        // life): reopening the day must neither wait for them nor let them run afterwards.
-        controller.browseDate("camera", UNKNOWN_DATE_KEY)
+        val oldBrowser = registry.get("camera")!!.wifiRemote.photoBrowser
+        assertEquals(3, probe.dispatcher.pending)
+        assertEquals(0, probe.scans)
+
+        controller.browseDates("camera")
         runCurrent()
-        assertTrue(registry.revision() > oldRevision, "the day change was not held up by the pending scans")
+        val state = registry.get("camera")!!.wifiRemote
+        assertEquals(WifiRemotePhase.Ready, state.phase)
+        assertNull(state.photoBrowser.dateKey)
+        assertTrue(state.photoBrowser.browserGeneration > oldBrowser.browserGeneration)
         probe.dispatcher.drain()
-        runCurrent()
-        assertEquals(0, probe.scans, "the old page's scans were cancelled with its loader")
+        assertEquals(0, probe.scans)
         controller.closeAndJoin()
     }
 
