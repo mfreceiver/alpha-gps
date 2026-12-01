@@ -34,6 +34,7 @@
 #           followTags=false、无 force）；中途被改 pushurl → 40；生产默认值不可被环境变量绕过 + 变异
 #   场景 21 错误日志不回显 URL 内嵌令牌（假 token）+ 变异
 #   场景 22 `bash -x` / SHELLOPTS=xtrace 下 stderr 不含假口令/假 token（各层防护独立有效）+ 变异
+#   场景 23 GitHub 推送前指纹扫描：历史、注解 tag、分支、路径例外及配置不可用
 set -uo pipefail
 
 HERE=$(cd "$(dirname "$(readlink -f -- "${BASH_SOURCE[0]}")")" && pwd)
@@ -64,7 +65,7 @@ check() { # check <desc> <expr...>
 export ALPHAGPS_PRIMARY_HOST=forge.example.com:443
 export ALPHAGPS_PRIMARY_REPO=owner/alphagps
 export ALPHAGPS_PRIMARY_REMOTE=primary
-unset ALPHAGPS_GITHUB_REMOTE
+unset ALPHAGPS_GITHUB_REMOTE ALPHAGPS_FINGERPRINTS_FILE
 
 # ══ 纯函数 ═════════════════════════════════════════════════════════════════
 allow() { # allow <kind> <url>
@@ -438,6 +439,8 @@ make_sb() { # $1=名称 → $TMP/$1（沙箱仓库）；同时建 $TMP/$1-primar
   mkdir -p "$SB/scripts" "$SB/app" "$SB/home/jdk/bin" "$SB/home/.gradle" "$SB/home/.config/alphagps/signing" \
            "$SB/sdk/build-tools/33.0.0" "$SB/release"
   cp -- "$HERE/release_build.sh" "$HERE/release_version_inject.sh" "$HERE/release_lib.sh" "$HERE/release_assert_apk.sh" "$SB/scripts/"
+  cp -- "$HERE/release_fingerprint_scan.py" "$SB/scripts/"
+  printf '/home/\n/scripts/release.fingerprints\n' > "$SB/.gitignore"
   printf 'org.gradle.jvmargs=-Xmx1m\nalphagps.versionCode=%s\n' "$FIXTURE_CODE" > "$SB/gradle.properties"
   printf '        applicationId = "cn.vectory.alphagps"\n        versionName = "%s"\n' "$FIXTURE_NAME" > "$SB/app/build.gradle.kts"
   printf '#!/usr/bin/env bash\nexit 0\n' > "$SB/home/jdk/bin/java"; chmod +x "$SB/home/jdk/bin/java"
@@ -654,7 +657,6 @@ rb "$TMP/s12d" "$TMP/s12d.log" --publish-only; RC=$?
 check "GitHub 远端 url 是本地路径 → 退出码 1，无请求" test "$RC" -eq 1 -a ! -s "$FAKE_LOG"
 make_sb s12e; fake_reset
 printf 'https://puser:ppw@forge.example.com:443\n' > "$TMP/s12e/home/.git-credentials"
-retag "$TMP/s12e"
 rb "$TMP/s12e" "$TMP/s12e.log" --publish-only; RC=$?
 check "缺 github.com 凭据 → 退出码 1，无请求" test "$RC" -eq 1 -a ! -s "$FAKE_LOG"
 check "报告 GitHub 凭据缺失" grep -q "GitHub 凭据" "$TMP/s12e.log"
@@ -906,7 +908,7 @@ wire_pinned_ok() { # 所有指向 GitHub 的传输调用都是 钉定字面量 +
   ! grep -q BLOCKED "$w" \
   && ! grep -F "$CANON" "$w" | grep -q -E '(^| )(-f|--force|--mirror|--delete|--all|--prune)( |$)| \+refs/' \
   && [[ "$(grep -F "$CANON" "$w" | grep -c ' push ')" -ge 1 ]] \
-  && ! grep -F "$CANON" "$w" | grep ' push ' | grep -v -q -E "^ARGV: -c push\.followTags=false push --no-recurse-submodules $CANON_RE refs/(tags|heads)/[^ :]+:refs/(tags|heads)/[^ :]+\$" \
+  && ! grep -F "$CANON" "$w" | grep ' push ' | grep -v -q -E "^ARGV: -c push\.followTags=false push --no-recurse-submodules $CANON_RE [0-9a-f]{40,64}:refs/(tags|heads)/[^ :]+\$" \
   && ! grep -F "$CANON" "$w" | grep ' ls-remote ' | grep -v -q -E "^ARGV: ls-remote --tags $CANON_RE refs/tags/[^ ]+ refs/tags/[^ ]+\^\{\}\$"
 }
 make_sb s20; fake_reset; fake_clear_env
@@ -989,7 +991,6 @@ xt_sb() { # xt_sb <名> → 沙箱写入假口令/假 token（含主仓库口令
   printf '%s\n' "${SECRETS[0]}" > "$TMP/$1/home/.fake-pass/store-password"
   printf '%s\n' "${SECRETS[1]}" > "$TMP/$1/home/.fake-pass/key-password"
   printf 'https://ghuser:%s@github.com\nhttps://puser:%s@forge.example.com:443\n' "${SECRETS[2]}" "${SECRETS[3]}" > "$TMP/$1/home/.git-credentials"
-  retag "$TMP/$1"   # home/ 已入沙箱仓库：提交改动以保持干净树，并让 tag 回到 HEAD
 }
 leaks() { local f=$1 s n=0; for s in "${SECRETS[@]}"; do grep -q -- "$s" "$f" && n=$((n+1)); done; echo "$n"; }
 xt_run() { # xt_run <名> <模式: bashx|shellopts> <release_build 参数...> → RC
@@ -1021,6 +1022,74 @@ check "变异X3（只留函数内/签名前防护）：bash -x 无泄漏（函�
 xt_mut xm4 -e '/^{ set +x; } 2>\/dev\/null$/d' -e '/^  { set +x; } 2>\/dev\/null/d' -e '/^{ set +x; } 2>\/dev\/null   #/d'
 check "变异X4（只留 BASH_XTRACEFD=/dev/null，删所有 set +x）：xtrace 轨迹被丢弃，无泄漏" test "$RC" -eq 0 -a "$(leaks "$TMP/xm4.log")" -eq 0
 fake_clear_env
+
+echo "== 场景 23: GitHub 推送前扫描可达 Git 对象 =="
+fp_blocked() { # $1=沙箱名 $2=预期日志片段
+  local n=$1 expected=$2 rc
+  NOPRIMARY=1 rb "$TMP/$n" "$TMP/$n.log" --publish-github-only; rc=$?
+  check "$n：扫描拒绝（40），日志包含预期原因" test "$rc" -eq 40 -a "$(grep -Fc -- "$expected" "$TMP/$n.log")" -ge 1
+  check "$n：无 HTTP 请求或远端 ref" test ! -s "$FAKE_LOG" -a -z "$(git -C "$TMP/$n-github.git" for-each-ref)"
+  check "$n：未调用 GitHub 传输" no_gh_transport
+}
+
+make_sb fp_history; fake_reset
+FP_PRODUCT='Sandbox Fingerprint Product'
+printf 'FINGERPRINT=%s\n' "$FP_PRODUCT" > "$TMP/fp_history/scripts/release.fingerprints"
+# 只在历史 blob 中出现，本次 tag 的文件树已删除它。
+printf '%s\n' "${FP_PRODUCT,,}" > "$TMP/fp_history/old-artifact"
+git -C "$TMP/fp_history" add -- old-artifact
+retag "$TMP/fp_history"
+git -C "$TMP/fp_history" rm -q -- old-artifact
+retag "$TMP/fp_history"
+fp_blocked fp_history '配置指纹 命中 (blob'
+check "精确指纹值未写入日志" bash -c '! grep -Fiq -- "$1" "$2"' _ "$FP_PRODUCT" "$TMP/fp_history.log"
+
+make_sb fp_clean; fake_reset
+printf 'FINGERPRINT=%s\n' "$FP_PRODUCT" > "$TMP/fp_clean/scripts/release.fingerprints"
+printf '历史扫描说明：/home/%s/\n' user > "$TMP/fp_clean/AGENTS.md"
+printf 'HOME=/home/%s/example\nSDK=$SB/home/jdk/bin\n' user > "$TMP/fp_clean/scripts/fixture_test.sh"
+git -C "$TMP/fp_clean" add -- AGENTS.md scripts/fixture_test.sh
+retag "$TMP/fp_clean"
+git -C "$TMP/fp_clean" -c user.email=t@t -c user.name=t tag -fa "$TAGV" -m 'clean annotation' >/dev/null
+FP_TAG_OID=$(git -C "$TMP/fp_clean" rev-parse "refs/tags/$TAGV")
+NOPRIMARY=1 rb "$TMP/fp_clean" "$TMP/fp_clean.log" --publish-github-only; RC=$?
+check "精确路径上的占位内容继续发布，保留干净的注解 tag 对象" \
+  test "$RC" -eq 0 -a "$(git -C "$TMP/fp_clean-github.git" rev-parse --verify "refs/tags/$TAGV")" == "$FP_TAG_OID"
+check "配置文件存在时扫描两类指纹" grep -q '通用模式 + 本机配置指纹' "$TMP/fp_clean.log"
+cp -- "$TMP/fp_clean/scripts/fixture_test.sh" "$TMP/fp_clean/copied-fixture"
+git -C "$TMP/fp_clean" add -- copied-fixture
+retag "$TMP/fp_clean"
+git -C "$TMP/fp_clean-github.git" update-ref -d "refs/tags/$TAGV"
+fake_reset
+fp_blocked fp_clean 'home 命中 (blob'
+
+make_sb fp_generic; fake_reset
+printf 'endpoint=https://%s:%s\nowner=%s@%s\n' storage.internal 19379 release-example teams.internal > "$TMP/fp_generic/metadata"
+git -C "$TMP/fp_generic" add -- metadata
+retag "$TMP/fp_generic"
+fp_blocked fp_generic 'host:port 命中 (blob'
+check "未配文件时仍报告通用模式及邮箱命中" bash -c 'grep -q "仅通用模式" "$1" && grep -q "email 命中 (blob" "$1"' _ "$TMP/fp_generic.log"
+
+make_sb fp_tag; fake_reset
+git -C "$TMP/fp_tag" -c user.email=t@t -c user.name=t tag -fa "$TAGV" \
+  -m "artifact=/home/${FP_TEST_USER:-scan-fixture}/config" >/dev/null
+fp_blocked fp_tag 'home 命中 (tag'
+
+make_sb fp_branch; fake_reset
+FP_BRANCH=$(git -C "$TMP/fp_branch" symbolic-ref HEAD)
+FP_BRANCH_OID=$(printf 'endpoint=https://%s:%s\n' storage.internal 19379 | \
+  git -C "$TMP/fp_branch" -c user.email=t@t -c user.name=t commit-tree 'HEAD^{tree}' -p HEAD)
+FAKE_PRIMARY_HOOK="git update-ref '$FP_BRANCH' '$FP_BRANCH_OID'" \
+  rb "$TMP/fp_branch" "$TMP/fp_branch.log" --publish-only --github-push-branch; RC=$?
+check "只在待推分支中的指纹阻止 tag 与分支一起公开" test "$RC" -eq 40 -a -z "$(git -C "$TMP/fp_branch-github.git" for-each-ref)"
+check "分支扫描命中在 GitHub 传输前报告，主仓库仍已发布" bash -c 'grep -q "host:port 命中 (commit" "$1" && grep -q "主仓库发布已成功" "$1" && ! grep -Fq "$2" "$3"' \
+  _ "$TMP/fp_branch.log" "$CANON" "$FAKE_DIR/gitwire.log"
+
+make_sb fp_config; fake_reset
+ALPHAGPS_FINGERPRINTS_FILE="$TMP/nonexistent-fingerprints" fp_blocked fp_config '指纹配置不存在'
+printf 'INVALID_KEY=%s\n' "$FP_PRODUCT" > "$TMP/fp-malformed"
+ALPHAGPS_FINGERPRINTS_FILE="$TMP/fp-malformed" fp_blocked fp_config '指纹配置第 1 行格式非法'
+check "格式错误日志也不包含本机配置的值" bash -c '! grep -Fq -- "$1" "$2"' _ "$FP_PRODUCT" "$TMP/fp_config.log"
 
 echo
 SCENARIOS=$(grep -c '^echo "== 场景' -- "$0")

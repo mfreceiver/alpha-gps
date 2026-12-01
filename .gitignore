@@ -7,6 +7,7 @@
 /release
 # 发版脚本的本机私有配置（主仓库地址等，绝不入库）
 /scripts/release.local.env
+/scripts/release.fingerprints
 /captures
 .externalNativeBuild
 .cxx

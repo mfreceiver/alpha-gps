@@ -78,6 +78,8 @@ GitHub 选项（仅在会执行 GitHub 步骤的模式下有效）:
       签名凭据从 pass android/release-shared/* 读取；keystore / alias 如需覆盖，在
       scripts/release.local.env 设 ALPHAGPS_SIGNING_KEYSTORE（绝对路径或 ~/ 开头）/ ALPHAGPS_SIGNING_ALIAS
       （格式见 scripts/release.local.env.example；同名环境变量优先）
+      GitHub 推送前扫描可达 Git 对象。可在 scripts/release.fingerprints 添加本机精确指纹
+      （格式见 scripts/release.fingerprints.example；ALPHAGPS_FINGERPRINTS_FILE 可指定其它文件）。
 USAGE
 }
 ALLOW_DIRTY=0; PUBLISH=0; PUBLISH_ONLY=0; PUBLISH_GH_ONLY=0
@@ -424,13 +426,26 @@ publish_github() {
   log "GitHub 步骤: 推送 tag $TAG_NAME$( (( GH_PUSH_BRANCH )) && echo ' + 当前分支' ) 到远端 $GITHUB_REMOTE（github.com/$GITHUB_REPO）"
   warn "GitHub 步骤会推送 tag$( (( GH_PUSH_BRANCH )) && echo ' 与当前分支' )，其可达的全部提交历史对公开可见"
 
-  local lsha lsize BRANCH LOCAL_SHA REMOTE_OUT REMOTE_SHA
+  local lsha lsize branch_ref branch_oid tag_ref tag_oid LOCAL_SHA REMOTE_OUT REMOTE_SHA
   lsha="$(awk -v f="release/$APK_NAME" '$2==f{print $1}' "$RELEASE_DIR/SHA256SUMS")"
   [[ -n "$lsha" ]] || fail "GitHub 对账：release/$APK_NAME 无本地 SHA256SUMS 条目（fail-closed）"
   lsize="$(wc -c < "$RELEASE_DIR/$APK_NAME" | tr -d ' ')"
 
+  # 先固定待推送对象（含 annotated tag 本体），扫描与推送使用同一批对象 ID。
+  export GIT_NO_REPLACE_OBJECTS=1 GIT_NO_LAZY_FETCH=1 GIT_GRAFT_FILE=/dev/null
+  tag_ref="refs/tags/$TAG_NAME"
+  tag_oid="$(git rev-parse --verify "$tag_ref")" || fail "本地 tag $TAG_NAME 不可解析"
+  LOCAL_SHA="$(git rev-parse --verify "$tag_oid^{commit}")" || fail "本地 tag $TAG_NAME 未指向 commit"
+  local -a scan_roots=("$tag_oid")
+  if (( GH_PUSH_BRANCH )); then
+    branch_ref="$(git symbolic-ref --quiet HEAD)" || fail "--github-push-branch：当前是游离 HEAD，无分支可推"
+    branch_oid="$(git rev-parse --verify "$branch_ref^{commit}")" || fail "当前分支不可解析"
+    scan_roots+=("$branch_oid")
+  fi
+  timeout 120 python3 "$REPO_ROOT/scripts/release_fingerprint_scan.py" "${scan_roots[@]}" \
+    || fail "GitHub 指纹扫描未通过"
+
   # ① 远端 tag：已存在且同 commit → 跳过 push；不一致 → 中止（禁止移动已发布 tag）
-  LOCAL_SHA="$(git rev-parse "$TAG_NAME^{commit}")" || fail "本地 tag $TAG_NAME 不可解析"
   if ! REMOTE_OUT="$(timeout 30 git ls-remote --tags "$GH_URL" "refs/tags/$TAG_NAME" "refs/tags/$TAG_NAME^{}" 2>&1)"; then
     fail "GitHub 远端 tag 查询失败（$GITHUB_REMOTE 不可达/网络错误，fail-closed）"
   fi
@@ -443,14 +458,12 @@ publish_github() {
       || fail "GitHub 远端 tag $TAG_NAME 指向 $REMOTE_SHA ≠ 本地 $LOCAL_SHA（禁止移动已发布 tag）"
     log "GitHub 远端 tag $TAG_NAME 已存在且同 commit → 跳过 tag push"
   else
-    timeout 120 git -c push.followTags=false push --no-recurse-submodules "$GH_URL" "refs/tags/$TAG_NAME:refs/tags/$TAG_NAME" \
+    timeout 120 git -c push.followTags=false push --no-recurse-submodules "$GH_URL" "$tag_oid:$tag_ref" \
       || fail "git push $GITHUB_REMOTE $TAG_NAME 失败"
   fi
   if (( GH_PUSH_BRANCH )); then
-    BRANCH=$(git rev-parse --abbrev-ref HEAD)
-    [[ "$BRANCH" != HEAD ]] || fail "--github-push-branch：当前是游离 HEAD，无分支可推"
-    timeout 120 git -c push.followTags=false push --no-recurse-submodules "$GH_URL" "refs/heads/$BRANCH:refs/heads/$BRANCH" \
-      || fail "git push $GITHUB_REMOTE $BRANCH 失败"
+    timeout 120 git -c push.followTags=false push --no-recurse-submodules "$GH_URL" "$branch_oid:$branch_ref" \
+      || fail "git push $GITHUB_REMOTE $branch_ref 失败"
   fi
 
   # ② release：按 tag 查询——200 复用 / 404 新建 / 其它 fail-closed

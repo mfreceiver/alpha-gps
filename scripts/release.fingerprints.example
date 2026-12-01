@@ -1,0 +1,9 @@
+# 复制为 scripts/release.fingerprints（已被 .gitignore 忽略），再用本机实际值替换以下假值。
+# ALPHAGPS_FINGERPRINTS_FILE 优先，可指定其它文件。相对路径从仓库根目录解析。
+# UTF-8，每行一个 FINGERPRINT=值。可留空行，可用 # 开头写整行注释。
+# 值按字面子串匹配（ASCII 不区分大小写），可含内部空格，不加引号，不做 shell 展开。
+# 建议分别填写裸主机名、主机与端口组合、产品名、私有邮箱及本机路径。
+FINGERPRINT=forge-placeholder.invalid
+FINGERPRINT=forge-placeholder.invalid:12345
+FINGERPRINT=Placeholder Product
+FINGERPRINT=identity@placeholder.invalid
