@@ -17,6 +17,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
@@ -65,8 +66,11 @@ class MainActivity : AppCompatActivity() {
             app.preferencesLoaded.join()
             setContent {
                 CameraGpsTheme {
-                    GlassBackground {
-                        AppContent()
+                    var photoTransferAddress by rememberSaveable { mutableStateOf<String?>(null) }
+                    // Photo transfer owns its local sources. The app-wide source must also
+                    // detach so Haze never records the grid through an ancestor.
+                    GlassBackground(contentIsBackdropSource = photoTransferAddress == null) {
+                        AppContent(photoTransferAddress) { photoTransferAddress = it }
                     }
                 }
             }
@@ -94,7 +98,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     @Composable
-    private fun AppContent() {
+    private fun AppContent(photoTransferAddress: String?, onPhotoTransferRoute: (String?) -> Unit) {
         val context = LocalContext.current
         val logRepository = FileTree.logRepository
         val lifecycleState by ProcessLifecycleOwner.get().lifecycle.currentStateFlow.collectAsState()
@@ -264,6 +268,8 @@ class MainActivity : AppCompatActivity() {
                             EnhancedLocationPermissionBox {
                                 CameraDeviceManager(
                                     whatsNew = whatsNew,
+                                    photoTransferAddress = photoTransferAddress,
+                                    onPhotoTransferRoute = onPhotoTransferRoute,
                                     onSettingsClick = {
                                         backStack.add(AppDestination.Settings)
                                     },

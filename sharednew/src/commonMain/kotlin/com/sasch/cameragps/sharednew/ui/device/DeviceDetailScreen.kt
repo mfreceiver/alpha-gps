@@ -20,10 +20,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ColorFilter
@@ -36,6 +39,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LifecycleStartEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import cameragps.sharednew.generated.resources.Res
 import cameragps.sharednew.generated.resources.ble_failure_auth_failed
 import cameragps.sharednew.generated.resources.ble_failure_bluetooth_off
@@ -108,6 +113,9 @@ import com.sasch.cameragps.sharednew.ui.theme.AlphaType
 import com.sasch.cameragps.sharednew.ui.theme.WindowClass
 import com.sasch.cameragps.sharednew.ui.theme.windowClassOf
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 import kotlin.math.roundToInt
@@ -154,27 +162,21 @@ fun DeviceDetailContent(
     contentPadding: PaddingValues = PaddingValues(0.dp),
     onConnectRequested: (() -> Unit)? = null,
 ) {
-    val sessions by viewModel.sessions.collectAsState()
-    val session = sessions[deviceId.uppercase()]
+    val session by remember(deviceId, viewModel) { viewModel.observeSession(deviceId) }
+        .collectAsState(viewModel.sessions.value[deviceId.uppercase()])
     val status = deviceConnectionStatus(session)
     val pending by viewModel.pending.collectAsState()
     val photoTransfer by viewModel.photoTransfer.collectAsState()
-    val live by remember(deviceId) { viewModel.liveStatus(deviceId) }.collectAsState(initial = null)
+    val live by remember(deviceId, viewModel) { viewModel.liveStatus(deviceId) }.collectAsState(initial = null)
     val phoneFix by viewModel.phoneLocation.collectAsState(initial = null)
-    var now by remember { mutableLongStateOf(Clock.System.now().toEpochMilliseconds()) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            delay(TICK_MILLIS)
-            now = Clock.System.now().toEpochMilliseconds()
-        }
-    }
-    // The ring must go stale when its reading expires, not up to a page tick later.
-    LaunchedEffect(live?.rssiAtMillis) {
-        val wait = rssiStaleInMillis(live?.rssiAtMillis, Clock.System.now().toEpochMilliseconds())
-        if (wait != null) {
-            delay(wait)
-            now = Clock.System.now().toEpochMilliseconds()
-        }
+    var now by remember(deviceId) { mutableLongStateOf(Clock.System.now().toEpochMilliseconds()) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(lifecycle, deviceId) {
+        lifecycle.runDeviceDisplayClock(
+            rssiTimes = snapshotFlow { live?.rssiAtMillis },
+            nowMillis = { Clock.System.now().toEpochMilliseconds() },
+            update = { now = it },
+        )
     }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         viewModel.refreshCameraSettings(deviceId)
@@ -197,9 +199,13 @@ fun DeviceDetailContent(
 
     // Location linking after leaving the BLE shutter page: only camera-acknowledged new writes count.
     val snackbar = rememberGlassSnackbarHostState()
-    val fixNow = phoneFix
-    val hasRecentFix = fixNow != null && now - fixNow.timeMillis < RECENT_FIX_MILLIS
-    val recovery = evaluateGpsRecoveryStatus(gpsRecoveryBaseline, session, live, hasRecentFix)
+    val recovery by remember(deviceId, viewModel, gpsRecoveryBaseline, session) {
+        derivedStateOf(structuralEqualityPolicy()) {
+            val fix = phoneFix
+            val hasRecentFix = fix != null && now - fix.timeMillis < RECENT_FIX_MILLIS
+            evaluateGpsRecoveryStatus(gpsRecoveryBaseline, session, live, hasRecentFix)
+        }
+    }
     val restoredText = stringResource(Res.string.remote_gps_restored)
     LaunchedEffect(recovery, gpsRecoveryBaseline) {
         if (gpsRecoveryBaseline?.active == true) {
@@ -577,6 +583,25 @@ internal fun ageText(age: RelativeAge): String? = when (age) {
     is RelativeAge.Minutes -> stringResource(Res.string.m2_age_minutes, age.value.toInt())
     is RelativeAge.Hours -> stringResource(Res.string.m2_age_hours, age.value.toInt())
     is RelativeAge.Days -> stringResource(Res.string.m2_age_days, age.value.toInt())
+}
+
+/** Refresh ages immediately on START, then wake only for a display tick or RSSI expiry. */
+internal suspend fun Lifecycle.runDeviceDisplayClock(
+    rssiTimes: Flow<Long?>,
+    nowMillis: () -> Long,
+    update: (Long) -> Unit,
+) = repeatOnLifecycle(Lifecycle.State.STARTED) {
+    launch {
+        while (true) {
+            update(nowMillis())
+            delay(TICK_MILLIS)
+        }
+    }
+    rssiTimes.collectLatest { recordedAt ->
+        val wait = rssiStaleInMillis(recordedAt, nowMillis()) ?: return@collectLatest
+        delay(wait)
+        update(nowMillis())
+    }
 }
 
 private const val TICK_MILLIS = 30_000L

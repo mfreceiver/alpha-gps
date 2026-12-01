@@ -79,6 +79,8 @@ import timber.log.Timber
 fun CameraDeviceManager(
     whatsNew: WhatsNewState? = null,
     startupPromptActive: Boolean = false,
+    photoTransferAddress: String? = null,
+    onPhotoTransferRoute: (String?) -> Unit = {},
     onSettingsClick: () -> Unit = {},
     onTroubleshootingClick: (GuideTopic?) -> Unit = {}
 ) {
@@ -175,6 +177,14 @@ fun CameraDeviceManager(
     }
 
     val selectedDevice = associatedDevices.firstOrNull() { it.address == effectiveDeviceAddress }
+    LaunchedEffect(selectedDevice?.address, photoTransferAddress, associationsUnreadable) {
+        if (!associationsUnreadable && photoTransferAddress != null &&
+            selectedDevice?.address != photoTransferAddress
+        ) {
+            onPhotoTransferRoute(null)
+        }
+    }
+
     // The ⓘ dialog exists only while the list is shown.
     val infoCamera = if (selectedDevice == null) {
         infoCameraAddress?.let { address ->
@@ -517,6 +527,8 @@ fun CameraDeviceManager(
                     // is still associated at all.
                     DeviceDetailScreen(
                         device = page,
+                        photoTransferOpen = photoTransferAddress == page.address,
+                        onPhotoTransferOpenChange = { open -> onPhotoTransferRoute(page.address.takeIf { open }) },
                         deviceManager = deviceManager,
                         associationId = page.id,
                         onDisassociate = disassociateDevice,

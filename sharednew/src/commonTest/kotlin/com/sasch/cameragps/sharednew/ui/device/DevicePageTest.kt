@@ -1,5 +1,8 @@
 package com.sasch.cameragps.sharednew.ui.device
 
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
 import com.sasch.cameragps.sharednew.bluetooth.BleSessionPhase
 import com.sasch.cameragps.sharednew.bluetooth.session.CameraAutoCorrectionControls
 import com.sasch.cameragps.sharednew.bluetooth.session.CameraAutoCorrectionSetting
@@ -13,10 +16,13 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import kotlin.test.Test
@@ -33,6 +39,61 @@ class DevicePageTest {
     private val connected = DeviceConnectionStatus.Connected
     private val connecting = DeviceConnectionStatus.Connecting
     private val disconnected = DeviceConnectionStatus.Disconnected
+
+    @Test
+    fun displayClockStopsWithThePageAndRefreshesExpiredSignalOnRestart() = withMain {
+        val owner = object : LifecycleOwner {
+            override val lifecycle = LifecycleRegistry.createUnsafe(this)
+        }
+        owner.lifecycle.currentState = Lifecycle.State.CREATED
+        val rssi = MutableStateFlow<Long?>(null)
+        val updates = mutableListOf<Long>()
+        backgroundScope.launch {
+            owner.lifecycle.runDeviceDisplayClock(rssi, { currentTime }, { updates += it })
+        }
+        runCurrent()
+        assertTrue(updates.isEmpty())
+
+        owner.lifecycle.currentState = Lifecycle.State.STARTED
+        runCurrent()
+        assertEquals(listOf(0L), updates)
+        rssi.value = currentTime - 5_000
+        val expiry = checkNotNull(rssiStaleInMillis(rssi.value, currentTime))
+        advanceTimeBy(expiry)
+        runCurrent()
+        assertEquals(listOf(0L, expiry), updates)
+
+        owner.lifecycle.currentState = Lifecycle.State.CREATED
+        rssi.value = currentTime - 5_000
+        advanceTimeBy(120.seconds)
+        runCurrent()
+        assertEquals(listOf(0L, expiry), updates)
+
+        owner.lifecycle.currentState = Lifecycle.State.STARTED
+        runCurrent()
+        assertEquals(listOf(0L, expiry, currentTime), updates)
+        assertTrue(isRssiStale(rssi.value, updates.last()))
+        owner.lifecycle.currentState = Lifecycle.State.DESTROYED
+    }
+
+    @Test
+    fun onlyPublishesSessionChangesForTheDisplayedCamera() = withMain {
+        val initial = session(BleSessionPhase.SyncingTime)
+        val controls = Controls(mapOf(ID to initial))
+        val model = model(mutableListOf(), controls)
+        val observed = mutableListOf<CameraSession?>()
+        backgroundScope.launch { model.observeSession("aa:bb").collect { observed += it } }
+        runCurrent()
+
+        controls.set(CameraSession("CC:DD", phase = BleSessionPhase.Transmitting))
+        runCurrent()
+        assertEquals(listOf<CameraSession?>(initial), observed)
+
+        val updated = session(BleSessionPhase.Transmitting)
+        controls.set(updated)
+        runCurrent()
+        assertEquals(listOf<CameraSession?>(initial, updated), observed)
+    }
 
     @Test
     fun connectionSlotOffersOneControlPerState() {

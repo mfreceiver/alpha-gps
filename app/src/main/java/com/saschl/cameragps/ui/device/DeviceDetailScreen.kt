@@ -56,25 +56,28 @@ fun DeviceDetailScreen(
     onDisassociate: (device: AssociatedDeviceCompat) -> Unit,
     associationId: Int,
     onClose: () -> Unit,
+    photoTransferOpen: Boolean,
+    onPhotoTransferOpenChange: (Boolean) -> Unit,
     onOpenTroubleshooting: (GuideTopic?) -> Unit = {},
     onConnectRequested: ((address: String) -> Unit)? = null,
 ) {
-    var wifiRemoteOpen by rememberSaveable(device.address) { mutableStateOf(false) }
     // R1/R2 remote shooting: in-page routes (the picker never connects by itself).
     var remoteRoute by rememberSaveable(device.address) { mutableStateOf(RemoteRoute.None.name) }
     var gpsRecoveryBaseline by remember(device.address) { mutableStateOf<GpsRecoveryBaseline?>(null) }
     val viewModel = rememberDeviceDetailViewModel(device, deviceManager)
     val resolvedName = viewModel.uiState.collectAsState().value.deviceName.ifEmpty { device.name }
-    if (wifiRemoteOpen) {
-        AndroidWifiRemoteScreen(device.address, onClose = { wifiRemoteOpen = false })
+    if (photoTransferOpen) {
+        AndroidWifiRemoteScreen(device.address, onClose = { onPhotoTransferOpenChange(false) })
         return
     }
     when (remoteRouteOf(remoteRoute)) {
         RemoteRoute.None -> Unit
         RemoteRoute.Chooser -> {
-            val sessions by viewModel.sessions.collectAsState()
+            val session by remember(device.address, viewModel) {
+                viewModel.observeSession(device.address)
+            }.collectAsState(viewModel.sessions.value[device.address.uppercase()])
             RemoteControlChooserScreen(
-                bluetoothReady = deviceConnectionStatus(sessions[device.address.uppercase()]) == DeviceConnectionStatus.Connected,
+                bluetoothReady = deviceConnectionStatus(session) == DeviceConnectionStatus.Connected,
                 onBle = { remoteRoute = RemoteRoute.Ble.name },
                 onWifi = { remoteRoute = RemoteRoute.Wifi.name },
                 onBack = { remoteRoute = RemoteRoute.None.name },
@@ -137,7 +140,7 @@ fun DeviceDetailScreen(
         )
 
         DeviceDetailContent(
-            onWifiRemote = { wifiRemoteOpen = true },
+            onWifiRemote = { onPhotoTransferOpenChange(true) },
             onRemoteControl = { remoteRoute = RemoteRoute.Wifi.name },
             gpsRecoveryBaseline = gpsRecoveryBaseline,
             onGpsRecoveryResolved = { gpsRecoveryBaseline = null },
