@@ -1119,6 +1119,28 @@ class CameraLocationLinkingTest {
     }
 
     @Test
+    fun pendingConfigReadRetrySurvivesLaterSubscriptionAuthError() = runTest {
+        // DD01+DD21 camera, Android production policy: the first auth retry is immediate, later
+        // ones wait retryDelayMs. DD21's config read auth-fails twice, so its retry is still
+        // waiting when DD01's second subscription attempt auth-fails too. The pending DD21 retry
+        // must survive that unrelated step's auth error, fire, and complete the handshake.
+        val f = Fixture(backgroundScope, PairingRetryPolicy(maxRetries = 10, retryDelayMs = 100, firstRetryDelayMs = 0))
+        val dd01 = Sony.CHARACTERISTIC_LOCATION_ENABLED_IN_CAMERA
+        f.transport.subscribeStatuses[dd01] = BleOperationStatus.AuthError
+        f.transport.configReadStatus = BleOperationStatus.AuthError
+        f.connect("A")
+        runCurrent()
+        val readsBefore = f.transport.operations.count { it.second is BleOperation.Read }
+        f.transport.subscribeStatuses[dd01] = BleOperationStatus.Success
+        f.transport.configReadStatus = BleOperationStatus.Success
+        advanceTimeBy(101)
+        runCurrent()
+        assertTrue(f.transport.operations.count { it.second is BleOperation.Read } > readsBefore)
+        assertEquals(BleSessionPhase.Transmitting, f.session("A").phase)
+        assertTrue(f.session("A").isLocationReady)
+    }
+
+    @Test
     fun lateAndUnownedConfigAnswersNeverRestartGpsSetup() = runTest {
         val f = Fixture(backgroundScope)
         f.transport.holdGpsUnlockWrites = true
@@ -1227,6 +1249,10 @@ class CameraLocationLinkingTest {
         var failLockReleaseWrites = false
         var gpsUnlockWriteStatus = BleOperationStatus.Success
         var gpsLockWriteStatus = BleOperationStatus.Success
+        /** Per-characteristic status override for subscription changes; defaults to Success. */
+        val subscribeStatuses = mutableMapOf<String, BleOperationStatus>()
+        /** Status reported for the config read (DD21); defaults to Success. */
+        var configReadStatus = BleOperationStatus.Success
         var hasCameraSupport = false
         var cameraSupportReadStatus = BleOperationStatus.Success
         var timeResult: ByteArray? = null
@@ -1305,16 +1331,19 @@ class CameraLocationLinkingTest {
                         if (failSettingReads) BleOperationStatus.Failure else BleOperationStatus.Success
                     )
                 )
-            } else if (!holdReads) completeRead(identifier)
+            } else if (!holdReads) completeRead(identifier, configReadStatus)
             return true
         }
 
-        fun completeRead(id: String) = emit(
+        fun completeRead(
+            id: String,
+            status: BleOperationStatus = BleOperationStatus.Success,
+        ) = emit(
             BleTransportEvent.CharacteristicRead(
                 id,
                 Sony.CHARACTERISTIC_READ_UUID,
                 byteArrayOf(0, 0, 0, 0, 2),
-                BleOperationStatus.Success,
+                status,
             )
         )
 
@@ -1393,7 +1422,7 @@ class CameraLocationLinkingTest {
                     identifier,
                     characteristicUuid,
                     enable,
-                    BleOperationStatus.Success
+                    subscribeStatuses[characteristicUuid] ?: BleOperationStatus.Success
                 )
             )
             return true

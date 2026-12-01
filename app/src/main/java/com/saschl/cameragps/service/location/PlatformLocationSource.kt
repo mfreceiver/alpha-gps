@@ -35,22 +35,31 @@ class PlatformLocationSource internal constructor(
 
     override fun start(): Boolean {
         if (registration != null) return true
-        val provider = try {
-            PROVIDERS.firstOrNull(providers::isEnabled)
-        } catch (_: SecurityException) {
-            null
-        } ?: return false
-
         val owner = ++generation
-        registration = try {
-            providers.register(provider) { if (owner == generation) locationChannel.trySend(it) }
-        } catch (e: SecurityException) {
-            Timber.w(e, "Location registration denied")
-            return false
-        } catch (e: IllegalArgumentException) {
-            Timber.w(e, "Location provider unavailable during registration")
-            return false
+        // Register the first provider that is enabled and accepts the registration. A provider
+        // that vanishes between the check and the registration (IllegalArgumentException) falls
+        // through to the next one; a denied permission ends the search for all of them.
+        for (provider in PROVIDERS) {
+            val enabled = try {
+                providers.isEnabled(provider)
+            } catch (_: SecurityException) {
+                false // Location permission is gone; no provider can be used.
+            } catch (_: IllegalArgumentException) {
+                false // Provider is absent on this device.
+            }
+            if (!enabled) continue
+            registration = try {
+                providers.register(provider) { if (owner == generation) locationChannel.trySend(it) }
+            } catch (e: SecurityException) {
+                Timber.w(e, "Location registration denied")
+                return false
+            } catch (e: IllegalArgumentException) {
+                Timber.w(e, "Location provider unavailable during registration: $provider")
+                continue
+            }
+            break
         }
+        if (registration == null) return false
 
         // A stale candidate must never hide a fresh one. Prefer the most recent fix.
         val now = wallNow()

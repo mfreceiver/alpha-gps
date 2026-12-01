@@ -36,11 +36,26 @@ class PlatformLocationSourceTest {
         assertEquals(1, providers.removals)
     }
 
+    @Test
+    fun `registration falls through to the next provider when one is unavailable`() = runBlocking {
+        val providers = FakeProviders()
+        val source = PlatformLocationSource(providers, { 45_000 }, { 1_000_000 })
+        providers.enabled += LocationManager.FUSED_PROVIDER
+        providers.enabled += LocationManager.GPS_PROVIDER
+        providers.unavailableRegistration += LocationManager.FUSED_PROVIDER
+        assertTrue(source.start())
+        // The unavailable provider's failed attempt must not count as a registration.
+        assertEquals(listOf(LocationManager.GPS_PROVIDER), providers.registrations)
+        source.stop()
+        assertEquals(1, providers.removals)
+    }
+
     private class FakeProviders : PlatformLocationProviders {
         val enabled = mutableSetOf<String>()
         val registrations = mutableListOf<String>()
         val fixes = mutableMapOf<String, GeoLocation>()
         var denyRegistration = false
+        val unavailableRegistration = mutableSetOf<String>()
         var removals = 0
 
         override fun isEnabled(provider: String) = provider in enabled
@@ -48,6 +63,7 @@ class PlatformLocationSourceTest {
 
         override fun register(provider: String, onLocation: (GeoLocation) -> Unit): () -> Unit {
             if (denyRegistration) throw SecurityException("permission denied")
+            if (provider in unavailableRegistration) throw IllegalArgumentException("provider unavailable")
             registrations += provider
             return { removals++ }
         }

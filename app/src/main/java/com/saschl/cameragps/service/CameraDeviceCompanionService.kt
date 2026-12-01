@@ -40,8 +40,10 @@ class CameraDeviceCompanionService : CompanionDeviceService() {
 
     @SuppressLint("MissingPermission")
     private fun requestLocationSenderStart(address: String?, associationId: Int? = null) {
-        val normalized = address?.uppercase()
-        val key = associationId ?: checkNotNull(normalized)
+        // A presence event without a usable MAC cannot start a sender: the association id alone
+        // is not an address, and a null extra would fall into the always-on reconnect path.
+        val normalized = address?.uppercase() ?: return
+        val key = associationId ?: normalized
         presenceStarts.appeared(key, normalized) {
             (application as CameraGpsApplication).preferencesLoaded.join()
             if (!PreferencesManager.isAppEnabled(this) || missingPermissions()) return@appeared

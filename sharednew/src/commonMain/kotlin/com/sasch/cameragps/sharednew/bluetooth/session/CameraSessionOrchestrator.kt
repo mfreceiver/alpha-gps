@@ -90,7 +90,24 @@ class CameraSessionOrchestrator(
     private val attemptNowMs: () -> Long = attemptNowMs
     private val emitAttempt: (String) -> Unit = attemptSink ?: { line -> log.i { line } }
     private val handshakes = HandshakeAttempts(attemptNowMs, emitAttempt)
-    private val authRetryJobs = mutableMapOf<String, Job>()
+    /**
+     * Per upper-cased address, the in-flight auth-error retry of each handshake step, keyed by
+     * step. Steps retry independently: a camera can auth-fail its config read (DD21) and, while
+     * that retry is still waiting, auth-fail a subscription (DD01). Keying by device alone would
+     * let the newer step cancel the older step's pending retry and, once the newer step then
+     * succeeds, leave the handshake with no step left to advance it.
+     */
+    private val authRetryJobs = mutableMapOf<String, MutableMap<String, Job>>()
+
+    /** Cancels only [identifier]'s pending retry of [step], leaving other steps untouched. */
+    private fun cancelAuthRetry(identifier: String, step: String) {
+        authRetryJobs[identifier]?.remove(step)?.cancel()
+    }
+
+    /** Cancels every pending auth retry of [identifier]: a new round or a finished one. */
+    private fun cancelAllAuthRetries(identifier: String) {
+        authRetryJobs.remove(identifier)?.values?.forEach { it.cancel() }
+    }
 
     /** The camera Wi-Fi preparation in flight on a device, and whether the user asked to end it. */
     private class WifiPreparation(val summary: WifiPreparationSummary, var userCancelled: Boolean = false)
@@ -374,7 +391,7 @@ class CameraSessionOrchestrator(
 
     fun clearDevice(identifier: String) {
         val id = identifier.uppercase()
-        authRetryJobs.remove(id)?.cancel()
+        cancelAllAuthRetries(id)
         handshakes.retire(id)
         autoCorrection.clear(id)
         timeSync.clear(id)
@@ -386,7 +403,7 @@ class CameraSessionOrchestrator(
     }
 
     fun shutdownAll(preserveFailures: Boolean = false) {
-        authRetryJobs.values.forEach { it.cancel() }
+        authRetryJobs.values.forEach { steps -> steps.values.forEach { it.cancel() } }
         authRetryJobs.clear()
         handshakes.clear()
         autoCorrection.clearAll()
@@ -525,7 +542,7 @@ class CameraSessionOrchestrator(
     }
 
     private fun startDiscoveryAndHandshake(id: String, generation: Long) {
-        authRetryJobs.remove(id)?.cancel()
+        cancelAllAuthRetries(id)
         val round = handshakes.begin(id, generation)
         registry.updateIfPresent(id) { it.copy(phase = BleSessionPhase.DiscoveringServices) }
         scope.launch { runDiscoveryAndHandshake(id, round) }
@@ -578,7 +595,10 @@ class CameraSessionOrchestrator(
         if (gpsSetupPhaseOf(event.characteristicUuid) != null) {
             if (round == null || !isAnsweredGpsSetupWrite(id, event.characteristicUuid, completedOperation)) return
             when (event.status) {
-                BleOperationStatus.AuthError -> retryAfterAuthError(id, round) {
+                BleOperationStatus.AuthError -> retryAfterAuthError(id, round, "write:${event.characteristicUuid}") {
+                    // A setup-write retry restarts the whole handshake: drop the other steps'
+                    // pending retries so they cannot fire into the restarted sequence.
+                    cancelAllAuthRetries(id)
                     sessionCoordinator.beginHandshake(id)
                 }
 
@@ -628,7 +648,7 @@ class CameraSessionOrchestrator(
         val session = registry.get(id) ?: return
         if (session.phase != BleSessionPhase.ReadingConfig) return
         when (event.status) {
-            BleOperationStatus.AuthError -> retryAfterAuthError(id, round) {
+            BleOperationStatus.AuthError -> retryAfterAuthError(id, round, "read:${event.characteristicUuid}") {
                 handshakePort.readCharacteristic(id, event.characteristicUuid)
             }
 
@@ -649,7 +669,7 @@ class CameraSessionOrchestrator(
     private fun handleSubscriptionChanged(event: BleTransportEvent.SubscriptionChanged, round: HandshakeRound) {
         val id = event.identifier.uppercase()
         when (event.status) {
-            BleOperationStatus.AuthError -> retryAfterAuthError(id, round) {
+            BleOperationStatus.AuthError -> retryAfterAuthError(id, round, "subscribe:${event.characteristicUuid}") {
                 handshakePort.subscribeToNotifications(id, event.characteristicUuid)
             }
 
@@ -663,14 +683,16 @@ class CameraSessionOrchestrator(
     private fun isCurrentRound(identifier: String, round: HandshakeRound): Boolean =
         registry.currentGeneration(identifier) == round.generation && handshakes.isCurrent(identifier, round)
 
-    private fun retryAfterAuthError(identifier: String, round: HandshakeRound, retry: () -> Unit) {
+    private fun retryAfterAuthError(identifier: String, round: HandshakeRound, step: String, retry: () -> Unit) {
         if (!isCurrentRound(identifier, round)) return
         val session = registry.get(identifier) ?: return
         // This count belongs to the discovery round, including every handshake restart on it.
         val attempts = session.pairingRetryCount + 1
-        authRetryJobs.remove(identifier)?.cancel()
+        // Only the same step replaces its own retry; another step's pending retry keeps running.
+        cancelAuthRetry(identifier, step)
         if (attempts > pairingPolicy.maxRetries) {
             log.e { "Pairing retries exhausted for $identifier" }
+            cancelAllAuthRetries(identifier)
             val failure = BleFailure(BleFailureReason.AuthenticationFailed, BleFailureStage.Handshake)
             registry.recordFailure(identifier, failure)
             registry.updateIfPresent(identifier) { it.copy(phase = BleSessionPhase.Error, failure = failure) }
@@ -683,16 +705,16 @@ class CameraSessionOrchestrator(
         val job = scope.launch(start = CoroutineStart.LAZY) {
             val delayMs = if (attempts == 1) pairingPolicy.firstRetryDelayMs else pairingPolicy.retryDelayMs
             if (delayMs > 0) delay(delayMs.milliseconds)
-            authRetryJobs.remove(identifier)
+            authRetryJobs[identifier]?.remove(step)
             if (isCurrentRound(identifier, round) && transport.isConnected(identifier)) retry()
         }
-        authRetryJobs[identifier] = job
+        authRetryJobs.getOrPut(identifier) { mutableMapOf() }[step] = job
         job.start()
     }
 
     private fun handleHandshakePhase(id: String, phase: BleSessionPhase) {
         if (phase == BleSessionPhase.Error) {
-            authRetryJobs.remove(id)?.cancel()
+            cancelAllAuthRetries(id)
             val failure = BleFailure(BleFailureReason.GattFailure, BleFailureStage.Handshake)
             registry.recordFailure(id, failure)
             registry.updateIfPresent(id) { it.copy(phase = phase, failure = failure) }
@@ -707,7 +729,7 @@ class CameraSessionOrchestrator(
         if (!isCurrentRound(id, round)) return
         val remainConnected = shouldRemainConnected(id)
         if (!isCurrentRound(id, round)) return
-        authRetryJobs.remove(id)?.cancel()
+        cancelAllAuthRetries(id)
         if (!remainConnected) {
             log.i { "Device $id should not remain connected, skipping session start" }
             handshakes.finish(id, BleHandshakeEnd.cancelled)

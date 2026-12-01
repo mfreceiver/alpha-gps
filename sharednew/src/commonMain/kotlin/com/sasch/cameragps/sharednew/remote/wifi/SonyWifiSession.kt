@@ -422,6 +422,10 @@ private class SonyWifiConnection(
                     sessionScope.cancel()
                 }
             }
+            // The previous session is already detached and the replacement never arrived: the
+            // connection is dead even if the caller swallows the exception. Flag it so the lost
+            // watcher retires the session instead of leaving it Ready with no session behind it.
+            disconnected.value = true
             throw failure
         }
     }

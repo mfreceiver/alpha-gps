@@ -12,7 +12,7 @@ internal class CameraConversionCache {
     @Synchronized
     fun directory(cacheDir: File): File {
         val directory = File(cacheDir, "camera-jpeg-conversion")
-        check(directory.isDirectory || directory.mkdir()) { "Could not create camera conversion cache" }
+        check(directory.isDirectory || directory.mkdirs()) { "Could not create camera conversion cache" }
         if (directory !in initialized) {
             removeConversionFiles(directory)
             // Builds before the dedicated directory wrote the same temp files at the cache root.
