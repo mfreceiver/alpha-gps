@@ -1,6 +1,8 @@
 package com.sasch.cameragps.sharednew.ui.remote
 
 import com.sasch.cameragps.sharednew.remote.wifi.WifiCameraCapture
+import com.sasch.cameragps.sharednew.remote.wifi.WifiCameraPhoto
+import com.sasch.cameragps.sharednew.remote.wifi.WifiPhotoDownload
 
 /**
  * Identity of one view of the grid. A drag gesture is only valid for the exact page it started on:
@@ -10,6 +12,16 @@ import com.sasch.cameragps.sharednew.remote.wifi.WifiCameraCapture
 internal data class PageIdentity(
     val generation: Long, val dateKey: String?, val revision: Long
 )
+
+/** Captures and lookup order from one page and filter snapshot. */
+internal class CaptureIndex(
+    val page: PageIdentity,
+    val photos: List<WifiCameraPhoto>,
+    val captures: List<WifiCameraCapture>,
+    val savedFilter: Set<WifiPhotoDownload>? = null,
+) {
+    val indexById = captures.withIndex().associate { it.value.id to it.index }
+}
 
 /**
  * A running long-press-and-drag selection. [select] is decided once, by the anchor tile's state when
@@ -23,13 +35,14 @@ internal data class PageIdentity(
  * began) must be dropped, or it would rebuild the selection from its outdated [initial].
  */
 internal class RangeSelectionSession(
-    val page: PageIdentity,
-    val pageIds: List<String>,
+    val index: CaptureIndex,
     val anchorIndex: Int,
     val select: Boolean,
     val initial: Map<String, WifiCameraCapture>,
     val token: Long,
-)
+) {
+    var endIndex = anchorIndex
+}
 
 /**
  * The selection after dragging from [anchor] to [end] (both capture indices of [pageCaptures], either

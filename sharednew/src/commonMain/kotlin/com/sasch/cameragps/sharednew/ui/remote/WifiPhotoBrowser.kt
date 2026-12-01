@@ -42,6 +42,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.key
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -55,6 +57,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
@@ -89,7 +93,8 @@ import cameragps.sharednew.generated.resources.wifi_remote_browser_failed
 import cameragps.sharednew.generated.resources.wifi_remote_batch_skip_hint
 import cameragps.sharednew.generated.resources.wifi_remote_batch_summary
 import cameragps.sharednew.generated.resources.wifi_remote_batch_summary_no_skip
-import cameragps.sharednew.generated.resources.wifi_remote_preview_photo
+import cameragps.sharednew.generated.resources.wifi_remote_selection_named_photo
+import cameragps.sharednew.generated.resources.wifi_remote_preview_named_photo
 import cameragps.sharednew.generated.resources.wifi_remote_skip_no_jpg
 import cameragps.sharednew.generated.resources.r_batch_download_ask
 import cameragps.sharednew.generated.resources.r_skip_no_raw
@@ -126,7 +131,6 @@ import com.sasch.cameragps.sharednew.remote.wifi.formatBadge
 import com.sasch.cameragps.sharednew.remote.wifi.captureDownloadSize
 import com.sasch.cameragps.sharednew.remote.wifi.isMissingFormat
 import com.sasch.cameragps.sharednew.remote.wifi.formatByteSize
-import com.sasch.cameragps.sharednew.remote.wifi.groupCameraPhotos
 import com.sasch.cameragps.sharednew.remote.wifi.shouldShowBatchSummary
 import com.sasch.cameragps.sharednew.remote.wifi.thumbnailWindow
 import com.sasch.cameragps.sharednew.remote.wifi.WifiCameraCapture
@@ -149,7 +153,6 @@ import com.sasch.cameragps.sharednew.ui.theme.AlphaType
 import com.sasch.cameragps.sharednew.ui.theme.GlassLevel
 import cameragps.sharednew.generated.resources.wifi_remote_back_busy
 import cameragps.sharednew.generated.resources.wifi_remote_batch_retry_failed
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
@@ -170,10 +173,14 @@ internal fun WifiPhotoBrowser(
     val thumbnails by controller.thumbnails.collectAsState()
     val coverThumbnails by controller.dateCoverThumbnails.collectAsState()
     val thumbnailsLoading by controller.thumbnailsLoading.collectAsState()
-    val allCaptures = remember(browser.photos) { groupCameraPhotos(browser.photos) }
-    val captures = remember(allCaptures, gridOptions.onlyUnsaved, browser.savedDownloads) {
-        filterGridCaptures(allCaptures, gridOptions.onlyUnsaved, browser.savedDownloads)
+    val pageIndex = viewModel.captureIndex(browser)
+    val savedFilter = browser.savedDownloads.takeIf { gridOptions.onlyUnsaved }
+    val visibleIndex = remember(pageIndex, savedFilter) {
+        if (savedFilter == null) pageIndex else CaptureIndex(
+            pageIndex.page, pageIndex.photos, filterGridCaptures(pageIndex.captures, true, savedFilter), savedFilter,
+        )
     }
+    val captures = visibleIndex.captures
     LaunchedEffect(gridOptions.onlyUnsaved, browser.savedDownloads) {
         if (gridOptions.onlyUnsaved) {
             viewModel.pruneHiddenSelection(onlyUnsaved = true, saved = browser.savedDownloads)
@@ -181,10 +188,12 @@ internal fun WifiPhotoBrowser(
     }
     val transfer = state.imageTransfer
     val busy = browser.loading || transfer.busy
-    val selectedIds = viewModel.selectedPhotoIds
+    val selection = viewModel.selectedPhotos
+    val selectedIds = selection.keys
     val selecting = selectedIds.isNotEmpty()
     val gridSize = gridOptions.gridSize
     val gridState = rememberLazyGridState()
+    val dateGridState = key(identifier, browser.browserGeneration) { rememberLazyGridState() }
     // A different day (or the legacy flat list) starts at the top; returning from the viewer keeps
     // the scroll position because the day key does not change.
     var gridDay by rememberSaveable { mutableStateOf(browser.dateKey) }
@@ -199,7 +208,7 @@ internal fun WifiPhotoBrowser(
     val showGrid = !datesScreen && !browser.failed && captures.isNotEmpty()
     // Long-press-and-drag range selection. The pointer handler is keyed on the day, never on the
     // selection, and reads the live day through rememberUpdatedState.
-    val latestCaptures by rememberUpdatedState(captures)
+    val latestIndex by rememberUpdatedState(visibleIndex)
     val density = LocalDensity.current
     val haptics = LocalHapticFeedback.current
     val actionPx = with(density) { TileActionSize.toPx() }
@@ -219,20 +228,22 @@ internal fun WifiPhotoBrowser(
         val session = drag.session ?: return false
         val hit = hitTestTile(visibleTiles(), drag.x, drag.y, 0f)
         if (hit != null) drag.end = hit.captureIndex
-        return viewModel.updateRangeSelection(session, drag.end, latestCaptures.map { it.id })
+        return viewModel.updateRangeSelection(session, drag.end, latestIndex)
     }
     // Resting at the top/bottom edge scrolls the day slowly; a range never crosses into another day.
     LaunchedEffect(dragActive) {
         if (!dragActive) return@LaunchedEffect
         val edge = with(density) { 56.dp.toPx() }
         val maxStep = with(density) { 8.dp.toPx() }
+        var previousFrame = withFrameNanos { it }
         while (true) {
-            delay(16)
-            val step = autoScrollStep(drag.y, gridState.layoutInfo.viewportSize.height.toFloat(), edge, maxStep)
-            if (step != 0f) {
-                gridState.scrollBy(step)
-                dragUpdate()
-            }
+            val frame = withFrameNanos { it }
+            val scale = ((frame - previousFrame) / 16_666_667f).coerceIn(0f, 2f)
+            previousFrame = frame
+            val session = drag.session ?: break
+            if (!viewModel.updateRangeSelection(session, drag.end, latestIndex)) break
+            val step = autoScrollStep(drag.y, gridState.layoutInfo.viewportSize.height.toFloat(), edge, maxStep) * scale
+            if (step != 0f && gridState.scrollBy(step) != 0f && !dragUpdate()) break
         }
     }
     val actionsEnabled = !busy && !dragActive
@@ -258,7 +269,9 @@ internal fun WifiPhotoBrowser(
     // JPG-only fetches the JPGs, RAW-only the RAWs (captures without one are skipped and counted),
     // JPG+RAW everything. "Ask each time" plans JPG+RAW for the button (is there anything at all?) and
     // lets the chooser plan each format.
-    val plan = viewModel.batchPlan(policy ?: WifiFormatPolicy.Original, state)
+    val plan = remember(selection, policy, browser.savedDownloads) {
+        viewModel.batchPlan(policy ?: WifiFormatPolicy.Original, state)
+    }
     var askingBatchFormat by remember { mutableStateOf(false) }
     val summary = viewModel.batchSummary
     // Completion is latched in the ViewModel (noteBatchCompletion), so a preview round-trip — which
@@ -293,7 +306,7 @@ internal fun WifiPhotoBrowser(
             }
             if (dateKey == null) {
                 WifiPhotoDateList(
-                    browser, enabled = !busy,
+                    browser, gridState = dateGridState, enabled = !busy,
                     onOpen = viewModel::openDate,
                     onRetry = { controller.browseDates(identifier) },
                     modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -307,7 +320,7 @@ internal fun WifiPhotoBrowser(
                     ),
                 ) {
                     if (browser.failed || !browser.loading) {
-                        val allSaved = !browser.failed && gridOptions.onlyUnsaved && allCaptures.isNotEmpty()
+                        val allSaved = !browser.failed && gridOptions.onlyUnsaved && pageIndex.captures.isNotEmpty()
                         PhotoBrowserMessage(
                             message = stringResource(
                                 when {
@@ -347,11 +360,13 @@ internal fun WifiPhotoBrowser(
                                 // The checkbox / magnifier corners stay independent actions.
                                 if (hit == null || hit.zone != TileZone.Body) return@awaitEachGesture
                                 val pressed = awaitLongPressOrCancellation(down.id) ?: return@awaitEachGesture
-                                val visibleIds = latestCaptures.map { it.id }
-                                val anchorId = visibleIds.getOrNull(hit.captureIndex) ?: return@awaitEachGesture
-                                val session = viewModel.beginRangeSelection(anchorId, visibleIds) ?: return@awaitEachGesture
+                                val index = latestIndex
+                                val anchor = hitTestTile(visibleTiles(), pressed.position.x, pressed.position.y, actionPx)
+                                if (anchor == null || anchor.zone != TileZone.Body) return@awaitEachGesture
+                                val anchorId = index.captures.getOrNull(anchor.captureIndex)?.id ?: return@awaitEachGesture
+                                val session = viewModel.beginRangeSelection(anchorId, index) ?: return@awaitEachGesture
                                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                drag.start(session, hit.captureIndex, pressed.position.x, pressed.position.y)
+                                drag.start(session, session.anchorIndex, pressed.position.x, pressed.position.y)
                                 dragActive = true
                                 pressed.consume()
                                 try {
@@ -372,7 +387,7 @@ internal fun WifiPhotoBrowser(
                                 } finally {
                                     drag.clear()
                                     dragActive = false
-                                    viewModel.endRangeSelection()
+                                    viewModel.endRangeSelection(session)
                                 }
                             }
                         } else Modifier
@@ -392,7 +407,6 @@ internal fun WifiPhotoBrowser(
                             spinner = tileSpinnerVisible(browser.loading, thumbnailsLoading, transfer.busy),
                             isSelected = capture.id in selectedIds,
                             selecting = selecting,
-                            busy = busy,
                             actionsEnabled = actionsEnabled,
                             options = gridOptions,
                             policy = policy,
@@ -540,7 +554,9 @@ internal fun WifiPhotoBrowser(
     val askOpen = askingBatchFormat && policy == null && selecting && !busy && !transfer.busy && plan.files.isNotEmpty()
     if (askOpen) {
         WifiFormatChooserDialog(
-            options = batchChooserOptions(viewModel.batchChoices(state)),
+            options = batchChooserOptions(remember(selection, browser.savedDownloads) {
+                viewModel.batchChoices(state)
+            }),
             onConfirm = { chosen ->
                 askingBatchFormat = false
                 viewModel.requestBatchDownload(chosen, state, onDownload)
@@ -567,7 +583,6 @@ private fun PhotoGridTile(
     spinner: Boolean,
     isSelected: Boolean,
     selecting: Boolean,
-    busy: Boolean,
     actionsEnabled: Boolean,
     options: WifiGridOptions,
     /** Null = "ask each time": no size (nothing is assumed), only the saved / over-limit marks. */
@@ -588,22 +603,22 @@ private fun PhotoGridTile(
     ) {
         // The clickable layer is a sibling of the preview button below, so the magnifier is its own
         // accessibility node and never toggles selection.
+        val tileRole = if (selecting) Role.Checkbox else Role.Button
+        val tileClick = if (actionsEnabled) Modifier.clickable(role = tileRole) {
+            if (selecting) viewModel.togglePhotoSelection(capture.id)
+            else viewModel.openPhoto(capture.id)
+        } else Modifier.semantics {
+            role = tileRole
+            disabled()
+        }
         Box(
-            Modifier.fillMaxSize().clickable(
-                enabled = !selecting || !busy,
-                role = if (selecting) Role.Checkbox else Role.Button,
-                onClick = {
-                    if (selecting) viewModel.togglePhotoSelection(capture.id)
-                    else viewModel.openPhoto(capture.id)
-                },
-            ).semantics {
+            Modifier.fillMaxSize().then(tileClick).semantics {
                 contentDescription = capture.name
                 if (selecting) selected = isSelected
                 // Accessibility long-click only: the pointer long press (and the drag after it) has
                 // exactly one owner, the grid-level gesture, so a press can never toggle twice.
-                onLongClick(label = toggleLabel) {
-                    if (!busy) viewModel.togglePhotoSelection(capture.id)
-                    true
+                if (actionsEnabled) onLongClick(label = toggleLabel) {
+                    viewModel.tryTogglePhotoSelection(capture.id)
                 }
             },
         ) {
@@ -676,7 +691,7 @@ private fun PhotoGridTile(
         val checkboxCorner = tileCorner(TileElement.Checkbox).alignment
         GlassTileAction(
             onClick = { viewModel.togglePhotoSelection(capture.id) },
-            contentDescription = toggleLabel,
+            contentDescription = stringResource(Res.string.wifi_remote_selection_named_photo, capture.name),
             modifier = Modifier.align(checkboxCorner),
             touchTarget = TileActionSize,
             enabled = actionsEnabled,
@@ -685,7 +700,7 @@ private fun PhotoGridTile(
             contentAlignment = checkboxCorner,
             contentPadding = inset,
         ) { GlassCheckbox(isSelected, onCheckedChange = null, onPhoto = true) }
-        val previewLabel = stringResource(Res.string.wifi_remote_preview_photo)
+        val previewLabel = stringResource(Res.string.wifi_remote_preview_named_photo, capture.name)
         val previewCorner = tileCorner(TileElement.Preview).alignment
         GlassTileAction(
             icon = painterResource(Res.drawable.search_24px),
@@ -793,7 +808,7 @@ private fun PhotoTransferStatus(transfer: WifiImageTransferState) {
             StatusText(stringResource(Res.string.wifi_remote_transfer_progress, transfer.filename), statusColor)
             GlassProgressLinear(
                 Modifier.fillMaxWidth(),
-                progress = if (transfer.totalBytes > 0) transfer.bytesReceived.toFloat() / transfer.totalBytes else 0f,
+                progress = viewerTransferFraction(transfer),
             )
         }
         WifiImageTransferStatus.Converting -> {

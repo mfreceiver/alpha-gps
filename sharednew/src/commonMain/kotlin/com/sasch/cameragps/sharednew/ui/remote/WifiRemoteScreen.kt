@@ -128,8 +128,8 @@ class WifiRemoteViewModel(val identifier: String, val controller: WifiRemoteCont
         // Opening the viewer while a catalog load or download is in flight would clear the
         // transfer result and, with it, the pending batch summary line. Refuse instead.
         if (state.photoBrowser.loading || state.imageTransfer.busy) return
-        val index = groupCameraPhotos(state.photoBrowser.photos).indexOfFirst { it.id == captureId }
-        if (index >= 0) {
+        val index = captureIndex(state.photoBrowser).indexById[captureId]
+        if (index != null) {
             noteBatchCompletion()
             controller.clearPhotoTransferResult(identifier)
             viewedPhotoIndex = index
@@ -150,7 +150,7 @@ class WifiRemoteViewModel(val identifier: String, val controller: WifiRemoteCont
         val browser = state.photoBrowser
         if (!browser.open) return
         noteBatchCompletion()
-        val captures = groupCameraPhotos(browser.photos)
+        val captures = captureIndex(browser).captures
         if (index in captures.indices) {
             if (viewedPhotoIndex != index) controller.clearPhotoTransferResult(identifier)
             viewedPhotoIndex = index
@@ -168,7 +168,7 @@ class WifiRemoteViewModel(val identifier: String, val controller: WifiRemoteCont
         val browser = controller.sessions.value[identifier.uppercase()]?.wifiRemote?.photoBrowser
             ?: return emptyList()
         if (!browser.open) return emptyList()
-        return groupCameraPhotos(browser.photos)
+        return captureIndex(browser).captures
     }
 
     /** The capture the viewer shows, or null when it is closed. */
@@ -242,22 +242,41 @@ class WifiRemoteViewModel(val identifier: String, val controller: WifiRemoteCont
     private var liveSelectionSession: RangeSelectionSession? = null
 
     fun togglePhotoSelection(captureId: String) {
-        val state = controller.sessions.value[identifier.uppercase()]?.wifiRemote ?: return
-        if (!state.photoBrowser.open || state.photoBrowser.loading || state.imageTransfer.busy) return
+        tryTogglePhotoSelection(captureId)
+    }
+
+    internal fun tryTogglePhotoSelection(captureId: String): Boolean {
+        val state = controller.sessions.value[identifier.uppercase()]?.wifiRemote ?: return false
+        if (!state.photoBrowser.open || state.photoBrowser.failed || state.photoBrowser.loading || state.imageTransfer.busy) return false
+        // Only captures on the current page can be toggled. The selection itself survives day changes.
+        val index = captureIndex(state.photoBrowser)
+        val capture = index.indexById[captureId]?.let(index.captures::get) ?: return false
         // A manual toggle ends any running drag's authority over the selection.
         selectionGestureToken++
         liveSelectionSession = null
-        // Only captures visible on the current page can be (de)selected, but the selection
-        // itself survives paging and is only cleared explicitly or on catalog changes.
-        val capture = groupCameraPhotos(state.photoBrowser.photos).firstOrNull { it.id == captureId }
-            ?: return
         recordBatchSummary(null)
         selectedPhotos = if (captureId in selectedPhotos) selectedPhotos - captureId
         else selectedPhotos + (captureId to capture)
+        return true
     }
 
     private fun WifiPhotoBrowserState.identity() =
         PageIdentity(browserGeneration, dateKey, pageRevision)
+
+    private var indexedPage: CaptureIndex? = null
+
+    internal fun captureIndex(browser: WifiPhotoBrowserState): CaptureIndex {
+        val page = browser.identity()
+        indexedPage?.let { if (it.page == page && it.photos === browser.photos) return it }
+        return CaptureIndex(page, browser.photos, groupCameraPhotos(browser.photos)).also {
+            indexedPage = it
+        }
+    }
+
+    private fun CaptureIndex.matches(browser: WifiPhotoBrowserState): Boolean =
+        page.generation == browser.browserGeneration && page.dateKey == browser.dateKey &&
+                page.revision == browser.pageRevision && photos === browser.photos &&
+                (savedFilter == null || savedFilter == browser.savedDownloads)
 
     /**
      * Starts a long-press-and-drag selection at the capture [anchorId] of the current page and applies
@@ -267,22 +286,21 @@ class WifiRemoteViewModel(val identifier: String, val controller: WifiRemoteCont
      */
     internal fun beginRangeSelection(
         anchorId: String,
-        visibleCaptureIds: List<String>? = null,
+        visibleIndex: CaptureIndex? = null,
     ): RangeSelectionSession? {
         val state = controller.sessions.value[identifier.uppercase()]?.wifiRemote ?: return null
         val browser = state.photoBrowser
-        if (!browser.open || browser.loading || state.imageTransfer.busy || viewedPhotoIndex != null) return null
-        val captures = visibleCaptures(browser, visibleCaptureIds)
-        val anchor = captures.indexOfFirst { it.id == anchorId }
-        if (anchor < 0) return null
+        if (!browser.open || browser.failed || browser.loading || state.imageTransfer.busy || viewedPhotoIndex != null) return null
+        val index = visibleIndex ?: captureIndex(browser)
+        if (!index.matches(browser)) return null
+        val anchor = index.indexById[anchorId] ?: return null
         // Beginning a new gesture retires any older one: overlapping long-presses leave only the
         // newest session with authority over the selection, and the retired gesture's applied
         // anchor is rolled back to its initial selection first.
         liveSelectionSession?.let { retired -> selectedPhotos = retired.initial }
         val token = ++selectionGestureToken
         val session = RangeSelectionSession(
-            page = browser.identity(),
-            pageIds = captures.map { it.id },
+            index = index,
             anchorIndex = anchor,
             select = anchorId !in selectedPhotos,
             initial = selectedPhotos,
@@ -290,7 +308,7 @@ class WifiRemoteViewModel(val identifier: String, val controller: WifiRemoteCont
         )
         liveSelectionSession = session
         recordBatchSummary(null)
-        selectedPhotos = rangeSelectionResult(session.initial, captures, anchor, anchor, session.select)
+        selectedPhotos = rangeSelectionResult(session.initial, index.captures, anchor, anchor, session.select)
         return session
     }
 
@@ -304,32 +322,25 @@ class WifiRemoteViewModel(val identifier: String, val controller: WifiRemoteCont
     internal fun updateRangeSelection(
         session: RangeSelectionSession,
         endIndex: Int,
-        visibleCaptureIds: List<String>? = null,
+        visibleIndex: CaptureIndex? = null,
     ): Boolean {
         if (session.token != selectionGestureToken) return false
         val state = controller.sessions.value[identifier.uppercase()]?.wifiRemote ?: return false
         val browser = state.photoBrowser
-        if (!browser.open || browser.loading || state.imageTransfer.busy || viewedPhotoIndex != null) return false
-        if (browser.identity() != session.page) return false
-        val captures = visibleCaptures(browser, visibleCaptureIds)
-        if (captures.map { it.id } != session.pageIds || endIndex !in captures.indices) return false
-        val result = rangeSelectionResult(session.initial, captures, session.anchorIndex, endIndex, session.select)
-        if (result != selectedPhotos) selectedPhotos = result
+        if (!browser.open || browser.failed || browser.loading || state.imageTransfer.busy || viewedPhotoIndex != null) return false
+        if (visibleIndex != null && visibleIndex !== session.index) return false
+        if (!session.index.matches(browser)) return false
+        val captures = session.index.captures
+        if (endIndex !in captures.indices) return false
+        if (endIndex == session.endIndex) return true
+        session.endIndex = endIndex
+        selectedPhotos = rangeSelectionResult(session.initial, captures, session.anchorIndex, endIndex, session.select)
         return true
     }
 
-    private fun visibleCaptures(
-        browser: com.sasch.cameragps.sharednew.remote.wifi.WifiPhotoBrowserState,
-        visibleCaptureIds: List<String>?,
-    ) = if (visibleCaptureIds == null) {
-        groupCameraPhotos(browser.photos)
-    } else {
-        val byId = groupCameraPhotos(browser.photos).associateBy { it.id }
-        visibleCaptureIds.mapNotNull { byId[it] }
-    }
-
     /** The drag ended (finger lifted or the gesture was cancelled): it loses its token for good. */
-    internal fun endRangeSelection() {
+    internal fun endRangeSelection(session: RangeSelectionSession? = liveSelectionSession) {
+        if (session !== liveSelectionSession) return
         selectionGestureToken++
         liveSelectionSession = null
     }
@@ -792,7 +803,7 @@ fun WifiRemoteScreen(viewModel: WifiRemoteViewModel, onConnect: (String) -> Unit
                 },
             ) { padding ->
                 Box(Modifier.fillMaxSize().padding(padding)) {
-                    browserStateHolder.SaveableStateProvider("photos") {
+                    browserStateHolder.SaveableStateProvider("photos-${viewModel.identifier}") {
                         WifiPhotoBrowser(
                             state, viewModel, onDownloadPhotos, downloadFormat, gridOptions,
                             onGridOptionsChange = onGridOptionsChange,

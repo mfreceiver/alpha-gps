@@ -28,6 +28,8 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.state.ToggleableState
@@ -263,15 +265,15 @@ fun GlassTileAction(
     Box(
         modifier
             .size(touchTarget.coerceAtLeast(AlphaDimens.minDenseTouchTarget))
-            .clickable(
-                enabled = enabled,
+            .then(if (enabled) Modifier.clickable(
                 role = role,
-                onClickLabel = null,
                 interactionSource = null,
                 indication = ripple(bounded = false, radius = 20.dp),
                 onClick = onClick,
-            )
+            ) else Modifier)
             .semantics {
+                this.role = role
+                if (!enabled) disabled()
                 this.contentDescription = contentDescription
                 if (selected != null) this.selected = selected
             }

@@ -385,7 +385,8 @@
     <string name="wifi_remote_batch_summary">已下载 %1$d 个，跳过 %2$d 个（%3$s）</string>
     <string name="wifi_remote_batch_summary_no_skip">已下载 %1$d 个</string>
     <string name="wifi_remote_batch_skip_hint">将跳过 %1$d 个（%2$s）</string>
-    <string name="wifi_remote_preview_photo">预览</string>
+    <string name="wifi_remote_selection_named_photo">选择 %1$s</string>
+    <string name="wifi_remote_preview_named_photo">预览 %1$s</string>
     <string name="wifi_remote_viewer_select">选中此照片</string>
     <string name="wifi_remote_viewer_deselect">取消选中此照片</string>
     <string name="wifi_remote_viewer_previous_photo">上一张</string>
@@ -539,6 +540,13 @@
     <string name="m7_viewer_download_busy">下载占用中</string>
     <string name="m7_viewer_download_too_large">超出大小上限</string>
     <string name="m7_viewer_download_format">下载 %1$s</string>
+    <string name="m7_viewer_zoom_in">放大</string>
+    <string name="m7_viewer_zoom_reset">恢复原大</string>
+    <string name="m7_viewer_pan_left">向左平移</string>
+    <string name="m7_viewer_pan_right">向右平移</string>
+    <string name="m7_viewer_pan_up">向上平移</string>
+    <string name="m7_viewer_pan_down">向下平移</string>
+    <string name="m7_viewer_downloading_unknown">正在下载…</string>
     <string name="m7_viewer_downloading">正在下载 %1$s</string>
     <string name="m7_viewer_other_transfer">另一项下载正在进行。</string>
     <string name="m7_viewer_selected_count">已选 %1$d 张</string>
