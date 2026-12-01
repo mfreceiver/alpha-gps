@@ -13,50 +13,63 @@ import androidx.annotation.RequiresApi
 import androidx.core.app.ActivityCompat
 import androidx.core.content.getSystemService
 import com.saschl.cameragps.AppServices
-import com.saschl.cameragps.service.coordinator.isConnectAllowed
+import com.saschl.cameragps.CameraGpsApplication
+import com.saschl.cameragps.service.coordinator.PresenceStartRequests
 import com.saschl.cameragps.utils.PreferencesManager
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.withContext
 import timber.log.Timber
-import java.util.Locale
 
 
 class CameraDeviceCompanionService : CompanionDeviceService() {
 
-    private companion object {
-        const val ENABLED_LOOKUP_TIMEOUT_MS = 1_500L
-    }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private val presenceStarts = PresenceStartRequests(
+        scope = scope,
+        findEnabled = { address ->
+            (application as CameraGpsApplication).preferencesLoaded.join()
+            withContext(Dispatchers.IO) {
+                AppServices.from(this@CameraDeviceCompanionService).deviceDao.findDeviceEnabled(address)
+            }
+        },
+        onLookupFailure = { Timber.w(it, "Could not read the camera's presence setting") },
+    )
 
-    private fun startLocationSenderService(address: String?) {
-        if (PreferencesManager.isAppEnabled(this)) {
+    @SuppressLint("MissingPermission")
+    private fun requestLocationSenderStart(address: String?, associationId: Int? = null) {
+        val normalized = address?.uppercase()
+        val key = associationId ?: checkNotNull(normalized)
+        presenceStarts.appeared(key, normalized) {
+            (application as CameraGpsApplication).preferencesLoaded.join()
+            if (!PreferencesManager.isAppEnabled(this) || missingPermissions()) return@appeared
             if (!LocationSenderService.hasLocationPermission(this)) {
-                Timber.e("Location permission missing, not starting LocationSenderService for $address")
-                return
+                Timber.w("Location permission missing, not starting LocationSenderService for $address")
+                return@appeared
             }
 
-            // A camera the user manually disconnected stays disconnected: do not even start the
-            // service for it. Unknown rows and a slow/failed read fail open — the service
-            // re-reads the flag before it connects anything.
-            val enabled = address?.let {
-                runCatching {
-                    runBlocking(Dispatchers.IO) {
-                        withTimeoutOrNull(ENABLED_LOOKUP_TIMEOUT_MS) {
-                            AppServices.from(this@CameraDeviceCompanionService).deviceDao.findDeviceEnabled(it)
-                        }
+            val manager = getSystemService<CompanionDeviceManager>() ?: return@appeared
+            val intent = Intent(this, LocationSenderService::class.java).putExtra("address", normalized)
+            try {
+                // A removed or replaced association no longer owns this appearance.
+                @Suppress("DEPRECATION")
+                val stillAssociated = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    manager.myAssociations.any {
+                        it.id == associationId && it.deviceMacAddress?.toString()?.uppercase() == normalized
                     }
-                }.getOrNull()
+                } else {
+                    manager.associations.any { it.equals(normalized, ignoreCase = true) }
+                }
+                if (!stillAssociated) return@appeared
+                Timber.i("Starting LocationSenderService for address: $address")
+                startForegroundService(intent)
+            } catch (e: IllegalStateException) {
+                Timber.w(e, "Could not start LocationSenderService for $address after presence lookup")
+            } catch (e: SecurityException) {
+                Timber.w(e, "Permission changed while starting LocationSenderService for $address")
             }
-            if (!isConnectAllowed(enabled)) {
-                Timber.i("Device $address is disabled by the user; ignoring presence")
-                return
-            }
-
-            val serviceIntent = Intent(this, LocationSenderService::class.java)
-            serviceIntent.putExtra("address", address?.uppercase(Locale.getDefault()))
-            Timber.i("Starting LocationSenderService for address: $address")
-
-            startForegroundService(serviceIntent)
         }
     }
 
@@ -76,7 +89,7 @@ class CameraDeviceCompanionService : CompanionDeviceService() {
         }
         Timber.i("Device appeared oldest API: $address")
 
-        startLocationSenderService(address)
+        requestLocationSenderStart(address)
     }
 
     @Deprecated("Deprecated in Java")
@@ -89,7 +102,7 @@ class CameraDeviceCompanionService : CompanionDeviceService() {
 
             val address = associationInfo.deviceMacAddress?.toString() ?: return
 
-            startLocationSenderService(address)
+            requestLocationSenderStart(address, associationInfo.id)
         }
     }
 
@@ -101,6 +114,10 @@ class CameraDeviceCompanionService : CompanionDeviceService() {
         Timber.i(
             "CDM presence event: ${presenceEventName(event.event)} (${event.event}), association=${event.associationId}"
         )
+
+        if (event.event == DevicePresenceEvent.EVENT_BLE_DISAPPEARED) {
+            presenceStarts.disappeared(event.associationId)
+        }
 
         // when bluetooth is not permitted, we're done
         if (missingPermissions()) {
@@ -124,7 +141,7 @@ class CameraDeviceCompanionService : CompanionDeviceService() {
         val address = associationInfo?.deviceMacAddress?.toString()
 
         if (event.event == DevicePresenceEvent.EVENT_BLE_APPEARED) {
-            startLocationSenderService(address)
+            requestLocationSenderStart(address, associationId)
         }
 
         if (event.event == DevicePresenceEvent.EVENT_BLE_DISAPPEARED) {
@@ -139,6 +156,7 @@ class CameraDeviceCompanionService : CompanionDeviceService() {
     @Deprecated("Deprecated in Java")
     override fun onDeviceDisappeared(address: String) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            presenceStarts.disappeared(address.uppercase())
             Timber.i("Device disappeared oldest API: $address")
             reportDeviceDisappeared(address)
         }
@@ -147,6 +165,7 @@ class CameraDeviceCompanionService : CompanionDeviceService() {
     @Deprecated("Deprecated in Java")
     override fun onDeviceDisappeared(associationInfo: AssociationInfo) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && Build.VERSION.SDK_INT < Build.VERSION_CODES.BAKLAVA) {
+            presenceStarts.disappeared(associationInfo.id)
             super.onDeviceDisappeared(associationInfo)
             Timber.i("Device disappeared old API: ${associationInfo.id}")
             val address = associationInfo.deviceMacAddress?.toString() ?: return
@@ -178,6 +197,11 @@ class CameraDeviceCompanionService : CompanionDeviceService() {
         Timber.i("CDM started")
     }
 
+
+    override fun onDestroy() {
+        scope.cancel()
+        super.onDestroy()
+    }
 
     override fun onUnbind(intent: Intent?): Boolean {
         Timber.i("CompanionDeviceService unbound; foreground service follows GATT connection state")
