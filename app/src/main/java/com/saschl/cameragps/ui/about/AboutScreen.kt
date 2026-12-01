@@ -78,7 +78,7 @@ fun AboutScreen(
         scrolled = scrollState.isScrolledUnderTopBar,
     ) { padding ->
         GlassSnackbarHost(snackbar)
-        SharedSettingsColumn(Modifier.fillMaxSize().padding(padding), state = scrollState) {
+        SharedSettingsColumn(Modifier.fillMaxSize(), state = scrollState, contentPadding = padding) {
             GlassCard {
                 Text(
                     text = "AlphaGPS",

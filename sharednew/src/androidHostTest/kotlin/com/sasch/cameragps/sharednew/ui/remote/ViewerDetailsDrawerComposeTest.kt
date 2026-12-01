@@ -1,5 +1,8 @@
 package com.sasch.cameragps.sharednew.ui.remote
 
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasText
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -343,5 +346,40 @@ class ViewerDetailsDrawerComposeTest : WifiLoggingTest() {
         compose.mainClock.advanceTimeBy(VIEWER_DETAILS_ENTER_MILLIS + 50L)
         compose.onNode(pane()).assertExists()
         assertTrue("reopening mid-exit keeps drawer modal and focused, never returning focus to strip", !stripFocused)
+    }
+
+    @Test
+    fun pendingExifExposesOnePoliteAnnouncementAndNoPlaceholderText() {
+        val capture = groupCameraPhotos(photos).first()
+        val drawer = ViewerDrawerState(initiallyOpen = true)
+        val parts = ViewerParts(
+            title = capture.name, capturedAt = null, position = null, selectedCount = 0,
+            info = null, capture = capture, image = null,
+            metadata = MutableStateFlow(PhotoMetadataState.Loading(capture.preview.handle, null)),
+            download = null, transfer = WifiImageTransferState(), selected = false, selectEnabled = false,
+            onBack = {}, onToggleSelected = {}, onDownload = {}, onCancel = {}, onOpenDetails = null,
+        )
+        compose.setContent {
+            CameraGpsTheme {
+                GlassBackground {
+                    ViewerBody(
+                        WindowClass.Portrait, parts, drawer, FocusRequester(),
+                        photo = { Box(it.fillMaxSize()) }, strip = {}, film = {},
+                    )
+                }
+            }
+        }
+        val live = SemanticsMatcher.keyIsDefined(SemanticsProperties.LiveRegion)
+        val reading = SemanticsMatcher.expectValue(SemanticsProperties.ContentDescription, listOf("Reading photo info…"))
+        compose.onAllNodes(live and hasAnyAncestor(pane())).assertCountEquals(1)
+        compose.onNode(reading and SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+            .assertExists()
+        val hidden = SemanticsMatcher.keyIsDefined(SemanticsProperties.HideFromAccessibility)
+        val cleared = SemanticsMatcher("cleared semantics") { it.config.isClearingSemantics }
+        val details = hasAnyAncestor(pane())
+        compose.onAllNodes(cleared and details and !reading and !hidden, useUnmergedTree = true)
+            .assertCountEquals(0)
+        compose.onAllNodes(hasText("—") and details and !hasAnyAncestor(cleared), useUnmergedTree = true)
+            .assertCountEquals(0)
     }
 }

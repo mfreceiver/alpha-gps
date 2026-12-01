@@ -40,7 +40,7 @@ fun LicensesScreen(onBackClick: () -> Unit, onOpenLicense: (String) -> Unit) {
         onBackClick = onBackClick,
         scrolled = scrollState.isScrolledUnderTopBar,
     ) { padding ->
-        SharedSettingsColumn(Modifier.fillMaxSize().padding(padding), state = scrollState) {
+        SharedSettingsColumn(Modifier.fillMaxSize(), state = scrollState, contentPadding = padding) {
             BodyText(stringResource(Res.string.m9_licenses_intro))
             LicenseCatalog.entries.forEach { entry ->
                 val purpose = entry.purpose?.let { stringResource(it) }
@@ -77,8 +77,7 @@ fun LicenseTextScreen(licenseId: String?, gplText: Boolean = false, onBackClick:
         GlassSurface(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding)
-                .padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
+                .padding(horizontal = 16.dp),
         ) {
             SelectionContainer(Modifier.fillMaxSize()) {
                 Box(
@@ -86,6 +85,8 @@ fun LicenseTextScreen(licenseId: String?, gplText: Boolean = false, onBackClick:
                         .fillMaxSize()
                         .verticalScrollbar(scrollState.scrollIndicatorState)
                         .verticalScroll(scrollState)
+                        .padding(padding)
+                        .padding(bottom = 16.dp)
                 ) {
                     val shown = text
                     Text(

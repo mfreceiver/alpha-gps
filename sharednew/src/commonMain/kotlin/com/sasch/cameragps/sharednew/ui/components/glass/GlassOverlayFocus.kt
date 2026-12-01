@@ -188,7 +188,7 @@ internal fun isDetachedFocusTarget(e: IllegalStateException): Boolean {
  * [OverlayFocusHandle] whose node is attached (checked before the call, see [OverlayFocusNode]);
  * this catches what Compose may still report for a focus target below it that detaches during the
  * same frame (its own TODO b/278765590), matched by message — re-check [DETACHED_FOCUS_TARGET] on
- * every Compose upgrade (docs/todo.md #27). Cancellation and every other failure (including other
+ * every Compose upgrade (see OverlayFocusComposeTest). Cancellation and every other failure (including other
  * [IllegalStateException]s, e.g. misuse of FocusRequester.Default) propagate.
  */
 internal fun tryFocus(request: () -> Boolean): Boolean =

@@ -6,7 +6,7 @@ import androidx.navigationevent.NavigationEventInfo
 import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
 import androidx.annotation.RequiresPermission
-import androidx.compose.material3.Scaffold
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -14,7 +14,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.graphics.Color
 import cameragps.sharednew.generated.resources.Res
 import cameragps.sharednew.generated.resources.arrow_back_24px
 import cameragps.sharednew.generated.resources.back
@@ -22,7 +21,9 @@ import cameragps.sharednew.generated.resources.device_info_title
 import cameragps.sharednew.generated.resources.info_24px
 import com.sasch.cameragps.sharednew.bluetooth.coordinator.GpsRecoveryBaseline
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassIconButton
+import com.sasch.cameragps.sharednew.ui.components.glass.GlassScrollingScaffold
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassTopBar
+import com.sasch.cameragps.sharednew.ui.components.glass.isScrolledUnderTopBar
 import com.sasch.cameragps.sharednew.ui.components.glass.LocalGlassOverlayHost
 import com.sasch.cameragps.sharednew.ui.device.DeviceConnectionStatus
 import com.sasch.cameragps.sharednew.ui.device.DeviceDetailContent
@@ -109,11 +110,12 @@ fun DeviceDetailScreen(
     var dialogRoute by rememberDeviceDialogRoute(device.address)
     val overlayHost = LocalGlassOverlayHost.current
 
-    Scaffold(
-        containerColor = Color.Transparent,
+    val scroll = rememberScrollState()
+    GlassScrollingScaffold(
         topBar = {
             GlassTopBar(
                 title = resolvedName,
+                scrolled = scroll.isScrolledUnderTopBar,
                 navigationIcon = {
                     GlassIconButton(
                         icon = painterResource(Res.drawable.arrow_back_24px),
@@ -149,6 +151,7 @@ fun DeviceDetailScreen(
             deviceId = device.address,
             deviceName = device.name,
             contentPadding = innerPadding,
+            scrollState = scroll,
             onConnectRequested = onConnectRequested?.let { request -> { request(device.address) } },
         )
     }

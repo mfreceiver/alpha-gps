@@ -2,12 +2,13 @@ package com.sasch.cameragps.sharednew.ui.logs
 
 import com.sasch.cameragps.sharednew.database.logging.RemoteDiagnostics
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -19,6 +20,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -26,6 +28,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.role
@@ -124,6 +128,8 @@ fun SharedLogViewerScreen(
     var showClearConfirm by remember { mutableStateOf(false) }
     // Copy feedback (formerly an inline notice line) is an in-page glass snackbar.
     val snackbar = rememberGlassSnackbarHostState()
+    var snackbarHeight by remember { mutableIntStateOf(0) }
+    val density = LocalDensity.current
 
     val summary by RemoteDiagnostics.latest.collectAsState()
     val copyLabel = stringResource(Res.string.m9_logs_copy)
@@ -170,7 +176,7 @@ fun SharedLogViewerScreen(
             )
         },
         overlay = {
-            GlassSnackbarHost(snackbar)
+            GlassSnackbarHost(snackbar, Modifier.onSizeChanged { snackbarHeight = it.height })
             if (showClearConfirm) {
                 CapsuleDialog(
                     onDismissRequest = { showClearConfirm = false },
@@ -195,42 +201,27 @@ fun SharedLogViewerScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .verticalScrollbar(scrollState.scrollIndicatorState)
+                .verticalScroll(scrollState)
                 .padding(paddingValues)
                 .padding(horizontal = AlphaDimens.screenMargin)
                 .padding(bottom = AlphaDimens.screenMargin),
             verticalArrangement = Arrangement.spacedBy(AlphaDimens.cardGap),
         ) {
             if (logLevel != null) LogLevelSelector(logLevel, onLogLevelChange)
-            GlassSurface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-                contentPadding = PaddingValues(0.dp),
-            ) {
-                SelectionContainer(modifier = Modifier.fillMaxSize()) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .verticalScrollbar(scrollState.scrollIndicatorState)
-                            .verticalScroll(scrollState)
-                    ) {
-                        if (logs.isEmpty()) {
-                            Text(
-                                text = stringResource(Res.string.logs_empty),
-                                style = AlphaType.Body,
-                                color = AlphaTheme.colors.textSecondary,
-                                modifier = Modifier.padding(16.dp)
-                            )
-                        } else {
-                            Text(
-                                text = logs.joinToString("\n\n"),
-                                style = AlphaType.Mono,
-                                color = AlphaTheme.colors.textSecondary,
-                                modifier = Modifier.padding(16.dp)
-                            )
-                        }
-                    }
+            GlassSurface(modifier = Modifier.fillMaxWidth()) {
+                SelectionContainer {
+                    Text(
+                        text = if (logs.isEmpty()) stringResource(Res.string.logs_empty) else logs.joinToString("\n\n"),
+                        style = if (logs.isEmpty()) AlphaType.Body else AlphaType.Mono,
+                        color = AlphaTheme.colors.textSecondary,
+                        modifier = Modifier.padding(16.dp),
+                    )
                 }
+            }
+            if (snackbar.current != null) {
+                // Extra scroll extent for the floating bar, including wrapped feedback at large fonts.
+                Spacer(Modifier.height(with(density) { snackbarHeight.toDp() } + 16.dp))
             }
         }
     }

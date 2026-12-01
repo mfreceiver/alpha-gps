@@ -1,6 +1,10 @@
 package com.sasch.cameragps.sharednew.ui.device
 
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -99,6 +103,7 @@ import com.sasch.cameragps.sharednew.ui.components.glass.GlassWarningCard
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassCard
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassProgressCircle
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassProgressSize
+import com.sasch.cameragps.sharednew.ui.components.glass.overlayFocusLevel
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassSnackbarHost
 import com.sasch.cameragps.sharednew.ui.components.glass.rememberGlassSnackbarHostState
 import com.sasch.cameragps.sharednew.ui.remote.shouldAnnounceGpsRecovery
@@ -160,6 +165,7 @@ fun DeviceDetailContent(
     onGpsRecoveryResolved: () -> Unit = {},
     onOpenTroubleshooting: ((GuideTopic) -> Unit)? = null,
     contentPadding: PaddingValues = PaddingValues(0.dp),
+    scrollState: ScrollState = rememberScrollState(),
     onConnectRequested: (() -> Unit)? = null,
 ) {
     val session by remember(deviceId, viewModel) { viewModel.observeSession(deviceId) }
@@ -296,22 +302,31 @@ fun DeviceDetailContent(
         }
     }
 
-    BoxWithConstraints(modifier.fillMaxSize().padding(contentPadding)) {
-        val windowClass = windowClassOf(maxWidth.value, maxHeight.value)
+    BoxWithConstraints(modifier.fillMaxSize()) {
+        val topInset = contentPadding.calculateTopPadding()
+        val startInset = contentPadding.calculateStartPadding(LocalLayoutDirection.current)
+        val endInset = contentPadding.calculateEndPadding(LocalLayoutDirection.current)
+        val bottomInset = contentPadding.calculateBottomPadding()
+        val windowClass = windowClassOf(
+            (maxWidth - startInset - endInset).coerceAtLeast(0.dp).value,
+            (maxHeight - topInset - bottomInset).coerceAtLeast(0.dp).value,
+        )
+        val framePadding = PaddingValues(start = startInset, end = endInset, bottom = bottomInset)
         if (windowClass == WindowClass.Landscape) {
             // C: cards on the left, the photo entry on the right (thumb reach on both sides).
             Row(
-                Modifier.fillMaxSize().padding(horizontal = AlphaDimens.screenMargin, vertical = 12.dp),
+                Modifier.fillMaxSize().padding(framePadding).padding(horizontal = AlphaDimens.screenMargin).padding(bottom = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(AlphaDimens.screenMargin),
             ) {
                 Column(
-                    Modifier.weight(1.2f).fillMaxHeight().verticalScroll(rememberScrollState()),
+                    Modifier.weight(1.2f).fillMaxHeight().overlayFocusLevel().verticalScroll(scrollState)
+                        .padding(top = topInset + 12.dp),
                     verticalArrangement = Arrangement.spacedBy(AlphaDimens.cardGap),
                 ) {
                     statusCard()
                     recoveryNotice()
                 }
-                Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.BottomCenter) {
+                Box(Modifier.weight(1f).fillMaxHeight().padding(top = topInset + 12.dp), contentAlignment = Alignment.BottomCenter) {
                     photoEntry(Modifier.fillMaxWidth())
                 }
             }
@@ -321,8 +336,9 @@ fun DeviceDetailContent(
             Column(
                 Modifier
                     .fillMaxSize()
+                    .padding(framePadding)
                     .padding(horizontal = AlphaDimens.screenMargin)
-                    .padding(top = 8.dp, bottom = 16.dp),
+                    .padding(bottom = 16.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(AlphaDimens.cardGap),
             ) {
@@ -331,7 +347,9 @@ fun DeviceDetailContent(
                         .weight(1f)
                         .widthIn(max = maxContentWidth)
                         .fillMaxWidth()
-                        .verticalScroll(rememberScrollState()),
+                        .overlayFocusLevel()
+                        .verticalScroll(scrollState)
+                        .padding(top = topInset + 8.dp),
                     verticalArrangement = Arrangement.spacedBy(AlphaDimens.cardGap),
                 ) {
                     statusCard()

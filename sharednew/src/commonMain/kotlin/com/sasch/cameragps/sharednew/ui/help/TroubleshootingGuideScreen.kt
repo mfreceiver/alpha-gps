@@ -1,5 +1,8 @@
 package com.sasch.cameragps.sharednew.ui.help
 
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -245,14 +248,17 @@ fun TroubleshootingGuideContent(
         highlighted = null
     }
 
-    ScreenContent(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+    ScreenContent(modifier = Modifier.fillMaxSize()) {
         ScrollbarLazyColumn(
             modifier = Modifier.fillMaxSize(),
             state = listState,
             verticalArrangement = Arrangement.spacedBy(AlphaDimens.cardGap),
             scrollbarGutter = 0.dp,
             contentPadding = PaddingValues(
-                start = AlphaDimens.screenMargin, end = AlphaDimens.screenMargin, top = 8.dp, bottom = 32.dp,
+                start = AlphaDimens.screenMargin + innerPadding.calculateStartPadding(LocalLayoutDirection.current),
+                end = AlphaDimens.screenMargin + innerPadding.calculateEndPadding(LocalLayoutDirection.current),
+                top = 8.dp + innerPadding.calculateTopPadding(),
+                bottom = 32.dp + innerPadding.calculateBottomPadding(),
             ),
         ) {
             item {

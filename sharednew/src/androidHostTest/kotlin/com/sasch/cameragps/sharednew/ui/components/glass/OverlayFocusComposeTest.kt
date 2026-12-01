@@ -1,5 +1,9 @@
 package com.sasch.cameragps.sharednew.ui.components.glass
 
+import androidx.compose.ui.focus.FocusRequesterModifierNode
+import androidx.compose.ui.focus.restoreFocusedChild
+import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -33,6 +37,8 @@ import com.sasch.cameragps.sharednew.ui.theme.CameraGpsTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -354,5 +360,37 @@ class OverlayFocusComposeTest {
         compose.onNodeWithText("More").assertIsFocused()
         assertEquals(FocusReturn.Anchor, lastReturn())
         assertNothingStored()
+    }
+
+    @Test
+    fun restoringThroughADetachedComposeFocusRequesterFallsBack() {
+        var present by mutableStateOf(true)
+        val requester = object : Modifier.Node(), FocusRequesterModifierNode {}
+        val element = object : ModifierNodeElement<Modifier.Node>() {
+            override fun create() = requester
+            override fun update(node: Modifier.Node) = Unit
+            override fun InspectorInfo.inspectableProperties() = Unit
+            override fun equals(other: Any?) = this === other
+            override fun hashCode() = System.identityHashCode(this)
+        }
+        show(page = {
+            if (present) Box(Modifier.then(element).size(48.dp).focusable())
+        })
+        compose.runOnIdle {
+            assertTrue(requester.isAttached)
+            present = false
+        }
+        compose.runOnIdle {
+            assertFalse(requester.isAttached)
+            // Exercise the same Compose API as OverlayFocusNode, deliberately past our
+            // attachment check so a Compose exception-message change reaches tryFocus.
+            assertThrows(IllegalStateException::class.java) { requester.restoreFocusedChild() }
+            val outcome = runCatching { tryFocus { requester.restoreFocusedChild() } }
+            val failure = outcome.exceptionOrNull()
+            if (failure != null) {
+                throw AssertionError("Recheck DETACHED_FOCUS_TARGET for the Compose upgrade", failure)
+            }
+            assertEquals(false, outcome.getOrThrow())
+        }
     }
 }

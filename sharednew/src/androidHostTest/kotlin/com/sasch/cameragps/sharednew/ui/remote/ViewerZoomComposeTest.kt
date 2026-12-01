@@ -3,6 +3,7 @@ package com.sasch.cameragps.sharednew.ui.remote
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.pager.PagerState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -24,6 +25,7 @@ import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.unit.dp
 import com.sasch.cameragps.sharednew.remote.wifi.PhotoMetadataState
 import com.sasch.cameragps.sharednew.remote.wifi.WifiCameraCapture
@@ -93,6 +95,42 @@ class ViewerZoomComposeTest {
         compose.runOnIdle { assertEquals(1f, zoom.value.scale) }
         compose.onNodeWithTag("strip").performTouchInput { swipeUp(startY = centerY, endY = centerY - 150f) }
         compose.runOnIdle { assertTrue("fit strip swipe did not open drawer", drawer.open) }
+    }
+
+    @Test
+    fun horizontalSwipeOnThePortraitPhotoStillSettlesTheNextPage() {
+        val next = WifiCameraCapture("b", listOf(capture.preview.copy(handle = 43, filename = "B.JPG", captureId = "b")))
+        val captures = listOf(capture, next)
+        val drawer = ViewerDrawerState(false)
+        val parts = ViewerParts(
+            title = capture.name, capturedAt = null, position = null, selectedCount = 0,
+            info = null, capture = capture, image = null,
+            metadata = MutableStateFlow(PhotoMetadataState.Idle),
+            download = null, transfer = WifiImageTransferState(), selected = false, selectEnabled = false,
+            onBack = {}, onToggleSelected = {}, onDownload = {}, onCancel = {}, onOpenDetails = drawer::show,
+        )
+        val bitmap = ImageBitmap(600, 300)
+        lateinit var pager: PagerState
+        compose.setContent {
+            pager = rememberPagerState { captures.size }
+            val zoom = ViewerZoomState()
+            CameraGpsTheme {
+                GlassBackground {
+                    ViewerBody(
+                        WindowClass.Portrait, parts, drawer, FocusRequester(),
+                        photo = { modifier ->
+                            ViewerPager(pager, captures, WifiRemoteState(), { bitmap }, { false }, true, zoom, modifier.testTag("photo"))
+                        },
+                        strip = {}, film = {}, zoomState = zoom,
+                    )
+                }
+            }
+        }
+        compose.onNodeWithTag("photo").performTouchInput { swipeLeft() }
+        compose.runOnIdle {
+            assertEquals(1, pager.settledPage)
+            assertFalse(drawer.open)
+        }
     }
 
     @Test

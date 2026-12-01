@@ -66,6 +66,7 @@ import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleRole
 import com.sasch.cameragps.sharednew.ui.components.glass.DialogAction
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassBackground
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassIconButton
+import com.sasch.cameragps.sharednew.ui.components.glass.GlassScrollingScaffold
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassTopBar
 import com.sasch.cameragps.sharednew.ui.components.glass.isScrolledUnderTopBar
 import com.sasch.cameragps.sharednew.ui.theme.AlphaTheme
@@ -875,8 +876,7 @@ private fun WifiConnectionControls(
         WifiShutdownStatus.Unconfirmed -> Res.string.wifi_remote_shutdown_unconfirmed
         WifiShutdownStatus.NotRequested -> null
     }
-    Scaffold(
-        containerColor = Color.Transparent,
+    GlassScrollingScaffold(
         topBar = {
             GlassTopBar(
                 title = stringResource(Res.string.wifi_remote_title),
@@ -906,7 +906,8 @@ private fun WifiConnectionControls(
             onContinueManualJoin = { controller.continueManualConnection(id) },
             onDisconnect = { controller.disconnect(id) },
             networkPermissionMessage = networkPermissionMessage,
-            modifier = Modifier.fillMaxSize().padding(padding),
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = padding,
             scrollState = scroll,
             notice = if (otherCamera) stringResource(Res.string.wifi_remote_other_camera) else null,
             connectionBlocked = otherCamera,
