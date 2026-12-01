@@ -77,15 +77,24 @@ class ThumbnailBatchingTest {
     }
 
     @Test
-    fun evictionDropsTheOldestOutsideTheDemandOnlyBeyondTheLimit() {
-        val cache = linkedMapOf<Long, Unit>().apply { (1L..5L).forEach { put(it, Unit) } }
-        assertEquals(emptyList(), thumbnailsToEvict(cache, emptySet(), limit = 5), "within the limit")
-        assertEquals(listOf(1L, 2L), thumbnailsToEvict(cache, emptySet(), limit = 3))
-        assertEquals(listOf(2L, 4L), thumbnailsToEvict(cache, setOf(1L, 3L), limit = 3), "demand is kept")
-        assertEquals(
-            listOf(5L), thumbnailsToEvict(cache, setOf(1L, 2L, 3L, 4L), limit = 1),
-            "never more than what is outside the demand"
+    fun coversAndGridShareBytesAndVisibleEntriesOutrankPrefetch() {
+        val grid = mapOf(1L to 3L, 2L to 4L, 3L to 3L)
+        val covers = mapOf(7L to 2L, 8L to 2L)
+        val (keptGrid, keptCovers) = cacheThumbnail(
+            grid, covers, 4L, 5L, setOf(2L, 4L), setOf(3L), { it }, limit = 10L,
         )
-        assertEquals(300, THUMBNAIL_CACHE_LIMIT)
+        assertEquals(mapOf(2L to 4L, 4L to 5L), keptGrid)
+        assertTrue(keptCovers.isEmpty())
+    }
+
+    @Test
+    fun oversizedBitmapDoesNotEmptyTheCacheAndVisibleDemandCannotExceedBudget() {
+        val covers = mapOf(1L to 4L)
+        assertEquals(covers to emptyMap<Long, Long>(), cacheThumbnail(
+            covers, emptyMap(), 2L, 6L, setOf(1L, 2L), emptySet(), { it }, limit = 5L,
+        ))
+        assertEquals(mapOf(2L to 5L) to emptyMap<Long, Long>(), cacheThumbnail(
+            covers, emptyMap(), 2L, 5L, setOf(1L, 2L), emptySet(), { it }, limit = 5L,
+        ))
     }
 }

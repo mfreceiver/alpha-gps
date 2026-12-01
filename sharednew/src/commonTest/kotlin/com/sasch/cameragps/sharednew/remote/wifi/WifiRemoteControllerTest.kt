@@ -3192,12 +3192,14 @@ class WifiRemoteControllerTest : WifiLoggingTest() {
 
     @Test
     fun aLongDayKeepsTheThumbnailCacheBoundedAndRefetchesEvictedTilesWhenScrolledBack() = runTest {
-        val count = THUMBNAIL_CACHE_LIMIT + 40
+        val maxItems = (THUMBNAIL_CACHE_BYTES / (640 * 640 * 4)).toInt()
+        val count = maxItems + 40
         val connection = Connection().apply {
             photos = (0 until count).map { WifiCameraPhoto(it.toLong(), "$it.JPG", 100, "image/jpeg", "", captureId = "p:$it") }
         }
         val registry = CameraSessionRegistry()
         val controller = dayController(connection, registry)
+        connection.thumbnailImage = PreviewBitmap(640, 640)
         // Scroll through the whole day one 12-tile viewport at a time.
         for (start in 0 until count step THUMBNAIL_BATCH_SIZE) {
             val visible = (start until minOf(start + THUMBNAIL_BATCH_SIZE, count)).map { "p:$it" }
@@ -3205,7 +3207,7 @@ class WifiRemoteControllerTest : WifiLoggingTest() {
             runCurrent()
         }
         assertEquals(count, connection.thumbnailRequests.size, "every tile was fetched once, serially")
-        assertEquals(THUMBNAIL_CACHE_LIMIT, controller.thumbnails.value.size, "the cache stays bounded")
+        assertEquals(maxItems, controller.thumbnails.value.size, "the cache stays bounded")
         assertFalse(0L in controller.thumbnails.value, "the oldest tiles were dropped")
         assertTrue((count - 1).toLong() in controller.thumbnails.value, "the current viewport is kept")
         // Scrolling back asks for the dropped tile again instead of leaving a dead placeholder.
@@ -3980,6 +3982,47 @@ class WifiRemoteControllerTest : WifiLoggingTest() {
         assertEquals(listOf(cover1, cover2), connection.thumbnailRequests)
         assertEquals(setOf(cover1, cover2), controller.dateCoverThumbnails.value.keys)
         controller.closeAndJoin()
+    }
+
+    @Test
+    fun coveredDaysCanBeRefetchedAfterEvictionAndFailuresStaySettled() = runTest {
+        val connection = Connection().apply {
+            photos = (1L..25L).map { handle ->
+                val date = "202611${handle.toString().padStart(2, '0')}T100000"
+                WifiCameraPhoto(handle, "$handle.JPG", 100, "image/jpeg", date, captureId = "p:$handle")
+            }
+            thumbnailHook = { if (it == 2L) error("Unavailable") }
+        }
+        val registry = CameraSessionRegistry()
+        val controller = WifiRemoteController(backgroundScope, registry, { _, _ -> connection }, {}, {})
+        connection.thumbnailImage = PreviewBitmap(640, 640)
+        try {
+            controller.connect("camera", "127.0.0.1")
+            runCurrent()
+            controller.browseDates("camera")
+            runCurrent()
+            val generation = registry.get("camera")!!.wifiRemote.photoBrowser.browserGeneration
+            for (handle in 1L..25L) {
+                controller.requestDateCovers("camera", generation, listOf(handle))
+                runCurrent()
+            }
+            val maxItems = (THUMBNAIL_CACHE_BYTES / (640 * 640 * 4)).toInt()
+            assertEquals(maxItems, controller.dateCoverThumbnails.value.size)
+            assertFalse(1L in controller.dateCoverThumbnails.value)
+            val dateKey = registry.get("camera")!!.wifiRemote.photoBrowser.dates.first { it.coverHandle == 1L }.key
+            controller.browseDate("camera", dateKey, preferredPhotoIndex = 0)
+            runCurrent()
+            assertEquals(setOf(1L), controller.thumbnails.value.keys)
+            assertEquals(maxItems - 1, controller.dateCoverThumbnails.value.size, "grid spent the shared budget")
+            controller.showDates("camera")
+            runCurrent()
+            controller.requestDateCovers("camera", generation, listOf(1L, 2L))
+            runCurrent()
+            assertEquals(3, connection.thumbnailRequests.count { it == 1L }, "initial cover, tile, and refetched cover")
+            assertEquals(1, connection.thumbnailRequests.count { it == 2L }, "failed cover was skipped")
+        } finally {
+            controller.closeAndJoin()
+        }
     }
 
     @Test
