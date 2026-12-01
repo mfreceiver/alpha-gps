@@ -25,6 +25,27 @@ class AndroidCameraJpegDestinationTest {
     }
 
     @Test
+    fun firstUseReclaimsPreviousProcessFilesAndLaterCallsKeepLiveConversions() {
+        val cache = Files.createTempDirectory("conversion-cache-test").toFile()
+        try {
+            val conversion = cache.resolve("camera-conversion").apply { mkdir() }
+            val legacy = cache.resolve("alpha-heif-legacy.hif").apply { writeText("old") }
+            val staleSource = conversion.resolve("alpha-heif-stale.hif").apply { writeText("old") }
+            val staleJpeg = conversion.resolve("alpha-jpeg-stale.jpg").apply { writeText("old") }
+            val unrelated = cache.resolve("thumbnail.jpg").apply { writeText("keep") }
+            val unrelatedInConversion = conversion.resolve("notes.txt").apply { writeText("keep") }
+
+            assertEquals(conversion, CameraConversionCache.directory(cache))
+            for (file in listOf(legacy, staleSource, staleJpeg)) assertFalse(file.exists())
+            val live = conversion.resolve("alpha-heif-live.hif").apply { writeText("active") }
+            assertEquals(conversion, CameraConversionCache.directory(cache))
+            for (file in listOf(live, unrelated, unrelatedInConversion)) assertTrue(file.exists())
+        } finally {
+            cache.deleteRecursively()
+        }
+    }
+
+    @Test
     fun publishesOnlyConvertedBytesWithJpegMetadataAndRemovesTemporaryFiles() = runTest {
         val directory = Files.createTempDirectory("jpeg-test").toFile()
         try {

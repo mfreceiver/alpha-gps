@@ -13,7 +13,10 @@ internal class AndroidCameraImageStore(private val context: Context) : CameraIma
     override suspend fun createJpeg(info: SonyImageInfo): CameraImageDestination {
         check(canConvertHeif)
         require(info.mimeType == "image/heif")
-        return AndroidCameraJpegDestination.create(context.cacheDir, info, this, ::convertAndroidHeifToJpeg)
+        return withContext(NonCancellable) {
+            val directory = withContext(Dispatchers.IO) { CameraConversionCache.directory(context.cacheDir) }
+            AndroidCameraJpegDestination.create(directory, info, this@AndroidCameraImageStore, ::convertAndroidHeifToJpeg)
+        }
     }
 
     // Creation returns ownership even if cancelled during blocking storage I/O.

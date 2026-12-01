@@ -8,6 +8,30 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.OutputStream
 
+/** Conversion runs in the app process. The first use owns cleanup; later callers share its directory. */
+internal object CameraConversionCache {
+    private val initialized = mutableSetOf<File>()
+
+    @Synchronized
+    fun directory(cacheDir: File): File {
+        val root = cacheDir.canonicalFile
+        val directory = File(root, "camera-conversion")
+        if (root !in initialized) {
+            check(directory.mkdirs() || directory.isDirectory)
+            // Clean interrupted conversions from this directory and from versions using cacheDir.
+            for (parent in listOf(directory, root)) {
+                parent.listFiles()?.filter { file ->
+                    file.isFile && (file.name.startsWith("alpha-heif-") && file.extension == "hif" ||
+                            file.name.startsWith("alpha-jpeg-") && file.extension == "jpg")
+                }?.forEach { it.delete() }
+            }
+            initialized += root
+        }
+        check(directory.mkdirs() || directory.isDirectory)
+        return directory
+    }
+}
+
 internal class AndroidCameraJpegDestination private constructor(
     private val source: File,
     private val stream: OutputStream,
