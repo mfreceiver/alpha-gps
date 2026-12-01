@@ -7,8 +7,10 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
@@ -33,6 +35,7 @@ class SonyWifiSessionTest : WifiLoggingTest() {
         var blockOpenSession = 0
         var rejectExit = false
         var releaseCount = 0
+        var operationDelayMs = 0L
         var previewOpened = 0
         var previewClosed = 0
         val channels = mutableListOf<Peer>()
@@ -42,11 +45,18 @@ class SonyWifiSessionTest : WifiLoggingTest() {
 
         inner class Peer(val session: Int, val event: Boolean) : PtpIpPacketConnection {
             val replies = Channel<PtpIpPacket>(Channel.UNLIMITED)
-            var closed = false
+            var closeCount = 0
+            val closed get() = closeCount > 0
+            var endOfStream = false
             private var mode: Long? = null
-            override suspend fun receive() = replies.receive()
+            override suspend fun receive(): PtpIpPacket {
+                if (endOfStream) throw CameraByteStreamClosed()
+                return replies.receive()
+            }
+
             override suspend fun close() {
-                closed = true; replies.close()
+                closeCount++
+                replies.close()
             }
 
             override suspend fun send(packet: PtpIpPacket) {
@@ -62,7 +72,8 @@ class SonyWifiSessionTest : WifiLoggingTest() {
                 if (packet.type == 3) {
                     replies.send(PtpIpPacket(4, byteArrayOf())); return
                 }
-                if (packet.type != 6) return
+                if (packet.type != 6 || endOfStream) return
+                delay(operationDelayMs)
                 fun read(at: Int, size: Int) = (0 until size).fold(0L) { n, i ->
                     n or ((packet.body[at + i].toLong() and 255) shl (8 * i))
                 }
@@ -437,6 +448,60 @@ class SonyWifiSessionTest : WifiLoggingTest() {
         assertFailsWith<WifiRemoteConnectException> { camera.open(backgroundScope) }
         assertTrue(camera.channels.all { it.closed })
         assertEquals(1, camera.releaseCount)
+    }
+
+    @Test
+    fun initializationBudgetFailsExplicitlyButUserCancellationAt44SecondsStaysIdle() = runTest {
+        for (cancel in listOf(false, true)) {
+            val camera = Camera().apply { operationDelayMs = 12_000 }
+            val registry = CameraSessionRegistry()
+            val controller = WifiRemoteController(backgroundScope, registry, { _, scope -> camera.open(scope) }, {}, {})
+            try {
+                controller.connect("camera", "192.168.1.1")
+                advanceTimeBy(44_000)
+                runCurrent()
+                assertEquals(WifiRemotePhase.OpeningSession, registry.get("camera")!!.wifiRemote.phase)
+                if (cancel) controller.disconnect("camera")
+                else advanceTimeBy(1_000)
+                runCurrent()
+                val state = registry.get("camera")?.wifiRemote ?: WifiRemoteState()
+                assertEquals(if (cancel) WifiRemotePhase.Idle else WifiRemotePhase.Failed, state.phase)
+                assertEquals(if (cancel) null else WifiRemoteFailure.InitializationTimeout, state.failure)
+                assertEquals(listOf(1, 1), camera.channels.map { it.closeCount })
+                assertEquals(1, camera.releaseCount)
+            } finally {
+                controller.closeAndJoin()
+            }
+        }
+    }
+
+    @Test
+    fun commandStreamEofWithoutEventLossRetiresConnectionAndAllowsFreshSession() = runTest {
+        val camera = Camera()
+        val registry = CameraSessionRegistry()
+        val controller = WifiRemoteController(backgroundScope, registry, { _, scope -> camera.open(scope) }, {}, {})
+        try {
+            controller.connect("camera", "192.168.1.1")
+            runCurrent()
+            assertEquals(WifiRemotePhase.Ready, registry.get("camera")!!.wifiRemote.phase)
+            val (command, event) = camera.channels
+            command.endOfStream = true
+            assertFalse(event.closed)
+            controller.refreshProperties("camera")
+            runCurrent()
+            assertEquals(WifiRemotePhase.Failed, registry.get("camera")!!.wifiRemote.phase)
+            assertEquals(WifiRemoteFailure.NetworkLost, registry.get("camera")!!.wifiRemote.failure)
+            assertEquals(listOf(1, 1), camera.channels.map { it.closeCount })
+            assertEquals(1, camera.releaseCount)
+
+            controller.connect("camera", "192.168.1.1")
+            runCurrent()
+            assertEquals(WifiRemotePhase.Ready, registry.get("camera")!!.wifiRemote.phase)
+            assertEquals(4, camera.channels.size)
+        } finally {
+            controller.closeAndJoin()
+        }
+        assertEquals(2, camera.releaseCount)
     }
 
     @Test

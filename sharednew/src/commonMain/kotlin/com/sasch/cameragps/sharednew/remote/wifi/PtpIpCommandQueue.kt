@@ -7,6 +7,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 import kotlin.time.Duration.Companion.milliseconds
@@ -43,6 +45,8 @@ internal class PtpIpCommandQueue(
 
     private val log = logging()
     private val requests = Channel<Pending>(64)
+    private val _streamClosed = MutableStateFlow(false)
+    val streamClosed = _streamClosed.asStateFlow()
     private var nextTransactionId = 1
     private var active: Pending? = null
     private val worker: Job = scope.launch {
@@ -88,6 +92,10 @@ internal class PtpIpCommandQueue(
                     PtpIpTransactionResult.Uncertain
                 } catch (cancelled: CancellationException) {
                     throw cancelled
+                } catch (_: CameraByteStreamClosed) {
+                    log.w { "Wi-Fi PTP command stream closed" }
+                    _streamClosed.value = true
+                    break
                 } catch (failure: Exception) {
                     log.w { "Wi-Fi PTP command 0x${pending.code.toString(16)} failed (${failure::class.simpleName})" }
                     // Native socket exception text can contain network names or addresses.

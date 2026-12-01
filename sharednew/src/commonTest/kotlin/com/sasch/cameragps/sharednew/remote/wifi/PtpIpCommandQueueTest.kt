@@ -68,6 +68,28 @@ class PtpIpCommandQueueTest : WifiLoggingTest() {
     }
 
     @Test
+    fun byteStreamEofRetiresQueueWithoutSendingParkedCommands() = runTest {
+        val reads = Channel<ByteArray>()
+        val writes = mutableListOf<ByteArray>()
+        val transport = CameraPtpIpConnection(object : CameraByteConnection {
+            override suspend fun write(bytes: ByteArray) { writes += bytes }
+            override suspend fun read() = reads.receiveCatching().getOrNull()
+            override suspend fun close() { reads.close() }
+        })
+        val queue = PtpIpCommandQueue(transport, backgroundScope)
+        val active = async { queue.executeNoData(0x1002) }
+        val parked = async { queue.executeNoData(0x1002) }
+        runCurrent()
+        reads.close()
+        runCurrent()
+        assertTrue(queue.streamClosed.value)
+        assertEquals(PtpIpTransactionResult.Closed, active.await())
+        assertEquals(PtpIpTransactionResult.Closed, parked.await())
+        assertEquals(PtpIpTransactionResult.Closed, queue.executeNoData(0x1002))
+        assertEquals(1, writes.size)
+    }
+
+    @Test
     fun rejectsResponseFromFutureTransaction() = runTest {
         val transport = FakeTransport()
         val queue = PtpIpCommandQueue(transport, backgroundScope)

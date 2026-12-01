@@ -6,6 +6,8 @@ internal interface CameraByteConnection {
     suspend fun close()
 }
 
+internal class CameraByteStreamClosed(cause: Throwable? = null) : Exception("Camera socket stream closed", cause)
+
 internal class CameraPtpIpConnection(private val connection: CameraByteConnection) : PtpIpPacketConnection {
     private val decoder = PtpIpPacketCodec()
     private val pending = ArrayDeque<PtpIpPacket>()
@@ -14,7 +16,7 @@ internal class CameraPtpIpConnection(private val connection: CameraByteConnectio
 
     override suspend fun receive(): PtpIpPacket {
         while (pending.isEmpty()) {
-            val bytes = connection.read() ?: error("PTP/IP connection closed")
+            val bytes = connection.read() ?: throw CameraByteStreamClosed()
             pending.addAll(decoder.feed(bytes))
         }
         return pending.removeFirst()

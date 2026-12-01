@@ -24,7 +24,7 @@ import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.random.Random
 import kotlin.time.Duration.Companion.seconds
 
@@ -375,9 +375,9 @@ private class SonyWifiConnection(
             CoroutineScope(protocolScope.coroutineContext + SupervisorJob(protocolScope.coroutineContext[Job]))
         var opened: PtpIpOpenedSession? = null
         try {
-            val session = withTimeout(45.seconds) {
+            val session = withTimeoutOrNull(45.seconds) {
                 val ptp =
-                    PtpIpSessionOpener(connections, sessionScope).open(clientGuid, "Alpha GPS")
+                    PtpIpSessionOpener(connections, sessionScope).open(clientGuid, "AlphaGPS")
                         ?: throw WifiRemoteConnectException(WifiRemoteFailure.CameraUnavailable)
                 opened = ptp
                 val ready = when (val init = ptp.initializeSony(purpose)) {
@@ -405,12 +405,12 @@ private class SonyWifiConnection(
                     codes("controls", ready.extendedInfo.controlCodes)
                 })
                 Session(ptp, ready, sessionScope)
-            }
+            } ?: throw WifiRemoteConnectException(WifiRemoteFailure.InitializationTimeout)
             current = session
             lossMonitor = protocolScope.launch(start = CoroutineStart.UNDISPATCHED) {
-                session.ptp.events.isClosed.first { it }
+                val channel = session.ptp.streamLoss.first()
                 if (current === session && !closed) {
-                    report?.record("event channel closed")
+                    report?.record("$channel channel closed")
                     disconnected.value = true
                 }
             }

@@ -1393,6 +1393,9 @@ class WifiRemoteController internal constructor(
                     )
                 }
             } catch (failure: Exception) {
+                if (failure is WifiRemoteConnectException && failure.failure == WifiRemoteFailure.InitializationTimeout) {
+                    throw failure
+                }
                 // No protocol/store signal is available at this level; keep the generic cause.
                 log.w { "photo work failed: ${failure::class.simpleName}" }
                 updateReady(id) {

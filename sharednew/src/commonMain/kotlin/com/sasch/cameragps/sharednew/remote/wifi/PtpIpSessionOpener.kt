@@ -6,7 +6,10 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -30,12 +33,16 @@ internal class PtpIpOpenedSession(
 ) {
     private val sonyInitializer = SonyPtpInitializer(commands)
     val events = PtpIpEventMonitor(eventConnection, scope)
+    val streamLoss = merge(
+        events.isClosed.filter { it }.map { "event" },
+        commands.streamClosed.filter { it }.map { "command" },
+    )
     private var closing = false
     private val closed = CompletableDeferred<Unit>()
 
     init {
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            events.isClosed.first { it }
+            streamLoss.first()
             close()
         }
     }
@@ -77,44 +84,48 @@ internal class PtpIpSessionOpener(
 ) {
     private val log = logging()
 
-    suspend fun open(clientGuid: ByteArray, clientName: String): PtpIpOpenedSession? =
-        withTimeoutOrNull(timeoutMs.milliseconds) {
-            var command: PtpIpPacketConnection? = null
-            var event: PtpIpPacketConnection? = null
-            try {
+    suspend fun open(clientGuid: ByteArray, clientName: String): PtpIpOpenedSession? {
+        var command: PtpIpPacketConnection? = null
+        var event: PtpIpPacketConnection? = null
+        try {
+            val ack = withTimeoutOrNull(timeoutMs.milliseconds) {
                 log.i { "Wi-Fi PTP opening command channel" }
-                command = connectionFactory.connect()
+                val commandChannel = connectionFactory.connect().also { command = it }
                 log.i { "Wi-Fi PTP sending command handshake" }
-                command.send(PtpIpHandshake.commandRequest(clientGuid, clientName))
-                val ack = PtpIpHandshake.parseCommandAck(command.receive())
+                commandChannel.send(PtpIpHandshake.commandRequest(clientGuid, clientName))
+                val response = PtpIpHandshake.parseCommandAck(commandChannel.receive())
                 log.i { "Wi-Fi PTP command acknowledged; opening event channel" }
 
-                event = connectionFactory.connect()
-                event.send(PtpIpHandshake.eventRequest(ack.connectionNumber))
-                require(event.receive().type == PtpIpHandshake.INIT_EVENT_ACK)
+                val eventChannel = connectionFactory.connect().also { event = it }
+                eventChannel.send(PtpIpHandshake.eventRequest(response.connectionNumber))
+                require(eventChannel.receive().type == PtpIpHandshake.INIT_EVENT_ACK)
                 log.i { "Wi-Fi PTP event handshake acknowledged" }
-
-                val session = PtpIpOpenedSession(ack, PtpIpCommandQueue(command, scope), command, event, scope)
-                command = null
-                event = null
-                session
-            } catch (cancelled: CancellationException) {
-                log.i { "Wi-Fi PTP opening cancelled or timed out: ${cancelled.message}" }
-                throw cancelled
-            } catch (failure: WifiRemoteConnectException) {
-                log.w { "Wi-Fi PTP connection failed: ${failure.failure}; cause=${failure.cause}" }
-                throw failure
-            } catch (failure: Exception) {
-                log.w { "Wi-Fi PTP handshake failed: ${failure.message}" }
-                null
-            } finally {
-                withContext(NonCancellable) {
-                    try {
-                        event?.close()
-                    } finally {
-                        command?.close()
-                    }
+                response
+            } ?: return null
+            val commandChannel = checkNotNull(command)
+            val session = PtpIpOpenedSession(
+                ack, PtpIpCommandQueue(commandChannel, scope), commandChannel, checkNotNull(event), scope,
+            )
+            command = null
+            event = null
+            return session
+        } catch (cancelled: CancellationException) {
+            log.i { "Wi-Fi PTP opening cancelled: ${cancelled.message}" }
+            throw cancelled
+        } catch (failure: WifiRemoteConnectException) {
+            log.w { "Wi-Fi PTP connection failed: ${failure.failure}; cause=${failure.cause}" }
+            throw failure
+        } catch (failure: Exception) {
+            log.w { "Wi-Fi PTP handshake failed: ${failure.message}" }
+            return null
+        } finally {
+            if (event != null || command != null) withContext(NonCancellable) {
+                try {
+                    event?.close()
+                } finally {
+                    command?.close()
                 }
             }
         }
+    }
 }

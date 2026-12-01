@@ -82,6 +82,7 @@ import cameragps.sharednew.generated.resources.wifi_remote_credentials_failed
 import cameragps.sharednew.generated.resources.wifi_remote_failed
 import cameragps.sharednew.generated.resources.wifi_remote_invalid_ip
 import cameragps.sharednew.generated.resources.wifi_remote_join_failed
+import cameragps.sharednew.generated.resources.wifi_remote_initialization_timeout
 import cameragps.sharednew.generated.resources.wifi_remote_join_wifi
 import cameragps.sharednew.generated.resources.wifi_remote_location_required
 import cameragps.sharednew.generated.resources.wifi_remote_lost
@@ -123,6 +124,7 @@ internal fun wifiFailureText(failure: WifiRemoteFailure?): StringResource = when
     WifiRemoteFailure.InvalidAddress -> Res.string.wifi_remote_invalid_ip
     WifiRemoteFailure.JoinCameraWifi -> Res.string.wifi_remote_join_wifi
     WifiRemoteFailure.NetworkConnectionFailed -> Res.string.wifi_connection_failed
+    WifiRemoteFailure.InitializationTimeout -> Res.string.wifi_remote_initialization_timeout
     WifiRemoteFailure.NetworkLost -> Res.string.wifi_remote_lost
     WifiRemoteFailure.BluetoothRequired -> Res.string.wifi_remote_bluetooth_required
     WifiRemoteFailure.CameraSetupFailed -> Res.string.wifi_remote_setup_failed
