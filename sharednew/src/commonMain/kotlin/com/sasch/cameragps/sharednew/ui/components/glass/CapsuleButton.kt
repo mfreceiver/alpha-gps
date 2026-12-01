@@ -9,7 +9,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
@@ -37,6 +36,7 @@ import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
@@ -183,7 +183,7 @@ fun capsuleColors(
 @Composable
 fun CapsuleButton(
     text: String,
-    onClick: () -> Unit,
+    onClick: (() -> Unit)?,
     modifier: Modifier = Modifier,
     role: CapsuleRole = CapsuleRole.Primary,
     size: CapsuleSize = CapsuleSize.Regular,
@@ -193,6 +193,7 @@ fun CapsuleButton(
     glass: Boolean = false,
     glassLevel: GlassLevel = GlassLevel.Float,
     maxLines: Int = 1,
+    verticalPadding: Dp = 0.dp,
 ) {
     val alpha = AlphaTheme.colors
     val raised = (role == CapsuleRole.Primary || role == CapsuleRole.GlassPrimary) && size.raised
@@ -230,15 +231,15 @@ fun CapsuleButton(
                 },
             )
             .then(borderModifier)
-            .clickable(
+            .then(if (onClick == null) Modifier else Modifier.clickable(
                 interactionSource = interaction,
                 indication = ripple(color = c.content),
                 enabled = enabled && !loading,
                 role = Role.Button,
                 onClick = onClick,
-            )
+            ))
             .then(if (loading) Modifier.semantics { stateDescription = loadingLabel } else Modifier)
-            .padding(PaddingValues(horizontal = size.horizontalPadding)),
+            .padding(horizontal = size.horizontalPadding, vertical = verticalPadding),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -264,6 +265,7 @@ fun CapsuleButton(
             color = c.content,
             maxLines = maxLines,
             overflow = TextOverflow.Ellipsis,
+            textAlign = if (verticalPadding > 0.dp) TextAlign.Center else null,
         )
     }
 }

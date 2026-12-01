@@ -7,6 +7,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
@@ -42,6 +43,8 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -93,16 +96,40 @@ fun DialogButtonRow(
     val roles = dialogButtonRoles(dismiss != null, confirm != null, destructive)
     val actions = listOfNotNull(dismiss, confirm)
     if (actions.isEmpty()) return
-    Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(AlphaDimens.dialogButtonGap)) {
-        actions.forEachIndexed { index, action ->
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        val measurer = rememberTextMeasurer()
+        val density = LocalDensity.current
+        val buttonSize = CapsuleSize.Regular
+        val sideBySide = actions.size == 2 && actions.all { action ->
+            val textWidth = with(density) {
+                measurer.measure(action.label, style = AlphaType.Label, maxLines = 1).size.width.toDp()
+            }
+            val spinnerWidth = if (action.loading) buttonSize.iconSize + 6.dp else 0.dp
+            textWidth + buttonSize.horizontalPadding * 2 + spinnerWidth <=
+                    (maxWidth - AlphaDimens.dialogButtonGap) / 2
+        }
+        val buttons: @Composable (Modifier, Int) -> Unit = { buttonModifier, index ->
+            val action = actions[index]
             CapsuleButton(
                 text = action.label,
                 onClick = action.onClick,
-                modifier = Modifier.weight(1f),
+                modifier = buttonModifier,
                 role = roles[index],
+                size = buttonSize,
                 enabled = action.enabled,
                 loading = action.loading,
+                maxLines = if (sideBySide) 1 else Int.MAX_VALUE,
+                verticalPadding = if (sideBySide) 0.dp else 8.dp,
             )
+        }
+        if (sideBySide) {
+            Row(horizontalArrangement = Arrangement.spacedBy(AlphaDimens.dialogButtonGap)) {
+                actions.indices.forEach { buttons(Modifier.weight(1f), it) }
+            }
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(AlphaDimens.dialogButtonGap)) {
+                actions.indices.forEach { buttons(Modifier.fillMaxWidth(), it) }
+            }
         }
     }
 }

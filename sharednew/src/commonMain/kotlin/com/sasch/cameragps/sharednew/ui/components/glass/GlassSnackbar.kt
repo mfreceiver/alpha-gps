@@ -1,6 +1,12 @@
 package com.sasch.cameragps.sharednew.ui.components.glass
 
-import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.updateTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,13 +26,15 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalAccessibilityManager
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -122,6 +130,12 @@ class GlassSnackbarHostState {
         current = queue.current
     }
 
+    internal fun performAction(data: GlassSnackbarData) {
+        if (current?.id != data.id) return
+        dismiss(data)
+        data.onAction?.invoke()
+    }
+
     fun clear() {
         queue.clear()
         current = null
@@ -140,37 +154,60 @@ fun rememberGlassSnackbarHostState(): GlassSnackbarHostState = remember { GlassS
  */
 @Composable
 fun GlassSnackbarHost(state: GlassSnackbarHostState, modifier: Modifier = Modifier) {
-    val data = state.current ?: return
     val host = LocalGlassOverlayHost.current ?: return
-    LaunchedEffect(data.id) {
-        val timeout = snackbarTimeoutMillis(data.duration, data.actionLabel != null) ?: return@LaunchedEffect
+    val data = state.current
+    val accessibility = LocalAccessibilityManager.current
+    LaunchedEffect(data?.id, accessibility) {
+        val active = data ?: return@LaunchedEffect
+        val hasAction = active.actionLabel != null
+        val base = snackbarTimeoutMillis(active.duration, hasAction) ?: return@LaunchedEffect
+        val timeout = accessibility?.calculateRecommendedTimeoutMillis(
+            base, containsIcons = false, containsText = true, containsControls = hasAction,
+        ) ?: base
         delay(timeout)
-        state.dismiss(data)
+        state.dismiss(active)
     }
+    val transition = updateTransition(data, label = "snackbar")
+    if (data == null && transition.currentState == null && !transition.isRunning) return
+    val slide = with(LocalDensity.current) { 16.dp.roundToPx() }
     GlassOverlay(host, modal = false) {
         Box(
             Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.navigationBars).padding(16.dp),
             contentAlignment = Alignment.BottomCenter,
         ) {
-            key(data.id) { GlassSnackbar(data, onDismiss = { state.dismiss(data) }, modifier = modifier) }
+            transition.AnimatedContent(
+                contentAlignment = Alignment.BottomCenter,
+                transitionSpec = {
+                    ((fadeIn(tween(200)) + slideInVertically(tween(200)) { slide }) togetherWith
+                            (fadeOut(tween(150)) + slideOutVertically(tween(150)) { slide })).using(null)
+                },
+                contentKey = { it?.id },
+            ) { item ->
+                if (item != null) {
+                    val current = item.id == data?.id
+                    GlassSnackbar(
+                        item,
+                        onAction = if (current) { { state.performAction(item) } } else null,
+                        modifier = if (current) modifier
+                        else modifier.clearAndSetSemantics { hideFromAccessibility() },
+                        announce = current,
+                    )
+                }
+            }
         }
     }
 }
 
-/** One snackbar bar (usually shown through [GlassSnackbarHost]). */
 @Composable
-fun GlassSnackbar(data: GlassSnackbarData, onDismiss: () -> Unit, modifier: Modifier = Modifier) {
+private fun GlassSnackbar(
+    data: GlassSnackbarData,
+    onAction: (() -> Unit)?,
+    modifier: Modifier,
+    announce: Boolean,
+) {
     val colors = AlphaTheme.colors
-    val enter = remember { Animatable(0f) }
-    LaunchedEffect(Unit) { enter.animateTo(1f, tween(200)) }
     GlassSurface(
-        modifier = modifier
-            .widthIn(max = 560.dp)
-            .fillMaxWidth()
-            .graphicsLayer {
-                alpha = enter.value
-                translationY = (1f - enter.value) * 16.dp.toPx()
-            },
+        modifier = modifier.widthIn(max = 560.dp).fillMaxWidth(),
         level = GlassLevel.Modal,
         shape = AlphaShapes.row,
         contentPadding = PaddingValues(start = 20.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
@@ -184,15 +221,13 @@ fun GlassSnackbar(data: GlassSnackbarData, onDismiss: () -> Unit, modifier: Modi
                 data.message,
                 style = AlphaType.Body,
                 color = colors.textPrimary,
-                modifier = Modifier.weight(1f).padding(vertical = 10.dp).semantics { liveRegion = LiveRegionMode.Polite },
+                modifier = Modifier.weight(1f).padding(vertical = 10.dp)
+                    .then(if (announce) Modifier.semantics { liveRegion = LiveRegionMode.Polite } else Modifier),
             )
             if (data.actionLabel != null) {
                 CapsuleButton(
                     text = data.actionLabel,
-                    onClick = {
-                        data.onAction?.invoke()
-                        onDismiss()
-                    },
+                    onClick = onAction,
                     role = CapsuleRole.Secondary,
                     size = CapsuleSize.Small,
                 )
