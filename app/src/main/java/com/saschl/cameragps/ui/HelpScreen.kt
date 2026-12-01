@@ -1,5 +1,8 @@
 package com.saschl.cameragps.ui
 
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -187,14 +190,15 @@ private fun HelpFaqScreen(
         scrolled = listState.isScrolledUnderTopBar,
     ) { innerPadding ->
         ScrollbarLazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding),
+            modifier = Modifier.fillMaxSize(),
             state = listState,
             verticalArrangement = Arrangement.spacedBy(12.dp),
             scrollbarGutter = 0.dp,
             contentPadding = PaddingValues(
-                start = AlphaDimens.screenMargin, end = AlphaDimens.screenMargin, top = 8.dp, bottom = 32.dp,
+                start = AlphaDimens.screenMargin + innerPadding.calculateStartPadding(LocalLayoutDirection.current),
+                end = AlphaDimens.screenMargin + innerPadding.calculateEndPadding(LocalLayoutDirection.current),
+                top = 8.dp + innerPadding.calculateTopPadding(),
+                bottom = 32.dp + innerPadding.calculateBottomPadding(),
             ),
         ) {
             item {

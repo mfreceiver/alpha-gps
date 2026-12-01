@@ -3,6 +3,7 @@ package com.sasch.cameragps.sharednew.ui.remote
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -77,6 +78,7 @@ internal fun WifiConnectFallbackContent(
     onDisconnect: () -> Unit,
     networkPermissionMessage: String,
     modifier: Modifier = Modifier,
+    contentPadding: PaddingValues = PaddingValues(0.dp),
     scrollState: ScrollState = rememberScrollState(),
     notice: String? = null,
     connectionBlocked: Boolean = false,
@@ -89,7 +91,7 @@ internal fun WifiConnectFallbackContent(
     val busy = state.phase != WifiRemotePhase.Idle && state.phase != WifiRemotePhase.Failed
     val supportsGuidedSetup = supportsAutomaticConnection || supportsManualSetup
     ScreenContent(
-        modifier = modifier.overlayFocusLevel().verticalScroll(scrollState)
+        modifier = modifier.overlayFocusLevel().verticalScroll(scrollState).padding(contentPadding)
             .padding(horizontal = AlphaDimens.screenMargin, vertical = 12.dp),
         maxWidth = 560.dp,
     ) {

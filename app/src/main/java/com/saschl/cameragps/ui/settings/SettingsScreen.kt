@@ -1,7 +1,6 @@
 package com.saschl.cameragps.ui.settings
 
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -116,9 +115,8 @@ private fun SettingsOverviewScreen(
         val snackbar = rememberGlassSnackbarHostState()
         GlassSnackbarHost(snackbar)
         SharedSettingsColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(paddingValues),
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = paddingValues,
             state = scrollState,
         ) {
             SharedSettingsGroup(title = stringResource(Res.string.r_settings_group_general)) {

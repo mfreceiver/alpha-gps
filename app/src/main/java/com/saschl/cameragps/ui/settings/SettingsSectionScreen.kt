@@ -1,7 +1,6 @@
 package com.saschl.cameragps.ui.settings
 
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -22,9 +21,8 @@ internal fun SettingsSectionScreen(
         scrolled = scrollState.isScrolledUnderTopBar,
     ) { paddingValues ->
         SharedSettingsColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(paddingValues),
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = paddingValues,
             state = scrollState,
         ) {
             content()

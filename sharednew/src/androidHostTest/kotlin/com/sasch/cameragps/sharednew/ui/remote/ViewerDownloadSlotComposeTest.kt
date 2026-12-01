@@ -1,5 +1,10 @@
 package com.sasch.cameragps.sharednew.ui.remote
 
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.click
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -21,6 +26,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import com.sasch.cameragps.sharednew.remote.wifi.PhotoMetadataState
 import com.sasch.cameragps.sharednew.remote.wifi.WifiCameraCapture
 import com.sasch.cameragps.sharednew.remote.wifi.WifiCameraPhoto
@@ -101,21 +107,22 @@ class ViewerDownloadSlotComposeTest {
     )
 
     private var selectedCount by mutableStateOf(0)
+    private var cancellations = 0
     private var lastDownloads: List<WifiPhotoDownload>? = null
-    private fun parts(case: Case) = ViewerParts(
+    private fun parts(case: Case, image: ImageBitmap?) = ViewerParts(
         title = "A.JPG", capturedAt = null, position = "1 / 1", selectedCount = selectedCount,
         info = viewerInfoStrip(case.capture, case.policy),
-        capture = case.capture, image = null as ImageBitmap?,
+        capture = case.capture, image = image,
         metadata = MutableStateFlow<PhotoMetadataState>(PhotoMetadataState.Idle),
         download = viewerDownloadState(case.capture, case.policy, case.saved, case.transfer, case.browserLoading),
         transfer = case.transfer, selected = false, selectEnabled = true,
-        onBack = {}, onToggleSelected = {}, onDownload = { lastDownloads = it }, onCancel = {},
+        onBack = {}, onToggleSelected = {}, onDownload = { lastDownloads = it }, onCancel = { cancellations++ },
         onOpenDetails = null,
     )
 
     private var current by mutableStateOf(cases.first())
 
-    private fun show(windowClass: WindowClass, fontScale: Float) {
+    private fun show(windowClass: WindowClass, fontScale: Float, image: ImageBitmap? = null) {
         val photo: @Composable (Modifier) -> Unit = { modifier -> Box(modifier.fillMaxSize().testTag("photo-bounds")) }
         val slot: @Composable (Modifier) -> Unit = { modifier -> Box(modifier) }
         compose.setContent {
@@ -123,7 +130,7 @@ class ViewerDownloadSlotComposeTest {
             CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale)) {
                 CameraGpsTheme(darkTheme = true) {
                     GlassBackground {
-                        ViewerBody(windowClass, parts(current), ViewerDrawerState(initiallyOpen = false), FocusRequester(), photo, slot, slot)
+                        ViewerBody(windowClass, parts(current, image), ViewerDrawerState(initiallyOpen = false), FocusRequester(), photo, slot, slot)
                     }
                 }
             }
@@ -224,4 +231,50 @@ class ViewerDownloadSlotComposeTest {
         assertEquals(before, rowBounds())
     }
 
+
+    @Test
+    fun neighboringFilmstripCellsHaveSeparate48DpTouchTargets() {
+        var chosen: Int? = null
+        val captures = (1..3).map { index ->
+            WifiCameraCapture("$index", listOf(jpg.copy(handle = index.toLong(), captureId = "$index")))
+        }
+        compose.setContent {
+            CameraGpsTheme {
+                ViewerFilmstrip(captures, emptyMap(), 0, true, rememberLazyListState(),
+                    onSelect = { chosen = it }, modifier = Modifier)
+            }
+        }
+        val nodes = (1..3).map { compose.onNodeWithContentDescription("Photo $it of 3") }
+        val bounds = nodes.map { it.fetchSemanticsNode().boundsInRoot }
+        val minTarget = with(compose.density) { 48.dp.roundToPx() }.toFloat()
+        bounds.forEach { rect ->
+            assertTrue("48 dp wide: $rect", rect.width >= minTarget)
+            assertTrue("48 dp tall: $rect", rect.height >= minTarget)
+        }
+        bounds.zipWithNext().forEach { (left, right) -> assertTrue(left.right <= right.left) }
+        nodes[2].performTouchInput { click() }
+        compose.runOnIdle { assertEquals(2, chosen) }
+    }
+
+    @Test
+    fun portraitActionRowOverlapsTheFittedImageEvenWhenItIsLetterboxed() {
+        val image = ImageBitmap(600, 300)
+        show(WindowClass.Portrait, 1f, image)
+        val viewport = compose.onNodeWithTag("photo-bounds").fetchSemanticsNode().boundsInRoot
+        val fittedHeight = viewport.width * image.height / image.width
+        val fittedTop = viewport.center.y - fittedHeight / 2
+        val fittedBottom = viewport.center.y + fittedHeight / 2
+        assertTrue("Action row overlaps the actual fitted photo", rowBounds().top >= fittedTop)
+        assertTrue("Action row ends before the letterbox", rowBounds().bottom <= fittedBottom + 1f)
+    }
+
+    @Test
+    fun progressWithUnknownTotalShowsNoPercentage() {
+        current = Case("unknown", pair, WifiFormatPolicy.Original, downloading.copy(totalBytes = 0))
+        show(WindowClass.Portrait, 1f)
+        compose.onNodeWithText("Downloading…").assertExists()
+        compose.onNode(hasText("0%", substring = true)).assertDoesNotExist()
+        compose.onNodeWithContentDescription("Cancel").performTouchInput { click() }
+        compose.runOnIdle { assertEquals(1, cancellations) }
+    }
 }

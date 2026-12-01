@@ -6,16 +6,15 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import cameragps.sharednew.generated.resources.Res
 import cameragps.sharednew.generated.resources.arrow_back_24px
 import cameragps.sharednew.generated.resources.back
 import com.sasch.cameragps.sharednew.ui.components.ScreenContent
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassBackground
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassIconButton
+import com.sasch.cameragps.sharednew.ui.components.glass.GlassScrollingScaffold
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassTopBar
 import com.sasch.cameragps.sharednew.ui.components.glass.isScrolledUnderTopBar
 import org.jetbrains.compose.resources.painterResource
@@ -30,8 +29,8 @@ import org.jetbrains.compose.resources.stringResource
  * [scrolled]: pass the content's [isScrolledUnderTopBar] so the bar's G2 glass fades in once the
  * content has moved; false (default) keeps the bar transparent.
  *
- * [content] receives the padding that keeps it clear of the bar and the system bars. It is drawn
- * inside the [GlassBackground], so page-level overlays (`GlassSnackbarHost`, `CapsuleDialog` …)
+ * Apply the padding received by [content] inside its scrollable area so the first item starts
+ * below the bar and can scroll behind it. The page lives inside [GlassBackground], so overlays (`GlassSnackbarHost`, `CapsuleDialog` …)
  * can be placed anywhere in it. The overload with an overlay slot also accepts overlays alongside the page content.
  */
 @Composable
@@ -55,8 +54,7 @@ fun GlassPageScaffold(
     content: @Composable (PaddingValues) -> Unit,
 ) {
     GlassBackground(modifier = modifier) {
-        Scaffold(
-            containerColor = Color.Transparent,
+        GlassScrollingScaffold(
             topBar = {
                 ScreenContent {
                     GlassTopBar(

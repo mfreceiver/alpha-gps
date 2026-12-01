@@ -562,9 +562,9 @@ private fun ViewerSemanticsGate(hidden: () -> Boolean, content: @Composable () -
 }
 
 /**
- * A — tall portrait: top bar + status tags, photo with the strip over its bottom, filmstrip, actions.
- * An upward swipe that starts in the lower [DETAILS_SWIPE_ZONE_FRACTION] of the photo area (where the
- * strip lies) opens the details drawer; see [detailsSwipeUpToOpen].
+ * A — tall portrait: top bar, photo with floating actions and info, then the filmstrip.
+ * An upward swipe on the info strip or in the lower [DETAILS_SWIPE_ZONE_FRACTION] of the photo
+ * viewport opens the details drawer; see [detailsSwipeUpToOpen].
  */
 @Composable
 private fun PortraitViewer(
@@ -577,15 +577,29 @@ private fun PortraitViewer(
     viewerCompositionProbe("layout")
     Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
         ViewerTopBar(parts)
-        Box(Modifier.weight(1f).fillMaxWidth().detailsSwipeUpToOpen(parts.onOpenDetails) { zoomState.value.scale > 1f }) {
-            photo(Modifier.fillMaxSize())
-            strip(
-                Modifier.align(Alignment.BottomCenter).padding(horizontal = 12.dp, vertical = 8.dp)
-                    .widthIn(max = PortraitStripMaxWidth).fillMaxWidth(),
-            )
+        val isZoomed = { zoomState.value.scale > 1f }
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+            photo(Modifier.fillMaxSize().detailsSwipeUpToOpen(parts.onOpenDetails, isZoomed = isZoomed))
+            // The fitted image is vertically centred. Anchor the chrome to its lower edge so
+            // wide photos also supply pixels behind the capsule, above the black letterbox.
+            val image = parts.image
+            val fittedHeight = if (image == null) maxHeight
+            else minOf(maxHeight, maxWidth * (image.height.toFloat() / image.width))
+            Column(
+                Modifier.align(Alignment.BottomCenter)
+                    .padding(bottom = maxOf(8.dp, (maxHeight - fittedHeight) / 2))
+                    .padding(horizontal = 12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                strip(
+                    Modifier.widthIn(max = PortraitStripMaxWidth).fillMaxWidth()
+                        .detailsSwipeUpToOpen(parts.onOpenDetails, fromAnywhere = true, isZoomed = isZoomed),
+                )
+                ViewerActionRow(parts, Modifier.fillMaxWidth())
+            }
         }
         film(Modifier.fillMaxWidth().padding(top = 4.dp))
-        ViewerActionRow(parts, Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp))
     }
 }
 
@@ -912,13 +926,17 @@ internal fun ViewerInfoStripBar(
  * consuming it until the swipe qualifies, so the pager keeps horizontal page swipes (once the pager
  * consumes a drag, this gesture gives up) and taps still reach the strip.
  */
-private fun Modifier.detailsSwipeUpToOpen(onOpen: (() -> Unit)?, isZoomed: () -> Boolean): Modifier {
+private fun Modifier.detailsSwipeUpToOpen(
+    onOpen: (() -> Unit)?,
+    fromAnywhere: Boolean = false,
+    isZoomed: () -> Boolean,
+): Modifier {
     if (onOpen == null) return this
-    return pointerInput(onOpen, isZoomed) {
+    return pointerInput(onOpen, fromAnywhere, isZoomed) {
         val distance = DETAILS_SWIPE_DISTANCE_DP.dp.toPx()
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false)
-            if (isZoomed() || !inDetailsSwipeZone(down.position.y, size.height.toFloat())) return@awaitEachGesture
+            if (isZoomed() || (!fromAnywhere && !inDetailsSwipeZone(down.position.y, size.height.toFloat()))) return@awaitEachGesture
             while (true) {
                 val event = awaitPointerEvent()
                 val change = event.changes.firstOrNull { it.id == down.id } ?: break
@@ -1400,9 +1418,7 @@ private fun ViewerDownloadControl(
     val described = reason?.let { fill.semantics { stateDescription = it } } ?: fill
     when (download.phase) {
         ViewerDownloadPhase.Downloading -> DownloadProgressCapsule(transfer, parts.onCancel, fill)
-        // Every viewer button is the Viewer-glass variant (GV fill + edge light, label in the
-        // photo-overlay colour) so it reads as frosted glass even where it sits on the black
-        // letterbox below the photo, and never as an opaque light pill.
+        // The Viewer-glass variant keeps controls readable on both the photo and the wide panel.
         ViewerDownloadPhase.Saved -> if (download.alsoDownloadRaw.isNotEmpty()) {
             ViewerSavedWithRaw(stackSaved) { parts.onDownload(download.alsoDownloadRaw) }
         } else {
@@ -1617,7 +1633,7 @@ private fun ViewerSelectionToggle(parts: ViewerParts) {
 
 /** Small translucent thumbnails of the whole day; the current one framed, a tap jumps to it. */
 @Composable
-private fun ViewerFilmstrip(
+internal fun ViewerFilmstrip(
     captures: List<WifiCameraCapture>,
     thumbnails: Map<Long, ImageBitmap>,
     current: Int,

@@ -2,12 +2,15 @@ package com.sasch.cameragps.sharednew.ui.components.glass
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -17,12 +20,17 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -30,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import com.sasch.cameragps.sharednew.ui.theme.AlphaTheme
 import com.sasch.cameragps.sharednew.ui.theme.AlphaType
 import com.sasch.cameragps.sharednew.ui.theme.GlassLevel
+import com.sasch.cameragps.sharednew.ui.theme.glassBlurActive
 
 /** Pure: whether content has scrolled under the top bar (any offset from the very top). */
 fun topBarScrolled(firstVisibleItemIndex: Int, firstVisibleItemScrollOffset: Int): Boolean =
@@ -41,6 +50,33 @@ val LazyListState.isScrolledUnderTopBar: Boolean
 
 /** [topBarScrolled] for a plain scroll container. */
 val ScrollState.isScrolledUnderTopBar: Boolean get() = value > 0
+
+private val LocalTopBarBackdrop = staticCompositionLocalOf<GlassBackdrop?> { null }
+
+/**
+ * Floats [topBar] over the full-size body inside the current [GlassBackground]. Apply the returned
+ * top padding inside the scrollable content so items can move through the bar's bounds.
+ *
+ * The bar samples a dedicated body source: the page's ordinary source contains the bar itself
+ * and is still used by cards and overlays in the existing host.
+ */
+@Composable
+fun GlassScrollingScaffold(
+    topBar: @Composable () -> Unit,
+    content: @Composable (PaddingValues) -> Unit,
+) {
+    val hasPageBackdrop = LocalGlassBackdrop.current != null
+    val backdrop = if (glassBlurActive(AlphaTheme.glassRenderMode, hasPageBackdrop)) rememberGlassBackdrop() else null
+    Scaffold(
+        containerColor = Color.Transparent,
+        topBar = {
+            CompositionLocalProvider(LocalTopBarBackdrop provides backdrop, content = topBar)
+        },
+    ) { padding ->
+        val source = if (backdrop != null) Modifier.glassSource(backdrop) else Modifier
+        Box(Modifier.fillMaxSize().then(source)) { content(padding) }
+    }
+}
 
 private val TopBarShape = RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp)
 
@@ -62,15 +98,19 @@ fun GlassTopBar(
     windowInsets: WindowInsets = WindowInsets.statusBars,
 ) {
     val colors = AlphaTheme.colors
-    val glassAlpha by animateFloatAsState(if (scrolled) 0.55f else 0f, tween(180), label = "topBarGlass")
-    Box(modifier.fillMaxWidth()) {
+    val backdrop = LocalTopBarBackdrop.current ?: LocalGlassBackdrop.current
+    val glassAlpha by animateFloatAsState(if (scrolled) 1f else 0f, tween(180), label = "topBarGlass")
+    // Prevent taps on the title area from reaching a control that's scrolled behind the bar.
+    Box(modifier.fillMaxWidth().pointerInput(Unit) { detectTapGestures { } }) {
         if (glassAlpha > 0f) {
-            Box(
-                Modifier
-                    .matchParentSize()
-                    .graphicsLayer { alpha = glassAlpha }
-                    .glass(GlassLevel.Float, TopBarShape),
-            )
+            CompositionLocalProvider(LocalGlassBackdrop provides backdrop) {
+                Box(
+                    Modifier
+                        .matchParentSize()
+                        .graphicsLayer { alpha = glassAlpha }
+                        .glass(GlassLevel.Float, TopBarShape),
+                )
+            }
         }
         Row(
             Modifier
