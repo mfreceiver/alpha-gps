@@ -55,7 +55,7 @@ class WifiDownloadFormatPreferencesTest {
 }
 
 /** Minimal in-memory [SharedPreferences] (the app's unit tests run without Robolectric). */
-private class MemoryPreferences(vararg initial: Pair<String, Any>) : SharedPreferences {
+internal class MemoryPreferences(vararg initial: Pair<String, Any>) : SharedPreferences {
     private val values = mutableMapOf<String, Any?>(*initial)
 
     override fun getAll(): Map<String, *> = values.toMap()
