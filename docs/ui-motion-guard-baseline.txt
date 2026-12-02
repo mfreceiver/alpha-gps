@@ -1,4 +1,3 @@
 # ui_motion_guard.sh 基线：<违规次数> <路径>。只允许下降，迁移完即移除。
 # 基线清空后使用 --strict。
 2 sharednew/src/commonMain/kotlin/com/sasch/cameragps/sharednew/ui/remote/WifiConnectionOverlay.kt
-4 sharednew/src/commonMain/kotlin/com/sasch/cameragps/sharednew/ui/remote/WifiPhotoViewer.kt
