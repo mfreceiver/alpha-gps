@@ -12,6 +12,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -75,8 +76,11 @@ import com.sasch.cameragps.sharednew.ui.components.glass.GlassIconButton
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassScrollingScaffold
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassTopBar
 import com.sasch.cameragps.sharednew.ui.components.glass.isScrolledUnderTopBar
+import com.sasch.cameragps.sharednew.ui.components.motion.MotionEnter
+import com.sasch.cameragps.sharednew.ui.components.motion.rememberCompositionSettled
 import com.sasch.cameragps.sharednew.ui.theme.AlphaTheme
 import com.sasch.cameragps.sharednew.ui.theme.AlphaType
+import com.sasch.cameragps.sharednew.ui.theme.MotionTokens
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -831,7 +835,11 @@ fun WifiRemoteScreen(viewModel: WifiRemoteViewModel, onConnect: (String) -> Unit
         catalogShown = viewModel.catalogShown,
     )
     val shownFrame = rememberShownWifiConnectionFrame(frame, ready)
+    val showViewer = shownFrame == null && viewModel.viewedPhotoIndex != null && ready && state.photoBrowser.open
+    var viewerWasShown by remember { mutableStateOf(false) }
+    SideEffect { viewerWasShown = showViewer }
     GlassBackground(contentIsBackdropSource = !state.photoBrowser.open) {
+        val settled = rememberCompositionSettled()
         if (viewModel.confirmClearSelectionBack) {
             CapsuleDialog(
                 onDismissRequest = viewModel::cancelClearSelectionBack,
@@ -873,27 +881,34 @@ fun WifiRemoteScreen(viewModel: WifiRemoteViewModel, onConnect: (String) -> Unit
                 onVpnSettings = onVpnSettings,
                 modifier = Modifier.systemBarsPadding(),
                 totalSteps = WifiConnectStep.entries.size,
+                enterCard = settled,
             )
 
-            viewModel.viewedPhotoIndex != null && ready && state.photoBrowser.open ->
+            showViewer ->
                 WifiPhotoViewer(
                     state, viewModel, onDownloadPhotos, downloadFormat,
                     onDetailsVisibleChanged = onViewerDetailsVisibleChanged,
                 )
 
-            state.photoBrowser.open -> Scaffold(
-                containerColor = Color.Transparent,
-                contentWindowInsets = WindowInsets.statusBars,
-                topBar = {
-                    WifiPhotoBrowserTopBar(state, viewModel, gridOptions, onGridOptionsChange, onBack = back)
-                },
-            ) { padding ->
-                Box(Modifier.fillMaxSize().padding(padding)) {
-                    browserStateHolder.SaveableStateProvider("photos-${viewModel.identifier}") {
-                        WifiPhotoBrowser(
-                            state, viewModel, onDownloadPhotos, downloadFormat, gridOptions,
-                            onGridOptionsChange = onGridOptionsChange,
-                        )
+            state.photoBrowser.open -> {
+                // A return from the viewer keeps the existing immediate handoff to the grid.
+                val enterBrowser = remember { settled && !viewerWasShown }
+                MotionEnter(enterBrowser, shiftY = MotionTokens.PanelShift) {
+                    Scaffold(
+                        containerColor = Color.Transparent,
+                        contentWindowInsets = WindowInsets.statusBars,
+                        topBar = {
+                            WifiPhotoBrowserTopBar(state, viewModel, gridOptions, onGridOptionsChange, onBack = back)
+                        },
+                    ) { padding ->
+                        Box(Modifier.fillMaxSize().padding(padding)) {
+                            browserStateHolder.SaveableStateProvider("photos-${viewModel.identifier}") {
+                                WifiPhotoBrowser(
+                                    state, viewModel, onDownloadPhotos, downloadFormat, gridOptions,
+                                    onGridOptionsChange = onGridOptionsChange,
+                                )
+                            }
+                        }
                     }
                 }
             }

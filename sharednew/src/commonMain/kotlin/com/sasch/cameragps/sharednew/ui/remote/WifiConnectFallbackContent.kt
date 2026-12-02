@@ -57,6 +57,9 @@ import com.sasch.cameragps.sharednew.ui.components.glass.GlassWarningCard
 import com.sasch.cameragps.sharednew.ui.components.glass.StatusLine
 import com.sasch.cameragps.sharednew.ui.components.glass.StatusTone
 import com.sasch.cameragps.sharednew.ui.components.glass.overlayFocusLevel
+import com.sasch.cameragps.sharednew.ui.components.motion.MotionEnter
+import com.sasch.cameragps.sharednew.ui.components.motion.motionReplacement
+import com.sasch.cameragps.sharednew.ui.components.motion.rememberCompositionSettled
 import com.sasch.cameragps.sharednew.ui.theme.AlphaDimens
 import com.sasch.cameragps.sharednew.ui.theme.AlphaTheme
 import com.sasch.cameragps.sharednew.ui.theme.AlphaType
@@ -99,80 +102,95 @@ internal fun WifiConnectFallbackContent(
         maxWidth = 560.dp,
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(AlphaDimens.cardGap)) {
-            if (notice != null) {
-                GlassWarningCard(
-                    title = stringResource(Res.string.wifi_remote_blocked_heading),
-                    message = notice,
-                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                )
-            }
+            val settled = rememberCompositionSettled()
             val failure = state.failure
-            if (failure != null || state.phase == WifiRemotePhase.Failed) {
+            val hasFailure = failure != null || state.phase == WifiRemotePhase.Failed
+            if (notice != null) {
+                MotionEnter(settled, Modifier.fillMaxWidth()) {
+                    GlassWarningCard(
+                        title = stringResource(Res.string.wifi_remote_blocked_heading),
+                        message = notice,
+                        modifier = Modifier.motionReplacement(notice).semantics {
+                            if (!hasFailure) liveRegion = LiveRegionMode.Polite
+                        },
+                    )
+                }
+            }
+            if (hasFailure) {
                 val (actionLabel, onAction) = when (failure) {
                     WifiRemoteFailure.NetworkPermissionDenied -> stringResource(Res.string.mw_connect_grant) to onAppSettings
                     WifiRemoteFailure.WifiDisabled -> wifiSettingsLabel to onWifiSettings
                     WifiRemoteFailure.NetworkBlockedByVpn -> stringResource(Res.string.wifi_remote_vpn_settings) to onVpnSettings
                     else -> null to null
                 }
-                GlassWarningCard(
-                    title = stringResource(Res.string.mw_connect_failed),
-                    message = if (failure == WifiRemoteFailure.NetworkBlockedByVpn) {
-                        stringResource(Res.string.wifi_remote_vpn_hint)
-                    } else {
-                        wifiFailureMessage(failure, networkPermissionMessage)
-                    },
-                    tone = StatusTone.Error,
-                    actionLabel = actionLabel,
-                    actionModifier = Modifier.fillMaxWidth(),
-                    onAction = onAction,
-                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                )
-            }
-            if (!busy && supportsGuidedSetup) {
-                GlassCard(Modifier.fillMaxWidth()) {
-                    Text(
-                        stringResource(Res.string.wifi_remote_automatic_heading),
-                        style = AlphaType.Heading,
-                        color = AlphaTheme.colors.textPrimary,
-                    )
-                    Text(
-                        stringResource(
-                            if (supportsAutomaticConnection) Res.string.wifi_remote_auto_setup
-                            else Res.string.wifi_remote_prepare_only_hint,
-                        ),
-                        style = AlphaType.Body,
-                        color = AlphaTheme.colors.textSecondary,
-                    )
-                    CapsuleButton(
-                        text = stringResource(
-                            if (supportsAutomaticConnection) Res.string.wifi_remote_auto_connect
-                            else Res.string.wifi_remote_prepare_only,
-                        ),
-                        onClick = onAutoConnect,
-                        enabled = !connectionBlocked,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    CapsuleButton(
-                        text = stringResource(
-                            if (manual) Res.string.wifi_remote_manual_hide else Res.string.wifi_remote_manual,
-                        ),
-                        onClick = onToggleManual,
-                        role = CapsuleRole.Secondary,
-                        modifier = Modifier.fillMaxWidth(),
+                val message = if (failure == WifiRemoteFailure.NetworkBlockedByVpn) {
+                    stringResource(Res.string.wifi_remote_vpn_hint)
+                } else {
+                    wifiFailureMessage(failure, networkPermissionMessage)
+                }
+                MotionEnter(settled, Modifier.fillMaxWidth()) {
+                    GlassWarningCard(
+                        title = stringResource(Res.string.mw_connect_failed),
+                        message = message,
+                        tone = StatusTone.Error,
+                        actionLabel = actionLabel,
+                        actionModifier = Modifier.fillMaxWidth(),
+                        onAction = onAction,
+                        modifier = Modifier.motionReplacement(message).semantics { liveRegion = LiveRegionMode.Polite },
                     )
                 }
             }
-            if (!busy && (manual || !supportsGuidedSetup)) {
-                WifiManualConnectCard(
-                    supportsAddressDiscovery = supportsAddressDiscovery,
-                    host = host,
-                    onHostChange = onHostChange,
-                    onManualConnect = onManualConnect,
-                    onWifiSettings = onWifiSettings,
-                    wifiSettingsLabel = wifiSettingsLabel,
-                    enabled = !connectionBlocked,
-                    primary = !supportsGuidedSetup,
-                )
+            if (!busy) {
+                GlassCard(Modifier.fillMaxWidth()) {
+                    if (supportsGuidedSetup) {
+                        Text(
+                            stringResource(Res.string.wifi_remote_automatic_heading),
+                            style = AlphaType.Heading,
+                            color = AlphaTheme.colors.textPrimary,
+                        )
+                        Text(
+                            stringResource(
+                                if (supportsAutomaticConnection) Res.string.wifi_remote_auto_setup
+                                else Res.string.wifi_remote_prepare_only_hint,
+                            ),
+                            style = AlphaType.Body,
+                            color = AlphaTheme.colors.textSecondary,
+                        )
+                        CapsuleButton(
+                            text = stringResource(
+                                if (supportsAutomaticConnection) Res.string.wifi_remote_auto_connect
+                                else Res.string.wifi_remote_prepare_only,
+                            ),
+                            onClick = onAutoConnect,
+                            enabled = !connectionBlocked,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        CapsuleButton(
+                            text = stringResource(
+                                if (manual) Res.string.wifi_remote_manual_hide else Res.string.wifi_remote_manual,
+                            ),
+                            onClick = onToggleManual,
+                            role = CapsuleRole.Secondary,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    val manualShown = manual || !supportsGuidedSetup
+                    val manualMotion = Modifier.fillMaxWidth().motionReplacement(manualShown)
+                    if (manualShown) {
+                        Column(manualMotion, verticalArrangement = Arrangement.spacedBy(AlphaDimens.cardGap)) {
+                            WifiManualConnectFields(
+                                supportsAddressDiscovery = supportsAddressDiscovery,
+                                host = host,
+                                onHostChange = onHostChange,
+                                onManualConnect = onManualConnect,
+                                onWifiSettings = onWifiSettings,
+                                wifiSettingsLabel = wifiSettingsLabel,
+                                enabled = !connectionBlocked,
+                                primary = !supportsGuidedSetup,
+                            )
+                        }
+                    }
+                }
             }
             if (state.phase == WifiRemotePhase.Idle && idleMessage != null) {
                 Text(idleMessage, style = AlphaType.Body, color = AlphaTheme.colors.textSecondary)
@@ -187,43 +205,57 @@ internal fun WifiConnectFallbackContent(
             }
             if (progress != null || state.phase == WifiRemotePhase.Ready) {
                 GlassCard(Modifier.fillMaxWidth()) {
-                    if (progress != null) {
-                        Row(
-                            Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            GlassProgressCircle()
-                            Text(progress, style = AlphaType.Body, color = AlphaTheme.colors.textPrimary)
+                    Column(
+                        Modifier.fillMaxWidth().motionReplacement(progress != null),
+                        verticalArrangement = Arrangement.spacedBy(AlphaDimens.cardGap),
+                    ) {
+                        if (progress != null) {
+                            Row(
+                                Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                GlassProgressCircle()
+                                Text(
+                                    progress,
+                                    style = AlphaType.Body,
+                                    color = AlphaTheme.colors.textPrimary,
+                                    modifier = Modifier.motionReplacement(state.phase),
+                                )
+                            }
+                        } else {
+                            StatusLine(
+                                title = stringResource(Res.string.wifi_remote_connected, state.cameraName),
+                                tone = StatusTone.Success,
+                                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                            )
+                            readyContent()
                         }
-                    } else {
-                        StatusLine(
-                            title = stringResource(Res.string.wifi_remote_connected, state.cameraName),
-                            tone = StatusTone.Success,
-                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                        )
-                        readyContent()
                     }
                 }
             }
             state.manualNetwork?.let { credentials ->
-                WifiManualJoin(credentials, onWifiSettings, onContinueManualJoin)
+                MotionEnter(settled, Modifier.fillMaxWidth()) {
+                    WifiManualJoin(credentials, onWifiSettings, onContinueManualJoin)
+                }
             }
             if (busy) {
-                CapsuleButton(
-                    text = stringResource(Res.string.wifi_remote_disconnect),
-                    onClick = onDisconnect,
-                    role = CapsuleRole.Secondary,
-                    enabled = state.phase != WifiRemotePhase.Closing,
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                MotionEnter(settled, Modifier.fillMaxWidth()) {
+                    CapsuleButton(
+                        text = stringResource(Res.string.wifi_remote_disconnect),
+                        onClick = onDisconnect,
+                        role = CapsuleRole.Secondary,
+                        enabled = state.phase != WifiRemotePhase.Closing,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
             }
         }
     }
 }
 
 @Composable
-private fun WifiManualConnectCard(
+private fun WifiManualConnectFields(
     supportsAddressDiscovery: Boolean,
     host: String,
     onHostChange: (String) -> Unit,
@@ -233,39 +265,37 @@ private fun WifiManualConnectCard(
     enabled: Boolean,
     primary: Boolean,
 ) {
-    GlassCard(Modifier.fillMaxWidth()) {
-        Text(
-            stringResource(Res.string.wifi_remote_manual),
-            style = AlphaType.Heading,
-            color = AlphaTheme.colors.textPrimary,
-        )
-        Text(
-            stringResource(
-                if (supportsAddressDiscovery) Res.string.wifi_remote_setup_detect_address
-                else Res.string.wifi_remote_setup,
-            ),
-            style = AlphaType.Body,
-            color = AlphaTheme.colors.textSecondary,
-        )
-        CapsuleButton(
-            text = wifiSettingsLabel,
-            onClick = onWifiSettings,
-            role = CapsuleRole.Secondary,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        GlassTextField(
-            value = host,
-            onValueChange = onHostChange,
-            label = stringResource(Res.string.wifi_remote_ip),
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-            modifier = Modifier.fillMaxWidth(),
-        )
-        CapsuleButton(
-            text = stringResource(Res.string.wifi_remote_connect),
-            onClick = onManualConnect,
-            role = if (primary) CapsuleRole.Primary else CapsuleRole.Tonal,
-            enabled = enabled && (supportsAddressDiscovery || host.isNotBlank()),
-            modifier = Modifier.fillMaxWidth(),
-        )
-    }
+    Text(
+        stringResource(Res.string.wifi_remote_manual),
+        style = AlphaType.Heading,
+        color = AlphaTheme.colors.textPrimary,
+    )
+    Text(
+        stringResource(
+            if (supportsAddressDiscovery) Res.string.wifi_remote_setup_detect_address
+            else Res.string.wifi_remote_setup,
+        ),
+        style = AlphaType.Body,
+        color = AlphaTheme.colors.textSecondary,
+    )
+    CapsuleButton(
+        text = wifiSettingsLabel,
+        onClick = onWifiSettings,
+        role = CapsuleRole.Secondary,
+        modifier = Modifier.fillMaxWidth(),
+    )
+    GlassTextField(
+        value = host,
+        onValueChange = onHostChange,
+        label = stringResource(Res.string.wifi_remote_ip),
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+        modifier = Modifier.fillMaxWidth(),
+    )
+    CapsuleButton(
+        text = stringResource(Res.string.wifi_remote_connect),
+        onClick = onManualConnect,
+        role = if (primary) CapsuleRole.Primary else CapsuleRole.Tonal,
+        enabled = enabled && (supportsAddressDiscovery || host.isNotBlank()),
+        modifier = Modifier.fillMaxWidth(),
+    )
 }
