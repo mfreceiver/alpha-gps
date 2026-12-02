@@ -130,7 +130,9 @@ internal class ConnectionReplayRig(private val test: TestScope) {
         hasAlwaysOnDevices = { dao.getKeepActiveDeviceCount() > 0 },
         isHandleParked = transport::isParked,
         isDeviceKeepActive = dao::isDeviceAlwaysOnEnabled,
-        retireParkedHandle = transport::retireParked,
+        retireParkedHandle = { address ->
+            if (transport.retireParked(address)) requests.linkRetired(address)
+        },
         onShutdownRequested = { stopService(lastHandledStart) },
     )
     private val service = ServiceConnectionRequests(

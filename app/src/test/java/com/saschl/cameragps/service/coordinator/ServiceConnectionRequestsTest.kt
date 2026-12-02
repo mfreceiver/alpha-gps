@@ -16,9 +16,11 @@ import com.saschl.cameragps.ui.pairing.PairingBondState
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -48,6 +50,23 @@ class ServiceConnectionRequestsTest {
         val stops = mutableListOf<Int>()
         var failStart: Set<String> = emptySet()
         val terminalCallbacks = mutableListOf<(DeviceConnectionOutcome) -> Unit>()
+        val observers = mutableListOf<Job>()
+        val retirementCalls = mutableListOf<String>()
+        var beforeKeepActiveRead: suspend () -> Unit = {}
+        val presence = ServicePresenceCoordinator(
+            hasConnectedDevices = { handles.isNotEmpty() },
+            hasAlwaysOnDevices = { dao.getKeepActiveDeviceCount() > 0 },
+            isHandleParked = { it in handles && it !in liveLinks },
+            isDeviceKeepActive = {
+                beforeKeepActiveRead()
+                dao.isDeviceAlwaysOnEnabled(it)
+            },
+            retireParkedHandle = { address ->
+                retirementCalls += address
+                if (address !in liveLinks && handles.remove(address)) requests.linkRetired(address)
+            },
+            onShutdownRequested = {},
+        )
         val service = ServiceConnectionRequests(
             requests,
             ConnectionDemandGate({ handles.isNotEmpty() }, { dao.getKeepActiveDeviceCount() > 0 }),
@@ -66,18 +85,18 @@ class ServiceConnectionRequestsTest {
             watch = {
                 { complete ->
                     terminalCallbacks += complete
-                    Job()
+                    Job().also(observers::add)
                 }
             },
         )
 
-        fun announceConnect(id: Int) {
+        fun announceConnect(id: Int, address: String = CAMERA) {
             service.receivedStart(id)
-            service.receivedConnect(CAMERA, id)
+            service.receivedConnect(address, id)
         }
 
-        suspend fun connect(id: Int, source: DeviceConnectionSource) {
-            service.connect(requests.request(CAMERA, source), id)
+        suspend fun connect(id: Int, source: DeviceConnectionSource, address: String = CAMERA) {
+            service.connect(requests.request(address, source), id)
         }
 
         suspend fun boot(id: Int) {
@@ -119,6 +138,10 @@ class ServiceConnectionRequestsTest {
         assertTrue(rig.opened.isEmpty())
         assertTrue(rig.failures.isEmpty())
         assertTrue(rig.stops.isEmpty())
+
+        rig.presence.onDeviceDisappeared(CAMERA)
+        assertEquals(listOf(CAMERA), rig.retirementCalls)
+        assertEquals(terminal, receipt.awaitTerminal())
     }
 
     @Test
@@ -175,6 +198,200 @@ class ServiceConnectionRequestsTest {
         assertFalse(result.isCompleted)
         rig.terminalCallbacks.single()(DeviceConnectionOutcome.Connected)
         assertEquals(DeviceConnectionTerminal(page.id, DeviceConnectionOutcome.Connected), result.await())
+    }
+
+    @Test
+    fun `retirement cancels the reused background wait and its joined pages while another camera waits`() = runBlocking {
+        for (pageSource in listOf(DeviceConnectionSource.Connect, DeviceConnectionSource.Photo)) {
+            val rig = Rig()
+            rig.dao.insertDevice(CameraDevice(CAMERA))
+            rig.dao.insertDevice(CameraDevice(OTHER))
+            rig.announceConnect(1)
+            rig.connect(1, DeviceConnectionSource.Resume)
+
+            // The first wait gets the disconnect. A resumed wait on the same parked handle won't.
+            rig.linkEpochs[CAMERA] = 1L
+            rig.terminalCallbacks.single()(DeviceConnectionOutcome.Cancelled)
+            val queued = checkNotNull(rig.requests.request(CAMERA, pageSource))
+            val queuedReceipt = rig.requests.deliver(queued) { null } as DeviceConnectionReceipt.Accepted
+            assertEquals(DeviceConnectionAcceptance.NewAttempt, queuedReceipt.acceptance)
+
+            rig.announceConnect(2)
+            rig.connect(2, DeviceConnectionSource.Resume)
+            rig.announceConnect(3)
+            rig.service.connect(queued, 3)
+            rig.announceConnect(4, OTHER)
+            rig.connect(4, DeviceConnectionSource.Presence, OTHER)
+            val waiting = checkNotNull(rig.requests.request(CAMERA, pageSource))
+            val joined = rig.requests.deliver(waiting) { error("Joined wait dispatched again") }
+                as DeviceConnectionReceipt.Accepted
+            assertEquals(DeviceConnectionAcceptance.JoinedAttempt, joined.acceptance)
+            val joinedResult = async(start = CoroutineStart.UNDISPATCHED) { joined.awaitTerminal() }
+            val queuedResult = async(start = CoroutineStart.UNDISPATCHED) { queuedReceipt.awaitTerminal() }
+            val otherPage = checkNotNull(rig.requests.request(OTHER, DeviceConnectionSource.Connect))
+            val other = checkNotNull(rig.requests.joinConnection(otherPage))
+            val otherResult = async(start = CoroutineStart.UNDISPATCHED) { other.awaitTerminal() }
+            val retiredObserver = rig.observers[1]
+            var releases = 0
+            retiredObserver.invokeOnCompletion { releases++ }
+
+            rig.presence.onDeviceDisappeared(CAMERA)
+            yield()
+
+            assertTrue(joinedResult.isCompleted)
+            assertTrue(queuedResult.isCompleted)
+            val cancelled = DeviceConnectionTerminal(waiting.id, DeviceConnectionOutcome.Cancelled)
+            assertEquals(cancelled, joinedResult.await())
+            assertEquals(DeviceConnectionTerminal(queued.id, DeviceConnectionOutcome.Cancelled), queuedResult.await())
+            assertTrue(retiredObserver.isCancelled)
+            assertFalse(otherResult.isCompleted)
+            assertTrue(rig.observers[2].isActive)
+            assertEquals(setOf(OTHER), rig.handles)
+
+            rig.presence.onDeviceDisconnected(CAMERA)
+            rig.terminalCallbacks[1](DeviceConnectionOutcome.Connected)
+            assertEquals(1, releases)
+            assertEquals(cancelled, joined.awaitTerminal())
+            assertEquals(listOf(CAMERA), rig.retirementCalls)
+
+            val next = checkNotNull(rig.requests.request(CAMERA, pageSource))
+            var dispatched = false
+            val receipt = rig.requests.deliver(next) {
+                dispatched = true
+                null
+            } as DeviceConnectionReceipt.Accepted
+            assertTrue(dispatched)
+            assertEquals(DeviceConnectionAcceptance.NewAttempt, receipt.acceptance)
+            rig.announceConnect(5)
+            rig.service.connect(next, 5)
+            assertEquals(listOf(CAMERA, OTHER, CAMERA), rig.opened)
+            assertEquals(listOf(CAMERA, CAMERA), rig.rejoined)
+
+            rig.terminalCallbacks.last()(DeviceConnectionOutcome.Connected)
+            rig.terminalCallbacks[2](DeviceConnectionOutcome.Connected)
+            yield()
+            assertEquals(DeviceConnectionTerminal(next.id, DeviceConnectionOutcome.Connected), receipt.awaitTerminal())
+            assertTrue(otherResult.isCompleted)
+            assertEquals(DeviceConnectionTerminal(otherPage.id, DeviceConnectionOutcome.Connected), otherResult.await())
+        }
+    }
+
+    @Test
+    fun `retirement leaves an undispatched page delivery waiting for a fresh handle`() = runBlocking {
+        val rig = Rig()
+        rig.dao.insertDevice(CameraDevice(CAMERA))
+        rig.handles += CAMERA
+        val page = checkNotNull(rig.requests.request(CAMERA, DeviceConnectionSource.Photo))
+        val receipt = rig.requests.deliver(page) { null }
+        val result = async(start = CoroutineStart.UNDISPATCHED) { receipt.awaitTerminal() }
+        rig.linkEpochs[CAMERA] = 1L
+        rig.announceConnect(1)
+        rig.connect(1, DeviceConnectionSource.Resume)
+
+        rig.presence.onDeviceDisappeared(CAMERA)
+        yield()
+        assertEquals(listOf(CAMERA), rig.retirementCalls)
+        assertTrue(rig.observers.single().isCancelled)
+        assertFalse(result.isCompleted)
+
+        rig.announceConnect(2)
+        rig.service.connect(page, 2)
+        yield()
+        assertEquals(listOf(CAMERA), rig.opened)
+        assertEquals(listOf(CAMERA), rig.rejoined)
+        assertFalse(result.isCompleted)
+        rig.terminalCallbacks.last()(DeviceConnectionOutcome.Connected)
+        yield()
+        assertTrue(result.isCompleted)
+        assertEquals(DeviceConnectionTerminal(page.id, DeviceConnectionOutcome.Connected), result.await())
+    }
+
+    @Test
+    fun `active or keep-active handles retain the wait through disappearance`() = runBlocking {
+        for (keepActive in listOf(null, CAMERA, OTHER)) {
+            val rig = Rig()
+            rig.dao.insertDevice(CameraDevice(CAMERA, alwaysOnEnabled = keepActive == CAMERA))
+            rig.dao.insertDevice(CameraDevice(OTHER, alwaysOnEnabled = keepActive == OTHER))
+            rig.handles += CAMERA
+            if (keepActive == null) rig.liveLinks += CAMERA
+            rig.announceConnect(1)
+            rig.connect(1, DeviceConnectionSource.Presence)
+            val page = checkNotNull(rig.requests.request(CAMERA, DeviceConnectionSource.Connect))
+            val joined = checkNotNull(rig.requests.joinConnection(page))
+            val result = async(start = CoroutineStart.UNDISPATCHED) { joined.awaitTerminal() }
+
+            rig.presence.onDeviceDisappeared(CAMERA)
+            yield()
+
+            assertTrue(rig.retirementCalls.isEmpty())
+            assertTrue(CAMERA in rig.handles)
+            assertTrue(rig.observers.single().isActive)
+            assertFalse(result.isCompleted)
+            rig.terminalCallbacks.single()(DeviceConnectionOutcome.Connected)
+            yield()
+            assertTrue(result.isCompleted)
+            assertEquals(DeviceConnectionTerminal(page.id, DeviceConnectionOutcome.Connected), result.await())
+        }
+    }
+
+    @Test
+    fun `reconnect during the keep-active read defeats retirement and leaves the observer running`() = runBlocking {
+        val rig = Rig()
+        rig.dao.insertDevice(CameraDevice(CAMERA))
+        rig.handles += CAMERA
+        rig.announceConnect(1)
+        rig.connect(1, DeviceConnectionSource.Presence)
+        val page = checkNotNull(rig.requests.request(CAMERA, DeviceConnectionSource.Connect))
+        val joined = checkNotNull(rig.requests.joinConnection(page))
+        val result = async(start = CoroutineStart.UNDISPATCHED) { joined.awaitTerminal() }
+        val readStarted = CompletableDeferred<Unit>()
+        val resumeRead = CompletableDeferred<Unit>()
+        rig.beforeKeepActiveRead = {
+            readStarted.complete(Unit)
+            resumeRead.await()
+        }
+        val disappearance = launch { rig.presence.onDeviceDisappeared(CAMERA) }
+
+        readStarted.await()
+        rig.liveLinks += CAMERA
+        resumeRead.complete(Unit)
+        disappearance.join()
+
+        assertEquals(listOf(CAMERA), rig.retirementCalls)
+        assertTrue(CAMERA in rig.handles)
+        assertTrue(rig.observers.single().isActive)
+        assertFalse(result.isCompleted)
+        rig.terminalCallbacks.single()(DeviceConnectionOutcome.Connected)
+        yield()
+        assertTrue(result.isCompleted)
+        assertEquals(DeviceConnectionTerminal(page.id, DeviceConnectionOutcome.Connected), result.await())
+    }
+
+    @Test
+    fun `retirement after observer settlement preserves the terminal`() = runBlocking {
+        val rig = Rig()
+        rig.dao.insertDevice(CameraDevice(CAMERA))
+        rig.handles += CAMERA
+        rig.boot(1)
+        val page = checkNotNull(rig.requests.request(CAMERA, DeviceConnectionSource.Connect))
+        val joined = checkNotNull(rig.requests.joinConnection(page))
+        val result = async(start = CoroutineStart.UNDISPATCHED) { joined.awaitTerminal() }
+        val observer = rig.observers.single()
+        var releases = 0
+        observer.invokeOnCompletion { releases++ }
+        val failure = DeviceConnectionOutcome.Failed(BleFailureReason.Timeout)
+        rig.terminalCallbacks.single()(failure)
+        yield()
+        val terminal = DeviceConnectionTerminal(page.id, failure)
+        assertTrue(result.isCompleted)
+        assertEquals(terminal, result.await())
+
+        rig.presence.onDeviceDisappeared(CAMERA)
+
+        assertEquals(listOf(CAMERA), rig.retirementCalls)
+        assertEquals(1, releases)
+        assertEquals(terminal, joined.awaitTerminal())
+        assertEquals(null, rig.requests.joinConnection(page))
     }
 
     @Test
