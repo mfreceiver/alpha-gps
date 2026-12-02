@@ -1,9 +1,7 @@
 package com.sasch.cameragps.sharednew.ui.welcome
 
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.foundation.background
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -16,15 +14,16 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -60,8 +59,10 @@ import com.sasch.cameragps.sharednew.ui.components.glass.GlassBackground
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassCard
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassIconTile
 import com.sasch.cameragps.sharednew.ui.components.glass.StatusTone
+import com.sasch.cameragps.sharednew.ui.components.motion.rememberMotionFloat
 import com.sasch.cameragps.sharednew.ui.theme.AlphaTheme
 import com.sasch.cameragps.sharednew.ui.theme.AlphaType
+import com.sasch.cameragps.sharednew.ui.theme.MotionTokens.Pace
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.DrawableResource
 import org.jetbrains.compose.resources.StringResource
@@ -160,16 +161,10 @@ fun SharedWelcomeScreen(onGetStarted: () -> Unit) {
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         pages.forEachIndexed { index, _ ->
-                            val selected = pager.currentPage == index
-                            val width by animateDpAsState(if (selected) 28.dp else 8.dp)
-                            Box(
-                                Modifier.height(8.dp).width(width).background(
-                                    color = if (selected) colors.accent else colors.textMuted,
-                                    shape = CircleShape,
-                                ),
-                            )
+                            WelcomeDot(selected = pager.currentPage == index)
                         }
                     }
+                    // CapsuleButton replaces its label in place while the full-width action updates.
                     CapsuleButton(
                         text = stringResource(
                             if (lastPage) Res.string.welcome_get_started_button else Res.string.welcome_next,
@@ -185,6 +180,22 @@ fun SharedWelcomeScreen(onGetStarted: () -> Unit) {
                 }
             }
         }
+    }
+}
+
+@Composable
+internal fun WelcomeDot(selected: Boolean, modifier: Modifier = Modifier) {
+    val colors = AlphaTheme.colors
+    val color = if (selected) colors.accent else colors.textMuted
+    val width = rememberMotionFloat(if (selected) 28f else 8f, Pace.Medium, "welcomeDot")
+    Canvas(modifier.width(28.dp).height(8.dp)) {
+        val dotWidth = width.value.dp.toPx().coerceAtMost(size.width)
+        drawRoundRect(
+            color = color,
+            topLeft = Offset((size.width - dotWidth) / 2f, 0f),
+            size = Size(dotWidth, size.height),
+            cornerRadius = CornerRadius(size.height / 2f),
+        )
     }
 }
 
