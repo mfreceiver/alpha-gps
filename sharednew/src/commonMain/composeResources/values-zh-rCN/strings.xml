@@ -66,6 +66,8 @@
     <string name="help_need_more_title">需要更多帮助？</string>
     <string name="help_report_issue">反馈问题</string>
     <string name="help_need_more_description">查看顶部菜单中的应用日志以获取故障排除信息，或检查您的设备设置以确保已授予所有权限。</string>
+    <string name="faq_answer_expanded">已展开</string>
+    <string name="faq_answer_collapsed">已收起</string>
     <string name="faq_connect_camera_question">如何将相机连接到应用？</string>
     <string name="faq_connect_camera_answer">1. 确保您的相机支持蓝牙连接和GPS标记功能\n2. 在相机和手机上均开启蓝牙\n3. 将相机设为配对模式。在屏幕上点击该相机，并按照屏幕上的指示进行操作（相机和手机端均需配合）\n4. 如果配对失败，请删除手机和相机蓝牙设置中现有的配对记录，然后重试</string>
     <string name="faq_camera_not_appearing_question">为什么我的相机没有出现在列表中？</string>

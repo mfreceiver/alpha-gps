@@ -1,20 +1,16 @@
 package com.saschl.cameragps.ui.settings
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -47,6 +43,7 @@ import cameragps.sharednew.generated.resources.bg_state_wifi_ready
 import com.sasch.cameragps.sharednew.remote.wifi.WifiRemotePhase
 import com.sasch.cameragps.sharednew.ui.device.DeviceConnectionStatus
 import com.sasch.cameragps.sharednew.ui.device.deviceConnectionStatus
+import com.sasch.cameragps.sharednew.ui.settings.SharedBackgroundConditionRow
 import com.sasch.cameragps.sharednew.ui.settings.SharedSettingsGroup
 import com.sasch.cameragps.sharednew.ui.theme.AlphaTheme
 import com.sasch.cameragps.sharednew.ui.theme.AlphaType
@@ -89,25 +86,24 @@ internal fun BackgroundConditionsScreen(onBackClick: () -> Unit) {
             }
         }
         val connected = sessions.values.count { deviceConnectionStatus(it) == DeviceConnectionStatus.Connected }
-        val wifiPhase = aggregateWifiPhase(sessions.values.map { it.wifiRemote.phase })
+        val wifiPhase = when (aggregateWifiPhase(sessions.values.map { it.wifiRemote.phase })) {
+            WifiRemotePhase.Idle, WifiRemotePhase.Failed -> Res.string.bg_state_wifi_off
+            WifiRemotePhase.Ready -> Res.string.bg_state_wifi_ready
+            WifiRemotePhase.Closing -> Res.string.bg_state_wifi_closing
+            else -> Res.string.bg_state_wifi_connecting
+        }
 
         SharedSettingsGroup(title = stringResource(Res.string.bg_state_title)) {
-            StateRow(
+            SharedBackgroundConditionRow(
                 label = stringResource(Res.string.bg_state_ble),
                 value = stringResource(Res.string.bg_state_ble_value, connected, keepActive),
             )
-            StateRow(
+            SharedBackgroundConditionRow(
                 label = stringResource(Res.string.bg_state_wifi),
-                value = stringResource(
-                    when (wifiPhase) {
-                        WifiRemotePhase.Idle, WifiRemotePhase.Failed -> Res.string.bg_state_wifi_off
-                        WifiRemotePhase.Ready -> Res.string.bg_state_wifi_ready
-                        WifiRemotePhase.Closing -> Res.string.bg_state_wifi_closing
-                        else -> Res.string.bg_state_wifi_connecting
-                    },
-                ),
+                value = stringResource(wifiPhase),
+                phase = wifiPhase,
             )
-            StateRow(
+            SharedBackgroundConditionRow(
                 label = stringResource(Res.string.bg_state_fgs),
                 value = stringResource(if (serviceRunning) Res.string.bg_state_fgs_on else Res.string.bg_state_fgs_off),
             )
@@ -135,32 +131,6 @@ private fun aggregateWifiPhase(phases: List<WifiRemotePhase>): WifiRemotePhase =
     WifiRemotePhase.Closing in phases -> WifiRemotePhase.Closing
     else -> phases.firstOrNull { it != WifiRemotePhase.Idle && it != WifiRemotePhase.Failed }
         ?: WifiRemotePhase.Idle
-}
-
-@Composable
-private fun StateRow(label: String, value: String) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 32.dp)
-            .semantics(mergeDescendants = true) { },
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Text(
-            text = label,
-            style = AlphaType.Body,
-            color = AlphaTheme.colors.textSecondary,
-            modifier = Modifier.weight(1f),
-        )
-        Text(
-            text = value,
-            style = AlphaType.Label,
-            color = AlphaTheme.colors.textPrimary,
-            textAlign = TextAlign.End,
-            modifier = Modifier.weight(1f),
-        )
-    }
 }
 
 @Composable

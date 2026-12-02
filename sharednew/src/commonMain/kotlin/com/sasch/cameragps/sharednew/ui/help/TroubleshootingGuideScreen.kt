@@ -3,7 +3,6 @@ package com.sasch.cameragps.sharednew.ui.help
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,12 +21,19 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.State
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -82,15 +88,16 @@ import com.sasch.cameragps.sharednew.ui.components.glass.GlassCard
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassInsetBlock
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassSurface
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassWarningCard
+import com.sasch.cameragps.sharednew.ui.components.motion.LocalMotionPolicy
+import com.sasch.cameragps.sharednew.ui.components.motion.rememberMotionFloat
 import com.sasch.cameragps.sharednew.ui.theme.AlphaShapes
 import com.sasch.cameragps.sharednew.ui.theme.AlphaDimens
 import com.sasch.cameragps.sharednew.ui.theme.AlphaTheme
 import com.sasch.cameragps.sharednew.ui.theme.AlphaType
 import com.sasch.cameragps.sharednew.ui.theme.GlassLevel
+import com.sasch.cameragps.sharednew.ui.theme.MotionTokens.Pace
 import org.jetbrains.compose.resources.StringResource
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 
 private data class GuideStep(
@@ -223,29 +230,17 @@ fun TroubleshootingGuideContent(
         ),
     )
 
-    // Deep link: scroll the requested card into view (item 0 is the intro) and mark it for a few
-    // seconds; no topic = start at the top, nothing highlighted.
-    var highlighted by remember(topic) { mutableStateOf(topic) }
-    // Two effects on purpose: the scroll can be cancelled by the user's own gesture (animateScrollToItem
-    // throws a CancellationException from the scroll mutex), which must not take the highlight clock
-    // with it. The scroll runs in its own child scope; the highlight always clears after its delay.
+    // Keep the emphasis clock outside the lazy item and independent of scroll cancellation.
+    val highlight = rememberGuideHighlight(topic)
+    val reducedMotion = LocalMotionPolicy.current.reduced
     LaunchedEffect(topic) {
-        if (topic == null) return@LaunchedEffect
-        val index = sections.indexOfFirst { it.topic == topic }
-        if (index >= 0) {
-            launch {
-                try {
-                    listState.animateScrollToItem(index + 1)
-                } catch (_: CancellationException) {
-                    // Interrupted by a user gesture: leave the list where the user put it.
-                }
-            }
+        val index = sections.indexOfFirst { topic != null && it.topic == topic }
+        if (index < 0) return@LaunchedEffect
+        if (reducedMotion) {
+            listState.scrollToItem(index + 1)
+        } else {
+            listState.animateScrollToItem(index + 1)
         }
-    }
-    LaunchedEffect(topic) {
-        if (topic == null) return@LaunchedEffect
-        delay(HIGHLIGHT_MILLIS)
-        highlighted = null
     }
 
     ScreenContent(modifier = Modifier.fillMaxSize()) {
@@ -272,23 +267,61 @@ fun TroubleshootingGuideContent(
                 GuideSectionCard(
                     number = index + 1,
                     section = section,
-                    highlighted = section.topic != null && section.topic == highlighted,
+                    highlight = highlight.takeIf { section.topic != null && section.topic == topic },
                 )
             }
         }
     }
 }
 
+@Composable
+internal fun rememberGuideHighlight(topic: GuideTopic?): State<Float> {
+    val animate = LocalMotionPolicy.current.animate
+    val active = remember(topic) { mutableStateOf(topic != null && !animate) }
+    LaunchedEffect(topic) {
+        if (topic == null) return@LaunchedEffect
+        active.value = true
+        delay(HIGHLIGHT_MILLIS)
+        active.value = false
+    }
+    return key(topic) {
+        rememberMotionFloat(if (active.value) 1f else 0f, Pace.Medium, "guideHighlight")
+    }
+}
+
+internal fun Modifier.guideHighlightBorder(alpha: State<Float>, color: Color): Modifier = drawWithCache {
+    val strokeWidth = 2.dp.toPx().coerceAtMost(size.minDimension)
+    val inset = strokeWidth / 2f
+    val outline = AlphaShapes.card.createOutline(size, layoutDirection, this) as? Outline.Rounded
+    val outerRadius = outline?.roundRect?.topLeftCornerRadius?.x ?: 0f
+    val radius = (outerRadius - inset).coerceAtLeast(0f)
+    val stroke = Stroke(strokeWidth)
+    onDrawWithContent {
+        drawContent()
+        val opacity = alpha.value
+        if (opacity > 0f) {
+            drawRoundRect(
+                color = color,
+                topLeft = Offset(inset, inset),
+                size = Size(size.width - strokeWidth, size.height - strokeWidth),
+                cornerRadius = CornerRadius(radius),
+                alpha = opacity,
+                style = stroke,
+            )
+        }
+    }
+}
+
 /** One problem: a G1 card with a numbered heading, its explanation, the steps and doc links. */
 @Composable
-private fun GuideSectionCard(number: Int, section: GuideSection, highlighted: Boolean) {
+private fun GuideSectionCard(number: Int, section: GuideSection, highlight: State<Float>?) {
     val uriHandler = LocalUriHandler.current
     val colors = AlphaTheme.colors
     GlassCard(
         modifier = Modifier
             .fillMaxWidth()
             .then(
-                if (highlighted) Modifier.border(2.dp, colors.accent, AlphaShapes.card) else Modifier,
+                if (highlight != null) Modifier.guideHighlightBorder(highlight, colors.accent) else Modifier,
             ),
     ) {
         Row(
