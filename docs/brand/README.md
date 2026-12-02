@@ -1,55 +1,69 @@
 # AlphaGPS 项目图标
 
-AlphaGPS 的原创项目图标：**取景框四角**（相机取景）+ **定位针**（GPS 位置）+ **针头内的相机镜头**，右上一道琥珀色**信号弧**表示位置正在发送给相机。背景为主色蓝色渐变，叠一层极淡的经纬网格。纯矢量，无位图、无文字/字体，不使用任何索尼商标或 Alpha 标志。
+AlphaGPS 的项目图标：**一台由彩带折成的相机**。流动的丝带弯出机顶与机身（珊瑚红 → 橘橙 → 洋红，亮青 → 蓝绿，靛蓝 / 紫罗兰的暗面），右侧的大圆环是镜头，与设备页的相机主视觉是同一件作品。底板为夜靛实色 `#1D2032`。图标内无文字、无字体，不使用任何索尼商标或 Alpha 标志。
+
+作品是位图：渐变与窄高光无法无损矢量化，所以 Android 的前景层用五密度 PNG；SVG 只提供可编辑的近似稿、背景层与单色层。像素交付以 PNG 为准。
 
 ## 文件
 
 | 文件 | 尺寸 | 用途 |
 | --- | --- | --- |
-| `alpha-gps-icon.svg` | 1024×1024，圆角方形（rx 228），含背景 | 文档、README、关于页、商店素材 |
-| `alpha-gps-icon-foreground.svg` | viewBox 108×108，透明底 | Android 自适应图标前景层；所有图形位于中心 r ≤ 33 的 66dp 安全圆内（取景角 32–76，含描边约 30.3–77.7） |
-| `alpha-gps-icon-background.svg` | viewBox 108×108，铺满 | Android 自适应图标背景层（渐变 + 经纬网格） |
-| `alpha-gps-icon-monochrome.svg` | viewBox 108×108，纯 `#000` 形状、透明底 | Android 13+ 主题图标（monochrome 层，系统按壁纸着色） |
-
-主图标与前景层是同一套图形：主图标中前景按 108 单位坐标绘制，以 `translate(-190 -190) scale(13)` 放大居中。
+| `alpha-gps-icon.svg` | viewBox 1024，圆角方形（rx 228），内嵌 512 px 位图，文件自包含 | README、关于页、设计稿内联（`docs/design/ui-v3/lib3.py` 的 `brand_icon`） |
+| `alpha-gps-icon-1024.png` | 1024×1024，圆角方形，含夜靛底 | 高分辨率导出源 |
+| `alpha-gps-icon-foreground-432.png` | 432×432，透明底，全画布 108 dp | Android 前景层的最高密度源（与 `app/src/main/res/drawable-xxxhdpi/ic_launcher_foreground.png` 相同） |
+| `alpha-gps-icon-foreground-editable.svg` | viewBox 108×108，透明底 | 可编辑彩色稿：九段可调折面的手工近似，仅作调形参考 |
+| `alpha-gps-icon-background.svg` | viewBox 108×108，铺满 | Android 自适应图标背景层（夜靛实色） |
+| `alpha-gps-icon-monochrome.svg` | viewBox 108×108，纯 `#000` 形状、透明底、`fill-rule: evenodd` | Android 13+ 主题图标（monochrome 层，系统按壁纸着色） |
 
 ## 配色 token
 
 | Token | 色值 | 用在 |
 | --- | --- | --- |
-| primary（亮） | `#0B57D0` | 背景渐变中段、镜头玻璃中段 |
-| primary（暗） | `#A8C7FA` | 镜头玻璃高光 |
-| primary-light | `#2F7BF0` | 背景渐变起点（左上） |
-| deep blue | `#062E6F` | 背景渐变终点、镜头外圈、光圈、定位针投影 |
-| primary-container | `#D3E3FD` | 定位针底部渐变 |
-| white | `#FFFFFF` | 取景角、定位针、镜头反光 |
-| amber accent | `#FFC857` | 信号弧 |
-| cyan accent | `#7FE3F0` | 镜头内的小反光点 |
+| 夜靛底 | `#1D2032` | 背景层 |
+| 珊瑚红 | `#FA5C4D` | 机顶折带 |
+| 橘橙 | `#FB692C` | 顶冠高光 |
+| 洋红 | `#AF3584` | 主带 |
+| 亮青 | `#0CE8EA` | 左缘带尾 |
+| 蓝绿 | `#03B5CD` | 机底回折 |
+| 深靛 | `#2C2865` | 镜环与机身暗面 |
+| 紫罗兰 | `#644CF0` | 带尾折面 |
+
+这些是作品上的取样色，供文档与设计稿引用；界面配色不取自图标，见 `docs/design/README.md` 的配色规范。
 
 ## 原创声明
 
-本项目以 GPL-3.0 授权。这些图标由 mfreceiver 为 AlphaGPS 原创绘制（手写 SVG 路径），不取自上游旧 `icon.svg`（已随 W1 清理删除）或任何第三方素材，随本项目以 GPL-3.0 发布。
+本项目以 GPL-3.0 授权。图标是 v0.11.0 起为本定制版制作的作品，随本项目以 GPL-3.0 发布：彩色层为位图（生成后清理边缘并重新取景导出），单色层与可编辑稿为手写矢量。不取自上游旧 `icon.svg`（已随 W1 清理删除）或任何第三方素材。v0.10.0 及更早版本使用的蓝色取景框图标已被替换。
 
-## 导出 PNG
+## 安全区与取景
 
-本机已验证可用的是 Python `cairosvg`（`rsvg-convert`、`inkscape` 未安装，有的话也可以用）：
+前景层是完整的 108 dp 画布，图形以母图中心对齐图层中心，留白已含在 PNG 里，不要再加 inset。按每个非零 alpha 像素的最远角点计，五个密度下的半径折算回 108 dp 坐标为 32.25 / 32.25 / 32.42 / 32.05 / 31.76，都在 66 dp 安全圆（半径 33）之内。48 px 下最左的带尾只占很少像素，若个别启动器上断带，优先保留夜靛底板，再评估小尺寸扩边。
+
+## 导出
+
+PNG 之间的缩放用 Pillow 即可（本机没有 SVG 渲染器时不影响）：
 
 ```bash
-# cairosvg（本机已验证）
-python3 -c "import cairosvg; cairosvg.svg2png(url='docs/brand/alpha-gps-icon.svg', write_to='/tmp/alpha-gps-icon-512.png', output_width=512, output_height=512)"
+# 从 432 px 前景源导出五个密度（Lanczos）。
+# 已入库的文件由母图超采样得到，重新导出只差抗锯齿；替换前逐个目视。
+python3 - <<'EOF'
+from PIL import Image
+src = Image.open('docs/brand/alpha-gps-icon-foreground-432.png')
+for density, size in (('mdpi', 108), ('hdpi', 162), ('xhdpi', 216), ('xxhdpi', 324), ('xxxhdpi', 432)):
+    src.resize((size, size), Image.LANCZOS).save(f'/tmp/ic_launcher_foreground-{density}.png', optimize=True)
+EOF
 
-# 批量导出常用尺寸
-for s in 48 96 192 512 1024; do
-  python3 -c "import cairosvg,sys; cairosvg.svg2png(url='docs/brand/alpha-gps-icon.svg', write_to=f'/tmp/alpha-gps-icon-{sys.argv[1]}.png', output_width=int(sys.argv[1]), output_height=int(sys.argv[1]))" $s
+# 文档用尺寸
+for s in 48 96 192 512; do
+  python3 -c "import sys,cairosvg; cairosvg.svg2png(url='docs/brand/alpha-gps-icon.svg', write_to=f'/tmp/alpha-gps-icon-{sys.argv[1]}.png', output_width=int(sys.argv[1]), output_height=int(sys.argv[1]))" $s
 done
-
-# librsvg / Inkscape（如已安装）
-rsvg-convert -w 512 -h 512 docs/brand/alpha-gps-icon.svg -o /tmp/alpha-gps-icon-512.png
-inkscape docs/brand/alpha-gps-icon.svg --export-type=png --export-width=512 --export-filename=/tmp/alpha-gps-icon-512.png
 ```
 
-自适应图标预览：把背景层与前景层按同一尺寸叠加，再裁出中心 72/108 区域并套圆形/圆角方形遮罩，就能模拟桌面上的效果。
+`cairosvg`、`rsvg-convert`、`inkscape` 任选其一渲染 SVG；只缩放位图时不需要它们。
+
+转 VectorDrawable 时手转：单色层保持 108 dp 视口、内孔的 `evenodd`（`android:fillType="evenOdd"`）与全部变换；背景层是单色 shape。`alpha-gps-icon-foreground-editable.svg` 的复合裁剪与多段高光无法保真转换，不要用它生成 Android 前景。
 
 ## Android 启动器图标：已接入
 
-本套图标已于提交 323d827 接入 Android 启动器图标（含独立 monochrome 层）；本目录仅保留设计源与导出方法，无需再改 app 代码。
+v0.11.0 起 `mipmap-anydpi/ic_launcher.xml` 由三层组成：背景 `drawable/ic_launcher_background.xml`（夜靛实色）、前景 `drawable-<density>/ic_launcher_foreground.png`（五个密度）、单色 `drawable/ic_launcher_monochrome.xml`。旧的矢量前景 `drawable/ic_launcher_foreground.xml` 已删除，避免同名资源被优先选中。资源完整性由 `app/src/test/java/com/saschl/cameragps/LauncherIconResourcesTest.kt` 守住。
+
+启动页 `Theme.App.Starting` 通过 `windowSplashScreenAnimatedIcon` 引用同一自适应图标，底色取 `@color/alpha_background`（亮 `#F6F5FB` / 暗 `#101320`）。图标最低支持 API 31，Android 13+ 由系统提供主题图标。
