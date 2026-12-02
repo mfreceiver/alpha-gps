@@ -3,6 +3,7 @@ package com.sasch.cameragps.sharednew.ui.components.glass
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
@@ -19,7 +20,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
@@ -74,20 +74,24 @@ fun GlassSegmented(
             .fillMaxWidth()
             .height(height.coerceAtLeast(40.dp))
             .clip(AlphaShapes.capsule)
-            .background(colors.textPrimary.copy(alpha = 0.06f))
-            .alpha(if (enabled) 1f else 0.38f),
+            .background(colors.textPrimary.copy(alpha = 0.06f)),
     ) {
         val count = options.size
         if (count == 0) return@BoxWithConstraints
         val (start, width) = segmentSliderBounds(position, count, maxWidth.value, SegmentPadding.value)
         if (selected >= 0 && width > 0f) {
+            val slider = if (enabled) {
+                Modifier.glass(GlassLevel.Float, AlphaShapes.capsule, shadow = false, tint = tint.tint)
+            } else {
+                Modifier.border(1.dp, colors.textMuted, AlphaShapes.capsule)
+            }
             Box(
                 Modifier
                     .offset(x = start.dp)
                     .padding(vertical = SegmentPadding)
                     .width(width.dp)
                     .fillMaxHeight()
-                    .glass(GlassLevel.Float, AlphaShapes.capsule, shadow = false, tint = tint.tint),
+                    .then(slider),
             )
         }
         Row(Modifier.fillMaxWidth().fillMaxHeight().padding(SegmentPadding).selectableGroup()) {
@@ -109,7 +113,11 @@ fun GlassSegmented(
                     Text(
                         label,
                         style = AlphaType.Label,
-                        color = if (isSelected) tint.content else colors.textSecondary,
+                        color = when {
+                            !enabled -> colors.textMuted
+                            isSelected -> tint.content
+                            else -> colors.textSecondary
+                        },
                         textAlign = TextAlign.Center,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,

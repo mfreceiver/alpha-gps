@@ -18,7 +18,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.dropShadow
@@ -51,8 +50,7 @@ val GlassSwitchTrackHeight: Dp = 32.dp
 private val SwitchPadding = 4.dp
 
 /**
- * On: accent track ([GlassControlColors.accentFill]) with an onPrimary thumb (white on the light
- * theme's deep blue, navy on the dark theme's light blue — ≥ 6:1 both). Off: a pale textSecondary
+ * On: accent track ([GlassControlColors.accentFill]) with an onPrimary thumb. Off: a pale textSecondary
  * 12 % track outlined in `textMuted` (≥ 3:1 on every glass level, so the control's boundary stays
  * visible) with a white thumb.
  */
@@ -90,11 +88,17 @@ fun GlassSwitch(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
 ) {
-    val c = glassSwitchColors(checked, AlphaTheme.colors)
+    val colors = AlphaTheme.colors
+    val c = if (enabled) glassSwitchColors(checked, colors) else GlassSwitchColors(
+        track = Color.Transparent,
+        thumb = colors.textMuted,
+        rim = colors.textMuted,
+        sheen = 0f,
+    )
     val frostedTrack = !checked && LocalGlassBackdrop.current != null && LocalGlassDepth.current == 0
     val trackModifier = if (frostedTrack) Modifier.glass(GlassLevel.Float, AlphaShapes.capsule, shadow = false)
         else Modifier.clip(AlphaShapes.capsule).background(c.track)
-    val thumbShadow = GlassTokens.of(GlassLevel.Float, AlphaTheme.colors.isDark).keyShadow.color
+    val thumbShadow = GlassTokens.of(GlassLevel.Float, colors.isDark).keyShadow.color
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val thumbSize by animateDpAsState(if (pressed && enabled) 28.dp else 24.dp, tween(120), label = "glassSwitchThumb")
@@ -111,7 +115,7 @@ fun GlassSwitch(
     } else {
         Modifier
     }
-    Box(modifier.then(toggle).alpha(if (enabled) 1f else 0.38f), contentAlignment = Alignment.Center) {
+    Box(modifier.then(toggle), contentAlignment = Alignment.Center) {
         Box(
             Modifier.size(width = GlassSwitchTrackWidth, height = GlassSwitchTrackHeight)
                 .then(trackModifier)

@@ -17,7 +17,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
@@ -73,8 +72,14 @@ private fun DashGlyph(color: Color, modifier: Modifier = Modifier) {
 // ---------------------------------------------------------------------------------------------
 
 /** Pure (ring, dot) colours of a [GlassRadio]; dot is [Color.Transparent] when not selected. */
-fun glassRadioColors(selected: Boolean, colors: AlphaColors): Pair<Color, Color> =
-    if (selected) colors.accent to colors.accent else colors.textSecondary to Color.Transparent
+fun glassRadioColors(selected: Boolean, colors: AlphaColors, enabled: Boolean = true): Pair<Color, Color> {
+    val ring = when {
+        !enabled -> colors.textMuted
+        selected -> colors.accent
+        else -> colors.textSecondary
+    }
+    return ring to if (selected) ring else Color.Transparent
+}
 
 /**
  * Radio mark (N2): 20 dp ring, accent inner dot when [selected]. With [onClick] null it is visual
@@ -88,7 +93,7 @@ fun GlassRadio(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
 ) {
-    val (ring, dot) = glassRadioColors(selected, AlphaTheme.colors)
+    val (ring, dot) = glassRadioColors(selected, AlphaTheme.colors, enabled)
     val click = if (onClick != null) {
         Modifier.size(AlphaDimens.minTouchTarget).selectable(
             selected = selected,
@@ -101,7 +106,7 @@ fun GlassRadio(
     } else {
         Modifier
     }
-    Box(modifier.then(click).alpha(if (enabled) 1f else 0.38f), contentAlignment = Alignment.Center) {
+    Box(modifier.then(click), contentAlignment = Alignment.Center) {
         Canvas(Modifier.size(20.dp)) {
             val stroke = 2.dp.toPx()
             drawCircle(ring, radius = size.minDimension / 2f - stroke / 2f, style = Stroke(stroke))
@@ -130,8 +135,15 @@ data class GlassCheckboxColors(val fill: Color, val rim: Color?, val glyph: Colo
  * (dark translucent) with a white rim so it reads on any photo; unchecked on a theme surface: a
  * textSecondary ring (≥ 3:1).
  */
-fun glassCheckboxColors(state: ToggleableState, colors: AlphaColors, onPhoto: Boolean): GlassCheckboxColors =
+fun glassCheckboxColors(
+    state: ToggleableState,
+    colors: AlphaColors,
+    onPhoto: Boolean,
+    enabled: Boolean = true,
+): GlassCheckboxColors =
     when {
+        !enabled && onPhoto -> GlassCheckboxColors(GlassTokens.Viewer.fill, colors.onPhotoMuted, colors.onPhotoMuted)
+        !enabled -> GlassCheckboxColors(Color.Transparent, colors.textMuted, colors.textMuted)
         state != ToggleableState.Off ->
             GlassCheckboxColors(GlassControlColors.accentFill(colors), GlassHighlight.copy(alpha = 0.55f), GlassControlColors.glyph(colors))
         onPhoto -> GlassCheckboxColors(GlassTokens.Viewer.fill, GlassHighlight.copy(alpha = 0.90f), Color.Transparent)
@@ -141,8 +153,8 @@ fun glassCheckboxColors(state: ToggleableState, colors: AlphaColors, onPhoto: Bo
 private val CheckboxShape = RoundedCornerShape(7.dp)
 
 @Composable
-private fun CheckboxBox(state: ToggleableState, onPhoto: Boolean) {
-    val c = glassCheckboxColors(state, AlphaTheme.colors, onPhoto)
+private fun CheckboxBox(state: ToggleableState, onPhoto: Boolean, enabled: Boolean) {
+    val c = glassCheckboxColors(state, AlphaTheme.colors, onPhoto, enabled)
     Box(
         Modifier.size(22.dp)
             .background(c.fill, CheckboxShape)
@@ -183,8 +195,8 @@ fun GlassCheckbox(
     } else {
         Modifier
     }
-    Box(modifier.then(click).alpha(if (enabled) 1f else 0.38f), contentAlignment = Alignment.Center) {
-        CheckboxBox(state, onPhoto)
+    Box(modifier.then(click), contentAlignment = Alignment.Center) {
+        CheckboxBox(state, onPhoto, enabled)
     }
 }
 
@@ -220,7 +232,8 @@ fun GlassTileAction(
     contentAlignment: Alignment = Alignment.Center,
     contentPadding: Dp = 0.dp,
 ) {
-    val c = glassCheckboxColors(ToggleableState.Off, AlphaTheme.colors, onPhoto = true)
+    val colors = AlphaTheme.colors
+    val c = glassCheckboxColors(ToggleableState.Off, colors, onPhoto = true, enabled = enabled)
     GlassTileAction(
         onClick = onClick,
         modifier = modifier,
@@ -238,7 +251,7 @@ fun GlassTileAction(
                 icon,
                 contentDescription = null,
                 modifier = Modifier.size(15.dp),
-                colorFilter = ColorFilter.tint(AlphaTheme.colors.onPhoto),
+                colorFilter = ColorFilter.tint(if (enabled) colors.onPhoto else colors.onPhotoMuted),
             )
         }
     }

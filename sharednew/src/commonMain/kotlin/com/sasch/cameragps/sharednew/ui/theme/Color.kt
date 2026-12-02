@@ -321,6 +321,10 @@ fun AlphaColors.toColorScheme(): ColorScheme =
         )
     }
 
+/** Upper stop of the opaque Primary capsule. Its lower stop is the theme accent. */
+internal fun primaryGradientTop(dark: Boolean): Color =
+    if (dark) Color(0xFFD7C8FF) else Color(0xFF6D42AF)
+
 // Data encoding colours for RGB image histograms, not UI status or text roles.
 internal val HistogramRed = Color(0xFFFF6666)
 internal val HistogramGreen = Color(0xFF67E58B)

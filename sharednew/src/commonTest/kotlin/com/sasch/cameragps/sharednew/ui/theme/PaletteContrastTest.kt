@@ -1,7 +1,6 @@
 package com.sasch.cameragps.sharednew.ui.theme
 
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import com.sasch.cameragps.sharednew.bluetooth.status.SignalLevel
@@ -17,6 +16,7 @@ import com.sasch.cameragps.sharednew.ui.components.glass.glassRadioColors
 import com.sasch.cameragps.sharednew.ui.components.glass.glassSwitchColors
 import com.sasch.cameragps.sharednew.ui.components.glass.iconButtonTint
 import com.sasch.cameragps.sharednew.ui.components.glass.infoTagColors
+import com.sasch.cameragps.sharednew.ui.components.glass.interpolateCapsuleSrgb
 import com.sasch.cameragps.sharednew.ui.components.glass.statusIconColor
 import com.sasch.cameragps.sharednew.ui.components.glass.statusToneColor
 import com.sasch.cameragps.sharednew.ui.components.glass.textFieldBorder
@@ -70,14 +70,20 @@ class PaletteContrastTest {
     }
 
     /** What text sees on glass of [level]: fill over the backdrop, plus the sheen at the top, plus nesting. */
-    private fun glassBackgrounds(level: GlassLevel, c: AlphaColors, under: List<Color> = if (level == GlassLevel.Viewer) photos else backdrops(c)): List<Color> {
+    private fun glassBackgrounds(
+        level: GlassLevel,
+        c: AlphaColors,
+        under: List<Color> = if (level == GlassLevel.Viewer) photos else backdrops(c),
+        tint: Color = Color.Transparent,
+    ): List<Color> {
         val t = GlassTokens.of(level, c.isDark)
-        val plain = under.map { Contrast.over(t.fill, it) }
+        val fill = tintOver(tint, t.fill)
+        val plain = under.map { Contrast.over(fill, it) }
         val sheen = plain.map { Contrast.over(GlassHighlight.copy(alpha = t.sheen), it) }
         val nested = if (level == GlassLevel.Viewer) emptyList() else {
             // Glass nested in a card is a translucent layer over the card (no second blur).
             val card = GlassTokens.of(GlassLevel.Card, c.isDark)
-            under.map { Contrast.over(t.fill, Contrast.over(card.fill, it)) }
+            under.map { Contrast.over(fill, Contrast.over(card.fill, it)) }
         }
         return plain + sheen + nested
     }
@@ -199,8 +205,8 @@ class PaletteContrastTest {
 
     /**
      * Everything Viewer chrome can sit on, in either theme (the Viewer does not follow the theme):
-     * Viewer glass (70 %) over a white / black / grey photo with and without the sheen, the bare
-     * black viewer background (portrait download row, letterbox) and the solid Viewer fill (94 %)
+     * Viewer glass (77 %) over a white / black / grey photo with and without the sheen, the bare
+     * black viewer background (portrait download row, letterbox) and the solid Viewer fill (95 %)
      * on black, plus the opaque details sheet ([AlphaColors.viewerSheet]) and the unblurred Viewer
      * glass of its close button on it (with and without the sheen).
      */
@@ -363,11 +369,13 @@ class PaletteContrastTest {
             CapsuleRole.entries.filter { it != CapsuleRole.GlassPrimary }.forEach { role ->
                 listOf(false, true).forEach { raised ->
                     val cc = capsuleColors(role, enabled = true, colors = c, raised = raised)
-                    // The label sits in the vertical middle of the gradient.
-                    val middle = modal.map { Contrast.over(lerp(cc.containerTop, cc.containerBottom, 0.5f), it) }
-                    assertTrue(minRatio(cc.content, middle) >= Contrast.AA_TEXT, "$role raised=$raised dark=${c.isDark}")
+                    for (fraction in listOf(0f, 0.5f, 1f)) {
+                        val fill = interpolateCapsuleSrgb(cc.containerTop, cc.containerBottom, fraction)
+                        val ratio = minRatio(cc.content, modal.map { Contrast.over(fill, it) })
+                        assertTrue(ratio >= Contrast.AA_TEXT, "$role raised=$raised dark=${c.isDark} at $fraction: $ratio")
+                    }
                     if (role != CapsuleRole.DangerOutlined) {
-                        assertTrue(cc.containerTop != cc.containerBottom, "$role must have a sheen")
+                        assertTrue(cc.containerTop != cc.containerBottom, "$role must have a gradient")
                         assertTrue(cc.rimAlpha > 0f, "$role must have a rim")
                     } else {
                         assertEquals(cc.containerTop, cc.containerBottom)
@@ -375,6 +383,24 @@ class PaletteContrastTest {
                     assertTrue(!cc.glass)
                 }
             }
+        }
+    }
+
+    @Test
+    fun primaryCapsuleGradientKeepsItsLabelReadableAtEverySample() {
+        for (colors in listOf(light, dark)) {
+            val button = capsuleColors(CapsuleRole.Primary, enabled = true, colors = colors)
+            val label = if (colors.isDark) Color(0xFF28164D) else Color.White
+            val top = if (colors.isDark) Color(0xFFD7C8FF) else Color(0xFF6D42AF)
+            assertEquals(label, button.content)
+            assertEquals(top, button.containerTop)
+            assertEquals(colors.accent, button.containerBottom)
+            for (step in 0..256) {
+                val background = interpolateCapsuleSrgb(button.containerTop, button.containerBottom, step / 256f)
+                assertAa(label, background, what = "Primary dark=${colors.isDark} sample=$step")
+            }
+            val middle = if (colors.isDark) Color(0xFFD0C0FF) else Color(0xFF613AAD)
+            assertEquals(middle, interpolateCapsuleSrgb(button.containerTop, button.containerBottom, 0.5f))
         }
     }
 
@@ -388,25 +414,37 @@ class PaletteContrastTest {
                 assertTrue(cc.containerTop.alpha < 1f, "$role glass tint must be translucent")
                 // The tint sits on floating glass, which sits on the page or on a photo.
                 val under = backdrops(c) + photos
-                val bgs = glassBackgrounds(GlassLevel.Float, c, under).map { Contrast.over(cc.containerTop, it) }
+                val bgs = glassBackgrounds(GlassLevel.Float, c, under, tint = cc.containerTop)
                 assertTrue(minRatio(cc.content, bgs) >= Contrast.AA_TEXT, "glass $role dark=${c.isDark}: ${minRatio(cc.content, bgs)}")
             }
             // GlassPrimary is always the glass variant.
             assertTrue(capsuleColors(CapsuleRole.GlassPrimary, true, c).glass)
         }
         // On the viewer (always dark, Viewer glass) the label is onPhoto over any photo.
-        val viewer = capsuleColors(CapsuleRole.GlassPrimary, true, dark, glass = true)
-        val bgs = glassBackgrounds(GlassLevel.Viewer, dark).map { Contrast.over(viewer.containerTop, it) }
-        assertTrue(minRatio(dark.onPhoto, bgs) >= Contrast.AA_TEXT, "viewer download ${minRatio(dark.onPhoto, bgs)}")
+        for (colors in listOf(light, dark)) {
+            val viewer = capsuleColors(CapsuleRole.GlassPrimary, true, colors, glassLevel = GlassLevel.Viewer)
+            assertEquals(dark.primaryContainer.copy(alpha = 0.46f), viewer.containerTop)
+            assertEquals(colors.onPhoto, viewer.content)
+            val bgs = glassBackgrounds(GlassLevel.Viewer, colors, photos + colors.viewerSheet, tint = viewer.containerTop)
+            val ratio = minRatio(viewer.content, bgs)
+            assertTrue(ratio >= Contrast.AA_TEXT, "viewer download dark=${colors.isDark}: $ratio")
+        }
     }
 
     @Test
     fun disabledCapsuleIsFlatAndMuted() {
-        CapsuleRole.entries.forEach { role ->
-            val cc = capsuleColors(role, enabled = false, colors = light, raised = true)
-            assertEquals(null, cc.glow)
-            assertEquals(cc.containerTop, cc.containerBottom)
-            assertTrue(cc.content.alpha < 1f)
+        for (c in listOf(light, dark)) {
+            val surfaces = backdrops(c) + listOf(GlassLevel.Card, GlassLevel.Float, GlassLevel.Modal)
+                .flatMap { glassBackgrounds(it, c) }
+            for (role in CapsuleRole.entries) {
+                val cc = capsuleColors(role, enabled = false, colors = c, raised = true)
+                assertEquals(null, cc.glow)
+                assertEquals(c.onSurface.copy(alpha = 0.12f), cc.containerTop)
+                assertEquals(cc.containerTop, cc.containerBottom)
+                assertEquals(c.onSurface.copy(alpha = if (c.isDark) 0.72f else 0.68f), cc.content)
+                val ratio = minRatio(cc.content, surfaces.map { Contrast.over(cc.containerBottom, it) })
+                assertTrue(ratio >= Contrast.AA_LARGE, "disabled $role dark=${c.isDark}: $ratio")
+            }
         }
     }
 
@@ -443,7 +481,7 @@ class PaletteContrastTest {
         for (c in listOf(light, dark)) {
             val photo = infoTagColors(InfoTagStyle.OnPhoto, c)
             assertEquals(c.onPhoto, photo.content)
-            for (content in listOf(c.onPhoto, c.onPhotoWarning, c.onPhotoDanger)) {
+            for (content in listOf(c.onPhoto, c.onPhotoMuted, c.onPhotoWarning, c.onPhotoDanger)) {
                 val custom = infoTagColors(InfoTagStyle.OnPhoto, c, content = content)
                 assertEquals(content, custom.content)
                 photos.forEach { p ->
@@ -558,7 +596,14 @@ class PaletteContrastTest {
             val (border, _) = textFieldBorder(focused = true, isError = false, enabled = true, colors = c)
             assertTrue(minRatio(border, glass) >= Contrast.AA_LARGE, "focused field border dark=${c.isDark}")
             val (track, indicator) = glassProgressColors(c, onPhoto = false)
+            assertEquals(c.textPrimary.copy(alpha = 0.12f), track)
+            assertEquals(c.accent, indicator)
             assertTrue(minRatio(indicator, glass.map { Contrast.over(track, it) }) >= Contrast.AA_LARGE, "progress dark=${c.isDark}")
+            val (photoTrack, photoIndicator) = glassProgressColors(c, onPhoto = true)
+            assertEquals(c.onPhoto.copy(alpha = 0.24f), photoTrack)
+            assertEquals(c.onPhoto, photoIndicator)
+            val photoProgressContrast = minRatio(photoIndicator, viewerSurfaces(c).map { Contrast.over(photoTrack, it) })
+            assertTrue(photoProgressContrast >= Contrast.AA_LARGE, "Viewer progress dark=${c.isDark}: $photoProgressContrast")
         }
         // Thumbnail checkbox over any photo: the white rim on Viewer glass is the boundary.
         val photoBox = glassCheckboxColors(ToggleableState.Off, dark, onPhoto = true)

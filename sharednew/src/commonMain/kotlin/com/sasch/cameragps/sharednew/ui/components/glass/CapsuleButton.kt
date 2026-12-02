@@ -25,12 +25,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.dropShadow
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Paint
+import androidx.compose.ui.graphics.colorspace.ColorSpaces
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.semantics.Role
@@ -40,6 +45,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import cameragps.sharednew.generated.resources.Res
 import cameragps.sharednew.generated.resources.m0_button_loading
@@ -47,10 +53,14 @@ import com.sasch.cameragps.sharednew.ui.theme.AlphaColors
 import com.sasch.cameragps.sharednew.ui.theme.AlphaShapes
 import com.sasch.cameragps.sharednew.ui.theme.AlphaTheme
 import com.sasch.cameragps.sharednew.ui.theme.AlphaType
+import com.sasch.cameragps.sharednew.ui.theme.DarkAlphaColors
 import com.sasch.cameragps.sharednew.ui.theme.GlassHighlight
 import com.sasch.cameragps.sharednew.ui.theme.GlassLevel
 import com.sasch.cameragps.sharednew.ui.theme.GlassTintRole
 import com.sasch.cameragps.sharednew.ui.theme.GlassTints
+import com.sasch.cameragps.sharednew.ui.theme.primaryGradientTop
+import kotlin.math.round
+import kotlin.math.roundToInt
 import org.jetbrains.compose.resources.stringResource
 
 /**
@@ -66,7 +76,7 @@ import org.jetbrains.compose.resources.stringResource
  *
  * Every role also has a **glass variant** (`CapsuleButton(glass = true)`, N12): a frosted capsule
  * ([Modifier.glass], level [GlassLevel.Float] or [GlassLevel.Viewer]) tinted with the role's
- * [GlassTint] — accent for Primary, danger for Danger / DangerOutlined, a faint accent cast for
+ * tint — accent for Primary, danger for Danger / DangerOutlined, a faint accent cast for
  * Tonal, untinted for Secondary. Glass labels use the tint's high-contrast content colour.
  */
 enum class CapsuleRole { Primary, Secondary, Tonal, Danger, DangerOutlined, GlassPrimary }
@@ -75,7 +85,7 @@ enum class CapsuleRole { Primary, Secondary, Tonal, Danger, DangerOutlined, Glas
  * Height / padding of a capsule — **never** the text size (the label is always [AlphaType.Label]):
  * 32 dp chip inside a dense row ([Small] — the touch target is still padded to 48 dp), 48 dp
  * (dialogs, inline), 52 dp (bottom action of the device page), 56 dp (screen primary), 68 dp (hero).
- * Opaque capsules have a sheen; [raised] primary sizes add a soft accent glow.
+ * Filled capsules use a vertical gradient; [raised] primary sizes add a soft accent glow.
  */
 enum class CapsuleSize(val height: Dp, val iconSize: Dp, val horizontalPadding: Dp, val raised: Boolean) {
     Small(32.dp, 16.dp, 14.dp, raised = false),
@@ -87,7 +97,7 @@ enum class CapsuleSize(val height: Dp, val iconSize: Dp, val horizontalPadding: 
 
 /**
  * Resolved colours of a capsule. [containerTop]/[containerBottom] form a vertical gradient (equal for
- * opaque roles; for [glass] both are the translucent tint laid over the frosted base); [rimAlpha] is
+ * flat roles; for [glass] both are the translucent tint laid over the frosted base); [rimAlpha] is
  * the white 1 dp rim of opaque capsules (glass draws its own edge light); [glow] is the soft accent
  * shadow of a raised opaque primary (null = none, never black); [border] is the outline of
  * [CapsuleRole.DangerOutlined].
@@ -132,7 +142,7 @@ fun capsuleColors(
         return CapsuleColors(
             containerTop = fill,
             containerBottom = fill,
-            content = if (onViewer) colors.onPhotoMuted else colors.onSurface.copy(alpha = 0.45f),
+            content = if (onViewer) colors.onPhotoMuted else colors.onSurface.copy(alpha = if (colors.isDark) 0.72f else 0.68f),
             rimAlpha = 0f,
             glow = null,
             border = null,
@@ -140,13 +150,12 @@ fun capsuleColors(
         )
     }
     if (isGlass) {
-        val t = GlassTints.of(capsuleGlassTintRole(role), colors)
+        val t = GlassTints.of(capsuleGlassTintRole(role), if (onViewer) DarkAlphaColors else colors)
         return CapsuleColors(t.tint, t.tint, if (onViewer) colors.onPhoto else t.content, 0f, null, null, glass = true)
     }
     return when (role) {
         CapsuleRole.Primary, CapsuleRole.GlassPrimary -> CapsuleColors(
-            // Opaque primary uses a vertical sheen at every size.
-            containerTop = lerp(colors.primary, GlassHighlight, if (colors.isDark) 0.25f else 0.16f),
+            containerTop = primaryGradientTop(colors.isDark),
             containerBottom = colors.primary,
             content = colors.onPrimary,
             rimAlpha = if (raised) (if (colors.isDark) 0.5f else 0.35f) else 0.3f,
@@ -157,21 +166,59 @@ fun capsuleColors(
         CapsuleRole.Secondary -> {
             val fill = colors.onSurface.copy(alpha = if (colors.isDark) 0.13f else 0.07f)
             CapsuleColors(
-                lerp(fill, GlassHighlight.copy(alpha = fill.alpha), 0.20f), fill, colors.onSurface,
+                interpolateCapsuleSrgb(fill, GlassHighlight.copy(alpha = fill.alpha), 0.20f), fill, colors.onSurface,
                 if (colors.isDark) 0.35f else 0.7f, null, null,
             )
         }
         CapsuleRole.Tonal -> CapsuleColors(
-            lerp(colors.primaryContainer, GlassHighlight, if (colors.isDark) 0.25f else 0.16f),
+            interpolateCapsuleSrgb(colors.primaryContainer, GlassHighlight, if (colors.isDark) 0.25f else 0.16f),
             colors.primaryContainer, colors.onPrimaryContainer, if (colors.isDark) 0.5f else 0.35f, null, null,
         )
         CapsuleRole.Danger -> CapsuleColors(
-            lerp(colors.error, GlassHighlight, if (colors.isDark) 0.25f else 0.16f),
+            interpolateCapsuleSrgb(colors.error, GlassHighlight, if (colors.isDark) 0.25f else 0.16f),
             colors.error, colors.onError, if (colors.isDark) 0.5f else 0.35f, null, null,
         )
         CapsuleRole.DangerOutlined -> CapsuleColors(
             Color.Transparent, Color.Transparent, colors.error, 0f, null, colors.error,
         )
+    }
+}
+
+/** Interpolate encoded sRGB channels, including alpha for the translucent Secondary fill. */
+internal fun interpolateCapsuleSrgb(top: Color, bottom: Color, fraction: Float): Color {
+    val start = top.convert(ColorSpaces.Srgb)
+    val end = bottom.convert(ColorSpaces.Srgb)
+    fun interpolate(a: Float, b: Float): Int {
+        val first = (a * 255).roundToInt()
+        val last = (b * 255).roundToInt()
+        return round(first + (last - first) * fraction).toInt()
+    }
+    return Color(
+        red = interpolate(start.red, end.red),
+        green = interpolate(start.green, end.green),
+        blue = interpolate(start.blue, end.blue),
+        alpha = interpolate(start.alpha, end.alpha),
+    )
+}
+
+private fun Modifier.capsuleFill(top: Color, bottom: Color): Modifier {
+    if (top == bottom) return background(bottom)
+    return drawWithCache {
+        val width = size.width.roundToInt()
+        val height = size.height.roundToInt()
+        if (width <= 0 || height <= 0) return@drawWithCache onDrawBehind { }
+        // Cache one sRGB sample per pixel row so the destination surface cannot change the
+        // interpolation. Only a single column is stored, then stretched across the capsule.
+        val ramp = ImageBitmap(1, height, colorSpace = ColorSpaces.Srgb)
+        val canvas = Canvas(ramp)
+        val paint = Paint().apply { isAntiAlias = false }
+        for (row in 0 until height) {
+            paint.color = interpolateCapsuleSrgb(top, bottom, (row + 0.5f) / height)
+            canvas.drawRect(Rect(0f, row.toFloat(), 1f, row + 1f), paint)
+        }
+        onDrawBehind {
+            drawImage(ramp, dstSize = IntSize(width, height), filterQuality = FilterQuality.None)
+        }
     }
 }
 
@@ -227,7 +274,7 @@ fun CapsuleButton(
                 if (c.glass) {
                     Modifier.glass(glassLevel, shape, tint = c.containerBottom)
                 } else {
-                    Modifier.clip(shape).background(Brush.verticalGradient(listOf(c.containerTop, c.containerBottom)))
+                    Modifier.clip(shape).capsuleFill(c.containerTop, c.containerBottom)
                 },
             )
             .then(borderModifier)

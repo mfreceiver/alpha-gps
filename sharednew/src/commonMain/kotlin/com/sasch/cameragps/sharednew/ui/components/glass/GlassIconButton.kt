@@ -40,13 +40,13 @@ enum class IconEmphasis { Standard, Primary, Subtle, Danger }
 
 /** Pure tint resolution; [onViewer] = onPhoto chrome over a photo. */
 fun iconButtonTint(emphasis: IconEmphasis, colors: AlphaColors, enabled: Boolean, onViewer: Boolean = false): Color {
-    val base = when (emphasis) {
+    if (!enabled) return if (onViewer) colors.onPhotoMuted else colors.textMuted
+    return when (emphasis) {
         IconEmphasis.Standard -> if (onViewer) colors.onPhoto else colors.textSecondary
         IconEmphasis.Primary -> if (onViewer) colors.onPhoto else colors.accent
         IconEmphasis.Subtle -> if (onViewer) colors.onPhotoMuted else colors.textMuted
         IconEmphasis.Danger -> if (onViewer) colors.onPhotoDanger else colors.danger
     }
-    return if (enabled) base else base.copy(alpha = base.alpha * 0.38f)
 }
 
 /** How long the long-press tooltip of a [GlassIconButton] stays up. */
@@ -74,7 +74,7 @@ fun GlassIconButton(
     tint: Color = Color.Unspecified,
 ) {
     val colors = AlphaTheme.colors
-    val resolvedTint = if (tint.isSpecified) tint else iconButtonTint(emphasis, colors, enabled, container == GlassLevel.Viewer)
+    val resolvedTint = if (enabled && tint.isSpecified) tint else iconButtonTint(emphasis, colors, enabled, container == GlassLevel.Viewer)
     val iconSize = if (emphasis == IconEmphasis.Subtle) 20.dp else AlphaDimens.iconSize
     val target = touchTarget.coerceAtLeast(AlphaDimens.minDenseTouchTarget)
     val anchor = rememberGlassAnchor()

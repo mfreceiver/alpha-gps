@@ -260,7 +260,7 @@ class GlassComponentLogicTest {
         assertEquals(light.accent to 2.dp, textFieldBorder(true, false, true, light))
         assertEquals(light.danger to 2.dp, textFieldBorder(true, true, true, light))
         assertEquals(light.danger to 2.dp, textFieldBorder(false, true, true, light))
-        assertEquals(Color.Transparent to 0.dp, textFieldBorder(true, true, false, light))
+        assertEquals(light.textMuted to 1.dp, textFieldBorder(true, true, false, light))
     }
 
     @Test
@@ -342,9 +342,8 @@ class GlassComponentLogicTest {
                 if (dark) assertTrue(t.rimTop >= 0.30f, "$level dark rim visible (was .22)")
             }
         }
-        // Light card fill is tinted (not pure white on the near-white page).
         val fill = GlassTokens.LightCard.fill
-        assertTrue(fill.blue > fill.red, "light card fill carries a cool tint")
+        assertTrue(fill.green < fill.red && fill.red == fill.blue, "light card fill carries a violet tint")
     }
 
     @Test

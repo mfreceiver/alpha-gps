@@ -103,7 +103,7 @@ val LocalGlassDepth = compositionLocalOf { 0 }
  * 1. two-layer drop shadow (ambient + key);
  * 2. backdrop blur + level fill (+ optional semantic [tint]) with a fine grain (`noiseFactor`),
  *    or the near-solid fallback when blur is off / no backdrop is reachable;
- * 3. diagonal sheen;
+ * 3. vertical sheen;
  * 4. inner highlight band along the top edge and inner shadow band along the bottom edge;
  * 5. bi-directional edge light: white at the top-start corner fading to a dark rim at bottom-end.
  * Nested glass (see [LocalGlassDepth]) skips the blur and the shadow.
@@ -152,11 +152,9 @@ fun Modifier.glass(
         .clip(shape)
         .then(fillModifier)
         .drawWithCache {
-            val sheen = Brush.linearGradient(
+            val sheen = Brush.verticalGradient(
                 0f to GlassHighlight.copy(alpha = token.sheen),
                 0.55f to Color.Transparent,
-                start = Offset.Zero,
-                end = Offset(size.width * 0.9f, size.height),
             )
             val band = token.bandHeight.toPx().coerceAtMost(size.height * 0.3f)
             val highlight = Brush.verticalGradient(

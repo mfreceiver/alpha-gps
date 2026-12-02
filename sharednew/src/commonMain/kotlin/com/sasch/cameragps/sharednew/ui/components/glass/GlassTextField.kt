@@ -19,7 +19,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.SemanticsPropertyReceiver
@@ -42,7 +41,7 @@ import com.sasch.cameragps.sharednew.ui.theme.GlassLevel
 
 /** Pure focus / error border of a [GlassTextField]: (colour, width); transparent = glass rim only. */
 fun textFieldBorder(focused: Boolean, isError: Boolean, enabled: Boolean, colors: AlphaColors): Pair<Color, Dp> = when {
-    !enabled -> Color.Transparent to 0.dp
+    !enabled -> colors.textMuted to 1.dp
     isError -> colors.danger to 2.dp
     focused -> colors.accent to 2.dp
     else -> Color.Transparent to 0.dp
@@ -114,7 +113,7 @@ fun GlassTextField(
     val a11y = glassTextFieldA11y(
         label, placeholder, supportingText, isError, value.isEmpty(), stringResource(Res.string.m0_text_field_invalid),
     )
-    Column(modifier.alpha(if (enabled) 1f else 0.6f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (label != null) {
             Text(
                 label, style = AlphaType.Caption, color = if (isError) colors.danger else colors.textSecondary,
@@ -149,7 +148,7 @@ fun GlassTextField(
                         enabled = enabled,
                         readOnly = readOnly,
                         singleLine = singleLine,
-                        textStyle = AlphaType.Body.copy(color = colors.textPrimary),
+                        textStyle = AlphaType.Body.copy(color = if (enabled) colors.textPrimary else colors.textMuted),
                         cursorBrush = SolidColor(colors.accent),
                         keyboardOptions = keyboardOptions,
                         keyboardActions = keyboardActions,

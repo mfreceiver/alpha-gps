@@ -38,7 +38,7 @@ data class GlassShadowToken(val offsetY: Dp, val blur: Dp, val color: Color)
  * @param rimTop / [rimBottom] alpha of the white edge light at the top-start corner → middle.
  * @param rimShade dark edge at the bottom-end corner (alpha included) — the "bi-directional" rim.
  * @param rimWidth edge-light stroke width.
- * @param sheen alpha of the white highlight that fades out diagonally at 55 %.
+ * @param sheen alpha of the white highlight that fades vertically to transparent at 55 % of the surface height.
  * @param innerHighlight bright band along the top inner edge (alpha included).
  * @param innerShadow dark band along the bottom inner edge (alpha included).
  * @param bandHeight height over which the inner bands fade out.
@@ -65,50 +65,49 @@ data class GlassToken(
 )
 
 object GlassTokens {
-    private val Navy = Color(0xFF0A1F44)
-    private val Blue = Color(0xFF0B57D0)
+    private val LightShadow = Color(0xFF403054)
     private val White = Color.White
     private val Black = Color.Black
 
     val LightCard = GlassToken(
         blurRadius = 20.dp,
-        fill = Color(0xFFFBFDFF).copy(alpha = 0.60f),
-        solidFill = Color(0xFFF5F8FD).copy(alpha = 0.94f),
-        rimTop = 0.95f, rimBottom = 0.30f, rimShade = Navy.copy(alpha = 0.08f), rimWidth = 1.5.dp,
-        sheen = 0.26f,
-        innerHighlight = White.copy(alpha = 0.70f), innerShadow = Navy.copy(alpha = 0.05f), bandHeight = 6.dp,
+        fill = Color(0xFFFFFCFF).copy(alpha = 0.57f),
+        solidFill = Color(0xFFF8F5FC).copy(alpha = 0.95f),
+        rimTop = 0.95f, rimBottom = 0.30f, rimShade = LightShadow.copy(alpha = 0.08f), rimWidth = 1.5.dp,
+        sheen = 0.18f,
+        innerHighlight = White.copy(alpha = 0.70f), innerShadow = LightShadow.copy(alpha = 0.05f), bandHeight = 6.dp,
         noise = 0.04f,
-        ambientShadow = GlassShadowToken(8.dp, 24.dp, Blue.copy(alpha = 0.09f)),
-        keyShadow = GlassShadowToken(1.dp, 4.dp, Navy.copy(alpha = 0.08f)),
+        ambientShadow = GlassShadowToken(8.dp, 24.dp, LightShadow.copy(alpha = 0.09f)),
+        keyShadow = GlassShadowToken(1.dp, 4.dp, LightShadow.copy(alpha = 0.08f)),
     )
     val LightFloat = GlassToken(
         blurRadius = 28.dp,
-        fill = Color(0xFFF9FAFE).copy(alpha = 0.74f),
-        solidFill = Color(0xFFF9FAFE).copy(alpha = 0.96f),
-        rimTop = 0.95f, rimBottom = 0.36f, rimShade = Navy.copy(alpha = 0.10f), rimWidth = 1.5.dp,
-        sheen = 0.20f,
-        innerHighlight = White.copy(alpha = 0.80f), innerShadow = Navy.copy(alpha = 0.06f), bandHeight = 6.dp,
+        fill = Color(0xFFFAF8FE).copy(alpha = 0.78f),
+        solidFill = Color(0xFFF8F6FD).copy(alpha = 0.97f),
+        rimTop = 0.95f, rimBottom = 0.36f, rimShade = LightShadow.copy(alpha = 0.10f), rimWidth = 1.5.dp,
+        sheen = 0.13f,
+        innerHighlight = White.copy(alpha = 0.80f), innerShadow = LightShadow.copy(alpha = 0.06f), bandHeight = 6.dp,
         noise = 0.05f,
-        ambientShadow = GlassShadowToken(10.dp, 28.dp, Navy.copy(alpha = 0.14f)),
-        keyShadow = GlassShadowToken(2.dp, 6.dp, Navy.copy(alpha = 0.10f)),
+        ambientShadow = GlassShadowToken(10.dp, 28.dp, LightShadow.copy(alpha = 0.14f)),
+        keyShadow = GlassShadowToken(2.dp, 6.dp, LightShadow.copy(alpha = 0.10f)),
     )
     val LightModal = GlassToken(
         blurRadius = 32.dp,
-        fill = White.copy(alpha = 0.84f),
-        solidFill = White.copy(alpha = 0.98f),
-        rimTop = 1.0f, rimBottom = 0.42f, rimShade = Navy.copy(alpha = 0.10f), rimWidth = 1.5.dp,
-        sheen = 0.16f,
-        innerHighlight = White.copy(alpha = 0.85f), innerShadow = Navy.copy(alpha = 0.05f), bandHeight = 8.dp,
+        fill = Color(0xFFFFFDFF).copy(alpha = 0.89f),
+        solidFill = Color(0xFFFEFCFF).copy(alpha = 0.985f),
+        rimTop = 1.0f, rimBottom = 0.42f, rimShade = LightShadow.copy(alpha = 0.10f), rimWidth = 1.5.dp,
+        sheen = 0.09f,
+        innerHighlight = White.copy(alpha = 0.85f), innerShadow = LightShadow.copy(alpha = 0.05f), bandHeight = 8.dp,
         noise = 0.05f,
-        ambientShadow = GlassShadowToken(16.dp, 40.dp, Navy.copy(alpha = 0.20f)),
-        keyShadow = GlassShadowToken(3.dp, 8.dp, Navy.copy(alpha = 0.12f)),
+        ambientShadow = GlassShadowToken(16.dp, 40.dp, LightShadow.copy(alpha = 0.20f)),
+        keyShadow = GlassShadowToken(3.dp, 8.dp, LightShadow.copy(alpha = 0.12f)),
     )
     val DarkCard = GlassToken(
         blurRadius = 20.dp,
-        fill = Color(0xFFDDE6F5).copy(alpha = 0.08f),
-        solidFill = Color(0xFF1A1F25).copy(alpha = 0.94f),
+        fill = Color(0xFFDCD3FF).copy(alpha = 0.06f),
+        solidFill = Color(0xFF222230).copy(alpha = 0.95f),
         rimTop = 0.34f, rimBottom = 0.08f, rimShade = Black.copy(alpha = 0.30f), rimWidth = 1.5.dp,
-        sheen = 0.06f,
+        sheen = 0.032f,
         innerHighlight = White.copy(alpha = 0.14f), innerShadow = Black.copy(alpha = 0.22f), bandHeight = 6.dp,
         noise = 0.05f,
         ambientShadow = GlassShadowToken(8.dp, 24.dp, Black.copy(alpha = 0.34f)),
@@ -116,10 +115,10 @@ object GlassTokens {
     )
     val DarkFloat = GlassToken(
         blurRadius = 28.dp,
-        fill = Color(0xFF20252B).copy(alpha = 0.70f),
-        solidFill = Color(0xFF20252B).copy(alpha = 0.96f),
+        fill = Color(0xFF252432).copy(alpha = 0.77f),
+        solidFill = Color(0xFF242432).copy(alpha = 0.97f),
         rimTop = 0.38f, rimBottom = 0.10f, rimShade = Black.copy(alpha = 0.35f), rimWidth = 1.5.dp,
-        sheen = 0.07f,
+        sheen = 0.05f,
         innerHighlight = White.copy(alpha = 0.16f), innerShadow = Black.copy(alpha = 0.26f), bandHeight = 6.dp,
         noise = 0.05f,
         ambientShadow = GlassShadowToken(10.dp, 28.dp, Black.copy(alpha = 0.42f)),
@@ -127,10 +126,10 @@ object GlassTokens {
     )
     val DarkModal = GlassToken(
         blurRadius = 32.dp,
-        fill = Color(0xFF272C33).copy(alpha = 0.84f),
-        solidFill = Color(0xFF272C33).copy(alpha = 0.98f),
+        fill = Color(0xFF2A2838).copy(alpha = 0.89f),
+        solidFill = Color(0xFF2A2838).copy(alpha = 0.985f),
         rimTop = 0.40f, rimBottom = 0.12f, rimShade = Black.copy(alpha = 0.40f), rimWidth = 1.5.dp,
-        sheen = 0.08f,
+        sheen = 0.055f,
         innerHighlight = White.copy(alpha = 0.18f), innerShadow = Black.copy(alpha = 0.28f), bandHeight = 8.dp,
         noise = 0.05f,
         ambientShadow = GlassShadowToken(16.dp, 40.dp, Black.copy(alpha = 0.55f)),
@@ -138,11 +137,10 @@ object GlassTokens {
     )
     val Viewer = GlassToken(
         blurRadius = 24.dp,
-        // .70 (was .66): onPhotoSecondary (white 85 %) needs ≥ 4.5:1 over a white photo — .66 gave 4.27.
-        fill = Color(0xFF101418).copy(alpha = 0.70f),
-        solidFill = Color(0xFF101418).copy(alpha = 0.94f),
+        fill = Color(0xFF11131B).copy(alpha = 0.77f),
+        solidFill = Color(0xFF11131B).copy(alpha = 0.95f),
         rimTop = 0.34f, rimBottom = 0.10f, rimShade = Black.copy(alpha = 0.30f), rimWidth = 1.5.dp,
-        sheen = 0.06f,
+        sheen = 0.04f,
         innerHighlight = White.copy(alpha = 0.16f), innerShadow = Black.copy(alpha = 0.24f), bandHeight = 6.dp,
         noise = 0.03f,
         ambientShadow = GlassShadowToken(6.dp, 20.dp, Black.copy(alpha = 0.40f)),
@@ -169,40 +167,27 @@ enum class GlassTintRole { Neutral, AccentSoft, Accent, Danger }
 data class GlassTint(val tint: Color, val content: Color)
 
 object GlassTints {
-    private val DeepBlue = Color(0xFF0B57D0)
-
-    /**
-     * Light: accent at 30 % turns the glass a clear blue while the navy label keeps ≥ 5.8:1 (the
-     * accent itself would only reach 2.3:1 on its own tint). Dark: the light accent (#A8C7FA) cannot
-     * darken a surface, so the dark glass takes the deep brand blue at 46 % under a near-white label.
-     */
-    fun of(role: GlassTintRole, colors: AlphaColors): GlassTint = when (role) {
-        // Dark: a 30 % veil of the page colour, so the near-white label keeps ≥ 4.5:1 even when the
-        // floating glass sits on a white photo (untinted it fell to 3.8:1).
-        GlassTintRole.Neutral ->
-            GlassTint(if (colors.isDark) colors.background.copy(alpha = 0.30f) else Color.Transparent, colors.textPrimary)
-        // Tonal glass: a faint blue cast; the label keeps the high-contrast text colour (the accent
-        // itself drops to 3.3:1 on light glass over a dark photo).
-        GlassTintRole.AccentSoft ->
-            // Dark: the blue cast sits on the same page-colour veil as Neutral (blue alone: 4.2:1 on a white photo).
-            if (colors.isDark) GlassTint(tintOver(DeepBlue.copy(alpha = 0.24f), colors.background.copy(alpha = 0.30f)), colors.textPrimary)
-            else GlassTint(colors.primary.copy(alpha = 0.14f), colors.onPrimaryContainer)
-        GlassTintRole.Accent ->
-            if (colors.isDark) GlassTint(DeepBlue.copy(alpha = 0.46f), colors.textPrimary)
-            else GlassTint(colors.primary.copy(alpha = 0.30f), colors.onPrimaryContainer)
-        GlassTintRole.Danger ->
-            if (colors.isDark) GlassTint(Color(0xFF93000A).copy(alpha = 0.46f), colors.onErrorContainer)
-            else GlassTint(colors.error.copy(alpha = 0.18f), colors.onErrorContainer)
+    fun of(role: GlassTintRole, colors: AlphaColors): GlassTint {
+        val neutral = if (colors.isDark) colors.background.copy(alpha = 0.30f) else Color.Transparent
+        return when (role) {
+            GlassTintRole.Neutral -> GlassTint(neutral, colors.textPrimary)
+            GlassTintRole.AccentSoft ->
+                if (colors.isDark) {
+                    GlassTint(tintOver(colors.primaryContainer.copy(alpha = 0.24f), neutral), colors.textPrimary)
+                } else {
+                    GlassTint(colors.primary.copy(alpha = 0.14f), colors.onPrimaryContainer)
+                }
+            GlassTintRole.Accent ->
+                if (colors.isDark) GlassTint(colors.primaryContainer.copy(alpha = 0.46f), colors.textPrimary)
+                else GlassTint(colors.primary.copy(alpha = 0.30f), colors.onPrimaryContainer)
+            GlassTintRole.Danger ->
+                if (colors.isDark) GlassTint(colors.errorContainer.copy(alpha = 0.46f), colors.onErrorContainer)
+                else GlassTint(colors.error.copy(alpha = 0.18f), colors.onErrorContainer)
+        }
     }
 }
 
-/**
- * Solid accent fills of selection controls and the glyph drawn on them (switch "on" thumb, check
- * mark). Accent + onPrimary in both themes: a white glyph on the dark accent (#A8C7FA) is 1.7:1,
- * and any mid blue that keeps white ≥ 3:1 is < 3:1 against the blue backdrop orb of the dark page
- * (window L ∈ [0.29, 0.30] — too fragile), so the dark theme uses a navy glyph on the light accent
- * (7.5:1; track ≥ 5:1 against the brightest dark Card glass).
- */
+/** Accent fills and their onPrimary glyphs for selection controls. */
 object GlassControlColors {
     /** "On" switch track, checked checkbox. */
     fun accentFill(colors: AlphaColors): Color = colors.accent
