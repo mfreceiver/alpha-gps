@@ -177,21 +177,20 @@ fun DeviceDetailContent(
         canOpenGuide = onOpenTroubleshooting != null,
     )
     Box(modifier.fillMaxSize()) {
+        val onRecovery: (DeviceRecoveryAction) -> Unit = { action ->
+            when (action) {
+                DeviceRecoveryAction.Connect ->
+                    if (onConnectRequested != null) onConnectRequested() else viewModel.connect(deviceId, connectionAssociationId)
+                DeviceRecoveryAction.Cancel -> viewModel.cancelConnecting(deviceId, connectionAssociationId)
+                is DeviceRecoveryAction.Troubleshoot -> onOpenTroubleshooting?.invoke(action.topic)
+            }
+        }
         DeviceHeroLayout(
             contentPadding = contentPadding,
             scrollState = scrollState,
-            status = { DeviceResultCard(presentation) },
+            status = { DeviceResultCard(presentation, onRecovery) },
             camera = { CameraBody(presentation.state) },
-            indicators = {
-                DeviceIndicatorStrip(presentation, now) { action ->
-                    when (action) {
-                        DeviceRecoveryAction.Connect ->
-                            if (onConnectRequested != null) onConnectRequested() else viewModel.connect(deviceId, connectionAssociationId)
-                        DeviceRecoveryAction.Cancel -> viewModel.cancelConnecting(deviceId, connectionAssociationId)
-                        is DeviceRecoveryAction.Troubleshoot -> onOpenTroubleshooting?.invoke(action.topic)
-                    }
-                }
-            },
+            indicators = { DeviceIndicatorStrip(presentation, now, onRecovery) },
             entries = {
                 DeviceTaskEntries(
                     photoTransfer = photoTransfer,

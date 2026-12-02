@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -109,33 +110,67 @@ import kotlin.math.roundToInt
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
+/**
+ * The result line of the camera page.
+ *
+ * While the camera is not connected the recovery action (Connect, Cancel) lives here instead of in
+ * the indicator strip: that strip has no cells to show before the first confirmed write, and an
+ * action alone left half of it empty.
+ */
 @Composable
-internal fun DeviceResultCard(model: DevicePagePresentation) {
-    val colors = AlphaTheme.colors
+internal fun DeviceResultCard(
+    model: DevicePagePresentation,
+    onRecovery: ((DeviceRecoveryAction) -> Unit)? = null,
+) {
     GlassCard(Modifier.fillMaxWidth().testTag("device_status_card"), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            val icon = when (model.state) {
-                DevicePageState.LocationPaused, DevicePageState.LocationWriteFailure ->
-                    Res.drawable.m2_warning_24px to colors.warningIcon
-                DevicePageState.LinkFailure -> Res.drawable.m2_error_24px to colors.danger
-                DevicePageState.Disconnected, DevicePageState.Unpaired, DevicePageState.Pairing ->
-                    Res.drawable.m2_bluetooth_disabled_24px to colors.textSecondary
-                else -> null
-            }
-            if (icon == null) {
-                BluetoothSignalRing(model.connected, model.signal, stale = model.signalStale)
-            } else {
-                Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
-                    Image(
-                        painterResource(icon.first),
-                        contentDescription = null,
-                        modifier = Modifier.size(26.dp),
-                        colorFilter = ColorFilter.tint(icon.second),
-                    )
+        val action = model.recovery.takeIf { !model.connected && onRecovery != null }
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            // The result text keeps at least 150 dp beside the 48 dp icon slot; narrow windows and
+            // large text move the action under the text instead of squeezing it.
+            val actionBesideText = action != null && maxWidth >= 320.dp && LocalDensity.current.fontScale <= 1.25f
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                DeviceResultRow(model, action, actionBesideText, onRecovery)
+                if (action != null && !actionBesideText && onRecovery != null) {
+                    RecoveryButton(action, onRecovery, Modifier.align(Alignment.End))
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun DeviceResultRow(
+    model: DevicePagePresentation,
+    action: DeviceRecoveryAction?,
+    actionBesideText: Boolean,
+    onRecovery: ((DeviceRecoveryAction) -> Unit)?,
+) {
+    val colors = AlphaTheme.colors
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        val icon = when (model.state) {
+            DevicePageState.LocationPaused, DevicePageState.LocationWriteFailure ->
+                Res.drawable.m2_warning_24px to colors.warningIcon
+            DevicePageState.LinkFailure -> Res.drawable.m2_error_24px to colors.danger
+            DevicePageState.Disconnected, DevicePageState.Unpaired, DevicePageState.Pairing ->
+                Res.drawable.m2_bluetooth_disabled_24px to colors.textSecondary
+            else -> null
+        }
+        if (icon == null) {
+            BluetoothSignalRing(model.connected, model.signal, stale = model.signalStale)
+        } else {
+            Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                Image(
+                    painterResource(icon.first),
+                    contentDescription = null,
+                    modifier = Modifier.size(26.dp),
+                    colorFilter = ColorFilter.tint(icon.second),
+                )
+            }
+        }
+        // One result line sits level with the 48 dp icon slot instead of leaving the space under it empty.
+        Box(Modifier.weight(1f).heightIn(min = 48.dp), contentAlignment = Alignment.CenterStart) {
             Column(
-                Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
+                Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 Text(deviceResultText(model), color = colors.textPrimary, style = AlphaType.Heading)
@@ -195,8 +230,11 @@ internal fun DeviceResultCard(model: DevicePagePresentation) {
                 }
             }
         }
+            if (actionBesideText && action != null && onRecovery != null) {
+                RecoveryButton(action, onRecovery, Modifier.align(Alignment.CenterVertically))
+            }
+        }
     }
-}
 
 @Composable
 private fun deviceResultText(model: DevicePagePresentation): String = when (model.state) {
@@ -268,7 +306,9 @@ internal fun DeviceIndicatorStrip(
                 painterResource(Res.drawable.m2_schedule_24px), iconTone = LastWriteMetricTone))
         }.orEmpty()
     }
-    val action = model.recovery
+    // A recovery action for a connected camera (Fix steps) belongs beside the cells. The Connect and
+    // Cancel actions are rendered by the result card instead.
+    val action = model.recovery.takeIf { model.connected }
     if (items.isEmpty() && action == null && model.battery == null) return
 
     GlassSurface(
@@ -280,7 +320,8 @@ internal fun DeviceIndicatorStrip(
             val largeText = LocalDensity.current.fontScale > 1.25f
             // Two cells plus a recovery button need more room than the cells alone.
             val wide = maxWidth >= if (action != null && items.size >= 2) 340.dp else 304.dp
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            // The column spans the strip so an action below the cells can sit at the trailing edge.
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (action != null && !largeText && wide && items.isNotEmpty()) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         StatusRow(items, Modifier.weight(1f))

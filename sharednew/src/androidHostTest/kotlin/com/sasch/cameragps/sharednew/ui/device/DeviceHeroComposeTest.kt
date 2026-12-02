@@ -12,6 +12,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertCountEquals
@@ -47,6 +49,7 @@ import com.sasch.cameragps.sharednew.ui.components.glass.GlassBackground
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassIconButton
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassScrollingScaffold
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassTopBar
+import com.sasch.cameragps.sharednew.ui.help.GuideTopic
 import com.sasch.cameragps.sharednew.ui.theme.CameraGpsTheme
 import java.io.File
 import kotlinx.coroutines.CompletableDeferred
@@ -56,6 +59,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import kotlin.math.abs
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -81,6 +85,7 @@ class DeviceHeroComposeTest {
     private var page by mutableStateOf(presentation())
     private var dark by mutableStateOf(false)
     private var photoEntry by mutableStateOf(PhotoTransferEntry.Idle)
+    private val recoveryClicks = mutableListOf<DeviceRecoveryAction>()
 
     private fun presentation(
         camera: CameraSession? = session,
@@ -113,9 +118,9 @@ class DeviceHeroComposeTest {
                             Box(Modifier.fillMaxSize()) {
                                 DeviceHeroLayout(
                                     padding, scroll,
-                                    status = { DeviceResultCard(page) },
+                                    status = { DeviceResultCard(page) { recoveryClicks += it } },
                                     camera = { CameraBody(page.state) },
-                                    indicators = { DeviceIndicatorStrip(page, now) {} },
+                                    indicators = { DeviceIndicatorStrip(page, now) { recoveryClicks += it } },
                                     entries = {
                                         DeviceTaskEntries(photoEntry, page.connected, false, page.photoRole, {}, {})
                                     },
@@ -139,9 +144,9 @@ class DeviceHeroComposeTest {
                             DeviceHeroLayout(
                                 PaddingValues(top = topInset),
                                 rememberScrollState(),
-                                status = { DeviceResultCard(page) },
+                                status = { DeviceResultCard(page) { recoveryClicks += it } },
                                 camera = { CameraBody(page.state) },
-                                indicators = { DeviceIndicatorStrip(page, now) {} },
+                                indicators = { DeviceIndicatorStrip(page, now) { recoveryClicks += it } },
                                 entries = {
                                     DeviceTaskEntries(photoEntry, page.connected, false, page.photoRole, {}, {})
                                 },
@@ -504,6 +509,100 @@ class DeviceHeroComposeTest {
         }
         compose.onNodeWithText("Camera battery 82% · read over Wi-Fi 45 min ago").assertIsDisplayed()
     }
+
+    @Test
+    fun aConnectingCameraShowsCancelInTheResultCardAndNoEmptyStrip() {
+        page = presentation(
+            camera = session.copy(phase = BleSessionPhase.EnablingGps),
+            status = live.copy(gps = live.gps.copy(lastWriteAtMillis = null)),
+        )
+        render()
+        val card = layoutBounds(compose.onNodeWithTag("device_status_card").fetchSemanticsNode())
+        val heading = layoutBounds(compose.onNodeWithText("Connecting Bluetooth…").assertIsDisplayed().fetchSemanticsNode())
+        val cancel = compose.onNodeWithText("Cancel").assertIsDisplayed()
+        val cancelBounds = layoutBounds(cancel.fetchSemanticsNode())
+        // Before the first confirmed write the strip has no cell to show, so the action sits in the card.
+        assertTrue("Cancel should be inside the status card: $cancelBounds vs $card",
+            cancelBounds.left > card.left && cancelBounds.right <= card.right &&
+                cancelBounds.top >= card.top && cancelBounds.bottom <= card.bottom)
+        assertTrue("Cancel should be beside the result line: $cancelBounds vs $heading", cancelBounds.left >= heading.right)
+        compose.onNodeWithTag("device_indicator_strip").assertDoesNotExist()
+        cancel.performClick()
+        assertEquals(listOf(DeviceRecoveryAction.Cancel), recoveryClicks)
+        export("portrait-connecting-card-action")
+    }
+
+    @Test
+    fun aRetainedWriteKeepsItsStripCellAndTheActionStaysInTheCard() {
+        page = presentation(camera = session.copy(phase = BleSessionPhase.EnablingGps))
+        render()
+        // An earlier confirmed write is still worth showing while a new connection is set up.
+        compose.onNodeWithContentDescription("Previous confirmed write", substring = true).assertIsDisplayed()
+        val strip = layoutBounds(compose.onNodeWithTag("device_indicator_strip").fetchSemanticsNode())
+        val cancel = layoutBounds(compose.onNodeWithText("Cancel").assertIsDisplayed().fetchSemanticsNode())
+        compose.onAllNodesWithText("Cancel").assertCountEquals(1)
+        assertTrue("Cancel belongs to the card above the strip: $cancel vs $strip", cancel.bottom <= strip.top)
+    }
+
+    @Test
+    fun aDisconnectedCameraKeepsConnectInTheCardAboveThePreviousWriteCell() {
+        page = presentation(camera = null, status = live.copy(gps = live.gps.copy(lastWriteAtMillis = now - 480_000)))
+        render()
+        val card = layoutBounds(compose.onNodeWithTag("device_status_card").fetchSemanticsNode())
+        val connect = compose.onNodeWithText("Connect").assertIsDisplayed()
+        val connectBounds = layoutBounds(connect.fetchSemanticsNode())
+        assertTrue("Connect should be inside the status card: $connectBounds vs $card",
+            connectBounds.left > card.left && connectBounds.right <= card.right && connectBounds.bottom <= card.bottom)
+        // The earlier write is still reported, now in a strip that only holds the cell.
+        compose.onNodeWithContentDescription("Previous confirmed write: 8 min ago").assertIsDisplayed()
+        val strip = layoutBounds(compose.onNodeWithTag("device_indicator_strip").fetchSemanticsNode())
+        assertTrue("The strip stays under the card: $strip vs $card", strip.top >= card.bottom)
+        connect.performClick()
+        assertEquals(listOf(DeviceRecoveryAction.Connect), recoveryClicks)
+        export("portrait-disconnected-card-action")
+    }
+
+    @Test
+    fun aSingleResultLineIsLevelWithTheIconSlot() {
+        page = presentation(camera = null, status = live.copy(gps = live.gps.copy(lastWriteAtMillis = null)))
+        render()
+        val card = layoutBounds(compose.onNodeWithTag("device_status_card").fetchSemanticsNode())
+        val heading = layoutBounds(compose.onNodeWithText("Bluetooth not connected").assertIsDisplayed().fetchSemanticsNode())
+        assertTrue("The result line should be level with the icon slot: $heading vs $card",
+            abs(heading.center.y - card.center.y) < 3f)
+        // The 48 dp icon slot plus the card padding: a single line adds no height under itself.
+        assertTrue("A one-line card should stay compact: $card", card.height <= 70f)
+    }
+
+    @Test
+    fun largeTextMovesTheCardActionUnderTheResultLine() {
+        page = presentation(camera = session.copy(phase = BleSessionPhase.EnablingGps))
+        render(scale = 2f)
+        val card = layoutBounds(compose.onNodeWithTag("device_status_card").fetchSemanticsNode())
+        val heading = layoutBounds(compose.onNodeWithText("Connecting Bluetooth…").fetchSemanticsNode())
+        val cancel = layoutBounds(compose.onNodeWithText("Cancel").fetchSemanticsNode())
+        assertTrue("Cancel should drop under the result: $cancel vs $heading", cancel.top >= heading.bottom)
+        assertTrue("Cancel should hug the trailing edge of the card: $cancel vs $card", card.right - cancel.right < 40f)
+    }
+
+    @Test
+    fun aConnectedCameraKeepsItsRecoveryInTheIndicatorStrip() {
+        page = presentation(camera = session.copy(locationDisabledByCamera = true))
+        render()
+        compose.onAllNodesWithText("Fix steps").assertCountEquals(1)
+        val strip = layoutBounds(compose.onNodeWithTag("device_indicator_strip").fetchSemanticsNode())
+        val fix = layoutBounds(compose.onNodeWithText("Fix steps").assertIsDisplayed().fetchSemanticsNode())
+        assertTrue("Fix steps belongs to the strip while connected: $fix vs $strip",
+            fix.left >= strip.left && fix.right <= strip.right + 0.5f && fix.bottom <= strip.bottom)
+        // The strip spans the window, so the action sits at its trailing edge.
+        assertTrue("The action should sit at the trailing edge: $fix vs $strip", strip.right - fix.right < 40f)
+        compose.onNodeWithText("Fix steps").performClick()
+        assertEquals(listOf<DeviceRecoveryAction>(DeviceRecoveryAction.Troubleshoot(GuideTopic.LocationLink)), recoveryClicks)
+    }
+
+    /** Layout position and size, ignoring clipping by scroll containers. */
+    private fun layoutBounds(node: androidx.compose.ui.semantics.SemanticsNode): Rect =
+        with(node.positionInWindow) { Rect(x, y, x + node.size.width, y + node.size.height) }
 
     private val exportEnabled = System.getenv("ALPHAGPS_HERO_SCREENSHOTS") == "1"
 
