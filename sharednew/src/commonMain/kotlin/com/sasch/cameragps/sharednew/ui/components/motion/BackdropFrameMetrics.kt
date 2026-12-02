@@ -42,6 +42,8 @@ class BackdropPerfMonitor(
     private val clock: BackdropClock,
     lowRam: Boolean,
     private val nowMillis: () -> Long,
+    /** Every playback change, for callers that keep a play / pause trail in the run log. */
+    private val onPlaybackChange: ((BackdropPlayback) -> Unit)? = null,
     private val onTierChange: (BackdropPerfPolicy.Change, BackdropFrameReport?, BackdropFrameBudget) -> Unit,
 ) {
     private val policy = BackdropPerfPolicy(lowRam)
@@ -81,6 +83,7 @@ class BackdropPerfMonitor(
         private val observer = clock.observePlayback(::sync)
 
         fun sync(playback: BackdropPlayback) {
+            onPlaybackChange?.invoke(playback)
             val cap = playback.fpsCap.takeIf { playback.eligible }
             if (activeCap != cap) stop()
             if (cap == null) {

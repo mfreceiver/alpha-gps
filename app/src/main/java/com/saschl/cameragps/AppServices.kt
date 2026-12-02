@@ -60,7 +60,26 @@ class AppServices(context: Context) {
     val backdropClock = BackdropClock()
     internal val backdropPerformance = run {
         val lowRam = appContext.getSystemService<ActivityManager>()?.isLowRamDevice == true
-        BackdropPerfMonitor(backdropClock, lowRam, SystemClock::uptimeMillis) { change, report, budget ->
+        var previousPlayback = backdropClock.playback.value
+        BackdropPerfMonitor(backdropClock, lowRam, SystemClock::uptimeMillis, onPlaybackChange = { next ->
+            // One line per play / pause change, so the run log explains a still backdrop.
+            val before = previousPlayback
+            previousPlayback = next
+            if (before.running != next.running || before.fpsCap != next.fpsCap) {
+                val reasons = buildList {
+                    addAll(next.deniedBy - before.deniedBy)
+                    addAll(next.pausedBy - before.pausedBy)
+                    if (next.locked && !before.locked) add("phase_lock")
+                    if (before.foreground != next.foreground) add(if (next.foreground) "foreground" else "background")
+                    if (before.focused != next.focused) add(if (next.focused) "focused" else "unfocused")
+                    if (isEmpty()) add(if (before.fpsCap != next.fpsCap) "cap" else "released")
+                }
+                Timber.tag("AlphaBackdrop").i(
+                    "running=%s→%s reason=%s fpsCap=%d",
+                    before.running, next.running, reasons.joinToString(","), next.fpsCap,
+                )
+            }
+        }) { change, report, budget ->
             val stats = report?.window
             val p95Ms = stats?.p95Ratio?.let { String.format(Locale.ROOT, "%.2f", it * budget.millis) } ?: "-"
             val latePct = stats?.takeIf { it.sampleCount > 0 }?.let {
