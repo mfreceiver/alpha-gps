@@ -77,6 +77,9 @@ import com.sasch.cameragps.sharednew.ui.components.glass.StatusLine
 import com.sasch.cameragps.sharednew.ui.components.glass.StatusTone
 import com.sasch.cameragps.sharednew.ui.components.glass.isScrolledUnderTopBar
 import com.sasch.cameragps.sharednew.ui.components.motion.BackdropPause
+import com.sasch.cameragps.sharednew.ui.components.motion.MotionEnter
+import com.sasch.cameragps.sharednew.ui.components.motion.motionReplacement
+import com.sasch.cameragps.sharednew.ui.components.motion.rememberCompositionSettled
 import com.sasch.cameragps.sharednew.ui.help.GuideTopic
 import com.sasch.cameragps.sharednew.ui.theme.AlphaDimens
 import com.sasch.cameragps.sharednew.ui.theme.AlphaTheme
@@ -160,6 +163,7 @@ fun BleShutterScreen(
     )
 
     val scroll = rememberScrollState()
+    val settled = rememberCompositionSettled()
     GlassBackground {
         if (!confirmed) {
             CapsuleDialog(
@@ -223,34 +227,39 @@ fun BleShutterScreen(
                             pressing = bleShutterPressing(state),
                         )
                         if (confirmed && state.phase == BleShutterPhase.Failed) {
-                            GlassWarningCard(
-                                title = stringResource(Res.string.remote_ble_status_failed),
-                                message = state.failureReason?.let { stringResource(bleShutterFailureText(it)) },
-                                tone = StatusTone.Error,
-                                actionLabel = stringResource(Res.string.remote_retry),
-                                onAction = { controls.acquire(id) },
-                            )
-                            if (onOpenGuide != null) {
-                                CapsuleButton(
-                                    text = stringResource(Res.string.q_alert_open_guide),
-                                    onClick = { onOpenGuide(GuideTopic.Remote) },
-                                    role = CapsuleRole.Secondary,
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
+                            MotionEnter(settled) {
+                                Column(verticalArrangement = Arrangement.spacedBy(AlphaDimens.cardGap)) {
+                                    GlassWarningCard(
+                                        title = stringResource(Res.string.remote_ble_status_failed),
+                                        message = state.failureReason?.let { stringResource(bleShutterFailureText(it)) },
+                                        tone = StatusTone.Error,
+                                        actionLabel = stringResource(Res.string.remote_retry),
+                                        onAction = { controls.acquire(id) },
+                                    )
+                                    if (onOpenGuide != null) {
+                                        CapsuleButton(
+                                            text = stringResource(Res.string.q_alert_open_guide),
+                                            onClick = { onOpenGuide(GuideTopic.Remote) },
+                                            role = CapsuleRole.Secondary,
+                                            modifier = Modifier.fillMaxWidth(),
+                                        )
+                                    }
+                                }
                             }
                         }
                         if (onSwitchToWifi != null) {
                             Spacer(Modifier.weight(1f))
-                            CapsuleButton(
-                                text = stringResource(Res.string.remote_switch_to_wifi),
-                                onClick = {
-                                    leave()
-                                    onSwitchToWifi()
-                                },
-                                role = CapsuleRole.Tonal,
-                                modifier = Modifier.fillMaxWidth(),
-                                enabled = confirmed,
-                            )
+                            if (confirmed) MotionEnter(settled) {
+                                CapsuleButton(
+                                    text = stringResource(Res.string.remote_switch_to_wifi),
+                                    onClick = {
+                                        leave()
+                                        onSwitchToWifi()
+                                    },
+                                    role = CapsuleRole.Tonal,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
                         }
                     }
                 }
@@ -283,6 +292,8 @@ private fun BleStatusText(state: BleShutterState, requestSent: Boolean) {
     StatusLine(
         title = text,
         tone = tone,
-        modifier = Modifier.heightIn(min = slotHeight).semantics { liveRegion = LiveRegionMode.Polite },
+        modifier = Modifier.heightIn(min = slotHeight)
+            .semantics { liveRegion = LiveRegionMode.Polite }
+            .motionReplacement(line),
     )
 }

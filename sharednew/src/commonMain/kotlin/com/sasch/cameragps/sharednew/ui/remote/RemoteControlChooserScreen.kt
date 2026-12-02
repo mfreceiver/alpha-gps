@@ -42,6 +42,7 @@ import com.sasch.cameragps.sharednew.ui.components.glass.GlassIconButton
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassIconTile
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassTopBar
 import com.sasch.cameragps.sharednew.ui.components.glass.isScrolledUnderTopBar
+import com.sasch.cameragps.sharednew.ui.components.motion.motionReplacement
 import com.sasch.cameragps.sharednew.ui.theme.AlphaDimens
 import com.sasch.cameragps.sharednew.ui.theme.AlphaTheme
 import com.sasch.cameragps.sharednew.ui.theme.AlphaType
@@ -138,8 +139,14 @@ private fun ModeCard(
             Text(title, style = AlphaType.Heading, color = AlphaTheme.colors.textPrimary)
         }
         Text(description, style = AlphaType.Body, color = AlphaTheme.colors.textSecondary)
+        val reasonMotion = Modifier.motionReplacement(blockedReason)
         if (blockedReason != null) {
-            Text(blockedReason, style = AlphaType.Caption, color = AlphaTheme.colors.warningText)
+            Text(
+                blockedReason,
+                style = AlphaType.Caption,
+                color = AlphaTheme.colors.warningText,
+                modifier = reasonMotion,
+            )
         }
         CapsuleButton(
             text = action,

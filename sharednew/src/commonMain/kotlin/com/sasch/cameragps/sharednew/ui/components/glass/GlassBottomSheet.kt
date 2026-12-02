@@ -19,9 +19,12 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.dismiss
 import androidx.compose.ui.semantics.isTraversalGroup
@@ -53,6 +56,7 @@ fun sheetShouldDismiss(dragOffset: Float, sheetHeight: Float, velocity: Float): 
  * [GlassBackground] overlay host (never `ModalBottomSheet` / a platform window). Dismissed by a tap
  * on the scrim, system back, or dragging the handle down past [SHEET_DISMISS_FRACTION] / flinging.
  * Content scrolls when taller than the window. Without a [GlassBackground] it renders nothing.
+ * An [opaque] viewer sheet uses an opaque fill and lets its content own scrolling.
  */
 @Composable
 fun GlassBottomSheet(
@@ -60,11 +64,14 @@ fun GlassBottomSheet(
     onDismissRequest: () -> Unit,
     modifier: Modifier = Modifier,
     title: String? = null,
+    opaque: Boolean = false,
+    anchor: GlassAnchorState? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val host = LocalGlassOverlayHost.current ?: return
     if (!visible) return
-    GlassOverlay(host, tall = true, scrim = AlphaTheme.colors.scrim) { entry ->
+    val shellFill = if (opaque) AlphaTheme.colors.viewerSheet else null
+    GlassOverlay(host, tall = true, scrim = AlphaTheme.colors.scrim, returnFocus = anchor?.focusHandle, shellFill = shellFill) { entry ->
         val onDismissRequest = host.guardAction(entry, onDismissRequest)
         NavigationBackHandler(
             state = rememberNavigationEventState(NavigationEventInfo.None),
@@ -79,23 +86,20 @@ fun GlassBottomSheet(
             contentAlignment = Alignment.BottomCenter,
         ) {
             OverlayPanel(entry, AlphaShapes.sheet, modifier.widthIn(max = 640.dp).fillMaxWidth()) { motion ->
-                GlassSurface(
-                    modifier = motion
-                        .pointerInput(Unit) { detectTapGestures { } }
-                        .semantics {
-                            isTraversalGroup = true
-                            if (title != null) paneTitle = title
-                            dismiss(closeLabel) {
-                                if (!host.acceptsInput(entry)) false else {
-                                    onDismissRequest()
-                                    true
-                                }
+                val panel = motion
+                    .pointerInput(Unit) { detectTapGestures { } }
+                    .semantics {
+                        isTraversalGroup = true
+                        if (title != null) paneTitle = title
+                        dismiss(closeLabel) {
+                            if (!host.acceptsInput(entry)) false else {
+                                onDismissRequest()
+                                true
                             }
                         }
-                        .modalPanelFocus(panelFocus),
-                    level = GlassLevel.Modal,
-                    shape = AlphaShapes.sheet,
-                ) {
+                    }
+                    .modalPanelFocus(panelFocus)
+                val body: @Composable () -> Unit = {
                     Column(Modifier.windowInsetsPadding(WindowInsets.navigationBars)) {
                         Box(
                             Modifier
@@ -119,14 +123,27 @@ fun GlassBottomSheet(
                             Box(
                                 Modifier
                                     .size(width = 36.dp, height = 4.dp)
-                                    .background(colors.textMuted, AlphaShapes.capsule),
+                                    .background(if (opaque) colors.onPhotoMuted else colors.textMuted, AlphaShapes.capsule),
                             )
                         }
+                        val scroll = if (opaque) Modifier else Modifier.verticalScroll(rememberScrollState())
                         Column(
-                            Modifier.overlayFocusLevel().verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, bottom = 20.dp),
+                            Modifier.overlayFocusLevel().then(scroll).padding(start = 20.dp, end = 20.dp, bottom = 20.dp),
                             content = content,
                         )
                     }
+                }
+                if (shellFill != null) {
+                    Box(panel.clip(AlphaShapes.sheet).background(shellFill), propagateMinConstraints = true) {
+                        CompositionLocalProvider(
+                            LocalGlassBackdrop provides null,
+                            LocalGlassDepth provides LocalGlassDepth.current + 1,
+                            LocalContentColor provides colors.onPhoto,
+                            content = body,
+                        )
+                    }
+                } else {
+                    GlassSurface(modifier = panel, level = GlassLevel.Modal, shape = AlphaShapes.sheet) { body() }
                 }
             }
         }

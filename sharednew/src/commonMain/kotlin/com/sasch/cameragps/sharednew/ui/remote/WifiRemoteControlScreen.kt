@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -29,6 +28,7 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -37,6 +37,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -62,12 +63,10 @@ import cameragps.sharednew.generated.resources.remote_mode_wifi_desc
 import cameragps.sharednew.generated.resources.remote_mode_wifi_title
 import cameragps.sharednew.generated.resources.remote_shutter_cd
 import cameragps.sharednew.generated.resources.remote_focus_action
-import cameragps.sharednew.generated.resources.remote_focus_cd
 import cameragps.sharednew.generated.resources.remote_focus_done
 import cameragps.sharednew.generated.resources.remote_focus_rejected
 import cameragps.sharednew.generated.resources.remote_focus_running
 import cameragps.sharednew.generated.resources.remote_movie_action
-import cameragps.sharednew.generated.resources.remote_movie_cd
 import cameragps.sharednew.generated.resources.remote_movie_done
 import cameragps.sharednew.generated.resources.remote_movie_rejected
 import cameragps.sharednew.generated.resources.remote_movie_running
@@ -105,7 +104,6 @@ import cameragps.sharednew.generated.resources.wifi_remote_permission
 import cameragps.sharednew.generated.resources.wifi_remote_preparing
 import cameragps.sharednew.generated.resources.wifi_remote_settings
 import com.sasch.cameragps.sharednew.remote.wifi.CameraShootingPropertyKey
-import com.sasch.cameragps.sharednew.remote.wifi.PropertyProbeStatus
 import com.sasch.cameragps.sharednew.remote.wifi.RemoteActionStatus
 import com.sasch.cameragps.sharednew.remote.wifi.WifiCaptureStatus
 import com.sasch.cameragps.sharednew.remote.wifi.WifiLiveViewFrame
@@ -120,6 +118,7 @@ import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleDialog
 import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleRole
 import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleSize
 import com.sasch.cameragps.sharednew.ui.components.glass.DialogAction
+import com.sasch.cameragps.sharednew.ui.components.glass.GlassAnchorState
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassBackground
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassFloatingBar
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassIconButton
@@ -130,16 +129,20 @@ import com.sasch.cameragps.sharednew.ui.components.glass.GlassSurface
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassTopBar
 import com.sasch.cameragps.sharednew.ui.components.glass.InfoTag
 import com.sasch.cameragps.sharednew.ui.components.glass.InfoTagStyle
-import com.sasch.cameragps.sharednew.ui.components.glass.glassSource
-import com.sasch.cameragps.sharednew.ui.components.glass.rememberGlassBackdrop
+import com.sasch.cameragps.sharednew.ui.components.glass.glassAnchor
+import com.sasch.cameragps.sharednew.ui.components.glass.rememberGlassAnchor
 import com.sasch.cameragps.sharednew.ui.components.motion.BackdropPause
-import com.sasch.cameragps.sharednew.ui.theme.AlphaDimens
+import com.sasch.cameragps.sharednew.ui.components.motion.MotionEnter
+import com.sasch.cameragps.sharednew.ui.components.motion.motionReplacement
+import com.sasch.cameragps.sharednew.ui.components.motion.rememberCompositionSettled
+import com.sasch.cameragps.sharednew.ui.components.motion.rememberEnterProgress
 import com.sasch.cameragps.sharednew.ui.theme.AlphaShapes
 import com.sasch.cameragps.sharednew.ui.theme.AlphaTheme
 import com.sasch.cameragps.sharednew.ui.theme.AlphaType
 import com.sasch.cameragps.sharednew.ui.theme.CameraGpsTheme
 import com.sasch.cameragps.sharednew.ui.theme.GlassLevel
 import com.sasch.cameragps.sharednew.ui.theme.LocalGlassRenderMode
+import com.sasch.cameragps.sharednew.ui.theme.MotionTokens
 import com.sasch.cameragps.sharednew.ui.theme.WindowClass
 import com.sasch.cameragps.sharednew.ui.theme.windowClassOf
 import org.jetbrains.compose.resources.painterResource
@@ -256,6 +259,7 @@ fun WifiRemoteControlScreen(
     )?.takeUnless { failureDismissed && state.phase == WifiRemotePhase.Failed }
 
     GlassBackground(contentIsBackdropSource = !showLiveView) {
+        val settled = rememberCompositionSettled()
         if (confirmSwitch) {
             CapsuleDialog(
                 onDismissRequest = cancelSwitch,
@@ -304,6 +308,7 @@ fun WifiRemoteControlScreen(
                 onRefreshProperties = { if (controller.ownsVisit(visit)) controller.refreshProperties(id) },
                 onSetProperty = { key, raw -> if (controller.ownsVisit(visit)) controller.setCameraProperty(id, key, raw) },
                 onClearWriteStatus = { if (controller.ownsVisit(visit)) controller.clearPropertyWriteStatus(id) },
+                settled = settled,
             )
             else -> RemoteConnectControls(
                 state = state,
@@ -341,8 +346,10 @@ internal fun RemoteLiveView(
     onRefreshProperties: (() -> Unit)? = null,
     onSetProperty: ((CameraShootingPropertyKey, Long) -> Unit)? = null,
     onClearWriteStatus: (() -> Unit)? = null,
+    settled: Boolean = false,
 ) {
     BackdropPause("live_view")
+    val moreAnchor = rememberGlassAnchor()
     var moreDrawerOpen by remember { mutableStateOf(false) }
     var activeDialKey by remember { mutableStateOf<CameraShootingPropertyKey?>(null) }
     val activeDialProperty = activeDialKey?.let { key ->
@@ -352,24 +359,31 @@ internal fun RemoteLiveView(
         if (activeDialKey != null && activeDialProperty == null) activeDialKey = null
     }
 
+    // Both chrome panels share the page entrance. The JPEG always draws in its final slot.
+    val entrance = rememberEnterProgress(settled)
+    val chromeEntrance = Modifier.graphicsLayer {
+        val progress = entrance.value
+        alpha = progress
+        translationY = (1f - progress) * MotionTokens.PanelShift.toPx()
+    }
     CameraGpsTheme(darkTheme = true, glassRenderMode = LocalGlassRenderMode.current) {
-        val backdrop = rememberGlassBackdrop()
-        ViewerStage(backdrop = backdrop) {
+        ViewerStage(backdrop = null) {
             BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
                 val landscape = windowClassOf(maxWidth.value, maxHeight.value) == WindowClass.Landscape
                 val landscapeControlsWidth = minOf(280.dp, maxWidth * 0.44f)
                 if (landscape) {
                     Row(Modifier.fillMaxSize()) {
                         Box(Modifier.weight(1f).fillMaxSize()) {
-                            RemoteLiveImage(frame, Modifier.fillMaxSize().glassSource(backdrop))
+                            RemoteLiveImage(frame)
                             Column(
-                                Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 8.dp),
+                                Modifier.fillMaxSize().then(chromeEntrance).padding(horizontal = 12.dp, vertical = 8.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 RemoteLiveTopBar(
                                     state = state,
                                     onBack = onBack,
                                     onOpenMore = { moreDrawerOpen = true },
+                                    moreAnchor = moreAnchor,
                                     modifier = Modifier.fillMaxWidth(),
                                 )
                                 RemoteTopReadOnlyStrip(
@@ -384,6 +398,7 @@ internal fun RemoteLiveView(
                             modifier = Modifier
                                 .width(landscapeControlsWidth)
                                 .fillMaxSize()
+                                .then(chromeEntrance)
                                 .padding(top = 8.dp, bottom = 8.dp, end = 8.dp),
                             level = GlassLevel.Viewer,
                             shape = AlphaShapes.card,
@@ -402,22 +417,27 @@ internal fun RemoteLiveView(
                                         onClearWriteStatus?.invoke()
                                     },
                                 )
-                                if (activeDialProperty != null) {
-                                    RemoteHorizontalDialDeck(
-                                        property = activeDialProperty,
-                                        propertiesState = state.cameraProperties,
-                                        hapticsEnabled = hapticsEnabled,
-                                        onSetProperty = { key, raw -> onSetProperty?.invoke(key, raw) },
-                                        onClose = {
-                                            activeDialKey = null
-                                            onClearWriteStatus?.invoke()
-                                        },
-                                    )
-                                } else {
-                                    RemoteCaptureControls(
-                                        state, hapticsEnabled, onShutter, onFocus, onToggleMovie,
-                                        Modifier.fillMaxWidth(),
-                                    )
+                                Box(
+                                    Modifier.fillMaxWidth().motionReplacement(activeDialProperty?.key),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    if (activeDialProperty != null) {
+                                        RemoteHorizontalDialDeck(
+                                            property = activeDialProperty,
+                                            propertiesState = state.cameraProperties,
+                                            hapticsEnabled = hapticsEnabled,
+                                            onSetProperty = { key, raw -> onSetProperty?.invoke(key, raw) },
+                                            onClose = {
+                                                activeDialKey = null
+                                                onClearWriteStatus?.invoke()
+                                            },
+                                        )
+                                    } else {
+                                        RemoteCaptureControls(
+                                            state, hapticsEnabled, onShutter, onFocus, onToggleMovie,
+                                            Modifier.fillMaxWidth(),
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -425,15 +445,16 @@ internal fun RemoteLiveView(
                 } else {
                     Column(Modifier.fillMaxSize()) {
                         Box(Modifier.weight(1f).fillMaxWidth()) {
-                            RemoteLiveImage(frame, Modifier.fillMaxSize().glassSource(backdrop))
+                            RemoteLiveImage(frame)
                             Column(
-                                Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 8.dp),
+                                Modifier.fillMaxSize().then(chromeEntrance).padding(horizontal = 12.dp, vertical = 8.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 RemoteLiveTopBar(
                                     state = state,
                                     onBack = onBack,
                                     onOpenMore = { moreDrawerOpen = true },
+                                    moreAnchor = moreAnchor,
                                     modifier = Modifier.fillMaxWidth(),
                                 )
                                 RemoteTopReadOnlyStrip(
@@ -447,6 +468,7 @@ internal fun RemoteLiveView(
                         GlassSurface(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .then(chromeEntrance)
                                 .padding(horizontal = 12.dp, vertical = 8.dp),
                             level = GlassLevel.Viewer,
                             shape = AlphaShapes.card,
@@ -465,22 +487,27 @@ internal fun RemoteLiveView(
                                         onClearWriteStatus?.invoke()
                                     },
                                 )
-                                if (activeDialProperty != null) {
-                                    RemoteHorizontalDialDeck(
-                                        property = activeDialProperty,
-                                        propertiesState = state.cameraProperties,
-                                        hapticsEnabled = hapticsEnabled,
-                                        onSetProperty = { key, raw -> onSetProperty?.invoke(key, raw) },
-                                        onClose = {
-                                            activeDialKey = null
-                                            onClearWriteStatus?.invoke()
-                                        },
-                                    )
-                                } else {
-                                    RemoteCaptureControls(
-                                        state, hapticsEnabled, onShutter, onFocus, onToggleMovie,
-                                        Modifier.widthIn(max = 360.dp).fillMaxWidth(),
-                                    )
+                                Box(
+                                    Modifier.fillMaxWidth().motionReplacement(activeDialProperty?.key),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    if (activeDialProperty != null) {
+                                        RemoteHorizontalDialDeck(
+                                            property = activeDialProperty,
+                                            propertiesState = state.cameraProperties,
+                                            hapticsEnabled = hapticsEnabled,
+                                            onSetProperty = { key, raw -> onSetProperty?.invoke(key, raw) },
+                                            onClose = {
+                                                activeDialKey = null
+                                                onClearWriteStatus?.invoke()
+                                            },
+                                        )
+                                    } else {
+                                        RemoteCaptureControls(
+                                            state, hapticsEnabled, onShutter, onFocus, onToggleMovie,
+                                            Modifier.widthIn(max = 360.dp).fillMaxWidth(),
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -489,6 +516,7 @@ internal fun RemoteLiveView(
                 RemoteMoreSettingsDrawer(
                     visible = moreDrawerOpen,
                     state = state,
+                    anchor = moreAnchor,
                     onSetProperty = { key, raw -> onSetProperty?.invoke(key, raw) },
                     onRefresh = { onRefreshProperties?.invoke() },
                     onProbe = onProbe,
@@ -503,8 +531,8 @@ internal fun RemoteLiveView(
 }
 
 @Composable
-private fun RemoteLiveImage(frame: State<WifiLiveViewFrame?>, modifier: Modifier = Modifier.fillMaxSize()) {
-    Box(modifier) {
+private fun RemoteLiveImage(frame: State<WifiLiveViewFrame?>) {
+    Box(Modifier.fillMaxSize()) {
         frame.value?.let {
             Image(
                 bitmap = it.image,
@@ -521,8 +549,10 @@ private fun RemoteLiveTopBar(
     state: WifiRemoteState,
     onBack: () -> Unit,
     onOpenMore: () -> Unit,
+    moreAnchor: GlassAnchorState,
     modifier: Modifier,
 ) {
+    val settled = rememberCompositionSettled()
     val colors = AlphaTheme.colors
     val battery = state.cameraProperties.batteryPercent
     val shots = state.cameraProperties.remainingShots
@@ -539,7 +569,7 @@ private fun RemoteLiveTopBar(
             container = GlassLevel.Viewer,
         )
         Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-            if (state.cameraName.isNotEmpty()) {
+            if (state.cameraName.isNotEmpty()) MotionEnter(settled) {
                 GlassFloatingBar(
                     level = GlassLevel.Viewer,
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
@@ -554,7 +584,7 @@ private fun RemoteLiveTopBar(
                 }
             }
         }
-        if (battery != null || shots != null) {
+        if (battery != null || shots != null) MotionEnter(settled) {
             val telemetryCd = listOfNotNull(battery?.let { "$it%" }, shotsDesc).joinToString(", ")
             GlassFloatingBar(
                 level = GlassLevel.Viewer,
@@ -609,6 +639,7 @@ private fun RemoteLiveTopBar(
             icon = painterResource(Res.drawable.settings_24px),
             contentDescription = stringResource(Res.string.remote_params_more_cd),
             onClick = onOpenMore,
+            modifier = Modifier.glassAnchor(moreAnchor),
             container = GlassLevel.Viewer,
         )
     }
@@ -623,6 +654,7 @@ private fun RemoteLiveStatus(
 ) {
     val hasFrame by remember(frame) { derivedStateOf { frame.value != null } }
     val paused = wifiLiveViewNeedsRetry(state)
+    val settled = rememberCompositionSettled()
     Box(modifier, contentAlignment = Alignment.Center) {
         if (paused || !hasFrame) {
             Column(
@@ -630,17 +662,28 @@ private fun RemoteLiveStatus(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                if (state.supportsLiveView && !paused) {
-                    GlassProgressCircle(onPhoto = true, size = GlassProgressSize.Small)
-                }
                 val status = when {
                     paused -> Res.string.remote_wifi_live_paused
                     !state.supportsLiveView -> Res.string.remote_wifi_live_unsupported
                     else -> Res.string.remote_wifi_live_waiting
                 }
-                InfoTag(stringResource(status), style = InfoTagStyle.OnPhoto, maxLines = 3)
+                key(status) {
+                    MotionEnter(settled) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            if (state.supportsLiveView && !paused) {
+                                GlassProgressCircle(onPhoto = true, size = GlassProgressSize.Small)
+                            }
+                            InfoTag(stringResource(status), style = InfoTagStyle.OnPhoto, maxLines = 3)
+                            if (paused) {
+                                InfoTag(stringResource(Res.string.remote_wifi_playback_hint), style = InfoTagStyle.OnPhoto, maxLines = 4)
+                            }
+                        }
+                    }
+                }
                 if (paused) {
-                    InfoTag(stringResource(Res.string.remote_wifi_playback_hint), style = InfoTagStyle.OnPhoto, maxLines = 4)
                     CapsuleButton(
                         text = stringResource(Res.string.remote_wifi_live_retry),
                         onClick = onRetryLiveView,
@@ -666,6 +709,7 @@ private fun RemoteCaptureControls(
 ) {
     val colors = AlphaTheme.colors
     val haptics = LocalHapticFeedback.current
+    val settled = rememberCompositionSettled()
     val shooting = state.capture == WifiCaptureStatus.Shooting
     val canShoot = wifiShutterEnabled(state)
     val actionBusy = shooting || state.focusStatus == RemoteActionStatus.Running ||
@@ -709,26 +753,30 @@ private fun RemoteCaptureControls(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier
                 .padding(horizontal = 8.dp, vertical = 2.dp)
-                .semantics { liveRegion = LiveRegionMode.Polite },
+                .semantics { liveRegion = LiveRegionMode.Polite }
+                .motionReplacement(text),
         )
         Row(
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (state.canRecordMovie && onToggleMovie != null) {
-                CapsuleButton(
-                    text = stringResource(Res.string.remote_movie_action),
-                    onClick = {
-                        if (hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                        onToggleMovie()
-                    },
-                    role = CapsuleRole.Danger,
-                    size = CapsuleSize.Small,
-                    glass = true,
-                    glassLevel = GlassLevel.Viewer,
-                    enabled = state.isControlReady && !actionBusy,
-                    loading = state.movieActionStatus == RemoteActionStatus.Running,
-                )
+            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
+                if (state.canRecordMovie && onToggleMovie != null) MotionEnter(settled) {
+                    CapsuleButton(
+                        text = stringResource(Res.string.remote_movie_action),
+                        onClick = {
+                            if (hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onToggleMovie()
+                        },
+                        role = CapsuleRole.Danger,
+                        size = CapsuleSize.Small,
+                        glass = true,
+                        glassLevel = GlassLevel.Viewer,
+                        enabled = state.isControlReady && !actionBusy,
+                        loading = state.movieActionStatus == RemoteActionStatus.Running,
+                    )
+                }
             }
             GlassShutterButton(
                 onClick = {
@@ -740,19 +788,21 @@ private fun RemoteCaptureControls(
                 pressing = shooting,
                 onPhoto = true,
             )
-            if (state.canFocus && onFocus != null) {
-                CapsuleButton(
-                    text = stringResource(Res.string.remote_focus_action),
-                    onClick = {
-                        if (hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                        onFocus()
-                    },
-                    role = CapsuleRole.GlassPrimary,
-                    size = CapsuleSize.Small,
-                    glassLevel = GlassLevel.Viewer,
-                    enabled = state.isControlReady && !actionBusy,
-                    loading = state.focusStatus == RemoteActionStatus.Running,
-                )
+            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                if (state.canFocus && onFocus != null) MotionEnter(settled) {
+                    CapsuleButton(
+                        text = stringResource(Res.string.remote_focus_action),
+                        onClick = {
+                            if (hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onFocus()
+                        },
+                        role = CapsuleRole.GlassPrimary,
+                        size = CapsuleSize.Small,
+                        glassLevel = GlassLevel.Viewer,
+                        enabled = state.isControlReady && !actionBusy,
+                        loading = state.focusStatus == RemoteActionStatus.Running,
+                    )
+                }
             }
         }
     }
