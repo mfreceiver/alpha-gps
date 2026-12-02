@@ -26,7 +26,7 @@ class DeviceInfoMigrationRoomTest {
     private val context: Context get() = InstrumentationRegistry.getInstrumentation().targetContext
 
     @Test
-    fun upgradesVersionNineAndKeepsSavedCameras() = runBlocking {
+    fun upgradesVersionNineAndKeepsSavedCameras() = runBlocking<Unit> {
         val file = File(context.cacheDir, "devices-version-9.db")
         file.delete()
         val driver = BundledSQLiteDriver()
