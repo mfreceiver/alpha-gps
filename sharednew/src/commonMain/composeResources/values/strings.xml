@@ -301,6 +301,9 @@
     <string name="whats_new_171_rx0">Fixed repeated Bluetooth disconnections during location sharing with cameras such as the Sony RX0 II when Always On is disabled.</string>
     <string name="whats_new_090_device_page">Redesigned camera page: see when the camera last confirmed a GPS write, next to a larger picture of the camera.</string>
     <string name="whats_new_090_link_timeout">If the camera stops answering during Bluetooth setup, the connection now ends with a clear error instead of staying on “Connecting”.</string>
+    <string name="whats_new_0100_receipts">A clearer connection flow: a failed attempt is explained right away, and tapping Connect twice starts only one attempt.</string>
+    <string name="whats_new_0100_request_owner">After a camera is re-paired or re-associated, results from an older connection can no longer affect the new one.</string>
+    <string name="whats_new_0100_jpg_only">In JPG-only downloads, photos without a JPG now show the same size note in the grid and the viewer.</string>
     <string name="whats_new_version">Version %1$s</string>
     <string name="whats_new_close">Got it</string>
     <string name="whats_new_170_wifi_remote">New experimental Wi-Fi feature for browsing and downloading photos. Currently validated only with the Sony α6700.\n\nTo open it, tap your camera in the device list, then tap “Wi-Fi photo transfer”.</string>

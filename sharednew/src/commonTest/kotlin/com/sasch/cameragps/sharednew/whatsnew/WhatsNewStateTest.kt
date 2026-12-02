@@ -49,6 +49,14 @@ class WhatsNewStateTest {
     }
 
     @Test
+    fun aTwoDigitMinorVersionIsStillNewerThanThePreviousRelease() {
+        val state = WhatsNewState("v0.10.0", "0.9.0", false) {}
+        assertTrue(state.pending)
+        assertEquals("0.10.0", state.release?.version)
+        assertFalse(state.release?.highlights.isNullOrEmpty())
+    }
+
+    @Test
     fun downgradeDoesNotShowOrOverwriteNewerBaselineEvenFromSettings() {
         var stored = "1.7.0"
         val state = WhatsNewState("1.6.2", stored, false) { stored = it }
