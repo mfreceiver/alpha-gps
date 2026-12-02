@@ -30,21 +30,15 @@ import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.navigationevent.NavigationEventInfo
 import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
-import cameragps.sharednew.generated.resources.Res
-import cameragps.sharednew.generated.resources.arrow_back_24px
-import cameragps.sharednew.generated.resources.back
-import cameragps.sharednew.generated.resources.device_info_title
-import cameragps.sharednew.generated.resources.info_24px
 import com.sasch.cameragps.sharednew.bluetooth.coordinator.GpsRecoveryBaseline
-import com.sasch.cameragps.sharednew.ui.components.glass.GlassIconButton
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassScrollingScaffold
-import com.sasch.cameragps.sharednew.ui.components.glass.GlassTopBar
 import com.sasch.cameragps.sharednew.ui.components.glass.LocalGlassOverlayHost
 import com.sasch.cameragps.sharednew.ui.components.glass.glassContentSource
 import com.sasch.cameragps.sharednew.ui.components.glass.isScrolledUnderTopBar
 import com.sasch.cameragps.sharednew.ui.device.DeviceBondSnapshot
 import com.sasch.cameragps.sharednew.ui.device.DeviceConnectionStatus
 import com.sasch.cameragps.sharednew.ui.device.DeviceDetailContent
+import com.sasch.cameragps.sharednew.ui.device.DeviceDetailTopBar
 import com.sasch.cameragps.sharednew.ui.device.DeviceDialogRoute
 import com.sasch.cameragps.sharednew.ui.device.DeviceDialogs
 import com.sasch.cameragps.sharednew.ui.device.deviceConnectionStatus
@@ -56,12 +50,10 @@ import com.sasch.cameragps.sharednew.ui.remote.remoteRouteOf
 import com.saschl.cameragps.service.AssociatedDeviceCompat
 import com.saschl.cameragps.ui.pairing.PairingBondState
 import com.saschl.cameragps.ui.pairing.readBondState
-import org.jetbrains.compose.resources.painterResource
-import org.jetbrains.compose.resources.stringResource
 
 /**
  * Device page host: title = camera name, back and Ⓘ as icon buttons on a transparent
- * [GlassTopBar] over the app's [com.sasch.cameragps.sharednew.ui.components.glass.GlassBackground]. Back only
+ * [DeviceDetailTopBar] over the app's [com.sasch.cameragps.sharednew.ui.components.glass.GlassBackground]. Back only
  * leaves the page; Bluetooth stays as it is (a disconnect is an explicit, confirmed action).
  *
  * [onConnectRequested] takes the page's Connect control over, by address: the host then reads the
@@ -142,29 +134,21 @@ fun DeviceDetailScreen(
     val bond = rememberDeviceBondSnapshot(device.address, associationId, isCurrentAssociation)
     var dialogRoute by rememberDeviceDialogRoute(device.address to device.id)
     val overlayHost = LocalGlassOverlayHost.current
+    val deviceRecord by rememberDeviceRecord(device.address)
+    val bluetoothName = device.bluetoothName ?: device.name
 
     val scroll = rememberScrollState()
     GlassScrollingScaffold(
         contentIsBackdropSource = false,
         topBar = {
-            GlassTopBar(
+            DeviceDetailTopBar(
                 title = resolvedName,
+                bluetoothName = bluetoothName,
+                model = deviceRecord?.model,
+                firmware = deviceRecord?.firmware,
                 scrolled = scroll.isScrolledUnderTopBar,
-                navigationIcon = {
-                    GlassIconButton(
-                        icon = painterResource(Res.drawable.arrow_back_24px),
-                        contentDescription = stringResource(Res.string.back),
-                        onClick = closePage,
-                    )
-                },
-                actions = {
-                    // Rename, keep-active and remove live inside the Ⓘ dialog.
-                    GlassIconButton(
-                        icon = painterResource(Res.drawable.info_24px),
-                        contentDescription = stringResource(Res.string.device_info_title),
-                        onClick = { dialogRoute = DeviceDialogRoute.Info },
-                    )
-                },
+                onBack = closePage,
+                onInfo = { dialogRoute = DeviceDialogRoute.Info },
             )
         },
     ) { innerPadding ->
@@ -206,6 +190,8 @@ fun DeviceDetailScreen(
         viewModel = viewModel,
         deviceId = device.address,
         deviceName = resolvedName,
+        bluetoothName = bluetoothName,
+        deviceRecord = deviceRecord,
         // Still the caller's second confirmation path: the route's confirm step runs first.
         onDelete = {
             viewModel.abandonPhotoTransfer()

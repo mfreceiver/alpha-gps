@@ -209,6 +209,13 @@
     <string name="device_remove_confirm_title">Remove this camera?</string>
     <string name="device_remove_confirm_message">%1$s will be unpaired from this phone. You can pair it again later.</string>
     <string name="device_info_title">Camera info</string>
+    <string name="device_info_nickname">Nickname</string>
+    <string name="device_info_bluetooth_name">Bluetooth name</string>
+    <string name="device_info_model">Model</string>
+    <string name="device_info_firmware">Firmware</string>
+    <string name="device_info_firmware_read">%1$s · Last read %2$s</string>
+    <string name="device_info_last_read">Last read</string>
+    <string name="device_info_bluetooth_address">Bluetooth address</string>
     <string name="device_info_address">Bluetooth address: %1$s</string>
     <string name="transmission_active">Transmission active</string>
     <string name="transmission_inactive">Transmission inactive</string>

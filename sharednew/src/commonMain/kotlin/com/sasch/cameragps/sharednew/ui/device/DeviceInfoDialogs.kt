@@ -23,6 +23,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import cameragps.sharednew.generated.resources.check_circle_24px
@@ -43,7 +44,14 @@ import cameragps.sharednew.generated.resources.m2_disconnect_bt_message
 import cameragps.sharednew.generated.resources.m2_disconnect_bt_title
 import cameragps.sharednew.generated.resources.cancel_button
 import cameragps.sharednew.generated.resources.delete_24px
+import cameragps.sharednew.generated.resources.device_info_bluetooth_address
+import cameragps.sharednew.generated.resources.device_info_bluetooth_name
+import cameragps.sharednew.generated.resources.device_info_firmware
+import cameragps.sharednew.generated.resources.device_info_firmware_read
 import cameragps.sharednew.generated.resources.device_info_keep_active
+import cameragps.sharednew.generated.resources.device_info_last_read
+import cameragps.sharednew.generated.resources.device_info_model
+import cameragps.sharednew.generated.resources.device_info_nickname
 import cameragps.sharednew.generated.resources.device_info_title
 import cameragps.sharednew.generated.resources.device_remove_confirm_message
 import cameragps.sharednew.generated.resources.device_remove_confirm_title
@@ -75,6 +83,7 @@ import com.sasch.cameragps.sharednew.bluetooth.session.CameraSession
 import com.sasch.cameragps.sharednew.bluetooth.session.CameraSettingState
 import com.sasch.cameragps.sharednew.bluetooth.status.TimeSyncOutcome
 import com.sasch.cameragps.sharednew.bluetooth.status.TimeSyncStatus
+import com.sasch.cameragps.sharednew.database.devices.CameraDevice
 import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleButton
 import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleDialog
 import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleRole
@@ -136,8 +145,8 @@ fun locationWritingActive(session: CameraSession?): Boolean = session?.phase == 
  * right (Disconnect → confirmation → [DeviceDetailViewModel.disconnect], the same persisted manual
  * disconnect as before; Cancel while connecting; Connect when off), then text-only status rows —
  * Bluetooth state, GPS writing, the camera's auto time & area state in one row (read-only, the app
- * keeps them on) — the keep-active switch and "Remove camera". No address, MTU, firmware, serial or
- * help here. Used by the device page and by the device list's ⓘ (also for a camera that is not
+ * keeps them on) — the keep-active switch and "Remove camera". Camera identification is shown
+ * below the name. Used by the device page and by the device list's ⓘ (also for a camera that is not
  * connected). Delete only ever goes through [onDelete] after the confirmation route; a null
  * [onDelete] hides it.
  *
@@ -151,6 +160,8 @@ fun DeviceDialogs(
     viewModel: DeviceDetailViewModel,
     deviceId: String,
     deviceName: String,
+    bluetoothName: String,
+    deviceRecord: CameraDevice?,
     onDelete: (() -> Unit)?,
     onConnectRequested: (() -> Unit)? = null,
     connectionAssociationId: Int? = null,
@@ -167,6 +178,9 @@ fun DeviceDialogs(
             val openBackgroundConditions = LocalOpenBackgroundConditions.current
             DeviceInfoDialog(
                 deviceName = deviceName,
+                bluetoothName = bluetoothName,
+                deviceId = deviceId,
+                deviceRecord = deviceRecord,
                 session = session,
                 pending = connection.pending,
                 timeSync = live?.timeSync,
@@ -240,6 +254,9 @@ fun DeviceDialogs(
 @Composable
 internal fun DeviceInfoDialog(
     deviceName: String,
+    bluetoothName: String,
+    deviceId: String,
+    deviceRecord: CameraDevice? = null,
     session: CameraSession?,
     pending: PendingConnection,
     onConnect: () -> Unit,
@@ -312,6 +329,8 @@ internal fun DeviceInfoDialog(
                     ConnectionAction.None -> Unit
                 }
             }
+
+            CameraIdentityRows(bluetoothName, deviceId, deviceRecord)
 
             InfoRow(stringResource(Res.string.m2_info_bluetooth)) {
                 InfoStatusValue(
@@ -399,6 +418,54 @@ internal fun DeviceInfoDialog(
         }
     }
 }
+
+@Composable
+private fun CameraIdentityRows(bluetoothName: String, deviceId: String, device: CameraDevice?) {
+    val model = device?.model?.takeIf { it.isNotBlank() }
+    val firmware = device?.firmware?.takeIf { it.isNotBlank() }
+    val readAt = device?.deviceInfoReadAtMillis
+    val readTime = if (readAt != null && (model != null || firmware != null)) {
+        formatDeviceInfoReadTime(readAt)
+    } else null
+
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        if (device?.deviceNameIsCustom == true) {
+            IdentityRow(stringResource(Res.string.device_info_nickname), device.deviceName)
+        }
+        IdentityRow(stringResource(Res.string.device_info_bluetooth_name), bluetoothName)
+        if (model != null) IdentityRow(stringResource(Res.string.device_info_model), model)
+        if (firmware != null) {
+            val value = if (readTime != null) {
+                stringResource(Res.string.device_info_firmware_read, firmware, readTime)
+            } else firmware
+            IdentityRow(stringResource(Res.string.device_info_firmware), value)
+        } else if (readTime != null) {
+            IdentityRow(stringResource(Res.string.device_info_last_read), readTime)
+        }
+        IdentityRow(stringResource(Res.string.device_info_bluetooth_address), deviceId)
+    }
+}
+
+@Composable
+private fun IdentityRow(label: String, value: String) {
+    Row(
+        modifier = Modifier.fillMaxWidth().heightIn(min = 24.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, Modifier.weight(1f), style = AlphaType.Body, color = AlphaTheme.colors.textSecondary)
+        Text(
+            value,
+            modifier = Modifier.weight(1.5f),
+            style = AlphaType.Body,
+            color = AlphaTheme.colors.textPrimary,
+            textAlign = TextAlign.End,
+        )
+    }
+}
+
+@Composable
+internal expect fun formatDeviceInfoReadTime(readAtMillis: Long): String
 
 private val InfoValueStyle = AlphaType.Body
 

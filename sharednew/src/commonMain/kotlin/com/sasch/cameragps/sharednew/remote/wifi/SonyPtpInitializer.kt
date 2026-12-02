@@ -229,7 +229,12 @@ internal class SonyPtpInitializer(private val commands: PtpIpCommandQueue) {
             // Transfer operations can appear only after entering the new session mode.
             val activeDeviceInfo = if (purpose == SonySessionPurpose.ImageTransfer) {
                 when (val result = PtpIpCapabilityReader(commands).read()) {
-                    is PtpIpCapabilityResult.Available -> result.deviceInfo
+                    is PtpIpCapabilityResult.Available -> result.deviceInfo.let { transferInfo ->
+                        transferInfo.copy(
+                            model = transferInfo.model ?: deviceInfo.model,
+                            firmware = transferInfo.firmware ?: deviceInfo.firmware,
+                        )
+                    }
                     is PtpIpCapabilityResult.Rejected -> throw Rejection(
                         "transfer_device_info",
                         result.responseCode

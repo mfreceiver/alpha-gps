@@ -16,7 +16,7 @@ import kotlinx.coroutines.IO
 
 @Database(
     entities = [CameraDevice::class],
-    version = 9,
+    version = 10,
     autoMigrations = [
         AutoMigration(from = 1, to = 2),
         AutoMigration(from = 2, to = 3, LogDatabase.DeleteOldColumn::class),
@@ -26,6 +26,7 @@ import kotlinx.coroutines.IO
         AutoMigration(from = 6, to = 7, LogDatabase.DeleteHandshakeDelay::class),
         AutoMigration(from = 7, to = 8, LogDatabase.DeleteLogs::class),
         AutoMigration(from = 8, to = 9),
+        AutoMigration(from = 9, to = 10),
     ]
 )
 @ConstructedBy(LogDatabaseConstructor::class)

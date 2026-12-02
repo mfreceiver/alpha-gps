@@ -181,6 +181,13 @@
     <string name="device_remove_confirm_title">移除此相机？</string>
     <string name="device_remove_confirm_message">“%1$s”将与此手机解除配对，之后可重新配对。</string>
     <string name="device_info_title">相机信息</string>
+    <string name="device_info_nickname">昵称</string>
+    <string name="device_info_bluetooth_name">蓝牙名称</string>
+    <string name="device_info_model">型号</string>
+    <string name="device_info_firmware">固件</string>
+    <string name="device_info_firmware_read">%1$s · %2$s 读取</string>
+    <string name="device_info_last_read">上次读取</string>
+    <string name="device_info_bluetooth_address">蓝牙地址</string>
     <string name="device_info_address">蓝牙地址：%1$s</string>
     <string name="app_disabled_message">请在设置中开启权限以扫描周围的相机。</string>
     <string name="app_disabled_title">应用已禁用</string>

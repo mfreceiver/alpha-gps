@@ -38,6 +38,7 @@ import kotlin.time.TimeSource
 
 internal interface WifiRemoteConnection {
     val cameraName: String
+    val deviceInfo: PtpDeviceInfo? get() = null
     val canCapture: Boolean
     val canFocus: Boolean get() = false
     val canRecordMovie: Boolean get() = false
@@ -200,6 +201,8 @@ class WifiRemoteController internal constructor(
     private val backgroundDownloadTimeoutMs: Long = 30 * 60 * 1_000L,
     /** Receives (identifier, percent) once per session when the camera reports its battery level. */
     private val onBatteryRead: (String, Int) -> Unit = { _, _ -> },
+    /** Receives (identifier, model, firmware) once when a session has camera identification. */
+    private val onDeviceInfoRead: (String, String?, String?) -> Unit = { _, _, _ -> },
     /**
      * Told, just before the attempt on a device is cancelled, that the user asked to end it
      * ([disconnectOnUserRequest]). The camera preparation uses it to tell the user's Cancel from
@@ -1648,6 +1651,11 @@ class WifiRemoteController internal constructor(
                     catch (cancelled: CancellationException) { throw cancelled }
                     catch (_: Exception) { null }
                     if (percent != null) onBatteryRead(id, percent)
+                }
+                opened.deviceInfo?.let { info ->
+                    if (info.model != null || info.firmware != null) {
+                        onDeviceInfoRead(id, info.model, info.firmware)
+                    }
                 }
                 if (purpose == WifiSessionPurpose.RemoteControl && opened.canReadProperties) {
                     refreshProperties(id)

@@ -305,6 +305,7 @@ kotlin {
         }
 
         getByName("androidHostTest") {
+            resources.srcDir("schemas")
             dependencies {
                 // Test-only (never shipped): real Compose focus behaviour of the in-page overlays
                 // on the JVM (OverlayFocusComposeTest). Same Compose BOM as :app.

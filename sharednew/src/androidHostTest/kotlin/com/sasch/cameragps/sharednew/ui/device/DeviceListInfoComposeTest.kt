@@ -1,5 +1,7 @@
 package com.sasch.cameragps.sharednew.ui.device
 
+import android.content.Context
+import android.provider.Settings
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -14,6 +16,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
+import androidx.test.core.app.ApplicationProvider
 import com.sasch.cameragps.sharednew.bluetooth.BleSessionPhase
 import com.sasch.cameragps.sharednew.bluetooth.BluetoothDeviceInfo
 import com.sasch.cameragps.sharednew.bluetooth.session.CameraSession
@@ -21,10 +24,13 @@ import com.sasch.cameragps.sharednew.bluetooth.session.CameraSettingState
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassBackground
 import com.sasch.cameragps.sharednew.bluetooth.status.TimeSyncOutcome
 import com.sasch.cameragps.sharednew.bluetooth.status.TimeSyncStatus
+import com.sasch.cameragps.sharednew.database.devices.CameraDevice
 import com.sasch.cameragps.sharednew.ui.devicelist.DeviceListItem
 import com.sasch.cameragps.sharednew.ui.devicelist.SharedDeviceList
 import kotlin.time.Clock
 import com.sasch.cameragps.sharednew.ui.theme.CameraGpsTheme
+import java.time.LocalDateTime
+import java.time.ZoneId
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -37,10 +43,10 @@ import org.robolectric.annotation.GraphicsMode
 /**
  * Batch Q on the JVM (Robolectric + Compose): a device-list row opens its page from anywhere on the
  * card while its ⓘ opens the camera-info dialog without also opening the page; the dialog's name
- * row offers Connect / Cancel / Disconnect by connection state and no longer shows an address.
+ * row offers Connect / Cancel / Disconnect by connection state.
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35])
+@Config(sdk = [35], qualifiers = "en-w390dp-h844dp-port-mdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class DeviceListInfoComposeTest {
     @get:Rule
@@ -107,12 +113,16 @@ class DeviceListInfoComposeTest {
         nowMillis: Long = 0L,
         onOpenBackgroundConditions: (() -> Unit)? = null,
         onKeepActiveChange: (Boolean) -> Unit = {},
+        deviceRecord: CameraDevice? = null,
     ) {
         compose.setContent {
             CameraGpsTheme {
                 GlassBackground {
                     DeviceInfoDialog(
-                        deviceName = "ILCE-7M4",
+                        deviceName = deviceRecord?.takeIf { it.deviceNameIsCustom }?.deviceName ?: camera.name,
+                        bluetoothName = camera.name,
+                        deviceId = camera.identifier,
+                        deviceRecord = deviceRecord,
                         session = session,
                         pending = pending,
                         onConnect = onConnect,
@@ -175,7 +185,42 @@ class DeviceListInfoComposeTest {
         showDialog()
         compose.onNodeWithText("Auto time & area", substring = true).assertExists()
         compose.onNodeWithText("Area adjustment off", substring = true).assertExists()
-        compose.onAllNodesWithText("AA:BB", substring = true).assertCountEquals(0)
+    }
+
+    @Test
+    fun showsBluetoothIdentityWithoutNicknameOrCachedInformation() {
+        showDialog(deviceRecord = CameraDevice(mac = camera.identifier, deviceName = camera.name))
+        compose.onNodeWithText("Bluetooth name").assertExists()
+        compose.onNodeWithText("Bluetooth address").assertExists()
+        compose.onNodeWithText(camera.identifier).assertExists()
+        listOf("Nickname", "Model", "Firmware", "Last read").forEach { label ->
+            compose.onNodeWithText(label).assertDoesNotExist()
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "zh-rCN-w390dp-h844dp-port-mdpi")
+    fun showsNicknameAndCachedInformationInChinese() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        Settings.System.putString(context.contentResolver, Settings.System.TIME_12_24, "24")
+        val readAt = LocalDateTime.of(2026, 12, 3, 0, 15)
+            .atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        showDialog(
+            deviceRecord = CameraDevice(
+                mac = camera.identifier,
+                deviceName = "我的相机",
+                deviceNameIsCustom = true,
+                model = "ILCE-7M4",
+                firmware = "1.32",
+                deviceInfoReadAtMillis = readAt,
+            ),
+        )
+        listOf("昵称", "蓝牙名称", "型号", "固件", "蓝牙地址", camera.identifier).forEach { label ->
+            compose.onNodeWithText(label).assertExists()
+        }
+        compose.onAllNodesWithText("我的相机").assertCountEquals(2)
+        compose.onAllNodesWithText("ILCE-7M4").assertCountEquals(2)
+        compose.onNodeWithText("1.32 · 12月3日 00:15 读取").assertExists()
     }
 
     private val syncedAt = 1_000_000L

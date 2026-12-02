@@ -2,6 +2,10 @@ package com.saschl.cameragps.ui.device
 
 import android.companion.CompanionDeviceManager
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.sasch.cameragps.sharednew.bluetooth.location.PhoneLocationFix
@@ -25,6 +29,19 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import timber.log.Timber
+
+@Composable
+internal fun rememberDeviceRecord(address: String): State<CameraDevice?> {
+    val dao = AppServices.from(LocalContext.current).deviceDao
+    val mac = address.uppercase()
+    return key(dao, mac) {
+        remember(dao, mac) {
+            dao.observeAllDevices()
+                .map { rows -> rows.firstOrNull { it.mac == mac } }
+                .distinctUntilChanged()
+        }.collectAsState(initial = null)
+    }
+}
 
 /** The orchestrator's live-status hub as the device page sees it (read-only + signal lease). */
 private class OrchestratorLiveStatusSource(private val orchestrator: CameraSessionOrchestrator) :

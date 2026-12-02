@@ -25,6 +25,7 @@ import com.saschl.cameragps.service.AssociatedDeviceCompat
 import com.saschl.cameragps.ui.device.SCREENSHOT_MODE
 import com.saschl.cameragps.ui.device.mockDeviceListItems
 import com.saschl.cameragps.ui.device.rememberDeviceDetailViewModel
+import com.saschl.cameragps.ui.device.rememberDeviceRecord
 import com.saschl.cameragps.utils.PreferencesManager
 import org.jetbrains.compose.resources.stringResource
 
@@ -129,6 +130,7 @@ private fun DeviceInfoDialogHost(
     // Opening the host means "show the info dialog"; leaving every dialog closes the host.
     var route by rememberSaveable(device.address, device.id) { mutableStateOf(DeviceDialogRoute.Info) }
     val resolvedName = viewModel.uiState.collectAsState().value.deviceName.ifEmpty { device.name }
+    val deviceRecord by rememberDeviceRecord(device.address)
     DeviceDialogs(
         route = route,
         onRoute = { next ->
@@ -138,6 +140,8 @@ private fun DeviceInfoDialogHost(
         viewModel = viewModel,
         deviceId = device.address,
         deviceName = resolvedName,
+        bluetoothName = device.bluetoothName ?: device.name,
+        deviceRecord = deviceRecord,
         onDelete = { onDisassociate(device) },
         // The dialog's Connect goes through the host's gate: a camera whose pairing was lost is
         // paired again before it is connected, as from the camera page.

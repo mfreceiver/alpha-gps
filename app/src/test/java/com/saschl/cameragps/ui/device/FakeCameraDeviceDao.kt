@@ -56,6 +56,13 @@ internal class FakeCameraDeviceDao : CameraDeviceDAO {
 
     override suspend fun getDeviceName(address: String): String? = row(address)?.deviceName
 
+    override suspend fun setDeviceInfo(mac: String, model: String?, firmware: String?, readAtMillis: Long): Int {
+        val device = row(mac) ?: return 0
+        if (device.model == model && device.firmware == firmware) return 0
+        update(mac) { it.copy(model = model, firmware = firmware, deviceInfoReadAtMillis = readAtMillis) }
+        return 1
+    }
+
     override suspend fun deleteDevice(device: CameraDevice) {
         events += "delete:${device.mac}"
         table.removeAll { it.mac == device.mac }

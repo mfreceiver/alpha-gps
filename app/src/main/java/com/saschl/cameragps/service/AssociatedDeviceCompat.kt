@@ -22,7 +22,8 @@ data class AssociatedDeviceCompat(
     val address: String,
     var name: String,
     val device: BluetoothDevice?,
-    var isPaired: Boolean = true
+    var isPaired: Boolean = true,
+    val bluetoothName: String? = null,
 )
 
 /**
@@ -126,6 +127,7 @@ internal fun CompanionDeviceManager.getAssociatedDevices(
     val bonded = bondedAddresses(adapter)
     return AssociatedDevicesRead.Loaded(
         associatedDevice.map { association ->
+            val cachedName = bluetoothName(adapter, association.address)
             AssociatedDeviceCompat(
                 id = association.id,
                 address = association.address,
@@ -133,10 +135,11 @@ internal fun CompanionDeviceManager.getAssociatedDevices(
                 // self-managed ones get it; Android 14+ persists the chooser name), so fall
                 // back to the Bluetooth stack's cached name for the bonded device.
                 name = association.displayName
-                    ?: bluetoothName(adapter, association.address)
+                    ?: cachedName
                     ?: "N/A",
                 device = association.device,
                 isPaired = listIsPaired(association.address, bonded, isBluetoothOn),
+                bluetoothName = cachedName,
             )
         }
     )
@@ -193,5 +196,6 @@ internal fun AssociationInfo.toAssociatedDevice(adapter: BluetoothAdapter?): Ass
         } else {
             null
         },
+        bluetoothName = cachedName,
     )
 }

@@ -63,6 +63,7 @@ class BleFailureMappingTest {
         override fun observeAllDevices(): Flow<List<CameraDevice>> = flowOf(emptyList())
         override suspend fun insertDevice(device: CameraDevice) = Unit
         override suspend fun setDeviceName(deviceId: String, name: String, isCustom: Boolean) = Unit
+        override suspend fun setDeviceInfo(mac: String, model: String?, firmware: String?, readAtMillis: Long) = 0
         override suspend fun getDeviceName(address: String): String? = null
         override suspend fun deleteDevice(device: CameraDevice) = Unit
         override suspend fun setDeviceEnabled(deviceId: String, enabled: Boolean) = Unit

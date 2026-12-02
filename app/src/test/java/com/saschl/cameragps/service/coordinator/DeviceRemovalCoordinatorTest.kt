@@ -30,6 +30,7 @@ class DeviceRemovalCoordinatorTest {
         }
 
         override suspend fun setDeviceName(deviceId: String, name: String, isCustom: Boolean) = Unit
+        override suspend fun setDeviceInfo(mac: String, model: String?, firmware: String?, readAtMillis: Long) = 0
 
         override suspend fun getDeviceName(address: String): String? =
             table.firstOrNull { it.mac == address.uppercase() }?.deviceName

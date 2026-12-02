@@ -20,12 +20,18 @@ import com.saschl.cameragps.service.location.createLocationSource
 import com.saschl.cameragps.service.transport.AndroidBleTransport
 import com.saschl.cameragps.utils.PreferencesManager
 import com.saschl.cameragps.utils.SharedPrefsCameraStatusPersistence
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlin.time.Clock
+import timber.log.Timber
 
 /**
  * App-scoped BLE/location graph (manual wiring — no DI framework). Owns the
@@ -108,7 +114,24 @@ class AppServices(context: Context) {
 
     private var appVisible = true
     private val wifiRemoteDelegate = lazy {
-        createAndroidWifiRemoteController(appContext, scope, orchestrator).also {
+        val deviceInfoWriteLock = Mutex()
+        createAndroidWifiRemoteController(appContext, scope, orchestrator) { mac, model, firmware ->
+            val readAtMillis = Clock.System.now().toEpochMilliseconds()
+            scope.launch {
+                try {
+                    // Queue writes in read order even when Room is busy.
+                    deviceInfoWriteLock.withLock {
+                        withContext(Dispatchers.IO) {
+                            deviceDao.setDeviceInfo(mac, model, firmware, readAtMillis)
+                        }
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    Timber.w(failure, "Could not cache camera identification")
+                }
+            }
+        }.also {
             it.onAppVisibilityChanged(appVisible)
         }
     }

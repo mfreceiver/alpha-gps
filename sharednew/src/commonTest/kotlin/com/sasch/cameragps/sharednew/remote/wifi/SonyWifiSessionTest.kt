@@ -95,13 +95,16 @@ class SonyWifiSessionTest : WifiLoggingTest() {
                                         0x1004, 0x1007, 0x9211, 0x9212,
                                         if (mtpMetadata) 0x9805 else 0x1008
                                     ) else emptyList())
-                        byteArrayOf(100, 0, 6, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0) +
+                        val capabilities = byteArrayOf(100, 0, 6, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0) +
                                 number(ops.size.toLong(), 4) + ops.flatMap {
                             number(
                                 it.toLong(),
                                 2
                             ).toList()
                         }.toByteArray()
+                        if (mode == null) {
+                            capabilities + ByteArray(16) + string("Sony") + string("ILCE-7M4") + string("1.32")
+                        } else capabilities
                     }
 
                     0x923a -> if (params.single() == 1L) {
@@ -244,6 +247,8 @@ class SonyWifiSessionTest : WifiLoggingTest() {
             liveView.join()
             assertFalse(connection.canCapture)
             assertTrue(connection.canTransferImages)
+            assertEquals("ILCE-7M4", connection.deviceInfo?.model)
+            assertEquals("1.32", connection.deviceInfo?.firmware)
             assertFalse(connection.hasLiveViewStream, "Browse-only must not advertise a live-view stream")
             assertEquals(listOf(listOf(1L, 1L)), camera.openModes())
             val dates = connection.openCatalog()

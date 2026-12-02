@@ -25,4 +25,8 @@ data class CameraDevice(
     val intentVersion: Long = 0,
     /** Association id and unique handoff id while the pairing still owns the intent. */
     val pairingIntentOwner: String? = null,
+    val model: String? = null,
+    val firmware: String? = null,
+    @ColumnInfo(name = "device_info_read_at_millis")
+    val deviceInfoReadAtMillis: Long? = null,
 )

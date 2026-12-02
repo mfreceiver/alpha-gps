@@ -20,6 +20,7 @@ import kotlin.test.assertTrue
 class WifiRemoteControllerMetadataTest : WifiLoggingTest() {
     private class Connection : WifiRemoteConnection {
         override val cameraName = "Test camera"
+        override var deviceInfo: PtpDeviceInfo? = null
         override val canCapture = false
         override val canTransferImages = true
         override val hasLiveViewStream = false
@@ -53,11 +54,13 @@ class WifiRemoteControllerMetadataTest : WifiLoggingTest() {
     private fun kotlinx.coroutines.test.TestScope.open(
         connection: Connection,
         batteries: MutableList<Pair<String, Int>> = mutableListOf(),
+        onDeviceInfoRead: (String, String?, String?) -> Unit = { _, _, _ -> },
     ): Pair<WifiRemoteController, CameraSessionRegistry> {
         val registry = CameraSessionRegistry()
         val controller = WifiRemoteController(
             backgroundScope, registry, { _, _ -> connection }, {}, {},
             onBatteryRead = { id, percent -> batteries += id to percent },
+            onDeviceInfoRead = onDeviceInfoRead,
         )
         controller.connect("camera", "127.0.0.1")
         runCurrent()
@@ -174,5 +177,35 @@ class WifiRemoteControllerMetadataTest : WifiLoggingTest() {
         val (controller, _) = open(Connection(), batteries)
         assertTrue(batteries.isEmpty())
         controller.closeAndJoin()
+    }
+
+    @Test
+    fun deviceIdentificationIsReportedOnceForEachWifiSession() = runTest {
+        val reads = mutableListOf<Triple<String, String?, String?>>()
+        val connection = Connection().apply {
+            deviceInfo = PtpDeviceInfo(emptySet(), model = "ILCE-7M4", firmware = "1.32")
+        }
+        val (controller, _) = open(connection) { id, model, firmware -> reads += Triple(id.uppercase(), model, firmware) }
+        val firstRead = Triple<String, String?, String?>("CAMERA", "ILCE-7M4", "1.32")
+        assertEquals(listOf(firstRead), reads)
+        controller.closeAndJoin()
+
+        connection.deviceInfo = PtpDeviceInfo(emptySet(), model = "ILCE-7M4")
+        controller.connect("camera", "127.0.0.1")
+        runCurrent()
+        assertEquals(listOf(firstRead, Triple("CAMERA", "ILCE-7M4", null)), reads)
+        controller.closeAndJoin()
+    }
+
+    @Test
+    fun noIdentificationIsReportedForMissingOrCapabilityOnlyDeviceInfo() = runTest {
+        for (info in listOf(null, PtpDeviceInfo(emptySet()))) {
+            val reads = mutableListOf<Triple<String, String?, String?>>()
+            val (controller, _) = open(Connection().apply { deviceInfo = info }) { id, model, firmware ->
+                reads += Triple(id, model, firmware)
+            }
+            assertTrue(reads.isEmpty())
+            controller.closeAndJoin()
+        }
     }
 }

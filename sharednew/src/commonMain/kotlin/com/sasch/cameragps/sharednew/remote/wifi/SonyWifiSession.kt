@@ -120,6 +120,7 @@ private class SonyWifiConnection(
     }
 
     override val cameraName: String get() = name
+    override val deviceInfo: PtpDeviceInfo? get() = current?.ready?.deviceInfo
     override val canTransferImages: Boolean get() = separateTransfer || current?.transfer?.supported == true
     override val canConvertHeif: Boolean get() = store.canConvertHeif
     override val photoHandlesSurviveModeSwitch: Boolean get() = !separateTransfer

@@ -40,6 +40,14 @@ interface CameraDeviceDAO {
     @Query("SELECT * FROM camera_devices WHERE mac = UPPER(:address)")
     suspend fun findDevice(address: String): CameraDevice?
 
+    /** Cache the last changed identification and the time it was read, if the camera is saved. */
+    @Query(
+        "UPDATE camera_devices SET model = :model, firmware = :firmware, " +
+            "device_info_read_at_millis = :readAtMillis WHERE mac = UPPER(:mac) " +
+            "AND (model IS NOT :model OR firmware IS NOT :firmware)"
+    )
+    suspend fun setDeviceInfo(mac: String, model: String?, firmware: String?, readAtMillis: Long): Int
+
     /**
      * Repeating an already committed user intent is idempotent. Explicitly taking ownership
      * from a pairing is a new intent even if its enabled bit already has the desired value.
