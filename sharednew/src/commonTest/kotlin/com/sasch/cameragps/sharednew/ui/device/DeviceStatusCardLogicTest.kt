@@ -21,6 +21,21 @@ class DeviceStatusCardLogicTest {
     private val now = 1_000_000_000L
 
     @Test
+    fun receiptFailureRendersItsReasonEvenWithoutASessionFailureSnapshot() {
+        val result = devicePagePresentation(
+            session = CameraSession("AA:BB", phase = BleSessionPhase.Error),
+            pending = PendingConnection.None,
+            live = null,
+            phoneFix = null,
+            nowMillis = now,
+            requestFailure = BleFailureReason.Timeout,
+        )
+        assertEquals(DevicePageState.LinkFailure, result.state)
+        assertEquals(BleFailureReason.Timeout, result.linkFailure)
+        assertEquals(DeviceRecoveryAction.Connect, result.recovery)
+    }
+
+    @Test
     fun locationSignalBoundariesAreInclusive() {
         assertEquals(LocationSignalLevel.Strong, locationSignalLevel(3.0, now, now))
         assertEquals(LocationSignalLevel.Strong, locationSignalLevel(10.0, now, now))

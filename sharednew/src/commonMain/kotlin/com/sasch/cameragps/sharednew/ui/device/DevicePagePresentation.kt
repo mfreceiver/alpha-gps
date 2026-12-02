@@ -70,28 +70,6 @@ fun connectionHeadline(status: DeviceConnectionStatus, pending: PendingConnectio
     else -> ConnectionHeadline.Disconnected
 }
 
-/** What a tap on "Photo transfer" does for the current Bluetooth state. */
-enum class PhotoTransferAction {
-    /** Bluetooth is ready: open the Wi-Fi flow now. */
-    Open,
-
-    /** A link is already being set up: wait for it, then open. */
-    Wait,
-
-    /** No link: connect Bluetooth first (same as the Connect button), then open. */
-    ConnectFirst,
-
-    /** A manual disconnect is in flight. */
-    Ignore,
-}
-
-fun photoTransferAction(status: DeviceConnectionStatus, pending: PendingConnection): PhotoTransferAction = when {
-    pending == PendingConnection.Disconnecting -> PhotoTransferAction.Ignore
-    status == DeviceConnectionStatus.Connected -> PhotoTransferAction.Open
-    status == DeviceConnectionStatus.Connecting || pending == PendingConnection.Connecting -> PhotoTransferAction.Wait
-    else -> PhotoTransferAction.ConnectFirst
-}
-
 /** Presentation of the Bluetooth prerequisite for photo transfer. */
 enum class PhotoTransferEntry {
     Idle,
@@ -242,6 +220,7 @@ internal fun devicePagePresentation(
     bond: DeviceBondSnapshot? = null,
     remoteRecovery: Boolean = false,
     canOpenGuide: Boolean = true,
+    requestFailure: BleFailureReason? = null,
 ): DevicePagePresentation {
     val connection = connectionHeadline(deviceConnectionStatus(session), pending)
     val connected = connection == ConnectionHeadline.Connected
@@ -258,7 +237,7 @@ internal fun devicePagePresentation(
     val writeFailed = gps != null && gps.failedCount > 0 && failedAt != null &&
         (writtenAt == null || failedAt > writtenAt)
     val timeSync = timeSyncInfo(current?.timeSync, nowMillis)
-    val lastLinkFailure = session?.failure?.reason ?: live?.lastFailure?.reason
+    val lastLinkFailure = requestFailure ?: session?.failure?.reason ?: live?.lastFailure?.reason
     val linkFailure = when {
         connection != ConnectionHeadline.Disconnected -> null
         bond == DeviceBondSnapshot.PermissionMissing -> BleFailureReason.PermissionMissing

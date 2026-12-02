@@ -84,9 +84,14 @@ fun DeviceDetailScreen(
     onConnectRequested: ((address: String) -> Unit)? = null,
 ) {
     // R1/R2 remote shooting: in-page routes (the picker never connects by itself).
-    var remoteRoute by rememberSaveable(device.address) { mutableStateOf(RemoteRoute.None.name) }
-    var gpsRecoveryBaseline by remember(device.address) { mutableStateOf<GpsRecoveryBaseline?>(null) }
+    var remoteRoute by rememberSaveable(device.address, device.id) { mutableStateOf(RemoteRoute.None.name) }
+    var gpsRecoveryBaseline by remember(device.address, device.id) { mutableStateOf<GpsRecoveryBaseline?>(null) }
     val viewModel = rememberDeviceDetailViewModel(device, deviceManager)
+    val activity = LocalContext.current.activity()
+    val closePage = {
+        viewModel.abandonPhotoTransfer()
+        onClose()
+    }
     val resolvedName = viewModel.uiState.collectAsState().value.deviceName.ifEmpty { device.name }
     if (photoTransferOpen) {
         AndroidWifiRemoteScreen(device.address, photoEntryAttempted, onClose = { onPhotoTransferOpenChange(false) })
@@ -135,7 +140,7 @@ fun DeviceDetailScreen(
         }
     }
     val bond = rememberDeviceBondSnapshot(device.address, associationId, isCurrentAssociation)
-    var dialogRoute by rememberDeviceDialogRoute(device.address)
+    var dialogRoute by rememberDeviceDialogRoute(device.address to device.id)
     val overlayHost = LocalGlassOverlayHost.current
 
     val scroll = rememberScrollState()
@@ -149,7 +154,7 @@ fun DeviceDetailScreen(
                     GlassIconButton(
                         icon = painterResource(Res.drawable.arrow_back_24px),
                         contentDescription = stringResource(Res.string.back),
-                        onClick = onClose,
+                        onClick = closePage,
                     )
                 },
                 actions = {
@@ -167,18 +172,22 @@ fun DeviceDetailScreen(
         NavigationBackHandler(
             state = rememberNavigationEventState(NavigationEventInfo.None),
             isBackEnabled = overlayHost?.hasOverlay != true,
-            onBackCompleted = onClose,
+            onBackCompleted = closePage,
         )
 
         DeviceDetailContent(
             onWifiRemote = { onPhotoTransferOpenChange(true) },
             onRemoteControl = {
+                viewModel.abandonPhotoTransfer()
                 timber.log.Timber.i("Wi-Fi entry purpose=RemoteControl routeOpen=true")
                 remoteRoute = RemoteRoute.Wifi.name
             },
             gpsRecoveryBaseline = gpsRecoveryBaseline,
             onGpsRecoveryResolved = { gpsRecoveryBaseline = null },
-            onOpenTroubleshooting = onOpenTroubleshooting,
+            onOpenTroubleshooting = {
+                viewModel.abandonPhotoTransfer()
+                onOpenTroubleshooting(it)
+            },
             viewModel = viewModel,
             deviceId = device.address,
             deviceName = device.name,
@@ -187,6 +196,7 @@ fun DeviceDetailScreen(
             bond = bond,
             onConnectRequested = onConnectRequested?.let { request -> { request(device.address) } },
             connectionAssociationId = device.id,
+            keepPhotoWaitOnDispose = { activity?.isChangingConfigurations == true },
         )
     }
 
@@ -197,7 +207,10 @@ fun DeviceDetailScreen(
         deviceId = device.address,
         deviceName = resolvedName,
         // Still the caller's second confirmation path: the route's confirm step runs first.
-        onDelete = { onDisassociate(device) },
+        onDelete = {
+            viewModel.abandonPhotoTransfer()
+            onDisassociate(device)
+        },
         // The Ⓘ dialog's Connect goes through the page's gate too, like the indicator strip's: a
         // camera whose pairing was lost is paired again before it is connected.
         onConnectRequested = onConnectRequested?.let { request -> { request(device.address) } },

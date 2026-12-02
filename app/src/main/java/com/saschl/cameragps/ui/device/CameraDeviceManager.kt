@@ -405,8 +405,11 @@ fun CameraDeviceManager(
         LaunchedEffect(
             pendingRequest,
             pendingCamera?.address,
+            pendingCamera?.id,
             selectedDevice?.address,
+            selectedDevice?.id,
             infoCamera?.address,
+            infoCamera?.id,
             associationsUnreadable,
         ) {
             val request = pendingRequest ?: return@LaunchedEffect
@@ -428,7 +431,9 @@ fun CameraDeviceManager(
 
         // Shared by the detail screen's Remove button and the list's swipe-to-delete
         val disassociateDevice: (AssociatedDeviceCompat) -> Unit = { device ->
-            associatedDevices.find { ass -> ass.address == device.address }
+            associatedDevices.find { ass ->
+                associationIdentity.matches(associationIdentity.of(device), associationIdentity.of(ass))
+            }
                 ?.let { foundDevice ->
                     Timber.i("Disassociating device: ${foundDevice.name} (${foundDevice.address})")
                     // A pairing waited for on this camera ends with the camera.
@@ -437,6 +442,7 @@ fun CameraDeviceManager(
                     scope.launch {
 
                         services.closeWifiIfStarted(foundDevice.address)
+                        if (!associationIdentity.isStill(associationIdentity.of(foundDevice))) return@launch
 
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) {
                             deviceManager.stopObservingDevicePresence(
@@ -457,6 +463,11 @@ fun CameraDeviceManager(
                             @Suppress("DEPRECATION")
                             deviceManager.disassociate(foundDevice.address)
                         }
+
+                        // Explicit removal retires the association's waiters and GATT before
+                        // this address can be used by a replacement association.
+                        services.connectionRequests.retireAssociation(foundDevice.address, foundDevice.id)
+                        services.transport.disconnectDevice(foundDevice.address)
 
                         // Delete must commit before the shutdown request: the service
                         // judges from the enabled-device count and must not see the

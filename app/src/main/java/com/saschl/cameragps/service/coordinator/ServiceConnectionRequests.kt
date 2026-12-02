@@ -2,7 +2,9 @@ package com.saschl.cameragps.service.coordinator
 
 import com.sasch.cameragps.sharednew.bluetooth.BleFailureReason
 import com.sasch.cameragps.sharednew.database.devices.CameraDevice
+import com.sasch.cameragps.sharednew.ui.device.DeviceConnectionOutcome
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import timber.log.Timber
 
 /** Service start ownership and per-device dispatch. All calls are confined to main. */
@@ -14,6 +16,7 @@ internal class ServiceConnectionRequests(
     private val connect: (String) -> BleFailureReason?,
     private val onFailure: (String, BleFailureReason) -> Unit,
     private val stop: (Int) -> Unit,
+    private val watch: (String) -> ((DeviceConnectionOutcome) -> Unit) -> Job? = { { null } },
 ) {
     private val latestDeviceStart = mutableMapOf<String, Int>()
     private val latestDisconnect = mutableMapOf<String, Int>()
@@ -90,28 +93,43 @@ internal class ServiceConnectionRequests(
         }
     }
 
-    private suspend fun attempt(request: DeviceConnectionRequest, current: () -> Boolean): Boolean = try {
-        requests.submit(request, current, onFailure = { onFailure(request.address, it) }) {
-            if (hasConnection(it.address)) {
-                onExistingConnection(it.address)
-                true
-            } else {
-                val failure = try {
-                    connect(it.address)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: RuntimeException) {
-                    Timber.w(e, "Could not open GATT for connection request %s", request.id)
-                    if (e is SecurityException) BleFailureReason.PermissionMissing else BleFailureReason.GattFailure
-                }
-                if (failure != null) onFailure(it.address, failure)
+    private suspend fun attempt(request: DeviceConnectionRequest, current: () -> Boolean): Boolean {
+        var refusal: DeviceConnectionOutcome = DeviceConnectionOutcome.Cancelled
+        var dispatched = false
+        try {
+            return requests.submit(request, current, onFailure = {
+                refusal = DeviceConnectionOutcome.Failed(it)
+                onFailure(request.address, it)
+            }) { authorized ->
+                val reuse = hasConnection(authorized.address)
+                dispatched = true
+                val failure = requests.serviceConnect(authorized, reuse, start = {
+                    if (reuse) {
+                        onExistingConnection(authorized.address)
+                        null
+                    } else {
+                        openGatt(authorized)
+                    }
+                }, watch = watch)
+                if (failure != null) onFailure(authorized.address, failure)
                 failure == null
             }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: RuntimeException) {
+            Timber.w(e, "Could not dispatch connection request %s from %s", request.id, request.source)
+            refusal = DeviceConnectionOutcome.Failed(BleFailureReason.GattFailure)
+            return false
+        } finally {
+            if (!dispatched) requests.finishDelivery(request, refusal)
         }
+    }
+    private fun openGatt(request: DeviceConnectionRequest): BleFailureReason? = try {
+        connect(request.address)
     } catch (e: CancellationException) {
         throw e
     } catch (e: RuntimeException) {
-        Timber.w(e, "Could not dispatch connection request %s from %s", request.id, request.source)
-        false
+        Timber.w(e, "Could not open GATT for connection request %s", request.id)
+        if (e is SecurityException) BleFailureReason.PermissionMissing else BleFailureReason.GattFailure
     }
 }
