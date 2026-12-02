@@ -296,10 +296,10 @@ class PaletteContrastTest {
     fun contrastMathMatchesWcagReference() {
         assertEquals(21.0, Contrast.ratio(Color.Black, Color.White), 0.01)
         assertEquals(1.0, Contrast.ratio(Color.White, Color.White), 0.0001)
-        // Design table: white on #0B57D0 = 6.4.
-        assertEquals(6.4, Contrast.ratio(Color.White, Color(0xFF0B57D0)), 0.05)
-        // Design table: #062E6F on #A8C7FA = 7.5.
-        assertEquals(7.5, Contrast.ratio(Color(0xFF062E6F), Color(0xFFA8C7FA)), 0.05)
+        // Design table: White on the light accent.
+        assertEquals(8.578, Contrast.ratio(Color.White, Color(0xFF5533AB)), 0.001)
+        // Design table: Deep indigo on the dark accent.
+        assertEquals(9.022, Contrast.ratio(Color(0xFF28164D), Color(0xFFC8B9FF)), 0.001)
     }
 
     @Test
@@ -310,9 +310,9 @@ class PaletteContrastTest {
     }
 
     @Test
-    fun fixedBluePrimaryWithoutPurpleBaseline() {
-        assertEquals(Color(0xFF0B57D0), light.toColorScheme().primary)
-        assertEquals(Color(0xFFA8C7FA), dark.toColorScheme().primary)
+    fun fixedRibbonPrimaryWithoutMaterialBaseline() {
+        assertEquals(Color(0xFF5533AB), light.toColorScheme().primary)
+        assertEquals(Color(0xFFC8B9FF), dark.toColorScheme().primary)
         assertEquals(light.error, light.toColorScheme().error)
         assertEquals(dark.surface, dark.toColorScheme().surface)
         // The old M3 baseline purple must be gone.

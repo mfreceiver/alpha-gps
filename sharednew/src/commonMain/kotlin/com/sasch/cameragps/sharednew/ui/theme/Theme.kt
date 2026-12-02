@@ -21,7 +21,7 @@ private val DarkColorScheme = DarkAlphaColors.toColorScheme()
 
 /**
  * The single theme entry of the app (the app module wraps its content in it; there is no second
- * theme in `app/`). Fixed blue palette — dynamic colour is deliberately not used (design v3 page 6).
+ * theme in `app/`). Applies the fixed ribbon palette in both system themes.
  *
  * @param glassRenderMode [GlassRenderMode.Blur] by default; pass [GlassRenderMode.Solid] to turn all
  *   backdrop blur off (low-end devices, screenshots, tests).
