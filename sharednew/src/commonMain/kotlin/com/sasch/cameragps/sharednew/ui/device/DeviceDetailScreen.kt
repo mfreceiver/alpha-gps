@@ -62,6 +62,9 @@ import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleRole
 import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleSize
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassSnackbarHost
 import com.sasch.cameragps.sharednew.ui.components.glass.rememberGlassSnackbarHostState
+import com.sasch.cameragps.sharednew.ui.components.motion.MotionEnter
+import com.sasch.cameragps.sharednew.ui.components.motion.motionReplacement
+import com.sasch.cameragps.sharednew.ui.components.motion.rememberCompositionSettled
 import com.sasch.cameragps.sharednew.ui.help.GuideTopic
 import com.sasch.cameragps.sharednew.ui.remote.shouldAnnounceGpsRecovery
 import com.sasch.cameragps.sharednew.ui.theme.AlphaTheme
@@ -215,15 +218,18 @@ internal fun DeviceTaskEntries(
     onPhotoTransfer: (() -> Unit)?,
     onRemoteControl: (() -> Unit)?,
 ) {
+    val settled = rememberCompositionSettled()
     Column(Modifier.fillMaxWidth().testTag("device_task_entries"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (onPhotoTransfer != null) {
-            PhotoTransferEntryBlock(
-                entry = if (disconnecting) PhotoTransferEntry.Disconnecting else photoTransfer,
-                bluetoothReady = bluetoothReady,
-                onClick = onPhotoTransfer,
-                role = photoRole,
-                modifier = Modifier.fillMaxWidth(),
-            )
+            MotionEnter(settled, Modifier.fillMaxWidth()) {
+                PhotoTransferEntryBlock(
+                    entry = if (disconnecting) PhotoTransferEntry.Disconnecting else photoTransfer,
+                    bluetoothReady = bluetoothReady,
+                    onClick = onPhotoTransfer,
+                    role = photoRole,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
         }
         if (onRemoteControl != null) {
             CapsuleButton(
@@ -253,21 +259,27 @@ private fun PhotoTransferEntryBlock(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        if (entry == PhotoTransferEntry.Disconnecting) {
-            Text(
+        val hint = when {
+            entry == PhotoTransferEntry.Disconnecting -> Res.string.m2_bt_disconnecting
+            bluetoothReady -> null
+            entry == PhotoTransferEntry.Failed -> Res.string.m2_photo_transfer_bt_failed
+            entry == PhotoTransferEntry.NeedsConnect -> Res.string.m2_photo_transfer_connect_first
+            else -> Res.string.m2_photo_transfer_hint_bt_first
+        }
+        val hintMotion = Modifier.motionReplacement(hint)
+        when (hint) {
+            Res.string.m2_bt_disconnecting -> Text(
                 stringResource(Res.string.m2_bt_disconnecting),
                 style = AlphaType.Caption,
                 color = AlphaTheme.colors.textSecondary,
                 textAlign = TextAlign.Center,
                 // The same status is announced by the result card.
-                modifier = Modifier.clearAndSetSemantics {},
+                modifier = hintMotion.clearAndSetSemantics {},
             )
-        } else if (entry == PhotoTransferEntry.Failed && !bluetoothReady) {
-            // Red icon + short text, no fill; tapping the button again is the retry.
-            Row(
+            Res.string.m2_photo_transfer_bt_failed -> Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                modifier = hintMotion.semantics { liveRegion = LiveRegionMode.Polite },
             ) {
                 Image(
                     painterResource(Res.drawable.m2_error_24px),
@@ -281,22 +293,15 @@ private fun PhotoTransferEntryBlock(
                     color = AlphaTheme.colors.danger,
                 )
             }
-        } else if (entry == PhotoTransferEntry.NeedsConnect && !bluetoothReady) {
-            // The camera is not switched on (manual disconnect or an unfinished pairing): the
-            // photo entry never enables it by itself, so it points at the page's Connect button.
-            Text(
-                stringResource(Res.string.m2_photo_transfer_connect_first),
+            null -> Unit
+            else -> Text(
+                stringResource(hint),
                 style = AlphaType.Caption,
                 color = AlphaTheme.colors.textSecondary,
                 textAlign = TextAlign.Center,
-                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-            )
-        } else if (!bluetoothReady) {
-            Text(
-                stringResource(Res.string.m2_photo_transfer_hint_bt_first),
-                style = AlphaType.Caption,
-                color = AlphaTheme.colors.textSecondary,
-                textAlign = TextAlign.Center,
+                modifier = if (hint == Res.string.m2_photo_transfer_connect_first) {
+                    hintMotion.semantics { liveRegion = LiveRegionMode.Polite }
+                } else hintMotion,
             )
         }
         CapsuleButton(

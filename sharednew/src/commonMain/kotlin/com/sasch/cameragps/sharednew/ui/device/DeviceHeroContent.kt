@@ -15,6 +15,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -23,6 +26,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -100,11 +104,17 @@ import com.sasch.cameragps.sharednew.ui.components.glass.GlassProgressSize
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassSurface
 import com.sasch.cameragps.sharednew.ui.components.glass.StatusItem
 import com.sasch.cameragps.sharednew.ui.components.glass.StatusRow
+import com.sasch.cameragps.sharednew.ui.components.motion.MotionEnter
+import com.sasch.cameragps.sharednew.ui.components.motion.motionReplacement
+import com.sasch.cameragps.sharednew.ui.components.motion.rememberCompositionSettled
+import com.sasch.cameragps.sharednew.ui.components.motion.rememberMotionFloat
 import com.sasch.cameragps.sharednew.ui.help.GuideTopic
 import com.sasch.cameragps.sharednew.ui.theme.AlphaShapes
 import com.sasch.cameragps.sharednew.ui.theme.AlphaTheme
 import com.sasch.cameragps.sharednew.ui.theme.AlphaType
 import com.sasch.cameragps.sharednew.ui.theme.GlassLevel
+import com.sasch.cameragps.sharednew.ui.theme.MotionTokens
+import com.sasch.cameragps.sharednew.ui.theme.MotionTokens.Pace
 import com.sasch.cameragps.sharednew.ui.theme.cameraBodyGlow
 import kotlin.math.roundToInt
 import org.jetbrains.compose.resources.painterResource
@@ -122,16 +132,17 @@ internal fun DeviceResultCard(
     model: DevicePagePresentation,
     onRecovery: ((DeviceRecoveryAction) -> Unit)? = null,
 ) {
+    val action = model.recovery.takeIf { !model.connected && onRecovery != null }
+    val actionAppeared = rememberRecoveryAppeared(action)
     GlassCard(Modifier.fillMaxWidth().testTag("device_status_card"), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)) {
-        val action = model.recovery.takeIf { !model.connected && onRecovery != null }
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             // The result text keeps at least 150 dp beside the 48 dp icon slot; narrow windows and
             // large text move the action under the text instead of squeezing it.
             val actionBesideText = action != null && maxWidth >= 320.dp && LocalDensity.current.fontScale <= 1.25f
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                DeviceResultRow(model, action, actionBesideText, onRecovery)
+                DeviceResultRow(model, action, actionBesideText, onRecovery, actionAppeared)
                 if (action != null && !actionBesideText && onRecovery != null) {
-                    RecoveryButton(action, onRecovery, Modifier.align(Alignment.End))
+                    RecoveryButton(action, onRecovery, actionAppeared, Modifier.align(Alignment.End))
                 }
             }
         }
@@ -144,6 +155,7 @@ private fun DeviceResultRow(
     action: DeviceRecoveryAction?,
     actionBesideText: Boolean,
     onRecovery: ((DeviceRecoveryAction) -> Unit)?,
+    actionAppeared: Boolean,
 ) {
     val colors = AlphaTheme.colors
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -155,10 +167,13 @@ private fun DeviceResultRow(
                 Res.drawable.m2_bluetooth_disabled_24px to colors.textSecondary
             else -> null
         }
-        if (icon == null) {
-            BluetoothSignalRing(model.connected, model.signal, stale = model.signalStale)
-        } else {
-            Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+        Box(
+            Modifier.size(48.dp).motionReplacement(icon?.first ?: model.connected),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (icon == null) {
+                BluetoothSignalRing(model.connected, model.signal, stale = model.signalStale)
+            } else {
                 Image(
                     painterResource(icon.first),
                     contentDescription = null,
@@ -173,41 +188,60 @@ private fun DeviceResultRow(
                 Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                Text(deviceResultText(model), color = colors.textPrimary, style = AlphaType.Heading)
-                when {
-                    model.state == DevicePageState.LocationPaused -> {
+                val result = deviceResultText(model)
+                // Relative age can change while the result still describes the same receipt.
+                val resultKey = if (
+                    (model.state == DevicePageState.Connected || model.state == DevicePageState.WeakSignal) &&
+                    model.receipt is GpsReceipt.Written
+                ) Res.string.device_hero_connected_result else result
+                Text(result, Modifier.motionReplacement(resultKey), color = colors.textPrimary, style = AlphaType.Heading)
+                val instruction = when (model.state) {
+                    DevicePageState.LocationPaused -> {
                         val action = model.recovery as? DeviceRecoveryAction.Troubleshoot
-                        Text(
-                            stringResource(
-                                if (action?.topic == GuideTopic.Remote)
-                                    Res.string.remote_gps_disabled_by_camera else Res.string.device_hero_enable_location,
-                            ),
-                            style = AlphaType.Caption, color = colors.warningText,
+                        stringResource(
+                            if (action?.topic == GuideTopic.Remote)
+                                Res.string.remote_gps_disabled_by_camera else Res.string.device_hero_enable_location,
                         )
                     }
-                    model.state == DevicePageState.Unpaired ->
-                        Text(stringResource(Res.string.device_hero_pair_instruction), style = AlphaType.Caption,
-                            color = colors.textSecondary)
-                    model.state == DevicePageState.LinkFailure ->
-                        Text(linkFailureText(model.linkFailure, instruction = true), style = AlphaType.Caption,
-                            color = colors.danger)
+                    DevicePageState.Unpaired -> stringResource(Res.string.device_hero_pair_instruction)
+                    DevicePageState.LinkFailure -> linkFailureText(model.linkFailure, instruction = true)
+                    else -> null
                 }
+                val instructionMotion = Modifier.motionReplacement(instruction)
+                if (instruction != null) {
+                    val tint = when (model.state) {
+                        DevicePageState.LocationPaused -> colors.warningText
+                        DevicePageState.LinkFailure -> colors.danger
+                        else -> colors.textSecondary
+                    }
+                    Text(instruction, instructionMotion, style = AlphaType.Caption, color = tint)
+                }
+                val pairingMotion = Modifier.motionReplacement(model.pairingUnknown)
                 if (model.pairingUnknown) {
-                    Text(stringResource(Res.string.device_hero_pair_unknown), style = AlphaType.Caption,
-                        color = colors.textSecondary)
+                    Text(
+                        stringResource(Res.string.device_hero_pair_unknown), pairingMotion,
+                        style = AlphaType.Caption, color = colors.textSecondary,
+                    )
                 }
-                if (model.writeFailed && model.state != DevicePageState.LocationWriteFailure) {
-                    Text(stringResource(Res.string.q_alert_location_write_failed), style = AlphaType.Caption,
-                        color = colors.warningText)
+                val showWriteFailure = model.writeFailed && model.state != DevicePageState.LocationWriteFailure
+                val writeFailureMotion = Modifier.motionReplacement(showWriteFailure)
+                if (showWriteFailure) {
+                    Text(
+                        stringResource(Res.string.q_alert_location_write_failed), writeFailureMotion,
+                        style = AlphaType.Caption, color = colors.warningText,
+                    )
                 }
                 val showPreviousWrite = model.connected &&
                     (model.receipt !is GpsReceipt.Written || model.state == DevicePageState.LocationWriteFailure)
-                if (showPreviousWrite) {
-                    ageText(model.lastConfirmedWrite)?.let { age ->
-                        Text(stringResource(Res.string.device_hero_previous_write_line, age), style = AlphaType.Caption,
-                            color = colors.textSecondary)
-                    }
+                val previousWrite = if (showPreviousWrite) ageText(model.lastConfirmedWrite) else null
+                val previousWriteMotion = Modifier.motionReplacement(previousWrite != null)
+                if (previousWrite != null) {
+                    Text(
+                        stringResource(Res.string.device_hero_previous_write_line, previousWrite), previousWriteMotion,
+                        style = AlphaType.Caption, color = colors.textSecondary,
+                    )
                 }
+                val timeSyncMotion = Modifier.motionReplacement(model.timeSync?.kind)
                 model.timeSync?.let { sync ->
                     val age = ageText(sync.age)
                     val value = when (sync.kind) {
@@ -223,18 +257,22 @@ private fun DeviceResultRow(
                         TimeSyncInfoKind.Unconfirmed -> colors.textSecondary
                         TimeSyncInfoKind.Failed, TimeSyncInfoKind.Rejected -> colors.warningText
                     }
-                    Text(value, style = AlphaType.Caption, color = tint)
+                    Text(value, timeSyncMotion, style = AlphaType.Caption, color = tint)
                 }
+                val weakSignalMotion = Modifier.motionReplacement(model.weakSignal)
                 if (model.weakSignal) {
-                    Text(stringResource(Res.string.q_alert_signal_weak), style = AlphaType.Caption, color = colors.warningText)
+                    Text(
+                        stringResource(Res.string.q_alert_signal_weak), weakSignalMotion,
+                        style = AlphaType.Caption, color = colors.warningText,
+                    )
                 }
             }
         }
-            if (actionBesideText && action != null && onRecovery != null) {
-                RecoveryButton(action, onRecovery, Modifier.align(Alignment.CenterVertically))
-            }
+        if (actionBesideText && action != null && onRecovery != null) {
+            RecoveryButton(action, onRecovery, actionAppeared, Modifier.align(Alignment.CenterVertically))
         }
     }
+}
 
 @Composable
 private fun deviceResultText(model: DevicePagePresentation): String = when (model.state) {
@@ -281,7 +319,6 @@ internal fun DeviceIndicatorStrip(
     nowMillis: Long,
     onRecovery: (DeviceRecoveryAction) -> Unit,
 ) {
-    val colors = AlphaTheme.colors
     val items = if (model.connected) {
         val unknown = stringResource(Res.string.device_hero_unknown)
         val accuracy = model.phoneAccuracyMeters
@@ -309,8 +346,24 @@ internal fun DeviceIndicatorStrip(
     // A recovery action for a connected camera (Fix steps) belongs beside the cells. The Connect and
     // Cancel actions are rendered by the result card instead.
     val action = model.recovery.takeIf { model.connected }
+    val settled = rememberCompositionSettled()
     if (items.isEmpty() && action == null && model.battery == null) return
 
+    MotionEnter(settled, Modifier.fillMaxWidth()) {
+        IndicatorStripContent(model, items, action, nowMillis, onRecovery)
+    }
+}
+
+@Composable
+private fun IndicatorStripContent(
+    model: DevicePagePresentation,
+    items: List<StatusItem>,
+    action: DeviceRecoveryAction?,
+    nowMillis: Long,
+    onRecovery: (DeviceRecoveryAction) -> Unit,
+) {
+    val colors = AlphaTheme.colors
+    val actionAppeared = rememberRecoveryAppeared(action)
     GlassSurface(
         Modifier.fillMaxWidth().testTag("device_indicator_strip"),
         level = GlassLevel.Card,
@@ -325,13 +378,13 @@ internal fun DeviceIndicatorStrip(
                 if (action != null && !largeText && wide && items.isNotEmpty()) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         StatusRow(items, Modifier.weight(1f))
-                        RecoveryButton(action, onRecovery)
+                        RecoveryButton(action, onRecovery, actionAppeared)
                     }
                 } else {
                     if (largeText) items.forEach { StatusRow(listOf(it)) }
                     else if (items.isNotEmpty()) StatusRow(items)
                     if (action != null) {
-                        RecoveryButton(action, onRecovery, Modifier.align(Alignment.End))
+                        RecoveryButton(action, onRecovery, actionAppeared, Modifier.align(Alignment.End))
                     }
                 }
                 model.battery?.let { battery ->
@@ -353,10 +406,20 @@ internal fun DeviceIndicatorStrip(
     }
 }
 
+/** Moving an existing action between width-dependent slots is an immediate layout change. */
+@Composable
+private fun rememberRecoveryAppeared(action: DeviceRecoveryAction?): Boolean {
+    val previous = remember { mutableStateOf(action) }
+    val appeared = previous.value != action
+    SideEffect { previous.value = action }
+    return appeared
+}
+
 @Composable
 private fun RecoveryButton(
     action: DeviceRecoveryAction,
     onRecovery: (DeviceRecoveryAction) -> Unit,
+    appeared: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val label = when (action) {
@@ -364,21 +427,27 @@ private fun RecoveryButton(
         DeviceRecoveryAction.Cancel -> Res.string.cancel
         is DeviceRecoveryAction.Troubleshoot -> Res.string.q_alert_open_guide
     }
-    CapsuleButton(
-        text = stringResource(label),
-        onClick = { onRecovery(action) },
-        modifier = modifier,
-        role = if (action == DeviceRecoveryAction.Cancel) CapsuleRole.Secondary else CapsuleRole.Primary,
-        maxLines = 2,
-    )
+    key(label) {
+        MotionEnter(appeared, modifier.testTag("device_recovery_slot")) {
+            CapsuleButton(
+                text = stringResource(label),
+                onClick = { onRecovery(action) },
+                role = if (action == DeviceRecoveryAction.Cancel) CapsuleRole.Secondary else CapsuleRole.Primary,
+                maxLines = 2,
+            )
+        }
+    }
 }
+
+private val CameraBodyGrayscale = ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) })
+
+private enum class CameraBadge { Waiting, Paused, Failed }
 
 @Composable
 internal fun CameraBody(state: DevicePageState) {
     val painter = painterResource(Res.drawable.camera_body)
     val ratio = painter.intrinsicSize.width / painter.intrinsicSize.height
     val colors = AlphaTheme.colors
-    val grayscale = remember { ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) }) }
     val dimmed = state == DevicePageState.Disconnected || state == DevicePageState.Unpaired ||
         state == DevicePageState.Pairing || state == DevicePageState.LinkFailure
     BoxWithConstraints(Modifier.widthIn(max = 336.dp), contentAlignment = Alignment.Center) {
@@ -386,6 +455,7 @@ internal fun CameraBody(state: DevicePageState) {
         val height = width / ratio
         if (width < 32.dp || height < 32.dp) return@BoxWithConstraints
         Box(Modifier.size(width, height)) {
+            val opacity = rememberMotionFloat(if (dimmed) MotionTokens.MutedImageAlpha else 1f, Pace.Short, "bodyAlpha")
             if (colors.isDark) {
                 Canvas(Modifier.matchParentSize()) {
                     val center = Offset(size.width * 0.56f, size.height * 0.60f)
@@ -399,33 +469,51 @@ internal fun CameraBody(state: DevicePageState) {
             }
             Image(
                 painter, contentDescription = null,
-                modifier = Modifier.matchParentSize().testTag("camera_body"),
+                modifier = Modifier.matchParentSize().testTag("camera_body").graphicsLayer { alpha = opacity.value },
                 contentScale = ContentScale.Fit,
-                alpha = if (dimmed) 0.8f else 1f,
-                colorFilter = if (dimmed) grayscale else null,
+                colorFilter = if (dimmed) CameraBodyGrayscale else null,
             )
-            if (state == DevicePageState.Connecting || state == DevicePageState.Disconnecting ||
-                state == DevicePageState.Pairing || state == DevicePageState.LocationPaused || state == DevicePageState.LinkFailure
-            ) {
-                GlassSurface(
-                    modifier = Modifier.align(Alignment.BottomEnd).offset(7.dp, 4.dp).size(28.dp).clearAndSetSemantics {},
-                    level = GlassLevel.Float,
-                    shape = AlphaShapes.capsule,
-                    contentAlignment = Alignment.Center,
-                ) {
-                    when (state) {
-                        DevicePageState.LocationPaused -> Canvas(Modifier.size(14.dp)) {
-                            for (x in listOf(0.34f, 0.66f)) {
-                                val offset = size.width * x
-                                drawLine(colors.warningIcon, Offset(offset, size.height * 0.19f),
-                                    Offset(offset, size.height * 0.81f), 2.dp.toPx(), StrokeCap.Round)
+            val settled = rememberCompositionSettled()
+            val badge = when (state) {
+                DevicePageState.Connecting, DevicePageState.Disconnecting, DevicePageState.Pairing -> CameraBadge.Waiting
+                DevicePageState.LocationPaused -> CameraBadge.Paused
+                DevicePageState.LinkFailure -> CameraBadge.Failed
+                else -> null
+            }
+            if (badge != null) {
+                Box(Modifier.align(Alignment.BottomEnd).offset(7.dp, 4.dp).size(28.dp).clearAndSetSemantics {}) {
+                    val badgeMotion = Modifier.motionReplacement(badge)
+                    MotionEnter(settled, Modifier.matchParentSize()) {
+                        GlassSurface(
+                            modifier = Modifier.size(28.dp),
+                            level = GlassLevel.Float,
+                            shape = AlphaShapes.capsule,
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (badge == CameraBadge.Waiting) {
+                                GlassProgressCircle(size = GlassProgressSize.Small, modifier = badgeMotion)
                             }
                         }
-                        DevicePageState.LinkFailure -> Image(
-                            painterResource(Res.drawable.m2_error_24px), null, Modifier.size(16.dp),
-                            colorFilter = ColorFilter.tint(colors.danger),
-                        )
-                        else -> GlassProgressCircle(size = GlassProgressSize.Small)
+                    }
+                    // The paused and failed glyphs stay readable even during the shell's entrance.
+                    Box(
+                        Modifier.matchParentSize().then(badgeMotion),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        when (badge) {
+                            CameraBadge.Paused -> Canvas(Modifier.size(14.dp)) {
+                                for (x in listOf(0.34f, 0.66f)) {
+                                    val offset = size.width * x
+                                    drawLine(colors.warningIcon, Offset(offset, size.height * 0.19f),
+                                        Offset(offset, size.height * 0.81f), 2.dp.toPx(), StrokeCap.Round)
+                                }
+                            }
+                            CameraBadge.Failed -> Image(
+                                painterResource(Res.drawable.m2_error_24px), null, Modifier.size(16.dp),
+                                colorFilter = ColorFilter.tint(colors.danger),
+                            )
+                            CameraBadge.Waiting -> Unit
+                        }
                     }
                 }
             }
