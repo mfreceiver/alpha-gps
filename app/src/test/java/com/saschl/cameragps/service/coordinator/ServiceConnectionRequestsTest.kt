@@ -34,7 +34,13 @@ class ServiceConnectionRequestsTest {
         val dao = FakeCameraDeviceDao()
         val associations = mutableMapOf(CAMERA to 7, OTHER to 8)
         var bond = PairingBondState.Bonded
-        val requests = DeviceConnectionRequests(dao, { associations.toMap() }, { bond }, { true })
+        val linkEpochs = mutableMapOf<String, Long>()
+        val liveLinks = mutableSetOf<String>()
+        val requests = DeviceConnectionRequests(
+            dao, { associations.toMap() }, { bond }, { true },
+            linkEpoch = { linkEpochs[it] ?: 0L },
+            linkUp = liveLinks::contains,
+        )
         val handles = mutableSetOf<String>()
         val opened = mutableListOf<String>()
         val rejoined = mutableListOf<String>()
@@ -79,6 +85,119 @@ class ServiceConnectionRequestsTest {
             service.receivedBatch(id)
             service.reconnect(requests.snapshotAssociations(), dao::getAllCameraDevices, id)
         }
+    }
+
+    @Test
+    fun `link loss during service read settles the photo receipt and leaves its parked handle`() = runBlocking {
+        val rig = Rig()
+        rig.dao.insertDevice(CameraDevice(CAMERA))
+        rig.handles += CAMERA
+        rig.liveLinks += CAMERA
+        val request = checkNotNull(rig.requests.request(CAMERA, DeviceConnectionSource.Photo))
+        val receipt = rig.requests.deliver(request) { null }
+        val result = async(start = CoroutineStart.UNDISPATCHED) { receipt.awaitTerminal() }
+        val readStarted = CompletableDeferred<Unit>()
+        val resumeRead = CompletableDeferred<Unit>()
+        rig.dao.afterRead = { if (readStarted.complete(Unit)) resumeRead.await() }
+
+        rig.announceConnect(1)
+        val serviceStart = async { rig.service.connect(request, 1) }
+        readStarted.await()
+        rig.linkEpochs[CAMERA] = 1L
+        rig.liveLinks -= CAMERA
+        resumeRead.complete(Unit)
+        serviceStart.await()
+
+        assertTrue(result.isCompleted)
+        val terminal = DeviceConnectionTerminal(request.id, DeviceConnectionOutcome.Failed(BleFailureReason.OutOfRange))
+        assertEquals(terminal, result.await())
+        rig.requests.retireAssociation(CAMERA, request.associationId)
+        assertEquals(terminal, receipt.awaitTerminal())
+        assertTrue(rig.terminalCallbacks.isEmpty())
+        assertEquals(setOf(CAMERA), rig.handles)
+        assertEquals(listOf(CAMERA), rig.rejoined)
+        assertTrue(rig.opened.isEmpty())
+        assertTrue(rig.failures.isEmpty())
+        assertTrue(rig.stops.isEmpty())
+    }
+
+    @Test
+    fun `a link that reconnected before observation can still settle as connected`() = runBlocking {
+        val rig = Rig()
+        rig.dao.insertDevice(CameraDevice(CAMERA))
+        rig.handles += CAMERA
+        rig.liveLinks += CAMERA
+        val request = checkNotNull(rig.requests.request(CAMERA, DeviceConnectionSource.Connect))
+        val receipt = rig.requests.deliver(request) { null }
+        val result = async(start = CoroutineStart.UNDISPATCHED) { receipt.awaitTerminal() }
+
+        rig.liveLinks -= CAMERA
+        rig.linkEpochs[CAMERA] = 1L
+        rig.liveLinks += CAMERA
+        rig.announceConnect(1)
+        rig.service.connect(request, 1)
+
+        assertFalse(result.isCompleted)
+        rig.terminalCallbacks.single()(DeviceConnectionOutcome.Connected)
+        assertEquals(DeviceConnectionTerminal(request.id, DeviceConnectionOutcome.Connected), result.await())
+    }
+
+    @Test
+    fun `a link lost before delivery stays eligible for autoConnect`() = runBlocking {
+        val rig = Rig()
+        rig.dao.insertDevice(CameraDevice(CAMERA))
+        rig.handles += CAMERA
+        rig.linkEpochs[CAMERA] = 1L
+        val request = checkNotNull(rig.requests.request(CAMERA, DeviceConnectionSource.Connect))
+        val receipt = rig.requests.deliver(request) { null }
+        val result = async(start = CoroutineStart.UNDISPATCHED) { receipt.awaitTerminal() }
+
+        rig.announceConnect(1)
+        rig.service.connect(request, 1)
+
+        assertFalse(result.isCompleted)
+        rig.terminalCallbacks.single()(DeviceConnectionOutcome.Cancelled)
+        assertEquals(DeviceConnectionTerminal(request.id, DeviceConnectionOutcome.Cancelled), result.await())
+    }
+
+    @Test
+    fun `background starts without a delivery still observe the pending connection`() = runBlocking {
+        val rig = Rig()
+        rig.dao.insertDevice(CameraDevice(CAMERA))
+        rig.handles += CAMERA
+        rig.linkEpochs[CAMERA] = 1L
+        rig.announceConnect(1)
+        rig.connect(1, DeviceConnectionSource.Presence)
+
+        val page = checkNotNull(rig.requests.request(CAMERA, DeviceConnectionSource.Connect))
+        val receipt = checkNotNull(rig.requests.joinConnection(page))
+        val result = async(start = CoroutineStart.UNDISPATCHED) { receipt.awaitTerminal() }
+        assertFalse(result.isCompleted)
+        rig.terminalCallbacks.single()(DeviceConnectionOutcome.Connected)
+        assertEquals(DeviceConnectionTerminal(page.id, DeviceConnectionOutcome.Connected), result.await())
+    }
+
+    @Test
+    fun `an older page delivery fails independently of an observed background attempt`() = runBlocking {
+        val rig = Rig()
+        rig.dao.insertDevice(CameraDevice(CAMERA))
+        val page = checkNotNull(rig.requests.request(CAMERA, DeviceConnectionSource.Connect))
+        val receipt = rig.requests.deliver(page) { null }
+        rig.linkEpochs[CAMERA] = 1L
+        rig.handles += CAMERA
+        rig.announceConnect(1)
+        rig.connect(1, DeviceConnectionSource.Presence)
+
+        rig.announceConnect(2)
+        rig.service.connect(page, 2)
+
+        val result = async(start = CoroutineStart.UNDISPATCHED) { receipt.awaitTerminal() }
+        assertTrue(result.isCompleted)
+        assertEquals(DeviceConnectionOutcome.Failed(BleFailureReason.OutOfRange), result.await().outcome)
+        val nextPage = checkNotNull(rig.requests.request(CAMERA, DeviceConnectionSource.Photo))
+        val joined = checkNotNull(rig.requests.joinConnection(nextPage))
+        rig.terminalCallbacks.single()(DeviceConnectionOutcome.Connected)
+        assertEquals(DeviceConnectionTerminal(nextPage.id, DeviceConnectionOutcome.Connected), joined.awaitTerminal())
     }
 
     @Test
@@ -268,6 +387,19 @@ class ServiceConnectionRequestsTest {
         job.join()
 
         assertEquals(listOf(DeviceConnectionOutcome.Connected), outcomes)
+    }
+
+    @Test
+    fun `a disconnect seen by an installed watcher still cancels`() = runBlocking {
+        val events = MutableSharedFlow<OrchestratorEvent>()
+        val install = watchDeviceConnection(this, CameraSessionRegistry(), events, CAMERA)
+        val outcomes = mutableListOf<DeviceConnectionOutcome>()
+        val job = install { outcomes += it }
+
+        events.emit(OrchestratorEvent.DeviceDisconnected(CAMERA))
+        job.join()
+
+        assertEquals(listOf(DeviceConnectionOutcome.Cancelled), outcomes)
     }
 
     @Test

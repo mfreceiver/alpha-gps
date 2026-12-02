@@ -51,13 +51,15 @@ internal class DeviceConnectionRequests(
     private val associations: () -> Map<String, Int>,
     private val bondState: (String) -> PairingBondState,
     private val appEnabled: () -> Boolean,
+    private val linkEpoch: (String) -> Long = { 0L },
+    private val linkUp: (String) -> Boolean = { true },
 ) {
     private val intentLocks = mutableMapOf<String, Mutex>()
     private val deliveries = mutableMapOf<String, Attempt>()
     private val running = mutableMapOf<String, Attempt>()
     private val linkAssociations = mutableMapOf<String, Int>()
 
-    private class Attempt(val owner: DeviceConnectionRequest) {
+    private class Attempt(val owner: DeviceConnectionRequest, val deliveredLinkEpoch: Long? = null) {
         val outcome = CompletableDeferred<DeviceConnectionOutcome>()
         // A service start that was already queued may discover another start opened the link first.
         val joined = mutableListOf<Attempt>()
@@ -74,7 +76,11 @@ internal class DeviceConnectionRequests(
         } else {
             joinConnection(request)?.let { return it }
         }
-        val attempt = Attempt(request)
+        val epoch = when (request.source) {
+            DeviceConnectionSource.Connect, DeviceConnectionSource.Photo -> linkEpoch(request.address)
+            else -> null
+        }
+        val attempt = Attempt(request, epoch)
         deliveries[request.id] = attempt
         val failure = try {
             start(request)
@@ -162,6 +168,14 @@ internal class DeviceConnectionRequests(
             finish(attempt, DeviceConnectionOutcome.Failed(failure))
         } else {
             linkAssociations[request.address] = request.associationId
+            val deliveredEpoch = delivery?.deliveredLinkEpoch
+            if (delivery != null && !delivery.outcome.isCompleted && deliveredEpoch != null &&
+                linkEpoch(request.address) != deliveredEpoch && !linkUp(request.address)
+            ) {
+                // The disconnect event may already be gone. A reused attempt keeps its own observer.
+                if (attempt !== delivery) attempt.joined.remove(delivery)
+                finish(delivery, DeviceConnectionOutcome.Failed(BleFailureReason.OutOfRange))
+            }
             if (!attempt.outcome.isCompleted && observe != null) {
                 attempt.observer = observe { finish(attempt, it) }
             }

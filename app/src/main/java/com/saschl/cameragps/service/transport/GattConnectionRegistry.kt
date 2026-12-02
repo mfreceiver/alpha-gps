@@ -70,6 +70,13 @@ internal class GattConnectionRegistry<G : Any> {
     /** Uppercased MAC → connection. Entries survive disconnects (autoConnect). */
     private val connections = LinkedHashMap<String, Entry<G>>()
 
+    // Keep the last epoch even after retiring the handle: a page delivery may still be queued.
+    private val linkEpochs = mutableMapOf<String, Long>()
+
+    fun linkEpoch(address: String): Long = synchronized(lock) { linkEpochs[address] ?: 0L }
+
+    fun isActive(address: String): Boolean = synchronized(lock) { connections[address]?.isActive == true }
+
     /**
      * Handles this transport closed itself (weak: they are closed, only their identity matters).
      * A late callback of such a handle must not reach the event channel: it would be read as
@@ -118,6 +125,17 @@ internal class GattConnectionRegistry<G : Any> {
             onActive(it)
             true
         } == true
+
+    /** Applies a current GATT's disconnect callback and publishes the loss under the same lock. */
+    fun disconnectLink(gatt: G, address: String, onDisconnected: () -> Unit): Entry<G>? =
+        update(gatt, address) {
+            val retired = if (it.hasUnansweredSetup) retire(address) else null
+            it.isActive = false
+            it.mtu = 23
+            it.disconnectedReported = true
+            reportLinkLoss(address, onDisconnected)
+            retired
+        }
 
     /** Retire only the handle that accepted this operation, even if its answer is already queued. */
     fun retireOperation(address: String, token: BleOperationToken): Entry<G>? = synchronized(lock) {
@@ -196,6 +214,19 @@ internal class GattConnectionRegistry<G : Any> {
         connections.remove(address)
         retiredGatts.add(entry.gatt)
         entry
+    }
+
+    /** A parked handle that never reported a disconnect owes one before the session can end. */
+    fun retireParkedHandle(address: String, close: (G) -> Unit, onDisconnected: () -> Unit): Boolean {
+        val entry = retireIfParked(address) ?: return false
+        close(entry.gatt)
+        if (!entry.disconnectedReported) reportLinkLoss(address, onDisconnected)
+        return true
+    }
+
+    private fun reportLinkLoss(address: String, onDisconnected: () -> Unit) = synchronized(lock) {
+        linkEpochs[address] = (linkEpochs[address] ?: 0L) + 1
+        onDisconnected()
     }
 
     /**

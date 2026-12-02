@@ -50,6 +50,7 @@ internal class ReplayGattTransport(private val scope: CoroutineScope) : BlePerip
     fun owner(address: String) = registry.entry(address)?.gatt?.association
     fun count() = registry.size
     fun isParked(address: String) = registry.entry(address)?.isActive == false
+    fun linkEpoch(address: String) = registry.linkEpoch(address)
 
     fun open(address: String, association: Int) {
         val handle = Handle(address, association)
@@ -63,7 +64,6 @@ internal class ReplayGattTransport(private val scope: CoroutineScope) : BlePerip
         if (address in radioAbsent) return
         val gatt = registry.entry(address)?.gatt ?: return
         registry.activate(gatt, address) {
-            it.disconnectedReported = false
             emit(BleTransportEvent.Connected(address, it.handle))
         }
     }
@@ -71,13 +71,9 @@ internal class ReplayGattTransport(private val scope: CoroutineScope) : BlePerip
     fun loseLink(address: String) {
         radioAbsent += address
         val handle = registry.entry(address)?.takeIf { it.isActive }?.gatt ?: return
-        val retired = registry.update(handle, address) { entry ->
-            val retired = if (entry.hasUnansweredSetup) registry.retire(address) else null
-            entry.isActive = false
-            entry.disconnectedReported = true
+        val retired = registry.disconnectLink(handle, address) {
             handle.pending = null
             emit(BleTransportEvent.Disconnected(address, statusCode = null))
-            retired
         }
         retired?.let { close(it.gatt) }
     }
@@ -90,9 +86,9 @@ internal class ReplayGattTransport(private val scope: CoroutineScope) : BlePerip
     }
 
     fun retireParked(address: String) {
-        val entry = registry.retireIfParked(address) ?: return
-        close(entry.gatt)
-        if (!entry.disconnectedReported) emit(BleTransportEvent.Disconnected(address, statusCode = null))
+        registry.retireParkedHandle(address, ::close) {
+            emit(BleTransportEvent.Disconnected(address, statusCode = null))
+        }
     }
 
     override fun retireUnansweredOperation(identifier: String, token: BleOperationToken) {
@@ -106,7 +102,7 @@ internal class ReplayGattTransport(private val scope: CoroutineScope) : BlePerip
         handle.pending = null
     }
 
-    override fun isConnected(identifier: String) = registry.entry(identifier)?.isActive == true
+    override fun isConnected(identifier: String) = registry.isActive(identifier)
 
     override fun hasCharacteristic(identifier: String, characteristicUuid: String) =
         isConnected(identifier) && characteristicUuid in handshakeCharacteristics
