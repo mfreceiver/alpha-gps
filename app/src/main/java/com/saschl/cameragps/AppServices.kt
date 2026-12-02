@@ -11,6 +11,8 @@ import com.sasch.cameragps.sharednew.database.LogDatabase
 import com.sasch.cameragps.sharednew.database.devices.CameraDeviceDAO
 import com.sasch.cameragps.sharednew.database.getDatabaseBuilder
 import com.sasch.cameragps.sharednew.remote.wifi.createAndroidWifiRemoteController
+import com.sasch.cameragps.sharednew.ui.components.motion.BackdropClock
+import com.sasch.cameragps.sharednew.ui.components.motion.BackdropPlayback
 import com.saschl.cameragps.service.coordinator.AppExitCoordinator
 import com.saschl.cameragps.service.coordinator.AppExitGate
 import com.saschl.cameragps.service.coordinator.DeviceConnectionRequests
@@ -51,6 +53,26 @@ class AppServices(context: Context) {
      * never cancelled; the orchestrator survives service restarts.
      */
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    val backdropClock = run {
+        lateinit var previous: BackdropPlayback
+        BackdropClock(onPlaybackChange = { next ->
+            val before = previous
+            previous = next
+            val reasons = buildList {
+                addAll(next.deniedBy - before.deniedBy)
+                addAll(next.pausedBy - before.pausedBy)
+                if (next.locked && !before.locked) add("phase_lock")
+                if (before.foreground != next.foreground) add(if (next.foreground) "foreground" else "background")
+                if (before.focused != next.focused) add(if (next.focused) "focused" else "unfocused")
+                if (isEmpty()) add(if (before.fpsCap != next.fpsCap) "cap" else "released")
+            }
+            Timber.tag("AlphaBackdrop").i(
+                "running=%s→%s reason=%s fpsCap=%d",
+                before.running, next.running, reasons.joinToString(","), next.fpsCap,
+            )
+        }).also { previous = it.playback.value }
+    }
 
     val deviceDao: CameraDeviceDAO by lazy {
         LogDatabase.getRoomDatabase(getDatabaseBuilder(appContext)).cameraDeviceDao()
@@ -163,6 +185,8 @@ class AppServices(context: Context) {
     fun cancelPendingExit() = exitGate.cancelPendingExit()
 
     private var activityOwner: Any? = null
+
+    internal fun isCurrentActivity(owner: Any): Boolean = activityOwner === owner
 
     /** A new foreground activity session started; voids exits of older sessions. */
     fun beginAppSession(owner: Any) {

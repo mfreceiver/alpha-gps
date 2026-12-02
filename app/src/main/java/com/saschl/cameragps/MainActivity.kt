@@ -1,7 +1,14 @@
 package com.saschl.cameragps
 
 import android.app.Activity
+import android.app.ActivityManager
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.SharedPreferences
 import android.os.Bundle
+import android.os.PowerManager
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AppCompatActivity
@@ -10,6 +17,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.SideEffect
@@ -19,13 +27,18 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.core.content.ContextCompat
+import androidx.core.content.getSystemService
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ProcessLifecycleOwner
 import androidx.lifecycle.lifecycleScope
 import androidx.navigation3.runtime.NavEntry
@@ -34,6 +47,7 @@ import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.ui.NavDisplay
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassBackground
 import com.sasch.cameragps.sharednew.ui.components.glass.glassContentSource
+import com.sasch.cameragps.sharednew.ui.components.motion.ProvideBackdropMotion
 import com.sasch.cameragps.sharednew.ui.logs.SharedLogViewerScreen
 import com.sasch.cameragps.sharednew.ui.theme.CameraGpsTheme
 import com.sasch.cameragps.sharednew.whatsnew.rememberWhatsNewState
@@ -73,15 +87,93 @@ class MainActivity : AppCompatActivity() {
             app.preferencesLoaded.join()
             setContent {
                 CameraGpsTheme {
-                    val photoTransferAddress = rememberSaveable { mutableStateOf<String?>(null) }
-                    // Routes opt into the shared content source. The photo grid and camera body
-                    // sit outside every content source while keeping this backdrop and overlay host.
-                    GlassBackground(contentIsBackdropSource = false) {
-                        AppContent(photoTransferAddress)
+                    val services = AppServices.from(LocalContext.current)
+                    ProvideBackdropMotion(services.backdropClock) {
+                        BindBackdropSignals(services)
+                        val photoTransferAddress = rememberSaveable { mutableStateOf<String?>(null) }
+                        // Routes opt into the shared content source. The photo grid and camera body
+                        // sit outside every content source while keeping this backdrop and overlay host.
+                        GlassBackground(contentIsBackdropSource = false) {
+                            AppContent(photoTransferAddress)
+                        }
                     }
                 }
             }
             contentInstalled = true
+        }
+    }
+
+    @Composable
+    private fun BindBackdropSignals(services: AppServices) {
+        val clock = services.backdropClock
+        val windowInfo = LocalWindowInfo.current
+        LaunchedEffect(services, windowInfo) {
+            snapshotFlow { windowInfo.isWindowFocused }.collect { focused ->
+                if (services.isCurrentActivity(this@MainActivity)) clock.setFocused(focused)
+            }
+        }
+
+        DisposableEffect(services, windowInfo) {
+            val context = applicationContext
+            val processLifecycle = ProcessLifecycleOwner.get().lifecycle
+            val activityLifecycle = lifecycle
+            val powerManager = context.getSystemService<PowerManager>()
+            val preferences = PreferencesManager.getPreferences(context)
+
+            fun syncForeground() {
+                if (services.isCurrentActivity(this@MainActivity)) {
+                    clock.setForeground(
+                        processLifecycle.currentState == Lifecycle.State.RESUMED &&
+                            activityLifecycle.currentState.isAtLeast(Lifecycle.State.STARTED),
+                    )
+                }
+            }
+
+            fun syncPowerSaver() {
+                if (services.isCurrentActivity(this@MainActivity)) {
+                    clock.allow("power_saver", powerManager?.isPowerSaveMode != true)
+                }
+            }
+
+            fun syncPreference() {
+                if (services.isCurrentActivity(this@MainActivity)) {
+                    clock.allow("user", PreferencesManager.isDynamicBackgroundEnabled(context))
+                }
+            }
+
+            val powerReceiver = object : BroadcastReceiver() {
+                override fun onReceive(context: Context, intent: Intent) = syncPowerSaver()
+            }
+            ContextCompat.registerReceiver(
+                context, powerReceiver, IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED),
+                ContextCompat.RECEIVER_NOT_EXPORTED,
+            )
+            val preferenceListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+                if (key == null || key == PreferencesManager.KEY_DYNAMIC_BACKGROUND_ENABLED) syncPreference()
+            }
+            preferences.registerOnSharedPreferenceChangeListener(preferenceListener)
+            syncPowerSaver()
+            syncPreference()
+            if (services.isCurrentActivity(this@MainActivity)) {
+                clock.setLowRam(context.getSystemService<ActivityManager>()?.isLowRamDevice == true)
+                clock.setFocused(windowInfo.isWindowFocused)
+            }
+
+            val lifecycleObserver = LifecycleEventObserver { _, _ -> syncForeground() }
+            processLifecycle.addObserver(lifecycleObserver)
+            activityLifecycle.addObserver(lifecycleObserver)
+            syncForeground()
+
+            onDispose {
+                processLifecycle.removeObserver(lifecycleObserver)
+                activityLifecycle.removeObserver(lifecycleObserver)
+                context.unregisterReceiver(powerReceiver)
+                preferences.unregisterOnSharedPreferenceChangeListener(preferenceListener)
+                if (services.isCurrentActivity(this@MainActivity)) {
+                    clock.setForeground(false)
+                    clock.setFocused(false)
+                }
+            }
         }
     }
 
