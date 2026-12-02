@@ -31,6 +31,7 @@ import cameragps.sharednew.generated.resources.Res
 import cameragps.sharednew.generated.resources.a1_address_hidden
 import cameragps.sharednew.generated.resources.a1_address_hide
 import cameragps.sharednew.generated.resources.a1_address_show
+import com.sasch.cameragps.sharednew.ui.components.motion.motionReplacement
 import com.sasch.cameragps.sharednew.ui.theme.AlphaColors
 import com.sasch.cameragps.sharednew.ui.theme.AlphaShapes
 import com.sasch.cameragps.sharednew.ui.theme.AlphaTheme
@@ -68,7 +69,12 @@ fun StatusBadge(
             } else {
                 StatusDot(tone, Modifier.size(12.dp))
             }
-            Text(text, style = AlphaType.Label, color = statusToneColor(tone, colors, forText = true), maxLines = 1)
+            Text(
+                text,
+                modifier = Modifier.motionReplacement(text),
+                style = AlphaType.Label,
+                color = statusToneColor(tone, colors, forText = true),
+            )
         }
     }
 }

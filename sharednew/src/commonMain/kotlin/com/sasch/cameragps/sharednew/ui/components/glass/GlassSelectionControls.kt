@@ -24,6 +24,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -34,6 +35,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.sasch.cameragps.sharednew.ui.components.motion.rememberReplacementProgress
 import com.sasch.cameragps.sharednew.ui.theme.AlphaColors
 import com.sasch.cameragps.sharednew.ui.theme.AlphaDimens
 import com.sasch.cameragps.sharednew.ui.theme.AlphaTheme
@@ -94,6 +96,7 @@ fun GlassRadio(
     enabled: Boolean = true,
 ) {
     val (ring, dot) = glassRadioColors(selected, AlphaTheme.colors, enabled)
+    val dotProgress = rememberReplacementProgress(selected, enabled)
     val click = if (onClick != null) {
         Modifier.size(AlphaDimens.minTouchTarget).selectable(
             selected = selected,
@@ -110,7 +113,9 @@ fun GlassRadio(
         Canvas(Modifier.size(20.dp)) {
             val stroke = 2.dp.toPx()
             drawCircle(ring, radius = size.minDimension / 2f - stroke / 2f, style = Stroke(stroke))
-            if (dot != Color.Transparent) drawCircle(dot, radius = 5.dp.toPx())
+            if (dot != Color.Transparent) {
+                drawCircle(dot, radius = (4.5.dp + 0.5.dp * (dotProgress?.value ?: 1f)).toPx())
+            }
         }
     }
 }
@@ -155,6 +160,13 @@ private val CheckboxShape = RoundedCornerShape(7.dp)
 @Composable
 private fun CheckboxBox(state: ToggleableState, onPhoto: Boolean, enabled: Boolean) {
     val c = glassCheckboxColors(state, AlphaTheme.colors, onPhoto, enabled)
+    val glyphProgress = rememberReplacementProgress(state, enabled)
+    val glyph = Modifier.size(16.dp).graphicsLayer {
+        // The entire mark is legible from the first frame; only its scale settles.
+        val scale = 0.9f + 0.1f * (glyphProgress?.value ?: 1f)
+        scaleX = scale
+        scaleY = scale
+    }
     Box(
         Modifier.size(22.dp)
             .background(c.fill, CheckboxShape)
@@ -162,8 +174,8 @@ private fun CheckboxBox(state: ToggleableState, onPhoto: Boolean, enabled: Boole
         contentAlignment = Alignment.Center,
     ) {
         when (state) {
-            ToggleableState.On -> CheckGlyph(c.glyph, Modifier.size(16.dp))
-            ToggleableState.Indeterminate -> DashGlyph(c.glyph, Modifier.size(16.dp))
+            ToggleableState.On -> CheckGlyph(c.glyph, glyph)
+            ToggleableState.Indeterminate -> DashGlyph(c.glyph, glyph)
             ToggleableState.Off -> Unit
         }
     }

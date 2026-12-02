@@ -1,14 +1,15 @@
 package com.sasch.cameragps.sharednew.ui.components.glass
 
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
@@ -20,6 +21,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.sasch.cameragps.sharednew.ui.components.motion.rememberPressScale
 import com.sasch.cameragps.sharednew.ui.theme.AlphaDimens
 import com.sasch.cameragps.sharednew.ui.theme.AlphaTheme
 
@@ -71,7 +73,13 @@ fun GlassShutterButton(
             else -> colors.accent
         }
     }
-    val discScale by animateFloatAsState(if (pressing) 0.78f else 1f, tween(120), label = "shutterPress")
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val discScale = rememberPressScale(
+        pressed = pressing || (clickable && pressed),
+        enabled = enabled || pressing,
+        pressedScale = 0.78f,
+    )
     val target = diameter.coerceAtLeast(AlphaDimens.minTouchTarget)
     Box(
         modifier = modifier
@@ -81,11 +89,11 @@ fun GlassShutterButton(
                 val stroke = RingStroke.toPx()
                 val outerRadius = this.size.minDimension / 2f - stroke / 2f
                 drawCircle(color = ring, radius = outerRadius, center = Offset(this.size.width / 2f, this.size.height / 2f), style = Stroke(width = stroke))
-                val discRadius = (this.size.minDimension / 2f - stroke - RingGap.toPx()).coerceAtLeast(0f) * discScale
+                val discRadius = (this.size.minDimension / 2f - stroke - RingGap.toPx()).coerceAtLeast(0f) * discScale.value
                 drawCircle(color = disc, radius = discRadius, center = Offset(this.size.width / 2f, this.size.height / 2f))
             }
             .clickable(
-                interactionSource = null,
+                interactionSource = interaction,
                 indication = ripple(bounded = true),
                 enabled = clickable,
                 role = Role.Button,

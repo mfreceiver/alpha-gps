@@ -1,13 +1,11 @@
 package com.sasch.cameragps.sharednew.ui.components.glass
 
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
+import androidx.compose.foundation.indication
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -20,7 +18,6 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -35,7 +32,6 @@ import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.colorspace.ColorSpaces
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.semantics.Role
@@ -49,6 +45,8 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import cameragps.sharednew.generated.resources.Res
 import cameragps.sharednew.generated.resources.m0_button_loading
+import com.sasch.cameragps.sharednew.ui.components.motion.motionPress
+import com.sasch.cameragps.sharednew.ui.components.motion.motionReplacement
 import com.sasch.cameragps.sharednew.ui.theme.AlphaColors
 import com.sasch.cameragps.sharednew.ui.theme.AlphaShapes
 import com.sasch.cameragps.sharednew.ui.theme.AlphaTheme
@@ -222,6 +220,8 @@ private fun Modifier.capsuleFill(top: Color, bottom: Color): Modifier {
     }
 }
 
+private object LoadingIcon
+
 /**
  * Operation capsule button (≥ 48 dp touch). Text is required — icon-only actions use
  * [GlassIconButton]. [loading] keeps the label, swaps the icon for a spinner and ignores clicks;
@@ -247,8 +247,10 @@ fun CapsuleButton(
     val c = capsuleColors(role, enabled, alpha, raised, glass, glassLevel)
     val shape = AlphaShapes.capsule
     val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(if (pressed) 0.97f else 1f, tween(120), label = "capsulePress")
+    val clickable = onClick != null && enabled && !loading
+    val fill = remember(c.containerTop, c.containerBottom) {
+        Modifier.capsuleFill(c.containerTop, c.containerBottom)
+    }
     val loadingLabel = stringResource(Res.string.m0_button_loading)
     val glowModifier = c.glow?.let {
         Modifier.dropShadow(shape, Shadow(radius = 14.dp, color = it, offset = DpOffset(0.dp, 4.dp)))
@@ -262,11 +264,16 @@ fun CapsuleButton(
         modifier = modifier
             // A chip keeps a 48 dp touch target around its 32 dp capsule.
             .then(if (size == CapsuleSize.Small) Modifier.minimumInteractiveComponentSize() else Modifier)
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            }
             .defaultMinSize(minWidth = size.height, minHeight = size.height)
+            .then(if (onClick == null) Modifier else Modifier.clickable(
+                interactionSource = interaction,
+                indication = null,
+                enabled = clickable,
+                role = Role.Button,
+                onClick = onClick,
+            ))
+            .then(if (loading) Modifier.semantics { stateDescription = loadingLabel } else Modifier)
+            .motionPress(interaction, clickable)
             .then(glowModifier)
             // Glass variant: frosted base (blur when a backdrop is reachable, else the near-solid
             // fallback) with the role tint folded into the fill; opaque roles paint their gradient.
@@ -274,25 +281,19 @@ fun CapsuleButton(
                 if (c.glass) {
                     Modifier.glass(glassLevel, shape, tint = c.containerBottom)
                 } else {
-                    Modifier.clip(shape).capsuleFill(c.containerTop, c.containerBottom)
+                    Modifier.clip(shape).then(fill)
                 },
             )
             .then(borderModifier)
-            .then(if (onClick == null) Modifier else Modifier.clickable(
-                interactionSource = interaction,
-                indication = ripple(color = c.content),
-                enabled = enabled && !loading,
-                role = Role.Button,
-                onClick = onClick,
-            ))
-            .then(if (loading) Modifier.semantics { stateDescription = loadingLabel } else Modifier)
+            .then(if (onClick != null) Modifier.indication(interaction, ripple(color = c.content)) else Modifier)
             .padding(horizontal = size.horizontalPadding, vertical = verticalPadding),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        val iconMotion = Modifier.motionReplacement(if (loading) LoadingIcon else icon)
         if (loading) {
             GlassProgressCircle(
-                modifier = Modifier.size(size.iconSize - 2.dp),
+                modifier = iconMotion.size(size.iconSize - 2.dp),
                 color = c.content,
             )
             Spacer(Modifier.width(8.dp))
@@ -301,7 +302,7 @@ fun CapsuleButton(
             Image(
                 painter = icon,
                 contentDescription = null,
-                modifier = Modifier.size(size.iconSize),
+                modifier = iconMotion.size(size.iconSize),
                 colorFilter = ColorFilter.tint(c.content),
             )
             Spacer(Modifier.width(8.dp))
@@ -310,6 +311,7 @@ fun CapsuleButton(
             text = text,
             style = AlphaType.Label,
             color = c.content,
+            modifier = Modifier.motionReplacement(text),
             maxLines = maxLines,
             overflow = TextOverflow.Ellipsis,
             textAlign = if (verticalPadding > 0.dp) TextAlign.Center else null,

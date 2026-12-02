@@ -1,7 +1,5 @@
 package com.sasch.cameragps.sharednew.ui.components.glass
 
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
@@ -10,28 +8,32 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import com.sasch.cameragps.sharednew.ui.components.motion.rememberMotionFloat
 import com.sasch.cameragps.sharednew.ui.theme.AlphaShapes
 import com.sasch.cameragps.sharednew.ui.theme.AlphaTheme
 import com.sasch.cameragps.sharednew.ui.theme.AlphaType
 import com.sasch.cameragps.sharednew.ui.theme.GlassLevel
 import com.sasch.cameragps.sharednew.ui.theme.GlassTintRole
 import com.sasch.cameragps.sharednew.ui.theme.GlassTints
+import com.sasch.cameragps.sharednew.ui.theme.MotionTokens.Pace
 
 /** Pure: the effective selected index — clamped into `0 until count`; -1 when there are no options. */
 fun segmentedSelection(count: Int, requested: Int): Int = if (count <= 0) -1 else requested.coerceIn(0, count - 1)
@@ -68,7 +70,6 @@ fun GlassSegmented(
     val colors = AlphaTheme.colors
     val selected = segmentedSelection(options.size, selectedIndex)
     val tint = GlassTints.of(GlassTintRole.Accent, colors)
-    val position by animateFloatAsState(selected.toFloat().coerceAtLeast(0f), tween(180), label = "segmented")
     BoxWithConstraints(
         modifier
             .fillMaxWidth()
@@ -78,8 +79,12 @@ fun GlassSegmented(
     ) {
         val count = options.size
         if (count == 0) return@BoxWithConstraints
-        val (start, width) = segmentSliderBounds(position, count, maxWidth.value, SegmentPadding.value)
-        if (selected >= 0 && width > 0f) {
+        val (_, width) = segmentSliderBounds(0f, count, maxWidth.value, SegmentPadding.value)
+        if (width > 0f) {
+            val direction = LocalLayoutDirection.current
+            val position = key(count, width, direction) {
+                rememberMotionFloat(selected.toFloat(), Pace.Medium, label = "segmented")
+            }
             val slider = if (enabled) {
                 Modifier.glass(GlassLevel.Float, AlphaShapes.capsule, shadow = false, tint = tint.tint)
             } else {
@@ -87,10 +92,14 @@ fun GlassSegmented(
             }
             Box(
                 Modifier
-                    .offset(x = start.dp)
-                    .padding(vertical = SegmentPadding)
+                    .align(Alignment.TopStart)
+                    .padding(start = SegmentPadding, top = SegmentPadding, bottom = SegmentPadding)
                     .width(width.dp)
                     .fillMaxHeight()
+                    .graphicsLayer {
+                        val distance = position.value.coerceIn(0f, count - 1f) * width.dp.toPx()
+                        translationX = if (direction == LayoutDirection.Rtl) -distance else distance
+                    }
                     .then(slider),
             )
         }

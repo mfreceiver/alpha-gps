@@ -1,67 +1,38 @@
 package com.sasch.cameragps.sharednew.ui
 
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
+import com.sasch.cameragps.sharednew.ui.components.motion.ActivityIndicator
 import com.sasch.cameragps.sharednew.ui.theme.AlphaTheme
+import com.sasch.cameragps.sharednew.ui.theme.MotionTokens
+import kotlin.math.abs
 
 @Composable
 fun TransmissionDot(
     isRunning: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    Box(
-        modifier = modifier
-            .size(12.dp), // fixed layout size so nothing moves
-        contentAlignment = Alignment.Center
-    ) {
-        if (!isRunning) {  // Static error-coloured dot when disabled
+    val color = if (isRunning) AlphaTheme.colors.success else AlphaTheme.colors.error
+    ActivityIndicator(modifier.size(12.dp), active = isRunning) { dotBounds, phase ->
+        Box(dotBounds, contentAlignment = Alignment.Center) {
             Box(
-                modifier = Modifier
-                    .size(8.dp)
-                    .background(
-                        color = AlphaTheme.colors.error,
-                        shape = CircleShape
-                    )
+                Modifier.size(if (isRunning) 10.dp else 8.dp)
+                    .graphicsLayer {
+                        val cycle = phase?.value ?: 0f
+                        val pulse = 1f - abs(cycle * 2f - 1f)
+                        val scale = 1f + (MotionTokens.ActivityPeakScale - 1f) * pulse
+                        scaleX = scale
+                        scaleY = scale
+                    }
+                    .background(color, CircleShape),
             )
-            return
         }
-
-        val infiniteTransition = rememberInfiniteTransition(label = "txDot")
-        val scale by infiniteTransition.animateFloat(
-            initialValue = 0.8f,
-            targetValue = 1.2f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 800, easing = LinearEasing),
-                repeatMode = RepeatMode.Reverse
-            ),
-            label = "txDotScale"
-        )
-
-        Box(
-            modifier = modifier
-                .size(10.dp)
-                .graphicsLayer {
-                    scaleX = scale
-                    scaleY = scale
-                }
-                .background(
-                    color = AlphaTheme.colors.success,
-                    shape = CircleShape
-                )
-        )
     }
 }

@@ -1,13 +1,10 @@
 package com.sasch.cameragps.sharednew.ui.components.glass
 
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.toggleable
@@ -24,11 +21,16 @@ import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.shadow.Shadow
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import com.sasch.cameragps.sharednew.ui.components.motion.rememberMotionFloat
 import com.sasch.cameragps.sharednew.ui.theme.AlphaColors
 import com.sasch.cameragps.sharednew.ui.theme.AlphaShapes
 import com.sasch.cameragps.sharednew.ui.theme.AlphaTheme
@@ -36,6 +38,7 @@ import com.sasch.cameragps.sharednew.ui.theme.GlassControlColors
 import com.sasch.cameragps.sharednew.ui.theme.GlassHighlight
 import com.sasch.cameragps.sharednew.ui.theme.GlassLevel
 import com.sasch.cameragps.sharednew.ui.theme.GlassTokens
+import com.sasch.cameragps.sharednew.ui.theme.MotionTokens.Pace
 
 /**
  * Pure colours of a [GlassSwitch]: capsule [track], round [thumb], [rim] stroke of the track and the
@@ -48,6 +51,8 @@ data class GlassSwitchColors(val track: Color, val thumb: Color, val rim: Color,
 val GlassSwitchTrackWidth: Dp = 52.dp
 val GlassSwitchTrackHeight: Dp = 32.dp
 private val SwitchPadding = 4.dp
+private val ThumbSize = 24.dp
+private val PressedThumbWidth = 28.dp
 
 /**
  * On: accent track ([GlassControlColors.accentFill]) with an onPrimary thumb. Off: a pale textSecondary
@@ -95,14 +100,18 @@ fun GlassSwitch(
         rim = colors.textMuted,
         sheen = 0f,
     )
-    val frostedTrack = !checked && LocalGlassBackdrop.current != null && LocalGlassDepth.current == 0
+    val frostedTrack = enabled && !checked && LocalGlassBackdrop.current != null && LocalGlassDepth.current == 0
     val trackModifier = if (frostedTrack) Modifier.glass(GlassLevel.Float, AlphaShapes.capsule, shadow = false)
         else Modifier.clip(AlphaShapes.capsule).background(c.track)
     val thumbShadow = GlassTokens.of(GlassLevel.Float, colors.isDark).keyShadow.color
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    val thumbSize by animateDpAsState(if (pressed && enabled) 28.dp else 24.dp, tween(120), label = "glassSwitchThumb")
-    val thumbOffset by animateDpAsState(switchThumbOffset(checked, thumbSize), tween(160), label = "glassSwitch")
+    val thumbWidth = rememberMotionFloat(
+        if (pressed && enabled && onCheckedChange != null) PressedThumbWidth.value else ThumbSize.value,
+        Pace.Short, label = "switchThumbWidth", enabled = enabled,
+    )
+    val thumbPosition = rememberMotionFloat(if (checked) 1f else 0f, Pace.Medium, label = "switchPosition")
+    val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val toggle = if (onCheckedChange != null) {
         Modifier.size(width = 64.dp, height = 48.dp).toggleable(
             value = checked,
@@ -131,7 +140,14 @@ fun GlassSwitch(
             contentAlignment = Alignment.CenterStart,
         ) {
             Box(
-                Modifier.offset(x = thumbOffset).size(width = thumbSize, height = 24.dp)
+                Modifier.size(ThumbSize)
+                    .graphicsLayer {
+                        val width = thumbWidth.value.dp
+                        transformOrigin = TransformOrigin(if (isRtl) 1f else 0f, 0.5f)
+                        scaleX = width / ThumbSize
+                        val travel = switchThumbOffset(true, width).toPx()
+                        translationX = thumbPosition.value * if (isRtl) -travel else travel
+                    }
                     .dropShadow(
                         AlphaShapes.capsule,
                         Shadow(radius = 4.dp, color = thumbShadow, offset = DpOffset(0.dp, 1.dp)),

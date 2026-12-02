@@ -1,11 +1,5 @@
 package com.sasch.cameragps.sharednew.ui.components.glass
 
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -24,6 +18,7 @@ import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.sasch.cameragps.sharednew.ui.components.motion.ActivityIndicator
 import com.sasch.cameragps.sharednew.ui.theme.AlphaColors
 import com.sasch.cameragps.sharednew.ui.theme.AlphaTheme
 
@@ -57,30 +52,19 @@ fun GlassProgressCircle(
     val (track, accent) = glassProgressColors(AlphaTheme.colors, onPhoto)
     val indicator = if (color.isSpecified) color else accent
     val trackColor = if (color.isSpecified) color.copy(alpha = color.alpha * 0.22f) else track
-    val rotation = if (progress == null) {
-        val transition = rememberInfiniteTransition(label = "glassProgress")
-        transition.animateFloat(
-            initialValue = 0f,
-            targetValue = 360f,
-            animationSpec = infiniteRepeatable(tween(900, easing = LinearEasing), RepeatMode.Restart),
-            label = "glassProgressAngle",
-        )
-    } else null
-    Canvas(
-        modifier
-            .size(size.diameter)
-            .progressSemantics(progress),
-    ) {
-        val stroke = strokeWidth.toPx()
-        val inset = stroke / 2f
-        val arcSize = Size(this.size.width - stroke, this.size.height - stroke)
-        drawArc(trackColor, 0f, 360f, useCenter = false, topLeft = Offset(inset, inset), size = arcSize, style = Stroke(stroke))
-        val start = (rotation?.value ?: 0f) - 90f
-        val sweep = if (progress == null) 100f else progressSweep(progress)
-        drawArc(
-            indicator, start, sweep, useCenter = false,
-            topLeft = Offset(inset, inset), size = arcSize, style = Stroke(stroke, cap = StrokeCap.Round),
-        )
+    ActivityIndicator(modifier.size(size.diameter).progressSemantics(progress), active = progress == null) { canvas, phase ->
+        Canvas(canvas) {
+            val stroke = strokeWidth.toPx()
+            val inset = stroke / 2f
+            val arcSize = Size(this.size.width - stroke, this.size.height - stroke)
+            drawArc(trackColor, 0f, 360f, useCenter = false, topLeft = Offset(inset, inset), size = arcSize, style = Stroke(stroke))
+            val start = (phase?.value ?: 0f) * 360f - 90f
+            val sweep = if (progress == null) 100f else progressSweep(progress)
+            drawArc(
+                indicator, start, sweep, useCenter = false,
+                topLeft = Offset(inset, inset), size = arcSize, style = Stroke(stroke, cap = StrokeCap.Round),
+            )
+        }
     }
 }
 
@@ -95,32 +79,22 @@ fun GlassProgressLinear(
     onPhoto: Boolean = false,
 ) {
     val (track, accent) = glassProgressColors(AlphaTheme.colors, onPhoto)
-    val phase = if (progress == null) {
-        val transition = rememberInfiniteTransition(label = "glassLinear")
-        transition.animateFloat(
-            initialValue = 0f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(tween(1200, easing = LinearEasing), RepeatMode.Restart),
-            label = "glassLinearPhase",
-        )
-    } else null
-    Canvas(
-        modifier
-            .fillMaxWidth()
-            .height(4.dp)
-            .progressSemantics(progress),
-    ) {
-        val r = CornerRadius(size.height / 2f)
-        drawRoundRect(track, cornerRadius = r)
-        if (phase != null) {
-            val w = size.width * 0.3f
-            val x = (size.width + w) * phase.value - w
-            val left = x.coerceAtLeast(0f)
-            val right = (x + w).coerceAtMost(size.width)
-            if (right > left) drawRoundRect(accent, topLeft = Offset(left, 0f), size = Size(right - left, size.height), cornerRadius = r)
-        } else if (progress != null) {
-            val w = size.width * progressSweep(progress) / 360f
-            if (w > 0f) drawRoundRect(accent, size = Size(w, size.height), cornerRadius = r)
+    ActivityIndicator(modifier.fillMaxWidth().height(4.dp).progressSemantics(progress), active = progress == null) { canvas, phase ->
+        Canvas(canvas) {
+            val r = CornerRadius(size.height / 2f)
+            drawRoundRect(track, cornerRadius = r)
+            if (progress == null) {
+                val w = size.width * 0.3f
+                val x = (size.width + w) * (phase?.value ?: 0.5f) - w
+                val left = x.coerceAtLeast(0f)
+                val right = (x + w).coerceAtMost(size.width)
+                if (right > left) {
+                    drawRoundRect(accent, topLeft = Offset(left, 0f), size = Size(right - left, size.height), cornerRadius = r)
+                }
+            } else {
+                val w = size.width * progressSweep(progress) / 360f
+                if (w > 0f) drawRoundRect(accent, size = Size(w, size.height), cornerRadius = r)
+            }
         }
     }
 }
