@@ -15,6 +15,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.drawscope.translate
+import com.sasch.cameragps.sharednew.ui.components.motion.LocalBackdropPhase
 import com.sasch.cameragps.sharednew.ui.theme.AlphaColors
 import com.sasch.cameragps.sharednew.ui.theme.AlphaTheme
 import com.sasch.cameragps.sharednew.ui.theme.BackdropOrb
@@ -32,19 +33,21 @@ import com.sasch.cameragps.sharednew.ui.theme.OrbOrbit
  *
  * @param contentIsBackdropSource false for screens whose content must not be sampled (the photo
  *   grid, design page 4) — dialogs then blur only the G0 backdrop.
- * @param phase G0 phase in turns, read only during drawing.
+ * @param phase Explicit G0 phase in turns. Defaults to the shared phase or zero without a clock.
  */
 @Composable
 fun GlassBackground(
     modifier: Modifier = Modifier,
     contentIsBackdropSource: Boolean = true,
-    phase: () -> Double = { 0.0 },
+    phase: (() -> Double)? = null,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val backdrop = rememberGlassBackdrop()
     val overlayHost = remember { GlassOverlayHost() }
     val colors = AlphaTheme.colors
-    val backdropDrawing = remember(colors, phase) { Modifier.drawGlassBackdrop(colors, phase) }
+    val sharedPhase = LocalBackdropPhase.current
+    val drawPhase = phase ?: remember(sharedPhase) { { sharedPhase?.value ?: 0.0 } }
+    val backdropDrawing = remember(colors, drawPhase) { Modifier.drawGlassBackdrop(colors, drawPhase) }
     CompositionLocalProvider(
         LocalGlassBackdrop provides backdrop,
         LocalGlassOverlayHost provides overlayHost,

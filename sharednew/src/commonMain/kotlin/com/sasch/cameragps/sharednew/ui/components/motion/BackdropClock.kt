@@ -1,0 +1,180 @@
+package com.sasch.cameragps.sharednew.ui.components.motion
+
+import androidx.compose.runtime.State
+import androidx.compose.runtime.mutableDoubleStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.withFrameNanos
+import kotlin.time.Duration.Companion.nanoseconds
+import kotlin.time.TimeSource
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.job
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+data class BackdropPlayback(
+    val running: Boolean,
+    val fpsCap: Int,
+    val foreground: Boolean,
+    val focused: Boolean,
+    val deniedBy: Set<String>,
+    val pausedBy: Set<String>,
+    val locked: Boolean,
+)
+
+/** Owns the backdrop phase. Signals and frame callbacks use the same UI dispatcher. */
+class BackdropClock(
+    private val onPlaybackChange: (BackdropPlayback) -> Unit = {},
+    internal val scaleFactor: () -> Float = { 1f },
+    private val monotonicNanos: () -> Long = monotonicTimeSource(),
+    private val withFrame: suspend ((Long) -> Unit) -> Unit = { withFrameNanos(it) },
+) {
+    private val phaseState = mutableDoubleStateOf(0.0)
+    val phase: State<Double> get() = phaseState
+
+    private val playbackState = mutableStateOf(
+        BackdropPlayback(false, 20, false, false, emptySet(), emptySet(), false),
+    )
+    val playback: State<BackdropPlayback> get() = playbackState
+
+    private val denied = mutableSetOf<String>()
+    private val pauses = mutableMapOf<String, Int>()
+    private var locks = 0
+    private var cap = 20
+    private var lowRam = false
+
+    private val loopMutex = Mutex()
+    private var loopJob: Job? = null
+    private var lastFrameAt: Long? = null
+    private val stopCount = mutableIntStateOf(0)
+
+    // A stop and resume can both occur before the next recomposition.
+    internal val stopGeneration: Int get() = stopCount.intValue
+
+    fun setForeground(value: Boolean) = updatePlayback(foreground = value)
+
+    fun setFocused(value: Boolean) = updatePlayback(focused = value)
+
+    fun allow(key: String, allowed: Boolean) {
+        val changed = if (allowed) denied.remove(key) else denied.add(key)
+        if (changed) updatePlayback()
+    }
+
+    fun pause(reason: String) {
+        pauses[reason] = (pauses[reason] ?: 0) + 1
+        updatePlayback()
+    }
+
+    fun resume(reason: String) {
+        val count = pauses[reason] ?: return
+        if (count == 1) pauses.remove(reason) else pauses[reason] = count - 1
+        updatePlayback()
+    }
+
+    fun lockPhase(): AutoCloseable {
+        locks++
+        updatePlayback()
+        var closed = false
+        return AutoCloseable {
+            if (!closed) {
+                closed = true
+                locks--
+                updatePlayback()
+            }
+        }
+    }
+
+    fun setLowRam(value: Boolean) {
+        lowRam = value
+        updatePlayback()
+    }
+
+    fun setCap(fps: Int) {
+        require(fps == 0 || fps == 12 || fps == 20)
+        cap = fps
+        updatePlayback()
+    }
+
+    private fun updatePlayback(
+        foreground: Boolean = playbackState.value.foreground,
+        focused: Boolean = playbackState.value.focused,
+    ) {
+        val previous = playbackState.value
+        val fps = if (lowRam) minOf(cap, 12) else cap
+        val locked = locks > 0
+        val running = foreground && focused && denied.isEmpty() && pauses.isEmpty() && !locked && fps > 0
+        val next = BackdropPlayback(running, fps, foreground, focused, denied.toSet(), pauses.keys.toSet(), locked)
+        if (next == previous) return
+        if (previous.running && !running) {
+            loopJob?.cancel()
+            stopCount.intValue++
+        }
+        playbackState.value = next
+        onPlaybackChange(next)
+    }
+
+    suspend fun runLoop() = runLoop(scaleFactor)
+
+    internal suspend fun runLoop(readScale: () -> Float) = loopMutex.withLock {
+        if (!playbackState.value.running) return@withLock
+        if (readScale() <= 0f) {
+            allow(AnimatorScalePermission, false)
+            return@withLock
+        }
+        coroutineScope {
+            val job = coroutineContext.job
+            loopJob = job
+            try {
+                var previousFrame: Long? = null
+                while (playbackState.value.running) {
+                    val last = lastFrameAt
+                    if (last != null) {
+                        val interval = frameIntervalNanos(playbackState.value.fpsCap)
+                        val remaining = interval - (monotonicNanos() - last)
+                        if (remaining > 0) {
+                            delay(remaining.nanoseconds)
+                            continue
+                        }
+                    }
+                    withFrame { frameNanos ->
+                        job.ensureActive()
+                        lastFrameAt = monotonicNanos()
+                        val scale = readScale()
+                        if (scale <= 0f) {
+                            allow(AnimatorScalePermission, false)
+                            return@withFrame
+                        }
+                        val previous = previousFrame
+                        if (previous == null || frameNanos - previous >= frameIntervalNanos(playbackState.value.fpsCap)) {
+                            previousFrame = frameNanos
+                            if (previous != null) {
+                                val current = phaseState.doubleValue
+                                val delta = (frameNanos - previous) / (PeriodNanos * scale)
+                                val next = (current + delta) % 1.0
+                                if (next != current) phaseState.doubleValue = next
+                            }
+                        }
+                    }
+                }
+            } finally {
+                loopJob = null
+            }
+        }
+    }
+
+    private fun frameIntervalNanos(fps: Int): Long = (NanosPerSecond + fps - 1) / fps
+
+    companion object {
+        internal const val AnimatorScalePermission = "animator_scale"
+        private const val NanosPerSecond = 1_000_000_000L
+        private const val PeriodNanos = 48_000_000_000.0
+
+        private fun monotonicTimeSource(): () -> Long {
+            val origin = TimeSource.Monotonic.markNow()
+            return { origin.elapsedNow().inWholeNanoseconds }
+        }
+    }
+}

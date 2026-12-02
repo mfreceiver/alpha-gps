@@ -18,6 +18,7 @@ object PreferencesManager {
     private const val KEY_LOG_LEVEL = "log_level"
     private const val KEY_IGNORE_PERMISSIONS = "ignore_permissions"
     private const val KEY_HAPTICS_ENABLED = "haptics_enabled"
+    internal const val KEY_DYNAMIC_BACKGROUND_ENABLED = "dynamic_background_enabled"
     internal const val KEY_WIFI_DEFAULT_DOWNLOAD_FORMAT = "wifi_default_download_format"
     private const val KEY_TRANSMISSION_EVENT_SOUNDS_ENABLED = "transmission_event_sounds_enabled"
     private const val KEY_SOUND_LOCATION_ACQUIRED = "sound_location_acquired"
@@ -36,7 +37,7 @@ object PreferencesManager {
     private const val SOUND_MODE_SILENT = "silent"
     private const val SOUND_MODE_CUSTOM = "custom"
 
-    private fun getPreferences(context: Context): SharedPreferences {
+    internal fun getPreferences(context: Context): SharedPreferences {
         return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     }
 
@@ -94,6 +95,19 @@ object PreferencesManager {
 
     fun isHapticsEnabled(context: Context): Boolean {
         return getPreferences(context).getBoolean(KEY_HAPTICS_ENABLED, true)
+    }
+
+    fun isDynamicBackgroundEnabled(context: Context): Boolean =
+        isDynamicBackgroundEnabled(getPreferences(context))
+
+    fun setDynamicBackgroundEnabled(context: Context, enabled: Boolean) =
+        setDynamicBackgroundEnabled(getPreferences(context), enabled)
+
+    internal fun isDynamicBackgroundEnabled(preferences: SharedPreferences): Boolean =
+        preferences.getBoolean(KEY_DYNAMIC_BACKGROUND_ENABLED, true)
+
+    internal fun setDynamicBackgroundEnabled(preferences: SharedPreferences, enabled: Boolean) {
+        preferences.edit { putBoolean(KEY_DYNAMIC_BACKGROUND_ENABLED, enabled) }
     }
 
     /**

@@ -92,6 +92,8 @@
     <string name="auto_scan_description">Automatically look for nearby cameras when the devices screen is visible</string>
     <string name="haptic_feedback">Haptic feedback</string>
     <string name="haptic_feedback_description">Vibrate for key actions in the app</string>
+    <string name="dynamic_background_title">Animated background</string>
+    <string name="dynamic_background_summary">Gently animate the background ribbons. Motion pauses while you browse photos, shoot, or read long pages.</string>
     <string name="show_welcome_again_description">Reopen the onboarding flow the next time the app starts</string>
     <string name="log_settings">Log Settings</string>
     <string name="log_level">Log Level</string>

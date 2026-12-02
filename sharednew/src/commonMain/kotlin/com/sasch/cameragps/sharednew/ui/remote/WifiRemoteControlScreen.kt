@@ -132,6 +132,7 @@ import com.sasch.cameragps.sharednew.ui.components.glass.InfoTag
 import com.sasch.cameragps.sharednew.ui.components.glass.InfoTagStyle
 import com.sasch.cameragps.sharednew.ui.components.glass.glassSource
 import com.sasch.cameragps.sharednew.ui.components.glass.rememberGlassBackdrop
+import com.sasch.cameragps.sharednew.ui.components.motion.BackdropPause
 import com.sasch.cameragps.sharednew.ui.theme.AlphaDimens
 import com.sasch.cameragps.sharednew.ui.theme.AlphaShapes
 import com.sasch.cameragps.sharednew.ui.theme.AlphaTheme
@@ -341,6 +342,7 @@ internal fun RemoteLiveView(
     onSetProperty: ((CameraShootingPropertyKey, Long) -> Unit)? = null,
     onClearWriteStatus: (() -> Unit)? = null,
 ) {
+    BackdropPause("live_view")
     var moreDrawerOpen by remember { mutableStateOf(false) }
     var activeDialKey by remember { mutableStateOf<CameraShootingPropertyKey?>(null) }
     val activeDialProperty = activeDialKey?.let { key ->

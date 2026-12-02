@@ -10,6 +10,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import cameragps.sharednew.generated.resources.Res
+import cameragps.sharednew.generated.resources.dynamic_background_summary
+import cameragps.sharednew.generated.resources.dynamic_background_title
 import cameragps.sharednew.generated.resources.enable_app
 import cameragps.sharednew.generated.resources.enable_app_description
 import cameragps.sharednew.generated.resources.enable_auto_start
@@ -28,7 +30,7 @@ import org.jetbrains.compose.resources.stringResource
 
 /*
  * The app-wide control rows of the settings overview. They are placed into the overview's groups
- * (general: app on/off, haptics, reset welcome; notifications & background: start after reboot)
+ * (general: app on/off, haptics, animated background, reset welcome; notifications & background: start after reboot)
  * instead of one "App controls" card.
  */
 
@@ -60,6 +62,21 @@ internal fun HapticsRow() {
         onCheckedChange = { enabled ->
             PreferencesManager.setHapticsEnabled(context, enabled)
             isHapticsEnabled = enabled
+        },
+    )
+}
+
+@Composable
+internal fun DynamicBackgroundRow() {
+    val context = LocalContext.current
+    var enabled by remember(context) { mutableStateOf(PreferencesManager.isDynamicBackgroundEnabled(context)) }
+    SharedToggleRow(
+        title = stringResource(Res.string.dynamic_background_title),
+        description = stringResource(Res.string.dynamic_background_summary),
+        checked = enabled,
+        onCheckedChange = {
+            PreferencesManager.setDynamicBackgroundEnabled(context, it)
+            enabled = it
         },
     )
 }

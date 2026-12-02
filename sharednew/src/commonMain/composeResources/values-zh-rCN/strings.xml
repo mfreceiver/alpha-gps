@@ -251,6 +251,8 @@
     <string name="guide_accuracy_step_precise_path_android">设置 → 应用 → AlphaGPS → 权限 → 位置 → 使用精确位置</string>
     <string name="haptic_feedback">振动反馈</string>
     <string name="haptic_feedback_description">应用执行操作时提供振动反馈</string>
+    <string name="dynamic_background_title">动态背景</string>
+    <string name="dynamic_background_summary">让背景彩带缓缓流动，浏览照片、拍摄或阅读长文时暂停。</string>
     <string name="guide_accuracy_step_battery">将应用排除在电池优化之外，以确保传输在后台持续运行：设置 → 应用 → AlphaGPS → 电池 → 不受限制。</string>
     <string name="pairing_failed_device_message">相机“%1$s”拒绝配对。</string>
     <string name="pairing_failed_hint_intro">这通常是因为相机未处于配对模式，或仍与另一台设备保持配对时：</string>
