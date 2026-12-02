@@ -8,7 +8,8 @@ import com.sasch.cameragps.sharednew.bluetooth.location.GeoLocation
 import com.sasch.cameragps.sharednew.bluetooth.location.LocationSource
 import com.sasch.cameragps.sharednew.bluetooth.transport.BleOperation
 import com.sasch.cameragps.sharednew.bluetooth.transport.BleOperationStatus
-import com.sasch.cameragps.sharednew.bluetooth.transport.BlePeripheralTransport
+import com.sasch.cameragps.sharednew.bluetooth.transport.BleOperationToken
+import com.sasch.cameragps.sharednew.bluetooth.transport.TestBleTransport
 import com.sasch.cameragps.sharednew.bluetooth.transport.BleTransportEvent
 import com.sasch.cameragps.sharednew.database.devices.CameraDevice
 import com.sasch.cameragps.sharednew.database.devices.CameraDeviceDAO
@@ -454,36 +455,63 @@ class BleAttemptSummaryTest {
     }
 
     @Test
-    fun theLateTimeoutOfAReplacedRoundStaysWithThatRound() = runTest {
+    fun timedOutRoundSealsOnceAndItsOldReplyCannotFinishTheNextRound() = runTest {
         val f = Fixture(backgroundScope, testScheduler)
         val t = f.transport
         t.hold("A", DD21)
         f.connect("A")
         runCurrent()
-        assertEquals(BleSessionPhase.ReadingConfig, f.session("A").phase)
+        val oldRead = t.started("A")
 
-        // The same handle reports a second connection: a new round, while the old one still
-        // waits for its config read.
-        f.connect("A")
-        runCurrent()
-        assertEquals(1, f.summaries().size)
-        t.release("A", DD21) // the new round's own config read is answered; the old one keeps waiting
         advanceTimeBy(15_000)
         runCurrent()
+        assertEquals(BleSessionPhase.Error, f.session("A").phase)
+        assertFalse(t.isConnected("A"))
+        val failed = fields(f.summaries().single())
+        assertEquals("error", failed["end"])
+        assertEquals("Timeout", failed["reason"])
+        assertEquals("15000ms/timeout", failed["dd21"])
+
+        f.connect("A")
+        runCurrent()
+        val currentRead = t.started("A")
+        val response = BleTransportEvent.CharacteristicRead(
+            "A", DD21, byteArrayOf(0, 0, 0, 0, 2), BleOperationStatus.Success,
+        )
+        t.emit(oldRead.answer(response))
+        runCurrent()
+        assertEquals(BleSessionPhase.ReadingConfig, f.session("A").phase)
+        assertEquals(1, f.summaries().size)
+
+        advanceTimeBy(25)
+        t.emit(currentRead.answer(response))
+        runCurrent()
         assertTrue(f.session("A").isLocationReady)
-
-        val old = fields(f.summaries()[0])
-        assertEquals("cancelled", old["end"])
-        assertEquals("1", old["gen"])
-        assertEquals("pending", old["dd21"])
-
-        // The old read's timeout lands in the new round's timeline and changes nothing there:
-        // the new round's DD21 is its first and only completion of that step.
         val current = fields(f.summaries()[1])
         assertEquals("ready", current["end"])
         assertEquals("2", current["gen"])
-        assertEquals("15000ms/ok", current["dd21"])
+        assertEquals("25ms/ok", current["dd21"])
         assertEquals("0", current["retries"])
+
+        t.emit(oldRead.answer(response))
+        t.emit(currentRead.answer(response))
+        runCurrent()
+        assertEquals(2, f.summaries().size)
+    }
+
+    @Test
+    fun silentAdvisorySubscriptionLeavesRequiredSetupTimeToSucceed() = runTest {
+        val f = Fixture(backgroundScope, testScheduler)
+        f.transport.hold("A", DD01)
+        f.connect("A")
+        runCurrent()
+        advanceTimeBy(15_000)
+        runCurrent()
+        assertTrue(f.session("A").isLocationReady)
+        val line = fields(f.summaries().single())
+        assertEquals("15000ms/timeout", line["dd01"])
+        assertEquals("15000ms/ok", line["dd21"])
+        assertEquals("ready", line["end"])
     }
 
     /**
@@ -888,7 +916,7 @@ class BleAttemptSummaryTest {
     }
 
     /** Answers every operation at once unless the test holds or refuses it. */
-    private class FakeTransport : BlePeripheralTransport {
+    private class FakeTransport : TestBleTransport() {
         private val channel = Channel<BleTransportEvent>(Channel.UNLIMITED)
         override val events = channel.receiveAsFlow()
 
@@ -927,7 +955,7 @@ class BleAttemptSummaryTest {
         }
 
         fun emit(event: BleTransportEvent) {
-            channel.trySend(event)
+            channel.trySend(correlate(event))
         }
 
         fun answerRead(id: String, uuid: String, value: ByteArray? = null, status: BleOperationStatus = BleOperationStatus.Success) =
@@ -955,6 +983,10 @@ class BleAttemptSummaryTest {
             emit(BleTransportEvent.SubscriptionChanged(id, uuid, true, status))
 
         private fun waiting(id: String, step: String) = "$id:${step.lowercase()}" in held
+
+        override fun retireUnansweredOperation(identifier: String, token: BleOperationToken) {
+            if (started(identifier).token === token) connected.remove(identifier)
+        }
 
         override fun isConnected(identifier: String) = identifier in connected
 

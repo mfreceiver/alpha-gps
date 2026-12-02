@@ -5,6 +5,8 @@ import com.sasch.cameragps.sharednew.bluetooth.location.GeoLocation
 import com.sasch.cameragps.sharednew.bluetooth.location.LocationSource
 import com.sasch.cameragps.sharednew.bluetooth.session.CameraSessionOrchestrator
 import com.sasch.cameragps.sharednew.bluetooth.session.OrchestratorEvent
+import com.sasch.cameragps.sharednew.bluetooth.transport.BleOperation
+import com.sasch.cameragps.sharednew.bluetooth.transport.BleOperationToken
 import com.sasch.cameragps.sharednew.bluetooth.transport.BlePeripheralTransport
 import com.sasch.cameragps.sharednew.bluetooth.transport.BleTransportEvent
 import com.saschl.cameragps.service.transport.GattConnectionRegistry
@@ -118,10 +120,9 @@ class PendingHandleRetirementTest {
             override fun isConnected(identifier: String) = false
             override fun hasCharacteristic(identifier: String, characteristicUuid: String) = false
             override fun supportsWriteWithResponse(identifier: String, characteristicUuid: String) = false
-            override fun initiateWrite(identifier: String, characteristicUuid: String, value: ByteArray) = false
-            override fun initiateRead(identifier: String, characteristicUuid: String) = false
-            override fun initiateSubscribe(identifier: String, characteristicUuid: String, enable: Boolean) = false
-            override fun initiateDiscoverServices(identifier: String) = false
+            override fun retireUnansweredOperation(identifier: String, token: BleOperationToken) = Unit
+
+            override fun initiateOperation(identifier: String, operation: BleOperation, token: BleOperationToken) = false
         }
 
         val scope = CoroutineScope(thread + SupervisorJob())

@@ -3,134 +3,44 @@ package com.sasch.cameragps.sharednew.bluetooth.coordinator
 import com.diamondedge.logging.logging
 import com.sasch.cameragps.sharednew.bluetooth.BleSessionPhase
 import com.sasch.cameragps.sharednew.bluetooth.SonyBluetoothConstants
+import com.sasch.cameragps.sharednew.bluetooth.transport.BleOperation
+import com.sasch.cameragps.sharednew.bluetooth.transport.BleOperationResult
 
-/**
- * Shared BLE session coordinator. Drives the handshake state machine:
- *
- *   services discovered → config read → GPS enable → GPS lock → time sync → ready
- *
- * Platform-specific BLE I/O is delegated to [BleGattPort].
- * The orchestrator routes matched GATT callbacks here and owns session state.
- *
- * This coordinator also routes remote-status and remote-control callbacks
- * to the [RemoteControlCoordinator].
- */
-class BleSessionCoordinator(
+/** Sony GPS setup and camera notifications, with transport results supplied by the owning round. */
+internal class BleSessionCoordinator(
     private val port: BleGattPort,
     private val remoteControlCoordinator: RemoteControlCoordinator,
-    private val synchronizeTime: (String, onWriteComplete: () -> Unit) -> Unit,
-    private val onPhaseChanged: (String, BleSessionPhase) -> Unit,
-    private val onHandshakeComplete: (String) -> Unit,
 ) {
     private val log = logging()
 
-    /** Per-device location data config (populated during config-read step). */
     private val locationConfigs = mutableMapOf<String, LocationDataConfig>()
 
-    // ---- Public API: called by platform GATT callbacks ----
+    suspend fun configureGps(
+        identifier: String,
+        execute: suspend (BleSessionPhase, BleOperation) -> BleOperationResult,
+    ): BleOperationResult {
+        val readUuid = SonyBluetoothConstants.CHARACTERISTIC_READ_UUID
+        val hasTimeZone = if (port.hasCharacteristic(identifier, readUuid)) {
+            val result = execute(BleSessionPhase.ReadingConfig, BleOperation.Read(readUuid))
+            if (result !is BleOperationResult.Success) return result
+            RemoteControlCoordinator.hasTimeZoneDstFlag(result.value ?: byteArrayOf())
+        } else false
+        locationConfigs[identifier] = LocationDataConfig(shouldSendTimeZoneAndDst = hasTimeZone)
 
-    /**
-     * Begin the BLE handshake for [identifier].
-     *
-     * Call this after:
-     * - Android: `onServicesDiscovered` with GATT_SUCCESS
-     * - iOS: service discovery + pairing complete (`proceedAfterPairing`)
-     *
-     * The coordinator reads config, enables GPS, syncs time, and marks the device
-     * ready for transmission — all through [BleGattPort].
-     */
-    fun beginHandshake(identifier: String) {
-        val id = identifier.uppercase()
-        port.setRemoteFeatureActive(id, false)
-        onPhaseChanged(id, BleSessionPhase.DiscoveringServices)
+        val unlockUuid = SonyBluetoothConstants.CHARACTERISTIC_ENABLE_UNLOCK_GPS_COMMAND
+        if (!port.hasCharacteristic(identifier, unlockUuid)) return BleOperationResult.Success()
+        val unlock = execute(
+            BleSessionPhase.EnablingGps,
+            BleOperation.Write(unlockUuid, SonyBluetoothConstants.GPS_ENABLE_COMMAND),
+        )
+        if (unlock !is BleOperationResult.Success) return unlock
 
-        if (port.hasCharacteristic(
-                id,
-                SonyBluetoothConstants.CHARACTERISTIC_LOCATION_ENABLED_IN_CAMERA
-            )
-        ) {
-            // Observe status for the UI, including during setup. DD01 is advisory:
-            // a startup "disabled" notification must not prevent GPS setup.
-            // Older cameras may omit DD01.
-            port.subscribeToNotifications(
-                id,
-                SonyBluetoothConstants.CHARACTERISTIC_LOCATION_ENABLED_IN_CAMERA
-            )
-        }
-
-        if (port.hasCharacteristic(id, SonyBluetoothConstants.CHARACTERISTIC_READ_UUID)) {
-            log.d { "Handshake[$id]: requesting config read" }
-            onPhaseChanged(id, BleSessionPhase.ReadingConfig)
-            port.readCharacteristic(id, SonyBluetoothConstants.CHARACTERISTIC_READ_UUID)
-        } else {
-            log.d { "Handshake[$id]: no config characteristic, skipping read" }
-            locationConfigs[id] = LocationDataConfig(shouldSendTimeZoneAndDst = false)
-            enableGps(id)
-        }
-    }
-
-    /**
-     * Called when a characteristic read completes (config-read result).
-     */
-    fun onCharacteristicRead(identifier: String, value: ByteArray, success: Boolean) {
-        val id = identifier.uppercase()
-        if (!success) {
-            log.w { "Handshake[$id]: config read failed, aborting" }
-            onPhaseChanged(id, BleSessionPhase.Error)
-            return
-        }
-        val hasTimeZone = RemoteControlCoordinator.hasTimeZoneDstFlag(value)
-        log.d { "Handshake[$id]: config read done (timeZoneAndDst=$hasTimeZone)" }
-        locationConfigs[id] = LocationDataConfig(shouldSendTimeZoneAndDst = hasTimeZone)
-        enableGps(id)
-    }
-
-    /**
-     * Called when a characteristic write completes. Routes based on characteristic UUID.
-     *
-     * The platform shell should handle authentication/pairing errors itself and
-     * only forward successful (or non-auth-error) writes here.
-     *
-     * A rejected GPS setup write reaches the orchestrator as [onGpsSetupWriteFailed]; the
-     * `success = false` branches below only see callbacks that complete no queued
-     * handshake write (a late duplicate, or a command that shares the characteristic).
-     */
-    fun onCharacteristicWrite(identifier: String, characteristicUuid: String, success: Boolean) {
-        val id = identifier.uppercase()
-        val uuid = characteristicUuid.lowercase()
-
-        when (uuid) {
-            SonyBluetoothConstants.CHARACTERISTIC_ENABLE_UNLOCK_GPS_COMMAND.lowercase() -> {
-                if (!success) return
-                handleGpsUnlockResponse(id)
-            }
-
-            SonyBluetoothConstants.CHARACTERISTIC_ENABLE_LOCK_GPS_COMMAND.lowercase() -> {
-                if (!success) return
-                sendTimeSyncOrComplete(id)
-            }
-
-            SonyBluetoothConstants.CHARACTERISTIC_UUID.lowercase() -> {
-                // Location data write response — nothing to do
-            }
-
-            SonyBluetoothConstants.REMOTE_CHARACTERISTIC_UUID.lowercase() -> {
-                remoteControlCoordinator.onRemoteControlWriteResponse(id, success)
-            }
-        }
-    }
-
-    /**
-     * The camera rejected the handshake's own GPS setup write (DD30 or DD31 carrying
-     * `GPS_ENABLE_COMMAND`). The write already has its answer, so the operation lane moves
-     * on; the handshake ends in [BleSessionPhase.Error] instead of waiting for a step that is
-     * never scheduled after a failed write. The orchestrator does the matching (only it sees
-     * which queued operation a callback completed) and maps the phase to a retryable failure.
-     */
-    internal fun onGpsSetupWriteFailed(identifier: String) {
-        val id = identifier.uppercase()
-        log.w { "Handshake[$id]: GPS setup write rejected, ending the handshake" }
-        onPhaseChanged(id, BleSessionPhase.Error)
+        val lockUuid = SonyBluetoothConstants.CHARACTERISTIC_ENABLE_LOCK_GPS_COMMAND
+        if (!port.hasCharacteristic(identifier, lockUuid)) return BleOperationResult.Success()
+        return execute(
+            BleSessionPhase.LockingGps,
+            BleOperation.Write(lockUuid, SonyBluetoothConstants.GPS_ENABLE_COMMAND),
+        )
     }
 
     /**
@@ -178,13 +88,6 @@ class BleSessionCoordinator(
     }
 
     /**
-     * Trigger a remote shutter action (down command only).
-     */
-    fun triggerRemoteShutter(identifier: String): Boolean {
-        return remoteControlCoordinator.triggerRemoteShutter(identifier)
-    }
-
-    /**
      * Get the location data config for a device (populated during the handshake).
      */
     fun getLocationDataConfig(identifier: String): LocationDataConfig? {
@@ -206,64 +109,5 @@ class BleSessionCoordinator(
     fun clearAllSessions() {
         locationConfigs.clear()
         remoteControlCoordinator.cancelAllProbes()
-    }
-
-    // ---- Private handshake flow ----
-
-    private fun enableGps(identifier: String) {
-        if (port.hasCharacteristic(
-                identifier,
-                SonyBluetoothConstants.CHARACTERISTIC_ENABLE_UNLOCK_GPS_COMMAND
-            )
-        ) {
-            log.d { "Handshake[$identifier]: writing GPS unlock" }
-            onPhaseChanged(identifier, BleSessionPhase.EnablingGps)
-            port.writeCharacteristic(
-                identifier,
-                SonyBluetoothConstants.CHARACTERISTIC_ENABLE_UNLOCK_GPS_COMMAND,
-                SonyBluetoothConstants.GPS_ENABLE_COMMAND,
-            )
-        } else {
-            log.d { "Handshake[$identifier]: no GPS unlock characteristic, skipping" }
-            sendTimeSyncOrComplete(identifier)
-        }
-    }
-
-    private fun handleGpsUnlockResponse(identifier: String) {
-        if (port.hasCharacteristic(
-                identifier,
-                SonyBluetoothConstants.CHARACTERISTIC_ENABLE_LOCK_GPS_COMMAND
-            )
-        ) {
-            log.d { "Handshake[$identifier]: writing GPS lock" }
-            onPhaseChanged(identifier, BleSessionPhase.LockingGps)
-            port.writeCharacteristic(
-                identifier,
-                SonyBluetoothConstants.CHARACTERISTIC_ENABLE_LOCK_GPS_COMMAND,
-                SonyBluetoothConstants.GPS_ENABLE_COMMAND,
-            )
-        } else {
-            log.d { "Handshake[$identifier]: no GPS lock characteristic, skipping" }
-            sendTimeSyncOrComplete(identifier)
-        }
-    }
-
-    private fun sendTimeSyncOrComplete(identifier: String) {
-        if (port.hasCharacteristic(
-                identifier,
-                SonyBluetoothConstants.TIME_SYNC_CHARACTERISTIC_UUID
-            )
-        ) {
-            onPhaseChanged(identifier, BleSessionPhase.SyncingTime)
-            synchronizeTime(identifier) { markReadyForTransmission(identifier) }
-        } else {
-            log.d { "Handshake[$identifier]: no time-sync characteristic, skipping" }
-            markReadyForTransmission(identifier)
-        }
-    }
-
-    private fun markReadyForTransmission(identifier: String) {
-        log.d { "Handshake[$identifier]: complete, ready for transmission" }
-        onHandshakeComplete(identifier)
     }
 }

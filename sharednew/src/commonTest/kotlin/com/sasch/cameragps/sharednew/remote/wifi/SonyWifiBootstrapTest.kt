@@ -8,7 +8,7 @@ import com.sasch.cameragps.sharednew.bluetooth.transport.BleOperation
 import com.sasch.cameragps.sharednew.bluetooth.transport.BleOperationQueue
 import com.sasch.cameragps.sharednew.bluetooth.transport.BleOperationResult
 import com.sasch.cameragps.sharednew.bluetooth.transport.BleOperationStatus
-import com.sasch.cameragps.sharednew.bluetooth.transport.BlePeripheralTransport
+import com.sasch.cameragps.sharednew.bluetooth.transport.TestBleTransport
 import com.sasch.cameragps.sharednew.bluetooth.transport.BleTransportEvent
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -334,7 +334,7 @@ class SonyWifiBootstrapTest {
     }
 
     /** A transport whose writes are answered and whose SSID read waits, so the link can drop mid-read. */
-    private class QueueTransport : BlePeripheralTransport {
+    private class QueueTransport : TestBleTransport() {
         private val channel = Channel<BleTransportEvent>(Channel.UNLIMITED)
         override val events = channel.receiveAsFlow()
         var connected = true
@@ -355,14 +355,14 @@ class SonyWifiBootstrapTest {
         override fun initiateWrite(identifier: String, characteristicUuid: String, value: ByteArray): Boolean {
             writes += characteristicUuid
             if (!holdWrites) {
-                channel.trySend(BleTransportEvent.CharacteristicWritten(identifier, characteristicUuid, BleOperationStatus.Success))
+                emit(BleTransportEvent.CharacteristicWritten(identifier, characteristicUuid, BleOperationStatus.Success))
             }
             return true
         }
 
         override fun initiateRead(identifier: String, characteristicUuid: String): Boolean {
             if (characteristicUuid.equals(Sony.WIFI_SSID_UUID, true)) return true
-            channel.trySend(
+            emit(
                 BleTransportEvent.CharacteristicRead(identifier, characteristicUuid, byteArrayOf(), BleOperationStatus.Failure),
             )
             return true
@@ -372,7 +372,7 @@ class SonyWifiBootstrapTest {
         override fun initiateDiscoverServices(identifier: String) = true
 
         fun emit(event: BleTransportEvent) {
-            channel.trySend(event)
+            channel.trySend(correlate(event))
         }
     }
 

@@ -16,14 +16,16 @@ import android.os.Looper
 import androidx.annotation.RequiresPermission
 import com.sasch.cameragps.sharednew.bluetooth.BleFailureReason
 import com.sasch.cameragps.sharednew.bluetooth.SonyBluetoothConstants
+import com.sasch.cameragps.sharednew.bluetooth.transport.BleOperation
 import com.sasch.cameragps.sharednew.bluetooth.transport.BleOperationStatus
+import com.sasch.cameragps.sharednew.bluetooth.transport.BleOperationToken
 import com.sasch.cameragps.sharednew.bluetooth.transport.BlePeripheralTransport
 import com.sasch.cameragps.sharednew.bluetooth.transport.BleTransportEvent
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.receiveAsFlow
 import timber.log.Timber
-import java.util.Collections
 import java.util.UUID
 
 internal fun wifiMtuRequestFor(cachedMtu: Int?): Int? {
@@ -45,8 +47,8 @@ internal fun wifiMtuRequestFor(cachedMtu: Int?): Int? {
  * callback of a closed or superseded GATT is dropped instead of corrupting
  * the state (or events) of the connection that owns the address now.
  *
- * A disconnect keeps the GATT handle open so `autoConnect` can resume the
- * connection when the camera reappears; [disconnectAll] is the only close path.
+ * An ordinary disconnect parks the handle for autoConnect. Unanswered GPS setup
+ * operations require a fresh handle so their callbacks cannot answer a later step.
  */
 class AndroidBleTransport(
     private val context: Context,
@@ -56,16 +58,15 @@ class AndroidBleTransport(
     private companion object {
         // BluetoothStatusCodes.ERROR_DEVICE_NOT_CONNECTED is hidden from the public SDK.
         const val ERROR_DEVICE_NOT_CONNECTED = 4
+        const val ERROR_GATT_WRITE_REQUEST_BUSY = 201
     }
 
     private val eventChannel = Channel<BleTransportEvent>(Channel.UNLIMITED)
-    override val events: Flow<BleTransportEvent> = eventChannel.receiveAsFlow()
-
     private val registry = GattConnectionRegistry<BluetoothGatt>()
-
-    /** Last requested enable state per "MAC:UUID", to label SubscriptionChanged events. */
-    private val pendingSubscribeEnable =
-        Collections.synchronizedMap(mutableMapOf<String, Boolean>())
+    override val events: Flow<BleTransportEvent> = eventChannel.receiveAsFlow().filter { event ->
+        // The channel may still contain a Connected from a handle just retired by a timeout.
+        event !is BleTransportEvent.Connected || registry.entry(event.identifier)?.handle === event.handle
+    }
 
     enum class ConnectStartResult {
         Started,
@@ -143,15 +144,7 @@ class AndroidBleTransport(
 
     @RequiresPermission(android.Manifest.permission.BLUETOOTH_CONNECT)
     fun disconnectAll() {
-        registry.retireAll().forEach { connection ->
-            runCatching {
-                try {
-                    connection.gatt.disconnect()
-                } finally {
-                    connection.gatt.close()
-                }
-            }.onFailure { Timber.w(it) }
-        }
+        registry.retireAll().forEach { closeGatt(it.gatt) }
     }
 
     /**
@@ -167,16 +160,7 @@ class AndroidBleTransport(
     fun disconnectDevice(mac: String): Boolean {
         val address = mac.uppercase()
         val connection = registry.retire(address) ?: return false
-        synchronized(pendingSubscribeEnable) {
-            pendingSubscribeEnable.keys.removeAll { it.startsWith("$address:") }
-        }
-        runCatching {
-            try {
-                connection.gatt.disconnect()
-            } finally {
-                connection.gatt.close()
-            }
-        }.onFailure { Timber.w(it) }
+        closeGatt(connection.gatt)
         eventChannel.trySend(BleTransportEvent.Disconnected(address, statusCode = null, isManual = true))
         return true
     }
@@ -218,16 +202,7 @@ class AndroidBleTransport(
     fun retireParkedHandle(mac: String): Boolean {
         val address = mac.uppercase()
         val entry = registry.retireIfParked(address) ?: return false
-        synchronized(pendingSubscribeEnable) {
-            pendingSubscribeEnable.keys.removeAll { it.startsWith("$address:") }
-        }
-        runCatching {
-            try {
-                entry.gatt.disconnect()
-            } finally {
-                entry.gatt.close()
-            }
-        }.onFailure { Timber.w(it) }
+        closeGatt(entry.gatt)
         if (!entry.disconnectedReported) {
             eventChannel.trySend(BleTransportEvent.Disconnected(address, statusCode = null, isManual = false))
         }
@@ -294,62 +269,72 @@ class AndroidBleTransport(
         return characteristic.properties and BluetoothGattCharacteristic.PROPERTY_WRITE != 0
     }
 
-    override fun initiateWrite(
-        identifier: String,
-        characteristicUuid: String,
-        value: ByteArray,
-    ): Boolean {
-        val connection = registry.entry(identifier.uppercase()) ?: return false
-        // The GATT handle survives disconnects for autoConnect; it is not proof of a live link.
-        if (!connection.isActive) return false
-        val characteristic = findCharacteristic(connection.gatt, characteristicUuid) ?: return false
-        return startGattOperation { writeCharacteristicCompat(connection.gatt, characteristic, value) }
-    }
+    @SuppressLint("MissingPermission")
+    override fun initiateOperation(identifier: String, operation: BleOperation, token: BleOperationToken): Boolean =
+        registry.startOperation(identifier.uppercase(), operation, token) { gatt ->
+            startGattOperation {
+                when (operation) {
+                    BleOperation.DiscoverServices -> gatt.discoverServices()
+                    is BleOperation.Read -> {
+                        val characteristic = findCharacteristic(gatt, operation.characteristicUuid)
+                            ?: return@startGattOperation false
+                        Timber.d("Issuing read of %s to the stack", operation.characteristicUuid)
+                        gatt.readCharacteristic(characteristic)
+                    }
+                    is BleOperation.Write -> {
+                        val characteristic = findCharacteristic(gatt, operation.characteristicUuid)
+                            ?: return@startGattOperation false
+                        writeCharacteristicCompat(gatt, characteristic, operation.value, token.isRequiredHandshakeStep)
+                    }
+                    is BleOperation.Subscribe -> subscribe(gatt, operation)
+                    is BleOperation.RequestMtu -> false // separately negotiated
+                }
+            }
+        }
 
     @SuppressLint("MissingPermission")
-    override fun initiateRead(identifier: String, characteristicUuid: String): Boolean {
-        val connection = registry.entry(identifier.uppercase()) ?: return false
-        if (!connection.isActive) return false
-        val characteristic = findCharacteristic(connection.gatt, characteristicUuid) ?: return false
-        // The read forces link re-encryption on a fresh reconnect: a long gap
-        // until the read response is the stack encrypting, not the queue
-        Timber.d("Issuing read of %s to the stack", characteristicUuid)
-        return startGattOperation { connection.gatt.readCharacteristic(characteristic) }
-    }
-
-    @SuppressLint("MissingPermission")
-    override fun initiateSubscribe(
-        identifier: String,
-        characteristicUuid: String,
-        enable: Boolean,
-    ): Boolean {
-        val address = identifier.uppercase()
-        val connection = registry.entry(address) ?: return false
-        if (!connection.isActive) return false
-        val characteristic = findCharacteristic(connection.gatt, characteristicUuid) ?: return false
-        val descriptor =
-            characteristic.getDescriptor(UUID.fromString(SonyBluetoothConstants.CCCD_UUID))
-                ?: return false
-
-        if (!startGattOperation { connection.gatt.setCharacteristicNotification(characteristic, enable) }) return false
-
-        val key = "$address:${characteristicUuid.lowercase()}"
-        pendingSubscribeEnable[key] = enable
-        val descriptorValue = if (enable) {
+    private fun subscribe(gatt: BluetoothGatt, operation: BleOperation.Subscribe): Boolean {
+        val characteristic = findCharacteristic(gatt, operation.characteristicUuid) ?: return false
+        val descriptor = characteristic.getDescriptor(UUID.fromString(SonyBluetoothConstants.CCCD_UUID)) ?: return false
+        if (!gatt.setCharacteristicNotification(characteristic, operation.enable)) return false
+        val value = if (operation.enable) {
             BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
         } else {
             BluetoothGattDescriptor.DISABLE_NOTIFICATION_VALUE
         }
-        val started = startGattOperation { writeDescriptorCompat(connection.gatt, descriptor, descriptorValue) }
-        if (!started) pendingSubscribeEnable.remove(key)
-        return started
+        return writeDescriptorCompat(gatt, descriptor, value)
+    }
+
+    override fun retireUnansweredOperation(identifier: String, token: BleOperationToken) {
+        val connection = registry.retireOperation(identifier.uppercase(), token) ?: return
+        Timber.w("Retiring GATT after an unanswered GPS setup operation")
+        closeGatt(connection.gatt)
     }
 
     @SuppressLint("MissingPermission")
-    override fun initiateDiscoverServices(identifier: String): Boolean {
-        val connection = registry.entry(identifier.uppercase()) ?: return false
-        if (!connection.isActive) return false
-        return startGattOperation { connection.gatt.discoverServices() }
+    private fun closeGatt(gatt: BluetoothGatt) {
+        runCatching {
+            try {
+                gatt.disconnect()
+            } finally {
+                gatt.close()
+            }
+        }.onFailure { Timber.w(it) }
+    }
+
+    // Android supplies the GATT and matching attribute but no request ID. The response slot accepts
+    // one callback. A setup timeout must retire that GATT before another same-attribute request.
+    private fun emitAttResponse(
+        gatt: BluetoothGatt,
+        response: BleTransportEvent.AttResponse,
+        onMatched: (mtu: Int) -> Unit = {},
+    ) {
+        val delivered = registry.update(gatt, response.identifier) { entry ->
+            val event = entry.operation?.complete(response) ?: return@update false
+            onMatched(entry.mtu)
+            eventChannel.trySend(event).isSuccess
+        }
+        if (delivered != true) Timber.d("Ignoring stale, duplicate or unmatched ATT response")
     }
 
     private inline fun startGattOperation(start: () -> Boolean): Boolean = try {
@@ -370,13 +355,13 @@ class AndroidBleTransport(
             val address = gatt.device.address.uppercase()
 
             if (newState == BluetoothProfile.STATE_CONNECTED && status == BluetoothGatt.GATT_SUCCESS) {
-                Timber.i("Connected to device with status %d", status)
                 // The event is emitted inside the registry's monitor: it can never land after
                 // the synthetic Disconnected of a retire/reconnect that races this callback.
-                registry.update(gatt, address) {
-                    it.isActive = true
-                    eventChannel.trySend(BleTransportEvent.Connected(address))
-                } ?: return
+                val activated = registry.activate(gatt, address) {
+                    eventChannel.trySend(BleTransportEvent.Connected(address, it.handle))
+                }
+                if (!activated) return
+                Timber.i("Connected to device with status %d", status)
                 // Discovery + handshake are dozens of sequential ATT round trips,
                 // each costing one connection interval (~50ms at the default).
                 // Request the short interval for setup; relaxConnection() drops
@@ -388,7 +373,8 @@ class AndroidBleTransport(
             }
 
             if (newState == BluetoothProfile.STATE_DISCONNECTED || status != BluetoothGatt.GATT_SUCCESS) {
-                registry.update(gatt, address) {
+                val retired = registry.update(gatt, address) {
+                    val retired = if (it.hasUnansweredSetup) registry.retire(address) else null
                     it.isActive = false
                     it.mtu = 23
                     it.disconnectedReported = true
@@ -398,7 +384,9 @@ class AndroidBleTransport(
                         Timber.e("An error happened: $status")
                     }
                     eventChannel.trySend(BleTransportEvent.Disconnected(address, status))
+                    retired
                 }
+                retired?.let { closeGatt(it.gatt) }
                 return
             }
 
@@ -423,14 +411,12 @@ class AndroidBleTransport(
 
         override fun onServicesDiscovered(gatt: BluetoothGatt, status: Int) {
             Timber.i("Services discovered for ${gatt.device.address} with status $status")
-            registry.update(gatt, gatt.device.address.uppercase()) {
-                eventChannel.trySend(
-                    BleTransportEvent.ServicesDiscovered(
-                        gatt.device.address.uppercase(),
-                        status == BluetoothGatt.GATT_SUCCESS,
-                    )
-                )
-            }
+            emitAttResponse(
+                gatt,
+                BleTransportEvent.ServicesDiscovered(
+                    gatt.device.address.uppercase(), status == BluetoothGatt.GATT_SUCCESS,
+                ),
+            )
         }
 
         override fun onCharacteristicWrite(
@@ -439,15 +425,10 @@ class AndroidBleTransport(
             status: Int,
         ) {
             val uuid = characteristic?.uuid?.toString() ?: return
-            registry.update(gatt, gatt.device.address.uppercase()) {
-                eventChannel.trySend(
-                    BleTransportEvent.CharacteristicWritten(
-                        gatt.device.address.uppercase(),
-                        uuid,
-                        statusOf(status),
-                    )
-                )
-            }
+            emitAttResponse(
+                gatt,
+                BleTransportEvent.CharacteristicWritten(gatt.device.address.uppercase(), uuid, statusOf(status)),
+            )
         }
 
         @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
@@ -500,19 +481,14 @@ class AndroidBleTransport(
             val address = gatt.device.address.uppercase()
             val characteristicUuid = descriptor.characteristic.uuid.toString()
             Timber.d("Descriptor write completed for ${gatt.device.address} with status $status")
-            registry.update(gatt, address) {
-                val enabled =
-                    pendingSubscribeEnable.remove("$address:${characteristicUuid.lowercase()}")
-                        ?: true
-                eventChannel.trySend(
-                    BleTransportEvent.SubscriptionChanged(
-                        address,
-                        characteristicUuid,
-                        enabled,
-                        statusOf(status),
-                    )
-                )
+            if (descriptor.uuid.toString() != SonyBluetoothConstants.CCCD_UUID) return
+            val delivered = registry.update(gatt, address) { entry ->
+                val subscription = entry.operation?.request as? BleOperation.Subscribe ?: return@update false
+                val response = BleTransportEvent.SubscriptionChanged(address, characteristicUuid, subscription.enable, statusOf(status))
+                val event = entry.operation?.complete(response) ?: return@update false
+                eventChannel.trySend(event).isSuccess
             }
+            if (delivered != true) Timber.d("Ignoring stale, duplicate or unmatched ATT subscription response")
         }
 
         private fun emitCharacteristicRead(
@@ -522,21 +498,17 @@ class AndroidBleTransport(
             status: Int,
         ) {
             Timber.d("Read response for %s with status %d", characteristic.uuid, status)
-            registry.update(gatt, gatt.device.address.uppercase()) {
+            val address = gatt.device.address.uppercase()
+            emitAttResponse(
+                gatt,
+                BleTransportEvent.CharacteristicRead(address, characteristic.uuid.toString(), value, statusOf(status)),
+            ) { mtu ->
                 if (status != BluetoothGatt.GATT_SUCCESS) {
                     Timber.w(
-                        "BLE read failed: characteristic=%s status=%d mtu=%d", characteristic.uuid,
-                        status, it.mtu
+                        "BLE read failed: characteristic=%s status=%d mtu=%d",
+                        characteristic.uuid, status, mtu,
                     )
                 }
-                eventChannel.trySend(
-                    BleTransportEvent.CharacteristicRead(
-                        gatt.device.address.uppercase(),
-                        characteristic.uuid.toString(),
-                        value,
-                        statusOf(status),
-                    )
-                )
             }
         }
     }
@@ -568,17 +540,17 @@ class AndroidBleTransport(
         gatt: BluetoothGatt,
         characteristic: BluetoothGattCharacteristic,
         value: ByteArray,
-        writeType: Int = BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT,
+        requiredSetup: Boolean,
     ): Boolean {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            val result = gatt.writeCharacteristic(characteristic, value, writeType)
+            val result = gatt.writeCharacteristic(characteristic, value, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT)
             // The link can drop after the active check but before Android accepts the write.
             if (result == ERROR_DEVICE_NOT_CONNECTED) {
                 Timber.d("Characteristic write not initiated because device disconnected")
                 return false
             }
-            // 201 == device busy (spams the log), cause unknown yet
-            if (result != 0 && result != 201) {
+            // A busy setup write was refused before ATT and has no callback to wait for.
+            if (result != 0 && (requiredSetup || result != ERROR_GATT_WRITE_REQUEST_BUSY)) {
                 Timber.e("Writing characteristic failed. Result: $result")
                 false
             } else {

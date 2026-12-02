@@ -12,7 +12,8 @@ import com.sasch.cameragps.sharednew.bluetooth.location.LocationSource
 import com.sasch.cameragps.sharednew.bluetooth.status.TimeSyncOutcome
 import com.sasch.cameragps.sharednew.bluetooth.transport.BleOperation
 import com.sasch.cameragps.sharednew.bluetooth.transport.BleOperationStatus
-import com.sasch.cameragps.sharednew.bluetooth.transport.BlePeripheralTransport
+import com.sasch.cameragps.sharednew.bluetooth.transport.BleOperationToken
+import com.sasch.cameragps.sharednew.bluetooth.transport.TestBleTransport
 import com.sasch.cameragps.sharednew.bluetooth.transport.BleTransportEvent
 import com.sasch.cameragps.sharednew.database.devices.CameraDevice
 import com.sasch.cameragps.sharednew.database.devices.CameraDeviceDAO
@@ -286,11 +287,24 @@ class CameraLocationLinkingTest {
         f.connect("A")
         runCurrent()
         assertEquals(BleSessionPhase.Error, f.session("A").phase)
+        val rejected = f.transport.started("A")
+        val response = BleTransportEvent.CharacteristicWritten(
+            "A", Sony.CHARACTERISTIC_ENABLE_LOCK_GPS_COMMAND, BleOperationStatus.Success,
+        )
 
         // The user taps Connect on the already-connected Error handle: discovery and handshake rerun.
         f.transport.gpsLockWriteStatus = BleOperationStatus.Success
+        f.transport.holdGpsLockWrites = true
         f.transport.operations.clear()
         f.orchestrator.retryDiscoveryAndHandshake("a")
+        runCurrent()
+        val current = f.transport.started("A")
+        f.transport.emit(rejected.answer(response))
+        runCurrent()
+        assertEquals(BleSessionPhase.LockingGps, f.session("A").phase)
+        assertEquals(1L, f.session("A").connectionGeneration)
+        assertTrue(f.transport.retired.isEmpty())
+        f.transport.emit(current.answer(response))
         runCurrent()
 
         assertTrue(f.session("A").isLocationReady)
@@ -1171,16 +1185,151 @@ class CameraLocationLinkingTest {
         }
     }
 
+    @Test
+    fun unansweredRequiredStepReachesExactlyOneTimeout() = runTest {
+        val steps = mapOf(
+            Sony.CHARACTERISTIC_READ_UUID to BleSessionPhase.ReadingConfig,
+            Sony.CHARACTERISTIC_ENABLE_UNLOCK_GPS_COMMAND to BleSessionPhase.EnablingGps,
+            Sony.CHARACTERISTIC_ENABLE_LOCK_GPS_COMMAND to BleSessionPhase.LockingGps,
+        )
+        for ((uuid, phase) in steps) {
+            val f = Fixture(backgroundScope)
+            val phases = mutableListOf<BleSessionPhase?>()
+            val collector = backgroundScope.launch {
+                f.orchestrator.sessions.collect { sessions -> phases += sessions["A"]?.phase }
+            }
+            f.transport.heldSetup = "A" to uuid
+            f.connect("A")
+            runCurrent()
+            assertEquals(phase, f.session("A").phase)
+            f.connect("B")
+            runCurrent()
+            f.fix()
+            runCurrent()
+
+            advanceTimeBy(15_001)
+            runCurrent()
+            assertEquals(BleSessionPhase.Error, f.session("A").phase)
+            val failure = BleFailure(BleFailureReason.Timeout, BleFailureStage.Handshake)
+            assertEquals(failure, f.session("A").failure)
+            assertEquals(failure, f.orchestrator.liveStatus.statusOf("A")?.lastFailure)
+            assertEquals(listOf("A"), f.transport.retired)
+            assertFalse(f.transport.isConnected("A"))
+            assertTrue(f.dao.isDeviceEnabled("A"))
+            assertTrue(f.dao.enableWrites.isEmpty())
+
+            val aOperations = f.transport.operations.count { it.first == "A" }
+            val bWrites = f.transport.locationWrites().size
+            f.orchestrator.retryDiscoveryAndHandshake("A")
+            advanceTimeBy(104_999)
+            runCurrent()
+            assertEquals(aOperations, f.transport.operations.count { it.first == "A" })
+            assertEquals(1, phases.count { it == BleSessionPhase.Error })
+            assertEquals(1, f.summaries.count { "end=error" in it && "reason=Timeout" in it })
+            assertTrue(f.session("B").isLocationReady)
+            f.fix()
+            runCurrent()
+            assertTrue(f.transport.locationWrites().size > bWrites)
+            assertTrue(f.transport.locationWrites().all { it.first == "B" })
+            collector.cancel()
+            f.orchestrator.shutdownAll()
+        }
+    }
+
+    @Test
+    fun delayedLockAnswerFromFirstConnectionCannotReadyTheSecond() = runTest {
+        val lock = Sony.CHARACTERISTIC_ENABLE_LOCK_GPS_COMMAND
+        val unlock = Sony.CHARACTERISTIC_ENABLE_UNLOCK_GPS_COMMAND
+        for (oldUuid in listOf(lock, unlock)) {
+            for (deliveries in 0..2) {
+                val f = Fixture(backgroundScope)
+                f.startWithHeldLock()
+                runCurrent()
+                val old = f.transport.started("A")
+                advanceTimeBy(15_001)
+                runCurrent()
+                assertFalse(f.transport.isConnected("A"))
+
+                f.transport.holdGpsLockWrites = false
+                f.connect("B")
+                runCurrent()
+                f.startWithHeldLock()
+                runCurrent()
+                val current = f.transport.started("A")
+                assertNotEquals(old.token, current.token)
+                assertEquals(2L, f.session("A").connectionGeneration)
+                assertEquals(BleSessionPhase.LockingGps, f.session("A").phase)
+                repeat(deliveries) {
+                    f.transport.emit(old.answer(BleTransportEvent.CharacteristicWritten("A", oldUuid, BleOperationStatus.Success)))
+                    runCurrent()
+                    assertEquals(BleSessionPhase.LockingGps, f.session("A").phase)
+                }
+                f.transport.emit(current.answer(BleTransportEvent.CharacteristicWritten("A", unlock, BleOperationStatus.Success)))
+                runCurrent()
+                assertEquals(BleSessionPhase.LockingGps, f.session("A").phase)
+                f.fix()
+                runCurrent()
+                assertTrue(f.transport.locationWrites().any { it.first == "B" })
+                assertTrue(f.transport.locationWrites().none { it.first == "A" })
+
+                val answer = current.answer(BleTransportEvent.CharacteristicWritten("A", lock, BleOperationStatus.Success))
+                f.transport.emit(answer)
+                runCurrent()
+                f.transport.emit(answer)
+                runCurrent()
+                assertTrue(f.session("A").isLocationReady)
+                assertNull(f.session("A").failure)
+                assertEquals(2, f.summaries.count { "end=ready" in it })
+                assertEquals(1, f.summaries.count { "end=error" in it })
+                f.orchestrator.shutdownAll()
+            }
+        }
+    }
+
+    @Test
+    fun requiredStepRefusedBeforeAttEndsImmediatelyAndCanRetry() = runTest {
+        for (uuid in listOf(
+            Sony.CHARACTERISTIC_READ_UUID,
+            Sony.CHARACTERISTIC_ENABLE_UNLOCK_GPS_COMMAND,
+            Sony.CHARACTERISTIC_ENABLE_LOCK_GPS_COMMAND,
+        )) {
+            val f = Fixture(backgroundScope)
+            f.transport.refusedSetup = uuid
+            f.connect("A")
+            runCurrent()
+
+            assertEquals(BleSessionPhase.Error, f.session("A").phase)
+            assertEquals(BleFailure(BleFailureReason.GattFailure, BleFailureStage.Handshake), f.session("A").failure)
+            assertTrue(f.transport.isConnected("A"))
+            assertTrue(f.transport.retired.isEmpty())
+            assertTrue("/notInitiated" in f.summaries.single())
+
+            f.transport.refusedSetup = null
+            f.orchestrator.retryDiscoveryAndHandshake("A")
+            runCurrent()
+            assertTrue(f.session("A").isLocationReady)
+            assertEquals(1L, f.session("A").connectionGeneration)
+            f.orchestrator.shutdownAll()
+        }
+    }
+
     private class Fixture(scope: CoroutineScope, pairingPolicy: PairingRetryPolicy = PairingRetryPolicy()) {
         val source = FakeSource()
         val transport = FakeTransport()
         val dao = FakeDao()
+        val summaries = mutableListOf<String>()
         val orchestrator =
-            CameraSessionOrchestrator(transport, source, dao, scope, pairingPolicy).also { it.start() }
+            CameraSessionOrchestrator(transport, source, dao, scope, pairingPolicy, attemptSink = summaries::add)
+                .also { it.start() }
 
         fun connect(id: String) {
             transport.connected.add(id)
             transport.emit(BleTransportEvent.Connected(id))
+        }
+
+        fun startWithHeldLock() {
+            transport.holdGpsLockWrites = true
+            connect("A")
         }
 
         fun session(id: String) = orchestrator.registry.get(id)!!
@@ -1220,11 +1369,18 @@ class CameraLocationLinkingTest {
         override fun hasPreciseAuthorization() = true
     }
 
-    private class FakeTransport : BlePeripheralTransport {
+    private class FakeTransport : TestBleTransport() {
         val channel = Channel<BleTransportEvent>(Channel.UNLIMITED)
         override val events = channel.receiveAsFlow()
         val connected = mutableSetOf<String>()
         val operations = mutableListOf<Pair<String, BleOperation>>()
+        var heldSetup: Pair<String, String>? = null
+        var refusedSetup: String? = null
+        val retired = mutableListOf<String>()
+
+        override fun retireUnansweredOperation(identifier: String, token: BleOperationToken) {
+            if (started(identifier).token === token && connected.remove(identifier)) retired += identifier
+        }
         var hasLocationStatus = true
         var hasCameraStatus = false
         var hasTimeResult = false
@@ -1263,7 +1419,7 @@ class CameraLocationLinkingTest {
             return true
         }
         fun emit(event: BleTransportEvent) {
-            channel.trySend(event)
+            channel.trySend(correlate(event))
         }
 
         fun locationWrites() = operations.filter { (_, op) ->
@@ -1296,6 +1452,8 @@ class CameraLocationLinkingTest {
 
         override fun initiateRead(identifier: String, characteristicUuid: String): Boolean {
             operations += identifier to BleOperation.Read(characteristicUuid)
+            if (characteristicUuid == refusedSetup) return false
+            if (heldSetup == identifier to characteristicUuid) return true
             val credential = when (characteristicUuid) {
                 Sony.WIFI_SSID_UUID -> "DIRECT-camera"
                 Sony.WIFI_PASSWORD_UUID -> "password"
@@ -1353,6 +1511,8 @@ class CameraLocationLinkingTest {
             value: ByteArray
         ): Boolean {
             operations += identifier to BleOperation.Write(characteristicUuid, value)
+            if (characteristicUuid == refusedSetup) return false
+            if (heldSetup == identifier to characteristicUuid) return true
             if (characteristicUuid == Sony.TIME_SYNC_CHARACTERISTIC_UUID) {
                 timeResult?.let { emit(BleTransportEvent.CharacteristicChanged(identifier, Sony.INITIAL_SETTING_RESULT_UUID, it)) }
                 if (rejectTimeWrite) return false
@@ -1431,13 +1591,16 @@ class CameraLocationLinkingTest {
 
     private class FakeDao : CameraDeviceDAO {
         var remoteEnabled = false
+        val enableWrites = mutableListOf<Pair<String, Boolean>>()
         override suspend fun getAllCameraDevices() = emptyList<CameraDevice>()
         override fun observeAllDevices() = flowOf(emptyList<CameraDevice>())
         override suspend fun insertDevice(device: CameraDevice) = Unit
         override suspend fun setDeviceName(deviceId: String, name: String, isCustom: Boolean) = Unit
         override suspend fun getDeviceName(address: String): String? = null
         override suspend fun deleteDevice(device: CameraDevice) = Unit
-        override suspend fun setDeviceEnabled(deviceId: String, enabled: Boolean) = Unit
+        override suspend fun setDeviceEnabled(deviceId: String, enabled: Boolean) {
+            enableWrites += deviceId to enabled
+        }
         override suspend fun enablePlaceholder(deviceId: String, placeholderName: String) = 0
         override suspend fun isDeviceAlwaysOnEnabled(address: String) = false
         override suspend fun setAlwaysOnEnabled(deviceId: String, enabled: Boolean) = Unit

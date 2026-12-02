@@ -10,7 +10,7 @@ import com.sasch.cameragps.sharednew.bluetooth.status.TimeSyncOutcome
 import com.sasch.cameragps.sharednew.bluetooth.transport.BleOperation
 import com.sasch.cameragps.sharednew.bluetooth.transport.BleOperationQueue
 import com.sasch.cameragps.sharednew.bluetooth.transport.BleOperationStatus
-import com.sasch.cameragps.sharednew.bluetooth.transport.BlePeripheralTransport
+import com.sasch.cameragps.sharednew.bluetooth.transport.TestBleTransport
 import com.sasch.cameragps.sharednew.bluetooth.transport.BleTransportEvent
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -536,7 +536,7 @@ class CameraTimeSyncControllerTest {
         )
     }
 
-    private class Transport : BlePeripheralTransport {
+    private class Transport : TestBleTransport() {
         private val channel = Channel<BleTransportEvent>(Channel.UNLIMITED)
         override val events = channel.receiveAsFlow()
         val characteristics = mutableSetOf(
@@ -552,7 +552,7 @@ class CameraTimeSyncControllerTest {
         var holdWrite = false
         var earlyResult: ByteArray? = null
         fun emit(event: BleTransportEvent) {
-            channel.trySend(event)
+            channel.trySend(correlate(event))
         }
 
         fun writes() = operations.map { it.second }.filterIsInstance<BleOperation.Write>()

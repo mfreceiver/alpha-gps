@@ -1,5 +1,10 @@
 package com.saschl.cameragps.service.transport
 
+import com.sasch.cameragps.sharednew.bluetooth.transport.BleConnectionHandle
+import com.sasch.cameragps.sharednew.bluetooth.transport.BleOperation
+import com.sasch.cameragps.sharednew.bluetooth.transport.BleOperationToken
+import com.sasch.cameragps.sharednew.bluetooth.transport.BleTransportEvent
+import com.sasch.cameragps.sharednew.bluetooth.transport.answers
 import java.util.Collections
 import java.util.WeakHashMap
 
@@ -24,8 +29,26 @@ import java.util.WeakHashMap
  */
 internal class GattConnectionRegistry<G : Any> {
 
+    class Operation(request: BleOperation, val token: BleOperationToken) {
+        var request: BleOperation? = request
+            private set
+        val answered: Boolean get() = request == null
+
+        fun complete(answer: BleTransportEvent.AttResponse): BleTransportEvent.OperationCompleted? {
+            val expected = request ?: return null
+            if (!answer.answers(expected)) return null
+            request = null
+            return BleTransportEvent.OperationCompleted(answer, token)
+        }
+    }
+
     /** One address's current handle plus the mutable per-link state callbacks own. */
     class Entry<T : Any>(val gatt: T) {
+        val handle = BleConnectionHandle()
+        var operation: Operation? = null
+        val hasUnansweredSetup: Boolean
+            get() = operation?.let { !it.answered && it.token.isRequiredHandshakeStep } == true
+
         var isActive = false
         var mtu = 23
 
@@ -79,6 +102,41 @@ internal class GattConnectionRegistry<G : Any> {
      */
     fun retire(address: String): Entry<G>? = synchronized(lock) {
         connections.remove(address)?.also { retiredGatts.add(it.gatt) }
+    }
+
+    /** Emit a new connection only when this handle actually transitions from inactive to active. */
+    fun activate(gatt: G, address: String, onActive: (Entry<G>) -> Unit): Boolean =
+        update(gatt, address) {
+            if (it.isActive) return@update false
+            it.isActive = true
+            onActive(it)
+            true
+        } == true
+
+    /** Retire only the handle that accepted this operation, even if its answer is already queued. */
+    fun retireOperation(address: String, token: BleOperationToken): Entry<G>? = synchronized(lock) {
+        if (connections[address]?.operation?.token !== token) return null
+        retire(address)
+    }
+
+    /** Claim the response slot before calling Android, and release it if the stack refuses. */
+    fun startOperation(
+        address: String,
+        operation: BleOperation,
+        token: BleOperationToken,
+        start: (G) -> Boolean,
+    ): Boolean = synchronized(lock) {
+        val entry = connections[address] ?: return false
+        if (!entry.isActive || entry.hasUnansweredSetup) return false
+        val responseSlot = Operation(operation, token)
+        entry.operation = responseSlot
+        var started = false
+        try {
+            started = start(entry.gatt)
+            started
+        } finally {
+            if (!started && entry.operation === responseSlot) entry.operation = null
+        }
     }
 
     /** Retires every handle (service teardown); the caller closes the returned GATTs. */
