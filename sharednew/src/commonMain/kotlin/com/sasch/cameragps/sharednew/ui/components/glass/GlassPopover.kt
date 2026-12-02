@@ -1,7 +1,5 @@
 package com.sasch.cameragps.sharednew.ui.components.glass
 
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,9 +23,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -35,7 +33,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
@@ -81,7 +78,18 @@ fun popoverPosition(
     placement: PopoverPlacement,
     gap: Int,
     margin: Int,
-): IntOffset {
+): IntOffset = resolvePopoverPosition(anchor, popup, container, placement, gap, margin).offset
+
+private data class ResolvedPopoverPosition(val offset: IntOffset, val shiftDirection: Float)
+
+private fun resolvePopoverPosition(
+    anchor: IntRect,
+    popup: IntSize,
+    container: IntSize,
+    placement: PopoverPlacement,
+    gap: Int,
+    margin: Int,
+): ResolvedPopoverPosition {
     val endAligned = placement == PopoverPlacement.BelowEnd || placement == PopoverPlacement.AboveEnd
     val rawX = if (endAligned) anchor.right - popup.width else anchor.left
     val maxX = container.width - margin - popup.width
@@ -92,15 +100,11 @@ fun popoverPosition(
     val fitsBelow = below + popup.height <= container.height - margin
     val fitsAbove = above >= margin
     val preferBelow = placement == PopoverPlacement.BelowEnd || placement == PopoverPlacement.BelowStart
-    val rawY = when {
-        preferBelow && (fitsBelow || !fitsAbove) -> below
-        preferBelow -> above
-        fitsAbove || !fitsBelow -> above
-        else -> below
-    }
+    val belowAnchor = if (preferBelow) fitsBelow || !fitsAbove else fitsBelow && !fitsAbove
+    val rawY = if (belowAnchor) below else above
     val maxY = container.height - margin - popup.height
     val y = if (maxY < margin) margin else rawY.coerceIn(margin, maxY)
-    return IntOffset(x, y)
+    return ResolvedPopoverPosition(IntOffset(x, y), if (belowAnchor) -1f else 1f)
 }
 
 /**
@@ -131,16 +135,17 @@ fun Modifier.glassAnchor(state: GlassAnchorState): Modifier =
  * when the overlay layer does not start at the window origin.
  */
 @Composable
-internal fun AnchoredBox(
+private fun AnchoredBox(
     anchor: Rect?,
     placement: PopoverPlacement,
     gap: Dp,
     margin: Dp,
-    content: @Composable () -> Unit,
+    content: @Composable (direction: () -> Float) -> Unit,
 ) {
     var origin by remember { mutableStateOf(Offset.Zero) }
+    val direction = remember { mutableFloatStateOf(0f) }
     Layout(
-        content = content,
+        content = { content { direction.floatValue } },
         modifier = Modifier.fillMaxSize().onGloballyPositioned { origin = it.positionInRoot() },
     ) { measurables, constraints ->
         val loose = constraints.copy(minWidth = 0, minHeight = 0)
@@ -154,7 +159,7 @@ internal fun AnchoredBox(
                 (a.right - origin.x).roundToInt(),
                 (a.bottom - origin.y).roundToInt(),
             )
-            val pos = popoverPosition(
+            val pos = resolvePopoverPosition(
                 anchor = local,
                 popup = IntSize(placeable.width, placeable.height),
                 container = IntSize(constraints.maxWidth, constraints.maxHeight),
@@ -162,7 +167,8 @@ internal fun AnchoredBox(
                 gap = gap.roundToPx(),
                 margin = margin.roundToPx(),
             )
-            placeable.place(pos)
+            direction.floatValue = pos.shiftDirection
+            placeable.place(pos.offset)
         }
     }
 }
@@ -174,7 +180,7 @@ internal fun AnchoredBox(
 /**
  * Anchored G3 glass popover (N6) — drawn **in-page** through the [GlassBackground] overlay host
  * (never a platform `Popup`). Tap outside or system back calls [onDismissRequest]. Opens with a
- * short fade + offset. Without a [GlassBackground] above it, it renders nothing.
+ * short anchored slide. Without a [GlassBackground] above it, it renders nothing.
  *
  * Focus (like the platform `Popup(focusable = true)` it replaces): on open keyboard focus moves onto
  * the panel and the layers below (page, lower overlays) cannot take it back; on close it returns to
@@ -199,7 +205,8 @@ fun GlassPopover(
 ) {
     val host = LocalGlassOverlayHost.current ?: return
     if (!expanded) return
-    GlassOverlay(host, returnFocus = anchor.focusHandle) {
+    GlassOverlay(host, returnFocus = anchor.focusHandle) { entry ->
+        val onDismissRequest = host.guardAction(entry, onDismissRequest)
         NavigationBackHandler(
             state = rememberNavigationEventState(NavigationEventInfo.None),
             isBackEnabled = true,
@@ -208,31 +215,25 @@ fun GlassPopover(
         Box(
             Modifier.fillMaxSize().pointerInput(onDismissRequest) { detectTapGestures { onDismissRequest() } },
         ) {
-            AnchoredBox(anchor.bounds, placement, gap = 4.dp, margin = 8.dp) {
-                val enter = remember { Animatable(0f) }
-                LaunchedEffect(Unit) { enter.animateTo(1f, tween(160)) }
-                val up = placement == PopoverPlacement.AboveEnd || placement == PopoverPlacement.AboveStart
+            AnchoredBox(anchor.bounds, placement, gap = 4.dp, margin = 8.dp) { direction ->
                 val panelFocus = rememberModalPanelFocus()
-                GlassSurface(
-                    modifier = modifier
-                        .widthIn(min = 180.dp, max = 320.dp)
-                        .graphicsLayer {
-                            alpha = enter.value
-                            translationY = (1f - enter.value) * (if (up) 8.dp else (-8).dp).toPx()
-                        }
-                        .pointerInput(Unit) { detectTapGestures { } }
-                        .semantics {
-                            isTraversalGroup = true
-                            if (paneTitle != null) this.paneTitle = paneTitle
-                        }
-                        .modalPanelFocus(panelFocus),
-                    level = GlassLevel.Modal,
-                    shape = AlphaShapes.popover,
-                ) {
-                    Column(
-                        Modifier.heightIn(max = 420.dp).overlayFocusLevel().verticalScroll(rememberScrollState()).padding(vertical = 8.dp),
-                        content = content,
-                    )
+                OverlayPanel(entry, AlphaShapes.popover, modifier.widthIn(min = 180.dp, max = 320.dp), direction) { motion ->
+                    GlassSurface(
+                        modifier = motion
+                            .pointerInput(Unit) { detectTapGestures { } }
+                            .semantics {
+                                isTraversalGroup = true
+                                if (paneTitle != null) this.paneTitle = paneTitle
+                            }
+                            .modalPanelFocus(panelFocus),
+                        level = GlassLevel.Modal,
+                        shape = AlphaShapes.popover,
+                    ) {
+                        Column(
+                            Modifier.heightIn(max = 420.dp).overlayFocusLevel().verticalScroll(rememberScrollState()).padding(vertical = 8.dp),
+                            content = content,
+                        )
+                    }
                 }
             }
         }
@@ -277,7 +278,9 @@ private fun GlassMenuRow(item: GlassMenuItem, dismiss: () -> Unit) {
         item.destructive -> colors.danger
         else -> colors.textPrimary
     }
-    val onClick = {
+    val host = LocalGlassOverlayHost.current ?: return
+    val entry = LocalGlassOverlayEntry.current ?: return
+    val onClick = host.guardAction(entry) {
         item.onClick()
         dismiss()
     }
@@ -325,16 +328,18 @@ private fun GlassMenuRow(item: GlassMenuItem, dismiss: () -> Unit) {
 @Composable
 internal fun GlassTooltip(text: String, anchor: GlassAnchorState) {
     val host = LocalGlassOverlayHost.current ?: return
-    GlassOverlay(host, modal = false) {
-        AnchoredBox(anchor.bounds, PopoverPlacement.AboveEnd, gap = 6.dp, margin = 8.dp) {
-            GlassSurface(
-                modifier = Modifier.widthIn(max = 260.dp),
-                level = GlassLevel.Modal,
-                shape = AlphaShapes.capsule,
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-            ) {
-                // The button's contentDescription already speaks this text; keep TalkBack quiet.
-                Text(text, style = AlphaType.Caption, color = AlphaTheme.colors.textPrimary, modifier = Modifier.clearAndSetSemantics { })
+    GlassOverlay(host, modal = false) { entry ->
+        AnchoredBox(anchor.bounds, PopoverPlacement.AboveEnd, gap = 6.dp, margin = 8.dp) { direction ->
+            OverlayPanel(entry, AlphaShapes.capsule, Modifier.widthIn(max = 260.dp), direction) { motion ->
+                GlassSurface(
+                    modifier = motion,
+                    level = GlassLevel.Modal,
+                    shape = AlphaShapes.capsule,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                ) {
+                    // The button's contentDescription already speaks this text; keep TalkBack quiet.
+                    Text(text, style = AlphaType.Caption, color = AlphaTheme.colors.textPrimary, modifier = Modifier.clearAndSetSemantics { })
+                }
             }
         }
     }

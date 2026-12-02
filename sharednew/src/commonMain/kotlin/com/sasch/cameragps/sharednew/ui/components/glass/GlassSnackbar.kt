@@ -1,13 +1,12 @@
 package com.sasch.cameragps.sharednew.ui.components.glass
 
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.fadeIn
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
-import androidx.compose.animation.core.updateTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
@@ -18,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.Text
@@ -31,18 +31,21 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import com.sasch.cameragps.sharednew.ui.components.motion.LocalMotionPolicy
 import com.sasch.cameragps.sharednew.ui.theme.AlphaShapes
 import com.sasch.cameragps.sharednew.ui.theme.AlphaTheme
 import com.sasch.cameragps.sharednew.ui.theme.AlphaType
 import com.sasch.cameragps.sharednew.ui.theme.GlassLevel
+import com.sasch.cameragps.sharednew.ui.theme.MotionTokens
+import com.sasch.cameragps.sharednew.ui.theme.MotionTokens.Pace
 import kotlinx.coroutines.delay
 
 /** How long a snackbar stays up. */
@@ -167,31 +170,43 @@ fun GlassSnackbarHost(state: GlassSnackbarHostState, modifier: Modifier = Modifi
         delay(timeout)
         state.dismiss(active)
     }
-    val transition = updateTransition(data, label = "snackbar")
-    if (data == null && transition.currentState == null && !transition.isRunning) return
-    val slide = with(LocalDensity.current) { 16.dp.roundToPx() }
-    GlassOverlay(host, modal = false) {
+    val active = data ?: return
+    val slide = with(LocalDensity.current) { MotionTokens.AnchorShift.roundToPx() }
+    val animate = LocalMotionPolicy.current.animate
+    GlassOverlay(host, modal = false) { entry ->
         Box(
             Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.navigationBars).padding(16.dp),
             contentAlignment = Alignment.BottomCenter,
         ) {
-            transition.AnimatedContent(
-                contentAlignment = Alignment.BottomCenter,
-                transitionSpec = {
-                    ((fadeIn(tween(200)) + slideInVertically(tween(200)) { slide }) togetherWith
-                            (fadeOut(tween(150)) + slideOutVertically(tween(150)) { slide })).using(null)
-                },
-                contentKey = { it?.id },
-            ) { item ->
-                if (item != null) {
-                    val current = item.id == data?.id
-                    GlassSnackbar(
-                        item,
-                        onAction = if (current) { { state.performAction(item) } } else null,
-                        modifier = if (current) modifier
-                        else modifier.clearAndSetSemantics { hideFromAccessibility() },
-                        announce = current,
-                    )
+            OverlayPanel(
+                entry, AlphaShapes.row, modifier.widthIn(max = 560.dp).fillMaxWidth(),
+            ) { motion ->
+                AnimatedContent(
+                    targetState = active,
+                    modifier = motion,
+                    contentAlignment = Alignment.BottomCenter,
+                    transitionSpec = {
+                        if (animate) {
+                            val enter = slideInVertically(MotionTokens.spec(Pace.Medium)) { slide }
+                            val exit = fadeOut(MotionTokens.spec(Pace.Short, MotionTokens.Leaving)) +
+                                slideOutVertically(MotionTokens.spec(Pace.Short, MotionTokens.Leaving)) { slide }
+                            (enter togetherWith exit).using(null)
+                        } else {
+                            (EnterTransition.None togetherWith ExitTransition.None).using(null)
+                        }
+                    },
+                    contentKey = { it.id },
+                ) { item ->
+                    var measured by remember { mutableStateOf(IntSize.Zero) }
+                    if (item.id == state.current?.id) {
+                        GlassSnackbar(item, Modifier.onSizeChanged { measured = it }) {
+                            state.performAction(item)
+                        }
+                    } else if (animate && measured != IntSize.Zero) {
+                        val density = LocalDensity.current
+                        val (width, height) = with(density) { measured.width.toDp() to measured.height.toDp() }
+                        Box(Modifier.size(width, height).glass(GlassLevel.Modal, AlphaShapes.row))
+                    }
                 }
             }
         }
@@ -201,13 +216,12 @@ fun GlassSnackbarHost(state: GlassSnackbarHostState, modifier: Modifier = Modifi
 @Composable
 private fun GlassSnackbar(
     data: GlassSnackbarData,
-    onAction: (() -> Unit)?,
     modifier: Modifier,
-    announce: Boolean,
+    onAction: () -> Unit,
 ) {
     val colors = AlphaTheme.colors
     GlassSurface(
-        modifier = modifier.widthIn(max = 560.dp).fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         level = GlassLevel.Modal,
         shape = AlphaShapes.row,
         contentPadding = PaddingValues(start = 20.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
@@ -222,7 +236,7 @@ private fun GlassSnackbar(
                 style = AlphaType.Body,
                 color = colors.textPrimary,
                 modifier = Modifier.weight(1f).padding(vertical = 10.dp)
-                    .then(if (announce) Modifier.semantics { liveRegion = LiveRegionMode.Polite } else Modifier),
+                    .semantics { liveRegion = LiveRegionMode.Polite },
             )
             if (data.actionLabel != null) {
                 CapsuleButton(

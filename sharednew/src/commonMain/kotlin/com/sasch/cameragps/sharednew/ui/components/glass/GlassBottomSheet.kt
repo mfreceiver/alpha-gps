@@ -1,7 +1,5 @@
 package com.sasch.cameragps.sharednew.ui.components.glass
 
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -22,18 +20,9 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.dismiss
 import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.paneTitle
@@ -47,7 +36,6 @@ import cameragps.sharednew.generated.resources.m0_dialog_close
 import com.sasch.cameragps.sharednew.ui.theme.AlphaShapes
 import com.sasch.cameragps.sharednew.ui.theme.AlphaTheme
 import com.sasch.cameragps.sharednew.ui.theme.GlassLevel
-import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 
 /** Velocity (px/s) of a downward fling that dismisses a [GlassBottomSheet] regardless of distance. */
@@ -76,83 +64,69 @@ fun GlassBottomSheet(
 ) {
     val host = LocalGlassOverlayHost.current ?: return
     if (!visible) return
-    GlassOverlay(host) {
+    GlassOverlay(host, tall = true, scrim = AlphaTheme.colors.scrim) { entry ->
+        val onDismissRequest = host.guardAction(entry, onDismissRequest)
         NavigationBackHandler(
             state = rememberNavigationEventState(NavigationEventInfo.None),
             isBackEnabled = true,
             onBackCompleted = onDismissRequest,
         )
         val colors = AlphaTheme.colors
-        val scope = rememberCoroutineScope()
-        val enter = remember { Animatable(0f) }
-        LaunchedEffect(Unit) { enter.animateTo(1f, tween(240)) }
-        val drag = remember { Animatable(0f) }
-        var sheetHeight by remember { mutableIntStateOf(0) }
-        var dismissing by remember { mutableStateOf(false) }
         val closeLabel = stringResource(Res.string.m0_dialog_close)
-        // Keyboard focus enters the sheet (and returns to the layer below when it closes).
         val panelFocus = rememberModalPanelFocus()
         Box(
-            Modifier
-                .fillMaxSize()
-                .graphicsLayer { alpha = enter.value }
-                .background(colors.scrim)
-                .pointerInput(onDismissRequest) { detectTapGestures { onDismissRequest() } },
+            Modifier.fillMaxSize().pointerInput(onDismissRequest) { detectTapGestures { onDismissRequest() } },
             contentAlignment = Alignment.BottomCenter,
         ) {
-            GlassSurface(
-                modifier = modifier
-                    .widthIn(max = 640.dp)
-                    .fillMaxWidth()
-                    .onSizeChanged { sheetHeight = it.height }
-                    .graphicsLayer {
-                        translationY = drag.value + (1f - enter.value) * sheetHeight
-                    }
-                    .pointerInput(Unit) { detectTapGestures { } }
-                    .semantics {
-                        isTraversalGroup = true
-                        if (title != null) paneTitle = title
-                        dismiss(closeLabel) {
-                            onDismissRequest()
-                            true
+            OverlayPanel(entry, AlphaShapes.sheet, modifier.widthIn(max = 640.dp).fillMaxWidth()) { motion ->
+                GlassSurface(
+                    modifier = motion
+                        .pointerInput(Unit) { detectTapGestures { } }
+                        .semantics {
+                            isTraversalGroup = true
+                            if (title != null) paneTitle = title
+                            dismiss(closeLabel) {
+                                if (!host.acceptsInput(entry)) false else {
+                                    onDismissRequest()
+                                    true
+                                }
+                            }
                         }
-                    }
-                    .modalPanelFocus(panelFocus),
-                level = GlassLevel.Modal,
-                shape = AlphaShapes.sheet,
-            ) {
-                Column(Modifier.windowInsetsPadding(WindowInsets.navigationBars)) {
-                    // Drag handle: a 48 dp tall strip; the visible grip is 36 × 4 dp.
-                    Box(
-                        Modifier
-                            .fillMaxWidth()
-                            .height(28.dp)
-                            .draggable(
-                                state = rememberDraggableState { delta ->
-                                    scope.launch { drag.snapTo((drag.value + delta).coerceAtLeast(0f)) }
-                                },
-                                orientation = Orientation.Vertical,
-                                onDragStopped = { velocity ->
-                                    if (!dismissing && sheetShouldDismiss(drag.value, sheetHeight.toFloat(), velocity)) {
-                                        dismissing = true
-                                        onDismissRequest()
-                                    } else {
-                                        drag.animateTo(0f, tween(160))
-                                    }
-                                },
-                            ),
-                        contentAlignment = Alignment.Center,
-                    ) {
+                        .modalPanelFocus(panelFocus),
+                    level = GlassLevel.Modal,
+                    shape = AlphaShapes.sheet,
+                ) {
+                    Column(Modifier.windowInsetsPadding(WindowInsets.navigationBars)) {
                         Box(
                             Modifier
-                                .size(width = 36.dp, height = 4.dp)
-                                .background(colors.textMuted, AlphaShapes.capsule),
+                                .fillMaxWidth()
+                                .height(28.dp)
+                                .draggable(
+                                    state = rememberDraggableState { delta ->
+                                        if (entry.height > 0) entry.motion.dragBy(delta / entry.height)
+                                    },
+                                    orientation = Orientation.Vertical,
+                                    onDragStarted = { entry.motion.startDrag() },
+                                    onDragStopped = { velocity ->
+                                        if (sheetShouldDismiss(entry.motion.dragDistance * entry.height, entry.height.toFloat(), velocity)) {
+                                            onDismissRequest()
+                                        }
+                                        entry.motion.settleDrag()
+                                    },
+                                ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Box(
+                                Modifier
+                                    .size(width = 36.dp, height = 4.dp)
+                                    .background(colors.textMuted, AlphaShapes.capsule),
+                            )
+                        }
+                        Column(
+                            Modifier.overlayFocusLevel().verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, bottom = 20.dp),
+                            content = content,
                         )
                     }
-                    Column(
-                        Modifier.overlayFocusLevel().verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, bottom = 20.dp),
-                        content = content,
-                    )
                 }
             }
         }

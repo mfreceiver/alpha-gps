@@ -1,9 +1,6 @@
 package com.sasch.cameragps.sharednew.ui.components.glass
 
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -30,12 +27,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.isSpecified
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.input.pointer.pointerInput
@@ -47,14 +42,14 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.navigationevent.NavigationEventInfo
 import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
 import cameragps.sharednew.generated.resources.Res
 import cameragps.sharednew.generated.resources.close_24px
 import cameragps.sharednew.generated.resources.m0_dialog_close
+import com.diamondedge.logging.logging
+import com.sasch.cameragps.sharednew.ui.dialog.LocalDialogOverlayKey
 import com.sasch.cameragps.sharednew.ui.theme.AlphaDimens
 import com.sasch.cameragps.sharednew.ui.theme.AlphaShapes
 import com.sasch.cameragps.sharednew.ui.theme.AlphaTheme
@@ -62,6 +57,9 @@ import com.sasch.cameragps.sharednew.ui.theme.AlphaType
 import com.sasch.cameragps.sharednew.ui.theme.GlassLevel
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
+
+private val dialogLog = logging("CapsuleDialog")
+internal const val MISSING_DIALOG_HOST = "CapsuleDialog requires a GlassBackground overlay host"
 
 /** A dialog button: [loading] shows a spinner and ignores clicks (async confirm). */
 @Immutable
@@ -191,9 +189,7 @@ fun CapsuleDialog(
  *   (cancel) button. Disable with [dismissOnScrimClick] / [dismissOnBack] while busy.
  * - [onClose] adds a ✕ at the top end, in a header row shared with [title] (never overlapping the
  *   content; info dialogs: ✕ instead of an OK button).
- * - Inside a [GlassBackground] the dialog is drawn in-tree (it blurs the page) and takes keyboard
- *   focus like a modal window (GlassOverlayFocus.kt); elsewhere it falls back to a platform dialog
- *   window with the solid glass fill and the window's own focus handling.
+ * - Place it inside a [GlassBackground] for same-window blur and modal keyboard focus.
  * - The content scrolls when the window is short (landscape, IME); the buttons stay visible.
  */
 @Composable
@@ -212,56 +208,43 @@ fun CapsuleDialog(
     dismissOnScrimClick: Boolean = true,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val panel: @Composable () -> Unit = {
-        CapsuleDialogPanel(
-            confirm = confirm,
-            dismiss = dismiss,
-            modifier = modifier,
-            title = title,
-            icon = icon,
-            iconTint = iconTint,
-            destructive = destructive,
-            centered = centered,
-            onClose = onClose,
-            content = content,
-        )
-    }
     val host = LocalGlassOverlayHost.current
-    if (host != null) {
-        GlassOverlay(host) {
-            NavigationBackHandler(
-                state = rememberNavigationEventState(NavigationEventInfo.None),
-                isBackEnabled = dismissOnBack,
-                onBackCompleted = onDismissRequest,
-            )
-            val scrim = AlphaTheme.colors.scrim
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(scrim)
-                    .pointerInput(dismissOnScrimClick, onDismissRequest) {
-                        detectTapGestures { if (dismissOnScrimClick) onDismissRequest() }
-                    }
-                    .windowInsetsPadding(WindowInsets.safeDrawing)
-                    .padding(horizontal = 24.dp, vertical = 16.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                panel()
-            }
-        }
-    } else {
-        Dialog(
-            onDismissRequest = onDismissRequest,
-            properties = DialogProperties(
-                dismissOnBackPress = dismissOnBack,
-                dismissOnClickOutside = dismissOnScrimClick,
-                usePlatformDefaultWidth = false,
-            ),
+    if (host == null) {
+        LaunchedEffect(Unit) { dialogLog.w { MISSING_DIALOG_HOST } }
+        return
+    }
+    GlassOverlay(host, scrim = AlphaTheme.colors.scrim, replacementKey = LocalDialogOverlayKey.current) { entry ->
+        val onDismissRequest = host.guardAction(entry, onDismissRequest)
+        NavigationBackHandler(
+            state = rememberNavigationEventState(NavigationEventInfo.None),
+            isBackEnabled = dismissOnBack,
+            onBackCompleted = onDismissRequest,
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(dismissOnScrimClick, onDismissRequest) {
+                    detectTapGestures { if (dismissOnScrimClick) onDismissRequest() }
+                }
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .padding(horizontal = 24.dp, vertical = 16.dp),
+            contentAlignment = Alignment.Center,
         ) {
-            // A separate window cannot sample the page: solid glass. No overlay entry either, so the
-            // in-page focus handling stays off: window focus as in 0.2.1 (panel not focusable).
-            CompositionLocalProvider(LocalGlassBackdrop provides null, LocalGlassOverlayEntry provides null) {
-                Box(Modifier.padding(horizontal = 24.dp, vertical = 16.dp)) { panel() }
+            OverlayPanel(
+                entry, AlphaShapes.dialog, modifier.widthIn(max = AlphaDimens.dialogWidth).fillMaxWidth(),
+            ) { motion ->
+                CapsuleDialogPanel(
+                    confirm = confirm?.let { it.copy(onClick = host.guardAction(entry, it.onClick)) },
+                    dismiss = dismiss?.let { it.copy(onClick = host.guardAction(entry, it.onClick)) },
+                    modifier = motion,
+                    title = title,
+                    icon = icon,
+                    iconTint = iconTint,
+                    destructive = destructive,
+                    centered = centered,
+                    onClose = onClose?.let { host.guardAction(entry, it) },
+                    content = content,
+                )
             }
         }
     }
@@ -281,20 +264,10 @@ private fun CapsuleDialogPanel(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val colors = AlphaTheme.colors
-    val enter = remember { Animatable(0f) }
-    LaunchedEffect(Unit) { enter.animateTo(1f, tween(220)) }
     val horizontal = if (centered) Alignment.CenterHorizontally else Alignment.Start
-    // Hosted dialog: keyboard focus enters it (and returns to the layer below when it closes).
-    // Platform-Dialog fallback: null, no focus handling added (see rememberModalPanelFocus).
     val panelFocus = rememberModalPanelFocus()
     GlassSurface(
         modifier = modifier
-            .widthIn(max = AlphaDimens.dialogWidth)
-            .fillMaxWidth()
-            .graphicsLayer {
-                alpha = enter.value
-                translationY = (1f - enter.value) * 12.dp.toPx()
-            }
             // Swallow taps so they do not reach the scrim.
             .pointerInput(Unit) { detectTapGestures { } }
             .semantics {
@@ -351,7 +324,7 @@ private fun CapsuleDialogPanel(
                     DialogTitle(title, centered = centered, modifier = Modifier.fillMaxWidth())
                     Spacer(Modifier.height(12.dp))
                 }
-                content()
+                CompositionLocalProvider(LocalDialogOverlayKey provides null) { content() }
             }
             if (confirm != null || dismiss != null) {
                 Spacer(Modifier.height(24.dp))
