@@ -4,7 +4,7 @@
 > v3 不移入 `history/`——其余页面（设备清单、Ⓘ、日期列表、预览、遥控、设置、日志、帮助）继续以
 > [`ui-v3/ui-design-v3.pdf`](../ui-v3/ui-design-v3.pdf) 及其第 35 页为准。设备页与代码不一致时，以本文件和代码为准。
 >
-> 实现基线：v0.9.0（合并提交 `785a65f`、`b2259a8`；评审修复 `5f888ed`、素材定稿 `19b5c3b`）。v4 没有单独的 PDF 与 mockup：过程稿、竞品评估与生成图不入库。
+> 实现基线：v0.9.0（合并提交 `785a65f`、`b2259a8`；评审修复 `5f888ed`、素材定稿 `19b5c3b`）；v0.10.0 之后的 `47ad5bc` 把连接 / 取消移到状态卡并隐藏空指标条。v4 没有单独的 PDF 与 mockup：过程稿、竞品评估与生成图不入库。
 
 ## 1. 为什么改
 
@@ -66,14 +66,17 @@ v4 把这块留白给相机本身，同时让第一句话就是定位结果：**
 - **每屏至多一个 Primary**：恢复按钮为 Primary 时「照片传输」降为 Tonal；恢复按钮是「取消」或没有恢复动作时，「照片传输」保持 Primary，能否点击仍由门控决定。
 - 「排障步骤」只在能打开指南时出现；打不开就不显示恢复按钮，但警示文字照常显示。
 
-状态卡左侧：已连接 / 连接中 / 断开中显示蓝牙信号环（`BluetoothSignalRing`）；暂停与写入失败显示警示图标，链路失败显示叹号，未连接 / 未配对 / 配对中显示蓝牙停用图标。结果句区域是 polite live region。
+状态卡左侧：已连接 / 连接中 / 断开中显示蓝牙信号环（`BluetoothSignalRing`）；暂停与写入失败显示警示图标，链路失败显示叹号，未连接 / 未配对 / 配对中显示蓝牙停用图标。结果句区域是 polite live region，只有一行时与 48 dp 图标槽垂直居中。
+
+**未连接时的恢复动作（连接 / 取消）在状态卡里**，不在指标条：卡片内容宽 ≥ 320 dp 且字号 ≤ 1.25 倍时放在结果句右端，否则移到结果句下方靠右。这样在还没有任何指标可显示时不会出现一条只有按钮的空指标条。
 
 ## 4. 指标条
 
 - **已连接**：两格 `StatusRow`——「手机定位精度」（±N 米；2 分钟内、精度为正的有效定位才显示，否则「未知」）与「本次连接确认写入」（N 次；本次会话的计数，断开后清零；不在位置传输阶段时为「未知」）。
 - **未连接**：一格「上次确认写入 · N 前」（从没有过则不显示）。
 - **缓存电量**：只在 24 小时内于 Wi-Fi / PTP 会话读到过时追加一行「相机电量 N% · Wi-Fi 读取于 N 前」；超过 30 分钟用 `textMuted`。设备页不会为了读电量去建 Wi-Fi 会话。
-- **恢复动作**：右端的胶囊按钮（≥48 dp）——连接（Primary）、取消（Secondary）、排障步骤（Primary）。
+- **恢复动作**：已连接时的「排障步骤」（Primary）在右端；放下两格时（宽度 < 340 dp 或大字号）移到格子下方靠右。未连接时的「连接」「取消」在状态卡里（见第 3 节）。
+- **没有格子也没有电量时不显示指标条**（例如从未写入过定位的相机正在连接）。
 
 ## 5. 机身图
 
@@ -111,7 +114,7 @@ v3 假定根层把页面内容录进玻璃。机身是大面积图片，不能�
 
 - `sharednew/src/commonTest/.../ui/device/`：`DeviceStatusCardLogicTest.kt`、`DevicePageTest.kt`、`DeviceIndicatorsTest.kt`——状态优先级、回执、恢复动作、指标。
 - `sharednew/src/commonTest/.../ui/device/DeviceHeroMetricsTest.kt`：双栏与整页滚动的阈值（含边界值）。
-- `sharednew/src/androidHostTest/.../ui/device/DeviceHeroComposeTest.kt`：各状态的版面与机身可见性、横屏与近方形、超大字号。设置环境变量 `ALPHAGPS_HERO_SCREENSHOTS=1` 时把截图写到 `/tmp/opencode/ui-track/`，仅供人工评图。
+- `sharednew/src/androidHostTest/.../ui/device/DeviceHeroComposeTest.kt`：各状态的版面与机身可见性、横屏与近方形、超大字号、状态卡内的恢复动作与空指标条的隐藏。设置环境变量 `ALPHAGPS_HERO_SCREENSHOTS=1` 时把截图写到 `/tmp/opencode/ui-track/`，仅供人工评图。
 - 样式守卫：`./scripts/ui_style_guard.sh`。
 
 ## 10. 已知不足与未做事项
