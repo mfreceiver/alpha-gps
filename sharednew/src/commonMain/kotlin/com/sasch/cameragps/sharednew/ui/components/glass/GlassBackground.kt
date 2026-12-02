@@ -67,7 +67,7 @@ fun GlassBackground(
         LocalGlassBackdrop provides backdrop,
         LocalGlassOverlayHost provides overlayHost,
     ) {
-        Box(modifier = modifier.fillMaxSize().navigationInput(navigationTarget)) {
+        Box(modifier = modifier.fillMaxSize().navigationInputGate(navigationTarget)) {
             Box(
                 Modifier.fillMaxSize()
                     .glassSource(backdrop, zIndex = 0f)
@@ -95,7 +95,13 @@ fun GlassBackground(
     }
 }
 
-private fun Modifier.navigationInput(active: Boolean): Modifier = if (active) this else this
+/**
+ * Input gate for a page that navigation keeps on screen while it is no longer the target: touch
+ * is consumed before any control sees it, focus cannot enter, and accessibility services do not
+ * read it. Root page backgrounds and every navigation entry apply it, so a page without a
+ * [GlassBackground] is covered as well.
+ */
+fun Modifier.navigationInputGate(active: Boolean): Modifier = if (active) this else this
     .focusProperties { onEnter = { cancelFocusChange() } }
     .focusGroup()
     .clearAndSetSemantics { hideFromAccessibility() }

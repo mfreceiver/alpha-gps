@@ -99,7 +99,7 @@ fun HelpScreen(
     onBackClick: () -> Unit,
     onTroubleshootingClick: () -> Unit = {}
 ) {
-    BackdropPause("help")
+    // Reading pages pause the backdrop; the short About page keeps it moving.
     val backStack = rememberNavBackStack(HelpDestination.Faq)
 
     fun navigateBack() {
@@ -116,6 +116,7 @@ fun HelpScreen(
     ) { destination ->
         when (destination) {
             HelpDestination.Faq -> NavEntry(destination) {
+                BackdropPause("help")
                 HelpFaqScreen(
                     onBackClick = { navigateBack() },
                     onAboutClick = { backStack.add(HelpDestination.About) },
@@ -133,6 +134,7 @@ fun HelpScreen(
             }
 
             HelpDestination.Licenses -> NavEntry(destination) {
+                BackdropPause("help")
                 LicensesScreen(
                     onBackClick = { navigateBack() },
                     onOpenLicense = { id -> backStack.add(HelpDestination.LicenseText(id)) },
@@ -140,14 +142,17 @@ fun HelpScreen(
             }
 
             is HelpDestination.LicenseText -> NavEntry(destination) {
+                BackdropPause("help")
                 LicenseTextScreen(licenseId = destination.id, onBackClick = { navigateBack() })
             }
 
             HelpDestination.GplText -> NavEntry(destination) {
+                BackdropPause("help")
                 LicenseTextScreen(licenseId = null, gplText = true, onBackClick = { navigateBack() })
             }
 
             HelpDestination.Privacy -> NavEntry(destination) {
+                BackdropPause("help")
                 PrivacyScreen(onBackClick = { navigateBack() })
             }
 

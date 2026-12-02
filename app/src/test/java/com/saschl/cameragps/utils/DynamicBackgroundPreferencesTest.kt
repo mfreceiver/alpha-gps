@@ -19,4 +19,11 @@ class DynamicBackgroundPreferencesTest {
         assertEquals(true, preferences.all["dynamic_background_enabled"])
         assertTrue(PreferencesManager.isDynamicBackgroundEnabled(preferences))
     }
+
+    @Test
+    fun aValueStoredWithAnotherTypeReadsAsEnabled() {
+        for (value in listOf<Any>("off", "", 0)) {
+            assertEquals("stored $value", true, PreferencesManager.isDynamicBackgroundEnabled(MemoryPreferences("dynamic_background_enabled" to value)))
+        }
+    }
 }

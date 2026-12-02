@@ -5,6 +5,8 @@ import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -34,6 +36,7 @@ import androidx.navigationevent.compose.rememberNavigationEventDispatcherOwner
 import androidx.navigationevent.compose.rememberNavigationEventState
 import com.sasch.cameragps.sharednew.ui.components.glass.LocalGlassNavigationInProgress
 import com.sasch.cameragps.sharednew.ui.components.glass.LocalGlassNavigationTarget
+import com.sasch.cameragps.sharednew.ui.components.glass.navigationInputGate
 import com.sasch.cameragps.sharednew.ui.components.motion.BackdropClock
 import com.sasch.cameragps.sharednew.ui.components.motion.LocalBackdropClock
 import com.sasch.cameragps.sharednew.ui.components.motion.LocalMotionPolicy
@@ -171,7 +174,10 @@ private fun NavigationEntry(
         LocalGlassNavigationTarget provides isTarget,
         LocalGlassNavigationInProgress provides inProgress,
     ) {
-        if (active || animate) content()
+        // The page itself is gated, not only a GlassBackground it may or may not have.
+        Box(Modifier.fillMaxSize().navigationInputGate(isTarget)) {
+            if (active || animate) content()
+        }
         // This guard is scoped to the retired entry. Shared dispatch skips the entire entry,
         // so an outgoing guard cannot outrank the target page or its modal overlays.
         NavigationBackHandler(

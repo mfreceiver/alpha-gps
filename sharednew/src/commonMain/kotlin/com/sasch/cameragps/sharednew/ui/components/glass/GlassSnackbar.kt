@@ -179,7 +179,7 @@ fun GlassSnackbarHost(state: GlassSnackbarHostState, modifier: Modifier = Modifi
             contentAlignment = Alignment.BottomCenter,
         ) {
             OverlayPanel(
-                entry, AlphaShapes.row, modifier.widthIn(max = 560.dp).fillMaxWidth(),
+                entry, AlphaShapes.row, modifier.widthIn(max = 560.dp).fillMaxWidth(), anchorDirection = { 1f },
             ) { motion ->
                 AnimatedContent(
                     targetState = active,

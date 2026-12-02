@@ -32,7 +32,6 @@ import androidx.navigationevent.compose.rememberNavigationEventState
 import com.sasch.cameragps.sharednew.bluetooth.coordinator.GpsRecoveryBaseline
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassScrollingScaffold
 import com.sasch.cameragps.sharednew.ui.components.glass.LocalGlassOverlayHost
-import com.sasch.cameragps.sharednew.ui.components.glass.glassContentSource
 import com.sasch.cameragps.sharednew.ui.components.glass.isScrolledUnderTopBar
 import com.sasch.cameragps.sharednew.ui.components.motion.HostedPageEnter
 import com.sasch.cameragps.sharednew.ui.components.motion.rememberHostedPageSettled
@@ -101,7 +100,7 @@ fun DeviceDetailScreen(
                 viewModel.observeSession(device.address)
             }.collectAsState(viewModel.sessions.value[device.address.uppercase()])
             HostedPageEnter(
-                settled, Modifier.fillMaxSize().glassContentSource(), shiftY = MotionTokens.PanelShift,
+                settled, Modifier.fillMaxSize(), shiftY = MotionTokens.PanelShift,
             ) {
                 RemoteControlChooserScreen(
                     bluetoothReady = deviceConnectionStatus(session) == DeviceConnectionStatus.Connected,
@@ -114,7 +113,7 @@ fun DeviceDetailScreen(
         }
         RemoteRoute.Ble -> {
             HostedPageEnter(
-                settled, Modifier.fillMaxSize().glassContentSource(), shiftY = MotionTokens.PanelShift,
+                settled, Modifier.fillMaxSize(), shiftY = MotionTokens.PanelShift,
             ) {
                 AndroidBleShutterScreen(
                     identifier = device.address,
@@ -131,7 +130,7 @@ fun DeviceDetailScreen(
         }
         RemoteRoute.Wifi -> {
             HostedPageEnter(
-                settled, Modifier.fillMaxSize().glassContentSource(), shiftY = MotionTokens.PanelShift,
+                settled, Modifier.fillMaxSize(), shiftY = MotionTokens.PanelShift,
             ) {
                 AndroidWifiRemoteControlScreen(
                     identifier = device.address,

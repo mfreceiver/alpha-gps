@@ -103,8 +103,9 @@ object PreferencesManager {
     fun setDynamicBackgroundEnabled(context: Context, enabled: Boolean) =
         setDynamicBackgroundEnabled(getPreferences(context), enabled)
 
+    /** A missing value or one stored with another type keeps the background on. */
     internal fun isDynamicBackgroundEnabled(preferences: SharedPreferences): Boolean =
-        preferences.getBoolean(KEY_DYNAMIC_BACKGROUND_ENABLED, true)
+        preferences.all[KEY_DYNAMIC_BACKGROUND_ENABLED] as? Boolean ?: true
 
     internal fun setDynamicBackgroundEnabled(preferences: SharedPreferences, enabled: Boolean) {
         preferences.edit { putBoolean(KEY_DYNAMIC_BACKGROUND_ENABLED, enabled) }
