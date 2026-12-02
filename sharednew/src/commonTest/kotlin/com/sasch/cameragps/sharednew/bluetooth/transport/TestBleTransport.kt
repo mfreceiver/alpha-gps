@@ -16,7 +16,12 @@ internal abstract class TestBleTransport : BlePeripheralTransport {
 
     override fun retireUnansweredOperation(identifier: String, token: BleOperationToken) = Unit
 
-    final override fun initiateOperation(identifier: String, operation: BleOperation, token: BleOperationToken): Boolean {
+    final override suspend fun initiateOperation(
+        identifier: String,
+        operation: BleOperation,
+        token: BleOperationToken,
+        canRetry: () -> Boolean,
+    ): Boolean {
         lastStarted[identifier] = Started(operation, token)
         return when (operation) {
             is BleOperation.Write -> initiateWrite(identifier, operation.characteristicUuid, operation.value)

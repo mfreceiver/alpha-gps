@@ -116,9 +116,9 @@ class BleConnectionHandle
  * objects (BluetoothGatt / CBPeripheral) and do nothing but initiate operations
  * and report their completion via [events].
  *
- * All orchestration (sequencing, retries, session state) lives above this
- * interface in common code — implementations must NOT chain operations
- * themselves. Exactly one operation per device is in flight at any time,
+ * Operation sequencing and session state live above this interface. A transport
+ * may retry a platform refusal during initiation of the same operation.
+ * Exactly one operation per device is in flight at any time,
  * guaranteed by [com.sasch.cameragps.sharednew.bluetooth.transport.BleOperationQueue].
  */
 interface BlePeripheralTransport {
@@ -158,10 +158,16 @@ interface BlePeripheralTransport {
 
     /**
      * Start one queued ATT operation. Returning false means the stack did not accept it.
-     * Capture [token] at initiation, then echo it only with that operation's [BleTransportEvent.AttResponse].
+     * Check [canRetry] before reissuing a refused request after suspending. Once the stack
+     * accepts the operation, echo [token] only with its [BleTransportEvent.AttResponse].
      * MTU requests use [initiateMtuRequest] because the platform can also negotiate MTU on its own.
      */
-    fun initiateOperation(identifier: String, operation: BleOperation, token: BleOperationToken): Boolean
+    suspend fun initiateOperation(
+        identifier: String,
+        operation: BleOperation,
+        token: BleOperationToken,
+        canRetry: () -> Boolean,
+    ): Boolean
 
     /**
      * Retire the physical handle that started this unanswered operation before the queue advances.

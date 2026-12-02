@@ -29,7 +29,12 @@ class RssiMonitorTest {
         override fun supportsWriteWithResponse(identifier: String, characteristicUuid: String) = true
         override fun retireUnansweredOperation(identifier: String, token: BleOperationToken) = Unit
 
-        override fun initiateOperation(identifier: String, operation: BleOperation, token: BleOperationToken) = true
+        override suspend fun initiateOperation(
+            identifier: String,
+            operation: BleOperation,
+            token: BleOperationToken,
+            canRetry: () -> Boolean,
+        ) = true
         override fun initiateReadRssi(identifier: String): Boolean {
             requests++
             return accept

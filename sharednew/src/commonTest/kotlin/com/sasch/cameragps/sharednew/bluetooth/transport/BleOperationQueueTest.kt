@@ -8,6 +8,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -479,5 +480,41 @@ class BleOperationQueueTest {
         assertEquals(listOf("first", "next"), transport.writes)
         queue.receiveFrom(transport, BleTransportEvent.CharacteristicWritten("A", "next", BleOperationStatus.Success))
         next.join()
+    }
+
+    @Test
+    fun cancelledWifiStartIsNotReissuedAfterBusy() = runTest {
+        val accepted = Transport()
+        val wifi = BleOperation.Write(Sony.WIFI_ON_UUID, Sony.WIFI_ON_COMMAND)
+        var firstAttemptMade = false
+        val transport = object : BlePeripheralTransport by accepted {
+            override suspend fun initiateOperation(
+                identifier: String,
+                operation: BleOperation,
+                token: BleOperationToken,
+                canRetry: () -> Boolean,
+            ): Boolean {
+                if (operation === wifi) {
+                    firstAttemptMade = true
+                    delay(100)
+                    if (!canRetry()) return false
+                }
+                return accepted.initiateOperation(identifier, operation, token, canRetry)
+            }
+        }
+        val queue = BleOperationQueue(transport, backgroundScope)
+        val caller = launch { queue.execute("A", wifi) }
+        runCurrent()
+        assertTrue(firstAttemptMade)
+        caller.cancelAndJoin()
+        val next = async { queue.execute("A", BleOperation.Write("next", byteArrayOf(1))) }
+        runCurrent()
+        assertTrue(accepted.writes.isEmpty())
+
+        advanceTimeBy(100)
+        runCurrent()
+        assertEquals(listOf("next"), accepted.writes)
+        queue.receiveFrom(accepted, BleTransportEvent.CharacteristicWritten("A", "next", BleOperationStatus.Success))
+        assertEquals(BleOperationResult.Success(), next.await())
     }
 }

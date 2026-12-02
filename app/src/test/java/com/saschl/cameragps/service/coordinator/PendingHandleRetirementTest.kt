@@ -122,7 +122,12 @@ class PendingHandleRetirementTest {
             override fun supportsWriteWithResponse(identifier: String, characteristicUuid: String) = false
             override fun retireUnansweredOperation(identifier: String, token: BleOperationToken) = Unit
 
-            override fun initiateOperation(identifier: String, operation: BleOperation, token: BleOperationToken) = false
+            override suspend fun initiateOperation(
+                identifier: String,
+                operation: BleOperation,
+                token: BleOperationToken,
+                canRetry: () -> Boolean,
+            ) = false
         }
 
         val scope = CoroutineScope(thread + SupervisorJob())

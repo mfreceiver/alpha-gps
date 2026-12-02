@@ -50,7 +50,12 @@ class BleFailureMappingTest {
         override fun supportsWriteWithResponse(identifier: String, characteristicUuid: String) = false
         override fun retireUnansweredOperation(identifier: String, token: BleOperationToken) = Unit
 
-        override fun initiateOperation(identifier: String, operation: BleOperation, token: BleOperationToken) = false
+        override suspend fun initiateOperation(
+            identifier: String,
+            operation: BleOperation,
+            token: BleOperationToken,
+            canRetry: () -> Boolean,
+        ) = false
     }
 
     private class FakeDeviceDao : CameraDeviceDAO {
@@ -145,7 +150,12 @@ class BleFailureMappingTest {
             override fun supportsWriteWithResponse(identifier: String, characteristicUuid: String) = false
             override fun retireUnansweredOperation(identifier: String, token: BleOperationToken) = Unit
 
-            override fun initiateOperation(identifier: String, operation: BleOperation, token: BleOperationToken): Boolean {
+            override suspend fun initiateOperation(
+                identifier: String,
+                operation: BleOperation,
+                token: BleOperationToken,
+                canRetry: () -> Boolean,
+            ): Boolean {
                 check(operation == BleOperation.DiscoverServices)
                 emitted.tryEmit(BleTransportEvent.OperationCompleted(
                     BleTransportEvent.ServicesDiscovered(identifier, success = !failDiscover), token,

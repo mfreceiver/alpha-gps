@@ -606,7 +606,7 @@
     <string name="a1_address_hide">Hide</string>
     <string name="a1_address_hidden">Hidden</string>
     <string name="b1_tile_size">%1$s MB</string>
-    <string name="b1_tile_size_not_downloaded">%1$s MB, not included in JPG-only downloads</string>
+    <string name="b1_tile_size_not_downloaded">Original files total %1$s MB. Skipped in JPG-only downloads because there is no JPG.</string>
     <string name="b1_details_title">Photo details</string>
     <string name="b1_details_open">Show photo details</string>
     <string name="b1_details_close">Close photo details</string>
