@@ -16,14 +16,17 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 data class BackdropPlayback(
-    val running: Boolean,
     val fpsCap: Int,
     val foreground: Boolean,
     val focused: Boolean,
     val deniedBy: Set<String>,
     val pausedBy: Set<String>,
     val locked: Boolean,
-)
+) {
+    internal val eligible: Boolean
+        get() = foreground && focused && deniedBy.isEmpty() && pausedBy.isEmpty() && !locked
+    val running: Boolean get() = eligible && fpsCap > 0
+}
 
 /** Owns the backdrop phase. Signals and frame callbacks use the same UI dispatcher. */
 class BackdropClock(
@@ -36,7 +39,7 @@ class BackdropClock(
     val phase: State<Double> get() = phaseState
 
     private val playbackState = mutableStateOf(
-        BackdropPlayback(false, 20, false, false, emptySet(), emptySet(), false),
+        BackdropPlayback(20, false, false, emptySet(), emptySet(), false),
     )
     val playback: State<BackdropPlayback> get() = playbackState
 
@@ -45,6 +48,7 @@ class BackdropClock(
     private var locks = 0
     private var cap = 20
     private var lowRam = false
+    private var playbackObserver: ((BackdropPlayback) -> Unit)? = null
 
     private val loopMutex = Mutex()
     private var loopJob: Job? = null
@@ -53,6 +57,12 @@ class BackdropClock(
 
     // A stop and resume can both occur before the next recomposition.
     internal val stopGeneration: Int get() = stopCount.intValue
+
+    internal fun observePlayback(observer: (BackdropPlayback) -> Unit): AutoCloseable {
+        check(playbackObserver == null)
+        playbackObserver = observer
+        return AutoCloseable { playbackObserver = null }
+    }
 
     fun setForeground(value: Boolean) = updatePlayback(foreground = value)
 
@@ -104,16 +114,15 @@ class BackdropClock(
     ) {
         val previous = playbackState.value
         val fps = if (lowRam) minOf(cap, 12) else cap
-        val locked = locks > 0
-        val running = foreground && focused && denied.isEmpty() && pauses.isEmpty() && !locked && fps > 0
-        val next = BackdropPlayback(running, fps, foreground, focused, denied.toSet(), pauses.keys.toSet(), locked)
+        val next = BackdropPlayback(fps, foreground, focused, denied.toSet(), pauses.keys.toSet(), locks > 0)
         if (next == previous) return
-        if (previous.running && !running) {
+        if (previous.running && !next.running) {
             loopJob?.cancel()
             stopCount.intValue++
         }
         playbackState.value = next
         onPlaybackChange(next)
+        playbackObserver?.invoke(next)
     }
 
     suspend fun runLoop() = runLoop(scaleFactor)
