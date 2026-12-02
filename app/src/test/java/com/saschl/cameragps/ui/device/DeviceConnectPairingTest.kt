@@ -1,5 +1,6 @@
 package com.saschl.cameragps.ui.device
 
+import com.saschl.cameragps.service.coordinator.DeviceConnectionRequests
 import com.saschl.cameragps.ui.pairing.FakePairingPlatform
 import com.saschl.cameragps.ui.pairing.FakePairingScheduler
 import com.saschl.cameragps.ui.pairing.PairingAssociation
@@ -82,9 +83,14 @@ class DeviceConnectPairingTest {
             associationOf = { address -> systemHas?.takeIf { it.address.equals(address, ignoreCase = true) } },
         )
         private val handoff = AssociatedPairingHandoff(
-            devices = dao,
-            appEnabled = { true },
-            identity = identity,
+            requests = DeviceConnectionRequests(
+                devices = dao,
+                associations = {
+                    systemHas?.let { mapOf(it.address.uppercase() to it.associationId) }.orEmpty()
+                },
+                bondState = { PairingBondState.Bonded },
+                appEnabled = { true },
+            ),
             startObservation = { _, _ -> },
             refreshAssociations = ::refresh,
         )

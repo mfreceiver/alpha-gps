@@ -158,6 +158,26 @@ class ServicePresenceCoordinatorTest {
         assertEquals(0, fixture.shutdowns)
     }
 
+    @Test
+    fun `presence loss cannot retire a handle after the camera is reassociated`() = runBlocking {
+        val fixture = Fixture()
+        fixture.connect(CAMERA, active = false)
+        val resumeLookup = CompletableDeferred<Unit>()
+        fixture.beforeAlwaysOnCheck = { resumeLookup.await() }
+        var associationIsCurrent = true
+        val disappearance = launch(start = CoroutineStart.UNDISPATCHED) {
+            fixture.coordinator.onDeviceDisappeared(CAMERA, associationIsCurrent = { associationIsCurrent })
+        }
+
+        associationIsCurrent = false
+        resumeLookup.complete(Unit)
+        disappearance.join()
+        fixture.coordinator.onDeviceDisconnected(CAMERA)
+
+        assertTrue(fixture.hasHandle(CAMERA))
+        assertEquals(0, fixture.shutdowns)
+    }
+
     // ---- parked-handle retirement (keep-active off default): docs/todo.md presence policy ----
 
     @Test

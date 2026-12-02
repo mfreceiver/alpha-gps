@@ -10,13 +10,6 @@
 
 最后整理：2026-12-02
 
-## P1
-
-### 56. 连接链路：统一带来源的每设备连接请求与持久意图提交
-- 做什么：现在「保持连接的需求、发起一次连接、页面等结果」各走各的入口（配对交接、presence、恢复、开机批量、照片入口、页面按钮），设备启用状态的写入没有所有者。要做一个每设备的统一请求入口：请求带来源和本次身份；决策读系统关联、系统配对状态、数据库里最后的用户意图及其版本；用户每写一次意图，版本加一，补偿和撤回只按自己预期的版本做条件更新；开机批量改为逐台提交同类请求；长耗时读取返回后重新核对，旧请求不能落副作用。
-- 验收：用真实数据库测「重新关联同一地址后，旧的配对交接不会把用户刚启用的相机关掉」、同值重复写入、进程重建、旧行迁移；用可暂停的数据库和假平台验证多个启动者只开一个句柄，全部失败且没有需求才停服务，另一台相机的保持连接不受影响；扩展表结构时保留旧的启用状态和设置。
-- 依据：`app/src/main/java/com/saschl/cameragps/ui/device/AssociatedPairingHandoff.kt`（启用占位后按关联是否仍有效补偿写 `setDeviceEnabled(false)`）、`CameraDeviceDAO.kt`（启用状态只按地址更新）、`AppServices.kt`、`DeviceDetailServiceActions.kt`、`CameraDeviceCompanionService.kt`、`ServiceCommandRouter.kt`、`LocationSenderService.kt`、`ServiceShutdownCoordinator.kt`、`MainActivity.kt`。不得改变后台与退出语义、30 秒照片闸、持久化断开意图、Wi-Fi 的访问与尝试管线。
-
 ## P2
 
 ### 57. 连接链路：用受理回执替代页面猜阶段

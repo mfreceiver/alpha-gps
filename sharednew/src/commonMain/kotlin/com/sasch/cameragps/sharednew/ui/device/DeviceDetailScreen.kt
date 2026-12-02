@@ -90,6 +90,7 @@ fun DeviceDetailContent(
     contentPadding: PaddingValues = PaddingValues(0.dp),
     scrollState: ScrollState = rememberScrollState(),
     onConnectRequested: (() -> Unit)? = null,
+    connectionAssociationId: Int? = null,
     bond: DeviceBondSnapshot? = null,
 ) {
     val session by remember(deviceId, viewModel) { viewModel.observeSession(deviceId) }
@@ -173,8 +174,8 @@ fun DeviceDetailContent(
                 DeviceIndicatorStrip(presentation, now) { action ->
                     when (action) {
                         DeviceRecoveryAction.Connect ->
-                            if (onConnectRequested != null) onConnectRequested() else viewModel.connect(deviceId)
-                        DeviceRecoveryAction.Cancel -> viewModel.cancelConnecting(deviceId)
+                            if (onConnectRequested != null) onConnectRequested() else viewModel.connect(deviceId, connectionAssociationId)
+                        DeviceRecoveryAction.Cancel -> viewModel.cancelConnecting(deviceId, connectionAssociationId)
                         is DeviceRecoveryAction.Troubleshoot -> onOpenTroubleshooting?.invoke(action.topic)
                     }
                 }
@@ -185,7 +186,7 @@ fun DeviceDetailContent(
                     bluetoothReady = status == DeviceConnectionStatus.Connected,
                     disconnecting = pending == PendingConnection.Disconnecting,
                     photoRole = presentation.photoRole,
-                    onPhotoTransfer = onWifiRemote?.let { open -> { viewModel.requestPhotoTransfer(deviceId, open) } },
+                    onPhotoTransfer = onWifiRemote?.let { open -> { viewModel.requestPhotoTransfer(deviceId, connectionAssociationId, open) } },
                     onRemoteControl = onRemoteControl,
                 )
             },

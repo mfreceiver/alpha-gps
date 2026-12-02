@@ -40,22 +40,4 @@ class DeviceDisconnectCoordinatorTest {
         assertFalse(coordinator(link = { error("gatt") }).disconnect("AA:01"))
         assertFalse(coordinator(link = { false }).disconnect("AA:01"))
     }
-
-    @Test
-    fun `only an explicitly disabled camera is blocked from connecting`() {
-        assertFalse(isConnectAllowed(false))
-        assertTrue(isConnectAllowed(true))
-        assertTrue("unknown cameras are not blocked", isConnectAllowed(null))
-    }
-
-    @Test
-    fun `a bonded camera without a record is not blocked by the service`() {
-        // The presence command of a camera that was never given a row: the enabled lookup reads
-        // null, which is not "off". The service attempts the connection; the transport's bond gate
-        // is what rejects a camera that is not paired, so no record must not become a silent block.
-        assertEquals(PresenceConnectAction.Attempt, presenceConnectAction(null))
-        // An enabled record is the same, and only the user's own "off" stops the attempt.
-        assertEquals(PresenceConnectAction.Attempt, presenceConnectAction(true))
-        assertEquals(PresenceConnectAction.Ignore, presenceConnectAction(false))
-    }
 }

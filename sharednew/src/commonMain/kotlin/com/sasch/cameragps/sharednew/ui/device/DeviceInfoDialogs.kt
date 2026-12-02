@@ -153,6 +153,7 @@ fun DeviceDialogs(
     deviceName: String,
     onDelete: (() -> Unit)?,
     onConnectRequested: (() -> Unit)? = null,
+    connectionAssociationId: Int? = null,
 ) {
     when (route) {
         DeviceDialogRoute.None -> Unit
@@ -179,8 +180,8 @@ fun DeviceDialogs(
                 },
                 // The dialog's Connect control. The host may take it over, e.g. to pair a camera
                 // whose pairing was lost first; null keeps the direct manual connect.
-                onConnect = onConnectRequested ?: { viewModel.connect(deviceId) },
-                onCancelConnecting = { viewModel.cancelConnecting(deviceId) },
+                onConnect = onConnectRequested ?: { viewModel.connect(deviceId, connectionAssociationId) },
+                onCancelConnecting = { viewModel.cancelConnecting(deviceId, connectionAssociationId) },
                 onDisconnect = { onRoute(DeviceDialogRoute.ConfirmDisconnect) },
                 keepActive = state.isAlwaysOnEnabled,
                 onKeepActiveChange = { viewModel.setAlwaysOnEnabled(it, deviceId) },
@@ -226,7 +227,7 @@ fun DeviceDialogs(
             icon = painterResource(Res.drawable.m2_bluetooth_disabled_24px),
             destructive = true,
             confirm = DialogAction(stringResource(Res.string.m2_disconnect_bt_confirm), onClick = {
-                viewModel.disconnect(deviceId)
+                viewModel.disconnect(deviceId, connectionAssociationId)
                 onRoute(DeviceDialogRoute.Info)
             }),
             dismiss = DialogAction(stringResource(Res.string.cancel_button), onClick = {

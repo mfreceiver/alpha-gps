@@ -16,10 +16,14 @@ import com.sasch.cameragps.sharednew.ui.device.StoredDeviceName
 import com.saschl.cameragps.AppServices
 import com.saschl.cameragps.service.AssociatedDeviceCompat
 import com.saschl.cameragps.service.getCompanionAssociations
+import com.saschl.cameragps.service.coordinator.DeviceConnectionRequests
+import com.saschl.cameragps.service.coordinator.DeviceConnectionSource
 import com.saschl.cameragps.ui.pairing.PairingAssociation
 import com.saschl.cameragps.ui.pairing.startDevicePresenceObservation
 import com.saschl.cameragps.ui.pairing.stopDevicePresenceObservation
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import timber.log.Timber
 
 /** The orchestrator's live-status hub as the device page sees it (read-only + signal lease). */
@@ -42,7 +46,10 @@ private class OrchestratorLiveStatusSource(private val orchestrator: CameraSessi
  * enable a camera: a camera that was associated but never paired has no enabled record to
  * reconnect on its own, until the user says so.
  */
-internal fun deviceDetailDataSource(dao: CameraDeviceDAO): DeviceDetailDataSource {
+internal fun deviceDetailDataSource(
+    dao: CameraDeviceDAO,
+    requests: DeviceConnectionRequests,
+): DeviceDetailDataSource {
     return object : DeviceDetailDataSource {
         override suspend fun ensureDeviceExists(deviceId: String, deviceName: String?) {
             // Companion/pairing flows own the row's settings, but a rename or a
@@ -56,12 +63,18 @@ internal fun deviceDetailDataSource(dao: CameraDeviceDAO): DeviceDetailDataSourc
             )
         }
 
+        override fun observeDeviceEnabled(deviceId: String): Flow<Boolean> =
+            dao.observeAllDevices().map { rows ->
+                rows.any { it.mac == deviceId && it.deviceEnabled }
+            }.distinctUntilChanged()
+
         override suspend fun isDeviceEnabled(deviceId: String) = dao.isDeviceEnabled(deviceId)
         override suspend fun isAlwaysOnEnabled(deviceId: String) =
             dao.isDeviceAlwaysOnEnabled(deviceId)
 
         override suspend fun setDeviceEnabled(deviceId: String, enabled: Boolean) {
-            dao.setDeviceEnabled(deviceId, enabled)
+            val source = if (enabled) DeviceConnectionSource.Connect else DeviceConnectionSource.Disconnect
+            requests.request(deviceId, source)?.let { requests.commitUserIntent(it, enabled) }
         }
 
         override suspend fun setAlwaysOnEnabled(deviceId: String, enabled: Boolean) {
@@ -96,13 +109,14 @@ internal class PresenceObservationTarget(
     private val stop: (PairingAssociation) -> Unit,
 ) {
     /** [enabled] is the user's Connect/Disconnect intent for [address]. */
-    fun set(address: String, enabled: Boolean) {
+    fun set(address: String, enabled: Boolean, expectedAssociation: Int? = null) {
         val association = associationOf(address) ?: run {
             // Nothing to observe: the permission is gone or the camera is no longer associated.
             // Leaving it untouched is what a stale identity would have got wrong.
             Timber.w("No current association for the camera; presence observation left as it is")
             return
         }
+        if (expectedAssociation != null && association.associationId != expectedAssociation) return
         if (enabled) start(association) else stop(association)
     }
 }
@@ -122,25 +136,26 @@ internal fun rememberDeviceDetailViewModel(
         val services = AppServices.from(context)
         val orchestrator = services.orchestrator
         val presence = PresenceObservationTarget(
-            // Read from the companion manager at the moment of the change, never from this
-            // composable's camera object: the ViewModel (and this lambda) outlives a replacement.
             associationOf = { address ->
                 deviceManager.getCompanionAssociations()
                     .firstOrNull { it.address.equals(address, ignoreCase = true) }
                     ?.let { PairingAssociation(it.address, it.id) }
             },
-            start = { association ->
-                startDevicePresenceObservation(deviceManager, association.address, association.associationId)
+            start = {
+                startDevicePresenceObservation(deviceManager, it.address, it.associationId)
             },
-            stop = { association ->
-                stopDevicePresenceObservation(deviceManager, association.address, association.associationId)
+            stop = {
+                stopDevicePresenceObservation(deviceManager, it.address, it.associationId)
             },
         )
         DeviceDetailViewModel(
-            dataSource = deviceDetailDataSource(services.deviceDao),
+            dataSource = deviceDetailDataSource(services.deviceDao, services.connectionRequests),
             serviceActions = AndroidDeviceDetailServiceActions(
                 context.applicationContext,
-                observePresence = { enabled -> presence.set(device.address, enabled) },
+                requests = services.connectionRequests,
+                observePresence = { request, enabled ->
+                    presence.set(request.address, enabled, request.associationId)
+                },
             ),
             cameraSettings = orchestrator,
             liveStatusSource = OrchestratorLiveStatusSource(orchestrator),

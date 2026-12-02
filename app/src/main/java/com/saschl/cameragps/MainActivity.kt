@@ -1,7 +1,6 @@
 package com.saschl.cameragps
 
 import android.app.Activity
-import android.content.Intent
 import android.os.Bundle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -39,6 +38,9 @@ import com.sasch.cameragps.sharednew.ui.logs.SharedLogViewerScreen
 import com.sasch.cameragps.sharednew.ui.theme.CameraGpsTheme
 import com.sasch.cameragps.sharednew.whatsnew.rememberWhatsNewState
 import com.saschl.cameragps.service.LocationSenderService
+import com.saschl.cameragps.service.coordinator.DeviceConnectionRequest
+import com.saschl.cameragps.service.coordinator.DeviceConnectionSource
+import com.saschl.cameragps.service.serviceIntent
 import com.saschl.cameragps.ui.EnhancedLocationPermissionBox
 import com.saschl.cameragps.ui.HelpScreen
 import com.sasch.cameragps.sharednew.ui.help.GuideTopic
@@ -178,17 +180,20 @@ class MainActivity : AppCompatActivity() {
                         Timber.w("Location permission missing, not resuming transmission")
                         return@LaunchedEffect
                     }
-                    AppServices.from(context).deviceDao.getAllCameraDevices().forEach {
-                        // Exiting the app disconnects the camera, so opening it again must
-                        // reconnect (a nearby camera raises no new presence event).
-                        val shouldTransmissionStart =
-                            it.deviceEnabled
-                                    && PreferencesManager.isAppEnabled(context.applicationContext)
-                        if (shouldTransmissionStart) {
-                            Timber.d("Resuming location transmission for device ${it.mac}")
-                            val intent = Intent(context, LocationSenderService::class.java)
-                            intent.putExtra("address", it.mac.uppercase())
-                            context.startForegroundService(intent)
+                    val services = AppServices.from(context)
+                    val requests = services.connectionRequests
+                    val associations = requests.snapshotAssociations()
+                    for (device in services.deviceDao.getAllCameraDevices()) {
+                        val address = device.mac.uppercase()
+                        val associationId = associations[address] ?: continue
+                        if (!device.deviceEnabled) continue
+                        val request = DeviceConnectionRequest(
+                            address, associationId, DeviceConnectionSource.Resume, intentVersion = device.intentVersion,
+                        )
+                        requests.submit(request) { approved ->
+                            runCatching { context.startForegroundService(approved.serviceIntent(context)) }
+                                .onFailure { Timber.w(it, "Could not resume transmission for %s", address) }
+                                .isSuccess
                         }
                     }
                 }

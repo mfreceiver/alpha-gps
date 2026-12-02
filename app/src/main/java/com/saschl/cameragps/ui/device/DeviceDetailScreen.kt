@@ -186,6 +186,7 @@ fun DeviceDetailScreen(
             scrollState = scroll,
             bond = bond,
             onConnectRequested = onConnectRequested?.let { request -> { request(device.address) } },
+            connectionAssociationId = device.id,
         )
     }
 
@@ -200,6 +201,7 @@ fun DeviceDetailScreen(
         // The Ⓘ dialog's Connect goes through the page's gate too, like the indicator strip's: a
         // camera whose pairing was lost is paired again before it is connected.
         onConnectRequested = onConnectRequested?.let { request -> { request(device.address) } },
+        connectionAssociationId = device.id,
     )
 }
 

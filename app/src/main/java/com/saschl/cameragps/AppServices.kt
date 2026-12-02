@@ -1,6 +1,7 @@
 package com.saschl.cameragps
 
 import android.bluetooth.BluetoothManager
+import android.companion.CompanionDeviceManager
 import android.content.Context
 import androidx.core.content.getSystemService
 import com.sasch.cameragps.sharednew.bluetooth.session.CameraSessionOrchestrator
@@ -12,6 +13,9 @@ import com.sasch.cameragps.sharednew.database.getDatabaseBuilder
 import com.sasch.cameragps.sharednew.remote.wifi.createAndroidWifiRemoteController
 import com.saschl.cameragps.service.coordinator.AppExitCoordinator
 import com.saschl.cameragps.service.coordinator.AppExitGate
+import com.saschl.cameragps.service.coordinator.DeviceConnectionRequests
+import com.saschl.cameragps.service.getCompanionAssociations
+import com.saschl.cameragps.ui.pairing.readBondState
 import com.saschl.cameragps.service.location.createLocationSource
 import com.saschl.cameragps.service.transport.AndroidBleTransport
 import com.saschl.cameragps.utils.PreferencesManager
@@ -44,6 +48,18 @@ class AppServices(context: Context) {
 
     val deviceDao: CameraDeviceDAO by lazy {
         LogDatabase.getRoomDatabase(getDatabaseBuilder(appContext)).cameraDeviceDao()
+    }
+
+    internal val connectionRequests by lazy {
+        DeviceConnectionRequests(
+            devices = deviceDao,
+            associations = {
+                appContext.getSystemService<CompanionDeviceManager>()?.getCompanionAssociations()
+                    .orEmpty().associate { it.address.uppercase() to it.id }
+            },
+            bondState = { readBondState(appContext, it) },
+            appEnabled = { PreferencesManager.isAppEnabled(appContext) },
+        )
     }
 
     val bluetoothManager: BluetoothManager by lazy { appContext.getSystemService()!! }

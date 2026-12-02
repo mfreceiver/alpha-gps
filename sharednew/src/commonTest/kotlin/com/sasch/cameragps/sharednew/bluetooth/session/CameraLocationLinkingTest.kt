@@ -1601,11 +1601,12 @@ class CameraLocationLinkingTest {
         override suspend fun setDeviceEnabled(deviceId: String, enabled: Boolean) {
             enableWrites += deviceId to enabled
         }
-        override suspend fun enablePlaceholder(deviceId: String, placeholderName: String) = 0
+        override suspend fun findDevice(address: String): CameraDevice? = null
+        override suspend fun withdrawPlaceholder(deviceId: String, expectedVersion: Long, owner: String) = 0
+        override suspend fun enablePlaceholder(deviceId: String, placeholderName: String, expectedVersion: Long, owner: String) = 0
         override suspend fun isDeviceAlwaysOnEnabled(address: String) = false
         override suspend fun setAlwaysOnEnabled(deviceId: String, enabled: Boolean) = Unit
         override suspend fun isDeviceEnabled(address: String) = true
-        override suspend fun findDeviceEnabled(address: String): Boolean? = true
         override suspend fun getAlwaysOnEnabledDeviceCount() = 0
         override suspend fun getKeepActiveDeviceCount() = 0
         override suspend fun getEnabledDeviceCount() = 0

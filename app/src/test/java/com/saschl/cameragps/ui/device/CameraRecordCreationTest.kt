@@ -2,6 +2,8 @@ package com.saschl.cameragps.ui.device
 
 import com.sasch.cameragps.sharednew.database.devices.CameraDevice
 import com.sasch.cameragps.sharednew.ui.device.DeviceDetailStateStore
+import com.saschl.cameragps.service.coordinator.DeviceConnectionRequests
+import com.saschl.cameragps.ui.pairing.PairingBondState
 import com.saschl.cameragps.ui.pairing.PairingAssociation
 import com.saschl.cameragps.ui.pairing.PairingHandoffResult
 import com.saschl.cameragps.ui.pairing.PendingPairingRequest
@@ -32,12 +34,16 @@ class CameraRecordCreationTest {
     private class Camera {
         val dao = FakeCameraDeviceDao()
         val log: List<String> get() = dao.events
-        val store = DeviceDetailStateStore(deviceDetailDataSource(dao))
+        private val connectionRequests = DeviceConnectionRequests(
+            devices = dao,
+            associations = { mapOf(CAMERA to association.associationId) },
+            bondState = { PairingBondState.Bonded },
+            appEnabled = { true },
+        )
+        val store = DeviceDetailStateStore(deviceDetailDataSource(dao, connectionRequests))
         private val identity = AssociationIdentity(idsIdentify = true, associationOf = { association })
         private val handoff = AssociatedPairingHandoff(
-            devices = dao,
-            appEnabled = { true },
-            identity = identity,
+            requests = connectionRequests,
             startObservation = { _, _ -> },
             refreshAssociations = { dao.events += "refresh" },
         )
