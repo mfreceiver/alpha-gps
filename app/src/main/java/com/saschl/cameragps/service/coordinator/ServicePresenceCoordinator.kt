@@ -28,40 +28,50 @@ class ServicePresenceCoordinator(
     private val retireParkedHandle: (String) -> Unit,
     private val onShutdownRequested: () -> Unit,
 ) {
-    private val disappearedDevices = mutableSetOf<String>()
+    private val disappearedDevices = mutableMapOf<String, () -> Boolean>()
 
     fun onDeviceAppeared(address: String) {
         disappearedDevices.remove(address.uppercase())
     }
 
-    suspend fun onDeviceDisappeared(address: String) {
+    suspend fun onDeviceDisappeared(
+        address: String,
+        associationIsCurrent: () -> Boolean = { true },
+        startIsCurrent: () -> Boolean = { true },
+    ) {
         val id = address.uppercase()
-        disappearedDevices.add(id)
-        stopIfDisconnectedAndAbsent(id)
+        if (!associationIsCurrent() || !startIsCurrent()) return
+        disappearedDevices[id] = associationIsCurrent
+        stopIfDisconnectedAndAbsent(id, startIsCurrent)
     }
 
     suspend fun onDeviceDisconnected(address: String) {
         stopIfDisconnectedAndAbsent(address.uppercase())
     }
 
-    private suspend fun stopIfDisconnectedAndAbsent(address: String) {
+    private suspend fun stopIfDisconnectedAndAbsent(address: String, startIsCurrent: () -> Boolean = { true }) {
+        val associationIsCurrent = disappearedDevices[address] ?: return
+        fun isCurrent() = startIsCurrent() && associationIsCurrent()
+
         // Intentionally retain the service for reconnection if CDM never reports disappearance.
         // TODO: Consider tracking Android 16+ BLE_DISAPPEARED and BT_DISCONNECTED separately,
         // retaining legacy handling on older Android and GATT state as the transmission authority.
-        if (address !in disappearedDevices) return
+        if (!isCurrent()) return
         // Any keep-active camera keeps the service (and every handle) alive while it is away.
         if (hasAlwaysOnDevices()) return
         // Absent, non-keep-active cameras no longer demand their parked handles: retire them so
         // they stop counting as connection demand. Retirement re-checks inactivity atomically,
         // so a handle that reconnected while the database read suspended is never closed.
-        disappearedDevices.toList().forEach { id ->
-            if (isHandleParked(id) && !isDeviceKeepActive(id)) {
+        for ((id, ownsAssociation) in disappearedDevices.toMap()) {
+            if (!isCurrent()) return
+            if (isHandleParked(id) && ownsAssociation() && !isDeviceKeepActive(id) &&
+                isCurrent() && ownsAssociation()
+            ) {
                 retireParkedHandle(id)
             }
         }
-        if (hasConnectedDevices()) return
         // GATT callbacks can update connection state while the database read suspends.
-        if (!hasConnectedDevices()) {
+        if (isCurrent() && !hasConnectedDevices()) {
             onShutdownRequested()
         }
     }

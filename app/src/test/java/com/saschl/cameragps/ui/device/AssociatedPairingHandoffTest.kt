@@ -1,6 +1,8 @@
 package com.saschl.cameragps.ui.device
 
 import com.sasch.cameragps.sharednew.database.devices.CameraDevice
+import com.saschl.cameragps.service.coordinator.DeviceConnectionRequests
+import com.saschl.cameragps.ui.pairing.PairingBondState
 import com.saschl.cameragps.ui.pairing.PairingAssociation
 import com.saschl.cameragps.ui.pairing.PairingHandoffResult
 import com.saschl.cameragps.ui.pairing.PendingPairingRequest
@@ -33,10 +35,12 @@ class AssociatedPairingHandoffTest {
         val OBSERVED = listOf(
             "system:$ASSOCIATION",
             "findEnabled:$CAMERA",
+            "system:$ASSOCIATION",
             "insert:$CAMERA",
             "system:$ASSOCIATION",
             "enablePlaceholder:$CAMERA",
-            // The association is read once more after the enable committed.
+            // The intent and association are read once more after the enable committed.
+            "findEnabled:$CAMERA",
             "system:$ASSOCIATION",
             "observe:$CAMERA#$ASSOCIATION",
             "refresh",
@@ -78,9 +82,17 @@ class AssociatedPairingHandoffTest {
         }
 
         val handoff = AssociatedPairingHandoff(
-            devices = dao,
-            appEnabled = { appOn },
-            identity = identity,
+            requests = DeviceConnectionRequests(
+                devices = dao,
+                associations = {
+                    val current = systemHas
+                    log += "system:${current?.associationId}"
+                    associationFailure?.let { throw it }
+                    current?.let { mapOf(it.address.uppercase() to it.associationId) }.orEmpty()
+                },
+                bondState = { PairingBondState.Bonded },
+                appEnabled = { appOn },
+            ),
             startObservation = { address, associationId ->
                 log += "observe:$address#$associationId"
                 observationFailure?.let { throw it }
@@ -201,7 +213,7 @@ class AssociatedPairingHandoffTest {
         )
         assertEquals(AssociatedPairingResult.Skipped, off.handoff.finish(target))
         assertEquals(
-            listOf("system:$ASSOCIATION", "findEnabled:$CAMERA", "refresh"),
+            listOf("system:$ASSOCIATION", "findEnabled:$CAMERA", "system:$ASSOCIATION", "refresh"),
             off.log,
         )
         val kept = off.dao.table.single()
@@ -218,10 +230,12 @@ class AssociatedPairingHandoffTest {
             listOf(
                 "system:$ASSOCIATION",
                 "findEnabled:$CAMERA",
+                "system:$ASSOCIATION",
                 "insert:$CAMERA",
                 "system:$ASSOCIATION",
                 "enablePlaceholder:$CAMERA",
                 "findEnabled:$CAMERA",
+                "system:$ASSOCIATION",
                 "refresh",
             ),
             gone.log,
@@ -288,6 +302,7 @@ class AssociatedPairingHandoffTest {
             listOf(
                 "system:$ASSOCIATION",
                 "findEnabled:$CAMERA",
+                "system:$ASSOCIATION",
                 "insert:$CAMERA",
                 "system:${ASSOCIATION + 1}",
                 "refresh",
@@ -298,8 +313,8 @@ class AssociatedPairingHandoffTest {
         // Before API 33 the address alone identifies the association.
         val older = Rig(idsIdentify = false)
         older.systemHas = PairingAssociation(CAMERA, -1)
-        assertEquals(AssociatedPairingResult.Observing, older.handoff.finish(target))
-        assertEquals(listOf("observe:$CAMERA#$ASSOCIATION", "refresh"), older.log.takeLast(2))
+        assertEquals(AssociatedPairingResult.Observing, older.handoff.finish(target.copy(associationId = -1)))
+        assertEquals(listOf("observe:$CAMERA#-1", "refresh"), older.log.takeLast(2))
 
         // The app's main switch is off: saved and enabled, but nothing is started for it.
         val off = Rig(appOn = false)
@@ -309,9 +324,11 @@ class AssociatedPairingHandoffTest {
             listOf(
                 "system:$ASSOCIATION",
                 "findEnabled:$CAMERA",
+                "system:$ASSOCIATION",
                 "insert:$CAMERA",
                 "system:$ASSOCIATION",
                 "enablePlaceholder:$CAMERA",
+                "findEnabled:$CAMERA",
                 "system:$ASSOCIATION",
                 "refresh",
             ),
@@ -354,9 +371,11 @@ class AssociatedPairingHandoffTest {
             listOf(
                 "system:$ASSOCIATION",
                 "findEnabled:$CAMERA",
+                "system:$ASSOCIATION",
                 "insert:$CAMERA",
                 "system:$ASSOCIATION",
                 "enablePlaceholder:$CAMERA",
+                "findEnabled:$CAMERA",
                 "system:${ASSOCIATION + 1}",
                 "enable:$CAMERA=false",
                 "refresh",
@@ -432,7 +451,7 @@ class AssociatedPairingHandoffTest {
         val rig = Rig()
         rig.dao.insertGate = CompletableDeferred()
         val save = launch(start = CoroutineStart.UNDISPATCHED) { rig.handoff.finish(target) }
-        assertEquals(listOf("system:$ASSOCIATION", "findEnabled:$CAMERA", "insert:$CAMERA"), rig.log)
+        assertEquals(listOf("system:$ASSOCIATION", "findEnabled:$CAMERA", "system:$ASSOCIATION", "insert:$CAMERA"), rig.log)
 
         save.cancelAndJoin()
 

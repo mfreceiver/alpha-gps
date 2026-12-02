@@ -3,56 +3,79 @@ package com.saschl.cameragps.ui.device
 import android.content.Context
 import android.content.Intent
 import com.sasch.cameragps.sharednew.bluetooth.SonyBluetoothConstants
+import com.sasch.cameragps.sharednew.ui.device.DeviceConnectionAction
 import com.sasch.cameragps.sharednew.ui.device.DeviceDetailServiceActions
 import com.saschl.cameragps.service.LocationSenderService
-import com.saschl.cameragps.service.ServiceCommandRouter
+import com.saschl.cameragps.service.coordinator.DeviceConnectionRequest
+import com.saschl.cameragps.service.coordinator.DeviceConnectionRequests
+import com.saschl.cameragps.service.coordinator.DeviceConnectionSource
+import com.saschl.cameragps.service.serviceIntent
 import timber.log.Timber
 
-class AndroidDeviceDetailServiceActions(
+internal class AndroidDeviceDetailServiceActions(
     private val context: Context,
-    /** Starts/stops the CompanionDeviceManager presence observation of this camera. */
-    private val observePresence: (enabled: Boolean) -> Unit = {},
+    private val requests: DeviceConnectionRequests,
+    private val observePresence: (DeviceConnectionRequest, Boolean) -> Unit,
 ) : DeviceDetailServiceActions {
 
-    override fun connect(deviceAddress: String) {
-        // An explicit user Connect takes the same service path as the automatic ones; the service
-        // re-reads the (just re-enabled) flag before it connects.
-        startAlwaysOn(deviceAddress)
-    }
-
-    override fun disconnect(deviceAddress: String) {
-        val intent = Intent(context, LocationSenderService::class.java).apply {
-            action = ServiceCommandRouter.ACTION_DISCONNECT_DEVICE
-            putExtra("address", deviceAddress.uppercase())
+    override suspend fun requestConnection(
+        deviceAddress: String,
+        action: DeviceConnectionAction,
+        associationId: Int?,
+    ): Boolean {
+        val source = when (action) {
+            DeviceConnectionAction.Connect -> DeviceConnectionSource.Connect
+            DeviceConnectionAction.Disconnect -> DeviceConnectionSource.Disconnect
+            DeviceConnectionAction.Photo -> DeviceConnectionSource.Photo
         }
-        // The service ignores it (and ends) when no foreground session exists, so nothing is
-        // promoted just to disconnect.
-        runCatching { context.startService(intent) }
-            .onFailure { Timber.w(it, "Could not deliver disconnect for $deviceAddress") }
+        val request = requests.request(deviceAddress, source, associationId) ?: return false
+        if (action == DeviceConnectionAction.Photo) {
+            return requests.submit(request, start = ::startAndObserve)
+        }
+
+        var delivered = false
+        val enabled = action == DeviceConnectionAction.Connect
+        val committed = requests.commitUserIntent(request, enabled) { committedRequest ->
+            if (enabled) {
+                delivered = startAndObserve(committedRequest)
+            } else {
+                setPresenceObservation(committedRequest, false)
+                delivered = runCatching { context.startService(committedRequest.serviceIntent(context)) }
+                    .onFailure { Timber.w(it, "Could not deliver disconnect for %s", deviceAddress) }
+                    .isSuccess
+            }
+        }
+        return committed && delivered
     }
 
-    override fun setPresenceObservation(deviceAddress: String, enabled: Boolean) {
-        runCatching { observePresence(enabled) }
-            .onFailure { Timber.w(it, "Presence observation change failed for $deviceAddress") }
+    private fun startAndObserve(request: DeviceConnectionRequest): Boolean {
+        if (requests.canObserve(request)) setPresenceObservation(request, true)
+        return startForeground(request)
+    }
+
+    private fun setPresenceObservation(request: DeviceConnectionRequest, enabled: Boolean) {
+        runCatching { observePresence(request, enabled) }
+            .onFailure { Timber.w(it, "Presence observation change failed for %s", request.address) }
     }
 
     override fun startAlwaysOn(deviceAddress: String) {
+        requests.request(deviceAddress, DeviceConnectionSource.KeepActive)?.let(::startForeground)
+    }
+
+    private fun startForeground(request: DeviceConnectionRequest): Boolean {
         if (!LocationSenderService.hasLocationPermission(context)) {
-            Timber.w("Location permission missing, not starting always-on for $deviceAddress")
-            return
+            Timber.w("Location permission missing, not starting service for %s", request.address)
+            return false
         }
-        val normalized = deviceAddress.uppercase()
-        val intent = Intent(context, LocationSenderService::class.java).apply {
-            putExtra("address", normalized)
-        }
-        context.startForegroundService(intent)
+        return runCatching { context.startForegroundService(request.serviceIntent(context)) }
+            .onFailure { Timber.w(it, "Could not start service for %s", request.address) }
+            .isSuccess
     }
 
     override fun requestShutdown(deviceAddress: String) {
-        val normalized = deviceAddress.uppercase()
         val shutdownIntent = Intent(context, LocationSenderService::class.java).apply {
             action = SonyBluetoothConstants.ACTION_REQUEST_SHUTDOWN
-            putExtra("address", normalized)
+            putExtra("address", deviceAddress.uppercase())
         }
         context.startService(shutdownIntent)
     }

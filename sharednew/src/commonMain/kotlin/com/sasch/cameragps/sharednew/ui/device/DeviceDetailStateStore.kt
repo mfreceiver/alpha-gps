@@ -1,6 +1,8 @@
 package com.sasch.cameragps.sharednew.ui.device
 
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -13,6 +15,7 @@ interface DeviceDetailDataSource {
      * must not connect it.
      */
     suspend fun ensureDeviceExists(deviceId: String, deviceName: String? = null)
+    fun observeDeviceEnabled(deviceId: String): Flow<Boolean> = emptyFlow()
     suspend fun isDeviceEnabled(deviceId: String): Boolean
     suspend fun isAlwaysOnEnabled(deviceId: String): Boolean
     suspend fun setDeviceEnabled(deviceId: String, enabled: Boolean)
@@ -32,7 +35,16 @@ interface DeviceDetailDataSource {
 /** A stored camera name: [name] and whether it is the user's own ([isCustom]). */
 data class StoredDeviceName(val name: String, val isCustom: Boolean)
 
+enum class DeviceConnectionAction { Connect, Disconnect, Photo }
+
 interface DeviceDetailServiceActions {
+    /** Platforms with a connection coordinator commit and dispatch the action together. */
+    suspend fun requestConnection(
+        deviceAddress: String,
+        action: DeviceConnectionAction,
+        associationId: Int?,
+    ): Boolean? = null
+
     fun startAlwaysOn(deviceAddress: String)
     fun requestShutdown(deviceAddress: String)
 
@@ -104,6 +116,14 @@ class DeviceDetailStateStore(
         val normalized = deviceId.uppercase()
         dataSource.ensureDeviceExists(normalized, deviceName)
         dataSource.setDeviceEnabled(normalized, enabled)
+        refreshDeviceEnabled(normalized)
+    }
+
+    suspend fun refreshDeviceEnabled(deviceId: String) {
+        publishDeviceEnabled(dataSource.isDeviceEnabled(deviceId.uppercase()))
+    }
+
+    fun publishDeviceEnabled(enabled: Boolean) {
         _uiState.update { it.copy(isDeviceEnabled = enabled) }
     }
 

@@ -1,0 +1,117 @@
+package com.saschl.cameragps.service.coordinator
+
+import com.sasch.cameragps.sharednew.bluetooth.BleFailureReason
+import com.sasch.cameragps.sharednew.database.devices.CameraDevice
+import kotlinx.coroutines.CancellationException
+import timber.log.Timber
+
+/** Service start ownership and per-device dispatch. All calls are confined to main. */
+internal class ServiceConnectionRequests(
+    private val requests: DeviceConnectionRequests,
+    private val demand: ConnectionDemandGate,
+    private val hasConnection: (String) -> Boolean,
+    private val onExistingConnection: (String) -> Unit,
+    private val connect: (String) -> BleFailureReason?,
+    private val onFailure: (String, BleFailureReason) -> Unit,
+    private val stop: (Int) -> Unit,
+) {
+    private val latestDeviceStart = mutableMapOf<String, Int>()
+    private val latestDisconnect = mutableMapOf<String, Int>()
+    private val latestDisappearance = mutableMapOf<String, Int>()
+    private var latestBatchStart = 0
+    private var latestStart = 0
+
+    fun receivedStart(startId: Int) {
+        latestStart = startId
+    }
+
+    fun receivedConnect(address: String, startId: Int) {
+        latestDeviceStart[address] = startId
+    }
+
+    fun receivedDisconnect(address: String, startId: Int) {
+        latestDisconnect[address] = startId
+        receivedConnect(address, startId)
+    }
+
+    fun receivedDisappearance(address: String, startId: Int) {
+        latestDisappearance[address] = startId
+    }
+
+    fun isCurrentDisappearance(address: String, startId: Int): Boolean =
+        latestDisappearance[address] == startId && (latestDeviceStart[address] ?: 0) <= startId
+
+    fun receivedBatch(startId: Int) {
+        latestBatchStart = startId
+    }
+
+    fun isCurrentDisconnect(address: String, startId: Int): Boolean =
+        latestDisconnect[address] == startId
+
+    suspend fun connect(request: DeviceConnectionRequest?, startId: Int) {
+        val accepted = request != null && attempt(request) {
+            latestDeviceStart[request.address] == startId &&
+                (request.source != DeviceConnectionSource.Presence ||
+                    (latestDisappearance[request.address] ?: 0) <= startId)
+        }
+        if (!accepted) stopIfUnneeded(startId)
+    }
+
+    suspend fun reconnect(
+        associations: Map<String, Int>,
+        loadDevices: suspend () -> List<CameraDevice>,
+        startId: Int,
+    ) {
+        var accepted = false
+        try {
+            for (device in bootReconnectTargets(loadDevices())) {
+                val address = device.mac.uppercase()
+                val associationId = associations[address] ?: continue
+                val request = DeviceConnectionRequest(
+                    address, associationId, DeviceConnectionSource.Boot, intentVersion = device.intentVersion,
+                )
+                if (attempt(request) {
+                        latestBatchStart == startId && (latestDeviceStart[address] ?: 0) <= startId
+                    }
+                ) accepted = true
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: RuntimeException) {
+            Timber.w(e, "Could not read cameras for boot reconnection")
+        }
+        if (!accepted) stopIfUnneeded(startId)
+    }
+
+    suspend fun stopIfUnneeded(startId: Int) {
+        if (latestStart != startId) return
+        demand.stopIfUnneeded(startId) {
+            if (latestStart == it) stop(it)
+        }
+    }
+
+    private suspend fun attempt(request: DeviceConnectionRequest, current: () -> Boolean): Boolean = try {
+        requests.submit(request, current, onFailure = { onFailure(request.address, it) }) {
+            if (hasConnection(it.address)) {
+                onExistingConnection(it.address)
+                true
+            } else {
+                val failure = try {
+                    connect(it.address)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: RuntimeException) {
+                    Timber.w(e, "Could not open GATT for connection request %s", request.id)
+                    if (e is SecurityException) BleFailureReason.PermissionMissing else BleFailureReason.GattFailure
+                }
+                if (failure != null) onFailure(it.address, failure)
+                failure == null
+            }
+        }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: RuntimeException) {
+        Timber.w(e, "Could not dispatch connection request %s from %s", request.id, request.source)
+        false
+    }
+}

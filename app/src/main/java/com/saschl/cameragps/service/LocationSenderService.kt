@@ -15,6 +15,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleService
 import androidx.lifecycle.lifecycleScope
 import com.sasch.cameragps.sharednew.bluetooth.BleFailureReason
+import com.sasch.cameragps.sharednew.bluetooth.BleSessionPhase
 import com.sasch.cameragps.sharednew.bluetooth.SonyBluetoothConstants.locationTransmissionNotificationId
 import com.sasch.cameragps.sharednew.bluetooth.session.CameraSessionOrchestrator
 import com.sasch.cameragps.sharednew.bluetooth.session.OrchestratorEvent
@@ -26,13 +27,11 @@ import com.saschl.cameragps.notification.NotificationsHelper
 import com.saschl.cameragps.service.coordinator.ConnectionDemandGate
 import com.saschl.cameragps.service.coordinator.DeviceDisconnectCoordinator
 import com.saschl.cameragps.service.coordinator.ServicePresenceCoordinator
-import com.saschl.cameragps.service.coordinator.bootReconnectTargets
-import com.saschl.cameragps.service.coordinator.PresenceConnectAction
-import com.saschl.cameragps.service.coordinator.isConnectAllowed
-import com.saschl.cameragps.service.coordinator.presenceConnectAction
+import com.saschl.cameragps.service.coordinator.DeviceConnectionRequest
+import com.saschl.cameragps.service.coordinator.DeviceConnectionSource
+import com.saschl.cameragps.service.coordinator.ServiceConnectionRequests
 import com.saschl.cameragps.service.coordinator.ServiceShutdownCoordinator
 import com.saschl.cameragps.service.transport.AndroidBleTransport
-import com.saschl.cameragps.utils.PreferencesManager
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -69,8 +68,6 @@ class LocationSenderService : LifecycleService() {
             deviceDao = services.deviceDao,
             transport = services.transport,
             onShutdownRequested = { startId -> requestShutdown(startId) },
-            isAppEnabled = { PreferencesManager.isAppEnabled(this) },
-            onConnectFailed = { mac, reason -> orchestrator.onConnectFailed(mac, reason) },
         )
     }
 
@@ -82,6 +79,18 @@ class LocationSenderService : LifecycleService() {
         ConnectionDemandGate(
             hasConnectionDemand = { transport.connectionCount() > 0 },
             hasKeepActiveDevices = { services.deviceDao.getKeepActiveDeviceCount() > 0 },
+        )
+    }
+
+    private val serviceConnections by lazy {
+        ServiceConnectionRequests(
+            requests = services.connectionRequests,
+            demand = connectionDemandGate,
+            onFailure = orchestrator::onConnectFailed,
+            hasConnection = transport::hasConnection,
+            onExistingConnection = ::reuseDeviceConnection,
+            connect = ::startDeviceConnection,
+            stop = ::requestShutdown,
         )
     }
 
@@ -211,35 +220,36 @@ class LocationSenderService : LifecycleService() {
             return START_NOT_STICKY
         }
 
-        if (!bluetoothManager.adapter.isEnabled) {
-            Timber.w("Bluetooth is disabled, will shutdown service")
-            startAsForegroundService()
-            when (command) {
-                is ServiceCommand.Connect -> {
-                    orchestrator.onConnectFailed(command.address, BleFailureReason.BluetoothOff)
-                    requestShutdown(startId)
-                }
-                is ServiceCommand.ReconnectAlwaysOn -> {
-                    lifecycleScope.launch {
-                        try {
-                            commandMutex.withLock {
-                                bootReconnectTargets(services.deviceDao.getAllCameraDevices())
-                                    .forEach { orchestrator.onConnectFailed(it.mac, BleFailureReason.BluetoothOff) }
-                            }
-                        } finally {
-                            requestShutdown(startId)
-                        }
-                    }
-                }
-                else -> requestShutdown(startId)
+        serviceConnections.receivedStart(startId)
+        val request = when (command) {
+            is ServiceCommand.Connect -> {
+                serviceConnections.receivedConnect(command.address, startId)
+                command.request ?: services.connectionRequests.request(command.address, DeviceConnectionSource.Legacy)
             }
-            return START_NOT_STICKY
+            is ServiceCommand.Disconnect -> {
+                serviceConnections.receivedDisconnect(command.address, startId)
+                command.request ?: services.connectionRequests.request(command.address, DeviceConnectionSource.Disconnect)
+            }
+            is ServiceCommand.DeviceDisappeared -> {
+                val loss = command.request
+                    ?: services.connectionRequests.request(command.address, DeviceConnectionSource.PresenceLost)
+                loss?.takeIf(services.connectionRequests::isAssociated)?.also {
+                    serviceConnections.receivedDisappearance(it.address, startId)
+                }
+            }
+            else -> null
+        }
+        val bootAssociations = if (command == ServiceCommand.ReconnectAlwaysOn) {
+            serviceConnections.receivedBatch(startId)
+            services.connectionRequests.snapshotAssociations()
+        } else {
+            emptyMap()
         }
 
         lifecycleScope.launch {
             commandMutex.withLock {
                 lastHandledStartId = startId
-                handleStartCommand(command, startId)
+                handleStartCommand(command, request, bootAssociations, startId)
                 Timber.i(
                     "processed start command $startId with intent action ${intent?.action} and address ${
                         intent?.getStringExtra(
@@ -292,14 +302,19 @@ class LocationSenderService : LifecycleService() {
     // ==================== Command handling ====================
 
     @SuppressLint("MissingPermission")
-    private suspend fun handleStartCommand(command: ServiceCommand, startId: Int) {
+    private suspend fun handleStartCommand(
+        command: ServiceCommand,
+        request: DeviceConnectionRequest?,
+        bootAssociations: Map<String, Int>,
+        startId: Int,
+    ) {
         when (command) {
             is ServiceCommand.Ignore -> {
                 Timber.w(command.reason)
             }
 
             is ServiceCommand.ReconnectAlwaysOn -> {
-                shutdownCoordinator.handleNoAddress(startId)
+                serviceConnections.reconnect(bootAssociations, services.deviceDao::getAllCameraDevices, startId)
             }
 
             is ServiceCommand.Shutdown -> {
@@ -307,6 +322,7 @@ class LocationSenderService : LifecycleService() {
             }
 
             is ServiceCommand.DeviceDisappeared -> {
+                if (request == null || !services.connectionRequests.isAssociated(request)) return
                 Timber.i(
                     "Device presence lost for ${command.address}; GATT connected=${
                         transport.isConnected(
@@ -314,57 +330,52 @@ class LocationSenderService : LifecycleService() {
                         )
                     }"
                 )
-                presenceCoordinator.onDeviceDisappeared(command.address)
+                presenceCoordinator.onDeviceDisappeared(
+                    request.address,
+                    associationIsCurrent = { services.connectionRequests.isAssociated(request) },
+                    startIsCurrent = { serviceConnections.isCurrentDisappearance(request.address, startId) },
+                )
             }
 
             is ServiceCommand.Disconnect -> {
-                // The intent is re-read here, inside the command mutex and after any earlier
-                // queued Connect: a camera that was re-enabled meanwhile is not torn down.
-                if (isConnectAllowed(services.deviceDao.findDeviceEnabled(command.address))) {
-                    Timber.i("Ignoring disconnect for ${command.address}: the device is enabled again")
-                    return
+                if (request == null) return
+                val current = { serviceConnections.isCurrentDisconnect(command.address, startId) }
+                if (!services.connectionRequests.disconnectIfCurrent(request, current) { true }) return
+                Timber.i("Manual disconnect of %s", command.address)
+                disconnectCoordinator.disconnect(command.address) {
+                    services.connectionRequests.disconnectIfCurrent(request, current) {
+                        orchestrator.onManualDisconnect(command.address)
+                        transport.disconnectDevice(command.address)
+                    }
                 }
-                Timber.i("Manual disconnect of ${command.address}")
-                orchestrator.onManualDisconnect(command.address)
-                disconnectCoordinator.disconnect(command.address)
-                connectionDemandGate.stopIfUnneeded(startId, ::requestShutdown)
+                serviceConnections.stopIfUnneeded(startId)
             }
 
-            is ServiceCommand.Connect -> {
-                // Re-read the user's intent at execution time: a camera the user disconnected by
-                // hand stays disconnected for every entry point (CDM appearance, notification,
-                // explicit Connect queued before the disconnect) until they connect it again.
-                if (presenceConnectAction(services.deviceDao.findDeviceEnabled(command.address)) ==
-                    PresenceConnectAction.Ignore
-                ) {
-                    Timber.i("Ignoring connect for ${command.address}: the device is disabled")
-                    connectionDemandGate.stopIfUnneeded(startId, ::requestShutdown)
-                    return
-                }
-                // A qualifying connection request starts a new session: any exit teardown that is
-                // still pending or running (e.g. within the 3s Wi-Fi close window of a task
-                // removal) must not tear this connection down afterwards.
-                services.cancelPendingExit()
-                presenceCoordinator.onDeviceAppeared(command.address)
-                ensureBluetoothStateReceiver()
-                if (!transport.hasConnection(command.address)) {
-                    Timber.i("Service initialized")
-                    orchestrator.onConnectRequested(command.address)
-                    val result = runCatching { transport.connectWithResult(command.address) }
-                        .onFailure { Timber.e("Failed to connect to device, bluetooth is likely turned off") }
-                        .getOrDefault(AndroidBleTransport.ConnectStartResult.GattFailure)
-                    if (result != AndroidBleTransport.ConnectStartResult.Started) {
-                        orchestrator.onConnectFailed(command.address, result.toFailureReason())
-                        connectionDemandGate.stopIfUnneeded(startId, ::requestShutdown)
-                    }
-                } else if (orchestrator.registry.get(command.address.uppercase())?.phase ==
-                    com.sasch.cameragps.sharednew.bluetooth.BleSessionPhase.Error &&
-                    transport.isConnected(command.address)
-                ) {
-                    orchestrator.retryDiscoveryAndHandshake(command.address)
-                }
-            }
+            is ServiceCommand.Connect -> serviceConnections.connect(request, startId)
         }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun startDeviceConnection(address: String): BleFailureReason? {
+        acceptDeviceConnection(address)
+        orchestrator.onConnectRequested(address)
+        val result = transport.connectWithResult(address)
+        return result.takeIf { it != AndroidBleTransport.ConnectStartResult.Started }?.toFailureReason()
+    }
+
+    private fun reuseDeviceConnection(address: String) {
+        acceptDeviceConnection(address)
+        if (orchestrator.registry.get(address)?.phase ==
+            BleSessionPhase.Error && transport.isConnected(address)
+        ) {
+            orchestrator.retryDiscoveryAndHandshake(address)
+        }
+    }
+
+    private fun acceptDeviceConnection(address: String) {
+        services.cancelPendingExit()
+        presenceCoordinator.onDeviceAppeared(address)
+        ensureBluetoothStateReceiver()
     }
 
     private fun ensureBluetoothStateReceiver() {

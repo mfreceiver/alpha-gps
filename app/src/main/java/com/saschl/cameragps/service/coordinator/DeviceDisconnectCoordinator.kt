@@ -16,7 +16,7 @@ class DeviceDisconnectCoordinator(
     private val wifiTimeoutMs: Long = AppExitCoordinator.DEFAULT_WIFI_TIMEOUT_MS,
 ) {
     /** @return true when a link existed and was closed. */
-    suspend fun disconnect(address: String): Boolean {
+    suspend fun disconnect(address: String, close: suspend () -> Boolean = { closeLink(address) }): Boolean {
         try {
             if (withTimeoutOrNull(wifiTimeoutMs) { closeWifi(address) } == null) {
                 Timber.w("Wi-Fi teardown timed out for $address; closing BLE anyway")
@@ -26,32 +26,13 @@ class DeviceDisconnectCoordinator(
         } catch (e: Exception) {
             Timber.w(e, "Wi-Fi teardown failed for $address; closing BLE anyway")
         }
-        return runCatching { closeLink(address) }
-            .onFailure { Timber.w(it, "GATT close failed for $address") }
-            .getOrDefault(false)
+        return try {
+            close()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Timber.w(e, "GATT close failed for $address")
+            false
+        }
     }
 }
-
-/**
- * Whether an automatic or explicit Connect may proceed, from the stored "enabled" flag. A camera
- * the user manually disconnected is disabled and stays so until the user connects it again; an
- * unknown camera (no row yet) is not blocked.
- */
-fun isConnectAllowed(enabledFlag: Boolean?): Boolean = enabledFlag != false
-
-/** What the service does with an automatic presence/start command, from its stored flag. */
-enum class PresenceConnectAction {
-    /** Try to connect. The transport still requires the bond; a never-paired camera gets no GATT. */
-    Attempt,
-
-    /** The user switched this camera off: do nothing, not even start the service for it. */
-    Ignore,
-}
-
-/**
- * The service's presence entry: a camera without a record (null) is not the same as one the user
- * switched off. A bonded camera that was never given a row is attempted here (the transport's
- * `BOND_BONDED` gate rejects an unpaired one); only the persisted "off" blocks the attempt.
- */
-fun presenceConnectAction(enabledFlag: Boolean?): PresenceConnectAction =
-    if (isConnectAllowed(enabledFlag)) PresenceConnectAction.Attempt else PresenceConnectAction.Ignore

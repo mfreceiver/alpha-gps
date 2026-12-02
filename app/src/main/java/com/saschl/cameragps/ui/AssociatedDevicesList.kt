@@ -142,5 +142,6 @@ private fun DeviceInfoDialogHost(
         // The dialog's Connect goes through the host's gate: a camera whose pairing was lost is
         // paired again before it is connected, as from the camera page.
         onConnectRequested = onConnectRequested?.let { request -> { request(device.address) } },
+        connectionAssociationId = device.id,
     )
 }

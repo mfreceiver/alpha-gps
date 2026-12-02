@@ -14,63 +14,40 @@ import androidx.core.app.ActivityCompat
 import androidx.core.content.getSystemService
 import com.saschl.cameragps.AppServices
 import com.saschl.cameragps.CameraGpsApplication
+import com.saschl.cameragps.service.coordinator.DeviceConnectionSource
 import com.saschl.cameragps.service.coordinator.PresenceStartRequests
-import com.saschl.cameragps.utils.PreferencesManager
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.withContext
 import timber.log.Timber
 
 
 class CameraDeviceCompanionService : CompanionDeviceService() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-    private val presenceStarts = PresenceStartRequests(
-        scope = scope,
-        findEnabled = { address ->
-            (application as CameraGpsApplication).preferencesLoaded.join()
-            withContext(Dispatchers.IO) {
-                AppServices.from(this@CameraDeviceCompanionService).deviceDao.findDeviceEnabled(address)
-            }
-        },
-        onLookupFailure = { Timber.w(it, "Could not read the camera's presence setting") },
-    )
+    private val presenceStarts = PresenceStartRequests(scope)
 
     @SuppressLint("MissingPermission")
     private fun requestLocationSenderStart(address: String?, associationId: Int? = null) {
-        // A presence event without a usable MAC cannot start a sender: the association id alone
-        // is not an address, and a null extra would fall into the always-on reconnect path.
-        val normalized = address?.uppercase() ?: return
-        val key = associationId ?: normalized
-        presenceStarts.appeared(key, normalized) {
+        address ?: return
+        val requests = AppServices.from(this).connectionRequests
+        val request = requests.request(address, DeviceConnectionSource.Presence, associationId) ?: return
+        val key = associationId ?: request.address
+        presenceStarts.appeared(key) {
             (application as CameraGpsApplication).preferencesLoaded.join()
-            if (!PreferencesManager.isAppEnabled(this) || missingPermissions()) return@appeared
-            if (!LocationSenderService.hasLocationPermission(this)) {
-                Timber.w("Location permission missing, not starting LocationSenderService for $address")
-                return@appeared
-            }
-
-            val manager = getSystemService<CompanionDeviceManager>() ?: return@appeared
-            val intent = Intent(this, LocationSenderService::class.java).putExtra("address", normalized)
+            if (missingPermissions() || !LocationSenderService.hasLocationPermission(this)) return@appeared
             try {
-                // A removed or replaced association no longer owns this appearance.
-                @Suppress("DEPRECATION")
-                val stillAssociated = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    manager.myAssociations.any {
-                        it.id == associationId && it.deviceMacAddress?.toString()?.uppercase() == normalized
-                    }
-                } else {
-                    manager.associations.any { it.equals(normalized, ignoreCase = true) }
+                requests.submit(request) { approved ->
+                    Timber.i("Starting LocationSenderService for presence of %s", approved.address)
+                    startForegroundService(approved.serviceIntent(this))
+                    true
                 }
-                if (!stillAssociated) return@appeared
-                Timber.i("Starting LocationSenderService for address: $address")
-                startForegroundService(intent)
-            } catch (e: IllegalStateException) {
-                Timber.w(e, "Could not start LocationSenderService for $address after presence lookup")
-            } catch (e: SecurityException) {
-                Timber.w(e, "Permission changed while starting LocationSenderService for $address")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: RuntimeException) {
+                Timber.w(e, "Could not dispatch presence request for %s", request.address)
             }
         }
     }
@@ -151,7 +128,7 @@ class CameraDeviceCompanionService : CompanionDeviceService() {
                 Timber.e("Could not get address for disappeared device with association id: $associationId")
                 return
             }
-            reportDeviceDisappeared(address)
+            reportDeviceDisappeared(address, associationId)
         }
     }
 
@@ -171,11 +148,11 @@ class CameraDeviceCompanionService : CompanionDeviceService() {
             super.onDeviceDisappeared(associationInfo)
             Timber.i("Device disappeared old API: ${associationInfo.id}")
             val address = associationInfo.deviceMacAddress?.toString() ?: return
-            reportDeviceDisappeared(address)
+            reportDeviceDisappeared(address, associationInfo.id)
         }
     }
 
-    private fun reportDeviceDisappeared(address: String) {
+    private fun reportDeviceDisappeared(address: String, associationId: Int? = null) {
         // startService from the background throws when the target service is not
         // already running — and if it is not running there is nothing to shut
         // down anyway. isRunning can flip between check and call, so keep both.
@@ -183,12 +160,10 @@ class CameraDeviceCompanionService : CompanionDeviceService() {
             Timber.i("LocationSenderService not running, ignoring disappearance of $address")
             return
         }
-        val presenceIntent = Intent(this, LocationSenderService::class.java).apply {
-            action = ServiceCommandRouter.ACTION_DEVICE_DISAPPEARED
-        }
-        presenceIntent.putExtra("address", address.uppercase())
+        val request = AppServices.from(this).connectionRequests
+            .request(address, DeviceConnectionSource.PresenceLost, associationId) ?: return
         try {
-            startService(presenceIntent)
+            startService(request.serviceIntent(this))
         } catch (e: IllegalStateException) {
             Timber.w(e, "Could not deliver disappearance intent for $address")
         }

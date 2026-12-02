@@ -21,7 +21,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.time.Duration.Companion.seconds
 
 class DeviceDetailViewModel(
-    dataSource: DeviceDetailDataSource,
+    private val dataSource: DeviceDetailDataSource,
     private val serviceActions: DeviceDetailServiceActions,
     private val cameraSettings: CameraAutoCorrectionControls,
     private val liveStatusSource: DeviceLiveStatusSource = DeviceLiveStatusSource.None,
@@ -56,13 +56,17 @@ class DeviceDetailViewModel(
     private val stateStore = DeviceDetailStateStore(dataSource)
     val uiState: StateFlow<DeviceDetailToggleState> = stateStore.uiState
 
+    private var loadJob: Job? = null
+
     /**
      * [onReEnabled] (iOS only) fires when a disabled device was switched back on; Android reads the
      * flags as they are, so a manual disconnect survives re-opening the screen.
      */
     fun load(address: String, deviceName: String? = null, onReEnabled: (() -> Unit)? = null) {
-        viewModelScope.launch {
+        loadJob?.cancel()
+        loadJob = viewModelScope.launch {
             if (stateStore.load(address, deviceName, reEnableDisabled = onReEnabled != null)) onReEnabled?.invoke()
+            dataSource.observeDeviceEnabled(address.uppercase()).collect(stateStore::publishDeviceEnabled)
         }
     }
 
@@ -76,15 +80,24 @@ class DeviceDetailViewModel(
      * Manual disconnect: persist "disabled" first (so no automatic entry point reconnects), stop
      * the presence observation, then ask the service to really close this one link.
      */
-    fun disconnect(device: String) {
+    fun disconnect(device: String, associationId: Int? = null) {
         val id = device.uppercase()
         if (_pending.value != PendingConnection.None) return
         _pending.value = PendingConnection.Disconnecting
         pendingJob?.cancel()
         pendingJob = viewModelScope.launch {
-            stateStore.setDeviceEnabled(id, false)
-            serviceActions.setPresenceObservation(id, false)
-            serviceActions.disconnect(id)
+            val accepted = serviceActions.requestConnection(id, DeviceConnectionAction.Disconnect, associationId)
+            if (accepted == null) {
+                stateStore.setDeviceEnabled(id, false)
+                serviceActions.setPresenceObservation(id, false)
+                serviceActions.disconnect(id)
+            } else {
+                stateStore.refreshDeviceEnabled(id)
+                if (!accepted) {
+                    _pending.value = PendingConnection.None
+                    return@launch
+                }
+            }
             // Settled once the session is really gone; the timeout keeps a lost event from
             // freezing the button.
             withTimeoutOrNull(DISCONNECT_SETTLE) {
@@ -98,14 +111,15 @@ class DeviceDetailViewModel(
     }
 
     /** Manual connect: re-enable, restore the presence observation, then connect explicitly. */
-    fun connect(device: String) = requestConnect(device, enableDevice = true)
+    fun connect(device: String, associationId: Int? = null) =
+        requestConnect(device, enableDevice = true, associationId = associationId)
 
     /**
      * [enableDevice] is false for an entry that already checked (and must not change) the stored
      * flag, i.e. the photo transfer entry: it then only restores the presence observation and starts
      * the service, so it can never overrule a manual disconnect it raced with.
      */
-    private fun requestConnect(device: String, enableDevice: Boolean) {
+    private fun requestConnect(device: String, enableDevice: Boolean, associationId: Int?) {
         val id = device.uppercase()
         if (_pending.value != PendingConnection.None) return
         _pending.value = PendingConnection.Connecting
@@ -113,9 +127,19 @@ class DeviceDetailViewModel(
         pendingJob = viewModelScope.launch {
             // Makes the camera's row enabled if it had none: an explicit Connect, like a confirmed
             // pairing, is one of the two entrances that enable a camera.
-            if (enableDevice) stateStore.setDeviceEnabled(id, true)
-            serviceActions.setPresenceObservation(id, true)
-            serviceActions.connect(id)
+            val action = if (enableDevice) DeviceConnectionAction.Connect else DeviceConnectionAction.Photo
+            val accepted = serviceActions.requestConnection(id, action, associationId)
+            if (accepted == null) {
+                if (enableDevice) stateStore.setDeviceEnabled(id, true)
+                serviceActions.setPresenceObservation(id, true)
+                serviceActions.connect(id)
+            } else {
+                stateStore.refreshDeviceEnabled(id)
+                if (!accepted) {
+                    _pending.value = PendingConnection.None
+                    return@launch
+                }
+            }
             // The session registry takes over as soon as the attempt starts (or fails).
             withTimeoutOrNull(CONNECT_SETTLE) {
                 sessions.first { map ->
@@ -131,12 +155,12 @@ class DeviceDetailViewModel(
      * manual disconnect (no automatic reconnect until the user taps Connect), so it reuses that
      * path, which also closes a GATT that is still waiting in autoConnect.
      */
-    fun cancelConnecting(device: String) {
+    fun cancelConnecting(device: String, associationId: Int? = null) {
         abandonPhotoTransfer()
         if (_pending.value == PendingConnection.Disconnecting) return
         pendingJob?.cancel()
         _pending.value = PendingConnection.None
-        disconnect(device)
+        disconnect(device, associationId)
     }
 
     private val _photoTransfer = MutableStateFlow(PhotoTransferEntry.Idle)
@@ -156,7 +180,7 @@ class DeviceDetailViewModel(
      * the timeout ends in [PhotoTransferEntry.Failed]. The page then starts the Wi-Fi flow, which
      * owns everything after this point. A new tap after a failure is the retry.
      */
-    fun requestPhotoTransfer(device: String, onOpen: () -> Unit) {
+    fun requestPhotoTransfer(device: String, associationId: Int? = null, onOpen: () -> Unit) {
         val id = device.uppercase()
         val session = sessions.value[id]
         val status = deviceConnectionStatus(session)
@@ -192,7 +216,7 @@ class DeviceDetailViewModel(
                     return@launch
                 }
                 // Already on: connect without writing the flag again.
-                requestConnect(id, enableDevice = false)
+                requestConnect(id, enableDevice = false, associationId = associationId)
             }
             // An Error/Disconnected left over from an earlier attempt must not fail this one:
             // only count it after this attempt was seen running.

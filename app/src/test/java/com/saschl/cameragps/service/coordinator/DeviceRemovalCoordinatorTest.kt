@@ -40,7 +40,9 @@ class DeviceRemovalCoordinatorTest {
         }
 
         override suspend fun setDeviceEnabled(deviceId: String, enabled: Boolean) = Unit
-        override suspend fun enablePlaceholder(deviceId: String, placeholderName: String) = 0
+        override suspend fun findDevice(address: String): CameraDevice? = null
+        override suspend fun withdrawPlaceholder(deviceId: String, expectedVersion: Long, owner: String) = 0
+        override suspend fun enablePlaceholder(deviceId: String, placeholderName: String, expectedVersion: Long, owner: String) = 0
 
         override suspend fun isDeviceAlwaysOnEnabled(address: String) = false
 
@@ -49,8 +51,6 @@ class DeviceRemovalCoordinatorTest {
         override suspend fun isDeviceEnabled(address: String): Boolean =
             table.firstOrNull { it.mac == address.uppercase() }?.deviceEnabled ?: false
 
-        override suspend fun findDeviceEnabled(address: String): Boolean? =
-            table.firstOrNull { it.mac == address.uppercase() }?.deviceEnabled
 
         override suspend fun getAlwaysOnEnabledDeviceCount(): Int = 0
         override suspend fun getKeepActiveDeviceCount(): Int = 0

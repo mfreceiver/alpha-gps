@@ -61,26 +61,40 @@ internal class FakeCameraDeviceDao : CameraDeviceDAO {
         table.removeAll { it.mac == device.mac }
     }
 
-    override suspend fun setDeviceEnabled(deviceId: String, enabled: Boolean) {
-        events += "enable:$deviceId=$enabled"
-        update(deviceId) { it.copy(deviceEnabled = enabled) }
+    var afterRead: suspend (String) -> Unit = {}
+
+    override suspend fun findDevice(address: String): CameraDevice? {
+        events += "findEnabled:$address"
+        val snapshot = row(address)
+        afterRead(address)
+        return snapshot
     }
 
-    /** The conditional enable of the pairing handoff: only a row still in its placeholder state. */
-    override suspend fun enablePlaceholder(deviceId: String, placeholderName: String): Int {
-        events += "enablePlaceholder:$deviceId"
-        val id = deviceId.uppercase()
-        val isPlaceholder = table.any {
-            it.mac == id &&
-                !it.deviceEnabled &&
-                it.deviceName == placeholderName &&
-                !it.alwaysOnEnabled &&
-                !it.deviceNameIsCustom
+    override suspend fun setDeviceEnabled(deviceId: String, enabled: Boolean) {
+        events += "enable:$deviceId=$enabled"
+        update(deviceId) {
+            if (it.deviceEnabled == enabled && it.pairingIntentOwner == null) it
+            else it.copy(deviceEnabled = enabled, intentVersion = it.intentVersion + 1, pairingIntentOwner = null)
         }
-        if (!isPlaceholder) return 0
-        update(id) { it.copy(deviceEnabled = true) }
-        // The write is committed, but the caller has not seen the result yet.
+    }
+
+    override suspend fun enablePlaceholder(
+        deviceId: String, placeholderName: String, expectedVersion: Long, owner: String,
+    ): Int {
+        events += "enablePlaceholder:$deviceId"
+        val device = row(deviceId) ?: return 0
+        if (device.deviceEnabled || device.deviceName != placeholderName || device.alwaysOnEnabled ||
+            device.deviceNameIsCustom || device.intentVersion != expectedVersion || device.pairingIntentOwner != owner
+        ) return 0
+        update(deviceId) { it.copy(deviceEnabled = true, intentVersion = it.intentVersion + 1) }
         enableGate?.await()
+        return 1
+    }
+
+    override suspend fun withdrawPlaceholder(deviceId: String, expectedVersion: Long, owner: String): Int {
+        val device = row(deviceId) ?: return 0
+        if (!device.deviceEnabled || device.intentVersion != expectedVersion || device.pairingIntentOwner != owner) return 0
+        setDeviceEnabled(deviceId, false)
         return 1
     }
 
@@ -93,10 +107,6 @@ internal class FakeCameraDeviceDao : CameraDeviceDAO {
 
     override suspend fun isDeviceEnabled(address: String) = row(address)?.deviceEnabled ?: false
 
-    override suspend fun findDeviceEnabled(address: String): Boolean? {
-        events += "findEnabled:$address"
-        return row(address)?.deviceEnabled
-    }
 
     override suspend fun getAlwaysOnEnabledDeviceCount(): Int = table.count { it.alwaysOnEnabled }
 

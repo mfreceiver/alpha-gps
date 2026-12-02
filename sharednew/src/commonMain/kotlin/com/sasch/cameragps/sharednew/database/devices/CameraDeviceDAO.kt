@@ -37,23 +37,34 @@ interface CameraDeviceDAO {
     @Delete
     suspend fun deleteDevice(device: CameraDevice)
 
-    @Query("UPDATE camera_devices SET deviceEnabled = :enabled WHERE mac = UPPER(:deviceId)")
-    suspend fun setDeviceEnabled(deviceId: String, enabled: Boolean)
+    @Query("SELECT * FROM camera_devices WHERE mac = UPPER(:address)")
+    suspend fun findDevice(address: String): CameraDevice?
 
     /**
-     * Enables the camera only while its row is still the switched-off placeholder a pairing
-     * handoff inserted: still disabled, still the name it was given, no "keep active" and no custom
-     * name. A row the user enabled already is left alone; one they renamed, turned keep-active on,
-     * disconnected or removed stays as it is.
-     *
-     * @return 1 when this call enabled the placeholder, 0 otherwise.
+     * Repeating an already committed user intent is idempotent. Explicitly taking ownership
+     * from a pairing is a new intent even if its enabled bit already has the desired value.
      */
     @Query(
-        "UPDATE camera_devices SET deviceEnabled = 1 WHERE mac = UPPER(:deviceId) " +
-            "AND deviceEnabled = 0 AND deviceName = :placeholderName " +
+        "UPDATE camera_devices SET deviceEnabled = :enabled, intentVersion = intentVersion + 1, " +
+            "pairingIntentOwner = NULL WHERE mac = UPPER(:deviceId) " +
+            "AND (deviceEnabled != :enabled OR pairingIntentOwner IS NOT NULL)"
+    )
+    suspend fun setDeviceEnabled(deviceId: String, enabled: Boolean)
+
+    @Query(
+        "UPDATE camera_devices SET deviceEnabled = 1, intentVersion = intentVersion + 1 " +
+            "WHERE mac = UPPER(:deviceId) AND deviceEnabled = 0 AND intentVersion = :expectedVersion " +
+            "AND pairingIntentOwner = :owner AND deviceName = :placeholderName " +
             "AND alwaysOnEnabled = 0 AND deviceNameIsCustom = 0"
     )
-    suspend fun enablePlaceholder(deviceId: String, placeholderName: String): Int
+    suspend fun enablePlaceholder(deviceId: String, placeholderName: String, expectedVersion: Long, owner: String): Int
+
+    @Query(
+        "UPDATE camera_devices SET deviceEnabled = 0, intentVersion = intentVersion + 1, " +
+            "pairingIntentOwner = NULL WHERE mac = UPPER(:deviceId) AND deviceEnabled = 1 " +
+            "AND intentVersion = :expectedVersion AND pairingIntentOwner = :owner"
+    )
+    suspend fun withdrawPlaceholder(deviceId: String, expectedVersion: Long, owner: String): Int
 
     @Query("SELECT alwaysOnEnabled FROM camera_devices WHERE mac = UPPER(:address)")
     suspend fun isDeviceAlwaysOnEnabled(address: String): Boolean
@@ -63,9 +74,6 @@ interface CameraDeviceDAO {
 
     @Query("SELECT deviceEnabled FROM camera_devices WHERE mac = UPPER(:address)")
     suspend fun isDeviceEnabled(address: String): Boolean
-
-    @Query("SELECT deviceEnabled FROM camera_devices WHERE mac = UPPER(:address)")
-    suspend fun findDeviceEnabled(address: String): Boolean?
 
     @Query("SELECT count(1) FROM camera_devices WHERE alwaysOnEnabled = 1")
     suspend fun getAlwaysOnEnabledDeviceCount(): Int

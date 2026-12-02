@@ -1,5 +1,8 @@
 package com.saschl.cameragps.service.coordinator
 
+import com.sasch.cameragps.sharednew.database.devices.CameraDevice
+import com.saschl.cameragps.ui.device.FakeCameraDeviceDao
+import com.saschl.cameragps.ui.pairing.PairingBondState
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.runBlocking
@@ -9,29 +12,38 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class PresenceStartRequestsTest {
+    private val address = "AA:BB"
+    private val otherAddress = "CC:DD"
+
+    private fun requests(dao: FakeCameraDeviceDao) = DeviceConnectionRequests(
+        dao, { mapOf(address to 1, otherAddress to 2) }, { PairingBondState.Bonded }, { true },
+    )
+
     @Test
     fun `a slow enabled snapshot is rechecked after a manual disconnect`() = runBlocking {
         val captured = CompletableDeferred<Unit>()
         val resume = CompletableDeferred<Unit>()
-        var enabled = true
+        val dao = FakeCameraDeviceDao()
+        dao.insertDevice(CameraDevice(address))
         var reads = 0
-        var starts = 0
-        val requests = PresenceStartRequests(this, findEnabled = {
-            val snapshot = enabled
+        dao.afterRead = {
             if (reads++ == 0) {
                 captured.complete(Unit)
                 resume.await()
             }
-            snapshot
-        }, onLookupFailure = { throw it })
-
-        val pending = requests.appeared(1, "AA:BB") { starts++ }
+        }
+        val requests = requests(dao)
+        val presence = PresenceStartRequests(this)
+        val appearance = checkNotNull(requests.request(address, DeviceConnectionSource.Presence))
+        val disconnect = checkNotNull(requests.request(address, DeviceConnectionSource.Disconnect))
+        var starts = 0
+        val pending = presence.appeared(1) { requests.submit(appearance) { starts++; true } }
         captured.await()
-        enabled = false
+        requests.commitUserIntent(disconnect, enabled = false)
         resume.complete(Unit)
         pending.join()
 
-        assertEquals(2, reads)
+        assertEquals(3, reads)
         assertEquals(0, starts)
     }
 
@@ -40,20 +52,26 @@ class PresenceStartRequestsTest {
         val resume = CompletableDeferred<Unit>()
         var reads = 0
         val started = mutableListOf<String>()
-        val requests = PresenceStartRequests(this, findEnabled = {
+        val dao = FakeCameraDeviceDao()
+        dao.afterRead = {
             if (reads++ == 0) {
                 // Model a DAO call that returns even after its caller is cancelled.
                 withContext(NonCancellable) { resume.await() }
             }
-            null
-        }, onLookupFailure = { throw it })
+        }
+        val requests = requests(dao)
+        val presence = PresenceStartRequests(this)
+        fun appear(key: Int, address: String, label: String) = presence.appeared(key) {
+            val request = checkNotNull(requests.request(address, DeviceConnectionSource.Presence))
+            requests.submit(request) { started += label; true }
+        }
 
-        val stale = requests.appeared(1, "AA:BB") { started += "old" }
+        val stale = appear(1, address, "old")
         yield()
-        requests.disappeared(1)
-        val current = requests.appeared(1, "AA:BB") { started += "current" }
-        val other = requests.appeared(2, "CC:DD") { started += "other" }
-        val repeated = requests.appeared(1, "AA:BB") { started += "repeat" }
+        presence.disappeared(1)
+        val current = appear(1, address, "current")
+        val other = appear(2, otherAddress, "other")
+        val repeated = appear(1, address, "repeat")
         resume.complete(Unit)
 
         listOf(stale, current, other, repeated).forEach { it.join() }

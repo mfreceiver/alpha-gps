@@ -21,4 +21,8 @@ data class CameraDevice(
     val deviceNameIsCustom: Boolean = false,
     @ColumnInfo(defaultValue = "0")
     val remoteControlEnabled: Boolean = false,
+    @ColumnInfo(defaultValue = "0")
+    val intentVersion: Long = 0,
+    /** Association id and unique handoff id while the pairing still owns the intent. */
+    val pairingIntentOwner: String? = null,
 )

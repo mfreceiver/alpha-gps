@@ -72,7 +72,6 @@ import com.saschl.cameragps.ui.pairing.PairingRequestSource
 import com.saschl.cameragps.ui.pairing.readBondState
 import com.saschl.cameragps.ui.pairing.startDevicePresenceObservation
 import com.sasch.cameragps.sharednew.ui.help.GuideTopic
-import com.saschl.cameragps.utils.PreferencesManager
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
@@ -310,9 +309,7 @@ fun CameraDeviceManager(
         // the list when the user left its pairing.
         val pairingHandoff = remember(deviceManager, adapter) {
             AssociatedPairingHandoff(
-                devices = services.deviceDao,
-                appEnabled = { PreferencesManager.isAppEnabled(context) },
-                identity = associationIdentity,
+                requests = services.connectionRequests,
                 startObservation = { address, associationId ->
                     startDevicePresenceObservation(deviceManager, address, associationId)
                 },
@@ -346,7 +343,7 @@ fun CameraDeviceManager(
                 DeviceConnectGate(
                     address = pageCamera.address,
                     readBondState = { readBondState(context, pageCamera.address) },
-                    connect = { pageViewModel.connect(pageCamera.address) },
+                    connect = { pageViewModel.connect(pageCamera.address, pageAssociation.associationId) },
                     requestPairing = {
                         pairingRequests.request(
                             pageAssociation,
@@ -378,7 +375,7 @@ fun CameraDeviceManager(
                 DeviceConnectGate(
                     address = dialogCamera.address,
                     readBondState = { readBondState(context, dialogCamera.address) },
-                    connect = { dialogViewModel.connect(dialogCamera.address) },
+                    connect = { dialogViewModel.connect(dialogCamera.address, dialogAssociation.associationId) },
                     requestPairing = {
                         pairingRequests.request(
                             dialogAssociation,
