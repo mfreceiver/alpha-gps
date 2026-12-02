@@ -176,7 +176,10 @@ def generic_matches(data):
         for match in pattern.finditer(data):
             value = match[0].lower()
             if category == "email":
-                domain = value.rsplit(b"@", 1)[1]
+                local, domain = value.rsplit(b"@", 1)
+                # Kotlin 的 this@标签.成员 不是邮箱
+                if local in (b"this", b"super"):
+                    continue
                 if domain == b"users.noreply.github.com" or EXAMPLE_DOMAIN.search(domain):
                     continue
             if category == "host:port":
@@ -184,6 +187,14 @@ def generic_matches(data):
                 if EXAMPLE_DOMAIN.search(host) or not 1 <= int(port) <= 65535:
                     continue
             yield category, value, match.start()
+
+
+def source_location_reference(value, is_url):
+    """源码位置引用（theme/Other.kt:1）不是主机端口。"""
+    return (
+        not is_url
+        and value.rsplit(b":", 1)[0].endswith((b".kt", b".md", b".xml", b".properties"))
+    )
 
 
 def allowed_blob_match(path, category, value, is_url):
@@ -202,8 +213,8 @@ def allowed_blob_match(path, category, value, is_url):
             return True
         if category == "email" and value.rsplit(b"@", 1) in ([b"443", b"evil.com"], [b"port", b"evil.com"]):
             return True
-    if category == "host:port" and path.startswith(b"docs/") and not is_url:
-        return value.rsplit(b":", 1)[0].endswith((b".kt", b".md", b".xml", b".properties"))
+    if category == "host:port":
+        return source_location_reference(value, is_url)
     return False
 
 
@@ -258,8 +269,10 @@ def check_objects(object_ids, roots, fingerprints):
                         continue
                     if kind == b"blob" and oid in HISTORICAL_BLOBS.get(category, ()):
                         continue
+                    is_url = offset >= 3 and data[offset - 3:offset] == b"://"
+                    if category == "host:port" and source_location_reference(value, is_url):
+                        continue
                     if kind == b"blob":
-                        is_url = offset >= 3 and data[offset - 3:offset] == b"://"
                         blob_candidates.setdefault(oid, set()).add((category, value, is_url))
                     else:
                         findings.add((oid, kind, category))

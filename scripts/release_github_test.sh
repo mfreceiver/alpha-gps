@@ -1064,11 +1064,41 @@ fake_reset
 fp_blocked fp_clean 'home 命中 (blob'
 
 make_sb fp_generic; fake_reset
-printf 'endpoint=https://%s:%s\nowner=%s@%s\n' storage.internal 19379 release-example teams.internal > "$TMP/fp_generic/metadata"
+# 域名分片拼装：这个自测仓库本身也要能被指纹扫描放行。
+FP_DOT='.'; FP_ZONE=internal
+FP_ENDPOINT="https://storage${FP_DOT}${FP_ZONE}:19379"
+FP_OWNER="release-example@teams${FP_DOT}${FP_ZONE}"
+printf 'endpoint=%s\nowner=%s\n' "$FP_ENDPOINT" "$FP_OWNER" > "$TMP/fp_generic/metadata"
 git -C "$TMP/fp_generic" add -- metadata
 retag "$TMP/fp_generic"
 fp_blocked fp_generic 'host:port 命中 (blob'
 check "未配文件时仍报告通用模式及邮箱命中" bash -c 'grep -q "仅通用模式" "$1" && grep -q "email 命中 (blob" "$1"' _ "$TMP/fp_generic.log"
+
+make_sb fp_labels; fake_reset
+printf 'val a = this@drawWithContent.drawContent()\nval b = super@toAnnotatedString.toString()\n' > "$TMP/fp_labels/Page.kt"
+printf "check 'x' error_has 'theme/Other.kt:1:tween'\n" > "$TMP/fp_labels/scripts/fixture_test.sh"
+git -C "$TMP/fp_labels" add -- Page.kt scripts/fixture_test.sh
+retag "$TMP/fp_labels"
+FP_TAG_OID=$(git -C "$TMP/fp_labels" rev-parse "refs/tags/$TAGV")
+NOPRIMARY=1 rb "$TMP/fp_labels" "$TMP/fp_labels.log" --publish-github-only; RC=$?
+check "Kotlin this@标签与源码位置引用不算指纹，照常发布" \
+  test "$RC" -eq 0 -a "$(git -C "$TMP/fp_labels-github.git" rev-parse --verify "refs/tags/$TAGV")" == "$FP_TAG_OID"
+printf 'endpoint=%s\nowner=%s\n' "$FP_ENDPOINT" "$FP_OWNER" > "$TMP/fp_labels/app/config"
+git -C "$TMP/fp_labels" add -- app/config
+retag "$TMP/fp_labels"
+git -C "$TMP/fp_labels-github.git" update-ref -d "refs/tags/$TAGV"
+fake_reset
+fp_blocked fp_labels 'host:port 命中 (blob'
+check "放宽后同一文件里的主机端口与邮箱仍被报告" bash -c 'grep -q "email 命中 (blob" "$1"' _ "$TMP/fp_labels.log"
+
+make_sb fp_note; fake_reset
+FP_NOTE_OID=$(printf 'refactor: point at elsewhere/Widget.kt:12 in the summary\n' | \
+  git -C "$TMP/fp_note" -c user.email=t@t -c user.name=t commit-tree 'HEAD^{tree}' -p HEAD)
+git -C "$TMP/fp_note" update-ref "$(git -C "$TMP/fp_note" symbolic-ref HEAD)" "$FP_NOTE_OID"
+retag "$TMP/fp_note"
+NOPRIMARY=1 rb "$TMP/fp_note" "$TMP/fp_note.log" --publish-github-only; RC=$?
+check "提交说明里的源码位置引用不算指纹" test "$RC" -eq 0
+check "提交说明扫描在日志里保留通用模式" grep -q '仅通用模式' "$TMP/fp_note.log"
 
 make_sb fp_tag; fake_reset
 git -C "$TMP/fp_tag" -c user.email=t@t -c user.name=t tag -fa "$TAGV" \
@@ -1077,7 +1107,7 @@ fp_blocked fp_tag 'home 命中 (tag'
 
 make_sb fp_branch; fake_reset
 FP_BRANCH=$(git -C "$TMP/fp_branch" symbolic-ref HEAD)
-FP_BRANCH_OID=$(printf 'endpoint=https://%s:%s\n' storage.internal 19379 | \
+FP_BRANCH_OID=$(printf 'endpoint=%s\n' "$FP_ENDPOINT" | \
   git -C "$TMP/fp_branch" -c user.email=t@t -c user.name=t commit-tree 'HEAD^{tree}' -p HEAD)
 FAKE_PRIMARY_HOOK="git update-ref '$FP_BRANCH' '$FP_BRANCH_OID'" \
   rb "$TMP/fp_branch" "$TMP/fp_branch.log" --publish-only --github-push-branch; RC=$?
