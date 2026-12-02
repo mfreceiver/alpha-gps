@@ -320,6 +320,10 @@
     <string name="whats_new_0110_glass">Cards are now real frosted glass with a soft shadow, so content reads as layers above the background.</string>
     <string name="whats_new_0110_camera_identity">The camera page shows the model and firmware under the camera name. The info sheet also lists the Bluetooth name and address.</string>
     <string name="whats_new_0110_connect_row">While connecting or after a disconnect, the Connect or Cancel button sits next to the status line instead of leaving an empty row.</string>
+    <string name="whats_new_0120_motion">Pages, menus and dialogs now move as one system: pages slide, overlays fade out before they leave, and status text changes in place.</string>
+    <string name="whats_new_0120_backdrop">The ribbons behind the glass now drift slowly. Motion pauses while you browse photos, shoot or read long pages, and slows or stops on a busy device.</string>
+    <string name="whats_new_0120_flight">Opening a photo flies it from the grid into the viewer, and back again when you return.</string>
+    <string name="whats_new_0120_motion_setting">New switch under General: Animated background. AlphaGPS now follows the system animation settings throughout.</string>
     <string name="whats_new_version">Version %1$s</string>
     <string name="whats_new_close">Got it</string>
     <string name="whats_new_170_wifi_remote">New experimental Wi-Fi feature for browsing and downloading photos. Currently validated only with the Sony α6700.\n\nTo open it, tap your camera in the device list, then tap “Wi-Fi photo transfer”.</string>

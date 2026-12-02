@@ -291,6 +291,10 @@
     <string name="whats_new_0110_glass">卡片现在是真正的毛玻璃，并带柔和阴影，内容层次更清楚。</string>
     <string name="whats_new_0110_camera_identity">设备页在相机名称下方显示型号与固件版本，信息面板里还能查看蓝牙名称和地址。</string>
     <string name="whats_new_0110_connect_row">连接中或断开后，「连接 / 取消」按钮移到状态文字旁，不再留下空白一行。</string>
+    <string name="whats_new_0120_motion">页面、菜单与对话框有了连贯的动效：页面滑动切换，浮层退场渐隐，状态文字原位更新。</string>
+    <string name="whats_new_0120_backdrop">玻璃后面的彩带会缓缓流动；浏览照片、拍摄或阅读长文时自动暂停，设备繁忙时自动降速或停止。</string>
+    <string name="whats_new_0120_flight">打开照片时会从网格飞入预览，返回时再飞回原位。</string>
+    <string name="whats_new_0120_motion_setting">「通用」里新增「动态背景」开关；全应用动效遵循系统的动画设置。</string>
     <string name="whats_new_170_wifi_remote">新增实验性 Wi-Fi 照片功能，支持浏览和下载图像。目前仅在索尼 α6700 上验证过。\n\n打开方式：在设备列表中点击你的相机，然后点击“Wi-Fi 照片传输”。</string>
     <string name="whats_new_162_time">在相机的详细信息中查看并切换自动时间校正。该设置决定相机是否使用手机调整其日期和时间。</string>
     <string name="whats_new_162_notifications">位置传输通知现已能更稳定地更新。</string>

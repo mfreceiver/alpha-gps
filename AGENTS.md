@@ -14,6 +14,7 @@
 
 ## 文档目录
 - `docs/todo.md` 待办；`docs/wifi-architecture.md` Wi-Fi 架构；`docs/design/` 界面设计方案（索引 `docs/design/README.md`，视觉体系（颜色 / 材质 / 背景 / 图标）当前生效版本 v5，设备页结构 v4，其余页面版面 v3）。设计里的待开发拆分不复制进 todo，开发时再按上面的纪律入 todo。
+- `docs/design/motion/README.md` 动效标准与动态背景（v0.12.0）：动效原语与时长、导航与返回所有权、页内叠层、照片飞行、背景时钟 / 驻留 / 帧率降级。
 
 ## 构建与发版要点
 - 开发分支即 `main`（不再使用独立功能分支）；主发布仓库地址（host/仓库路径/本机远端名）**不入库**，见本机 `scripts/release.local.env`（已 .gitignore，格式示例见入库的 `scripts/release.local.env.example`，也可用环境变量 `ALPHAGPS_PRIMARY_HOST/REPO/REMOTE`）；公开地址只写 GitHub：https://github.com/mfreceiver/alpha-gps（Issues：/issues）。**任何入库文件/代码/注释/测试不得出现主发布仓库的主机名、端口、仓库路径或其产品名。** `origin` 是上游 Saschl/alpha-gps，仅用于 fetch，不再全量跟踪上游：只在需要时 `git fetch origin`，对比差异后挑选有价值的改动（`git cherry-pick`/手工移植）到 `main`，不做整体 merge/rebase。
@@ -34,18 +35,26 @@
 - Home/锁屏/切换应用/划走任务卡/根页 Back 均不主动断开 BLE/GPS，不停止仍有连接需求的前台服务；设备页用户主动“断开”的持久化意图、二次确认与 presence 退休逻辑保持独立。
 - Wi-Fi 照片传输只在应用可见时保留；退后台无用户下载即结束。有已接受的单张/批量下载则保留整个下载任务与网络请求，成功/失败/取消后若仍在后台自动结束；缩略图、预览、结果汇总不算下载。回前台取消待结束，不能自动重开已结束会话。
 - 划卡/根页 Back 为明确退出，即使下载中也立即取消并结束 Wi-Fi；不加任何 BLE/GATT 或 FGS 关闭回调。`AppExitGate` 的 owner/epoch 与退休快照反例必须保留。后台下载保留最多 30 分钟（超时记日志并走正常取消清理）；生命周期与真机限制见 `docs/wifi-architecture.md`。
+- **不支持预测性返回**（所有者决定）：清单 `android:enableOnBackInvokedCallback="false"`，不定义 `predictivePopTransitionSpec`；所有 `NavigationBackHandler` 只在返回完成时执行业务操作，手势取消不触发任何离页回调。
 - 应用内通用帮助与运行日志的入口在设置页“帮助与诊断”组（设置总览按 通用 / 照片传输 / 通知与后台 / 帮助与诊断 分组，用 `SharedSettingsGroup`；日志级别在运行日志页顶部，不在设置页）（设备清单顶栏只留设置图标；清单底部“需要帮助？”进入连接故障排查），赞助链接仅保留在关于页（标明受益人为上游作者）；连接故障排查不等同于通用帮助入口。
 
 ## UI 组件库用法（版面 v3 / v4，视觉 v5）
-- 速查（组件签名、示例、旧控件→新组件对照）：`docs/ui-components-cheatsheet.md`；玻璃材质参数与取值依据、Haze 行为验证：`docs/glass-material-notes.md`；规范来源 `docs/ui-audit-2026-11.md`。组件在 `sharednew/.../ui/components/glass/`，token 在 `sharednew/.../ui/theme/`。主题唯一入口 `CameraGpsTheme`（固定彩带色系，不用动态色；强调色亮 `#5533AB` / 暗 `#C8B9FF`，底色亮 `#F6F5FB` / 暗 `#101320`）。
+- 速查（组件签名、示例、旧控件→新组件对照）：`docs/ui-components-cheatsheet.md`；玻璃材质参数与取值依据、Haze 行为验证：`docs/glass-material-notes.md`；规范来源 `docs/ui-audit-2026-11.md`；动效与动态背景规格 `docs/design/motion/README.md`。组件在 `sharednew/.../ui/components/glass/`，token 在 `sharednew/.../ui/theme/`。主题唯一入口 `CameraGpsTheme`（固定彩带色系，不用动态色；强调色亮 `#5533AB` / 暗 `#C8B9FF`，底色亮 `#F6F5FB` / 暗 `#101320`）。
 - **文字只用 `AlphaType` 6 档**：Title 22/28 SB、Heading 18/24 SB、Body 15/22、Label 15/20 SB、Caption 13/18、Tag 11/14 SB，日志/许可证用 Mono 12；letterSpacing 0。`MaterialTheme.typography` 槽已映射到同 6 档，但新代码不直接用；过渡别名 `AlphaTextStyles` 已删除（0.3.0）。
 - **颜色只用 8 个角色**（`AlphaTheme.colors`）：textPrimary / textSecondary / textMuted / accent / success / warning（文字 `warningText`、图标 `warningIcon`）/ danger / onPhoto（及 onPhotoSecondary、onPhotoMuted）。Viewer 与照片上（GV 在亮暗主题都是深色）的警示/错误用照片专用的 `onPhotoWarning`（浅琥珀 #FFE08A）/ `onPhotoDanger`（浅红 #FFDAD6），**不得**用 `warningText`/`warningIcon`/`danger`/`success`（亮色主题值在深色 Viewer 上仅 ≈1.0–3.3:1）；`GlassIconButton(container = GlassLevel.Viewer)` 的 Danger 自动取 onPhotoDanger。品牌识别色 token `bluetoothBlue`（亮 #006BC6 / 暗 #73C5FF）只用于设备页蓝牙图标，不作状态色。正文 ≥4.5:1，大字/图标/textMuted ≥3:1，由 `PaletteContrastTest` 矩阵守住——不达标调 token，不放宽阈值。
 - 预览页竖屏详情抽屉是**不透明**面板（`AlphaTheme.colors.viewerSheet`，非玻璃、不模糊），动画只用遮罩 alpha + 面板 `graphicsLayer` 位移；抽屉开关状态只在抽屉层与语义闸读取（`ViewerDrawerState`/`ViewerBody`），不得在 `WifiPhotoViewer` 页面作用域读取（`ViewerDetailsDrawerComposeTest` 用重组计数守住）。
-- **守卫**：UI 目录（`sharednew/.../ui/`、`app/.../cameragps/ui/`，`ui/theme/` 除外）不得出现 `fontSize =`、`MaterialTheme.typography`、`Color.White`、`Color(0x`。`scripts/ui_style_guard.sh` 以 `docs/ui-style-guard-baseline.txt` 为基线只允许下降；迁移完页面后 `--update-baseline` 下调并一起提交，基线清空后改用 `--strict`。改守卫后跑 `scripts/ui_style_guard_test.sh`。
+- **守卫**：UI 目录（`sharednew/.../ui/`、`app/.../cameragps/ui/`，`ui/theme/` 除外）不得出现 `fontSize =`、`MaterialTheme.typography`、`Color.White`、`Color(0x`。`scripts/ui_style_guard.sh` 以 `docs/ui-style-guard-baseline.txt` 为基线只允许下降；迁移完页面后 `--update-baseline` 下调并一起提交，基线清空后改用 `--strict`。改守卫后跑 `scripts/ui_style_guard_test.sh`。动效由 `scripts/ui_motion_guard.sh --strict` 以空基线守住（见下「动效与动态背景规则」）。
 - 每个页面根部用 `GlassBackground { … }`（背景光斑与彩带 + 模糊取样源 + 页内叠层宿主；彩带配方在 `ui/theme/BackdropRibbons.kt`，改配方须同步替换 `BackdropMasterComposeTest` 的参考图并保持每点 < 1.5:1、峰值 > 1.1:1）；卡片 / 行用 `GlassCard`/`GlassSurface(level = …)`，按角色选 G1 Card / G2 Float / G3 Modal / GV Viewer；卡片内的玻璃自动降为不模糊的半透明片。`GlassSurface`/`GlassCard` 的外框按**父级**深度解析玻璃（顶层卡片真实模糊并带阴影），只向内容提供 depth + 1；`.glass()` 不得移回 `LocalGlassDepth` 提供者内部，由 `GlassSurfaceComposeTest` 守住。照片网格不作模糊取样源（`GlassBackground(contentIsBackdropSource = false)` 或不包进取样区）。
 - **页内叠层规则**：菜单、气泡、提示、Snackbar、底部面板、对话框一律走 `GlassOverlayHost`（`GlassMenu`/`GlassPopover`/`GlassSnackbarHost`/`GlassBottomSheet`/`CapsuleDialog`/`GlassIconButton` 自带 tooltip），**不得新开系统窗口**（`Popup`/`Dialog`/`DropdownMenu`/`ModalBottomSheet`/`AlertDialog`/M3 `TooltipBox`）——Haze 跨窗口取样未验证。modal 叠层仅最顶层可获焦（底页与被盖住的下层弹层拒绝焦点且对读屏隐藏），关闭时逐层恢复焦点到下层原按钮/输入框（焦点路径经叠层自有焦点层保存，弹层/页面内列表用 `ScrollbarLazyColumn`；见 `GlassOverlayFocus.kt`、todo #27）。
 - 按钮：文字操作一律 `CapsuleButton`（role Primary/Secondary/Tonal/Danger/DangerOutlined/GlassPrimary，`glass = true` 为玻璃变体，文字永远 Label，size 只管高度/圆角/内边距，≥48dp）；纯图标用 `GlassIconButton`（必须给 contentDescription）；信息标签用 `InfoTag`（不可点），状态用 `StatusBadge`/`StatusLine`/`StatusRow`。开关/单选/复选/输入/分段/进度/顶栏用 `GlassSwitch`/`GlassRadio`/`GlassCheckbox`/`GlassTextField`/`GlassSegmented`/`GlassProgress*`/`GlassTopBar`，不用 M3 原生控件。对话框一律 `CapsuleDialog`（取消左、确认右，危险操作 `destructive = true`）。不用分隔线。
 - 窗口适配用 `windowClassOf(widthDp, heightDp)` / `currentWindowClass()`（A 竖长 / B 近方形 / C 横屏）。
+
+### 动效与动态背景规则（v0.12.0，规格 `docs/design/motion/README.md`）
+- 装饰动效只用 `MotionTokens`（120 / 200 / 280 ms 与三条曲线）和七个原语的助手（`ui/components/motion/`：`MotionEnter`、`motionReplacement`、`motionPress`、`rememberMotionFloat`、`ActivityIndicator`、`OverlayMotion`、`PhotoFlight`）；生产 UI 不得内联动画时长、专用 easing 或 spring，帧值只在 `graphicsLayer` / draw 里读，不用 `animateContentSize` / `expandVertically` / `shrinkVertically`，`animate*AsState` 不得省略 `animationSpec`。由 `scripts/ui_motion_guard.sh --strict` 守住（基线为空，只允许保持为空），改守卫后跑 `scripts/ui_motion_guard_test.sh`。
+- 权限、真实进度、状态色、危险操作可用性、生命周期、实时帧、敏感值、布局断点、滚动中的列表**保持瞬时**；系统「移除动画」时直接呈现目标状态；动效不得改变业务时序与退出语义（离页、断开、取消立即生效）。需要响应「中途移除动画」的动画走 `animate*AsState` 路线（`Animatable.animateTo` 在开始时就固定了倍率）。
+- 导航统一走 app 层 `AlphaNavDisplay`（推进 280 ms、弹出 200 ms，受限路由瞬时；转场期间锁背景相位，离场页拒绝触摸 / 焦点 / 读屏）。返回所有权：模态叠层 → 页内处理器 → 子栈 → 根栈 → 根页明确退出。
+- 页内叠层的进退场、延迟卸载与逐层还焦由 `GlassOverlayHost` 负责（`beginClose` / `finishClose`）：关闭时业务内容当帧移除，空壳与遮罩退场；不透明高面板用 `GlassBottomSheet(opaque = true, anchor)`。
+- 动态背景：一个窗口一个 `BackdropClock`；运行 = 前台 ∧ 有焦点 ∧ 用户开关 ∧ 非省电 ∧ 未移除动画 ∧ 非常驻页 ∧ 未锁 ∧ 帧率上限 > 0，默认最高 20 fps（低内存 12）；照片、取景、快门、日志、帮助正文、排障正文、隐私进入即停（`BackdropPause(reason)`）；性能不足 20 → 12 → 0，120 s 冷却后试播，降级与恢复写运行日志（`AlphaBackdrop`）；绘制与 `backdropColorAt(..., phase)` 共用相位几何，任意相位每点 < 1.5:1、峰值 > 1.1:1（`PaletteContrastTest`）。
 
 ## 语言资源纪律
 - 仅支持英文基线（`values/`）+ 简体中文（`values-zh-rCN/`）；其余语言已移除，`app/build.gradle.kts` 用 `androidResources.localeFilters`（en、zh-rCN）屏蔽依赖库语言。

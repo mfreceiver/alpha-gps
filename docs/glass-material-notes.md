@@ -146,3 +146,10 @@ Viewer 的警示/错误另用照片专用 token（亮暗同值，`PaletteContras
 - 动态字体 200%：6 档字号都是 sp，组件用 `heightIn(min)` 而非固定高度，但 GlassSegmented/StatusBadge/顶栏标题在 200% 下是否截断未验证。
 - TalkBack：Snackbar 的 `liveRegion = Polite` 播报、RevealValueRow 的 stateDescription、页内 tooltip 不被朗读（clearAndSetSemantics）等需真机听。
 - 暗色开关深紫滑块（`onPrimary` #28164D）的观感是否可接受（§4）。
+
+## 8. 动态背景与取样（v0.12.0）
+
+- G0 始终是取样源并绘制三条彩带的当前相位（`GlassBackground`，相位只在 `onDrawBehind` 读）。页面内容（z1）在导航转场期间不登记为取样源，顶栏的 body 取样同步关闭；网格与设备机身从不进内容源。
+- 媒体舞台只取自己的图像源：预览的 GV 取照片，实时取景不再取样（控件 GV Solid，`ViewerStage(backdrop = null)`）；进入这些页面时背景时钟停住（`BackdropPause`）。
+- 背景运动时 Haze 每帧重新模糊：成本 ≈ Σ(取样面积 × 缩放² × 半径 × 层数)；同屏常态至多三层模糊；帧率上限 20 / 12 fps 与自动降级见 `docs/design/motion/README.md` §7.4。
+- 模拟器（软件渲染）实测每帧约 33 ms，四个窗口后定格（20 → 12 → 0）；真机数字待补。

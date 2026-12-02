@@ -245,3 +245,18 @@ SharedRadioOption(label, selected, onClick, description = null, enabled = true) 
 | 3. 需要用户动作 | 缺少权限、蓝牙/定位关闭、配对失效、CDM 超时等需用户处理 | `GlassWarningCard`（`StatusTone.Warning` 或 `StatusTone.Error` + 明确动作按钮） | 给出可执行的下一步（去设置、重试、排障深链） |
 | 4. 不可恢复 / 需阻断确认 | 删除相机、断开连接、清空选区等高风险或无法自动继续的异常 | `CapsuleDialog`（页内模态，取消左、确认右，危险操作 `destructive = true`） | 不开系统 `AlertDialog` |
 | 5. 瞬时结果 | 复制日志、单张下载失败/取消、权限缺失等即时反馈 | `GlassSnackbarHost` + `snackbar.show(...)` | 页内底部叠层，live region 播报，不占常规布局 |
+
+## 8. 动效助手（v0.12.0 起，规格 `docs/design/motion/README.md`）
+
+| 场景 | 用法 |
+| --- | --- |
+| 页内内容出现 | 在拥有 `when` / `if` 的父组合里调一次 `rememberCompositionSettled()`，把新内容包进 `MotionEnter(settled) { … }`（200 ms、8 dp；页面内路由切换用 `shiftY = MotionTokens.PanelShift` 或 `shiftX = MotionTokens.AnchorShift`）。消失不做动画：直接停止组合。app 侧同义封装：`rememberHostedPageSettled()` / `HostedPageEnter`。 |
+| 同一位置换内容 | `Box(Modifier.motionReplacement(key)) { 新内容 }`（120 ms、4 dp；旧内容当帧移除；首次组合不起动画，再次变化立即到位）。 |
+| 按压 | `Modifier.motionPress(pressed, enabled)`（120 ms，1 ↔ 0.97）。 |
+| 选中块 / 滑块 / 高亮移动 | `rememberMotionFloat(target, Pace.Medium, "label")`，只在 `graphicsLayer` / Canvas 里读。 |
+| 不确定进度 | `ActivityIndicator(active = busy) { modifier, phase -> … }`（不可见或移除动画时不订帧）。 |
+| 时长 | `MotionTokens.spec(Pace.Short / Medium / Long, easing = MotionTokens.Regular / Leaving)`，不要写字面量毫秒。 |
+| 页面切换 | app 层 `AlphaNavDisplay`；不要直接用 `NavDisplay`。 |
+| 叠层 | 组件自带进退场；不透明高面板用 `GlassBottomSheet(opaque = true, anchor)`。 |
+| 背景暂停 | 常驻页首行 `BackdropPause("reason")`；转场 / 飞行期间 `LocalBackdropClock.current?.lockPhase()`。 |
+| 测试 | `mainClock.autoAdvance = false` + `ProvideAlphaMotion(visible = true, platformScale = 1f)`；必测：移除动画同帧到终态、中途移除同帧到终态、不可见无动画、几何不随进度变。 |
