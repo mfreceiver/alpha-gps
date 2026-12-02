@@ -221,6 +221,7 @@ import com.sasch.cameragps.sharednew.ui.components.glass.InfoTagStyle
 import com.sasch.cameragps.sharednew.ui.components.glass.LocalGlassBackdrop
 import com.sasch.cameragps.sharednew.ui.components.glass.glassSource
 import com.sasch.cameragps.sharednew.ui.components.glass.rememberGlassBackdrop
+import com.sasch.cameragps.sharednew.ui.components.motion.BackdropPause
 import com.sasch.cameragps.sharednew.ui.theme.AlphaShapes
 import com.sasch.cameragps.sharednew.ui.theme.AlphaType
 import com.sasch.cameragps.sharednew.ui.theme.HistogramRed
@@ -276,6 +277,7 @@ internal fun WifiPhotoViewer(
      */
     onDetailsVisibleChanged: (Boolean) -> Unit = {},
 ) {
+    BackdropPause("viewer")
     val browser = state.photoBrowser
     val transfer = state.imageTransfer
     /** Null = "ask each time": the download button opens the format chooser. */

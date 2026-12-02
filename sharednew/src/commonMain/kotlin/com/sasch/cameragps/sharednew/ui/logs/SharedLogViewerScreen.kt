@@ -71,6 +71,7 @@ import com.sasch.cameragps.sharednew.ui.components.glass.isScrolledUnderTopBar
 import com.sasch.cameragps.sharednew.ui.components.glass.rememberGlassSnackbarHostState
 import com.sasch.cameragps.sharednew.ui.components.page.GlassPageScaffold
 import com.sasch.cameragps.sharednew.ui.components.verticalScrollbar
+import com.sasch.cameragps.sharednew.ui.components.motion.BackdropPause
 import com.sasch.cameragps.sharednew.ui.theme.AlphaDimens
 import com.sasch.cameragps.sharednew.ui.theme.AlphaShapes
 import com.sasch.cameragps.sharednew.ui.theme.AlphaTheme
@@ -120,6 +121,7 @@ fun SharedLogViewerScreen(
     appVersion: String = "",
     onLogLevelChange: (Int) -> Unit = {},
 ) {
+    BackdropPause("logs")
     val scope = rememberCoroutineScope()
     val scrollState = rememberScrollState()
     @Suppress("DEPRECATION")

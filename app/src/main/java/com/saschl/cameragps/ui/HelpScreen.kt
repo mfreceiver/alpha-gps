@@ -77,6 +77,7 @@ import com.sasch.cameragps.sharednew.ui.components.glass.GlassCard
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassSurface
 import com.sasch.cameragps.sharednew.ui.components.glass.isScrolledUnderTopBar
 import com.sasch.cameragps.sharednew.ui.components.page.GlassPageScaffold
+import com.sasch.cameragps.sharednew.ui.components.motion.BackdropPause
 import com.sasch.cameragps.sharednew.ui.help.AlphaGpsLinks
 import com.sasch.cameragps.sharednew.ui.settings.SharedSettingsNavRow
 import com.sasch.cameragps.sharednew.ui.theme.AlphaDimens
@@ -106,6 +107,7 @@ fun HelpScreen(
     onBackClick: () -> Unit,
     onTroubleshootingClick: () -> Unit = {}
 ) {
+    BackdropPause("help")
     val backStack = rememberNavBackStack(HelpDestination.Faq)
 
     fun navigateBack() {

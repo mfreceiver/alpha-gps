@@ -76,6 +76,7 @@ import com.sasch.cameragps.sharednew.ui.components.glass.GlassWarningCard
 import com.sasch.cameragps.sharednew.ui.components.glass.StatusLine
 import com.sasch.cameragps.sharednew.ui.components.glass.StatusTone
 import com.sasch.cameragps.sharednew.ui.components.glass.isScrolledUnderTopBar
+import com.sasch.cameragps.sharednew.ui.components.motion.BackdropPause
 import com.sasch.cameragps.sharednew.ui.help.GuideTopic
 import com.sasch.cameragps.sharednew.ui.theme.AlphaDimens
 import com.sasch.cameragps.sharednew.ui.theme.AlphaTheme
@@ -112,6 +113,7 @@ fun BleShutterScreen(
     onSwitchToWifi: (() -> Unit)? = null,
     displayName: String? = deviceName,
 ) {
+    BackdropPause("ble_shutter")
     val id = identifier.uppercase()
     val compatibility = remember(deviceName, isCustomName) { assessBleLocationCompatibility(deviceName, isCustomName) }
     val states by controls.states.collectAsState()
