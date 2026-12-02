@@ -30,7 +30,9 @@ import cameragps.sharednew.generated.resources.bg_rule_swipe_title
 import cameragps.sharednew.generated.resources.bg_rules_footnote
 import cameragps.sharednew.generated.resources.bg_rules_title
 import cameragps.sharednew.generated.resources.bg_state_ble
-import cameragps.sharednew.generated.resources.bg_state_ble_value
+import cameragps.sharednew.generated.resources.bg_state_connected_value
+import cameragps.sharednew.generated.resources.bg_state_keep_active
+import cameragps.sharednew.generated.resources.bg_state_keep_active_value
 import cameragps.sharednew.generated.resources.bg_state_fgs
 import cameragps.sharednew.generated.resources.bg_state_fgs_off
 import cameragps.sharednew.generated.resources.bg_state_fgs_on
@@ -53,11 +55,12 @@ import kotlinx.coroutines.delay
 import org.jetbrains.compose.resources.stringResource
 
 /**
- * "Background & running conditions": a live three-line state (cameras / Wi-Fi / background service)
- * and what Home, lock, app switch, swipe-away, root Back and a manual disconnect do. The wording
- * mirrors `BackgroundWifiPolicy` and `AppExitGate` (see docs/wifi-architecture.md): Wi-Fi closes at
- * once unless the user accepted a download (kept up to 30 minutes), swipe / root Back always close
- * Wi-Fi, and Bluetooth, GPS and the foreground service are never closed by leaving the app.
+ * "Background & running conditions": a live state (connected cameras / keep-active / Wi-Fi /
+ * background service) and what going home, a background download, swipe-away, root Back and a
+ * manual disconnect do. The wording stays short and mirrors `BackgroundWifiPolicy` and
+ * `AppExitGate` (see docs/wifi-architecture.md): Wi-Fi closes at once unless the user accepted a
+ * download (kept up to 30 minutes), swipe / root Back always close Wi-Fi, and Bluetooth, GPS and
+ * the foreground service are never closed by leaving the app.
  */
 @Composable
 internal fun BackgroundConditionsScreen(onBackClick: () -> Unit) {
@@ -94,9 +97,14 @@ internal fun BackgroundConditionsScreen(onBackClick: () -> Unit) {
         }
 
         SharedSettingsGroup(title = stringResource(Res.string.bg_state_title)) {
+            // One short value per row: a combined "connected · keep active" value wrapped on phones.
             SharedBackgroundConditionRow(
                 label = stringResource(Res.string.bg_state_ble),
-                value = stringResource(Res.string.bg_state_ble_value, connected, keepActive),
+                value = stringResource(Res.string.bg_state_connected_value, connected),
+            )
+            SharedBackgroundConditionRow(
+                label = stringResource(Res.string.bg_state_keep_active),
+                value = stringResource(Res.string.bg_state_keep_active_value, keepActive),
             )
             SharedBackgroundConditionRow(
                 label = stringResource(Res.string.bg_state_wifi),

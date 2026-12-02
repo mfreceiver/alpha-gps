@@ -2,15 +2,16 @@ package com.sasch.cameragps.sharednew.ui.device
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.material3.Icon
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.MutableState
@@ -28,7 +29,9 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import cameragps.sharednew.generated.resources.check_circle_24px
+import androidx.compose.runtime.State
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.staticCompositionLocalOf
 import cameragps.sharednew.generated.resources.Res
 import cameragps.sharednew.generated.resources.a1_bt_connected_short
 import cameragps.sharednew.generated.resources.a1_bt_connecting_short
@@ -38,14 +41,12 @@ import cameragps.sharednew.generated.resources.a1_setting_enabled
 import cameragps.sharednew.generated.resources.a1_setting_off
 import cameragps.sharednew.generated.resources.a1_setting_unknown
 import cameragps.sharednew.generated.resources.a1_setting_unsupported
+import cameragps.sharednew.generated.resources.bg_conditions_title
 import cameragps.sharednew.generated.resources.cancel
-import cameragps.sharednew.generated.resources.device_connection_connect
-import cameragps.sharednew.generated.resources.m2_bluetooth_disabled_24px
-import cameragps.sharednew.generated.resources.m2_disconnect_bt_confirm
-import cameragps.sharednew.generated.resources.m2_disconnect_bt_message
-import cameragps.sharednew.generated.resources.m2_disconnect_bt_title
 import cameragps.sharednew.generated.resources.cancel_button
+import cameragps.sharednew.generated.resources.check_circle_24px
 import cameragps.sharednew.generated.resources.delete_24px
+import cameragps.sharednew.generated.resources.device_connection_connect
 import cameragps.sharednew.generated.resources.device_info_bluetooth_address
 import cameragps.sharednew.generated.resources.device_info_bluetooth_name
 import cameragps.sharednew.generated.resources.device_info_firmware
@@ -53,10 +54,14 @@ import cameragps.sharednew.generated.resources.device_info_firmware_read
 import cameragps.sharednew.generated.resources.device_info_keep_active
 import cameragps.sharednew.generated.resources.device_info_last_read
 import cameragps.sharednew.generated.resources.device_info_model
-import cameragps.sharednew.generated.resources.device_info_nickname
 import cameragps.sharednew.generated.resources.device_info_title
 import cameragps.sharednew.generated.resources.device_remove_confirm_message
 import cameragps.sharednew.generated.resources.device_remove_confirm_title
+import cameragps.sharednew.generated.resources.info_24px
+import cameragps.sharednew.generated.resources.m2_bluetooth_disabled_24px
+import cameragps.sharednew.generated.resources.m2_disconnect_bt_confirm
+import cameragps.sharednew.generated.resources.m2_disconnect_bt_message
+import cameragps.sharednew.generated.resources.m2_disconnect_bt_title
 import cameragps.sharednew.generated.resources.m2_edit_24px
 import cameragps.sharednew.generated.resources.m2_info_bluetooth
 import cameragps.sharednew.generated.resources.m2_info_keep_active_hint
@@ -71,11 +76,11 @@ import cameragps.sharednew.generated.resources.m2_warning_24px
 import cameragps.sharednew.generated.resources.q_alert_time_sync_failed
 import cameragps.sharednew.generated.resources.q_alert_time_sync_rejected
 import cameragps.sharednew.generated.resources.q_info_auto_area_off
+import cameragps.sharednew.generated.resources.q_info_auto_time_area
+import cameragps.sharednew.generated.resources.q_info_auto_time_off
 import cameragps.sharednew.generated.resources.q_info_time_sync
 import cameragps.sharednew.generated.resources.q_info_time_sync_applied
 import cameragps.sharednew.generated.resources.q_info_time_sync_unconfirmed
-import cameragps.sharednew.generated.resources.q_info_auto_time_area
-import cameragps.sharednew.generated.resources.q_info_auto_time_off
 import cameragps.sharednew.generated.resources.remove
 import cameragps.sharednew.generated.resources.rename_camera_hint
 import cameragps.sharednew.generated.resources.rename_camera_label
@@ -105,15 +110,10 @@ import com.sasch.cameragps.sharednew.ui.dialog.LocalDialogOverlayKey
 import com.sasch.cameragps.sharednew.ui.theme.AlphaDimens
 import com.sasch.cameragps.sharednew.ui.theme.AlphaTheme
 import com.sasch.cameragps.sharednew.ui.theme.AlphaType
-import org.jetbrains.compose.resources.painterResource
-import org.jetbrains.compose.resources.stringResource
 import kotlin.time.Clock
 import kotlinx.coroutines.delay
-import androidx.compose.runtime.State
-import androidx.compose.runtime.produceState
-import androidx.compose.runtime.staticCompositionLocalOf
-import androidx.compose.foundation.layout.wrapContentHeight
-import cameragps.sharednew.generated.resources.bg_conditions_title
+import org.jetbrains.compose.resources.painterResource
+import org.jetbrains.compose.resources.stringResource
 
 /**
  * The one dialog a device screen can show at a time. A single route instead of several booleans
@@ -293,6 +293,7 @@ internal fun DeviceInfoDialog(
         Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
             val status = deviceConnectionStatus(session)
             val headline = connectionHeadline(status, pending)
+            val action = connectionAction(status, pending)
 
             // Name with ✎ right beside it on the left, the link control on the right. A long name
             // is cut with an ellipsis; the capsule keeps its full width.
@@ -320,7 +321,6 @@ internal fun DeviceInfoDialog(
                         touchTarget = AlphaDimens.minDenseTouchTarget + 4.dp,
                     )
                 }
-                val action = connectionAction(status, pending)
                 Box(Modifier.motionReplacement(action)) {
                     when (action) {
                         ConnectionAction.Disconnect -> InfoChip(
@@ -343,80 +343,89 @@ internal fun DeviceInfoDialog(
                 }
             }
 
-            CameraIdentityRows(bluetoothName, deviceId, deviceRecord)
+            // One evenly pitched list: every row is at least [InfoRowHeight] tall and the rows are
+            // stacked without extra spacing. The name and the link state are already in the header,
+            // so they are repeated only where the header cannot show them (a custom nickname hides
+            // the Bluetooth name; a pending disconnect hides the action chip).
+            Column(Modifier.fillMaxWidth()) {
+                CameraIdentityRows(bluetoothName, deviceId, deviceRecord)
 
-            InfoRow(stringResource(Res.string.m2_info_bluetooth)) {
-                InfoStatusValue(
-                    text = stringResource(
-                        when (headline) {
-                            ConnectionHeadline.Connected -> Res.string.a1_bt_connected_short
-                            ConnectionHeadline.Connecting -> Res.string.a1_bt_connecting_short
-                            ConnectionHeadline.Disconnecting -> Res.string.a1_bt_disconnecting_short
-                            ConnectionHeadline.Disconnected -> Res.string.a1_bt_disconnected_short
-                        },
-                    ),
-                    tone = connectionTone(headline),
-                    confirmed = headline == ConnectionHeadline.Connected,
-                )
-            }
+                if (action == ConnectionAction.None) {
+                    InfoRow(stringResource(Res.string.m2_info_bluetooth)) {
+                        InfoStatusValue(
+                            text = stringResource(
+                                when (headline) {
+                                    ConnectionHeadline.Connected -> Res.string.a1_bt_connected_short
+                                    ConnectionHeadline.Connecting -> Res.string.a1_bt_connecting_short
+                                    ConnectionHeadline.Disconnecting -> Res.string.a1_bt_disconnecting_short
+                                    ConnectionHeadline.Disconnected -> Res.string.a1_bt_disconnected_short
+                                },
+                            ),
+                            tone = connectionTone(headline),
+                            confirmed = headline == ConnectionHeadline.Connected,
+                        )
+                    }
+                }
 
-            InfoRow(stringResource(Res.string.m2_info_location)) {
-                val writing = locationWritingActive(session)
-                InfoStatusValue(
-                    stringResource(if (writing) Res.string.m2_info_location_active else Res.string.m2_info_location_idle),
-                    tone = if (writing) StatusTone.Success else StatusTone.Neutral,
-                    confirmed = writing,
-                )
-            }
-            InfoRow(stringResource(Res.string.q_info_auto_time_area)) {
-                AutoCorrectionValue(autoCorrectionSummary(session))
-            }
-            // Positive / neutral confirmation of the last time correction (the warning cases
-            // reuse the status card's wording).
-            timeSyncInfo(timeSync, nowMillis)?.let { info ->
-                MotionEnter(settled, Modifier.fillMaxWidth()) {
-                    InfoRow(stringResource(Res.string.q_info_time_sync)) { TimeSyncValue(info) }
+                InfoRow(stringResource(Res.string.m2_info_location)) {
+                    val writing = locationWritingActive(session)
+                    InfoStatusValue(
+                        stringResource(if (writing) Res.string.m2_info_location_active else Res.string.m2_info_location_idle),
+                        tone = if (writing) StatusTone.Success else StatusTone.Neutral,
+                        confirmed = writing,
+                    )
+                }
+                InfoRow(stringResource(Res.string.q_info_auto_time_area)) {
+                    AutoCorrectionValue(autoCorrectionSummary(session))
+                }
+                // Positive / neutral confirmation of the last time correction (the warning cases
+                // reuse the status card's wording).
+                timeSyncInfo(timeSync, nowMillis)?.let { info ->
+                    MotionEnter(settled, Modifier.fillMaxWidth()) {
+                        InfoRow(stringResource(Res.string.q_info_time_sync)) { TimeSyncValue(info) }
+                    }
                 }
             }
 
             GlassInsetBlock(modifier = Modifier.fillMaxWidth()) {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     // The whole row is the toggle (one target, one announcement); the switch only draws.
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.fillMaxWidth().toggleable(
-                            value = keepActive,
-                            role = Role.Switch,
-                            onValueChange = onKeepActiveChange,
-                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = AlphaDimens.minTouchTarget)
+                            .toggleable(
+                                value = keepActive,
+                                role = Role.Switch,
+                                onValueChange = onKeepActiveChange,
+                            ),
                     ) {
-                        Column(Modifier.weight(1f).padding(end = 12.dp)) {
-                            Text(
-                                stringResource(Res.string.device_info_keep_active),
-                                style = AlphaType.Label,
-                                color = colors.textPrimary,
-                            )
-                            Text(
-                                stringResource(Res.string.m2_info_keep_active_hint),
-                                style = AlphaType.Caption,
-                                color = colors.textSecondary,
-                            )
-                        }
+                        Text(
+                            stringResource(Res.string.device_info_keep_active),
+                            style = AlphaType.Label,
+                            color = colors.textPrimary,
+                            modifier = Modifier.weight(1f).padding(end = 12.dp),
+                        )
                         GlassSwitch(checked = keepActive, onCheckedChange = null)
                     }
-                    if (onOpenBackgroundConditions != null) {
-                        // Its own target below the toggle row (so it never flips the switch); the text
-                        // wraps, so 200 % font scale grows the row instead of cutting the label.
+                    // The one-line hint, with the explainer behind an info button of its own (so the
+                    // tap never flips the switch).
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                         Text(
-                            stringResource(Res.string.bg_conditions_title),
-                            style = AlphaType.Label,
-                            color = colors.accent,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = AlphaDimens.minTouchTarget)
-                                .clickable(role = Role.Button, onClick = onOpenBackgroundConditions)
-                                .wrapContentHeight(Alignment.CenterVertically),
+                            stringResource(Res.string.m2_info_keep_active_hint),
+                            style = AlphaType.Caption,
+                            color = colors.textSecondary,
+                            modifier = Modifier.weight(1f),
                         )
+                        if (onOpenBackgroundConditions != null) {
+                            GlassIconButton(
+                                icon = painterResource(Res.drawable.info_24px),
+                                contentDescription = stringResource(Res.string.bg_conditions_title),
+                                onClick = onOpenBackgroundConditions,
+                                emphasis = IconEmphasis.Subtle,
+                            )
+                        }
                     }
                 }
             }
@@ -443,11 +452,12 @@ private fun CameraIdentityRows(bluetoothName: String, deviceId: String, device: 
         formatDeviceInfoReadTime(readAt)
     } else null
 
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Column {
+        // The header shows the Bluetooth name unless the owner gave the camera a nickname; only then
+        // is the Bluetooth name worth a row of its own.
         if (device?.deviceNameIsCustom == true) {
-            IdentityRow(stringResource(Res.string.device_info_nickname), device.deviceName)
+            IdentityRow(stringResource(Res.string.device_info_bluetooth_name), bluetoothName)
         }
-        IdentityRow(stringResource(Res.string.device_info_bluetooth_name), bluetoothName)
         if (model != null) IdentityRow(stringResource(Res.string.device_info_model), model)
         if (firmware != null) {
             val value = if (readTime != null) {
@@ -461,21 +471,34 @@ private fun CameraIdentityRows(bluetoothName: String, deviceId: String, device: 
     }
 }
 
+/** Minimum height of one row in the dialog's list; every row shares it so the list keeps one pitch. */
+private val InfoRowHeight = 40.dp
+
 @Composable
 private fun IdentityRow(label: String, value: String, replacementKey: String? = value) {
-    Row(
-        modifier = Modifier.fillMaxWidth().heightIn(min = 24.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(label, Modifier.weight(1f), style = AlphaType.Body, color = AlphaTheme.colors.textSecondary)
-        Text(
-            value,
-            modifier = Modifier.weight(1.5f).motionReplacement(replacementKey),
-            style = AlphaType.Body,
-            color = AlphaTheme.colors.textPrimary,
-            textAlign = TextAlign.End,
-        )
+    // The label takes the width it needs (at most half the row) so short labels such as "Bluetooth
+    // address" stay on one line; the value gets the rest and is right-aligned.
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+        val labelMaxWidth = maxWidth / 2
+        Row(
+            modifier = Modifier.fillMaxWidth().heightIn(min = InfoRowHeight),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                label,
+                Modifier.widthIn(max = labelMaxWidth),
+                style = AlphaType.Body,
+                color = AlphaTheme.colors.textSecondary,
+            )
+            Text(
+                value,
+                modifier = Modifier.weight(1f).motionReplacement(replacementKey),
+                style = AlphaType.Body,
+                color = AlphaTheme.colors.textPrimary,
+                textAlign = TextAlign.End,
+            )
+        }
     }
 }
 
@@ -503,7 +526,7 @@ internal fun rememberTickingNowMillis(tickMillis: Long = 30_000L): State<Long> =
 @Composable
 private fun InfoRow(label: String, value: @Composable () -> Unit) {
     Row(
-        modifier = Modifier.fillMaxWidth().heightIn(min = 24.dp),
+        modifier = Modifier.fillMaxWidth().heightIn(min = InfoRowHeight),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(

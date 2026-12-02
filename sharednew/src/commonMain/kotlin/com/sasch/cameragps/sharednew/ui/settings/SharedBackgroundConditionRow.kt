@@ -32,12 +32,14 @@ fun SharedBackgroundConditionRow(label: String, value: String, phase: StringReso
             color = AlphaTheme.colors.textSecondary,
             modifier = Modifier.weight(1f),
         )
+        // The value takes only the width it needs: the values here are a few words, and giving
+        // them half the row made a long one wrap onto a second line.
         Text(
             text = value,
             style = AlphaType.Label,
             color = AlphaTheme.colors.textPrimary,
             textAlign = TextAlign.End,
-            modifier = Modifier.weight(1f).motionReplacement(phase),
+            modifier = Modifier.motionReplacement(phase),
         )
     }
 }

@@ -15,7 +15,9 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.test.core.app.ApplicationProvider
 import com.sasch.cameragps.sharednew.bluetooth.BleSessionPhase
 import com.sasch.cameragps.sharednew.bluetooth.BluetoothDeviceInfo
@@ -190,12 +192,56 @@ class DeviceListInfoComposeTest {
     @Test
     fun showsBluetoothIdentityWithoutNicknameOrCachedInformation() {
         showDialog(deviceRecord = CameraDevice(mac = camera.identifier, deviceName = camera.name))
-        compose.onNodeWithText("Bluetooth name").assertExists()
+        // The header already shows the Bluetooth name and the action chip the link state, so the
+        // list repeats neither.
         compose.onNodeWithText("Bluetooth address").assertExists()
         compose.onNodeWithText(camera.identifier).assertExists()
-        listOf("Nickname", "Model", "Firmware", "Last read").forEach { label ->
+        compose.onAllNodesWithText(camera.name).assertCountEquals(1)
+        listOf("Nickname", "Bluetooth name", "Bluetooth", "Model", "Firmware", "Last read").forEach { label ->
             compose.onNodeWithText(label).assertDoesNotExist()
         }
+    }
+
+    @Test
+    fun bluetoothRowNamesTheStateOnlyWhileTheHeaderHasNoAction() {
+        pending = PendingConnection.Disconnecting
+        showDialog()
+        compose.onNodeWithText("Disconnecting…").assertExists()
+    }
+
+    @Test
+    fun infoRowsShareOnePitch() {
+        showDialog(
+            deviceRecord = CameraDevice(mac = camera.identifier, deviceName = "My camera", deviceNameIsCustom = true, model = "ILCE-7M4"),
+        )
+        val labels = listOf("Bluetooth name", "Model", "Bluetooth address", "Location writing", "Auto time & area")
+        val centers = labels.map { label ->
+            compose.onNodeWithText(label).fetchSemanticsNode().boundsInRoot.center.y
+        }
+        val pitches = centers.zipWithNext { a, b -> b - a }
+        // Every row is at least 40 dp tall and the rows are stacked without extra spacing.
+        pitches.forEach { pitch -> assertTrue("pitch $pitch", pitch >= 40f && pitch < 41f) }
+    }
+
+    @Test
+    @Config(qualifiers = "zh-rCN-w390dp-h844dp-port-mdpi")
+    fun chineseHintIsOneShortLineBesideTheExplainerButton() {
+        var opened = 0
+        showDialog(onOpenBackgroundConditions = { opened++ })
+        val hint = compose.onNodeWithText("离开范围后仍保持后台，更耗电")
+        hint.assertExists()
+        val layouts = mutableListOf<TextLayoutResult>()
+        hint.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        assertEquals(1, layouts.single().lineCount)
+        val toggle = compose.onNodeWithText("保持活跃").fetchSemanticsNode().boundsInRoot
+        val button = compose.onNodeWithContentDescription("后台与运行条件")
+        assertTrue(toggle.bottom <= hint.fetchSemanticsNode().boundsInRoot.top)
+        assertTrue(
+            kotlin.math.abs(button.fetchSemanticsNode().boundsInRoot.center.y - hint.fetchSemanticsNode().boundsInRoot.center.y) < 1f,
+        )
+        compose.onNodeWithText("后台与运行条件").assertDoesNotExist()
+        button.performTouchInput { click() }
+        assertEquals(1, opened)
     }
 
     @Test
@@ -215,10 +261,13 @@ class DeviceListInfoComposeTest {
                 deviceInfoReadAtMillis = readAt,
             ),
         )
-        listOf("昵称", "蓝牙名称", "型号", "固件", "蓝牙地址", camera.identifier).forEach { label ->
+        // A nickname in the header hides the Bluetooth name, so that one gets its row back.
+        listOf("蓝牙名称", "型号", "固件", "蓝牙地址", camera.identifier).forEach { label ->
             compose.onNodeWithText(label).assertExists()
         }
-        compose.onAllNodesWithText("我的相机").assertCountEquals(2)
+        compose.onNodeWithText("昵称").assertDoesNotExist()
+        compose.onNodeWithText("蓝牙").assertDoesNotExist()
+        compose.onAllNodesWithText("我的相机").assertCountEquals(1)
         compose.onAllNodesWithText("ILCE-7M4").assertCountEquals(2)
         compose.onNodeWithText("1.32 · 12月3日 00:15 读取").assertExists()
     }
@@ -264,7 +313,7 @@ class DeviceListInfoComposeTest {
     }
 
     @Test
-    fun backgroundConditionsLinkIsBelowTheKeepActiveToggleAndTapsAreIndependent() {
+    fun backgroundConditionsButtonSitsBesideTheHintAndTapsAreIndependent() {
         var opened = 0
         var toggled = 0
         showDialog(
@@ -273,15 +322,26 @@ class DeviceListInfoComposeTest {
         )
 
         val toggle = compose.onNodeWithText("Keep active")
-        val link = compose.onNodeWithText("Background & running conditions")
-        assertTrue(toggle.fetchSemanticsNode().boundsInRoot.bottom <= link.fetchSemanticsNode().boundsInRoot.top)
+        val hint = compose.onNodeWithText("Stays active out of range; uses more battery")
+        val button = compose.onNodeWithContentDescription("Background & running conditions")
+        assertTrue(toggle.fetchSemanticsNode().boundsInRoot.bottom <= hint.fetchSemanticsNode().boundsInRoot.top)
+        assertTrue(
+            kotlin.math.abs(button.fetchSemanticsNode().boundsInRoot.center.y - hint.fetchSemanticsNode().boundsInRoot.center.y) < 1f,
+        )
         toggle.performTouchInput { click() }
         assertEquals(1, toggled)
         assertEquals(0, opened)
 
-        link.performTouchInput { click() }
+        button.performTouchInput { click() }
         assertEquals(1, opened)
         assertEquals(1, toggled)
+    }
+
+    @Test
+    fun noExplainerButtonWithoutAHostPage() {
+        showDialog()
+        compose.onNodeWithContentDescription("Background & running conditions").assertDoesNotExist()
+        compose.onNodeWithText("Stays active out of range; uses more battery").assertExists()
     }
 
     @Test
