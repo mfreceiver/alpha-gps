@@ -48,6 +48,9 @@ import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleButton
 import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleRole
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassCard
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassWarningCard
+import com.sasch.cameragps.sharednew.ui.components.motion.HostedPageEnter
+import com.sasch.cameragps.sharednew.ui.components.motion.hostedContentReplacement
+import com.sasch.cameragps.sharednew.ui.components.motion.rememberHostedPageSettled
 import com.sasch.cameragps.sharednew.ui.devicelist.AddCameraButton
 import com.sasch.cameragps.sharednew.ui.help.GuideStepRow
 import com.sasch.cameragps.sharednew.ui.help.GuideTopic
@@ -167,6 +170,7 @@ fun ScanForDevicesMenu(
         }
     }
 
+    val settled = rememberHostedPageSettled()
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -174,72 +178,84 @@ fun ScanForDevicesMenu(
     ) {
 
         if (!isBluetoothEnabled) {
-            Box(Modifier.padding(horizontal = 16.dp)) { BluetoothWarningCard() }
+            HostedPageEnter(settled, Modifier.padding(horizontal = 16.dp)) { BluetoothWarningCard() }
         }
 
         if (!isLocationEnabled) {
-            Box(Modifier.padding(horizontal = 16.dp)) { LocationWarningCard() }
+            HostedPageEnter(settled, Modifier.padding(horizontal = 16.dp)) { LocationWarningCard() }
         }
 
         AddCameraButton(onClick = startAssociation)
-        when (val current = issue) {
-            ScanIssue.None -> Unit
+        val current = issue
+        val issueMotion = Modifier.hostedContentReplacement(current)
+        if (current != ScanIssue.None) {
+            Column(
+                modifier = issueMotion,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                when (current) {
+                    ScanIssue.None -> Unit
 
-            // Cancelled / declined by the user: a quiet grey line, not an error.
-            is ScanIssue.Quiet -> Text(
-                text = current.text,
-                style = AlphaType.Caption,
-                color = AlphaTheme.colors.textMuted,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.padding(horizontal = 16.dp),
-            )
+                    // Cancelled / declined by the user: a quiet grey line, not an error.
+                    is ScanIssue.Quiet -> Text(
+                        text = current.text,
+                        style = AlphaType.Caption,
+                        color = AlphaTheme.colors.textMuted,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                    )
 
-            // The camera was not found in time: warning card with a link to the re-pairing steps.
-            ScanIssue.Timeout -> Box(Modifier.padding(horizontal = 16.dp)) {
-                GlassWarningCard(
-                    title = stringResource(Res.string.scan_timeout_title),
-                    message = stringResource(Res.string.scan_timeout_creators_app_hint),
-                    actionLabel = stringResource(Res.string.scan_timeout_action),
-                    onAction = { onTroubleshootingClick(GuideTopic.Repair) },
-                )
+                    // The camera was not found in time: warning card with a link to the re-pairing steps.
+                    ScanIssue.Timeout -> Box(Modifier.padding(horizontal = 16.dp)) {
+                        GlassWarningCard(
+                            title = stringResource(Res.string.scan_timeout_title),
+                            message = stringResource(Res.string.scan_timeout_creators_app_hint),
+                            actionLabel = stringResource(Res.string.scan_timeout_action),
+                            onAction = { onTroubleshootingClick(GuideTopic.Repair) },
+                        )
+                    }
+
+                    // Something broke on our side: say so, offer a retry and point to the activity log.
+                    is ScanIssue.Internal -> {
+                        Text(
+                            text = current.message,
+                            style = AlphaType.Body,
+                            color = AlphaTheme.colors.danger,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                        )
+                        Text(
+                            text = stringResource(Res.string.scan_internal_error_log_hint),
+                            style = AlphaType.Caption,
+                            color = AlphaTheme.colors.textSecondary,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                        )
+                        CapsuleButton(
+                            text = stringResource(Res.string.scan_internal_error_retry),
+                            onClick = {
+                                if (issue == current) {
+                                    issue = ScanIssue.None
+                                    startAssociation()
+                                }
+                            },
+                            role = CapsuleRole.Tonal,
+                        )
+                    }
+
+                    is ScanIssue.Notice -> Text(
+                        text = current.text,
+                        style = AlphaType.Body,
+                        color = AlphaTheme.colors.danger,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                    )
+                }
             }
-
-            // Something broke on our side: say so, offer a retry and point to the activity log.
-            is ScanIssue.Internal -> {
-                Text(
-                    text = current.message,
-                    style = AlphaType.Body,
-                    color = AlphaTheme.colors.danger,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.padding(horizontal = 16.dp),
-                )
-                Text(
-                    text = stringResource(Res.string.scan_internal_error_log_hint),
-                    style = AlphaType.Caption,
-                    color = AlphaTheme.colors.textSecondary,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.padding(horizontal = 16.dp),
-                )
-                CapsuleButton(
-                    text = stringResource(Res.string.scan_internal_error_retry),
-                    onClick = {
-                        issue = ScanIssue.None
-                        startAssociation()
-                    },
-                    role = CapsuleRole.Tonal,
-                )
-            }
-
-            is ScanIssue.Notice -> Text(
-                text = current.text,
-                style = AlphaType.Body,
-                color = AlphaTheme.colors.danger,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.padding(horizontal = 16.dp),
-            )
         }
         if (associatedDevices.isEmpty()) {
-            Box(Modifier.padding(horizontal = 16.dp)) { FirstTimePairingGuideCard() }
+            HostedPageEnter(settled, Modifier.padding(horizontal = 16.dp)) { FirstTimePairingGuideCard() }
         }
     }
 }

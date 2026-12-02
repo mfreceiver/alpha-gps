@@ -36,6 +36,8 @@ import com.sasch.cameragps.sharednew.ui.components.glass.GlassCard
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassIconButton
 import com.sasch.cameragps.sharednew.ui.help.GuideTopic
 import com.sasch.cameragps.sharednew.ui.device.SharedDevicesScreen
+import com.sasch.cameragps.sharednew.ui.components.motion.HostedPageEnter
+import com.sasch.cameragps.sharednew.ui.components.motion.rememberHostedPageSettled
 import com.sasch.cameragps.sharednew.ui.devicelist.DeviceListLayout
 import com.sasch.cameragps.sharednew.ui.theme.AlphaDimens
 import com.sasch.cameragps.sharednew.ui.theme.AlphaTheme
@@ -91,6 +93,7 @@ fun DevicesScreen(
         ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED
     }
 
+    val settled = rememberHostedPageSettled()
     SharedDevicesScreen(
         title = stringResource(Res.string.header_device_list),
         topBarActions = {
@@ -114,19 +117,21 @@ fun DevicesScreen(
                             }
                         }
                         .joinToString("\n")
-                    MissingPermissionsCard(
-                        description = stringResource(
-                            Res.string.permissions_missing_description,
-                            missingPermissionNames
-                        ),
-                        onOpenSettings = {
-                            val intent =
-                                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-                                    data = Uri.fromParts("package", context.packageName, null)
-                                }
-                            context.startActivity(intent)
-                        },
-                    )
+                    HostedPageEnter(settled) {
+                        MissingPermissionsCard(
+                            description = stringResource(
+                                Res.string.permissions_missing_description,
+                                missingPermissionNames
+                            ),
+                            onOpenSettings = {
+                                val intent =
+                                    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                                        data = Uri.fromParts("package", context.packageName, null)
+                                    }
+                                context.startActivity(intent)
+                            },
+                        )
+                    }
                 }
 
                 ScanForDevicesMenu(

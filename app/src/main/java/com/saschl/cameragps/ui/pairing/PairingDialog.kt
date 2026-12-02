@@ -53,6 +53,7 @@ import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleDialog
 import com.sasch.cameragps.sharednew.ui.components.glass.DialogAction
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassProgressCircle
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassProgressSize
+import com.sasch.cameragps.sharednew.ui.components.motion.hostedContentReplacement
 import com.sasch.cameragps.sharednew.ui.theme.AlphaTheme
 import com.sasch.cameragps.sharednew.ui.theme.AlphaType
 import org.jetbrains.compose.resources.stringResource
@@ -164,85 +165,90 @@ internal fun PairingDialog(
         dismissOnScrimClick = view != PairingView.Waiting,
     ) {
         val colors = AlphaTheme.colors
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { when (view) {
-            PairingView.Waiting -> {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 16.dp)
-                ) {
-                    GlassProgressCircle(
-                        modifier = Modifier.padding(end = 16.dp),
-                        color = colors.accent,
-                        size = GlassProgressSize.Large,
-                        strokeWidth = 3.dp,
-                    )
+        Column(
+            modifier = Modifier.hostedContentReplacement(view),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            when (view) {
+                PairingView.Waiting -> {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 16.dp)
+                    ) {
+                        GlassProgressCircle(
+                            modifier = Modifier.padding(end = 16.dp),
+                            color = colors.accent,
+                            size = GlassProgressSize.Large,
+                            strokeWidth = 3.dp,
+                        )
+                        PairingText(
+                            stringResource(Res.string.pairing_with_device_please_wait, deviceName),
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                    }
+                }
+
+                PairingView.Succeeded -> {
                     PairingText(
-                        stringResource(Res.string.pairing_with_device_please_wait, deviceName),
+                        stringResource(Res.string.successfully_paired_with_device, deviceName),
+                        color = colors.success,
                         textAlign = TextAlign.Center,
-                        modifier = Modifier.weight(1f, fill = false),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+
+                PairingView.ConnectManually -> {
+                    PairingText(
+                        stringResource(Res.string.pairing_connect_manually, deviceName),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+
+                PairingView.Failed -> {
+                    // Camera-side troubleshooting steps (the dialog scrolls)
+                    PairingText(
+                        stringResource(Res.string.failed_to_pair_with_device, deviceName),
+                        color = colors.danger,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    PairingText(stringResource(Res.string.pairing_failed_hint_intro), secondary = true)
+                    PairingText(stringResource(Res.string.pairing_failed_hint_pairing_mode), secondary = true)
+                    PairingText(stringResource(Res.string.pairing_failed_hint_camera_pairing), secondary = true)
+                    PairingText(stringResource(Res.string.pairing_failed_hint_phone_pairing), secondary = true)
+                }
+
+                PairingView.Incomplete -> {
+                    PairingText(stringResource(Res.string.pairing_incomplete_message, deviceName))
+                }
+
+                PairingView.BluetoothOff -> {
+                    PairingText(stringResource(Res.string.pairing_bluetooth_off_message))
+                }
+
+                PairingView.PermissionMissing -> {
+                    PairingText(stringResource(Res.string.bluetooth_connect_permanently_denied))
+                }
+
+                PairingView.Unavailable -> {
+                    PairingText(stringResource(Res.string.pairing_target_unavailable))
+                }
+
+                PairingView.Confirm -> {
+                    PairingText(stringResource(Res.string.to_pair_with_your_camera_please, deviceName))
+                    PairingText(stringResource(Res.string._1_turn_on_your_camera))
+                    PairingText(stringResource(Res.string._2_go_to_camera_settings_and_enable_bluetooth_pairing_mode))
+                    PairingText(stringResource(Res.string._3_make_sure_the_camera_is_discoverable))
+                    PairingText(
+                        stringResource(Res.string.once_your_camera_is_ready_tap_continue_to_start_pairing),
+                        color = colors.accent,
                     )
                 }
             }
-
-            PairingView.Succeeded -> {
-                PairingText(
-                    stringResource(Res.string.successfully_paired_with_device, deviceName),
-                    color = colors.success,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-
-            PairingView.ConnectManually -> {
-                PairingText(
-                    stringResource(Res.string.pairing_connect_manually, deviceName),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-
-            PairingView.Failed -> {
-                // Camera-side troubleshooting steps (the dialog scrolls)
-                PairingText(
-                    stringResource(Res.string.failed_to_pair_with_device, deviceName),
-                    color = colors.danger,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                PairingText(stringResource(Res.string.pairing_failed_hint_intro), secondary = true)
-                PairingText(stringResource(Res.string.pairing_failed_hint_pairing_mode), secondary = true)
-                PairingText(stringResource(Res.string.pairing_failed_hint_camera_pairing), secondary = true)
-                PairingText(stringResource(Res.string.pairing_failed_hint_phone_pairing), secondary = true)
-            }
-
-            PairingView.Incomplete -> {
-                PairingText(stringResource(Res.string.pairing_incomplete_message, deviceName))
-            }
-
-            PairingView.BluetoothOff -> {
-                PairingText(stringResource(Res.string.pairing_bluetooth_off_message))
-            }
-
-            PairingView.PermissionMissing -> {
-                PairingText(stringResource(Res.string.bluetooth_connect_permanently_denied))
-            }
-
-            PairingView.Unavailable -> {
-                PairingText(stringResource(Res.string.pairing_target_unavailable))
-            }
-
-            PairingView.Confirm -> {
-                PairingText(stringResource(Res.string.to_pair_with_your_camera_please, deviceName))
-                PairingText(stringResource(Res.string._1_turn_on_your_camera))
-                PairingText(stringResource(Res.string._2_go_to_camera_settings_and_enable_bluetooth_pairing_mode))
-                PairingText(stringResource(Res.string._3_make_sure_the_camera_is_discoverable))
-                PairingText(
-                    stringResource(Res.string.once_your_camera_is_ready_tap_continue_to_start_pairing),
-                    color = colors.accent,
-                )
-            }
-        } }
+        }
     }
 }
 

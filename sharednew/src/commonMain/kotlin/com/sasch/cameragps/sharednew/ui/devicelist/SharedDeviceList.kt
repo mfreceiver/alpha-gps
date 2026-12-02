@@ -70,6 +70,9 @@ import com.sasch.cameragps.sharednew.ui.components.glass.StatusDot
 import com.sasch.cameragps.sharednew.ui.components.glass.StatusTone
 import com.sasch.cameragps.sharednew.ui.device.ageText
 import com.sasch.cameragps.sharednew.ui.device.relativeAge
+import com.sasch.cameragps.sharednew.ui.components.motion.MotionEnter
+import com.sasch.cameragps.sharednew.ui.components.motion.motionReplacement
+import com.sasch.cameragps.sharednew.ui.components.motion.rememberCompositionSettled
 import com.sasch.cameragps.sharednew.ui.theme.AlphaDimens
 import com.sasch.cameragps.sharednew.ui.theme.AlphaShapes
 import com.sasch.cameragps.sharednew.ui.theme.AlphaTheme
@@ -238,7 +241,9 @@ private fun DeviceCard(
 ) {
     val colors = AlphaTheme.colors
     val isTransmissionActive = item?.isTransmissionActive == true
-    val hasProblem = !device.isPaired || item?.locationDisabledByCamera == true
+    val locationDisabled = item?.locationDisabledByCamera == true
+    val hasProblem = !device.isPaired || locationDisabled
+    val settled = rememberCompositionSettled()
     GlassSurface(
         modifier = Modifier.fillMaxWidth().heightIn(min = 80.dp),
         shape = AlphaShapes.row,
@@ -266,7 +271,7 @@ private fun DeviceCard(
                     overflow = TextOverflow.Ellipsis,
                 )
                 val transmissionStatusDescription = when {
-                    item?.locationDisabledByCamera == true ->
+                    locationDisabled ->
                         stringResource(Res.string.location_linking_disabled_by_camera)
 
                     isTransmissionActive -> stringResource(Res.string.transmission_active)
@@ -285,6 +290,9 @@ private fun DeviceCard(
                     else -> stringResource(Res.string.m2_list_not_connected)
                 }
                 Row(
+                    modifier = Modifier.motionReplacement(
+                        Triple(device.isConnected, device.isSaved, transmissionStatusDescription),
+                    ),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
@@ -302,25 +310,31 @@ private fun DeviceCard(
                     )
                 }
                 if (!device.isPaired) {
-                    Text(
-                        text = stringResource(Res.string.not_paired_tap_to_pair_again),
-                        style = AlphaType.Caption,
-                        color = colors.danger,
-                    )
+                    MotionEnter(settled) {
+                        Text(
+                            text = stringResource(Res.string.not_paired_tap_to_pair_again),
+                            style = AlphaType.Caption,
+                            color = colors.danger,
+                        )
+                    }
                 }
-                if (item?.locationDisabledByCamera == true) {
-                    Text(
-                        text = stringResource(Res.string.location_linking_disabled_by_camera),
-                        style = AlphaType.Caption,
-                        color = colors.danger,
-                    )
-                    CapsuleButton(
-                        text = stringResource(Res.string.guide_open_button),
-                        onClick = onOpenTroubleshooting,
-                        role = CapsuleRole.Tonal,
-                        size = CapsuleSize.Small,
-                        modifier = Modifier.padding(top = 4.dp),
-                    )
+                if (locationDisabled) {
+                    MotionEnter(settled) {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = stringResource(Res.string.location_linking_disabled_by_camera),
+                                style = AlphaType.Caption,
+                                color = colors.danger,
+                            )
+                            CapsuleButton(
+                                text = stringResource(Res.string.guide_open_button),
+                                onClick = onOpenTroubleshooting,
+                                role = CapsuleRole.Tonal,
+                                size = CapsuleSize.Small,
+                                modifier = Modifier.padding(top = 4.dp),
+                            )
+                        }
+                    }
                 }
             }
             if (onOpenInfo != null) {
