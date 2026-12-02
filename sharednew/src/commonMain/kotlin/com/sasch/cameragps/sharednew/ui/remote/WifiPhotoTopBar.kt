@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -60,6 +62,8 @@ import com.sasch.cameragps.sharednew.ui.components.glass.GlassTopBar
 import com.sasch.cameragps.sharednew.ui.components.glass.IconEmphasis
 import com.sasch.cameragps.sharednew.ui.components.glass.glassAnchor
 import com.sasch.cameragps.sharednew.ui.components.glass.rememberGlassAnchor
+import com.sasch.cameragps.sharednew.ui.components.motion.LocalMotionPolicy
+import com.sasch.cameragps.sharednew.ui.components.motion.motionReplacement
 import com.sasch.cameragps.sharednew.ui.theme.AlphaTheme
 import com.sasch.cameragps.sharednew.ui.theme.AlphaType
 import org.jetbrains.compose.resources.painterResource
@@ -89,7 +93,12 @@ internal fun WifiPhotoBrowserTopBar(
     // Selections survive switching days; say so when the count includes captures not on this day.
     val includesOtherDates = dateKey != null &&
             viewModel.selectedPhotos.values.any { it.dateKey != dateKey }
-    val gridShown = dateKey != null
+    val action = when {
+        selecting -> BrowserAction.Clear
+        dateKey != null -> BrowserAction.Options
+        browser.loading -> BrowserAction.Loading
+        else -> BrowserAction.Refresh
+    }
     val title = when {
         selecting -> stringResource(Res.string.wifi_remote_selection_count, selectedIds.size)
         dateKey != null -> dateKeyLabel(dateKey)
@@ -104,54 +113,79 @@ internal fun WifiPhotoBrowserTopBar(
         else -> null
     }
     // Transparent at rest over the page backdrop (the browser's Scaffold keeps content below it).
-    GlassTopBar(
-        title = title,
-        subtitle = subtitle,
-        navigationIcon = {
-            GlassIconButton(
-                painterResource(Res.drawable.arrow_back_24px),
-                contentDescription = stringResource(Res.string.back),
-                onClick = onBack,
-            )
-        },
-        actions = {
-            when {
-                selecting -> GlassIconButton(
-                    painterResource(Res.drawable.close_24px),
-                    contentDescription = stringResource(Res.string.wifi_remote_selection_clear),
-                    onClick = viewModel::clearPhotoSelection,
-                )
-                gridShown -> {
-                    var open by rememberSaveable { mutableStateOf(false) }
-                    val anchor = rememberGlassAnchor()
-                    val active = open || gridOptions.onlyUnsaved
+    val policy = LocalMotionPolicy.current
+    WithWifiLabelMotion((if (selecting) BrowserTitle.Selection else dateKey), title to subtitle) {
+        GlassTopBar(
+            title = title,
+            subtitle = subtitle,
+            navigationIcon = {
+                CompositionLocalProvider(LocalMotionPolicy provides policy) {
                     GlassIconButton(
-                        painterResource(Res.drawable.mw_grid_view_24px),
-                        contentDescription = stringResource(Res.string.mw_view_options),
-                        onClick = { open = true },
-                        modifier = Modifier.glassAnchor(anchor).semantics { selected = active },
-                        emphasis = if (active) IconEmphasis.Primary else IconEmphasis.Standard,
-                    )
-                    WifiGridOptionsPopover(
-                        expanded = open,
-                        anchor = anchor,
-                        options = gridOptions,
-                        onChange = onGridOptionsChange,
-                        onDismiss = { open = false },
+                        painterResource(Res.drawable.arrow_back_24px),
+                        contentDescription = stringResource(Res.string.back),
+                        onClick = onBack,
                     )
                 }
-                browser.loading -> Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
-                    GlassProgressCircle()
+            },
+            actions = {
+                CompositionLocalProvider(LocalMotionPolicy provides policy) {
+                    val slot = Modifier.size(48.dp).motionReplacement(action)
+                    Box(slot, contentAlignment = Alignment.Center) {
+                        when (action) {
+                            BrowserAction.Clear -> GlassIconButton(
+                                painterResource(Res.drawable.close_24px),
+                                contentDescription = stringResource(Res.string.wifi_remote_selection_clear),
+                                onClick = viewModel::clearPhotoSelection,
+                            )
+                            BrowserAction.Options -> {
+                                var open by rememberSaveable { mutableStateOf(false) }
+                                val anchor = rememberGlassAnchor()
+                                val active = open || gridOptions.onlyUnsaved
+                                GlassIconButton(
+                                    painterResource(Res.drawable.mw_grid_view_24px),
+                                    contentDescription = stringResource(Res.string.mw_view_options),
+                                    onClick = { open = true },
+                                    modifier = Modifier.glassAnchor(anchor).semantics { selected = active },
+                                    emphasis = if (active) IconEmphasis.Primary else IconEmphasis.Standard,
+                                )
+                                WifiGridOptionsPopover(
+                                    expanded = open,
+                                    anchor = anchor,
+                                    options = gridOptions,
+                                    onChange = onGridOptionsChange,
+                                    onDismiss = { open = false },
+                                )
+                            }
+                            BrowserAction.Loading -> GlassProgressCircle()
+                            BrowserAction.Refresh -> GlassIconButton(
+                                painterResource(Res.drawable.refresh_24px),
+                                contentDescription = stringResource(Res.string.wifi_remote_browser_refresh),
+                                // A refresh re-enumerates the card and starts a new catalog generation.
+                                onClick = { viewModel.controller.browseDates(viewModel.identifier) },
+                                enabled = !state.imageTransfer.busy,
+                            )
+                        }
+                    }
                 }
-                else -> GlassIconButton(
-                    painterResource(Res.drawable.refresh_24px),
-                    contentDescription = stringResource(Res.string.wifi_remote_browser_refresh),
-                    // A refresh re-enumerates the card and starts a new catalog generation.
-                    onClick = { viewModel.controller.browseDates(viewModel.identifier) },
-                    enabled = !state.imageTransfer.busy,
-                )
-            }
-        },
+            },
+        )
+    }
+}
+
+private enum class BrowserAction { Clear, Options, Loading, Refresh }
+private enum class BrowserTitle { Selection }
+
+/** Shared controls animate their strings. Publish counter-only updates at the final position. */
+@Composable
+internal fun WithWifiLabelMotion(kind: Any?, label: Any, content: @Composable () -> Unit) {
+    val current = kind to label
+    var previous by remember { mutableStateOf(current) }
+    val policy = LocalMotionPolicy.current
+    val refresh = previous.first == kind && previous.second != label
+    SideEffect { previous = current }
+    CompositionLocalProvider(
+        LocalMotionPolicy provides if (refresh) policy.copy(reduced = true) else policy,
+        content = content,
     )
 }
 
