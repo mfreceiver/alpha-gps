@@ -18,6 +18,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotFocused
@@ -255,19 +256,19 @@ class GlassOverlayFocusTest {
     }
 
     @Test
-    fun dialogWithoutGlassBackgroundKeepsTheWindowFallbackFocus() {
+    fun dialogWithoutGlassBackgroundDoesNotOpenAWindow() {
         compose.setContent {
             CameraGpsTheme {
                 CapsuleDialog(
                     onDismissRequest = {},
-                    title = "Fallback",
+                    title = "Missing host",
                     message = null,
                     confirm = null,
                     dismiss = DialogAction("Cancel", {}),
                 )
             }
         }
-        // 0.2.1 behaviour: the platform Dialog window handles focus; the panel is not made focusable.
-        compose.onNode(pane("Fallback")).assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Focused))
+        compose.onNode(pane("Missing host")).assertDoesNotExist()
+        compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.IsDialog)).assertCountEquals(0)
     }
 }

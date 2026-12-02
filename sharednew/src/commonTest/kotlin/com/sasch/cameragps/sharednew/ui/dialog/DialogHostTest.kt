@@ -65,7 +65,8 @@ class DialogHostTest {
             settle()
             assertEquals(setOf("first"), visible)
 
-            dismissCallbacks.getValue("first")()
+            val oldFirstDismiss = dismissCallbacks.getValue("first")
+            oldFirstDismiss()
             settle()
             assertEquals(setOf("second"), visible)
 
@@ -87,6 +88,9 @@ class DialogHostTest {
             queue.enqueue("second")
             settle()
             assertEquals(setOf("first"), visible)
+            oldFirstDismiss()
+            settle()
+            assertEquals(setOf("first"), visible, "The same key now names a different request")
         } finally {
             composition.dispose()
             recomposer.close()

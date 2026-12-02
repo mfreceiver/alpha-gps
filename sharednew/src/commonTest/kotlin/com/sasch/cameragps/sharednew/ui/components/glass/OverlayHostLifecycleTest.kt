@@ -1,5 +1,7 @@
 package com.sasch.cameragps.sharednew.ui.components.glass
 
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.unit.IntRect
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -56,10 +58,34 @@ class OverlayHostLifecycleTest {
         val dialog = entry()
         host.register(dialog)
         assertTrue(host.showModalPanel(dialog, panel("dialog")))
-        host.unregister(dialog)
+        host.beginClose(dialog)
         assertEquals(FocusReturn.Saved, settle())
         assertEquals(listOf("save page", "focus dialog", "restore page"), log)
         assertNothingStored()
+    }
+
+    @Test
+    fun aClosingShellKeepsTheGateAndSavedPathUntilFinish() {
+        val dialog = entry()
+        host.register(dialog)
+        host.showModalPanel(dialog, panel("dialog"))
+        dialog.shell = OverlayShell(IntRect(0, 0, 100, 100), RectangleShape, 12f)
+        host.beginClose(dialog)
+
+        assertEquals(OverlayPhase.Exiting, dialog.phase)
+        assertTrue(host.hasOverlay)
+        assertNull(dialog.content)
+        assertFalse(host.acceptsInput(dialog))
+        assertEquals(FocusReturn.None, settle())
+        assertFalse(host.showModalPanel(dialog, panel("late")))
+        assertEquals(listOf("save page", "focus dialog"), log)
+
+        host.finishClose(dialog)
+        host.finishClose(dialog)
+        assertFalse(host.hasOverlay)
+        assertEquals(OverlayPhase.Removed, dialog.phase)
+        assertEquals(FocusReturn.Saved, settle())
+        assertEquals(listOf("save page", "focus dialog", "restore page"), log)
     }
 
     @Test
@@ -68,7 +94,7 @@ class OverlayHostLifecycleTest {
         // panel applies, so the panel effect runs after the entry left the host.
         val dialog = entry()
         host.register(dialog)
-        host.unregister(dialog)
+        host.beginClose(dialog)
         assertFalse(host.showModalPanel(dialog, panel("dialog")))
         assertEquals(emptyList(), log, "no saved path, no focus request on the closed panel")
         assertNull(dialog.panelFocus)
@@ -83,7 +109,7 @@ class OverlayHostLifecycleTest {
         host.register(dialog)
         val dialogPanel = panel("dialog")
         assertTrue(host.showModalPanel(dialog, dialogPanel))
-        host.unregister(dialog)
+        host.beginClose(dialog)
         // The panel effect runs again (restarted / delayed) after the close.
         assertFalse(host.showModalPanel(dialog, dialogPanel))
         assertTrue(host.focusMemory.hasPendingReturn, "the closed layer's return is still due")
@@ -106,7 +132,7 @@ class OverlayHostLifecycleTest {
         val second = panel("dialog again")
         assertTrue(host.showModalPanel(dialog, second))
         assertFalse(host.focusMemory.hasPendingReturn, "the new panel took the return over")
-        host.unregister(dialog)
+        host.beginClose(dialog)
         host.onModalPanelGone(dialog, second) // the panel's own dispose after the entry's: no-op
         assertEquals(FocusReturn.Saved, settle())
         assertEquals("restore page", log.last())
@@ -121,7 +147,7 @@ class OverlayHostLifecycleTest {
         val upper = entry()
         host.register(upper)
         host.showModalPanel(upper, panel("upper"))
-        host.unregister(upper)
+        host.beginClose(upper)
         assertEquals(FocusReturn.Saved, settle())
         assertEquals(listOf("save page", "focus lower", "save lower", "focus upper", "restore lower"), log)
     }
@@ -136,7 +162,7 @@ class OverlayHostLifecycleTest {
         val upper = entry()
         host.register(upper)
         host.showModalPanel(upper, panel("upper"))
-        host.unregister(upper)
+        host.beginClose(upper)
         assertEquals(FocusReturn.Container, settle())
         assertEquals(listOf("restore lower", "focus lower"), log.takeLast(2))
     }
@@ -147,7 +173,7 @@ class OverlayHostLifecycleTest {
         val dialog = entry()
         host.register(dialog)
         host.showModalPanel(dialog, panel("dialog"))
-        host.unregister(dialog)
+        host.beginClose(dialog)
         assertEquals(FocusReturn.None, settle())
         assertEquals(listOf("save page", "focus dialog"), log)
     }
