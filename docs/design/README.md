@@ -1,15 +1,17 @@
 # 界面设计（docs/design）
 
-AlphaGPS 的 UI/UX 设计方案。这里的内容不改动应用代码，只描述“要做成什么样”；v3 已与 0.2.0 的实现决定对齐，不一致处集中列在 PDF 第 35 页。v4 只修订设备页，其余页面继续按 v3。
+AlphaGPS 的 UI/UX 设计方案。这里的内容不改动应用代码，只描述“要做成什么样”；v3 已与 0.2.0 的实现决定对齐，不一致处集中列在 PDF 第 35 页。v4 只修订设备页，其余页面继续按 v3。v5 换掉全局的颜色、玻璃取值、背景与图标，版面不变。
 
-## 当前生效版本：v4（设备页）+ v3（其余页面）
+## 当前生效版本：v5（视觉体系）+ v4（设备页）+ v3（其余页面）
 
 | 版本 | 文档 | 页数 | 范围 | 状态 |
 |---|---|---|---|---|
-| **v4**（设备页 · 相机主视觉） | [`ui-v4/README.md`](ui-v4/README.md)（纯文字规格，无 PDF） | — | 设备页十种状态、相机主视觉、指标与恢复条、按路由的玻璃取样（v0.9.0 起） | **当前生效**（仅设备页） |
-| v3（第三轮修订 · 定稿） | [`ui-v3/ui-design-v3.pdf`](ui-v3/ui-design-v3.pdf) | 35 | 全应用界面重设计（玻璃风格、固定蓝色、亮/暗；仅 Android 12+、仅 arm64、仅 en + zh-rCN、单一构建） | 设备页已被 v4 取代；其余页面仍生效 |
+| **v5**（视觉体系 · 彩带） | [`ui-v5/README.md`](ui-v5/README.md)（纯文字规格，无 PDF） | — | 全应用配色、玻璃取值、背景光斑与彩带、应用图标、设备页机身与身份行（v0.11.0 起） | **当前生效**（颜色 / 材质 / 背景 / 图标；版面仍按 v3 与 v4） |
+| v4（设备页 · 相机主视觉） | [`ui-v4/README.md`](ui-v4/README.md)（纯文字规格，无 PDF） | — | 设备页十种状态、相机主视觉、指标与恢复条、按路由的玻璃取样（v0.9.0 起） | 当前生效（仅设备页的结构） |
+| v3（第三轮修订 · 定稿） | [`ui-v3/ui-design-v3.pdf`](ui-v3/ui-design-v3.pdf) | 35 | 全应用界面重设计（玻璃风格、固定蓝色、亮/暗；仅 Android 12+、仅 arm64、仅 en + zh-rCN、单一构建） | 设备页已被 v4 取代，颜色 / 材质 / 背景已被 v5 取代；其余页面的版面仍生效 |
 | v0.8.0 后续补丁 | [Wi-Fi 入口与用途会话实现决定](wifi-entry/README.md) | — | 设备页照片与遥控入口、会话所有权、机身回看与取景重试 | 实现基线与发布验收 |
 
+- v5 说明：[`ui-v5/README.md`](ui-v5/README.md)
 - v4 说明：[`ui-v4/README.md`](ui-v4/README.md)
 - v3 说明与每页摘要：[`ui-v3/README.md`](ui-v3/README.md)
 - 遥控拍摄当前实现决定：[`remote-control/README.md`](remote-control/README.md)（0.5.0 起；研究稿与实现冲突时按该文件裁决）
@@ -33,17 +35,17 @@ cd docs/design/ui-v3 && python3 pages3.py  # v3 → ui-design-v3.pdf
 
 - 设计里的“待确认问题”（Q 编号）和“开发拆分”（W1 文档素材线 / W2 代码线，含 M 编号）**不复制进** `docs/todo.md`。
 - 决定开发某个里程碑时，再按 `AGENTS.md` 的待办纪律把当期条目写入 `docs/todo.md`（要做什么 / 验收标准 / 依据位置），完成即删。
-- 设计与代码不一致时，**以“v3 PDF 第 35 页：0.2.0 实现偏差与决定”为准**（预览页以 M7 实现为准，完成后再对齐）；设备页以 [`ui-v4/README.md`](ui-v4/README.md) 为准，遥控拍摄另以 [`remote-control/README.md`](remote-control/README.md) 的 0.5.0 决定为准。第 32 页“与现有实现的差异”与第 33 页“清理与接入清单”是开工前的清单，行号基于 v0.1.5（HEAD `587f510`），仅作追溯。
+- 设计与代码不一致时，**以“v3 PDF 第 35 页：0.2.0 实现偏差与决定”为准**（预览页以 M7 实现为准，完成后再对齐）；设备页以 [`ui-v4/README.md`](ui-v4/README.md) 为准，遥控拍摄另以 [`remote-control/README.md`](remote-control/README.md) 的 0.5.0 决定为准。第 32 页“与现有实现的差异”与第 33 页“清理与接入清单”是开工前的清单，行号基于 v0.1.5（HEAD `587f510`），仅作追溯。颜色、材质与背景以 [`ui-v5/README.md`](ui-v5/README.md) 为准。
 
 ## 约定
 
 - 新版本新建目录（如 `ui-v4/`），把被取代的版本移入 `history/`，并更新本页表格。
-- 只修订个别页面的版本不搬走前一版：v4 只替换设备页，v3 留在原处继续作为其余页面的依据。
+- 只修订个别页面的版本不搬走前一版：v4 只替换设备页，v3 留在原处继续作为其余页面的依据；v5 只换颜色、材质、背景与图标，v3 / v4 都留在原处。
 - mockup 为手机竖屏 390×844；文档为横版 1400×1000。
 
 ## 组件库在代码中的位置
 
-- 主题与令牌：`sharednew/src/commonMain/kotlin/com/sasch/cameragps/sharednew/ui/theme/`（`Color.kt` 固定蓝色调色板、`Theme.kt` 统一入口 `CameraGpsTheme` + `AlphaTheme`、`Glass.kt` G1/G2/G3/GV 令牌、`Dimens.kt` 圆角与尺寸、`Type.kt` 的 `AlphaType`（6 档 + Mono）、`Contrast.kt` 对比度计算、`WindowClass.kt` 窗口三档 A/B/C）。
+- 主题与令牌：`sharednew/src/commonMain/kotlin/com/sasch/cameragps/sharednew/ui/theme/`（`Color.kt` 固定彩带色系调色板（v5）、`BackdropRibbons.kt` 背景彩带配方、`Theme.kt` 统一入口 `CameraGpsTheme` + `AlphaTheme`、`Glass.kt` G1/G2/G3/GV 令牌、`Dimens.kt` 圆角与尺寸、`Type.kt` 的 `AlphaType`（6 档 + Mono）、`Contrast.kt` 对比度计算、`WindowClass.kt` 窗口三档 A/B/C）。
 - 玻璃组件：`sharednew/src/commonMain/kotlin/com/sasch/cameragps/sharednew/ui/components/glass/`（`GlassBackground`、`GlassSurface`/`GlassCard`/`GlassFloatingBar`/`GlassInsetBlock`、`CapsuleButton`、`GlassIconButton`、`InfoTag`、`StatusLine`/`StatusRow`、`CapsuleDialog`）。
 - 预览：`app/src/debug/java/com/saschl/cameragps/ui/preview/GlassComponentsPreview.kt`（亮 / 暗 / 无模糊回退 / 对话框）。
 - 对比度用例（第 4 页表）：`sharednew/src/commonTest/.../ui/theme/PaletteContrastTest.kt`。
