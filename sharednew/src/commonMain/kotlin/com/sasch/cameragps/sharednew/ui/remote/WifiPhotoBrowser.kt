@@ -149,7 +149,6 @@ import com.sasch.cameragps.sharednew.ui.components.glass.rememberGlassSnackbarHo
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassSnackbarHost
 import com.sasch.cameragps.sharednew.ui.components.glass.InfoTag
 import com.sasch.cameragps.sharednew.ui.components.glass.InfoTagStyle
-import com.sasch.cameragps.sharednew.ui.components.motion.BackdropPause
 import com.sasch.cameragps.sharednew.ui.components.motion.PhotoFlightAnchor
 import com.sasch.cameragps.sharednew.ui.components.motion.PhotoFlightState
 import com.sasch.cameragps.sharednew.ui.components.motion.photoFlightRect
@@ -179,7 +178,6 @@ internal fun WifiPhotoBrowser(
     onGridOptionsChange: (WifiGridOptions) -> Unit,
     flight: PhotoFlightState? = null,
 ) {
-    BackdropPause("photo_browser")
     val controller = viewModel.controller
     val identifier = viewModel.identifier
     val browser = state.photoBrowser

@@ -303,9 +303,6 @@ internal fun viewerActionSlotHeight(labelLineHeight: Dp): Dp = maxOf(48.dp, labe
 /** Test tag of the viewer's bottom action row. */
 internal const val VIEWER_ACTION_ROW_TAG = "viewerActionRow"
 
-/** Cross-fade between two download controls in the slot (opacity only, no layout change). */
-internal const val VIEWER_SLOT_FADE_MILLIS = 150
-
 /** What the viewer does with its transfer-result snackbar when the transfer status changes. */
 internal enum class ViewerNoticeAction { None, Show, Clear }
 

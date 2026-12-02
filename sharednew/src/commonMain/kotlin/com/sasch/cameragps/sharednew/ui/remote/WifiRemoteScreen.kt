@@ -78,6 +78,7 @@ import com.sasch.cameragps.sharednew.ui.components.glass.GlassScrollingScaffold
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassTopBar
 import com.sasch.cameragps.sharednew.ui.components.glass.isScrolledUnderTopBar
 import com.sasch.cameragps.sharednew.ui.components.glass.LocalGlassNavigationTarget
+import com.sasch.cameragps.sharednew.ui.components.motion.BackdropPause
 import com.sasch.cameragps.sharednew.ui.components.motion.LocalMotionPolicy
 import com.sasch.cameragps.sharednew.ui.components.motion.MotionEnter
 import com.sasch.cameragps.sharednew.ui.components.motion.PhotoFlightOverlay
@@ -862,6 +863,7 @@ fun WifiRemoteScreen(viewModel: WifiRemoteViewModel, onConnect: (String) -> Unit
     var viewerWasShown by remember { mutableStateOf(false) }
     SideEffect { viewerWasShown = showViewer }
     GlassBackground(contentIsBackdropSource = !state.photoBrowser.open) {
+        if (state.photoBrowser.open) BackdropPause("photo_browser")
         val settled = rememberCompositionSettled()
         if (viewModel.confirmClearSelectionBack) {
             CapsuleDialog(
