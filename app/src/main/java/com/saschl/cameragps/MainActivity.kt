@@ -1,7 +1,6 @@
 package com.saschl.cameragps
 
 import android.app.Activity
-import android.app.ActivityManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -47,6 +46,7 @@ import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.ui.NavDisplay
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassBackground
 import com.sasch.cameragps.sharednew.ui.components.glass.glassContentSource
+import com.sasch.cameragps.sharednew.ui.components.motion.BindBackdropFrameMetrics
 import com.sasch.cameragps.sharednew.ui.components.motion.ProvideAlphaMotion
 import com.sasch.cameragps.sharednew.ui.components.motion.ProvideBackdropMotion
 import com.sasch.cameragps.sharednew.ui.logs.SharedLogViewerScreen
@@ -99,6 +99,8 @@ class MainActivity : AppCompatActivity() {
                             GlassBackground(contentIsBackdropSource = false) {
                                 AppContent(photoTransferAddress)
                             }
+                            val frameSource = remember(window) { BackdropWindowMetrics(window) }
+                            BindBackdropFrameMetrics(services.backdropPerformance, frameSource)
                         }
                     }
                 }
@@ -159,11 +161,17 @@ class MainActivity : AppCompatActivity() {
             syncPowerSaver()
             syncPreference()
             if (services.isCurrentActivity(this@MainActivity)) {
-                clock.setLowRam(context.getSystemService<ActivityManager>()?.isLowRamDevice == true)
                 clock.setFocused(windowInfo.isWindowFocused)
             }
 
-            val lifecycleObserver = LifecycleEventObserver { _, _ -> syncForeground() }
+            val lifecycleObserver = LifecycleEventObserver { source, event ->
+                syncForeground()
+                if (source.lifecycle === activityLifecycle && event == Lifecycle.Event.ON_STOP &&
+                    !isChangingConfigurations && services.isCurrentActivity(this@MainActivity)
+                ) {
+                    services.backdropPerformance.markBackground()
+                }
+            }
             processLifecycle.addObserver(lifecycleObserver)
             activityLifecycle.addObserver(lifecycleObserver)
             syncForeground()

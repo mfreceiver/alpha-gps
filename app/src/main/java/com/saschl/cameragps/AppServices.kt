@@ -1,8 +1,10 @@
 package com.saschl.cameragps
 
+import android.app.ActivityManager
 import android.bluetooth.BluetoothManager
 import android.companion.CompanionDeviceManager
 import android.content.Context
+import android.os.SystemClock
 import androidx.core.content.getSystemService
 import com.sasch.cameragps.sharednew.bluetooth.session.CameraSessionOrchestrator
 import com.sasch.cameragps.sharednew.bluetooth.session.OrchestratorEvent
@@ -12,7 +14,7 @@ import com.sasch.cameragps.sharednew.database.devices.CameraDeviceDAO
 import com.sasch.cameragps.sharednew.database.getDatabaseBuilder
 import com.sasch.cameragps.sharednew.remote.wifi.createAndroidWifiRemoteController
 import com.sasch.cameragps.sharednew.ui.components.motion.BackdropClock
-import com.sasch.cameragps.sharednew.ui.components.motion.BackdropPlayback
+import com.sasch.cameragps.sharednew.ui.components.motion.BackdropPerfMonitor
 import com.saschl.cameragps.service.coordinator.AppExitCoordinator
 import com.saschl.cameragps.service.coordinator.AppExitGate
 import com.saschl.cameragps.service.coordinator.DeviceConnectionRequests
@@ -32,6 +34,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.util.Locale
 import kotlin.time.Clock
 import timber.log.Timber
 
@@ -54,24 +57,27 @@ class AppServices(context: Context) {
      */
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
-    val backdropClock = run {
-        lateinit var previous: BackdropPlayback
-        BackdropClock(onPlaybackChange = { next ->
-            val before = previous
-            previous = next
-            val reasons = buildList {
-                addAll(next.deniedBy - before.deniedBy)
-                addAll(next.pausedBy - before.pausedBy)
-                if (next.locked && !before.locked) add("phase_lock")
-                if (before.foreground != next.foreground) add(if (next.foreground) "foreground" else "background")
-                if (before.focused != next.focused) add(if (next.focused) "focused" else "unfocused")
-                if (isEmpty()) add(if (before.fpsCap != next.fpsCap) "cap" else "released")
-            }
+    val backdropClock = BackdropClock()
+    internal val backdropPerformance = run {
+        val lowRam = appContext.getSystemService<ActivityManager>()?.isLowRamDevice == true
+        BackdropPerfMonitor(backdropClock, lowRam, SystemClock::uptimeMillis) { change, report, budget ->
+            val stats = report?.window
+            val p95Ms = stats?.p95Ratio?.let { String.format(Locale.ROOT, "%.2f", it * budget.millis) } ?: "-"
+            val latePct = stats?.takeIf { it.sampleCount > 0 }?.let {
+                String.format(Locale.ROOT, "%.2f", it.lateFraction * 100)
+            } ?: "-"
             Timber.tag("AlphaBackdrop").i(
-                "running=%s→%s reason=%s fpsCap=%d",
-                before.running, next.running, reasons.joinToString(","), next.fpsCap,
+                String.format(
+                    Locale.ROOT,
+                    "running=%s→%s from=%s to=%s reason=%s fpsCap=%d refreshHz=%.2f budgetSource=%s " +
+                        "n=%d p95Ms=%s budgetMs=%.2f latePct=%s lowRam=%s",
+                    change.from.fps > 0, change.to.fps > 0, change.from.logValue, change.to.logValue,
+                    change.reason.logValue, change.to.fps, budget.refreshHz,
+                    if (budget.fromDisplay) "display" else "fallback", stats?.sampleCount ?: 0,
+                    p95Ms, budget.millis, latePct, lowRam,
+                )
             )
-        }).also { previous = it.playback.value }
+        }
     }
 
     val deviceDao: CameraDeviceDAO by lazy {
