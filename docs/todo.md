@@ -24,17 +24,17 @@
 - 验收：同一帧里「连接中」变「出错」时页面立即显示失败；快速双击只发起一次；30 秒边界之后的迟到成功不打开照片页；旋转后状态一致；放弃等待不拆蓝牙。
 - 依据：`DeviceConnectGate.kt`、`DevicePairingRequests.kt`、共享 `ui/device/DeviceDetailViewModel.kt`、`DeviceDetailStateStore.kt`、`app/.../ui/device/CameraDeviceManager.kt`。
 
-### 58. 设备页真机评图与细节收尾
-- 做什么：在真机上看正式机身图的效果——亮与暗主题下的抠图边缘、暗色漫光、小尺寸下的可辨认度；决定是否缩短指标格标签（390 dp 宽时会折成两行）。
-- 验收：亮暗底边缘无杂色、机身与背景分离清楚；标签改为一行，或明确保留折行并更新 `docs/design/ui-v4/README.md`。
-- 依据：`docs/design/ui-v4/README.md` 第 5、10 节；`sharednew/.../ui/device/DeviceHeroContent.kt` 的 `DeviceIndicatorStrip`。
-
 ## P3
 
 ### 59. 连接链路：可重复的跨层回放与握手预算校准
 - 做什么：把「相机出现与消失、挂起的数据库读、手动断开、重新关联、授权晚到、两台相机、队列超时、页面退出」做成固定随机种子的序列回放，失败时输出最短事件序列；用真机日志校准握手总预算（影子值 135 秒 = 发现 30 秒 + 7 个 15 秒步骤），再决定是否设硬上限。
 - 验收：回放断言每个句柄同一时刻至多一个在途读写、旧请求零副作用、每轮至多一次终态、每个资源释放一次；预算是否启用有真机数据支撑。
 - 依据：`CameraLocationLinkingTest.kt`、`PresenceStartRequestsTest.kt`、`WifiRemoteControllerTest.kt`；`BleOperationQueue.kt`、`PairingRetryPolicy.kt`、`AppServices.kt`。
+
+### 60. 蓝牙非必需写与描述符写的 201 (busy) 处理
+- 做什么：必需握手步骤遇 201 已按「未发起」立即失败；非必需的特征写与 CCCD 描述符写（含 DD01 订阅）仍把 201 当成已发起、随后等一个不会来的回调。给这类拒绝加明确的 BUSY 日志，并做一次 100 ms 后的重试（重试同样只允许一个应答）；重试仍被拒时记一条可检索的日志。
+- 验收：`writeCharacteristicCompat` 的必需/非必需路径都有用例或可复查的日志断言；201 重试不会导致同一操作出现两个应答或两次业务回调；既有 BLE 测试全绿。
+- 依据：`app/.../service/transport/AndroidBleTransport.kt` 的 `writeCharacteristicCompat`、`GattConnectionRegistry` 的应答槽；`docs/design/ble-connection/README.md` 的现场证据。
 
 ### 22. JPG-only 提示对齐（0.2.1 复审 P3，待决策）
 - 做什么：决定是否对齐 JPG-only 场景的提示语义——“无 JPG 且 RAW/HEIF 原件全部超限”的照片：网格仍显示原件大小 + 无 JPG 警示（NoJpeg），预览页回退原件计划为空显示“超限”并禁用下载；不误下载也不误报已保存，属 JPG-only 批量与手动 Original 动作的语义区别。
