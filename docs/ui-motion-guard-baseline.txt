@@ -1,0 +1,20 @@
+# ui_motion_guard.sh 基线：<违规次数> <路径>。只允许下降，迁移完即移除。
+# 基线清空后使用 --strict。
+1 app/src/main/java/com/saschl/cameragps/ui/HelpScreen.kt
+1 app/src/main/java/com/saschl/cameragps/ui/PermissionBox.kt
+2 app/src/main/java/com/saschl/cameragps/ui/settings/BatteryOptimizationCard.kt
+1 sharednew/src/commonMain/kotlin/com/sasch/cameragps/sharednew/ui/TransmissionDot.kt
+1 sharednew/src/commonMain/kotlin/com/sasch/cameragps/sharednew/ui/components/glass/CapsuleButton.kt
+1 sharednew/src/commonMain/kotlin/com/sasch/cameragps/sharednew/ui/components/glass/CapsuleDialog.kt
+2 sharednew/src/commonMain/kotlin/com/sasch/cameragps/sharednew/ui/components/glass/GlassBottomSheet.kt
+1 sharednew/src/commonMain/kotlin/com/sasch/cameragps/sharednew/ui/components/glass/GlassPopover.kt
+2 sharednew/src/commonMain/kotlin/com/sasch/cameragps/sharednew/ui/components/glass/GlassProgress.kt
+1 sharednew/src/commonMain/kotlin/com/sasch/cameragps/sharednew/ui/components/glass/GlassSegmented.kt
+1 sharednew/src/commonMain/kotlin/com/sasch/cameragps/sharednew/ui/components/glass/GlassShutterButton.kt
+4 sharednew/src/commonMain/kotlin/com/sasch/cameragps/sharednew/ui/components/glass/GlassSnackbar.kt
+1 sharednew/src/commonMain/kotlin/com/sasch/cameragps/sharednew/ui/components/glass/GlassSurface.kt
+2 sharednew/src/commonMain/kotlin/com/sasch/cameragps/sharednew/ui/components/glass/GlassSwitch.kt
+1 sharednew/src/commonMain/kotlin/com/sasch/cameragps/sharednew/ui/components/glass/GlassTopBar.kt
+1 sharednew/src/commonMain/kotlin/com/sasch/cameragps/sharednew/ui/device/DeviceStatusVisuals.kt
+2 sharednew/src/commonMain/kotlin/com/sasch/cameragps/sharednew/ui/remote/WifiConnectionOverlay.kt
+4 sharednew/src/commonMain/kotlin/com/sasch/cameragps/sharednew/ui/remote/WifiPhotoViewer.kt

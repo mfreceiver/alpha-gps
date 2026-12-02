@@ -120,6 +120,8 @@ data class AlphaColors(
     val thumbnailBadgeStroke: Color,
     /** Gradient bands of the G0 backdrop, drawn in order over [orbs]. */
     val ribbons: List<BackdropRibbon> = emptyList(),
+    val inkRing: List<Color> = emptyList(),
+    val orbOrbits: List<OrbOrbit> = emptyList(),
 ) {
     // The eight colour roles (audit §3.4). `success` and `warningText` / `warningIcon` (role
     // `warning`) are constructor fields above; `textMuted` and `onPhoto` too.
@@ -204,6 +206,8 @@ val LightAlphaColors = AlphaColors(
     thumbnailBadgeScrim = Color(0x40000000),
     thumbnailBadgeStroke = Color(0xFFFFFFFF),
     ribbons = lightBackdropRibbons,
+    inkRing = lightBackdropInkRing,
+    orbOrbits = backdropOrbOrbits,
 )
 
 val DarkAlphaColors = AlphaColors(
@@ -269,6 +273,8 @@ val DarkAlphaColors = AlphaColors(
     thumbnailBadgeScrim = Color(0x40000000),
     thumbnailBadgeStroke = Color(0xFFFFFFFF),
     ribbons = darkBackdropRibbons,
+    inkRing = darkBackdropInkRing,
+    orbOrbits = backdropOrbOrbits,
 )
 
 /** Material 3 scheme for this palette; every role is set so no M3 baseline (purple) leaks through. */
