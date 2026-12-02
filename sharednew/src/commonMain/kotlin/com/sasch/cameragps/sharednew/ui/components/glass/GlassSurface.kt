@@ -232,22 +232,23 @@ fun GlassSurface(
     } else {
         Modifier
     }
-    CompositionLocalProvider(
-        LocalContentColor provides glassContentColor(level),
-        LocalGlassDepth provides LocalGlassDepth.current + 1,
+    Box(
+        modifier = modifier
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .glass(level, shape, tint = tint)
+            .then(clickModifier)
+            .padding(contentPadding),
+        contentAlignment = contentAlignment,
     ) {
-        Box(
-            modifier = modifier
-                .graphicsLayer {
-                    scaleX = scale
-                    scaleY = scale
-                }
-                .glass(level, shape, tint = tint)
-                .then(clickModifier)
-                .padding(contentPadding),
-            contentAlignment = contentAlignment,
-            content = content,
-        )
+        CompositionLocalProvider(
+            LocalContentColor provides glassContentColor(level),
+            LocalGlassDepth provides LocalGlassDepth.current + 1,
+        ) {
+            content()
+        }
     }
 }
 
