@@ -5,7 +5,7 @@
 ## 0. 硬规则
 
 1. **字号只用 `AlphaType` 6 档**（+ Mono），颜色只用 `AlphaTheme.colors` 的角色色。UI 代码里不得出现 `fontSize =`、`MaterialTheme.typography`、`Color.White`、`Color(0x`（token 目录 `ui/theme/` 除外）——`scripts/ui_style_guard.sh` 守卫，见 §6。
-2. **不开系统窗口**：不用 `Popup` / `Dialog` / `DropdownMenu` / `ModalBottomSheet` / `AlertDialog` / M3 `TooltipBox` / `Snackbar`。一律用本库页内叠层组件（通过 `GlassBackground` 内置的 `GlassOverlayHost` 渲染）。因此页面根必须是 `GlassBackground { … }`，否则 `GlassPopover`/`GlassMenu`/`GlassSnackbarHost`/`GlassBottomSheet` 不渲染（`CapsuleDialog` 例外：无 host 时回退平台 Dialog）。
+2. **不开系统窗口**：不用 `Popup` / `Dialog` / `DropdownMenu` / `ModalBottomSheet` / `AlertDialog` / M3 `TooltipBox` / `Snackbar`。一律用本库页内叠层组件（通过 `GlassBackground` 内置的 `GlassOverlayHost` 渲染）。因此页面根必须是 `GlassBackground { … }`，否则 `GlassPopover`/`GlassMenu`/`GlassSnackbarHost`/`GlassBottomSheet` 不渲染（`CapsuleDialog` 也不例外：没有叠层宿主时只写一条 `MISSING_DIALOG_HOST` 运行日志，不渲染，也不再回退系统 `Dialog`）。
 3. 触控目标 ≥ 48 dp（密集行 ≥ 40 dp）；纯图标必须有 `contentDescription`；行级开关/单选把交互放在整行（`Modifier.toggleable` / `selectable`），控件本身传 `onXxx = null` 只做显示。
 4. 不用分隔线；卡片间距 `AlphaDimens.cardGap`，屏边距 `AlphaDimens.screenMargin`。
 5. 新文案只追加到 `values/` 与 `values-zh-rCN/` 末尾。
@@ -142,7 +142,7 @@ GlassPopover(expanded, onDismissRequest, anchor, modifier, placement = PopoverPl
 // GlassMenuItem(label, onClick, icon: Painter? = null, enabled = true, destructive = false, selected: Boolean? = null)
 // PopoverPlacement { BelowEnd, BelowStart, AboveEnd, AboveStart }；放不下自动翻转并夹在屏内
 ```
-- 焦点（替代 `Popup(focusable = true)`，`GlassOverlayFocus.kt`）：Popover/Menu/`CapsuleDialog`/`GlassBottomSheet` 打开时键盘/方向键焦点移入面板容器（Tab/方向键再到条目）。**modal 叠层仅最顶层可获焦**：底页和被上层模态盖住的下层弹层是同一种层门控（焦点组拒绝进入 + 对读屏隐藏）；Snackbar/tooltip 等非模态叠层在最顶层模态之上时不受影响。关闭**逐层恢复**：关上层回到下层打开它的锚点（或下层打开前焦点路径末端的原按钮/输入框，路径经面板、对话框/底部面板内容、`ScrollbarLazyColumn` 逐级保存；都不可用才落到面板容器），关最后一层回到 `glassAnchor`（锚点不可用则回到打开前底页的焦点项）；菜单条目同帧打开对话框时，对话框关闭后回到菜单的锚点；先关下层也不会丢失返回目标。打开前该层没有焦点（触屏使用）则关闭后不强加焦点。`glassAnchor` 同时登记焦点返回目标，放在打开弹层的按钮上。弹层或页面内的可聚焦列表用 `ScrollbarLazyColumn`（自带焦点层）；调用方自建的 `verticalScroll`/`LazyColumn` 是叠层系统看不到的焦点组，其内条目关闭上层后只回到最近一级（对话框面板容器），见 todo #27。已关闭的弹层（打开后首帧前即关闭）不入栈、不抢焦点。无 `GlassBackground` 时 `CapsuleDialog` 的平台 Dialog 回退不加这些处理（保持窗口焦点，面板不可聚焦）。
+- 焦点（替代 `Popup(focusable = true)`，`GlassOverlayFocus.kt`）：Popover/Menu/`CapsuleDialog`/`GlassBottomSheet` 打开时键盘/方向键焦点移入面板容器（Tab/方向键再到条目）。**modal 叠层仅最顶层可获焦**：底页和被上层模态盖住的下层弹层是同一种层门控（焦点组拒绝进入 + 对读屏隐藏）；Snackbar/tooltip 等非模态叠层在最顶层模态之上时不受影响。关闭**逐层恢复**：关上层回到下层打开它的锚点（或下层打开前焦点路径末端的原按钮/输入框，路径经面板、对话框/底部面板内容、`ScrollbarLazyColumn` 逐级保存；都不可用才落到面板容器），关最后一层回到 `glassAnchor`（锚点不可用则回到打开前底页的焦点项）；菜单条目同帧打开对话框时，对话框关闭后回到菜单的锚点；先关下层也不会丢失返回目标。打开前该层没有焦点（触屏使用）则关闭后不强加焦点。`glassAnchor` 同时登记焦点返回目标，放在打开弹层的按钮上。弹层或页面内的可聚焦列表用 `ScrollbarLazyColumn`（自带焦点层）；调用方自建的 `verticalScroll`/`LazyColumn` 是叠层系统看不到的焦点组，其内条目关闭上层后只回到最近一级（对话框面板容器），见 todo #27。已关闭的弹层（打开后首帧前即关闭）不入栈、不抢焦点。无 `GlassBackground` 时 `CapsuleDialog` 的平台 `Dialog` 回退已退役（无宿主时 `CapsuleDialog` 只记 `MISSING_DIALOG_HOST` 日志、不渲染），没有需要豁免的窗口路径。
 
 ### 进度（N8）
 ```kotlin
@@ -187,7 +187,7 @@ InfoTag(text, modifier = Modifier, style = InfoTagStyle.OnSurface /* OnPhoto */,
 CapsuleDialog(onDismissRequest, title, message, confirm = DialogAction("删除", onDelete), dismiss = DialogAction("取消", onDismiss),
               destructive = true, icon = painterResource(…))
 CapsuleDialog(onDismissRequest, confirm, dismiss, title = "…", onClose = { … } /* ✕ 与标题同一行 */) { /* 自定义内容 */ }
-GlassBottomSheet(visible, onDismissRequest, modifier = Modifier, title: String? = null) { /* ColumnScope */ }
+GlassBottomSheet(visible, onDismissRequest, modifier = Modifier, title: String? = null, opaque: Boolean = false, anchor: GlassAnchorState? = null) { /* ColumnScope */ }
 // 下拉超过 35% 高度或快速下滑关闭；点遮罩 / 返回键关闭
 ```
 
@@ -254,7 +254,7 @@ SharedRadioOption(label, selected, onClick, description = null, enabled = true) 
 | 同一位置换内容 | `Box(Modifier.motionReplacement(key)) { 新内容 }`（120 ms、4 dp；旧内容当帧移除；首次组合不起动画，再次变化立即到位）。 |
 | 按压 | `Modifier.motionPress(pressed, enabled)`（120 ms，1 ↔ 0.97）。 |
 | 选中块 / 滑块 / 高亮移动 | `rememberMotionFloat(target, Pace.Medium, "label")`，只在 `graphicsLayer` / Canvas 里读。 |
-| 不确定进度 | `ActivityIndicator(active = busy) { modifier, phase -> … }`（不可见或移除动画时不订帧）。 |
+| 不确定进度 | `ActivityIndicator(Modifier, active = busy) { modifier, phase -> … }`（不可见或移除动画时不订帧）。 |
 | 时长 | `MotionTokens.spec(Pace.Short / Medium / Long, easing = MotionTokens.Regular / Leaving)`，不要写字面量毫秒。 |
 | 页面切换 | app 层 `AlphaNavDisplay`；不要直接用 `NavDisplay`。 |
 | 叠层 | 组件自带进退场；不透明高面板用 `GlassBottomSheet(opaque = true, anchor)`。 |

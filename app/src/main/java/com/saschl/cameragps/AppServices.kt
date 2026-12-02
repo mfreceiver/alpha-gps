@@ -75,7 +75,7 @@ class AppServices(context: Context) {
             // change would otherwise log a line that reads like a state change.
             val before = previousPlayback
             previousPlayback = next
-            if (before.running == next.running) return@BackdropPerfMonitor
+            if (before.running == next.running || before.fpsCap != next.fpsCap) return@BackdropPerfMonitor
             val reasons = buildList {
                 addAll(next.deniedBy - before.deniedBy)
                 addAll(next.pausedBy - before.pausedBy)

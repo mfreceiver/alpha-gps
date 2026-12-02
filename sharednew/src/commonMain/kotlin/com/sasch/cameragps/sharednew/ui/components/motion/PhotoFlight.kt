@@ -229,8 +229,8 @@ private fun FlightImage(flight: PhotoFlight, localOrigin: Offset, state: PhotoFl
                 val rect = flight.from.interpolate(flight.to, progress.value)
                 alpha = if (state.active === flight) 1f else 0f
                 transformOrigin = TransformOrigin(0f, 0f)
-                scaleX = rect.width / size.width
-                scaleY = rect.height / size.height
+                scaleX = if (size.width > 0f) rect.width / size.width else 1f
+                scaleY = if (size.height > 0f) rect.height / size.height else 1f
                 translationX = rect.left + localOrigin.x - placement.x
                 translationY = rect.top + localOrigin.y - placement.y
             }

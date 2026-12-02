@@ -113,7 +113,7 @@
 - `HazeSourceNode` 用 `positionOnScreen`（屏幕坐标）记录取样区，几何上跨窗口能对上（推断）。
 - 但失效/重绘监听：`observesSameWindowSourceSnapshots()` 只在 SDK 31 为真，`invalidateOnHazeAreaPreDraw` 仅 SDK < 32 —— 跨窗口时源内容变化后效果层可能不刷新（未验证）。
 - 结论：**新组件一律页内叠层（`GlassOverlayHost`），不开系统窗口**。B0 把 `GlassIconButton` 的 M3 `TooltipBox`（Popup 窗口）替换成页内 `GlassTooltip`（长按显示，`ICON_TOOLTIP_MILLIS` = 1.5 s 后消失）；`GlassPopover`/`GlassMenu`/`GlassSnackbarHost`/`GlassBottomSheet` 全部走叠层。
-- 仍使用系统窗口的旧路径：`CapsuleDialog` 在**没有** `GlassBackground`（无 overlay host）时回退平台 `Dialog`，此时 `LocalGlassBackdrop = null` → Solid 渲染，不涉及跨窗口模糊。
+- 已无使用系统窗口的路径：`CapsuleDialog` 在**没有** `GlassOverlayHost` 时只写一条 `MISSING_DIALOG_HOST` 警告日志并返回，不再回退平台 `Dialog`（v0.12.0 起）。
 
 ## 6. 对比度矩阵（`PaletteContrastTest.textContrastMatrix`）
 
