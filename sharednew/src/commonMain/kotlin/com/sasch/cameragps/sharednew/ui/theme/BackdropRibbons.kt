@@ -23,6 +23,16 @@ private val returnPath = doubleArrayOf(
     0.43, 1.046, 0.115, 1.05, -0.19, 0.84,
 )
 
+// A slow S from the lower left that crosses the canvas centre and opens towards the upper right.
+private val middlePath = doubleArrayOf(
+    -0.16, 0.6078,
+    0.07, 0.6446, 0.29, 0.5708, 0.5, 0.458,
+    0.69, 0.3642, 0.96, 0.3354, 1.16, 0.4242,
+    0.88, 0.4154, 0.73, 0.4262, 0.5, 0.552,
+    0.29, 0.6588, 0.09, 0.7246, -0.16, 0.6878,
+)
+
+// Drawn in order: shoulder, return, middle. Phase 0 of the animated recipe equals this master.
 internal val lightBackdropRibbons = listOf(
     BackdropRibbon(shoulderPath, listOf(
         RibbonStop(0f, Color(0xFF2AA9BD), 0.090f),
@@ -33,6 +43,11 @@ internal val lightBackdropRibbons = listOf(
         RibbonStop(0f, Color(0xFF0CE8EA), 0.082f),
         RibbonStop(0.54f, Color(0xFF9066DF), 0.082f),
         RibbonStop(1f, Color(0xFFD94F88), 0.082f),
+    )),
+    BackdropRibbon(middlePath, listOf(
+        RibbonStop(0f, Color(0xFFFD794E), 0.094f),
+        RibbonStop(0.5f, Color(0xFF9066DF), 0.094f),
+        RibbonStop(1f, Color(0xFF0CE8EA), 0.094f),
     )),
 )
 
@@ -46,5 +61,10 @@ internal val darkBackdropRibbons = listOf(
         RibbonStop(0f, Color(0xFF38BCCB), 0.068f),
         RibbonStop(0.54f, Color(0xFF9465E0), 0.068f),
         RibbonStop(1f, Color(0xFF8C3C70), 0.068f),
+    )),
+    BackdropRibbon(middlePath, listOf(
+        RibbonStop(0f, Color(0xFFA14A42), 0.080f),
+        RibbonStop(0.5f, Color(0xFF9465E0), 0.080f),
+        RibbonStop(1f, Color(0xFF38BCCB), 0.080f),
     )),
 )

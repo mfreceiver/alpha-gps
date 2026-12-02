@@ -18,18 +18,21 @@ class BackdropRibbonTest {
     private val height = 844f
 
     @Test
-    fun masterRibbonsScaleTheirControlPointsAndLeaveTheReadingCenterClear() {
+    fun masterRibbonsScaleTheirControlPointsAndCrossTheCanvasCentre() {
         themes.forEach { colors ->
-            colors.ribbons.forEach { ribbon ->
+            assertEquals(3, colors.ribbons.size)
+            // The two edge bands stay clear of the canvas centre; the middle band is what reaches it.
+            colors.ribbons.forEachIndexed { index, ribbon ->
                 val geometry = ribbonGeometry(ribbon, width, height)
                 assertEquals(2 + 4 * 6, geometry.path.size)
-                geometry.path.forEachIndexed { index, coordinate ->
-                    val scale = if (index % 2 == 0) width else height
-                    assertEquals(ribbon.path[index] * scale, coordinate)
+                geometry.path.forEachIndexed { coordinateIndex, coordinate ->
+                    val scale = if (coordinateIndex % 2 == 0) width else height
+                    assertEquals(ribbon.path[coordinateIndex] * scale, coordinate)
                 }
                 assertEquals(Offset.Zero, geometry.start)
                 assertEquals(Offset(width, 0f), geometry.end)
-                assertNull(ribbonColorAt(ribbon, 195f, 422f, width, height))
+                val centre = ribbonColorAt(ribbon, width / 2f, height / 2f, width, height)
+                if (index < 2) assertNull(centre) else assertNotNull(centre)
             }
             val x = 60f
             val y = 95f
