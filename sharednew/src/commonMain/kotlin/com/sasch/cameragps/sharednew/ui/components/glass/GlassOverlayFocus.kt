@@ -40,8 +40,6 @@ import kotlin.coroutines.cancellation.CancellationException
  *     container — only if that layer had focus before (touch use stays focus-free). An element
  *     below a focus group the overlay system does not own (a caller's own scroll container) is
  *     restored only up to the nearest owned level; then the return reports Container, not Saved.
- * Only the hosted path (inside a [GlassBackground]) takes part; the platform-Dialog fallback of
- * CapsuleDialog keeps window focus handling.
  */
 
 /** Which step of a focus return succeeded (or why none ran). */
@@ -117,6 +115,11 @@ internal class OverlayFocusMemory {
             Frame(key, saveBelow(), anchor, restoreBelow)
         }
         return true
+    }
+
+    fun clear() {
+        frames.clear()
+        pending = null
     }
 
     /** Layer [key] left the overlay host. Pure bookkeeping: no focus moves here (see [settle]). */
@@ -350,19 +353,22 @@ internal fun Modifier.overlayFocusTarget(handle: OverlayFocusHandle): Modifier =
  * Focus entry of a modal panel shown through a [GlassOverlayHost]: once shown — and only while its
  * overlay entry is still live — stores where focus was (see [OverlayFocusMemory]) and moves focus
  * onto the panel container (put [modalPanelFocus] on it); D-pad / Tab then reach its items. The
- * panel's stored return is dropped with the panel. Null outside an overlay entry (the
- * CapsuleDialog platform-Dialog fallback): the panel then neither becomes focusable nor requests
- * focus.
+ * host keeps the stored return while the panel's empty shell exits.
  */
 @Composable
 internal fun rememberModalPanelFocus(): OverlayFocusHandle? {
     val host = LocalGlassOverlayHost.current
     val entry = LocalGlassOverlayEntry.current
     if (host == null || entry == null) return null
-    val panel = remember(entry) { OverlayFocusHandle() }
-    LaunchedEffect(host, entry, panel) { host.showModalPanel(entry, panel) }
+    val lease = entry.lease
+    val panel = remember(entry, lease) { OverlayFocusHandle() }
+    LaunchedEffect(host, entry, panel) {
+        if (entry.lease === lease) host.showModalPanel(entry, panel)
+    }
     DisposableEffect(host, entry, panel) {
-        onDispose { host.onModalPanelGone(entry, panel) }
+        onDispose {
+            if (entry.lease === lease) host.onModalPanelGone(entry, panel)
+        }
     }
     return panel
 }

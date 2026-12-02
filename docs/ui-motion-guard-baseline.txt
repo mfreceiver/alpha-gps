@@ -3,9 +3,5 @@
 1 app/src/main/java/com/saschl/cameragps/ui/HelpScreen.kt
 1 app/src/main/java/com/saschl/cameragps/ui/PermissionBox.kt
 2 app/src/main/java/com/saschl/cameragps/ui/settings/BatteryOptimizationCard.kt
-1 sharednew/src/commonMain/kotlin/com/sasch/cameragps/sharednew/ui/components/glass/CapsuleDialog.kt
-2 sharednew/src/commonMain/kotlin/com/sasch/cameragps/sharednew/ui/components/glass/GlassBottomSheet.kt
-1 sharednew/src/commonMain/kotlin/com/sasch/cameragps/sharednew/ui/components/glass/GlassPopover.kt
-4 sharednew/src/commonMain/kotlin/com/sasch/cameragps/sharednew/ui/components/glass/GlassSnackbar.kt
 2 sharednew/src/commonMain/kotlin/com/sasch/cameragps/sharednew/ui/remote/WifiConnectionOverlay.kt
 4 sharednew/src/commonMain/kotlin/com/sasch/cameragps/sharednew/ui/remote/WifiPhotoViewer.kt

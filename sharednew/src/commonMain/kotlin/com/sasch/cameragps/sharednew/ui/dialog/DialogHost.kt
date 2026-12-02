@@ -1,7 +1,14 @@
 package com.sasch.cameragps.sharednew.ui.dialog
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.currentCompositeKeyHashCode
 import androidx.compose.runtime.key
+import androidx.compose.runtime.staticCompositionLocalOf
+
+internal val LocalDialogOverlayKey = staticCompositionLocalOf<Any?> { null }
+
+private data class DialogOverlayKey(val queue: DialogQueue<*>, val slot: Long)
 
 /**
  * Renders only the first request in [queue]. The content decides when to call
@@ -30,8 +37,11 @@ fun <T : Any> DialogHost(
     content: @Composable (dialog: T, dismiss: () -> Unit) -> Unit,
 ) {
     if (!canShow) return
-    val dialog = queue.activeDialog ?: return
-    key(queue, dialog) {
-        content(dialog) { queue.dismiss(dialog) }
+    val request = queue.activeRequest ?: return
+    val overlayKey = DialogOverlayKey(queue, currentCompositeKeyHashCode)
+    key(queue, request) {
+        CompositionLocalProvider(LocalDialogOverlayKey provides overlayKey) {
+            content(request.dialog) { queue.dismiss(request) }
+        }
     }
 }

@@ -1,11 +1,15 @@
 package com.sasch.cameragps.sharednew.ui.components.glass
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalContext
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.currentCompositeKeyHashCode
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.currentCompositionLocalContext
@@ -17,6 +21,28 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.hideFromAccessibility
+import androidx.compose.ui.semantics.isTraversalGroup
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.navigationevent.NavigationEventInfo
+import androidx.navigationevent.compose.NavigationBackHandler
+import androidx.navigationevent.compose.rememberNavigationEventState
+import com.sasch.cameragps.sharednew.ui.components.motion.LocalMotionPolicy
+import com.sasch.cameragps.sharednew.ui.components.motion.OverlayMotion
+import com.sasch.cameragps.sharednew.ui.theme.GlassLevel
+import com.sasch.cameragps.sharednew.ui.theme.MotionTokens
+import kotlin.math.roundToInt
 
 /**
  * Registry of in-tree overlays (dialogs, popovers, sheets). Overlays are composed by
@@ -43,24 +69,79 @@ class GlassOverlayHost internal constructor() {
     internal fun isCovered(entry: GlassOverlayEntry?): Boolean =
         layerCovered(if (entry == null) -1 else entries.indexOf(entry), entries.map { it.modal })
 
-    /** [entry] enters the host (its call site entered the composition). */
     internal fun register(entry: GlassOverlayEntry) {
-        entry.live = true
+        entry.phase = OverlayPhase.Showing
         entries.add(entry)
     }
 
-    /**
-     * [entry] leaves the host for good. From here on a late panel effect of it — composed in the
-     * same frame the overlay was closed, run after this — is refused ([showModalPanel]).
-     */
-    internal fun unregister(entry: GlassOverlayEntry) {
-        entry.live = false
-        entries.remove(entry)
+    internal fun show(
+        key: Any,
+        lease: Any,
+        modal: Boolean,
+        tall: Boolean,
+        animate: Boolean,
+        scrim: Color,
+        returnFocus: OverlayFocusHandle?,
+        locals: CompositionLocalContext,
+        content: @Composable (GlassOverlayEntry) -> Unit,
+    ): GlassOverlayEntry {
+        val retired = entries.lastOrNull { it.key == key && it.phase == OverlayPhase.Exiting }
+        val entry = retired ?: GlassOverlayEntry(
+            content, locals, modal, returnFocus, key, tall, animate, scrim,
+        ).also(::register)
+        entry.lease = lease
+        entry.update(content, locals, scrim, returnFocus)
+        if (retired != null) {
+            entry.phase = OverlayPhase.Showing
+            entry.motion.open()
+        }
+        return entry
+    }
+
+    internal fun beginClose(entry: GlassOverlayEntry) {
+        if (entry.phase != OverlayPhase.Showing) return
+        entry.phase = OverlayPhase.Exiting
+        entry.content = null
+        entry.locals = null
+        if (entry.shell == null) {
+            finishClose(entry)
+        } else {
+            entry.motion.close()
+        }
+    }
+
+    internal fun finishClose(entry: GlassOverlayEntry) {
+        if (entry.phase != OverlayPhase.Exiting) return
+        remove(entry)
         focusMemory.onLayerClosed(entry)
     }
 
-    /** Registered and not left yet. */
-    internal fun isLive(entry: GlassOverlayEntry): Boolean = entry.live && entries.any { it === entry }
+    internal fun dispose() {
+        entries.toList().forEach(::remove)
+        focusMemory.clear()
+    }
+
+    private fun remove(entry: GlassOverlayEntry) {
+        entry.phase = OverlayPhase.Removed
+        entries.remove(entry)
+        entry.content = null
+        entry.locals = null
+        entry.panelFocus = null
+        entry.shell = null
+    }
+
+    internal fun acceptsInput(entry: GlassOverlayEntry): Boolean =
+        entry.phase == OverlayPhase.Showing && !isCovered(entry)
+
+    internal fun guardAction(entry: GlassOverlayEntry, action: () -> Unit): () -> Unit {
+        val lease = entry.lease
+        return {
+            if (entry.lease === lease && acceptsInput(entry) && !entry.actionClaimed) {
+                entry.actionClaimed = true
+                action()
+            }
+        }
+    }
 
     /** The top-most modal overlay below [entry], or null when the page is directly below. */
     private fun modalBelow(entry: GlassOverlayEntry): GlassOverlayEntry? {
@@ -77,12 +158,12 @@ class GlassOverlayHost internal constructor() {
      */
     internal fun showModalPanel(entry: GlassOverlayEntry, panel: OverlayFocusHandle): Boolean {
         if (!onModalPanelShown(entry, panel)) return false
-        return panel.moveFocusHere()
+        return !isCovered(entry) && panel.moveFocusHere()
     }
 
     /** Bookkeeping half of [showModalPanel]; false when [entry] is not live any more. */
     internal fun onModalPanelShown(entry: GlassOverlayEntry, panel: OverlayFocusHandle): Boolean {
-        if (!isLive(entry)) return false
+        if (entry.phase != OverlayPhase.Showing) return false
         entry.panelFocus = panel
         val below = modalBelow(entry)
         // The saved path starts at the panel of the overlay below (not its gate, whose restore
@@ -104,88 +185,229 @@ class GlassOverlayHost internal constructor() {
      * goes with it — same as closing the layer; a no-op when the entry already closed it.
      */
     internal fun onModalPanelGone(entry: GlassOverlayEntry, panel: OverlayFocusHandle) {
-        if (entry.panelFocus === panel) entry.panelFocus = null
+        if (entry.phase != OverlayPhase.Showing || entry.panelFocus !== panel) return
+        entry.panelFocus = null
         focusMemory.onLayerClosed(entry)
     }
 }
 
+internal enum class OverlayPhase { Showing, Exiting, Removed }
+
 internal class GlassOverlayEntry(
-    content: @Composable () -> Unit,
+    content: @Composable (GlassOverlayEntry) -> Unit,
     locals: CompositionLocalContext?,
     val modal: Boolean,
     returnFocus: OverlayFocusHandle?,
+    val key: Any = Any(),
+    val tall: Boolean = false,
+    animate: Boolean = false,
+    scrim: Color = Color.Transparent,
 ) {
-    var content by mutableStateOf(content)
+    var content by mutableStateOf<(@Composable (GlassOverlayEntry) -> Unit)?>(content)
     var locals by mutableStateOf(locals)
+    var scrim by mutableStateOf(scrim)
+    var phase by mutableStateOf(OverlayPhase.Removed)
+    var lease by mutableStateOf<Any?>(null)
+    var actionClaimed by mutableStateOf(false)
+    val motion = OverlayMotion(animate)
 
-    /** Where focus returns first when this overlay closes (the anchor of a popover / menu). */
+    /** Last measured shell in root coordinates, without the draw-layer translation. */
+    var shell: OverlayShell? = null
+    var layerOrigin = IntOffset.Zero
+    val height: Int get() = shell?.bounds?.height ?: 0
+
+    /** First focus return target, followed by the path saved in the layer below. */
     var returnFocus: OverlayFocusHandle? = returnFocus
-
-    /** Focus group of this layer (see [overlayLayerGate]). */
+        private set
     val focusGroup = OverlayFocusHandle()
-
-    /** Focus target of this overlay's panel container, once shown. */
     var panelFocus: OverlayFocusHandle? = null
 
-    /** Between [GlassOverlayHost.register] and [GlassOverlayHost.unregister]. */
-    var live: Boolean = false
+    fun update(
+        content: @Composable (GlassOverlayEntry) -> Unit,
+        locals: CompositionLocalContext,
+        scrim: Color,
+        returnFocus: OverlayFocusHandle?,
+    ) {
+        this.content = content
+        this.locals = locals
+        this.scrim = scrim
+        this.returnFocus = returnFocus
+    }
 }
 
-/** Overlay host of the nearest [GlassBackground]; null when the screen has none (window fallback). */
+internal data class OverlayShell(val bounds: IntRect, val shape: Shape, val shift: Float)
+
+private data class OverlayKey(val slot: Long, val modal: Boolean, val tall: Boolean)
+
+/** Overlay host of the nearest [GlassBackground]. */
 val LocalGlassOverlayHost = staticCompositionLocalOf<GlassOverlayHost?> { null }
 
-/** The overlay entry whose content is being composed; null outside the overlay layer. */
+/** The overlay entry whose content is being composed. */
 internal val LocalGlassOverlayEntry = staticCompositionLocalOf<GlassOverlayEntry?> { null }
 
-/**
- * Shows [content] full-screen in [host]'s overlay layer for as long as this call stays in the
- * composition. CompositionLocals of the call site are carried over. A [modal] overlay hides the
- * page and every overlay below it from keyboard focus and accessibility services while shown; a
- * non-modal one (snackbar, tooltip) does not. [returnFocus] (the anchor) gets keyboard focus back
- * first when a modal overlay closes. Never opens a platform window.
- */
+/** Registers the active content at the call site and lets the host finish its visual lifetime. */
 @Composable
 internal fun GlassOverlay(
     host: GlassOverlayHost,
     modal: Boolean = true,
     returnFocus: OverlayFocusHandle? = null,
-    content: @Composable () -> Unit,
+    tall: Boolean = false,
+    scrim: Color = Color.Transparent,
+    replacementKey: Any? = null,
+    content: @Composable (GlassOverlayEntry) -> Unit,
 ) {
+    val overlayKey = replacementKey ?: OverlayKey(currentCompositeKeyHashCode, modal, tall)
     val locals = currentCompositionLocalContext
-    val entry = remember { GlassOverlayEntry(content, locals, modal, returnFocus) }
-    SideEffect {
-        entry.content = content
-        entry.locals = locals
-        entry.returnFocus = returnFocus
+    val animate = LocalMotionPolicy.current.animate
+    val lease = remember(host, overlayKey) { Any() }
+    DisposableEffect(host, lease) {
+        val entry = host.show(overlayKey, lease, modal, tall, animate, scrim, returnFocus, locals, content)
+        onDispose {
+            if (entry.lease === lease) host.beginClose(entry)
+        }
     }
-    DisposableEffect(host, entry) {
-        host.register(entry)
-        onDispose { host.unregister(entry) }
+    SideEffect {
+        host.entries.firstOrNull { it.lease === lease && it.phase == OverlayPhase.Showing }
+            ?.update(content, locals, scrim, returnFocus)
     }
 }
 
-/**
- * Renders [host]'s overlays, bottom to top. Placed by [GlassBackground] above the content. Each entry
- * is a layer behind [overlayLayerGate]: covered by a modal overlay above it, it takes no focus and
- * is hidden from accessibility services — only the top-most modal layer is reachable.
- */
+/** Measures the untransformed shell separately from the panel's graphics layer. */
+@Composable
+internal fun OverlayPanel(
+    entry: GlassOverlayEntry,
+    shape: Shape,
+    modifier: Modifier = Modifier,
+    anchorDirection: (() -> Float)? = null,
+    content: @Composable (Modifier) -> Unit,
+) {
+    val density = LocalDensity.current
+    Box(
+        modifier.onGloballyPositioned { coordinates ->
+            if (entry.phase == OverlayPhase.Showing && coordinates.size.width > 0 && coordinates.size.height > 0) {
+                val position = coordinates.positionInRoot()
+                val origin = IntOffset(position.x.roundToInt(), position.y.roundToInt())
+                val shift = with(density) {
+                    when {
+                        entry.tall -> coordinates.size.height.toFloat()
+                        anchorDirection != null -> MotionTokens.AnchorShift.toPx() * anchorDirection()
+                        else -> MotionTokens.PanelShift.toPx()
+                    }
+                }
+                entry.shell = OverlayShell(IntRect(origin, coordinates.size), shape, shift)
+            }
+        },
+        propagateMinConstraints = true,
+    ) {
+        content(Modifier.graphicsLayer {
+            val shift = when {
+                entry.tall -> size.height
+                anchorDirection != null -> MotionTokens.AnchorShift.toPx() * anchorDirection()
+                else -> MotionTokens.PanelShift.toPx()
+            }
+            translationY = (1f - entry.motion.progress) * shift
+        })
+    }
+}
+
+/** Renders the active overlay or its empty exiting shell in the original stacking order. */
 @Composable
 internal fun GlassOverlayLayer(host: GlassOverlayHost, modifier: Modifier = Modifier) {
+    DisposableEffect(host) {
+        onDispose { host.dispose() }
+    }
     if (host.entries.isEmpty()) return
     Box(modifier.fillMaxSize()) {
         host.entries.forEach { entry ->
             key(entry) {
-                val layer: @Composable () -> Unit = {
-                    // An overlay is top-level glass again even when shown from inside a card.
-                    CompositionLocalProvider(LocalGlassDepth provides 0, LocalGlassOverlayEntry provides entry) {
-                        Box(Modifier.fillMaxSize().overlayLayerGate(entry.focusGroup) { host.isCovered(entry) }) {
-                            entry.content()
-                        }
-                    }
-                }
-                val locals = entry.locals
-                if (locals != null) CompositionLocalProvider(locals, layer) else layer()
+                OverlayLayer(host, entry)
             }
         }
+    }
+}
+
+@Composable
+private fun OverlayLayer(host: GlassOverlayHost, entry: GlassOverlayEntry) {
+    val closing = entry.phase == OverlayPhase.Exiting
+    // A dismissal accepted this frame cannot fire again before its state is committed.
+    if (entry.actionClaimed) SideEffect { entry.actionClaimed = false }
+    val hostAnimate = LocalMotionPolicy.current.animate
+    val locals = entry.locals
+    val content = entry.content
+    if (locals == null) {
+        entry.motion.Run(hostAnimate, entry.tall) { host.finishClose(entry) }
+    } else {
+        CompositionLocalProvider(locals) {
+            entry.motion.Run(LocalMotionPolicy.current.animate, entry.tall) { host.finishClose(entry) }
+        }
+    }
+    // Consume Back at the modal boundary while its panel has no enabled handler.
+    if (entry.modal) {
+        NavigationBackHandler(
+            state = rememberNavigationEventState(NavigationEventInfo.None),
+            isBackEnabled = !host.isCovered(entry),
+            onBackCompleted = {},
+        )
+    }
+    Box(
+        Modifier.fillMaxSize()
+            .overlayLayerGate(entry.focusGroup) { host.isCovered(entry) }
+            .onGloballyPositioned {
+                val position = it.positionInRoot()
+                entry.layerOrigin = IntOffset(position.x.roundToInt(), position.y.roundToInt())
+            },
+    ) {
+        val scrim = entry.scrim
+        if (entry.modal || scrim != Color.Transparent) {
+            Box(
+                Modifier.fillMaxSize()
+                    .graphicsLayer { alpha = entry.motion.progress }
+                    .background(scrim)
+                    .then(if (closing && entry.modal) Modifier.pointerInput(Unit) { detectTapGestures {} } else Modifier),
+            )
+        }
+        if (closing) {
+            if (hostAnimate) {
+                CompositionLocalProvider(LocalGlassDepth provides 0) { ExitingOverlayShell(host, entry) }
+            }
+        } else if (locals != null && content != null) {
+            CompositionLocalProvider(locals) {
+                // A call site may be inside another glass surface or overlay.
+                CompositionLocalProvider(LocalGlassDepth provides 0, LocalGlassOverlayEntry provides entry) {
+                    key(entry.lease) { content(entry) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ExitingOverlayShell(host: GlassOverlayHost, entry: GlassOverlayEntry) {
+    val shell = entry.shell ?: return
+    val panel = entry.panelFocus
+    Layout(
+        modifier = Modifier.fillMaxSize(),
+        content = {
+            Box(
+                Modifier.graphicsLayer {
+                    val progress = entry.motion.progress
+                    alpha = progress
+                    translationY = (1f - progress) * shell.shift
+                }.glass(GlassLevel.Modal, shell.shape)
+                    .modalPanelFocus(panel)
+                    .semantics {
+                        isTraversalGroup = true
+                        hideFromAccessibility()
+                    },
+            )
+        },
+    ) { measurables, constraints ->
+        val panelPlaceable = measurables.single().measure(Constraints.fixed(shell.bounds.width, shell.bounds.height))
+        layout(constraints.maxWidth, constraints.maxHeight) {
+            panelPlaceable.place(shell.bounds.topLeft - entry.layerOrigin)
+        }
+    }
+    LaunchedEffect(panel, host.isCovered(entry)) {
+        if (!host.isCovered(entry)) panel?.moveFocusHere()
     }
 }
