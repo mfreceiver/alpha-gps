@@ -177,12 +177,15 @@ val comparison = animateFloatAsState(if (a == b) 0f else 1f, label = "comparison
 KT
 cp "$R/$BASELINE" "$TMP/baseline"
 guard "$R" --strict --list-implicit-springs
-check '隐式 spring 清单仅供参考，严格模式仍通过' rc_is 0
-check '统计隐式 spring 数量' output_has '隐式 spring 5 处'
+check '严格模式把省略 animationSpec 的调用判为失败' rc_is 1
+check '失败原因点名隐式 spring' error_has '--strict 要求没有省略 animationSpec 的 animate*AsState（仍有 5 处）'
 for hit in '3:animateFloatAsState' '4:animateDpAsState' '12:animateValueAsState' '16:animateValueAsState' '18:animateFloatAsState'; do
   check "清单定位隐式 spring：$hit" output_has "$FIXTURE:$hit"
 done
 check '显式 spec、导入和字面量不出现在清单' test "$(grep -cF "$FIXTURE:" "$TMP/out")" -eq 5
+guard "$R"
+check '默认模式不因隐式 spring 失败' rc_is 0
+check '统计隐式 spring 数量' output_has '隐式 spring 5 处'
 guard "$R" --update-baseline
 check '更新基线时也不计入隐式 spring' cmp -s "$R/$BASELINE" "$TMP/baseline"
 guard "$R"

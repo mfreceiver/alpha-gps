@@ -223,7 +223,7 @@ def main():
     parser = argparse.ArgumentParser(
         prog="ui_motion_guard.sh", description="检查生产 UI 中的裸动效写法。", allow_abbrev=False,
     )
-    parser.add_argument("--strict", action="store_true", help="要求扫描结果和基线均为空")
+    parser.add_argument("--strict", action="store_true", help="要求扫描结果和基线均为空，且没有省略 animationSpec 的 animate*AsState")
     parser.add_argument("--update-baseline", action="store_true", help="初始化基线或下调文件计数")
     parser.add_argument("--list", action="store_true", help="列出每处违规的位置")
     parser.add_argument("--list-implicit-springs", action="store_true", help="列出省略 animationSpec 的 animate*AsState 调用")
@@ -258,7 +258,9 @@ def main():
             print(f"{path}:{line}:{name}")
     if strict and base:
         report(f"FAIL ui-motion: --strict 要求基线为空（仍有 {len(base)} 个文件）")
-    if failing or (strict and (base or hits)):
+    if strict and implicit_springs:
+        report(f"FAIL ui-motion: --strict 要求没有省略 animationSpec 的 animate*AsState（仍有 {len(implicit_springs)} 处）")
+    if failing or (strict and (base or hits or implicit_springs)):
         if args.update_baseline:
             report("ui_motion_guard: 存在新增/上升的违规，拒绝更新基线")
         return 1
