@@ -7,7 +7,6 @@ import androidx.compose.ui.Modifier
 import androidx.navigation3.runtime.NavEntry
 import androidx.navigation3.runtime.NavKey
 import androidx.navigation3.runtime.rememberNavBackStack
-import androidx.navigation3.ui.NavDisplay
 import cameragps.sharednew.generated.resources.Res
 import cameragps.sharednew.generated.resources.a1_settings_help_desc
 import cameragps.sharednew.generated.resources.a1_settings_help_title
@@ -33,6 +32,7 @@ import com.sasch.cameragps.sharednew.ui.settings.SharedSettingsNavRow
 import com.sasch.cameragps.sharednew.ui.settings.SharedSettingsScreen
 import com.sasch.cameragps.sharednew.whatsnew.WhatsNewSettingsRow
 import com.sasch.cameragps.sharednew.whatsnew.WhatsNewState
+import com.saschl.cameragps.ui.nav.AlphaNavDisplay
 import kotlinx.serialization.Serializable
 import org.jetbrains.compose.resources.stringResource
 
@@ -53,9 +53,12 @@ fun SettingsScreen(
         }
     }
 
-    NavDisplay(
+    AlphaNavDisplay(
         backStack = settingsBackStack,
-        onBack = { navigateBack() }
+        onBack = { navigateBack() },
+        instantWhen = { from, to ->
+            from == SettingsDestination.BackgroundConditions || to == SettingsDestination.BackgroundConditions
+        },
     ) { destination ->
         when (destination) {
             SettingsDestination.Overview -> {
