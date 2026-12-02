@@ -1,6 +1,7 @@
 package com.sasch.cameragps.sharednew.ui.device
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.clickable
@@ -11,6 +12,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.Icon
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -96,6 +98,10 @@ import com.sasch.cameragps.sharednew.ui.components.glass.GlassTextField
 import com.sasch.cameragps.sharednew.ui.components.glass.IconEmphasis
 import com.sasch.cameragps.sharednew.ui.components.glass.StatusTone
 import com.sasch.cameragps.sharednew.ui.components.glass.statusToneColor
+import com.sasch.cameragps.sharednew.ui.components.motion.MotionEnter
+import com.sasch.cameragps.sharednew.ui.components.motion.motionReplacement
+import com.sasch.cameragps.sharednew.ui.components.motion.rememberCompositionSettled
+import com.sasch.cameragps.sharednew.ui.dialog.LocalDialogOverlayKey
 import com.sasch.cameragps.sharednew.ui.theme.AlphaDimens
 import com.sasch.cameragps.sharednew.ui.theme.AlphaTheme
 import com.sasch.cameragps.sharednew.ui.theme.AlphaType
@@ -166,88 +172,91 @@ fun DeviceDialogs(
     onConnectRequested: (() -> Unit)? = null,
     connectionAssociationId: Int? = null,
 ) {
-    when (route) {
-        DeviceDialogRoute.None -> Unit
-        DeviceDialogRoute.Info -> {
-            val state = viewModel.uiState.collectAsState().value
-            val sessions by viewModel.sessions.collectAsState()
-            val connection by viewModel.connection.collectAsState()
-            val session = sessions[deviceId.uppercase()]
-            val live by remember(deviceId) { viewModel.liveStatus(deviceId) }.collectAsState(initial = null)
-            val now by rememberTickingNowMillis()
-            val openBackgroundConditions = LocalOpenBackgroundConditions.current
-            DeviceInfoDialog(
-                deviceName = deviceName,
-                bluetoothName = bluetoothName,
-                deviceId = deviceId,
-                deviceRecord = deviceRecord,
-                session = session,
-                pending = connection.pending,
-                timeSync = live?.timeSync,
-                nowMillis = now,
-                onOpenBackgroundConditions = openBackgroundConditions?.let { open ->
-                    {
-                        // Leave the dialog first so Back from the explainer returns to the page.
-                        onRoute(DeviceDialogRoute.None)
-                        open()
-                    }
-                },
-                // The dialog's Connect control. The host may take it over, e.g. to pair a camera
-                // whose pairing was lost first; null keeps the direct manual connect.
-                onConnect = onConnectRequested ?: { viewModel.connect(deviceId, connectionAssociationId) },
-                onCancelConnecting = { viewModel.cancelConnecting(deviceId, connectionAssociationId) },
-                onDisconnect = { onRoute(DeviceDialogRoute.ConfirmDisconnect) },
-                keepActive = state.isAlwaysOnEnabled,
-                onKeepActiveChange = { viewModel.setAlwaysOnEnabled(it, deviceId) },
-                onClose = { onRoute(DeviceDialogRoute.None) },
-                onRename = { onRoute(DeviceDialogRoute.Rename) },
-                onRemove = if (onDelete != null) {
-                    { onRoute(DeviceDialogRoute.ConfirmDelete) }
-                } else {
-                    null
+    val overlayKey = remember(deviceId, connectionAssociationId) { Any() }
+    CompositionLocalProvider(LocalDialogOverlayKey provides overlayKey) {
+        when (route) {
+            DeviceDialogRoute.None -> Unit
+            DeviceDialogRoute.Info -> {
+                val state = viewModel.uiState.collectAsState().value
+                val sessions by viewModel.sessions.collectAsState()
+                val connection by viewModel.connection.collectAsState()
+                val session = sessions[deviceId.uppercase()]
+                val live by remember(deviceId) { viewModel.liveStatus(deviceId) }.collectAsState(initial = null)
+                val now by rememberTickingNowMillis()
+                val openBackgroundConditions = LocalOpenBackgroundConditions.current
+                DeviceInfoDialog(
+                    deviceName = deviceName,
+                    bluetoothName = bluetoothName,
+                    deviceId = deviceId,
+                    deviceRecord = deviceRecord,
+                    session = session,
+                    pending = connection.pending,
+                    timeSync = live?.timeSync,
+                    nowMillis = now,
+                    onOpenBackgroundConditions = openBackgroundConditions?.let { open ->
+                        {
+                            // Leave the dialog first so Back from the explainer returns to the page.
+                            onRoute(DeviceDialogRoute.None)
+                            open()
+                        }
+                    },
+                    // The dialog's Connect control. The host may take it over, e.g. to pair a camera
+                    // whose pairing was lost first; null keeps the direct manual connect.
+                    onConnect = onConnectRequested ?: { viewModel.connect(deviceId, connectionAssociationId) },
+                    onCancelConnecting = { viewModel.cancelConnecting(deviceId, connectionAssociationId) },
+                    onDisconnect = { onRoute(DeviceDialogRoute.ConfirmDisconnect) },
+                    keepActive = state.isAlwaysOnEnabled,
+                    onKeepActiveChange = { viewModel.setAlwaysOnEnabled(it, deviceId) },
+                    onClose = { onRoute(DeviceDialogRoute.None) },
+                    onRename = { onRoute(DeviceDialogRoute.Rename) },
+                    onRemove = if (onDelete != null) {
+                        { onRoute(DeviceDialogRoute.ConfirmDelete) }
+                    } else {
+                        null
+                    },
+                )
+            }
+
+            DeviceDialogRoute.Rename -> RenameCameraDialog(
+                currentName = deviceName,
+                onDismiss = { onRoute(DeviceDialogRoute.Info) },
+                onConfirm = { newName ->
+                    viewModel.renameDevice(deviceId, newName)
+                    onRoute(DeviceDialogRoute.Info)
                 },
             )
+
+            DeviceDialogRoute.ConfirmDelete -> CapsuleDialog(
+                onDismissRequest = { onRoute(DeviceDialogRoute.Info) },
+                title = stringResource(Res.string.device_remove_confirm_title),
+                message = stringResource(Res.string.device_remove_confirm_message, deviceName),
+                icon = painterResource(Res.drawable.delete_24px),
+                destructive = true,
+                confirm = DialogAction(stringResource(Res.string.remove), onClick = {
+                    onRoute(DeviceDialogRoute.None)
+                    onDelete?.invoke()
+                }),
+                dismiss = DialogAction(stringResource(Res.string.cancel_button), onClick = {
+                    onRoute(DeviceDialogRoute.Info)
+                }),
+            )
+
+            // Back to Ⓘ either way: it then shows "Disconnecting…" / the unchanged state.
+            DeviceDialogRoute.ConfirmDisconnect -> CapsuleDialog(
+                onDismissRequest = { onRoute(DeviceDialogRoute.Info) },
+                title = stringResource(Res.string.m2_disconnect_bt_title),
+                message = stringResource(Res.string.m2_disconnect_bt_message),
+                icon = painterResource(Res.drawable.m2_bluetooth_disabled_24px),
+                destructive = true,
+                confirm = DialogAction(stringResource(Res.string.m2_disconnect_bt_confirm), onClick = {
+                    viewModel.disconnect(deviceId, connectionAssociationId)
+                    onRoute(DeviceDialogRoute.Info)
+                }),
+                dismiss = DialogAction(stringResource(Res.string.cancel_button), onClick = {
+                    onRoute(DeviceDialogRoute.Info)
+                }),
+            )
         }
-
-        DeviceDialogRoute.Rename -> RenameCameraDialog(
-            currentName = deviceName,
-            onDismiss = { onRoute(DeviceDialogRoute.Info) },
-            onConfirm = { newName ->
-                viewModel.renameDevice(deviceId, newName)
-                onRoute(DeviceDialogRoute.Info)
-            },
-        )
-
-        DeviceDialogRoute.ConfirmDelete -> CapsuleDialog(
-            onDismissRequest = { onRoute(DeviceDialogRoute.Info) },
-            title = stringResource(Res.string.device_remove_confirm_title),
-            message = stringResource(Res.string.device_remove_confirm_message, deviceName),
-            icon = painterResource(Res.drawable.delete_24px),
-            destructive = true,
-            confirm = DialogAction(stringResource(Res.string.remove), onClick = {
-                onRoute(DeviceDialogRoute.None)
-                onDelete?.invoke()
-            }),
-            dismiss = DialogAction(stringResource(Res.string.cancel_button), onClick = {
-                onRoute(DeviceDialogRoute.Info)
-            }),
-        )
-
-        // Back to Ⓘ either way: it then shows "Disconnecting…" / the unchanged state.
-        DeviceDialogRoute.ConfirmDisconnect -> CapsuleDialog(
-            onDismissRequest = { onRoute(DeviceDialogRoute.Info) },
-            title = stringResource(Res.string.m2_disconnect_bt_title),
-            message = stringResource(Res.string.m2_disconnect_bt_message),
-            icon = painterResource(Res.drawable.m2_bluetooth_disabled_24px),
-            destructive = true,
-            confirm = DialogAction(stringResource(Res.string.m2_disconnect_bt_confirm), onClick = {
-                viewModel.disconnect(deviceId, connectionAssociationId)
-                onRoute(DeviceDialogRoute.Info)
-            }),
-            dismiss = DialogAction(stringResource(Res.string.cancel_button), onClick = {
-                onRoute(DeviceDialogRoute.Info)
-            }),
-        )
     }
 }
 
@@ -280,6 +289,7 @@ internal fun DeviceInfoDialog(
         title = stringResource(Res.string.device_info_title),
         onClose = onClose,
     ) {
+        val settled = rememberCompositionSettled()
         Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
             val status = deviceConnectionStatus(session)
             val headline = connectionHeadline(status, pending)
@@ -300,7 +310,7 @@ internal fun DeviceInfoDialog(
                         color = colors.textPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
+                        modifier = Modifier.weight(1f, fill = false).motionReplacement(deviceName),
                     )
                     GlassIconButton(
                         icon = painterResource(Res.drawable.m2_edit_24px),
@@ -310,23 +320,26 @@ internal fun DeviceInfoDialog(
                         touchTarget = AlphaDimens.minDenseTouchTarget + 4.dp,
                     )
                 }
-                when (connectionAction(status, pending)) {
-                    ConnectionAction.Disconnect -> InfoChip(
-                        text = stringResource(Res.string.m2_disconnect_bt_confirm),
-                        role = CapsuleRole.DangerOutlined,
-                        onClick = onDisconnect,
-                    )
-                    ConnectionAction.CancelConnecting -> InfoChip(
-                        text = stringResource(Res.string.cancel),
-                        role = CapsuleRole.Secondary,
-                        onClick = onCancelConnecting,
-                    )
-                    ConnectionAction.Connect -> InfoChip(
-                        text = stringResource(Res.string.device_connection_connect),
-                        role = CapsuleRole.Tonal,
-                        onClick = onConnect,
-                    )
-                    ConnectionAction.None -> Unit
+                val action = connectionAction(status, pending)
+                Box(Modifier.motionReplacement(action)) {
+                    when (action) {
+                        ConnectionAction.Disconnect -> InfoChip(
+                            text = stringResource(Res.string.m2_disconnect_bt_confirm),
+                            role = CapsuleRole.DangerOutlined,
+                            onClick = onDisconnect,
+                        )
+                        ConnectionAction.CancelConnecting -> InfoChip(
+                            text = stringResource(Res.string.cancel),
+                            role = CapsuleRole.Secondary,
+                            onClick = onCancelConnecting,
+                        )
+                        ConnectionAction.Connect -> InfoChip(
+                            text = stringResource(Res.string.device_connection_connect),
+                            role = CapsuleRole.Tonal,
+                            onClick = onConnect,
+                        )
+                        ConnectionAction.None -> Unit
+                    }
                 }
             }
 
@@ -361,7 +374,9 @@ internal fun DeviceInfoDialog(
             // Positive / neutral confirmation of the last time correction (the warning cases
             // reuse the status card's wording).
             timeSyncInfo(timeSync, nowMillis)?.let { info ->
-                InfoRow(stringResource(Res.string.q_info_time_sync)) { TimeSyncValue(info) }
+                MotionEnter(settled, Modifier.fillMaxWidth()) {
+                    InfoRow(stringResource(Res.string.q_info_time_sync)) { TimeSyncValue(info) }
+                }
             }
 
             GlassInsetBlock(modifier = Modifier.fillMaxWidth()) {
@@ -438,16 +453,16 @@ private fun CameraIdentityRows(bluetoothName: String, deviceId: String, device: 
             val value = if (readTime != null) {
                 stringResource(Res.string.device_info_firmware_read, firmware, readTime)
             } else firmware
-            IdentityRow(stringResource(Res.string.device_info_firmware), value)
+            IdentityRow(stringResource(Res.string.device_info_firmware), value, replacementKey = firmware)
         } else if (readTime != null) {
-            IdentityRow(stringResource(Res.string.device_info_last_read), readTime)
+            IdentityRow(stringResource(Res.string.device_info_last_read), readTime, replacementKey = null)
         }
         IdentityRow(stringResource(Res.string.device_info_bluetooth_address), deviceId)
     }
 }
 
 @Composable
-private fun IdentityRow(label: String, value: String) {
+private fun IdentityRow(label: String, value: String, replacementKey: String? = value) {
     Row(
         modifier = Modifier.fillMaxWidth().heightIn(min = 24.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -456,7 +471,7 @@ private fun IdentityRow(label: String, value: String) {
         Text(label, Modifier.weight(1f), style = AlphaType.Body, color = AlphaTheme.colors.textSecondary)
         Text(
             value,
-            modifier = Modifier.weight(1.5f),
+            modifier = Modifier.weight(1.5f).motionReplacement(replacementKey),
             style = AlphaType.Body,
             color = AlphaTheme.colors.textPrimary,
             textAlign = TextAlign.End,
@@ -507,10 +522,14 @@ private fun InfoRow(label: String, value: @Composable () -> Unit) {
 /** Confirmed values use an accessible icon; other values retain their text. */
 @Composable
 private fun InfoStatusValue(text: String, tone: StatusTone, confirmed: Boolean = false) {
+    val motion = Modifier.motionReplacement(text to confirmed)
     if (confirmed) {
-        Icon(painterResource(Res.drawable.check_circle_24px), contentDescription = text, tint = AlphaTheme.colors.success, modifier = Modifier.size(20.dp))
+        Icon(
+            painterResource(Res.drawable.check_circle_24px), contentDescription = text,
+            tint = AlphaTheme.colors.success, modifier = motion.size(20.dp),
+        )
     } else {
-        Text(text, style = InfoValueStyle, color = statusToneColor(tone, AlphaTheme.colors), maxLines = 1)
+        Text(text, motion, style = InfoValueStyle, color = statusToneColor(tone, AlphaTheme.colors), maxLines = 1)
     }
 }
 
@@ -552,8 +571,9 @@ private fun TimeSyncValue(info: TimeSyncInfo) {
         TimeSyncInfoKind.Unconfirmed -> Res.drawable.m2_schedule_24px
         TimeSyncInfoKind.Rejected, TimeSyncInfoKind.Failed -> Res.drawable.m2_warning_24px
     }
-    Icon(painterResource(icon), contentDescription = null, tint = tint, modifier = Modifier.size(18.dp))
-    Text(text, style = InfoValueStyle, color = if (info.kind == TimeSyncInfoKind.Unconfirmed) colors.textSecondary else tint)
+    val motion = Modifier.motionReplacement(info.kind)
+    Icon(painterResource(icon), contentDescription = null, tint = tint, modifier = motion.size(18.dp))
+    Text(text, motion, style = InfoValueStyle, color = tint)
 }
 
 /** Compact in-row action (32 dp capsule, 48 dp touch target). */
