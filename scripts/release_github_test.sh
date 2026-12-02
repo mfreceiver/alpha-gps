@@ -24,7 +24,7 @@
 #   场景 13 GitHub 远端 tag 已存在于不同 commit → 中止；同 commit → 跳过
 #   场景 14 分支推送：--github-tag-only 只推 tag；--github-push-branch 同时推当前分支
 #   场景 15 选项互斥/适用性校验与 --help
-#   场景 16 --publish-github-only 前置：本地 tag 缺失/归档 sha 被改/tag 不在 HEAD/脏树 → 退出码 1
+#   场景 16 --publish-github-only 前置：本地 tag 缺失/归档 sha 被改/tag 之后的提交改了 scripts/ 之外/脏树 → 退出码 1；只有 scripts/ 提交 → 通过
 #   场景 17 主仓库无 sha256 字段分支（下载强校验）仍工作
 #   场景 18 脚本变异验证：去掉重定向白名单校验 / 改成跟随重定向 / 放过第二跳 3xx（第二跳 302 带着与本地
 #           完全相同的字节也必须退出 40，不靠哈希兜底）→ 必须检出
@@ -723,9 +723,23 @@ NOPRIMARY=1 rb "$TMP/s16b" "$TMP/s16b.log" --publish-github-only; RC=$?
 check "归档与 SHA256SUMS 不符 → 退出码 1，无请求" test "$RC" -eq 1 -a ! -s "$FAKE_LOG"
 check "报告 SHA256SUMS 校验失败" grep -q "SHA256SUMS 校验失败" "$TMP/s16b.log"
 make_sb s16c; fake_reset
-( cd "$TMP/s16c" && git -c user.email=t@t -c user.name=t commit -q --allow-empty -m later )
+printf 'changed\n' > "$TMP/s16c/app/config"
+( cd "$TMP/s16c" && git add -- app/config && git -c user.email=t@t -c user.name=t commit -qm later )
 NOPRIMARY=1 rb "$TMP/s16c" "$TMP/s16c.log" --publish-github-only; RC=$?
 check "tag 不在 HEAD → 退出码 1，无请求" test "$RC" -eq 1 -a ! -s "$FAKE_LOG"
+check "tag 之后改了 scripts/ 之外的文件 → 报告具体路径" bash -c 'grep -q "scripts/ 之外的文件（app/config）" "$1"' _ "$TMP/s16c.log"
+make_sb s16c2; fake_reset
+TAG_COMMIT=$(git -C "$TMP/s16c2" rev-parse "$TAGV^{commit}")
+printf '# tooling note\n' > "$TMP/s16c2/scripts/fixture_test.sh"
+( cd "$TMP/s16c2" && git add -- scripts/fixture_test.sh && git -c user.email=t@t -c user.name=t commit -qm tooling \
+  && git -c user.email=t@t -c user.name=t commit -q --allow-empty -m empty )
+HEAD_COMMIT=$(git -C "$TMP/s16c2" rev-parse HEAD)
+[[ "$TAG_COMMIT" != "$HEAD_COMMIT" ]]
+NOPRIMARY=1 rb "$TMP/s16c2" "$TMP/s16c2.log" --publish-github-only; RC=$?
+check "tag 之后只有 scripts/ 提交 → 照常只补 GitHub" test "$RC" -eq 0
+check "推送的是 tag 所指提交，不是 HEAD" test "$(git -C "$TMP/s16c2-github.git" rev-parse --verify "refs/tags/$TAGV")" == "$TAG_COMMIT"
+check "未推送 HEAD 所在分支" test -z "$(git -C "$TMP/s16c2-github.git" for-each-ref refs/heads)"
+check "日志说明 HEAD 领先 tag 仍只补 GitHub" grep -q "HEAD 领先 tag 仍只补 GitHub" "$TMP/s16c2.log"
 make_sb s16d; fake_reset
 echo dirty >> "$TMP/s16d/gradle.properties"
 NOPRIMARY=1 rb "$TMP/s16d" "$TMP/s16d.log" --publish-github-only; RC=$?

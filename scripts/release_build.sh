@@ -65,7 +65,8 @@ usage() {
   --allow-dirty          仅构建验证（跳过归档/tag/发布；不要求干净树）
   --publish              构建+归档+tag 后立即发布：主仓库 → 成功后 GitHub（要求干净树）
   --publish-only         不构建：校验 HEAD 对应 tag 与 release/ 归档完整后发布：主仓库 → GitHub（幂等重试）
-  --publish-github-only  不构建、不碰主仓库：同上校验后只做 GitHub 步骤（同 tag 同名同 sha256 资产跳过；同名不同 sha 中止）
+  --publish-github-only  不构建、不碰主仓库：同上校验后只做 GitHub 步骤（同 tag 同名同 sha256 资产跳过；同名不同 sha 中止）。
+                        HEAD 可以领先 tag，但领先部分只能改 scripts/（发版脚本自身的修正）
 GitHub 选项（仅在会执行 GitHub 步骤的模式下有效）:
   --no-github            （仅 --publish/--publish-only）跳过 GitHub 步骤
   --github-tag-only      只推 tag 不推分支（默认行为，显式写出）
@@ -634,8 +635,23 @@ if (( ARCHIVE_ONLY )); then
   log "$MODE_FLAG：校验归档完整性（不构建）"
   git rev-parse -q --verify "refs/tags/$TAG_NAME" > /dev/null \
     || fail "$MODE_FLAG：本地 tag $TAG_NAME 不存在。发版产物由 release_build.sh 归档时创建，勿手工造 tag 绕门禁"
-  [[ "$(git rev-parse "$TAG_NAME^{commit}")" == "$(git rev-parse HEAD)" ]] \
-    || fail "$MODE_FLAG：tag $TAG_NAME 不在 HEAD 上（HEAD 版本与归档不符；在干净树重跑 release_build.sh 出该版本）"
+  TAG_COMMIT=$(git rev-parse --verify "$TAG_NAME^{commit}") \
+    || fail "$MODE_FLAG：本地 tag $TAG_NAME 未指向 commit"
+  if [[ "$TAG_COMMIT" != "$(git rev-parse HEAD)" ]]; then
+    # --publish-github-only 只推 tag、不推分支：HEAD 可以领先 tag，但领先部分只能改 scripts/
+    # （发版工具自身，例如指纹扫描规则的修正）；应用源码与 tag 不一致时照旧拒绝。
+    (( PUBLISH_GH_ONLY )) \
+      || fail "$MODE_FLAG：tag $TAG_NAME 不在 HEAD 上（HEAD 版本与归档不符；在干净树重跑 release_build.sh 出该版本）"
+    git merge-base --is-ancestor "$TAG_COMMIT" HEAD \
+      || fail "$MODE_FLAG：tag $TAG_NAME 不在 HEAD 的历史上（HEAD 版本与归档不符；切回 tag 所在提交重跑）"
+    beyond=()
+    mapfile -t beyond < <(git diff --name-only "$TAG_COMMIT" HEAD)
+    for path in "${beyond[@]}"; do
+      [[ "$path" == scripts/* ]] \
+        || fail "$MODE_FLAG：tag $TAG_NAME 之后的提交改了 scripts/ 之外的文件（$path）；只补 GitHub 时 HEAD 只能领先发版脚本"
+    done
+    log "tag $TAG_NAME 之后只有 scripts/ 的提交（$(git rev-list --count "$TAG_COMMIT"..HEAD) 个），HEAD 领先 tag 仍只补 GitHub"
+  fi
   [[ -f "$RELEASE_DIR/$APK_NAME" ]] || fail "$MODE_FLAG：归档缺失 release/$APK_NAME"
   [[ -f "$RELEASE_DIR/SHA256SUMS" ]] || fail "$MODE_FLAG：release/SHA256SUMS 缺失"
   grep -qxF "release/$APK_NAME" <(awk '{print $2}' "$RELEASE_DIR/SHA256SUMS") \
