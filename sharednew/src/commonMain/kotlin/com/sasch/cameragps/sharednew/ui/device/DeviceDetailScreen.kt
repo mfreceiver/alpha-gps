@@ -26,6 +26,7 @@ import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.liveRegion
@@ -202,7 +203,7 @@ internal fun DeviceTaskEntries(
     onPhotoTransfer: (() -> Unit)?,
     onRemoteControl: (() -> Unit)?,
 ) {
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(Modifier.fillMaxWidth().testTag("device_task_entries"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (onPhotoTransfer != null) {
             PhotoTransferEntryBlock(
                 entry = if (disconnecting) PhotoTransferEntry.Disconnecting else photoTransfer,

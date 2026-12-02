@@ -871,7 +871,8 @@
     <string name="device_hero_previous_write">Previous confirmed write</string>
     <string name="device_hero_previous_write_line">Previous confirmed write · %1$s</string>
     <string name="device_hero_write_count">%1$d</string>
-    <string name="device_hero_battery">Camera battery %1$s · read over Wi-Fi %2$s</string>
+    <string name="device_hero_battery">Camera battery %1$s</string>
+    <string name="device_hero_battery_age">Camera battery %1$s · read over Wi-Fi %2$s</string>
     <string name="device_hero_time_applied">Time sync applied</string>
     <string name="device_hero_time_applied_age">Time sync applied · %1$s</string>
     <string name="device_hero_time_unconfirmed">Time sync sent, not confirmed</string>

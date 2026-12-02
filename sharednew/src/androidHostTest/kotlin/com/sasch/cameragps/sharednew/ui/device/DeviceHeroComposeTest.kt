@@ -2,6 +2,8 @@ package com.sasch.cameragps.sharednew.ui.device
 
 import android.graphics.Bitmap
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.CompositionLocalProvider
@@ -16,12 +18,15 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import cameragps.sharednew.generated.resources.Res
 import cameragps.sharednew.generated.resources.arrow_back_24px
 import cameragps.sharednew.generated.resources.info_24px
@@ -30,6 +35,7 @@ import com.sasch.cameragps.sharednew.bluetooth.BleFailureReason
 import com.sasch.cameragps.sharednew.bluetooth.BleSessionPhase
 import com.sasch.cameragps.sharednew.bluetooth.location.PhoneLocationFix
 import com.sasch.cameragps.sharednew.bluetooth.session.CameraSession
+import com.sasch.cameragps.sharednew.bluetooth.status.CameraBattery
 import com.sasch.cameragps.sharednew.bluetooth.status.CameraLiveStatus
 import com.sasch.cameragps.sharednew.bluetooth.status.GpsWriteStats
 import com.sasch.cameragps.sharednew.bluetooth.status.TimeSyncOutcome
@@ -74,7 +80,8 @@ class DeviceHeroComposeTest {
         camera: CameraSession? = session,
         status: CameraLiveStatus = live,
         bond: DeviceBondSnapshot? = null,
-    ) = devicePagePresentation(camera, PendingConnection.None, status, PhoneLocationFix(4.0, now), now, bond)
+        pending: PendingConnection = PendingConnection.None,
+    ) = devicePagePresentation(camera, pending, status, PhoneLocationFix(4.0, now), now, bond)
 
     private fun render(scale: Float = 1f) {
         compose.setContent {
@@ -108,6 +115,31 @@ class DeviceHeroComposeTest {
                                     },
                                 )
                             }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /** Renders the page at an exact window size so split-screen boundaries stay deterministic. */
+    private fun renderInBox(width: Dp, height: Dp, topInset: Dp, scale: Float = 1f) {
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = scale)) {
+                CameraGpsTheme(darkTheme = dark) {
+                    GlassBackground(contentIsBackdropSource = false) {
+                        Box(Modifier.size(width, height).testTag("device_page")) {
+                            DeviceHeroLayout(
+                                PaddingValues(top = topInset),
+                                rememberScrollState(),
+                                status = { DeviceResultCard(page) },
+                                camera = { CameraBody(page.state) },
+                                indicators = { DeviceIndicatorStrip(page, now) {} },
+                                entries = {
+                                    DeviceTaskEntries(photoEntry, page.connected, false, page.photoRole, {}, {})
+                                },
+                            )
                         }
                     }
                 }
@@ -237,6 +269,13 @@ class DeviceHeroComposeTest {
                 "Location transfer paused · Bluetooth still connected", "Fix steps"),
             Triple(presentation(status = live.copy(rssiDbm = -90)), "Weak Bluetooth signal. Move closer to the camera.", null),
             Triple(presentation(camera = null, bond = DeviceBondSnapshot.Unbonded), "Bluetooth pairing required", "Connect"),
+            Triple(presentation(pending = PendingConnection.Disconnecting), "Disconnecting Bluetooth…", null),
+            Triple(
+                presentation(status = live.copy(gps = live.gps.copy(failedCount = 1, lastFailureAtMillis = now))),
+                "GPS write failed",
+                "Fix steps",
+            ),
+            Triple(presentation(camera = null, bond = DeviceBondSnapshot.Bonding), "Waiting for Bluetooth pairing…", null),
         )
         cases.forEach { (model, result, recovery) ->
             compose.runOnIdle {
@@ -258,6 +297,45 @@ class DeviceHeroComposeTest {
                 compose.runOnIdle { dark = false }
             }
         }
+    }
+
+    @Test
+    fun aShortPortraitSplitKeepsASingleColumn() {
+        renderInBox(360.dp, 500.dp, topInset = 88.dp)
+        val card = compose.onNodeWithTag("device_status_card").fetchSemanticsNode().boundsInRoot
+        val entries = compose.onNodeWithTag("device_task_entries").fetchSemanticsNode().boundsInRoot
+        // A two-pane layout would squeeze both next to the artwork, around 172 dp.
+        assertTrue("Cards should use the window width: $card", card.width > 300f)
+        assertTrue("Tasks should use the window width: $entries", entries.width > 300f)
+        compose.onAllNodesWithTag("camera_body").fetchSemanticsNodes().forEach { camera ->
+            assertTrue("Camera should sit under the status card: ${camera.boundsInRoot} vs $card",
+                camera.boundsInRoot.top >= card.bottom)
+        }
+        assertEntriesPinned()
+        export("portrait-split-single-column")
+    }
+
+    @Test
+    fun anIntermediateShortWindowScrollsTheWholePage() {
+        page = presentation(camera = null)
+        renderInBox(390.dp, 290.dp, topInset = 88.dp)
+        val before = compose.onNodeWithTag("device_status_card").fetchSemanticsNode().boundsInRoot.top
+        compose.onNodeWithText("Remote shooting").performScrollTo().assertIsDisplayed()
+        val after = compose.onNodeWithTag("device_status_card").fetchSemanticsNode().boundsInRoot.top
+        // A pinned footer leaves the status card in place; here the whole page scrolls it away.
+        assertTrue("The whole page should scroll: $before -> $after", after < before - 20f)
+        export("short-window-compact")
+    }
+
+    @Test
+    fun theCachedBatteryLineKeepsItsAgeOnlyWhenStale() {
+        page = presentation(status = live.copy(battery = CameraBattery(82, now - 60_000, session.identifier)))
+        render()
+        compose.onNodeWithText("Camera battery 82%").assertIsDisplayed()
+        compose.runOnIdle {
+            page = presentation(status = live.copy(battery = CameraBattery(82, now - 45 * 60_000, session.identifier)))
+        }
+        compose.onNodeWithText("Camera battery 82% · read over Wi-Fi 45 min ago").assertIsDisplayed()
     }
 
     private val exportEnabled = System.getenv("ALPHAGPS_HERO_SCREENSHOTS") == "1"

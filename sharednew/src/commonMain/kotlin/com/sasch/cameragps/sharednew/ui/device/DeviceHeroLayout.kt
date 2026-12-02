@@ -33,6 +33,27 @@ import com.sasch.cameragps.sharednew.ui.theme.WindowClass
 import com.sasch.cameragps.sharednew.ui.theme.windowClassOf
 import kotlin.math.roundToInt
 
+/**
+ * Layout decisions for the device hero page, kept pure so split-screen and short-window
+ * boundaries stay testable without a render.
+ */
+internal object DeviceHeroMetrics {
+    /**
+     * Two panes need a genuinely wide window. A short portrait split (for example 360×412 dp)
+     * is classified as landscape by height alone, but must stay a single column.
+     */
+    const val SIDE_BY_SIDE_MIN_WIDTH_DP = 560f
+
+    /** The body viewport must be able to show the status card; below this the whole page scrolls. */
+    const val MIN_BODY_VIEWPORT_DP = 120f
+
+    fun sideBySide(shortWindow: Boolean, widthDp: Float): Boolean =
+        shortWindow && widthDp >= SIDE_BY_SIDE_MIN_WIDTH_DP
+
+    fun wholePageScroll(bodyHeightDp: Float, topInsetDp: Float): Boolean =
+        bodyHeightDp <= topInsetDp + 8f + MIN_BODY_VIEWPORT_DP
+}
+
 @Composable
 internal fun DeviceHeroLayout(
     contentPadding: PaddingValues,
@@ -59,7 +80,7 @@ internal fun DeviceHeroLayout(
         Box(frame, contentAlignment = Alignment.TopCenter) {
             DevicePageColumn(
                 modifier = Modifier.widthIn(max = maxContentWidth).fillMaxSize(),
-                landscape = window == WindowClass.Landscape,
+                shortWindow = window == WindowClass.Landscape,
                 topInset = topInset,
                 scrollState = scrollState,
                 status = status,
@@ -76,7 +97,7 @@ private enum class PageSlot { Footer, Body, CompactBody, SideCamera, Status, Cam
 @Composable
 private fun DevicePageColumn(
     modifier: Modifier,
-    landscape: Boolean,
+    shortWindow: Boolean,
     topInset: Dp,
     scrollState: ScrollState,
     status: @Composable () -> Unit,
@@ -88,8 +109,9 @@ private fun DevicePageColumn(
     SubcomposeLayout(modifier) { constraints ->
         val width = constraints.maxWidth
         val height = constraints.maxHeight
-        val columnGap = if (landscape) AlphaDimens.screenMargin.roundToPx().coerceAtMost(width) else 0
-        val cameraWidth = if (landscape) ((width - columnGap) * 0.45f).roundToInt() else 0
+        val sideBySide = DeviceHeroMetrics.sideBySide(shortWindow, width / density)
+        val columnGap = if (sideBySide) AlphaDimens.screenMargin.roundToPx().coerceAtMost(width) else 0
+        val cameraWidth = if (sideBySide) ((width - columnGap) * 0.45f).roundToInt() else 0
         val columnX = cameraWidth + columnGap
         val columnWidth = width - columnX
         val footer = subcompose(PageSlot.Footer) {
@@ -100,7 +122,7 @@ private fun DevicePageColumn(
         }.single().measure(Constraints.fixedWidth(columnWidth))
         val gap = if (footer.height > 0) 12.dp.roundToPx() else 0
         val bodyHeight = (height - footer.height - gap).coerceAtLeast(0)
-        val scrollWholePage = bodyHeight <= (topInset + 8.dp).roundToPx()
+        val scrollWholePage = DeviceHeroMetrics.wholePageScroll(bodyHeight / density, topInset.value)
         compact = scrollWholePage
         if (scrollWholePage) {
             // In a short split window, scroll the whole page so even the last action is reachable.
@@ -119,9 +141,9 @@ private fun DevicePageColumn(
         } else {
             val viewport = bodyHeight.toDp()
             val body = subcompose(PageSlot.Body) {
-                DeviceScrollableBody(viewport, topInset, scrollState, status, camera.takeUnless { landscape }, indicators)
+                DeviceScrollableBody(viewport, topInset, scrollState, status, camera.takeUnless { sideBySide }, indicators)
             }.single().measure(Constraints.fixed(columnWidth, bodyHeight))
-            val sideCamera = if (landscape) {
+            val sideCamera = if (sideBySide) {
                 subcompose(PageSlot.SideCamera) {
                     Box(Modifier.padding(top = topInset + 8.dp), contentAlignment = Alignment.Center) { camera() }
                 }.single().measure(Constraints.fixed(cameraWidth, height))

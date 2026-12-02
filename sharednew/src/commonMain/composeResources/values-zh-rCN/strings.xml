@@ -839,7 +839,8 @@
     <string name="device_hero_previous_write">上次确认写入</string>
     <string name="device_hero_previous_write_line">上次确认写入 · %1$s</string>
     <string name="device_hero_write_count">%1$d 次</string>
-    <string name="device_hero_battery">相机电量 %1$s · Wi-Fi 读取于 %2$s</string>
+    <string name="device_hero_battery">相机电量 %1$s</string>
+    <string name="device_hero_battery_age">相机电量 %1$s · Wi-Fi 读取于 %2$s</string>
     <string name="device_hero_time_applied">校时已应用</string>
     <string name="device_hero_time_applied_age">校时已应用 · %1$s</string>
     <string name="device_hero_time_unconfirmed">校时已发送，未确认</string>

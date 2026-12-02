@@ -36,6 +36,7 @@ import cameragps.sharednew.generated.resources.cancel
 import cameragps.sharednew.generated.resources.device_connection_connect
 import cameragps.sharednew.generated.resources.device_hero_auth_failed
 import cameragps.sharednew.generated.resources.device_hero_battery
+import cameragps.sharednew.generated.resources.device_hero_battery_age
 import cameragps.sharednew.generated.resources.device_hero_bluetooth_off
 import cameragps.sharednew.generated.resources.device_hero_bond_lost
 import cameragps.sharednew.generated.resources.device_hero_connected_result
@@ -111,7 +112,7 @@ import org.jetbrains.compose.resources.stringResource
 @Composable
 internal fun DeviceResultCard(model: DevicePagePresentation) {
     val colors = AlphaTheme.colors
-    GlassCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)) {
+    GlassCard(Modifier.fillMaxWidth().testTag("device_status_card"), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             val icon = when (model.state) {
                 DevicePageState.LocationPaused, DevicePageState.LocationWriteFailure ->
@@ -270,10 +271,15 @@ internal fun DeviceIndicatorStrip(
     val action = model.recovery
     if (items.isEmpty() && action == null && model.battery == null) return
 
-    GlassSurface(Modifier.fillMaxWidth(), level = GlassLevel.Card, contentPadding = PaddingValues(10.dp)) {
+    GlassSurface(
+        Modifier.fillMaxWidth().testTag("device_indicator_strip"),
+        level = GlassLevel.Card,
+        contentPadding = PaddingValues(10.dp),
+    ) {
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val largeText = LocalDensity.current.fontScale > 1.25f
-            val wide = maxWidth >= 304.dp
+            // Two cells plus a recovery button need more room than the cells alone.
+            val wide = maxWidth >= if (action != null && items.size >= 2) 340.dp else 304.dp
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (action != null && !largeText && wide && items.isNotEmpty()) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -288,12 +294,17 @@ internal fun DeviceIndicatorStrip(
                     }
                 }
                 model.battery?.let { battery ->
-                    val age = ageText(relativeAge(battery.obtainedAtMillis, nowMillis)).orEmpty()
+                    val stale = battery.freshness(nowMillis) == BatteryFreshness.Stale
+                    val text = if (stale) {
+                        val age = ageText(relativeAge(battery.obtainedAtMillis, nowMillis)).orEmpty()
+                        stringResource(Res.string.device_hero_battery_age, "${battery.percent}%", age)
+                    } else {
+                        stringResource(Res.string.device_hero_battery, "${battery.percent}%")
+                    }
                     Text(
-                        stringResource(Res.string.device_hero_battery, "${battery.percent}%", age),
+                        text,
                         style = AlphaType.Caption,
-                        color = if (battery.freshness(nowMillis) == BatteryFreshness.Stale) colors.textMuted
-                        else colors.textSecondary,
+                        color = if (stale) colors.textMuted else colors.textSecondary,
                     )
                 }
             }
