@@ -26,6 +26,28 @@ class BackdropWindowSamplesTest {
     }
 
     @Test
+    fun perFrameDeadlinesReplaceTheRefreshBudget() {
+        // A 120 Hz panel that hands out 60 Hz deadlines must not read a 9.5 ms frame as late.
+        val budget = BackdropFrameBudget.fromRefreshRate(120f)
+        val buffer = BackdropWindowSamples(budget)
+        repeat(50) { buffer.add(9_500_000L, 0, deadlineNanos = 16_666_666L) }
+        repeat(50) { buffer.add(9_500_000L, 0) }
+
+        val report = buffer.finishWindow()
+        assertEquals(100, report.window.sampleCount)
+        assertEquals(50, report.deadlineFrames)
+        // The fifty refresh-budget frames sit at 1.14; the deadline frames at 0.57.
+        assertEquals(1.14f, report.window.p95Ratio!!, 1e-3f)
+        assertEquals(0.5, report.window.lateFraction, 0.0)
+
+        val deadlines = BackdropWindowSamples(budget)
+        repeat(50) { deadlines.add(9_500_000L, 0, deadlineNanos = 16_666_666L) }
+        val calm = deadlines.finishWindow()
+        assertEquals(0.57f, calm.window.p95Ratio!!, 1e-3f)
+        assertEquals(0.0, calm.window.lateFraction, 0.0)
+    }
+
+    @Test
     fun excessiveDroppedReportsBreakTheWindowButFivePercentIsValid() {
         val buffer = BackdropWindowSamples(BackdropFrameBudget.fromRefreshRate(60f))
         repeat(95) { buffer.add(10_000_000L, if (it == 0) 5 else 0) }

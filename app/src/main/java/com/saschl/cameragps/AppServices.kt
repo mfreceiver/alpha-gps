@@ -14,6 +14,7 @@ import com.sasch.cameragps.sharednew.database.devices.CameraDeviceDAO
 import com.sasch.cameragps.sharednew.database.getDatabaseBuilder
 import com.sasch.cameragps.sharednew.remote.wifi.createAndroidWifiRemoteController
 import com.sasch.cameragps.sharednew.ui.components.motion.BackdropClock
+import com.sasch.cameragps.sharednew.ui.components.motion.BackdropFrameReport
 import com.sasch.cameragps.sharednew.ui.components.motion.BackdropPerfMonitor
 import com.saschl.cameragps.service.coordinator.AppExitCoordinator
 import com.saschl.cameragps.service.coordinator.AppExitGate
@@ -47,6 +48,13 @@ import timber.log.Timber
  * BLE, Wi-Fi and activity ownership are confined to main. The companion service can acquire
  * the DAO on IO without starting the orchestrator or transport.
  */
+/** Most frames of the window used the system deadline, else the display refresh rate, else 60 Hz. */
+private fun BackdropFrameReport.budgetSource(): String = when {
+    deadlineFrames > 0 && deadlineFrames * 2 >= window.sampleCount -> "deadline"
+    budget.fromDisplay -> "display"
+    else -> "fallback"
+}
+
 class AppServices(context: Context) {
 
     private val appContext = context.applicationContext
@@ -65,14 +73,17 @@ class AppServices(context: Context) {
             // One line per play / pause change, so the run log explains a still backdrop.
             val before = previousPlayback
             previousPlayback = next
-            if (before.running != next.running || before.fpsCap != next.fpsCap) {
+            // A frame-rate tier change is logged once by the monitor below, not again here.
+            val gatesMoved = before.deniedBy != next.deniedBy || before.pausedBy != next.pausedBy ||
+                before.locked != next.locked || before.foreground != next.foreground || before.focused != next.focused
+            if (gatesMoved) {
                 val reasons = buildList {
                     addAll(next.deniedBy - before.deniedBy)
                     addAll(next.pausedBy - before.pausedBy)
                     if (next.locked && !before.locked) add("phase_lock")
                     if (before.foreground != next.foreground) add(if (next.foreground) "foreground" else "background")
                     if (before.focused != next.focused) add(if (next.focused) "focused" else "unfocused")
-                    if (isEmpty()) add(if (before.fpsCap != next.fpsCap) "cap" else "released")
+                    if (isEmpty()) add("released")
                 }
                 Timber.tag("AlphaBackdrop").i(
                     "running=%s→%s reason=%s fpsCap=%d",
@@ -92,7 +103,7 @@ class AppServices(context: Context) {
                         "n=%d p95Ms=%s budgetMs=%.2f latePct=%s lowRam=%s",
                     change.from.fps > 0, change.to.fps > 0, change.from.logValue, change.to.logValue,
                     change.reason.logValue, change.to.fps, budget.refreshHz,
-                    if (budget.fromDisplay) "display" else "fallback", stats?.sampleCount ?: 0,
+                    report?.budgetSource() ?: "none", stats?.sampleCount ?: 0,
                     p95Ms, budget.millis, latePct, lowRam,
                 )
             )

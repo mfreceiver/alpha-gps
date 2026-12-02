@@ -142,7 +142,10 @@ class BackdropClock(
                     val last = lastFrameAt
                     if (last != null) {
                         val interval = frameIntervalNanos(playbackState.value.fpsCap)
-                        val remaining = interval - (monotonicNanos() - last)
+                        // Wake a little before the nominal interval. A panel that runs slightly
+                        // faster than its rate ("60 Hz" frames 3 apart take 49.9 ms) would
+                        // otherwise arrive just after the wake and be skipped every time.
+                        val remaining = interval - interval / SlackDivisor - (monotonicNanos() - last)
                         if (remaining > 0) {
                             delay(remaining.nanoseconds)
                             continue
@@ -150,18 +153,23 @@ class BackdropClock(
                     }
                     withFrame { frameNanos ->
                         job.ensureActive()
-                        lastFrameAt = monotonicNanos()
                         val scale = readScale()
                         if (scale <= 0f) {
                             allow(AnimatorScalePermission, false)
                             return@withFrame
                         }
+                        val interval = frameIntervalNanos(playbackState.value.fpsCap)
                         val previous = previousFrame
-                        if (previous == null || frameNanos - previous >= frameIntervalNanos(playbackState.value.fpsCap)) {
+                        if (previous == null || frameNanos - previous >= interval - interval / SlackDivisor) {
                             previousFrame = frameNanos
+                            // Only a published frame starts the next interval. A skipped frame
+                            // waits for the next vsync instead of sleeping another whole interval.
+                            lastFrameAt = monotonicNanos()
                             if (previous != null) {
                                 val current = phaseState.doubleValue
-                                val delta = (frameNanos - previous) / (PeriodNanos * scale)
+                                // A system scale below one keeps the nominal period; only a slower
+                                // scale stretches it, and zero stops above.
+                                val delta = (frameNanos - previous) / (PeriodNanos * scale.coerceAtLeast(1f))
                                 val next = (current + delta) % 1.0
                                 if (next != current) phaseState.doubleValue = next
                             }
@@ -180,6 +188,8 @@ class BackdropClock(
         internal const val AnimatorScalePermission = "animator_scale"
         private const val NanosPerSecond = 1_000_000_000L
         private const val PeriodNanos = 48_000_000_000.0
+        /** Early-wake margin as a fraction of the frame interval (5 %): at most that much over the cap. */
+        private const val SlackDivisor = 20
 
         private fun monotonicTimeSource(): () -> Long {
             val origin = TimeSource.Monotonic.markNow()

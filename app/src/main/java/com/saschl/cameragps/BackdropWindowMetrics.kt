@@ -29,8 +29,15 @@ internal class BackdropWindowMetrics(private val window: Window) : BackdropFrame
         val callback = Window.OnFrameMetricsAvailableListener { _, metrics, dropped ->
             if (active.get() && SystemClock.uptimeMillis() >= warmedUpAt) {
                 val intendedVsync = metrics.getMetric(FrameMetrics.INTENDED_VSYNC_TIMESTAMP)
-                if (intendedVsync <= 0 || intendedVsync >= warmedUpAtNanos) {
-                    samples.add(metrics.getMetric(FrameMetrics.TOTAL_DURATION), dropped)
+                val firstDraw = metrics.getMetric(FrameMetrics.FIRST_DRAW_FRAME) != 0L
+                if (!firstDraw && (intendedVsync <= 0 || intendedVsync >= warmedUpAtNanos)) {
+                    // The deadline the system gave this frame is the honest budget on panels that
+                    // switch refresh rate; it is zero on some devices, then the refresh rate stands in.
+                    samples.add(
+                        metrics.getMetric(FrameMetrics.TOTAL_DURATION),
+                        dropped,
+                        metrics.getMetric(FrameMetrics.DEADLINE),
+                    )
                 }
             }
         }
@@ -129,12 +136,18 @@ internal class BackdropWindowSamples(private var budget: BackdropFrameBudget) {
     private var dropped = 0
     private var budgetChanged = false
     private var budgetNanos = budget.nanos
+    private var deadlineSamples = 0
 
-    fun add(totalNanos: Long, droppedReports: Int) {
+    fun add(totalNanos: Long, droppedReports: Int, deadlineNanos: Long = 0L) {
         received++
         dropped += droppedReports
         if (totalNanos < 0) return
-        val ratio = totalNanos / budgetNanos
+        val ratio = if (deadlineNanos > 0L) {
+            deadlineSamples++
+            totalNanos.toDouble() / deadlineNanos
+        } else {
+            totalNanos / budgetNanos
+        }
         if (ratio >= 1.0) late++
         enqueue(ratio.toFloat())
         count++
@@ -168,6 +181,7 @@ internal class BackdropWindowSamples(private var budget: BackdropFrameBudget) {
             ),
             budget,
             endOfTrial,
+            deadlineFrames = deadlineSamples,
         )
         reset()
         return report
@@ -178,6 +192,7 @@ internal class BackdropWindowSamples(private var budget: BackdropFrameBudget) {
         late = 0
         received = 0
         dropped = 0
+        deadlineSamples = 0
         budgetChanged = false
     }
 

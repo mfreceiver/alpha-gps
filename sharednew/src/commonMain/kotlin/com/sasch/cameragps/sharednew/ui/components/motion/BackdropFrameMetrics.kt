@@ -27,6 +27,8 @@ data class BackdropFrameReport(
     val window: BackdropPerfPolicy.Window,
     val budget: BackdropFrameBudget,
     val endOfTrial: Boolean = false,
+    /** Samples whose ratio used the per-frame system deadline instead of the display refresh budget. */
+    val deadlineFrames: Int = 0,
 )
 
 /** One registration, including warm-up and timed windows. Callbacks arrive on the UI dispatcher. */

@@ -1,6 +1,9 @@
 package com.sasch.cameragps.sharednew.ui.components.motion
 
 import kotlin.test.Test
+import kotlin.math.ceil
+import kotlin.math.roundToLong
+import kotlin.time.Duration.Companion.nanoseconds
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
@@ -38,7 +41,8 @@ class BackdropClockTest {
             assertEquals(limit, rig.clock.playback.value.fpsCap)
             assertTrue(rig.requests in limit * 3..limit * 3 + 1)
             assertEquals(rig.requests, rig.frames.size)
-            val minimumInterval = (1_000_000_000L + limit - 1) / limit
+            // Frames land on the panel grid, so a step may be a nanosecond under the nominal interval.
+            val minimumInterval = 1_000_000_000L / limit
             assertTrue(rig.frames.zipWithNext().all { (first, second) -> second - first >= minimumInterval })
             assertEquals((rig.frames.last() - rig.frames.first()) / 48e9, rig.clock.phase.value, 1e-12)
             loop.cancel()
@@ -76,8 +80,10 @@ class BackdropClockTest {
         rig.start()
         rig.advance(10)
         assertEquals(held, rig.clock.phase.value)
-        rig.advance(60)
-        assertEquals(held + 0.06 / 48, rig.clock.phase.value, 1e-12)
+        rig.advance(70)
+        // The first frame after a restart only re-anchors; the next one advances by its measured time.
+        assertEquals(4, rig.frames.size)
+        assertEquals(held + (rig.frames[3] - rig.frames[2]) / 48e9, rig.clock.phase.value, 1e-12)
     }
 
     @Test
@@ -201,6 +207,34 @@ class BackdropClockTest {
     }
 
     @Test
+    fun aPanelFasterThanNominalKeepsTheCap() = runTest {
+        // 62.5 Hz: three frames take 48 ms and five take 80 ms, both just under the nominal interval.
+        for (limit in listOf(20, 12)) {
+            val rig = Rig(this, panelHz = 62.5)
+            rig.clock.setLowRam(limit == 12)
+            rig.enable()
+            val loop = rig.start()
+            rig.advance(3_000)
+
+            assertTrue(rig.frames.size >= limit * 3 - 1, "cap $limit published ${rig.frames.size} frames")
+            assertEquals(rig.frames.size, rig.requests, "cap $limit wasted a wakeup")
+            loop.cancel()
+            runCurrent()
+        }
+    }
+
+    @Test
+    fun aScaleBelowOneKeepsTheNominalPeriod() = runTest {
+        val rig = Rig(this)
+        rig.enable()
+        rig.scale = 0.5f
+        rig.start()
+        rig.advance(1_000)
+
+        assertEquals(1_000.0 / 48_000.0, rig.clock.phase.value, 1e-12)
+    }
+
+    @Test
     fun phaseWrapsEveryFortyEightActiveSeconds() = runTest {
         val rig = Rig(this)
         rig.enable()
@@ -227,7 +261,12 @@ class BackdropClockTest {
         assertEquals(emptySet(), changes[3].pausedBy)
     }
 
-    private class Rig(private val scope: TestScope, frameWaitMillis: Long = 0) {
+    private class Rig(
+        private val scope: TestScope,
+        frameWaitMillis: Long = 0,
+        /** Frames arrive on this panel's vsync grid; 120 Hz keeps the 20 and 12 fps steps exact. */
+        private val panelHz: Double = 120.0,
+    ) {
         var requests = 0
             private set
         var scale = 1f
@@ -241,7 +280,10 @@ class BackdropClockTest {
             withFrame = { draw ->
                 requests++
                 delay(frameWaitMillis)
-                val now = nanos()
+                val at = nanos()
+                val period = 1e9 / panelHz
+                val now = (ceil(at / period - 1e-9) * period).roundToLong()
+                if (now > at) delay((now - at).nanoseconds)
                 frames += now
                 draw(now)
             },
