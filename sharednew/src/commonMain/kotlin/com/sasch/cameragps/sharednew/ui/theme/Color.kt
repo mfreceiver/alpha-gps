@@ -118,6 +118,8 @@ data class AlphaColors(
     val thumbnailBadgeScrim: Color,
     /** Stroke of an unselected corner badge and of the filmstrip's current frame (on dark frames). */
     val thumbnailBadgeStroke: Color,
+    /** Gradient bands of the G0 backdrop, drawn in order over [orbs]. */
+    val ribbons: List<BackdropRibbon> = emptyList(),
 ) {
     // The eight colour roles (audit §3.4). `success` and `warningText` / `warningIcon` (role
     // `warning`) are constructor fields above; `textMuted` and `onPhoto` too.
@@ -193,14 +195,15 @@ val LightAlphaColors = AlphaColors(
     viewerSheet = Color(0xFF20202B),
     viewerBackground = Color(0xFF000000),
     orbs = listOf(
-        BackdropOrb(0.09f, 0.12f, 0.87f, Color(0xFFD6C7FF), 0.50f),
-        BackdropOrb(1.01f, 0.32f, 0.72f, Color(0xFFFFB98D), 0.31f),
-        BackdropOrb(0.05f, 0.86f, 0.82f, Color(0xFF9ADDE8), 0.44f),
-        BackdropOrb(0.93f, 0.80f, 0.62f, Color(0xFFEAA5CB), 0.30f),
+        BackdropOrb(0.09f, 0.12f, 0.87f, Color(0xFFD6C7FF), 0.40f),
+        BackdropOrb(1.01f, 0.32f, 0.72f, Color(0xFFFFB98D), 0.24f),
+        BackdropOrb(0.05f, 0.86f, 0.82f, Color(0xFF9ADDE8), 0.315f),
+        BackdropOrb(0.93f, 0.80f, 0.62f, Color(0xFFEAA5CB), 0.235f),
     ),
     thumbnailFrame = Color(0xFF0E0E10),
     thumbnailBadgeScrim = Color(0x40000000),
     thumbnailBadgeStroke = Color(0xFFFFFFFF),
+    ribbons = lightBackdropRibbons,
 )
 
 val DarkAlphaColors = AlphaColors(
@@ -257,14 +260,15 @@ val DarkAlphaColors = AlphaColors(
     viewerSheet = Color(0xFF20202B),
     viewerBackground = Color(0xFF000000),
     orbs = listOf(
-        BackdropOrb(0.09f, 0.12f, 0.87f, Color(0xFF634397), 0.29f),
-        BackdropOrb(1.01f, 0.32f, 0.72f, Color(0xFFA14A42), 0.20f),
-        BackdropOrb(0.05f, 0.86f, 0.82f, Color(0xFF19748A), 0.25f),
-        BackdropOrb(0.93f, 0.80f, 0.62f, Color(0xFF8C3C70), 0.20f),
+        BackdropOrb(0.09f, 0.12f, 0.87f, Color(0xFF634397), 0.19f),
+        BackdropOrb(1.01f, 0.32f, 0.72f, Color(0xFFA14A42), 0.12f),
+        BackdropOrb(0.05f, 0.86f, 0.82f, Color(0xFF19748A), 0.15f),
+        BackdropOrb(0.93f, 0.80f, 0.62f, Color(0xFF8C3C70), 0.12f),
     ),
     thumbnailFrame = Color(0xFF0E0E10),
     thumbnailBadgeScrim = Color(0x40000000),
     thumbnailBadgeStroke = Color(0xFFFFFFFF),
+    ribbons = darkBackdropRibbons,
 )
 
 /** Material 3 scheme for this palette; every role is set so no M3 baseline (purple) leaks through. */
