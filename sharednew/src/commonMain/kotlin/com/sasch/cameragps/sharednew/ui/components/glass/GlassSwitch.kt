@@ -95,7 +95,7 @@ fun GlassSwitch(
         rim = colors.textMuted,
         sheen = 0f,
     )
-    val frostedTrack = !checked && LocalGlassBackdrop.current != null && LocalGlassDepth.current == 0
+    val frostedTrack = enabled && !checked && LocalGlassBackdrop.current != null && LocalGlassDepth.current == 0
     val trackModifier = if (frostedTrack) Modifier.glass(GlassLevel.Float, AlphaShapes.capsule, shadow = false)
         else Modifier.clip(AlphaShapes.capsule).background(c.track)
     val thumbShadow = GlassTokens.of(GlassLevel.Float, colors.isDark).keyShadow.color

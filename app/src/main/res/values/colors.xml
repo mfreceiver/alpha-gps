@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Fixed blue palette (design v3). Mirrors sharednew ui/theme/Color.kt; used only by the
+    <!-- Fixed ribbon palette (design v5). Mirrors sharednew ui/theme/Color.kt; used only by the
          window / splash before Compose draws. -->
     <color name="alpha_primary">#FF5533AB</color>
     <color name="alpha_background">#FFF6F5FB</color>

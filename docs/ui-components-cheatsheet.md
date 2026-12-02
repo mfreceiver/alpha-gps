@@ -32,7 +32,7 @@
 |---|---|---|---|
 | 主文字 | `textPrimary`（= onSurface） | 标题、正文、数值 | 4.5 |
 | 次文字 | `textSecondary`（= onSurfaceVariant） | 说明、标签、未强调图标 | 4.5 |
-| 弱文字 | `textMuted`（亮 #696E75 / 暗 #A3A8B0，不透明） | 占位符、禁用说明、次要时间戳、Subtle 图标 | 3 |
+| 弱文字 | `textMuted`（亮 #686377 / 暗 #B4AEC4，不透明） | 占位符、禁用说明、次要时间戳、Subtle 图标 | 3 |
 | 强调 | `accent`（= primary） | 链接、选中、主操作图标 | 4.5 |
 | 成功 | `success` | 已连接、已写入 | 4.5 |
 | 警告 | `warningText`（文字）/ `warningIcon`（图标/圆点/边条） | 警告 | 4.5 / 3 |
@@ -43,7 +43,7 @@
 | 蓝牙识别色 | `bluetoothBlue`（亮 #006BC6 / 暗 #73C5FF，在彩带主题的卡片玻璃上 ≥3:1） | **仅**设备页状态卡的蓝牙图标（信号环中心）；是识别色不是状态色，信号强弱由环的颜色/弧长表达 | 3（图标，`PaletteContrastTest.bluetoothBlueIconReadableOnCardGlass`） |
 
 - 面板底色（非文字角色）：`viewerSheet`（#20202B，不透明，亮暗同值）——预览页竖屏详情抽屉的面板底。抽屉不用玻璃/模糊：面板不透明盖住下层，只做遮罩淡入 + 面板 `graphicsLayer` 位移；面板上文字只用 `onPhoto*` 角色，`PaletteContrastTest` 把它与其上的 Viewer 玻璃按钮一起列入 Viewer 底色矩阵。
-- `warning`（原浅琥珀 #F9A825）只作装饰，不能当文字或图标色。
+- `warning` 只作装饰（亮 #EFAE42 / 暗 #FFD387），不能当文字或图标色；文字用 `warningText`（亮 #794900 / 暗 #FFD387），图标用 `warningIcon`（亮 #915800 / 暗 #FFC369）。
 - Container 类颜色（primaryContainer、errorContainer…）不作为文字底色；需要色块用玻璃 tint（`GlassSurface(tint = …)`）。
 - 状态 → 颜色统一走 `statusToneColor(tone, colors, forText)` / `statusIconColor(tone, colors)`（`StatusTone { Neutral, Active, Success, Warning, Error, Accent }`）。
 

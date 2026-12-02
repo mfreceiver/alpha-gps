@@ -81,7 +81,7 @@ v5 起外框按**父级**深度解析，卡片是真正的毛玻璃。
 - **深度规则**：`GlassSurface` / `GlassCard` 的外框按**父级**深度解析玻璃——页面上的卡片是顶层玻璃（真实模糊 + 双层阴影），
   只有卡片**里面**的玻璃才降级为不模糊的半透明片。组件只向内容提供 depth + 1；`.glass()` 不得移回
   `LocalGlassDepth` 提供者内部（`GlassSurfaceComposeTest`）。
-- 同屏超过三层模糊时，最深层起降级为 Solid 填充；`GlassRenderMode.Solid` 下全部用 Solid 列。
+- 模糊层数由页面结构控制，不由运行时自动计数降级：只有卡片/浮条自身按父级深度解析为顶层玻璃（真实模糊），卡片里面的玻璃一律降级为半透明片；叠层入口把深度重置为 0，所以同屏常态至多三层（G1 卡片 + G2 顶栏/浮条 + 单个 G3 叠层）。`GlassRenderMode.Solid` 下或没有背景取样源时全部用 Solid 列。
 - 叠层色调：AccentSoft 亮 primary 14%（文字 onPrimaryContainer）/ 暗 primaryContainer 24% 叠 background 30%（文字 textPrimary）；
   Accent 亮 primary 30% / 暗 primaryContainer 46%；Danger 亮 error 18% / 暗 errorContainer 46%（文字 onErrorContainer）。
   开关滑块 = onPrimary。

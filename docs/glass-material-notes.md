@@ -129,7 +129,7 @@
 | 暗 Modal | 10.36 | 8.38 | 5.66 | 6.84 | 7.34 | 8.62 | 7.36 |
 | Viewer | onPhoto 7.93 | onPhotoSecondary 6.30 | onPhotoMuted 5.08 | | | | |
 
-Viewer 的警示/错误另用照片专用 token（亮暗同值，`PaletteContrastTest.viewerForegroundsReadableOnEveryViewerSurface`）：背景 = Viewer 70% 叠白/黑/灰照片（含 sheen）+ 纯黑 + Viewer 94% solid 叠黑，最差都在"70% 叠白照片 + sheen"。`onPhotoWarning #FFE08A` 6.15、`onPhotoDanger #FFDAD6` 6.13（≥4.5）；对照：亮色 `warningText #794900` 1.18、`danger #A82930` 1.29 不达标；暗色新值 `#FFD387` 约 6.4、`#FFB8AF` 约 5.4 虽可读，但 Viewer 的警示/错误仍统一用照片专用 token（Viewer 在亮暗主题下同为深色玻璃）。
+Viewer 的警示/错误另用照片专用 token（亮暗同值，`PaletteContrastTest.viewerForegroundsReadableOnEveryViewerSurface`）：背景 = Viewer 77% 叠白/黑/灰照片（含 sheen）+ 纯黑 + Viewer 95% solid 叠黑，最差都在"77% 叠白照片 + sheen"。`onPhotoWarning #FFE08A` 6.15、`onPhotoDanger #FFDAD6` 6.13（≥4.5）；对照：亮色 `warningText #794900` 1.18、`danger #A82930` 1.29 不达标；暗色新值 `#FFD387` 约 6.4、`#FFB8AF` 约 5.4 虽可读，但 Viewer 的警示/错误仍统一用照片专用 token（Viewer 在亮暗主题下同为深色玻璃）。
 
 为达标调整的 token（而非放宽阈值）：
 - `textMuted` 为**不透明色**：亮 `#686377`、暗 `#B4AEC4`（0.3.0 为 `#696E75` / `#A3A8B0`；audit 建议的 onSurfaceVariant @ .6 在暗色 Card 上对比不足）。
@@ -145,4 +145,4 @@ Viewer 的警示/错误另用照片专用 token（亮暗同值，`PaletteContras
 - 叠层模糊是否随页面滚动实时刷新（`RetentionPolicy.KeepLastFrame` 的表现）。
 - 动态字体 200%：6 档字号都是 sp，组件用 `heightIn(min)` 而非固定高度，但 GlassSegmented/StatusBadge/顶栏标题在 200% 下是否截断未验证。
 - TalkBack：Snackbar 的 `liveRegion = Polite` 播报、RevealValueRow 的 stateDescription、页内 tooltip 不被朗读（clearAndSetSemantics）等需真机听。
-- 暗色开关 navy thumb 的观感是否可接受（§4 偏离）。
+- 暗色开关深紫滑块（`onPrimary` #28164D）的观感是否可接受（§4）。
