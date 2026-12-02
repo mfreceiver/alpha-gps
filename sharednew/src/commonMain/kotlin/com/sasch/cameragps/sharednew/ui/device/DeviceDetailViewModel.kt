@@ -3,28 +3,39 @@ package com.sasch.cameragps.sharednew.ui.device
 import com.diamondedge.logging.logging
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.sasch.cameragps.sharednew.bluetooth.BleSessionPhase
+import com.sasch.cameragps.sharednew.bluetooth.BleFailureReason
 import com.sasch.cameragps.sharednew.bluetooth.location.PhoneLocationFix
 import com.sasch.cameragps.sharednew.bluetooth.session.CameraAutoCorrectionControls
 import com.sasch.cameragps.sharednew.bluetooth.session.CameraAutoCorrectionSetting
 import com.sasch.cameragps.sharednew.bluetooth.status.CameraLiveStatus
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
+import kotlin.uuid.ExperimentalUuidApi
+import kotlin.uuid.Uuid
+
+data class DeviceConnectionUiState(
+    val pending: PendingConnection = PendingConnection.None,
+    val failure: BleFailureReason? = null,
+)
+
+data class PhotoTransferReady(val requestId: String)
 
 class DeviceDetailViewModel(
     private val dataSource: DeviceDetailDataSource,
     private val serviceActions: DeviceDetailServiceActions,
     private val cameraSettings: CameraAutoCorrectionControls,
     private val liveStatusSource: DeviceLiveStatusSource = DeviceLiveStatusSource.None,
+    private val clock: TimeSource = TimeSource.Monotonic,
 ) : ViewModel() {
 
     private val log = logging()
@@ -70,185 +81,189 @@ class DeviceDetailViewModel(
         }
     }
 
-    private val _pending = MutableStateFlow(PendingConnection.None)
-
-    /** The user's connect/disconnect request that the session has not confirmed yet. */
-    val pending: StateFlow<PendingConnection> = _pending.asStateFlow()
-    private var pendingJob: Job? = null
-
-    /**
-     * Manual disconnect: persist "disabled" first (so no automatic entry point reconnects), stop
-     * the presence observation, then ask the service to really close this one link.
-     */
-    fun disconnect(device: String, associationId: Int? = null) {
-        val id = device.uppercase()
-        if (_pending.value != PendingConnection.None) return
-        _pending.value = PendingConnection.Disconnecting
-        pendingJob?.cancel()
-        pendingJob = viewModelScope.launch {
-            val accepted = serviceActions.requestConnection(id, DeviceConnectionAction.Disconnect, associationId)
-            if (accepted == null) {
-                stateStore.setDeviceEnabled(id, false)
-                serviceActions.setPresenceObservation(id, false)
-                serviceActions.disconnect(id)
-            } else {
-                stateStore.refreshDeviceEnabled(id)
-                if (!accepted) {
-                    _pending.value = PendingConnection.None
-                    return@launch
-                }
-            }
-            // Settled once the session is really gone; the timeout keeps a lost event from
-            // freezing the button.
-            withTimeoutOrNull(DISCONNECT_SETTLE) {
-                sessions.first { map ->
-                    map[id]?.let { deviceConnectionStatus(it) == DeviceConnectionStatus.Disconnected } ?: true
-                }
-            }
-            _pending.value = PendingConnection.None
-            if (_photoTransfer.value == PhotoTransferEntry.Disconnecting) _photoTransfer.value = PhotoTransferEntry.Idle
-        }
+    @OptIn(ExperimentalUuidApi::class)
+    private class Request(
+        val address: String,
+        val associationId: Int?,
+        val id: String = Uuid.random().toString(),
+    ) {
+        var receipt: DeviceConnectionReceipt? = null
     }
 
-    /** Manual connect: re-enable, restore the presence observation, then connect explicitly. */
+    private class ManualAction(val action: DeviceConnectionAction) {
+        val submitted = CompletableDeferred<DeviceConnectionReceipt?>()
+        var job: Job? = null
+    }
+
+    private val _connection = MutableStateFlow(DeviceConnectionUiState())
+    val connection: StateFlow<DeviceConnectionUiState> = _connection.asStateFlow()
+    private var manual: ManualAction? = null
+
+    /** Manual disconnect persists disabled before the service closes this camera's link. */
+    fun disconnect(device: String, associationId: Int? = null) =
+        requestManualAction(device, associationId, DeviceConnectionAction.Disconnect)
+
+    /** Manual connect re-enables the camera and restores presence observation. */
     fun connect(device: String, associationId: Int? = null) =
-        requestConnect(device, enableDevice = true, associationId = associationId)
+        requestManualAction(device, associationId, DeviceConnectionAction.Connect)
 
-    /**
-     * [enableDevice] is false for an entry that already checked (and must not change) the stored
-     * flag, i.e. the photo transfer entry: it then only restores the presence observation and starts
-     * the service, so it can never overrule a manual disconnect it raced with.
-     */
-    private fun requestConnect(device: String, enableDevice: Boolean, associationId: Int?) {
-        val id = device.uppercase()
-        if (_pending.value != PendingConnection.None) return
-        _pending.value = PendingConnection.Connecting
-        pendingJob?.cancel()
-        pendingJob = viewModelScope.launch {
-            // Makes the camera's row enabled if it had none: an explicit Connect, like a confirmed
-            // pairing, is one of the two entrances that enable a camera.
-            val action = if (enableDevice) DeviceConnectionAction.Connect else DeviceConnectionAction.Photo
-            val accepted = serviceActions.requestConnection(id, action, associationId)
-            if (accepted == null) {
-                if (enableDevice) stateStore.setDeviceEnabled(id, true)
-                serviceActions.setPresenceObservation(id, true)
-                serviceActions.connect(id)
-            } else {
-                stateStore.refreshDeviceEnabled(id)
-                if (!accepted) {
-                    _pending.value = PendingConnection.None
-                    return@launch
+    private fun requestManualAction(device: String, associationId: Int?, action: DeviceConnectionAction) {
+        if (manual != null) return
+        if (action == DeviceConnectionAction.Connect && photoRequest != null) return
+        if (action == DeviceConnectionAction.Disconnect) abandonPhotoTransfer()
+        val request = Request(device.uppercase(), associationId)
+        val operation = ManualAction(action)
+        manual = operation
+        val enable = action == DeviceConnectionAction.Connect
+        _connection.value = DeviceConnectionUiState(
+            if (enable) PendingConnection.Connecting else PendingConnection.Disconnecting,
+        )
+        operation.job = viewModelScope.launch {
+            var failure: BleFailureReason? = null
+            try {
+                val receipt = serviceActions.requestConnection(request.address, action, associationId, request.id)
+                request.receipt = receipt
+                operation.submitted.complete(receipt)
+                if (receipt == null) {
+                    // The default host keeps its original direct actions and owns its live status.
+                    stateStore.setDeviceEnabled(request.address, enable)
+                    serviceActions.setPresenceObservation(request.address, enable)
+                    if (enable) serviceActions.connect(request.address) else serviceActions.disconnect(request.address)
+                } else {
+                    val terminal = receipt.awaitTerminal()
+                    if (isCurrent(request, terminal.requestId)) {
+                        failure = (terminal.outcome as? DeviceConnectionOutcome.Failed)?.reason
+                    }
+                }
+            } finally {
+                request.receipt?.abandon()
+                operation.submitted.cancel()
+                if (manual === operation) {
+                    manual = null
+                    _connection.value = DeviceConnectionUiState(failure = failure)
+                    if (_photoTransfer.value == PhotoTransferEntry.Disconnecting) {
+                        _photoTransfer.value = PhotoTransferEntry.Idle
+                    }
                 }
             }
-            // The session registry takes over as soon as the attempt starts (or fails).
-            withTimeoutOrNull(CONNECT_SETTLE) {
-                sessions.first { map ->
-                    map[id]?.let { deviceConnectionStatus(it) != DeviceConnectionStatus.Disconnected } ?: false
-                }
-            }
-            _pending.value = PendingConnection.None
         }
     }
 
     /**
-     * "Cancel" while connecting: stop waiting and stop trying. It is the same persisted intent as a
-     * manual disconnect (no automatic reconnect until the user taps Connect), so it reuses that
-     * path, which also closes a GATT that is still waiting in autoConnect.
+     * The explicit Cancel button persists a disconnect. Leaving the photo entry only abandons
+     * that page's wait, and never invokes this action.
      */
     fun cancelConnecting(device: String, associationId: Int? = null) {
+        if (manual?.action == DeviceConnectionAction.Disconnect) return
         abandonPhotoTransfer()
-        if (_pending.value == PendingConnection.Disconnecting) return
-        pendingJob?.cancel()
-        _pending.value = PendingConnection.None
+        val previous = manual
+        manual = null
+        previous?.job?.cancel()
         disconnect(device, associationId)
     }
 
     private val _photoTransfer = MutableStateFlow(PhotoTransferEntry.Idle)
-
-    /** Entry state of the photo-transfer button (see [requestPhotoTransfer]). */
     val photoTransfer: StateFlow<PhotoTransferEntry> = _photoTransfer.asStateFlow()
-    private var photoTransferJob: Job? = null
+    private val _photoReady = MutableStateFlow<PhotoTransferReady?>(null)
+    val photoReady: StateFlow<PhotoTransferReady?> = _photoReady.asStateFlow()
+    private var photoRequest: Request? = null
+    private var photoJob: Job? = null
 
-    /**
-     * Tap on "Photo transfer". Bluetooth ready → call [onOpen] at once. A link that is
-     * already being set up is waited for. Otherwise the camera may be connected directly, but only
-     * if the user already switched it on: a camera that was manually disconnected, or that was never
-     * paired (no stored record), is not enabled from here; the entry stays in
-     * [PhotoTransferEntry.NeedsConnect] and points at the page's Connect button. That is the same
-     * rule as the Connect button, without its pairing dialog. Once a link is being set up, the
-     * entry waits until it is ready for Wi-Fi ([BleSessionPhase.Transmitting]); a failed attempt or
-     * the timeout ends in [PhotoTransferEntry.Failed]. The page then starts the Wi-Fi flow, which
-     * owns everything after this point. A new tap after a failure is the retry.
-     */
-    fun requestPhotoTransfer(device: String, associationId: Int? = null, onOpen: () -> Unit) {
-        val id = device.uppercase()
-        val session = sessions.value[id]
-        val status = deviceConnectionStatus(session)
-        val action = photoTransferAction(status, _pending.value)
-        val existing = _photoTransfer.value
-        val inProgress = existing == PhotoTransferEntry.ConnectingBluetooth || existing == PhotoTransferEntry.Opening
-        log.i {
-            "Wi-Fi entry purpose=Browse ble=${session?.phase} pending=${_pending.value} " +
-                "entry=$existing decision=${if (inProgress) "AlreadyRequested" else action.name}"
+    /** The receipt's terminal outcome, within the 30-second gate, owns photo readiness. */
+    fun requestPhotoTransfer(device: String, associationId: Int? = null) {
+        if (photoRequest != null) return
+        val inFlight = manual
+        if (inFlight?.action == DeviceConnectionAction.Disconnect) {
+            _photoTransfer.value = PhotoTransferEntry.Disconnecting
+            return
         }
-        if (inProgress) return
-        when (action) {
-            PhotoTransferAction.Ignore -> {
-                _photoTransfer.value = PhotoTransferEntry.Disconnecting
-                return
-            }
-            PhotoTransferAction.Open -> {
-                _photoTransfer.value = PhotoTransferEntry.Opening
-                onOpen()
-                return
-            }
-            PhotoTransferAction.ConnectFirst, PhotoTransferAction.Wait -> Unit
-        }
+        val request = Request(device.uppercase(), associationId)
+        val tappedAt = clock.markNow()
+        photoRequest = request
         _photoTransfer.value = PhotoTransferEntry.ConnectingBluetooth
-        photoTransferJob?.cancel()
-        photoTransferJob = viewModelScope.launch {
-            if (action == PhotoTransferAction.ConnectFirst) {
-                // A manual disconnect and an unfinished pairing both leave the camera switched
-                // off: the photo entry must not lift that intent by enabling it here.
-                if (!stateStore.isDeviceEnabled(id)) {
-                    log.i { "Wi-Fi entry purpose=Browse refused: camera disabled or unpaired" }
-                    _photoTransfer.value = PhotoTransferEntry.NeedsConnect
-                    return@launch
-                }
-                // Already on: connect without writing the flag again.
-                requestConnect(id, enableDevice = false, associationId = associationId)
-            }
-            // An Error/Disconnected left over from an earlier attempt must not fail this one:
-            // only count it after this attempt was seen running.
-            var attemptSeen = status == DeviceConnectionStatus.Connecting
-            val settled = withTimeoutOrNull(PHOTO_TRANSFER_CONNECT_TIMEOUT) {
-                sessions.first { map ->
-                    val phase = map[id]?.phase
-                    if (phase != null && phase != BleSessionPhase.Disconnected && phase != BleSessionPhase.Error) {
-                        attemptSeen = true
+        if (inFlight == null) _connection.value = DeviceConnectionUiState(PendingConnection.Connecting)
+        photoJob = viewModelScope.launch {
+            val result = try {
+                withTimeoutOrNull(PHOTO_TRANSFER_CONNECT_TIMEOUT - tappedAt.elapsedNow()) {
+                    val manualReceipt = inFlight?.submitted?.await()
+                    val receipt = if (manualReceipt is DeviceConnectionReceipt.Rejected) {
+                        DeviceConnectionReceipt.Rejected(request.id, manualReceipt.reason)
+                    } else {
+                        serviceActions.requestConnection(request.address, DeviceConnectionAction.Photo, associationId, request.id)
+                            ?: legacyPhotoReceipt(request)
                     }
-                    phase == BleSessionPhase.Transmitting || (attemptSeen &&
-                        (phase == null || phase == BleSessionPhase.Disconnected || phase == BleSessionPhase.Error))
+                    request.receipt = receipt
+                    receipt to receipt.awaitTerminal()
                 }
+            } finally {
+                request.receipt?.abandon()
             }
-            val ready = settled?.get(id)?.phase == BleSessionPhase.Transmitting
-            log.i { "Wi-Fi entry purpose=Browse waitReady=$ready ble=${sessions.value[id]?.phase}" }
-            _photoTransfer.value = if (ready) PhotoTransferEntry.Opening else PhotoTransferEntry.Failed
-            if (ready) onOpen()
+            val receipt = result?.first
+            val terminal = result?.second
+            if (photoRequest !== request) return@launch
+            if (!isCurrent(request, terminal?.requestId ?: request.id)) {
+                abandonPhotoTransfer()
+                return@launch
+            }
+            val outcome = terminal?.outcome?.takeIf { tappedAt.elapsedNow() < PHOTO_TRANSFER_CONNECT_TIMEOUT }
+            val entry = when {
+                outcome == DeviceConnectionOutcome.Connected -> PhotoTransferEntry.Opening
+                outcome != null && receipt is DeviceConnectionReceipt.Rejected &&
+                    receipt.reason == DeviceConnectionRejection.NeedsConnect -> PhotoTransferEntry.NeedsConnect
+                else -> PhotoTransferEntry.Failed
+            }
+            if (manual == null) {
+                _connection.value = DeviceConnectionUiState(failure = (outcome as? DeviceConnectionOutcome.Failed)?.reason)
+            }
+            _photoTransfer.value = entry
+            if (entry == PhotoTransferEntry.Opening) {
+                _photoReady.value = PhotoTransferReady(request.id)
+            } else {
+                photoRequest = null
+            }
+            log.i { "Wi-Fi entry purpose=Browse Bluetooth result=$entry" }
         }
     }
 
-    /**
-     * Leaving the page (or cancelling) drops a pending entry so the Wi-Fi flow never opens later on
-     * its own. The Bluetooth connection itself is left alone.
-     */
-    fun abandonPhotoTransfer() {
-        if (_photoTransfer.value == PhotoTransferEntry.ConnectingBluetooth) {
-            log.i { "Wi-Fi entry purpose=Browse cancelled while waiting for Bluetooth" }
+    private suspend fun legacyPhotoReceipt(request: Request): DeviceConnectionReceipt =
+        if (sessions.value[request.address]?.isLocationReady == true) {
+            DeviceConnectionReceipt.Accepted(
+                request.id, DeviceConnectionAcceptance.JoinedAttempt,
+                CompletableDeferred(DeviceConnectionOutcome.Connected),
+            )
+        } else {
+            DeviceConnectionReceipt.Rejected(
+                request.id,
+                if (stateStore.isDeviceEnabled(request.address)) DeviceConnectionRejection.Unavailable(BleFailureReason.Unknown)
+                else DeviceConnectionRejection.NeedsConnect,
+            )
         }
-        photoTransferJob?.cancel()
-        photoTransferJob = null
+
+    private fun isCurrent(request: Request, id: String): Boolean =
+        request.id == id && serviceActions.isConnectionOwnerCurrent(request.address, request.associationId)
+
+    /** The current page consumes this event once, immediately before navigating. */
+    fun consumePhotoTransferReady(event: PhotoTransferReady): Boolean {
+        val request = photoRequest ?: return false
+        if (_photoReady.value != event) return false
+        _photoReady.value = null
+        if (isCurrent(request, event.requestId)) return true
+        abandonPhotoTransfer()
+        return false
+    }
+
+    /** Retire the photo entry and its navigation event, leaving Bluetooth alone. */
+    fun abandonPhotoTransfer() {
+        val request = photoRequest
+        photoRequest = null
+        _photoReady.value = null
+        request?.receipt?.abandon()
+        photoJob?.cancel()
+        photoJob = null
         _photoTransfer.value = PhotoTransferEntry.Idle
+        if (request != null && manual == null && _connection.value.pending == PendingConnection.Connecting) {
+            _connection.value = DeviceConnectionUiState()
+        }
     }
 
     /** Auto time/area are fixed on: switch on whatever is supported but currently off. */
@@ -291,8 +306,6 @@ class DeviceDetailViewModel(
     }
 
     private companion object {
-        val DISCONNECT_SETTLE = 6.seconds
-        val CONNECT_SETTLE = 8.seconds
         val PHOTO_TRANSFER_CONNECT_TIMEOUT = 30.seconds
     }
 }

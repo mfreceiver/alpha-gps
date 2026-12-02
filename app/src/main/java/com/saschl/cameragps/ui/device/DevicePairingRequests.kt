@@ -132,8 +132,12 @@ internal class DevicePairingRequests(
     /** Brings the association list up to date, e.g. once a camera is paired again. */
     private val refreshAssociations: () -> Unit,
 ) {
-    /** Starts a request for [association]. A request that was running is replaced. */
+    /** Starts a request for [association]. Repeated Connect taps keep the same pairing request. */
     fun request(association: PairingAssociation, source: PairingRequestSource) {
+        val open = current()
+        if (source == PairingRequestSource.DeviceConnect && open?.source == source &&
+            open.result == null && identity.matches(open.association, association)
+        ) return
         publish(
             PendingPairingRequest(
                 address = association.address,

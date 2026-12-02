@@ -160,7 +160,7 @@ fun DeviceDialogs(
         DeviceDialogRoute.Info -> {
             val state = viewModel.uiState.collectAsState().value
             val sessions by viewModel.sessions.collectAsState()
-            val pending by viewModel.pending.collectAsState()
+            val connection by viewModel.connection.collectAsState()
             val session = sessions[deviceId.uppercase()]
             val live by remember(deviceId) { viewModel.liveStatus(deviceId) }.collectAsState(initial = null)
             val now by rememberTickingNowMillis()
@@ -168,7 +168,7 @@ fun DeviceDialogs(
             DeviceInfoDialog(
                 deviceName = deviceName,
                 session = session,
-                pending = pending,
+                pending = connection.pending,
                 timeSync = live?.timeSync,
                 nowMillis = now,
                 onOpenBackgroundConditions = openBackgroundConditions?.let { open ->

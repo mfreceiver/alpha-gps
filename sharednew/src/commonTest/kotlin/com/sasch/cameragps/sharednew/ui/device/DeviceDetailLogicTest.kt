@@ -5,6 +5,7 @@ import com.sasch.cameragps.sharednew.bluetooth.session.CameraAutoCorrectionContr
 import com.sasch.cameragps.sharednew.bluetooth.session.CameraAutoCorrectionSetting
 import com.sasch.cameragps.sharednew.bluetooth.session.CameraSession
 import com.sasch.cameragps.sharednew.bluetooth.session.CameraSettingState
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -174,12 +175,12 @@ class DeviceDetailLogicTest {
     fun disconnectPersistsDisabledBeforeAnyServiceActionAndSettlesWhenTheSessionIsGone() = withMain {
         val calls = mutableListOf<String>()
         val source = FlagSource(enabled = true, alwaysOn = false, log = calls)
-        val actions = RecordingActions(calls)
+        val actions = RecordingActions(calls, source)
         val controls = FakeControls(mapOf("AA:BB" to session()))
         val model = DeviceDetailViewModel(source, actions, controls)
 
         model.disconnect("aa:bb")
-        assertEquals(PendingConnection.Disconnecting, model.pending.value)
+        assertEquals(PendingConnection.Disconnecting, model.connection.value.pending)
         assertEquals(listOf("enabled=false", "observe AA:BB false", "disconnect AA:BB"), calls)
         assertFalse(source.enabled)
 
@@ -187,7 +188,9 @@ class DeviceDetailLogicTest {
         assertEquals(3, calls.size)
 
         controls.set("AA:BB", session(BleSessionPhase.Disconnected))
-        assertEquals(PendingConnection.None, model.pending.value)
+        assertEquals(PendingConnection.Disconnecting, model.connection.value.pending)
+        actions.terminal.complete(DeviceConnectionOutcome.Disconnected)
+        assertEquals(PendingConnection.None, model.connection.value.pending)
     }
 
     @Test
@@ -195,14 +198,33 @@ class DeviceDetailLogicTest {
         val calls = mutableListOf<String>()
         val source = FlagSource(enabled = false, alwaysOn = false, log = calls)
         val controls = FakeControls(emptyMap())
-        val model = DeviceDetailViewModel(source, RecordingActions(calls), controls)
+        val actions = RecordingActions(calls, source)
+        val model = DeviceDetailViewModel(source, actions, controls)
 
         model.connect("aa:bb")
-        assertEquals(PendingConnection.Connecting, model.pending.value)
+        assertEquals(PendingConnection.Connecting, model.connection.value.pending)
         assertEquals(listOf("enabled=true", "observe AA:BB true", "connect AA:BB"), calls)
 
         controls.set("AA:BB", session(BleSessionPhase.Connecting))
-        assertEquals(PendingConnection.None, model.pending.value)
+        assertEquals(PendingConnection.Connecting, model.connection.value.pending)
+        actions.terminal.complete(DeviceConnectionOutcome.Connected)
+        assertEquals(PendingConnection.None, model.connection.value.pending)
+    }
+
+    @Test
+    fun defaultHostStillUsesItsDirectConnectionActions() = withMain {
+        val calls = mutableListOf<String>()
+        val source = FlagSource(enabled = false, alwaysOn = false, log = calls)
+        val model = DeviceDetailViewModel(source, RecordingActions(calls), FakeControls(emptyMap()))
+
+        model.connect("aa:bb")
+        assertEquals(listOf("enabled=true", "observe AA:BB true", "connect AA:BB"), calls)
+        assertEquals(PendingConnection.None, model.connection.value.pending)
+
+        calls.clear()
+        model.disconnect("aa:bb")
+        assertEquals(listOf("enabled=false", "observe AA:BB false", "disconnect AA:BB"), calls)
+        assertEquals(PendingConnection.None, model.connection.value.pending)
     }
 
     @Test
@@ -243,7 +265,26 @@ class DeviceDetailLogicTest {
         override suspend fun setDeviceName(deviceId: String, name: String) = Unit
     }
 
-    private class RecordingActions(private val log: MutableList<String>) : DeviceDetailServiceActions {
+    private class RecordingActions(
+        private val log: MutableList<String>,
+        private val source: DeviceDetailDataSource? = null,
+    ) : DeviceDetailServiceActions {
+        val terminal = CompletableDeferred<DeviceConnectionOutcome>()
+
+        override suspend fun requestConnection(
+            deviceAddress: String,
+            action: DeviceConnectionAction,
+            associationId: Int?,
+            requestId: String,
+        ): DeviceConnectionReceipt? {
+            val flags = source ?: return null
+            val enabled = action == DeviceConnectionAction.Connect
+            flags.setDeviceEnabled(deviceAddress, enabled)
+            setPresenceObservation(deviceAddress, enabled)
+            if (enabled) connect(deviceAddress) else disconnect(deviceAddress)
+            return DeviceConnectionReceipt.Accepted(requestId, DeviceConnectionAcceptance.NewAttempt, terminal)
+        }
+
         override fun startAlwaysOn(deviceAddress: String) { log += "startAlwaysOn" }
         override fun requestShutdown(deviceAddress: String) { log += "shutdown" }
         override fun connect(deviceAddress: String) { log += "connect $deviceAddress" }

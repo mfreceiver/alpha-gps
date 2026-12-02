@@ -23,6 +23,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
@@ -34,6 +35,8 @@ import com.sasch.cameragps.sharednew.bluetooth.BleFailure
 import com.sasch.cameragps.sharednew.bluetooth.BleFailureReason
 import com.sasch.cameragps.sharednew.bluetooth.BleSessionPhase
 import com.sasch.cameragps.sharednew.bluetooth.location.PhoneLocationFix
+import com.sasch.cameragps.sharednew.bluetooth.session.CameraAutoCorrectionControls
+import com.sasch.cameragps.sharednew.bluetooth.session.CameraAutoCorrectionSetting
 import com.sasch.cameragps.sharednew.bluetooth.session.CameraSession
 import com.sasch.cameragps.sharednew.bluetooth.status.CameraBattery
 import com.sasch.cameragps.sharednew.bluetooth.status.CameraLiveStatus
@@ -46,7 +49,10 @@ import com.sasch.cameragps.sharednew.ui.components.glass.GlassScrollingScaffold
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassTopBar
 import com.sasch.cameragps.sharednew.ui.theme.CameraGpsTheme
 import java.io.File
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.jetbrains.compose.resources.painterResource
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -242,6 +248,110 @@ class DeviceHeroComposeTest {
         compose.onNodeWithText("照片传输").assertIsDisplayed()
         compose.onNodeWithText("遥控拍摄").assertIsDisplayed()
         export("portrait-connected-zh")
+    }
+
+    @Test
+    fun recreatedContentConsumesThePendingPhotoReadyEventOnce() {
+        var mounted by mutableStateOf(true)
+        var changingConfiguration = true
+        var opened = 0
+        val terminal = CompletableDeferred<DeviceConnectionOutcome>()
+        val actions = PageActions(terminal)
+        val model = connectionModel(actions)
+
+        compose.setContent {
+            CameraGpsTheme {
+                GlassBackground(contentIsBackdropSource = false) {
+                    if (mounted) {
+                        DeviceDetailContent(
+                            model,
+                            session.identifier,
+                            onWifiRemote = { opened++ },
+                            keepPhotoWaitOnDispose = { changingConfiguration },
+                        )
+                    }
+                }
+            }
+        }
+        compose.onNodeWithText("Photo transfer").performClick()
+        compose.runOnIdle {
+            assertEquals(PhotoTransferEntry.ConnectingBluetooth, model.photoTransfer.value)
+            mounted = false
+        }
+        compose.waitForIdle()
+        compose.runOnIdle {
+            assertEquals(PhotoTransferEntry.ConnectingBluetooth, model.photoTransfer.value)
+            terminal.complete(DeviceConnectionOutcome.Connected)
+        }
+        compose.runOnIdle {
+            assertEquals(0, opened)
+            mounted = true
+        }
+        compose.runOnIdle {
+            assertEquals(1, opened)
+            assertEquals(1, actions.requests)
+            changingConfiguration = false
+            mounted = false
+        }
+        compose.runOnIdle { mounted = true }
+        compose.runOnIdle {
+            assertEquals(1, opened)
+            assertEquals(PhotoTransferEntry.Idle, model.photoTransfer.value)
+        }
+    }
+
+    @Test
+    fun sameFrameConnectionFailureRendersBothFailureMessages() {
+        val terminal = CompletableDeferred<DeviceConnectionOutcome>()
+        val controls = PageControls()
+        val model = connectionModel(PageActions(terminal), controls)
+        compose.setContent {
+            CameraGpsTheme {
+                GlassBackground(contentIsBackdropSource = false) {
+                    DeviceDetailContent(model, session.identifier, onWifiRemote = { error("Opened on failure") })
+                }
+            }
+        }
+        compose.onNodeWithText("Photo transfer").performClick()
+        compose.runOnIdle {
+            controls.sessions.value = mapOf(session.identifier to session.copy(phase = BleSessionPhase.Connecting))
+            controls.sessions.value = mapOf(session.identifier to session.copy(phase = BleSessionPhase.Error))
+            terminal.complete(DeviceConnectionOutcome.Failed(BleFailureReason.Timeout))
+        }
+        compose.onNodeWithText("Bluetooth could not connect").assertIsDisplayed()
+        compose.onNodeWithText("Bluetooth connection timed out").assertIsDisplayed()
+    }
+
+    private fun connectionModel(actions: PageActions, controls: PageControls = PageControls()) =
+        DeviceDetailViewModel(object : DeviceDetailDataSource {
+            override suspend fun ensureDeviceExists(deviceId: String, deviceName: String?) = Unit
+            override suspend fun isDeviceEnabled(deviceId: String) = true
+            override suspend fun isAlwaysOnEnabled(deviceId: String) = false
+            override suspend fun setDeviceEnabled(deviceId: String, enabled: Boolean) = Unit
+            override suspend fun setAlwaysOnEnabled(deviceId: String, enabled: Boolean) = Unit
+            override suspend fun getStoredDeviceName(deviceId: String): StoredDeviceName? = null
+            override suspend fun setDeviceName(deviceId: String, name: String) = Unit
+        }, actions, controls)
+
+    private class PageControls : CameraAutoCorrectionControls {
+        override val sessions = MutableStateFlow<Map<String, CameraSession>>(emptyMap())
+        override fun refreshAutoCorrectionSettings(identifier: String) = Unit
+        override fun setAutoCorrectionSetting(identifier: String, setting: CameraAutoCorrectionSetting, enabled: Boolean) = Unit
+    }
+
+    private class PageActions(private val terminal: CompletableDeferred<DeviceConnectionOutcome>) : DeviceDetailServiceActions {
+        var requests = 0
+        override suspend fun requestConnection(
+            deviceAddress: String,
+            action: DeviceConnectionAction,
+            associationId: Int?,
+            requestId: String,
+        ): DeviceConnectionReceipt {
+            requests++
+            return DeviceConnectionReceipt.Accepted(requestId, DeviceConnectionAcceptance.NewAttempt, terminal)
+        }
+        override fun startAlwaysOn(deviceAddress: String) = Unit
+        override fun requestShutdown(deviceAddress: String) = Unit
     }
 
     @Test

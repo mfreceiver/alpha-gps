@@ -1,13 +1,27 @@
 package com.saschl.cameragps.service.coordinator
 
+import com.sasch.cameragps.sharednew.bluetooth.BleFailure
 import com.sasch.cameragps.sharednew.bluetooth.BleFailureReason
+import com.sasch.cameragps.sharednew.bluetooth.BleSessionPhase
+import com.sasch.cameragps.sharednew.bluetooth.session.CameraSessionRegistry
+import com.sasch.cameragps.sharednew.bluetooth.session.OrchestratorEvent
 import com.sasch.cameragps.sharednew.database.devices.CameraDevice
+import com.sasch.cameragps.sharednew.ui.device.DeviceConnectionAcceptance
+import com.sasch.cameragps.sharednew.ui.device.DeviceConnectionOutcome
+import com.sasch.cameragps.sharednew.ui.device.DeviceConnectionReceipt
+import com.sasch.cameragps.sharednew.ui.device.DeviceConnectionRejection
+import com.sasch.cameragps.sharednew.ui.device.DeviceConnectionTerminal
 import com.saschl.cameragps.ui.device.FakeCameraDeviceDao
 import com.saschl.cameragps.ui.pairing.PairingBondState
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ServiceConnectionRequestsTest {
@@ -27,6 +41,7 @@ class ServiceConnectionRequestsTest {
         val failures = mutableListOf<String>()
         val stops = mutableListOf<Int>()
         var failStart: Set<String> = emptySet()
+        val terminalCallbacks = mutableListOf<(DeviceConnectionOutcome) -> Unit>()
         val service = ServiceConnectionRequests(
             requests,
             ConnectionDemandGate({ handles.isNotEmpty() }, { dao.getKeepActiveDeviceCount() > 0 }),
@@ -42,6 +57,12 @@ class ServiceConnectionRequestsTest {
             },
             onFailure = { address, _ -> failures += address },
             stop = { stops += it },
+            watch = {
+                { complete ->
+                    terminalCallbacks += complete
+                    Job()
+                }
+            },
         )
 
         fun announceConnect(id: Int) {
@@ -58,6 +79,195 @@ class ServiceConnectionRequestsTest {
             service.receivedBatch(id)
             service.reconnect(requests.snapshotAssociations(), dao::getAllCameraDevices, id)
         }
+    }
+
+    @Test
+    fun `superseded startId cancels the queued receipt without affecting the newer start`() = runBlocking {
+        val rig = Rig()
+        rig.dao.insertDevice(CameraDevice(CAMERA))
+        val old = requireNotNull(rig.requests.request(CAMERA, DeviceConnectionSource.Connect))
+        val receipt = rig.requests.deliver(old) { null } as DeviceConnectionReceipt.Accepted
+        val readStarted = CompletableDeferred<Unit>()
+        val resumeRead = CompletableDeferred<Unit>()
+        rig.dao.afterRead = { address ->
+            if (address == CAMERA && readStarted.complete(Unit)) resumeRead.await()
+        }
+        rig.announceConnect(1)
+        val firstStart = async { rig.service.connect(old, 1) }
+        readStarted.await()
+        rig.announceConnect(2)
+        resumeRead.complete(Unit)
+        firstStart.await()
+
+        assertEquals(DeviceConnectionTerminal(old.id, DeviceConnectionOutcome.Cancelled), receipt.awaitTerminal())
+        assertEquals(emptyList<String>(), rig.opened)
+        rig.connect(2, DeviceConnectionSource.Presence)
+        assertEquals(listOf(CAMERA), rig.opened)
+        assertEquals(emptyList<Int>(), rig.stops)
+    }
+
+    @Test
+    fun `new and joined page receipts share the outcome with separate request ids`() = runBlocking {
+        val rig = Rig()
+        rig.dao.insertDevice(CameraDevice(CAMERA))
+        val manual = requireNotNull(rig.requests.request(CAMERA, DeviceConnectionSource.Connect))
+        val photo = requireNotNull(rig.requests.request(CAMERA, DeviceConnectionSource.Photo))
+        val first = rig.requests.deliver(manual) { null } as DeviceConnectionReceipt.Accepted
+        val second = rig.requests.deliver(photo) { error("Joined request dispatched again") }
+            as DeviceConnectionReceipt.Accepted
+        assertEquals(DeviceConnectionAcceptance.NewAttempt, first.acceptance)
+        assertEquals(DeviceConnectionAcceptance.JoinedAttempt, second.acceptance)
+
+        rig.announceConnect(1)
+        rig.service.connect(manual, 1)
+        val finish = rig.terminalCallbacks.single()
+        finish(DeviceConnectionOutcome.Connected)
+        finish(DeviceConnectionOutcome.Failed(BleFailureReason.Timeout))
+        assertEquals(DeviceConnectionTerminal(manual.id, DeviceConnectionOutcome.Connected), first.awaitTerminal())
+        assertEquals(DeviceConnectionTerminal(photo.id, DeviceConnectionOutcome.Connected), second.awaitTerminal())
+        assertEquals(listOf(CAMERA), rig.opened)
+    }
+
+    @Test
+    fun `abandoning a joined receipt cancels only its own wait`() = runBlocking {
+        val rig = Rig()
+        rig.dao.insertDevice(CameraDevice(CAMERA))
+        val manual = requireNotNull(rig.requests.request(CAMERA, DeviceConnectionSource.Connect))
+        val photo = requireNotNull(rig.requests.request(CAMERA, DeviceConnectionSource.Photo))
+        val first = rig.requests.deliver(manual) { null }
+        val joined = requireNotNull(rig.requests.joinConnection(photo))
+        joined.abandon()
+        assertEquals(DeviceConnectionTerminal(photo.id, DeviceConnectionOutcome.Cancelled), joined.awaitTerminal())
+
+        rig.announceConnect(1)
+        rig.service.connect(manual, 1)
+        rig.terminalCallbacks.single()(DeviceConnectionOutcome.Connected)
+        assertEquals(DeviceConnectionTerminal(manual.id, DeviceConnectionOutcome.Connected), first.awaitTerminal())
+        assertEquals(DeviceConnectionTerminal(photo.id, DeviceConnectionOutcome.Cancelled), joined.awaitTerminal())
+        assertEquals(setOf(CAMERA), rig.handles)
+    }
+
+    @Test
+    fun `launch rejection and immediate transport failure retain their specific reason`() = runBlocking {
+        val rig = Rig()
+        rig.dao.insertDevice(CameraDevice(CAMERA))
+        val rejected = requireNotNull(rig.requests.request(CAMERA, DeviceConnectionSource.Connect))
+        val rejectedReceipt = rig.requests.deliver(rejected) { BleFailureReason.PermissionMissing }
+        assertEquals(
+            DeviceConnectionReceipt.Rejected(rejected.id, DeviceConnectionRejection.Unavailable(BleFailureReason.PermissionMissing)),
+            rejectedReceipt,
+        )
+        assertEquals(
+            DeviceConnectionTerminal(rejected.id, DeviceConnectionOutcome.Failed(BleFailureReason.PermissionMissing)),
+            rejectedReceipt.awaitTerminal(),
+        )
+
+        val dispatched = requireNotNull(rig.requests.request(CAMERA, DeviceConnectionSource.Photo))
+        val receipt = rig.requests.deliver(dispatched) { null }
+        rig.failStart = setOf(CAMERA)
+        rig.announceConnect(1)
+        rig.service.connect(dispatched, 1)
+        assertEquals(
+            DeviceConnectionTerminal(dispatched.id, DeviceConnectionOutcome.Failed(BleFailureReason.GattFailure)),
+            receipt.awaitTerminal(),
+        )
+        assertTrue(rig.terminalCallbacks.isEmpty())
+    }
+
+    @Test
+    fun `late completion for replaced association cannot settle the new one at the same address`() = runBlocking {
+        val rig = Rig()
+        rig.dao.insertDevice(CameraDevice(CAMERA))
+        val old = requireNotNull(rig.requests.request(CAMERA, DeviceConnectionSource.Connect))
+        val oldReceipt = rig.requests.deliver(old) { null }
+        rig.announceConnect(1)
+        rig.service.connect(old, 1)
+        val late = rig.terminalCallbacks.single()
+
+        rig.associations[CAMERA] = 9
+        rig.requests.retireAssociation(CAMERA, 7)
+        rig.handles.remove(CAMERA)
+        val replacement = requireNotNull(rig.requests.request(CAMERA, DeviceConnectionSource.Photo))
+        val newReceipt = rig.requests.deliver(replacement) { null }
+        rig.announceConnect(2)
+        rig.service.connect(replacement, 2)
+        val wait = async { newReceipt.awaitTerminal() }
+        late(DeviceConnectionOutcome.Connected)
+        assertEquals(DeviceConnectionOutcome.Cancelled, oldReceipt.awaitTerminal().outcome)
+        assertFalse(wait.isCompleted)
+        rig.terminalCallbacks.last()(DeviceConnectionOutcome.Connected)
+        assertEquals(DeviceConnectionTerminal(replacement.id, DeviceConnectionOutcome.Connected), wait.await())
+    }
+
+    @Test
+    fun `old link cannot provide readiness for a new association while Android reuses its handle`() = runBlocking {
+        val rig = Rig()
+        rig.dao.insertDevice(CameraDevice(CAMERA))
+        val old = requireNotNull(rig.requests.request(CAMERA, DeviceConnectionSource.Connect))
+        rig.announceConnect(1)
+        rig.service.connect(old, 1)
+        rig.associations[CAMERA] = 9
+        val replacement = requireNotNull(rig.requests.request(CAMERA, DeviceConnectionSource.Photo))
+        assertEquals(null, rig.requests.readyConnection(replacement))
+        val receipt = rig.requests.deliver(replacement) { null }
+
+        rig.announceConnect(2)
+        rig.service.connect(replacement, 2)
+        rig.terminalCallbacks.single()(DeviceConnectionOutcome.Connected)
+        assertEquals(DeviceConnectionTerminal(replacement.id, DeviceConnectionOutcome.Cancelled), receipt.awaitTerminal())
+        assertEquals(null, rig.requests.readyConnection(replacement))
+        assertEquals(listOf(CAMERA), rig.opened)
+        assertEquals(listOf(CAMERA), rig.rejoined)
+    }
+
+    @Test
+    fun `disconnect receipt waits for the guarded close and an absent GATT also completes`() = runBlocking {
+        val rig = Rig()
+        rig.dao.insertDevice(CameraDevice(CAMERA))
+        val request = requireNotNull(rig.requests.request(CAMERA, DeviceConnectionSource.Disconnect))
+        var committed = request
+        lateinit var receipt: DeviceConnectionReceipt
+        rig.requests.commitUserIntent(request, enabled = false) {
+            committed = it
+            receipt = rig.requests.deliver(it) { null }
+        }
+        val wait = async(start = CoroutineStart.UNDISPATCHED) { receipt.awaitTerminal() }
+        assertTrue(rig.requests.disconnectIfCurrent(committed, { true }) { true })
+        assertFalse(wait.isCompleted)
+        assertFalse(rig.requests.finishDisconnect(committed, { true }) { false })
+        assertEquals(DeviceConnectionTerminal(request.id, DeviceConnectionOutcome.Disconnected), wait.await())
+    }
+
+    @Test
+    fun `terminal watcher sees failure between dispatch and installing its collectors`() = runBlocking {
+        val registry = CameraSessionRegistry()
+        val events = MutableSharedFlow<OrchestratorEvent>()
+        registry.recordFailure(CAMERA, BleFailure(BleFailureReason.AuthenticationFailed))
+        val install = watchDeviceConnection(this, registry, events, CAMERA)
+        registry.clearFailure(CAMERA)
+        registry.upsert(CAMERA)
+        registry.recordFailure(CAMERA, BleFailure(BleFailureReason.Timeout))
+        registry.updateIfPresent(CAMERA) { it.copy(phase = BleSessionPhase.Error) }
+
+        val outcomes = mutableListOf<DeviceConnectionOutcome>()
+        install { outcomes += it }.join()
+        assertEquals(listOf(DeviceConnectionOutcome.Failed(BleFailureReason.Timeout)), outcomes)
+    }
+
+    @Test
+    fun `a ready session settles the watcher even when no completion event arrives`() = runBlocking {
+        val registry = CameraSessionRegistry()
+        val events = MutableSharedFlow<OrchestratorEvent>()
+        val install = watchDeviceConnection(this, registry, events, CAMERA)
+        val outcomes = mutableListOf<DeviceConnectionOutcome>()
+        val job = install { outcomes += it }
+        // The shared event stream drops events while nobody collects: only the session state proves
+        // that this attempt became ready.
+        registry.upsert(CAMERA)
+        registry.updateIfPresent(CAMERA) { it.copy(phase = BleSessionPhase.Transmitting) }
+        job.join()
+
+        assertEquals(listOf(DeviceConnectionOutcome.Connected), outcomes)
     }
 
     @Test

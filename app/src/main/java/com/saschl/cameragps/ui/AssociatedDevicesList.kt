@@ -122,12 +122,12 @@ private fun DeviceInfoDialogHost(
     onConnectRequested: ((address: String) -> Unit)? = null,
 ) {
     val viewModel = rememberDeviceDetailViewModel(device, deviceManager)
-    LaunchedEffect(device.address) {
+    LaunchedEffect(viewModel, device.address) {
         viewModel.load(device.address, device.name)
         viewModel.refreshCameraSettings(device.address)
     }
     // Opening the host means "show the info dialog"; leaving every dialog closes the host.
-    var route by rememberSaveable(device.address) { mutableStateOf(DeviceDialogRoute.Info) }
+    var route by rememberSaveable(device.address, device.id) { mutableStateOf(DeviceDialogRoute.Info) }
     val resolvedName = viewModel.uiState.collectAsState().value.deviceName.ifEmpty { device.name }
     DeviceDialogs(
         route = route,

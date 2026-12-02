@@ -133,6 +133,16 @@ class DeviceConnectPairingTest {
     }
 
     @Test
+    fun doubleConnectTapKeepsTheSamePairingRequest() = runBlocking {
+        val screen = Screen(Page(CAMERA), bond = PairingBondState.Unbonded)
+        screen.gate.connectRequested(CAMERA)
+        val first = requireNotNull(screen.pending)
+        screen.gate.connectRequested(CAMERA)
+        assertEquals(first.owner, screen.pending?.owner)
+        assertTrue(screen.page.connects.isEmpty())
+    }
+
+    @Test
     fun bondLostRepairsSameAssociationBeforeConnect() = runBlocking {
         val screen = Screen(Page(CAMERA), bond = PairingBondState.Unbonded)
         screen.gate.connectRequested(CAMERA)

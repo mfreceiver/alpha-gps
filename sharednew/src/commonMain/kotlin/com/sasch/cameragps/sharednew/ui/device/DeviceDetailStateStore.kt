@@ -35,15 +35,17 @@ interface DeviceDetailDataSource {
 /** A stored camera name: [name] and whether it is the user's own ([isCustom]). */
 data class StoredDeviceName(val name: String, val isCustom: Boolean)
 
-enum class DeviceConnectionAction { Connect, Disconnect, Photo }
-
 interface DeviceDetailServiceActions {
-    /** Platforms with a connection coordinator commit and dispatch the action together. */
+    /** Hosts with a coordinator return an in-process receipt. Null keeps the host's default actions. */
     suspend fun requestConnection(
         deviceAddress: String,
         action: DeviceConnectionAction,
         associationId: Int?,
-    ): Boolean? = null
+        requestId: String,
+    ): DeviceConnectionReceipt? = null
+
+    /** Recheck the page's owner before exposing a terminal outcome or consuming photo readiness. */
+    fun isConnectionOwnerCurrent(deviceAddress: String, associationId: Int?): Boolean = true
 
     fun startAlwaysOn(deviceAddress: String)
     fun requestShutdown(deviceAddress: String)

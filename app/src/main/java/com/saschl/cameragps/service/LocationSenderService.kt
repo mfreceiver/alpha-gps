@@ -21,6 +21,7 @@ import com.sasch.cameragps.sharednew.bluetooth.session.CameraSessionOrchestrator
 import com.sasch.cameragps.sharednew.bluetooth.session.OrchestratorEvent
 import com.sasch.cameragps.sharednew.database.devices.CameraDevice
 import com.sasch.cameragps.sharednew.notification.TransmissionNotificationCoordinator
+import com.sasch.cameragps.sharednew.ui.device.DeviceConnectionOutcome
 import com.saschl.cameragps.AppServices
 import com.saschl.cameragps.notification.AndroidTransmissionNotificationPublisher
 import com.saschl.cameragps.notification.NotificationsHelper
@@ -31,6 +32,7 @@ import com.saschl.cameragps.service.coordinator.DeviceConnectionRequest
 import com.saschl.cameragps.service.coordinator.DeviceConnectionSource
 import com.saschl.cameragps.service.coordinator.ServiceConnectionRequests
 import com.saschl.cameragps.service.coordinator.ServiceShutdownCoordinator
+import com.saschl.cameragps.service.coordinator.watchDeviceConnection
 import com.saschl.cameragps.service.transport.AndroidBleTransport
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.map
@@ -91,6 +93,9 @@ class LocationSenderService : LifecycleService() {
             onExistingConnection = ::reuseDeviceConnection,
             connect = ::startDeviceConnection,
             stop = ::requestShutdown,
+            watch = { address ->
+                watchDeviceConnection(lifecycleScope, orchestrator.registry, orchestrator.events, address)
+            },
         )
     }
 
@@ -211,12 +216,20 @@ class LocationSenderService : LifecycleService() {
                     command is ServiceCommand.Disconnect)
             && !hasForegroundSession
         ) {
+            if (command is ServiceCommand.Disconnect) {
+                services.connectionRequests.finishDelivery(command.request, DeviceConnectionOutcome.Disconnected)
+            }
             Timber.i("Ignoring stop-related request because no foreground session is running")
             stopSelf(startId)
             return START_NOT_STICKY
         }
 
         if (!hasForegroundSession && !startForegroundSession()) {
+            if (command is ServiceCommand.Connect) {
+                services.connectionRequests.finishDelivery(
+                    command.request, DeviceConnectionOutcome.Failed(BleFailureReason.PermissionMissing),
+                )
+            }
             return START_NOT_STICKY
         }
 
@@ -257,6 +270,10 @@ class LocationSenderService : LifecycleService() {
                         )
                     }"
                 )
+            }
+        }.invokeOnCompletion { cause ->
+            if (cause != null) {
+                services.connectionRequests.finishDelivery(request, DeviceConnectionOutcome.Cancelled)
             }
         }
         return START_REDELIVER_INTENT
@@ -340,10 +357,13 @@ class LocationSenderService : LifecycleService() {
             is ServiceCommand.Disconnect -> {
                 if (request == null) return
                 val current = { serviceConnections.isCurrentDisconnect(command.address, startId) }
-                if (!services.connectionRequests.disconnectIfCurrent(request, current) { true }) return
+                if (!services.connectionRequests.disconnectIfCurrent(request, current) { true }) {
+                    services.connectionRequests.finishDelivery(request, DeviceConnectionOutcome.Cancelled)
+                    return
+                }
                 Timber.i("Manual disconnect of %s", command.address)
                 disconnectCoordinator.disconnect(command.address) {
-                    services.connectionRequests.disconnectIfCurrent(request, current) {
+                    services.connectionRequests.finishDisconnect(request, current) {
                         orchestrator.onManualDisconnect(command.address)
                         transport.disconnectDevice(command.address)
                     }

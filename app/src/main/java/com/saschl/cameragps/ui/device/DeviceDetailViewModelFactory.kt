@@ -122,7 +122,7 @@ internal class PresenceObservationTarget(
 }
 
 /**
- * The one [DeviceDetailViewModel] of a camera, keyed by its address in the current
+ * The one [DeviceDetailViewModel] of a camera, keyed by its association in the current
  * ViewModelStoreOwner: the device page and the device list's ⓘ dialog get the same instance (same
  * pending connect/disconnect state, same persisted intents), never a copy of the wiring.
  */
@@ -132,7 +132,7 @@ internal fun rememberDeviceDetailViewModel(
     deviceManager: CompanionDeviceManager,
 ): DeviceDetailViewModel {
     val context = LocalContext.current
-    return viewModel(key = device.address) {
+    return viewModel(key = "${device.address.uppercase()}/${device.id}") {
         val services = AppServices.from(context)
         val orchestrator = services.orchestrator
         val presence = PresenceObservationTarget(
@@ -153,6 +153,9 @@ internal fun rememberDeviceDetailViewModel(
             serviceActions = AndroidDeviceDetailServiceActions(
                 context.applicationContext,
                 requests = services.connectionRequests,
+                bluetoothReady = {
+                    services.transport.isConnected(it) && orchestrator.registry.get(it)?.isLocationReady == true
+                },
                 observePresence = { request, enabled ->
                     presence.set(request.address, enabled, request.associationId)
                 },

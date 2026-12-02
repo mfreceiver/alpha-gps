@@ -20,6 +20,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.structuralEqualityPolicy
@@ -92,11 +93,12 @@ fun DeviceDetailContent(
     onConnectRequested: (() -> Unit)? = null,
     connectionAssociationId: Int? = null,
     bond: DeviceBondSnapshot? = null,
+    keepPhotoWaitOnDispose: () -> Boolean = { false },
 ) {
     val session by remember(deviceId, viewModel) { viewModel.observeSession(deviceId) }
         .collectAsState(viewModel.sessions.value[deviceId.uppercase()])
     val status = deviceConnectionStatus(session)
-    val pending by viewModel.pending.collectAsState()
+    val connection by viewModel.connection.collectAsState()
     val photoTransfer by viewModel.photoTransfer.collectAsState()
     val live by remember(deviceId, viewModel) { viewModel.liveStatus(deviceId) }.collectAsState(initial = null)
     val phoneFix by viewModel.phoneLocation.collectAsState(initial = null)
@@ -120,7 +122,7 @@ fun DeviceDetailContent(
         onStopOrDispose { release() }
     }
 
-    LaunchedEffect(deviceId, deviceName) {
+    LaunchedEffect(viewModel, deviceId, deviceName) {
         viewModel.load(deviceId, deviceName, onDeviceReEnabled)
     }
 
@@ -149,14 +151,24 @@ fun DeviceDetailContent(
         }
     }
 
-    // Leaving the page drops a pending "connect, then open" (Bluetooth itself stays as it is).
-    DisposableEffect(deviceId) {
-        onDispose { viewModel.abandonPhotoTransfer() }
+    val openPhotos by rememberUpdatedState(onWifiRemote)
+    val retainPhotoWait by rememberUpdatedState(keepPhotoWaitOnDispose)
+    DisposableEffect(deviceId, viewModel) {
+        onDispose { if (!retainPhotoWait()) viewModel.abandonPhotoTransfer() }
+    }
+    LaunchedEffect(lifecycle, viewModel, deviceId) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            viewModel.photoReady.collect { event ->
+                val open = openPhotos
+                if (event != null && open != null && viewModel.consumePhotoTransferReady(event)) open()
+            }
+        }
     }
 
     val presentation = devicePagePresentation(
         session = session,
-        pending = pending,
+        pending = connection.pending,
+        requestFailure = connection.failure,
         live = live,
         phoneFix = phoneFix,
         nowMillis = now,
@@ -184,9 +196,9 @@ fun DeviceDetailContent(
                 DeviceTaskEntries(
                     photoTransfer = photoTransfer,
                     bluetoothReady = status == DeviceConnectionStatus.Connected,
-                    disconnecting = pending == PendingConnection.Disconnecting,
+                    disconnecting = connection.pending == PendingConnection.Disconnecting,
                     photoRole = presentation.photoRole,
-                    onPhotoTransfer = onWifiRemote?.let { open -> { viewModel.requestPhotoTransfer(deviceId, connectionAssociationId, open) } },
+                    onPhotoTransfer = onWifiRemote?.let { { viewModel.requestPhotoTransfer(deviceId, connectionAssociationId) } },
                     onRemoteControl = onRemoteControl,
                 )
             },
