@@ -4,7 +4,7 @@
 > v3 不移入 `history/`——其余页面（设备清单、Ⓘ、日期列表、预览、遥控、设置、日志、帮助）继续以
 > [`ui-v3/ui-design-v3.pdf`](../ui-v3/ui-design-v3.pdf) 及其第 35 页为准。设备页与代码不一致时，以本文件和代码为准。
 >
-> 实现基线：v0.9.0（合并提交 `785a65f`、`b2259a8`）。v4 没有单独的 PDF 与 mockup：过程稿、竞品评估与生成图不入库。
+> 实现基线：v0.9.0（合并提交 `785a65f`、`b2259a8`；评审修复 `5f888ed`、素材定稿 `19b5c3b`）。v4 没有单独的 PDF 与 mockup：过程稿、竞品评估与生成图不入库。
 
 ## 1. 为什么改
 
@@ -110,6 +110,7 @@ v3 假定根层把页面内容录进玻璃。机身是大面积图片，不能�
 ## 9. 测试
 
 - `sharednew/src/commonTest/.../ui/device/`：`DeviceStatusCardLogicTest.kt`、`DevicePageTest.kt`、`DeviceIndicatorsTest.kt`——状态优先级、回执、恢复动作、指标。
+- `sharednew/src/commonTest/.../ui/device/DeviceHeroMetricsTest.kt`：双栏与整页滚动的阈值（含边界值）。
 - `sharednew/src/androidHostTest/.../ui/device/DeviceHeroComposeTest.kt`：各状态的版面与机身可见性、横屏与近方形、超大字号。设置环境变量 `ALPHAGPS_HERO_SCREENSHOTS=1` 时把截图写到 `/tmp/opencode/ui-track/`，仅供人工评图。
 - 样式守卫：`./scripts/ui_style_guard.sh`。
 
