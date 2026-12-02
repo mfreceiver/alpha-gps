@@ -1,5 +1,7 @@
 package com.sasch.cameragps.sharednew.ui.components.motion
 
+import com.sasch.cameragps.sharednew.ui.theme.BackdropMotion
+
 import kotlin.test.Test
 import kotlin.math.ceil
 import kotlin.math.roundToLong
@@ -44,7 +46,7 @@ class BackdropClockTest {
             // Frames land on the panel grid, so a step may be a nanosecond under the nominal interval.
             val minimumInterval = 1_000_000_000L / limit
             assertTrue(rig.frames.zipWithNext().all { (first, second) -> second - first >= minimumInterval })
-            assertEquals((rig.frames.last() - rig.frames.first()) / 48e9, rig.clock.phase.value, 1e-12)
+            assertEquals((rig.frames.last() - rig.frames.first()) / (BackdropMotion.PeriodSeconds * 1e9), rig.clock.phase.value, 1e-12)
             loop.cancel()
             runCurrent()
         }
@@ -83,7 +85,7 @@ class BackdropClockTest {
         rig.advance(70)
         // The first frame after a restart only re-anchors; the next one advances by its measured time.
         assertEquals(4, rig.frames.size)
-        assertEquals(held + (rig.frames[3] - rig.frames[2]) / 48e9, rig.clock.phase.value, 1e-12)
+        assertEquals(held + (rig.frames[3] - rig.frames[2]) / (BackdropMotion.PeriodSeconds * 1e9), rig.clock.phase.value, 1e-12)
     }
 
     @Test
@@ -110,7 +112,7 @@ class BackdropClockTest {
         assertFalse(rig.clock.playback.value.locked)
         rig.start()
         rig.advance(50)
-        assertEquals(held + 0.05 / 48, rig.clock.phase.value, 1e-12)
+        assertEquals(held + 0.05 / BackdropMotion.PeriodSeconds, rig.clock.phase.value, 1e-12)
     }
 
     @Test
@@ -139,7 +141,7 @@ class BackdropClockTest {
             assertTrue(rig.clock.playback.value.running)
             rig.start()
             rig.advance(50)
-            assertEquals(held + 0.05 / 48, rig.clock.phase.value, 1e-12)
+            assertEquals(held + 0.05 / BackdropMotion.PeriodSeconds, rig.clock.phase.value, 1e-12)
         }
     }
 
@@ -167,7 +169,7 @@ class BackdropClockTest {
         rig.clock.allow("animator_scale", true)
         rig.start()
         rig.advance(50)
-        assertEquals(slowed + 0.05 / 48, rig.clock.phase.value, 1e-12)
+        assertEquals(slowed + 0.05 / BackdropMotion.PeriodSeconds, rig.clock.phase.value, 1e-12)
     }
 
     @Test
@@ -231,17 +233,17 @@ class BackdropClockTest {
         rig.start()
         rig.advance(1_000)
 
-        assertEquals(1_000.0 / 48_000.0, rig.clock.phase.value, 1e-12)
+        assertEquals(1_000.0 / (BackdropMotion.PeriodSeconds * 1_000.0), rig.clock.phase.value, 1e-12)
     }
 
     @Test
-    fun phaseWrapsEveryFortyEightActiveSeconds() = runTest {
+    fun phaseWrapsAfterOnePeriodOfActiveSeconds() = runTest {
         val rig = Rig(this)
         rig.enable()
         rig.start()
-        rig.advance(49_000)
+        rig.advance(BackdropMotion.PeriodSeconds * 1_000L + 1_000)
 
-        assertEquals(1.0 / 48.0, rig.clock.phase.value, 1e-12)
+        assertEquals(1.0 / BackdropMotion.PeriodSeconds, rig.clock.phase.value, 1e-12)
     }
 
     @Test

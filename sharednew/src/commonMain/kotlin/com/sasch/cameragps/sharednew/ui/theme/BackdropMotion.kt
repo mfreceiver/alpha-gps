@@ -20,7 +20,12 @@ class RibbonMotion(
 class OrbOrbit(val ax: Double, val ay: Double, val startTurns: Double)
 
 internal object BackdropMotion {
-    const val PeriodSeconds = 48
+    /**
+     * One closed loop of the backdrop in seconds; phase 0 and phase 1 are the static master. The clock in
+     * `BackdropClock` derives its period from this value. 48 s until v0.12.0; 32 s since the owner asked for a
+     * 50 % faster playback.
+     */
+    const val PeriodSeconds = 32
     const val WaveTurns = 3
     const val OrbTurns = 3
     const val BreathTurns = 2

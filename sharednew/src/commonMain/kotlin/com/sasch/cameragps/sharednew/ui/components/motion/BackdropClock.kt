@@ -5,6 +5,7 @@ import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.withFrameNanos
+import com.sasch.cameragps.sharednew.ui.theme.BackdropMotion
 import kotlin.time.Duration.Companion.nanoseconds
 import kotlin.time.TimeSource
 import kotlinx.coroutines.Job
@@ -187,7 +188,7 @@ class BackdropClock(
     companion object {
         internal const val AnimatorScalePermission = "animator_scale"
         private const val NanosPerSecond = 1_000_000_000L
-        private const val PeriodNanos = 48_000_000_000.0
+        private const val PeriodNanos = BackdropMotion.PeriodSeconds * NanosPerSecond.toDouble()
         /** Early-wake margin as a fraction of the frame interval (5 %): at most that much over the cap. */
         private const val SlackDivisor = 20
 

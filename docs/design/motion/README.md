@@ -64,7 +64,7 @@
 
 ### 7.1 画面
 
-静态母版（v5）的三条彩带与四团光按一个 **48 s 的闭环**运动：中心线行波（16 s 一圈，肩线向右、回带向左、中带向右）、带宽呼吸（24 s）、中心线弯曲 / 渐变轴漂移 / 色标轮转（48 s，青 → 蓝绿 → 紫 → 珊瑚 → 洋红 → 紫）、光心小椭圆漂移（16 s）。相位 0 与静态母版逐像素相同，相位 1 回到 0；暂停时冻结在当前相位。精确参数在 `ui/theme/BackdropMotion.kt`（`RibbonMotion` / `OrbOrbit` / `BackdropMotion`）与 `ui/components/glass/BackdropGeometry.kt`；绘制与对比度采样 `backdropColorAt(..., phase)` 共用同一套几何。任意相位每点与实底的对比 < 1.5:1、峰值 > 1.1:1（`PaletteContrastTest` 多相位校验）。
+静态母版（v5）的三条彩带与四团光按一个 **32 s 的闭环**运动（`BackdropMotion.PeriodSeconds`；v0.12.0 及之前是 48 s，之后按所有者要求提速 50 %，几何不变）：中心线行波（约 10.7 s 一圈，肩线向右、回带向左、中带向右）、带宽呼吸（16 s）、中心线弯曲 / 渐变轴漂移 / 色标轮转（32 s，青 → 蓝绿 → 紫 → 珊瑚 → 洋红 → 紫）、光心小椭圆漂移（约 10.7 s）。相位 0 与静态母版逐像素相同，相位 1 回到 0；暂停时冻结在当前相位。精确参数在 `ui/theme/BackdropMotion.kt`（`RibbonMotion` / `OrbOrbit` / `BackdropMotion`）与 `ui/components/glass/BackdropGeometry.kt`；绘制与对比度采样 `backdropColorAt(..., phase)` 共用同一套几何。任意相位每点与实底的对比 < 1.5:1、峰值 > 1.1:1（`PaletteContrastTest` 多相位校验）。
 
 ### 7.2 时钟与闸门
 
