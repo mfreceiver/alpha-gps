@@ -84,13 +84,14 @@ class GlassOverlayHost internal constructor() {
         returnFocus: OverlayFocusHandle?,
         locals: CompositionLocalContext,
         content: @Composable (GlassOverlayEntry) -> Unit,
+        shellFill: Color? = null,
     ): GlassOverlayEntry {
         val retired = entries.lastOrNull { it.key == key && it.phase == OverlayPhase.Exiting }
         val entry = retired ?: GlassOverlayEntry(
             content, locals, modal, returnFocus, key, tall, animate, scrim,
         ).also(::register)
         entry.lease = lease
-        entry.update(content, locals, scrim, returnFocus)
+        entry.update(content, locals, scrim, returnFocus, shellFill)
         if (retired != null) {
             entry.phase = OverlayPhase.Showing
             entry.motion.open()
@@ -128,6 +129,7 @@ class GlassOverlayHost internal constructor() {
         entry.locals = null
         entry.panelFocus = null
         entry.shell = null
+        entry.shellFill = null
     }
 
     internal fun acceptsInput(entry: GlassOverlayEntry): Boolean =
@@ -213,6 +215,7 @@ internal class GlassOverlayEntry(
 
     /** Last measured shell in root coordinates, without the draw-layer translation. */
     var shell: OverlayShell? = null
+    var shellFill: Color? = null
     var layerOrigin = IntOffset.Zero
     val height: Int get() = shell?.bounds?.height ?: 0
 
@@ -227,11 +230,13 @@ internal class GlassOverlayEntry(
         locals: CompositionLocalContext,
         scrim: Color,
         returnFocus: OverlayFocusHandle?,
+        shellFill: Color? = null,
     ) {
         this.content = content
         this.locals = locals
         this.scrim = scrim
         this.returnFocus = returnFocus
+        this.shellFill = shellFill
     }
 }
 
@@ -254,6 +259,7 @@ internal fun GlassOverlay(
     tall: Boolean = false,
     scrim: Color = Color.Transparent,
     replacementKey: Any? = null,
+    shellFill: Color? = null,
     content: @Composable (GlassOverlayEntry) -> Unit,
 ) {
     val overlayKey = replacementKey ?: OverlayKey(currentCompositeKeyHashCode, modal, tall)
@@ -261,14 +267,14 @@ internal fun GlassOverlay(
     val animate = LocalMotionPolicy.current.animate
     val lease = remember(host, overlayKey) { Any() }
     DisposableEffect(host, lease) {
-        val entry = host.show(overlayKey, lease, modal, tall, animate, scrim, returnFocus, locals, content)
+        val entry = host.show(overlayKey, lease, modal, tall, animate, scrim, returnFocus, locals, content, shellFill)
         onDispose {
             if (entry.lease === lease) host.beginClose(entry)
         }
     }
     SideEffect {
         host.entries.firstOrNull { it.lease === lease && it.phase == OverlayPhase.Showing }
-            ?.update(content, locals, scrim, returnFocus)
+            ?.update(content, locals, scrim, returnFocus, shellFill)
     }
 }
 
@@ -385,15 +391,23 @@ private fun OverlayLayer(host: GlassOverlayHost, entry: GlassOverlayEntry) {
 private fun ExitingOverlayShell(host: GlassOverlayHost, entry: GlassOverlayEntry) {
     val shell = entry.shell ?: return
     val panel = entry.panelFocus
+    val shellFill = entry.shellFill
     Layout(
         modifier = Modifier.fillMaxSize(),
         content = {
-            Box(
+            val surface = if (shellFill != null) {
+                Modifier.graphicsLayer {
+                    translationY = (1f - entry.motion.progress) * shell.shift
+                }.background(shellFill, shell.shape)
+            } else {
                 Modifier.graphicsLayer {
                     val progress = entry.motion.progress
                     alpha = progress
                     translationY = (1f - progress) * shell.shift
                 }.glass(GlassLevel.Modal, shell.shape)
+            }
+            Box(
+                surface
                     .modalPanelFocus(panel)
                     .semantics {
                         isTraversalGroup = true

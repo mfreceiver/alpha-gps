@@ -15,21 +15,18 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -37,23 +34,27 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.util.lerp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
-import androidx.navigationevent.NavigationEventInfo
-import androidx.navigationevent.compose.NavigationBackHandler
-import androidx.navigationevent.compose.rememberNavigationEventState
 import cameragps.sharednew.generated.resources.remote_wifi_playback_hint
 import cameragps.sharednew.generated.resources.Res
 import cameragps.sharednew.generated.resources.baseline_view_list_24
@@ -130,16 +131,24 @@ import com.sasch.cameragps.sharednew.remote.wifi.PropertyProbeStatus
 import com.sasch.cameragps.sharednew.remote.wifi.PropertyWriteStatus
 import com.sasch.cameragps.sharednew.remote.wifi.WifiCaptureStatus
 import com.sasch.cameragps.sharednew.remote.wifi.WifiRemoteState
+import com.sasch.cameragps.sharednew.ui.components.ScrollbarLazyColumn
 import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleButton
 import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleRole
 import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleSize
+import com.sasch.cameragps.sharednew.ui.components.glass.GlassAnchorState
+import com.sasch.cameragps.sharednew.ui.components.glass.GlassBottomSheet
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassIconButton
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassProgressCircle
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassProgressSize
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassSurface
 import com.sasch.cameragps.sharednew.ui.components.glass.InfoTag
 import com.sasch.cameragps.sharednew.ui.components.glass.InfoTagStyle
+import com.sasch.cameragps.sharednew.ui.components.glass.LocalGlassOverlayEntry
+import com.sasch.cameragps.sharednew.ui.components.glass.LocalGlassOverlayHost
 import com.sasch.cameragps.sharednew.ui.components.motion.BackdropPause
+import com.sasch.cameragps.sharednew.ui.components.motion.MotionEnter
+import com.sasch.cameragps.sharednew.ui.components.motion.motionReplacement
+import com.sasch.cameragps.sharednew.ui.components.motion.rememberCompositionSettled
 import com.sasch.cameragps.sharednew.ui.theme.AlphaDimens
 import com.sasch.cameragps.sharednew.ui.theme.AlphaShapes
 import com.sasch.cameragps.sharednew.ui.theme.AlphaTheme
@@ -261,6 +270,7 @@ internal fun RemoteTopReadOnlyStrip(
     onOpenMore: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val settled = rememberCompositionSettled()
     val values = buildList {
         propertiesState.byKey(CameraShootingPropertyKey.ExposureProgram)?.let {
             add(localizedPropertyValue(it.key, it.rawValue, it.displayValue, compact = true))
@@ -276,28 +286,30 @@ internal fun RemoteTopReadOnlyStrip(
         }
     }
     if (values.isEmpty()) return
-    GlassSurface(
-        modifier = modifier.fillMaxWidth(),
-        level = GlassLevel.Viewer,
-        shape = AlphaShapes.capsule,
-        onClick = onOpenMore,
-        onClickLabel = stringResource(Res.string.remote_params_title),
-        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp),
-    ) {
-        Row(
+    MotionEnter(settled, modifier) {
+        GlassSurface(
             modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
+            level = GlassLevel.Viewer,
+            shape = AlphaShapes.capsule,
+            onClick = onOpenMore,
+            onClickLabel = stringResource(Res.string.remote_params_title),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp),
         ) {
-            for (value in values) {
-                Text(
-                    text = value,
-                    style = AlphaType.Caption,
-                    color = AlphaTheme.colors.onPhoto,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.weight(1f),
-                )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                for (value in values) {
+                    Text(
+                        text = value,
+                        style = AlphaType.Caption,
+                        color = AlphaTheme.colors.onPhoto,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
             }
         }
     }
@@ -379,6 +391,7 @@ private fun ExposureCellContent(
     writing: Boolean,
 ) {
     val colors = AlphaTheme.colors
+    val valueHeight = with(LocalDensity.current) { AlphaType.Label.lineHeight.toDp() }
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
@@ -390,17 +403,24 @@ private fun ExposureCellContent(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-        if (writing) {
-            GlassProgressCircle(onPhoto = true, size = GlassProgressSize.Small)
-        } else {
-            Text(
-                text = value,
-                style = AlphaType.Label,
-                color = if (active || writable) colors.onPhoto else colors.onPhotoMuted,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Center,
-            )
+        Box(
+            Modifier.heightIn(min = maxOf(valueHeight, GlassProgressSize.Small.diameter)),
+            contentAlignment = Alignment.Center,
+        ) {
+            val replacement = Modifier.motionReplacement(if (writing) null else value)
+            if (writing) {
+                GlassProgressCircle(modifier = replacement, onPhoto = true, size = GlassProgressSize.Small)
+            } else {
+                Text(
+                    text = value,
+                    style = AlphaType.Label,
+                    color = if (active || writable) colors.onPhoto else colors.onPhotoMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
+                    modifier = replacement,
+                )
+            }
         }
     }
 }
@@ -421,7 +441,7 @@ internal fun RemoteHorizontalDialDeck(
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    androidx.compose.runtime.key(property.key) {
+    key(property.key) {
         val colors = AlphaTheme.colors
         val haptics = LocalHapticFeedback.current
         val scope = rememberCoroutineScope()
@@ -486,6 +506,7 @@ internal fun RemoteHorizontalDialDeck(
             CameraShootingPropertyKey.WhiteBalance -> 0x0002L.takeIf { raw -> property.options.any { it.rawValue == raw } }
             else -> null
         }
+        val settled = rememberCompositionSettled()
         val centeredOption = property.options.getOrNull(centeredIndex)
         val liveReadout = centeredOption?.let {
             localizedPropertyValue(property.key, it.rawValue, it.label, compact = true)
@@ -520,41 +541,51 @@ internal fun RemoteHorizontalDialDeck(
                             PropertyWriteStatus.Failed -> stringResource(Res.string.remote_params_write_failed)
                             else -> null
                         }
-                        if (statusText != null) {
-                            val statusColor = when (propertiesState.writeStatus) {
-                                PropertyWriteStatus.Applied -> colors.onPhotoSecondary
-                                PropertyWriteStatus.Rejected, PropertyWriteStatus.Unsupported -> colors.onPhotoWarning
-                                else -> colors.onPhotoDanger
+                        val statusColor = when (propertiesState.writeStatus) {
+                            PropertyWriteStatus.Applied -> colors.onPhotoSecondary
+                            PropertyWriteStatus.Rejected, PropertyWriteStatus.Unsupported -> colors.onPhotoWarning
+                            else -> colors.onPhotoDanger
+                        }
+                        val statusHeight = with(LocalDensity.current) { AlphaType.Tag.lineHeight.toDp() }
+                        val replacement = Modifier.motionReplacement(statusText?.let { propertiesState.writeStatus })
+                        Box(Modifier.heightIn(min = statusHeight)) {
+                            if (statusText != null) {
+                                Text(
+                                    text = statusText,
+                                    style = AlphaType.Tag,
+                                    color = statusColor,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = replacement.semantics { liveRegion = LiveRegionMode.Polite },
+                                )
                             }
-                            Text(
-                                text = statusText,
-                                style = AlphaType.Tag,
-                                color = statusColor,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                            )
                         }
                     }
-                    if (quickResetRaw != null && property.rawValue != quickResetRaw) {
+                    if (quickResetRaw != null) {
                         val quickLabel = localizedPropertyValue(
                             property.key,
                             quickResetRaw,
                             property.options.first { it.rawValue == quickResetRaw }.label,
                             compact = true,
                         )
-                        CapsuleButton(
-                            text = quickLabel,
-                            onClick = {
-                                userDragged = false
-                                onSetProperty(property.key, quickResetRaw)
-                            },
-                            role = CapsuleRole.Tonal,
-                            size = CapsuleSize.Small,
-                            glass = true,
-                            glassLevel = GlassLevel.Viewer,
-                            enabled = !busy,
-                        )
+                        val labelWidth = rememberTextMeasurer().measure(quickLabel, AlphaType.Label, maxLines = 1).size.width
+                        val slotWidth = with(LocalDensity.current) { labelWidth.toDp() } + CapsuleSize.Small.horizontalPadding * 2
+                        Box(Modifier.width(slotWidth.coerceAtLeast(AlphaDimens.minTouchTarget))) {
+                            if (property.rawValue != quickResetRaw) MotionEnter(settled) {
+                                CapsuleButton(
+                                    text = quickLabel,
+                                    onClick = {
+                                        userDragged = false
+                                        onSetProperty(property.key, quickResetRaw)
+                                    },
+                                    role = CapsuleRole.Tonal,
+                                    size = CapsuleSize.Small,
+                                    glass = true,
+                                    glassLevel = GlassLevel.Viewer,
+                                    enabled = !busy,
+                                )
+                            }
+                        }
                     }
                     CapsuleButton(
                         text = stringResource(Res.string.remote_params_done),
@@ -591,19 +622,28 @@ internal fun RemoteHorizontalDialDeck(
                     ) {
                         itemsIndexed(property.options, key = { _, item -> item.rawValue }) { index, option ->
                             val isCentered = index == centeredIndex
-                            val distance = abs(index - centeredIndex)
-                            val itemAlpha = when (distance) {
-                                0 -> 1f
-                                1 -> 0.82f
-                                2 -> 0.52f
-                                else -> 0.28f
+                            val distance = remember(listState, index) {
+                                derivedStateOf {
+                                    val info = listState.layoutInfo
+                                    val item = info.visibleItemsInfo.firstOrNull { it.index == index }
+                                    val center = (info.viewportStartOffset + info.viewportEndOffset) / 2f
+                                    if (item == null || item.size == 0) 3f
+                                    else abs(item.offset + item.size / 2f - center) / item.size
+                                }
                             }
                             val text = localizedPropertyValue(property.key, option.rawValue, option.label, compact = true)
                             Column(
                                 modifier = Modifier
                                     .width(itemWidth)
                                     .fillMaxSize()
-                                    .graphicsLayer { alpha = itemAlpha }
+                                    .graphicsLayer {
+                                        val stops = distance.value
+                                        alpha = when {
+                                            stops < 1f -> lerp(1f, 0.82f, stops)
+                                            stops < 2f -> lerp(0.82f, 0.52f, stops - 1f)
+                                            else -> lerp(0.52f, 0.28f, (stops - 2f).coerceAtMost(1f))
+                                        }
+                                    }
                                     .clickable(enabled = !busy, role = Role.Button) {
                                         userDragged = false
                                         scope.launch { listState.animateScrollToItem(index) }
@@ -632,9 +672,18 @@ internal fun RemoteHorizontalDialDeck(
                                     )
                                     Box(
                                         Modifier
-                                            .width(if (isCentered) 2.dp else 1.5.dp)
-                                            .height(if (isCentered) 16.dp else 12.dp)
-                                            .background(if (isCentered) colors.onPhoto else colors.onPhotoSecondary),
+                                            .width(2.dp)
+                                            .height(16.dp)
+                                            .drawBehind {
+                                                val stops = distance.value
+                                                val emphasis = 1f - stops.coerceAtMost(1f)
+                                                val width = lerp(1.5f, 2f, emphasis).dp.toPx()
+                                                drawRect(
+                                                    color = if (stops < 0.5f) colors.onPhoto else colors.onPhotoSecondary,
+                                                    topLeft = Offset((size.width - width) / 2f, 0f),
+                                                    size = Size(width, lerp(12f, 16f, emphasis).dp.toPx()),
+                                                )
+                                            },
                                     )
                                     Box(
                                         Modifier
@@ -683,10 +732,7 @@ internal fun RemoteHorizontalDialDeck(
     }
 }
 
-/**
- * Liquid-glass modal bottom drawer for low-frequency & read-only settings (Mode, Focus Mode,
- * Metering, Flash, Drive) plus Refresh & Diagnostic Probe. Every block and option uses glass capsules.
- */
+/** Hosted viewer sheet for low-frequency and read-only camera settings. */
 @Composable
 internal fun RemoteMoreSettingsDrawer(
     visible: Boolean,
@@ -695,76 +741,68 @@ internal fun RemoteMoreSettingsDrawer(
     onRefresh: () -> Unit,
     onProbe: (() -> Unit)?,
     onDismiss: () -> Unit,
+    anchor: GlassAnchorState? = null,
 ) {
     if (!visible) return
     BackdropPause("more_settings")
-    NavigationBackHandler(
-        state = rememberNavigationEventState(NavigationEventInfo.None),
-        isBackEnabled = true,
-        onBackCompleted = onDismiss,
-    )
-    val colors = AlphaTheme.colors
-    val secondary = state.cameraProperties.properties.filter { !it.key.primaryBar }
-    val busy = state.cameraProperties.writingKey != null || state.cameraProperties.loading
+    val title = stringResource(Res.string.remote_params_title)
+    GlassBottomSheet(
+        visible = visible,
+        onDismissRequest = onDismiss,
+        modifier = Modifier.widthIn(max = 560.dp),
+        title = title,
+        opaque = true,
+        anchor = anchor,
+    ) {
+        val host = checkNotNull(LocalGlassOverlayHost.current)
+        val entry = checkNotNull(LocalGlassOverlayEntry.current)
+        val close = host.guardAction(entry, onDismiss)
+        val colors = AlphaTheme.colors
+        val secondary = state.cameraProperties.properties.filter { !it.key.primaryBar }
+        val busy = state.cameraProperties.writingKey != null || state.cameraProperties.loading
 
-    Box(Modifier.fillMaxSize()) {
-        Box(
-            Modifier
-                .fillMaxSize()
-                .background(colors.viewerBackground.copy(alpha = 0.56f))
-                .clickable(onClick = onDismiss),
-        )
-        GlassSurface(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .widthIn(max = 560.dp),
-            level = GlassLevel.Modal,
-            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-            contentPadding = PaddingValues(horizontal = AlphaDimens.screenMargin, vertical = 14.dp),
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Column(
-                modifier = Modifier.fillMaxWidth().navigationBarsPadding(),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = stringResource(Res.string.remote_params_title),
-                        style = AlphaType.Heading,
-                        color = colors.onPhoto,
-                        modifier = Modifier.weight(1f),
-                    )
-                    CapsuleButton(
-                        text = stringResource(Res.string.remote_params_refresh),
-                        onClick = onRefresh,
-                        role = CapsuleRole.Tonal,
-                        size = CapsuleSize.Small,
-                        glass = true,
-                        glassLevel = GlassLevel.Viewer,
-                        icon = painterResource(Res.drawable.refresh_24px),
-                        enabled = !busy,
-                        loading = state.cameraProperties.loading,
-                    )
-                    GlassIconButton(
-                        icon = painterResource(Res.drawable.close_24px),
-                        contentDescription = stringResource(Res.string.m0_dialog_close),
-                        onClick = onDismiss,
-                        container = GlassLevel.Viewer,
-                    )
-                }
+            Text(
+                text = title,
+                style = AlphaType.Heading,
+                color = colors.onPhoto,
+                modifier = Modifier.weight(1f),
+            )
+            CapsuleButton(
+                text = stringResource(Res.string.remote_params_refresh),
+                onClick = onRefresh,
+                role = CapsuleRole.Tonal,
+                size = CapsuleSize.Small,
+                glass = true,
+                glassLevel = GlassLevel.Viewer,
+                icon = painterResource(Res.drawable.refresh_24px),
+                enabled = !busy,
+                loading = state.cameraProperties.loading,
+            )
+            GlassIconButton(
+                icon = painterResource(Res.drawable.close_24px),
+                contentDescription = stringResource(Res.string.m0_dialog_close),
+                onClick = close,
+                container = GlassLevel.Viewer,
+            )
+        }
 
+        ScrollbarLazyColumn(
+            modifier = Modifier.fillMaxWidth().padding(top = 12.dp).heightIn(max = 440.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            item {
+                Text(stringResource(Res.string.remote_wifi_playback_hint), style = AlphaType.Body, color = colors.onPhotoSecondary)
+            }
+            item {
                 Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 440.dp)
-                        .verticalScroll(rememberScrollState()),
+                    Modifier.fillMaxWidth().motionReplacement(secondary.isEmpty()),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Text(stringResource(Res.string.remote_wifi_playback_hint), style = AlphaType.Body, color = colors.onPhotoSecondary)
                     if (secondary.isEmpty()) {
                         Text(
                             text = stringResource(Res.string.remote_params_empty),
@@ -773,39 +811,43 @@ internal fun RemoteMoreSettingsDrawer(
                         )
                     } else {
                         for (prop in secondary) {
-                            LowFreqPropertyBlock(
-                                property = prop,
-                                busy = busy,
-                                writingThis = state.cameraProperties.writingKey == prop.key,
-                                onPickOption = { raw -> onSetProperty(prop.key, raw) },
-                            )
+                            key(prop.key) {
+                                LowFreqPropertyBlock(
+                                    property = prop,
+                                    busy = busy,
+                                    writingThis = state.cameraProperties.writingKey == prop.key,
+                                    onPickOption = { raw -> onSetProperty(prop.key, raw) },
+                                )
+                            }
                         }
                     }
+                }
+            }
 
-                    if (onProbe != null) {
-                        val probeText = when (state.propertyProbe) {
-                            PropertyProbeStatus.Idle -> stringResource(Res.string.remote_probe)
-                            PropertyProbeStatus.Reading -> stringResource(Res.string.remote_probe_reading)
-                            PropertyProbeStatus.Recorded -> stringResource(Res.string.remote_probe_recorded, state.probeAttempt)
-                            PropertyProbeStatus.Unsupported -> stringResource(Res.string.remote_probe_unsupported)
-                            PropertyProbeStatus.Failed -> stringResource(Res.string.remote_probe_failed)
-                        }
-                        CapsuleButton(
-                            text = probeText,
-                            onClick = onProbe,
-                            role = CapsuleRole.Tonal,
-                            size = CapsuleSize.Regular,
-                            glass = true,
-                            glassLevel = GlassLevel.Viewer,
-                            icon = painterResource(Res.drawable.baseline_view_list_24),
-                            enabled = state.isControlReady && !state.photoBrowser.open &&
-                                state.capture != WifiCaptureStatus.Shooting &&
-                                state.propertyProbe != PropertyProbeStatus.Reading,
-                            loading = state.propertyProbe == PropertyProbeStatus.Reading,
-                            modifier = Modifier.fillMaxWidth(),
-                            maxLines = 2,
-                        )
+            if (onProbe != null) {
+                item {
+                    val probeText = when (state.propertyProbe) {
+                        PropertyProbeStatus.Idle -> stringResource(Res.string.remote_probe)
+                        PropertyProbeStatus.Reading -> stringResource(Res.string.remote_probe_reading)
+                        PropertyProbeStatus.Recorded -> stringResource(Res.string.remote_probe_recorded, state.probeAttempt)
+                        PropertyProbeStatus.Unsupported -> stringResource(Res.string.remote_probe_unsupported)
+                        PropertyProbeStatus.Failed -> stringResource(Res.string.remote_probe_failed)
                     }
+                    CapsuleButton(
+                        text = probeText,
+                        onClick = onProbe,
+                        role = CapsuleRole.Tonal,
+                        size = CapsuleSize.Regular,
+                        glass = true,
+                        glassLevel = GlassLevel.Viewer,
+                        icon = painterResource(Res.drawable.baseline_view_list_24),
+                        enabled = state.isControlReady && !state.photoBrowser.open &&
+                            state.capture != WifiCaptureStatus.Shooting &&
+                            state.propertyProbe != PropertyProbeStatus.Reading,
+                        loading = state.propertyProbe == PropertyProbeStatus.Reading,
+                        modifier = Modifier.fillMaxWidth(),
+                        maxLines = 2,
+                    )
                 }
             }
         }
@@ -858,6 +900,7 @@ private fun LowFreqPropertyBlock(
                     text = currentText,
                     style = AlphaType.Label,
                     color = if (property.writable) colors.onPhoto else colors.onPhotoSecondary,
+                    modifier = Modifier.motionReplacement(property.rawValue),
                 )
             }
             if (property.writable && property.options.isNotEmpty()) {
@@ -874,7 +917,8 @@ private fun LowFreqPropertyBlock(
                                 GlassSurface(
                                     modifier = Modifier
                                         .weight(1f)
-                                        .heightIn(min = 40.dp),
+                                        .heightIn(min = 40.dp)
+                                        .semantics { this.selected = selected },
                                     level = GlassLevel.Viewer,
                                     shape = AlphaShapes.capsule,
                                     tint = if (selected) accentTint else neutralTint,
@@ -887,6 +931,7 @@ private fun LowFreqPropertyBlock(
                                         text = optionText,
                                         style = if (selected) AlphaType.Label else AlphaType.Caption,
                                         color = if (selected) colors.onPhoto else colors.onPhotoSecondary,
+                                        modifier = Modifier.motionReplacement(selected),
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                         textAlign = TextAlign.Center,
