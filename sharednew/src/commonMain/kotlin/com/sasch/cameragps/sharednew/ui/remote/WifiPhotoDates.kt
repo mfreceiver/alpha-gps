@@ -58,6 +58,7 @@ import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleRole
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassProgressCircle
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassProgressSize
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassSurface
+import com.sasch.cameragps.sharednew.ui.components.motion.motionReplacement
 import com.sasch.cameragps.sharednew.ui.theme.AlphaDimens
 import com.sasch.cameragps.sharednew.ui.theme.AlphaShapes
 import com.sasch.cameragps.sharednew.ui.theme.AlphaTheme
@@ -116,8 +117,15 @@ internal fun WifiPhotoDateList(
     onVisibleCovers: (Long, List<Long>) -> Unit = { _, _ -> },
 ) {
     val windowClass = currentWindowClass()
-    when {
-        browser.failed -> CenteredMessage(modifier) {
+    val content = when {
+        browser.failed -> DateListContent.Failed
+        browser.dates.isNotEmpty() -> DateListContent.List
+        browser.loading -> DateListContent.Loading
+        else -> DateListContent.Empty
+    }
+    val slot = modifier.motionReplacement(content)
+    when (content) {
+        DateListContent.Failed -> CenteredMessage(slot) {
             PhotoBrowserMessage(
                 message = stringResource(Res.string.wifi_remote_browser_failed),
                 isError = true,
@@ -127,7 +135,7 @@ internal fun WifiPhotoDateList(
             )
         }
 
-        browser.loading && browser.dates.isEmpty() -> CenteredMessage(modifier) {
+        DateListContent.Loading -> CenteredMessage(slot) {
             GlassProgressCircle(size = GlassProgressSize.Large)
             Text(
                 stringResource(Res.string.wifi_remote_dates_loading),
@@ -135,11 +143,11 @@ internal fun WifiPhotoDateList(
             )
         }
 
-        browser.dates.isEmpty() -> CenteredMessage(modifier) {
+        DateListContent.Empty -> CenteredMessage(slot) {
             PhotoBrowserMessage(stringResource(Res.string.wifi_remote_dates_empty))
         }
 
-        else -> {
+        DateListContent.List -> {
             val columns = if (windowClass == WindowClass.Landscape) 2 else 1
             LaunchedEffect(gridState, browser.browserGeneration, browser.dates) {
                 snapshotFlow {
@@ -150,7 +158,7 @@ internal fun WifiPhotoDateList(
                     onVisibleCovers(browser.browserGeneration, visibleHandles)
                 }
             }
-            Box(modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+            Box(slot.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
                 LazyVerticalGrid(
                     GridCells.Fixed(columns),
                     Modifier.let {
@@ -174,6 +182,8 @@ internal fun WifiPhotoDateList(
         }
     }
 }
+
+private enum class DateListContent { Failed, Loading, Empty, List }
 
 @Composable
 private fun DateRow(

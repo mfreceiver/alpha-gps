@@ -1,11 +1,5 @@
 package com.sasch.cameragps.sharednew.ui.remote
 
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -26,16 +20,17 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -98,12 +93,22 @@ import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleRole
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassProgressCircle
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassSurface
 import com.sasch.cameragps.sharednew.ui.components.glass.glassProgressColors
+import com.sasch.cameragps.sharednew.ui.components.motion.ActivityIndicator
+import com.sasch.cameragps.sharednew.ui.components.motion.MotionEnter
+import com.sasch.cameragps.sharednew.ui.components.motion.motionReplacement
+import com.sasch.cameragps.sharednew.ui.components.motion.rememberCompositionSettled
+import com.sasch.cameragps.sharednew.ui.components.motion.rememberMotionFloat
 import com.sasch.cameragps.sharednew.ui.theme.AlphaDimens
 import com.sasch.cameragps.sharednew.ui.theme.AlphaShapes
 import com.sasch.cameragps.sharednew.ui.theme.AlphaTheme
 import com.sasch.cameragps.sharednew.ui.theme.AlphaType
 import com.sasch.cameragps.sharednew.ui.theme.GlassLevel
+import com.sasch.cameragps.sharednew.ui.theme.MotionTokens
+import com.sasch.cameragps.sharednew.ui.theme.MotionTokens.Pace
 import kotlinx.coroutines.delay
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
@@ -162,6 +167,7 @@ internal fun WifiConnectionOverlay(
     totalSteps: Int = WifiConnectStep.ReadCatalog.ordinal,
     fallbackActionLabel: String? = null,
     onFallbackAction: (() -> Unit)? = null,
+    enterCard: Boolean = false,
 ) {
     val ended = frame is WifiConnectionFrame.Failed || frame is WifiConnectionFrame.Unsupported
     val permission = frame.needsPermissionAction() && onAppSettings != null
@@ -174,6 +180,7 @@ internal fun WifiConnectionOverlay(
     val presentedFrame = if (!readsCatalog && frame is WifiConnectionFrame.Progress && frame.step == WifiConnectStep.ReadCatalog) {
         WifiConnectionFrame.Progress(WifiConnectStep.JoinCamera)
     } else frame
+    val actionsSettled = rememberCompositionSettled()
     val (title, hint) = frameTexts(presentedFrame, networkPermissionMessage, readsCatalog)
     val accessibilityEnabled = rememberAccessibilityEnabled()
     val autoDismissMs = connectionFailureAutoDismissMs(hint.length, accessibilityEnabled)
@@ -195,7 +202,11 @@ internal fun WifiConnectionOverlay(
                 ),
             )
         }
-        Box(Modifier.padding(horizontal = AlphaDimens.screenMargin, vertical = 8.dp)) {
+        MotionEnter(
+            settled = enterCard,
+            modifier = Modifier.padding(horizontal = AlphaDimens.screenMargin, vertical = 8.dp),
+            shiftY = MotionTokens.PanelShift,
+        ) {
             GlassSurface(
                 modifier = Modifier.widthIn(max = CardMaxWidth).fillMaxWidth(),
                 level = GlassLevel.Modal,
@@ -221,10 +232,12 @@ internal fun WifiConnectionOverlay(
                         Text(
                             title, style = AlphaType.Heading, textAlign = TextAlign.Center,
                             color = if (ended) AlphaTheme.colors.danger else AlphaTheme.colors.textPrimary,
+                            modifier = Modifier.motionReplacement(title),
                         )
                         Text(
                             hint, style = AlphaType.Body, textAlign = TextAlign.Center,
                             color = AlphaTheme.colors.textSecondary,
+                            modifier = Modifier.motionReplacement(hint),
                         )
                     }
                     Box(
@@ -233,6 +246,7 @@ internal fun WifiConnectionOverlay(
                     ) {
                         FrameAction(
                             frame = frame,
+                            settled = actionsSettled,
                             permission = permission,
                             onCancel = onCancel,
                             onDismiss = onDismiss,
@@ -293,10 +307,17 @@ private fun FrameIcon(frame: WifiConnectionFrame, totalSteps: Int) {
     val colors = AlphaTheme.colors
     // Remaining segments use the GlassProgress track so the ring reads as the same progress family.
     val todo = glassProgressColors(colors, onPhoto = false).first
+    val iconMotion = Modifier.motionReplacement(
+        when (frame) {
+            is WifiConnectionFrame.Progress -> frame.step
+            is WifiConnectionFrame.Failed -> WifiConnectionFrame.Unsupported
+            else -> frame
+        }
+    )
     when (frame) {
         is WifiConnectionFrame.Failed, WifiConnectionFrame.Unsupported -> Icon(
             painterResource(Res.drawable.mw_error_24px), contentDescription = null,
-            tint = colors.danger, modifier = Modifier.size(FailureIcon)
+            tint = colors.danger, modifier = iconMotion.size(FailureIcon)
         )
         WifiConnectionFrame.Closing -> {
             // Neutral indeterminate ring at the step ring's size (N8 GlassProgressCircle).
@@ -305,19 +326,19 @@ private fun FrameIcon(frame: WifiConnectionFrame, totalSteps: Int) {
             )
             Icon(
                 painterResource(Res.drawable.mw_wifi_off_24px), null,
-                tint = colors.textSecondary, modifier = Modifier.size(StepIcon)
+                tint = colors.textSecondary, modifier = iconMotion.size(StepIcon)
             )
         }
         WifiConnectionFrame.Ready -> {
             StepRing(done = totalSteps, current = null, doneColor = colors.success, todo = todo, totalSteps = totalSteps)
-            Icon(painterResource(Res.drawable.check_24px), null, tint = colors.success, modifier = Modifier.size(StepIcon))
+            Icon(painterResource(Res.drawable.check_24px), null, tint = colors.success, modifier = iconMotion.size(StepIcon))
         }
         is WifiConnectionFrame.Progress -> {
             StepRing(
                 done = frame.step.ordinal, current = frame.step.ordinal, doneColor = colors.accent,
                 todo = todo, totalSteps = totalSteps,
             )
-            Icon(stepIcon(frame.step), null, tint = colors.accent, modifier = Modifier.size(StepIcon))
+            Icon(stepIcon(frame.step), null, tint = colors.accent, modifier = iconMotion.size(StepIcon))
         }
     }
 }
@@ -332,30 +353,36 @@ private fun stepIcon(step: WifiConnectStep): Painter = painterResource(
     }
 )
 
-/** Segmented ring: [done] segments solid, the [current] one pulsing, the rest light grey. */
+/** The current and completed arcs reflect the real step; only the dot's halo pulses. */
 @Composable
 private fun StepRing(
     done: Int, current: Int?, doneColor: Color, todo: Color, totalSteps: Int = WifiConnectStep.entries.size,
 ) {
-    val pulse by rememberInfiniteTransition(label = "step").animateFloat(
-        0.35f, 1f, infiniteRepeatable(tween(700), RepeatMode.Reverse), label = "pulse"
-    )
-    Canvas(Modifier.size(RingRadius * 2 + RingStroke)) {
-        val stroke = RingStroke.toPx()
-        val diameter = RingRadius.toPx() * 2
-        val topLeft = Offset((size.width - diameter) / 2, (size.height - diameter) / 2)
-        val gap = 10f
-        val sweep = 360f / totalSteps
-        for (i in 0 until totalSteps) {
-            val color = when {
-                i == current -> doneColor.copy(alpha = pulse)
-                i < done -> doneColor
-                else -> todo
+    ActivityIndicator(Modifier.size(RingRadius * 2 + RingStroke), active = current != null) { modifier, phase ->
+        Canvas(modifier) {
+            val stroke = RingStroke.toPx()
+            val diameter = RingRadius.toPx() * 2
+            val topLeft = Offset((size.width - diameter) / 2, (size.height - diameter) / 2)
+            val gap = 10f
+            val sweep = 360f / totalSteps
+            for (i in 0 until totalSteps) {
+                val color = if (i == current || i < done) doneColor else todo
+                drawArc(
+                    color, startAngle = -90f + i * sweep + gap / 2, sweepAngle = sweep - gap, useCenter = false,
+                    topLeft = topLeft, size = Size(diameter, diameter), style = Stroke(stroke, cap = StrokeCap.Round)
+                )
             }
-            drawArc(
-                color, startAngle = -90f + i * sweep + gap / 2, sweepAngle = sweep - gap, useCenter = false,
-                topLeft = topLeft, size = Size(diameter, diameter), style = Stroke(stroke, cap = StrokeCap.Round)
-            )
+            if (current != null) {
+                val angle = (-90f + (current + 0.5f) * sweep) * PI / 180
+                val radius = RingRadius.toPx() - 8.dp.toPx()
+                val dot = center + Offset(cos(angle).toFloat() * radius, sin(angle).toFloat() * radius)
+                phase?.value?.let { cycle ->
+                    val pulse = (1 - cos(2 * PI * cycle)).toFloat() / 2f
+                    val scale = 1f + (MotionTokens.ActivityPeakScale - 1f) * pulse
+                    drawCircle(doneColor.copy(alpha = 0.35f), 4.dp.toPx() * scale, dot)
+                }
+                drawCircle(doneColor, 2.dp.toPx(), dot)
+            }
         }
     }
 }
@@ -363,6 +390,7 @@ private fun StepRing(
 @Composable
 private fun FrameAction(
     frame: WifiConnectionFrame,
+    settled: Boolean,
     permission: Boolean,
     onCancel: () -> Unit,
     onDismiss: () -> Unit,
@@ -374,66 +402,70 @@ private fun FrameAction(
 ) {
     when (frame) {
         is WifiConnectionFrame.Progress, WifiConnectionFrame.Ready -> {
-            // Kept in place (only faded) when ready so the card does not change shape.
+            // Ready removes the action immediately and keeps its visual slot while it fades.
             val ready = frame == WifiConnectionFrame.Ready
-            val visible by animateFloatAsState(if (ready) 0f else 1f, tween(150))
+            val opacity = rememberMotionFloat(if (ready) 0f else 1f, Pace.Short, label = "connection cancel")
             val hiddenSemantics = if (ready) Modifier.clearAndSetSemantics { hideFromAccessibility() } else Modifier
             Box(hiddenSemantics) {
                 CapsuleButton(
-                    text = stringResource(Res.string.cancel), onClick = onCancel,
+                    text = stringResource(Res.string.cancel), onClick = onCancel.takeUnless { ready },
                     role = CapsuleRole.Secondary, enabled = !ready,
-                    modifier = Modifier.fillMaxWidth().alpha(visible),
+                    modifier = Modifier.fillMaxWidth().graphicsLayer { alpha = opacity.value },
                 )
             }
         }
         is WifiConnectionFrame.Failed, WifiConnectionFrame.Unsupported -> {
             val hasFallback = fallbackActionLabel != null && onFallbackAction != null
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                when {
-                    permission && onAppSettings != null -> CapsuleButton(
-                        text = stringResource(Res.string.mw_connect_grant), onClick = onAppSettings,
+            key(frame, permission, onWifiSettings != null, onVpnSettings != null, hasFallback) {
+                MotionEnter(settled, Modifier.fillMaxWidth()) {
+                    Column(
                         modifier = Modifier.fillMaxWidth(),
-                    )
-                    frame is WifiConnectionFrame.Failed && frame.failure == WifiRemoteFailure.WifiDisabled &&
-                        onWifiSettings != null -> CapsuleButton(
-                        text = stringResource(Res.string.c1_open_wifi_settings), onClick = onWifiSettings,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    else -> {
-                        if (frame is WifiConnectionFrame.Failed && frame.failure == WifiRemoteFailure.NetworkBlockedByVpn &&
-                            onVpnSettings != null
-                        ) {
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        when {
+                            permission && onAppSettings != null -> CapsuleButton(
+                                text = stringResource(Res.string.mw_connect_grant), onClick = onAppSettings,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            frame is WifiConnectionFrame.Failed && frame.failure == WifiRemoteFailure.WifiDisabled &&
+                                onWifiSettings != null -> CapsuleButton(
+                                text = stringResource(Res.string.c1_open_wifi_settings), onClick = onWifiSettings,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            else -> {
+                                if (frame is WifiConnectionFrame.Failed && frame.failure == WifiRemoteFailure.NetworkBlockedByVpn &&
+                                    onVpnSettings != null
+                                ) {
+                                    CapsuleButton(
+                                        text = stringResource(Res.string.wifi_remote_vpn_settings), onClick = onVpnSettings,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                }
+                                if (!hasFallback) {
+                                    Text(
+                                        stringResource(Res.string.mw_connect_tap_to_return), style = AlphaType.Body,
+                                        textAlign = TextAlign.Center,
+                                        color = AlphaTheme.colors.textSecondary,
+                                    )
+                                }
+                            }
+                        }
+                        if (hasFallback) {
                             CapsuleButton(
-                                text = stringResource(Res.string.wifi_remote_vpn_settings), onClick = onVpnSettings,
+                                text = fallbackActionLabel,
+                                onClick = onFallbackAction,
+                                role = CapsuleRole.Tonal,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            CapsuleButton(
+                                text = stringResource(Res.string.mw_connect_dismiss),
+                                onClick = onDismiss,
+                                role = CapsuleRole.Secondary,
                                 modifier = Modifier.fillMaxWidth(),
                             )
                         }
-                        if (!hasFallback) {
-                            Text(
-                                stringResource(Res.string.mw_connect_tap_to_return), style = AlphaType.Body,
-                                textAlign = TextAlign.Center,
-                                color = AlphaTheme.colors.textSecondary,
-                            )
-                        }
                     }
-                }
-                if (hasFallback) {
-                    CapsuleButton(
-                        text = fallbackActionLabel,
-                        onClick = onFallbackAction,
-                        role = CapsuleRole.Tonal,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    CapsuleButton(
-                        text = stringResource(Res.string.mw_connect_dismiss),
-                        onClick = onDismiss,
-                        role = CapsuleRole.Secondary,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
                 }
             }
         }

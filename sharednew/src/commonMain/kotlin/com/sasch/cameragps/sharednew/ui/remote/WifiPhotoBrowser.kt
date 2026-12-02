@@ -9,7 +9,6 @@ import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
@@ -18,12 +17,12 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
@@ -39,7 +38,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.key
@@ -51,12 +49,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.Role
@@ -68,6 +68,8 @@ import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import cameragps.sharednew.generated.resources.Res
 import cameragps.sharednew.generated.resources.wifi_remote_viewer_deselect
@@ -147,10 +149,15 @@ import com.sasch.cameragps.sharednew.ui.components.glass.GlassSnackbarHost
 import com.sasch.cameragps.sharednew.ui.components.glass.InfoTag
 import com.sasch.cameragps.sharednew.ui.components.glass.InfoTagStyle
 import com.sasch.cameragps.sharednew.ui.components.motion.BackdropPause
+import com.sasch.cameragps.sharednew.ui.components.motion.MotionEnter
+import com.sasch.cameragps.sharednew.ui.components.motion.motionReplacement
+import com.sasch.cameragps.sharednew.ui.components.motion.rememberCompositionSettled
+import com.sasch.cameragps.sharednew.ui.components.motion.rememberReplacementProgress
 import com.sasch.cameragps.sharednew.ui.theme.AlphaShapes
 import com.sasch.cameragps.sharednew.ui.theme.AlphaTheme
 import com.sasch.cameragps.sharednew.ui.theme.AlphaType
 import com.sasch.cameragps.sharednew.ui.theme.GlassLevel
+import com.sasch.cameragps.sharednew.ui.theme.MotionTokens
 import cameragps.sharednew.generated.resources.wifi_remote_back_busy
 import cameragps.sharednew.generated.resources.wifi_remote_batch_retry_failed
 import kotlinx.coroutines.delay
@@ -174,6 +181,12 @@ internal fun WifiPhotoBrowser(
     // Null = "ask each time": the batch asks for JPG / RAW / JPG+RAW when the button is tapped.
     val policy = downloadFormat.policy
     val thumbnails by controller.thumbnails.collectAsState()
+    // StateFlow can deliver several decoded images together. Only an isolated arrival can fade.
+    var previousThumbnailHandles by remember { mutableStateOf(thumbnails.keys) }
+    val arrivingThumbnail = remember(thumbnails) {
+        thumbnails.keys.asSequence().filterNot(previousThumbnailHandles::contains).take(2).toList().singleOrNull()
+    }
+    SideEffect { previousThumbnailHandles = thumbnails.keys }
     val coverThumbnails by controller.dateCoverThumbnails.collectAsState()
     val thumbnailsLoading by controller.thumbnailsLoading.collectAsState()
     val pageIndex = viewModel.captureIndex(browser)
@@ -302,225 +315,237 @@ internal fun WifiPhotoBrowser(
             viewModel.dismissBackBlockedNotice()
         }
     }
-    var footerHeightPx by remember { mutableIntStateOf(0) }
-    val footerHeight = if (bottomBar) with(density) { footerHeightPx.toDp() } else 0.dp
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        Column(Modifier.fillMaxSize()) {
-            // One thin progress line for everything that is loading: the catalog or the thumbnails.
-            // An active transfer takes precedence — the thumbnail loader is held during it anyway.
-            Box(Modifier.fillMaxWidth().height(4.dp)) {
-                if (browserProgressVisible(browser.loading, thumbnailsLoading, transfer.busy)) {
-                    GlassProgressLinear(Modifier.fillMaxWidth())
-                }
-            }
-            if (dateKey == null) {
-                WifiPhotoDateList(
-                    browser, gridState = dateGridState, enabled = !busy,
-                    onOpen = viewModel::openDate,
-                    onRetry = { controller.browseDates(identifier) },
-                    modifier = Modifier.weight(1f).fillMaxWidth(),
-                    coverThumbnails = coverThumbnails,
-                    onVisibleCovers = { gen, handles -> controller.requestDateCovers(identifier, gen, handles) },
-                )
-            } else if (!showGrid) {
-                CenteredMessage(
-                    modifier = Modifier.weight(1f).padding(
-                        bottom = (footerHeight - navBottom).coerceAtLeast(0.dp)
-                    ),
-                ) {
-                    if (browser.failed || !browser.loading) {
-                        val allSaved = !browser.failed && gridOptions.onlyUnsaved && pageIndex.captures.isNotEmpty()
-                        PhotoBrowserMessage(
-                            message = stringResource(
-                                when {
-                                    browser.failed -> Res.string.wifi_remote_browser_failed
-                                    allSaved -> Res.string.wifi_remote_browser_all_saved
-                                    else -> Res.string.wifi_remote_browser_empty
-                                },
-                            ),
-                            isError = browser.failed,
-                            actionLabel = when {
-                                browser.failed -> stringResource(Res.string.mw_dates_reload)
-                                allSaved -> stringResource(Res.string.wifi_remote_browser_show_all)
-                                else -> null
-                            },
-                            actionEnabled = !busy,
-                            onAction = {
-                                if (browser.failed) {
-                                    controller.browseDate(identifier, dateKey, expectedRevision = browser.pageRevision)
-                                } else {
-                                    onGridOptionsChange(gridOptions.copy(onlyUnsaved = false))
-                                }
-                            },
-                        )
+    val gridGesture = if (gestureEnabled) Modifier.pointerInput(gestureEnabled, browser.pageRevision, gridOptions.onlyUnsaved) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            val hit = hitTestTile(visibleTiles(), down.position.x, down.position.y, actionPx)
+            // The checkbox / magnifier corners stay independent actions.
+            if (hit == null || hit.zone != TileZone.Body) return@awaitEachGesture
+            val pressed = awaitLongPressOrCancellation(down.id) ?: return@awaitEachGesture
+            val index = latestIndex
+            val anchor = hitTestTile(visibleTiles(), pressed.position.x, pressed.position.y, actionPx)
+            if (anchor == null || anchor.zone != TileZone.Body) return@awaitEachGesture
+            val anchorId = index.captures.getOrNull(anchor.captureIndex)?.id ?: return@awaitEachGesture
+            val session = viewModel.beginRangeSelection(anchorId, index) ?: return@awaitEachGesture
+            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+            drag.start(session, session.anchorIndex, pressed.position.x, pressed.position.y)
+            dragActive = true
+            pressed.consume()
+            try {
+                var following = true
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                    // Swallow everything until the finger lifts: the tile click and
+                    // the grid scroll must not react to a drag selection.
+                    event.changes.forEach { it.consume() }
+                    if (!change.pressed) break
+                    if (following) {
+                        drag.x = change.position.x
+                        drag.y = change.position.y
+                        following = dragUpdate()
                     }
                 }
-            } else {
-                val tileShape = RoundedCornerShape(gridSize.cornerDp.dp)
-                LazyVerticalGrid(
-                    state = gridState,
-                    // Small / medium / large: 4 / 3 / 2 columns on a phone, more on wider windows.
-                    columns = GridCells.Adaptive(minSize = gridSize.minTileDp.dp),
-                    modifier = Modifier.weight(1f).then(
-                        if (gestureEnabled) Modifier.pointerInput(gestureEnabled, browser.pageRevision, gridOptions.onlyUnsaved) {
-                            awaitEachGesture {
-                                val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                                val hit = hitTestTile(visibleTiles(), down.position.x, down.position.y, actionPx)
-                                // The checkbox / magnifier corners stay independent actions.
-                                if (hit == null || hit.zone != TileZone.Body) return@awaitEachGesture
-                                val pressed = awaitLongPressOrCancellation(down.id) ?: return@awaitEachGesture
-                                val index = latestIndex
-                                val anchor = hitTestTile(visibleTiles(), pressed.position.x, pressed.position.y, actionPx)
-                                if (anchor == null || anchor.zone != TileZone.Body) return@awaitEachGesture
-                                val anchorId = index.captures.getOrNull(anchor.captureIndex)?.id ?: return@awaitEachGesture
-                                val session = viewModel.beginRangeSelection(anchorId, index) ?: return@awaitEachGesture
-                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                drag.start(session, session.anchorIndex, pressed.position.x, pressed.position.y)
-                                dragActive = true
-                                pressed.consume()
-                                try {
-                                    var following = true
-                                    while (true) {
-                                        val event = awaitPointerEvent(PointerEventPass.Initial)
-                                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                                        // Swallow everything until the finger lifts: the tile click and
-                                        // the grid scroll must not react to a drag selection.
-                                        event.changes.forEach { it.consume() }
-                                        if (!change.pressed) break
-                                        if (following) {
-                                            drag.x = change.position.x
-                                            drag.y = change.position.y
-                                            following = dragUpdate()
-                                        }
-                                    }
-                                } finally {
-                                    drag.clear()
-                                    dragActive = false
-                                    viewModel.endRangeSelection(session)
-                                }
-                            }
-                        } else Modifier
-                    ),
-                    contentPadding = PaddingValues(
-                        start = GridMargin, end = GridMargin, top = 4.dp,
-                        // The footer already includes the navigation inset.
-                        bottom = maxOf(footerHeight, navBottom) + 8.dp,
-                    ),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    items(captures, key = { it.id }) { capture ->
-                        PhotoGridTile(
-                            capture = capture,
-                            image = thumbnails[capture.thumbnail.handle],
-                            spinner = tileSpinnerVisible(browser.loading, thumbnailsLoading, transfer.busy),
-                            isSelected = capture.id in selectedIds,
-                            selecting = selecting,
-                            actionsEnabled = actionsEnabled,
-                            options = gridOptions,
-                            policy = policy,
-                            saved = browser.savedDownloads,
-                            shape = tileShape,
-                            viewModel = viewModel,
-                        )
-                    }
-                }
+            } finally {
+                drag.clear()
+                dragActive = false
+                viewModel.endRangeSelection(session)
             }
         }
-        if (bottomBar) {
-            Column(
-                Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                    .heightIn(max = maxHeight * 0.65f)
-                    .onSizeChanged { footerHeightPx = it.height }
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(Color.Transparent, AlphaTheme.colors.scrim.copy(alpha = 0.28f))
+    } else Modifier
+    val settled = rememberCompositionSettled()
+    val towardsEnd = if (LocalLayoutDirection.current == LayoutDirection.Ltr) 1 else -1
+    val direction = if (datesScreen) -towardsEnd else towardsEnd
+    val body: @Composable (Dp) -> Unit = { footerHeight ->
+        Box(Modifier.fillMaxSize()) {
+            key(datesScreen) {
+                MotionEnter(
+                    settled,
+                    modifier = Modifier.fillMaxSize().padding(top = 4.dp),
+                    shiftX = MotionTokens.AnchorShift * direction,
+                    shiftY = 0.dp,
+                ) {
+                    if (dateKey == null) {
+                        WifiPhotoDateList(
+                            browser, gridState = dateGridState, enabled = !busy,
+                            onOpen = viewModel::openDate,
+                            onRetry = { controller.browseDates(identifier) },
+                            modifier = Modifier.fillMaxSize(),
+                            coverThumbnails = coverThumbnails,
+                            onVisibleCovers = { gen, handles -> controller.requestDateCovers(identifier, gen, handles) },
                         )
-                    )
-                    .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 16.dp + navBottom)
-                    .verticalScroll(rememberScrollState()),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                when {
-                    showTransfer && summary == null -> {
-                        val retryable = if (!transfer.busy) viewModel.retryableBatchDownloads(state) else emptyList()
-                        GlassFloatingBar(
-                            Modifier.widthIn(max = 480.dp).fillMaxWidth(),
-                            shape = AlphaShapes.row,
-                            contentPadding = PaddingValues(start = 20.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
-                        ) {
-                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                PhotoTransferStatus(transfer)
-                                if (retryable.isNotEmpty()) {
-                                    CapsuleButton(
-                                        text = stringResource(Res.string.wifi_remote_batch_retry_failed),
-                                        onClick = { viewModel.retryFailedBatchDownloads(state, onDownload) },
-                                        role = CapsuleRole.Secondary,
-                                        size = CapsuleSize.Small,
-                                    )
+                    } else {
+                        val message = when {
+                            browser.failed -> Res.string.wifi_remote_browser_failed
+                            showGrid || browser.loading -> null
+                            gridOptions.onlyUnsaved && pageIndex.captures.isNotEmpty() -> Res.string.wifi_remote_browser_all_saved
+                            else -> Res.string.wifi_remote_browser_empty
+                        }
+                        Box(Modifier.fillMaxSize().motionReplacement(if (showGrid) DayGrid else message)) {
+                            if (!showGrid) {
+                                CenteredMessage(
+                                    modifier = Modifier.fillMaxSize().padding(
+                                        bottom = (footerHeight - navBottom).coerceAtLeast(0.dp)
+                                    ),
+                                ) {
+                                    if (message != null) {
+                                        val allSaved = message == Res.string.wifi_remote_browser_all_saved
+                                        PhotoBrowserMessage(
+                                            message = stringResource(message),
+                                            isError = browser.failed,
+                                            actionLabel = when {
+                                                browser.failed -> stringResource(Res.string.mw_dates_reload)
+                                                allSaved -> stringResource(Res.string.wifi_remote_browser_show_all)
+                                                else -> null
+                                            },
+                                            actionEnabled = !busy,
+                                            onAction = {
+                                                if (browser.failed) {
+                                                    controller.browseDate(identifier, dateKey, expectedRevision = browser.pageRevision)
+                                                } else {
+                                                    onGridOptionsChange(gridOptions.copy(onlyUnsaved = false))
+                                                }
+                                            },
+                                        )
+                                    }
+                                }
+                            } else {
+                                val tileShape = RoundedCornerShape(gridSize.cornerDp.dp)
+                                LazyVerticalGrid(
+                                    state = gridState,
+                                    // Small / medium / large: 4 / 3 / 2 columns on a phone, more on wider windows.
+                                    columns = GridCells.Adaptive(minSize = gridSize.minTileDp.dp),
+                                    modifier = Modifier.fillMaxSize().then(gridGesture),
+                                    contentPadding = PaddingValues(
+                                        start = GridMargin, end = GridMargin, top = 4.dp,
+                                        // The footer already includes the navigation inset.
+                                        bottom = maxOf(footerHeight, navBottom) + 8.dp,
+                                    ),
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    items(captures, key = { it.id }) { capture ->
+                                        val handle = capture.thumbnail.handle
+                                        PhotoGridTile(
+                                            capture = capture,
+                                            image = thumbnails[handle],
+                                            fadeOnArrival = arrivingThumbnail == handle,
+                                            gridState = gridState,
+                                            spinner = tileSpinnerVisible(browser.loading, thumbnailsLoading, transfer.busy),
+                                            isSelected = capture.id in selectedIds,
+                                            selecting = selecting,
+                                            actionsEnabled = actionsEnabled,
+                                            options = gridOptions,
+                                            policy = policy,
+                                            saved = browser.savedDownloads,
+                                            shape = tileShape,
+                                            viewModel = viewModel,
+                                        )
+                                    }
                                 }
                             }
-                            if (transfer.busy) GlassIconButton(
-                                painterResource(Res.drawable.close_24px),
-                                contentDescription = stringResource(Res.string.wifi_remote_transfer_cancel),
-                                onClick = { controller.cancelPhotoOperation(identifier) },
-                            ) else GlassIconButton(
-                                painterResource(Res.drawable.close_24px),
-                                contentDescription = stringResource(Res.string.dismiss_button),
-                                onClick = dismissResult,
-                            )
                         }
                     }
-                    summary != null -> GlassFloatingBar(
-                        Modifier.widthIn(max = 480.dp).fillMaxWidth(),
-                        level = GlassLevel.Viewer,
+                }
+            }
+            // This line overlays the top gutter without changing the viewport.
+            if (browserProgressVisible(browser.loading, thumbnailsLoading, transfer.busy)) {
+                GlassProgressLinear(Modifier.align(Alignment.TopCenter))
+            }
+            GlassSnackbarHost(snackbar, Modifier.padding(bottom = (footerHeight - navBottom - 16.dp).coerceAtLeast(0.dp)))
+        }
+    }
+    PhotoBrowserLayout(
+        showFooter = bottomBar,
+        settled = settled,
+        content = body,
+    ) {
+        Column(
+            Modifier.fillMaxWidth()
+                .background(
+                    Brush.verticalGradient(listOf(Color.Transparent, AlphaTheme.colors.scrim.copy(alpha = 0.28f))),
+                )
+                .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 16.dp + navBottom)
+                .verticalScroll(rememberScrollState()),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            val transferMotion = Modifier.motionReplacement(summary != null)
+            when {
+                showTransfer && summary == null -> {
+                    val retryable = if (!transfer.busy) viewModel.retryableBatchDownloads(state) else emptyList()
+                    GlassFloatingBar(
+                        transferMotion.widthIn(max = 480.dp).fillMaxWidth(),
                         shape = AlphaShapes.row,
                         contentPadding = PaddingValues(start = 20.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
                     ) {
-                        Text(
-                            if (summary.skippedCount == 0) stringResource(
-                                Res.string.wifi_remote_batch_summary_no_skip, summary.downloaded
-                            ) else stringResource(
-                                Res.string.wifi_remote_batch_summary, summary.downloaded,
-                                summary.skippedCount, skipReasonsText(summary.skipped)
-                            ),
-                            style = AlphaType.Body,
-                            color = AlphaTheme.colors.onPhoto,
-                            modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
-                        )
-                        GlassIconButton(
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            PhotoTransferStatus(transfer)
+                            if (retryable.isNotEmpty()) {
+                                CapsuleButton(
+                                    text = stringResource(Res.string.wifi_remote_batch_retry_failed),
+                                    onClick = { viewModel.retryFailedBatchDownloads(state, onDownload) },
+                                    role = CapsuleRole.Secondary,
+                                    size = CapsuleSize.Small,
+                                )
+                            }
+                        }
+                        if (transfer.busy) GlassIconButton(
+                            painterResource(Res.drawable.close_24px),
+                            contentDescription = stringResource(Res.string.wifi_remote_transfer_cancel),
+                            onClick = { controller.cancelPhotoOperation(identifier) },
+                        ) else GlassIconButton(
                             painterResource(Res.drawable.close_24px),
                             contentDescription = stringResource(Res.string.dismiss_button),
                             onClick = dismissResult,
-                            tint = AlphaTheme.colors.onPhoto,
                         )
                     }
                 }
-                if (selecting && !transfer.busy) {
-                    // A plan with nothing in it stays tappable: the tap records the
-                    // "downloaded 0, skipped N" result instead of doing nothing.
-                    // The glass primary capsule floats on its own: no extra bar ring around it and no
-                    // dark glow (the old Primary-in-GlassFloatingBar read as a thick dark outline).
+                summary != null -> GlassFloatingBar(
+                    transferMotion.widthIn(max = 480.dp).fillMaxWidth(),
+                    level = GlassLevel.Viewer,
+                    shape = AlphaShapes.row,
+                    contentPadding = PaddingValues(start = 20.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
+                ) {
+                    Text(
+                        if (summary.skippedCount == 0) stringResource(
+                            Res.string.wifi_remote_batch_summary_no_skip, summary.downloaded
+                        ) else stringResource(
+                            Res.string.wifi_remote_batch_summary, summary.downloaded,
+                            summary.skippedCount, skipReasonsText(summary.skipped)
+                        ),
+                        style = AlphaType.Body,
+                        color = AlphaTheme.colors.onPhoto,
+                        modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
+                    )
+                    GlassIconButton(
+                        painterResource(Res.drawable.close_24px),
+                        contentDescription = stringResource(Res.string.dismiss_button),
+                        onClick = dismissResult,
+                        tint = AlphaTheme.colors.onPhoto,
+                    )
+                }
+            }
+            if (selecting && !transfer.busy) {
+                // A plan with nothing in it stays tappable: the tap records the
+                // "downloaded 0, skipped N" result instead of doing nothing.
+                // The glass primary capsule floats on its own: no extra bar ring around it and no
+                // dark glow (the old Primary-in-GlassFloatingBar read as a thick dark outline).
+                val actionLabel = when {
+                    plan.files.isEmpty() -> Res.string.wifi_remote_batch_download_none
+                    policy == null -> Res.string.r_batch_download_ask
+                    policy == WifiFormatPolicy.JpegOnly -> Res.string.wifi_remote_batch_download_jpg
+                    policy == WifiFormatPolicy.RawOnly -> Res.string.wifi_remote_batch_download_raw
+                    else -> Res.string.wifi_remote_batch_download_size
+                }
+                val label = when (actionLabel) {
+                    Res.string.wifi_remote_batch_download_none -> stringResource(actionLabel)
+                    Res.string.r_batch_download_ask -> stringResource(actionLabel, viewModel.selectedPhotoIds.size)
+                    else -> stringResource(actionLabel, plan.files.size, formatByteSize(plan.totalBytes))
+                }
+                WithWifiLabelMotion(actionLabel, label) {
                     CapsuleButton(
-                        text = when {
-                            plan.files.isEmpty() -> stringResource(Res.string.wifi_remote_batch_download_none)
-                            policy == null -> stringResource(
-                                Res.string.r_batch_download_ask, viewModel.selectedPhotoIds.size
-                            )
-                            policy == WifiFormatPolicy.JpegOnly -> stringResource(
-                                Res.string.wifi_remote_batch_download_jpg,
-                                plan.files.size, formatByteSize(plan.totalBytes)
-                            )
-                            policy == WifiFormatPolicy.RawOnly -> stringResource(
-                                Res.string.wifi_remote_batch_download_raw,
-                                plan.files.size, formatByteSize(plan.totalBytes),
-                            )
-                            else -> stringResource(
-                                Res.string.wifi_remote_batch_download_size,
-                                plan.files.size, formatByteSize(plan.totalBytes)
-                            )
-                        },
+                        text = label,
                         onClick = {
                             when {
                                 policy != null -> viewModel.requestBatchDownload(policy, state, onDownload)
@@ -534,13 +559,12 @@ internal fun WifiPhotoBrowser(
                         role = CapsuleRole.GlassPrimary,
                         size = CapsuleSize.Large,
                         enabled = !busy,
+                        modifier = Modifier.widthIn(max = 480.dp).fillMaxWidth(),
                     )
                 }
             }
         }
     }
-    // Keep the transient notice above the footer so dismiss/cancel stays available.
-    GlassSnackbarHost(snackbar, Modifier.padding(bottom = (footerHeight - navBottom - 16.dp).coerceAtLeast(0.dp)))
     // The batch format chooser (in-page dialog). It follows the live selection and closes by itself
     // when there is no longer anything to ask about (selection ended, a transfer started, setting changed).
     val askOpen = askingBatchFormat && policy == null && selecting && !busy && !transfer.busy && plan.files.isNotEmpty()
@@ -560,6 +584,32 @@ internal fun WifiPhotoBrowser(
     }
 }
 
+/** Reserve the measured footer height for scrolling in the same pass that places the footer. */
+@Composable
+internal fun PhotoBrowserLayout(
+    showFooter: Boolean,
+    settled: Boolean,
+    content: @Composable (Dp) -> Unit,
+    footer: @Composable () -> Unit,
+) {
+    SubcomposeLayout(Modifier.fillMaxSize()) { constraints ->
+        val footerPlaceable = if (showFooter) {
+            subcompose(BrowserSlot.Footer) {
+                MotionEnter(settled, Modifier.fillMaxWidth(), content = footer)
+            }.single().measure(constraints.copy(minHeight = 0, maxHeight = (constraints.maxHeight * 0.65f).toInt()))
+        } else null
+        val footerHeightPx = footerPlaceable?.height ?: 0
+        val body = subcompose(BrowserSlot.Body) { content(footerHeightPx.toDp()) }.single().measure(constraints)
+        layout(body.width, body.height) {
+            body.placeRelative(0, 0)
+            footerPlaceable?.placeRelative(0, body.height - footerHeightPx)
+        }
+    }
+}
+
+private enum class BrowserSlot { Body, Footer }
+private object DayGrid
+
 /**
  * One tile of the day grid: a fixed square *frame* (near-black fill, the theme's
  * `thumbnailFrame`) with the photo fitted whole and centred inside it — never cropped, and the
@@ -572,6 +622,8 @@ internal fun WifiPhotoBrowser(
 private fun PhotoGridTile(
     capture: WifiCameraCapture,
     image: ImageBitmap?,
+    fadeOnArrival: Boolean,
+    gridState: LazyGridState,
     spinner: Boolean,
     isSelected: Boolean,
     selecting: Boolean,
@@ -614,7 +666,7 @@ private fun PhotoGridTile(
                 }
             },
         ) {
-            PhotoTile(image, spinner)
+            PhotoTile(capture.id, image, spinner, fadeOnArrival, gridState)
             if (isSelected) {
                 Box(
                     Modifier.fillMaxSize()
@@ -757,10 +809,25 @@ private val TileActionSize = TILE_ACTION_DP.dp
  * Bitmaps are already upright.
  */
 @Composable
-private fun PhotoTile(image: ImageBitmap?, loading: Boolean) {
+private fun PhotoTile(
+    id: String,
+    image: ImageBitmap?,
+    loading: Boolean,
+    fadeOnArrival: Boolean,
+    gridState: LazyGridState,
+) {
+    var hadImage by remember { mutableStateOf(image != null) }
+    val hasImage = image != null
+    val firstVisibleArrival = remember(hasImage) {
+        hasImage && fadeOnArrival && !hadImage && !gridState.isScrollInProgress &&
+            gridState.layoutInfo.visibleItemsInfo.any { it.key == id }
+    }
+    if (hasImage && !hadImage) SideEffect { hadImage = true }
+    val fade = rememberReplacementProgress(hasImage, enabled = firstVisibleArrival && !gridState.isScrollInProgress)
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         if (image != null) {
-            FittedThumbnail(image, Modifier.fillMaxSize())
+            val modifier = Modifier.fillMaxSize()
+            FittedThumbnail(image, if (fade == null) modifier else modifier.graphicsLayer { alpha = fade.value })
         } else if (loading) {
             GlassProgressCircle(onPhoto = true)
         } else {
@@ -784,68 +851,71 @@ private fun PhotoTransferStatus(transfer: WifiImageTransferState) {
         WifiImageTransferStatus.PermissionDenied -> colors.danger
         else -> colors.textSecondary
     }
-    if (transfer.totalFiles > 1) {
-        Text(
-            stringResource(
-                Res.string.wifi_remote_batch_progress,
-                transfer.completedFiles,
-                transfer.totalFiles
-            ),
-            style = AlphaType.Label, color = colors.textPrimary,
-            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-        )
-    }
-    when (transfer.status) {
-        WifiImageTransferStatus.Downloading -> {
-            StatusText(stringResource(Res.string.wifi_remote_transfer_progress, transfer.filename), statusColor)
-            GlassProgressLinear(
-                Modifier.fillMaxWidth(),
-                progress = viewerTransferFraction(transfer),
-            )
-        }
-        WifiImageTransferStatus.Converting -> {
-            StatusText(stringResource(Res.string.wifi_remote_converting_jpeg), statusColor)
-            GlassProgressLinear(Modifier.fillMaxWidth())
-        }
-        WifiImageTransferStatus.ConversionFailed -> StatusText(stringResource(Res.string.wifi_remote_conversion_failed), statusColor)
-        WifiImageTransferStatus.Saved -> StatusText(stringResource(Res.string.wifi_remote_transfer_saved, transfer.filename), statusColor)
-        WifiImageTransferStatus.Failed -> Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            StatusText(
+    Column(
+        Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        if (transfer.totalFiles > 1) {
+            Text(
                 stringResource(
-                    when (transfer.failureReason) {
-                        WifiTransferFailureReason.CatalogChanged -> Res.string.wifi_remote_transfer_failed_catalog_changed
-                        WifiTransferFailureReason.Timeout -> Res.string.wifi_remote_transfer_failed_timeout
-                        WifiTransferFailureReason.Storage -> Res.string.wifi_remote_transfer_failed_storage
-                        WifiTransferFailureReason.Protocol -> Res.string.wifi_remote_transfer_failed_protocol
-                        null, WifiTransferFailureReason.Unknown -> Res.string.wifi_remote_transfer_failed
-                    }
+                    Res.string.wifi_remote_batch_progress,
+                    transfer.completedFiles,
+                    transfer.totalFiles
                 ),
-                statusColor,
+                style = AlphaType.Label, color = colors.textPrimary,
             )
-            // Already-saved files are session-memory only: re-downloading after a reconnect
-            // duplicates them, so connection-related failures warn about that explicitly.
-            if (transfer.failureReason == WifiTransferFailureReason.Timeout ||
-                transfer.failureReason == WifiTransferFailureReason.Protocol
-            ) {
-                Text(
-                    stringResource(Res.string.wifi_remote_transfer_failed_redownload_copy),
-                    style = AlphaType.Caption, color = AlphaTheme.colors.textSecondary,
+        }
+        val statusMotion = Modifier.motionReplacement(transfer.status)
+        when (transfer.status) {
+            WifiImageTransferStatus.Downloading -> {
+                StatusText(stringResource(Res.string.wifi_remote_transfer_progress, transfer.filename), statusColor, statusMotion)
+                GlassProgressLinear(
+                    Modifier.fillMaxWidth(),
+                    progress = viewerTransferFraction(transfer),
                 )
             }
+            WifiImageTransferStatus.Converting -> {
+                StatusText(stringResource(Res.string.wifi_remote_converting_jpeg), statusColor, statusMotion)
+                GlassProgressLinear(Modifier.fillMaxWidth())
+            }
+            WifiImageTransferStatus.ConversionFailed -> StatusText(stringResource(Res.string.wifi_remote_conversion_failed), statusColor, statusMotion)
+            WifiImageTransferStatus.Saved -> StatusText(stringResource(Res.string.wifi_remote_transfer_saved, transfer.filename), statusColor, statusMotion)
+            WifiImageTransferStatus.Failed -> Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                StatusText(
+                    stringResource(
+                        when (transfer.failureReason) {
+                            WifiTransferFailureReason.CatalogChanged -> Res.string.wifi_remote_transfer_failed_catalog_changed
+                            WifiTransferFailureReason.Timeout -> Res.string.wifi_remote_transfer_failed_timeout
+                            WifiTransferFailureReason.Storage -> Res.string.wifi_remote_transfer_failed_storage
+                            WifiTransferFailureReason.Protocol -> Res.string.wifi_remote_transfer_failed_protocol
+                            null, WifiTransferFailureReason.Unknown -> Res.string.wifi_remote_transfer_failed
+                        }
+                    ),
+                    statusColor,
+                    statusMotion,
+                )
+                // Already-saved files are session-memory only: re-downloading after a reconnect
+                // duplicates them, so connection-related failures warn about that explicitly.
+                if (transfer.failureReason == WifiTransferFailureReason.Timeout ||
+                    transfer.failureReason == WifiTransferFailureReason.Protocol
+                ) {
+                    Text(
+                        stringResource(Res.string.wifi_remote_transfer_failed_redownload_copy),
+                        style = AlphaType.Caption, color = AlphaTheme.colors.textSecondary,
+                    )
+                }
+            }
+            WifiImageTransferStatus.Cancelled -> StatusText(stringResource(Res.string.wifi_remote_transfer_cancelled), statusColor, statusMotion)
+            WifiImageTransferStatus.PermissionDenied -> StatusText(stringResource(Res.string.wifi_remote_storage_permission), statusColor, statusMotion)
+            WifiImageTransferStatus.Idle -> Unit
         }
-        WifiImageTransferStatus.Cancelled -> StatusText(stringResource(Res.string.wifi_remote_transfer_cancelled), statusColor)
-        WifiImageTransferStatus.PermissionDenied -> StatusText(stringResource(Res.string.wifi_remote_storage_permission), statusColor)
-        WifiImageTransferStatus.Idle -> Unit
     }
 }
 
 /** One line of [PhotoTransferStatus] on the floating glass bar. */
 @Composable
-private fun StatusText(text: String, color: Color) {
-    Text(
-        text, style = AlphaType.Body, color = color,
-        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-    )
+private fun StatusText(text: String, color: Color, modifier: Modifier) {
+    Text(text, modifier = modifier, style = AlphaType.Body, color = color)
 }
 
 /**
