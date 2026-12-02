@@ -376,6 +376,37 @@ AAPT
   ( cd "$SB" && git remote add primary "$TMP/wprimary.git" )
 }
 
+pinned_cert_sha() { sed -nE 's/^PINNED_CERT_SHA256="([0-9a-fA-F]+)"$/\1/p' "$HERE/release_build.sh"; }
+
+# write_fake_apksigner <文件> <模式> <钉定证书SHA256>：模拟不同 build-tools 的 --print-certs 行首。
+#   legacy           旧版行首：`Signer #1 certificate …`
+#   legacy-two       旧版行首，两个签名者
+#   per-scheme       build-tools 37 起：V2/V3 两个已验证方案各打印一段（同一张证书）
+#   per-scheme-two   同上，但 V3 是另一张证书（两个签名者）
+#   per-scheme-debug V2 的主体是 Android Debug
+#   no-certs         不输出任何证书行
+write_fake_apksigner() { # $1=输出文件 $2=模式 $3=钉定证书SHA256
+  local out=$1 mode=$2 pin=$3 other
+  other=$(printf '0%.0s' $(seq 1 64))
+  printf '#!/usr/bin/env bash\nif [[ "${1:-} ${2:-}" == "verify --print-certs" ]]; then\n' > "$out"
+  case "$mode" in
+    legacy)
+      printf '  printf "Signer #1 certificate DN: CN=release\\nSigner #1 certificate SHA-256 digest: %%s\\n" "%s"\n' "$pin" >> "$out" ;;
+    legacy-two)
+      printf '  printf "Signer #1 certificate DN: CN=release\\nSigner #1 certificate SHA-256 digest: %%s\\nSigner #2 certificate DN: CN=other\\nSigner #2 certificate SHA-256 digest: %%s\\n" "%s" "%s"\n' "$pin" "$other" >> "$out" ;;
+    per-scheme)
+      printf '  printf "V2 Signer: certificate DN: CN=release\\nV2 Signer: certificate SHA-256 digest: %%s\\nV2 Signer: certificate SHA-1 digest: ab\\nV3 Signer: certificate DN: CN=release\\nV3 Signer: certificate SHA-256 digest: %%s\\n" "%s" "%s"\n' "$pin" "$pin" >> "$out" ;;
+    per-scheme-two)
+      printf '  printf "V2 Signer: certificate DN: CN=release\\nV2 Signer: certificate SHA-256 digest: %%s\\nV3 Signer: certificate DN: CN=other\\nV3 Signer: certificate SHA-256 digest: %%s\\n" "%s" "%s"\n' "$pin" "$other" >> "$out" ;;
+    per-scheme-debug)
+      printf '  printf "V2 Signer: certificate DN: CN=Android Debug, O=Android, C=US\\nV2 Signer: certificate SHA-256 digest: %%s\\n" "%s"\n' "$pin" >> "$out" ;;
+    no-certs) ;;
+    *) echo "write_fake_apksigner: 未知模式 $mode" >&2; return 2 ;;
+  esac
+  printf '  exit 0\nfi\n[[ "${1:-}" == verify ]] && exit 0\nexit 1\n' >> "$out"
+  chmod +x "$out"
+}
+
 run_wiring() { # $1=SB $2=AAPT_CODE $3=输出log；APK_ABI_MODE 经 env 透传（默认 good）
   ( cd "$1" && PATH="$1/home/jdk/bin:$PATH" HOME="$1/home" JAVA_HOME="$1/home/jdk" \
       DSH_KEYSTORE_PASSWORD=x DSH_KEY_PASSWORD=x \
@@ -558,6 +589,53 @@ check "app/build/intermediates/assets/stale-marker 已删除" test ! -e "$SB8/ap
 check "app/build/intermediates/compressed_assets/stale-marker 已删除" test ! -e "$SB8/app/build/intermediates/compressed_assets/stale-marker"
 check "日志说明清理了 generated/compose" grep -q "清理 compose 资源生成残留: sharednew/build/generated/compose" "$TMP/wire8.log"
 check "日志说明清理了 app merged assets" grep -q "清理 compose 资源生成残留: app/build/intermediates/assets" "$TMP/wire8.log"
+
+# 断言脚本取 build-tools 里最新的 apksigner；--print-certs 的行首随版本变化
+# （旧版 `Signer #1 …`，build-tools 37 起按已验证方案各一段 `V2 Signer: …`）。
+# 以下场景 22 的 fake 即旧版行首；这里补新版行首与几种 fail-closed 判定。
+WIRE_PIN=$(pinned_cert_sha)
+[[ ${#WIRE_PIN} -eq 64 ]] || { echo "test-setup: 无法提取 PINNED_CERT_SHA256"; exit 2; }
+
+echo "== 场景 32: wiring — apksigner 新行首（V2/V3 各一段、同一证书）→ 仍判定单一签名者，全链通过 =="
+SB9=$TMP/wire9; setup_wiring_sandbox "$SB9"
+write_fake_apksigner "$SB9/sdk/build-tools/33.0.0/apksigner" per-scheme "$WIRE_PIN"
+run_wiring "$SB9" "$FIXTURE_CODE" "$TMP/wire9.log"; RC=$?
+check "release_build.sh 退出码 0" test "$RC" -eq 0
+check "真实断言脚本通过（『全部断言通过』字样）" grep -q "全部断言通过" "$TMP/wire9.log"
+check "同一证书被两个方案重复打印时无 fail" bash -c '! grep -q "FAIL" "$1"' _ "$TMP/wire9.log"
+
+echo "== 场景 33: wiring — 两个签名者（新行首 / 旧行首）→ 拦截 =="
+SB10=$TMP/wire10; setup_wiring_sandbox "$SB10"
+write_fake_apksigner "$SB10/sdk/build-tools/33.0.0/apksigner" per-scheme-two "$WIRE_PIN"
+run_wiring "$SB10" "$FIXTURE_CODE" "$TMP/wire10.log"; RC=$?
+check "新行首两个签名者：release_build.sh 非零退出" test "$RC" -ne 0 -a "$RC" -ne 124
+check "新行首两个签名者：日志含『签名者数量必须恰为 1，实际: 2』" grep -q "签名者数量必须恰为 1，实际: 2" "$TMP/wire10.log"
+SB11=$TMP/wire11; setup_wiring_sandbox "$SB11"
+write_fake_apksigner "$SB11/sdk/build-tools/33.0.0/apksigner" legacy-two "$WIRE_PIN"
+run_wiring "$SB11" "$FIXTURE_CODE" "$TMP/wire11.log"; RC=$?
+check "旧行首两个签名者：release_build.sh 非零退出" test "$RC" -ne 0 -a "$RC" -ne 124
+check "旧行首两个签名者：日志含『签名者数量必须恰为 1，实际: 2』" grep -q "签名者数量必须恰为 1，实际: 2" "$TMP/wire11.log"
+
+echo "== 场景 34: wiring — --print-certs 没有任何证书行 → fail-closed =="
+SB12=$TMP/wire12; setup_wiring_sandbox "$SB12"
+write_fake_apksigner "$SB12/sdk/build-tools/33.0.0/apksigner" no-certs "$WIRE_PIN"
+run_wiring "$SB12" "$FIXTURE_CODE" "$TMP/wire12.log"; RC=$?
+check "release_build.sh 非零退出" test "$RC" -ne 0 -a "$RC" -ne 124
+check "日志含『未读到签名者』" grep -q "未读到签名者" "$TMP/wire12.log"
+
+echo "== 场景 35: wiring — 新行首下的 Android Debug 主体 → 拒绝 =="
+SB13=$TMP/wire13; setup_wiring_sandbox "$SB13"
+write_fake_apksigner "$SB13/sdk/build-tools/33.0.0/apksigner" per-scheme-debug "$WIRE_PIN"
+run_wiring "$SB13" "$FIXTURE_CODE" "$TMP/wire13.log"; RC=$?
+check "release_build.sh 非零退出" test "$RC" -ne 0 -a "$RC" -ne 124
+check "日志含『拒绝 debug 签名主体』" grep -q "拒绝 debug 签名主体" "$TMP/wire13.log"
+
+echo "== 场景 36: wiring — 新行首下证书与钉定值不符 → 拦截 =="
+SB14=$TMP/wire14; setup_wiring_sandbox "$SB14"
+write_fake_apksigner "$SB14/sdk/build-tools/33.0.0/apksigner" per-scheme "$(printf 'f%.0s' $(seq 1 64))"
+run_wiring "$SB14" "$FIXTURE_CODE" "$TMP/wire14.log"; RC=$?
+check "release_build.sh 非零退出" test "$RC" -ne 0 -a "$RC" -ne 124
+check "日志含『签名证书 SHA256 不一致』" grep -q "签名证书 SHA256 不一致" "$TMP/wire14.log"
 
 echo
 SCENARIOS=$(grep -c '^echo "== 场景' -- "$0")

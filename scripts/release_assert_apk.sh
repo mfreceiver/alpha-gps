@@ -45,19 +45,20 @@ AAPT=$BT_DIR/aapt
 pass "apksigner verify 通过"
 
 CERTS=$("$APKSIGNER" verify --print-certs "$APK_PATH" 2>/dev/null) || fail "apksigner --print-certs 失败"
-SIGNER_LINES=$(grep -c '^Signer #[0-9]* certificate DN:' <<< "$CERTS" || true)
-[[ "$SIGNER_LINES" -eq 1 ]] || fail "签名者数量必须恰为 1，实际: $SIGNER_LINES"
+# 行首随 build-tools 版本变化：旧版为 `Signer #1 certificate …`；build-tools 37 起每个
+# 已验证的签名方案各打印一段（`V2 Signer: certificate …`、`V3 Signer: certificate …`），
+# 同一张证书会重复出现。两种格式统一按「证书 SHA-256 去重后的个数」计签名者数量。
+DN_LINES=$(grep -E ' certificate DN: .+' <<< "$CERTS" || true)
+[[ -n "$DN_LINES" ]] || fail "未读到签名者（--print-certs 输出里没有 certificate DN 行）"
+CERT_SHAS=$(sed -nE 's/^.* certificate SHA-256 digest: ([0-9a-fA-F]+)$/\1/p' <<< "$CERTS" | tr 'A-F' 'a-f' | sort -u)
+[[ -n "$CERT_SHAS" ]] || fail "无法提取签名证书 SHA256"
+SIGNER_COUNT=$(grep -c . <<< "$CERT_SHAS" || true)
+[[ "$SIGNER_COUNT" -eq 1 ]] || fail "签名者数量必须恰为 1，实际: $SIGNER_COUNT"
 
-DN=$(sed -nE "s/^Signer #1 certificate DN: (.*)$/\1/p" <<< "$CERTS")
-DN_LC=${DN,,}
-if [[ "$DN_LC" == *"cn=android debug"* ]]; then
-  fail "拒绝 debug 签名主体: $DN"
-fi
+DEBUG_LINE=$(grep -i ' certificate DN: .*cn=android debug' <<< "$DN_LINES" || true)
+[[ -z "$DEBUG_LINE" ]] || fail "拒绝 debug 签名主体: $DEBUG_LINE"
 
-CERT_SHA=$(sed -nE 's/^Signer #1 certificate SHA-256 digest: ([0-9a-fA-F]+)$/\1/p' <<< "$CERTS" | tr 'A-F' 'a-f')
-[[ -n "$CERT_SHA" ]] || fail "无法提取签名证书 SHA256"
-SHA_COUNT=$(grep -c '^Signer #1 certificate SHA-256 digest:' <<< "$CERTS" || true)
-[[ "$SHA_COUNT" -eq 1 ]] || fail "SHA256 digest 行必须恰为 1，实际: $SHA_COUNT"
+CERT_SHA=$CERT_SHAS
 [[ "$CERT_SHA" == "${EXPECT_SHA,,}" ]] \
   || fail "签名证书 SHA256 不一致（实际 $CERT_SHA，期望 $EXPECT_SHA）"
 pass "单一签名者、非 debug 主体、证书 SHA256 一致"
