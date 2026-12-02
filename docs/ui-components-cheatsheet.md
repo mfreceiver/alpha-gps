@@ -1,4 +1,4 @@
-# UI 组件速查（0.3.0 起，给页面迁移批次用）
+# UI 组件速查（0.3.0 起，给页面迁移批次用；v0.11.0 起为彩带色系）
 
 所有组件在 `sharednew/src/commonMain/kotlin/com/sasch/cameragps/sharednew/ui/components/glass/`（包 `com.sasch.cameragps.sharednew.ui.components.glass`），主题 token 在同模块 `ui/theme/`。材质参数与取值依据见 `docs/glass-material-notes.md`；规范来源 `docs/ui-audit-2026-11.md` §3–§4。
 
@@ -39,9 +39,10 @@
 | 危险 | `danger`（= error） | 错误、删除 | 4.5 |
 | 照片上 | `onPhoto` / `onPhotoSecondary`(.85) / `onPhotoMuted`(.72) | Viewer 与照片上的文字/图标 | 4.5 / 4.5 / 3 |
 | 照片上警示/错误 | `onPhotoWarning`(#FFE08A) / `onPhotoDanger`(#FFDAD6)，亮暗主题同值 | Viewer 与照片上的警示、错误文字与图标（如"仅 RAW"、下载失败提示、Viewer 上 Danger 图标按钮）；Viewer 上**不用** `warningText`/`danger`/`success` | 4.5（文字）/ 3（图标） |
-| 蓝牙品牌色 | `bluetoothBlue`（亮 #0082FC 品牌蓝 / 暗 #4DA6FF，暗色提亮以在深色卡片玻璃上 ≥3:1） | **仅**设备页状态卡的蓝牙图标（信号环中心）；是识别色不是状态色，信号强弱由环的颜色/弧长表达 | 3（图标，`PaletteContrastTest.bluetoothBlueIconReadableOnCardGlass`） |
+| 强调按钮底 | Primary 按钮的纵向渐变：亮 `#6D42AF → #5533AB` + 白字；暗 `#D7C8FF → #C8B9FF` + `#28164D`（sRGB 插值，`interpolateCapsuleSrgb`） | 只用于 `CapsuleRole.Primary`；链接、选中态、进度用实色 `accent` | 渐变逐点 ≥ 4.5（`PaletteContrastTest`） |
+| 蓝牙识别色 | `bluetoothBlue`（亮 #006BC6 / 暗 #73C5FF，在彩带主题的卡片玻璃上 ≥3:1） | **仅**设备页状态卡的蓝牙图标（信号环中心）；是识别色不是状态色，信号强弱由环的颜色/弧长表达 | 3（图标，`PaletteContrastTest.bluetoothBlueIconReadableOnCardGlass`） |
 
-- 面板底色（非文字角色）：`viewerSheet`（#1B1F24，不透明，亮暗同值）——预览页竖屏详情抽屉的面板底。抽屉不用玻璃/模糊：面板不透明盖住下层，只做遮罩淡入 + 面板 `graphicsLayer` 位移；面板上文字只用 `onPhoto*` 角色，`PaletteContrastTest` 把它与其上的 Viewer 玻璃按钮一起列入 Viewer 底色矩阵。
+- 面板底色（非文字角色）：`viewerSheet`（#20202B，不透明，亮暗同值）——预览页竖屏详情抽屉的面板底。抽屉不用玻璃/模糊：面板不透明盖住下层，只做遮罩淡入 + 面板 `graphicsLayer` 位移；面板上文字只用 `onPhoto*` 角色，`PaletteContrastTest` 把它与其上的 Viewer 玻璃按钮一起列入 Viewer 底色矩阵。
 - `warning`（原浅琥珀 #F9A825）只作装饰，不能当文字或图标色。
 - Container 类颜色（primaryContainer、errorContainer…）不作为文字底色；需要色块用玻璃 tint（`GlassSurface(tint = …)`）。
 - 状态 → 颜色统一走 `statusToneColor(tone, colors, forText)` / `statusIconColor(tone, colors)`（`StatusTone { Neutral, Active, Success, Warning, Error, Accent }`）。
@@ -59,7 +60,7 @@ Modifier.glass(level, shape, shadow = true, tint = Color.Transparent)  // 自定
 ```
 
 - `GlassLevel`：`Card`(G1) / `Float`(G2) / `Modal`(G3) / `Viewer`(GV)。
-- 嵌套：卡片里的玻璃自动降级为"不模糊的半透明亮片"（`LocalGlassDepth`），叠层组件始终是顶层玻璃。
+- 卡片自身的玻璃按**父级**深度解析：页面上的 `GlassCard` / `GlassSurface` 是顶层玻璃（真实模糊 + 双层阴影）；只有卡片**里面**的玻璃才自动降级为"不模糊的半透明亮片"（`LocalGlassDepth` + 1）。叠层组件始终是顶层玻璃。自定义玻璃要模糊就直接用 `Modifier.glass(…)`，不要放进 `GlassSurface` 的内容里。
 - 照片网格不作取样源：`GlassBackground(contentIsBackdropSource = false)`。
 
 ## 4. 组件清单
