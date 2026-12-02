@@ -67,14 +67,15 @@
 - **v0.11.0 修正**：自 0.3.0（`e686247`）起，`GlassSurface` 把外框修饰符建在了 `LocalGlassDepth + 1` 的 provider 内部，外框读到的是"嵌套"深度——全应用 51 处 `GlassSurface` / `GlassCard` 实际都没有模糊、也没有阴影，只有半透明填充。运行时探针（6 dp 棋盘取样源，卡片中心区域亮度标准差）：卡片 49.63（棋盘清晰可见）、同一卡片置于深度 −1 时 1.73（已模糊）、直接调用 `Modifier.glass` 0.96。现在外框在 provider 之外构造，`GlassSurfaceComposeTest`（`topLevelSurfaceBlursTheBackdrop`、`nestedSurfaceKeepsTheParentContentVisibleThroughItsFill`、`solidSurfacePaintsTheNearOpaqueFallback`）守住这一点：`.glass()` 不得移回 provider 内部。
 - 对比度测试为每个级别加了"嵌套在 Card 上"的背景变体。
 
-## 3. 背景光斑（orb，D1）
+## 3. 背景光斑与彩带（orb，D1）
 
-- 5 个径向渐变光斑，位置/半径按画布比例（`BackdropOrb(x, y, radius, color, alpha)`，radius 为短边的倍数，横竖屏形状一致）。
-- 亮：浅蓝 `#A8C7FA`@.55（左上，r .80）、淡紫 `#CDBDF7`@.40（右中，r .66）、薄荷 `#A6E6D6`@.36（左下，r .72）、天蓝 `#BEE3FF`@.38（右上，r .42）、粉 `#F6D3E4`@.24（右下，r .46）。
-- 暗：同几何，`#0B57D0`@.40、`#5B3FA8`@.30、`#0E6B5C`@.26、`#1A6FA8`@.26、`#7A3466`@.18。
+- 4 个径向渐变光斑，位置/半径按画布比例（`BackdropOrb(x, y, radius, color, alpha)`，radius 为短边的倍数，横竖屏形状一致）。v0.11.0 起为彩带色系（v5 §5），数量与取值都换了。
+- 亮：顶紫 `#D6C7FF`@.40（.09, .12，r .87）、右暖 `#FFB98D`@.24（1.01, .32，r .72）、左下青 `#9ADDE8`@.315（.05, .86，r .82）、右下洋红 `#EAA5CB`@.235（.93, .80，r .62）。
+- 暗：同几何，`#634397`@.19、`#A14A42`@.12、`#19748A`@.15、`#8C3C70`@.12。
+- 彩带（`BackdropRibbons.kt`，v0.11.0 起）：光斑之后依次画肩线、回带、中带三条闭合带面，配方与留白见 `docs/design/ui-v5/README.md` §5。绘制与点采样 `backdropColorAt` 共用同一路径表（奇偶填充，每段三次贝塞尔细分成折线），所以对比度矩阵测到的就是实际底色。
 - 剖面：`orbIntensity(d)`：中心 1 → 0.45 半径处 0.55 → 边缘 0（`ORB_BODY_STOP` / `ORB_BODY_ALPHA`），比原来"线性渐隐"多一段平台，模糊后更像一团有体积的光。
-- **低对比**依据：`backdropOrbsAreLowContrast` 在 4 种画布（1080×2400、1600×1600、2400×1080、1600×2560）上 17×17 采样，要求任何点与纯背景色对比 < 1.5（实测亮 1.28、暗 1.40），且最大值 > 1.1（保证真的看得出来）。亮色背景亮度 .709–.920，暗色 .0059–.0285。
-- 新增的第 4、5 个光斑（右上天蓝、右下粉/梅）用于让顶栏和底部浮动条下面也有颜色可被模糊——只有背后有色彩变化，模糊玻璃才"看得出是玻璃"。
+- **低对比**依据：`backdropOrbsAreLowContrast` 在 4 种画布（1080×2400、1600×1600、2400×1080、1600×2560）上 17×17 采样，并在 390×844、844×390、600×640 上各取 65×65 网格，要求任何点与纯背景色对比 < 1.5，且最大值 > 1.1（保证真的看得出来）。v0.11.0 静态母版三画布峰值 亮 1.24–1.28、暗 1.26–1.28（输出里的 `G0 contrast … peak=…` 行）。
+- 右侧与右下的两团光用于让顶栏和底部浮动条下面也有颜色可被模糊——只有背后有色彩变化，模糊玻璃才"看得出是玻璃"。
 - 真机调：光斑太抢眼时降 alpha（每次 .05），不要缩半径（缩半径会出现明显的圆形边界）。
 
 ## 4. 控件与按钮的玻璃着色
@@ -116,17 +117,17 @@
 
 ## 6. 对比度矩阵（`PaletteContrastTest.textContrastMatrix`）
 
-背景 = 每级玻璃 fill 叠在全部 orb 采样点上（另加 sheen 最亮处、嵌套于 Card 两个变体；Viewer 叠在白/黑/灰照片上），取最差值。阈值：Title（22 sp SemiBold，WCAG 大字）与 textMuted/onPhotoMuted 3:1，其余 4.5:1。6 档字号 × 角色 × 4 级 × 亮/暗 全部通过。最差值（:1）：
+背景 = 每级玻璃 fill 叠在光斑与彩带的全部采样点上（v0.11.0 彩带母版；数值取自 `PaletteContrastTest` 输出的「tier × role × level × theme」一表）（另加 sheen 最亮处、嵌套于 Card 两个变体；Viewer 叠在白/黑/灰照片上），取最差值。阈值：Title（22 sp SemiBold，WCAG 大字）与 textMuted/onPhotoMuted 3:1，其余 4.5:1。6 档字号 × 角色 × 4 级 × 亮/暗 全部通过。最差值（:1）：
 
 | 级别 | textPrimary | textSecondary | textMuted | accent | success | warning(text) | danger |
 |---|---|---|---|---|---|---|---|
-| 亮 Card | 14.90 | 8.16 | 4.47 | 5.56 | 5.48 | 6.03 | 5.63 |
-| 亮 Float | 15.24 | 8.34 | 4.57 | 5.69 | 5.60 | 6.16 | 5.75 |
-| 亮 Modal | 16.33 | 8.94 | 4.90 | 6.10 | 6.00 | 6.61 | 6.17 |
-| 暗 Card | 6.99 | 5.33 | 3.79 | 5.27 | 5.36 | 5.89 | 5.33 |
-| 暗 Float | 9.31 | 7.10 | 5.04 | 7.01 | 7.13 | 7.83 | 7.10 |
-| 暗 Modal | 8.46 | 6.45 | 4.58 | 6.37 | 6.48 | 7.12 | 6.45 |
-| Viewer | onPhoto 5.95 | onPhotoSecondary 4.84 | onPhotoMuted 4.01 | | | | |
+| 亮 Card | 13.68 | 7.01 | 4.96 | 7.38 | 6.48 | 6.53 | 5.97 |
+| 亮 Float | 14.23 | 7.28 | 5.16 | 7.67 | 6.74 | 6.79 | 6.21 |
+| 亮 Modal | 15.15 | 7.75 | 5.49 | 8.17 | 7.18 | 7.23 | 6.61 |
+| 暗 Card | 9.24 | 7.47 | 5.04 | 6.10 | 6.55 | 7.69 | 6.56 |
+| 暗 Float | 11.09 | 8.97 | 6.05 | 7.32 | 7.86 | 9.23 | 7.87 |
+| 暗 Modal | 10.36 | 8.38 | 5.66 | 6.84 | 7.34 | 8.62 | 7.36 |
+| Viewer | onPhoto 7.93 | onPhotoSecondary 6.30 | onPhotoMuted 5.08 | | | | |
 
 Viewer 的警示/错误另用照片专用 token（亮暗同值，`PaletteContrastTest.viewerForegroundsReadableOnEveryViewerSurface`）：背景 = Viewer 70% 叠白/黑/灰照片（含 sheen）+ 纯黑 + Viewer 94% solid 叠黑，最差都在"70% 叠白照片 + sheen"。`onPhotoWarning #FFE08A` 6.15、`onPhotoDanger #FFDAD6` 6.13（≥4.5）；对照：亮色 `warningText #794900` 1.18、`danger #A82930` 1.29 不达标；暗色新值 `#FFD387` 约 6.4、`#FFB8AF` 约 5.4 虽可读，但 Viewer 的警示/错误仍统一用照片专用 token（Viewer 在亮暗主题下同为深色玻璃）。
 
