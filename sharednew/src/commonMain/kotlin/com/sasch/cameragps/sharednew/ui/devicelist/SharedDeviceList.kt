@@ -47,7 +47,6 @@ import cameragps.sharednew.generated.resources.m2_list_connected_syncing
 import cameragps.sharednew.generated.resources.m2_list_not_connected
 import cameragps.sharednew.generated.resources.m2_list_section_paired
 import cameragps.sharednew.generated.resources.m2_list_syncing_ago
-import cameragps.sharednew.generated.resources.q_battery_a11y
 import cameragps.sharednew.generated.resources.nearby_cameras
 import cameragps.sharednew.generated.resources.not_paired_tap_to_pair_again
 import cameragps.sharednew.generated.resources.q_list_info_a11y

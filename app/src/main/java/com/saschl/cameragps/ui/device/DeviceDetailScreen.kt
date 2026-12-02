@@ -1,20 +1,35 @@
 package com.saschl.cameragps.ui.device
 
 import android.Manifest
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothDevice
 import android.companion.CompanionDeviceManager
-import androidx.navigationevent.NavigationEventInfo
-import androidx.navigationevent.compose.NavigationBackHandler
-import androidx.navigationevent.compose.rememberNavigationEventState
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import androidx.annotation.RequiresPermission
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.LifecycleStartEffect
+import androidx.navigationevent.NavigationEventInfo
+import androidx.navigationevent.compose.NavigationBackHandler
+import androidx.navigationevent.compose.rememberNavigationEventState
 import cameragps.sharednew.generated.resources.Res
 import cameragps.sharednew.generated.resources.arrow_back_24px
 import cameragps.sharednew.generated.resources.back
@@ -24,8 +39,10 @@ import com.sasch.cameragps.sharednew.bluetooth.coordinator.GpsRecoveryBaseline
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassIconButton
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassScrollingScaffold
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassTopBar
-import com.sasch.cameragps.sharednew.ui.components.glass.isScrolledUnderTopBar
 import com.sasch.cameragps.sharednew.ui.components.glass.LocalGlassOverlayHost
+import com.sasch.cameragps.sharednew.ui.components.glass.glassContentSource
+import com.sasch.cameragps.sharednew.ui.components.glass.isScrolledUnderTopBar
+import com.sasch.cameragps.sharednew.ui.device.DeviceBondSnapshot
 import com.sasch.cameragps.sharednew.ui.device.DeviceConnectionStatus
 import com.sasch.cameragps.sharednew.ui.device.DeviceDetailContent
 import com.sasch.cameragps.sharednew.ui.device.DeviceDialogRoute
@@ -37,18 +54,19 @@ import com.sasch.cameragps.sharednew.ui.remote.RemoteControlChooserScreen
 import com.sasch.cameragps.sharednew.ui.remote.RemoteRoute
 import com.sasch.cameragps.sharednew.ui.remote.remoteRouteOf
 import com.saschl.cameragps.service.AssociatedDeviceCompat
+import com.saschl.cameragps.ui.pairing.PairingBondState
+import com.saschl.cameragps.ui.pairing.readBondState
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
 /**
- * Device page host (design v3): title = camera name, back and Ⓘ as icon buttons on a transparent
+ * Device page host: title = camera name, back and Ⓘ as icon buttons on a transparent
  * [GlassTopBar] over the app's [com.sasch.cameragps.sharednew.ui.components.glass.GlassBackground]. Back only
  * leaves the page; Bluetooth stays as it is (a disconnect is an explicit, confirmed action).
  *
  * [onConnectRequested] takes the page's Connect control over, by address: the host then reads the
  * real bond first and pairs the camera before connecting it if the pairing was lost. Null keeps
- * the direct manual connect. It is the same for both Connect controls of the page, the status
- * card's and the Ⓘ dialog's.
+ * the direct manual connect. The indicator strip and the Ⓘ dialog share this route.
  */
 @Composable
 @RequiresPermission(Manifest.permission.BLUETOOTH_CONNECT)
@@ -57,6 +75,7 @@ fun DeviceDetailScreen(
     deviceManager: CompanionDeviceManager,
     onDisassociate: (device: AssociatedDeviceCompat) -> Unit,
     associationId: Int,
+    isCurrentAssociation: () -> Boolean,
     onClose: () -> Unit,
     photoTransferOpen: Boolean,
     photoEntryAttempted: MutableState<Boolean>,
@@ -79,41 +98,49 @@ fun DeviceDetailScreen(
             val session by remember(device.address, viewModel) {
                 viewModel.observeSession(device.address)
             }.collectAsState(viewModel.sessions.value[device.address.uppercase()])
-            RemoteControlChooserScreen(
-                bluetoothReady = deviceConnectionStatus(session) == DeviceConnectionStatus.Connected,
-                onBle = { remoteRoute = RemoteRoute.Ble.name },
-                onWifi = { remoteRoute = RemoteRoute.Wifi.name },
-                onBack = { remoteRoute = RemoteRoute.None.name },
-            )
+            Box(Modifier.fillMaxSize().glassContentSource()) {
+                RemoteControlChooserScreen(
+                    bluetoothReady = deviceConnectionStatus(session) == DeviceConnectionStatus.Connected,
+                    onBle = { remoteRoute = RemoteRoute.Ble.name },
+                    onWifi = { remoteRoute = RemoteRoute.Wifi.name },
+                    onBack = { remoteRoute = RemoteRoute.None.name },
+                )
+            }
             return
         }
         RemoteRoute.Ble -> {
-            AndroidBleShutterScreen(
-                identifier = device.address,
-                deviceName = device.name,
-                isCustomName = resolvedName != device.name,
-                onClose = { remoteRoute = RemoteRoute.None.name },
-                onLeft = { gpsRecoveryBaseline = it },
-                onOpenGuide = { onOpenTroubleshooting(it) },
-                onSwitchToWifi = { remoteRoute = RemoteRoute.Wifi.name },
-                displayName = resolvedName,
-            )
+            Box(Modifier.fillMaxSize().glassContentSource()) {
+                AndroidBleShutterScreen(
+                    identifier = device.address,
+                    deviceName = device.name,
+                    isCustomName = resolvedName != device.name,
+                    onClose = { remoteRoute = RemoteRoute.None.name },
+                    onLeft = { gpsRecoveryBaseline = it },
+                    onOpenGuide = { onOpenTroubleshooting(it) },
+                    onSwitchToWifi = { remoteRoute = RemoteRoute.Wifi.name },
+                    displayName = resolvedName,
+                )
+            }
             return
         }
         RemoteRoute.Wifi -> {
-            AndroidWifiRemoteControlScreen(
-                identifier = device.address,
-                onClose = { remoteRoute = RemoteRoute.None.name },
-                onFallbackToBle = { remoteRoute = RemoteRoute.Ble.name },
-            )
+            Box(Modifier.fillMaxSize().glassContentSource()) {
+                AndroidWifiRemoteControlScreen(
+                    identifier = device.address,
+                    onClose = { remoteRoute = RemoteRoute.None.name },
+                    onFallbackToBle = { remoteRoute = RemoteRoute.Ble.name },
+                )
+            }
             return
         }
     }
+    val bond = rememberDeviceBondSnapshot(device.address, associationId, isCurrentAssociation)
     var dialogRoute by rememberDeviceDialogRoute(device.address)
     val overlayHost = LocalGlassOverlayHost.current
 
     val scroll = rememberScrollState()
     GlassScrollingScaffold(
+        contentIsBackdropSource = false,
         topBar = {
             GlassTopBar(
                 title = resolvedName,
@@ -157,6 +184,7 @@ fun DeviceDetailScreen(
             deviceName = device.name,
             contentPadding = innerPadding,
             scrollState = scroll,
+            bond = bond,
             onConnectRequested = onConnectRequested?.let { request -> { request(device.address) } },
         )
     }
@@ -169,8 +197,46 @@ fun DeviceDetailScreen(
         deviceName = resolvedName,
         // Still the caller's second confirmation path: the route's confirm step runs first.
         onDelete = { onDisassociate(device) },
-        // The Ⓘ dialog's Connect goes through the page's gate too, like the status card's: a
+        // The Ⓘ dialog's Connect goes through the page's gate too, like the indicator strip's: a
         // camera whose pairing was lost is paired again before it is connected.
         onConnectRequested = onConnectRequested?.let { request -> { request(device.address) } },
     )
+}
+
+
+/** Read on visible lifecycle events and Bluetooth broadcasts. Connect still rechecks the bond itself. */
+@Composable
+private fun rememberDeviceBondSnapshot(
+    address: String,
+    associationId: Int,
+    isCurrentAssociation: () -> Boolean,
+): DeviceBondSnapshot? {
+    val context = LocalContext.current
+    val currentAssociation by rememberUpdatedState(isCurrentAssociation)
+    var state by remember(address, associationId) { mutableStateOf<DeviceBondSnapshot?>(null) }
+    fun refresh() {
+        state = when (readBondState(context, address)) {
+            PairingBondState.PermissionMissing -> DeviceBondSnapshot.PermissionMissing
+            PairingBondState.BluetoothOff -> DeviceBondSnapshot.BluetoothOff
+            PairingBondState.Unavailable -> DeviceBondSnapshot.Unknown
+            PairingBondState.Bonding -> if (currentAssociation()) DeviceBondSnapshot.Bonding else DeviceBondSnapshot.Unknown
+            PairingBondState.Unbonded -> if (currentAssociation()) DeviceBondSnapshot.Unbonded else DeviceBondSnapshot.Unknown
+            PairingBondState.Bonded -> if (currentAssociation()) DeviceBondSnapshot.Bonded else DeviceBondSnapshot.Unknown
+        }
+    }
+
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { refresh() }
+    LifecycleStartEffect(address, associationId) {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) = refresh()
+        }
+        val filter = IntentFilter(BluetoothDevice.ACTION_BOND_STATE_CHANGED).apply {
+            addAction(BluetoothAdapter.ACTION_STATE_CHANGED)
+        }
+        // Broadcasts only trigger a fresh, permission-checked read of the selected camera.
+        ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_EXPORTED)
+        refresh()
+        onStopOrDispose { context.unregisterReceiver(receiver) }
+    }
+    return state
 }

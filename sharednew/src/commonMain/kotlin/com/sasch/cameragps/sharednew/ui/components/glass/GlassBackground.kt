@@ -125,3 +125,11 @@ private fun DrawScope.drawOrb(orb: BackdropOrb) {
     )
     drawCircle(brush = brush, radius = radius, center = center, alpha = orb.alpha)
 }
+
+
+/** Records this route against the surrounding [GlassBackground]'s G0 and overlay host. */
+@Composable
+fun Modifier.glassContentSource(enabled: Boolean = true): Modifier {
+    val backdrop = LocalGlassBackdrop.current
+    return if (enabled && backdrop != null) glassSource(backdrop, zIndex = 1f) else this
+}

@@ -331,3 +331,6 @@ fun AlphaColors.toColorScheme(): ColorScheme =
 internal val HistogramRed = Color(0xFFFF6666)
 internal val HistogramGreen = Color(0xFF67E58B)
 internal val HistogramBlue = Color(0xFF6DAEFF)
+
+/** Decorative dark-mode light behind the camera's grip and base. */
+internal val cameraBodyGlow = Color(0x885B718B)

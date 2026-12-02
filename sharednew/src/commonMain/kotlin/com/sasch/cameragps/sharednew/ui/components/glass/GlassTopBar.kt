@@ -63,10 +63,13 @@ private val LocalTopBarBackdrop = staticCompositionLocalOf<GlassBackdrop?> { nul
 @Composable
 fun GlassScrollingScaffold(
     topBar: @Composable () -> Unit,
+    contentIsBackdropSource: Boolean = true,
     content: @Composable (PaddingValues) -> Unit,
 ) {
     val hasPageBackdrop = LocalGlassBackdrop.current != null
-    val backdrop = if (glassBlurActive(AlphaTheme.glassRenderMode, hasPageBackdrop)) rememberGlassBackdrop() else null
+    val backdrop = if (contentIsBackdropSource && glassBlurActive(AlphaTheme.glassRenderMode, hasPageBackdrop)) {
+        rememberGlassBackdrop()
+    } else null
     Scaffold(
         containerColor = Color.Transparent,
         topBar = {

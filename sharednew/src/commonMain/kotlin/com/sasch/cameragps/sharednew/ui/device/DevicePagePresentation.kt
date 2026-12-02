@@ -1,19 +1,20 @@
 package com.sasch.cameragps.sharednew.ui.device
 
-import com.sasch.cameragps.sharednew.bluetooth.BleFailure
 import com.sasch.cameragps.sharednew.bluetooth.BleFailureReason
+import com.sasch.cameragps.sharednew.bluetooth.BleSessionPhase
 import com.sasch.cameragps.sharednew.bluetooth.location.PhoneLocationFix
+import com.sasch.cameragps.sharednew.bluetooth.session.CameraSession
 import com.sasch.cameragps.sharednew.bluetooth.status.BatteryFreshness
 import com.sasch.cameragps.sharednew.bluetooth.status.CameraBattery
 import com.sasch.cameragps.sharednew.bluetooth.status.CameraLiveStatus
-import com.sasch.cameragps.sharednew.bluetooth.status.GpsWriteStats
-import com.sasch.cameragps.sharednew.bluetooth.status.TimeSyncOutcome
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.flowOf
+import com.sasch.cameragps.sharednew.bluetooth.status.SignalLevel
+import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleRole
+import com.sasch.cameragps.sharednew.ui.help.GuideTopic
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.minutes
-import com.sasch.cameragps.sharednew.ui.help.GuideTopic
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 
 /**
  * Read-only live status for the device page (signal, GPS write counters, time correction, cached
@@ -35,15 +36,13 @@ interface DeviceLiveStatusSource {
 }
 
 /**
- * What the user can do about the Bluetooth link right now (see [connectionAction]). The Ⓘ dialog's
- * Bluetooth row offers all of them; the device page's connection card shows a state instead of
- * [Disconnect] (see [connectionCardTrailing]).
+ * What the user can do about the Bluetooth link from the Ⓘ dialog.
  */
 enum class ConnectionAction {
     /** Ⓘ dialog: small danger-outlined "Disconnect" capsule with a confirmation dialog. */
     Disconnect,
 
-    /** Plain text "Cancel" while the link is being set up (= stop trying, like a manual disconnect). */
+    /** "Cancel" while the link is being set up (= stop trying, like a manual disconnect). */
     CancelConnecting,
 
     /** Tonal "Connect" capsule. */
@@ -60,33 +59,6 @@ fun connectionAction(status: DeviceConnectionStatus, pending: PendingConnection)
         ConnectionAction.CancelConnecting
     else -> ConnectionAction.Connect
 }
-
-/** Fixed trailing slot of the device page's connection card. */
-enum class ConnectionCardTrailing {
-    /** Connected: a non-interactive "Bluetooth connected" status icon (disconnecting lives in Ⓘ). */
-    ConnectedIndicator,
-
-    /** "Cancel" while the link is being set up (= stop trying, like a manual disconnect). */
-    CancelConnecting,
-
-    /** Tonal "Connect" capsule. */
-    Connect,
-
-    /** Disconnect in flight: a spinner, nothing to tap. */
-    Busy,
-}
-
-/**
- * The card keeps the two actions the page needs (connect / cancel) but reports a connected link as
- * a state: the manual disconnect is in the Ⓘ dialog.
- */
-fun connectionCardTrailing(status: DeviceConnectionStatus, pending: PendingConnection): ConnectionCardTrailing =
-    when (connectionAction(status, pending)) {
-        ConnectionAction.Disconnect -> ConnectionCardTrailing.ConnectedIndicator
-        ConnectionAction.CancelConnecting -> ConnectionCardTrailing.CancelConnecting
-        ConnectionAction.Connect -> ConnectionCardTrailing.Connect
-        ConnectionAction.None -> ConnectionCardTrailing.Busy
-    }
 
 /** Headline of the connection status line. */
 enum class ConnectionHeadline { Connected, Connecting, Disconnecting, Disconnected }
@@ -187,60 +159,6 @@ fun locationSignalLevel(accuracyMeters: Double?, fixTimeMillis: Long?, nowMillis
     }
 }
 
-/**
- * The one line under the status card's headline. A healthy link shows nothing; only a problem the
- * user may want to act on is reported (most important first).
- */
-enum class StatusCardAlert {
-    None,
-
-    /** The camera reports its location linking as off: nothing is written until it is turned on. */
-    LocationDisabledByCamera,
-
-    /** The latest location write of this link failed and no write has succeeded since. */
-    LocationWriteFailing,
-
-    /** The time correction could not be written. */
-    TimeSyncFailed,
-
-    /** The camera answered the time correction with a rejection. */
-    TimeSyncRejected,
-
-    /** The link works but the last Bluetooth signal reading is weak ([isSignalWeak]). Lowest priority. */
-    WeakSignal,
-
-    /** Disconnected after a specific BLE failure reason. */
-    BleBondLost,
-    BleAuthenticationFailed,
-    BleTimeout,
-    BleOutOfRange,
-    BleBluetoothOff,
-    BlePermissionMissing,
-    BleGattFailed,
-    BleUnknown,
-}
-
-/**
- * Troubleshooting-guide section that explains an alert; null when the guide has nothing to add
- * (no alert, or a weak signal, which only needs the phone moved closer).
- */
-fun statusCardAlertTopic(alert: StatusCardAlert): GuideTopic? = when (alert) {
-    StatusCardAlert.LocationDisabledByCamera,
-    StatusCardAlert.TimeSyncFailed,
-    StatusCardAlert.TimeSyncRejected -> GuideTopic.LocationLink
-    StatusCardAlert.LocationWriteFailing,
-    StatusCardAlert.BleBondLost,
-    StatusCardAlert.BleAuthenticationFailed -> GuideTopic.Repair
-    StatusCardAlert.None,
-    StatusCardAlert.WeakSignal,
-    StatusCardAlert.BleTimeout,
-    StatusCardAlert.BleOutOfRange,
-    StatusCardAlert.BleBluetoothOff,
-    StatusCardAlert.BlePermissionMissing,
-    StatusCardAlert.BleGattFailed,
-    StatusCardAlert.BleUnknown -> null
-}
-
 /** An RSSI reading older than this no longer says anything about the link now (sampling is every 10 s). */
 const val RSSI_STALE_AFTER_MILLIS: Long = 30_000L
 
@@ -269,44 +187,142 @@ fun isSignalWeak(rssiDbm: Int?, rssiAtMillis: Long?, nowMillis: Long): Boolean =
     rssiDbm != null && rssiDbm <= 0 && rssiDbm > -127 &&
         rssiDbm < RSSI_WEAK_BELOW_DBM && !isRssiStale(rssiAtMillis, nowMillis)
 
-/**
- * Only a connected link can have an alert (connecting / disconnected headlines say enough).
- * "Unconfirmed" and "unsupported" time sync are not errors and stay silent.
- */
-fun statusCardAlert(
-    headline: ConnectionHeadline,
-    locationDisabledByCamera: Boolean,
-    gps: GpsWriteStats?,
-    timeSync: TimeSyncOutcome?,
-    weakSignal: Boolean = false,
-    bleFailure: BleFailure? = null,
-): StatusCardAlert {
-    if (headline == ConnectionHeadline.Disconnected && bleFailure != null) {
-        return when (bleFailure.reason) {
-            BleFailureReason.BondLost -> StatusCardAlert.BleBondLost
-            BleFailureReason.AuthenticationFailed -> StatusCardAlert.BleAuthenticationFailed
-            BleFailureReason.Timeout -> StatusCardAlert.BleTimeout
-            BleFailureReason.OutOfRange -> StatusCardAlert.BleOutOfRange
-            BleFailureReason.BluetoothOff -> StatusCardAlert.BleBluetoothOff
-            BleFailureReason.PermissionMissing -> StatusCardAlert.BlePermissionMissing
-            BleFailureReason.GattFailure -> StatusCardAlert.BleGattFailed
-            BleFailureReason.Unknown -> StatusCardAlert.BleUnknown
+/** Read-only Android bond snapshot for the current association. */
+enum class DeviceBondSnapshot { Bonded, Unbonded, Bonding, BluetoothOff, PermissionMissing, Unknown }
+
+internal enum class DevicePageState {
+    Connected, Connecting, Disconnecting, Disconnected, LinkFailure,
+    LocationPaused, LocationWriteFailure, WeakSignal, Unpaired, Pairing,
+}
+
+internal sealed interface DeviceRecoveryAction {
+    data object Connect : DeviceRecoveryAction
+    data object Cancel : DeviceRecoveryAction
+    data class Troubleshoot(val topic: GuideTopic) : DeviceRecoveryAction
+}
+
+internal sealed interface GpsReceipt {
+    data class Written(val age: RelativeAge) : GpsReceipt
+    data object WaitingForCamera : GpsReceipt
+    data object WaitingForPhone : GpsReceipt
+    data object Unknown : GpsReceipt
+}
+
+internal data class DevicePagePresentation(
+    val state: DevicePageState,
+    val connected: Boolean,
+    val receipt: GpsReceipt,
+    val lastConfirmedWrite: RelativeAge,
+    val phoneAccuracyMeters: Double?,
+    val phoneLocationLevel: LocationSignalLevel,
+    val writesThisLink: Int?,
+    val timeSync: TimeSyncInfo?,
+    val battery: CameraBattery?,
+    val signal: SignalLevel,
+    val signalStale: Boolean,
+    val weakSignal: Boolean,
+    val writeFailed: Boolean,
+    val linkFailure: BleFailureReason?,
+    val pairingUnknown: Boolean,
+    val recovery: DeviceRecoveryAction?,
+) {
+    val photoRole: CapsuleRole
+        get() = when (recovery) {
+            DeviceRecoveryAction.Connect, is DeviceRecoveryAction.Troubleshoot -> CapsuleRole.Tonal
+            else -> CapsuleRole.Primary
+        }
+}
+
+internal fun devicePagePresentation(
+    session: CameraSession?,
+    pending: PendingConnection,
+    live: CameraLiveStatus?,
+    phoneFix: PhoneLocationFix?,
+    nowMillis: Long,
+    bond: DeviceBondSnapshot? = null,
+    remoteRecovery: Boolean = false,
+    canOpenGuide: Boolean = true,
+): DevicePagePresentation {
+    val connection = connectionHeadline(deviceConnectionStatus(session), pending)
+    val connected = connection == ConnectionHeadline.Connected
+    // The hub retains historical timestamps. Only a transmitting snapshot with a positive
+    // session-scoped count can turn the retained timestamp into this connection's result.
+    val current = live?.takeIf { connected && it.phase == BleSessionPhase.Transmitting }
+    val gps = current?.gps
+    val lastWrite = relativeAge(live?.lastWriteAtMillis, nowMillis)
+    val locationLevel = locationSignalLevel(phoneFix?.accuracyMeters, phoneFix?.timeMillis, nowMillis)
+    val accuracy = phoneFix?.accuracyMeters?.takeUnless { locationLevel == LocationSignalLevel.Unknown }
+    val weak = isSignalWeak(current?.rssiDbm, current?.rssiAtMillis, nowMillis)
+    val failedAt = gps?.lastFailureAtMillis
+    val writtenAt = gps?.lastWriteAtMillis
+    val writeFailed = gps != null && gps.failedCount > 0 && failedAt != null &&
+        (writtenAt == null || failedAt > writtenAt)
+    val timeSync = timeSyncInfo(current?.timeSync, nowMillis)
+    val lastLinkFailure = session?.failure?.reason ?: live?.lastFailure?.reason
+    val linkFailure = when {
+        connection != ConnectionHeadline.Disconnected -> null
+        bond == DeviceBondSnapshot.PermissionMissing -> BleFailureReason.PermissionMissing
+        bond == DeviceBondSnapshot.BluetoothOff -> BleFailureReason.BluetoothOff
+        lastLinkFailure != null -> lastLinkFailure
+        session?.phase == BleSessionPhase.Error -> BleFailureReason.Unknown
+        else -> null
+    }
+    val state = when (connection) {
+        ConnectionHeadline.Disconnecting -> DevicePageState.Disconnecting
+        ConnectionHeadline.Connecting -> DevicePageState.Connecting
+        ConnectionHeadline.Disconnected -> when {
+            bond == DeviceBondSnapshot.Bonding -> DevicePageState.Pairing
+            bond == DeviceBondSnapshot.Unbonded -> DevicePageState.Unpaired
+            linkFailure != null -> DevicePageState.LinkFailure
+            else -> DevicePageState.Disconnected
+        }
+        ConnectionHeadline.Connected -> when {
+            session?.locationDisabledByCamera == true -> DevicePageState.LocationPaused
+            writeFailed -> DevicePageState.LocationWriteFailure
+            weak -> DevicePageState.WeakSignal
+            else -> DevicePageState.Connected
         }
     }
-    if (headline != ConnectionHeadline.Connected) return StatusCardAlert.None
-    if (locationDisabledByCamera) return StatusCardAlert.LocationDisabledByCamera
-    if (gps != null && gps.failedCount > 0) {
-        val failedAt = gps.lastFailureAtMillis
-        val writtenAt = gps.lastWriteAtMillis
-        if (failedAt != null && (writtenAt == null || failedAt > writtenAt)) {
-            return StatusCardAlert.LocationWriteFailing
+    val receipt = when {
+        gps == null -> GpsReceipt.Unknown
+        gps.writtenCount > 0 && lastWrite != RelativeAge.Never -> GpsReceipt.Written(lastWrite)
+        gps.writtenCount > 0 -> GpsReceipt.Unknown
+        accuracy != null -> GpsReceipt.WaitingForCamera
+        else -> GpsReceipt.WaitingForPhone
+    }
+    val guide = when (state) {
+        DevicePageState.LocationPaused -> if (remoteRecovery) GuideTopic.Remote else GuideTopic.LocationLink
+        DevicePageState.LocationWriteFailure -> GuideTopic.Repair
+        DevicePageState.LinkFailure -> GuideTopic.Repair.takeIf { linkFailure == BleFailureReason.AuthenticationFailed }
+        else -> GuideTopic.LocationLink.takeIf {
+            timeSync?.kind == TimeSyncInfoKind.Failed || timeSync?.kind == TimeSyncInfoKind.Rejected
         }
     }
-    return when (timeSync) {
-        TimeSyncOutcome.Failed -> StatusCardAlert.TimeSyncFailed
-        TimeSyncOutcome.Rejected -> StatusCardAlert.TimeSyncRejected
-        else -> if (weakSignal) StatusCardAlert.WeakSignal else StatusCardAlert.None
+    val recovery = when {
+        guide != null && canOpenGuide -> DeviceRecoveryAction.Troubleshoot(guide)
+        state == DevicePageState.Connecting -> DeviceRecoveryAction.Cancel
+        state == DevicePageState.Disconnected || state == DevicePageState.Unpaired ||
+            state == DevicePageState.LinkFailure -> DeviceRecoveryAction.Connect
+        else -> null
     }
+    return DevicePagePresentation(
+        state = state,
+        connected = connected,
+        receipt = receipt,
+        lastConfirmedWrite = lastWrite,
+        phoneAccuracyMeters = accuracy,
+        phoneLocationLevel = locationLevel,
+        writesThisLink = gps?.writtenCount,
+        timeSync = timeSync,
+        battery = live?.battery?.takeIf { batteryDisplay(it, nowMillis) is BatteryDisplay.Value },
+        signal = current?.signalLevel ?: SignalLevel.Unknown,
+        signalStale = isRssiStale(current?.rssiAtMillis, nowMillis),
+        weakSignal = weak,
+        writeFailed = writeFailed,
+        linkFailure = linkFailure,
+        pairingUnknown = bond == DeviceBondSnapshot.Unknown && connection == ConnectionHeadline.Disconnected,
+        recovery = recovery,
+    )
 }
 
 /** Coarse "x ago" of a past timestamp (last GPS write). */
@@ -318,11 +334,13 @@ sealed interface RelativeAge {
     data class Days(val value: Long) : RelativeAge
 }
 
+internal const val JUST_NOW_MILLIS = 60_000L
+
 fun relativeAge(atMillis: Long?, nowMillis: Long): RelativeAge {
     if (atMillis == null) return RelativeAge.Never
     val age = (nowMillis - atMillis).coerceAtLeast(0)
     return when {
-        age < 1.minutes.inWholeMilliseconds -> RelativeAge.JustNow
+        age < JUST_NOW_MILLIS -> RelativeAge.JustNow
         age < 1.hours.inWholeMilliseconds -> RelativeAge.Minutes(age / 1.minutes.inWholeMilliseconds)
         age < 1.days.inWholeMilliseconds -> RelativeAge.Hours(age / 1.hours.inWholeMilliseconds)
         else -> RelativeAge.Days(age / 1.days.inWholeMilliseconds)

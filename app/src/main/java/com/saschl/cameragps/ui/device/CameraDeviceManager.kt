@@ -25,6 +25,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -45,6 +46,7 @@ import cameragps.sharednew.generated.resources.pairing_failed_hint_pairing_mode
 import cameragps.sharednew.generated.resources.pairing_failed_hint_phone_pairing
 import cameragps.sharednew.generated.resources.pairing_failed_title
 import com.sasch.cameragps.sharednew.database.devices.CameraDevice
+import com.sasch.cameragps.sharednew.ui.components.glass.glassContentSource
 import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleDialog
 import com.sasch.cameragps.sharednew.ui.components.glass.DialogAction
 import com.sasch.cameragps.sharednew.ui.device.autoOpenDeviceAddress
@@ -487,7 +489,9 @@ fun CameraDeviceManager(
 
         Box {
             if (selectedDevice == null) {
-                EnhancedLocationPermissionBox {
+                EnhancedLocationPermissionBox(
+                    modifier = Modifier.glassContentSource(enabled = photoTransferAddress == null),
+                ) {
                     DevicesScreen(
                         deviceManager = deviceManager,
                         isBluetoothEnabled = isBluetoothEnabled,
@@ -525,7 +529,7 @@ fun CameraDeviceManager(
                     )
                 }
             } else {
-                val page = selectedDevice!!
+                val page = selectedDevice
                 EnhancedLocationPermissionBox {
                     // The association id is the one the list's entry was read with. The companion
                     // manager is not asked again for it on every recomposition: that read belongs
@@ -541,6 +545,7 @@ fun CameraDeviceManager(
                         },
                         deviceManager = deviceManager,
                         associationId = page.id,
+                        isCurrentAssociation = { associationIdentity.isStill(associationIdentity.of(page)) },
                         onDisassociate = disassociateDevice,
                         onOpenTroubleshooting = onTroubleshootingClick,
                         onClose = {

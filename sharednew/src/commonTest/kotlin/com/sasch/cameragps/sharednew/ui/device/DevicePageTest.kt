@@ -9,6 +9,8 @@ import com.sasch.cameragps.sharednew.bluetooth.session.CameraAutoCorrectionSetti
 import com.sasch.cameragps.sharednew.bluetooth.session.CameraSession
 import com.sasch.cameragps.sharednew.bluetooth.status.CameraBattery
 import com.sasch.cameragps.sharednew.bluetooth.status.CameraLiveStatus
+import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleRole
+import com.sasch.cameragps.sharednew.ui.help.GuideTopic
 import com.sasch.cameragps.sharednew.remote.wifi.WifiLoggingTest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -29,6 +31,7 @@ import kotlinx.coroutines.test.setMain
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.minutes
@@ -78,6 +81,30 @@ class DevicePageTest : WifiLoggingTest() {
     }
 
     @Test
+    fun displayClockWakesWhenAWriteStopsBeingJustNow() = withMain {
+        val owner = object : LifecycleOwner {
+            override val lifecycle = LifecycleRegistry.createUnsafe(this)
+        }
+        owner.lifecycle.currentState = Lifecycle.State.STARTED
+        val writes = MutableStateFlow<Long?>(null)
+        val updates = mutableListOf<Long>()
+        backgroundScope.launch {
+            owner.lifecycle.runDeviceDisplayClock(flowOf(null), { currentTime }, { updates += it }, writes)
+        }
+
+        advanceTimeBy(5_000)
+        val writtenAt = currentTime
+        writes.value = writtenAt
+        runCurrent()
+        advanceTimeBy(JUST_NOW_MILLIS)
+        assertEquals(RelativeAge.JustNow, relativeAge(writtenAt, updates.last()))
+        runCurrent()
+        assertEquals(writtenAt + JUST_NOW_MILLIS, updates.last())
+        assertEquals(RelativeAge.Minutes(1), relativeAge(writtenAt, updates.last()))
+        owner.lifecycle.currentState = Lifecycle.State.DESTROYED
+    }
+
+    @Test
     fun onlyPublishesSessionChangesForTheDisplayedCamera() = withMain {
         val initial = session(BleSessionPhase.SyncingTime)
         val controls = Controls(mapOf(ID to initial))
@@ -114,6 +141,42 @@ class DevicePageTest : WifiLoggingTest() {
         assertEquals(ConnectionHeadline.Connecting, connectionHeadline(disconnected, PendingConnection.Connecting))
         assertEquals(ConnectionHeadline.Disconnecting, connectionHeadline(connected, PendingConnection.Disconnecting))
         assertEquals(ConnectionHeadline.Disconnected, connectionHeadline(disconnected, PendingConnection.None))
+    }
+
+    @Test
+    fun sevenPageStatesPutAtMostOnePrimaryActionInReach() {
+        val now = 1_000_000L
+        val linked = session(BleSessionPhase.Transmitting)
+        fun model(phase: BleSessionPhase, live: CameraLiveStatus? = null, bond: DeviceBondSnapshot? = null) =
+            devicePagePresentation(session(phase), PendingConnection.None, live, null, now, bond)
+        val paused = devicePagePresentation(linked.copy(locationDisabledByCamera = true), PendingConnection.None, null, null, now)
+        val weak = CameraLiveStatus(ID, linked.phase, rssiDbm = -86, rssiAtMillis = now)
+        val cases = listOf(
+            Triple(model(linked.phase), DevicePageState.Connected, null),
+            Triple(model(BleSessionPhase.SyncingTime), DevicePageState.Connecting, DeviceRecoveryAction.Cancel),
+            Triple(model(BleSessionPhase.Disconnected), DevicePageState.Disconnected, DeviceRecoveryAction.Connect),
+            Triple(model(BleSessionPhase.Error), DevicePageState.LinkFailure, DeviceRecoveryAction.Connect),
+            Triple(paused, DevicePageState.LocationPaused, DeviceRecoveryAction.Troubleshoot(GuideTopic.LocationLink)),
+            Triple(model(linked.phase, weak), DevicePageState.WeakSignal, null),
+            Triple(model(BleSessionPhase.Disconnected, bond = DeviceBondSnapshot.Unbonded), DevicePageState.Unpaired, DeviceRecoveryAction.Connect),
+        )
+        cases.forEach { (model, state, recovery) ->
+            assertEquals(state, model.state)
+            assertEquals(recovery, model.recovery)
+            val photoIsPrimary = recovery == null || recovery == DeviceRecoveryAction.Cancel
+            assertEquals(if (photoIsPrimary) CapsuleRole.Primary else CapsuleRole.Tonal, model.photoRole, "$state")
+        }
+    }
+
+    @Test
+    fun onlyAConfirmedUnbondedSnapshotAsksToPair() {
+        fun model(bond: DeviceBondSnapshot) = devicePagePresentation(null, PendingConnection.None, null, null, 0, bond)
+        assertEquals(DevicePageState.Unpaired, model(DeviceBondSnapshot.Unbonded).state)
+        assertEquals(DevicePageState.Pairing, model(DeviceBondSnapshot.Bonding).state)
+        assertNull(model(DeviceBondSnapshot.Bonding).recovery)
+        assertEquals(DevicePageState.Disconnected, model(DeviceBondSnapshot.Bonded).state)
+        assertTrue(model(DeviceBondSnapshot.Unknown).pairingUnknown)
+        assertEquals(DevicePageState.LinkFailure, model(DeviceBondSnapshot.PermissionMissing).state)
     }
 
     @Test
