@@ -34,12 +34,9 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * Contrast of the palette on glass (design v3 + audit §3.4 / D1). The backdrop is no longer one
- * hard-coded blob: every case is checked over **all** candidate backdrop points derived from the
- * theme's own [AlphaColors.orbs] (bare background, each orb's peak, all orbs stacked), with the glass
- * fill composited on top, with and without the top sheen, and for glass nested in a card. Text must
- * pass WCAG AA (4.5, large text 3.0), non-text 3.0. A failing cell is fixed in the token, never by
- * lowering a threshold.
+ * Contrast of the palette on glass (design v3 + audit §3.4 / D1). Every case is checked over
+ * the sampled G0 backdrop, with the glass fill composited on top, with and without the top sheen,
+ * and for glass nested in a card. Text must pass WCAG AA (4.5, large text 3.0), non-text 3.0.
  */
 class PaletteContrastTest {
     private val light = LightAlphaColors
@@ -59,9 +56,7 @@ class PaletteContrastTest {
     private val sampled = mutableMapOf<Boolean, List<Color>>()
 
     /**
-     * Every G0 backdrop point a glass surface can sit on: the real orb field ([backdropColorAt],
-     * same profile as the drawing) sampled on a 17 × 17 grid of each canvas. Blur only averages
-     * these, so the extremes bound what glass ever samples.
+     * The G0 orbs and ribbons ([backdropColorAt]) sampled on a 17 × 17 grid of each canvas.
      */
     private fun backdrops(c: AlphaColors): List<Color> = sampled.getOrPut(c.isDark) {
         canvases.flatMap { (w, h) ->
@@ -344,8 +339,8 @@ class PaletteContrastTest {
 
     @Test
     fun backdropOrbsAreLowContrast() {
-        // D1: coloured light, not blobs — no orb point may move the backdrop far from the background,
-        // or dark text on Card glass (the thinnest fill) would lose its margin.
+        // Keep the backdrop visible while preserving contrast on the thinnest glass fill.
+        val masterCanvases = listOf(390f to 844f, 844f to 390f, 600f to 640f)
         listOf(light, dark).forEach { c ->
             assertTrue(c.orbs.size >= 3)
             // …but visible: the brightest point differs from the plain background.
@@ -356,6 +351,19 @@ class PaletteContrastTest {
             }
             backdrops(c).forEach { b ->
                 assertTrue(Contrast.ratio(b, c.background) < 1.5, "dark=${c.isDark} orb point $b too strong against the background")
+            }
+            masterCanvases.forEach { (w, h) ->
+                var peak = 1.0
+                for (i in 0..64) {
+                    for (j in 0..64) {
+                        val sample = backdropColorAt(c, w * i / 64f, h * j / 64f, w, h)
+                        peak = maxOf(peak, Contrast.ratio(sample, c.background))
+                    }
+                }
+                val context = "${w.toInt()} × ${h.toInt()} dark=${c.isDark}"
+                println("G0 contrast $context peak=$peak")
+                assertTrue(peak < 1.5, "$context backdrop peak $peak is too strong")
+                assertTrue(peak > 1.1, "$context backdrop peak $peak is too faint")
             }
         }
     }
