@@ -1183,6 +1183,11 @@ class CameraLocationLinkingTest {
             transport.emit(BleTransportEvent.Connected(id))
         }
 
+        fun startWithHeldLock() {
+            transport.holdGpsLockWrites = true
+            connect("A")
+        }
+
         fun session(id: String) = orchestrator.registry.get(id)!!
         fun notify(id: String, uuid: String, bytes: ByteArray) =
             transport.emit(BleTransportEvent.CharacteristicChanged(id, uuid, bytes))
