@@ -377,6 +377,24 @@ BleOperationQueueTest 的匹配测试。宿主通过只能证明调度契约；�
 - 不扩展扫描权限，不使用未核实的 Sony 广播位推断配对模式，不实现手动 offset 长读，
   不将串行 GATT 并行化，不按 OEM 名称分支，不引入另一个 BLE 服务或全局 watchdog。
 
+## v0.9.x 之后的连接所有权：请求、意图与回执
+
+v0.6.5 之后的复盘（v0.9.0 期间的一次架构审阅，文件按约定交付后已删除）指出
+「谁可连接 / 谁可写会话 / 谁计时 / 谁记录」缺少共同契约。v0.9.0 之后这批改动把这三层收进一套入口：
+
+| 层 | 位置 | 职责与验收 |
+|---|---|---|
+| 请求 | `app/src/main/java/com/saschl/cameragps/service/coordinator/DeviceConnectionRequests.kt` | 每个入口（`DeviceConnectionSource`：Connect / Disconnect / Photo / Pairing / Presence / PresenceLost / Resume / Boot / KeepActive / Legacy）携带来源、`id` 与关联 id；提交前重读关联、bond、`intentVersion` 并逐项复验；配对占位以 `pairingOwner = "<associationId>/<id>"` 标记。 |
+| 意图 | `sharednew/.../database/devices/CameraDeviceDAO.kt`、`LogDatabase` v9 | `setDeviceEnabled` 只在值变化或占位未撤回时递增 `intentVersion`；`enablePlaceholder` / `withdrawPlaceholder` 按预期版本与 owner 条件更新，旧交接无法覆盖较新的用户操作。8→9 自动迁移保留旧行与设置。 |
+| 服务 | `app/src/main/java/com/saschl/cameragps/service/coordinator/ServiceConnectionRequests.kt` | 按 startId 守卫每次分发；开机批量逐台提交同类请求，复用已有句柄；全部未受理且无连接或 keep-active 需求时才停服。 |
+| 回执 | `sharednew/.../ui/device/DeviceConnectionReceipt.kt`、`DeviceConnectionRequests.deliver/serviceConnect` | 回执区分新建 / 加入 / 被拒（带原因）与唯一终态；页面不再用 `attemptSeen` 或 8 s/6 s 兜底猜阶段；`abandon()` 只取消本次等待。照片入口的 30 秒闸与文案不变，就绪事件按请求 id 消费一次、离页作废、旋转保留。 |
+| 回放 | `app/src/test/java/com/saschl/cameragps/service/coordinator/ConnectionReplayTest.kt` | 固定种子 × 长度的跨层序列检查 ATT 串行、过期请求零副作用、每轮一次终态、资源释放、回执与导航归属；失败时输出最短事件子串与复现命令。 |
+
+已知缺陷（`docs/todo.md` #61）：Connect 命令在服务队列里等待时相机掉线，watcher 可能晚于
+`DeviceDisconnected` 安装而永不结算，页面停在「正在连接」。回放夹具中已留跳过的回归用例
+`ConnectionReplayTest.retiringAParkedHandleSettlesTheReceiptThatJoinedAfterLinkLoss` 作为裁决器；
+修复前需要先定「相机消失后继续等还是收尾」的语义，再引入尝试窗口或链路代次。
+
 ## 通常需用户确认的取舍与本版默认值
 
 | 取舍 | v0.6.5 默认、代价与调整方式 |
