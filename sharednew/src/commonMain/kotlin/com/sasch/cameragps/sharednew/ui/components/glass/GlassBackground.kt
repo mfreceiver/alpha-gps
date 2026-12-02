@@ -1,26 +1,39 @@
 package com.sasch.cameragps.sharednew.ui.components.glass
 
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.hideFromAccessibility
 import com.sasch.cameragps.sharednew.ui.components.motion.LocalBackdropPhase
 import com.sasch.cameragps.sharednew.ui.theme.AlphaColors
 import com.sasch.cameragps.sharednew.ui.theme.AlphaTheme
 import com.sasch.cameragps.sharednew.ui.theme.BackdropOrb
 import com.sasch.cameragps.sharednew.ui.theme.BackdropRibbon
 import com.sasch.cameragps.sharednew.ui.theme.OrbOrbit
+
+/** A moving navigation viewport samples only the backdrop layer (G0). */
+val LocalGlassNavigationInProgress = compositionLocalOf { false }
+
+/** When navigation retains an old page visually, the target page owns input. */
+val LocalGlassNavigationTarget = compositionLocalOf { true }
 
 /**
  * Screen root for the v3 look: draws the G0 backdrop (base colour, light orbs and ribbons), makes it —
@@ -46,20 +59,23 @@ fun GlassBackground(
     val overlayHost = remember { GlassOverlayHost() }
     val colors = AlphaTheme.colors
     val sharedPhase = LocalBackdropPhase.current
+    val navigationInProgress = LocalGlassNavigationInProgress.current
+    val navigationTarget = LocalGlassNavigationTarget.current
     val drawPhase = phase ?: remember(sharedPhase) { { sharedPhase?.value ?: 0.0 } }
     val backdropDrawing = remember(colors, drawPhase) { Modifier.drawGlassBackdrop(colors, drawPhase) }
     CompositionLocalProvider(
         LocalGlassBackdrop provides backdrop,
         LocalGlassOverlayHost provides overlayHost,
     ) {
-        Box(modifier = modifier.fillMaxSize()) {
+        Box(modifier = modifier.fillMaxSize().navigationInput(navigationTarget)) {
             Box(
                 Modifier.fillMaxSize()
                     .glassSource(backdrop, zIndex = 0f)
                     .then(backdropDrawing),
             )
-            val sourceModifier =
-                if (contentIsBackdropSource) Modifier.glassSource(backdrop, zIndex = 1f) else Modifier
+            val sourceModifier = if (contentIsBackdropSource && !navigationInProgress) {
+                Modifier.glassSource(backdrop, zIndex = 1f)
+            } else Modifier
             // While a modal overlay is up, the page below is hidden from accessibility services and
             // refuses keyboard / D-pad focus — the same layer gate every covered overlay gets
             // (GlassOverlayFocus.kt); the top-most modal panel takes focus.
@@ -78,6 +94,18 @@ fun GlassBackground(
         }
     }
 }
+
+private fun Modifier.navigationInput(active: Boolean): Modifier = if (active) this else this
+    .focusProperties { onEnter = { cancelFocusChange() } }
+    .focusGroup()
+    .clearAndSetSemantics { hideFromAccessibility() }
+    .pointerInput(Unit) {
+        awaitPointerEventScope {
+            while (true) {
+                awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() }
+            }
+        }
+    }
 
 private class OrbDrawing(
     val orb: BackdropOrb,
@@ -173,5 +201,7 @@ private fun Modifier.drawGlassBackdrop(colors: AlphaColors, phase: () -> Double)
 @Composable
 fun Modifier.glassContentSource(enabled: Boolean = true): Modifier {
     val backdrop = LocalGlassBackdrop.current
-    return if (enabled && backdrop != null) glassSource(backdrop, zIndex = 1f) else this
+    return if (enabled && backdrop != null && !LocalGlassNavigationInProgress.current) {
+        glassSource(backdrop, zIndex = 1f)
+    } else this
 }

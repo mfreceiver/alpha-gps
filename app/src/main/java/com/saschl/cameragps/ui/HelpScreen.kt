@@ -32,7 +32,6 @@ import androidx.compose.ui.unit.dp
 import androidx.navigation3.runtime.NavEntry
 import androidx.navigation3.runtime.NavKey
 import androidx.navigation3.runtime.rememberNavBackStack
-import androidx.navigation3.ui.NavDisplay
 import cameragps.sharednew.generated.resources.Res
 import cameragps.sharednew.generated.resources.faq_subtitle_documentation
 import cameragps.sharednew.generated.resources.faq_subtitle_privacy
@@ -87,6 +86,7 @@ import com.saschl.cameragps.ui.about.AboutScreen
 import com.saschl.cameragps.ui.about.LicenseTextScreen
 import com.saschl.cameragps.ui.about.LicensesScreen
 import com.saschl.cameragps.ui.about.PrivacyScreen
+import com.saschl.cameragps.ui.nav.AlphaNavDisplay
 import kotlinx.serialization.Serializable
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
@@ -118,7 +118,7 @@ fun HelpScreen(
         }
     }
 
-    NavDisplay(
+    AlphaNavDisplay(
         backStack = backStack,
         onBack = { navigateBack() }
     ) { destination ->

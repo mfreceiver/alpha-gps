@@ -44,7 +44,6 @@ import androidx.lifecycle.lifecycleScope
 import androidx.navigation3.runtime.NavEntry
 import androidx.navigation3.runtime.NavKey
 import androidx.navigation3.runtime.rememberNavBackStack
-import androidx.navigation3.ui.NavDisplay
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassBackground
 import com.sasch.cameragps.sharednew.ui.components.glass.glassContentSource
 import com.sasch.cameragps.sharednew.ui.components.motion.ProvideAlphaMotion
@@ -63,6 +62,8 @@ import com.saschl.cameragps.ui.TroubleshootingScreen
 import com.saschl.cameragps.ui.WelcomeScreen
 import com.saschl.cameragps.ui.device.CameraDeviceManager
 import com.saschl.cameragps.ui.settings.BackgroundConditionsScreen
+import com.saschl.cameragps.ui.nav.AlphaNavDisplay
+import com.saschl.cameragps.ui.nav.RootNavigationBackHandler
 import com.saschl.cameragps.ui.settings.SettingsScreen
 import com.sasch.cameragps.sharednew.ui.device.LocalOpenBackgroundConditions
 import com.saschl.cameragps.service.FileTree
@@ -301,11 +302,13 @@ class MainActivity : AppCompatActivity() {
         CompositionLocalProvider(
             LocalOpenBackgroundConditions provides { backStack.add(AppDestination.BackgroundConditions) },
         ) {
-            NavDisplay(
+            RootNavigationBackHandler(backStack) { popBackStackIfPossible() }
+            AlphaNavDisplay(
                 backStack = backStack,
                 onBack = {
                     popBackStackIfPossible()
-                }
+                },
+                instantWhen = { from, to -> !from.allowsNavigationMotion() || !to.allowsNavigationMotion() },
             ) { destination ->
                 when (destination) {
                     AppDestination.Welcome -> {
@@ -453,4 +456,9 @@ private sealed interface AppDestination : NavKey {
 
     @Serializable
     data object BackgroundConditions : AppDestination
+}
+
+private fun NavKey.allowsNavigationMotion(): Boolean = when (this) {
+    AppDestination.Settings, AppDestination.Help, is AppDestination.Troubleshooting -> true
+    else -> false
 }

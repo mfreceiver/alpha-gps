@@ -74,7 +74,8 @@ fun GlassScrollingScaffold(
     content: @Composable (PaddingValues) -> Unit,
 ) {
     val hasPageBackdrop = LocalGlassBackdrop.current != null
-    val backdrop = if (contentIsBackdropSource && glassBlurActive(AlphaTheme.glassRenderMode, hasPageBackdrop)) {
+    val sampleBody = contentIsBackdropSource && !LocalGlassNavigationInProgress.current
+    val backdrop = if (sampleBody && glassBlurActive(AlphaTheme.glassRenderMode, hasPageBackdrop)) {
         rememberGlassBackdrop()
     } else null
     Scaffold(
