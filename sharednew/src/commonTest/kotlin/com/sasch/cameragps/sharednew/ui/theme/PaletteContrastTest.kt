@@ -4,11 +4,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import com.sasch.cameragps.sharednew.bluetooth.status.SignalLevel
+import com.sasch.cameragps.sharednew.ui.components.glass.BackdropSampler
 import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleRole
 import com.sasch.cameragps.sharednew.ui.components.glass.IconEmphasis
 import com.sasch.cameragps.sharednew.ui.components.glass.InfoTagStyle
 import com.sasch.cameragps.sharednew.ui.components.glass.StatusTone
-import com.sasch.cameragps.sharednew.ui.components.glass.backdropColorAt
 import com.sasch.cameragps.sharednew.ui.components.glass.capsuleColors
 import com.sasch.cameragps.sharednew.ui.components.glass.glassCheckboxColors
 import com.sasch.cameragps.sharednew.ui.components.glass.glassProgressColors
@@ -53,15 +53,35 @@ class PaletteContrastTest {
 
     /** Canvas sizes the backdrop is sampled on: phone portrait / square / landscape / tablet. */
     private val canvases = listOf(1080f to 2400f, 1600f to 1600f, 2400f to 1080f, 1600f to 2560f)
+    private val masterCanvases = listOf(390f to 844f, 844f to 390f, 600f to 640f)
+    private val keyPhases = (0 until 8).map { it / 8.0 }
     private val sampled = mutableMapOf<Boolean, List<Color>>()
 
-    /**
-     * The G0 orbs and ribbons ([backdropColorAt]) sampled on a 17 × 17 grid of each canvas.
-     */
+    /** The G0 orbs and ribbons sampled at the eight key phases of each canvas. */
     private fun backdrops(c: AlphaColors): List<Color> = sampled.getOrPut(c.isDark) {
-        canvases.flatMap { (w, h) ->
-            (0..16).flatMap { i -> (0..16).map { j -> backdropColorAt(c, w * i / 16f, h * j / 16f, w, h) } }
-        }.distinct()
+        buildSet {
+            for ((width, height) in canvases) {
+                for (phase in keyPhases) {
+                    sampleGrid(c, width, height, phase, divisions = 16) { add(it) }
+                }
+            }
+        }.toList()
+    }
+
+    private inline fun sampleGrid(
+        c: AlphaColors,
+        width: Float,
+        height: Float,
+        phase: Double,
+        divisions: Int,
+        sample: (Color) -> Unit,
+    ) {
+        val backdrop = BackdropSampler(c, width, height, phase)
+        for (i in 0..divisions) {
+            for (j in 0..divisions) {
+                sample(backdrop.colorAt(width * i / divisions, height * j / divisions))
+            }
+        }
     }
 
     /** What text sees on glass of [level]: fill over the backdrop, plus the sheen at the top, plus nesting. */
@@ -156,11 +176,25 @@ class PaletteContrastTest {
         val failures = mutableListOf<String>()
         val report = StringBuilder("tier × role × level × theme — min contrast over all backdrop points\n")
         listOf(light, dark).forEach { c ->
+            val g0 = backdrops(c)
+            val g0Roles = themeRoles(c)
+            g0Roles.forEach { role ->
+                val ratio = minRatio(role.color, g0)
+                val min = role.min ?: Contrast.AA_TEXT
+                if (ratio < min) failures += "dark=${c.isDark} G0 ${role.name}: $ratio < $min"
+            }
+            report.append("dark=${c.isDark} G0 text=${g0Roles.filter { it.min == null }.minOf { minRatio(it.color, g0) }} " +
+                "nonText=${listOf(c.textMuted, c.warningIcon, c.outline, c.accentTeal).minOf { minRatio(it, g0) }}\n")
             GlassLevel.entries.forEach { level ->
                 val bgs = glassBackgrounds(level, c)
                 val roles = if (level == GlassLevel.Viewer) viewerRoles(c) else themeRoles(c)
-                roles.forEach { role ->
-                    val ratio = minRatio(role.color, bgs)
+                val ratios = roles.associateWith { minRatio(it.color, bgs) }
+                if (level != GlassLevel.Viewer) {
+                    val text = ratios.filterKeys { it.min == null }.values.min()
+                    val nonText = listOf(c.textMuted, c.warningIcon, c.outline, c.accentTeal).minOf { minRatio(it, bgs) }
+                    report.append("dark=${c.isDark} $level text=$text nonText=$nonText\n")
+                }
+                ratios.forEach { (role, ratio) ->
                     report.append("${if (c.isDark) "dark " else "light"} $level ${role.name}: ${(ratio * 100).toInt() / 100.0}\n")
                     tiers.forEach { (tierName, style) ->
                         val min = role.min ?: if (isLarge(style)) Contrast.AA_LARGE else Contrast.AA_TEXT
@@ -339,32 +373,36 @@ class PaletteContrastTest {
 
     @Test
     fun backdropOrbsAreLowContrast() {
-        // Keep the backdrop visible while preserving contrast on the thinnest glass fill.
-        val masterCanvases = listOf(390f to 844f, 844f to 390f, 600f to 640f)
-        listOf(light, dark).forEach { c ->
+        // Keep every sampled frame visible while preserving contrast on the thinnest glass fill.
+        for (c in listOf(light, dark)) {
             assertTrue(c.orbs.size >= 3)
-            // …but visible: the brightest point differs from the plain background.
-            assertTrue(backdrops(c).maxOf { Contrast.ratio(it, c.background) } > 1.1, "dark=${c.isDark} orbs invisible")
-            c.orbs.forEach { o ->
-                assertTrue(o.alpha in 0.05f..0.6f, "orb alpha ${o.alpha}")
-                assertTrue(o.radius in 0.3f..1f, "orb radius ${o.radius}")
+            c.orbs.forEach { orb ->
+                assertTrue(orb.alpha in 0.05f..0.6f, "orb alpha ${orb.alpha}")
+                assertTrue(orb.radius in 0.3f..1f, "orb radius ${orb.radius}")
             }
-            backdrops(c).forEach { b ->
-                assertTrue(Contrast.ratio(b, c.background) < 1.5, "dark=${c.isDark} orb point $b too strong against the background")
-            }
-            masterCanvases.forEach { (w, h) ->
+            assertBackdropPeaks(c, canvases + masterCanvases, (0 until 24).map { it / 24.0 }, divisions = 16)
+            assertBackdropPeaks(c, masterCanvases, keyPhases, divisions = 64)
+        }
+    }
+
+    private fun assertBackdropPeaks(
+        c: AlphaColors,
+        canvases: List<Pair<Float, Float>>,
+        phases: List<Double>,
+        divisions: Int,
+    ) {
+        for ((width, height) in canvases) {
+            val context = "${width.toInt()} × ${height.toInt()} dark=${c.isDark} grid=${divisions + 1}"
+            val peaks = phases.map { phase ->
                 var peak = 1.0
-                for (i in 0..64) {
-                    for (j in 0..64) {
-                        val sample = backdropColorAt(c, w * i / 64f, h * j / 64f, w, h)
-                        peak = maxOf(peak, Contrast.ratio(sample, c.background))
-                    }
+                sampleGrid(c, width, height, phase, divisions) { sample ->
+                    peak = maxOf(peak, Contrast.ratio(sample, c.background))
                 }
-                val context = "${w.toInt()} × ${h.toInt()} dark=${c.isDark}"
-                println("G0 contrast $context peak=$peak")
-                assertTrue(peak < 1.5, "$context backdrop peak $peak is too strong")
-                assertTrue(peak > 1.1, "$context backdrop peak $peak is too faint")
+                assertTrue(peak < 1.5, "$context phase=$phase backdrop peak $peak is too strong")
+                assertTrue(peak > 1.1, "$context phase=$phase backdrop peak $peak is too faint")
+                peak
             }
+            println("G0 contrast $context minPeak=${peaks.min()} maxPeak=${peaks.max()}")
         }
     }
 

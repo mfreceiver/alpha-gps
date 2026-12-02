@@ -162,7 +162,7 @@ private fun crossesScanline(x: Double, y: Double, x0: Double, y0: Double, x1: Do
     (y0 > y) != (y1 > y) && x >= x0 + (x1 - x0) * (y - y0) / (y1 - y0)
 
 /** Subdivides the cubics and applies a half-open even-odd test, including the closing edge. */
-private fun RibbonGeometry.contains(x: Double, y: Double): Boolean {
+internal fun RibbonGeometry.contains(x: Double, y: Double): Boolean {
     var inside = false
     for (i in 2 until path.size step 6) {
         val x0 = path[i - 2]
