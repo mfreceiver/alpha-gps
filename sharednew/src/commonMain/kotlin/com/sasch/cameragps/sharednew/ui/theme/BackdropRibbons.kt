@@ -3,7 +3,11 @@ package com.sasch.cameragps.sharednew.ui.theme
 import androidx.compose.ui.graphics.Color
 
 /** Closed path in window fractions: an initial x/y pair and six coordinates per cubic segment. */
-class BackdropRibbon(val path: DoubleArray, val stops: List<RibbonStop>)
+class BackdropRibbon(
+    val path: DoubleArray,
+    val stops: List<RibbonStop>,
+    val motion: RibbonMotion? = null,
+)
 
 class RibbonStop(val position: Float, val color: Color, val alpha: Float)
 
@@ -38,17 +42,17 @@ internal val lightBackdropRibbons = listOf(
         RibbonStop(0f, Color(0xFF2AA9BD), 0.090f),
         RibbonStop(0.48f, Color(0xFF9066DF), 0.090f),
         RibbonStop(1f, Color(0xFFFD794E), 0.090f),
-    )),
+    ), shoulderMotion),
     BackdropRibbon(returnPath, listOf(
         RibbonStop(0f, Color(0xFF0CE8EA), 0.082f),
         RibbonStop(0.54f, Color(0xFF9066DF), 0.082f),
         RibbonStop(1f, Color(0xFFD94F88), 0.082f),
-    )),
+    ), returnMotion),
     BackdropRibbon(middlePath, listOf(
         RibbonStop(0f, Color(0xFFFD794E), 0.094f),
         RibbonStop(0.5f, Color(0xFF9066DF), 0.094f),
         RibbonStop(1f, Color(0xFF0CE8EA), 0.094f),
-    )),
+    ), middleMotion),
 )
 
 internal val darkBackdropRibbons = listOf(
@@ -56,15 +60,15 @@ internal val darkBackdropRibbons = listOf(
         RibbonStop(0f, Color(0xFF19748A), 0.080f),
         RibbonStop(0.48f, Color(0xFF9465E0), 0.080f),
         RibbonStop(1f, Color(0xFFA14A42), 0.080f),
-    )),
+    ), shoulderMotion),
     BackdropRibbon(returnPath, listOf(
         RibbonStop(0f, Color(0xFF38BCCB), 0.068f),
         RibbonStop(0.54f, Color(0xFF9465E0), 0.068f),
         RibbonStop(1f, Color(0xFF8C3C70), 0.068f),
-    )),
+    ), returnMotion),
     BackdropRibbon(middlePath, listOf(
         RibbonStop(0f, Color(0xFFA14A42), 0.080f),
         RibbonStop(0.5f, Color(0xFF9465E0), 0.080f),
         RibbonStop(1f, Color(0xFF38BCCB), 0.080f),
-    )),
+    ), middleMotion),
 )
