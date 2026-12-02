@@ -1,10 +1,10 @@
 package com.sasch.cameragps.sharednew.ui.remote
 
-import androidx.compose.animation.Crossfade
 import androidx.compose.ui.layout.AlignmentLine
 import androidx.compose.ui.layout.FirstBaseline
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.Constraints
@@ -15,15 +15,15 @@ import com.sasch.cameragps.sharednew.ui.components.glass.GlassSnackbarHost
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassSnackbarHostState
 import com.sasch.cameragps.sharednew.ui.theme.AlphaDimens
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.animate
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.NonRestartableComposable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.Saver
@@ -116,10 +116,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -146,6 +150,8 @@ import androidx.compose.foundation.focusable
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import cameragps.sharednew.generated.resources.Res
 import cameragps.sharednew.generated.resources.r_viewer_no_raw
@@ -222,6 +228,13 @@ import com.sasch.cameragps.sharednew.ui.components.glass.LocalGlassBackdrop
 import com.sasch.cameragps.sharednew.ui.components.glass.glassSource
 import com.sasch.cameragps.sharednew.ui.components.glass.rememberGlassBackdrop
 import com.sasch.cameragps.sharednew.ui.components.motion.BackdropPause
+import com.sasch.cameragps.sharednew.ui.components.motion.LocalMotionPolicy
+import com.sasch.cameragps.sharednew.ui.components.motion.MotionEnter
+import com.sasch.cameragps.sharednew.ui.components.motion.motionReplacement
+import com.sasch.cameragps.sharednew.ui.components.motion.rememberCompositionSettled
+import com.sasch.cameragps.sharednew.ui.components.motion.rememberEnterProgress
+import com.sasch.cameragps.sharednew.ui.components.motion.rememberMotionFloat
+import com.sasch.cameragps.sharednew.ui.components.motion.rememberReplacementProgress
 import com.sasch.cameragps.sharednew.ui.theme.AlphaShapes
 import com.sasch.cameragps.sharednew.ui.theme.AlphaType
 import com.sasch.cameragps.sharednew.ui.theme.HistogramRed
@@ -231,6 +244,8 @@ import com.sasch.cameragps.sharednew.ui.theme.AlphaTheme
 import com.sasch.cameragps.sharednew.ui.theme.CameraGpsTheme
 import com.sasch.cameragps.sharednew.ui.theme.GlassLevel
 import com.sasch.cameragps.sharednew.ui.theme.LocalGlassRenderMode
+import com.sasch.cameragps.sharednew.ui.theme.MotionTokens
+import com.sasch.cameragps.sharednew.ui.theme.MotionTokens.Pace
 import com.sasch.cameragps.sharednew.ui.theme.WindowClass
 import com.sasch.cameragps.sharednew.ui.theme.currentWindowClass
 import kotlinx.coroutines.CancellationException
@@ -409,18 +424,21 @@ internal fun WifiPhotoViewer(
                 state = state,
                 previewImage = { capture ->
                     preview?.takeIf { it.handle == capture.preview.handle }?.image
-                        ?: thumbnails[capture.thumbnail.handle]
                 },
+                thumbnailImage = { capture -> thumbnails[capture.thumbnail.handle] },
                 previewLoading = { capture ->
                     preview?.takeIf { it.handle == capture.preview.handle }?.loading == true
                 },
                 userScrollEnabled = navigationEnabled,
                 zoomState = zoom,
-                modifier = modifier.glassSource(backdrop),
+                modifier = modifier,
+                backdrop = backdrop,
             )
         }
         val strip: @Composable (Modifier) -> Unit = { modifier ->
-            parts.info?.let { ViewerInfoStripBar(it, parts.onOpenDetails, modifier.focusRequester(stripFocus)) }
+            parts.info?.let {
+                ViewerInfoStripBar(it, parts.onOpenDetails, modifier.focusRequester(stripFocus), parts.capture?.id)
+            }
         }
         val film: @Composable (Modifier) -> Unit = { modifier ->
             ViewerFilmstrip(
@@ -429,6 +447,7 @@ internal fun WifiPhotoViewer(
                 current = currentIndex,
                 enabled = navigationEnabled,
                 state = filmstrip,
+                highlighted = pager.settledPage,
                 onSelect = { index -> scope.launch { pager.animateScrollToPage(index) } },
                 modifier = modifier,
             )
@@ -662,11 +681,16 @@ private fun ViewerTopBar(
     parts: ViewerParts,
     modifier: Modifier = Modifier,
 ) {
+    val settled = rememberCompositionSettled()
     BoxWithConstraints(modifier.fillMaxWidth()) {
         val positionMaxWidth = maxWidth * 0.25f
-        // Hide the tag rather than squeeze navigation or clip a very large count.
         val showSelection = maxWidth >= 320.dp && LocalDensity.current.fontScale <= 1.3f &&
-            parts.selectedCount <= 999 && (parts.position?.length ?: 0) <= 9
+            (parts.position?.length ?: 0) <= 9
+        val countSlotWidth = if (showSelection) {
+            val sample = stringResource(Res.string.m7_viewer_selected_count, 8888)
+            val measurer = rememberTextMeasurer()
+            with(LocalDensity.current) { measurer.measure(sample, AlphaType.Tag).size.width.toDp() } + 10.dp
+        } else 0.dp
         Row(
             Modifier.fillMaxWidth().padding(start = 4.dp, end = 16.dp, top = 4.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -695,10 +719,14 @@ private fun ViewerTopBar(
                 stringResource(Res.string.viewer_raw_preview_tag),
                 modifier = Modifier.widthIn(max = 120.dp), style = InfoTagStyle.OnPhoto,
             )
-            if (showSelection && parts.selectedCount > 0) InfoTag(
-                stringResource(Res.string.m7_viewer_selected_count, parts.selectedCount),
-                modifier = Modifier.widthIn(max = 120.dp), style = InfoTagStyle.OnPhoto,
-            )
+            if (showSelection) Box(Modifier.width(countSlotWidth), contentAlignment = Alignment.Center) {
+                if (parts.selectedCount > 0) MotionEnter(settled, shiftY = 0.dp) {
+                    InfoTag(
+                        stringResource(Res.string.m7_viewer_selected_count, parts.selectedCount),
+                        style = InfoTagStyle.OnPhoto,
+                    )
+                }
+            }
             parts.position?.let {
                 Text(
                     it, color = AlphaTheme.colors.onPhotoSecondary, style = AlphaType.Label,
@@ -725,6 +753,8 @@ internal fun ViewerPager(
     userScrollEnabled: Boolean,
     zoomState: ViewerZoomState,
     modifier: Modifier,
+    thumbnailImage: (WifiCameraCapture) -> ImageBitmap? = { null },
+    backdrop: GlassBackdrop? = null,
 ) {
     val browser = state.photoBrowser
     viewerCompositionProbe("pager")
@@ -735,14 +765,19 @@ internal fun ViewerPager(
         return
     }
     var zoom by zoomState::value
+    val isAtBase by remember(zoomState) {
+        derivedStateOf(structuralEqualityPolicy()) { zoomState.value.scale <= 1f }
+    }
     HorizontalPager(
         state = pager, modifier = modifier,
-        userScrollEnabled = userScrollEnabled && zoom.scale <= 1f,
+        userScrollEnabled = userScrollEnabled && isAtBase,
         key = { page -> captures[page].id },
     ) { page ->
         viewerCompositionProbe("page")
         val capture = captures[page]
-        val image = previewImage(capture)
+        val preview = previewImage(capture)
+        val thumbnail = thumbnailImage(capture)
+        val image = preview ?: thumbnail
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             when {
                 // Bitmaps arrive already upright (EXIF orientation applied at decode).
@@ -751,15 +786,25 @@ internal fun ViewerPager(
                     val imageSize = Size(image.width.toFloat(), image.height.toFloat())
                     val active = page == pager.currentPage
                     val animationScope = rememberCoroutineScope()
+                    val animateMotion by rememberUpdatedState(LocalMotionPolicy.current.animate)
                     var animationJob by remember(capture.id) { mutableStateOf<Job?>(null) }
+                    var animationTarget by remember(capture.id) { mutableStateOf(ViewerZoom()) }
                     fun animateZoom(target: ViewerZoom) {
                         animationJob?.cancel()
+                        animationTarget = target
+                        if (!animateMotion) {
+                            zoom = viewerZoomAnimationFrame(zoom, target, 1f, viewport, imageSize)
+                            return
+                        }
                         val start = zoom
                         animationJob = animationScope.launch {
-                            Animatable(0f).animateTo(1f, tween(225, easing = FastOutSlowInEasing)) {
-                                zoom = viewerZoomAnimationFrame(start, target, value, viewport, imageSize)
+                            animate(0f, 1f, animationSpec = MotionTokens.spec(Pace.Medium)) { fraction, _ ->
+                                zoom = viewerZoomAnimationFrame(start, target, fraction, viewport, imageSize)
                             }
                         }
+                    }
+                    LaunchedEffect(animateMotion) {
+                        if (!animateMotion && animationJob?.isActive == true) animateZoom(animationTarget)
                     }
                     fun moveZoom(factor: Float = 1f, x: Float = 0f, y: Float = 0f): Boolean {
                         val center = Offset(viewport.width / 2f, viewport.height / 2f)
@@ -781,6 +826,9 @@ internal fun ViewerPager(
                         animateZoom(ViewerZoom())
                         return true
                     }
+                    val canZoomIn by remember(zoomState) {
+                        derivedStateOf(structuralEqualityPolicy()) { zoomState.value.scale < 4f }
+                    }
                     val zoomControls = if (active) Modifier
                         .onKeyEvent { event ->
                             if (event.type != KeyEventType.KeyDown) false
@@ -798,8 +846,8 @@ internal fun ViewerPager(
                         .semantics {
                             contentDescription = capture.name
                             customActions = buildList {
-                                if (zoom.scale < 4f) add(CustomAccessibilityAction(zoomLabel) { moveZoom(factor = 2.5f) })
-                                if (zoom.scale > 1f) {
+                                if (canZoomIn) add(CustomAccessibilityAction(zoomLabel) { moveZoom(factor = 2.5f) })
+                                if (!isAtBase) {
                                     add(CustomAccessibilityAction(resetLabel, ::resetZoom))
                                     add(CustomAccessibilityAction(leftLabel) { moveZoom(x = 1f) })
                                     add(CustomAccessibilityAction(rightLabel) { moveZoom(x = -1f) })
@@ -847,15 +895,16 @@ internal fun ViewerPager(
                                 }
                             },
                     ) {
-                        Image(
-                            image, contentDescription = null,
-                            modifier = Modifier.fillMaxSize().graphicsLayer {
-                                scaleX = if (active) zoom.scale else 1f
-                                scaleY = if (active) zoom.scale else 1f
-                                translationX = if (active) zoom.offset.x else 0f
-                                translationY = if (active) zoom.offset.y else 0f
-                            }, contentScale = ContentScale.Fit,
-                        )
+                        key(capture.preview.handle) {
+                            ViewerPhotoLayers(
+                                thumbnail = thumbnail,
+                                preview = preview,
+                                image = image,
+                                canBlend = active && !pager.isScrollInProgress && isAtBase,
+                                backdrop = backdrop,
+                                transform = { if (active) zoom else ViewerZoom() },
+                            )
+                        }
                     }
                 }
                 browser.loading || previewLoading(capture) ->
@@ -863,6 +912,48 @@ internal fun ViewerPager(
                 else -> Text(stringResource(Res.string.wifi_remote_preview_unavailable), color = AlphaTheme.colors.onPhoto, style = AlphaType.Body)
             }
         }
+    }
+}
+
+private class ViewerThumbnailHistory {
+    var shown: ImageBitmap? = null
+}
+
+/** The thumbnail remains the glass source until the sharper image has fully covered it. */
+@Composable
+private fun ViewerPhotoLayers(
+    thumbnail: ImageBitmap?,
+    preview: ImageBitmap?,
+    image: ImageBitmap,
+    canBlend: Boolean,
+    backdrop: GlassBackdrop?,
+    transform: () -> ViewerZoom,
+) {
+    val history = remember { ViewerThumbnailHistory() }
+    val sameFit = preview != null && thumbnail != null &&
+        thumbnail.width.toLong() * preview.height == thumbnail.height.toLong() * preview.width
+    val progress = rememberReplacementProgress(preview, enabled = canBlend && sameFit && history.shown === thumbnail)
+    // Only the completion boundary swaps the sampled layer and releases the thumbnail.
+    val blending by remember(progress) {
+        derivedStateOf(structuralEqualityPolicy()) { progress != null && progress.value < 1f }
+    }
+    SideEffect {
+        if (preview == null) history.shown = thumbnail.takeIf { canBlend }
+        else if (!blending) history.shown = null
+    }
+    val photoTransform = Modifier.fillMaxSize().graphicsLayer {
+        val zoom = transform()
+        scaleX = zoom.scale
+        scaleY = zoom.scale
+        translationX = zoom.offset.x
+        translationY = zoom.offset.y
+    }
+    val source = if (backdrop != null) Modifier.glassSource(backdrop) else Modifier
+    Box(Modifier.fillMaxSize().then(source)) {
+        FittedThumbnail(if (blending) checkNotNull(thumbnail) else image, photoTransform)
+    }
+    if (blending && preview != null) {
+        FittedThumbnail(preview, photoTransform.graphicsLayer { alpha = checkNotNull(progress).value })
     }
 }
 
@@ -876,6 +967,7 @@ internal fun ViewerInfoStripBar(
     info: ViewerInfoStrip,
     onOpenDetails: (() -> Unit)?,
     modifier: Modifier,
+    captureId: String? = null,
 ) {
     GlassSurface(
         modifier = modifier.heightIn(min = AlphaDimens.minTouchTarget),
@@ -893,7 +985,7 @@ internal fun ViewerInfoStripBar(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Row(
-                Modifier.weight(1f),
+                Modifier.weight(1f).motionReplacement(captureId),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -974,9 +1066,9 @@ private fun ViewerDetailsDrawerLayer(drawer: ViewerDrawerState, parts: ViewerPar
     LaunchedEffect(open) {
         if (open) {
             drawer.leaving = true
-            progress.animateTo(1f, tween(VIEWER_DETAILS_ENTER_MILLIS, easing = FastOutSlowInEasing))
+            progress.animateTo(1f, MotionTokens.spec(Pace.Long, easing = FastOutSlowInEasing))
         } else {
-            progress.animateTo(0f, tween(VIEWER_DETAILS_EXIT_MILLIS, easing = FastOutLinearInEasing))
+            progress.animateTo(0f, MotionTokens.spec(Pace.Medium, easing = MotionTokens.Linear))
             drawer.leaving = false
             if (drawer.restoreFocusOnExit) {
                 drawer.restoreFocusOnExit = false
@@ -1129,28 +1221,27 @@ private fun ColumnScope.ViewerDetailsContent(
 ) {
     val metadataState by metadata.collectAsState()
     val details = remember(capture, metadataState) { viewerDetails(capture, metadataState) }
-    val histogram by produceState<List<FloatArray>?>(null, image) {
-        value = null
-        // Down-sampled and off the main thread: a preview can be several megapixels.
-        value = image?.let { withContext(Dispatchers.Default) { it.rgbHistogram() } }
-    }
     val pending = viewerPendingExifFields(details)
-    val values = details.exif.toMap()
+    val values = details.exif.associate { (field, value) ->
+        field to if (field == ViewerExifField.FocalLength && details.focalLength35mm != null) {
+            stringResource(Res.string.d1_exif_focal_35mm, value, details.focalLength35mm)
+        } else value
+    }
     val loading = if (pending.isNotEmpty()) stringResource(Res.string.m7_viewer_metadata_loading) else null
     val firstPending = pending.firstOrNull()
     details.capturedAt?.let { DetailRow(stringResource(Res.string.b1_detail_captured), it) }
     details.resolutionText?.let { DetailRow(stringResource(Res.string.b1_detail_resolution), it) }
+    val exifModifiers = key(capture.id, capture.preview.handle) {
+        ViewerExifField.entries.associateWith { field ->
+            key(field) { Modifier.motionReplacement(values[field]) }
+        }
+    }
     ViewerExifField.entries.filter { !it.inGrid }.forEach { field ->
         val value = values[field]
-        when {
-            value != null -> DetailRow(
-                exifFieldLabel(field),
-                if (field == ViewerExifField.FocalLength && details.focalLength35mm != null)
-                    stringResource(Res.string.d1_exif_focal_35mm, value, details.focalLength35mm)
-                else value,
-            )
-            field in pending -> PlaceholderRow(
-                exifFieldLabel(field), Modifier.exifPlaceholderSemantics(loading.takeIf { field == firstPending }),
+        if (value != null || field in pending) {
+            DetailRow(
+                exifFieldLabel(field), value, exifModifiers.getValue(field),
+                placeholderSemantics = Modifier.exifPlaceholderSemantics(loading.takeIf { field == firstPending }),
             )
         }
     }
@@ -1160,9 +1251,12 @@ private fun ColumnScope.ViewerDetailsContent(
             pair.forEach { field ->
                 val value = values[field]
                 val cell = Modifier.weight(1f)
-                ExifGridCell(exifFieldLabel(field), value, if (value == null) {
-                    cell.exifPlaceholderSemantics(loading.takeIf { field == firstPending })
-                } else cell.semantics(mergeDescendants = true) {})
+                ExifGridCell(
+                    exifFieldLabel(field), value, if (value == null) {
+                        cell.exifPlaceholderSemantics(loading.takeIf { field == firstPending })
+                    } else cell.semantics(mergeDescendants = true) {},
+                    exifModifiers.getValue(field),
+                )
             }
             if (pair.size == 1) Spacer(Modifier.weight(1f))
         }
@@ -1177,7 +1271,16 @@ private fun ColumnScope.ViewerDetailsContent(
                 }
             }
             if (image != null) Box(Modifier.weight(1f).height(HistogramHeight).background(AlphaTheme.colors.onPhoto.copy(alpha = 0.05f))) {
-                histogram?.let { HistogramGraph(it, Modifier.fillMaxSize()) }
+                key(capture.id, capture.preview.handle, image) {
+                    val histogram by produceState<List<FloatArray>?>(null) {
+                        // A preview can be several megapixels. Sample it off the main thread.
+                        value = withContext(Dispatchers.Default) { image.rgbHistogram() }
+                    }
+                    histogram?.let {
+                        val progress = rememberEnterProgress(settled = true)
+                        HistogramGraph(it, Modifier.fillMaxSize().graphicsLayer { alpha = progress.value })
+                    }
+                }
             }
         }
     }
@@ -1196,41 +1299,40 @@ private fun exifFieldLabel(field: ViewerExifField): String = stringResource(
     }
 )
 
-/** "Label        value" on one line; the label soft, the value white and right-aligned. */
+/** The label and value share one row, with the same minimum height while the value is pending. */
 @Composable
-private fun DetailRow(label: String, value: String) {
+private fun DetailRow(
+    label: String,
+    value: String?,
+    valueModifier: Modifier = Modifier,
+    placeholderSemantics: Modifier = Modifier,
+) {
+    val semantics = if (value == null) placeholderSemantics else Modifier.semantics(mergeDescendants = true) {}
     Row(
-        Modifier.fillMaxWidth().heightIn(min = DetailRowHeight).semantics(mergeDescendants = true) {},
+        Modifier.fillMaxWidth().heightIn(min = DetailRowHeight).then(semantics),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text(label, color = AlphaTheme.colors.onPhotoMuted, style = AlphaType.Caption)
         Spacer(Modifier.weight(1f))
-        Text(value, color = AlphaTheme.colors.onPhoto, style = AlphaType.Label, maxLines = 2, overflow = TextOverflow.Ellipsis)
-    }
-}
-
-/** A [DetailRow] whose value is still being read: same height, a bar instead of the value. */
-@Composable
-private fun PlaceholderRow(label: String, modifier: Modifier) {
-    Row(
-        modifier.fillMaxWidth().height(DetailRowHeight),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Text(label, color = AlphaTheme.colors.onPhotoMuted, style = AlphaType.Caption)
-        Spacer(Modifier.weight(1f))
-        PlaceholderBar(Modifier.width(96.dp))
+        if (value == null) PlaceholderBar(Modifier.width(96.dp))
+        else Text(
+            value, color = AlphaTheme.colors.onPhoto, style = AlphaType.Label,
+            modifier = valueModifier, maxLines = 2, overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
 /** One cell of the exposure grid: label above, value (or its placeholder, same height) below. */
 @Composable
-private fun ExifGridCell(label: String, value: String?, modifier: Modifier) {
+private fun ExifGridCell(label: String, value: String?, modifier: Modifier, valueModifier: Modifier) {
     Column(modifier) {
         Text(label, color = AlphaTheme.colors.onPhotoMuted, style = AlphaType.Caption, maxLines = 1)
         Box(Modifier.fillMaxWidth().height(DetailRowHeight), contentAlignment = Alignment.CenterStart) {
-            if (value != null) Text(value, color = AlphaTheme.colors.onPhoto, style = AlphaType.Label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (value != null) Text(
+                value, color = AlphaTheme.colors.onPhoto, style = AlphaType.Label,
+                modifier = valueModifier, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
             else PlaceholderBar(Modifier.fillMaxWidth(0.6f))
         }
     }
@@ -1379,22 +1481,43 @@ private fun ViewerDownloadArea(parts: ViewerParts, slotHeight: Dp, stackSaved: B
     } else if (asking) {
         SideEffect { asking = false }
     }
-    // A short cross-fade between controls, keyed by the phase only (progress ticks never re-fade);
-    // both sit in the same fixed-size box, so it changes no layout. The outgoing control keeps the
-    // last data of its own phase while it fades out.
-    val latest = remember { HashMap<ViewerDownloadPhase, Pair<ViewerDownloadState, WifiImageTransferState>>() }
-    latest[download.phase] = download to transfer
-    Crossfade(
-        targetState = download.phase,
-        modifier = Modifier.fillMaxSize(),
-        animationSpec = tween(VIEWER_SLOT_FADE_MILLIS),
-        label = "viewerDownloadSlot",
-    ) { phase ->
-        val (shown, shownTransfer) = if (phase == download.phase) download to transfer
-        else latest[phase] ?: (download to transfer)
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            ViewerDownloadControl(shown, shownTransfer, parts, stackSaved, singleControlHeight, onAsk = { asking = true })
+    Box(
+        Modifier.fillMaxSize().viewerDownloadCrossfade(download.phase),
+        contentAlignment = Alignment.Center,
+    ) {
+        key(download.phase) {
+            ViewerDownloadControl(download, transfer, parts, stackSaved, singleControlHeight, onAsk = { asking = true })
         }
+    }
+}
+
+private class ViewerDownloadDrawing {
+    var current: GraphicsLayer? = null
+}
+
+/** Keep only a drawing of the outgoing phase. Its actions and semantics leave with its composition. */
+@Composable
+private fun Modifier.viewerDownloadCrossfade(phase: ViewerDownloadPhase): Modifier {
+    if (!LocalMotionPolicy.current.animate) return this
+    val progress = rememberReplacementProgress(phase)
+    val drawing = remember { ViewerDownloadDrawing() }
+    val first = rememberGraphicsLayer()
+    val second = rememberGraphicsLayer()
+    val outgoing = remember(phase) { drawing.current }
+    val incoming = if (outgoing === first) second else first
+    SideEffect { drawing.current = incoming }
+    return drawWithContent {
+        incoming.record { this@drawWithContent.drawContent() }
+        val fraction = progress?.value ?: 1f
+        if (outgoing != null && outgoing.size == incoming.size && fraction < 1f) {
+            outgoing.alpha = 1f - fraction
+            drawLayer(outgoing)
+            incoming.alpha = fraction
+        } else {
+            if (outgoing != null && outgoing.size != IntSize.Zero) outgoing.record(size = IntSize.Zero) {}
+            incoming.alpha = 1f
+        }
+        drawLayer(incoming)
     }
 }
 
@@ -1643,44 +1766,76 @@ internal fun ViewerFilmstrip(
     state: LazyListState,
     onSelect: (Int) -> Unit,
     modifier: Modifier,
+    highlighted: Int = current,
 ) {
     viewerCompositionProbe("filmstrip")
+    val settled = rememberCompositionSettled()
     if (captures.size < 2) return
-    LazyRow(
-        state = state,
-        modifier = modifier.height(FilmstripTouchTarget).alpha(if (enabled) 1f else 0.5f),
-        contentPadding = PaddingValues(horizontal = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        itemsIndexed(captures, key = { _, capture -> capture.id }) { index, capture ->
-            val isCurrent = index == current
-            val label = stringResource(Res.string.m7_viewer_filmstrip_item, index + 1, captures.size)
-            Box(
-                Modifier.size(FilmstripTouchTarget)
-                    .clickable(enabled = enabled && !isCurrent, role = Role.Button) { onSelect(index) }
-                    .semantics {
-                        contentDescription = label
-                        selected = isCurrent
-                    },
-                contentAlignment = Alignment.Center,
+    MotionEnter(settled, modifier.height(FilmstripTouchTarget), shiftY = 0.dp) {
+        Box(Modifier.fillMaxSize().alpha(if (enabled) 1f else 0.5f).clipToBounds()) {
+            LazyRow(
+                state = state,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(horizontal = FilmstripPadding),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Box(
-                    Modifier.size(FilmstripCell).clip(FilmstripShape)
-                        .background(AlphaTheme.colors.thumbnailFrame)
-                        .then(
-                            if (isCurrent) Modifier.border(
-                                2.dp, AlphaTheme.colors.thumbnailBadgeStroke, FilmstripShape,
-                            ) else Modifier
-                        )
-                ) {
-                    thumbnails[capture.thumbnail.handle]?.let {
-                        // Fitted whole like the grid tiles: the strip never crops a photo.
-                        FittedThumbnail(it, Modifier.fillMaxSize().alpha(if (isCurrent) 1f else 0.62f))
+                itemsIndexed(captures, key = { _, capture -> capture.id }) { index, capture ->
+                    val isCurrent = index == current
+                    val label = stringResource(Res.string.m7_viewer_filmstrip_item, index + 1, captures.size)
+                    Box(
+                        Modifier.size(FilmstripTouchTarget)
+                            .clickable(enabled = enabled && !isCurrent, role = Role.Button) { onSelect(index) }
+                            .semantics {
+                                contentDescription = label
+                                selected = isCurrent
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Box(
+                            Modifier.size(FilmstripCell).clip(FilmstripShape)
+                                .background(AlphaTheme.colors.thumbnailFrame)
+                                .then(
+                                    if (isCurrent) Modifier.border(
+                                        2.dp, AlphaTheme.colors.thumbnailBadgeStroke, FilmstripShape,
+                                    ) else Modifier
+                                )
+                        ) {
+                            thumbnails[capture.thumbnail.handle]?.let {
+                                // Fitted whole like the grid tiles: the strip never crops a photo.
+                                FittedThumbnail(it, Modifier.fillMaxSize().alpha(if (isCurrent) 1f else 0.62f))
+                            }
+                        }
                     }
                 }
             }
+            FilmstripHighlight(
+                highlighted.coerceIn(captures.indices), state,
+                Modifier.align(Alignment.CenterStart),
+            )
         }
     }
+}
+
+private val FilmstripPadding = 12.dp
+private val FilmstripHighlightSize = 44.dp
+
+@Composable
+private fun FilmstripHighlight(index: Int, state: LazyListState, modifier: Modifier) {
+    val position = rememberMotionFloat(index.toFloat(), Pace.Medium, "filmHighlight")
+    val direction = if (LocalLayoutDirection.current == LayoutDirection.Ltr) 1f else -1f
+    Box(
+        modifier.size(FilmstripHighlightSize)
+            .graphicsLayer {
+                val inset = (FilmstripTouchTarget - FilmstripHighlightSize) / 2
+                val current = position.value
+                val distance = (FilmstripPadding + inset).roundToPx() +
+                    (current - state.firstVisibleItemIndex) * FilmstripTouchTarget.roundToPx() -
+                    state.firstVisibleItemScrollOffset
+                translationX = direction * distance
+                alpha = if (current == index.toFloat()) 0f else 1f
+            }
+            .border(1.dp, AlphaTheme.colors.thumbnailBadgeStroke.copy(alpha = 0.6f), FilmstripShape),
+    )
 }
 
 private val focusLog = logging("WifiPhotoViewer")

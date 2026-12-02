@@ -14,6 +14,7 @@ import androidx.compose.ui.layout.ContentScale
  * (see [com.sasch.cameragps.sharednew.ui.theme.AlphaColors.thumbnailFrame]) so they blend in.
  * Whether a thumbnail really carries black bars is measured by the diagnostics logged in
  * WifiRemoteController's thumbnail loader (tag "AlphaThumb"), not by the display path.
+ * A new bitmap gets its own painter immediately when a tile is reused.
  */
 @Composable
 internal fun FittedThumbnail(image: ImageBitmap, modifier: Modifier = Modifier) {
