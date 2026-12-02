@@ -1,5 +1,7 @@
 package com.saschl.cameragps.service.transport
 
+import com.saschl.cameragps.service.transport.GattConnectionRegistry.StartResult
+import com.sasch.cameragps.sharednew.bluetooth.SonyBluetoothConstants
 import com.sasch.cameragps.sharednew.bluetooth.transport.BleOperation
 import com.sasch.cameragps.sharednew.bluetooth.transport.BleOperationStatus
 import com.sasch.cameragps.sharednew.bluetooth.transport.BleOperationToken
@@ -8,6 +10,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -90,7 +93,7 @@ class GattConnectionRegistryTest {
     }
 
     @Test
-    fun `unanswered setup retires only its originating handle and rejects its late results`() {
+    fun `unanswered setup retires only its originating handle and rejects its late results`() = runBlocking {
         val registry = GattConnectionRegistry<FakeGatt>()
         val first = FakeGatt(1)
         val second = FakeGatt(2)
@@ -107,12 +110,12 @@ class GattConnectionRegistryTest {
 
         activate("AA", first)
         activate("BB", other)
-        assertTrue(registry.startOperation("AA", write, old) { true })
-        assertTrue(registry.startOperation("BB", write, otherToken) { true })
-        assertFalse(registry.startOperation("AA", write, current) { error("must drain or retire first") })
+        assertTrue(registry.startOperation("AA", write, old, ::unexpectedBusyRetry) { _, _ -> StartResult.Started })
+        assertTrue(registry.startOperation("BB", write, otherToken, ::unexpectedBusyRetry) { _, _ -> StartResult.Started })
+        assertFalse(registry.startOperation("AA", write, current, ::unexpectedBusyRetry) { _, _ -> error("must drain or retire first") })
         assertSame(first, registry.retireOperation("AA", old)?.gatt)
         activate("AA", second)
-        assertTrue(registry.startOperation("AA", write, current) { true })
+        assertTrue(registry.startOperation("AA", write, current, ::unexpectedBusyRetry) { _, _ -> StartResult.Started })
 
         val answer = BleTransportEvent.CharacteristicWritten("AA", "shared", BleOperationStatus.Success)
         repeat(2) {
@@ -127,7 +130,7 @@ class GattConnectionRegistryTest {
     }
 
     @Test
-    fun `refused and answered setup allow another attempt on the same handle`() {
+    fun `busy setup fails immediately and answered setup allows another operation`() = runBlocking {
         val registry = GattConnectionRegistry<FakeGatt>()
         val gatt = FakeGatt(1)
         val refused = BleOperationToken(isRequiredHandshakeStep = true)
@@ -137,14 +140,84 @@ class GattConnectionRegistryTest {
         assertTrue(registry.register("AA", gatt))
         registry.update(gatt, "AA") { it.isActive = true }
 
-        assertFalse(registry.startOperation("AA", write, refused) { false })
-        assertNull(registry.retireOperation("AA", refused))
-        assertTrue(registry.startOperation("AA", write, rejected) { true })
+        for (refusal in listOf(StartResult.Rejected, StartResult.Busy)) {
+            assertFalse(registry.startOperation("AA", write, refused, ::unexpectedBusyRetry) { _, isRetry ->
+                assertFalse(isRetry)
+                refusal
+            })
+            assertNull(registry.retireOperation("AA", refused))
+        }
+        assertTrue(registry.startOperation("AA", write, rejected, ::unexpectedBusyRetry) { _, _ -> StartResult.Started })
         val refusal = BleTransportEvent.CharacteristicWritten("AA", "shared", BleOperationStatus.Failure)
         assertSame(rejected, registry.update(gatt, "AA") { it.operation?.complete(refusal) }?.token)
-        assertTrue(registry.startOperation("AA", write, retry) { true })
+        assertTrue(registry.startOperation("AA", write, retry, ::unexpectedBusyRetry) { _, _ -> StartResult.Started })
         assertNull(registry.retireOperation("AA", rejected))
     }
+
+    @Test
+    fun `busy characteristic and DD01 subscription get one retry and at most one answer`() = runBlocking {
+        val registry = GattConnectionRegistry<FakeGatt>()
+        val gatt = FakeGatt(1)
+        val dd01 = SonyBluetoothConstants.CHARACTERISTIC_LOCATION_ENABLED_IN_CAMERA
+        val operations = listOf(
+            BleOperation.Write("write", byteArrayOf(1)) to
+                BleTransportEvent.CharacteristicWritten("AA", "write", BleOperationStatus.Success),
+            BleOperation.Subscribe(dd01, true) to
+                BleTransportEvent.SubscriptionChanged("AA", dd01, true, BleOperationStatus.Success),
+        )
+        assertTrue(registry.register("AA", gatt))
+        assertTrue(registry.activate(gatt, "AA") {})
+
+        for ((request, response) in operations) {
+            for (retryResult in StartResult.entries) {
+                val token = BleOperationToken()
+                val attempts = mutableListOf<Boolean>()
+                val started = registry.startOperation("AA", request, token, awaitBusyRetry = {
+                    assertEquals(listOf(false), attempts)
+                    assertNull(registry.update(gatt, "AA") { it.operation?.complete(response) })
+                    true
+                }) { actualGatt, isRetry ->
+                    assertSame(gatt, actualGatt)
+                    attempts += isRetry
+                    if (isRetry) retryResult else StartResult.Busy
+                }
+                assertEquals(listOf(false, true), attempts)
+                assertEquals(retryResult == StartResult.Started, started)
+                val result = registry.update(gatt, "AA") { it.operation?.complete(response) }
+                assertSame(token.takeIf { started }, result?.token)
+                assertNull(registry.update(gatt, "AA") { it.operation?.complete(response) })
+            }
+        }
+    }
+
+    @Test
+    fun `busy retry cannot cross an autoConnect reconnect or a handle replacement`() = runBlocking {
+        val request = BleOperation.Write("write", byteArrayOf(1))
+        for (replace in listOf(false, true)) {
+            val registry = GattConnectionRegistry<FakeGatt>()
+            val gatt = FakeGatt(1)
+            assertTrue(registry.register("AA", gatt))
+            assertTrue(registry.activate(gatt, "AA") {})
+            val started = registry.startOperation("AA", request, BleOperationToken(), awaitBusyRetry = {
+                val activeGatt = if (replace) {
+                    assertSame(gatt, registry.retire("AA")?.gatt)
+                    FakeGatt(2).also { assertTrue(registry.register("AA", it)) }
+                } else {
+                    assertTrue(registry.pause("AA"))
+                    gatt
+                }
+                assertTrue(registry.activate(activeGatt, "AA") {})
+                true
+            }) { _, isRetry ->
+                assertFalse(isRetry)
+                StartResult.Busy
+            }
+            assertFalse(started)
+            assertNull(registry.entry("AA")?.operation)
+        }
+    }
+
+    private fun unexpectedBusyRetry(): Nothing = error("No retry expected")
 
     @Test
     fun `callback handling is serialized with retirement`() {

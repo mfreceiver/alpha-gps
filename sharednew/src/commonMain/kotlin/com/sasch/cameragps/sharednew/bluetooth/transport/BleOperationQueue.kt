@@ -7,6 +7,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.isActive
@@ -146,6 +147,7 @@ class BleOperationQueue(
 
         /** Set with the one report of this operation's outcome; a later report tells nothing. */
         var reported = false
+        var callerJob: Job? = null
     }
 
     /** Tells the observers [result] unless they already have this operation's outcome. */
@@ -184,9 +186,9 @@ class BleOperationQueue(
             if (queued.result.isCompleted) return // cancelled while parked
 
             val operation = queued.operation
-            if (queued.locationCanSend?.invoke() == false ||
-                !shouldExecute(identifier, operation, queued.binding)
-            ) {
+            fun eligible() = queued.locationCanSend?.invoke() != false &&
+                shouldExecute(identifier, operation, queued.binding)
+            if (!eligible()) {
                 queued.result.complete(BleOperationResult.Cancelled)
                 return
             }
@@ -197,7 +199,9 @@ class BleOperationQueue(
                 if (operation is BleOperation.RequestMtu) {
                     transport.initiateMtuRequest(identifier, operation.mtu)
                 } else {
-                    transport.initiateOperation(identifier, operation, queued.token)
+                    transport.initiateOperation(identifier, operation, queued.token) {
+                        queued.callerJob?.isActive != false && eligible()
+                    }
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -273,6 +277,7 @@ class BleOperationQueue(
 
     private suspend fun awaitOperation(identifier: String, queued: QueuedOperation): BleOperationResult {
         if (!scope.isActive) return BleOperationResult.Cancelled
+        queued.callerJob = currentCoroutineContext()[Job]
         val lane = laneFor(identifier)
         val deadline = if (queued.token.isRequiredHandshakeStep) {
             scope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -286,7 +291,7 @@ class BleOperationQueue(
         }
         return try { queued.result.await() }
         catch (cancelled: CancellationException) {
-            // Drop parked work, but drain an in-flight GATT response before advancing the lane.
+            // Drop parked work, but drain an accepted GATT request before advancing the lane.
             if (lane.pending !== queued) queued.result.cancel()
             throw cancelled
         }

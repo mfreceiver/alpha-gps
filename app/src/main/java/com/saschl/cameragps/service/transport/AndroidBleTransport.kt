@@ -9,11 +9,13 @@ import android.bluetooth.BluetoothGattConnectionSettings
 import android.bluetooth.BluetoothGattDescriptor
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
+import android.bluetooth.BluetoothStatusCodes
 import android.content.Context
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import androidx.annotation.RequiresPermission
+import com.saschl.cameragps.service.transport.GattConnectionRegistry.StartResult
 import com.sasch.cameragps.sharednew.bluetooth.BleFailureReason
 import com.sasch.cameragps.sharednew.bluetooth.SonyBluetoothConstants
 import com.sasch.cameragps.sharednew.bluetooth.transport.BleOperation
@@ -22,11 +24,38 @@ import com.sasch.cameragps.sharednew.bluetooth.transport.BleOperationToken
 import com.sasch.cameragps.sharednew.bluetooth.transport.BlePeripheralTransport
 import com.sasch.cameragps.sharednew.bluetooth.transport.BleTransportEvent
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.receiveAsFlow
 import timber.log.Timber
 import java.util.UUID
+
+// BluetoothStatusCodes.ERROR_DEVICE_NOT_CONNECTED is hidden from the public SDK.
+private const val ERROR_DEVICE_NOT_CONNECTED = 4
+
+internal fun gattWriteStartResult(
+    status: Int,
+    characteristic: UUID,
+    descriptor: UUID?,
+    required: Boolean,
+    retry: Boolean,
+): StartResult {
+    if (status == BluetoothStatusCodes.SUCCESS) return StartResult.Started
+    val busy = status == BluetoothStatusCodes.ERROR_GATT_WRITE_REQUEST_BUSY
+    val message = when {
+        retry -> "GATT write BUSY retry rejected"
+        busy -> "GATT write BUSY"
+        else -> "GATT write not initiated"
+    }
+    val detail = "%s: characteristic=%s descriptor=%s required=%b status=%d"
+    if (status == ERROR_DEVICE_NOT_CONNECTED && !retry) {
+        Timber.d(detail, message, characteristic, descriptor, required, status)
+    } else {
+        Timber.w(detail, message, characteristic, descriptor, required, status)
+    }
+    return if (busy) StartResult.Busy else StartResult.Rejected
+}
 
 internal fun wifiMtuRequestFor(cachedMtu: Int?): Int? {
     // The reported credential-read failure was logged without an MTU change.
@@ -56,9 +85,7 @@ class AndroidBleTransport(
 ) : BlePeripheralTransport {
 
     private companion object {
-        // BluetoothStatusCodes.ERROR_DEVICE_NOT_CONNECTED is hidden from the public SDK.
-        const val ERROR_DEVICE_NOT_CONNECTED = 4
-        const val ERROR_GATT_WRITE_REQUEST_BUSY = 201
+        const val GATT_BUSY_RETRY_DELAY_MS = 100L
     }
 
     private val eventChannel = Channel<BleTransportEvent>(Channel.UNLIMITED)
@@ -246,13 +273,13 @@ class AndroidBleTransport(
     @SuppressLint("MissingPermission")
     override fun initiateMtuRequest(identifier: String, mtu: Int): Boolean {
         val connection = registry.entry(identifier.uppercase()) ?: return false
-        return connection.isActive && startGattOperation { connection.gatt.requestMtu(mtu) }
+        return connection.isActive && startGattOperation(false) { connection.gatt.requestMtu(mtu) }
     }
 
     @SuppressLint("MissingPermission")
     override fun initiateReadRssi(identifier: String): Boolean {
         val connection = registry.entry(identifier.uppercase()) ?: return false
-        return connection.isActive && startGattOperation { connection.gatt.readRemoteRssi() }
+        return connection.isActive && startGattOperation(false) { connection.gatt.readRemoteRssi() }
     }
 
     override fun hasCharacteristic(identifier: String, characteristicUuid: String): Boolean {
@@ -270,39 +297,54 @@ class AndroidBleTransport(
     }
 
     @SuppressLint("MissingPermission")
-    override fun initiateOperation(identifier: String, operation: BleOperation, token: BleOperationToken): Boolean =
-        registry.startOperation(identifier.uppercase(), operation, token) { gatt ->
-            startGattOperation {
+    override suspend fun initiateOperation(
+        identifier: String,
+        operation: BleOperation,
+        token: BleOperationToken,
+        canRetry: () -> Boolean,
+    ): Boolean =
+        registry.startOperation(identifier.uppercase(), operation, token, awaitBusyRetry = {
+            delay(GATT_BUSY_RETRY_DELAY_MS)
+            canRetry()
+        }) { gatt, retry ->
+            startGattOperation(StartResult.Rejected) {
                 when (operation) {
-                    BleOperation.DiscoverServices -> gatt.discoverServices()
+                    BleOperation.DiscoverServices -> gatt.discoverServices().toStartResult()
                     is BleOperation.Read -> {
                         val characteristic = findCharacteristic(gatt, operation.characteristicUuid)
-                            ?: return@startGattOperation false
+                            ?: return@startGattOperation StartResult.Rejected
                         Timber.d("Issuing read of %s to the stack", operation.characteristicUuid)
-                        gatt.readCharacteristic(characteristic)
+                        gatt.readCharacteristic(characteristic).toStartResult()
                     }
                     is BleOperation.Write -> {
                         val characteristic = findCharacteristic(gatt, operation.characteristicUuid)
-                            ?: return@startGattOperation false
-                        writeCharacteristicCompat(gatt, characteristic, operation.value, token.isRequiredHandshakeStep)
+                            ?: return@startGattOperation StartResult.Rejected
+                        writeCharacteristicCompat(gatt, characteristic, operation.value, token.isRequiredHandshakeStep, retry)
                     }
-                    is BleOperation.Subscribe -> subscribe(gatt, operation)
-                    is BleOperation.RequestMtu -> false // separately negotiated
+                    is BleOperation.Subscribe -> subscribe(gatt, operation, token.isRequiredHandshakeStep, retry)
+                    is BleOperation.RequestMtu -> StartResult.Rejected // separately negotiated
                 }
             }
         }
 
     @SuppressLint("MissingPermission")
-    private fun subscribe(gatt: BluetoothGatt, operation: BleOperation.Subscribe): Boolean {
-        val characteristic = findCharacteristic(gatt, operation.characteristicUuid) ?: return false
-        val descriptor = characteristic.getDescriptor(UUID.fromString(SonyBluetoothConstants.CCCD_UUID)) ?: return false
-        if (!gatt.setCharacteristicNotification(characteristic, operation.enable)) return false
+    private fun subscribe(
+        gatt: BluetoothGatt,
+        operation: BleOperation.Subscribe,
+        required: Boolean,
+        retry: Boolean,
+    ): StartResult {
+        val characteristic = findCharacteristic(gatt, operation.characteristicUuid) ?: return StartResult.Rejected
+        val descriptor = characteristic.getDescriptor(UUID.fromString(SonyBluetoothConstants.CCCD_UUID))
+            ?: return StartResult.Rejected
+        // Local notification routing was already configured before the first CCCD attempt.
+        if (!retry && !gatt.setCharacteristicNotification(characteristic, operation.enable)) return StartResult.Rejected
         val value = if (operation.enable) {
             BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
         } else {
             BluetoothGattDescriptor.DISABLE_NOTIFICATION_VALUE
         }
-        return writeDescriptorCompat(gatt, descriptor, value)
+        return writeDescriptorCompat(gatt, descriptor, value, required, retry)
     }
 
     override fun retireUnansweredOperation(identifier: String, token: BleOperationToken) {
@@ -337,11 +379,11 @@ class AndroidBleTransport(
         if (delivered != true) Timber.d("Ignoring stale, duplicate or unmatched ATT response")
     }
 
-    private inline fun startGattOperation(start: () -> Boolean): Boolean = try {
+    private inline fun <T> startGattOperation(rejected: T, start: () -> T): T = try {
         start()
     } catch (e: SecurityException) {
         Timber.w(e, "Bluetooth permission lost before GATT operation could start")
-        false
+        rejected
     }
 
     // ---------------------------------------------------------------------------
@@ -540,23 +582,12 @@ class AndroidBleTransport(
         gatt: BluetoothGatt,
         characteristic: BluetoothGattCharacteristic,
         value: ByteArray,
-        requiredSetup: Boolean,
-    ): Boolean {
+        required: Boolean,
+        retry: Boolean,
+    ): StartResult {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val result = gatt.writeCharacteristic(characteristic, value, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT)
-            // The link can drop after the active check but before Android accepts the write.
-            if (result == ERROR_DEVICE_NOT_CONNECTED) {
-                Timber.d("Characteristic write not initiated because device disconnected")
-                return false
-            }
-            // A busy setup write was refused before ATT and has no callback to wait for.
-            if (result != 0 && (requiredSetup || result != ERROR_GATT_WRITE_REQUEST_BUSY)) {
-                Timber.e("Writing characteristic failed. Result: $result")
-                false
-            } else {
-                Timber.d("Characteristic written successfully (API 33+)")
-                true
-            }
+            gattWriteStartResult(result, characteristic.uuid, null, required, retry)
         } else {
             @Suppress("DEPRECATION")
             characteristic.value = value
@@ -565,7 +596,7 @@ class AndroidBleTransport(
             if (!result) {
                 Timber.e("Writing characteristic failed (legacy API)")
             }
-            result
+            result.toStartResult()
         }
     }
 
@@ -574,20 +605,12 @@ class AndroidBleTransport(
         gatt: BluetoothGatt,
         descriptor: BluetoothGattDescriptor,
         value: ByteArray,
-    ): Boolean {
+        required: Boolean,
+        retry: Boolean,
+    ): StartResult {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val result = gatt.writeDescriptor(descriptor, value)
-            if (result == ERROR_DEVICE_NOT_CONNECTED) {
-                Timber.d("Descriptor write not initiated because device disconnected")
-                return false
-            }
-            if (result != 0 && result != 201) {
-                Timber.e("Writing descriptor failed. Result: $result")
-                false
-            } else {
-                Timber.d("Descriptor written successfully (API 33+)")
-                true
-            }
+            gattWriteStartResult(result, descriptor.characteristic.uuid, descriptor.uuid, required, retry)
         } else {
             @Suppress("DEPRECATION")
             descriptor.value = value
@@ -596,7 +619,9 @@ class AndroidBleTransport(
             if (!result) {
                 Timber.e("Writing descriptor failed (legacy API)")
             }
-            result
+            result.toStartResult()
         }
     }
+
+    private fun Boolean.toStartResult() = if (this) StartResult.Started else StartResult.Rejected
 }

@@ -29,12 +29,16 @@ import java.util.WeakHashMap
  */
 internal class GattConnectionRegistry<G : Any> {
 
+    enum class StartResult { Started, Busy, Rejected }
+
     class Operation(request: BleOperation, val token: BleOperationToken) {
         var request: BleOperation? = request
             private set
+        var started = false
         val answered: Boolean get() = request == null
 
         fun complete(answer: BleTransportEvent.AttResponse): BleTransportEvent.OperationCompleted? {
+            if (!started) return null
             val expected = request ?: return null
             if (!answer.answers(expected)) return null
             request = null
@@ -47,7 +51,7 @@ internal class GattConnectionRegistry<G : Any> {
         val handle = BleConnectionHandle()
         var operation: Operation? = null
         val hasUnansweredSetup: Boolean
-            get() = operation?.let { !it.answered && it.token.isRequiredHandshakeStep } == true
+            get() = operation?.let { it.started && !it.answered && it.token.isRequiredHandshakeStep } == true
 
         var isActive = false
         var mtu = 23
@@ -108,6 +112,8 @@ internal class GattConnectionRegistry<G : Any> {
     fun activate(gatt: G, address: String, onActive: (Entry<G>) -> Unit): Boolean =
         update(gatt, address) {
             if (it.isActive) return@update false
+            // An autoConnect reconnect can reuse the GATT but cannot own a previous link's retry.
+            if (it.operation?.started == false) it.operation = null
             it.isActive = true
             onActive(it)
             true
@@ -115,27 +121,45 @@ internal class GattConnectionRegistry<G : Any> {
 
     /** Retire only the handle that accepted this operation, even if its answer is already queued. */
     fun retireOperation(address: String, token: BleOperationToken): Entry<G>? = synchronized(lock) {
-        if (connections[address]?.operation?.token !== token) return null
+        val operation = connections[address]?.operation ?: return null
+        if (!operation.started || operation.token !== token) return null
         retire(address)
     }
 
-    /** Claim the response slot before calling Android, and release it if the stack refuses. */
-    fun startOperation(
+    /**
+     * Reserve one slot for both attempts. It accepts a callback only after Android accepts the
+     * operation. Wait for a busy retry outside the monitor, then verify the slot still belongs
+     * to the same active link before touching Android again.
+     */
+    suspend fun startOperation(
         address: String,
         operation: BleOperation,
         token: BleOperationToken,
-        start: (G) -> Boolean,
-    ): Boolean = synchronized(lock) {
-        val entry = connections[address] ?: return false
-        if (!entry.isActive || entry.hasUnansweredSetup) return false
+        awaitBusyRetry: suspend () -> Boolean,
+        start: (gatt: G, retry: Boolean) -> StartResult,
+    ): Boolean {
         val responseSlot = Operation(operation, token)
-        entry.operation = responseSlot
-        var started = false
         try {
-            started = start(entry.gatt)
-            started
+            val entry = synchronized(lock) {
+                val entry = connections[address] ?: return false
+                if (!entry.isActive || entry.hasUnansweredSetup) return false
+                entry.operation = responseSlot
+                val result = start(entry.gatt, false)
+                responseSlot.started = result == StartResult.Started
+                if (result != StartResult.Busy || token.isRequiredHandshakeStep) return responseSlot.started
+                entry
+            }
+            if (!awaitBusyRetry()) return false
+            return synchronized(lock) {
+                if (!entry.isActive || connections[address] !== entry || entry.operation !== responseSlot) return false
+                responseSlot.started = start(entry.gatt, true) == StartResult.Started
+                responseSlot.started
+            }
         } finally {
-            if (!started && entry.operation === responseSlot) entry.operation = null
+            if (!responseSlot.started) synchronized(lock) {
+                val entry = connections[address]
+                if (entry?.operation === responseSlot) entry.operation = null
+            }
         }
     }
 
