@@ -26,6 +26,7 @@ import cameragps.sharednew.generated.resources.keyboard_arrow_right_24px
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassCard
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassSurface
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassSwitch
+import com.sasch.cameragps.sharednew.ui.components.motion.motionReplacement
 import com.sasch.cameragps.sharednew.ui.theme.AlphaDimens
 import com.sasch.cameragps.sharednew.ui.theme.AlphaShapes
 import com.sasch.cameragps.sharednew.ui.theme.AlphaTheme
@@ -168,6 +169,7 @@ fun SharedSettingsNavRow(
                         text = secondary,
                         style = AlphaType.Caption,
                         color = AlphaTheme.colors.textSecondary,
+                        modifier = Modifier.motionReplacement(value),
                     )
                 }
             }

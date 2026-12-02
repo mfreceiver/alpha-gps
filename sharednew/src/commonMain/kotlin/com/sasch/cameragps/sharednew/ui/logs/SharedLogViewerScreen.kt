@@ -1,5 +1,6 @@
 package com.sasch.cameragps.sharednew.ui.logs
 
+import androidx.compose.foundation.layout.Box
 import com.sasch.cameragps.sharednew.database.logging.RemoteDiagnostics
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -72,6 +73,7 @@ import com.sasch.cameragps.sharednew.ui.components.glass.rememberGlassSnackbarHo
 import com.sasch.cameragps.sharednew.ui.components.page.GlassPageScaffold
 import com.sasch.cameragps.sharednew.ui.components.verticalScrollbar
 import com.sasch.cameragps.sharednew.ui.components.motion.BackdropPause
+import com.sasch.cameragps.sharednew.ui.components.motion.motionReplacement
 import com.sasch.cameragps.sharednew.ui.theme.AlphaDimens
 import com.sasch.cameragps.sharednew.ui.theme.AlphaShapes
 import com.sasch.cameragps.sharednew.ui.theme.AlphaTheme
@@ -212,13 +214,16 @@ fun SharedLogViewerScreen(
         ) {
             if (logLevel != null) LogLevelSelector(logLevel, onLogLevelChange)
             GlassSurface(modifier = Modifier.fillMaxWidth()) {
-                SelectionContainer {
-                    Text(
-                        text = if (logs.isEmpty()) stringResource(Res.string.logs_empty) else logs.joinToString("\n\n"),
-                        style = if (logs.isEmpty()) AlphaType.Body else AlphaType.Mono,
-                        color = AlphaTheme.colors.textSecondary,
-                        modifier = Modifier.padding(16.dp),
-                    )
+                val empty = logs.isEmpty()
+                Box(Modifier.motionReplacement(empty)) {
+                    SelectionContainer {
+                        Text(
+                            text = if (empty) stringResource(Res.string.logs_empty) else logs.joinToString("\n\n"),
+                            style = if (empty) AlphaType.Body else AlphaType.Mono,
+                            color = AlphaTheme.colors.textSecondary,
+                            modifier = Modifier.padding(16.dp),
+                        )
+                    }
                 }
             }
             if (snackbar.current != null) {
@@ -267,7 +272,10 @@ private fun LogLevelSelector(level: Int, onLevelChange: (Int) -> Unit) {
                 painter = painterResource(Res.drawable.keyboard_arrow_right_24px),
                 contentDescription = null,
                 tint = AlphaTheme.colors.textSecondary,
-                modifier = Modifier.padding(start = 4.dp).size(20.dp).rotate(90f),
+                modifier = Modifier.padding(start = 4.dp)
+                    .size(20.dp)
+                    .motionReplacement(expanded)
+                    .rotate(if (expanded) -90f else 90f),
             )
         }
     }

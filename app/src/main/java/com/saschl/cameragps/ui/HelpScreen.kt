@@ -3,22 +3,14 @@ package com.saschl.cameragps.ui
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
-import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -74,11 +66,11 @@ import cameragps.sharednew.generated.resources.is_there_documenation_answer
 import cameragps.sharednew.generated.resources.m9_help_about_entry_desc
 import com.sasch.cameragps.sharednew.ui.components.ScrollbarLazyColumn
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassCard
-import com.sasch.cameragps.sharednew.ui.components.glass.GlassSurface
 import com.sasch.cameragps.sharednew.ui.components.glass.isScrolledUnderTopBar
 import com.sasch.cameragps.sharednew.ui.components.page.GlassPageScaffold
 import com.sasch.cameragps.sharednew.ui.components.motion.BackdropPause
 import com.sasch.cameragps.sharednew.ui.help.AlphaGpsLinks
+import com.sasch.cameragps.sharednew.ui.help.SharedFaqRow
 import com.sasch.cameragps.sharednew.ui.settings.SharedSettingsNavRow
 import com.sasch.cameragps.sharednew.ui.theme.AlphaDimens
 import com.sasch.cameragps.sharednew.ui.theme.AlphaTheme
@@ -243,62 +235,41 @@ private fun HelpFaqScreen(
 
 @Composable
 private fun FaqRow(faq: FaqItem, initiallyExpanded: Boolean) {
-    var expanded by remember { mutableStateOf(initiallyExpanded) }
-
-    GlassSurface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .animateContentSize(),
-        onClick = { expanded = !expanded },
-        contentPadding = PaddingValues(16.dp),
+    SharedFaqRow(
+        question = stringResource(faq.questionRes),
+        subtitle = faq.subtitleRes?.let { stringResource(it) },
+        initiallyExpanded = initiallyExpanded,
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 48.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Text(
-                text = stringResource(faq.questionRes),
-                style = AlphaType.Label,
-                color = AlphaTheme.colors.textPrimary,
+        if (faq.containsLink) {
+            val linkStyle = TextLinkStyles(
+                style = SpanStyle(
+                    color = AlphaTheme.colors.accent,
+                    textDecoration = TextDecoration.Underline
+                )
             )
-            faq.subtitleRes?.let {
-                Text(text = stringResource(it), style = AlphaType.Caption, color = AlphaTheme.colors.textSecondary)
-            }
-            if (expanded) {
-                if (faq.containsLink) {
-                    val linkStyle = TextLinkStyles(
-                        style = SpanStyle(
-                            color = AlphaTheme.colors.accent,
-                            textDecoration = TextDecoration.Underline
-                        )
-                    )
-                    val answer = stringResource(faq.answerRes)
-                    val reportIssue = stringResource(Res.string.help_report_issue)
-                    Text(
-                        text = buildAnnotatedString {
-                            append(answer)
-                            append("\n")
-                            withLink(LinkAnnotation.Url(AlphaGpsLinks.README, linkStyle)) {
-                                append(AlphaGpsLinks.REPOSITORY)
-                            }
-                            append("\n\n")
-                            withLink(LinkAnnotation.Url(AlphaGpsLinks.ISSUES, linkStyle)) {
-                                append(reportIssue)
-                            }
-                        },
-                        style = AlphaType.Body,
-                        color = AlphaTheme.colors.textSecondary,
-                    )
-                } else {
-                    Text(
-                        text = stringResource(faq.answerRes),
-                        style = AlphaType.Body,
-                        color = AlphaTheme.colors.textSecondary,
-                    )
-                }
-            }
+            val answer = stringResource(faq.answerRes)
+            val reportIssue = stringResource(Res.string.help_report_issue)
+            Text(
+                text = buildAnnotatedString {
+                    append(answer)
+                    append("\n")
+                    withLink(LinkAnnotation.Url(AlphaGpsLinks.README, linkStyle)) {
+                        append(AlphaGpsLinks.REPOSITORY)
+                    }
+                    append("\n\n")
+                    withLink(LinkAnnotation.Url(AlphaGpsLinks.ISSUES, linkStyle)) {
+                        append(reportIssue)
+                    }
+                },
+                style = AlphaType.Body,
+                color = AlphaTheme.colors.textSecondary,
+            )
+        } else {
+            Text(
+                text = stringResource(faq.answerRes),
+                style = AlphaType.Body,
+                color = AlphaTheme.colors.textSecondary,
+            )
         }
     }
 }

@@ -135,6 +135,8 @@
     <string name="help_report_issue">Report an issue</string>
     <string name="help_need_more_description">Check the app logs in the top menu for troubleshooting information, or review your device settings to ensure all permissions are granted.</string>
     <!-- FAQ Questions -->
+    <string name="faq_answer_expanded">Expanded</string>
+    <string name="faq_answer_collapsed">Collapsed</string>
     <string name="faq_connect_camera_question">How do I connect my camera to the app?</string>
     <string name="faq_connect_camera_answer">1. Make sure your camera supports Bluetooth connectivity and GPS tagging\n2. Enable Bluetooth on your camera and phone\n3. Put your camera in pairing mode, click on the camera on the main screen and follow the on-screen instructions (both camera and phone) \n 4. If this fails, remove any pairing in the Bluetooth settings of the phone and camera. Then try again</string>
     <string name="faq_camera_not_appearing_question">Why isn't my camera appearing in the list?</string>

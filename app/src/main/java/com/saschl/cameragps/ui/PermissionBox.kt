@@ -5,19 +5,11 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
-import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -27,26 +19,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import cameragps.sharednew.generated.resources.Res
-import cameragps.sharednew.generated.resources.app_settings
 import cameragps.sharednew.generated.resources.background_location_access_message
 import cameragps.sharednew.generated.resources.background_location_access_title
 import cameragps.sharednew.generated.resources.background_location_benefit_1
 import cameragps.sharednew.generated.resources.background_location_benefit_2
 import cameragps.sharednew.generated.resources.background_location_benefit_3
 import cameragps.sharednew.generated.resources.background_location_instruction
-import cameragps.sharednew.generated.resources.background_location_required_error
-import cameragps.sharednew.generated.resources.bluetooth_connect_grant_button
-import cameragps.sharednew.generated.resources.bluetooth_connect_permanently_denied
-import cameragps.sharednew.generated.resources.bluetooth_connect_required_desc
-import cameragps.sharednew.generated.resources.bluetooth_connect_required_title
-import cameragps.sharednew.generated.resources.camera_gps_permissions
 import cameragps.sharednew.generated.resources.cancel_button
-import cameragps.sharednew.generated.resources.continue_anyway
 import cameragps.sharednew.generated.resources.continue_button
 import cameragps.sharednew.generated.resources.grant_permissions_button
 import cameragps.sharednew.generated.resources.location_bluetooth_access_message
@@ -59,27 +40,11 @@ import cameragps.sharednew.generated.resources.permission_bluetooth
 import cameragps.sharednew.generated.resources.permission_gps
 import cameragps.sharednew.generated.resources.permission_gps_coarse
 import cameragps.sharednew.generated.resources.permission_notifications
-import cameragps.sharednew.generated.resources.permissions_required_app_error
-import cameragps.sharednew.generated.resources.step1_desc
-import cameragps.sharednew.generated.resources.step1_grant
-import cameragps.sharednew.generated.resources.step1_granted
-import cameragps.sharednew.generated.resources.step1_missing
-import cameragps.sharednew.generated.resources.step1_title
-import cameragps.sharednew.generated.resources.step2_android10_warning
-import cameragps.sharednew.generated.resources.step2_desc
-import cameragps.sharednew.generated.resources.step2_grant
-import cameragps.sharednew.generated.resources.step2_granted
-import cameragps.sharednew.generated.resources.step2_title
 import com.google.accompanist.permissions.ExperimentalPermissionsApi
-import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleButton
 import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleDialog
-import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleRole
 import com.sasch.cameragps.sharednew.ui.components.glass.DialogAction
-import com.sasch.cameragps.sharednew.ui.components.glass.GlassBackground
-import com.sasch.cameragps.sharednew.ui.components.glass.GlassCard
-import com.sasch.cameragps.sharednew.ui.components.glass.StatusBadge
-import com.sasch.cameragps.sharednew.ui.components.glass.StatusTone
-import com.sasch.cameragps.sharednew.ui.theme.AlphaDimens
+import com.sasch.cameragps.sharednew.ui.permissions.SharedBluetoothPermissionContent
+import com.sasch.cameragps.sharednew.ui.permissions.SharedLocationPermissionContent
 import com.sasch.cameragps.sharednew.ui.theme.AlphaTheme
 import com.sasch.cameragps.sharednew.ui.theme.AlphaType
 import com.google.accompanist.permissions.MultiplePermissionsState
@@ -158,75 +123,6 @@ fun EnhancedLocationPermissionBox(
     }
 }
 
-/**
- * Root of a permission page: its own [GlassBackground] (backdrop + host of the rationale
- * dialogs), a scrollable, width-limited column centred in the window.
- */
-@Composable
-private fun PermissionPage(content: @Composable ColumnScope.() -> Unit) {
-    GlassBackground(Modifier.fillMaxSize()) {
-        Box(
-            Modifier.fillMaxSize().safeDrawingPadding(),
-            contentAlignment = Alignment.Center,
-        ) {
-            Column(
-                modifier = Modifier
-                    .widthIn(max = PermissionPageMaxWidth)
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(AlphaDimens.screenMargin)
-                    .animateContentSize(),
-                verticalArrangement = Arrangement.spacedBy(AlphaDimens.cardGap),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                content = content,
-            )
-        }
-    }
-}
-
-private val PermissionPageMaxWidth = 560.dp
-
-@Composable
-private fun PermissionPageTitle(text: String) {
-    Text(
-        text = text,
-        style = AlphaType.Title,
-        color = AlphaTheme.colors.textPrimary,
-        textAlign = TextAlign.Center,
-        modifier = Modifier.padding(bottom = 4.dp).semantics { heading() },
-    )
-}
-
-/**
- * One permission step: Heading title, Body description, then either what is still missing with
- * its grant action ([pending]) or a green "granted" badge.
- */
-@Composable
-private fun PermissionStepCard(
-    title: String,
-    description: String,
-    granted: Boolean,
-    grantedText: String,
-    pending: @Composable ColumnScope.() -> Unit,
-) {
-    val colors = AlphaTheme.colors
-    GlassCard(Modifier.fillMaxWidth()) {
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Text(text = title, style = AlphaType.Heading, color = colors.textPrimary, textAlign = TextAlign.Center)
-            Text(text = description, style = AlphaType.Body, color = colors.textSecondary, textAlign = TextAlign.Center)
-            if (granted) {
-                StatusBadge(text = grantedText, tone = StatusTone.Success, modifier = Modifier.padding(top = 4.dp))
-            } else {
-                pending()
-            }
-        }
-    }
-}
-
 @OptIn(ExperimentalPermissionsApi::class)
 @Composable
 private fun EnhancedPermissionScreen(
@@ -239,116 +135,36 @@ private fun EnhancedPermissionScreen(
     val context = LocalContext.current
     var showForegroundRationale by remember { mutableStateOf(false) }
     var showBackgroundRationale by remember { mutableStateOf(false) }
-    val colors = AlphaTheme.colors
-
-    val rejectedPermissionDescriptions = foregroundPermissionState.revokedPermissions
-        .mapNotNull { permission ->
-            getPermissionDescription(permission.permission)?.let { stringResource(it) }
-        }
-    val errorText = when {
-        rejectedPermissionDescriptions.isNotEmpty() -> stringResource(
-            Res.string.permissions_required_app_error,
-            rejectedPermissionDescriptions.joinToString()
-        )
-
-        allForegroundGranted && !backgroundLocationPermission.status.isGranted ->
-            stringResource(Res.string.background_location_required_error)
-
-        else -> ""
+    val revokedDescriptions = foregroundPermissionState.revokedPermissions.mapNotNull { permission ->
+        getPermissionDescription(permission.permission)?.let { stringResource(it) }
     }
-
-    PermissionPage {
-        PermissionPageTitle(stringResource(Res.string.camera_gps_permissions))
-
-        // Step 1: Foreground Location Permissions
-        PermissionStepCard(
-            title = stringResource(Res.string.step1_title),
-            description = stringResource(Res.string.step1_desc),
-            granted = allForegroundGranted,
-            grantedText = stringResource(Res.string.step1_granted),
-        ) {
-            val revokedPermissions =
-                foregroundPermissionState.revokedPermissions.map { it ->
-                    getPermissionDescription(it.permission)?.let { res -> stringResource(res) }
-                }
-                    .filterNotNull()
-                    .joinToString("\n") { " - $it" }
-
-            Text(
-                text = stringResource(Res.string.step1_missing) + "\n" + revokedPermissions,
-                style = AlphaType.Caption,
-                color = colors.textSecondary,
-                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-            )
-
-            CapsuleButton(
-                text = stringResource(Res.string.step1_grant),
-                onClick = {
-                    if (foregroundPermissionState.shouldShowRationale) {
-                        showForegroundRationale = true
-                    } else {
-                        foregroundPermissionState.launchMultiplePermissionRequest()
-                    }
-                },
-                role = CapsuleRole.Primary,
-            )
-        }
-
-        // Step 2: Background location is a separate permission (Android 10+).
-        if (allForegroundGranted) {
-            PermissionStepCard(
-                title = stringResource(Res.string.step2_title),
-                description = stringResource(Res.string.step2_desc),
-                granted = backgroundLocationPermission.status.isGranted,
-                grantedText = stringResource(Res.string.step2_granted),
-            ) {
-                Text(
-                    text = stringResource(Res.string.step2_android10_warning),
-                    style = AlphaType.Caption,
-                    color = colors.warningText,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.padding(vertical = 4.dp),
-                )
-
-                CapsuleButton(
-                    text = stringResource(Res.string.step2_grant),
-                    onClick = {
-                        if (backgroundLocationPermission.status.shouldShowRationale) {
-                            showBackgroundRationale = true
-                        } else {
-                            backgroundLocationPermission.launchPermissionRequest()
-                        }
-                    },
-                    role = CapsuleRole.Primary,
-                )
+    SharedLocationPermissionContent(
+        foregroundGranted = allForegroundGranted,
+        backgroundGranted = backgroundLocationPermission.status.isGranted,
+        denied = hasUserDeniedPermission,
+        revokedDescriptions = revokedDescriptions,
+        onGrantForeground = {
+            if (foregroundPermissionState.shouldShowRationale) {
+                showForegroundRationale = true
+            } else {
+                foregroundPermissionState.launchMultiplePermissionRequest()
             }
-        }
-
-        if (hasUserDeniedPermission && errorText.isNotBlank()) {
-            Text(
-                text = errorText,
-                style = AlphaType.Caption,
-                color = colors.danger,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.padding(top = 4.dp),
-            )
-            CapsuleButton(
-                text = stringResource(Res.string.app_settings),
-                onClick = {
-                    val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-                        data = Uri.fromParts("package", context.packageName, null)
-                    }
-                    context.startActivity(intent)
-                },
-                role = CapsuleRole.Primary,
-            )
-            CapsuleButton(
-                text = stringResource(Res.string.continue_anyway),
-                onClick = onContinueAnyway,
-                role = CapsuleRole.Secondary,
-            )
-        }
-
+        },
+        onGrantBackground = {
+            if (backgroundLocationPermission.status.shouldShowRationale) {
+                showBackgroundRationale = true
+            } else {
+                backgroundLocationPermission.launchPermissionRequest()
+            }
+        },
+        onOpenAppSettings = {
+            val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                data = Uri.fromParts("package", context.packageName, null)
+            }
+            context.startActivity(intent)
+        },
+        onContinueAnyway = onContinueAnyway,
+    ) {
         // Rationale dialogs (in-tree overlays of this page's GlassBackground)
         if (showForegroundRationale) {
             CapsuleDialog(
@@ -433,50 +249,16 @@ fun BluetoothConnectPermissionGate(
         if (isGranted || ignorePermissions) {
             content()
         } else {
-            val colors = AlphaTheme.colors
-            PermissionPage {
-                PermissionPageTitle(stringResource(Res.string.bluetooth_connect_required_title))
-                GlassCard(Modifier.fillMaxWidth()) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Text(
-                            text = stringResource(Res.string.bluetooth_connect_required_desc),
-                            style = AlphaType.Body,
-                            color = colors.textSecondary,
-                            textAlign = TextAlign.Center,
-                        )
-                        CapsuleButton(
-                            text = stringResource(Res.string.bluetooth_connect_grant_button),
-                            onClick = { bluetoothConnectPermission.launchPermissionRequest() },
-                            role = CapsuleRole.Primary,
-                        )
+            SharedBluetoothPermissionContent(
+                showSettings = !bluetoothConnectPermission.status.shouldShowRationale,
+                onGrant = { bluetoothConnectPermission.launchPermissionRequest() },
+                onOpenAppSettings = {
+                    val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                        data = Uri.fromParts("package", context.packageName, null)
                     }
-                }
-                // Permanently denied – show explanation and offer opening app settings
-                if (!bluetoothConnectPermission.status.shouldShowRationale) {
-                    Text(
-                        text = stringResource(Res.string.bluetooth_connect_permanently_denied),
-                        style = AlphaType.Caption,
-                        color = colors.danger,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.padding(top = 4.dp),
-                    )
-                    CapsuleButton(
-                        text = stringResource(Res.string.app_settings),
-                        onClick = {
-                            val intent =
-                                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-                                    data = Uri.fromParts("package", context.packageName, null)
-                                }
-                            context.startActivity(intent)
-                        },
-                        role = CapsuleRole.Secondary,
-                    )
-                }
-            }
+                    context.startActivity(intent)
+                },
+            )
         }
     }
 }
