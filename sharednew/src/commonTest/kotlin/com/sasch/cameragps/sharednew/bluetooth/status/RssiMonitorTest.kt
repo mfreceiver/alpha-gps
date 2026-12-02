@@ -3,6 +3,8 @@ package com.sasch.cameragps.sharednew.bluetooth.status
 import com.sasch.cameragps.sharednew.bluetooth.BleSessionPhase
 import com.sasch.cameragps.sharednew.bluetooth.session.CameraSessionRegistry
 import com.sasch.cameragps.sharednew.bluetooth.transport.BleOperationStatus
+import com.sasch.cameragps.sharednew.bluetooth.transport.BleOperation
+import com.sasch.cameragps.sharednew.bluetooth.transport.BleOperationToken
 import com.sasch.cameragps.sharednew.bluetooth.transport.BlePeripheralTransport
 import com.sasch.cameragps.sharednew.bluetooth.transport.BleTransportEvent
 import kotlinx.coroutines.CoroutineScope
@@ -25,10 +27,9 @@ class RssiMonitorTest {
         override fun isConnected(identifier: String) = true
         override fun hasCharacteristic(identifier: String, characteristicUuid: String) = true
         override fun supportsWriteWithResponse(identifier: String, characteristicUuid: String) = true
-        override fun initiateWrite(identifier: String, characteristicUuid: String, value: ByteArray) = true
-        override fun initiateRead(identifier: String, characteristicUuid: String) = true
-        override fun initiateSubscribe(identifier: String, characteristicUuid: String, enable: Boolean) = true
-        override fun initiateDiscoverServices(identifier: String) = true
+        override fun retireUnansweredOperation(identifier: String, token: BleOperationToken) = Unit
+
+        override fun initiateOperation(identifier: String, operation: BleOperation, token: BleOperationToken) = true
         override fun initiateReadRssi(identifier: String): Boolean {
             requests++
             return accept

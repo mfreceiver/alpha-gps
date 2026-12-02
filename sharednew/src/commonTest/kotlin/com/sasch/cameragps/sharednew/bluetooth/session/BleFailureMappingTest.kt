@@ -9,6 +9,8 @@ import com.sasch.cameragps.sharednew.bluetooth.BleFailureStage
 import com.sasch.cameragps.sharednew.bluetooth.BleSessionPhase
 import com.sasch.cameragps.sharednew.bluetooth.location.GeoLocation
 import com.sasch.cameragps.sharednew.bluetooth.location.LocationSource
+import com.sasch.cameragps.sharednew.bluetooth.transport.BleOperation
+import com.sasch.cameragps.sharednew.bluetooth.transport.BleOperationToken
 import com.sasch.cameragps.sharednew.bluetooth.transport.BlePeripheralTransport
 import com.sasch.cameragps.sharednew.bluetooth.transport.BleTransportEvent
 import com.sasch.cameragps.sharednew.database.devices.CameraDevice
@@ -46,10 +48,9 @@ class BleFailureMappingTest {
         override fun isConnected(identifier: String) = false
         override fun hasCharacteristic(identifier: String, characteristicUuid: String) = false
         override fun supportsWriteWithResponse(identifier: String, characteristicUuid: String) = false
-        override fun initiateWrite(identifier: String, characteristicUuid: String, value: ByteArray) = false
-        override fun initiateRead(identifier: String, characteristicUuid: String) = false
-        override fun initiateSubscribe(identifier: String, characteristicUuid: String, enable: Boolean) = false
-        override fun initiateDiscoverServices(identifier: String) = false
+        override fun retireUnansweredOperation(identifier: String, token: BleOperationToken) = Unit
+
+        override fun initiateOperation(identifier: String, operation: BleOperation, token: BleOperationToken) = false
     }
 
     private class FakeDeviceDao : CameraDeviceDAO {
@@ -142,11 +143,13 @@ class BleFailureMappingTest {
             override fun isConnected(identifier: String) = connected
             override fun hasCharacteristic(identifier: String, characteristicUuid: String) = false
             override fun supportsWriteWithResponse(identifier: String, characteristicUuid: String) = false
-            override fun initiateWrite(identifier: String, characteristicUuid: String, value: ByteArray) = false
-            override fun initiateRead(identifier: String, characteristicUuid: String) = false
-            override fun initiateSubscribe(identifier: String, characteristicUuid: String, enable: Boolean) = false
-            override fun initiateDiscoverServices(identifier: String): Boolean {
-                emitted.tryEmit(BleTransportEvent.ServicesDiscovered(identifier, success = !failDiscover))
+            override fun retireUnansweredOperation(identifier: String, token: BleOperationToken) = Unit
+
+            override fun initiateOperation(identifier: String, operation: BleOperation, token: BleOperationToken): Boolean {
+                check(operation == BleOperation.DiscoverServices)
+                emitted.tryEmit(BleTransportEvent.OperationCompleted(
+                    BleTransportEvent.ServicesDiscovered(identifier, success = !failDiscover), token,
+                ))
                 return true
             }
         }

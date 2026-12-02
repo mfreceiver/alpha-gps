@@ -29,7 +29,10 @@ sealed interface BleTransportEvent {
     val identifier: String
 
     /** A peripheral connection was established (fresh connect or state restoration). */
-    data class Connected(override val identifier: String) : BleTransportEvent
+    data class Connected(
+        override val identifier: String,
+        val handle: BleConnectionHandle? = null,
+    ) : BleTransportEvent
 
     /**
      * A peripheral disconnected. [statusCode] is the platform status when available
@@ -41,15 +44,21 @@ sealed interface BleTransportEvent {
         val isManual: Boolean = false,
     ) : BleTransportEvent
 
-    /**
-     * Service discovery finished.
-     * Android: `onServicesDiscovered`. iOS: two-phase service/characteristic
-     * discovery AND the pairing gate both completed.
-     */
+    /** A response to an initiated ATT operation. Transports deliver it in [OperationCompleted]. */
+    sealed interface AttResponse : BleTransportEvent
+
+    data class OperationCompleted(
+        val answer: AttResponse,
+        val token: BleOperationToken,
+    ) : BleTransportEvent {
+        override val identifier: String get() = answer.identifier
+    }
+
+    /** Service discovery finished. */
     data class ServicesDiscovered(
         override val identifier: String,
         val success: Boolean,
-    ) : BleTransportEvent
+    ) : AttResponse
 
     data class MtuChanged(
         override val identifier: String,
@@ -63,14 +72,14 @@ sealed interface BleTransportEvent {
         val characteristicUuid: String,
         val value: ByteArray,
         val status: BleOperationStatus,
-    ) : BleTransportEvent
+    ) : AttResponse
 
     /** A characteristic write completed. */
     data class CharacteristicWritten(
         override val identifier: String,
         val characteristicUuid: String,
         val status: BleOperationStatus,
-    ) : BleTransportEvent
+    ) : AttResponse
 
     /** A notification subscription change completed (Android: CCCD descriptor write). */
     data class SubscriptionChanged(
@@ -78,7 +87,7 @@ sealed interface BleTransportEvent {
         val characteristicUuid: String,
         val enabled: Boolean,
         val status: BleOperationStatus,
-    ) : BleTransportEvent
+    ) : AttResponse
 
     /** Camera-initiated notification (e.g. remote status changes). */
     data class CharacteristicChanged(
@@ -98,6 +107,9 @@ sealed interface BleTransportEvent {
         val status: BleOperationStatus,
     ) : BleTransportEvent
 }
+
+/** Identity of a native GATT handle, independent of its address and autoConnect link state. */
+class BleConnectionHandle
 
 /**
  * Low-level, per-platform BLE contract. Implementations own the raw platform
@@ -144,19 +156,29 @@ interface BlePeripheralTransport {
      */
     fun initiateReadRssi(identifier: String): Boolean = false
 
-    // ---- Operation initiation. Completion arrives via [events]. ----
-    // Returning false means the operation could not even be started
-    // (no connection, unknown characteristic, platform refusal).
-
-    fun initiateWrite(identifier: String, characteristicUuid: String, value: ByteArray): Boolean
-
-    fun initiateRead(identifier: String, characteristicUuid: String): Boolean
-
-    fun initiateSubscribe(identifier: String, characteristicUuid: String, enable: Boolean): Boolean
+    /**
+     * Start one queued ATT operation. Returning false means the stack did not accept it.
+     * Capture [token] at initiation, then echo it only with that operation's [BleTransportEvent.AttResponse].
+     * MTU requests use [initiateMtuRequest] because the platform can also negotiate MTU on its own.
+     */
+    fun initiateOperation(identifier: String, operation: BleOperation, token: BleOperationToken): Boolean
 
     /**
-     * Android: `gatt.discoverServices()`.
-     * iOS: two-phase service/characteristic discovery followed by the pairing gate.
+     * Retire the physical handle that started this unanswered operation before the queue advances.
+     * Only the handle that owns [token] may be retired. The orchestrator owns the failure and
+     * session cleanup, so this must not emit a synthetic disconnect or start a replacement.
      */
-    fun initiateDiscoverServices(identifier: String): Boolean
+    fun retireUnansweredOperation(identifier: String, token: BleOperationToken)
+}
+
+/** A response still needs to match the operation kind and characteristic on its own handle. */
+fun BleTransportEvent.AttResponse.answers(operation: BleOperation): Boolean = when (this) {
+    is BleTransportEvent.ServicesDiscovered -> operation == BleOperation.DiscoverServices
+    is BleTransportEvent.CharacteristicRead ->
+        operation is BleOperation.Read && characteristicUuid.equals(operation.characteristicUuid, true)
+    is BleTransportEvent.CharacteristicWritten ->
+        operation is BleOperation.Write && characteristicUuid.equals(operation.characteristicUuid, true)
+    is BleTransportEvent.SubscriptionChanged ->
+        operation is BleOperation.Subscribe && characteristicUuid.equals(operation.characteristicUuid, true) &&
+            enabled == operation.enable
 }

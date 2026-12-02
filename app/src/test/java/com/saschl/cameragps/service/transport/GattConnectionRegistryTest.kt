@@ -1,5 +1,9 @@
 package com.saschl.cameragps.service.transport
 
+import com.sasch.cameragps.sharednew.bluetooth.transport.BleOperation
+import com.sasch.cameragps.sharednew.bluetooth.transport.BleOperationStatus
+import com.sasch.cameragps.sharednew.bluetooth.transport.BleOperationToken
+import com.sasch.cameragps.sharednew.bluetooth.transport.BleTransportEvent
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -64,6 +68,82 @@ class GattConnectionRegistryTest {
         assertTrue(entry?.isActive == true)
         assertEquals(23 + 100, entry?.mtu)
         assertEquals(1, registry.activeCount())
+    }
+
+    @Test
+    fun `duplicate Connected is ignored while a parked handle can reconnect`() {
+        val registry = GattConnectionRegistry<FakeGatt>()
+        val first = FakeGatt(1)
+        val second = FakeGatt(2)
+        assertTrue(registry.register("AA", first))
+        var reports = 0
+
+        assertTrue(registry.activate(first, "AA") { reports++ })
+        assertFalse(registry.activate(first, "AA") { reports++ })
+        assertTrue(registry.pause("AA"))
+        assertTrue(registry.activate(first, "AA") { reports++ })
+        registry.retire("AA")
+        assertTrue(registry.register("AA", second))
+        assertFalse(registry.activate(first, "AA") { reports++ })
+        assertTrue(registry.activate(second, "AA") { reports++ })
+        assertEquals(3, reports)
+    }
+
+    @Test
+    fun `unanswered setup retires only its originating handle and rejects its late results`() {
+        val registry = GattConnectionRegistry<FakeGatt>()
+        val first = FakeGatt(1)
+        val second = FakeGatt(2)
+        val other = FakeGatt(3)
+        val old = BleOperationToken(isRequiredHandshakeStep = true)
+        val current = BleOperationToken(isRequiredHandshakeStep = true)
+        val otherToken = BleOperationToken()
+        val write = BleOperation.Write("shared", byteArrayOf(1))
+
+        fun activate(address: String, gatt: FakeGatt) {
+            assertTrue(registry.register(address, gatt))
+            registry.update(gatt, address) { it.isActive = true }
+        }
+
+        activate("AA", first)
+        activate("BB", other)
+        assertTrue(registry.startOperation("AA", write, old) { true })
+        assertTrue(registry.startOperation("BB", write, otherToken) { true })
+        assertFalse(registry.startOperation("AA", write, current) { error("must drain or retire first") })
+        assertSame(first, registry.retireOperation("AA", old)?.gatt)
+        activate("AA", second)
+        assertTrue(registry.startOperation("AA", write, current) { true })
+
+        val answer = BleTransportEvent.CharacteristicWritten("AA", "shared", BleOperationStatus.Success)
+        repeat(2) {
+            assertNull(registry.update(first, "AA") { it.operation?.complete(answer) })
+            assertNull(registry.update(second, "AA") { it.operation?.complete(answer.copy(characteristicUuid = "other")) })
+        }
+        assertNull(registry.retireOperation("AA", old))
+        assertSame(second, registry.entry("AA")?.gatt)
+        assertSame(current, registry.update(second, "AA") { it.operation?.complete(answer) }?.token)
+        assertNull(registry.update(second, "AA") { it.operation?.complete(answer) })
+        assertSame(otherToken, registry.update(other, "BB") { it.operation?.complete(answer.copy(identifier = "BB")) }?.token)
+    }
+
+    @Test
+    fun `refused and answered setup allow another attempt on the same handle`() {
+        val registry = GattConnectionRegistry<FakeGatt>()
+        val gatt = FakeGatt(1)
+        val refused = BleOperationToken(isRequiredHandshakeStep = true)
+        val rejected = BleOperationToken(isRequiredHandshakeStep = true)
+        val retry = BleOperationToken(isRequiredHandshakeStep = true)
+        val write = BleOperation.Write("shared", byteArrayOf(1))
+        assertTrue(registry.register("AA", gatt))
+        registry.update(gatt, "AA") { it.isActive = true }
+
+        assertFalse(registry.startOperation("AA", write, refused) { false })
+        assertNull(registry.retireOperation("AA", refused))
+        assertTrue(registry.startOperation("AA", write, rejected) { true })
+        val refusal = BleTransportEvent.CharacteristicWritten("AA", "shared", BleOperationStatus.Failure)
+        assertSame(rejected, registry.update(gatt, "AA") { it.operation?.complete(refusal) }?.token)
+        assertTrue(registry.startOperation("AA", write, retry) { true })
+        assertNull(registry.retireOperation("AA", rejected))
     }
 
     @Test

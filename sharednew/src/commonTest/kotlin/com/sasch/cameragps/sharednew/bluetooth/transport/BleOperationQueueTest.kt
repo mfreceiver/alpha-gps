@@ -26,11 +26,15 @@ import kotlin.test.assertTrue
 @OptIn(ExperimentalCoroutinesApi::class)
 class BleOperationQueueTest {
     /** [refused] names a write the transport refuses to start; every other operation is accepted and never answered. */
-    private class Transport(private val refused: String? = null) : BlePeripheralTransport {
+    private class Transport(private val refused: String? = null) : TestBleTransport() {
         override val events = emptyFlow<BleTransportEvent>()
         val writes = mutableListOf<String>()
         val reads = mutableListOf<String>()
         val writeValues = mutableListOf<Pair<String, Byte>>()
+        val retired = mutableListOf<BleOperationToken>()
+        override fun retireUnansweredOperation(identifier: String, token: BleOperationToken) {
+            retired += token
+        }
         var throwOnRead = false
         override fun isConnected(identifier: String) = true
         override fun hasCharacteristic(identifier: String, characteristicUuid: String) = true
@@ -52,6 +56,9 @@ class BleOperationQueueTest {
         override fun initiateMtuRequest(identifier: String, mtu: Int) = true
     }
 
+    private fun BleOperationQueue.receiveFrom(transport: Transport, event: BleTransportEvent) =
+        onTransportEvent(transport.correlate(event))
+
     @Test
     fun synchronousReadExceptionCompletesItsCallerAndBothLanesKeepWorking() = runTest {
         val transport = Transport().apply { throwOnRead = true }
@@ -62,8 +69,8 @@ class BleOperationQueueTest {
         runCurrent()
         assertEquals(BleOperationResult.NotInitiated, failed.await())
         assertEquals(listOf("next", "other"), transport.writes)
-        queue.onTransportEvent(BleTransportEvent.CharacteristicWritten("A", "next", BleOperationStatus.Success))
-        queue.onTransportEvent(BleTransportEvent.CharacteristicWritten("B", "other", BleOperationStatus.Success))
+        queue.receiveFrom(transport, BleTransportEvent.CharacteristicWritten("A", "next", BleOperationStatus.Success))
+        queue.receiveFrom(transport, BleTransportEvent.CharacteristicWritten("B", "other", BleOperationStatus.Success))
         assertEquals(BleOperationResult.Success(), next.await())
         assertEquals(BleOperationResult.Success(), other.await())
     }
@@ -71,7 +78,8 @@ class BleOperationQueueTest {
     @Test
     fun workerExitSettlesCurrentAndParkedOperationsAndAllowsANewLane() = runTest {
         var failLane = true
-        val queue = BleOperationQueue(Transport(), backgroundScope, shouldExecute = { _, _, _ ->
+        val transport = Transport()
+        val queue = BleOperationQueue(transport, backgroundScope, shouldExecute = { _, _, _ ->
             check(!failLane)
             true
         })
@@ -85,7 +93,7 @@ class BleOperationQueueTest {
         val next = async { queue.execute("A", BleOperation.Read("next")) }
         runCurrent()
         val bytes = byteArrayOf(1)
-        queue.onTransportEvent(BleTransportEvent.CharacteristicRead("A", "next", bytes, BleOperationStatus.Success))
+        queue.receiveFrom(transport, BleTransportEvent.CharacteristicRead("A", "next", bytes, BleOperationStatus.Success))
         assertContentEquals(bytes, assertIs<BleOperationResult.Success>(next.await()).value)
     }
 
@@ -111,7 +119,7 @@ class BleOperationQueueTest {
             advanceTimeBy(Sony.LOCATION_UPDATE_INTERVAL_MS)
             runCurrent()
             if (testScheduler.currentTime == 30_000L) {
-                queue.onTransportEvent(BleTransportEvent.CharacteristicRead(
+                queue.receiveFrom(transport, BleTransportEvent.CharacteristicRead(
                     "A", Sony.CAMERA_STATUS_UUID, wifiStatus, BleOperationStatus.Success,
                 ))
                 runCurrent()
@@ -127,14 +135,14 @@ class BleOperationQueueTest {
         queueFix("B", 80)
         runCurrent()
         assertEquals("B" to 80.toByte(), transport.writeValues.last())
-        queue.onTransportEvent(BleTransportEvent.CharacteristicWritten("B", gps, BleOperationStatus.Success))
+        queue.receiveFrom(transport, BleTransportEvent.CharacteristicWritten("B", gps, BleOperationStatus.Success))
 
         val count = transport.writeValues.size
-        queue.onTransportEvent(BleTransportEvent.CharacteristicWritten("A", gps, BleOperationStatus.Success))
+        queue.receiveFrom(transport, BleTransportEvent.CharacteristicWritten("A", gps, BleOperationStatus.Success))
         runCurrent()
         assertEquals(listOf("A" to 31.toByte()), transport.writeValues.drop(count))
         queueFix("A", 32) { false }
-        queue.onTransportEvent(BleTransportEvent.CharacteristicWritten("A", gps, BleOperationStatus.Success))
+        queue.receiveFrom(transport, BleTransportEvent.CharacteristicWritten("A", gps, BleOperationStatus.Success))
         runCurrent()
         assertEquals(count + 1, transport.writeValues.size)
         assertEquals(transport.writeValues.count { it.first == "A" }, finished.size)
@@ -161,13 +169,14 @@ class BleOperationQueueTest {
 
         assertEquals(
             BleTransportRouting.None,
-            queue.onTransportEvent(BleTransportEvent.MtuChanged("A", 185, BleOperationStatus.Success)),
+            queue.receiveFrom(transport, BleTransportEvent.MtuChanged("A", 185, BleOperationStatus.Success)),
         )
         runCurrent()
         assertFalse(read.isCompleted)
 
         val value = byteArrayOf(1, 2, 3)
-        queue.onTransportEvent(
+        queue.receiveFrom(
+            transport,
             BleTransportEvent.CharacteristicRead("A", Sony.CAMERA_STATUS_UUID, value, BleOperationStatus.Success)
         )
         runCurrent()
@@ -177,12 +186,13 @@ class BleOperationQueueTest {
 
     @Test
     fun mtuCallbackCompletesRequestWithSuccess() = runTest {
-        val queue = BleOperationQueue(Transport(), backgroundScope)
+        val transport = Transport()
+        val queue = BleOperationQueue(transport, backgroundScope)
         val operation = BleOperation.RequestMtu(517)
         val result = async { queue.execute("A", operation) }
         runCurrent()
 
-        val matched = queue.onTransportEvent(BleTransportEvent.MtuChanged("A", 185, BleOperationStatus.Success))
+        val matched = queue.receiveFrom(transport, BleTransportEvent.MtuChanged("A", 185, BleOperationStatus.Success))
         assertEquals(BleTransportRouting.Matched(operation), matched)
         runCurrent()
         assertTrue(result.isCompleted)
@@ -201,13 +211,13 @@ class BleOperationQueueTest {
         // once: the lane has not yet woken up to retire the answered operation.
         assertEquals(
             BleTransportRouting.Matched(operation),
-            queue.onTransportEvent(BleTransportEvent.CharacteristicWritten("A", "shared", BleOperationStatus.Success)),
+            queue.receiveFrom(transport, BleTransportEvent.CharacteristicWritten("A", "shared", BleOperationStatus.Success)),
         )
         // A repeat of the answer while the lane still holds the answered operation: told apart
         // from an event that matches nothing.
         assertEquals(
             BleTransportRouting.Duplicate(operation),
-            queue.onTransportEvent(BleTransportEvent.CharacteristicWritten("A", "shared", BleOperationStatus.Failure)),
+            queue.receiveFrom(transport, BleTransportEvent.CharacteristicWritten("A", "shared", BleOperationStatus.Failure)),
         )
         runCurrent()
         assertEquals(BleOperationResult.Success(), result.await())
@@ -215,15 +225,83 @@ class BleOperationQueueTest {
         // Once the lane has moved on, the same late failure is just as unmatched.
         assertEquals(
             BleTransportRouting.None,
-            queue.onTransportEvent(BleTransportEvent.CharacteristicWritten("A", "shared", BleOperationStatus.Failure)),
+            queue.receiveFrom(transport, BleTransportEvent.CharacteristicWritten("A", "shared", BleOperationStatus.Failure)),
         )
+    }
+
+    @Test
+    fun onlyTheCurrentRequiredOperationReceivesItsTerminalResult() = runTest {
+        val transport = Transport()
+        val reports = mutableListOf<Pair<BleOperationToken, BleOperationResult>>()
+        val queue = BleOperationQueue(transport, backgroundScope, onOperationFinished = { _, _, result, token ->
+            reports += token to result
+        })
+        val write = BleOperation.Write("shared", byteArrayOf(1))
+        val first = async { queue.executeRequired("A", write, round = Any()) }
+        runCurrent()
+        val old = transport.started("A")
+        queue.onTransportEvent(BleTransportEvent.Disconnected("A", null))
+        assertEquals(BleOperationResult.Cancelled, first.await())
+
+        val next = async { queue.executeRequired("A", write, round = Any()) }
+        val other = async { queue.executeRequired("B", write, round = Any()) }
+        runCurrent()
+        val current = transport.started("A")
+        val otherCamera = transport.started("B")
+        val answer = BleTransportEvent.CharacteristicWritten("A", "shared", BleOperationStatus.Success)
+        val sameUuidWrongKind = BleTransportEvent.CharacteristicRead("A", "shared", byteArrayOf(), BleOperationStatus.Success)
+        for (invalid in listOf(
+            answer,
+            old.answer(answer),
+            old.answer(answer.copy(characteristicUuid = "other")),
+            current.answer(sameUuidWrongKind),
+            otherCamera.answer(answer),
+        )) {
+            repeat(2) { assertEquals(BleTransportRouting.None, queue.onTransportEvent(invalid)) }
+        }
+        runCurrent()
+        assertFalse(next.isCompleted)
+        assertFalse(other.isCompleted)
+        assertTrue(reports.isEmpty())
+
+        val matched = current.answer(answer)
+        assertIs<BleTransportRouting.Matched>(queue.onTransportEvent(matched))
+        assertIs<BleTransportRouting.Duplicate>(queue.onTransportEvent(matched))
+        assertEquals(BleOperationResult.Success(), next.await())
+        assertFalse(other.isCompleted)
+        queue.onTransportEvent(otherCamera.answer(answer.copy(identifier = "B")))
+        assertEquals(BleOperationResult.Success(), other.await())
+        assertEquals(listOf(current.token, otherCamera.token), reports.map { it.first })
+    }
+
+    @Test
+    fun parkedRequiredOperationTimesOutWithoutRetiringTheHandle() = runTest {
+        val transport = Transport()
+        val queue = BleOperationQueue(transport, backgroundScope, operationTimeoutMs = 1_000)
+        val blocker = async { queue.execute("A", BleOperation.DiscoverServices) }
+        runCurrent()
+        val setup = async { queue.executeRequired("A", BleOperation.Read("config"), round = Any()) }
+        runCurrent()
+
+        advanceTimeBy(1_000)
+        runCurrent()
+        assertEquals(BleOperationResult.Timeout, setup.await())
+        assertFalse(blocker.isCompleted)
+        assertTrue(transport.reads.isEmpty())
+
+        queue.receiveFrom(transport, BleTransportEvent.ServicesDiscovered("A", true))
+        assertEquals(BleOperationResult.Success(), blocker.await())
+        runCurrent()
+        assertTrue(transport.reads.isEmpty())
+        assertTrue(transport.retired.isEmpty())
     }
 
     @Test
     fun anAnswerIsReportedBeforeItsWaiterResumes() = runTest(UnconfinedTestDispatcher()) {
         val order = mutableListOf<String>()
+        val transport = Transport()
         val queue = BleOperationQueue(
-            Transport(), backgroundScope,
+            transport, backgroundScope,
             onOperationFinished = { _, operation, _, _ ->
                 order += "reported:${(operation as BleOperation.Write).characteristicUuid}"
             },
@@ -238,11 +316,11 @@ class BleOperationQueueTest {
             order += "resumed:second"
         }
         runCurrent()
-        queue.onTransportEvent(BleTransportEvent.CharacteristicWritten("A", "first", BleOperationStatus.Success))
+        queue.receiveFrom(transport, BleTransportEvent.CharacteristicWritten("A", "first", BleOperationStatus.Success))
         runCurrent()
         order.clear()
 
-        queue.onTransportEvent(BleTransportEvent.CharacteristicWritten("A", "second", BleOperationStatus.Success))
+        queue.receiveFrom(transport, BleTransportEvent.CharacteristicWritten("A", "second", BleOperationStatus.Success))
         second.join()
         first.join()
 
@@ -264,11 +342,11 @@ class BleOperationQueueTest {
         launch { queue.execute("A", BleOperation.Write("skipped", byteArrayOf(1))) }
         launch { queue.execute("A", BleOperation.Write("ok", byteArrayOf(1))) }
         runCurrent()
-        queue.onTransportEvent(BleTransportEvent.CharacteristicWritten("A", "ok", BleOperationStatus.Success))
+        queue.receiveFrom(transport, BleTransportEvent.CharacteristicWritten("A", "ok", BleOperationStatus.Success))
         runCurrent()
         launch { queue.execute("A", BleOperation.Write("bad", byteArrayOf(1))) }
         runCurrent()
-        queue.onTransportEvent(BleTransportEvent.CharacteristicWritten("A", "bad", BleOperationStatus.Failure))
+        queue.receiveFrom(transport, BleTransportEvent.CharacteristicWritten("A", "bad", BleOperationStatus.Failure))
         runCurrent()
         launch { queue.execute("A", BleOperation.Write("slow", byteArrayOf(1))) }
         runCurrent()
@@ -289,7 +367,7 @@ class BleOperationQueueTest {
         )
         launch { queue.execute("A", BleOperation.Write("first", byteArrayOf(1))) }
         runCurrent()
-        queue.onTransportEvent(BleTransportEvent.CharacteristicWritten("A", "first", BleOperationStatus.Success))
+        queue.receiveFrom(transport, BleTransportEvent.CharacteristicWritten("A", "first", BleOperationStatus.Success))
         runCurrent()
         launch { queue.execute("A", BleOperation.Write("second", byteArrayOf(1))) }
         runCurrent()
@@ -307,9 +385,9 @@ class BleOperationQueueTest {
         val first = async { queue.execute("A", BleOperation.Write("first", byteArrayOf(1))) }
         val second = async { queue.execute("A", BleOperation.Write("second", byteArrayOf(1))) }
         runCurrent()
-        queue.onTransportEvent(BleTransportEvent.CharacteristicWritten("A", "first", BleOperationStatus.Success))
+        queue.receiveFrom(transport, BleTransportEvent.CharacteristicWritten("A", "first", BleOperationStatus.Success))
         runCurrent()
-        queue.onTransportEvent(BleTransportEvent.CharacteristicWritten("A", "second", BleOperationStatus.Success))
+        queue.receiveFrom(transport, BleTransportEvent.CharacteristicWritten("A", "second", BleOperationStatus.Success))
         runCurrent()
 
         // The observers' exceptions are their own: neither the lane's worker nor a waiter is cancelled by them.
@@ -344,7 +422,7 @@ class BleOperationQueueTest {
         // Answered: told when the answer is matched, not when the worker gets to it, and not twice.
         launch { queue.execute("A", answered) }
         runCurrent()
-        queue.onTransportEvent(BleTransportEvent.CharacteristicWritten("A", "answered", BleOperationStatus.Success))
+        queue.receiveFrom(transport, BleTransportEvent.CharacteristicWritten("A", "answered", BleOperationStatus.Success))
         assertEquals(told(Triple(answered, BleOperationResult.Success(), started.getValue(answered))), finished.drop(1))
         runCurrent()
         assertEquals(2, finished.size)
@@ -396,10 +474,10 @@ class BleOperationQueueTest {
         val next = launch { queue.execute("A", BleOperation.Write("next", byteArrayOf(1))) }
         runCurrent()
         assertEquals(listOf("first"), transport.writes)
-        queue.onTransportEvent(BleTransportEvent.CharacteristicWritten("A", "first", BleOperationStatus.Success))
+        queue.receiveFrom(transport, BleTransportEvent.CharacteristicWritten("A", "first", BleOperationStatus.Success))
         runCurrent()
         assertEquals(listOf("first", "next"), transport.writes)
-        queue.onTransportEvent(BleTransportEvent.CharacteristicWritten("A", "next", BleOperationStatus.Success))
+        queue.receiveFrom(transport, BleTransportEvent.CharacteristicWritten("A", "next", BleOperationStatus.Success))
         next.join()
     }
 }

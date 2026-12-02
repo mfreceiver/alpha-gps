@@ -4,8 +4,10 @@ import com.diamondedge.logging.logging
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withTimeoutOrNull
@@ -30,13 +32,11 @@ sealed interface BleOperationResult {
 }
 
 /**
- * One operation handed to the transport by a [BleOperationQueue], as its observers tell
- * operations apart: the token a start observer receives comes back with that operation's one
- * finish notification. It is an identity and nothing else. [BleOperation]s compare by value —
- * a retried handshake writes the same bytes to the same characteristic — so an operation
- * cannot say which of two equal operations a result belongs to.
+ * Identity of one queued operation, shared by its initiator, response and observers.
+ * A transport must close the originating handle if a required handshake request is
+ * accepted but left unanswered.
  */
-class BleOperationToken
+class BleOperationToken(val isRequiredHandshakeStep: Boolean = false)
 
 /**
  * How [BleOperationQueue.onTransportEvent] routed one transport event to the lane's pending
@@ -139,8 +139,9 @@ class BleOperationQueue(
         var operation: BleOperation,
         val binding: Any? = null,
         var locationCanSend: (() -> Boolean)? = null,
+        requiredHandshakeStep: Boolean = false,
     ) {
-        val token = BleOperationToken()
+        val token = BleOperationToken(requiredHandshakeStep)
         val result: CompletableDeferred<BleOperationResult> = CompletableDeferred()
 
         /** Set with the one report of this operation's outcome; a later report tells nothing. */
@@ -193,7 +194,11 @@ class BleOperationQueue(
             log.d { "${operation.describe()} on $identifier: initiating" }
             notifyStarted(identifier, operation, queued.token)
             val initiated = try {
-                initiate(identifier, operation)
+                if (operation is BleOperation.RequestMtu) {
+                    transport.initiateMtuRequest(identifier, operation.mtu)
+                } else {
+                    transport.initiateOperation(identifier, operation, queued.token)
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (e: Exception) {
@@ -208,11 +213,13 @@ class BleOperationQueue(
             }
 
             try {
-                val result = withTimeoutOrNull(timeoutFor(operation)) { queued.result.await() }
+                val result = if (queued.token.isRequiredHandshakeStep) {
+                    queued.result.await() // the deadline started at enqueue
+                } else {
+                    withTimeoutOrNull(timeoutFor(operation)) { queued.result.await() }
+                }
                 if (result == null) {
-                    log.w { "${operation.describe()} on $identifier timed out" }
-                    queued.report(identifier, BleOperationResult.Timeout)
-                    queued.result.complete(BleOperationResult.Timeout)
+                    timeout(queued)
                 } else {
                     log.d { "${operation.describe()} on $identifier: ${result.describe()}" }
                 }
@@ -221,6 +228,21 @@ class BleOperationQueue(
                     transport.finishRead(identifier, operation.characteristicUuid)
                 }
             }
+        }
+
+        fun timeout(queued: QueuedOperation) {
+            if (queued.result.isCompleted || queued.reported) return
+            val inFlight = pending === queued
+            log.w { "${queued.operation.describe()} on $identifier timed out (inFlight=$inFlight)" }
+            if (inFlight) {
+                if (queued.token.isRequiredHandshakeStep) {
+                    transport.retireUnansweredOperation(identifier, queued.token)
+                    if (lanes[identifier] === this) lanes.remove(identifier)
+                    channel.cancel() // no parked operation may use this handle
+                }
+                queued.report(identifier, BleOperationResult.Timeout)
+            }
+            queued.result.complete(BleOperationResult.Timeout)
         }
 
         fun close() {
@@ -239,11 +261,27 @@ class BleOperationQueue(
      * operation was queued for, and the queue then rechecks it at execution time. It never
      * reaches the observers and takes no part in completion matching.
      */
-    suspend fun execute(identifier: String, op: BleOperation, binding: Any? = null): BleOperationResult {
+    suspend fun execute(identifier: String, op: BleOperation, binding: Any? = null): BleOperationResult =
+        awaitOperation(identifier, QueuedOperation(op, binding))
+
+    /** A required setup step has a deadline from enqueue, including time spent waiting on the lane. */
+    internal suspend fun executeRequired(
+        identifier: String,
+        op: BleOperation,
+        round: Any,
+    ): BleOperationResult = awaitOperation(identifier, QueuedOperation(op, round, requiredHandshakeStep = true))
+
+    private suspend fun awaitOperation(identifier: String, queued: QueuedOperation): BleOperationResult {
         if (!scope.isActive) return BleOperationResult.Cancelled
-        val queued = QueuedOperation(op, binding)
         val lane = laneFor(identifier)
+        val deadline = if (queued.token.isRequiredHandshakeStep) {
+            scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                delay(operationTimeoutMs)
+                lane.timeout(queued)
+            }.also { job -> queued.result.invokeOnCompletion { job.cancel() } }
+        } else null
         if (!lane.channel.trySend(queued).isSuccess) {
+            deadline?.cancel()
             return BleOperationResult.Cancelled
         }
         return try { queued.result.await() }
@@ -304,10 +342,30 @@ class BleOperationQueue(
             cancelOperations(event.identifier, "disconnected")
             return BleTransportRouting.None
         }
-
-        val pending = lanes[event.identifier.uppercase()]?.pending ?: return BleTransportRouting.None
-        val result = matchCompletion(pending.operation, event) ?: return BleTransportRouting.None
-        if (pending.reported) return BleTransportRouting.Duplicate(pending.operation)
+        val pending = lanes[event.identifier.uppercase()]?.pending
+        val result = when (event) {
+            is BleTransportEvent.OperationCompleted -> {
+                if (pending == null || pending.token !== event.token || !event.answer.answers(pending.operation)) {
+                    log.d { "Ignoring ATT response without its in-flight operation" }
+                    return BleTransportRouting.None
+                }
+                event.answer.toResult()
+            }
+            is BleTransportEvent.MtuChanged -> {
+                if (pending?.operation !is BleOperation.RequestMtu) return BleTransportRouting.None
+                event.status.toResult()
+            }
+            is BleTransportEvent.AttResponse -> {
+                log.d { "Ignoring unowned ATT response" }
+                return BleTransportRouting.None
+            }
+            else -> return BleTransportRouting.None
+        }
+        checkNotNull(pending)
+        if (pending.reported) {
+            log.d { "Ignoring duplicate BLE operation response" }
+            return BleTransportRouting.Duplicate(pending.operation)
+        }
         pending.report(event.identifier, result)
         pending.result.complete(result)
         return BleTransportRouting.Matched(pending.operation, pending.binding)
@@ -334,58 +392,19 @@ class BleOperationQueue(
         return lanes.getOrPut(id) { DeviceLane(id) }
     }
 
-    private fun initiate(identifier: String, op: BleOperation): Boolean = when (op) {
-        is BleOperation.Write ->
-            transport.initiateWrite(identifier, op.characteristicUuid, op.value)
-
-        is BleOperation.Read ->
-            transport.initiateRead(identifier, op.characteristicUuid)
-
-        is BleOperation.Subscribe ->
-            transport.initiateSubscribe(identifier, op.characteristicUuid, op.enable)
-
-        is BleOperation.DiscoverServices ->
-            transport.initiateDiscoverServices(identifier)
-        is BleOperation.RequestMtu -> transport.initiateMtuRequest(identifier, op.mtu)
-    }
-
     private fun timeoutFor(op: BleOperation): Long = when (op) {
         is BleOperation.DiscoverServices -> discoveryTimeoutMs
         is BleOperation.RequestMtu -> mtuTimeoutMs
         else -> operationTimeoutMs
     }
 
-    private fun matchCompletion(
-        pending: BleOperation,
-        event: BleTransportEvent,
-    ): BleOperationResult? = when {
-        pending is BleOperation.RequestMtu && event is BleTransportEvent.MtuChanged ->
-            event.status.toResult()
-
-        pending is BleOperation.Write && event is BleTransportEvent.CharacteristicWritten &&
-                pending.characteristicUuid.equals(event.characteristicUuid, ignoreCase = true) ->
-            event.status.toResult()
-
-        pending is BleOperation.Read && event is BleTransportEvent.CharacteristicRead &&
-                pending.characteristicUuid.equals(event.characteristicUuid, ignoreCase = true) ->
-            if (event.status == BleOperationStatus.Success) {
-                BleOperationResult.Success(event.value)
-            } else {
-                BleOperationResult.Failure(event.status)
-            }
-
-        pending is BleOperation.Subscribe && event is BleTransportEvent.SubscriptionChanged &&
-                pending.characteristicUuid.equals(event.characteristicUuid, ignoreCase = true) ->
-            event.status.toResult()
-
-        pending is BleOperation.DiscoverServices && event is BleTransportEvent.ServicesDiscovered ->
-            if (event.success) {
-                BleOperationResult.Success()
-            } else {
-                BleOperationResult.Failure(BleOperationStatus.Failure)
-            }
-
-        else -> null
+    private fun BleTransportEvent.AttResponse.toResult(): BleOperationResult = when (this) {
+        is BleTransportEvent.ServicesDiscovered ->
+            if (success) BleOperationResult.Success() else BleOperationResult.Failure(BleOperationStatus.Failure)
+        is BleTransportEvent.CharacteristicRead ->
+            if (status == BleOperationStatus.Success) BleOperationResult.Success(value) else status.toResult()
+        is BleTransportEvent.CharacteristicWritten -> status.toResult()
+        is BleTransportEvent.SubscriptionChanged -> status.toResult()
     }
 
     private fun BleOperationStatus.toResult(): BleOperationResult = when (this) {
