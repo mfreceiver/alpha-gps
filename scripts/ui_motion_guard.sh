@@ -20,6 +20,7 @@ COMPOSABLE = re.compile(r"(^|\s)@(androidx\.compose\.runtime\.)?Composable([\s(]
 
 SPEC_CALLS = {"tween", "spring", "CubicBezierEasing", "keyframes", "snap"}
 LAYOUT_MOTION = {"animateContentSize", "expandVertically", "shrinkVertically"}
+ANIMATE_AS_STATE = re.compile(r"animate\w+AsState\Z")
 TOKEN = re.compile(r'//[^\n]*|/\*|"""|"|\'(?:\\u[\da-fA-F]{4}|\\[^\n]|[^\'\\\n])\'|'
                    r'`[^`\n]+`|\w+|->|\S')
 COMMENT_EDGE = re.compile(r"/\*|\*/")
@@ -88,8 +89,8 @@ class KotlinTokens:
             raise ValueError(f"第 {self.line} 行的字符串模板未结束")
 
 
-def call_suffix(tokens, index):
-    """Read past optional type arguments, then return the call's opening token."""
+def after_type_arguments(tokens, index):
+    """Return the index after optional type arguments, or None for a non-call."""
     if index < len(tokens) and tokens[index][0] == "<":
         depth = 0
         while index < len(tokens):
@@ -103,11 +104,46 @@ def call_suffix(tokens, index):
                     break
             elif token in {"=", "{", "}", ";", "<literal>"}:
                 return None
-    return tokens[index][0] if index < len(tokens) else None
+    return index if index < len(tokens) else None
 
 
-def violations(source):
-    tokens = list(KotlinTokens(source).code())
+def call_arguments(tokens, opening):
+    """Yield the top-level arguments of a parenthesized Kotlin call."""
+    closing = {"(": ")", "[": "]", "{": "}"}
+    stack = []
+    start = index = opening + 1
+    while index < len(tokens):
+        token = tokens[index][0]
+        if not stack and token in {",", ")"}:
+            if start < index:
+                yield [part for part, _ in tokens[start:index]]
+            if token == ")":
+                return
+            start = index + 1
+        elif not stack and token == "<":
+            end = after_type_arguments(tokens, index)
+            if end is not None and tokens[end][0] in {"(", ".", "{", ":", "?"}:
+                index = end
+                continue
+        elif token in closing:
+            stack.append(closing[token])
+        elif stack and token == stack[-1]:
+            stack.pop()
+        index += 1
+
+
+def uses_implicit_spring(name, tokens, opening):
+    spec_index = 2 if name == "animateValueAsState" else 1
+    for index, argument in enumerate(call_arguments(tokens, opening)):
+        if argument[:2] == ["animationSpec", "="]:
+            return False
+        named = len(argument) > 1 and argument[1] == "=" and argument[2:3] != ["="]
+        if index == spec_index and not named:
+            return False
+    return True
+
+
+def findings(tokens):
     directive_line = 0
     for index, (token, line) in enumerate(tokens):
         if token in {"import", "package"}:
@@ -116,11 +152,16 @@ def violations(source):
             continue
         name = token.strip("`")
         if name in LAYOUT_MOTION:
-            yield line, name
+            yield line, name, False
         elif name in SPEC_CALLS:
-            suffix = call_suffix(tokens, index + 1)
+            opening = after_type_arguments(tokens, index + 1)
+            suffix = tokens[opening][0] if opening is not None else None
             if suffix == "(" or (name == "keyframes" and suffix == "{"):
-                yield line, name
+                yield line, name, False
+        elif ANIMATE_AS_STATE.fullmatch(name):
+            opening = after_type_arguments(tokens, index + 1)
+            if opening is not None and tokens[opening][0] == "(" and uses_implicit_spring(name, tokens, opening):
+                yield line, name, True
 
 
 def raise_walk_error(error):
@@ -136,6 +177,7 @@ def scan(root):
 
     scanned = 0
     hits = []
+    implicit_springs = []
     for source_dir in SOURCE_DIRS:
         for directory, _, filenames in os.walk(root / source_dir, onerror=raise_walk_error):
             for filename in filenames:
@@ -150,12 +192,14 @@ def scan(root):
                     continue
                 scanned += 1
                 try:
-                    hits.extend((path, line, name) for line, name in violations(source))
+                    tokens = list(KotlinTokens(source).code())
+                    for line, name, implicit in findings(tokens):
+                        (implicit_springs if implicit else hits).append((path, line, name))
                 except ValueError as error:
                     raise ValueError(f"{path}：{error}") from error
     if scanned == 0:
         raise ValueError("扫描了 0 个文件（没有受管的 *.kt）")
-    return scanned, sorted(hits)
+    return scanned, sorted(hits), sorted(implicit_springs)
 
 
 def read_baseline(file):
@@ -182,10 +226,11 @@ def main():
     parser.add_argument("--strict", action="store_true", help="要求扫描结果和基线均为空")
     parser.add_argument("--update-baseline", action="store_true", help="初始化基线或下调文件计数")
     parser.add_argument("--list", action="store_true", help="列出每处违规的位置")
+    parser.add_argument("--list-implicit-springs", action="store_true", help="列出省略 animationSpec 的 animate*AsState 调用")
     args = parser.parse_args(sys.argv[2:])
     root = Path(os.environ.get("UI_MOTION_GUARD_ROOT") or Path(sys.argv[1]).resolve().parent.parent)
     baseline = Path(os.environ.get("UI_MOTION_GUARD_BASELINE") or root / "docs/ui-motion-guard-baseline.txt")
-    scanned, hits = scan(root)
+    scanned, hits, implicit_springs = scan(root)
     current = Counter(path for path, _, _ in hits)
     exists = baseline.exists()
     base = read_baseline(baseline) if exists else {}
@@ -208,6 +253,9 @@ def main():
             print(f"{path}:{line}:{name}")
         elif strict or path in failing:
             report(f"{path}:{line}:{name}")
+    if args.list_implicit_springs:
+        for path, line, name in implicit_springs:
+            print(f"{path}:{line}:{name}")
     if strict and base:
         report(f"FAIL ui-motion: --strict 要求基线为空（仍有 {len(base)} 个文件）")
     if failing or (strict and (base or hits)):
@@ -220,9 +268,9 @@ def main():
                 "# 基线清空后使用 --strict。"]
         rows.extend(f"{current[path]} {path}" for path in sorted(current))
         baseline.write_text("\n".join(rows) + "\n", encoding="utf-8")
-        print(f"ui_motion_guard: 扫描了 {scanned} 个文件，基线已更新（{len(current)} 个文件，{len(hits)} 处）")
+        print(f"ui_motion_guard: 扫描了 {scanned} 个文件，基线已更新（{len(current)} 个文件，{len(hits)} 处）；隐式 spring {len(implicit_springs)} 处")
     else:
-        print(f"ok ui-motion: 扫描了 {scanned} 个文件；{len(current)} 个基线文件共 {len(hits)} 处待迁移，无新增违规")
+        print(f"ok ui-motion: 扫描了 {scanned} 个文件；{len(current)} 个基线文件共 {len(hits)} 处待迁移，无新增违规；隐式 spring {len(implicit_springs)} 处")
     return 0
 
 
