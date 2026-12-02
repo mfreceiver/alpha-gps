@@ -23,6 +23,7 @@ import com.sasch.cameragps.sharednew.remote.wifi.formatByteSize
 import com.sasch.cameragps.sharednew.remote.wifi.isMissingFormat
 import com.sasch.cameragps.sharednew.remote.wifi.planDownloads
 import com.sasch.cameragps.sharednew.remote.wifi.singleFormatChoices
+import com.sasch.cameragps.sharednew.ui.components.motion.fittedImageRect
 import com.sasch.cameragps.sharednew.ui.theme.AlphaColors
 
 internal data class ViewerZoom(val scale: Float = 1f, val offset: Offset = Offset.Zero)
@@ -38,9 +39,9 @@ internal fun viewerZoomTransform(
     ) return ViewerZoom()
     val scale = (current.scale * zoom).coerceIn(1f, 4f)
     if (scale <= 1f || viewport.width <= 0f || viewport.height <= 0f || image.width <= 0f || image.height <= 0f) return ViewerZoom()
-    val fit = minOf(viewport.width / image.width, viewport.height / image.height)
-    val limitX = ((image.width * fit * scale - viewport.width) / 2f).coerceAtLeast(0f)
-    val limitY = ((image.height * fit * scale - viewport.height) / 2f).coerceAtLeast(0f)
+    val fit = fittedImageRect(viewport, image.width / image.height)
+    val limitX = ((fit.width * scale - viewport.width) / 2f).coerceAtLeast(0f)
+    val limitY = ((fit.height * scale - viewport.height) / 2f).coerceAtLeast(0f)
     val ratio = scale / current.scale
     val center = Offset(viewport.width / 2f, viewport.height / 2f)
     val offset = current.offset + pan + (centroid - center - current.offset) * (1f - ratio)
@@ -301,9 +302,6 @@ internal fun viewerActionSlotHeight(labelLineHeight: Dp): Dp = maxOf(48.dp, labe
 
 /** Test tag of the viewer's bottom action row. */
 internal const val VIEWER_ACTION_ROW_TAG = "viewerActionRow"
-
-/** Cross-fade between two download controls in the slot (opacity only, no layout change). */
-internal const val VIEWER_SLOT_FADE_MILLIS = 150
 
 /** What the viewer does with its transfer-result snackbar when the transfer status changes. */
 internal enum class ViewerNoticeAction { None, Show, Clear }

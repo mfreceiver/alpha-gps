@@ -38,6 +38,7 @@ import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.foundation.layout.WindowInsetsSides
@@ -228,6 +229,11 @@ import com.sasch.cameragps.sharednew.ui.components.glass.LocalGlassBackdrop
 import com.sasch.cameragps.sharednew.ui.components.glass.glassSource
 import com.sasch.cameragps.sharednew.ui.components.glass.rememberGlassBackdrop
 import com.sasch.cameragps.sharednew.ui.components.motion.BackdropPause
+import com.sasch.cameragps.sharednew.ui.components.motion.PhotoFlightAnchor
+import com.sasch.cameragps.sharednew.ui.components.motion.PhotoFlightRect
+import com.sasch.cameragps.sharednew.ui.components.motion.PhotoFlightState
+import com.sasch.cameragps.sharednew.ui.components.motion.hasSamePhotoAspect
+import com.sasch.cameragps.sharednew.ui.components.motion.photoFlightRect
 import com.sasch.cameragps.sharednew.ui.components.motion.LocalMotionPolicy
 import com.sasch.cameragps.sharednew.ui.components.motion.MotionEnter
 import com.sasch.cameragps.sharednew.ui.components.motion.motionReplacement
@@ -291,6 +297,8 @@ internal fun WifiPhotoViewer(
      * drawer open). Diagnostics only (the Android host times the drawer's frames).
      */
     onDetailsVisibleChanged: (Boolean) -> Unit = {},
+    flight: PhotoFlightState? = null,
+    onClose: () -> Unit = viewModel::closePhoto,
 ) {
     BackdropPause("viewer")
     val browser = state.photoBrowser
@@ -387,7 +395,12 @@ internal fun WifiPhotoViewer(
             viewerDownloadState(it, policy, browser.savedDownloads, transfer, browser.loading)
         }
         val selected = current != null && viewModel.isPhotoSelected(current.id)
-        val openDetails: (() -> Unit)? = if (portrait) remember(drawer) { { drawer.show() } } else null
+        val openDetails: (() -> Unit)? = if (portrait) remember(drawer, flight) {
+            {
+                flight?.cancel()
+                drawer.show()
+            }
+        } else null
         val parts = ViewerParts(
             title = current?.name ?: stringResource(Res.string.wifi_remote_browser_title),
             capturedAt = current?.let { viewerCaptureTimeText(it.preview.capturedAt) },
@@ -407,7 +420,7 @@ internal fun WifiPhotoViewer(
             transfer = transfer,
             selected = selected,
             selectEnabled = current != null && !browser.loading && !transfer.busy,
-            onBack = viewModel::closePhoto,
+            onBack = onClose,
             onToggleSelected = { value -> current?.let { viewModel.setPhotoSelected(it.id, value) } },
             onDownload = { downloads -> viewModel.downloadSingleCapture(downloads, onDownload) },
             onCancel = { controller.cancelPhotoOperation(viewModel.identifier) },
@@ -433,6 +446,7 @@ internal fun WifiPhotoViewer(
                 zoomState = zoom,
                 modifier = modifier,
                 backdrop = backdrop,
+                flight = flight,
             )
         }
         val strip: @Composable (Modifier) -> Unit = { modifier ->
@@ -448,7 +462,10 @@ internal fun WifiPhotoViewer(
                 enabled = navigationEnabled,
                 state = filmstrip,
                 highlighted = pager.settledPage,
-                onSelect = { index -> scope.launch { pager.animateScrollToPage(index) } },
+                onSelect = { index ->
+                    flight?.cancel()
+                    scope.launch { pager.animateScrollToPage(index) }
+                },
                 modifier = modifier,
             )
         }
@@ -755,6 +772,7 @@ internal fun ViewerPager(
     modifier: Modifier,
     thumbnailImage: (WifiCameraCapture) -> ImageBitmap? = { null },
     backdrop: GlassBackdrop? = null,
+    flight: PhotoFlightState? = null,
 ) {
     val browser = state.photoBrowser
     viewerCompositionProbe("pager")
@@ -790,6 +808,7 @@ internal fun ViewerPager(
                     var animationJob by remember(capture.id) { mutableStateOf<Job?>(null) }
                     var animationTarget by remember(capture.id) { mutableStateOf(ViewerZoom()) }
                     fun animateZoom(target: ViewerZoom) {
+                        flight?.cancel()
                         animationJob?.cancel()
                         animationTarget = target
                         if (!animateMotion) {
@@ -862,8 +881,16 @@ internal fun ViewerPager(
                             zoom = viewerZoomTransform(zoom, 1f, Offset.Zero, Offset.Zero, viewport, imageSize)
                         }
                     }
+                    val flightGeometry = if (active && flight != null) {
+                        viewerFlightGeometry(flight, capture.id, image, thumbnail) {
+                            page == pager.currentPage && page == pager.settledPage &&
+                                !pager.isScrollInProgress && zoomState.value == ViewerZoom() &&
+                                animationJob?.isActive != true
+                        }
+                    } else Modifier
                     Box(
                         Modifier.fillMaxSize().clipToBounds()
+                            .then(flightGeometry)
                             .then(zoomControls)
                             .onSizeChanged { viewport = Size(it.width.toFloat(), it.height.toFloat()) }
                             .pointerInput(capture.id, active, imageSize) {
@@ -873,9 +900,10 @@ internal fun ViewerPager(
                                     animateZoom(target)
                                 })
                             }
-                            .pointerInput(capture.id, active, imageSize) {
+                            .pointerInput(capture.id, active, imageSize, flight) {
                                 if (active) awaitEachGesture {
                                     awaitFirstDown(requireUnconsumed = false)
+                                    flight?.cancel()
                                     var claimed = zoom.scale > 1f
                                     do {
                                         val event = awaitPointerEvent()
@@ -902,6 +930,8 @@ internal fun ViewerPager(
                                 image = image,
                                 canBlend = active && !pager.isScrollInProgress && isAtBase,
                                 backdrop = backdrop,
+                                flight = flight,
+                                captureId = capture.id,
                                 transform = { if (active) zoom else ViewerZoom() },
                             )
                         }
@@ -911,6 +941,39 @@ internal fun ViewerPager(
                     GlassProgressCircle(onPhoto = true, size = GlassProgressSize.Large)
                 else -> Text(stringResource(Res.string.wifi_remote_preview_unavailable), color = AlphaTheme.colors.onPhoto, style = AlphaType.Body)
             }
+        }
+    }
+}
+
+private class ViewerFlightPosition {
+    var rect: PhotoFlightRect? = null
+}
+
+@Composable
+private fun viewerFlightGeometry(
+    flight: PhotoFlightState,
+    captureId: String,
+    image: ImageBitmap,
+    thumbnail: ImageBitmap?,
+    settledAtBase: () -> Boolean,
+): Modifier {
+    val position = remember(captureId, image) { ViewerFlightPosition() }
+    val currentSource by rememberUpdatedState {
+        val rect = position.rect
+        if (rect != null && thumbnail != null && image.hasSamePhotoAspect(thumbnail) && settledAtBase()) {
+            PhotoFlightAnchor(captureId, rect, thumbnail)
+        } else null
+    }
+    DisposableEffect(flight, captureId) {
+        val source = { currentSource() }
+        flight.viewerSource = source
+        onDispose { if (flight.viewerSource === source) flight.viewerSource = null }
+    }
+    return Modifier.onGloballyPositioned { coordinates ->
+        val rect = coordinates.photoFlightRect(image)
+        position.rect = rect
+        if (rect != null && settledAtBase()) {
+            flight.target(PhotoFlightAnchor(captureId, rect, image), returning = false)
         }
     }
 }
@@ -927,18 +990,24 @@ private fun ViewerPhotoLayers(
     image: ImageBitmap,
     canBlend: Boolean,
     backdrop: GlassBackdrop?,
+    flight: PhotoFlightState?,
+    captureId: String,
     transform: () -> ViewerZoom,
 ) {
+    fun hidden() = flight?.hidesViewer(captureId) == true
     val history = remember { ViewerThumbnailHistory() }
-    val sameFit = preview != null && thumbnail != null &&
-        thumbnail.width.toLong() * preview.height == thumbnail.height.toLong() * preview.width
-    val progress = rememberReplacementProgress(preview, enabled = canBlend && sameFit && history.shown === thumbnail)
+    val sameFit = preview != null && thumbnail != null && thumbnail.hasSamePhotoAspect(preview)
+    val waitingToLand = sameFit && flight?.isOpening(captureId) == true
+    val displayedPreview = preview.takeUnless { waitingToLand }
+    val progress = rememberReplacementProgress(
+        displayedPreview, enabled = canBlend && sameFit && history.shown === thumbnail,
+    )
     // Only the completion boundary swaps the sampled layer and releases the thumbnail.
     val blending by remember(progress) {
         derivedStateOf(structuralEqualityPolicy()) { progress != null && progress.value < 1f }
     }
     SideEffect {
-        if (preview == null) history.shown = thumbnail.takeIf { canBlend }
+        if (displayedPreview == null) history.shown = thumbnail.takeIf { canBlend }
         else if (!blending) history.shown = null
     }
     val photoTransform = Modifier.fillMaxSize().graphicsLayer {
@@ -948,12 +1017,14 @@ private fun ViewerPhotoLayers(
         translationX = zoom.offset.x
         translationY = zoom.offset.y
     }
-    val source = if (backdrop != null) Modifier.glassSource(backdrop) else Modifier
-    Box(Modifier.fillMaxSize().then(source)) {
-        FittedThumbnail(if (blending) checkNotNull(thumbnail) else image, photoTransform)
+    val source = if (!hidden() && backdrop != null) Modifier.glassSource(backdrop) else Modifier
+    Box(Modifier.fillMaxSize().then(source).graphicsLayer { alpha = if (hidden()) 0f else 1f }) {
+        FittedThumbnail(if (blending || waitingToLand) checkNotNull(thumbnail) else image, photoTransform)
     }
-    if (blending && preview != null) {
-        FittedThumbnail(preview, photoTransform.graphicsLayer { alpha = checkNotNull(progress).value })
+    if (blending && displayedPreview != null) {
+        FittedThumbnail(displayedPreview, photoTransform.graphicsLayer {
+            alpha = if (hidden()) 0f else checkNotNull(progress).value
+        })
     }
 }
 

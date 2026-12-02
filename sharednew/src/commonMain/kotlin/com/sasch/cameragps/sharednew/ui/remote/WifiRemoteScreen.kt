@@ -22,6 +22,7 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.navigationevent.NavigationEventInfo
@@ -76,7 +77,12 @@ import com.sasch.cameragps.sharednew.ui.components.glass.GlassIconButton
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassScrollingScaffold
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassTopBar
 import com.sasch.cameragps.sharednew.ui.components.glass.isScrolledUnderTopBar
+import com.sasch.cameragps.sharednew.ui.components.glass.LocalGlassNavigationTarget
+import com.sasch.cameragps.sharednew.ui.components.motion.BackdropPause
+import com.sasch.cameragps.sharednew.ui.components.motion.LocalMotionPolicy
 import com.sasch.cameragps.sharednew.ui.components.motion.MotionEnter
+import com.sasch.cameragps.sharednew.ui.components.motion.PhotoFlightOverlay
+import com.sasch.cameragps.sharednew.ui.components.motion.PhotoFlightState
 import com.sasch.cameragps.sharednew.ui.components.motion.rememberCompositionSettled
 import com.sasch.cameragps.sharednew.ui.theme.AlphaTheme
 import com.sasch.cameragps.sharednew.ui.theme.AlphaType
@@ -800,7 +806,25 @@ fun WifiRemoteScreen(viewModel: WifiRemoteViewModel, onConnect: (String) -> Unit
             if (shouldConnect) onConnectAutomatically()
         }
     }
-    val back = { viewModel.navigateBack(onClose) }
+    val browser = state.photoBrowser
+    val flight = if (ready && browser.open && browser.dateKey != null && !browser.failed &&
+        owner == id && LocalMotionPolicy.current.animate && LocalGlassNavigationTarget.current
+    ) {
+        val windowSize = LocalWindowInfo.current.containerSize
+        val savedFilter = browser.savedDownloads.takeIf { gridOptions.onlyUnsaved }
+        remember(
+            viewModel.visit, browser.browserGeneration, browser.dateKey, browser.pageRevision,
+            windowSize, gridOptions.gridSize, savedFilter,
+        ) { PhotoFlightState() }
+    } else null
+    val back = {
+        if (viewModel.viewedPhotoIndex != null && controller.ownsVisit(viewModel.visit)) {
+            flight?.requestReturn(viewModel.viewedCapture()?.id)
+        } else {
+            flight?.cancel()
+        }
+        viewModel.navigateBack(onClose)
+    }
     val close = { viewModel.disconnectAndExit(onClose = onClose) }
     val browserStateHolder = rememberSaveableStateHolder()
     NavigationBackHandler(
@@ -839,6 +863,7 @@ fun WifiRemoteScreen(viewModel: WifiRemoteViewModel, onConnect: (String) -> Unit
     var viewerWasShown by remember { mutableStateOf(false) }
     SideEffect { viewerWasShown = showViewer }
     GlassBackground(contentIsBackdropSource = !state.photoBrowser.open) {
+        if (state.photoBrowser.open) BackdropPause("photo_browser")
         val settled = rememberCompositionSettled()
         if (viewModel.confirmClearSelectionBack) {
             CapsuleDialog(
@@ -888,6 +913,12 @@ fun WifiRemoteScreen(viewModel: WifiRemoteViewModel, onConnect: (String) -> Unit
                 WifiPhotoViewer(
                     state, viewModel, onDownloadPhotos, downloadFormat,
                     onDetailsVisibleChanged = onViewerDetailsVisibleChanged,
+                    flight = flight,
+                    onClose = {
+                        if (controller.ownsVisit(viewModel.visit)) flight?.requestReturn(viewModel.viewedCapture()?.id)
+                        else flight?.cancel()
+                        viewModel.closePhoto()
+                    },
                 )
 
             state.photoBrowser.open -> {
@@ -906,6 +937,7 @@ fun WifiRemoteScreen(viewModel: WifiRemoteViewModel, onConnect: (String) -> Unit
                                 WifiPhotoBrowser(
                                     state, viewModel, onDownloadPhotos, downloadFormat, gridOptions,
                                     onGridOptionsChange = onGridOptionsChange,
+                                    flight = flight,
                                 )
                             }
                         }
@@ -923,6 +955,8 @@ fun WifiRemoteScreen(viewModel: WifiRemoteViewModel, onConnect: (String) -> Unit
                 onVpnSettings = onVpnSettings,
             )
         }
+        if (shownFrame == null && noticeAcknowledged && flight != null) PhotoFlightOverlay(flight)
+        else if (flight != null) SideEffect { flight.cancel() }
     }
 }
 
