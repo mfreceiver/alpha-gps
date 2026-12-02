@@ -3,6 +3,8 @@ package com.sasch.cameragps.sharednew.whatsnew
 import cameragps.sharednew.generated.resources.Res
 import cameragps.sharednew.generated.resources.whats_new_162_notifications
 import cameragps.sharednew.generated.resources.whats_new_162_time
+import cameragps.sharednew.generated.resources.whats_new_090_device_page
+import cameragps.sharednew.generated.resources.whats_new_090_link_timeout
 import cameragps.sharednew.generated.resources.whats_new_170_wifi_remote
 import cameragps.sharednew.generated.resources.whats_new_171_rx0
 import cameragps.sharednew.generated.resources.whats_new_171_zv1
@@ -14,6 +16,14 @@ data class ReleaseNotes(val version: String, val highlights: List<StringResource
 object ReleaseNotesCatalog {
     fun forVersion(version: String): ReleaseNotes? =
         when (version.removePrefix("v")) {
+            "0.9.0" -> ReleaseNotes(
+                version = "0.9.0",
+                highlights = buildList {
+                    add(Res.string.whats_new_090_device_page)
+                    add(Res.string.whats_new_090_link_timeout)
+                },
+            )
+
             "1.7.1" -> ReleaseNotes(
                 version = "1.7.1",
                 highlights = buildList {
