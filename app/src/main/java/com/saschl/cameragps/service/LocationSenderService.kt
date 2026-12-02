@@ -118,7 +118,9 @@ class LocationSenderService : LifecycleService() {
             hasAlwaysOnDevices = { services.deviceDao.getKeepActiveDeviceCount() > 0 },
             isHandleParked = { transport.isHandleParked(it) },
             isDeviceKeepActive = { services.deviceDao.isDeviceAlwaysOnEnabled(it) },
-            retireParkedHandle = { transport.retireParkedHandle(it) },
+            retireParkedHandle = { address ->
+                if (transport.retireParkedHandle(address)) services.connectionRequests.linkRetired(address)
+            },
             onShutdownRequested = {
                 Timber.i("No connected or saved cameras remain after presence loss; stopping service")
                 requestShutdown(lastHandledStartId)

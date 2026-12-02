@@ -342,6 +342,43 @@ class DeviceHeroComposeTest {
         compose.onNodeWithText("Connect").assertIsDisplayed()
     }
 
+    @Test
+    fun cancelledManualConnectReceiptReturnsToDisconnected() {
+        val terminal = CompletableDeferred<DeviceConnectionOutcome>()
+        val model = connectionModel(PageActions(terminal))
+        compose.setContent {
+            CameraGpsTheme {
+                GlassBackground(contentIsBackdropSource = false) {
+                    DeviceDetailContent(model, session.identifier)
+                }
+            }
+        }
+        compose.onNodeWithText("Connect").performClick()
+        compose.onNodeWithText("Connecting Bluetooth…").assertIsDisplayed()
+        compose.runOnIdle { terminal.complete(DeviceConnectionOutcome.Cancelled) }
+        compose.onNodeWithText("Bluetooth not connected").assertIsDisplayed()
+        compose.onNodeWithText("Connect").assertIsDisplayed()
+    }
+
+    @Test
+    fun cancelledPhotoReceiptShowsBluetoothFailure() {
+        val terminal = CompletableDeferred<DeviceConnectionOutcome>()
+        val model = connectionModel(PageActions(terminal))
+        compose.setContent {
+            CameraGpsTheme {
+                GlassBackground(contentIsBackdropSource = false) {
+                    DeviceDetailContent(model, session.identifier, onWifiRemote = { error("Opened on cancellation") })
+                }
+            }
+        }
+        compose.onNodeWithText("Photo transfer").performClick()
+        compose.runOnIdle {
+            assertEquals(PhotoTransferEntry.ConnectingBluetooth, model.photoTransfer.value)
+            terminal.complete(DeviceConnectionOutcome.Cancelled)
+        }
+        compose.onNodeWithText("Bluetooth could not connect").assertIsDisplayed()
+    }
+
     private fun connectionModel(actions: PageActions, controls: PageControls = PageControls()) =
         DeviceDetailViewModel(object : DeviceDetailDataSource {
             override suspend fun ensureDeviceExists(deviceId: String, deviceName: String?) = Unit

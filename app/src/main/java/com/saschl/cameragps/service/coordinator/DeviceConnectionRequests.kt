@@ -154,6 +154,10 @@ internal class DeviceConnectionRequests(
             (delivery ?: Attempt(request)).also { running[request.address] = it }
         }
         val observe = if (attempt.observer == null) watch(request.address) else null
+        val observedEpoch = delivery?.deliveredLinkEpoch?.let {
+            // A fresh handle starts its own wait, even if a prior link was lost while queued.
+            if (reuseHandle) it else linkEpoch(request.address)
+        }
         val failure = try {
             start()
         } catch (e: RuntimeException) {
@@ -168,9 +172,8 @@ internal class DeviceConnectionRequests(
             finish(attempt, DeviceConnectionOutcome.Failed(failure))
         } else {
             linkAssociations[request.address] = request.associationId
-            val deliveredEpoch = delivery?.deliveredLinkEpoch
-            if (delivery != null && !delivery.outcome.isCompleted && deliveredEpoch != null &&
-                linkEpoch(request.address) != deliveredEpoch && !linkUp(request.address)
+            if (delivery != null && !delivery.outcome.isCompleted && observedEpoch != null &&
+                linkEpoch(request.address) != observedEpoch && !linkUp(request.address)
             ) {
                 // The disconnect event may already be gone. A reused attempt keeps its own observer.
                 if (attempt !== delivery) attempt.joined.remove(delivery)
@@ -181,6 +184,11 @@ internal class DeviceConnectionRequests(
             }
         }
         return failure
+    }
+
+    /** A retired handle may already have reported its disconnect before this wait began. */
+    fun linkRetired(address: String) {
+        running[address.uppercase()]?.let { finish(it, DeviceConnectionOutcome.Cancelled) }
     }
 
     /** Removing an association, or committing Disconnect, retires only that owner's receipts. */

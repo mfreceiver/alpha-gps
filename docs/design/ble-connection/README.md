@@ -393,14 +393,18 @@ v0.6.5 之后的复盘（v0.9.0 期间的一次架构审阅，文件按约定交
 链路代次（v0.10.0，原 `docs/todo.md` #61）：`GattConnectionRegistry` 按地址累计非手动断链次数
 （`linkEpoch`），句柄回收后仍保留。页面投递 Connect / Photo 时记下当时的代次；服务执行该请求、
 安装观察者之前若代次已前进且链路仍未恢复，立即以 `Failed(OutOfRange)` 结算——断链事件可能早已过去。
-投递前就已掉线的相机照旧等待 autoConnect；检查前已重连的交给观察者；没有页面投递的后台请求不受影响；
-已安装的观察者收到普通断链仍结算 `Cancelled`。结算只结束这一次等待，不停泊句柄，也不断开蓝牙。
+这条检查只针对复用已有句柄的请求；执行时若打开的是新句柄，则以启动前的代次重新取样，照常等待新连接
+（新句柄之后的断链都会被观察到，不会漏掉终态）。投递前就已掉线的相机照旧等待 autoConnect；检查前已重连的
+交给观察者；没有页面投递的后台请求不受影响；已安装的观察者收到普通断链仍结算 `Cancelled`。
+结算只结束这一次等待，不停泊句柄，也不断开蓝牙。
 
-已知缺陷（`docs/todo.md` #62）：断链已上报后，后台请求会在原停放句柄上再建一个等待；相机随后被判离场、
-句柄被回收时（断链已上报，不再发 `Disconnected`），这个等待无人结算。残留的等待留在 `running` 里，
-之后页面点「连接」会并入它而不再向服务发命令，页面一直转圈，直到取消。
-复现：`ALPHAGPS_REPLAY_EVENTS='PauseServiceRead:A ReplaceStart:B Appear:A ReplaceStart:B Disappear:B'`
-（不变量 `unreleased-observer-or-command`）。
+停放句柄回收（v0.10.0，原 `docs/todo.md` #62）：相机被判离场、`ServicePresenceCoordinator` 回收停放句柄
+成功时，`DeviceConnectionRequests.linkRetired(address)` 立即把该地址当前的等待（含并入的页面回执）
+结算为 `Cancelled` 并释放观察者——此时断链多已上报，不会再有 `Disconnected` 事件，否则这个等待无人结算，
+之后页面点「连接」会并入它而不再向服务发命令。结算之后页面再点「连接」或「照片传输」会新建尝试、打开新句柄。
+回收条件不变；另一台相机的等待不受影响；仍在排队的页面投递不动，执行时按上面的规则等待新句柄。
+回归用例：`ConnectionReplayTest.retiringAParkedHandleEndsTheBackgroundWaitItLeavesBehind`
+（`ALPHAGPS_REPLAY_EVENTS='PauseServiceRead:A ReplaceStart:B Appear:A ReplaceStart:B Disappear:B'`）。
 
 ## 通常需用户确认的取舍与本版默认值
 

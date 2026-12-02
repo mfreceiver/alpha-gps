@@ -75,6 +75,14 @@ class ConnectionReplayTest {
     }
 
     @Test
+    fun retiringAParkedHandleEndsTheBackgroundWaitItLeavesBehind() {
+        replay(
+            "parked-handle retirement after background resume",
+            ReplayEvent.parse("PauseServiceRead:A ReplaceStart:B Appear:A ReplaceStart:B Disappear:B"),
+        )
+    }
+
+    @Test
     fun handshakeMeasuresItsStepsAgainstThe135SecondShadowBudget() {
         val shadowBudgetMs = BleOperationQueue.DEFAULT_DISCOVERY_TIMEOUT_MS +
             7 * BleOperationQueue.DEFAULT_OPERATION_TIMEOUT_MS
