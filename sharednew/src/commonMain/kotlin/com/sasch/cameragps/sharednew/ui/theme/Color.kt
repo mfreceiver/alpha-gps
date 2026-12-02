@@ -330,5 +330,5 @@ internal val HistogramRed = Color(0xFFFF6666)
 internal val HistogramGreen = Color(0xFF67E58B)
 internal val HistogramBlue = Color(0xFF6DAEFF)
 
-/** Decorative dark-mode light behind the camera's grip and base. */
-internal val cameraBodyGlow = Color(0x885B718B)
+/** Decorative dark-mode light behind the ribbon camera. */
+internal val cameraBodyGlow = Color(0xFF6C648D).copy(alpha = 0.31f)

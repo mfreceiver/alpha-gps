@@ -388,8 +388,8 @@ internal fun CameraBody(state: DevicePageState) {
         Box(Modifier.size(width, height)) {
             if (colors.isDark) {
                 Canvas(Modifier.matchParentSize()) {
-                    val center = Offset(size.width * 0.41f, size.height * 0.69f)
-                    val radius = size.width * 0.62f
+                    val center = Offset(size.width * 0.56f, size.height * 0.60f)
+                    val radius = size.width * 0.61f
                     drawCircle(
                         brush = Brush.radialGradient(listOf(cameraBodyGlow, cameraBodyGlow.copy(alpha = 0f)), center, radius),
                         radius = radius,
