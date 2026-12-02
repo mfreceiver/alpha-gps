@@ -4,7 +4,7 @@
 - 产品名一律 **AlphaGPS**（无连字符，A/G/P/S 大写，显示时区分大小写）。保持小写不动的只有：包名 `cn.vectory.alphagps`、仓库名 `alphagps`、文件名 `alpha-gps-*`。
 - 定位：向索尼 Alpha 相机经蓝牙写入 GPS 位置与时间 + 经相机 Wi-Fi 浏览/下载照片的个人定制版；**不涉及任何应用市场分发**（无 Google Play / F-Droid / App Store / Obtainium，商店徽章与 fastlane/website 素材已删除）。
 - 崩溃上报（Sentry）不用：W2 移除后应用完全不收集、不上传任何数据（见 privacy.md）。
-- `docs/brand/` 项目品牌图标（SVG 源，含导出方法）；`docs/design/` 界面设计方案（索引 `docs/design/README.md`，当前生效版本 v3）。
+- `docs/brand/` 项目品牌图标（SVG 源，含导出方法）；`docs/design/` 界面设计方案（索引 `docs/design/README.md`，设备页当前生效版本 v4，其余页面 v3）。
 
 ## 待办纪律
 - 待办唯一入口：`docs/todo.md`，**只放当前待完成**的事项。
@@ -13,7 +13,7 @@
 - 开始一次工作前先读 `docs/todo.md`；结束时核对其中是否有已完成或已过期的条目。
 
 ## 文档目录
-- `docs/todo.md` 待办；`docs/wifi-architecture.md` Wi-Fi 架构；`docs/design/` 界面设计方案（索引 `docs/design/README.md`，当前生效版本 v3）。设计里的待开发拆分不复制进 todo，开发时再按上面的纪律入 todo。
+- `docs/todo.md` 待办；`docs/wifi-architecture.md` Wi-Fi 架构；`docs/design/` 界面设计方案（索引 `docs/design/README.md`，设备页当前生效版本 v4，其余页面 v3）。设计里的待开发拆分不复制进 todo，开发时再按上面的纪律入 todo。
 
 ## 构建与发版要点
 - 开发分支即 `main`（不再使用独立功能分支）；主发布仓库地址（host/仓库路径/本机远端名）**不入库**，见本机 `scripts/release.local.env`（已 .gitignore，格式示例见入库的 `scripts/release.local.env.example`，也可用环境变量 `ALPHAGPS_PRIMARY_HOST/REPO/REMOTE`）；公开地址只写 GitHub：https://github.com/mfreceiver/alpha-gps（Issues：/issues）。**任何入库文件/代码/注释/测试不得出现主发布仓库的主机名、端口、仓库路径或其产品名。** `origin` 是上游 Saschl/alpha-gps，仅用于 fetch，不再全量跟踪上游：只在需要时 `git fetch origin`，对比差异后挑选有价值的改动（`git cherry-pick`/手工移植）到 `main`，不做整体 merge/rebase。
