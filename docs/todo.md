@@ -10,9 +10,9 @@
 
 最后整理：2026-12-02
 
-## P3
+## P2
 
-### 59. 连接链路：可重复的跨层回放与握手预算校准
-- 做什么：把「相机出现与消失、挂起的数据库读、手动断开、重新关联、授权晚到、两台相机、队列超时、页面退出」做成固定随机种子的序列回放，失败时输出最短事件序列；用真机日志校准握手总预算（影子值 135 秒 = 发现 30 秒 + 7 个 15 秒步骤），再决定是否设硬上限。
-- 验收：回放断言每个句柄同一时刻至多一个在途读写、旧请求零副作用、每轮至多一次终态、每个资源释放一次；预算是否启用有真机数据支撑。
-- 依据：`CameraLocationLinkingTest.kt`、`PresenceStartRequestsTest.kt`、`WifiRemoteControllerTest.kt`；`BleOperationQueue.kt`、`PairingRetryPolicy.kt`、`AppServices.kt`。
+### 61. 连接链路：连接尝试在观察者安装前错过断链终态
+- 做什么：修复「Connect 命令还在服务队列里等待（例如 Room 读挂起）时相机掉线，等命令执行并安装 watcher 时 `DeviceDisconnected` 已经过去，回执永不结算、页面停在“正在连接”」的竞态。先定语义：手动 Connect 在相机消失后应**继续等待**（autoConnect，等相机回来）还是**以失败/取消收尾**；两种选择对「相机没开时点连接」「30 秒照片闸」「presence 恢复」的影响不同，选定后再引入「尝试窗口 / 链路代次」：投递时记录代次，安装 watcher 时若代次已前进且未就绪则立即结算，同时保证该等待的继续等待。
+- 验收：取消 `ConnectionReplayTest.retiringAParkedHandleSettlesTheReceiptThatJoinedAfterLinkLoss` 的 `@Ignore` 后通过；种子 `0–199` × 长度 `48/96` 全绿；`ALPHAGPS_REPLAY_EVENTS='Appear:B Connect:A PauseServiceRead:A Tick:B Connect:A Disappear:A'` 通过；后台与退出语义、30 秒照片闸、持久化断开意图、Wi-Fi 管线不变。
+- 依据：`app/src/test/java/com/saschl/cameragps/service/coordinator/ConnectionReplayTest.kt:71`、`ConnectionReplayRig.kt:460`（`unfinished-receipt`）；`app/src/main/java/com/saschl/cameragps/service/coordinator/DeviceConnectionRequests.kt`（`watchDeviceConnection` / `serviceConnect`）、`app/src/main/java/com/saschl/cameragps/service/transport/AndroidBleTransport.kt`（句柄回收）。
