@@ -312,6 +312,10 @@
     <string name="whats_new_0100_request_owner">After a camera is re-paired or re-associated, results from an older connection can no longer affect the new one.</string>
     <string name="whats_new_0100_camera_left">If the camera drops while connecting, the page says so at once instead of staying on “Connecting”.</string>
     <string name="whats_new_0100_jpg_only">In JPG-only downloads, photos without a JPG now show the same size note in the grid and the viewer.</string>
+    <string name="whats_new_0110_theme">A new look for AlphaGPS: ribbon colours across the app, ribbon shapes behind the glass, and a new ribbon camera icon.</string>
+    <string name="whats_new_0110_glass">Cards are now real frosted glass with a soft shadow, so content reads as layers above the background.</string>
+    <string name="whats_new_0110_camera_identity">The camera page shows the model and firmware under the camera name. The info sheet also lists the Bluetooth name and address.</string>
+    <string name="whats_new_0110_connect_row">While connecting or after a disconnect, the Connect or Cancel button sits next to the status line instead of leaving an empty row.</string>
     <string name="whats_new_version">Version %1$s</string>
     <string name="whats_new_close">Got it</string>
     <string name="whats_new_170_wifi_remote">New experimental Wi-Fi feature for browsing and downloading photos. Currently validated only with the Sony α6700.\n\nTo open it, tap your camera in the device list, then tap “Wi-Fi photo transfer”.</string>

@@ -283,6 +283,10 @@
     <string name="whats_new_0100_request_owner">相机重新配对或更换关联后，旧的连接结果不会再影响新的连接。</string>
     <string name="whats_new_0100_camera_left">连接过程中相机掉线，会立即提示，不再一直显示“正在连接”。</string>
     <string name="whats_new_0100_jpg_only">仅下载 JPG 时，没有 JPG 的照片在网格和预览里显示一致的大小提示。</string>
+    <string name="whats_new_0110_theme">AlphaGPS 焕然一新：全应用改用彩带配色，玻璃后面有舒展的彩带，应用图标换成彩带相机。</string>
+    <string name="whats_new_0110_glass">卡片现在是真正的毛玻璃，并带柔和阴影，内容层次更清楚。</string>
+    <string name="whats_new_0110_camera_identity">设备页在相机名称下方显示型号与固件版本，信息面板里还能查看蓝牙名称和地址。</string>
+    <string name="whats_new_0110_connect_row">连接中或断开后，「连接 / 取消」按钮移到状态文字旁，不再留下空白一行。</string>
     <string name="whats_new_170_wifi_remote">新增实验性 Wi-Fi 照片功能，支持浏览和下载图像。目前仅在索尼 α6700 上验证过。\n\n打开方式：在设备列表中点击你的相机，然后点击“Wi-Fi 照片传输”。</string>
     <string name="whats_new_162_time">在相机的详细信息中查看并切换自动时间校正。该设置决定相机是否使用手机调整其日期和时间。</string>
     <string name="whats_new_162_notifications">位置传输通知现已能更稳定地更新。</string>
