@@ -34,6 +34,7 @@ import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.ui.NavDisplay
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassBackground
 import com.sasch.cameragps.sharednew.ui.components.glass.glassContentSource
+import com.sasch.cameragps.sharednew.ui.components.motion.ProvideAlphaMotion
 import com.sasch.cameragps.sharednew.ui.logs.SharedLogViewerScreen
 import com.sasch.cameragps.sharednew.ui.theme.CameraGpsTheme
 import com.sasch.cameragps.sharednew.whatsnew.rememberWhatsNewState
@@ -72,12 +73,15 @@ class MainActivity : AppCompatActivity() {
         lifecycleScope.launch {
             app.preferencesLoaded.join()
             setContent {
-                CameraGpsTheme {
-                    val photoTransferAddress = rememberSaveable { mutableStateOf<String?>(null) }
-                    // Routes opt into the shared content source. The photo grid and camera body
-                    // sit outside every content source while keeping this backdrop and overlay host.
-                    GlassBackground(contentIsBackdropSource = false) {
-                        AppContent(photoTransferAddress)
+                val activityState by lifecycle.currentStateFlow.collectAsState()
+                ProvideAlphaMotion(visible = activityState.isAtLeast(Lifecycle.State.STARTED), platformScale = 1f) {
+                    CameraGpsTheme {
+                        val photoTransferAddress = rememberSaveable { mutableStateOf<String?>(null) }
+                        // Routes opt into the shared content source. The photo grid and camera body
+                        // sit outside every content source while keeping this backdrop and overlay host.
+                        GlassBackground(contentIsBackdropSource = false) {
+                            AppContent(photoTransferAddress)
+                        }
                     }
                 }
             }
