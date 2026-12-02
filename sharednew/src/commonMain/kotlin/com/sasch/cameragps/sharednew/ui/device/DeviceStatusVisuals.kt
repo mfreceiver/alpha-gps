@@ -1,13 +1,10 @@
 package com.sasch.cameragps.sharednew.ui.device
 
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -31,9 +28,11 @@ import cameragps.sharednew.generated.resources.q_bt_signal_stale_a11y
 import cameragps.sharednew.generated.resources.q_bt_signal_unknown
 import com.sasch.cameragps.sharednew.bluetooth.status.SignalLevel
 import com.sasch.cameragps.sharednew.ui.components.glass.statusIconColor
+import com.sasch.cameragps.sharednew.ui.components.motion.rememberMotionFloat
 import com.sasch.cameragps.sharednew.ui.theme.AlphaColors
 import com.sasch.cameragps.sharednew.ui.theme.AlphaDimens
 import com.sasch.cameragps.sharednew.ui.theme.AlphaTheme
+import com.sasch.cameragps.sharednew.ui.theme.MotionTokens.Pace
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
@@ -44,7 +43,7 @@ import org.jetbrains.compose.resources.stringResource
 /**
  * Bluetooth glyph (brand blue while connected, grey otherwise) inside a ring whose arc shows the
  * link's signal level ([signalArcFraction], coloured by [signalTone]) over a faint track. Not
- * connected: grey glyph, no ring. A level change eases the arc (short tween), nothing else moves.
+ * connected: grey glyph, no ring. While connected, a level change moves the arc to its new endpoint.
  */
 @Composable
 internal fun BluetoothSignalRing(
@@ -54,8 +53,6 @@ internal fun BluetoothSignalRing(
     stale: Boolean = false,
 ) {
     val colors = AlphaTheme.colors
-    val target = if (connected) signalArcFraction(level) else 0f
-    val sweep by animateFloatAsState(target, animationSpec = tween(durationMillis = 250), label = "signalArc")
     val arcColor = signalArcColor(level, colors, stale)
     val trackColor = colors.textMuted.copy(alpha = 0.28f)
     val description = if (connected) {
@@ -74,12 +71,14 @@ internal fun BluetoothSignalRing(
         contentAlignment = Alignment.Center,
     ) {
         if (connected) {
+            val animatedSweep = rememberMotionFloat(signalArcFraction(level), Pace.Medium, label = "signalArc")
             Canvas(Modifier.size(42.dp)) {
                 val stroke = 3.dp.toPx()
                 val inset = stroke / 2
                 val arcSize = Size(size.width - stroke, size.height - stroke)
                 val topLeft = Offset(inset, inset)
                 drawArc(trackColor, 0f, 360f, useCenter = false, topLeft = topLeft, size = arcSize, style = Stroke(stroke))
+                val sweep = animatedSweep.value
                 if (sweep > 0f) {
                     drawArc(
                         arcColor,

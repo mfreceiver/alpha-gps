@@ -38,6 +38,7 @@ guard() {
 
 rc_is() { test "$RC" -eq "$1"; }
 error_has() { grep -qF -- "$1" "$TMP/err"; }
+output_has() { grep -qF -- "$1" "$TMP/out"; }
 baseline_has() { grep -qxF -- "$1" "$R/$BASELINE"; }
 
 guard "$HERE/.."
@@ -153,6 +154,40 @@ guard "$R" --update-baseline
 check '移除已清零文件' rc_is 0
 guard "$R" --strict
 check '清零后通过严格模式' rc_is 0
+
+cat > "$R/$FIXTURE" <<'KT'
+package x
+import androidx.compose.animation.core.animateFloatAsState
+val implicit = animateFloatAsState(0f)
+val nestedNamed = animateDpAsState(
+    targetValue = value(animationSpec = something),
+    label = "animateDpAsState(0.dp)",
+)
+val explicitNamed = animateFloatAsState(
+    targetValue = 0f, animationSpec = MotionTokens.spec(Pace.Short),
+)
+val explicitPositional = animateFloatAsState(if (a < 0) 0f else 1f, spec())
+val implicitGeneric = animateValueAsState<Pair<Int, String>>(
+    targetValue = target, typeConverter = converter, label = "sample",
+)
+val explicitGeneric = animateValueAsState(target, converter, spec())
+val implicitConverter = animateValueAsState(make<Pair<Int, String>>(1, ""), converter)
+val explicitWithLambda = animateFloatAsState(run { f(1, 2) }, spec()) { finished() }
+val comparison = animateFloatAsState(if (a == b) 0f else 1f, label = "comparison")
+KT
+cp "$R/$BASELINE" "$TMP/baseline"
+guard "$R" --strict --list-implicit-springs
+check '隐式 spring 清单仅供参考，严格模式仍通过' rc_is 0
+check '统计隐式 spring 数量' output_has '隐式 spring 5 处'
+for hit in '3:animateFloatAsState' '4:animateDpAsState' '12:animateValueAsState' '16:animateValueAsState' '18:animateFloatAsState'; do
+  check "清单定位隐式 spring：$hit" output_has "$FIXTURE:$hit"
+done
+check '显式 spec、导入和字面量不出现在清单' test "$(grep -cF "$FIXTURE:" "$TMP/out")" -eq 5
+guard "$R" --update-baseline
+check '更新基线时也不计入隐式 spring' cmp -s "$R/$BASELINE" "$TMP/baseline"
+guard "$R"
+check '默认模式汇总隐式 spring 数量' output_has '隐式 spring 5 处'
+check '默认模式不列明细' test "$(grep -cF "$FIXTURE:" "$TMP/out")" -eq 0
 
 printf 'bad-count %s\n' "$FIXTURE" > "$R/$BASELINE"
 guard "$R"

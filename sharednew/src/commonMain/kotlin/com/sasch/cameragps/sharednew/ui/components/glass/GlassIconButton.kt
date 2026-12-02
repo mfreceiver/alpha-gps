@@ -1,7 +1,9 @@
 package com.sasch.cameragps.sharednew.ui.components.glass
 
+import androidx.compose.foundation.indication
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -23,6 +25,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
+import com.sasch.cameragps.sharednew.ui.components.motion.motionPress
 import com.sasch.cameragps.sharednew.ui.theme.AlphaColors
 import com.sasch.cameragps.sharednew.ui.theme.AlphaDimens
 import com.sasch.cameragps.sharednew.ui.theme.AlphaTheme
@@ -77,6 +80,7 @@ fun GlassIconButton(
     val resolvedTint = if (enabled && tint.isSpecified) tint else iconButtonTint(emphasis, colors, enabled, container == GlassLevel.Viewer)
     val iconSize = if (emphasis == IconEmphasis.Subtle) 20.dp else AlphaDimens.iconSize
     val target = touchTarget.coerceAtLeast(AlphaDimens.minDenseTouchTarget)
+    val interaction = remember { MutableInteractionSource() }
     val anchor = rememberGlassAnchor()
     var tooltip by remember { mutableStateOf(false) }
     val label = contentDescription?.takeIf { it.isNotEmpty() }
@@ -93,15 +97,17 @@ fun GlassIconButton(
         modifier = modifier
             .size(target)
             .glassAnchor(anchor)
-            .then(if (container != null) Modifier.glass(container, CircleShape) else Modifier.clip(CircleShape))
             .combinedClickable(
                 enabled = enabled,
                 role = Role.Button,
-                interactionSource = null,
-                indication = ripple(bounded = true),
+                interactionSource = interaction,
+                indication = null,
                 onLongClick = if (label != null) ({ tooltip = true }) else null,
                 onClick = onClick,
-            ),
+            )
+            .motionPress(interaction, enabled)
+            .then(if (container != null) Modifier.glass(container, CircleShape) else Modifier.clip(CircleShape))
+            .indication(interaction, ripple(bounded = true)),
         contentAlignment = Alignment.Center,
     ) {
         Image(

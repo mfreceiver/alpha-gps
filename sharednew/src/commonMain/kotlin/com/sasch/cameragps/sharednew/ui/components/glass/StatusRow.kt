@@ -24,6 +24,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.sasch.cameragps.sharednew.ui.components.motion.motionReplacement
 import com.sasch.cameragps.sharednew.ui.theme.AlphaColors
 import com.sasch.cameragps.sharednew.ui.theme.AlphaTheme
 import com.sasch.cameragps.sharednew.ui.theme.AlphaType
@@ -100,11 +101,17 @@ fun StatusLine(
         Column(Modifier.weight(1f)) {
             Text(
                 title,
+                modifier = Modifier.motionReplacement(title),
                 style = AlphaType.Heading,
                 color = AlphaTheme.colors.textPrimary,
             )
             if (supportingText != null) {
-                Text(supportingText, style = AlphaType.Caption, color = AlphaTheme.colors.textSecondary)
+                Text(
+                    supportingText,
+                    modifier = Modifier.motionReplacement(supportingText),
+                    style = AlphaType.Caption,
+                    color = AlphaTheme.colors.textSecondary,
+                )
             }
         }
     }
