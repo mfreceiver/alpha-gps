@@ -305,6 +305,7 @@ class AssociatedPairingHandoffTest {
                 "system:$ASSOCIATION",
                 "insert:$CAMERA",
                 "system:${ASSOCIATION + 1}",
+                "clearPlaceholder:$CAMERA",
                 "refresh",
             ),
             duringSave.log,
@@ -346,6 +347,10 @@ class AssociatedPairingHandoffTest {
 
         assertEquals(AssociatedPairingResult.AssociationChanged, rig.handoff.finish(target))
         assertFalse(rig.dao.table.single().deviceEnabled)
+        assertNull(
+            "the inert placeholder keeps no owner, so a later pairing pairs again",
+            rig.dao.table.single().pairingIntentOwner,
+        )
         assertTrue(rig.log.none { it.startsWith("observe:") })
         assertTrue(rig.log.none { it.startsWith("enablePlaceholder:") })
     }

@@ -66,6 +66,17 @@ interface CameraDeviceDAO {
     )
     suspend fun withdrawPlaceholder(deviceId: String, expectedVersion: Long, owner: String): Int
 
+    /**
+     * A placeholder that was written but never enabled, because its association changed before the
+     * conditional enable. Only ever runs while the row is still switched off, so a user intent that
+     * enabled it in the meantime is left alone.
+     */
+    @Query(
+        "UPDATE camera_devices SET pairingIntentOwner = NULL WHERE mac = UPPER(:deviceId) " +
+            "AND deviceEnabled = 0 AND pairingIntentOwner = :owner"
+    )
+    suspend fun clearDisabledPlaceholder(deviceId: String, owner: String): Int
+
     @Query("SELECT alwaysOnEnabled FROM camera_devices WHERE mac = UPPER(:address)")
     suspend fun isDeviceAlwaysOnEnabled(address: String): Boolean
 

@@ -284,6 +284,9 @@ internal class DeviceConnectionRequests(
         devices.insertDevice(placeholder)
         currentCoroutineContext().ensureActive()
         if (!canObserve(request)) {
+            // Nothing was enabled for this placeholder; drop its owner so a later pairing with the
+            // same camera is not treated as a handoff that was skipped.
+            devices.clearDisabledPlaceholder(request.address, request.pairingOwner)
             return AssociatedPairingResult.AssociationChanged
         }
 

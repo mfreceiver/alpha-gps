@@ -98,6 +98,14 @@ internal class FakeCameraDeviceDao : CameraDeviceDAO {
         return 1
     }
 
+    override suspend fun clearDisabledPlaceholder(deviceId: String, owner: String): Int {
+        events += "clearPlaceholder:$deviceId"
+        val device = row(deviceId) ?: return 0
+        if (device.deviceEnabled || device.pairingIntentOwner != owner) return 0
+        update(deviceId) { it.copy(pairingIntentOwner = null) }
+        return 1
+    }
+
     override suspend fun isDeviceAlwaysOnEnabled(address: String) = row(address)?.alwaysOnEnabled ?: false
 
     override suspend fun setAlwaysOnEnabled(deviceId: String, enabled: Boolean) {
