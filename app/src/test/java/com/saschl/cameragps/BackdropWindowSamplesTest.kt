@@ -45,6 +45,10 @@ class BackdropWindowSamplesTest {
         val calm = deadlines.finishWindow()
         assertEquals(0.57f, calm.window.p95Ratio!!, 1e-3f)
         assertEquals(0.0, calm.window.lateFraction, 0.0)
+        // The reported budget is the latest deadline the system handed out, cleared per window.
+        assertEquals(16_666_666L, calm.deadlineNanos)
+        deadlines.add(9_500_000L, 0)
+        assertEquals(0L, deadlines.finishWindow().deadlineNanos)
     }
 
     @Test

@@ -275,6 +275,7 @@ fun WifiRemoteControlScreen(
         when {
             frame != null -> WifiConnectionOverlay(
                 frame = frame,
+                enterCard = settled,
                 networkPermissionMessage = networkPermissionMessage,
                 onCancel = {
                     controller.exitVisit(visit, userCancelledConnection = true)

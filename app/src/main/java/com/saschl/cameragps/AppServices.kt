@@ -70,41 +70,57 @@ class AppServices(context: Context) {
         val lowRam = appContext.getSystemService<ActivityManager>()?.isLowRamDevice == true
         var previousPlayback = backdropClock.playback.value
         BackdropPerfMonitor(backdropClock, lowRam, SystemClock::uptimeMillis, onPlaybackChange = { next ->
-            // One line per play / pause change, so the run log explains a still backdrop.
+            // One line whenever playback starts or stops, so the run log explains a still backdrop.
+            // Gate changes while the state stays the same are silent: after a freeze every page
+            // change would otherwise log a line that reads like a state change.
             val before = previousPlayback
             previousPlayback = next
-            // A frame-rate tier change is logged once by the monitor below, not again here.
-            val gatesMoved = before.deniedBy != next.deniedBy || before.pausedBy != next.pausedBy ||
-                before.locked != next.locked || before.foreground != next.foreground || before.focused != next.focused
-            if (gatesMoved) {
-                val reasons = buildList {
-                    addAll(next.deniedBy - before.deniedBy)
-                    addAll(next.pausedBy - before.pausedBy)
-                    if (next.locked && !before.locked) add("phase_lock")
-                    if (before.foreground != next.foreground) add(if (next.foreground) "foreground" else "background")
-                    if (before.focused != next.focused) add(if (next.focused) "focused" else "unfocused")
-                    if (isEmpty()) add("released")
-                }
-                Timber.tag("AlphaBackdrop").i(
-                    "running=%s→%s reason=%s fpsCap=%d",
-                    before.running, next.running, reasons.joinToString(","), next.fpsCap,
-                )
+            if (before.running == next.running) return@BackdropPerfMonitor
+            val reasons = buildList {
+                addAll(next.deniedBy - before.deniedBy)
+                addAll(next.pausedBy - before.pausedBy)
+                if (next.locked && !before.locked) add("phase_lock")
+                if (before.foreground != next.foreground) add(if (next.foreground) "foreground" else "background")
+                if (before.focused != next.focused) add(if (next.focused) "focused" else "unfocused")
+                if (isEmpty()) add("released")
             }
+            // What still holds playback back once it has stopped; "-" while it is running.
+            val blockers = if (next.running) "-" else buildList {
+                addAll(next.deniedBy)
+                addAll(next.pausedBy)
+                if (next.locked) add("phase_lock")
+                if (!next.foreground) add("background")
+                if (!next.focused) add("unfocused")
+                if (next.fpsCap == 0) add("cap")
+            }.joinToString(",").ifEmpty { "-" }
+            Timber.tag("AlphaBackdrop").i(
+                "running=%s→%s reason=%s blocked=%s fpsCap=%d",
+                before.running, next.running, reasons.joinToString(","), blockers, next.fpsCap,
+            )
         }) { change, report, budget ->
             val stats = report?.window
-            val p95Ms = stats?.p95Ratio?.let { String.format(Locale.ROOT, "%.2f", it * budget.millis) } ?: "-"
+            val source = report?.budgetSource()
+            // Ratios measured against the per-frame deadline cannot be converted with the display
+            // refresh budget (they differ on variable-refresh panels), so the dimensionless ratio
+            // is logged and the milliseconds use whichever budget the window was measured against.
+            val measuredMillis = report
+                ?.takeIf { it.budgetSource() == "deadline" && it.deadlineNanos > 0L }
+                ?.let { it.deadlineNanos / 1_000_000.0 }
+                ?: budget.millis
+            val p95Ratio = stats?.p95Ratio?.let { String.format(Locale.ROOT, "%.2f", it) } ?: "-"
+            val p95Ms = stats?.p95Ratio?.let { String.format(Locale.ROOT, "%.2f", it * measuredMillis) } ?: "-"
             val latePct = stats?.takeIf { it.sampleCount > 0 }?.let {
                 String.format(Locale.ROOT, "%.2f", it.lateFraction * 100)
             } ?: "-"
             Timber.tag("AlphaBackdrop").i(
                 String.format(
                     Locale.ROOT,
-                    "running=%s→%s from=%s to=%s reason=%s fpsCap=%d refreshHz=%.2f budgetSource=%s " +
-                        "n=%d p95Ms=%s budgetMs=%.2f latePct=%s lowRam=%s",
+                    "running=%s→%s from=%s to=%s reason=%s fpsCap=%d refreshHz=%.2f budget=%s " +
+                        "n=%d p95Ratio=%s p95Ms=%s budgetMs=%.2f latePct=%s lowRam=%s",
                     change.from.fps > 0, change.to.fps > 0, change.from.logValue, change.to.logValue,
                     change.reason.logValue, change.to.fps, budget.refreshHz,
-                    report?.budgetSource() ?: "none", stats?.sampleCount ?: 0,
-                    p95Ms, budget.millis, latePct, lowRam,
+                    source ?: "none", stats?.sampleCount ?: 0,
+                    p95Ratio, p95Ms, measuredMillis, latePct, lowRam,
                 )
             )
         }

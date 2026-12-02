@@ -29,6 +29,8 @@ data class BackdropFrameReport(
     val endOfTrial: Boolean = false,
     /** Samples whose ratio used the per-frame system deadline instead of the display refresh budget. */
     val deadlineFrames: Int = 0,
+    /** Deadline the system gave the latest frame that reported one; 0 when none did. */
+    val deadlineNanos: Long = 0L,
 )
 
 /** One registration, including warm-up and timed windows. Callbacks arrive on the UI dispatcher. */

@@ -137,6 +137,7 @@ internal class BackdropWindowSamples(private var budget: BackdropFrameBudget) {
     private var budgetChanged = false
     private var budgetNanos = budget.nanos
     private var deadlineSamples = 0
+    private var lastDeadlineNanos = 0L
 
     fun add(totalNanos: Long, droppedReports: Int, deadlineNanos: Long = 0L) {
         received++
@@ -144,6 +145,7 @@ internal class BackdropWindowSamples(private var budget: BackdropFrameBudget) {
         if (totalNanos < 0) return
         val ratio = if (deadlineNanos > 0L) {
             deadlineSamples++
+            lastDeadlineNanos = deadlineNanos
             totalNanos.toDouble() / deadlineNanos
         } else {
             totalNanos / budgetNanos
@@ -182,6 +184,7 @@ internal class BackdropWindowSamples(private var budget: BackdropFrameBudget) {
             budget,
             endOfTrial,
             deadlineFrames = deadlineSamples,
+            deadlineNanos = lastDeadlineNanos,
         )
         reset()
         return report
@@ -193,6 +196,7 @@ internal class BackdropWindowSamples(private var budget: BackdropFrameBudget) {
         received = 0
         dropped = 0
         deadlineSamples = 0
+        lastDeadlineNanos = 0L
         budgetChanged = false
     }
 

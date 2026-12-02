@@ -185,11 +185,13 @@ internal fun WifiPhotoBrowser(
     val policy = downloadFormat.policy
     val thumbnails by controller.thumbnails.collectAsState()
     // StateFlow can deliver several decoded images together. Only an isolated arrival can fade.
-    var previousThumbnailHandles by remember { mutableStateOf(thumbnails.keys) }
+    // A plain holder, not state: the previous keys are only read by the remember below, so
+    // recording them must not recompose the whole browser for every decoded batch.
+    val previousThumbnails = remember { ThumbnailArrival() }
     val arrivingThumbnail = remember(thumbnails) {
-        thumbnails.keys.asSequence().filterNot(previousThumbnailHandles::contains).take(2).toList().singleOrNull()
+        thumbnails.keys.asSequence().filterNot(previousThumbnails.keys::contains).take(2).toList().singleOrNull()
     }
-    SideEffect { previousThumbnailHandles = thumbnails.keys }
+    SideEffect { previousThumbnails.keys = thumbnails.keys }
     val coverThumbnails by controller.dateCoverThumbnails.collectAsState()
     val thumbnailsLoading by controller.thumbnailsLoading.collectAsState()
     val pageIndex = viewModel.captureIndex(browser)
@@ -832,6 +834,14 @@ private class TileFlightPosition {
     var anchor: PhotoFlightAnchor? = null
 }
 
+/** Keys seen before the latest thumbnail delivery; see [WifiPhotoBrowser]. */
+private class ThumbnailArrival {
+    var keys: Set<Long> = emptySet()
+}
+
+/** Whether the tile has shown a bitmap yet; an isolated first arrival may fade in. */
+private class TileArrival(var hadImage: Boolean)
+
 /**
  * Grid thumbnail: the whole picture fitted into the square frame and centred (never cropped). The
  * camera's baked-in letterbox bars are not trimmed; the near-black frame makes them invisible.
@@ -847,13 +857,14 @@ private fun PhotoTile(
     flight: PhotoFlightState?,
     position: TileFlightPosition,
 ) {
-    var hadImage by remember { mutableStateOf(image != null) }
+    // Plain holder: only the remember below reads it, so the first arrival adds no recomposition.
+    val arrival = remember { TileArrival(image != null) }
     val hasImage = image != null
     val firstVisibleArrival = remember(hasImage) {
-        hasImage && fadeOnArrival && !hadImage && !gridState.isScrollInProgress &&
+        hasImage && fadeOnArrival && !arrival.hadImage && !gridState.isScrollInProgress &&
             gridState.layoutInfo.visibleItemsInfo.any { it.key == id }
     }
-    if (hasImage && !hadImage) SideEffect { hadImage = true }
+    if (hasImage && !arrival.hadImage) SideEffect { arrival.hadImage = true }
     val fade = rememberReplacementProgress(hasImage, enabled = firstVisibleArrival && !gridState.isScrollInProgress)
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         if (image != null) {

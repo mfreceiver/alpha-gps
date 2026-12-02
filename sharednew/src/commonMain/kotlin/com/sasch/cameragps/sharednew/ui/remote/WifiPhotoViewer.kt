@@ -15,7 +15,6 @@ import com.sasch.cameragps.sharednew.ui.components.glass.GlassSnackbarHost
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassSnackbarHostState
 import com.sasch.cameragps.sharednew.ui.theme.AlphaDimens
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animate
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.NonRestartableComposable
@@ -1137,9 +1136,9 @@ private fun ViewerDetailsDrawerLayer(drawer: ViewerDrawerState, parts: ViewerPar
     LaunchedEffect(open) {
         if (open) {
             drawer.leaving = true
-            progress.animateTo(1f, MotionTokens.spec(Pace.Long, easing = FastOutSlowInEasing))
+            progress.animateTo(1f, MotionTokens.spec(Pace.Long))
         } else {
-            progress.animateTo(0f, MotionTokens.spec(Pace.Medium, easing = MotionTokens.Linear))
+            progress.animateTo(0f, MotionTokens.spec(Pace.Medium, MotionTokens.Leaving))
             drawer.leaving = false
             if (drawer.restoreFocusOnExit) {
                 drawer.restoreFocusOnExit = false
