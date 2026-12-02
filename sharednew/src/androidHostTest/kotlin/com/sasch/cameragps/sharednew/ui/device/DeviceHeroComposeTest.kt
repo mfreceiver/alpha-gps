@@ -256,7 +256,7 @@ class DeviceHeroComposeTest {
     }
 
     @Test
-    fun sevenStatesShowTheirResultAndRecovery() {
+    fun tenStatesShowTheirResultAndRecovery() {
         render()
         val cases = listOf(
             Triple(presentation(), "Bluetooth connected · GPS written just now", null),

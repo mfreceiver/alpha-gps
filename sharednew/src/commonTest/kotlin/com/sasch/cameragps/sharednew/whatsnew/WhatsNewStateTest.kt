@@ -42,6 +42,13 @@ class WhatsNewStateTest {
     }
 
     @Test
+    fun theFirstCustomReleaseShowsItsNotes() {
+        val state = WhatsNewState("v0.9.0", "0.8.3", false) {}
+        assertTrue(state.pending)
+        assertEquals("0.9.0", state.release?.version)
+    }
+
+    @Test
     fun downgradeDoesNotShowOrOverwriteNewerBaselineEvenFromSettings() {
         var stored = "1.7.0"
         val state = WhatsNewState("1.6.2", stored, false) { stored = it }

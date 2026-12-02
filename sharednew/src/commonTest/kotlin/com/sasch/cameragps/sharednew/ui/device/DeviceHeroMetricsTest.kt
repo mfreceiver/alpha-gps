@@ -25,5 +25,8 @@ class DeviceHeroMetricsTest {
         // 844x390 landscape keeps its right column at 100% and 200% text.
         assertFalse(DeviceHeroMetrics.wholePageScroll(bodyHeightDp = 248f, topInsetDp = 28f))
         assertFalse(DeviceHeroMetrics.wholePageScroll(bodyHeightDp = 178f, topInsetDp = 28f))
+        // The exact threshold: topInset + 8 + 120 keeps a body viewport, one dp less does not.
+        assertTrue(DeviceHeroMetrics.wholePageScroll(bodyHeightDp = 216f, topInsetDp = 88f))
+        assertFalse(DeviceHeroMetrics.wholePageScroll(bodyHeightDp = 217f, topInsetDp = 88f))
     }
 }
