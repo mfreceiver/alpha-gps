@@ -7,6 +7,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -19,6 +21,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
@@ -31,6 +34,7 @@ import androidx.navigation3.runtime.NavKey
 import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.ui.NavDisplay
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassBackground
+import com.sasch.cameragps.sharednew.ui.components.glass.glassContentSource
 import com.sasch.cameragps.sharednew.ui.logs.SharedLogViewerScreen
 import com.sasch.cameragps.sharednew.ui.theme.CameraGpsTheme
 import com.sasch.cameragps.sharednew.whatsnew.rememberWhatsNewState
@@ -68,9 +72,9 @@ class MainActivity : AppCompatActivity() {
             setContent {
                 CameraGpsTheme {
                     val photoTransferAddress = rememberSaveable { mutableStateOf<String?>(null) }
-                    // Photo transfer owns its local sources. The app-wide source must also
-                    // detach so Haze never records the grid through an ancestor.
-                    GlassBackground(contentIsBackdropSource = photoTransferAddress.value == null) {
+                    // Routes opt into the shared content source. The photo grid and camera body
+                    // sit outside every content source while keeping this backdrop and overlay host.
+                    GlassBackground(contentIsBackdropSource = false) {
                         AppContent(photoTransferAddress)
                     }
                 }
@@ -204,7 +208,7 @@ class MainActivity : AppCompatActivity() {
             ) { destination ->
                 when (destination) {
                     AppDestination.Welcome -> {
-                        NavEntry(AppDestination.Welcome) {
+                        glassNavEntry(AppDestination.Welcome) {
                             WelcomeScreen(
                                 onGetStarted = {
                                     PreferencesManager.setFirstLaunchCompleted(context)
@@ -216,7 +220,7 @@ class MainActivity : AppCompatActivity() {
                     }
 
                     AppDestination.Settings -> {
-                        NavEntry(AppDestination.Settings) {
+                        glassNavEntry(AppDestination.Settings) {
                             SettingsScreen(
                                 whatsNew = whatsNew,
                                 onBackClick = {
@@ -235,7 +239,7 @@ class MainActivity : AppCompatActivity() {
                     }
 
                     AppDestination.Help -> {
-                        NavEntry(AppDestination.Help) {
+                        glassNavEntry(AppDestination.Help) {
                             HelpScreen(
                                 onBackClick = {
                                     popBackStackIfPossible()
@@ -248,7 +252,7 @@ class MainActivity : AppCompatActivity() {
                     }
 
                     is AppDestination.Troubleshooting -> {
-                        NavEntry(destination) {
+                        glassNavEntry(destination) {
                             TroubleshootingScreen(
                                 onBackClick = {
                                     popBackStackIfPossible()
@@ -259,12 +263,12 @@ class MainActivity : AppCompatActivity() {
                     }
 
                     AppDestination.BackgroundConditions -> {
-                    NavEntry(AppDestination.BackgroundConditions) {
-                        BackgroundConditionsScreen(onBackClick = { popBackStackIfPossible() })
+                        glassNavEntry(AppDestination.BackgroundConditions) {
+                            BackgroundConditionsScreen(onBackClick = { popBackStackIfPossible() })
+                        }
                     }
-                }
 
-                AppDestination.Devices -> {
+                    AppDestination.Devices -> {
                         devicesNavEntry(photoTransferAddress) { address, route ->
                             EnhancedLocationPermissionBox {
                                 CameraDeviceManager(
@@ -283,7 +287,7 @@ class MainActivity : AppCompatActivity() {
                     }
 
                     AppDestination.Logs -> {
-                        NavEntry(AppDestination.Logs) {
+                        glassNavEntry(AppDestination.Logs) {
                             val logFormatter =
                                 remember(logRepository) { AndroidLogFormatter(logRepository) }
                             val context = LocalContext.current
@@ -308,7 +312,7 @@ class MainActivity : AppCompatActivity() {
                     }
 
                     else -> {
-                        NavEntry(destination) {
+                        glassNavEntry(destination) {
                             // Unknown destination fallback
                         }
                     }
@@ -317,6 +321,9 @@ class MainActivity : AppCompatActivity() {
         }
     }
 }
+
+private fun glassNavEntry(key: NavKey, content: @Composable () -> Unit): NavEntry<NavKey> =
+    NavEntry(key) { Box(Modifier.fillMaxSize().glassContentSource()) { content() } }
 
 /** Navigation 3 retains this entry until the back stack changes. Observe the route in its content. */
 internal fun devicesNavEntry(

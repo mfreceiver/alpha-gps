@@ -1,18 +1,20 @@
 package com.sasch.cameragps.sharednew.ui.device
 
 import com.sasch.cameragps.sharednew.bluetooth.BleSessionPhase
+import com.sasch.cameragps.sharednew.bluetooth.location.PhoneLocationFix
+import com.sasch.cameragps.sharednew.bluetooth.status.CameraLiveStatus
+import com.sasch.cameragps.sharednew.bluetooth.status.GpsWriteStats
 import com.sasch.cameragps.sharednew.bluetooth.session.CameraSession
 import com.sasch.cameragps.sharednew.bluetooth.session.CameraSettingState
 import com.sasch.cameragps.sharednew.bluetooth.status.SignalLevel
 import com.sasch.cameragps.sharednew.ui.components.glass.StatusTone
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 
 /** Device status card, coloured metrics and the Ⓘ dialog rows (batch A 0.2.1, batch Q). */
 class DeviceIndicatorsTest {
     private val connected = DeviceConnectionStatus.Connected
-    private val connecting = DeviceConnectionStatus.Connecting
-    private val disconnected = DeviceConnectionStatus.Disconnected
 
     private val onSupported = CameraSettingState(supported = true, enabled = true)
     private val offSupported = CameraSettingState(supported = true, enabled = false)
@@ -21,30 +23,24 @@ class DeviceIndicatorsTest {
         CameraSession("AA:BB", phase = phase, autoTimeCorrection = time, autoAreaAdjustment = time)
 
     @Test
-    fun connectedCardShowsAStatusIconNotADisconnectAction() {
-        assertEquals(
-            ConnectionCardTrailing.ConnectedIndicator,
-            connectionCardTrailing(connected, PendingConnection.None),
-        )
-        // The two necessary actions stay in the same slot.
-        assertEquals(
-            ConnectionCardTrailing.CancelConnecting,
-            connectionCardTrailing(connecting, PendingConnection.None),
-        )
-        assertEquals(
-            ConnectionCardTrailing.CancelConnecting,
-            connectionCardTrailing(disconnected, PendingConnection.Connecting),
-        )
-        assertEquals(ConnectionCardTrailing.Connect, connectionCardTrailing(disconnected, PendingConnection.None))
-        assertEquals(ConnectionCardTrailing.Busy, connectionCardTrailing(connected, PendingConnection.Disconnecting))
-    }
+    fun stripOnlyShowsPhoneAccuracyAndCurrentCountsOnAReadyLink() {
+        val now = 1_000_000L
+        val linked = session(BleSessionPhase.Transmitting).copy(locationDisabledByCamera = true)
+        val lastWrite = now - 8 * 60_000
+        val live = CameraLiveStatus(linked.identifier, linked.phase, gps = GpsWriteStats(13, 12, 0, lastWrite))
+        val fix = PhoneLocationFix(4.0, now)
+        val active = devicePagePresentation(linked, PendingConnection.None, live, fix, now)
+        assertEquals(4.0, active.phoneAccuracyMeters)
+        assertEquals(12, active.writesThisLink)
 
-    @Test
-    fun everyCardStateMapsToExactlyOneTrailingSlot() {
-        val all = DeviceConnectionStatus.entries.flatMap { s ->
-            PendingConnection.entries.map { p -> connectionCardTrailing(s, p) }
-        }.toSet()
-        assertEquals(ConnectionCardTrailing.entries.toSet(), all)
+        val disconnected = devicePagePresentation(null, PendingConnection.None, live, fix, now)
+        assertEquals(RelativeAge.Minutes(8), disconnected.lastConfirmedWrite)
+        assertNull(disconnected.writesThisLink)
+
+        val unknown = devicePagePresentation(linked, PendingConnection.None, null, PhoneLocationFix(4.0, 0), now)
+        assertNull(unknown.phoneAccuracyMeters)
+        assertNull(unknown.writesThisLink)
+        assertEquals(RelativeAge.Never, unknown.lastConfirmedWrite)
     }
 
     @Test

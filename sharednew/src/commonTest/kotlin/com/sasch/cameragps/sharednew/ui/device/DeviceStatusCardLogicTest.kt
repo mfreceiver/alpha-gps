@@ -1,15 +1,22 @@
 package com.sasch.cameragps.sharednew.ui.device
 
 import com.sasch.cameragps.sharednew.bluetooth.BleFailure
+import com.sasch.cameragps.sharednew.bluetooth.BleSessionPhase
+import com.sasch.cameragps.sharednew.bluetooth.location.PhoneLocationFix
+import com.sasch.cameragps.sharednew.bluetooth.session.CameraSession
+import com.sasch.cameragps.sharednew.bluetooth.status.CameraLiveStatus
+import com.sasch.cameragps.sharednew.bluetooth.status.TimeSyncStatus
 import com.sasch.cameragps.sharednew.bluetooth.BleFailureReason
 import com.sasch.cameragps.sharednew.bluetooth.status.GpsWriteStats
 import com.sasch.cameragps.sharednew.bluetooth.status.TimeSyncOutcome
 import com.sasch.cameragps.sharednew.ui.help.GuideTopic
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 import kotlin.test.assertNull
 
-/** Batch Q: the phone location signal cell and the status card's warning-only subtitle. */
+/** Device-page result sentence and concurrent GPS, clock and signal conditions. */
 class DeviceStatusCardLogicTest {
     private val now = 1_000_000_000L
 
@@ -42,61 +49,91 @@ class DeviceStatusCardLogicTest {
         assertEquals(LocationSignalLevel.Medium, locationSignalLevel(20.0, now + 1_000, now))
     }
 
+    private val linked = CameraSession("AA:BB", BleSessionPhase.Transmitting)
+    private val current = CameraLiveStatus(linked.identifier, linked.phase)
+
+    private fun presentation(
+        session: CameraSession? = linked,
+        live: CameraLiveStatus? = current,
+        fix: PhoneLocationFix? = null,
+        pending: PendingConnection = PendingConnection.None,
+        remoteRecovery: Boolean = false,
+    ) = devicePagePresentation(session, pending, live, fix, now, remoteRecovery = remoteRecovery)
+
     @Test
-    fun aHealthyConnectedLinkHasNoSubtitle() {
-        TimeSyncOutcome.entries
-            .filter { it != TimeSyncOutcome.Failed && it != TimeSyncOutcome.Rejected }
-            .forEach { outcome ->
-                assertEquals(
-                    StatusCardAlert.None,
-                    statusCardAlert(ConnectionHeadline.Connected, false, GpsWriteStats(writtenCount = 3, lastWriteAtMillis = now), outcome),
-                    "$outcome",
-                )
-            }
-        assertEquals(StatusCardAlert.None, statusCardAlert(ConnectionHeadline.Connected, false, null, null))
+    fun onlyAConfirmedWriteInThisLinkBecomesTheCurrentResult() {
+        val retained = current.copy(gps = GpsWriteStats(queuedCount = 1, lastWriteAtMillis = now - 1_000))
+        val firstWritePending = presentation(live = retained, fix = PhoneLocationFix(4.0, now - 1_000))
+        assertEquals(GpsReceipt.WaitingForCamera, firstWritePending.receipt)
+        assertEquals(RelativeAge.JustNow, firstWritePending.lastConfirmedWrite)
+        assertEquals(GpsReceipt.WaitingForPhone, presentation(live = retained).receipt)
+        assertEquals(
+            GpsReceipt.WaitingForPhone,
+            presentation(live = retained, fix = PhoneLocationFix(4.0, now - LOCATION_FIX_MAX_AGE_MILLIS - 1)).receipt,
+        )
+        assertEquals(GpsReceipt.Unknown, presentation(live = null).receipt)
+        assertEquals(GpsReceipt.Unknown, presentation(live = retained.copy(phase = BleSessionPhase.Connecting)).receipt)
+
+        val acknowledged = current.copy(gps = GpsWriteStats(writtenCount = 1, lastWriteAtMillis = now - 59_999))
+        assertEquals(GpsReceipt.Written(RelativeAge.JustNow), presentation(live = acknowledged).receipt)
+        val minute = acknowledged.copy(gps = acknowledged.gps.copy(lastWriteAtMillis = now - 60_000))
+        assertEquals(GpsReceipt.Written(RelativeAge.Minutes(1)), presentation(live = minute).receipt)
     }
 
     @Test
-    fun onlyAConnectedLinkShowsAnAlert() {
-        listOf(ConnectionHeadline.Connecting, ConnectionHeadline.Disconnecting, ConnectionHeadline.Disconnected).forEach {
-            assertEquals(StatusCardAlert.None, statusCardAlert(it, true, null, TimeSyncOutcome.Failed), "$it")
+    fun timeSyncShowsResultsAndDistinguishesUnconfirmedFromApplied() {
+        val expected = mapOf(
+            TimeSyncOutcome.Applied to TimeSyncInfoKind.Applied,
+            TimeSyncOutcome.Unconfirmed to TimeSyncInfoKind.Unconfirmed,
+            TimeSyncOutcome.Rejected to TimeSyncInfoKind.Rejected,
+            TimeSyncOutcome.Failed to TimeSyncInfoKind.Failed,
+        )
+        TimeSyncOutcome.entries.forEach { outcome ->
+            val withTime = current.copy(timeSync = TimeSyncStatus(outcome, now - 65_000))
+            val model = presentation(live = withTime)
+            assertEquals(expected[outcome], model.timeSync?.kind, "$outcome")
+            if (outcome in expected) assertEquals(RelativeAge.Minutes(1), model.timeSync?.age)
+            assertNull(presentation(session = linked.copy(phase = BleSessionPhase.SyncingTime), live = withTime).timeSync)
         }
     }
 
     @Test
-    fun timeSyncProblemsAreReported() {
-        assertEquals(
-            StatusCardAlert.TimeSyncFailed,
-            statusCardAlert(ConnectionHeadline.Connected, false, null, TimeSyncOutcome.Failed),
-        )
-        assertEquals(
-            StatusCardAlert.TimeSyncRejected,
-            statusCardAlert(ConnectionHeadline.Connected, false, null, TimeSyncOutcome.Rejected),
-        )
-    }
-
-    @Test
-    fun aWriteFailureCountsOnlyUntilTheNextSuccessfulWrite() {
+    fun failedWriteStaysVisibleUntilAConfirmedWriteSupersedesIt() {
         val failing = GpsWriteStats(writtenCount = 2, failedCount = 1, lastWriteAtMillis = now - 10, lastFailureAtMillis = now)
-        assertEquals(StatusCardAlert.LocationWriteFailing, statusCardAlert(ConnectionHeadline.Connected, false, failing, null))
-        val neverWritten = GpsWriteStats(failedCount = 1, lastFailureAtMillis = now)
-        assertEquals(StatusCardAlert.LocationWriteFailing, statusCardAlert(ConnectionHeadline.Connected, false, neverWritten, null))
+        val model = presentation(live = current.copy(gps = failing))
+        assertEquals(DevicePageState.LocationWriteFailure, model.state)
+        assertEquals(RelativeAge.JustNow, model.lastConfirmedWrite)
+        assertTrue(presentation(live = current.copy(gps = failing.copy(writtenCount = 0, lastWriteAtMillis = null))).writeFailed)
         val recovered = failing.copy(writtenCount = 3, lastWriteAtMillis = now + 10)
-        assertEquals(StatusCardAlert.None, statusCardAlert(ConnectionHeadline.Connected, false, recovered, null))
+        assertFalse(presentation(live = current.copy(gps = recovered)).writeFailed)
     }
 
     @Test
-    fun alertsArePrioritised() {
-        val failing = GpsWriteStats(failedCount = 1, lastFailureAtMillis = now)
-        // Camera-side location off (transfer paused) beats a write error, which beats time sync.
-        assertEquals(
-            StatusCardAlert.LocationDisabledByCamera,
-            statusCardAlert(ConnectionHeadline.Connected, true, failing, TimeSyncOutcome.Failed),
+    fun pauseKeepsClockRejectionAndWeakSignalVisible() {
+        val paused = linked.copy(locationDisabledByCamera = true)
+        val problems = current.copy(
+            gps = GpsWriteStats(failedCount = 1, lastFailureAtMillis = now),
+            timeSync = TimeSyncStatus(TimeSyncOutcome.Rejected, now),
+            rssiDbm = -86,
+            rssiAtMillis = now,
         )
+        val model = presentation(session = paused, live = problems)
+        assertEquals(DevicePageState.LocationPaused, model.state)
+        assertEquals(DeviceRecoveryAction.Troubleshoot(GuideTopic.LocationLink), model.recovery)
+        assertTrue(model.writeFailed)
+        assertEquals(TimeSyncInfoKind.Rejected, model.timeSync?.kind)
+        assertTrue(model.weakSignal)
         assertEquals(
-            StatusCardAlert.LocationWriteFailing,
-            statusCardAlert(ConnectionHeadline.Connected, false, failing, TimeSyncOutcome.Failed),
+            DeviceRecoveryAction.Troubleshoot(GuideTopic.Remote),
+            presentation(session = paused, remoteRecovery = true).recovery,
         )
+
+        val handshaking = presentation(session = paused.copy(phase = BleSessionPhase.EnablingGps), live = problems)
+        assertEquals(DevicePageState.Connecting, handshaking.state)
+        assertNull(handshaking.timeSync)
+        assertFalse(handshaking.weakSignal)
+        assertFalse(handshaking.writeFailed)
+        assertEquals(DevicePageState.Disconnecting, presentation(session = paused, pending = PendingConnection.Disconnecting).state)
     }
 
     @Test
@@ -132,64 +169,30 @@ class DeviceStatusCardLogicTest {
     }
 
     @Test
-    fun weakSignalAlertYieldsToEveryOtherAlertAndNeedsAConnectedLink() {
-        assertEquals(
-            StatusCardAlert.WeakSignal,
-            statusCardAlert(ConnectionHeadline.Connected, false, null, null, weakSignal = true),
-        )
-        assertEquals(
-            StatusCardAlert.TimeSyncFailed,
-            statusCardAlert(ConnectionHeadline.Connected, false, null, TimeSyncOutcome.Failed, weakSignal = true),
-        )
-        assertEquals(
-            StatusCardAlert.LocationDisabledByCamera,
-            statusCardAlert(ConnectionHeadline.Connected, true, null, null, weakSignal = true),
-        )
-        assertEquals(
-            StatusCardAlert.None,
-            statusCardAlert(ConnectionHeadline.Disconnected, false, null, null, weakSignal = true),
-        )
+    fun onlyFreshWeakSignalChangesTheStateWhileKeepingTheGpsReceipt() {
+        val weak = current.copy(rssiDbm = -86, rssiAtMillis = now, gps = GpsWriteStats(writtenCount = 1, lastWriteAtMillis = now))
+        val fresh = presentation(live = weak)
+        assertEquals(DevicePageState.WeakSignal, fresh.state)
+        assertEquals(GpsReceipt.Written(RelativeAge.JustNow), fresh.receipt)
+        assertNull(fresh.recovery)
+        val stale = presentation(live = weak.copy(rssiAtMillis = now - RSSI_STALE_AFTER_MILLIS - 1))
+        assertEquals(DevicePageState.Connected, stale.state)
+        assertFalse(stale.weakSignal)
+        assertTrue(stale.signalStale)
     }
 
     @Test
-    fun bleFailureReasonsMapToDifferentiatedAlertsAndRepairGuideTopic() {
-        val expected = mapOf(
-            BleFailureReason.BondLost to StatusCardAlert.BleBondLost,
-            BleFailureReason.AuthenticationFailed to StatusCardAlert.BleAuthenticationFailed,
-            BleFailureReason.Timeout to StatusCardAlert.BleTimeout,
-            BleFailureReason.OutOfRange to StatusCardAlert.BleOutOfRange,
-            BleFailureReason.BluetoothOff to StatusCardAlert.BleBluetoothOff,
-            BleFailureReason.PermissionMissing to StatusCardAlert.BlePermissionMissing,
-            BleFailureReason.GattFailure to StatusCardAlert.BleGattFailed,
-            BleFailureReason.Unknown to StatusCardAlert.BleUnknown,
-        )
-        expected.forEach { (reason, alert) ->
-            assertEquals(
-                alert,
-                statusCardAlert(
-                    ConnectionHeadline.Disconnected,
-                    false,
-                    null,
-                    null,
-                    bleFailure = BleFailure(reason),
-                ),
-            )
+    fun retainedBleFailureReportsItsReasonOnlyWhileDisconnected() {
+        for (reason in BleFailureReason.entries) {
+            val withFailure = current.copy(lastFailure = BleFailure(reason))
+            val model = presentation(session = null, live = withFailure)
+            assertEquals(DevicePageState.LinkFailure, model.state)
+            assertEquals(reason, model.linkFailure)
+            assertNull(presentation(session = linked.copy(phase = BleSessionPhase.Connecting), live = withFailure).linkFailure)
+            val action = if (reason == BleFailureReason.AuthenticationFailed) {
+                DeviceRecoveryAction.Troubleshoot(GuideTopic.Repair)
+            } else DeviceRecoveryAction.Connect
+            assertEquals(action, model.recovery)
         }
-        assertEquals(GuideTopic.Repair, statusCardAlertTopic(StatusCardAlert.BleBondLost))
-        assertEquals(GuideTopic.Repair, statusCardAlertTopic(StatusCardAlert.BleAuthenticationFailed))
-        assertNull(statusCardAlertTopic(StatusCardAlert.BleTimeout))
-        assertNull(statusCardAlertTopic(StatusCardAlert.BleOutOfRange))
-        assertNull(statusCardAlertTopic(StatusCardAlert.BleGattFailed))
-        // Connecting or connected headlines do not surface a stale disconnect failure.
-        assertEquals(
-            StatusCardAlert.None,
-            statusCardAlert(
-                ConnectionHeadline.Connecting,
-                false,
-                null,
-                null,
-                bleFailure = BleFailure(BleFailureReason.Timeout),
-            ),
-        )
     }
 }

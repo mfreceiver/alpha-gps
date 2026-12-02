@@ -1,0 +1,272 @@
+package com.sasch.cameragps.sharednew.ui.device
+
+import android.graphics.Bitmap
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.unit.Density
+import cameragps.sharednew.generated.resources.Res
+import cameragps.sharednew.generated.resources.arrow_back_24px
+import cameragps.sharednew.generated.resources.info_24px
+import com.sasch.cameragps.sharednew.bluetooth.BleFailure
+import com.sasch.cameragps.sharednew.bluetooth.BleFailureReason
+import com.sasch.cameragps.sharednew.bluetooth.BleSessionPhase
+import com.sasch.cameragps.sharednew.bluetooth.location.PhoneLocationFix
+import com.sasch.cameragps.sharednew.bluetooth.session.CameraSession
+import com.sasch.cameragps.sharednew.bluetooth.status.CameraLiveStatus
+import com.sasch.cameragps.sharednew.bluetooth.status.GpsWriteStats
+import com.sasch.cameragps.sharednew.bluetooth.status.TimeSyncOutcome
+import com.sasch.cameragps.sharednew.bluetooth.status.TimeSyncStatus
+import com.sasch.cameragps.sharednew.ui.components.glass.GlassBackground
+import com.sasch.cameragps.sharednew.ui.components.glass.GlassIconButton
+import com.sasch.cameragps.sharednew.ui.components.glass.GlassScrollingScaffold
+import com.sasch.cameragps.sharednew.ui.components.glass.GlassTopBar
+import com.sasch.cameragps.sharednew.ui.theme.CameraGpsTheme
+import java.io.File
+import org.jetbrains.compose.resources.painterResource
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "en-w390dp-h844dp-port-mdpi")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class DeviceHeroComposeTest {
+    @get:Rule
+    val compose = createComposeRule()
+
+    private val now = 1_000_000L
+    private val session = CameraSession("AA:BB", BleSessionPhase.Transmitting)
+    private val live = CameraLiveStatus(
+        session.identifier,
+        session.phase,
+        timeSync = TimeSyncStatus(TimeSyncOutcome.Applied, now - 60_000),
+        gps = GpsWriteStats(writtenCount = 12, lastWriteAtMillis = now - 2_000),
+        rssiDbm = -73,
+        rssiAtMillis = now,
+    )
+    private var page by mutableStateOf(presentation())
+    private var dark by mutableStateOf(false)
+    private var photoEntry by mutableStateOf(PhotoTransferEntry.Idle)
+
+    private fun presentation(
+        camera: CameraSession? = session,
+        status: CameraLiveStatus = live,
+        bond: DeviceBondSnapshot? = null,
+    ) = devicePagePresentation(camera, PendingConnection.None, status, PhoneLocationFix(4.0, now), now, bond)
+
+    private fun render(scale: Float = 1f) {
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = scale)) {
+                CameraGpsTheme(darkTheme = dark) {
+                    GlassBackground(contentIsBackdropSource = false, modifier = Modifier.testTag("device_page")) {
+                        val scroll = rememberScrollState()
+                        GlassScrollingScaffold(
+                            contentIsBackdropSource = false,
+                            topBar = {
+                                GlassTopBar(
+                                    title = "Studio Alpha",
+                                    navigationIcon = {
+                                        GlassIconButton(painterResource(Res.drawable.arrow_back_24px), "Back", {})
+                                    },
+                                    actions = {
+                                        GlassIconButton(painterResource(Res.drawable.info_24px), "Camera info", {})
+                                    },
+                                )
+                            },
+                        ) { padding ->
+                            Box(Modifier.fillMaxSize()) {
+                                DeviceHeroLayout(
+                                    padding, scroll,
+                                    status = { DeviceResultCard(page) },
+                                    camera = { CameraBody(page.state) },
+                                    indicators = { DeviceIndicatorStrip(page, now) {} },
+                                    entries = {
+                                        DeviceTaskEntries(photoEntry, page.connected, false, page.photoRole, {}, {})
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun assertEntriesPinned() {
+        val root = compose.onNodeWithTag("device_page").fetchSemanticsNode().boundsInRoot
+        val photo = compose.onNodeWithText("Photo transfer").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val remote = compose.onNodeWithText("Remote shooting").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertTrue(photo.bottom < remote.top)
+        // The text node centers inside the 52dp capsule. Include its lower padding and any inset.
+        assertTrue("Remote shooting should be near the bottom: $remote in $root", root.bottom - remote.bottom < 65f)
+    }
+
+    @Test
+    fun portraitShowsFullCameraAndKeepsBothTasksAtTheBottom() {
+        render()
+        compose.onNodeWithText("Bluetooth connected · GPS written just now").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Phone location accuracy: ±4 m").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Confirmed writes this link: 12").assertIsDisplayed()
+        val camera = compose.onNodeWithTag("camera_body").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val header = compose.onNodeWithText("Bluetooth connected · GPS written just now").fetchSemanticsNode().boundsInRoot
+        val indicators = compose.onNodeWithContentDescription("Phone location accuracy: ±4 m").fetchSemanticsNode().boundsInRoot
+        assertTrue(header.bottom < camera.top && camera.bottom < indicators.top)
+        assertEntriesPinned()
+        compose.onAllNodesWithText("Browse and download photos from the camera").assertCountEquals(0)
+    }
+
+    @Test
+    @Config(qualifiers = "en-w360dp-h720dp-port-mdpi")
+    fun largeFontKeepsBothTasksAtTheBottomAndDropsTheCameraForConcurrentProblems() {
+        page = presentation(
+            camera = session.copy(locationDisabledByCamera = true),
+            status = live.copy(
+                timeSync = TimeSyncStatus(TimeSyncOutcome.Rejected, now),
+                rssiDbm = -90,
+                gps = live.gps.copy(failedCount = 1, lastFailureAtMillis = now),
+            ),
+        )
+        render(scale = 2f)
+        assertEntriesPinned()
+        compose.onNodeWithTag("camera_body").assertDoesNotExist()
+        compose.onNodeWithText("The camera rejected the time correction").assertExists()
+        compose.onNodeWithText("Weak Bluetooth signal. Move closer to the camera.").assertExists()
+        export("portrait-large-text")
+        compose.onNodeWithText("Fix steps").performScrollTo().assertIsDisplayed()
+        assertEntriesPinned()
+    }
+
+    @Test
+    @Config(qualifiers = "en-w844dp-h390dp-land-mdpi")
+    fun landscapeKeepsTheCameraOnTheLeftAndTasksInTheRightColumn() {
+        render()
+        val camera = compose.onNodeWithTag("camera_body").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val status = compose.onNodeWithText("Bluetooth connected · GPS written just now").assertIsDisplayed()
+        val photo = compose.onNodeWithText("Photo transfer").assertIsDisplayed()
+        assertTrue(camera.right < status.fetchSemanticsNode().boundsInRoot.left)
+        assertTrue(camera.right < photo.fetchSemanticsNode().boundsInRoot.left)
+        assertEntriesPinned()
+        export("landscape")
+        if (exportEnabled) {
+            compose.runOnIdle { dark = true }
+            export("landscape-dark")
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "en-w780dp-h760dp-port-mdpi")
+    fun nearSquareCapsTheContentWidth() {
+        render()
+        val root = compose.onNodeWithTag("device_page").fetchSemanticsNode().boundsInRoot
+        val photo = compose.onNodeWithText("Photo transfer").fetchSemanticsNode().boundsInRoot
+        assertTrue(photo.width <= 560f && photo.left > root.left)
+        compose.onNodeWithTag("camera_body").assertIsDisplayed()
+        assertEntriesPinned()
+        export("near-square")
+        if (exportEnabled) {
+            compose.runOnIdle { dark = true }
+            export("near-square-dark")
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "en-w390dp-h180dp-land-mdpi")
+    fun aVeryShortWindowDropsTheCameraAndScrollsToTheLastTask() {
+        page = presentation(camera = null, bond = DeviceBondSnapshot.Unbonded)
+        photoEntry = PhotoTransferEntry.NeedsConnect
+        render(scale = 2f)
+        compose.onNodeWithTag("camera_body").assertDoesNotExist()
+        compose.onNodeWithText("Remote shooting").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "zh-rCN-w390dp-h844dp-port-mdpi")
+    fun chinesePortraitUsesTheLocalizedConfirmedResultAndTaskLabels() {
+        render()
+        compose.onNodeWithText("蓝牙已连接 · 刚刚写入定位").assertIsDisplayed()
+        compose.onNodeWithText("照片传输").assertIsDisplayed()
+        compose.onNodeWithText("遥控拍摄").assertIsDisplayed()
+        export("portrait-connected-zh")
+    }
+
+    @Test
+    fun aReadyLinkHidesThePreviousGateFailure() {
+        page = presentation(camera = null)
+        photoEntry = PhotoTransferEntry.Failed
+        render()
+        compose.onNodeWithText("Bluetooth could not connect").assertIsDisplayed()
+        compose.runOnIdle { page = presentation() }
+        compose.onAllNodesWithText("Bluetooth could not connect").assertCountEquals(0)
+        assertEntriesPinned()
+    }
+
+    @Test
+    fun sevenStatesShowTheirResultAndRecovery() {
+        render()
+        val cases = listOf(
+            Triple(presentation(), "Bluetooth connected · GPS written just now", null),
+            Triple(presentation(camera = session.copy(phase = BleSessionPhase.EnablingGps)), "Connecting Bluetooth…", "Cancel"),
+            Triple(presentation(camera = null, status = live.copy(gps = live.gps.copy(lastWriteAtMillis = now - 480_000))),
+                "Bluetooth not connected", "Connect"),
+            Triple(presentation(camera = null, status = live.copy(lastFailure = BleFailure(BleFailureReason.BluetoothOff))),
+                "Phone Bluetooth is off", "Connect"),
+            Triple(presentation(camera = session.copy(locationDisabledByCamera = true)),
+                "Location transfer paused · Bluetooth still connected", "Fix steps"),
+            Triple(presentation(status = live.copy(rssiDbm = -90)), "Weak Bluetooth signal. Move closer to the camera.", null),
+            Triple(presentation(camera = null, bond = DeviceBondSnapshot.Unbonded), "Bluetooth pairing required", "Connect"),
+        )
+        cases.forEach { (model, result, recovery) ->
+            compose.runOnIdle {
+                page = model
+                photoEntry = if (model.state == DevicePageState.Disconnected) PhotoTransferEntry.NeedsConnect
+                else PhotoTransferEntry.Idle
+            }
+            compose.onNodeWithText(result).assertIsDisplayed()
+            recovery?.let { compose.onNodeWithText(it).assertIsDisplayed() }
+            compose.onNodeWithTag("camera_body").assertIsDisplayed()
+            if (model.state == DevicePageState.Disconnected) {
+                compose.onNodeWithContentDescription("Previous confirmed write: 8 min ago").assertIsDisplayed()
+            }
+            if (exportEnabled) {
+                for (darkTheme in listOf(false, true)) {
+                    compose.runOnIdle { dark = darkTheme }
+                    export("portrait-${model.state.name.lowercase()}-${if (darkTheme) "dark" else "light"}")
+                }
+                compose.runOnIdle { dark = false }
+            }
+        }
+    }
+
+    private val exportEnabled = System.getenv("ALPHAGPS_HERO_SCREENSHOTS") == "1"
+
+    private fun export(name: String) {
+        if (!exportEnabled) return
+        val bitmap = compose.onNodeWithTag("device_page").captureToImage().asAndroidBitmap()
+        val target = File("/tmp/opencode/ui-track", "$name.png")
+        target.parentFile?.mkdirs()
+        target.outputStream().use { assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+    }
+}
