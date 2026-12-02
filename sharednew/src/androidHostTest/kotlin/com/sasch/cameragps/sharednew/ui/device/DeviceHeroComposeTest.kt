@@ -563,6 +563,52 @@ class DeviceHeroComposeTest {
     }
 
     @Test
+    @Config(qualifiers = "zh-rCN-w390dp-h844dp-port-mdpi")
+    fun chineseConnectingKeepsCancelInTheCardWithoutAnEmptyStrip() {
+        page = presentation(
+            camera = session.copy(phase = BleSessionPhase.EnablingGps),
+            status = live.copy(gps = live.gps.copy(lastWriteAtMillis = null)),
+        )
+        render()
+        val card = layoutBounds(compose.onNodeWithTag("device_status_card").fetchSemanticsNode())
+        val heading = layoutBounds(compose.onNodeWithText("正在连接蓝牙…").assertIsDisplayed().fetchSemanticsNode())
+        val cancel = compose.onNodeWithText("取消").assertIsDisplayed()
+        val cancelBounds = layoutBounds(cancel.fetchSemanticsNode())
+        assertTrue("取消应在结果句右端: $cancelBounds vs $heading", cancelBounds.left >= heading.right)
+        assertTrue("取消应在状态卡内: $cancelBounds vs $card",
+            cancelBounds.right <= card.right && cancelBounds.bottom <= card.bottom)
+        compose.onNodeWithTag("device_indicator_strip").assertDoesNotExist()
+        cancel.performClick()
+        assertEquals(listOf(DeviceRecoveryAction.Cancel), recoveryClicks)
+        export("zh-connecting-card-action")
+    }
+
+    @Test
+    @Config(qualifiers = "zh-rCN-w390dp-h844dp-port-mdpi")
+    fun chineseDisconnectedKeepsConnectLevelWithTheResultLine() {
+        page = presentation(camera = null, status = live.copy(gps = live.gps.copy(lastWriteAtMillis = null)))
+        render()
+        val card = layoutBounds(compose.onNodeWithTag("device_status_card").fetchSemanticsNode())
+        val heading = layoutBounds(compose.onNodeWithText("蓝牙未连接").assertIsDisplayed().fetchSemanticsNode())
+        assertTrue("单行结果句应与图标槽齐平: $heading vs $card", abs(heading.center.y - card.center.y) < 3f)
+        assertTrue("单行卡片应保持紧凑: $card", card.height <= 70f)
+        compose.onNodeWithText("连接").assertIsDisplayed()
+        compose.onNodeWithTag("device_indicator_strip").assertDoesNotExist()
+    }
+
+    @Test
+    @Config(qualifiers = "zh-rCN-w390dp-h844dp-port-mdpi")
+    fun chineseLargeTextMovesTheCardActionUnderTheResultLine() {
+        page = presentation(camera = session.copy(phase = BleSessionPhase.EnablingGps))
+        render(scale = 2f)
+        val card = layoutBounds(compose.onNodeWithTag("device_status_card").fetchSemanticsNode())
+        val heading = layoutBounds(compose.onNodeWithText("正在连接蓝牙…").fetchSemanticsNode())
+        val cancel = layoutBounds(compose.onNodeWithText("取消").fetchSemanticsNode())
+        assertTrue("取消应移到结果句下方: $cancel vs $heading", cancel.top >= heading.bottom)
+        assertTrue("取消应贴近卡片右缘: $cancel vs $card", card.right - cancel.right < 40f)
+    }
+
+    @Test
     fun aSingleResultLineIsLevelWithTheIconSlot() {
         page = presentation(camera = null, status = live.copy(gps = live.gps.copy(lastWriteAtMillis = null)))
         render()
