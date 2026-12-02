@@ -422,6 +422,39 @@ class WifiPhotoViewerModelTest {
     }
 
     @Test
+    fun jpgOnlyGridAndViewerAgreeWhenRawOrHeifHasNoJpg() {
+        val policy = WifiFormatPolicy.JpegOnly
+        for (original in listOf(raw, heif)) {
+            val capture = WifiCameraCapture("original", listOf(original))
+            val size = captureDownloadSize(capture, policy)
+            val download = viewerDownloadState(capture, policy, emptySet(), idle, false)
+            assertEquals(WifiSkipReason.NoJpeg, size.reason)
+            assertEquals(original.size, size.bytes)
+            assertEquals(ViewerDownloadPhase.NoJpeg, download.phase)
+            assertTrue(download.enabled)
+            assertEquals(listOf(WifiPhotoDownload(original.handle)), download.downloads)
+        }
+
+        val mixed = WifiCameraCapture("mixed", listOf(raw.copy(downloadable = false), heif))
+        val mixedDownload = viewerDownloadState(mixed, policy, emptySet(), idle, false)
+        assertEquals(WifiSkipReason.NoJpeg, captureDownloadSize(mixed, policy).reason)
+        assertEquals(ViewerDownloadPhase.NoJpeg, mixedDownload.phase)
+        assertTrue(mixedDownload.enabled)
+        assertEquals(listOf(WifiPhotoDownload(heif.handle)), mixedDownload.downloads)
+
+        val overLimit = WifiCameraCapture("over_limit", listOf(
+            raw.copy(downloadable = false),
+            heif.copy(downloadable = false),
+        ))
+        val size = captureDownloadSize(overLimit, policy)
+        val download = viewerDownloadState(overLimit, policy, emptySet(), idle, false)
+        assertEquals(ViewerDownloadPhase.TooLarge, download.phase)
+        assertFalse(download.enabled)
+        assertEquals(WifiSkipReason.TooLarge, size.reason)
+        assertEquals(0L, size.bytes)
+    }
+
+    @Test
     fun tooLargeIsDisabledWithItsReason() {
         val huge = WifiCameraCapture("x", listOf(jpg.copy(downloadable = false)))
         val state = viewerDownloadState(huge, WifiFormatPolicy.JpegOnly, emptySet(), idle, false)

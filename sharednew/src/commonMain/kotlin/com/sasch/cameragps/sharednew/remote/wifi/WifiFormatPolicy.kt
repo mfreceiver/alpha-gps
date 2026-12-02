@@ -195,7 +195,8 @@ internal fun planDownloads(
  *   or RAW-only policy over a JPG/HEIF-only capture: the size of the original files is still shown with
  *   the reason, so the UI can mark it ("only RAW" / "only JPG") — the user-confirmed exception of
  *   showing a size that will not download.
- * - [WifiSkipReason.TooLarge] — every candidate file is over the download limit: nothing is shown.
+ * - [WifiSkipReason.TooLarge] — no candidate file can be fetched due to the limit. With no JPG
+ *   under JPG-only, this includes the viewer's manual original download.
  * - [WifiSkipReason.AlreadySaved] — every candidate file was saved earlier in this catalog
  *   generation: the tile shows its saved state instead of a size.
  */
@@ -214,9 +215,14 @@ internal fun captureDownloadSize(
             // already saved every original file by hand (the viewer's "Download RAW"): then it is
             // saved, exactly like the viewer's button says.
             planDownloads(listOf(capture), WifiFormatPolicy.Original, saved).let { originals ->
-                if (originals.files.isEmpty() && originals.mainSkipReason == WifiSkipReason.AlreadySaved)
-                    CaptureDownloadSize(0, WifiSkipReason.AlreadySaved)
-                else CaptureDownloadSize(capture.files.sumOf { it.size }, plan.mainSkipReason)
+                when {
+                    originals.files.isEmpty() && originals.mainSkipReason == WifiSkipReason.AlreadySaved ->
+                        CaptureDownloadSize(0, WifiSkipReason.AlreadySaved)
+                    plan.mainSkipReason == WifiSkipReason.NoJpeg && originals.files.isEmpty() &&
+                            originals.mainSkipReason == WifiSkipReason.TooLarge ->
+                        CaptureDownloadSize(0, WifiSkipReason.TooLarge)
+                    else -> CaptureDownloadSize(capture.files.sumOf { it.size }, plan.mainSkipReason)
+                }
             }
         WifiSkipReason.TooLarge -> CaptureDownloadSize(0, WifiSkipReason.TooLarge)
         WifiSkipReason.AlreadySaved -> CaptureDownloadSize(0, WifiSkipReason.AlreadySaved)

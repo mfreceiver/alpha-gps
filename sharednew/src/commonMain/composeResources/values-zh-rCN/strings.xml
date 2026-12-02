@@ -574,7 +574,7 @@
     <string name="a1_address_hide">隐藏</string>
     <string name="a1_address_hidden">已隐藏</string>
     <string name="b1_tile_size">%1$s MB</string>
-    <string name="b1_tile_size_not_downloaded">%1$s MB，不包含在仅 JPG 下载中</string>
+    <string name="b1_tile_size_not_downloaded">原件共 %1$s MB。此照片没有 JPG，仅 JPG 下载会跳过。</string>
     <string name="b1_details_title">照片详情</string>
     <string name="b1_details_open">查看照片详情</string>
     <string name="b1_details_close">关闭照片详情</string>
