@@ -87,12 +87,14 @@ internal class ConnectionReplayRig(private val test: TestScope) {
             dao.setDeviceEnabled(deviceId, enabled)
         }
     }
+    private val transport = ReplayGattTransport(scope)
     private val requests = DeviceConnectionRequests(
         auditedDao, { associations.toMap() },
         { if (it in denied) PairingBondState.PermissionMissing else PairingBondState.Bonded },
         { true },
+        linkEpoch = transport::linkEpoch,
+        linkUp = transport::isConnected,
     )
-    private val transport = ReplayGattTransport(scope)
     private val location = ReplayLocation()
     private val summaries = mutableListOf<String>()
     private val orchestrator = CameraSessionOrchestrator(

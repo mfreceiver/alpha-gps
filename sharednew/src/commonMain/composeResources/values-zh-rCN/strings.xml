@@ -274,6 +274,7 @@
     <string name="whats_new_090_link_timeout">蓝牙连接过程中相机若不再应答，现在会明确报错并结束，不再一直停在“正在连接”。</string>
     <string name="whats_new_0100_receipts">连接过程更清楚：失败时立即说明原因，连点两次“连接”也只发起一次连接。</string>
     <string name="whats_new_0100_request_owner">相机重新配对或更换关联后，旧的连接结果不会再影响新的连接。</string>
+    <string name="whats_new_0100_camera_left">连接过程中相机掉线，会立即提示，不再一直显示“正在连接”。</string>
     <string name="whats_new_0100_jpg_only">仅下载 JPG 时，没有 JPG 的照片在网格和预览里显示一致的大小提示。</string>
     <string name="whats_new_170_wifi_remote">新增实验性 Wi-Fi 照片功能，支持浏览和下载图像。目前仅在索尼 α6700 上验证过。\n\n打开方式：在设备列表中点击你的相机，然后点击“Wi-Fi 照片传输”。</string>
     <string name="whats_new_162_time">在相机的详细信息中查看并切换自动时间校正。该设置决定相机是否使用手机调整其日期和时间。</string>

@@ -342,4 +342,60 @@ class GattConnectionRegistryTest {
         assertTrue(registry.pause("BB"))
         assertTrue(registry.entry("BB")!!.disconnectedReported)
     }
+
+    @Test
+    fun `a non-manual disconnect advances the epoch once before parked retirement`() {
+        val registry = GattConnectionRegistry<FakeGatt>()
+        val gatt = FakeGatt(1)
+        assertTrue(registry.register("AA", gatt))
+        assertTrue(registry.activate(gatt, "AA") {})
+        assertEquals(0L, registry.linkEpoch("AA"))
+
+        val emittedEpochs = mutableListOf<Long>()
+        registry.disconnectLink(gatt, "AA") {
+            assertFalse(registry.isActive("AA"))
+            emittedEpochs += registry.linkEpoch("AA")
+        }
+        assertTrue(registry.retireParkedHandle("AA", { assertSame(gatt, it) }) {
+            emittedEpochs += registry.linkEpoch("AA")
+        })
+        registry.disconnectLink(gatt, "AA") { error("Retired callback emitted a disconnect") }
+
+        assertEquals(listOf(1L), emittedEpochs)
+        assertEquals(1L, registry.linkEpoch("AA"))
+        assertEquals(0L, registry.linkEpoch("BB"))
+    }
+
+    @Test
+    fun `manual disconnect and pause leave the epoch unchanged`() {
+        val registry = GattConnectionRegistry<FakeGatt>()
+        val gatt = FakeGatt(1)
+        assertTrue(registry.register("AA", gatt))
+        assertTrue(registry.activate(gatt, "AA") {})
+        assertSame(gatt, registry.retire("AA")?.gatt)
+        registry.disconnectLink(gatt, "AA") { error("Manual close callback emitted a second disconnect") }
+        assertEquals(0L, registry.linkEpoch("AA"))
+
+        val paused = FakeGatt(2)
+        assertTrue(registry.register("AA", paused))
+        assertTrue(registry.activate(paused, "AA") {})
+        assertTrue(registry.pause("AA"))
+        assertTrue(registry.retireParkedHandle("AA", {}) { error("Pause already reported the disconnect") })
+        assertEquals(0L, registry.linkEpoch("AA"))
+    }
+
+    @Test
+    fun `retiring a pending handle advances the epoch when it reports its first disconnect`() {
+        val registry = GattConnectionRegistry<FakeGatt>()
+        val gatt = FakeGatt(1)
+        assertTrue(registry.register("AA", gatt))
+        assertEquals(0L, registry.linkEpoch("AA"))
+
+        val emittedEpochs = mutableListOf<Long>()
+        assertTrue(registry.retireParkedHandle("AA", { assertSame(gatt, it) }) {
+            emittedEpochs += registry.linkEpoch("AA")
+        })
+        assertFalse(registry.retireParkedHandle("AA", {}) { error("Handle is already gone") })
+        assertEquals(listOf(1L), emittedEpochs)
+    }
 }

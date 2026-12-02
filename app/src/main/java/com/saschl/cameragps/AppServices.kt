@@ -59,6 +59,8 @@ class AppServices(context: Context) {
             },
             bondState = { readBondState(appContext, it) },
             appEnabled = { PreferencesManager.isAppEnabled(appContext) },
+            linkEpoch = { transport.linkEpoch(it) },
+            linkUp = { transport.isConnected(it) },
         )
     }
 

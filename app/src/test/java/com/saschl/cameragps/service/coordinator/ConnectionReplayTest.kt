@@ -14,7 +14,6 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
-import org.junit.Ignore
 import org.junit.Test
 import kotlin.random.Random
 
@@ -66,9 +65,8 @@ class ConnectionReplayTest {
         replay("ownership and release schedule", events, Checks.Coverage)
     }
 
-    @Ignore("Retiring an already-disconnected GATT leaves a newer receipt observer waiting while another camera keeps the service alive")
     @Test
-    fun retiringAParkedHandleSettlesTheReceiptThatJoinedAfterLinkLoss() {
+    fun linkLossSettlesTheReceiptBeforeWatchingAParkedHandle() {
         // Related generated failure: seed 4031, length 48. This schedule also exposes the stuck page receipt.
         replay(
             "parked-handle receipt after link loss",

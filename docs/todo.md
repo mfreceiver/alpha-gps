@@ -12,7 +12,7 @@
 
 ## P2
 
-### 61. 连接链路：连接尝试在观察者安装前错过断链终态
-- 做什么：修复「Connect 命令还在服务队列里等待（例如 Room 读挂起）时相机掉线，等命令执行并安装 watcher 时 `DeviceDisconnected` 已经过去，回执永不结算、页面停在“正在连接”」的竞态。先定语义：手动 Connect 在相机消失后应**继续等待**（autoConnect，等相机回来）还是**以失败/取消收尾**；两种选择对「相机没开时点连接」「30 秒照片闸」「presence 恢复」的影响不同，选定后再引入「尝试窗口 / 链路代次」：投递时记录代次，安装 watcher 时若代次已前进且未就绪则立即结算，同时保证该等待的继续等待。
-- 验收：取消 `ConnectionReplayTest.retiringAParkedHandleSettlesTheReceiptThatJoinedAfterLinkLoss` 的 `@Ignore` 后通过；种子 `0–199` × 长度 `48/96` 全绿；`ALPHAGPS_REPLAY_EVENTS='Appear:B Connect:A PauseServiceRead:A Tick:B Connect:A Disappear:A'` 通过；后台与退出语义、30 秒照片闸、持久化断开意图、Wi-Fi 管线不变。
-- 依据：`app/src/test/java/com/saschl/cameragps/service/coordinator/ConnectionReplayTest.kt:71`、`ConnectionReplayRig.kt:460`（`unfinished-receipt`）；`app/src/main/java/com/saschl/cameragps/service/coordinator/DeviceConnectionRequests.kt`（`watchDeviceConnection` / `serviceConnect`）、`app/src/main/java/com/saschl/cameragps/service/transport/AndroidBleTransport.kt`（句柄回收）。
+### 62. 连接链路：停放句柄因离场被回收时，未结算该地址的后台连接等待
+- 做什么：修复「相机断链已上报后，后台请求（Resume / Presence / Boot）在原停放句柄上新建等待；随后相机被判离场，停放句柄被回收——断链已上报，不再发 `Disconnected`，这个等待永不结算」。残留的等待留在 `DeviceConnectionRequests.running` 里，之后页面点「连接」会并入它且不再向服务发命令，页面一直转圈，相机回来也不会重连，直到取消。方向：回收停放句柄成功时，按地址把该等待及其并入者结算为 `Cancelled`（与已安装观察者收到 `DeviceDisconnected` 的结果一致）；不改回收条件，不断开其它句柄。
+- 验收：`ALPHAGPS_REPLAY_EVENTS='PauseServiceRead:A ReplaceStart:B Appear:A ReplaceStart:B Disappear:B'` 通过并固化为显式事件回归用例；单元测试覆盖「后台等待被结算且观察者释放」「并入它的页面回执得到 `Cancelled`，再次点连接会打开新句柄」「句柄未被回收时不结算」；默认种子、`ALPHAGPS_REPLAY_SEEDS=0..999 ALPHAGPS_REPLAY_LENGTHS=48`、`ALPHAGPS_REPLAY_SEEDS=0..199 ALPHAGPS_REPLAY_LENGTHS=96` 全绿；后台与退出语义、30 秒照片闸、持久化断开意图、Wi-Fi 管线不变。
+- 依据：`app/src/test/java/com/saschl/cameragps/service/coordinator/ConnectionReplayRig.kt:480`（`unreleased-observer-or-command`）；`app/src/main/java/com/saschl/cameragps/service/coordinator/ServicePresenceCoordinator.kt`（`retireParkedHandle`）、`DeviceConnectionRequests.kt`（`serviceConnect` / `joinConnection` / `finish`）、`app/src/main/java/com/saschl/cameragps/service/transport/GattConnectionRegistry.kt`（`retireParkedHandle` 只在首次上报时发事件）。

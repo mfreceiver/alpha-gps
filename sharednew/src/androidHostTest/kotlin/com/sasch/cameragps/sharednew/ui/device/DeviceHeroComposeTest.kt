@@ -301,7 +301,7 @@ class DeviceHeroComposeTest {
     }
 
     @Test
-    fun sameFrameConnectionFailureRendersBothFailureMessages() {
+    fun outOfRangePhotoReceiptRendersBothFailureMessagesInTheSameFrame() {
         val terminal = CompletableDeferred<DeviceConnectionOutcome>()
         val controls = PageControls()
         val model = connectionModel(PageActions(terminal), controls)
@@ -316,10 +316,30 @@ class DeviceHeroComposeTest {
         compose.runOnIdle {
             controls.sessions.value = mapOf(session.identifier to session.copy(phase = BleSessionPhase.Connecting))
             controls.sessions.value = mapOf(session.identifier to session.copy(phase = BleSessionPhase.Error))
-            terminal.complete(DeviceConnectionOutcome.Failed(BleFailureReason.Timeout))
+            terminal.complete(DeviceConnectionOutcome.Failed(BleFailureReason.OutOfRange))
         }
         compose.onNodeWithText("Bluetooth could not connect").assertIsDisplayed()
-        compose.onNodeWithText("Bluetooth connection timed out").assertIsDisplayed()
+        compose.onNodeWithText("Camera is out of range").assertIsDisplayed()
+    }
+
+    @Test
+    fun outOfRangeManualConnectReceiptRendersFailureAndConnectAction() {
+        val terminal = CompletableDeferred<DeviceConnectionOutcome>()
+        val model = connectionModel(PageActions(terminal))
+        compose.setContent {
+            CameraGpsTheme {
+                GlassBackground(contentIsBackdropSource = false) {
+                    DeviceDetailContent(model, session.identifier)
+                }
+            }
+        }
+        compose.onNodeWithText("Connect").performClick()
+        compose.onNodeWithText("Connecting Bluetooth…").assertIsDisplayed()
+        compose.runOnIdle {
+            terminal.complete(DeviceConnectionOutcome.Failed(BleFailureReason.OutOfRange))
+        }
+        compose.onNodeWithText("Camera is out of range").assertIsDisplayed()
+        compose.onNodeWithText("Connect").assertIsDisplayed()
     }
 
     private fun connectionModel(actions: PageActions, controls: PageControls = PageControls()) =

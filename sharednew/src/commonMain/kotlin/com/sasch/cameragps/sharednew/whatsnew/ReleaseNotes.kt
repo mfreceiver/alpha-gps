@@ -1,6 +1,7 @@
 package com.sasch.cameragps.sharednew.whatsnew
 
 import cameragps.sharednew.generated.resources.Res
+import cameragps.sharednew.generated.resources.whats_new_0100_camera_left
 import cameragps.sharednew.generated.resources.whats_new_0100_jpg_only
 import cameragps.sharednew.generated.resources.whats_new_0100_receipts
 import cameragps.sharednew.generated.resources.whats_new_0100_request_owner
@@ -23,6 +24,7 @@ object ReleaseNotesCatalog {
                 version = "0.10.0",
                 highlights = buildList {
                     add(Res.string.whats_new_0100_receipts)
+                    add(Res.string.whats_new_0100_camera_left)
                     add(Res.string.whats_new_0100_request_owner)
                     add(Res.string.whats_new_0100_jpg_only)
                 },

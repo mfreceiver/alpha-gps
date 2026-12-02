@@ -169,6 +169,8 @@ class AndroidBleTransport(
     /** `true` if a GATT handle exists for this device (connected or waiting for autoConnect). */
     fun hasConnection(mac: String): Boolean = registry.has(mac.uppercase())
 
+    internal fun linkEpoch(mac: String): Long = registry.linkEpoch(mac.uppercase())
+
     @RequiresPermission(android.Manifest.permission.BLUETOOTH_CONNECT)
     fun disconnectAll() {
         registry.retireAll().forEach { closeGatt(it.gatt) }
@@ -228,12 +230,9 @@ class AndroidBleTransport(
     @RequiresPermission(android.Manifest.permission.BLUETOOTH_CONNECT)
     fun retireParkedHandle(mac: String): Boolean {
         val address = mac.uppercase()
-        val entry = registry.retireIfParked(address) ?: return false
-        closeGatt(entry.gatt)
-        if (!entry.disconnectedReported) {
+        return registry.retireParkedHandle(address, ::closeGatt) {
             eventChannel.trySend(BleTransportEvent.Disconnected(address, statusCode = null, isManual = false))
         }
-        return true
     }
 
     /**
@@ -263,7 +262,7 @@ class AndroidBleTransport(
     // ---------------------------------------------------------------------------
 
     override fun isConnected(identifier: String): Boolean =
-        registry.entry(identifier.uppercase())?.isActive == true
+        registry.isActive(identifier.uppercase())
 
     override fun currentMtu(identifier: String): Int? = registry.entry(identifier.uppercase())?.mtu
 
@@ -415,18 +414,13 @@ class AndroidBleTransport(
             }
 
             if (newState == BluetoothProfile.STATE_DISCONNECTED || status != BluetoothGatt.GATT_SUCCESS) {
-                val retired = registry.update(gatt, address) {
-                    val retired = if (it.hasUnansweredSetup) registry.retire(address) else null
-                    it.isActive = false
-                    it.mtu = 23
-                    it.disconnectedReported = true
+                val retired = registry.disconnectLink(gatt, address) {
                     if (status == 19 || status == 8 || status == 0) {
                         Timber.i("Device disconnected in callback with status: $status")
                     } else {
                         Timber.e("An error happened: $status")
                     }
                     eventChannel.trySend(BleTransportEvent.Disconnected(address, status))
-                    retired
                 }
                 retired?.let { closeGatt(it.gatt) }
                 return

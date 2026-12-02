@@ -390,10 +390,17 @@ v0.6.5 之后的复盘（v0.9.0 期间的一次架构审阅，文件按约定交
 | 回执 | `sharednew/.../ui/device/DeviceConnectionReceipt.kt`、`DeviceConnectionRequests.deliver/serviceConnect` | 回执区分新建 / 加入 / 被拒（带原因）与唯一终态；页面不再用 `attemptSeen` 或 8 s/6 s 兜底猜阶段；`abandon()` 只取消本次等待。照片入口的 30 秒闸与文案不变，就绪事件按请求 id 消费一次、离页作废、旋转保留。 |
 | 回放 | `app/src/test/java/com/saschl/cameragps/service/coordinator/ConnectionReplayTest.kt` | 固定种子 × 长度的跨层序列检查 ATT 串行、过期请求零副作用、每轮一次终态、资源释放、回执与导航归属；失败时输出最短事件子串与复现命令。 |
 
-已知缺陷（`docs/todo.md` #61）：Connect 命令在服务队列里等待时相机掉线，watcher 可能晚于
-`DeviceDisconnected` 安装而永不结算，页面停在「正在连接」。回放夹具中已留跳过的回归用例
-`ConnectionReplayTest.retiringAParkedHandleSettlesTheReceiptThatJoinedAfterLinkLoss` 作为裁决器；
-修复前需要先定「相机消失后继续等还是收尾」的语义，再引入尝试窗口或链路代次。
+链路代次（v0.10.0，原 `docs/todo.md` #61）：`GattConnectionRegistry` 按地址累计非手动断链次数
+（`linkEpoch`），句柄回收后仍保留。页面投递 Connect / Photo 时记下当时的代次；服务执行该请求、
+安装观察者之前若代次已前进且链路仍未恢复，立即以 `Failed(OutOfRange)` 结算——断链事件可能早已过去。
+投递前就已掉线的相机照旧等待 autoConnect；检查前已重连的交给观察者；没有页面投递的后台请求不受影响；
+已安装的观察者收到普通断链仍结算 `Cancelled`。结算只结束这一次等待，不停泊句柄，也不断开蓝牙。
+
+已知缺陷（`docs/todo.md` #62）：断链已上报后，后台请求会在原停放句柄上再建一个等待；相机随后被判离场、
+句柄被回收时（断链已上报，不再发 `Disconnected`），这个等待无人结算。残留的等待留在 `running` 里，
+之后页面点「连接」会并入它而不再向服务发命令，页面一直转圈，直到取消。
+复现：`ALPHAGPS_REPLAY_EVENTS='PauseServiceRead:A ReplaceStart:B Appear:A ReplaceStart:B Disappear:B'`
+（不变量 `unreleased-observer-or-command`）。
 
 ## 通常需用户确认的取舍与本版默认值
 
