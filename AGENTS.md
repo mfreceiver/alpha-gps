@@ -55,7 +55,7 @@
 - 导航统一走 app 层 `AlphaNavDisplay`（推进 280 ms、弹出 200 ms，受限路由瞬时；转场期间锁背景相位，离场页拒绝触摸 / 焦点 / 读屏）。带 `titleSceneKey` 且两端都登记了同名标题时，该边瞬时换页，由标题飞行承担过渡。返回所有权：模态叠层 → 页内处理器 → 子栈 → 根栈 → 根页明确退出。
 - **跨页 / 外壳移动只走场景层**：同名标题或等圆角外壳要「飞」时用 `SceneTransition`（导航回调前 `captureTitle` / `captureShell`，返回 `returning = true`；两端 `sceneTitleEndpoint` / `sceneShellEndpoint`），页面里不得直接用 `SharedTransitionLayout` / `sharedElement` / `animateBounds` / `LookaheadScope`；拿不到两端就就地呈现，不为动画滚动寻找原项。
 - **顶栏**：页面用 `GlassTopBar`（经 `GlassPageScaffold` / `SharedSettingsScreen` / `DeviceDetailTopBar` / `SharedDevicesScreen`），滚动后是居中的标题岛 + 独立的圆形返回 / 动作按钮；有滚动源的页面传 `listState` / `scrollState` 或 `collapsedState`，不得自绘整宽玻璃条。
-- 页内叠层的进退场、延迟卸载与逐层还焦由 `GlassOverlayHost` 负责（`beginClose` / `finishClose`）：关闭时业务内容当帧移除，空壳与遮罩退场；不透明高面板用 `GlassBottomSheet(opaque = true, anchor)`。
+- 页内叠层的进退场、延迟卸载与逐层还焦由 `GlassOverlayHost` 负责（`beginClose` / `finishClose`）：关闭时业务内容当帧移除，空壳与遮罩退场；不透明高面板用 `GlassBottomSheet(opaque = true, anchor)`。带文字的面板（提示条）用 `exitWithContent` 随内容一起退场，不得把显示中的文字抽成空外框。
 - 动态背景：一个窗口一个 `BackdropClock`；运行 = 前台 ∧ 有焦点 ∧ 用户开关 ∧ 非省电 ∧ 未移除动画 ∧ 非常驻页 ∧ 未锁 ∧ 帧率上限 > 0，默认最高 20 fps（低内存 12）；照片、取景、快门、日志、帮助正文、排障正文、隐私进入即停（`BackdropPause(reason)`）；性能不足 20 → 12 → 0，120 s 冷却后试播，降级与恢复写运行日志（`AlphaBackdrop`）；绘制与 `backdropColorAt(..., phase)` 共用相位几何，任意相位每点 < 1.5:1、峰值 > 1.1:1（`PaletteContrastTest`）。
 
 ## 语言资源纪律

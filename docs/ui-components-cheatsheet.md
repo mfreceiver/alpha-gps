@@ -165,10 +165,15 @@ val snackbar = rememberGlassSnackbarHostState()
 GlassBackground {
     …页面…
     GlassSnackbarHost(snackbar)          // 放在 GlassBackground 内任意位置；底部叠层，live region
+    GlassSnackbarHost(snackbar, above = buttonsTop, gap = 24.dp)  // 条底钉在某个元素顶边上方 gap（窗口坐标）
+    GlassSnackbarHost(snackbar, bottomPadding = 120.dp)           // 或按固定高度抬升
 }
 snackbar.show(message, actionLabel = null, onAction = null, duration = GlassSnackbarDuration.Short)
 // Short 3 s（带操作 5 s）/ Long 6 s / Indefinite；同文案排队去重；snackbar.dismiss(data) / clear()
+snackbar.replace(message, actionLabel = null, onAction = null, duration = GlassSnackbarDuration.Short)
+// 立即顶替当前消息（原位换字），等待中的保持顺序
 ```
+文字随外框一起离场：换提示时旧消息带字淡出，关闭时整条带字淡下，不出现空外框（v0.14.2）。
 
 ### 状态（N10、N11、N15–N17）
 ```kotlin
