@@ -141,7 +141,9 @@ fun HelpScreen(
                 BackdropPause("help")
                 HelpFaqScreen(
                     onBackClick = { navigateBack() },
-                    onAboutClick = { backStack.add(HelpDestination.About) },
+                    onAboutClick = {
+                        if (backStack.last() != HelpDestination.About) backStack.add(HelpDestination.About)
+                    },
                     onTroubleshootingClick = onTroubleshootingClick,
                     troubleshootingSceneKey = troubleshootingSceneKey,
                     aboutSceneKey = HelpDestination.About,
@@ -152,9 +154,15 @@ fun HelpScreen(
                 AboutScreen(
                     onBackClick = { navigateBack() },
                     sceneKey = HelpDestination.About,
-                    onOpenGplText = { backStack.add(HelpDestination.GplText) },
-                    onOpenLicenses = { backStack.add(HelpDestination.Licenses) },
-                    onOpenPrivacy = { backStack.add(HelpDestination.Privacy) },
+                    onOpenGplText = {
+                        if (backStack.last() != HelpDestination.GplText) backStack.add(HelpDestination.GplText)
+                    },
+                    onOpenLicenses = {
+                        if (backStack.last() != HelpDestination.Licenses) backStack.add(HelpDestination.Licenses)
+                    },
+                    onOpenPrivacy = {
+                        if (backStack.last() != HelpDestination.Privacy) backStack.add(HelpDestination.Privacy)
+                    },
                 )
             }
 
@@ -162,7 +170,11 @@ fun HelpScreen(
                 BackdropPause("help")
                 LicensesScreen(
                     onBackClick = { navigateBack() },
-                    onOpenLicense = { id -> backStack.add(HelpDestination.LicenseText(id)) },
+                    onOpenLicense = { id ->
+                        if (backStack.last() != HelpDestination.LicenseText(id)) {
+                            backStack.add(HelpDestination.LicenseText(id))
+                        }
+                    },
                 )
             }
 
