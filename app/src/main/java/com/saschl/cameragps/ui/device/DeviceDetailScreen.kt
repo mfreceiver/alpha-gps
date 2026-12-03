@@ -36,6 +36,7 @@ import androidx.navigationevent.compose.rememberNavigationEventState
 import com.sasch.cameragps.sharednew.bluetooth.coordinator.GpsRecoveryBaseline
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassScrollingScaffold
 import com.sasch.cameragps.sharednew.ui.components.glass.LocalGlassOverlayHost
+import com.sasch.cameragps.sharednew.ui.components.glass.LocalGlassNavigationTarget
 import com.sasch.cameragps.sharednew.ui.components.glass.isScrolledUnderTopBar
 import com.sasch.cameragps.sharednew.ui.components.motion.HostedPageEnter
 import com.sasch.cameragps.sharednew.ui.components.motion.LocalSceneTransitionHost
@@ -228,6 +229,9 @@ fun DeviceDetailScreen(
                         DeviceConnectionStatus.Connected
                     if (!ready) {
                         if (sceneHost?.pending?.value?.key == remoteHandoffKey) sceneHost.cancel()
+                        // The link may have dropped between the ready event and this tap: retire the
+                        // entry it left behind, or it would stay on "opening" forever.
+                        viewModel.abandonPhotoTransfer()
                         viewModel.requestPhotoTransfer(device.address, device.id, ToolPurpose.Remote)
                     } else {
                         openRemoteEntry()
@@ -253,6 +257,11 @@ fun DeviceDetailScreen(
             )
         }
     }
+
+    // Leaving the page for another root destination retires a waiting tool request at once: the
+    // slide takes 280 ms and a link that comes up inside it must not open the tool behind us.
+    val navigationTarget = LocalGlassNavigationTarget.current
+    LaunchedEffect(navigationTarget) { if (!navigationTarget) viewModel.abandonPhotoTransfer() }
 
     DeviceDialogs(
         route = dialogRoute,

@@ -281,9 +281,15 @@ internal fun DeviceTaskEntries(
         if (onRemoteControl != null) {
             val remoteHint = when {
                 disconnecting -> Res.string.m2_bt_disconnecting
+                // Once the link is up the entry hint is spent: a failure the user has since fixed
+                // must stop shouting, and the camera record hint still applies.
+                bluetoothReady -> if (remoteEntry == PhotoTransferEntry.NeedsConnect) {
+                    Res.string.m2_photo_transfer_connect_first
+                } else {
+                    null
+                }
                 remoteEntry == PhotoTransferEntry.Failed -> Res.string.m2_photo_transfer_bt_failed
                 remoteEntry == PhotoTransferEntry.NeedsConnect -> Res.string.m2_photo_transfer_connect_first
-                bluetoothReady -> null
                 else -> Res.string.m2_tool_hint_bt_first
             }
             Column(
@@ -297,7 +303,7 @@ internal fun DeviceTaskEntries(
                         style = AlphaType.Caption,
                         textAlign = TextAlign.Center,
                         // The disconnect is announced by the result card; the other hints are not.
-                        color = if (remoteEntry == PhotoTransferEntry.Failed) {
+                        color = if (remoteHint == Res.string.m2_photo_transfer_bt_failed) {
                             AlphaTheme.colors.danger
                         } else {
                             AlphaTheme.colors.textSecondary
