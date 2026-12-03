@@ -1,9 +1,9 @@
 package com.saschl.cameragps.ui.settings
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -60,12 +60,11 @@ internal fun EventSoundsSettingsCard() {
 
     val settled = rememberHostedPageSettled()
 
-    Column {
+    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Text(
             text = stringResource(Res.string.event_sounds_description),
             style = AlphaType.Body,
             color = AlphaTheme.colors.textSecondary,
-            modifier = Modifier.padding(bottom = 12.dp)
         )
 
         SettingsListGroup {
