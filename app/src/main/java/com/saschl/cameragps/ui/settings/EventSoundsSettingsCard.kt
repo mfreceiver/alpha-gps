@@ -22,8 +22,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.sasch.cameragps.sharednew.ui.components.motion.LocalSceneTransitionHost
+import com.sasch.cameragps.sharednew.ui.components.motion.SceneKind
 import cameragps.sharednew.generated.resources.Res
 import cameragps.sharednew.generated.resources.cancel_button
 import cameragps.sharednew.generated.resources.event_sounds_camera_connected
@@ -138,11 +141,23 @@ internal fun EventSoundsSettingsCard() {
             )
         }
 
+        // While the page title flies in from its row, the same words pass over this label.
+        val sceneKey = LocalSettingsSectionSceneKey.current
+        val sceneHost = LocalSceneTransitionHost.current
+
         Text(
             text = stringResource(Res.string.event_sounds_title),
             style = AlphaType.Label,
             color = AlphaTheme.colors.textSecondary,
-            modifier = Modifier.padding(top = 16.dp, bottom = 8.dp)
+            modifier = Modifier
+                .padding(top = 16.dp, bottom = 8.dp)
+                .drawWithContent {
+                    val flying = sceneKey != null && sceneHost?.let { host ->
+                        (host.active.value?.let { it.kind == SceneKind.Title && it.key == sceneKey } == true) ||
+                            (host.pending.value?.let { it.kind == SceneKind.Title && it.key == sceneKey } == true)
+                    } == true
+                    if (!flying) drawContent()
+                }
         )
 
         SettingsListGroup {

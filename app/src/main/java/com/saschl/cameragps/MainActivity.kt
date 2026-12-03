@@ -325,9 +325,7 @@ class MainActivity : AppCompatActivity() {
                     popBackStackIfPossible()
                 },
                 instantWhen = { from, to ->
-                    !from.allowsNavigationMotion() || !to.allowsNavigationMotion() ||
-                        (from == AppDestination.Settings && to == AppDestination.Help) ||
-                        (from == AppDestination.Help && to == AppDestination.Settings)
+                    !from.allowsNavigationMotion() || !to.allowsNavigationMotion()
                 },
                 titleSceneKey = ::appTitleSceneKey,
             ) { destination ->

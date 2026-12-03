@@ -70,6 +70,7 @@ import cameragps.sharednew.generated.resources.m9_help_about_entry_desc
 import com.sasch.cameragps.sharednew.ui.components.ScrollbarLazyColumn
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassCard
 import com.sasch.cameragps.sharednew.ui.components.glass.isScrolledUnderTopBar
+import com.sasch.cameragps.sharednew.ui.components.motion.LocalSceneTransitionHost
 import com.sasch.cameragps.sharednew.ui.components.page.GlassPageScaffold
 import com.sasch.cameragps.sharednew.ui.components.motion.BackdropPause
 import com.sasch.cameragps.sharednew.ui.help.AlphaGpsLinks
@@ -83,6 +84,7 @@ import com.saschl.cameragps.ui.about.LicenseTextScreen
 import com.saschl.cameragps.ui.about.LicensesScreen
 import com.saschl.cameragps.ui.about.PrivacyScreen
 import com.saschl.cameragps.ui.nav.AlphaNavDisplay
+import com.saschl.cameragps.ui.nav.captureNavigationTitleOnBack
 import kotlinx.serialization.Serializable
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
@@ -107,7 +109,13 @@ fun HelpScreen(
     // Reading pages pause the backdrop; the short About page keeps it moving.
     val backStack = rememberNavBackStack(HelpDestination.Faq)
 
+    // Help <-> About share the row / page title, so the title itself moves between them.
+    val sceneHost = LocalSceneTransitionHost.current
+
     fun navigateBack() {
+        if (backStack.last() == HelpDestination.About) {
+            sceneHost?.captureNavigationTitleOnBack(HelpDestination.About)
+        }
         if (backStack.lastIndex > 0) {
             backStack.removeAt(backStack.lastIndex)
         } else {
@@ -117,7 +125,16 @@ fun HelpScreen(
 
     AlphaNavDisplay(
         backStack = backStack,
-        onBack = { navigateBack() }
+        onBack = { navigateBack() },
+        titleSceneKey = { from, to ->
+            if ((from == HelpDestination.Faq && to == HelpDestination.About) ||
+                (from == HelpDestination.About && to == HelpDestination.Faq)
+            ) {
+                HelpDestination.About
+            } else {
+                null
+            }
+        },
     ) { destination ->
         when (destination) {
             HelpDestination.Faq -> NavEntry(destination) {
@@ -127,12 +144,14 @@ fun HelpScreen(
                     onAboutClick = { backStack.add(HelpDestination.About) },
                     onTroubleshootingClick = onTroubleshootingClick,
                     troubleshootingSceneKey = troubleshootingSceneKey,
+                    aboutSceneKey = HelpDestination.About,
                 )
             }
 
             HelpDestination.About -> NavEntry(destination) {
                 AboutScreen(
                     onBackClick = { navigateBack() },
+                    sceneKey = HelpDestination.About,
                     onOpenGplText = { backStack.add(HelpDestination.GplText) },
                     onOpenLicenses = { backStack.add(HelpDestination.Licenses) },
                     onOpenPrivacy = { backStack.add(HelpDestination.Privacy) },
@@ -173,6 +192,7 @@ private fun HelpFaqScreen(
     onAboutClick: () -> Unit,
     onTroubleshootingClick: () -> Unit,
     troubleshootingSceneKey: Any?,
+    aboutSceneKey: Any?,
 ) {
     val faqItems = remember {
         listOf(
@@ -214,6 +234,8 @@ private fun HelpFaqScreen(
                     title = stringResource(Res.string.help_about_title),
                     description = stringResource(Res.string.m9_help_about_entry_desc),
                     onClick = onAboutClick,
+                    sceneKey = aboutSceneKey,
+                    sceneTitleMinTop = { listTop.floatValue + barHeight },
                 )
             }
             item {
