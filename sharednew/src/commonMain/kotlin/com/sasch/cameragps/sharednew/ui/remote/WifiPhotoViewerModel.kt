@@ -303,6 +303,9 @@ internal fun viewerActionSlotHeight(labelLineHeight: Dp): Dp = maxOf(48.dp, labe
 /** Test tag of the viewer's bottom action row. */
 internal const val VIEWER_ACTION_ROW_TAG = "viewerActionRow"
 
+/** Test tag of the portrait EXIF bar above the photo ([ViewerExifHud]). */
+internal const val VIEWER_EXIF_HUD_TAG = "viewerExifHud"
+
 /** What the viewer does with its transfer-result snackbar when the transfer status changes. */
 internal enum class ViewerNoticeAction { None, Show, Clear }
 

@@ -148,6 +148,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.focusable
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
@@ -598,10 +599,32 @@ private fun ViewerSemanticsGate(hidden: () -> Boolean, content: @Composable () -
     }
 }
 
+/** Cells of the portrait EXIF bar, in display order: the live view's exposure order. */
+internal enum class ViewerHudCell { Shutter, Aperture, Iso, FocalLength, Resolution }
+
 /**
- * A — tall portrait: top bar, photo with floating actions and info, then the filmstrip.
- * An upward swipe on the info strip or in the lower [DETAILS_SWIPE_ZONE_FRACTION] of the photo
- * viewport opens the details drawer; see [detailsSwipeUpToOpen].
+ * The four shooting parameters of the bar when the EXIF has them; until the extended read arrives
+ * (and when it fails) the pixel size, which is known as soon as the capture is listed, so the bar
+ * is on screen from the first frame and the photo below it never moves.
+ */
+internal fun viewerHudCells(details: ViewerDetails): List<Pair<ViewerHudCell, String>> {
+    val exif = details.exif.toMap()
+    fun cell(field: ViewerExifField, cell: ViewerHudCell) = exif[field]?.let { cell to it }
+    val cells = listOfNotNull(
+        cell(ViewerExifField.Shutter, ViewerHudCell.Shutter),
+        cell(ViewerExifField.Aperture, ViewerHudCell.Aperture),
+        cell(ViewerExifField.Iso, ViewerHudCell.Iso),
+        cell(ViewerExifField.FocalLength, ViewerHudCell.FocalLength),
+    )
+    return cells.ifEmpty { details.resolutionText?.let { listOf(ViewerHudCell.Resolution to it) } ?: emptyList() }
+}
+
+/**
+ * A — tall portrait: top bar, the EXIF bar, the photo in an area of its own, the info strip with the
+ * actions, then the filmstrip (design v3 page 20). The strip and the actions sit below the photo and
+ * keep their place whether or not the image has loaded (v0.15.0: they used to float over the photo
+ * and climb into it once a wide image was fitted). An upward swipe in the lower
+ * [DETAILS_SWIPE_ZONE_FRACTION] of the photo area opens the details drawer; see [detailsSwipeUpToOpen].
  */
 @Composable
 private fun PortraitViewer(
@@ -614,29 +637,54 @@ private fun PortraitViewer(
     viewerCompositionProbe("layout")
     Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
         ViewerTopBar(parts)
+        ViewerExifHud(parts, Modifier.padding(horizontal = 12.dp))
         val isZoomed = { zoomState.value.scale > 1f }
-        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+        Box(Modifier.weight(1f).fillMaxWidth()) {
             photo(Modifier.fillMaxSize().detailsSwipeUpToOpen(parts.onOpenDetails, isZoomed = isZoomed))
-            // The fitted image is vertically centred. Anchor the chrome to its lower edge so
-            // wide photos also supply pixels behind the capsule, above the black letterbox.
-            val image = parts.image
-            val fittedHeight = if (image == null) maxHeight
-            else minOf(maxHeight, maxWidth * (image.height.toFloat() / image.width))
-            Column(
-                Modifier.align(Alignment.BottomCenter)
-                    .padding(bottom = maxOf(8.dp, (maxHeight - fittedHeight) / 2))
-                    .padding(horizontal = 12.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                strip(
-                    Modifier.widthIn(max = PortraitStripMaxWidth).fillMaxWidth()
-                        .detailsSwipeUpToOpen(parts.onOpenDetails, fromAnywhere = true, isZoomed = isZoomed),
-                )
-                ViewerActionRow(parts, Modifier.fillMaxWidth())
-            }
+        }
+        Column(
+            Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            strip(
+                Modifier.widthIn(max = PortraitStripMaxWidth).fillMaxWidth()
+                    .detailsSwipeUpToOpen(parts.onOpenDetails, fromAnywhere = true, isZoomed = isZoomed),
+            )
+            ViewerActionRow(parts, Modifier.fillMaxWidth())
         }
         film(Modifier.fillMaxWidth().padding(top = 4.dp))
+    }
+}
+
+/**
+ * The portrait EXIF bar under the top bar: one viewer-glass capsule, a cell each for shutter,
+ * aperture, ISO and focal length in the style of the live view's read-only strip. Tapping it opens
+ * the details drawer, like the info strip. Absent only when there is nothing to show (no capture).
+ */
+@Composable
+private fun ViewerExifHud(parts: ViewerParts, modifier: Modifier = Modifier) {
+    val metadata by parts.metadata.collectAsState()
+    val capture = parts.capture ?: return
+    val details = remember(capture, metadata) { viewerDetails(capture, metadata) }
+    val cells = viewerHudCells(details)
+    if (cells.isEmpty()) return
+    GlassSurface(
+        modifier.heightIn(min = AlphaDimens.minTouchTarget).testTag(VIEWER_EXIF_HUD_TAG),
+        level = GlassLevel.Viewer, shape = AlphaShapes.capsule,
+        onClick = parts.onOpenDetails,
+        onClickLabel = parts.onOpenDetails?.let { stringResource(Res.string.b1_details_open) },
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp),
+    ) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            cells.forEach { (cell, value) ->
+                Text(
+                    value, color = AlphaTheme.colors.onPhoto, style = AlphaType.Caption,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
+                    modifier = Modifier.weight(1f).motionReplacement(cell),
+                )
+            }
+        }
     }
 }
 

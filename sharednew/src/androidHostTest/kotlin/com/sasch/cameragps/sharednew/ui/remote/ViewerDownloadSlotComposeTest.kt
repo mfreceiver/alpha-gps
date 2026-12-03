@@ -112,7 +112,7 @@ class ViewerDownloadSlotComposeTest {
     private fun parts(case: Case, image: ImageBitmap?) = ViewerParts(
         title = "A.JPG", capturedAt = null, position = "1 / 1", selectedCount = selectedCount,
         info = viewerInfoStrip(case.capture, case.policy),
-        capture = case.capture, image = image,
+        capture = case.capture, image = shownImage,
         metadata = MutableStateFlow<PhotoMetadataState>(PhotoMetadataState.Idle),
         download = viewerDownloadState(case.capture, case.policy, case.saved, case.transfer, case.browserLoading),
         transfer = case.transfer, selected = false, selectEnabled = true,
@@ -121,10 +121,12 @@ class ViewerDownloadSlotComposeTest {
     )
 
     private var current by mutableStateOf(cases.first())
+    private var shownImage by mutableStateOf<ImageBitmap?>(null)
 
     private fun show(windowClass: WindowClass, fontScale: Float, image: ImageBitmap? = null) {
         val photo: @Composable (Modifier) -> Unit = { modifier -> Box(modifier.fillMaxSize().testTag("photo-bounds")) }
         val slot: @Composable (Modifier) -> Unit = { modifier -> Box(modifier) }
+        shownImage = image
         compose.setContent {
             val density = LocalDensity.current
             CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale)) {
@@ -257,15 +259,19 @@ class ViewerDownloadSlotComposeTest {
     }
 
     @Test
-    fun portraitActionRowOverlapsTheFittedImageEvenWhenItIsLetterboxed() {
-        val image = ImageBitmap(600, 300)
-        show(WindowClass.Portrait, 1f, image)
-        val viewport = compose.onNodeWithTag("photo-bounds").fetchSemanticsNode().boundsInRoot
-        val fittedHeight = viewport.width * image.height / image.width
-        val fittedTop = viewport.center.y - fittedHeight / 2
-        val fittedBottom = viewport.center.y + fittedHeight / 2
-        assertTrue("Action row overlaps the actual fitted photo", rowBounds().top >= fittedTop)
-        assertTrue("Action row ends before the letterbox", rowBounds().bottom <= fittedBottom + 1f)
+    fun portraitChromeSitsBelowThePhotoAndStaysPutWhenTheImageArrives() {
+        current = cases.first()
+        show(WindowClass.Portrait, 1f)
+        val photo = compose.onNodeWithTag("photo-bounds").fetchSemanticsNode().boundsInRoot
+        val row = rowBounds()
+        assertTrue("Action row is below the photo area: $row vs $photo", row.top >= photo.bottom)
+        // A wide image letterboxes, a tall one fills: the chrome keeps its place either way (v0.15.0).
+        listOf(ImageBitmap(600, 300), ImageBitmap(300, 600)).forEach { image ->
+            compose.runOnIdle { shownImage = image }
+            compose.waitForIdle()
+            assertEquals(photo, compose.onNodeWithTag("photo-bounds").fetchSemanticsNode().boundsInRoot)
+            assertEquals(row, rowBounds())
+        }
     }
 
     @Test
