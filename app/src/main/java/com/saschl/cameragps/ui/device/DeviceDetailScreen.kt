@@ -81,6 +81,7 @@ fun DeviceDetailScreen(
     onPhotoTransferOpenChange: (Boolean) -> Unit,
     onOpenTroubleshooting: (GuideTopic?) -> Unit = {},
     onConnectRequested: ((address: String) -> Unit)? = null,
+    initialName: String? = null,
 ) {
     // R1/R2 remote shooting: in-page routes (the picker never connects by itself).
     var remoteRoute by rememberSaveable(device.address, device.id) { mutableStateOf(RemoteRoute.None.name) }
@@ -103,7 +104,10 @@ fun DeviceDetailScreen(
         viewModel.abandonPhotoTransfer()
         onClose()
     }
-    val resolvedName = viewModel.uiState.collectAsState().value.deviceName.ifEmpty { device.name }
+    // The list row already showed this name; until the record is read the page must not fall back
+    // to the Bluetooth name and then fly the custom name in a frame later.
+    val listedName = remember(device.address, device.id) { initialName ?: device.name }
+    val resolvedName = viewModel.uiState.collectAsState().value.deviceName.ifEmpty { listedName }
     val settled = rememberHostedPageSettled()
     // Keep the footer's viewport across a tool visit so a return can find the same visible button.
     val scroll = rememberScrollState()

@@ -622,6 +622,7 @@ fun CameraDeviceManager(
                                 onConnectRequested = connectGate?.let { gate ->
                                     { address -> gate.connectRequested(address) }
                                 },
+                                initialName = opened?.name,
                             )
                         }
                     }

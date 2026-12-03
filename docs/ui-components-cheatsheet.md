@@ -127,7 +127,10 @@ GlassTopBar(title, modifier = Modifier, subtitle: String? = null,
 二级页面（设置/帮助/关于/许可证/隐私/日志）直接用页面骨架 `GlassPageScaffold`（`ui/components/page/`）：`GlassBackground` + 带返回键的 `GlassTopBar` + `ScreenContent` 限宽。
 ```kotlin
 GlassPageScaffold(title, onBackClick, modifier = Modifier, actions = { … },
-                  scrolled = scrollState.isScrolledUnderTopBar, overlay = { /* 同宿主的 CapsuleDialog / Snackbar 等 */ }) { padding -> … }   // scrolled 默认 false
+                  scrolled = scrollState.isScrolledUnderTopBar,
+                  collapsedState = rememberTopBarCollapsed(listState),   // 或只给 scrolled；两者都可选
+                  titleModifier = Modifier,                              // 跨页标题端点挂这里（§8）
+                  overlay = { /* 同宿主的 CapsuleDialog / Snackbar 等 */ }) { padding -> … }
 ```
 
 ### 弹出菜单 / 气泡（N6）

@@ -379,6 +379,14 @@ class GlassTopBarIslandComposeTest {
     }
 
     @Test
+    fun scrollEdgeFollowsATwoRowIsland() {
+        render(title = "Background & running conditions", actionCount = 1, safeTop = 24.dp, fontScale = 2f)
+        settle()
+        val edge = compose.onNodeWithTag("top_bar_scroll_edge").fetchSemanticsNode().boundsInRoot
+        assertTrue("edge height ${edge.height}", edge.height > 84f)
+    }
+
+    @Test
     fun scrollEdgeCoversTheStatusBarAndTheWholeIslandBand() {
         render(initialOffset = 16, safeTop = 24.dp)
         settle()

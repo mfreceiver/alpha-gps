@@ -32,6 +32,8 @@ fun SharedDevicesScreen(
                     title = title,
                     actions = { topBarActions() },
                     collapsedState = listState?.let { rememberTopBarCollapsed(it) },
+                    // The list starts below the bar instead of scrolling under it.
+                    scrollEdge = false,
                 )
             }
         },

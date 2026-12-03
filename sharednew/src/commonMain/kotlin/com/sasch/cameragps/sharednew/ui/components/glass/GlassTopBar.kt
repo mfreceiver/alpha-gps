@@ -220,10 +220,14 @@ fun GlassTopBar(
         val islandStyle = AlphaType.Label.copy(textAlign = TextAlign.Center)
         val titleScale = with(density) { AlphaType.Label.fontSize.toPx() / AlphaType.Title.fontSize.toPx() }
 
+        // Two-row islands sit lower than the bar row; the veil follows them so the second row's
+        // title does not have crisper content beside it than the first.
+        val stackedBand = remember { mutableStateOf(0.dp) }
         // The scroll edge sits outside the bar's insets so the status bar stays covered too.
         if (scrollEdge) {
             val safeTop = windowInsets.getTop(density)
-            val edgeHeight = safeTop + with(density) { ScrollEdgeHeight.roundToPx() }
+            val extra = stackedBand.value
+            val edgeHeight = safeTop + with(density) { (ScrollEdgeHeight + extra).roundToPx() }
             if (edgeHeight > 0) {
                 Box(
                     Modifier.fillMaxWidth().height(with(density) { edgeHeight.toDp() }).testTag("top_bar_scroll_edge")
@@ -232,7 +236,7 @@ fun GlassTopBar(
                         val safeTop = windowInsets.getTop(this).toFloat()
                         val scale = this.density
                         fun fraction(dp: Float): Float =
-                            ((safeTop + dp * scale) / size.height).coerceIn(0f, 1f)
+                            ((safeTop + (dp + extra.value) * scale) / size.height).coerceIn(0f, 1f)
                         // Stops below the safe top: hold over the island, ease off under the buttons.
                         val stops = mutableListOf(0f to tint, fraction(ScrollEdgeHoldHeight.value) to tint)
                         val mid = fraction(ScrollEdgeMidHeight.value)
@@ -315,6 +319,10 @@ fun GlassTopBar(
             val islandTitleX = islandStart + (islandWidth - islandTitle.size.width) / 2
             val islandTitleY = islandY + (islandHeight - islandTitle.size.height) / 2
             val collapsedHeight = islandY + islandHeight + islandInset
+            val stackedBandNow = if (stacked) with(density) {
+                (collapsedHeight - barHeight).coerceAtLeast(0).toDp()
+            } else 0.dp
+            if (stackedBand.value != stackedBandNow) stackedBand.value = stackedBandNow
             val height = maxOf(expandedHeight, collapsedHeight).coerceIn(constraints.minHeight, constraints.maxHeight)
             val progress = { if (stacked) target else motion.value }
 
