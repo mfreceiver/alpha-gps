@@ -76,6 +76,7 @@ class DeviceReflowComposeTest {
     fun addedExplanationMovesTheRealCameraFromItsOldBoundsToTheNewBounds() {
         showDevice()
         val before = bounds("camera_body")
+        val cardBefore = bounds("device_status_card")
 
         commit { page = page.copy(timeSync = TimeSyncInfo(TimeSyncInfoKind.Applied, RelativeAge.JustNow)) }
         assertRectEquals(before, bounds("camera_body"))
@@ -88,7 +89,11 @@ class DeviceReflowComposeTest {
         val settled = bounds("camera_body")
         export("200")
         assertTrue(middle.center.y in before.center.y..<settled.center.y)
-        assertTrue(settled.center.y - before.center.y > 4f)
+        // The connected card is title + receipt line (v0.15.0), so the third line only leaves the
+        // row's 48 dp minimum by a few dp: the card grows by that much and the camera, pinned to
+        // the page below, moves by half of it.
+        assertTrue(bounds("device_status_card").bottom - cardBefore.bottom > 4f)
+        assertTrue(settled.center.y - before.center.y > 2f)
         assertTrue(before.width / settled.width in 0.88f..1.14f)
 
         commit { page = page.copy(phoneAccuracyMeters = 47.0, writesThisLink = 126, timeSync = page.timeSync?.copy(age = RelativeAge.Minutes(2))) }
