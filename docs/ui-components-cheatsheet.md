@@ -162,10 +162,12 @@ GlassProgressLinear(modifier = Modifier, progress: Float? = null, onPhoto = fals
 ### Snackbar（N9）
 ```kotlin
 val snackbar = rememberGlassSnackbarHostState()
+val buttonsTop = remember { WindowTopEdge() }   // 要避开的元素顶边（放置阶段写入，同帧生效）
 GlassBackground {
     …页面…
-    GlassSnackbarHost(snackbar)          // 放在 GlassBackground 内任意位置；底部叠层，live region
-    GlassSnackbarHost(snackbar, above = buttonsTop, gap = 24.dp)  // 条底钉在某个元素顶边上方 gap（窗口坐标）
+    Column(Modifier.windowTopEdge(buttonsTop)) { …按钮组… }
+    GlassSnackbarHost(snackbar, above = buttonsTop, gap = 24.dp)  // 条底钉在该顶边上方 gap，随它逐帧移动
+    GlassSnackbarHost(snackbar)                                   // 不锚定：贴底（导航栏上方）
     GlassSnackbarHost(snackbar, bottomPadding = 120.dp)           // 或按固定高度抬升
 }
 snackbar.show(message, actionLabel = null, onAction = null, duration = GlassSnackbarDuration.Short)
@@ -173,7 +175,7 @@ snackbar.show(message, actionLabel = null, onAction = null, duration = GlassSnac
 snackbar.replace(message, actionLabel = null, onAction = null, duration = GlassSnackbarDuration.Short)
 // 立即顶替当前消息（原位换字），等待中的保持顺序
 ```
-文字随外框一起离场：换提示时旧消息带字淡出，关闭时整条带字淡下，不出现空外框（v0.14.2）。
+文字随外框一起离场：换提示时旧消息带字淡出，关闭时整条带字淡下，不出现空外框；退场中的按钮不可点、不可聚焦，触摸落到后面的页面（v0.14.2）。锚定的条最高只升到所在区域顶部留 160 dp 处，不会升出屏幕。
 
 ### 状态（N10、N11、N15–N17）
 ```kotlin
