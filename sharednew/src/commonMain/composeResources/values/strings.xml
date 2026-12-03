@@ -323,6 +323,12 @@
     <string name="whats_new_0141_identity">The camera page caption waits for the model and firmware instead of flashing the Bluetooth name first.</string>
     <string name="whats_new_0141_menus">A menu reopened in quick succession now opens from the button's current position.</string>
     <string name="whats_new_0141_taps">Repeated taps on a help entry no longer stack the same page twice.</string>
+    <string name="whats_new_0150_notice">The waiting note now closes with ✕: it only hides the note and no longer disconnects or turns the camera off, and a refused tap no longer flashes the waiting words.</string>
+    <string name="whats_new_0150_title">Once Bluetooth is connected the device title is just “Bluetooth connected”; the GPS write status moves to a line below and no longer wraps.</string>
+    <string name="whats_new_0150_battery">The device page no longer shows the camera battery.</string>
+    <string name="whats_new_0150_sounds">“Event sounds” becomes “Alert tones”: each event is simply on or off, with no sound picker.</string>
+    <string name="whats_new_0150_startup">Release notes now appear on the first screen after a cold start.</string>
+    <string name="whats_new_0150_info">“Keep active” in the camera info keeps only its switch and help button.</string>
     <string name="whats_new_0142_notice">While a tool waits for Bluetooth, its note stays in one place above the buttons and carries the Cancel action.</string>
     <string name="whats_new_0142_words">On-screen notes leave with their words: no more empty bubble while a message changes or closes.</string>
     <string name="whats_new_version">Version %1$s</string>

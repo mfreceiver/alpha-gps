@@ -40,6 +40,17 @@ data class ReleaseNotes(val version: String, val highlights: List<StringResource
 object ReleaseNotesCatalog {
     fun forVersion(version: String): ReleaseNotes? =
         when (version.removePrefix("v")) {
+            "0.15.0" -> ReleaseNotes(
+                version = "0.15.0",
+                highlights = buildList {
+                    add(Res.string.whats_new_0150_notice)
+                    add(Res.string.whats_new_0150_title)
+                    add(Res.string.whats_new_0150_battery)
+                    add(Res.string.whats_new_0150_sounds)
+                    add(Res.string.whats_new_0150_startup)
+                    add(Res.string.whats_new_0150_info)
+                },
+            )
             "0.14.2" -> ReleaseNotes(
                 version = "0.14.2",
                 highlights = buildList {
