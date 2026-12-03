@@ -60,6 +60,40 @@ class DeviceDetailTopBarComposeTest {
     }
 
     @Test
+    fun showsTheCaptionOnlyAfterTheRecordWasRead() {
+        var loaded by mutableStateOf(false)
+        var model by mutableStateOf<String?>(null)
+        var firmware by mutableStateOf<String?>(null)
+        compose.setContent {
+            CameraGpsTheme {
+                GlassBackground {
+                    DeviceDetailTopBar(
+                        title = "My camera",
+                        bluetoothName = "Alpha 7 IV",
+                        model = model,
+                        firmware = firmware,
+                        scrolled = false,
+                        identityLoaded = loaded,
+                        onBack = {},
+                        onInfo = {},
+                    )
+                }
+            }
+        }
+        compose.onNodeWithText("Alpha 7 IV").assertDoesNotExist()
+
+        compose.runOnIdle { loaded = true }
+        compose.onNodeWithText("Alpha 7 IV").assertIsDisplayed()
+
+        compose.runOnIdle {
+            model = "ILCE-7M4"
+            firmware = "1.32"
+        }
+        compose.onNodeWithText("ILCE-7M4 · Firmware 1.32").assertIsDisplayed()
+        compose.onNodeWithText("Alpha 7 IV").assertDoesNotExist()
+    }
+
+    @Test
     fun keepsTheTitleEndpointAndBackTargetWhenTheIdentityCaptionCollapses() {
         var collapsed by mutableStateOf(false)
         compose.setContent {

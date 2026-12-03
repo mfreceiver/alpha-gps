@@ -44,6 +44,7 @@ fun DeviceDetailTopBar(
     model: String?,
     firmware: String?,
     scrolled: Boolean = false,
+    identityLoaded: Boolean = true,
     onBack: () -> Unit,
     onInfo: () -> Unit,
     titleModifier: Modifier = Modifier,
@@ -54,9 +55,13 @@ fun DeviceDetailTopBar(
     val endpoint = rememberSceneTitleEndpoint(sceneKey, title, enabled = !collapse.value)
     GlassTopBar(
         title = title,
-        subtitle = deviceDetailSubtitle(
-            model, firmware, bluetoothName, title, stringResource(Res.string.device_info_firmware),
-        ),
+        subtitle = if (identityLoaded) {
+            deviceDetailSubtitle(
+                model, firmware, bluetoothName, title, stringResource(Res.string.device_info_firmware),
+            )
+        } else {
+            null
+        },
         titleModifier = titleModifier.sceneTitleEndpoint(endpoint),
         titleOnTextLayout = endpoint?.onTextLayout,
         subtitleModifier = Modifier.sceneSubtitleSettle(sceneKey, entering = true),
