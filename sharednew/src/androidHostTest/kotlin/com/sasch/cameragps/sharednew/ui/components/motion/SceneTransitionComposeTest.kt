@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.absoluteOffset
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -97,6 +98,11 @@ class SceneTransitionComposeTest {
     private var rtl by mutableStateOf(false)
     private var releaseTextLayout: (() -> Unit)? = null
     private var clicks = 0
+    private var page by mutableStateOf(0)
+    private var pageText by mutableStateOf("Camera")
+    private var pageTitleWidth by mutableStateOf(150.dp)
+    private var pageMotionVisible by mutableStateOf(true)
+    private val pageTitleBounds = mutableMapOf<Int, Rect>()
     private val titleBounds = mutableMapOf<Boolean, Rect>()
     private val slot get() = compose.onNodeWithTag("scene_fixture")
 
@@ -463,6 +469,131 @@ class SceneTransitionComposeTest {
         val end = redPixels()
         assertTrue(mid.right in minOf(from.right, end.right)..maxOf(from.right, end.right))
         assertIdle()
+    }
+
+    @Test
+    fun twoPageHostRunsTheTitleFlightWhenTheDestinationAppears() {
+        showPages()
+        change { page = 1 }
+        val destination = redPixels()
+        change { page = 0 }
+        change {
+            host.captureTitle(Key)
+            page = 1
+        }
+        val flight = active()
+        assertEquals(SceneKind.Title, flight.kind)
+        assertEquals(0f, progress())
+        assertTrue(flight.to.top < flight.from.top)
+        advance(96)
+        assertEquals(MotionTokens.Regular.transform(96f / MotionTokens.LongMs), progress(), 0.001f)
+        advance(176)
+        assertNotNull(compose.runOnIdle { host.active.value })
+        frame()
+        assertIdle()
+        assertRectEquals(destination, redPixels())
+    }
+
+    @Test
+    fun twoPageHostDoesNotFlyWhenTheDestinationTitleCannotBeUsed() {
+        showPages()
+        change {
+            host.captureTitle(Key)
+            pageText = "Renamed"
+            page = 1
+        }
+        assertIdle()
+        frame()
+        assertIdle()
+
+        change { page = 0 }
+        change {
+            host.captureTitle(Key)
+            pageText = "Camera"
+            pageTitleWidth = 30.dp
+            page = 1
+        }
+        assertIdle()
+        frame()
+        assertIdle()
+    }
+
+    @Test
+    fun removingMotionDuringTheTwoPageFlightShowsTheDestinationAtOnce() {
+        showPages()
+        change { page = 1 }
+        val destination = redPixels()
+        change { page = 0 }
+        change {
+            host.captureTitle(Key)
+            page = 1
+        }
+        advance(96)
+        assertNotNull(compose.runOnIdle { host.active.value })
+        change { pageMotionVisible = false }
+        assertIdle()
+        assertRectEquals(destination, redPixels())
+    }
+
+    private fun showPages() {
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            val window = LocalWindowInfo.current
+            val controlledWindow = remember(window) {
+                object : androidx.compose.ui.platform.WindowInfo by window {
+                    override val isWindowFocused: Boolean get() = focused
+                }
+            }
+            CompositionLocalProvider(
+                LocalWindowInfo provides controlledWindow,
+                LocalBackdropClock provides backdrop,
+            ) {
+                CameraGpsTheme(darkTheme = false, glassRenderMode = GlassRenderMode.Solid) {
+                    ProvideAlphaMotion(visible = pageMotionVisible, platformScale = 1f) {
+                        Box(Modifier.size(320.dp, 420.dp).testTag("scene_fixture")) {
+                            GlassBackground(contentIsBackdropSource = false) {
+                                val sceneHost = checkNotNull(LocalSceneTransitionHost.current)
+                                SideEffect { host = sceneHost }
+                                if (page == 0) Page(page = 0) else Page(page = 1)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        frame()
+    }
+
+    @Composable
+    private fun Page(page: Int) {
+        val settled = rememberCompositionSettled()
+        val atTarget = page == 1
+        val text = if (atTarget) pageText else "Camera"
+        val endpoint = rememberSceneTitleEndpoint(Key, text)
+        Box(Modifier.fillMaxSize()) {
+            Text(
+                text = text,
+                modifier = Modifier.offset(if (atTarget) 40.dp else 24.dp, if (atTarget) 40.dp else 180.dp)
+                    .width(if (atTarget) pageTitleWidth else 150.dp)
+                    .onGloballyPositioned { pageTitleBounds[page] = Rect(it.positionInRoot(), it.size.toSize()) }
+                    .sceneTitleEndpoint(endpoint),
+                color = Color.Red,
+                style = if (atTarget) AlphaType.Title else AlphaType.Label,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                onTextLayout = { endpoint?.onTextLayout?.invoke(it) },
+            )
+            MotionEnter(settled, Modifier.offset(24.dp, 300.dp)) {
+                Box(Modifier.size(24.dp).background(Color.Cyan).testTag("page_body"))
+            }
+        }
+    }
+
+    private fun assertRectEquals(expected: Rect, actual: Rect) {
+        assertEquals(expected.left, actual.left, 1f)
+        assertEquals(expected.top, actual.top, 1f)
+        assertEquals(expected.right, actual.right, 1f)
+        assertEquals(expected.bottom, actual.bottom, 1f)
     }
 
     private fun show() {

@@ -91,6 +91,7 @@ class GlassOverlayHost internal constructor() {
         locals: CompositionLocalContext,
         content: @Composable (GlassOverlayEntry) -> Unit,
         shellFill: Color? = null,
+        anchor: IntRect? = null,
     ): GlassOverlayEntry {
         val retired = entries.lastOrNull { it.key == key && it.phase == OverlayPhase.Exiting }
         val entry = retired ?: GlassOverlayEntry(
@@ -99,6 +100,10 @@ class GlassOverlayHost internal constructor() {
         entry.lease = lease
         entry.update(content, locals, scrim, returnFocus, shellFill)
         if (retired != null) {
+            // The recorded shell belongs to the panel that was next to the previous anchor. Reusing
+            // it would both keep the old exit frame on screen and seed the new entrance with the old
+            // position/shape/pivot; drop it so the re-composed panel measures itself again.
+            if (retired.shell != null && retired.shell?.anchor != anchor) retired.shell = null
             entry.phase = OverlayPhase.Showing
             entry.motion.open()
         }
@@ -247,7 +252,13 @@ internal class GlassOverlayEntry(
     }
 }
 
-internal data class OverlayShell(val bounds: IntRect, val shape: Shape, val motion: OverlayPanelMotion) {
+internal data class OverlayShell(
+    val bounds: IntRect,
+    val shape: Shape,
+    val motion: OverlayPanelMotion,
+    /** Trigger the panel was measured against; the shell is dropped when a re-show moves it. */
+    val anchor: IntRect? = null,
+) {
     constructor(bounds: IntRect, shape: Shape, shift: Float) :
         this(bounds, shape, OverlayPanelMotion(enterOffset = Offset(0f, shift)))
 }
@@ -270,6 +281,7 @@ internal fun GlassOverlay(
     scrim: Color = Color.Transparent,
     replacementKey: Any? = null,
     shellFill: Color? = null,
+    anchor: IntRect? = null,
     content: @Composable (GlassOverlayEntry) -> Unit,
 ) {
     val overlayKey = replacementKey ?: OverlayKey(currentCompositeKeyHashCode, modal, tall)
@@ -277,7 +289,7 @@ internal fun GlassOverlay(
     val animate = LocalMotionPolicy.current.animate
     val lease = remember(host, overlayKey) { Any() }
     DisposableEffect(host, lease) {
-        val entry = host.show(overlayKey, lease, modal, tall, animate, scrim, returnFocus, locals, content, shellFill)
+        val entry = host.show(overlayKey, lease, modal, tall, animate, scrim, returnFocus, locals, content, shellFill, anchor)
         onDispose {
             if (entry.lease === lease) host.beginClose(entry)
         }
@@ -296,6 +308,7 @@ internal fun OverlayPanel(
     modifier: Modifier = Modifier,
     anchorDirection: (() -> Float)? = null,
     panelMotion: (Density.(IntRect) -> OverlayPanelMotion?)? = null,
+    anchor: IntRect? = null,
     content: @Composable (Modifier) -> Unit,
 ) {
     val density = LocalDensity.current
@@ -311,7 +324,7 @@ internal fun OverlayPanel(
     }
     val resolveShell = rememberUpdatedState { measured: IntRect ->
         val motion = panelMotion?.invoke(density, measured) ?: with(density) { defaultMotion(measured.height.toFloat()) }
-        OverlayShell(measured, shape, motion)
+        OverlayShell(measured, shape, motion, anchor)
     }
     val shell by remember { derivedStateOf { bounds?.let(resolveShell.value) } }
     Box(
@@ -426,7 +439,10 @@ private fun ExitingOverlayShell(host: GlassOverlayHost, entry: GlassOverlayEntry
         modifier = Modifier.fillMaxSize(),
         content = {
             val motion = Modifier.graphicsLayer {
-                shell.motion.applyTo(this, entry.motion, exiting = true, fadeShell = shellFill == null)
+                // A panel re-shown at another trigger drops its old shell before this frame draws:
+                // never paint the previous anchor's exit frame, the new content measures itself.
+                if (entry.shell !== shell) alpha = 0f
+                else shell.motion.applyTo(this, entry.motion, exiting = true, fadeShell = shellFill == null)
             }
             val surface = if (shellFill != null) {
                 motion.background(shellFill, shell.shape)
@@ -449,6 +465,7 @@ private fun ExitingOverlayShell(host: GlassOverlayHost, entry: GlassOverlayEntry
         }
     }
     LaunchedEffect(panel, host.isCovered(entry)) {
-        if (!host.isCovered(entry)) panel?.moveFocusHere()
+        // The shell was invalidation-dropped by a re-show: the live panel owns focus now.
+        if (entry.shell === shell && !host.isCovered(entry)) panel?.moveFocusHere()
     }
 }
