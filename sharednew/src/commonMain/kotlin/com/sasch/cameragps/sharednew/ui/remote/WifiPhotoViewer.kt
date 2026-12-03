@@ -216,6 +216,7 @@ import com.sasch.cameragps.sharednew.remote.wifi.WifiImageTransferStatus
 import com.sasch.cameragps.sharednew.remote.wifi.WifiPhotoDownload
 import com.sasch.cameragps.sharednew.remote.wifi.WifiRemoteState
 import com.sasch.cameragps.sharednew.remote.wifi.WifiTransferFailureReason
+import com.sasch.cameragps.sharednew.remote.wifi.formatBadge
 import com.sasch.cameragps.sharednew.remote.wifi.formatByteSize
 import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleButton
 import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleRole
@@ -623,10 +624,10 @@ internal fun viewerHudCells(details: ViewerDetails): List<Pair<ViewerHudCell, St
 }
 
 /**
- * A — tall portrait: top bar with the file line, the EXIF bar, the photo in an area of its own, the
- * action row, then the filmstrip. The actions sit below the photo and keep their place whether or
- * not the image has loaded (v0.15.0: they used to float over the photo and climb into it once a
- * wide image was fitted). The file line ("JPG · 9.3 MB") is in the top bar and the details glyph at
+ * A — tall portrait: top bar, the EXIF bar, the photo in an area of its own, the action row, then
+ * the filmstrip. The actions sit below the photo and keep their place whether or not the image has
+ * loaded (v0.15.0: they used to float over the photo and climb into it once a wide image was
+ * fitted). The capture's format is a tag after the title in the top bar and the details glyph at
  * the end of the EXIF bar, so under the photo there is only the download control, centred, with the
  * check box at the end of the row; the control changes in place from one download phase to the
  * next. Tapping the EXIF bar, or an upward swipe in the lower [DETAILS_SWIPE_ZONE_FRACTION] of
@@ -643,7 +644,7 @@ private fun PortraitViewer(
 ) {
     viewerCompositionProbe("layout")
     Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
-        ViewerTopBar(parts, fileLine = parts.info)
+        ViewerTopBar(parts)
         // The bar is the details opener in this layout, so it is where the drawer returns focus.
         ViewerExifHud(parts, Modifier.padding(start = 12.dp, end = 12.dp, top = 2.dp, bottom = 8.dp), stripFocus)
         val isZoomed = { zoomState.value.scale > 1f }
@@ -761,15 +762,13 @@ private fun WideViewer(
 
 /**
  * The viewer's top bar: back, the title with the capture time under it, the RAW preview tag, the
- * selection count and the position. With [fileLine] (portrait, v0.15.0) a third line under the
- * title carries the capture's files — "JPG · 9.3 MB" — which the wide layouts show in the info
- * strip over the photo instead.
+ * selection count and the position. In portrait (v0.15.0) the grid tile's format badge follows
+ * the title as a tag; the wide layouts show the capture's files in the info strip over the photo.
  */
 @Composable
 private fun ViewerTopBar(
     parts: ViewerParts,
     modifier: Modifier = Modifier,
-    fileLine: ViewerInfoStrip? = null,
 ) {
     val settled = rememberCompositionSettled()
     BoxWithConstraints(modifier.fillMaxWidth()) {
@@ -794,17 +793,26 @@ private fun ViewerTopBar(
                 container = GlassLevel.Viewer,
             )
             Column(Modifier.weight(1f)) {
-                Text(
-                    parts.title, color = AlphaTheme.colors.onPhoto, style = AlphaType.Heading,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis,
-                )
+                Row(
+                    Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        parts.title, color = AlphaTheme.colors.onPhoto, style = AlphaType.Heading,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    // The grid tile's badge, same text and same tag: "JPG", "RAW", "J&R".
+                    parts.capture?.formatBadge()?.let {
+                        InfoTag(it, modifier = Modifier.testTag(VIEWER_FORMAT_TAG), style = InfoTagStyle.OnPhoto)
+                    }
+                }
                 parts.capturedAt?.let {
                     Text(
                         it, color = AlphaTheme.colors.onPhotoMuted, style = AlphaType.Caption,
                         maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
                 }
-                fileLine?.let { ViewerFileLine(it) }
             }
             if (parts.showRawPreviewTag) InfoTag(
                 stringResource(Res.string.viewer_raw_preview_tag),
@@ -1099,36 +1107,6 @@ private fun ViewerPhotoLayers(
         FittedThumbnail(displayedPreview, photoTransform.graphicsLayer {
             alpha = if (hidden()) 0f else checkNotNull(progress).value
         })
-    }
-}
-
-/**
- * The capture's file line under the title of the portrait top bar: the format and the size the
- * info strip shows ([ViewerInfoStripBar]), "JPG · 9.3 MB", in the muted caption style of the
- * capture time above it. A capture without the fixed format keeps the strip's warning colour.
- */
-@Composable
-private fun ViewerFileLine(info: ViewerInfoStrip, modifier: Modifier = Modifier) {
-    val colors = AlphaTheme.colors
-    val sizeLabel = stringResource(Res.string.m7_viewer_file_size)
-    val size = formatByteSize(info.sizeBytes)
-    val format = info.formatText
-    Row(
-        modifier.testTag(VIEWER_FILE_LINE_TAG),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        if (format != null) Text(
-            if (info.missingFormat) stringResource(Res.string.m7_viewer_only_format, format) else format,
-            color = viewerFormatColor(info.missingFormat, colors), style = AlphaType.Caption,
-            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
-        )
-        if (format != null && info.sizeBytes > 0) Text("·", color = colors.onPhotoMuted, style = AlphaType.Caption)
-        if (info.sizeBytes > 0) Text(
-            size, color = colors.onPhotoMuted, style = AlphaType.Caption,
-            maxLines = 1, overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f, fill = false).semantics { contentDescription = "$sizeLabel $size" },
-        )
     }
 }
 

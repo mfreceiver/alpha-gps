@@ -12,7 +12,9 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -20,7 +22,6 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import com.sasch.cameragps.sharednew.remote.wifi.PhotoMetadataState
 import com.sasch.cameragps.sharednew.remote.wifi.WifiCameraCapture
-import com.sasch.cameragps.sharednew.remote.wifi.formatByteSize
 import com.sasch.cameragps.sharednew.remote.wifi.WifiCameraPhoto
 import com.sasch.cameragps.sharednew.remote.wifi.WifiFormatPolicy
 import com.sasch.cameragps.sharednew.remote.wifi.WifiImageTransferState
@@ -30,6 +31,7 @@ import com.sasch.cameragps.sharednew.ui.components.glass.GlassBackground
 import com.sasch.cameragps.sharednew.ui.theme.CameraGpsTheme
 import com.sasch.cameragps.sharednew.ui.theme.WindowClass
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlin.math.abs
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -40,8 +42,8 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 /**
- * The portrait viewer's chrome (v0.15.0): the file line in the top bar, the details glyph at the
- * right end of the EXIF bar, and under the photo one row with the download control centred and the
+ * The portrait viewer's chrome (v0.15.0): the format tag after the title in the top bar, the
+ * details glyph at the right end of the EXIF bar, and under the photo one row with the download control centred and the
  * check box at its end — no info strip under the photo. The row and the photo keep their places
  * through every download phase, and a transfer's result floats just above the row.
  */
@@ -110,20 +112,40 @@ class ViewerPortraitChromeComposeTest {
     private fun px(value: Float): Float = with(compose.density) { value.dp.toPx() }
     private fun dp(px: Float): Float = with(compose.density) { px.toDp() }.value
 
+    private val onlyJpg = WifiCameraCapture("a", listOf(jpg))
+    private val unknown = WifiCameraCapture(
+        "a", listOf(WifiCameraPhoto(3, "A.TXT", 10, "text/plain", "", captureId = "a")),
+    )
+
     @Test
-    fun theFileLineSitsInTheTopBarOverTheExifBar() {
+    fun theFormatTagFollowsTheTitleInTheTopBar() {
         show()
-        val file = bounds(VIEWER_FILE_LINE_TAG)
         val title = compose.onNodeWithText("A.JPG").fetchSemanticsNode().boundsInRoot
+        val tag = bounds(VIEWER_FORMAT_TAG)
         val hud = bounds(VIEWER_EXIF_HUD_TAG)
-        val layout = "title=$title file=$file hud=$hud"
-        assertTrue("under the title: $layout", file.top >= title.bottom)
-        assertTrue("above the EXIF bar: $layout", file.bottom <= hud.top)
-        assertTrue("the line is caption sized, not a second title: $layout", dp(file.height) <= 22f)
-        compose.onNodeWithText("JPG", useUnmergedTree = true).assertExists()
-        compose.onNodeWithText(formatByteSize(5_000_000), useUnmergedTree = true).assertExists()
+        val layout = "title=$title tag=$tag hud=$hud"
+        assertTrue("after the title: $layout", tag.left >= title.right)
+        assertTrue("on the title's line: $layout", abs(tag.center.y - title.center.y) <= px(2f))
+        assertTrue("above the EXIF bar: $layout", tag.bottom <= hud.top)
+        val label = compose.onNodeWithText("J&R").fetchSemanticsNode().boundsInRoot
+        assertTrue("the grid's badge text inside the tag: tag=$tag label=$label",
+            label.left >= tag.left && label.right <= tag.right && label.top >= tag.top && label.bottom <= tag.bottom)
+        // The top bar carries the format only: no file size anywhere in the portrait chrome.
+        compose.onAllNodesWithText("MB", substring = true).assertCountEquals(0)
         // The wide layouts' strip is not composed under the photo any more.
         compose.onNodeWithTag("under-photo-strip").assertDoesNotExist()
+    }
+
+    @Test
+    fun aSingleJpegShowsTheJpgTag() {
+        show(capture = onlyJpg)
+        compose.onNodeWithText("JPG").assertExists()
+    }
+
+    @Test
+    fun anUnknownFormatShowsNoTag() {
+        show(capture = unknown)
+        compose.onNodeWithTag(VIEWER_FORMAT_TAG).assertDoesNotExist()
     }
 
     @Test
