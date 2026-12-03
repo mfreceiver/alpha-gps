@@ -78,6 +78,13 @@ class DeviceDetailViewModel(
     private val stateStore = DeviceDetailStateStore(dataSource)
     val uiState: StateFlow<DeviceDetailToggleState> = stateStore.uiState
 
+    /**
+     * True once the device row has been read. The top bar waits for this before it shows an
+     * identity caption, so the Bluetooth name does not flash for a frame before the model.
+     */
+    private val _identityLoaded = MutableStateFlow(false)
+    val identityLoaded: StateFlow<Boolean> = _identityLoaded.asStateFlow()
+
     private var loadJob: Job? = null
 
     /**
@@ -88,6 +95,7 @@ class DeviceDetailViewModel(
         loadJob?.cancel()
         loadJob = viewModelScope.launch {
             if (stateStore.load(address, deviceName, reEnableDisabled = onReEnabled != null)) onReEnabled?.invoke()
+            _identityLoaded.value = true
             dataSource.observeDeviceEnabled(address.uppercase()).collect(stateStore::publishDeviceEnabled)
         }
     }
