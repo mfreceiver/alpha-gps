@@ -39,6 +39,7 @@
     <string name="permissions_missing_description">Some features may not work until these permissions are granted:\n%1$s</string>
     <string name="continue_button">Continue</string>
     <string name="dismiss_button">Dismiss</string>
+    <string name="snackbar_dismiss">Close this message</string>
     <string name="cancel_button">Cancel</string>
     <string name="app_settings">App settings</string>
     <!-- Permission rationale strings -->

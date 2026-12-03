@@ -51,6 +51,7 @@ import cameragps.sharednew.generated.resources.m2_photo_transfer_connect_first
 import cameragps.sharednew.generated.resources.m2_photo_transfer_hint_bt_first
 import cameragps.sharednew.generated.resources.remote_entry
 import cameragps.sharednew.generated.resources.remote_gps_restored
+import cameragps.sharednew.generated.resources.snackbar_dismiss
 import com.sasch.cameragps.sharednew.bluetooth.coordinator.GpsRecoveryBaseline
 import com.sasch.cameragps.sharednew.bluetooth.coordinator.GpsRecoveryStatus
 import com.sasch.cameragps.sharednew.bluetooth.coordinator.evaluateGpsRecoveryStatus
@@ -101,7 +102,6 @@ fun DeviceDetailContent(
     keepPhotoWaitOnDispose: () -> Boolean = { false },
     photoHandoffKey: Any? = null,
     remoteHandoffKey: Any? = null,
-    onCancelWaiting: (() -> Unit)? = null,
 ) {
     val session by remember(deviceId, viewModel) { viewModel.observeSession(deviceId) }
         .collectAsState(viewModel.sessions.value[deviceId.uppercase()])
@@ -162,16 +162,12 @@ fun DeviceDetailContent(
     }
 
     // A tool tap that has to reach for Bluetooth explains itself in the bottom bar. While the link
-    // is coming up the bar stays, with the tap's Cancel on it, at one fixed place above the tool
-    // buttons: no third slot under the buttons, so the bar never changes height or jumps.
-    val waitingTool = when {
-        photoTransfer == PhotoTransferEntry.ConnectingBluetooth && status != DeviceConnectionStatus.Connected -> toolPurpose
-        else -> null
-    }
-    ToolWaitingNotice(waitingTool, snackbar, onCancelWaiting)
+    // is coming up the bar stays at one fixed place above the tool buttons, with an ✕ that only
+    // puts the bar away: the request goes on and the tool opens when the link is up. There is no
+    // third slot under the buttons, so the bar never changes height or jumps.
+    val waitingTool by viewModel.toolWaiting.collectAsState()
+    ToolWaitingNotice(waitingTool?.takeIf { status != DeviceConnectionStatus.Connected }, snackbar)
     val toolNoticeText = when (toolNotice?.kind) {
-        ToolNoticeKind.ConnectingPhoto -> stringResource(Res.string.m2_photo_transfer_hint_bt_first)
-        ToolNoticeKind.ConnectingRemote -> stringResource(Res.string.m2_tool_hint_bt_first)
         ToolNoticeKind.Failed -> stringResource(Res.string.m2_photo_transfer_bt_failed)
         ToolNoticeKind.NeedsConnect -> stringResource(Res.string.m2_photo_transfer_connect_first)
         ToolNoticeKind.Disconnecting -> stringResource(Res.string.m2_bt_disconnecting)
@@ -182,14 +178,6 @@ fun DeviceDetailContent(
     LaunchedEffect(toolNotice?.id) {
         val notice = toolNotice ?: return@LaunchedEffect
         val text = toolNoticeText ?: return@LaunchedEffect
-        // The waiting bar says this for as long as the request runs; a timed copy would only
-        // queue behind it and repeat the same words when the request is over.
-        val coveredByWaitingBar = onCancelWaiting != null &&
-            (notice.kind == ToolNoticeKind.ConnectingPhoto || notice.kind == ToolNoticeKind.ConnectingRemote)
-        if (coveredByWaitingBar) {
-            viewModel.dismissToolNotice(notice.id)
-            return@LaunchedEffect
-        }
         snackbar.show(text)
         viewModel.dismissToolNotice(notice.id)
     }
@@ -284,37 +272,36 @@ fun DeviceDetailContent(
 private val TOOL_NOTICE_GAP = 24.dp
 
 /**
- * While a tool tap waits on Bluetooth ([waiting] = which tool), the bottom bar shows why and
- * offers the tap's Cancel, and stays until the request is over: a link can take a while and the
- * button only spins meanwhile. It takes the place of the message on screen rather than queueing
- * behind it, leaves as soon as the wait ends, and goes with the page.
+ * While a tool tap waits on Bluetooth ([waiting] = which tool), the bottom bar says why and
+ * stays until the request is over: a link can take a while and the button only spins meanwhile.
+ * Its ✕ only puts the bar out of the way. The request is not the bar's to take back: a hint that
+ * also cancelled the link and switched the camera off read as a bubble that would not go away.
+ * The bar takes the place of the message on screen rather than queueing behind it, leaves as
+ * soon as the wait ends, and goes with the page. A closed bar does not come back for the same
+ * wait; it does for the next one.
  */
 @Composable
 internal fun ToolWaitingNotice(
     waiting: ToolPurpose?,
     snackbar: GlassSnackbarHostState,
-    onCancelWaiting: (() -> Unit)?,
 ) {
     val photoText = stringResource(Res.string.m2_photo_transfer_hint_bt_first)
     val remoteText = stringResource(Res.string.m2_tool_hint_bt_first)
-    val cancelLabel = stringResource(Res.string.cancel)
-    val cancel by rememberUpdatedState(onCancelWaiting)
-    val canCancel = onCancelWaiting != null
+    val dismissLabel = stringResource(Res.string.snackbar_dismiss)
     var shown by remember { mutableStateOf<GlassSnackbarData?>(null) }
-    LaunchedEffect(waiting, canCancel) {
+    LaunchedEffect(waiting) {
         val tool = waiting
         // Only the end of the wait retires the bar. Switching tools takes its place directly, so
         // a message queued behind it (a restored fix, say) is not pulled out and thrown away.
-        if (tool == null || !canCancel) {
+        if (tool == null) {
             shown?.let(snackbar::dismiss)
             shown = null
             return@LaunchedEffect
         }
         shown = snackbar.replace(
             message = if (tool == ToolPurpose.Remote) remoteText else photoText,
-            actionLabel = cancelLabel,
-            onAction = { cancel?.invoke() },
             duration = GlassSnackbarDuration.Indefinite,
+            dismissLabel = dismissLabel,
         )
     }
     DisposableEffect(Unit) {

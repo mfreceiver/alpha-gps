@@ -16,6 +16,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasClickAction
@@ -23,6 +24,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -37,6 +39,7 @@ import com.sasch.cameragps.sharednew.ui.theme.CameraGpsTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -324,6 +327,26 @@ class GlassFeedbackComposeTest {
         }
         compose.mainClock.advanceTimeBy(1_000)
         compose.runOnIdle { assertTrue(checkNotNull(host).entries.isEmpty()) }
+    }
+
+    @Test
+    fun aClosableBarStaysUntilItIsClosed() {
+        val state = GlassSnackbarHostState()
+        animatedSnackbarHost(state)
+        compose.runOnIdle {
+            state.replace("Still waiting for the camera", dismissLabel = "Close this message", duration = GlassSnackbarDuration.Indefinite)
+        }
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(60_000)
+        compose.onNodeWithText("Still waiting for the camera").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Close this message").assertIsDisplayed()
+
+        compose.onNodeWithContentDescription("Close this message").performClick()
+        compose.runOnIdle { assertNull(state.current) }
+        // The bar leaves with its words (the frame clock is held, so the exit has not started).
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.onAllNodesWithText("Still waiting for the camera").assertCountEquals(0)
+        compose.onAllNodesWithTag("glass_snackbar").assertCountEquals(0)
     }
 
     @Test

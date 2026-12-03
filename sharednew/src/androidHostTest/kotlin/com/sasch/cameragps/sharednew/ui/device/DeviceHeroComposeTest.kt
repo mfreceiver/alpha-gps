@@ -21,6 +21,9 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -327,8 +330,10 @@ class DeviceHeroComposeTest {
             controls.sessions.value = mapOf(session.identifier to session.copy(phase = BleSessionPhase.Error))
             terminal.complete(DeviceConnectionOutcome.Failed(BleFailureReason.OutOfRange))
         }
-        compose.onAllNodesWithText("Bluetooth could not connect").assertCountEquals(0)
+        // The card keeps its own words; the bar above the buttons carries the result.
+        compose.onAllNodes(hasText("Bluetooth could not connect") and hasAnyAncestor(hasTestTag("device_status_card"))).assertCountEquals(0)
         compose.onAllNodesWithText("Camera is out of range").assertCountEquals(0)
+        compose.onNodeWithText("Bluetooth could not connect").assertIsDisplayed()
         compose.runOnIdle { assertEquals(PhotoTransferEntry.Failed, model.photoTransfer.value) }
     }
 
@@ -386,8 +391,9 @@ class DeviceHeroComposeTest {
             assertEquals(PhotoTransferEntry.ConnectingBluetooth, model.photoTransfer.value)
             terminal.complete(DeviceConnectionOutcome.Cancelled)
         }
-        compose.onAllNodesWithText("Bluetooth could not connect").assertCountEquals(0)
+        compose.onAllNodes(hasText("Bluetooth could not connect") and hasAnyAncestor(hasTestTag("device_status_card"))).assertCountEquals(0)
         compose.onNodeWithText("Bluetooth not connected").assertIsDisplayed()
+        compose.onNodeWithText("Bluetooth could not connect").assertIsDisplayed()
     }
 
     private fun connectionModel(actions: DeviceDetailServiceActions, controls: PageControls = PageControls()) =
@@ -454,11 +460,24 @@ class DeviceHeroComposeTest {
         override fun requestShutdown(deviceAddress: String) = Unit
     }
 
+    /** A camera that was switched off answers a tool tap with a refusal on the spot. */
+    private class RefusingActions : DeviceDetailServiceActions {
+        override suspend fun requestConnection(
+            deviceAddress: String,
+            action: DeviceConnectionAction,
+            associationId: Int?,
+            requestId: String,
+        ): DeviceConnectionReceipt = DeviceConnectionReceipt.Rejected(requestId, DeviceConnectionRejection.NeedsConnect)
+
+        override fun startAlwaysOn(deviceAddress: String) = Unit
+        override fun requestShutdown(deviceAddress: String) = Unit
+    }
+
     private val photoWaiting = "Bluetooth connects first, then the transfer starts"
     private val remoteWaiting = "Bluetooth connects first, then remote shooting opens"
-    private val cancelAction = hasText("Cancel") and hasClickAction()
+    private val closeAction = hasContentDescription("Close this message") and hasClickAction()
 
-    private fun showToolPage(model: DeviceDetailViewModel, dark: Boolean = false, onCancelWaiting: () -> Unit) {
+    private fun showToolPage(model: DeviceDetailViewModel, dark: Boolean = false) {
         compose.setContent {
             CameraGpsTheme(darkTheme = dark) {
                 GlassBackground(contentIsBackdropSource = false) {
@@ -467,7 +486,6 @@ class DeviceHeroComposeTest {
                         session.identifier,
                         onWifiRemote = { error("Opened without a link") },
                         onRemoteControl = { model.requestPhotoTransfer(session.identifier, purpose = ToolPurpose.Remote) },
-                        onCancelWaiting = onCancelWaiting,
                     )
                 }
             }
@@ -486,23 +504,28 @@ class DeviceHeroComposeTest {
     }
 
     @Test
-    fun aWaitingToolTapKeepsItsNoticeAndItsCancelAboveTheButtons() {
+    fun aWaitingToolTapKeepsItsNoticeAndItsCloseAboveTheButtons() {
         val actions = QueuedActions()
         val model = connectionModel(actions)
-        showToolPage(model) {}
+        showToolPage(model)
         compose.onNodeWithText("Photo transfer").performClick()
 
         compose.onNodeWithText(photoWaiting).assertIsDisplayed()
-        compose.onNode(cancelAction).assertIsDisplayed()
+        compose.onNode(closeAction).assertIsDisplayed()
+        // The bar clears the hint; it is not a Cancel for the link.
+        compose.onAllNodes(hasText("Cancel") and hasClickAction()).assertCountEquals(0)
         compose.onAllNodesWithTag("device_cancel_waiting").assertCountEquals(0)
         assertNoticeSitsAGapAboveTheButtons()
         exportRoot("tool-notice-waiting")
+        // It is a standing status: no timeout takes it down.
+        compose.mainClock.advanceTimeBy(60_000)
+        compose.onNodeWithText(photoWaiting).assertIsDisplayed()
 
-        // The result takes the waiting words' place: same bar, same place, no Cancel.
+        // The result takes the waiting words' place: same bar, same place, no ✕.
         compose.runOnIdle { actions.terminals.first().complete(DeviceConnectionOutcome.Failed(BleFailureReason.OutOfRange)) }
         compose.onNodeWithText("Bluetooth could not connect").assertIsDisplayed()
         compose.onAllNodesWithText(photoWaiting).assertCountEquals(0)
-        compose.onAllNodes(cancelAction).assertCountEquals(0)
+        compose.onAllNodes(closeAction).assertCountEquals(0)
         compose.onAllNodesWithTag("glass_snackbar").assertCountEquals(1)
         assertNoticeSitsAGapAboveTheButtons()
         exportRoot("tool-notice-failed")
@@ -515,10 +538,11 @@ class DeviceHeroComposeTest {
     fun aChineseDarkPageKeepsTheSameGap() {
         val actions = QueuedActions()
         val model = connectionModel(actions)
-        showToolPage(model, dark = true) {}
+        showToolPage(model, dark = true)
         compose.onNodeWithText("照片传输").performClick()
 
-        compose.onNode(hasText("取消") and hasClickAction()).assertIsDisplayed()
+        compose.onNode(hasContentDescription("关闭提示") and hasClickAction()).assertIsDisplayed()
+        compose.onAllNodes(hasText("取消") and hasClickAction()).assertCountEquals(0)
         compose.onAllNodesWithTag("glass_snackbar").assertCountEquals(1)
         assertNoticeSitsAGapAboveTheButtons()
         exportRoot("tool-notice-waiting-zh-dark")
@@ -528,7 +552,7 @@ class DeviceHeroComposeTest {
     fun tappingTheOtherToolWhileWaitingOnlyChangesTheWordsOfTheBar() {
         val actions = QueuedActions()
         val model = connectionModel(actions)
-        showToolPage(model) {}
+        showToolPage(model)
         compose.onNodeWithText("Photo transfer").performClick()
         compose.onNodeWithText(photoWaiting).assertIsDisplayed()
         val top = noticeTop()
@@ -537,42 +561,55 @@ class DeviceHeroComposeTest {
         compose.onNodeWithText(remoteWaiting).assertIsDisplayed()
         compose.onAllNodesWithText(photoWaiting).assertCountEquals(0)
         compose.onAllNodesWithTag("glass_snackbar").assertCountEquals(1)
-        compose.onNode(cancelAction).assertIsDisplayed()
+        compose.onNode(closeAction).assertIsDisplayed()
         assertEquals(top, noticeTop(), 1f)
         assertEquals(2, actions.terminals.size)
     }
 
     @Test
-    fun cancelOnTheWaitingBarEndsTheWaitWithoutAFailureNotice() {
+    fun closingTheWaitingBarLeavesTheRequestRunning() {
         val actions = QueuedActions()
         val model = connectionModel(actions)
-        var cancels = 0
-        showToolPage(model) {
-            cancels++
-            model.cancelConnecting(session.identifier)
-        }
+        showToolPage(model)
         compose.onNodeWithText("Photo transfer").performClick()
         compose.onNodeWithText(photoWaiting).assertIsDisplayed()
 
-        compose.onNode(cancelAction).performClick()
-        compose.runOnIdle {
-            assertEquals(1, cancels)
-            assertEquals(PhotoTransferEntry.Idle, model.photoTransfer.value)
-        }
+        compose.onNode(closeAction).performClick()
         compose.onAllNodesWithText(photoWaiting).assertCountEquals(0)
-        compose.onAllNodes(cancelAction).assertCountEquals(0)
+        compose.onAllNodes(closeAction).assertCountEquals(0)
         compose.onAllNodesWithTag("glass_snackbar").assertCountEquals(0)
-
-        // The link coming up after the tap was taken back opens nothing and says nothing.
         compose.runOnIdle {
-            actions.terminals[0].complete(DeviceConnectionOutcome.Cancelled)
-            actions.terminals[1].complete(DeviceConnectionOutcome.Disconnected)
+            // The ✕ clears the hint only: the same request is still out, the camera was not
+            // switched off, and nothing else was asked of the link.
+            assertEquals(PhotoTransferEntry.ConnectingBluetooth, model.photoTransfer.value)
+            assertEquals(ToolPurpose.Photo, model.toolWaiting.value)
+            assertEquals(1, actions.terminals.size)
         }
+        // The bar does not come back for the same wait.
         compose.mainClock.advanceTimeBy(1_000)
-        compose.onAllNodesWithText("Bluetooth could not connect").assertCountEquals(0)
-        compose.onAllNodesWithText("Disconnecting Bluetooth…").assertCountEquals(0)
+        compose.onAllNodesWithText(photoWaiting).assertCountEquals(0)
+        // The result of that request is still reported, in the same place.
+        compose.runOnIdle { actions.terminals[0].complete(DeviceConnectionOutcome.Failed(BleFailureReason.OutOfRange)) }
+        compose.onNodeWithText("Bluetooth could not connect").assertIsDisplayed()
+        compose.onAllNodesWithText(photoWaiting).assertCountEquals(0)
+        assertNoticeSitsAGapAboveTheButtons()
+        compose.mainClock.advanceTimeBy(4_000)
         compose.onAllNodesWithTag("glass_snackbar").assertCountEquals(0)
         compose.onNodeWithText("Photo transfer").assertIsEnabled()
+    }
+
+    @Test
+    fun aRefusedToolTapNeverShowsTheWaitingWords() {
+        val model = connectionModel(RefusingActions())
+        showToolPage(model)
+        repeat(3) {
+            compose.onNodeWithText("Photo transfer").performClick()
+            compose.onNodeWithText("Tap Connect first to turn this camera on").assertIsDisplayed()
+            compose.onAllNodesWithText(photoWaiting).assertCountEquals(0)
+            compose.onAllNodes(closeAction).assertCountEquals(0)
+            compose.mainClock.advanceTimeBy(4_000)
+            compose.onAllNodesWithTag("glass_snackbar").assertCountEquals(0)
+        }
     }
 
     @Test

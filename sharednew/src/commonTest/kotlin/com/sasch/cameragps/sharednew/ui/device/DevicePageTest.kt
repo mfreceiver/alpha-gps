@@ -289,16 +289,14 @@ class DevicePageTest : WifiLoggingTest() {
     fun aToolTapExplainsItselfWithoutTouchingTheConnectionCard() = withMain {
         val rig = photoRig()
         rig.model.requestPhotoTransfer("aa:bb", purpose = ToolPurpose.Remote)
-        assertEquals(ToolNoticeKind.ConnectingRemote, rig.model.toolNotice.value?.kind)
+        assertEquals(ToolPurpose.Remote, rig.model.toolWaiting.value)
         // The card keeps reading the real link: a request that may fail a frame later must not
         // flicker through "connecting" and back.
         assertEquals(PendingConnection.None, rig.model.connection.value.pending)
         assertNull(rig.model.connection.value.failure)
 
-        rig.model.dismissToolNotice(rig.model.toolNotice.value!!.id)
-        assertNull(rig.model.toolNotice.value)
-
         rig.actions.finish(DeviceConnectionOutcome.Cancelled)
+        assertNull(rig.model.toolWaiting.value)
         assertEquals(ToolNoticeKind.Failed, rig.model.toolNotice.value?.kind)
         assertEquals(PendingConnection.None, rig.model.connection.value.pending)
         assertNull(rig.model.connection.value.failure)
@@ -310,6 +308,8 @@ class DevicePageTest : WifiLoggingTest() {
         rig.model.requestPhotoTransfer("aa:bb")
         assertEquals(PhotoTransferEntry.NeedsConnect, rig.model.photoTransfer.value)
         assertEquals(ToolNoticeKind.NeedsConnect, rig.model.toolNotice.value?.kind)
+        // A refusal on the spot never raises the waiting bar: no words that flash and change.
+        assertNull(rig.model.toolWaiting.value)
     }
 
     @Test
@@ -317,6 +317,16 @@ class DevicePageTest : WifiLoggingTest() {
         val rig = photoRig(initial = BleSessionPhase.Connected)
         rig.model.requestPhotoTransfer("aa:bb", purpose = ToolPurpose.Remote)
         assertNull(rig.model.toolNotice.value)
+        assertNull(rig.model.toolWaiting.value)
+    }
+
+    @Test
+    fun leavingThePageRetiresTheWaitingBar() = withMain {
+        val rig = photoRig()
+        rig.model.requestPhotoTransfer("aa:bb")
+        assertEquals(ToolPurpose.Photo, rig.model.toolWaiting.value)
+        rig.model.abandonPhotoTransfer()
+        assertNull(rig.model.toolWaiting.value)
     }
 
     @Test

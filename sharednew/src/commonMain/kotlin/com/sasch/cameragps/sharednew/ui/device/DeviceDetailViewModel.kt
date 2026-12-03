@@ -39,7 +39,7 @@ enum class ToolPurpose { Photo, Remote }
  * touch the page's connection state, so the result card keeps reading the real link instead of
  * flickering through a request that may fail a frame later.
  */
-enum class ToolNoticeKind { ConnectingPhoto, ConnectingRemote, Failed, NeedsConnect, Disconnecting }
+enum class ToolNoticeKind { Failed, NeedsConnect, Disconnecting }
 
 /** A one-off notice; [id] lets a repeated tap re-raise the same words. */
 data class ToolNotice(val kind: ToolNoticeKind, val id: Long)
@@ -198,6 +198,14 @@ class DeviceDetailViewModel(
     private val _toolPurpose = MutableStateFlow(ToolPurpose.Photo)
     /** The purpose of the entry on show; back to [ToolPurpose.Photo] once the entry is retired. */
     val toolPurpose: StateFlow<ToolPurpose> = _toolPurpose.asStateFlow()
+    private val _toolWaiting = MutableStateFlow<ToolPurpose?>(null)
+    /**
+     * The tool whose tap is waiting on Bluetooth, for as long as that takes: the page keeps its
+     * bar up meanwhile. Set only once the request is really waiting — a request refused on the
+     * spot (a camera that was switched off) never raises the bar, so its words do not flash and
+     * turn into the refusal a moment later.
+     */
+    val toolWaiting: StateFlow<ToolPurpose?> = _toolWaiting.asStateFlow()
     private var photoRequest: Request? = null
     private var photoJob: Job? = null
 
@@ -233,15 +241,6 @@ class DeviceDetailViewModel(
         // finishes its handshake silently and the button just spins.
         val phase = sessions.value[request.address]?.phase
         val linkDown = phase == null || phase == BleSessionPhase.Disconnected || phase == BleSessionPhase.Error
-        if (linkDown) {
-            announceToolNotice(
-                if (purpose == ToolPurpose.Remote) {
-                    ToolNoticeKind.ConnectingRemote
-                } else {
-                    ToolNoticeKind.ConnectingPhoto
-                },
-            )
-        }
         photoJob = viewModelScope.launch {
             val result = try {
                 withTimeoutOrNull(PHOTO_TRANSFER_CONNECT_TIMEOUT - tappedAt.elapsedNow()) {
@@ -253,6 +252,9 @@ class DeviceDetailViewModel(
                             ?: legacyPhotoReceipt(request)
                     }
                     request.receipt = receipt
+                    if (photoRequest === request && linkDown && receipt !is DeviceConnectionReceipt.Rejected) {
+                        _toolWaiting.value = purpose
+                    }
                     receipt to receipt.awaitTerminal()
                 }
             } finally {
@@ -272,6 +274,8 @@ class DeviceDetailViewModel(
                     receipt.reason == DeviceConnectionRejection.NeedsConnect -> PhotoTransferEntry.NeedsConnect
                 else -> PhotoTransferEntry.Failed
             }
+            // The wait is over: the bar leaves before the result's words take its place.
+            _toolWaiting.value = null
             when (entry) {
                 PhotoTransferEntry.Failed -> announceToolNotice(ToolNoticeKind.Failed)
                 PhotoTransferEntry.NeedsConnect -> announceToolNotice(ToolNoticeKind.NeedsConnect)
@@ -325,6 +329,7 @@ class DeviceDetailViewModel(
         photoJob = null
         _photoTransfer.value = PhotoTransferEntry.Idle
         _toolPurpose.value = ToolPurpose.Photo
+        _toolWaiting.value = null
         if (request != null && manual == null && _connection.value.pending == PendingConnection.Connecting) {
             _connection.value = DeviceConnectionUiState()
         }

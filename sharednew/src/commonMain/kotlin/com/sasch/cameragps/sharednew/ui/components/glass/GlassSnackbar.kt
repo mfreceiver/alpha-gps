@@ -38,13 +38,17 @@ import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import org.jetbrains.compose.resources.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import cameragps.sharednew.generated.resources.Res
+import cameragps.sharednew.generated.resources.close_24px
 import com.sasch.cameragps.sharednew.ui.components.motion.LocalMotionPolicy
+import com.sasch.cameragps.sharednew.ui.theme.AlphaDimens
 import com.sasch.cameragps.sharednew.ui.theme.AlphaShapes
 import com.sasch.cameragps.sharednew.ui.theme.AlphaTheme
 import com.sasch.cameragps.sharednew.ui.theme.AlphaType
@@ -67,7 +71,12 @@ fun snackbarTimeoutMillis(duration: GlassSnackbarDuration, hasAction: Boolean): 
     GlassSnackbarDuration.Indefinite -> null
 }
 
-/** One queued snackbar message. [id] is unique per host so a stale timer cannot dismiss a newer one. */
+/**
+ * One queued snackbar message. [id] is unique per host so a stale timer cannot dismiss a newer one.
+ * [actionLabel] with [onAction] is a text action; it dismisses the bar and then runs.
+ * [dismissLabel] instead is the content description of an ✕ that only puts the bar away — for a
+ * standing status the reader may clear without touching whatever stands behind it.
+ */
 @Immutable
 data class GlassSnackbarData(
     val id: Long,
@@ -75,6 +84,7 @@ data class GlassSnackbarData(
     val actionLabel: String? = null,
     val onAction: (() -> Unit)? = null,
     val duration: GlassSnackbarDuration = GlassSnackbarDuration.Short,
+    val dismissLabel: String? = null,
 )
 
 /**
@@ -122,7 +132,9 @@ class SnackbarQueue<T>(private val sameMessage: (T, T) -> Boolean = { a, b -> a 
 @Stable
 class GlassSnackbarHostState {
     private var nextId = 0L
-    private val queue = SnackbarQueue<GlassSnackbarData> { a, b -> a.message == b.message && a.actionLabel == b.actionLabel }
+    private val queue = SnackbarQueue<GlassSnackbarData> { a, b ->
+        a.message == b.message && a.actionLabel == b.actionLabel && a.dismissLabel == b.dismissLabel
+    }
 
     /** The message on screen, or null. */
     var current: GlassSnackbarData? by mutableStateOf(null)
@@ -134,8 +146,9 @@ class GlassSnackbarHostState {
         actionLabel: String? = null,
         onAction: (() -> Unit)? = null,
         duration: GlassSnackbarDuration = GlassSnackbarDuration.Short,
+        dismissLabel: String? = null,
     ): GlassSnackbarData {
-        val data = GlassSnackbarData(nextId++, message, actionLabel, onAction, duration)
+        val data = GlassSnackbarData(nextId++, message, actionLabel, onAction, duration, dismissLabel)
         queue.enqueue(data)
         current = queue.current
         return data
@@ -143,7 +156,7 @@ class GlassSnackbarHostState {
 
     /**
      * Puts [message] up at once in the place of the one on screen — for a status that must not
-     * wait behind a timed message (a tool waiting on Bluetooth offers its Cancel right away).
+     * wait behind a timed message (a tool waiting on Bluetooth offers its ✕ right away).
      * Messages already waiting keep their turn. Returns the data to hand to [dismiss].
      */
     fun replace(
@@ -151,8 +164,9 @@ class GlassSnackbarHostState {
         actionLabel: String? = null,
         onAction: (() -> Unit)? = null,
         duration: GlassSnackbarDuration = GlassSnackbarDuration.Short,
+        dismissLabel: String? = null,
     ): GlassSnackbarData {
-        val data = GlassSnackbarData(nextId++, message, actionLabel, onAction, duration)
+        val data = GlassSnackbarData(nextId++, message, actionLabel, onAction, duration, dismissLabel)
         queue.replace(data)
         current = queue.current
         return data
@@ -202,6 +216,9 @@ fun Modifier.windowTopEdge(edge: WindowTopEdge): Modifier = onPlaced { edge.plac
 
 /** Room left under a lifted bar: it never rises past this much of the area it is drawn in. */
 private val AnchoredBarReserve = 160.dp
+
+/** The ✕ of a bar: a dense target, so the bar keeps its height instead of growing around it. */
+private val DenseBarTarget = AlphaDimens.minDenseTouchTarget
 
 /**
  * Hosts snackbars of [state] (N9): a G3 glass bar at the bottom (above the navigation bar), Body
@@ -280,9 +297,9 @@ fun GlassSnackbarHost(
                     // A message on its way out keeps its words and fades with the bar. Against the
                     // captured target, never the live queue: this content stays composed through
                     // the exit, when the queue is already empty.
-                    GlassSnackbar(item, Modifier, actionEnabled = !exiting && item.id == active.id) {
+                    GlassSnackbar(item, Modifier, actionEnabled = !exiting && item.id == active.id, onAction = {
                         state.performAction(item)
-                    }
+                    }, onDismiss = { state.dismiss(item) })
                 }
             }
         }
@@ -331,6 +348,7 @@ private fun GlassSnackbar(
     modifier: Modifier,
     actionEnabled: Boolean,
     onAction: () -> Unit,
+    onDismiss: () -> Unit,
 ) {
     val colors = AlphaTheme.colors
     GlassSurface(
@@ -353,7 +371,15 @@ private fun GlassSnackbar(
             )
             // A replaced message or a closing bar keeps its button for the length of the fade, but
             // the button takes no tap and no focus.
-            if (data.actionLabel != null) {
+            if (data.dismissLabel != null) {
+                GlassIconButton(
+                    icon = painterResource(Res.drawable.close_24px),
+                    contentDescription = data.dismissLabel,
+                    onClick = onDismiss,
+                    enabled = actionEnabled,
+                    touchTarget = DenseBarTarget,
+                )
+            } else if (data.actionLabel != null) {
                 CapsuleButton(
                     text = data.actionLabel,
                     onClick = if (actionEnabled) onAction else null,

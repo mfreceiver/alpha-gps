@@ -257,9 +257,6 @@ fun DeviceDetailScreen(
                 keepPhotoWaitOnDispose = { activity?.isChangingConfigurations == true },
                 photoHandoffKey = photoHandoffKey,
                 remoteHandoffKey = remoteHandoffKey,
-                // Cancel closes the link this tap opened, exactly like the card's Cancel: the
-                // camera is left off until the user connects again.
-                onCancelWaiting = { viewModel.cancelConnecting(device.address, device.id) },
             )
         }
     }
