@@ -13,6 +13,8 @@ import cameragps.sharednew.generated.resources.m7_viewer_download_too_large
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassSnackbarDuration
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassSnackbarHost
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassSnackbarHostState
+import com.sasch.cameragps.sharednew.ui.components.glass.WindowTopEdge
+import com.sasch.cameragps.sharednew.ui.components.glass.windowTopEdge
 import com.sasch.cameragps.sharednew.ui.theme.AlphaDimens
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animate
@@ -637,30 +639,86 @@ private fun PortraitViewer(
     viewerCompositionProbe("layout")
     Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
         ViewerTopBar(parts)
-        ViewerExifHud(parts, Modifier.padding(horizontal = 12.dp))
+        ViewerExifHud(parts, Modifier.padding(start = 12.dp, end = 12.dp, top = 2.dp, bottom = 8.dp))
         val isZoomed = { zoomState.value.scale > 1f }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             photo(Modifier.fillMaxSize().detailsSwipeUpToOpen(parts.onOpenDetails, isZoomed = isZoomed))
         }
-        Column(
-            Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            strip(
-                Modifier.widthIn(max = PortraitStripMaxWidth).fillMaxWidth()
-                    .detailsSwipeUpToOpen(parts.onOpenDetails, fromAnywhere = true, isZoomed = isZoomed),
-            )
-            ViewerActionRow(parts, Modifier.fillMaxWidth())
-        }
+        PortraitDock(parts, strip, isZoomed)
         film(Modifier.fillMaxWidth().padding(top = 4.dp))
     }
 }
 
+/** Narrowest dock row (inside its margins) that still leaves the info strip a useful half: a 336 dp window. */
+private val PortraitDockInlineMinWidth = 312.dp
+
+/**
+ * The portrait dock under the photo: one 48 dp row. Wide enough, the info strip takes the left
+ * half, the download control the right and the check box the far end. Narrow, or with large text,
+ * the strip keeps a row of its own above [ViewerActionRow]. A control that needs the whole row
+ * (progress, "Saved" beside a RAW action) takes the strip's place for that phase only; the row
+ * and the filmstrip below it never move either way, so neither does the photo. A transfer's
+ * result floats just above the row.
+ */
+@Composable
+private fun PortraitDock(parts: ViewerParts, strip: @Composable (Modifier) -> Unit, isZoomed: () -> Boolean) {
+    val snackbar = rememberViewerTransferNotice(parts.transfer)
+    // Both branches end in a 48 dp row with the same margins, so the filmstrip never moves.
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val rowWidth = maxWidth - 24.dp
+        val wholeRow = viewerControlTakesTheDockRow(parts.download)
+        val inline = rowWidth >= PortraitDockInlineMinWidth && LocalDensity.current.fontScale <= 1.25f
+        if (inline) {
+            val rowTop = remember { WindowTopEdge() }
+            Row(
+                Modifier.padding(horizontal = 12.dp, vertical = 8.dp).fillMaxWidth()
+                    .height(AlphaDimens.minTouchTarget).windowTopEdge(rowTop).testTag(VIEWER_ACTION_ROW_TAG),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (!wholeRow) {
+                    Box(Modifier.weight(1f).fillMaxHeight()) {
+                        strip(
+                            Modifier.widthIn(max = (rowWidth - 8.dp) / 2).fillMaxWidth()
+                                .detailsSwipeUpToOpen(parts.onOpenDetails, fromAnywhere = true, isZoomed = isZoomed),
+                        )
+                    }
+                }
+                ViewerDownloadControlSlot(
+                    parts,
+                    if (wholeRow) Modifier.weight(1f).fillMaxHeight() else Modifier.fillMaxHeight(),
+                )
+                ViewerSelectionToggle(parts)
+            }
+            GlassSnackbarHost(snackbar, above = rowTop, gap = 8.dp)
+        } else {
+            Column(
+                Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                strip(
+                    Modifier.widthIn(max = PortraitStripMaxWidth).fillMaxWidth()
+                        .detailsSwipeUpToOpen(parts.onOpenDetails, fromAnywhere = true, isZoomed = isZoomed),
+                )
+                ViewerActionRow(parts, Modifier.fillMaxWidth(), snackbar = snackbar)
+            }
+        }
+    }
+}
+
+/** Download phases whose control needs the whole dock row: progress, or "Saved" beside a RAW action. */
+internal fun viewerControlTakesTheDockRow(download: ViewerDownloadState?): Boolean {
+    if (download == null) return false
+    return download.phase == ViewerDownloadPhase.Downloading ||
+        (download.phase == ViewerDownloadPhase.Saved && download.alsoDownloadRaw.isNotEmpty())
+}
+
 /**
  * The portrait EXIF bar under the top bar: one viewer-glass capsule, a cell each for shutter,
- * aperture, ISO and focal length in the style of the live view's read-only strip. Tapping it opens
- * the details drawer, like the info strip. Absent only when there is nothing to show (no capture).
+ * aperture, ISO and focal length in the style of the live view's read-only strip, and with its
+ * slim height (a 32 dp line, no 48 dp minimum). Tapping it opens the details drawer, like the info
+ * strip. Absent only when there is nothing to show (no capture).
  */
 @Composable
 private fun ViewerExifHud(parts: ViewerParts, modifier: Modifier = Modifier) {
@@ -670,7 +728,7 @@ private fun ViewerExifHud(parts: ViewerParts, modifier: Modifier = Modifier) {
     val cells = viewerHudCells(details)
     if (cells.isEmpty()) return
     GlassSurface(
-        modifier.heightIn(min = AlphaDimens.minTouchTarget).testTag(VIEWER_EXIF_HUD_TAG),
+        modifier.testTag(VIEWER_EXIF_HUD_TAG),
         level = GlassLevel.Viewer, shape = AlphaShapes.capsule,
         onClick = parts.onOpenDetails,
         onClickLabel = parts.onOpenDetails?.let { stringResource(Res.string.b1_details_open) },
@@ -1503,20 +1561,32 @@ private fun ViewerDetailsPanel(parts: ViewerParts, modifier: Modifier) {
             ) {
                 parts.capture?.let { ViewerDetailsContent(it, parts.metadata, parts.image) }
             }
-            ViewerActionRow(parts, Modifier.fillMaxWidth(), spacing = 8.dp, balanced = false)
+            // The panel keeps its own transfer notice; it floats above this row (v0.15.0).
+            ViewerActionRow(
+                parts, Modifier.fillMaxWidth(), spacing = 8.dp, balanced = false,
+                snackbar = rememberViewerTransferNotice(parts.transfer),
+            )
         }
     }
 }
 
 /**
- * The bottom action row of the viewer: [ViewerDownloadArea] and the check box. Its height is fixed
- * ([viewerActionSlotHeight]) and independent of the download phase, so starting / finishing /
+ * The bottom action row of the viewer: [ViewerDownloadControlSlot] and the check box. Its height is
+ * fixed ([viewerActionSlotHeight]) and independent of the download phase, so starting / finishing /
  * failing a download never moves the photo or the filmstrip above it. [balanced] (portrait) puts a
- * 48 dp spacer at the start to mirror the check box and keep the download control centred.
+ * 48 dp spacer at the start to mirror the check box and keep the download control centred. With
+ * [snackbar] the row also anchors a transfer's result, shown just above its top edge.
  */
 @Composable
-private fun ViewerActionRow(parts: ViewerParts, modifier: Modifier, spacing: Dp = 0.dp, balanced: Boolean = true) {
+private fun ViewerActionRow(
+    parts: ViewerParts,
+    modifier: Modifier,
+    spacing: Dp = 0.dp,
+    balanced: Boolean = true,
+    snackbar: GlassSnackbarHostState? = null,
+) {
     val measurer = rememberTextMeasurer()
+    val rowTop = remember { WindowTopEdge() }
     val savedLabel = stringResource(Res.string.wifi_remote_download_saved)
     val rawLabel = stringResource(Res.string.viewer_also_download_raw)
     val density = LocalDensity.current
@@ -1536,29 +1606,26 @@ private fun ViewerActionRow(parts: ViewerParts, modifier: Modifier, spacing: Dp 
             viewerActionSlotHeight(labelLineHeight)
         }
         Row(
-            Modifier.fillMaxWidth().height(height).testTag(VIEWER_ACTION_ROW_TAG),
+            Modifier.fillMaxWidth().height(height).windowTopEdge(rowTop).testTag(VIEWER_ACTION_ROW_TAG),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(spacing),
         ) {
             if (balanced && !stackSaved) Spacer(Modifier.size(sideWidth))
             Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
-                ViewerDownloadArea(parts, height, stackSaved, viewerActionSlotHeight(labelLineHeight))
+                ViewerDownloadControlSlot(parts, Modifier.fillMaxSize(), stackSaved, viewerActionSlotHeight(labelLineHeight))
             }
             ViewerSelectionToggle(parts)
         }
+        if (snackbar != null) GlassSnackbarHost(snackbar, above = rowTop, gap = 8.dp)
     }
 }
 
 /**
- * Swaps the download controls in place. The slot reserves room for a stacked Saved tag and RAW
- * action when the width is limited. Long explanations are exposed as accessibility state. A
- * finished transfer's message is layered above the control by [GlassSnackbarHost].
+ * Transfer results of the viewer: announced once when they happen while the viewer is up (never
+ * for a state the viewer was opened with), cleared as soon as a new transfer starts.
  */
 @Composable
-private fun ViewerDownloadArea(parts: ViewerParts, slotHeight: Dp, stackSaved: Boolean, singleControlHeight: Dp) {
-    val transfer = parts.transfer
-    // Transfer results: announced once when they happen while the viewer is up (never for a state
-    // the viewer was opened with), cleared as soon as a new transfer starts.
+private fun rememberViewerTransferNotice(transfer: WifiImageTransferState): GlassSnackbarHostState {
     val snackbar = remember { GlassSnackbarHostState() }
     val notice = viewerTransferNotice(transfer)
     var seenStatus by remember { mutableStateOf(transfer.status) }
@@ -1579,11 +1646,23 @@ private fun ViewerDownloadArea(parts: ViewerParts, slotHeight: Dp, stackSaved: B
             ViewerNoticeAction.None -> Unit
         }
     }
-    // Above the action row (the host already clears the navigation bar + 16 dp), so the Download
-    // button stays reachable for a retry while the message is up.
-    GlassSnackbarHost(snackbar, Modifier.padding(bottom = slotHeight + 8.dp))
+    return snackbar
+}
 
+/**
+ * Swaps the download controls in place. The slot reserves room for a stacked Saved tag and RAW
+ * action when the width is limited ([stackSaved]). Long explanations are exposed as accessibility
+ * state.
+ */
+@Composable
+private fun ViewerDownloadControlSlot(
+    parts: ViewerParts,
+    modifier: Modifier,
+    stackSaved: Boolean = false,
+    singleControlHeight: Dp = AlphaDimens.minTouchTarget,
+) {
     val download = parts.download ?: return
+    val transfer = parts.transfer
     // "Ask each time": the button opens the in-page format chooser; the pick is used for this download only.
     var asking by remember(parts.capture?.id) { mutableStateOf(false) }
     if (asking && download.asks) {
@@ -1600,7 +1679,7 @@ private fun ViewerDownloadArea(parts: ViewerParts, slotHeight: Dp, stackSaved: B
         SideEffect { asking = false }
     }
     Box(
-        Modifier.fillMaxSize().viewerDownloadCrossfade(download.phase),
+        modifier.testTag(VIEWER_DOWNLOAD_SLOT_TAG).viewerDownloadCrossfade(download.phase),
         contentAlignment = Alignment.Center,
     ) {
         key(download.phase) {
@@ -1627,12 +1706,22 @@ private fun Modifier.viewerDownloadCrossfade(phase: ViewerDownloadPhase): Modifi
     return drawWithContent {
         incoming.record { this@drawWithContent.drawContent() }
         val fraction = progress?.value ?: 1f
-        if (outgoing != null && outgoing.size == incoming.size && fraction < 1f) {
+        // End-anchored: the dock's compact controls sit at its end. A control that no longer
+        // fits the slot (the wide progress capsule) leaves at once instead of being squeezed.
+        val fits = outgoing != null && outgoing.size.width <= size.width &&
+            outgoing.size.height <= size.height
+        if (outgoing != null && fits && fraction < 1f) {
             outgoing.alpha = 1f - fraction
+            outgoing.translationX = size.width - outgoing.size.width.toFloat()
+            outgoing.translationY = (size.height - outgoing.size.height) / 2f
             drawLayer(outgoing)
             incoming.alpha = fraction
         } else {
-            if (outgoing != null && outgoing.size != IntSize.Zero) outgoing.record(size = IntSize.Zero) {}
+            if (outgoing != null) {
+                outgoing.translationX = 0f
+                outgoing.translationY = 0f
+                if (outgoing.size != IntSize.Zero) outgoing.record(size = IntSize.Zero) {}
+            }
             incoming.alpha = 1f
         }
         drawLayer(incoming)

@@ -24,6 +24,7 @@ import com.sasch.cameragps.sharednew.ui.components.glass.GlassBackground
 import com.sasch.cameragps.sharednew.ui.theme.CameraGpsTheme
 import com.sasch.cameragps.sharednew.ui.theme.WindowClass
 import kotlinx.coroutines.flow.MutableStateFlow
+import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -85,6 +86,17 @@ class ViewerExifHudComposeTest {
         metadata.value = PhotoMetadataState.Ready(
             basic.copy(exif = PhotoExif(apertureF = 2.8, exposureTimeSeconds = 1.0 / 250, iso = 400, focalLengthMm = 35.0), extendedRead = true),
         )
+    }
+
+    @Test
+    fun theBarIsASlimLineRightUnderTheTopBar() {
+        show(WindowClass.Portrait)
+        val bar = hud().fetchSemanticsNode().boundsInRoot
+        val height = with(compose.density) { bar.height.toDp() }.value
+        assertTrue("a 48 dp tile has spare height; the live view's read-only strip is about 32 dp: $height", height in 28f..36f)
+        val photo = compose.onNodeWithTag("photo-bounds").fetchSemanticsNode().boundsInRoot
+        assertTrue("the photo starts below the bar: $photo / $bar", photo.top >= bar.bottom)
+        assertEquals(with(compose.density) { 12.dp.toPx() }, bar.left - photo.left, 1f)
     }
 
     @Test
