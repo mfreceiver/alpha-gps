@@ -891,4 +891,5 @@
     <string name="device_hero_link_failed">蓝牙连接失败</string>
     <string name="device_hero_retry">点「连接」重试。</string>
     <string name="device_hero_unknown">未知</string>
+    <string name="top_bar_more">更多</string>
 </resources>

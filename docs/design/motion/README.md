@@ -142,3 +142,5 @@
 - 形变：标题是同一个文本节点，首基线直线 + 等比缩放 200 ms `Regular`；副标题 120 ms 退出；岛底 0.94 → 1、圆钮 0.92 → 1 并横向让位 6 dp；12 帧档岛与圆钮固色；移除动画直接切态。
 - 交互与语义：岛态只有真实按钮与标题胶囊参与命中（岛两侧的页面内容可点），展开态保留标题区防误触；标题仍是唯一的 `heading()` 节点。
 - 接入：`GlassPageScaffold`、`SharedSettingsScreen`、`SettingsSectionScreen`、`DeviceDetailTopBar`、`SharedDevicesScreen(listState)` 都经共享 `GlassTopBar` 获得；照片 `WifiPhotoTopBar` 与预览 / 取景顶栏本轮不动。参数：`GlassTopBar(…, titleModifier, collapsedState, scrollEdge = true, titleOnTextLayout, subtitleModifier)`。
+- 动作溢出：栏上最多并排两个动作圆钮；更多动作用 `TopBarActions`（数据驱动）收进行尾的「更多」圆钮，点开是同一宿主的 `GlassMenu`，列表项用各动作的文案。`actions = { … }` 槽不能枚举，页面不要靠往里加按钮来溢出。
+

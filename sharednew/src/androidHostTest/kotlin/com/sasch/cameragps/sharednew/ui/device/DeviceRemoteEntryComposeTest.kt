@@ -8,6 +8,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertHasClickAction
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -39,6 +40,7 @@ class DeviceRemoteEntryComposeTest {
     private var disconnecting by mutableStateOf(false)
     private var remoteEntry by mutableStateOf(PhotoTransferEntry.Idle)
     private var remoteClicks = 0
+    private var cancelClicks = 0
 
     private fun show() {
         compose.setContent {
@@ -53,6 +55,7 @@ class DeviceRemoteEntryComposeTest {
                             photoRole = CapsuleRole.Secondary,
                             onPhotoTransfer = null,
                             onRemoteControl = { remoteClicks++ },
+                            onCancelWaiting = { cancelClicks++ },
                         )
                     }
                 }
@@ -79,8 +82,18 @@ class DeviceRemoteEntryComposeTest {
     @Test
     fun whileTheLinkItAskedForIsConnectingTheEntryTakesNoSecondTap() {
         show()
+        compose.onNodeWithText("Cancel").assertDoesNotExist()
         compose.runOnIdle { remoteEntry = PhotoTransferEntry.ConnectingBluetooth }
         compose.onNodeWithText("Remote shooting").assertIsNotEnabled()
+        compose.onNodeWithText("Cancel").assertIsDisplayed().performClick()
+        assertEquals(1, cancelClicks)
+    }
+
+    @Test
+    fun aReadyLinkOffersNoCancel() {
+        show()
+        compose.runOnIdle { bluetoothReady = true }
+        compose.onNodeWithText("Cancel").assertDoesNotExist()
     }
 
     @Test

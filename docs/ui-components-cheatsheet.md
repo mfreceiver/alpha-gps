@@ -124,6 +124,11 @@ GlassTopBar(title, modifier = Modifier, subtitle: String? = null,
 ```
 页首是透明的大标题（左对齐，Title 22/28，可带 Caption 副标题）。滚动后（v0.13.0 起）标题沿首基线收拢成**居中的标题岛**（一枚 G2 胶囊，Label 字号），返回 / 动作各自成为独立的圆形玻璃按钮，顶缘有一道 `background` 渐隐护边；不再有整宽玻璃条。形变 200 ms，4 / 16 dp 滞回；岛的宽度、居中和窄屏两行规则见 `docs/design/motion/README.md` §11。`titleModifier` / `titleOnTextLayout` / `subtitleModifier` 原样透传给标题与副标题（跨页标题飞行用，见 §8）；`scrollEdge = false` 关掉顶缘护边。让列表内容"真的经过"顶栏玻璃需要把顶栏放到内容取样区之外（见 glass-material-notes §5.1），属页面结构改动。
 
+顶栏动作超过两个时改用数据驱动的 `TopBarActions`（v0.14.x）：它最多在栏上留两个圆钮，其余收进行尾的「更多」`GlassMenu`（每项用动作自己的 `contentDescription` 作标签）。`actions = { … }` 槽无法枚举，所以不要靠往里加按钮来实现溢出。
+```kotlin
+TopBarActions(listOf(TopBarAction(label, painterResource(Res.drawable.refresh_24px)) { refresh() }, …))   // maxVisible = 2
+```
+
 二级页面（设置/帮助/关于/许可证/隐私/日志）直接用页面骨架 `GlassPageScaffold`（`ui/components/page/`）：`GlassBackground` + 带返回键的 `GlassTopBar` + `ScreenContent` 限宽。
 ```kotlin
 GlassPageScaffold(title, onBackClick, modifier = Modifier, actions = { … },

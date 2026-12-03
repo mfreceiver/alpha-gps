@@ -38,6 +38,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import cameragps.sharednew.generated.resources.Res
 import cameragps.sharednew.generated.resources.camera_24px
+import cameragps.sharednew.generated.resources.cancel
 import cameragps.sharednew.generated.resources.m2_age_days
 import cameragps.sharednew.generated.resources.m2_age_hours
 import cameragps.sharednew.generated.resources.m2_age_just_now
@@ -97,6 +98,7 @@ fun DeviceDetailContent(
     keepPhotoWaitOnDispose: () -> Boolean = { false },
     photoHandoffKey: Any? = null,
     remoteHandoffKey: Any? = null,
+    onCancelWaiting: (() -> Unit)? = null,
 ) {
     val session by remember(deviceId, viewModel) { viewModel.observeSession(deviceId) }
         .collectAsState(viewModel.sessions.value[deviceId.uppercase()])
@@ -234,6 +236,7 @@ fun DeviceDetailContent(
                     disconnecting = connection.pending == PendingConnection.Disconnecting,
                     remoteEntry = if (toolPurpose == ToolPurpose.Remote) photoTransfer else PhotoTransferEntry.Idle,
                     photoRole = presentation.photoRole,
+                    onCancelWaiting = onCancelWaiting,
                     onPhotoTransfer = onWifiRemote?.let {
                         {
                             photoTapped = true
@@ -263,6 +266,7 @@ internal fun DeviceTaskEntries(
     photoHandoffKey: Any? = null,
     remoteHandoffKey: Any? = null,
     toolbarBottom: () -> Float = { 0f },
+    onCancelWaiting: (() -> Unit)? = null,
 ) {
     val settled = rememberCompositionSettled()
     val sceneHost = LocalSceneTransitionHost.current
@@ -300,6 +304,24 @@ internal fun DeviceTaskEntries(
                 loading = remoteEntry == PhotoTransferEntry.ConnectingBluetooth && !bluetoothReady,
                 modifier = Modifier.fillMaxWidth().deviceToolShell(remoteHandoffKey, toolbarBottom),
             )
+        }
+        // A tool that asked for Bluetooth is waiting on the link; let the tap be taken back
+        // without leaving a line of text under the buttons.
+        val waiting = !bluetoothReady &&
+            (photoTransfer == PhotoTransferEntry.ConnectingBluetooth ||
+                remoteEntry == PhotoTransferEntry.ConnectingBluetooth)
+        if (onCancelWaiting != null && waiting) {
+            MotionEnter(settled, Modifier.fillMaxWidth()) {
+                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    CapsuleButton(
+                        text = stringResource(Res.string.cancel),
+                        onClick = onCancelWaiting,
+                        role = CapsuleRole.Secondary,
+                        size = CapsuleSize.Small,
+                        modifier = Modifier.testTag("device_cancel_waiting"),
+                    )
+                }
+            }
         }
     }
 }

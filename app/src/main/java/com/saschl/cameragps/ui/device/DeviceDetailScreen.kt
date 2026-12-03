@@ -254,6 +254,7 @@ fun DeviceDetailScreen(
                 keepPhotoWaitOnDispose = { activity?.isChangingConfigurations == true },
                 photoHandoffKey = photoHandoffKey,
                 remoteHandoffKey = remoteHandoffKey,
+                onCancelWaiting = viewModel::abandonPhotoTransfer,
             )
         }
     }
