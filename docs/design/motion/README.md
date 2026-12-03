@@ -141,6 +141,6 @@
 - 岛态几何：岛顶距安全顶边 8 dp、与圆钮共轴于 `safeTop + 28 dp`，标准高度仍预留 64 dp（正文 padding 不变）；岛高 `max(40 dp, Label 行高 + 16 dp)`、左右 18 dp、宽 80–320 dp，在返回组与动作组之间居中（`C = W − 24 − 2×max(L,R) − 16`）；圆钮 44 dp 视觉 / 48 dp 命中、与岛 ≥ 8 dp，多个相邻动作共用一个端部胶囊；放不下或大字号 → 上下两行。
 - 形变：标题是同一个文本节点，首基线直线 + 等比缩放 200 ms `Regular`；副标题 120 ms 退出；岛底 0.94 → 1、圆钮 0.92 → 1 并横向让位 6 dp；12 帧档岛与圆钮固色；移除动画直接切态。
 - 交互与语义：岛态只有真实按钮与标题胶囊参与命中（岛两侧的页面内容可点），展开态保留标题区防误触；标题仍是唯一的 `heading()` 节点。
-- 接入：`GlassPageScaffold`、`SharedSettingsScreen`、`SettingsSectionScreen`、`DeviceDetailTopBar`、`SharedDevicesScreen(listState)` 都经共享 `GlassTopBar` 获得；照片 `WifiPhotoTopBar` 与预览 / 取景顶栏本轮不动。参数：`GlassTopBar(…, titleModifier, collapsedState, scrollEdge = true, titleOnTextLayout, subtitleModifier)`。
+- 接入：`GlassPageScaffold`、`SharedSettingsScreen`、`SettingsSectionScreen`、`DeviceDetailTopBar`、`SharedDevicesScreen(listState)` 都经共享 `GlassTopBar` 获得；照片 `WifiPhotoTopBar` 与预览 / 取景顶栏本轮不动。正文本身不穿过顶栏的页面（连接中、遥控选择、蓝牙快门等用 `Scaffold` + `padding` 的页）传 `scrollEdge = false`，否则滚动时会在标题岛旁压暗一条没有内容的背景（v0.14.1 起）。参数：`GlassTopBar(…, titleModifier, collapsedState, scrollEdge = true, titleOnTextLayout, subtitleModifier)`。
 - 动作溢出：栏上最多并排两个动作圆钮；更多动作用 `TopBarActions`（数据驱动）收进行尾的「更多」圆钮，点开是同一宿主的 `GlassMenu`，列表项用各动作的文案。`actions = { … }` 槽不能枚举，页面不要靠往里加按钮来溢出。
 
