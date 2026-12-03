@@ -13,6 +13,6 @@
 ## P2
 
 ### 64. v0.15.0 收尾与发版
-- 做什么：预览页一行操作行（所有者 2026-12-03 的三点修改：参数条压低、信息条半宽、下载并到同一行）与 Hydrogen 三项修复的复核；`--no-build-cache` 全量验证；经所有者看渲染确认后发版 v0.15.0（主仓库 + GitHub）。更新说明 `whats_new_0150_*` 与 `alphagps.versionCode=39` 已就绪。
+- 做什么：预览页竖屏新布局（所有者 2026-12-03 最新思路：文件信息进顶栏、详情按钮放参数条右端、下载居中）替换上一版「一行坞」，经所有者看渲染确认；Hydrogen 对这版布局的复核；`--no-build-cache` 全量验证；之后发版 v0.15.0（主仓库 + GitHub）。更新说明 `whats_new_0150_*` 与 `alphagps.versionCode=39` 已就绪。
 - 验收：四项 Gradle 任务与两套守卫 `--strict` 通过；Hydrogen 通过；`release_build.sh 0.15.0` 与 `--publish-only` 退出 0；发版后 `docs/todo.md` 清空。
 - 依据：`AGENTS.md`「构建与发版要点」；`sharednew/src/commonMain/kotlin/com/sasch/cameragps/sharednew/whatsnew/ReleaseNotes.kt`；`gradle.properties`。
