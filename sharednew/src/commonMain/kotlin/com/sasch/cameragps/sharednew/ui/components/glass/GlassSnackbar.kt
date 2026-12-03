@@ -25,13 +25,16 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.layout.boundsInWindow
-import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -48,6 +51,7 @@ import com.sasch.cameragps.sharednew.ui.theme.AlphaType
 import com.sasch.cameragps.sharednew.ui.theme.GlassLevel
 import com.sasch.cameragps.sharednew.ui.theme.MotionTokens
 import com.sasch.cameragps.sharednew.ui.theme.MotionTokens.Pace
+import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 
 /** How long a snackbar stays up. */
@@ -176,6 +180,30 @@ class GlassSnackbarHostState {
 fun rememberGlassSnackbarHostState(): GlassSnackbarHostState = remember { GlassSnackbarHostState() }
 
 /**
+ * The top edge of something on screen, in window pixels, written while that thing is placed.
+ * [GlassSnackbarHost] reads it while it places the bar, so the two agree on the same frame however
+ * the thing moves. Until the first placement it is unset (NaN) and nothing is anchored to it.
+ */
+@Stable
+class WindowTopEdge {
+    private val top = mutableFloatStateOf(Float.NaN)
+
+    /** The edge in window pixels, or NaN until the element was placed once. */
+    val topPx: Float
+        get() = top.floatValue
+
+    internal fun place(topPx: Float) {
+        top.floatValue = topPx
+    }
+}
+
+/** Reports the top edge of this element to [edge] every time the element is placed. */
+fun Modifier.windowTopEdge(edge: WindowTopEdge): Modifier = onPlaced { edge.place(it.boundsInWindow().top) }
+
+/** Room left under a lifted bar: it never rises past this much of the area it is drawn in. */
+private val AnchoredBarReserve = 160.dp
+
+/**
  * Hosts snackbars of [state] (N9): a G3 glass bar at the bottom (above the navigation bar), Body
  * message + optional accent action, auto-dismissed per [snackbarTimeoutMillis]. Drawn **in-page**
  * as a non-modal overlay of the nearest [GlassBackground] (the page stays interactive and visible
@@ -186,15 +214,15 @@ fun rememberGlassSnackbarHostState(): GlassSnackbarHostState = remember { GlassS
  * an outgoing message once had only its glass left, which read as an empty bubble.
  *
  * [bottomPadding] lifts the bar above a band at the bottom of the host's area. [above] instead
- * names the top edge (in window coordinates) of something the bar must clear — the tool buttons of
- * a page — and the bar's bottom is kept [gap] above it wherever that edge ends up.
+ * names the top edge of something the bar must clear — the tool buttons of a page — and the bar's
+ * bottom is kept [gap] above it wherever that edge is, from the first frame the bar is on screen.
  */
 @Composable
 fun GlassSnackbarHost(
     state: GlassSnackbarHostState,
     modifier: Modifier = Modifier,
     bottomPadding: Dp = 0.dp,
-    above: Dp? = null,
+    above: WindowTopEdge? = null,
     gap: Dp = 0.dp,
 ) {
     val host = LocalGlassOverlayHost.current ?: return
@@ -213,27 +241,19 @@ fun GlassSnackbarHost(
     val active = data ?: return
     val slide = with(LocalDensity.current) { MotionTokens.AnchorShift.roundToPx() }
     val animate = LocalMotionPolicy.current.animate
-    val density = LocalDensity.current
-    // Bottom edge of the area this host owns (the window without the navigation bar), in window
-    // coordinates like [above], so the two can be compared whatever the page insets are.
-    var areaBottom by remember { mutableStateOf(0.dp) }
     // The message on screen outlives its host for the length of the exit: the bar fades with its
     // words instead of handing an empty shell to the overlay layer.
     GlassOverlay(host, modal = false, exitWithContent = true) { entry ->
-        // On its way out the bar is still on screen for a moment, with nothing to announce or tap.
+        // On its way out the bar is still on screen for a moment, with nothing to announce, tap or
+        // focus.
         val exiting = entry.phase == OverlayPhase.Exiting
-        // The bar's bottom edge is `gap` above `above`; the padding also carries the host's own
-        // bottom inset.
-        val lift = if (above != null) (areaBottom - above + gap - 16.dp).coerceAtLeast(0.dp) else bottomPadding
         Box(
             Modifier
                 .fillMaxSize()
-                .then(if (exiting) Modifier.clearAndSetSemantics { } else Modifier)
+                .then(if (exiting) Modifier.clearAndSetSemantics { }.focusProperties { canFocus = false } else Modifier)
                 .windowInsetsPadding(WindowInsets.navigationBars)
-                .onGloballyPositioned { coordinates ->
-                    areaBottom = with(density) { coordinates.boundsInWindow().bottom.toDp() }
-                }
-                .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 16.dp + lift),
+                .liftAbove(above, gap, bottomPadding)
+                .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 16.dp),
             contentAlignment = Alignment.BottomCenter,
         ) {
             OverlayPanel(
@@ -260,8 +280,46 @@ fun GlassSnackbarHost(
                     // A message on its way out keeps its words and fades with the bar. Against the
                     // captured target, never the live queue: this content stays composed through
                     // the exit, when the queue is already empty.
-                    GlassSnackbar(item, Modifier) { state.performAction(item) }
+                    GlassSnackbar(item, Modifier, actionEnabled = !exiting && item.id == active.id) {
+                        state.performAction(item)
+                    }
                 }
+            }
+        }
+    }
+}
+
+/**
+ * Raises the bar so that its bottom edge is [gap] above [edge]. Decided while the bar is placed,
+ * against the window coordinates of this area (above the navigation bar) and of the edge, so the
+ * bar lands there on its first frame and follows the edge frame by frame. Without an edge, or
+ * before the edge was ever placed, the bar sits [bottomPadding] above the bottom. The bar never
+ * rises into the last [AnchoredBarReserve] of its area: an edge scrolled off the top of a short
+ * window keeps the bar on screen instead of squeezing it to nothing.
+ */
+@Composable
+private fun Modifier.liftAbove(edge: WindowTopEdge?, gap: Dp, bottomPadding: Dp): Modifier {
+    val density = LocalDensity.current
+    val gapPx = with(density) { gap.toPx() }
+    val reservePx = with(density) { AnchoredBarReserve.roundToPx() }
+    val hostInsetPx = with(density) { 16.dp.toPx() }
+    return if (edge == null) {
+        padding(bottom = bottomPadding)
+    } else {
+        layout { measurable, constraints ->
+            val placeable = measurable.measure(constraints)
+            layout(placeable.width, placeable.height) {
+                val top = edge.topPx
+                // This node fills the area below the navigation bar; `coordinates` is its box,
+                // already positioned while the bar is being placed.
+                val area = coordinates
+                val lift = if (top.isNaN() || area == null) {
+                    0f
+                } else {
+                    (area.boundsInWindow().bottom - top + gapPx - hostInsetPx)
+                        .coerceIn(0f, (placeable.height - reservePx).coerceAtLeast(0).toFloat())
+                }
+                placeable.placeRelative(0, -lift.roundToInt())
             }
         }
     }
@@ -271,6 +329,7 @@ fun GlassSnackbarHost(
 private fun GlassSnackbar(
     data: GlassSnackbarData,
     modifier: Modifier,
+    actionEnabled: Boolean,
     onAction: () -> Unit,
 ) {
     val colors = AlphaTheme.colors
@@ -292,10 +351,12 @@ private fun GlassSnackbar(
                 modifier = Modifier.weight(1f).padding(vertical = 10.dp)
                     .semantics { liveRegion = LiveRegionMode.Polite },
             )
+            // A replaced message or a closing bar keeps its button for the length of the fade, but
+            // the button takes no tap and no focus.
             if (data.actionLabel != null) {
                 CapsuleButton(
                     text = data.actionLabel,
-                    onClick = onAction,
+                    onClick = if (actionEnabled) onAction else null,
                     role = CapsuleRole.Secondary,
                     size = CapsuleSize.Small,
                 )

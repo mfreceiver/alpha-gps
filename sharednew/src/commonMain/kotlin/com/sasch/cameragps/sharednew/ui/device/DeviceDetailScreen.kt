@@ -25,7 +25,6 @@ import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.layout.boundsInRoot
-import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -62,7 +61,9 @@ import com.sasch.cameragps.sharednew.ui.components.glass.GlassSnackbarData
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassSnackbarDuration
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassSnackbarHost
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassSnackbarHostState
+import com.sasch.cameragps.sharednew.ui.components.glass.WindowTopEdge
 import com.sasch.cameragps.sharednew.ui.components.glass.rememberGlassSnackbarHostState
+import com.sasch.cameragps.sharednew.ui.components.glass.windowTopEdge
 import com.sasch.cameragps.sharednew.ui.components.motion.LocalSceneTransitionHost
 import com.sasch.cameragps.sharednew.ui.components.motion.MotionEnter
 import com.sasch.cameragps.sharednew.ui.components.motion.rememberCompositionSettled
@@ -176,8 +177,8 @@ fun DeviceDetailContent(
         ToolNoticeKind.Disconnecting -> stringResource(Res.string.m2_bt_disconnecting)
         null -> null
     }
-    // Keyed by the notice id: a second tap replaces the words instead of restarting the same show,
-    // and the notice is cleared only once the snackbar has finished, so the message is not cut off.
+    // Keyed by the notice id: a second notice takes the place of the first instead of waiting
+    // behind it. The notice is cleared once it is on screen; the bar owns the rest of its time.
     LaunchedEffect(toolNotice?.id) {
         val notice = toolNotice ?: return@LaunchedEffect
         val text = toolNoticeText ?: return@LaunchedEffect
@@ -233,9 +234,9 @@ fun DeviceDetailContent(
     val density = LocalDensity.current
     val toolbarHeight = with(density) { contentPadding.calculateTopPadding().toPx() }
     val pageTop = remember { mutableStateOf(0f) }
-    // Where the tool buttons start, in window coordinates: the notice bar is placed against this
-    // edge instead of against a measured height, so page insets cannot shift it.
-    var entriesTop by remember { mutableStateOf(0.dp) }
+    // Where the tool buttons start: the notice bar is placed against this edge instead of against
+    // a measured height, so page insets cannot shift it.
+    val entriesTop = remember { WindowTopEdge() }
     Box(modifier.fillMaxSize().onGloballyPositioned { pageTop.value = it.boundsInRoot().top }) {
         val onRecovery: (DeviceRecoveryAction) -> Unit = { action ->
             when (action) {
@@ -252,13 +253,7 @@ fun DeviceDetailContent(
             camera = { CameraBody(presentation.state) },
             indicators = { DeviceIndicatorStrip(presentation, now, onRecovery) },
             entries = {
-                Box(
-                    Modifier
-                        .fillMaxWidth()
-                        .onGloballyPositioned { coordinates ->
-                            entriesTop = with(density) { coordinates.boundsInWindow().top.toDp() }
-                        },
-                ) {
+                Box(Modifier.fillMaxWidth().windowTopEdge(entriesTop)) {
                     DeviceTaskEntries(
                         // Each entry shows the progress of the request that belongs to it, never the other's.
                         photoTransfer = if (toolPurpose == ToolPurpose.Photo) photoTransfer else PhotoTransferEntry.Idle,
@@ -307,10 +302,14 @@ internal fun ToolWaitingNotice(
     val canCancel = onCancelWaiting != null
     var shown by remember { mutableStateOf<GlassSnackbarData?>(null) }
     LaunchedEffect(waiting, canCancel) {
-        shown?.let(snackbar::dismiss)
-        shown = null
-        val tool = waiting ?: return@LaunchedEffect
-        if (!canCancel) return@LaunchedEffect
+        val tool = waiting
+        // Only the end of the wait retires the bar. Switching tools takes its place directly, so
+        // a message queued behind it (a restored fix, say) is not pulled out and thrown away.
+        if (tool == null || !canCancel) {
+            shown?.let(snackbar::dismiss)
+            shown = null
+            return@LaunchedEffect
+        }
         shown = snackbar.replace(
             message = if (tool == ToolPurpose.Remote) remoteText else photoText,
             actionLabel = cancelLabel,
