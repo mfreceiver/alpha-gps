@@ -92,13 +92,14 @@ class GlassOverlayHost internal constructor() {
         content: @Composable (GlassOverlayEntry) -> Unit,
         shellFill: Color? = null,
         anchor: IntRect? = null,
+        exitWithContent: Boolean = false,
     ): GlassOverlayEntry {
         val retired = entries.lastOrNull { it.key == key && it.phase == OverlayPhase.Exiting }
         val entry = retired ?: GlassOverlayEntry(
             content, locals, modal, returnFocus, key, tall, animate, scrim,
         ).also(::register)
         entry.lease = lease
-        entry.update(content, locals, scrim, returnFocus, shellFill)
+        entry.update(content, locals, scrim, returnFocus, shellFill, exitWithContent)
         if (retired != null) {
             // The recorded shell belongs to the panel that was next to the previous anchor. Reusing
             // it would both keep the old exit frame on screen and seed the new entrance with the old
@@ -113,8 +114,12 @@ class GlassOverlayHost internal constructor() {
     internal fun beginClose(entry: GlassOverlayEntry) {
         if (entry.phase != OverlayPhase.Showing) return
         entry.phase = OverlayPhase.Exiting
-        entry.content = null
-        entry.locals = null
+        // A bar that leaves with its words keeps them composed for the length of the exit. Its
+        // action has to refuse on its own: the entry takes no input once it is exiting.
+        if (!entry.exitWithContent) {
+            entry.content = null
+            entry.locals = null
+        }
         if (entry.shell == null) {
             finishClose(entry)
         } else {
@@ -228,6 +233,9 @@ internal class GlassOverlayEntry(
     /** Last measured shell in root coordinates, without the draw-layer translation. */
     var shell: OverlayShell? = null
     var shellFill: Color? = null
+
+    /** Non-modal only: the content stays composed through the exit and fades with its panel. */
+    var exitWithContent by mutableStateOf(false)
     var layerOrigin = IntOffset.Zero
     val height: Int get() = shell?.bounds?.height ?: 0
 
@@ -243,12 +251,14 @@ internal class GlassOverlayEntry(
         scrim: Color,
         returnFocus: OverlayFocusHandle?,
         shellFill: Color? = null,
+        exitWithContent: Boolean = false,
     ) {
         this.content = content
         this.locals = locals
         this.scrim = scrim
         this.returnFocus = returnFocus
         this.shellFill = shellFill
+        this.exitWithContent = exitWithContent
     }
 }
 
@@ -271,7 +281,14 @@ val LocalGlassOverlayHost = staticCompositionLocalOf<GlassOverlayHost?> { null }
 /** The overlay entry whose content is being composed. */
 internal val LocalGlassOverlayEntry = staticCompositionLocalOf<GlassOverlayEntry?> { null }
 
-/** Registers the active content at the call site and lets the host finish its visual lifetime. */
+/**
+ * Registers the active content at the call site and lets the host finish its visual lifetime.
+ *
+ * [exitWithContent] (non-modal only) keeps the last composed content on screen through the exit:
+ * the panel leaves with what it was showing, along the shell's exit motion, instead of an empty
+ * shell. Such content must not act while exiting — the host takes no input for it any more — and
+ * must read nothing that changes after its call site is gone.
+ */
 @Composable
 internal fun GlassOverlay(
     host: GlassOverlayHost,
@@ -282,21 +299,25 @@ internal fun GlassOverlay(
     replacementKey: Any? = null,
     shellFill: Color? = null,
     anchor: IntRect? = null,
+    exitWithContent: Boolean = false,
     content: @Composable (GlassOverlayEntry) -> Unit,
 ) {
+    require(!modal || !exitWithContent) { "exitWithContent is for non-modal overlays" }
     val overlayKey = replacementKey ?: OverlayKey(currentCompositeKeyHashCode, modal, tall)
     val locals = currentCompositionLocalContext
     val animate = LocalMotionPolicy.current.animate
     val lease = remember(host, overlayKey) { Any() }
     DisposableEffect(host, lease) {
-        val entry = host.show(overlayKey, lease, modal, tall, animate, scrim, returnFocus, locals, content, shellFill, anchor)
+        val entry = host.show(
+            overlayKey, lease, modal, tall, animate, scrim, returnFocus, locals, content, shellFill, anchor, exitWithContent,
+        )
         onDispose {
             if (entry.lease === lease) host.beginClose(entry)
         }
     }
     SideEffect {
         host.entries.firstOrNull { it.lease === lease && it.phase == OverlayPhase.Showing }
-            ?.update(content, locals, scrim, returnFocus, shellFill)
+            ?.update(content, locals, scrim, returnFocus, shellFill, exitWithContent)
     }
 }
 
@@ -346,7 +367,8 @@ internal fun OverlayPanel(
                 // changing its measured bounds.
                 if (placed != null && entry.phase == OverlayPhase.Showing) entry.shell = placed
                 val geometry = placed?.motion ?: defaultMotion(size.height)
-                geometry.applyTo(this, entry.motion, exiting = false)
+                // An overlay that leaves with its content takes the shell's exit motion.
+                geometry.applyTo(this, entry.motion, exiting = entry.phase == OverlayPhase.Exiting)
             } else {
                 transformOrigin = TransformOrigin.Center
                 translationX = 0f
@@ -415,17 +437,18 @@ private fun OverlayLayer(host: GlassOverlayHost, entry: GlassOverlayEntry) {
                     .then(if (closing && entry.modal) Modifier.pointerInput(Unit) { detectTapGestures {} } else Modifier),
             )
         }
-        if (closing) {
-            if (hostAnimate) {
-                CompositionLocalProvider(LocalGlassDepth provides 0) { ExitingOverlayShell(host, entry) }
-            }
-        } else if (locals != null && content != null) {
+        // One call site for the live content and for a content kept through its exit, so the
+        // panel is not re-composed at the moment it starts leaving.
+        val withContent = locals != null && content != null && (!closing || entry.exitWithContent)
+        if (withContent) {
             CompositionLocalProvider(locals) {
                 // A call site may be inside another glass surface or overlay.
                 CompositionLocalProvider(LocalGlassDepth provides 0, LocalGlassOverlayEntry provides entry) {
                     key(entry.lease) { content(entry) }
                 }
             }
+        } else if (closing && hostAnimate) {
+            CompositionLocalProvider(LocalGlassDepth provides 0) { ExitingOverlayShell(host, entry) }
         }
     }
 }

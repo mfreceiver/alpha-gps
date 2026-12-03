@@ -5,18 +5,24 @@ import androidx.compose.ui.platform.AccessibilityManager
 import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import com.sasch.cameragps.sharednew.ui.components.motion.ProvideAlphaMotion
 import com.sasch.cameragps.sharednew.ui.theme.CameraGpsTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -96,6 +102,84 @@ class GlassFeedbackComposeTest {
         // The message sits above the reserved band instead of hugging the navigation bar.
         assertTrue(bottom <= expected + 2f)
         assertTrue(bottom > with(density) { (640.dp - 160.dp).toPx() })
+    }
+
+    private fun animatedSnackbarHost(state: GlassSnackbarHostState, onHost: (GlassOverlayHost) -> Unit = {}) {
+        compose.setContent {
+            CameraGpsTheme {
+                ProvideAlphaMotion(visible = true, platformScale = 1f) {
+                    GlassBackground {
+                        onHost(checkNotNull(LocalGlassOverlayHost.current))
+                        GlassSnackbarHost(state)
+                    }
+                }
+            }
+        }
+        compose.mainClock.autoAdvance = false
+        compose.mainClock.advanceTimeBy(1_000) // the entrance is over before anything is measured
+    }
+
+    /**
+     * One frame of the manual clock. The looper gets to deliver the state change first, otherwise
+     * the recomposer does not learn of it until a later idle.
+     */
+    private fun stepFrame() {
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeByFrame()
+    }
+
+    @Test
+    fun snackbarKeepsAGapAboveANamedEdge() {
+        val state = GlassSnackbarHostState()
+        state.show("Above the buttons")
+        compose.setContent {
+            CameraGpsTheme {
+                GlassBackground { GlassSnackbarHost(state, above = 400.dp, gap = 12.dp) }
+            }
+        }
+        val bottom = compose.onNodeWithTag("glass_snackbar").fetchSemanticsNode().boundsInRoot.bottom
+        assertEquals(with(compose.density) { (400.dp - 12.dp).toPx() }, bottom, 1f)
+    }
+
+    @Test
+    fun aReplacedMessageLeavesWithItsWords() {
+        val state = GlassSnackbarHostState()
+        state.show("First message")
+        animatedSnackbarHost(state)
+        compose.runOnIdle { state.replace("Second message") }
+        // Three frames in: the host has the new message, the bar shows it, the change has begun.
+        repeat(3) { stepFrame() }
+        // Mid-change both messages are on screen: the old one fades out, it is not an empty frame.
+        compose.onNodeWithText("First message").assertExists()
+        compose.onNodeWithText("Second message").assertExists()
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.onAllNodesWithText("First message").assertCountEquals(0)
+        compose.onNodeWithText("Second message").assertExists()
+    }
+
+    @Test
+    fun aClosingBarLeavesWithItsWordsInsteadOfAnEmptyShell() {
+        val state = GlassSnackbarHostState()
+        state.show("Stays until dismissed", duration = GlassSnackbarDuration.Indefinite)
+        var host: GlassOverlayHost? = null
+        animatedSnackbarHost(state) { host = it }
+        compose.runOnIdle { state.dismiss(checkNotNull(state.current)) }
+        // Three frames in: the host has dropped the message, the layer has started the exit.
+        repeat(3) { stepFrame() }
+        // Leaving: nothing left to announce or to tap, while the message is still what is drawn.
+        compose.onAllNodesWithTag("glass_snackbar").assertCountEquals(0)
+        repeat(2) { stepFrame() }
+        compose.runOnIdle {
+            val entry = checkNotNull(host).entries.single()
+            assertEquals(OverlayPhase.Exiting, entry.phase)
+            assertTrue(entry.exitWithContent)
+            assertNotNull(entry.content)
+            assertNotNull(entry.locals)
+            assertTrue("exit progress ${entry.motion.progress}", entry.motion.progress > 0f)
+            assertTrue("exit progress ${entry.motion.progress}", entry.motion.progress < 1f)
+        }
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.runOnIdle { assertTrue(checkNotNull(host).entries.isEmpty()) }
     }
 
     @Test

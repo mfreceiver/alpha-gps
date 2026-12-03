@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -23,10 +22,10 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.structuralEqualityPolicy
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -59,7 +58,10 @@ import com.sasch.cameragps.sharednew.bluetooth.coordinator.evaluateGpsRecoverySt
 import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleButton
 import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleRole
 import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleSize
+import com.sasch.cameragps.sharednew.ui.components.glass.GlassSnackbarData
+import com.sasch.cameragps.sharednew.ui.components.glass.GlassSnackbarDuration
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassSnackbarHost
+import com.sasch.cameragps.sharednew.ui.components.glass.GlassSnackbarHostState
 import com.sasch.cameragps.sharednew.ui.components.glass.rememberGlassSnackbarHostState
 import com.sasch.cameragps.sharednew.ui.components.motion.LocalSceneTransitionHost
 import com.sasch.cameragps.sharednew.ui.components.motion.MotionEnter
@@ -158,8 +160,14 @@ fun DeviceDetailContent(
         }
     }
 
-    // A tool tap that has to reach for Bluetooth explains itself for a moment instead of leaving a
-    // line of text under the buttons. The card keeps showing the real link, so nothing flickers.
+    // A tool tap that has to reach for Bluetooth explains itself in the bottom bar. While the link
+    // is coming up the bar stays, with the tap's Cancel on it, at one fixed place above the tool
+    // buttons: no third slot under the buttons, so the bar never changes height or jumps.
+    val waitingTool = when {
+        photoTransfer == PhotoTransferEntry.ConnectingBluetooth && status != DeviceConnectionStatus.Connected -> toolPurpose
+        else -> null
+    }
+    ToolWaitingNotice(waitingTool, snackbar, onCancelWaiting)
     val toolNoticeText = when (toolNotice?.kind) {
         ToolNoticeKind.ConnectingPhoto -> stringResource(Res.string.m2_photo_transfer_hint_bt_first)
         ToolNoticeKind.ConnectingRemote -> stringResource(Res.string.m2_tool_hint_bt_first)
@@ -173,6 +181,14 @@ fun DeviceDetailContent(
     LaunchedEffect(toolNotice?.id) {
         val notice = toolNotice ?: return@LaunchedEffect
         val text = toolNoticeText ?: return@LaunchedEffect
+        // The waiting bar says this for as long as the request runs; a timed copy would only
+        // queue behind it and repeat the same words when the request is over.
+        val coveredByWaitingBar = onCancelWaiting != null &&
+            (notice.kind == ToolNoticeKind.ConnectingPhoto || notice.kind == ToolNoticeKind.ConnectingRemote)
+        if (coveredByWaitingBar) {
+            viewModel.dismissToolNotice(notice.id)
+            return@LaunchedEffect
+        }
         snackbar.show(text)
         viewModel.dismissToolNotice(notice.id)
     }
@@ -217,7 +233,9 @@ fun DeviceDetailContent(
     val density = LocalDensity.current
     val toolbarHeight = with(density) { contentPadding.calculateTopPadding().toPx() }
     val pageTop = remember { mutableStateOf(0f) }
-    var entriesHeight by remember { mutableStateOf(0.dp) }
+    // Where the tool buttons start, in window coordinates: the notice bar is placed against this
+    // edge instead of against a measured height, so page insets cannot shift it.
+    var entriesTop by remember { mutableStateOf(0.dp) }
     Box(modifier.fillMaxSize().onGloballyPositioned { pageTop.value = it.boundsInRoot().top }) {
         val onRecovery: (DeviceRecoveryAction) -> Unit = { action ->
             when (action) {
@@ -237,7 +255,9 @@ fun DeviceDetailContent(
                 Box(
                     Modifier
                         .fillMaxWidth()
-                        .onGloballyPositioned { entriesHeight = with(density) { it.size.height.toDp() } },
+                        .onGloballyPositioned { coordinates ->
+                            entriesTop = with(density) { coordinates.boundsInWindow().top.toDp() }
+                        },
                 ) {
                     DeviceTaskEntries(
                         // Each entry shows the progress of the request that belongs to it, never the other's.
@@ -246,7 +266,6 @@ fun DeviceDetailContent(
                         disconnecting = connection.pending == PendingConnection.Disconnecting,
                         remoteEntry = if (toolPurpose == ToolPurpose.Remote) photoTransfer else PhotoTransferEntry.Idle,
                         photoRole = presentation.photoRole,
-                        onCancelWaiting = onCancelWaiting,
                         onPhotoTransfer = onWifiRemote?.let {
                             {
                                 photoTapped = true
@@ -261,7 +280,46 @@ fun DeviceDetailContent(
                 }
             },
         )
-        GlassSnackbarHost(snackbar, bottomPadding = entriesHeight)
+        // A clear gap between the bar and the first tool button.
+        GlassSnackbarHost(snackbar, above = entriesTop, gap = TOOL_NOTICE_GAP)
+    }
+}
+
+/** Space between the notice bar and the tool buttons. */
+private val TOOL_NOTICE_GAP = 24.dp
+
+/**
+ * While a tool tap waits on Bluetooth ([waiting] = which tool), the bottom bar shows why and
+ * offers the tap's Cancel, and stays until the request is over: a link can take a while and the
+ * button only spins meanwhile. It takes the place of the message on screen rather than queueing
+ * behind it, leaves as soon as the wait ends, and goes with the page.
+ */
+@Composable
+internal fun ToolWaitingNotice(
+    waiting: ToolPurpose?,
+    snackbar: GlassSnackbarHostState,
+    onCancelWaiting: (() -> Unit)?,
+) {
+    val photoText = stringResource(Res.string.m2_photo_transfer_hint_bt_first)
+    val remoteText = stringResource(Res.string.m2_tool_hint_bt_first)
+    val cancelLabel = stringResource(Res.string.cancel)
+    val cancel by rememberUpdatedState(onCancelWaiting)
+    val canCancel = onCancelWaiting != null
+    var shown by remember { mutableStateOf<GlassSnackbarData?>(null) }
+    LaunchedEffect(waiting, canCancel) {
+        shown?.let(snackbar::dismiss)
+        shown = null
+        val tool = waiting ?: return@LaunchedEffect
+        if (!canCancel) return@LaunchedEffect
+        shown = snackbar.replace(
+            message = if (tool == ToolPurpose.Remote) remoteText else photoText,
+            actionLabel = cancelLabel,
+            onAction = { cancel?.invoke() },
+            duration = GlassSnackbarDuration.Indefinite,
+        )
+    }
+    DisposableEffect(Unit) {
+        onDispose { shown?.let(snackbar::dismiss) }
     }
 }
 
@@ -277,7 +335,6 @@ internal fun DeviceTaskEntries(
     photoHandoffKey: Any? = null,
     remoteHandoffKey: Any? = null,
     toolbarBottom: () -> Float = { 0f },
-    onCancelWaiting: (() -> Unit)? = null,
 ) {
     val settled = rememberCompositionSettled()
     val sceneHost = LocalSceneTransitionHost.current
@@ -315,24 +372,6 @@ internal fun DeviceTaskEntries(
                 loading = remoteEntry == PhotoTransferEntry.ConnectingBluetooth && !bluetoothReady,
                 modifier = Modifier.fillMaxWidth().deviceToolShell(remoteHandoffKey, toolbarBottom),
             )
-        }
-        // A tool that asked for Bluetooth is waiting on the link; let the tap be taken back
-        // without leaving a line of text under the buttons.
-        val waiting = !bluetoothReady &&
-            (photoTransfer == PhotoTransferEntry.ConnectingBluetooth ||
-                remoteEntry == PhotoTransferEntry.ConnectingBluetooth)
-        if (onCancelWaiting != null && waiting) {
-            MotionEnter(settled, Modifier.fillMaxWidth()) {
-                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    CapsuleButton(
-                        text = stringResource(Res.string.cancel),
-                        onClick = onCancelWaiting,
-                        role = CapsuleRole.Secondary,
-                        size = CapsuleSize.Small,
-                        modifier = Modifier.testTag("device_cancel_waiting"),
-                    )
-                }
-            }
         }
     }
 }

@@ -8,7 +8,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertHasClickAction
-import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -27,8 +26,8 @@ import org.robolectric.annotation.Config
 
 /**
  * Remote shooting takes the same Bluetooth-first route as photo transfer. The entry itself carries
- * no standing explanation: the page shows a one-off notice when a tap has to reach for Bluetooth,
- * so nothing changes under the buttons between taps.
+ * no standing explanation and no third slot opens under the buttons: while a tap waits for the
+ * link the page's bottom bar says why and carries the Cancel (see DeviceHeroComposeTest).
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "en-w390dp-h844dp-port-mdpi")
@@ -40,7 +39,6 @@ class DeviceRemoteEntryComposeTest {
     private var disconnecting by mutableStateOf(false)
     private var remoteEntry by mutableStateOf(PhotoTransferEntry.Idle)
     private var remoteClicks = 0
-    private var cancelClicks = 0
 
     private fun show() {
         compose.setContent {
@@ -55,7 +53,6 @@ class DeviceRemoteEntryComposeTest {
                             photoRole = CapsuleRole.Secondary,
                             onPhotoTransfer = null,
                             onRemoteControl = { remoteClicks++ },
-                            onCancelWaiting = { cancelClicks++ },
                         )
                     }
                 }
@@ -85,8 +82,9 @@ class DeviceRemoteEntryComposeTest {
         compose.onNodeWithText("Cancel").assertDoesNotExist()
         compose.runOnIdle { remoteEntry = PhotoTransferEntry.ConnectingBluetooth }
         compose.onNodeWithText("Remote shooting").assertIsNotEnabled()
-        compose.onNodeWithText("Cancel").assertIsDisplayed().performClick()
-        assertEquals(1, cancelClicks)
+        // The buttons keep their two slots whatever the link does: the bar above them carries
+        // the Cancel, so it never moves up and down with a third row.
+        compose.onNodeWithText("Cancel").assertDoesNotExist()
     }
 
     @Test

@@ -18,9 +18,13 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -386,7 +390,7 @@ class DeviceHeroComposeTest {
         compose.onNodeWithText("Bluetooth not connected").assertIsDisplayed()
     }
 
-    private fun connectionModel(actions: PageActions, controls: PageControls = PageControls()) =
+    private fun connectionModel(actions: DeviceDetailServiceActions, controls: PageControls = PageControls()) =
         DeviceDetailViewModel(object : DeviceDetailDataSource {
             override suspend fun ensureDeviceExists(deviceId: String, deviceName: String?) = Unit
             override suspend fun isDeviceEnabled(deviceId: String) = true
@@ -431,6 +435,144 @@ class DeviceHeroComposeTest {
         }
         compose.onNodeWithText("Photo transfer").performClick()
         compose.onNodeWithText("Bluetooth connects first, then the transfer starts").assertIsDisplayed()
+    }
+
+    /** One open terminal per request, as the coordinator issues one receipt per attempt. */
+    private class QueuedActions : DeviceDetailServiceActions {
+        val terminals = ArrayDeque<CompletableDeferred<DeviceConnectionOutcome>>()
+        override suspend fun requestConnection(
+            deviceAddress: String,
+            action: DeviceConnectionAction,
+            associationId: Int?,
+            requestId: String,
+        ): DeviceConnectionReceipt {
+            val terminal = CompletableDeferred<DeviceConnectionOutcome>()
+            terminals.addLast(terminal)
+            return DeviceConnectionReceipt.Accepted(requestId, DeviceConnectionAcceptance.NewAttempt, terminal)
+        }
+        override fun startAlwaysOn(deviceAddress: String) = Unit
+        override fun requestShutdown(deviceAddress: String) = Unit
+    }
+
+    private val photoWaiting = "Bluetooth connects first, then the transfer starts"
+    private val remoteWaiting = "Bluetooth connects first, then remote shooting opens"
+    private val cancelAction = hasText("Cancel") and hasClickAction()
+
+    private fun showToolPage(model: DeviceDetailViewModel, dark: Boolean = false, onCancelWaiting: () -> Unit) {
+        compose.setContent {
+            CameraGpsTheme(darkTheme = dark) {
+                GlassBackground(contentIsBackdropSource = false) {
+                    DeviceDetailContent(
+                        model,
+                        session.identifier,
+                        onWifiRemote = { error("Opened without a link") },
+                        onRemoteControl = { model.requestPhotoTransfer(session.identifier, purpose = ToolPurpose.Remote) },
+                        onCancelWaiting = onCancelWaiting,
+                    )
+                }
+            }
+        }
+    }
+
+    /** Top edge of the notice bar in root pixels; a missing bar fails the test. */
+    private fun noticeTop(): Float = compose.onNodeWithTag("glass_snackbar").fetchSemanticsNode().boundsInRoot.top
+
+    /** The bar keeps one clear gap above the tool buttons, whether it waits or reports a result. */
+    private fun assertNoticeSitsAGapAboveTheButtons() {
+        val bar = compose.onNodeWithTag("glass_snackbar").fetchSemanticsNode().boundsInRoot
+        val buttons = compose.onNodeWithTag("device_task_entries").fetchSemanticsNode().boundsInRoot
+        val gap = with(compose.density) { (buttons.top - bar.bottom).toDp() }
+        assertEquals(24f, gap.value, 1f)
+    }
+
+    @Test
+    fun aWaitingToolTapKeepsItsNoticeAndItsCancelAboveTheButtons() {
+        val actions = QueuedActions()
+        val model = connectionModel(actions)
+        showToolPage(model) {}
+        compose.onNodeWithText("Photo transfer").performClick()
+
+        compose.onNodeWithText(photoWaiting).assertIsDisplayed()
+        compose.onNode(cancelAction).assertIsDisplayed()
+        compose.onAllNodesWithTag("device_cancel_waiting").assertCountEquals(0)
+        assertNoticeSitsAGapAboveTheButtons()
+        exportRoot("tool-notice-waiting")
+
+        // The result takes the waiting words' place: same bar, same place, no Cancel.
+        compose.runOnIdle { actions.terminals.first().complete(DeviceConnectionOutcome.Failed(BleFailureReason.OutOfRange)) }
+        compose.onNodeWithText("Bluetooth could not connect").assertIsDisplayed()
+        compose.onAllNodesWithText(photoWaiting).assertCountEquals(0)
+        compose.onAllNodes(cancelAction).assertCountEquals(0)
+        compose.onAllNodesWithTag("glass_snackbar").assertCountEquals(1)
+        assertNoticeSitsAGapAboveTheButtons()
+        exportRoot("tool-notice-failed")
+        compose.mainClock.advanceTimeBy(4_000)
+        compose.onAllNodesWithTag("glass_snackbar").assertCountEquals(0)
+    }
+
+    @Test
+    @Config(qualifiers = "zh-rCN-w390dp-h844dp-port-mdpi")
+    fun aChineseDarkPageKeepsTheSameGap() {
+        val actions = QueuedActions()
+        val model = connectionModel(actions)
+        showToolPage(model, dark = true) {}
+        compose.onNodeWithText("照片传输").performClick()
+
+        compose.onNode(hasText("取消") and hasClickAction()).assertIsDisplayed()
+        compose.onAllNodesWithTag("glass_snackbar").assertCountEquals(1)
+        assertNoticeSitsAGapAboveTheButtons()
+        exportRoot("tool-notice-waiting-zh-dark")
+    }
+
+    @Test
+    fun tappingTheOtherToolWhileWaitingOnlyChangesTheWordsOfTheBar() {
+        val actions = QueuedActions()
+        val model = connectionModel(actions)
+        showToolPage(model) {}
+        compose.onNodeWithText("Photo transfer").performClick()
+        compose.onNodeWithText(photoWaiting).assertIsDisplayed()
+        val top = noticeTop()
+
+        compose.onNodeWithText("Remote shooting").performClick()
+        compose.onNodeWithText(remoteWaiting).assertIsDisplayed()
+        compose.onAllNodesWithText(photoWaiting).assertCountEquals(0)
+        compose.onAllNodesWithTag("glass_snackbar").assertCountEquals(1)
+        compose.onNode(cancelAction).assertIsDisplayed()
+        assertEquals(top, noticeTop(), 1f)
+        assertEquals(2, actions.terminals.size)
+    }
+
+    @Test
+    fun cancelOnTheWaitingBarEndsTheWaitWithoutAFailureNotice() {
+        val actions = QueuedActions()
+        val model = connectionModel(actions)
+        var cancels = 0
+        showToolPage(model) {
+            cancels++
+            model.cancelConnecting(session.identifier)
+        }
+        compose.onNodeWithText("Photo transfer").performClick()
+        compose.onNodeWithText(photoWaiting).assertIsDisplayed()
+
+        compose.onNode(cancelAction).performClick()
+        compose.runOnIdle {
+            assertEquals(1, cancels)
+            assertEquals(PhotoTransferEntry.Idle, model.photoTransfer.value)
+        }
+        compose.onAllNodesWithText(photoWaiting).assertCountEquals(0)
+        compose.onAllNodes(cancelAction).assertCountEquals(0)
+        compose.onAllNodesWithTag("glass_snackbar").assertCountEquals(0)
+
+        // The link coming up after the tap was taken back opens nothing and says nothing.
+        compose.runOnIdle {
+            actions.terminals[0].complete(DeviceConnectionOutcome.Cancelled)
+            actions.terminals[1].complete(DeviceConnectionOutcome.Disconnected)
+        }
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.onAllNodesWithText("Bluetooth could not connect").assertCountEquals(0)
+        compose.onAllNodesWithText("Disconnecting Bluetooth…").assertCountEquals(0)
+        compose.onAllNodesWithTag("glass_snackbar").assertCountEquals(0)
+        compose.onNodeWithText("Photo transfer").assertIsEnabled()
     }
 
     @Test
@@ -672,6 +814,16 @@ class DeviceHeroComposeTest {
     private fun export(name: String) {
         if (!exportEnabled) return
         val bitmap = compose.onNodeWithTag("device_page").captureToImage().asAndroidBitmap()
+        writePng(bitmap, name)
+    }
+
+    /** Whole window, the notice bar included: it is drawn by the overlay layer, beside the page. */
+    private fun exportRoot(name: String) {
+        if (!exportEnabled) return
+        writePng(compose.onRoot().captureToImage().asAndroidBitmap(), name)
+    }
+
+    private fun writePng(bitmap: Bitmap, name: String) {
         val target = File("/tmp/opencode/ui-track", "$name.png")
         target.parentFile?.mkdirs()
         target.outputStream().use { assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }

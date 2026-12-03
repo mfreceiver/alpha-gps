@@ -140,6 +140,29 @@ class GlassComponentLogicTest {
         assertNull(s.current)
     }
 
+    @Test
+    fun snackbarReplaceTakesThePlaceOfTheCurrentMessage() {
+        val q = SnackbarQueue<String>()
+        q.enqueue("a")
+        q.enqueue("b")
+        q.replace("c")
+        assertEquals("c", q.current)
+        // On screen: c. Gone: a. Still waiting: b.
+        assertEquals(2, q.size)
+        assertTrue(q.dismiss("c"))
+        assertEquals("b", q.current)
+
+        val s = GlassSnackbarHostState()
+        s.show("one")
+        val waiting = s.replace("waiting", actionLabel = "Cancel", duration = GlassSnackbarDuration.Indefinite)
+        assertEquals(waiting, s.current)
+        assertEquals("Cancel", waiting.actionLabel)
+        assertEquals(GlassSnackbarDuration.Indefinite, waiting.duration)
+        s.show("one") // the message that was displaced may come back later
+        s.dismiss(waiting)
+        assertEquals("one", s.current?.message)
+    }
+
     // ---- GlassPopover --------------------------------------------------------------------------
 
     private val container = IntSize(1000, 2000)

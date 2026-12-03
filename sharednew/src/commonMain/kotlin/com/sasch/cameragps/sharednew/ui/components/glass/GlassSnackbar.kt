@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.Text
@@ -31,13 +30,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.sasch.cameragps.sharednew.ui.components.motion.LocalMotionPolicy
 import com.sasch.cameragps.sharednew.ui.theme.AlphaShapes
@@ -98,6 +100,11 @@ class SnackbarQueue<T>(private val sameMessage: (T, T) -> Boolean = { a, b -> a 
         return true
     }
 
+    /** Puts [item] on screen in place of the current message; the waiting ones keep their turn. */
+    fun replace(item: T) {
+        current = item
+    }
+
     fun clear() {
         waiting.clear()
         current = null
@@ -117,14 +124,34 @@ class GlassSnackbarHostState {
     var current: GlassSnackbarData? by mutableStateOf(null)
         private set
 
+    /** Queues [message] behind the one on screen; returns the data to hand to [dismiss]. */
     fun show(
         message: String,
         actionLabel: String? = null,
         onAction: (() -> Unit)? = null,
         duration: GlassSnackbarDuration = GlassSnackbarDuration.Short,
-    ) {
-        queue.enqueue(GlassSnackbarData(nextId++, message, actionLabel, onAction, duration))
+    ): GlassSnackbarData {
+        val data = GlassSnackbarData(nextId++, message, actionLabel, onAction, duration)
+        queue.enqueue(data)
         current = queue.current
+        return data
+    }
+
+    /**
+     * Puts [message] up at once in the place of the one on screen — for a status that must not
+     * wait behind a timed message (a tool waiting on Bluetooth offers its Cancel right away).
+     * Messages already waiting keep their turn. Returns the data to hand to [dismiss].
+     */
+    fun replace(
+        message: String,
+        actionLabel: String? = null,
+        onAction: (() -> Unit)? = null,
+        duration: GlassSnackbarDuration = GlassSnackbarDuration.Short,
+    ): GlassSnackbarData {
+        val data = GlassSnackbarData(nextId++, message, actionLabel, onAction, duration)
+        queue.replace(data)
+        current = queue.current
+        return data
     }
 
     /** Dismisses [data] if it is the current message (swipe, action, timeout). */
@@ -154,12 +181,21 @@ fun rememberGlassSnackbarHostState(): GlassSnackbarHostState = remember { GlassS
  * as a non-modal overlay of the nearest [GlassBackground] (the page stays interactive and visible
  * to TalkBack); the message is a polite live region so it is announced. Place it once per screen,
  * anywhere inside the [GlassBackground]. Renders nothing without one.
+ *
+ * The words leave with the frame, both when a message replaces another and when the bar closes:
+ * an outgoing message once had only its glass left, which read as an empty bubble.
+ *
+ * [bottomPadding] lifts the bar above a band at the bottom of the host's area. [above] instead
+ * names the top edge (in window coordinates) of something the bar must clear — the tool buttons of
+ * a page — and the bar's bottom is kept [gap] above it wherever that edge ends up.
  */
 @Composable
 fun GlassSnackbarHost(
     state: GlassSnackbarHostState,
     modifier: Modifier = Modifier,
-    bottomPadding: androidx.compose.ui.unit.Dp = 0.dp,
+    bottomPadding: Dp = 0.dp,
+    above: Dp? = null,
+    gap: Dp = 0.dp,
 ) {
     val host = LocalGlassOverlayHost.current ?: return
     val data = state.current
@@ -177,16 +213,33 @@ fun GlassSnackbarHost(
     val active = data ?: return
     val slide = with(LocalDensity.current) { MotionTokens.AnchorShift.roundToPx() }
     val animate = LocalMotionPolicy.current.animate
-    GlassOverlay(host, modal = false) { entry ->
+    val density = LocalDensity.current
+    // Bottom edge of the area this host owns (the window without the navigation bar), in window
+    // coordinates like [above], so the two can be compared whatever the page insets are.
+    var areaBottom by remember { mutableStateOf(0.dp) }
+    // The message on screen outlives its host for the length of the exit: the bar fades with its
+    // words instead of handing an empty shell to the overlay layer.
+    GlassOverlay(host, modal = false, exitWithContent = true) { entry ->
+        // On its way out the bar is still on screen for a moment, with nothing to announce or tap.
+        val exiting = entry.phase == OverlayPhase.Exiting
+        // The bar's bottom edge is `gap` above `above`; the padding also carries the host's own
+        // bottom inset.
+        val lift = if (above != null) (areaBottom - above + gap - 16.dp).coerceAtLeast(0.dp) else bottomPadding
         Box(
             Modifier
                 .fillMaxSize()
+                .then(if (exiting) Modifier.clearAndSetSemantics { } else Modifier)
                 .windowInsetsPadding(WindowInsets.navigationBars)
-                .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 16.dp + bottomPadding),
+                .onGloballyPositioned { coordinates ->
+                    areaBottom = with(density) { coordinates.boundsInWindow().bottom.toDp() }
+                }
+                .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 16.dp + lift),
             contentAlignment = Alignment.BottomCenter,
         ) {
             OverlayPanel(
-                entry, AlphaShapes.row, modifier.widthIn(max = 560.dp).fillMaxWidth(), anchorDirection = { 1f },
+                entry, AlphaShapes.row,
+                modifier.widthIn(max = 560.dp).fillMaxWidth().testTag("glass_snackbar"),
+                anchorDirection = { 1f },
             ) { motion ->
                 AnimatedContent(
                     targetState = active,
@@ -204,16 +257,10 @@ fun GlassSnackbarHost(
                     },
                     contentKey = { it.id },
                 ) { item ->
-                    var measured by remember { mutableStateOf(IntSize.Zero) }
-                    if (item.id == state.current?.id) {
-                        GlassSnackbar(item, Modifier.onSizeChanged { measured = it }) {
-                            state.performAction(item)
-                        }
-                    } else if (animate && measured != IntSize.Zero) {
-                        val density = LocalDensity.current
-                        val (width, height) = with(density) { measured.width.toDp() to measured.height.toDp() }
-                        Box(Modifier.size(width, height).glass(GlassLevel.Modal, AlphaShapes.row))
-                    }
+                    // A message on its way out keeps its words and fades with the bar. Against the
+                    // captured target, never the live queue: this content stays composed through
+                    // the exit, when the queue is already empty.
+                    GlassSnackbar(item, Modifier) { state.performAction(item) }
                 }
             }
         }
