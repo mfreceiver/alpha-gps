@@ -156,7 +156,11 @@ fun rememberGlassSnackbarHostState(): GlassSnackbarHostState = remember { GlassS
  * anywhere inside the [GlassBackground]. Renders nothing without one.
  */
 @Composable
-fun GlassSnackbarHost(state: GlassSnackbarHostState, modifier: Modifier = Modifier) {
+fun GlassSnackbarHost(
+    state: GlassSnackbarHostState,
+    modifier: Modifier = Modifier,
+    bottomPadding: androidx.compose.ui.unit.Dp = 0.dp,
+) {
     val host = LocalGlassOverlayHost.current ?: return
     val data = state.current
     val accessibility = LocalAccessibilityManager.current
@@ -175,7 +179,10 @@ fun GlassSnackbarHost(state: GlassSnackbarHostState, modifier: Modifier = Modifi
     val animate = LocalMotionPolicy.current.animate
     GlassOverlay(host, modal = false) { entry ->
         Box(
-            Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.navigationBars).padding(16.dp),
+            Modifier
+                .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.navigationBars)
+                .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 16.dp + bottomPadding),
             contentAlignment = Alignment.BottomCenter,
         ) {
             OverlayPanel(

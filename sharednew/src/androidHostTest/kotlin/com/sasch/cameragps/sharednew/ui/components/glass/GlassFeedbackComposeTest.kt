@@ -13,6 +13,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import com.sasch.cameragps.sharednew.ui.theme.CameraGpsTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -78,6 +79,23 @@ class GlassFeedbackComposeTest {
         compose.mainClock.advanceTimeBy(20_000)
         compose.onNodeWithText("Next message").assertExists()
         compose.runOnIdle { assertEquals(listOf(5_000L to true), requests) }
+    }
+
+    @Test
+    fun snackbarLiftsAboveTheBottomPadding() {
+        val state = GlassSnackbarHostState()
+        state.show("Gently animated", duration = GlassSnackbarDuration.Indefinite)
+        compose.setContent {
+            CameraGpsTheme {
+                GlassBackground { GlassSnackbarHost(state, bottomPadding = 120.dp) }
+            }
+        }
+        val density = compose.density
+        val bottom = compose.onNodeWithText("Gently animated").fetchSemanticsNode().boundsInRoot.bottom
+        val expected = with(density) { (640.dp - 120.dp - 16.dp).toPx() }
+        // The message sits above the reserved band instead of hugging the navigation bar.
+        assertTrue(bottom <= expected + 2f)
+        assertTrue(bottom > with(density) { (640.dp - 160.dp).toPx() })
     }
 
     @Test

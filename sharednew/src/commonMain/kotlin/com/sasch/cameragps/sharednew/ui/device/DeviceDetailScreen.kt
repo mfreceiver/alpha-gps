@@ -214,8 +214,10 @@ fun DeviceDetailContent(
         remoteRecovery = recovery == GpsRecoveryStatus.DisabledByCamera,
         canOpenGuide = onOpenTroubleshooting != null,
     )
-    val toolbarHeight = with(LocalDensity.current) { contentPadding.calculateTopPadding().toPx() }
+    val density = LocalDensity.current
+    val toolbarHeight = with(density) { contentPadding.calculateTopPadding().toPx() }
     val pageTop = remember { mutableStateOf(0f) }
+    var entriesHeight by remember { mutableStateOf(0.dp) }
     Box(modifier.fillMaxSize().onGloballyPositioned { pageTop.value = it.boundsInRoot().top }) {
         val onRecovery: (DeviceRecoveryAction) -> Unit = { action ->
             when (action) {
@@ -232,28 +234,34 @@ fun DeviceDetailContent(
             camera = { CameraBody(presentation.state) },
             indicators = { DeviceIndicatorStrip(presentation, now, onRecovery) },
             entries = {
-                DeviceTaskEntries(
-                    // Each entry shows the progress of the request that belongs to it, never the other's.
-                    photoTransfer = if (toolPurpose == ToolPurpose.Photo) photoTransfer else PhotoTransferEntry.Idle,
-                    bluetoothReady = status == DeviceConnectionStatus.Connected,
-                    disconnecting = connection.pending == PendingConnection.Disconnecting,
-                    remoteEntry = if (toolPurpose == ToolPurpose.Remote) photoTransfer else PhotoTransferEntry.Idle,
-                    photoRole = presentation.photoRole,
-                    onCancelWaiting = onCancelWaiting,
-                    onPhotoTransfer = onWifiRemote?.let {
-                        {
-                            photoTapped = true
-                            viewModel.requestPhotoTransfer(deviceId, connectionAssociationId)
-                        }
-                    },
-                    onRemoteControl = onRemoteControl,
-                    photoHandoffKey = photoHandoffKey,
-                    remoteHandoffKey = remoteHandoffKey,
-                    toolbarBottom = { pageTop.value + toolbarHeight },
-                )
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .onGloballyPositioned { entriesHeight = with(density) { it.size.height.toDp() } },
+                ) {
+                    DeviceTaskEntries(
+                        // Each entry shows the progress of the request that belongs to it, never the other's.
+                        photoTransfer = if (toolPurpose == ToolPurpose.Photo) photoTransfer else PhotoTransferEntry.Idle,
+                        bluetoothReady = status == DeviceConnectionStatus.Connected,
+                        disconnecting = connection.pending == PendingConnection.Disconnecting,
+                        remoteEntry = if (toolPurpose == ToolPurpose.Remote) photoTransfer else PhotoTransferEntry.Idle,
+                        photoRole = presentation.photoRole,
+                        onCancelWaiting = onCancelWaiting,
+                        onPhotoTransfer = onWifiRemote?.let {
+                            {
+                                photoTapped = true
+                                viewModel.requestPhotoTransfer(deviceId, connectionAssociationId)
+                            }
+                        },
+                        onRemoteControl = onRemoteControl,
+                        photoHandoffKey = photoHandoffKey,
+                        remoteHandoffKey = remoteHandoffKey,
+                        toolbarBottom = { pageTop.value + toolbarHeight },
+                    )
+                }
             },
         )
-        GlassSnackbarHost(snackbar)
+        GlassSnackbarHost(snackbar, bottomPadding = entriesHeight)
     }
 }
 
