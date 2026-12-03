@@ -1,13 +1,9 @@
 package com.saschl.cameragps.service
 
 import android.content.Context
-import android.media.AudioAttributes
 import android.media.AudioManager
-import android.media.Ringtone
-import android.media.RingtoneManager
 import android.media.ToneGenerator
 import android.os.SystemClock
-import androidx.core.net.toUri
 import com.saschl.cameragps.utils.PreferencesManager
 import timber.log.Timber
 
@@ -18,12 +14,10 @@ enum class TransmissionSoundEvent {
     CAMERA_DISCONNECTED,
 }
 
-enum class TransmissionSoundMode {
-    DEFAULT,
-    SILENT,
-    CUSTOM,
-}
-
+/**
+ * Plays one built-in tone per event. An event is either on (the default tone) or off (silent);
+ * there is no custom sound any more (v0.15.0).
+ */
 internal class EventSoundPlayer(
     private val context: Context,
 ) {
@@ -34,7 +28,6 @@ internal class EventSoundPlayer(
     }.getOrNull()
 
     private val lastPlayedAtMs = mutableMapOf<TransmissionSoundEvent, Long>()
-    private var activeRingtone: Ringtone? = null
 
     fun play(event: TransmissionSoundEvent) {
         if (!PreferencesManager.isTransmissionEventSoundsEnabled(context)) return
@@ -44,44 +37,16 @@ internal class EventSoundPlayer(
         val lastPlayed = lastPlayedAtMs[event] ?: 0L
         if (now - lastPlayed < cooldownMs(event)) return
 
-        val started = when (PreferencesManager.getTransmissionEventSoundMode(context, event)) {
-            TransmissionSoundMode.SILENT -> false
-            TransmissionSoundMode.CUSTOM -> playCustomSound(event) || playFallbackTone(event)
-            TransmissionSoundMode.DEFAULT -> playFallbackTone(event)
-        }
-
-        if (started) {
+        if (playTone(event)) {
             lastPlayedAtMs[event] = now
         }
     }
 
     fun release() {
-        activeRingtone?.stop()
-        activeRingtone = null
         toneGenerator?.release()
     }
 
-    private fun playCustomSound(event: TransmissionSoundEvent): Boolean {
-        val uriString =
-            PreferencesManager.getTransmissionEventSoundUri(context, event) ?: return false
-        val uri = runCatching { uriString.toUri() }.getOrNull() ?: return false
-
-        return runCatching {
-            activeRingtone?.stop()
-            val ringtone = RingtoneManager.getRingtone(context, uri) ?: return false
-            ringtone.audioAttributes = AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_NOTIFICATION_EVENT)
-                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                .build()
-            ringtone.play()
-            activeRingtone = ringtone
-            true
-        }.onFailure { error ->
-            Timber.w(error, "Failed to play custom ringtone for event $event")
-        }.getOrDefault(false)
-    }
-
-    private fun playFallbackTone(event: TransmissionSoundEvent): Boolean {
+    private fun playTone(event: TransmissionSoundEvent): Boolean {
         return toneGenerator?.startTone(toneFor(event), durationMs(event)) ?: false
     }
 
@@ -106,7 +71,3 @@ internal class EventSoundPlayer(
         TransmissionSoundEvent.CAMERA_DISCONNECTED -> 3_000L
     }
 }
-
-
-
-

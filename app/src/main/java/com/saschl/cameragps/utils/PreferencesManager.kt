@@ -5,7 +5,6 @@ import android.content.SharedPreferences
 import android.util.Log
 import androidx.core.content.edit
 import com.saschl.cameragps.service.TransmissionSoundEvent
-import com.saschl.cameragps.service.TransmissionSoundMode
 import com.sasch.cameragps.sharednew.remote.wifi.WifiDownloadFormatSetting
 import com.sasch.cameragps.sharednew.ui.remote.WifiGridOptions
 
@@ -25,17 +24,6 @@ object PreferencesManager {
     private const val KEY_SOUND_LOCATION_INVALID = "sound_location_invalid"
     private const val KEY_SOUND_CAMERA_CONNECTED = "sound_camera_connected"
     private const val KEY_SOUND_CAMERA_DISCONNECTED = "sound_camera_disconnected"
-    private const val KEY_SOUND_MODE_LOCATION_ACQUIRED = "sound_mode_location_acquired"
-    private const val KEY_SOUND_MODE_LOCATION_INVALID = "sound_mode_location_invalid"
-    private const val KEY_SOUND_MODE_CAMERA_CONNECTED = "sound_mode_camera_connected"
-    private const val KEY_SOUND_MODE_CAMERA_DISCONNECTED = "sound_mode_camera_disconnected"
-    private const val KEY_SOUND_URI_LOCATION_ACQUIRED = "sound_uri_location_acquired"
-    private const val KEY_SOUND_URI_LOCATION_INVALID = "sound_uri_location_invalid"
-    private const val KEY_SOUND_URI_CAMERA_CONNECTED = "sound_uri_camera_connected"
-    private const val KEY_SOUND_URI_CAMERA_DISCONNECTED = "sound_uri_camera_disconnected"
-    private const val SOUND_MODE_DEFAULT = "default"
-    private const val SOUND_MODE_SILENT = "silent"
-    private const val SOUND_MODE_CUSTOM = "custom"
 
     internal fun getPreferences(context: Context): SharedPreferences {
         return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -191,66 +179,6 @@ object PreferencesManager {
         getPreferences(context).edit {
             putBoolean(key, enabled)
         }
-    }
-
-    fun getTransmissionEventSoundMode(
-        context: Context,
-        event: TransmissionSoundEvent
-    ): TransmissionSoundMode {
-        val modeKey = soundModeKey(event)
-        val stored = getPreferences(context).getString(modeKey, SOUND_MODE_DEFAULT)
-        return when (stored) {
-            SOUND_MODE_SILENT -> TransmissionSoundMode.SILENT
-            SOUND_MODE_CUSTOM -> TransmissionSoundMode.CUSTOM
-            else -> TransmissionSoundMode.DEFAULT
-        }
-    }
-
-    fun setTransmissionEventSoundMode(
-        context: Context,
-        event: TransmissionSoundEvent,
-        mode: TransmissionSoundMode
-    ) {
-        val modeValue = when (mode) {
-            TransmissionSoundMode.DEFAULT -> SOUND_MODE_DEFAULT
-            TransmissionSoundMode.SILENT -> SOUND_MODE_SILENT
-            TransmissionSoundMode.CUSTOM -> SOUND_MODE_CUSTOM
-        }
-        getPreferences(context).edit {
-            putString(soundModeKey(event), modeValue)
-        }
-    }
-
-    fun getTransmissionEventSoundUri(context: Context, event: TransmissionSoundEvent): String? {
-        return getPreferences(context).getString(soundUriKey(event), null)
-    }
-
-    fun setTransmissionEventSoundUri(
-        context: Context,
-        event: TransmissionSoundEvent,
-        uri: String?
-    ) {
-        getPreferences(context).edit {
-            if (uri == null) {
-                remove(soundUriKey(event))
-            } else {
-                putString(soundUriKey(event), uri)
-            }
-        }
-    }
-
-    private fun soundModeKey(event: TransmissionSoundEvent): String = when (event) {
-        TransmissionSoundEvent.LOCATION_ACQUIRED -> KEY_SOUND_MODE_LOCATION_ACQUIRED
-        TransmissionSoundEvent.LOCATION_INVALID -> KEY_SOUND_MODE_LOCATION_INVALID
-        TransmissionSoundEvent.CAMERA_CONNECTED -> KEY_SOUND_MODE_CAMERA_CONNECTED
-        TransmissionSoundEvent.CAMERA_DISCONNECTED -> KEY_SOUND_MODE_CAMERA_DISCONNECTED
-    }
-
-    private fun soundUriKey(event: TransmissionSoundEvent): String = when (event) {
-        TransmissionSoundEvent.LOCATION_ACQUIRED -> KEY_SOUND_URI_LOCATION_ACQUIRED
-        TransmissionSoundEvent.LOCATION_INVALID -> KEY_SOUND_URI_LOCATION_INVALID
-        TransmissionSoundEvent.CAMERA_CONNECTED -> KEY_SOUND_URI_CAMERA_CONNECTED
-        TransmissionSoundEvent.CAMERA_DISCONNECTED -> KEY_SOUND_URI_CAMERA_DISCONNECTED
     }
 
     // ---- Wi-Fi photo grid view options (wave 2 / Wi-Fi screen; keys prefixed mw_) ----
