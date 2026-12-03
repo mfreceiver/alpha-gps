@@ -17,6 +17,7 @@ import cameragps.sharednew.generated.resources.whats_new_0150_title
 import cameragps.sharednew.generated.resources.whats_new_0150_battery
 import cameragps.sharednew.generated.resources.whats_new_0150_sounds
 import cameragps.sharednew.generated.resources.whats_new_0150_startup
+import cameragps.sharednew.generated.resources.whats_new_0150_viewer
 import cameragps.sharednew.generated.resources.whats_new_0150_info
 import cameragps.sharednew.generated.resources.whats_new_0142_notice
 import cameragps.sharednew.generated.resources.whats_new_0142_words
@@ -55,6 +56,7 @@ object ReleaseNotesCatalog {
                     add(Res.string.whats_new_0150_sounds)
                     add(Res.string.whats_new_0150_startup)
                     add(Res.string.whats_new_0150_info)
+                    add(Res.string.whats_new_0150_viewer)
                 },
             )
             "0.14.2" -> ReleaseNotes(

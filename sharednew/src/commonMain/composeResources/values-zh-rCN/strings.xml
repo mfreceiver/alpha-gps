@@ -300,6 +300,7 @@
     <string name="whats_new_0150_sounds">「传输事件音效」改为「提示音」：每个事件只分开或关，不再选择音效。</string>
     <string name="whats_new_0150_startup">更新说明在冷启动后的第一个界面就显示。</string>
     <string name="whats_new_0150_info">相机信息里的「保持活跃」只保留开关和帮助入口。</string>
+    <string name="whats_new_0150_viewer">单张预览：拍摄参数显示在顶栏下方，文件信息与下载固定在照片下方，不再随照片加载而移动。</string>
     <string name="whats_new_0142_notice">工具等待蓝牙连接时，提示条固定在按钮上方，并带有「取消」。</string>
     <string name="whats_new_0142_words">提示文字随外框一起消失，不再出现没有文字的空气泡。</string>
     <string name="whats_new_170_wifi_remote">新增实验性 Wi-Fi 照片功能，支持浏览和下载图像。目前仅在索尼 α6700 上验证过。\n\n打开方式：在设备列表中点击你的相机，然后点击“Wi-Fi 照片传输”。</string>
