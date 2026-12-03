@@ -40,7 +40,7 @@
 
 ## 4. 导航与返回所有权
 
-- `AlphaNavDisplay`（app 层）替换了根栈、设置子栈、帮助子栈的 `NavDisplay`。根栈只在设置 / 帮助 / 故障排查之间播放转场，涉及设备页、运行日志、后台条件、欢迎页的切换都是瞬时。
+- `AlphaNavDisplay`（app 层）替换了根栈、设置子栈、帮助子栈的 `NavDisplay`。v0.14.0 起**所有 push / pop 边都播放滑动**（推进 280 ms、弹出 200 ms，含 清单 ↔ 设置、设置 → 日志 / 后台与运行条件、清单 → 故障排查 / 关于）；只有栈替换（欢迎页 → 清单、离开相机页面）、受限路由与父级正在转场是瞬时。
 - **有交接的边瞬时换页**（v0.13.0）：`AlphaNavDisplay(titleSceneKey = …)` 发现场景宿主里有与本次导航对应的待飞标题时，这一边不再全宽滑动（两侧瞬时，复用瞬时 / 代次装饰器），由场景层接手标题的移动（§10）；受限路由、栈替换、父级正在转场仍然优先瞬时。
 - 转场期间背景相位被锁住（`BackdropClock.lockPhase()`），两页只以公共 G0 为取样源；离场页由 `Modifier.navigationInputGate(false)` 拒绝触摸、焦点与读屏，并在叠层之后再挂一个吞返回的处理器，保证一次返回只到达目标页一次。
 - **不支持预测性返回**：清单 `android:enableOnBackInvokedCallback="false"`，所有 `NavigationBackHandler` 仍只在返回完成时执行业务操作。

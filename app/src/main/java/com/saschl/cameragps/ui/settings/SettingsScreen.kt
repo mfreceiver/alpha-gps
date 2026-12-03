@@ -70,9 +70,6 @@ fun SettingsScreen(
     AlphaNavDisplay(
         backStack = settingsBackStack,
         onBack = { navigateBack() },
-        instantWhen = { from, to ->
-            from == SettingsDestination.BackgroundConditions || to == SettingsDestination.BackgroundConditions
-        },
         titleSceneKey = ::settingsTitleSceneKey,
     ) { destination ->
         when (destination) {
@@ -108,7 +105,9 @@ fun SettingsScreen(
 
             SettingsDestination.BackgroundConditions -> {
                 NavEntry(SettingsDestination.BackgroundConditions) {
-                    BackgroundConditionsScreen(onBackClick = { navigateBack() })
+                    CompositionLocalProvider(LocalSettingsSectionSceneKey provides destination) {
+                        BackgroundConditionsScreen(onBackClick = { navigateBack() })
+                    }
                 }
             }
 
@@ -206,7 +205,9 @@ private fun BatteryOptimizationSettingsScreen(onBackClick: () -> Unit) {
 
 
 private fun Any.isSettingsSectionTitle(): Boolean =
-    this == SettingsDestination.EventSounds || this == SettingsDestination.BatteryOptimization
+    this == SettingsDestination.EventSounds ||
+        this == SettingsDestination.BatteryOptimization ||
+        this == SettingsDestination.BackgroundConditions
 
 private fun settingsTitleSceneKey(from: NavKey, to: NavKey): Any? = when {
     from == SettingsDestination.Overview && to.isSettingsSectionTitle() -> to

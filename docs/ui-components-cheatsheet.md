@@ -261,7 +261,7 @@ SharedRadioOption(label, selected, onClick, description = null, enabled = true) 
 | 选中块 / 滑块 / 高亮移动 | `rememberMotionFloat(target, Pace.Medium, "label")`，只在 `graphicsLayer` / Canvas 里读。 |
 | 不确定进度 | `ActivityIndicator(Modifier, active = busy) { modifier, phase -> … }`（不可见或移除动画时不订帧）。 |
 | 时长 | `MotionTokens.spec(Pace.Short / Medium / Long, easing = MotionTokens.Regular / Leaving)`，不要写字面量毫秒。 |
-| 页面切换 | app 层 `AlphaNavDisplay`；不要直接用 `NavDisplay`。带 `titleSceneKey` 时，有标题交接的那条边瞬时换页，由标题飞行承担过渡。 |
+| 页面切换 | app 层 `AlphaNavDisplay`；不要直接用 `NavDisplay`。所有 push / pop 边都滑动（280 / 200 ms），只有栈替换瞬时；带 `titleSceneKey` 时，有标题交接的那条边瞬时换页，由标题飞行承担过渡。 |
 | 叠层 | 组件自带进退场，并以触发按钮为枢轴（菜单 / 气泡 0.92 → 1、对话框 0.96 → 1）；不透明高面板用 `GlassBottomSheet(opaque = true, anchor)`。 |
 | 跨页同名标题 / 外壳 | 导航回调**之前** `LocalSceneTransitionHost.current?.captureTitle(key)` / `captureShell(key)`（返回加 `returning = true`；app 层返回用 `captureNavigationTitleOnBack`）。目标端：`rememberSceneTitleEndpoint(key, text)` → 标题 `Modifier.sceneTitleEndpoint(endpoint)` 且把 `endpoint?.onTextLayout` 接到同一个 `Text`；外壳 `Modifier.sceneShellEndpoint(key, shape)` + 内容 `sceneShellContent(key)`；正文 `Modifier.sceneBodySettle(key, entering)`。两端的 key 与文字（或形状）对不上就地呈现，不补画；页面里不用 `SharedTransitionLayout` / `sharedElement` / `animateBounds` / `LookaheadScope`。 |
 | 顶栏收拢 | `rememberTopBarCollapsed(listState)` / `(scrollState)` 交给 `GlassTopBar(collapsedState = …)`；只拿得到布尔值时仍传 `scrolled`。 |

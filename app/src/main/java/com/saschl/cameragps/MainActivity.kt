@@ -324,9 +324,6 @@ class MainActivity : AppCompatActivity() {
                 onBack = {
                     popBackStackIfPossible()
                 },
-                instantWhen = { from, to ->
-                    !from.allowsNavigationMotion() || !to.allowsNavigationMotion()
-                },
                 titleSceneKey = ::appTitleSceneKey,
             ) { destination ->
                 when (destination) {
@@ -492,7 +489,3 @@ private fun appTitleSceneKey(from: NavKey, to: NavKey): NavKey? {
     ) guide else null
 }
 
-private fun NavKey.allowsNavigationMotion(): Boolean = when (this) {
-    AppDestination.Settings, AppDestination.Help, is AppDestination.Troubleshooting -> true
-    else -> false
-}
