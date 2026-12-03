@@ -114,6 +114,7 @@ fun DeviceDetailContent(
     val status = deviceConnectionStatus(session)
     val connection by viewModel.connection.collectAsState()
     val photoTransfer by viewModel.photoTransfer.collectAsState()
+    val toolPurpose by viewModel.toolPurpose.collectAsState()
     val live by remember(deviceId, viewModel) { viewModel.liveStatus(deviceId) }.collectAsState(initial = null)
     val phoneFix by viewModel.phoneLocation.collectAsState(initial = null)
     var now by remember(deviceId) { mutableLongStateOf(Clock.System.now().toEpochMilliseconds()) }
@@ -183,8 +184,10 @@ fun DeviceDetailContent(
     LaunchedEffect(lifecycle, viewModel, deviceId) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             viewModel.photoReady.collect { event ->
-                val open = openPhotos
-                if (event != null && open != null && viewModel.consumePhotoTransferReady(event)) open()
+                if (event == null) return@collect
+                // A link asked for by Remote shooting opens that tool, not the browser.
+                val open = if (viewModel.toolPurpose.value == ToolPurpose.Remote) onRemoteControl else openPhotos
+                if (open != null && viewModel.consumePhotoTransferReady(event)) open()
             }
         }
     }
@@ -222,7 +225,7 @@ fun DeviceDetailContent(
                     photoTransfer = photoTransfer,
                     bluetoothReady = status == DeviceConnectionStatus.Connected,
                     disconnecting = connection.pending == PendingConnection.Disconnecting,
-                    remoteConnecting = connection.pending == PendingConnection.Connecting,
+                    remoteEntry = if (toolPurpose == ToolPurpose.Remote) photoTransfer else PhotoTransferEntry.Idle,
                     photoRole = presentation.photoRole,
                     onPhotoTransfer = onWifiRemote?.let {
                         {
@@ -249,7 +252,7 @@ internal fun DeviceTaskEntries(
     photoRole: CapsuleRole,
     onPhotoTransfer: (() -> Unit)?,
     onRemoteControl: (() -> Unit)?,
-    remoteConnecting: Boolean = false,
+    remoteEntry: PhotoTransferEntry = PhotoTransferEntry.Idle,
     photoHandoffKey: Any? = null,
     remoteHandoffKey: Any? = null,
     toolbarBottom: () -> Float = { 0f },
@@ -277,6 +280,8 @@ internal fun DeviceTaskEntries(
         if (onRemoteControl != null) {
             val remoteHint = when {
                 disconnecting -> Res.string.m2_bt_disconnecting
+                remoteEntry == PhotoTransferEntry.Failed -> Res.string.m2_photo_transfer_bt_failed
+                remoteEntry == PhotoTransferEntry.NeedsConnect -> Res.string.m2_photo_transfer_connect_first
                 bluetoothReady -> null
                 else -> Res.string.m2_tool_hint_bt_first
             }
@@ -289,9 +294,13 @@ internal fun DeviceTaskEntries(
                     Text(
                         stringResource(remoteHint),
                         style = AlphaType.Caption,
-                        color = AlphaTheme.colors.textSecondary,
                         textAlign = TextAlign.Center,
                         // The disconnect is announced by the result card; the other hints are not.
+                        color = if (remoteEntry == PhotoTransferEntry.Failed) {
+                            AlphaTheme.colors.danger
+                        } else {
+                            AlphaTheme.colors.textSecondary
+                        },
                         modifier = if (disconnecting) {
                             Modifier.clearAndSetSemantics {}
                         } else {
@@ -311,7 +320,7 @@ internal fun DeviceTaskEntries(
                     enabled = !disconnecting,
                     maxLines = 2,
                     // The link this entry asked for is still coming up: no second request.
-                    loading = remoteConnecting && !bluetoothReady,
+                    loading = remoteEntry == PhotoTransferEntry.ConnectingBluetooth && !bluetoothReady,
                     modifier = Modifier.fillMaxWidth().deviceToolShell(remoteHandoffKey, toolbarBottom),
                 )
             }

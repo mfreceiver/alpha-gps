@@ -37,7 +37,7 @@ class DeviceRemoteHintComposeTest {
 
     private var bluetoothReady by mutableStateOf(false)
     private var disconnecting by mutableStateOf(false)
-    private var remoteConnecting by mutableStateOf(false)
+    private var remoteEntry by mutableStateOf(PhotoTransferEntry.Idle)
     private var remoteClicks = 0
 
     private fun show() {
@@ -49,7 +49,7 @@ class DeviceRemoteHintComposeTest {
                             photoTransfer = PhotoTransferEntry.Idle,
                             bluetoothReady = bluetoothReady,
                             disconnecting = disconnecting,
-                            remoteConnecting = remoteConnecting,
+                            remoteEntry = remoteEntry,
                             photoRole = CapsuleRole.Secondary,
                             onPhotoTransfer = null,
                             onRemoteControl = { remoteClicks++ },
@@ -89,9 +89,21 @@ class DeviceRemoteHintComposeTest {
     @Test
     fun whileTheLinkItAskedForIsConnectingTheEntryKeepsItsHintAndTakesNoSecondTap() {
         show()
-        compose.runOnIdle { remoteConnecting = true }
+        compose.runOnIdle { remoteEntry = PhotoTransferEntry.ConnectingBluetooth }
         compose.onNodeWithText("Bluetooth connects first, then remote shooting opens").assertExists()
         compose.onNodeWithText("Remote shooting").assertIsNotEnabled()
+    }
+
+    @Test
+    fun aFailedLinkIsReportedUnderTheEntryAndTheEntryCanBeTappedAgain() {
+        show()
+        compose.runOnIdle { remoteEntry = PhotoTransferEntry.Failed }
+        compose.onNodeWithText("Bluetooth could not connect").assertExists()
+        compose.onNodeWithText("Bluetooth connects first, then remote shooting opens").assertDoesNotExist()
+        compose.onNodeWithText("Remote shooting").assertHasClickAction()
+
+        compose.onNodeWithText("Remote shooting").performClick()
+        assertEquals(1, remoteClicks)
     }
 
     @Test

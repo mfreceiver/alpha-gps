@@ -252,6 +252,40 @@ class DevicePageTest : WifiLoggingTest() {
     }
 
     @Test
+    fun remoteShootingRidesThePhotoRouteAndKeepsItsPurposeUntilTheEntryIsRetired() = withMain {
+        val rig = photoRig()
+        rig.model.requestPhotoTransfer("aa:bb", purpose = ToolPurpose.Remote)
+        assertEquals(ToolPurpose.Remote, rig.model.toolPurpose.value)
+        assertEquals(PhotoTransferEntry.ConnectingBluetooth, rig.model.photoTransfer.value)
+
+        rig.actions.finish(DeviceConnectionOutcome.Cancelled)
+        assertEquals(PhotoTransferEntry.Failed, rig.model.photoTransfer.value)
+        assertEquals(ToolPurpose.Remote, rig.model.toolPurpose.value)
+        assertNull(rig.model.photoReady.value)
+
+        rig.model.abandonPhotoTransfer()
+        assertEquals(PhotoTransferEntry.Idle, rig.model.photoTransfer.value)
+        assertEquals(ToolPurpose.Photo, rig.model.toolPurpose.value)
+        // Nothing is left that could open the tool later.
+        assertFalse(rig.model.consumePhotoTransferReady(PhotoTransferReady("any")))
+    }
+
+    @Test
+    fun theNextPhotoRequestTakesTheEntryBackFromAFailedRemoteRequest() = withMain {
+        val rig = photoRig()
+        rig.model.requestPhotoTransfer("aa:bb", purpose = ToolPurpose.Remote)
+        rig.actions.finish(DeviceConnectionOutcome.Cancelled)
+        assertEquals(PhotoTransferEntry.Failed, rig.model.photoTransfer.value)
+
+        rig.model.requestPhotoTransfer("aa:bb")
+        assertEquals(ToolPurpose.Photo, rig.model.toolPurpose.value)
+        rig.actions.finish(DeviceConnectionOutcome.Connected)
+        val ready = assertNotNull(rig.model.photoReady.value)
+        assertTrue(rig.model.consumePhotoTransferReady(ready))
+        assertEquals(ToolPurpose.Photo, rig.model.toolPurpose.value)
+    }
+
+    @Test
     fun photoTransferDoesNotSwitchOnACameraWithoutARecord() = withMain {
         val source = Records(recorded = false)
         val rig = photoRig(source)

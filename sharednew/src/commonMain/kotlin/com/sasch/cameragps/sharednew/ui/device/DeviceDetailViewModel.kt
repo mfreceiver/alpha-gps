@@ -30,6 +30,9 @@ data class DeviceConnectionUiState(
 
 data class PhotoTransferReady(val requestId: String)
 
+/** The tool a tool-entry connection is for. Remote shooting takes the same route as photo transfer. */
+enum class ToolPurpose { Photo, Remote }
+
 class DeviceDetailViewModel(
     private val dataSource: DeviceDetailDataSource,
     private val serviceActions: DeviceDetailServiceActions,
@@ -166,11 +169,22 @@ class DeviceDetailViewModel(
     val photoTransfer: StateFlow<PhotoTransferEntry> = _photoTransfer.asStateFlow()
     private val _photoReady = MutableStateFlow<PhotoTransferReady?>(null)
     val photoReady: StateFlow<PhotoTransferReady?> = _photoReady.asStateFlow()
+    private val _toolPurpose = MutableStateFlow(ToolPurpose.Photo)
+    /** The purpose of the entry on show; back to [ToolPurpose.Photo] once the entry is retired. */
+    val toolPurpose: StateFlow<ToolPurpose> = _toolPurpose.asStateFlow()
     private var photoRequest: Request? = null
     private var photoJob: Job? = null
 
-    /** The receipt's terminal outcome, within the 30-second gate, owns photo readiness. */
-    fun requestPhotoTransfer(device: String, associationId: Int? = null) {
+    /**
+     * The receipt's terminal outcome, within the 30-second gate, owns the tool's readiness: one
+     * ready event on success, a failed entry otherwise. Remote shooting [purpose] rides the same
+     * route, so a failed or abandoned attempt can never open the tool later.
+     */
+    fun requestPhotoTransfer(
+        device: String,
+        associationId: Int? = null,
+        purpose: ToolPurpose = ToolPurpose.Photo,
+    ) {
         if (photoRequest != null) return
         val inFlight = manual
         if (inFlight?.action == DeviceConnectionAction.Disconnect) {
@@ -180,6 +194,7 @@ class DeviceDetailViewModel(
         val request = Request(device.uppercase(), associationId)
         val tappedAt = clock.markNow()
         photoRequest = request
+        _toolPurpose.value = purpose
         _photoTransfer.value = PhotoTransferEntry.ConnectingBluetooth
         if (inFlight == null) _connection.value = DeviceConnectionUiState(PendingConnection.Connecting)
         photoJob = viewModelScope.launch {
@@ -221,7 +236,8 @@ class DeviceDetailViewModel(
             } else {
                 photoRequest = null
             }
-            log.i { "Wi-Fi entry purpose=Browse Bluetooth result=$entry" }
+            val entryName = if (purpose == ToolPurpose.Remote) "RemoteControl" else "Browse"
+            log.i { "Wi-Fi entry purpose=$entryName Bluetooth result=$entry" }
         }
     }
 
@@ -261,6 +277,7 @@ class DeviceDetailViewModel(
         photoJob?.cancel()
         photoJob = null
         _photoTransfer.value = PhotoTransferEntry.Idle
+        _toolPurpose.value = ToolPurpose.Photo
         if (request != null && manual == null && _connection.value.pending == PendingConnection.Connecting) {
             _connection.value = DeviceConnectionUiState()
         }

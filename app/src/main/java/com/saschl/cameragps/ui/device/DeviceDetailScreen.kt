@@ -44,6 +44,7 @@ import com.sasch.cameragps.sharednew.ui.device.DeviceBondSnapshot
 import com.sasch.cameragps.sharednew.ui.device.DeviceConnectionStatus
 import com.sasch.cameragps.sharednew.ui.device.DeviceDetailContent
 import com.sasch.cameragps.sharednew.ui.device.DeviceDetailTopBar
+import com.sasch.cameragps.sharednew.ui.device.ToolPurpose
 import com.sasch.cameragps.sharednew.ui.device.DeviceDialogRoute
 import com.sasch.cameragps.sharednew.ui.device.DeviceDialogs
 import com.sasch.cameragps.sharednew.ui.device.deviceConnectionStatus
@@ -95,10 +96,6 @@ fun DeviceDetailScreen(
     val photoHandoffKey = "$cameraKey/tool/photo"
     val remoteHandoffKey = "$cameraKey/tool/remote"
     var snapToolEntry by remember(cameraKey) { mutableStateOf(false) }
-    // Tapping Remote shooting while Bluetooth is down requests the link and opens the tool once
-    // the camera answers, exactly like photo transfer. The request is dropped by a failed attempt
-    // and by anything that takes the user elsewhere, so it can never open the tool later on.
-    val remoteRequest = remember(device.address, device.id) { RemoteEntryRequest() }
     var snapDeviceReturn by remember(cameraKey) { mutableStateOf(false) }
     fun closeTool(key: String, close: () -> Unit) {
         snapDeviceReturn = sceneHost?.active?.value?.key == key ||
@@ -106,7 +103,6 @@ fun DeviceDetailScreen(
         close()
     }
     val closePage = {
-        remoteRequest.cancel()
         viewModel.abandonPhotoTransfer()
         onClose()
     }
@@ -119,8 +115,7 @@ fun DeviceDetailScreen(
     // be about the phone, not about why the camera cannot be reached.
     val session by remember(device.address, viewModel) { viewModel.observeSession(device.address) }
         .collectAsState(viewModel.sessions.value[device.address.uppercase()])
-    val connectionStatus = deviceConnectionStatus(session)
-    val bluetoothReady = connectionStatus == DeviceConnectionStatus.Connected
+    val bluetoothReady = deviceConnectionStatus(session) == DeviceConnectionStatus.Connected
     val openRemoteEntry: () -> Unit = {
         snapToolEntry = sceneHost?.pending?.value?.key == remoteHandoffKey &&
             !context.hasAutomaticWifiEntryPermissions()
@@ -128,10 +123,6 @@ fun DeviceDetailScreen(
         viewModel.abandonPhotoTransfer()
         timber.log.Timber.i("Wi-Fi entry purpose=RemoteControl routeOpen=true")
         remoteRoute = RemoteRoute.Wifi.name
-    }
-    LaunchedEffect(connectionStatus, photoTransferOpen, remoteRoute) {
-        if (photoTransferOpen || remoteRoute != RemoteRoute.None.name) remoteRequest.cancel()
-        if (remoteRequest.onStatus(connectionStatus)) openRemoteEntry()
     }
     // Keep the footer's viewport across a tool visit so a return can find the same visible button.
     val scroll = rememberScrollState()
@@ -222,8 +213,6 @@ fun DeviceDetailScreen(
 
             DeviceDetailContent(
                 onWifiRemote = {
-                    // The user picked the other tool: the remote request is no longer wanted.
-                    remoteRequest.cancel()
                     snapToolEntry = sceneHost?.pending?.value?.key == photoHandoffKey &&
                         (!context.hasAutomaticWifiEntryPermissions() ||
                             !PreferencesManager.isWifiRemoteNoticeAcknowledged(context))
@@ -232,12 +221,14 @@ fun DeviceDetailScreen(
                 },
                 onRemoteControl = {
                     // Bluetooth first, exactly like photo transfer: no Wi-Fi report about the
-                    // phone while the camera itself is not reachable over Bluetooth.
-                    if (!bluetoothReady) {
-                        remoteRequest.request(connectionStatus)
-                        if (sceneHost?.pending?.value?.key == remoteHandoffKey) sceneHost?.cancel()
-                        if (onConnectRequested != null) onConnectRequested(device.address)
-                        else viewModel.connect(device.address, device.id)
+                    // phone while the camera itself is not reachable over Bluetooth. The request
+                    // rides the photo-entry state machine, so a failed, cancelled or abandoned
+                    // attempt never opens the tool later.
+                    val ready = deviceConnectionStatus(viewModel.sessions.value[device.address.uppercase()]) ==
+                        DeviceConnectionStatus.Connected
+                    if (!ready) {
+                        if (sceneHost?.pending?.value?.key == remoteHandoffKey) sceneHost.cancel()
+                        viewModel.requestPhotoTransfer(device.address, device.id, ToolPurpose.Remote)
                     } else {
                         openRemoteEntry()
                     }
@@ -245,7 +236,6 @@ fun DeviceDetailScreen(
                 gpsRecoveryBaseline = gpsRecoveryBaseline,
                 onGpsRecoveryResolved = { gpsRecoveryBaseline = null },
                 onOpenTroubleshooting = {
-                    remoteRequest.cancel()
                     viewModel.abandonPhotoTransfer()
                     onOpenTroubleshooting(it)
                 },
