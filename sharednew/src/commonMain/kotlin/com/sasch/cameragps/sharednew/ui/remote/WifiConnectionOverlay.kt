@@ -16,15 +16,23 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -88,16 +96,24 @@ import cameragps.sharednew.generated.resources.wifi_remote_vpn_blocked
 import cameragps.sharednew.generated.resources.wifi_remote_vpn_hint
 import cameragps.sharednew.generated.resources.wifi_remote_vpn_settings
 import com.sasch.cameragps.sharednew.remote.wifi.WifiRemoteFailure
+import com.sasch.cameragps.sharednew.remote.wifi.WifiRemoteVisit
 import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleButton
 import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleRole
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassProgressCircle
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassSurface
+import com.sasch.cameragps.sharednew.ui.components.glass.LocalGlassDepth
+import com.sasch.cameragps.sharednew.ui.components.glass.glassContentColor
 import com.sasch.cameragps.sharednew.ui.components.glass.glassProgressColors
 import com.sasch.cameragps.sharednew.ui.components.motion.ActivityIndicator
+import com.sasch.cameragps.sharednew.ui.components.motion.HostedPageEnter
+import com.sasch.cameragps.sharednew.ui.components.motion.LocalSceneTransitionHost
 import com.sasch.cameragps.sharednew.ui.components.motion.MotionEnter
+import com.sasch.cameragps.sharednew.ui.components.motion.SceneTransitionHost
 import com.sasch.cameragps.sharednew.ui.components.motion.motionReplacement
 import com.sasch.cameragps.sharednew.ui.components.motion.rememberCompositionSettled
 import com.sasch.cameragps.sharednew.ui.components.motion.rememberMotionFloat
+import com.sasch.cameragps.sharednew.ui.components.motion.sceneShellContent
+import com.sasch.cameragps.sharednew.ui.components.motion.sceneShellEndpoint
 import com.sasch.cameragps.sharednew.ui.theme.AlphaDimens
 import com.sasch.cameragps.sharednew.ui.theme.AlphaShapes
 import com.sasch.cameragps.sharednew.ui.theme.AlphaTheme
@@ -118,6 +134,76 @@ private val CardHeight = 320.dp
 private val IconSlot = 144.dp
 private val TextSlot = 84.dp
 private val ActionSlot = 48.dp
+
+private val LocalToolHandoffKey = compositionLocalOf<Any?> { null }
+
+/** Mount the platform route at its final position when its shell has already been captured. */
+@Composable
+fun ToolHandoffPage(
+    settled: Boolean,
+    openingKey: Any? = null,
+    returnKeys: Set<Any> = emptySet(),
+    content: @Composable () -> Unit,
+) {
+    val host = LocalSceneTransitionHost.current
+    // Choose once per mounting. Completing or cancelling the shell must not start a second entrance.
+    val takeOver = remember(host, openingKey, returnKeys) {
+        host?.pending?.value?.let { request ->
+            if (request.returning) request.key in returnKeys else request.key == openingKey
+        } == true
+    }
+    HostedPageEnter(settled && !takeOver, Modifier.fillMaxSize(), shiftY = MotionTokens.PanelShift) {
+        CompositionLocalProvider(LocalToolHandoffKey provides openingKey, content = content)
+    }
+}
+
+internal fun WifiConnectionFrame?.isToolConnectionCard(): Boolean =
+    this is WifiConnectionFrame.Progress || this == WifiConnectionFrame.Ready
+
+/** Bind only on entry. A fallback or media page retires the handoff for the rest of the visit. */
+@Composable
+internal fun rememberToolConnectionHandoff(
+    visit: WifiRemoteVisit,
+    cardVisible: Boolean,
+    automaticEntry: Boolean,
+): Any? {
+    val host = LocalSceneTransitionHost.current ?: return null
+    val entryKey = LocalToolHandoffKey.current ?: return null
+    val visible = cardVisible && !visit.isRetired
+    val key = remember(host, entryKey, visit) {
+        entryKey.takeIf {
+            host.pending.value?.let { it.key == entryKey && !it.returning } == true && visible && automaticEntry
+        }
+    }
+    var retired by remember(host, entryKey, visit) { mutableStateOf(false) }
+    if (!retired && (key == null || !visible)) {
+        SideEffect {
+            retired = true
+            host.cancelToolHandoff(entryKey)
+        }
+    }
+    return key.takeIf { visible && !retired }
+}
+
+internal fun SceneTransitionHost?.cancelToolHandoff(key: Any?) {
+    if (this != null && key != null && (pending.value?.key == key || active.value?.key == key)) cancel()
+}
+
+/** Call from the existing exit callback, after the return ladder has decided to leave. */
+internal fun SceneTransitionHost?.closeToolHandoff(key: Any?, ownedVisit: Boolean, onClose: () -> Unit) {
+    val interrupted = key != null && (this?.active?.value?.key == key ||
+        this?.pending?.value?.let { it.key == key && !it.returning } == true)
+    if (interrupted) {
+        // Let the platform's close callback see the interruption and mount the device page
+        // at rest. The proxy is retired in this same event, before the next layout.
+        onClose()
+        cancelToolHandoff(key)
+        return
+    }
+    if (key != null && ownedVisit) this?.captureShell(key, returning = true)
+    else cancelToolHandoff(key)
+    onClose()
+}
 private val RingRadius = 46.dp
 private val RingStroke = 4.dp
 private val StepIcon = 40.dp
@@ -168,6 +254,7 @@ internal fun WifiConnectionOverlay(
     fallbackActionLabel: String? = null,
     onFallbackAction: (() -> Unit)? = null,
     enterCard: Boolean = false,
+    handoffKey: Any? = null,
 ) {
     val ended = frame is WifiConnectionFrame.Failed || frame is WifiConnectionFrame.Unsupported
     val permission = frame.needsPermissionAction() && onAppSettings != null
@@ -202,20 +289,18 @@ internal fun WifiConnectionOverlay(
                 ),
             )
         }
+        val shellKey = handoffKey.takeIf { frame.isToolConnectionCard() }
         MotionEnter(
-            settled = enterCard,
+            settled = enterCard && shellKey == null,
             modifier = Modifier.padding(horizontal = AlphaDimens.screenMargin, vertical = 8.dp),
             shiftY = MotionTokens.PanelShift,
         ) {
-            GlassSurface(
-                modifier = Modifier.widthIn(max = CardMaxWidth).fillMaxWidth(),
-                level = GlassLevel.Modal,
-                shape = AlphaShapes.dialog,
-            ) {
+            ConnectionCard(shellKey) {
                 // The scroll viewport covers the card, including its padding, and owns hit-testing
                 // there. The sibling behind it can only receive taps outside the card.
                 Column(
-                    Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
+                    Modifier.fillMaxWidth().sceneShellContent(shellKey).clip(AlphaShapes.dialog)
+                        .verticalScroll(rememberScrollState())
                         .heightIn(min = CardHeight)
                         .padding(horizontal = 20.dp, vertical = 16.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -260,6 +345,29 @@ internal fun WifiConnectionOverlay(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ConnectionCard(shellKey: Any?, content: @Composable () -> Unit) {
+    val host = LocalSceneTransitionHost.current
+    Box(Modifier.widthIn(max = CardMaxWidth).fillMaxWidth()) {
+        // This empty sibling paints the card material at the measured content bounds.
+        // The scene can take its paint over without changing content layout or input.
+        GlassSurface(
+            modifier = Modifier.matchParentSize()
+                .sceneShellEndpoint(shellKey, AlphaShapes.dialog)
+                .drawWithContent {
+                    if (shellKey == null || host?.hidesShell(shellKey) != true) drawContent()
+                },
+            level = GlassLevel.Modal,
+            shape = AlphaShapes.dialog,
+        ) {}
+        CompositionLocalProvider(
+            LocalContentColor provides glassContentColor(GlassLevel.Modal),
+            LocalGlassDepth provides LocalGlassDepth.current + 1,
+            content = content,
+        )
     }
 }
 

@@ -80,6 +80,7 @@ import com.sasch.cameragps.sharednew.ui.components.glass.isScrolledUnderTopBar
 import com.sasch.cameragps.sharednew.ui.components.glass.LocalGlassNavigationTarget
 import com.sasch.cameragps.sharednew.ui.components.motion.BackdropPause
 import com.sasch.cameragps.sharednew.ui.components.motion.LocalMotionPolicy
+import com.sasch.cameragps.sharednew.ui.components.motion.LocalSceneTransitionHost
 import com.sasch.cameragps.sharednew.ui.components.motion.MotionEnter
 import com.sasch.cameragps.sharednew.ui.components.motion.PhotoFlightOverlay
 import com.sasch.cameragps.sharednew.ui.components.motion.PhotoFlightState
@@ -817,21 +818,8 @@ fun WifiRemoteScreen(viewModel: WifiRemoteViewModel, onConnect: (String) -> Unit
             windowSize, gridOptions.gridSize, savedFilter,
         ) { PhotoFlightState() }
     } else null
-    val back = {
-        if (viewModel.viewedPhotoIndex != null && controller.ownsVisit(viewModel.visit)) {
-            flight?.requestReturn(viewModel.viewedCapture()?.id)
-        } else {
-            flight?.cancel()
-        }
-        viewModel.navigateBack(onClose)
-    }
     val close = { viewModel.disconnectAndExit(onClose = onClose) }
     val browserStateHolder = rememberSaveableStateHolder()
-    NavigationBackHandler(
-        state = rememberNavigationEventState(NavigationEventInfo.None),
-        isBackEnabled = true,
-        onBackCompleted = back,
-    )
     // Browse-only: as soon as the session is ready, walk straight into the day list — there is
     // no live view or shutter to show first. The once-per-connection guard lives in the
     // ViewModel: leaving the browser (back) must not re-open it.
@@ -860,6 +848,30 @@ fun WifiRemoteScreen(viewModel: WifiRemoteViewModel, onConnect: (String) -> Unit
     )
     val shownFrame = rememberShownWifiConnectionFrame(frame, ready)
     val showViewer = shownFrame == null && viewModel.viewedPhotoIndex != null && ready && state.photoBrowser.open
+    val handoffKey = rememberToolConnectionHandoff(
+        visit = viewModel.visit,
+        cardVisible = shownFrame.isToolConnectionCard() && noticeAcknowledged && !otherCamera &&
+            !viewModel.confirmClearSelectionBack,
+        automaticEntry = state.phase == WifiRemotePhase.Idle && autoConnectOnEntry && !autoConnectAttempted,
+    )
+    val sceneHost = LocalSceneTransitionHost.current
+    val back = {
+        val ownedVisit = controller.ownsVisit(viewModel.visit)
+        if (viewModel.viewedPhotoIndex != null && ownedVisit) {
+            flight?.requestReturn(viewModel.viewedCapture()?.id)
+        } else {
+            flight?.cancel()
+        }
+        val interrupted = sceneHost?.active?.value?.takeIf { handoffKey != null && it.key == handoffKey }
+        viewModel.navigateBack { sceneHost.closeToolHandoff(handoffKey, ownedVisit, onClose) }
+        // The back ladder may stay on this screen (for example during a catalog read).
+        if (interrupted != null && sceneHost.active.value === interrupted) sceneHost.cancel()
+    }
+    NavigationBackHandler(
+        state = rememberNavigationEventState(NavigationEventInfo.None),
+        isBackEnabled = true,
+        onBackCompleted = back,
+    )
     var viewerWasShown by remember { mutableStateOf(false) }
     SideEffect { viewerWasShown = showViewer }
     GlassBackground(contentIsBackdropSource = !state.photoBrowser.open) {
@@ -899,7 +911,12 @@ fun WifiRemoteScreen(viewModel: WifiRemoteViewModel, onConnect: (String) -> Unit
                 // Cancel ends the attempt and goes back to the device page; so does leaving a
                 // failure (entering again is the retry). This button is the one way of leaving
                 // that is recorded as the user's own request.
-                onCancel = { viewModel.disconnectAndExit(userCancelledConnection = true, onClose = onClose) },
+                onCancel = {
+                    val ownedVisit = controller.ownsVisit(viewModel.visit)
+                    viewModel.disconnectAndExit(userCancelledConnection = true) {
+                        sceneHost.closeToolHandoff(handoffKey, ownedVisit, onClose)
+                    }
+                },
                 onDismiss = close,
                 onAppSettings = onAppSettings,
                 onWifiSettings = onWifiSettings,
@@ -907,6 +924,7 @@ fun WifiRemoteScreen(viewModel: WifiRemoteViewModel, onConnect: (String) -> Unit
                 modifier = Modifier.systemBarsPadding(),
                 totalSteps = WifiConnectStep.entries.size,
                 enterCard = settled,
+                handoffKey = handoffKey,
             )
 
             showViewer ->

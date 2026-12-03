@@ -8,11 +8,14 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
+import android.os.Build
 import androidx.annotation.RequiresPermission
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -34,6 +37,7 @@ import com.sasch.cameragps.sharednew.ui.components.glass.GlassScrollingScaffold
 import com.sasch.cameragps.sharednew.ui.components.glass.LocalGlassOverlayHost
 import com.sasch.cameragps.sharednew.ui.components.glass.isScrolledUnderTopBar
 import com.sasch.cameragps.sharednew.ui.components.motion.HostedPageEnter
+import com.sasch.cameragps.sharednew.ui.components.motion.LocalSceneTransitionHost
 import com.sasch.cameragps.sharednew.ui.components.motion.rememberHostedPageSettled
 import com.sasch.cameragps.sharednew.ui.device.DeviceBondSnapshot
 import com.sasch.cameragps.sharednew.ui.device.DeviceConnectionStatus
@@ -46,11 +50,13 @@ import com.sasch.cameragps.sharednew.ui.device.rememberDeviceDialogRoute
 import com.sasch.cameragps.sharednew.ui.help.GuideTopic
 import com.sasch.cameragps.sharednew.ui.remote.RemoteControlChooserScreen
 import com.sasch.cameragps.sharednew.ui.remote.RemoteRoute
+import com.sasch.cameragps.sharednew.ui.remote.ToolHandoffPage
 import com.sasch.cameragps.sharednew.ui.remote.remoteRouteOf
 import com.sasch.cameragps.sharednew.ui.theme.MotionTokens
 import com.saschl.cameragps.service.AssociatedDeviceCompat
 import com.saschl.cameragps.ui.pairing.PairingBondState
 import com.saschl.cameragps.ui.pairing.readBondState
+import com.saschl.cameragps.utils.PreferencesManager
 
 /**
  * Device page host: title = camera name, back and Ⓘ as icon buttons on a transparent
@@ -80,16 +86,34 @@ fun DeviceDetailScreen(
     var remoteRoute by rememberSaveable(device.address, device.id) { mutableStateOf(RemoteRoute.None.name) }
     var gpsRecoveryBaseline by remember(device.address, device.id) { mutableStateOf<GpsRecoveryBaseline?>(null) }
     val viewModel = rememberDeviceDetailViewModel(device, deviceManager)
-    val activity = LocalContext.current.activity()
+    val context = LocalContext.current
+    val activity = context.activity()
+    val sceneHost = LocalSceneTransitionHost.current
+    val cameraKey = "${device.address.uppercase()}/$associationId"
+    val photoHandoffKey = "$cameraKey/tool/photo"
+    val remoteHandoffKey = "$cameraKey/tool/remote"
+    var snapToolEntry by remember(cameraKey) { mutableStateOf(false) }
+    var snapDeviceReturn by remember(cameraKey) { mutableStateOf(false) }
+    fun closeTool(key: String, close: () -> Unit) {
+        snapDeviceReturn = sceneHost?.active?.value?.key == key ||
+            sceneHost?.pending?.value?.let { it.key == key && !it.returning } == true
+        close()
+    }
     val closePage = {
         viewModel.abandonPhotoTransfer()
         onClose()
     }
     val resolvedName = viewModel.uiState.collectAsState().value.deviceName.ifEmpty { device.name }
     val settled = rememberHostedPageSettled()
+    // Keep the footer's viewport across a tool visit so a return can find the same visible button.
+    val scroll = rememberScrollState()
     if (photoTransferOpen) {
-        HostedPageEnter(settled, Modifier.fillMaxSize(), shiftY = MotionTokens.PanelShift) {
-            AndroidWifiRemoteScreen(device.address, photoEntryAttempted, onClose = { onPhotoTransferOpenChange(false) })
+        val enterTool = remember(cameraKey) { settled && !snapToolEntry }
+        SideEffect { snapToolEntry = false }
+        ToolHandoffPage(enterTool, openingKey = photoHandoffKey) {
+            AndroidWifiRemoteScreen(device.address, photoEntryAttempted, onClose = {
+                closeTool(photoHandoffKey) { onPhotoTransferOpenChange(false) }
+            })
         }
         return
     }
@@ -129,12 +153,12 @@ fun DeviceDetailScreen(
             return
         }
         RemoteRoute.Wifi -> {
-            HostedPageEnter(
-                settled, Modifier.fillMaxSize(), shiftY = MotionTokens.PanelShift,
-            ) {
+            val enterTool = remember(cameraKey) { settled && !snapToolEntry }
+            SideEffect { snapToolEntry = false }
+            ToolHandoffPage(enterTool, openingKey = remoteHandoffKey) {
                 AndroidWifiRemoteControlScreen(
                     identifier = device.address,
-                    onClose = { remoteRoute = RemoteRoute.None.name },
+                    onClose = { closeTool(remoteHandoffKey) { remoteRoute = RemoteRoute.None.name } },
                     onFallbackToBle = { remoteRoute = RemoteRoute.Ble.name },
                 )
             }
@@ -147,8 +171,9 @@ fun DeviceDetailScreen(
     val deviceRecord by rememberDeviceRecord(device.address)
     val bluetoothName = device.bluetoothName ?: device.name
 
-    val scroll = rememberScrollState()
-    HostedPageEnter(settled, Modifier.fillMaxSize(), shiftY = MotionTokens.PanelShift) {
+    val enterDevice = remember(cameraKey) { settled && !snapDeviceReturn }
+    SideEffect { snapDeviceReturn = false }
+    ToolHandoffPage(enterDevice, returnKeys = setOf(photoHandoffKey, remoteHandoffKey)) {
         GlassScrollingScaffold(
             contentIsBackdropSource = false,
             topBar = {
@@ -171,8 +196,17 @@ fun DeviceDetailScreen(
             )
 
             DeviceDetailContent(
-                onWifiRemote = { onPhotoTransferOpenChange(true) },
+                onWifiRemote = {
+                    snapToolEntry = sceneHost?.pending?.value?.key == photoHandoffKey &&
+                        (!context.hasAutomaticWifiEntryPermissions() ||
+                            !PreferencesManager.isWifiRemoteNoticeAcknowledged(context))
+                    if (snapToolEntry) sceneHost?.cancel()
+                    onPhotoTransferOpenChange(true)
+                },
                 onRemoteControl = {
+                    snapToolEntry = sceneHost?.pending?.value?.key == remoteHandoffKey &&
+                        !context.hasAutomaticWifiEntryPermissions()
+                    if (snapToolEntry) sceneHost?.cancel()
                     viewModel.abandonPhotoTransfer()
                     timber.log.Timber.i("Wi-Fi entry purpose=RemoteControl routeOpen=true")
                     remoteRoute = RemoteRoute.Wifi.name
@@ -192,6 +226,8 @@ fun DeviceDetailScreen(
                 onConnectRequested = onConnectRequested?.let { request -> { request(device.address) } },
                 connectionAssociationId = device.id,
                 keepPhotoWaitOnDispose = { activity?.isChangingConfigurations == true },
+                photoHandoffKey = photoHandoffKey,
+                remoteHandoffKey = remoteHandoffKey,
             )
         }
     }
@@ -214,6 +250,14 @@ fun DeviceDetailScreen(
         onConnectRequested = onConnectRequested?.let { request -> { request(device.address) } },
         connectionAssociationId = device.id,
     )
+}
+
+/** Visual check only. WifiEntry owns requesting permissions and starting the visit. */
+private fun Context.hasAutomaticWifiEntryPermissions(): Boolean {
+    fun granted(permission: String) = ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
+    if (Build.VERSION.SDK_INT >= 37 && !granted("android.permission.ACCESS_LOCAL_NETWORK")) return false
+    return if (Build.VERSION.SDK_INT >= 33) granted(Manifest.permission.NEARBY_WIFI_DEVICES)
+    else granted(Manifest.permission.ACCESS_FINE_LOCATION) && granted(Manifest.permission.ACCESS_COARSE_LOCATION)
 }
 
 

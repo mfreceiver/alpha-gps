@@ -19,6 +19,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -26,7 +27,11 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -62,11 +67,14 @@ import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleRole
 import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleSize
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassSnackbarHost
 import com.sasch.cameragps.sharednew.ui.components.glass.rememberGlassSnackbarHostState
+import com.sasch.cameragps.sharednew.ui.components.motion.LocalSceneTransitionHost
 import com.sasch.cameragps.sharednew.ui.components.motion.MotionEnter
 import com.sasch.cameragps.sharednew.ui.components.motion.motionReplacement
 import com.sasch.cameragps.sharednew.ui.components.motion.rememberCompositionSettled
+import com.sasch.cameragps.sharednew.ui.components.motion.sceneShellEndpoint
 import com.sasch.cameragps.sharednew.ui.help.GuideTopic
 import com.sasch.cameragps.sharednew.ui.remote.shouldAnnounceGpsRecovery
+import com.sasch.cameragps.sharednew.ui.theme.AlphaShapes
 import com.sasch.cameragps.sharednew.ui.theme.AlphaTheme
 import com.sasch.cameragps.sharednew.ui.theme.AlphaType
 import kotlin.time.Clock
@@ -97,6 +105,8 @@ fun DeviceDetailContent(
     connectionAssociationId: Int? = null,
     bond: DeviceBondSnapshot? = null,
     keepPhotoWaitOnDispose: () -> Boolean = { false },
+    photoHandoffKey: Any? = null,
+    remoteHandoffKey: Any? = null,
 ) {
     val session by remember(deviceId, viewModel) { viewModel.observeSession(deviceId) }
         .collectAsState(viewModel.sessions.value[deviceId.uppercase()])
@@ -154,7 +164,17 @@ fun DeviceDetailContent(
         }
     }
 
-    val openPhotos by rememberUpdatedState(onWifiRemote)
+    val sceneHost = LocalSceneTransitionHost.current
+    // The BLE receipt is asynchronous even when the camera is already connected. A restored
+    // receipt can still open the route, but only a tap in this composition can supply its shell.
+    var photoTapped by remember(viewModel, deviceId, photoHandoffKey) { mutableStateOf(false) }
+    val openPhotos by rememberUpdatedState(onWifiRemote?.let { open ->
+        {
+            if (photoTapped && photoHandoffKey != null) sceneHost?.captureShell(photoHandoffKey)
+            photoTapped = false
+            open()
+        }
+    })
     val retainPhotoWait by rememberUpdatedState(keepPhotoWaitOnDispose)
     DisposableEffect(deviceId, viewModel) {
         onDispose { if (!retainPhotoWait()) viewModel.abandonPhotoTransfer() }
@@ -179,7 +199,9 @@ fun DeviceDetailContent(
         remoteRecovery = recovery == GpsRecoveryStatus.DisabledByCamera,
         canOpenGuide = onOpenTroubleshooting != null,
     )
-    Box(modifier.fillMaxSize()) {
+    val toolbarHeight = with(LocalDensity.current) { contentPadding.calculateTopPadding().toPx() }
+    val pageTop = remember { mutableStateOf(0f) }
+    Box(modifier.fillMaxSize().onGloballyPositioned { pageTop.value = it.boundsInRoot().top }) {
         val onRecovery: (DeviceRecoveryAction) -> Unit = { action ->
             when (action) {
                 DeviceRecoveryAction.Connect ->
@@ -200,8 +222,16 @@ fun DeviceDetailContent(
                     bluetoothReady = status == DeviceConnectionStatus.Connected,
                     disconnecting = connection.pending == PendingConnection.Disconnecting,
                     photoRole = presentation.photoRole,
-                    onPhotoTransfer = onWifiRemote?.let { { viewModel.requestPhotoTransfer(deviceId, connectionAssociationId) } },
+                    onPhotoTransfer = onWifiRemote?.let {
+                        {
+                            photoTapped = true
+                            viewModel.requestPhotoTransfer(deviceId, connectionAssociationId)
+                        }
+                    },
                     onRemoteControl = onRemoteControl,
+                    photoHandoffKey = photoHandoffKey,
+                    remoteHandoffKey = remoteHandoffKey,
+                    toolbarBottom = { pageTop.value + toolbarHeight },
                 )
             },
         )
@@ -217,8 +247,12 @@ internal fun DeviceTaskEntries(
     photoRole: CapsuleRole,
     onPhotoTransfer: (() -> Unit)?,
     onRemoteControl: (() -> Unit)?,
+    photoHandoffKey: Any? = null,
+    remoteHandoffKey: Any? = null,
+    toolbarBottom: () -> Float = { 0f },
 ) {
     val settled = rememberCompositionSettled()
+    val sceneHost = LocalSceneTransitionHost.current
     Column(Modifier.fillMaxWidth().testTag("device_task_entries"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (onPhotoTransfer != null) {
             MotionEnter(settled, Modifier.fillMaxWidth()) {
@@ -228,19 +262,28 @@ internal fun DeviceTaskEntries(
                     onClick = onPhotoTransfer,
                     role = photoRole,
                     modifier = Modifier.fillMaxWidth(),
+                    buttonSize = if (photoHandoffKey == null) CapsuleSize.Medium else CapsuleSize.Large,
+                    buttonModifier = Modifier.deviceToolShell(
+                        photoHandoffKey,
+                        toolbarBottom,
+                        primary = photoRole == CapsuleRole.Primary || photoRole == CapsuleRole.GlassPrimary,
+                    ),
                 )
             }
         }
         if (onRemoteControl != null) {
             CapsuleButton(
                 text = stringResource(Res.string.remote_entry),
-                onClick = onRemoteControl,
+                onClick = {
+                    if (remoteHandoffKey != null) sceneHost?.captureShell(remoteHandoffKey)
+                    onRemoteControl()
+                },
                 role = CapsuleRole.Secondary,
-                size = CapsuleSize.Medium,
+                size = if (remoteHandoffKey == null) CapsuleSize.Medium else CapsuleSize.Large,
                 icon = painterResource(Res.drawable.camera_24px),
                 enabled = !disconnecting,
                 maxLines = 2,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().deviceToolShell(remoteHandoffKey, toolbarBottom),
             )
         }
     }
@@ -252,7 +295,9 @@ private fun PhotoTransferEntryBlock(
     bluetoothReady: Boolean,
     onClick: () -> Unit,
     role: CapsuleRole,
+    buttonSize: CapsuleSize,
     modifier: Modifier = Modifier,
+    buttonModifier: Modifier = Modifier,
 ) {
     Column(
         modifier,
@@ -308,14 +353,32 @@ private fun PhotoTransferEntryBlock(
             text = stringResource(Res.string.m2_photo_transfer),
             onClick = onClick,
             role = role,
-            size = CapsuleSize.Medium,
+            size = buttonSize,
             icon = painterResource(Res.drawable.m2_photo_library_24px),
             enabled = entry != PhotoTransferEntry.Opening && entry != PhotoTransferEntry.Disconnecting,
             maxLines = 2,
             loading = entry == PhotoTransferEntry.ConnectingBluetooth,
-            modifier = Modifier.fillMaxWidth(),
+            modifier = buttonModifier.fillMaxWidth(),
         )
     }
+}
+
+@Composable
+private fun Modifier.deviceToolShell(
+    key: Any?,
+    toolbarBottom: () -> Float,
+    primary: Boolean = false,
+): Modifier {
+    val host = LocalSceneTransitionHost.current ?: return this
+    if (key == null) return this
+    var belowToolbar by remember(host, key) { mutableStateOf(true) }
+    return onGloballyPositioned {
+        belowToolbar = it.boundsInRoot().top >= toolbarBottom()
+        // The scroll viewport clips at the window, while the floating toolbar can cover it
+        // further down. Reject a return before this placement can become its destination.
+        if (!belowToolbar && host.pending.value?.key == key) host.cancel()
+    }.sceneShellEndpoint(key, AlphaShapes.capsule, primary = primary, enabled = belowToolbar)
+        .drawWithContent { if (!host.hidesShell(key)) drawContent() }
 }
 
 @Composable

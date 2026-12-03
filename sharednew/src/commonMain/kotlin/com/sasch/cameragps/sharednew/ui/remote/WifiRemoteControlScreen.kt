@@ -132,6 +132,7 @@ import com.sasch.cameragps.sharednew.ui.components.glass.InfoTagStyle
 import com.sasch.cameragps.sharednew.ui.components.glass.glassAnchor
 import com.sasch.cameragps.sharednew.ui.components.glass.rememberGlassAnchor
 import com.sasch.cameragps.sharednew.ui.components.motion.BackdropPause
+import com.sasch.cameragps.sharednew.ui.components.motion.LocalSceneTransitionHost
 import com.sasch.cameragps.sharednew.ui.components.motion.MotionEnter
 import com.sasch.cameragps.sharednew.ui.components.motion.motionReplacement
 import com.sasch.cameragps.sharednew.ui.components.motion.rememberCompositionSettled
@@ -236,9 +237,24 @@ fun WifiRemoteControlScreen(
         }
     }
 
+    val ready = state.phase == WifiRemotePhase.Ready
+    val showLiveView = ready && !confirmSwitch
+    val frame = if (ready || confirmSwitch || !controller.supportsAutomaticConnection) null else wifiConnectionFrame(
+        state,
+        awaitingAutoConnect = !handled && entryAction == WifiRemoteEntryAction.Start,
+        catalogShown = true,
+    )?.takeUnless { failureDismissed && state.phase == WifiRemotePhase.Failed }
+
+    val handoffKey = rememberToolConnectionHandoff(
+        visit = visit,
+        cardVisible = frame.isToolConnectionCard() && blockedMessage == null,
+        automaticEntry = !handled && entryAction == WifiRemoteEntryAction.Start,
+    )
+    val sceneHost = LocalSceneTransitionHost.current
     val close = {
+        val ownedVisit = controller.ownsVisit(visit)
         controller.exitVisit(visit)
-        onClose()
+        sceneHost.closeToolHandoff(handoffKey, ownedVisit, onClose)
     }
     val cancelSwitch = {
         confirmSwitch = false
@@ -249,14 +265,6 @@ fun WifiRemoteControlScreen(
         isBackEnabled = true,
         onBackCompleted = if (confirmSwitch) cancelSwitch else close,
     )
-
-    val ready = state.phase == WifiRemotePhase.Ready
-    val showLiveView = ready && !confirmSwitch
-    val frame = if (ready || confirmSwitch || !controller.supportsAutomaticConnection) null else wifiConnectionFrame(
-        state,
-        awaitingAutoConnect = !handled && entryAction == WifiRemoteEntryAction.Start,
-        catalogShown = true,
-    )?.takeUnless { failureDismissed && state.phase == WifiRemotePhase.Failed }
 
     GlassBackground(contentIsBackdropSource = !showLiveView) {
         val settled = rememberCompositionSettled()
@@ -278,8 +286,9 @@ fun WifiRemoteControlScreen(
                 enterCard = settled,
                 networkPermissionMessage = networkPermissionMessage,
                 onCancel = {
+                    val ownedVisit = controller.ownsVisit(visit)
                     controller.exitVisit(visit, userCancelledConnection = true)
-                    onClose()
+                    sceneHost.closeToolHandoff(handoffKey, ownedVisit, onClose)
                 },
                 onDismiss = {
                     if (state.phase == WifiRemotePhase.Failed) failureDismissed = true else close()
@@ -295,6 +304,7 @@ fun WifiRemoteControlScreen(
                     }
                 },
                 modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing),
+                handoffKey = handoffKey,
             )
             showLiveView -> RemoteLiveView(
                 state = state,
