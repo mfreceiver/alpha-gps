@@ -177,11 +177,15 @@ class DeviceHeroComposeTest {
     @Test
     fun portraitShowsFullCameraAndKeepsBothTasksAtTheBottom() {
         render()
-        compose.onNodeWithText("Bluetooth connected · GPS written just now").assertIsDisplayed()
+        // The connected title is only "Bluetooth connected"; the write receipt is a caption under it.
+        compose.onNodeWithText("Bluetooth connected").assertIsDisplayed()
+        compose.onNodeWithText("GPS written just now").assertIsDisplayed()
         compose.onNodeWithContentDescription("Phone location accuracy: ±4 m").assertIsDisplayed()
         compose.onNodeWithContentDescription("Confirmed writes this link: 12").assertIsDisplayed()
         val camera = compose.onNodeWithTag("camera_body").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-        val header = compose.onNodeWithText("Bluetooth connected · GPS written just now").fetchSemanticsNode().boundsInRoot
+        val header = compose.onNodeWithText("Bluetooth connected").fetchSemanticsNode().boundsInRoot
+        val receipt = compose.onNodeWithText("GPS written just now").fetchSemanticsNode().boundsInRoot
+        assertTrue(receipt.top >= header.bottom && receipt.left == header.left)
         val indicators = compose.onNodeWithContentDescription("Phone location accuracy: ±4 m").fetchSemanticsNode().boundsInRoot
         assertTrue(header.bottom < camera.top && camera.bottom < indicators.top)
         assertEntriesPinned()
@@ -214,7 +218,7 @@ class DeviceHeroComposeTest {
     fun landscapeKeepsTheCameraOnTheLeftAndTasksInTheRightColumn() {
         render()
         val camera = compose.onNodeWithTag("camera_body").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-        val status = compose.onNodeWithText("Bluetooth connected · GPS written just now").assertIsDisplayed()
+        val status = compose.onNodeWithText("Bluetooth connected").assertIsDisplayed()
         val photo = compose.onNodeWithText("Photo transfer").assertIsDisplayed()
         assertTrue(camera.right < status.fetchSemanticsNode().boundsInRoot.left)
         assertTrue(camera.right < photo.fetchSemanticsNode().boundsInRoot.left)
@@ -256,7 +260,8 @@ class DeviceHeroComposeTest {
     @Config(qualifiers = "zh-rCN-w390dp-h844dp-port-mdpi")
     fun chinesePortraitUsesTheLocalizedConfirmedResultAndTaskLabels() {
         render()
-        compose.onNodeWithText("蓝牙已连接 · 刚刚写入定位").assertIsDisplayed()
+        compose.onNodeWithText("蓝牙已连接").assertIsDisplayed()
+        compose.onNodeWithText("刚刚写入定位").assertIsDisplayed()
         compose.onNodeWithText("照片传输").assertIsDisplayed()
         compose.onNodeWithText("遥控拍摄").assertIsDisplayed()
         export("portrait-connected-zh")
@@ -627,7 +632,7 @@ class DeviceHeroComposeTest {
     fun tenStatesShowTheirResultAndRecovery() {
         render()
         val cases = listOf(
-            Triple(presentation(), "Bluetooth connected · GPS written just now", null),
+            Triple(presentation(), "Bluetooth connected", null),
             Triple(presentation(camera = session.copy(phase = BleSessionPhase.EnablingGps)), "Connecting Bluetooth…", "Cancel"),
             Triple(presentation(camera = null, status = live.copy(gps = live.gps.copy(lastWriteAtMillis = now - 480_000))),
                 "Bluetooth not connected", "Connect"),
@@ -696,14 +701,15 @@ class DeviceHeroComposeTest {
     }
 
     @Test
-    fun theCachedBatteryLineKeepsItsAgeOnlyWhenStale() {
+    fun theIndicatorStripIgnoresTheCameraBattery() {
+        // A cached battery changes neither the content nor the height of the strip (v0.15.0).
         page = presentation(status = live.copy(battery = CameraBattery(82, now - 60_000, session.identifier)))
         render()
-        compose.onNodeWithText("Camera battery 82%").assertIsDisplayed()
-        compose.runOnIdle {
-            page = presentation(status = live.copy(battery = CameraBattery(82, now - 45 * 60_000, session.identifier)))
-        }
-        compose.onNodeWithText("Camera battery 82% · read over Wi-Fi 45 min ago").assertIsDisplayed()
+        compose.onAllNodesWithText("Camera battery", substring = true).assertCountEquals(0)
+        val withBattery = compose.onNodeWithTag("device_indicator_strip").fetchSemanticsNode().boundsInRoot
+        compose.runOnIdle { page = presentation(status = live.copy(battery = null)) }
+        compose.onAllNodesWithText("Camera battery", substring = true).assertCountEquals(0)
+        assertEquals(withBattery, compose.onNodeWithTag("device_indicator_strip").fetchSemanticsNode().boundsInRoot)
     }
 
     @Test

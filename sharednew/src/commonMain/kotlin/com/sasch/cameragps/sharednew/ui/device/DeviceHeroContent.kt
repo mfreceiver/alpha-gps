@@ -40,11 +40,8 @@ import cameragps.sharednew.generated.resources.camera_body
 import cameragps.sharednew.generated.resources.cancel
 import cameragps.sharednew.generated.resources.device_connection_connect
 import cameragps.sharednew.generated.resources.device_hero_auth_failed
-import cameragps.sharednew.generated.resources.device_hero_battery
-import cameragps.sharednew.generated.resources.device_hero_battery_age
 import cameragps.sharednew.generated.resources.device_hero_bluetooth_off
 import cameragps.sharednew.generated.resources.device_hero_bond_lost
-import cameragps.sharednew.generated.resources.device_hero_connected_result
 import cameragps.sharednew.generated.resources.device_hero_enable_location
 import cameragps.sharednew.generated.resources.device_hero_fix_auth
 import cameragps.sharednew.generated.resources.device_hero_fix_bluetooth
@@ -95,7 +92,6 @@ import cameragps.sharednew.generated.resources.q_cell_location_writes
 import cameragps.sharednew.generated.resources.q_location_accuracy
 import cameragps.sharednew.generated.resources.remote_gps_disabled_by_camera
 import com.sasch.cameragps.sharednew.bluetooth.BleFailureReason
-import com.sasch.cameragps.sharednew.bluetooth.status.BatteryFreshness
 import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleButton
 import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleRole
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassCard
@@ -218,12 +214,15 @@ private fun DeviceResultRow(
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 val result = deviceResultText(model)
-                // Relative age can change while the result still describes the same receipt.
-                val resultKey = if (
-                    (model.state == DevicePageState.Connected || model.state == DevicePageState.WeakSignal) &&
-                    model.receipt is GpsReceipt.Written
-                ) Res.string.device_hero_connected_result else result
-                Text(result, Modifier.motionReplacement(resultKey), color = colors.textPrimary, style = AlphaType.Heading)
+                Text(result, Modifier.motionReplacement(result), color = colors.textPrimary, style = AlphaType.Heading)
+                // The connected title is only "Bluetooth connected" (v0.15.0): the write receipt is the
+                // first caption under it, so a long receipt can never wrap the heading. Relative age
+                // changes while the receipt still describes the same write, so the key is its kind.
+                val receiptLine = connectedReceiptText(model)
+                val receiptMotion = Modifier.motionReplacement(receiptLine?.let { model.receipt::class })
+                if (receiptLine != null) {
+                    Text(receiptLine, receiptMotion, style = AlphaType.Caption, color = colors.textSecondary)
+                }
                 val instruction = when (model.state) {
                     DevicePageState.LocationPaused -> {
                         val action = model.recovery as? DeviceRecoveryAction.Troubleshoot
@@ -305,19 +304,7 @@ private fun DeviceResultRow(
 
 @Composable
 private fun deviceResultText(model: DevicePagePresentation): String = when (model.state) {
-    DevicePageState.Connected, DevicePageState.WeakSignal -> {
-        val result = when (val receipt = model.receipt) {
-            is GpsReceipt.Written -> if (receipt.age == RelativeAge.JustNow) {
-                stringResource(Res.string.device_hero_written_now)
-            } else {
-                stringResource(Res.string.device_hero_written_ago, ageText(receipt.age).orEmpty())
-            }
-            GpsReceipt.WaitingForCamera -> stringResource(Res.string.device_hero_waiting_for_camera)
-            GpsReceipt.WaitingForPhone -> stringResource(Res.string.device_hero_waiting_for_phone)
-            GpsReceipt.Unknown -> stringResource(Res.string.device_hero_write_unknown)
-        }
-        stringResource(Res.string.device_hero_connected_result, stringResource(Res.string.m2_bt_connected), result)
-    }
+    DevicePageState.Connected, DevicePageState.WeakSignal -> stringResource(Res.string.m2_bt_connected)
     DevicePageState.Connecting -> stringResource(Res.string.m2_bt_connecting)
     DevicePageState.Disconnecting -> stringResource(Res.string.m2_bt_disconnecting)
     DevicePageState.Disconnected -> stringResource(Res.string.m2_bt_disconnected)
@@ -326,6 +313,22 @@ private fun deviceResultText(model: DevicePagePresentation): String = when (mode
     DevicePageState.LocationWriteFailure -> stringResource(Res.string.q_alert_location_write_failed)
     DevicePageState.Unpaired -> stringResource(Res.string.device_hero_unpaired)
     DevicePageState.Pairing -> stringResource(Res.string.device_hero_pairing)
+}
+
+/** The write receipt under the connected title; null for every other state. */
+@Composable
+private fun connectedReceiptText(model: DevicePagePresentation): String? {
+    if (model.state != DevicePageState.Connected && model.state != DevicePageState.WeakSignal) return null
+    return when (val receipt = model.receipt) {
+        is GpsReceipt.Written -> if (receipt.age == RelativeAge.JustNow) {
+            stringResource(Res.string.device_hero_written_now)
+        } else {
+            stringResource(Res.string.device_hero_written_ago, ageText(receipt.age).orEmpty())
+        }
+        GpsReceipt.WaitingForCamera -> stringResource(Res.string.device_hero_waiting_for_camera)
+        GpsReceipt.WaitingForPhone -> stringResource(Res.string.device_hero_waiting_for_phone)
+        GpsReceipt.Unknown -> stringResource(Res.string.device_hero_write_unknown)
+    }
 }
 
 @Composable
@@ -342,7 +345,7 @@ private fun linkFailureText(reason: BleFailureReason?, instruction: Boolean): St
     },
 )
 
-private data class DeviceIndicatorCategory(val itemCount: Int, val action: DeviceRecoveryAction?, val battery: Boolean)
+private data class DeviceIndicatorCategory(val itemCount: Int, val action: DeviceRecoveryAction?)
 
 @Composable
 internal fun DeviceIndicatorStrip(
@@ -378,24 +381,23 @@ internal fun DeviceIndicatorStrip(
     // Cancel actions are rendered by the result card instead.
     val action = model.recovery.takeIf { model.connected }
     val settled = rememberCompositionSettled()
-    val visible = items.isNotEmpty() || action != null || model.battery != null
+    // The camera battery is not shown here (v0.15.0): the owner found it meaningless on this page.
+    val visible = items.isNotEmpty() || action != null
     val reflow = LocalDeviceReflow.current
     if (reflow != null) {
-        SideEffect { reflow.indicatorCategory = DeviceIndicatorCategory(items.size, action, model.battery != null) }
+        SideEffect { reflow.indicatorCategory = DeviceIndicatorCategory(items.size, action) }
     }
     if (!visible) return
 
     MotionEnter(settled, Modifier.fillMaxWidth()) {
-        IndicatorStripContent(model, items, action, nowMillis, onRecovery)
+        IndicatorStripContent(items, action, onRecovery)
     }
 }
 
 @Composable
 private fun IndicatorStripContent(
-    model: DevicePagePresentation,
     items: List<StatusItem>,
     action: DeviceRecoveryAction?,
-    nowMillis: Long,
     onRecovery: (DeviceRecoveryAction) -> Unit,
 ) {
     val colors = AlphaTheme.colors
@@ -422,22 +424,7 @@ private fun IndicatorStripContent(
                     if (action != null) {
                         RecoveryButton(action, onRecovery, actionAppeared, Modifier.align(Alignment.End))
                     }
-                }
-                model.battery?.let { battery ->
-                    val stale = battery.freshness(nowMillis) == BatteryFreshness.Stale
-                    val text = if (stale) {
-                        val age = ageText(relativeAge(battery.obtainedAtMillis, nowMillis)).orEmpty()
-                        stringResource(Res.string.device_hero_battery_age, "${battery.percent}%", age)
-                    } else {
-                        stringResource(Res.string.device_hero_battery, "${battery.percent}%")
-                    }
-                    Text(
-                        text,
-                        style = AlphaType.Caption,
-                        color = if (stale) colors.textMuted else colors.textSecondary,
-                    )
-                }
-            }
+                }            }
         }
     }
 }

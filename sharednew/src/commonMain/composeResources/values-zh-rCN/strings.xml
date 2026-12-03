@@ -848,7 +848,6 @@
     <string name="remote_val_drive_self_5">自拍 5 秒</string>
     <string name="remote_val_drive_self_2">自拍 2 秒</string>
     <string name="remote_wifi_fallback_ble">改用蓝牙快门</string>
-    <string name="device_hero_connected_result">%1$s · %2$s</string>
     <string name="device_hero_written_now">刚刚写入定位</string>
     <string name="device_hero_written_ago">定位写入于 %1$s</string>
     <string name="device_hero_waiting_for_camera">等待相机确认首次写入</string>
@@ -863,8 +862,6 @@
     <string name="device_hero_previous_write">上次确认写入</string>
     <string name="device_hero_previous_write_line">上次确认写入 · %1$s</string>
     <string name="device_hero_write_count">%1$d 次</string>
-    <string name="device_hero_battery">相机电量 %1$s</string>
-    <string name="device_hero_battery_age">相机电量 %1$s · Wi-Fi 读取于 %2$s</string>
     <string name="device_hero_time_applied">校时已应用</string>
     <string name="device_hero_time_applied_age">校时已应用 · %1$s</string>
     <string name="device_hero_time_unconfirmed">校时已发送，未确认</string>
