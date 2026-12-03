@@ -51,6 +51,7 @@ import com.sasch.cameragps.sharednew.ui.components.motion.ProvideAlphaMotion
 import com.sasch.cameragps.sharednew.ui.components.motion.ProvideBackdropMotion
 import com.sasch.cameragps.sharednew.ui.logs.SharedLogViewerScreen
 import com.sasch.cameragps.sharednew.ui.theme.CameraGpsTheme
+import com.sasch.cameragps.sharednew.whatsnew.WhatsNewDialog
 import com.sasch.cameragps.sharednew.whatsnew.rememberWhatsNewState
 import com.saschl.cameragps.service.LocationSenderService
 import com.saschl.cameragps.service.coordinator.DeviceConnectionRequest
@@ -407,7 +408,6 @@ class MainActivity : AppCompatActivity() {
                         devicesNavEntry(photoTransferAddress) { address, route ->
                             EnhancedLocationPermissionBox {
                                 CameraDeviceManager(
-                                    whatsNew = whatsNew,
                                     photoTransferAddress = address,
                                     onPhotoTransferRoute = route,
                                     onSettingsClick = {
@@ -453,6 +453,11 @@ class MainActivity : AppCompatActivity() {
                         }
                     }
                 }
+            }
+            // Release notes greet the first screen of a cold start, whichever screen that is
+            // (v0.15.0); they used to wait in the camera list and never showed over a device.
+            if (whatsNew.pending && lifecycleState == Lifecycle.State.RESUMED) {
+                whatsNew.release?.let { WhatsNewDialog(it, onDismiss = whatsNew::dismiss) }
             }
         }
     }

@@ -59,8 +59,6 @@ import com.sasch.cameragps.sharednew.ui.device.LocalDeviceDetailTitleSceneKey
 import com.sasch.cameragps.sharednew.ui.device.autoOpenDeviceAddress
 import com.sasch.cameragps.sharednew.ui.theme.AlphaTheme
 import com.sasch.cameragps.sharednew.ui.theme.AlphaType
-import com.sasch.cameragps.sharednew.whatsnew.WhatsNewDialog
-import com.sasch.cameragps.sharednew.whatsnew.WhatsNewState
 import com.saschl.cameragps.AppServices
 import com.saschl.cameragps.service.AssociatedDeviceCompat
 import com.saschl.cameragps.service.AssociatedDevicesRead
@@ -90,8 +88,6 @@ import timber.log.Timber
 @SuppressLint("MissingPermission")
 @Composable
 fun CameraDeviceManager(
-    whatsNew: WhatsNewState? = null,
-    startupPromptActive: Boolean = false,
     photoTransferAddress: String? = null,
     onPhotoTransferRoute: (String?) -> Unit = {},
     onSettingsClick: () -> Unit = {},
@@ -300,13 +296,6 @@ fun CameraDeviceManager(
             else -> { /* No action needed */
             }
         }
-    }
-
-    if (!SCREENSHOT_MODE && whatsNew?.pending == true && !startupPromptActive &&
-        lifecycleState == Lifecycle.State.RESUMED && selectedDevice == null &&
-        (pairingFailedAddress == null || pairingFailedAddress == dismissedPairingFailedAddress)
-    ) {
-        whatsNew.release?.let { WhatsNewDialog(it, onDismiss = whatsNew::dismiss) }
     }
 
     if (deviceManager == null || adapter == null) {
