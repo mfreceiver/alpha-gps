@@ -323,6 +323,10 @@
     <string name="whats_new_0120_backdrop">The ribbons behind the glass now drift slowly. Motion pauses while you browse photos, shoot or read long pages, and slows or stops on a busy device.</string>
     <string name="whats_new_0120_flight">Opening a photo flies it from the grid into the viewer, and back again when you return.</string>
     <string name="whats_new_0120_motion_setting">New switch under General: Animated background. AlphaGPS now follows the system animation settings throughout.</string>
+    <string name="whats_new_0130_scene">Opening a camera or a settings sub-page now carries the name you tapped up into the page title.</string>
+    <string name="whats_new_0130_island">Once a page scrolls, its title gathers into a centered glass pill while the Back and action buttons float on their own.</string>
+    <string name="whats_new_0130_tools">Photo transfer and Remote shooting grow out of their button into the connection card; menus and dialogs open from the control that triggered them.</string>
+    <string name="whats_new_0130_refine">Camera info and the background conditions page are more compact, and the background ribbons drift half again as fast.</string>
     <string name="whats_new_version">Version %1$s</string>
     <string name="whats_new_close">Got it</string>
     <string name="whats_new_170_wifi_remote">New experimental Wi-Fi feature for browsing and downloading photos. Currently validated only with the Sony α6700.\n\nTo open it, tap your camera in the device list, then tap “Wi-Fi photo transfer”.</string>

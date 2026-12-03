@@ -49,10 +49,12 @@
 - 按钮：文字操作一律 `CapsuleButton`（role Primary/Secondary/Tonal/Danger/DangerOutlined/GlassPrimary，`glass = true` 为玻璃变体，文字永远 Label，size 只管高度/圆角/内边距，≥48dp）；纯图标用 `GlassIconButton`（必须给 contentDescription）；信息标签用 `InfoTag`（不可点），状态用 `StatusBadge`/`StatusLine`/`StatusRow`。开关/单选/复选/输入/分段/进度/顶栏用 `GlassSwitch`/`GlassRadio`/`GlassCheckbox`/`GlassTextField`/`GlassSegmented`/`GlassProgress*`/`GlassTopBar`，不用 M3 原生控件。对话框一律 `CapsuleDialog`（取消左、确认右，危险操作 `destructive = true`）。不用分隔线。
 - 窗口适配用 `windowClassOf(widthDp, heightDp)` / `currentWindowClass()`（A 竖长 / B 近方形 / C 横屏）。
 
-### 动效与动态背景规则（v0.12.0，规格 `docs/design/motion/README.md`）
-- 装饰动效只用 `MotionTokens`（120 / 200 / 280 ms 与三条曲线）和七个原语的助手（`ui/components/motion/`：`MotionEnter`、`motionReplacement`、`motionPress`、`rememberMotionFloat`、`ActivityIndicator`、`OverlayMotion`、`PhotoFlight`）；生产 UI 不得内联动画时长、专用 easing 或 spring，帧值只在 `graphicsLayer` / draw 里读，不用 `animateContentSize` / `expandVertically` / `shrinkVertically`，`animate*AsState` 不得省略 `animationSpec`。由 `scripts/ui_motion_guard.sh --strict` 守住（基线为空，只允许保持为空），改守卫后跑 `scripts/ui_motion_guard_test.sh`。
+### 动效与动态背景规则（v0.12.0 / v0.13.0，规格 `docs/design/motion/README.md`）
+- 装饰动效只用 `MotionTokens`（120 / 200 / 280 ms 与三条曲线）和八个原语的助手（`ui/components/motion/`：`MotionEnter`、`motionReplacement`、`motionPress`、`rememberMotionFloat`、`ActivityIndicator`、`OverlayMotion`、`PhotoFlight`、`SceneTransition` 的 `captureTitle` / `captureShell`）；生产 UI 不得内联动画时长、专用 easing 或 spring，帧值只在 `graphicsLayer` / draw 里读，不用 `animateContentSize` / `expandVertically` / `shrinkVertically`，`animate*AsState` 不得省略 `animationSpec`。由 `scripts/ui_motion_guard.sh --strict` 守住（基线为空，只允许保持为空），改守卫后跑 `scripts/ui_motion_guard_test.sh`。
 - 权限、真实进度、状态色、危险操作可用性、生命周期、实时帧、敏感值、布局断点、滚动中的列表**保持瞬时**；系统「移除动画」时直接呈现目标状态；动效不得改变业务时序与退出语义（离页、断开、取消立即生效）。需要响应「中途移除动画」的动画走 `animate*AsState` 路线（`Animatable.animateTo` 在开始时就固定了倍率）。
-- 导航统一走 app 层 `AlphaNavDisplay`（推进 280 ms、弹出 200 ms，受限路由瞬时；转场期间锁背景相位，离场页拒绝触摸 / 焦点 / 读屏）。返回所有权：模态叠层 → 页内处理器 → 子栈 → 根栈 → 根页明确退出。
+- 导航统一走 app 层 `AlphaNavDisplay`（推进 280 ms、弹出 200 ms，受限路由瞬时；转场期间锁背景相位，离场页拒绝触摸 / 焦点 / 读屏）。带 `titleSceneKey` 且两端都登记了同名标题时，该边瞬时换页，由标题飞行承担过渡。返回所有权：模态叠层 → 页内处理器 → 子栈 → 根栈 → 根页明确退出。
+- **跨页 / 外壳移动只走场景层**：同名标题或等圆角外壳要「飞」时用 `SceneTransition`（导航回调前 `captureTitle` / `captureShell`，返回 `returning = true`；两端 `sceneTitleEndpoint` / `sceneShellEndpoint`），页面里不得直接用 `SharedTransitionLayout` / `sharedElement` / `animateBounds` / `LookaheadScope`；拿不到两端就就地呈现，不为动画滚动寻找原项。
+- **顶栏**：页面用 `GlassTopBar`（经 `GlassPageScaffold` / `SharedSettingsScreen` / `DeviceDetailTopBar` / `SharedDevicesScreen`），滚动后是居中的标题岛 + 独立的圆形返回 / 动作按钮；有滚动源的页面传 `listState` / `scrollState` 或 `collapsedState`，不得自绘整宽玻璃条。
 - 页内叠层的进退场、延迟卸载与逐层还焦由 `GlassOverlayHost` 负责（`beginClose` / `finishClose`）：关闭时业务内容当帧移除，空壳与遮罩退场；不透明高面板用 `GlassBottomSheet(opaque = true, anchor)`。
 - 动态背景：一个窗口一个 `BackdropClock`；运行 = 前台 ∧ 有焦点 ∧ 用户开关 ∧ 非省电 ∧ 未移除动画 ∧ 非常驻页 ∧ 未锁 ∧ 帧率上限 > 0，默认最高 20 fps（低内存 12）；照片、取景、快门、日志、帮助正文、排障正文、隐私进入即停（`BackdropPause(reason)`）；性能不足 20 → 12 → 0，120 s 冷却后试播，降级与恢复写运行日志（`AlphaBackdrop`）；绘制与 `backdropColorAt(..., phase)` 共用相位几何，任意相位每点 < 1.5:1、峰值 > 1.1:1（`PaletteContrastTest`）。
 

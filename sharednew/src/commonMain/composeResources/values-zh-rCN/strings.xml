@@ -294,6 +294,10 @@
     <string name="whats_new_0120_backdrop">玻璃后面的彩带会缓缓流动；浏览照片、拍摄或阅读长文时自动暂停，设备繁忙时自动降速或停止。</string>
     <string name="whats_new_0120_flight">打开照片时会从网格飞入预览，返回时再飞回原位。</string>
     <string name="whats_new_0120_motion_setting">「通用」里新增「动态背景」开关；全应用动效遵循系统的动画设置。</string>
+    <string name="whats_new_0130_scene">进入相机页或设置的子页时，名称会从你点的那一行飞到页首标题。</string>
+    <string name="whats_new_0130_island">页面向下滚动后，标题收拢成居中的玻璃胶囊，返回与操作按钮各自悬浮。</string>
+    <string name="whats_new_0130_tools">点「照片传输」或「遥控拍摄」时，按钮会展开成连接进度卡；菜单与对话框从触发它们的位置出现。</string>
+    <string name="whats_new_0130_refine">相机信息与「后台与运行条件」页更精简；背景彩带流速提高一半。</string>
     <string name="whats_new_170_wifi_remote">新增实验性 Wi-Fi 照片功能，支持浏览和下载图像。目前仅在索尼 α6700 上验证过。\n\n打开方式：在设备列表中点击你的相机，然后点击“Wi-Fi 照片传输”。</string>
     <string name="whats_new_162_time">在相机的详细信息中查看并切换自动时间校正。该设置决定相机是否使用手机调整其日期和时间。</string>
     <string name="whats_new_162_notifications">位置传输通知现已能更稳定地更新。</string>

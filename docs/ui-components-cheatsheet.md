@@ -119,10 +119,10 @@ val listState = rememberLazyListState()
 GlassTopBar(title, modifier = Modifier, subtitle: String? = null,
             navigationIcon = { GlassIconButton(painterResource(Res.drawable.arrow_back_24px), back, onBack) },
             actions = { GlassIconButton(…) },
-            scrolled = listState.isScrolledUnderTopBar,     // 也有 ScrollState.isScrolledUnderTopBar
+            collapsedState = rememberTopBarCollapsed(listState),   // 或 rememberTopBarCollapsed(scrollState)；scrolled: Boolean 仍兼容
             windowInsets = WindowInsets.statusBars)
 ```
-标题左对齐；`scrolled = true` 时淡入 Float 玻璃底。让列表内容"真的经过"顶栏玻璃需要把顶栏放到内容取样区之外（见 glass-material-notes §5.1），属页面结构改动。
+页首是透明的大标题（左对齐，Title 22/28，可带 Caption 副标题）。滚动后（v0.13.0 起）标题沿首基线收拢成**居中的标题岛**（一枚 G2 胶囊，Label 字号），返回 / 动作各自成为独立的圆形玻璃按钮，顶缘有一道 `background` 渐隐护边；不再有整宽玻璃条。形变 200 ms，4 / 16 dp 滞回；岛的宽度、居中和窄屏两行规则见 `docs/design/motion/README.md` §11。`titleModifier` / `titleOnTextLayout` / `subtitleModifier` 原样透传给标题与副标题（跨页标题飞行用，见 §8）；`scrollEdge = false` 关掉顶缘护边。让列表内容"真的经过"顶栏玻璃需要把顶栏放到内容取样区之外（见 glass-material-notes §5.1），属页面结构改动。
 
 二级页面（设置/帮助/关于/许可证/隐私/日志）直接用页面骨架 `GlassPageScaffold`（`ui/components/page/`）：`GlassBackground` + 带返回键的 `GlassTopBar` + `ScreenContent` 限宽。
 ```kotlin
@@ -186,7 +186,9 @@ InfoTag(text, modifier = Modifier, style = InfoTagStyle.OnSurface /* OnPhoto */,
 ```kotlin
 CapsuleDialog(onDismissRequest, title, message, confirm = DialogAction("删除", onDelete), dismiss = DialogAction("取消", onDismiss),
               destructive = true, icon = painterResource(…))
-CapsuleDialog(onDismissRequest, confirm, dismiss, title = "…", onClose = { … } /* ✕ 与标题同一行 */) { /* 自定义内容 */ }
+CapsuleDialog(onDismissRequest, confirm, dismiss, title = "…", onClose = { … } /* ✕ 与标题同一行 */,
+              anchor = null /* 可选：GlassAnchorState */) { /* 自定义内容 */ }
+// anchor：触发按钮先加 Modifier.glassAnchor(anchor)，对话框就从按钮那一侧 0.96 → 1 落位；菜单 / 气泡同理，从触发按钮朝向面板的一边展开。destructive = true 的危险确认仍中心落位。
 GlassBottomSheet(visible, onDismissRequest, modifier = Modifier, title: String? = null, opaque: Boolean = false, anchor: GlassAnchorState? = null) { /* ColumnScope */ }
 // 下拉超过 35% 高度或快速下滑关闭；点遮罩 / 返回键关闭
 ```
@@ -246,7 +248,7 @@ SharedRadioOption(label, selected, onClick, description = null, enabled = true) 
 | 4. 不可恢复 / 需阻断确认 | 删除相机、断开连接、清空选区等高风险或无法自动继续的异常 | `CapsuleDialog`（页内模态，取消左、确认右，危险操作 `destructive = true`） | 不开系统 `AlertDialog` |
 | 5. 瞬时结果 | 复制日志、单张下载失败/取消、权限缺失等即时反馈 | `GlassSnackbarHost` + `snackbar.show(...)` | 页内底部叠层，live region 播报，不占常规布局 |
 
-## 8. 动效助手（v0.12.0 起，规格 `docs/design/motion/README.md`）
+## 8. 动效助手（v0.12.0 / v0.13.0 起，规格 `docs/design/motion/README.md`）
 
 | 场景 | 用法 |
 | --- | --- |
@@ -256,7 +258,9 @@ SharedRadioOption(label, selected, onClick, description = null, enabled = true) 
 | 选中块 / 滑块 / 高亮移动 | `rememberMotionFloat(target, Pace.Medium, "label")`，只在 `graphicsLayer` / Canvas 里读。 |
 | 不确定进度 | `ActivityIndicator(Modifier, active = busy) { modifier, phase -> … }`（不可见或移除动画时不订帧）。 |
 | 时长 | `MotionTokens.spec(Pace.Short / Medium / Long, easing = MotionTokens.Regular / Leaving)`，不要写字面量毫秒。 |
-| 页面切换 | app 层 `AlphaNavDisplay`；不要直接用 `NavDisplay`。 |
-| 叠层 | 组件自带进退场；不透明高面板用 `GlassBottomSheet(opaque = true, anchor)`。 |
+| 页面切换 | app 层 `AlphaNavDisplay`；不要直接用 `NavDisplay`。带 `titleSceneKey` 时，有标题交接的那条边瞬时换页，由标题飞行承担过渡。 |
+| 叠层 | 组件自带进退场，并以触发按钮为枢轴（菜单 / 气泡 0.92 → 1、对话框 0.96 → 1）；不透明高面板用 `GlassBottomSheet(opaque = true, anchor)`。 |
+| 跨页同名标题 / 外壳 | 导航回调**之前** `LocalSceneTransitionHost.current?.captureTitle(key)` / `captureShell(key)`（返回加 `returning = true`；app 层返回用 `captureNavigationTitleOnBack`）。目标端：`rememberSceneTitleEndpoint(key, text)` → 标题 `Modifier.sceneTitleEndpoint(endpoint)` 且把 `endpoint?.onTextLayout` 接到同一个 `Text`；外壳 `Modifier.sceneShellEndpoint(key, shape)` + 内容 `sceneShellContent(key)`；正文 `Modifier.sceneBodySettle(key, entering)`。两端的 key 与文字（或形状）对不上就地呈现，不补画；页面里不用 `SharedTransitionLayout` / `sharedElement` / `animateBounds` / `LookaheadScope`。 |
+| 顶栏收拢 | `rememberTopBarCollapsed(listState)` / `(scrollState)` 交给 `GlassTopBar(collapsedState = …)`；只拿得到布尔值时仍传 `scrolled`。 |
 | 背景暂停 | 常驻页首行 `BackdropPause("reason")`；转场 / 飞行期间 `LocalBackdropClock.current?.lockPhase()`。 |
 | 测试 | `mainClock.autoAdvance = false` + `ProvideAlphaMotion(visible = true, platformScale = 1f)`；必测：移除动画同帧到终态、中途移除同帧到终态、不可见无动画、几何不随进度变。 |

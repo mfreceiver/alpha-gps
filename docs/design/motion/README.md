@@ -1,10 +1,11 @@
-# 动效标准与动态背景（v0.12.0）
+# 动效标准、动态背景与场景交接（v0.12.0 / v0.13.0）
 
-本文件是 AlphaGPS 全应用动效与动态背景的文字规格（v0.12.0 起），取代开发期间的设计提案。颜色、材质与背景母版见 [ui-v5](../ui-v5/README.md)；设备页结构见 [ui-v4](../ui-v4/README.md)；其余页面版面见 [ui-v3](../ui-v3/README.md)。只描述动效与背景的运行规则，不改任何页面的版面与颜色。
+本文件是 AlphaGPS 全应用动效与动态背景的文字规格（v0.12.0 起；v0.13.0 新增第 10 节「场景级连贯动效」与第 11 节「顶栏岛式」），取代开发期间的设计提案。颜色、材质与背景母版见 [ui-v5](../ui-v5/README.md)；设备页结构见 [ui-v4](../ui-v4/README.md)；其余页面版面见 [ui-v3](../ui-v3/README.md)。只描述动效与背景的运行规则，不改任何页面的版面与颜色。
 
 ## 1. 原则
 
-- **少量通用动效，各处只是组合使用。** 所有装饰动效由七个原语组合而成（§3），不再为某个页面单独发明一段动画。
+- **少量通用动效，各处只是组合使用。** 所有装饰动效由八个原语组合而成（§3），不再为某个页面单独发明一段动画。
+- **对象连续。** 同一个东西换位置时是它自己在动（名称从你点的那一行飞到页首、按钮展开成连接卡），不是旧页淡出、新页淡入；拿不到两端、被打断或系统移除动画时直接呈现终态（§10）。
 - **只动绘制层。** 动画进度只在 `graphicsLayer {}`、`drawBehind {}` 等绘制阶段读取；不逐帧改 `width` / `height` / `padding` / `offset(Dp)`，不用 `animateContentSize` / `expandVertically` / `shrinkVertically`。布局在 t=0 即最终位置与尺寸。
 - **错开一律 0 ms。** 子树随父容器出现时直接到终态，不做逐项入场。
 - **保持瞬时。** 权限授予与撤回、真实进度与状态色、危险操作可用性、前后台与连接生命周期、实时取景帧、敏感值隐藏、布局断点、滚动中的列表 —— 直接呈现，不做动画。
@@ -22,7 +23,7 @@
 
 曲线：常规 `(0.4, 0, 0.2, 1)`（入场、按下与释放、指示器）；离场 `(0.4, 0, 1, 1)`（退场、面板与遮罩共用同一进度）；线性（直接输入、测量值、重复相位）。位移上限：文字基线 4 dp、锚点菜单 / 行 / 提示 8 dp、中央对话框与单目标入场 12 dp；按压缩放 1 ↔ 0.97。全部定义在 `sharednew/src/commonMain/kotlin/com/sasch/cameragps/sharednew/ui/theme/MotionTokens.kt` 的 `object MotionTokens`，`MotionTokens.spec(pace, easing, remaining)` 生成 TweenSpec。
 
-## 3. 七个原语与代码落点
+## 3. 八个原语与代码落点
 
 | 原语 | 做法 | 助手 |
 | --- | --- | --- |
@@ -33,12 +34,14 @@
 | 空间转场 | 页面推进：新页 280 ms 全宽滑入、旧页静止；弹出：离开页 200 ms 滑出；受限路由两侧瞬时（销毁旧业务树）；单目标入场：页面内切换 200 ms、12 dp 或横向 8 dp；照片飞行见 §6 | `app/.../ui/nav/AlphaNavDisplay.kt`、`MotionEnter` |
 | 手势跟随 | 底部面板拖拽与进退场共用同一个进度，松手按剩余距离 × 200 ms | `ui/components/motion/AlphaOverlayMotion.kt` 的 `OverlayMotion` |
 | 进度与活动 | 确定进度直接画；不确定进度为单色开口弧（1200 ms / 圈），不可见或移除动画时停止订阅帧 | `ActivityIndicator`（`AlphaMotion.kt`），共享一个 `ActivityClock` |
+| 场景交接 | 同名标题或等圆角外壳跨页移动：源端点在导航回调之前采集，目标端点登记后由窗口根部的场景层绘制（前进 280 ms，返回 200 ms）；拿不到两端就地呈现（§10） | `captureTitle` / `captureShell`、`rememberSceneTitleEndpoint` + `sceneTitleEndpoint`、`sceneShellEndpoint` + `sceneShellContent`（`ui/components/motion/SceneTransition.kt`） |
 
 策略入口：`MotionPolicy(reduced, visible)`，`LocalMotionPolicy` 默认「不动画」；`ProvideAlphaMotion(visible, platformScale)` 在 Activity 根部提供，动画倍率取 Compose 的 `MotionDurationScale`（系统动画时长缩放）。需要响应「中途移除动画」的动画必须走 `animate*AsState` 路线（`rememberMotionFloat`），`Animatable.animateTo` 在开始时就固定了倍率。
 
 ## 4. 导航与返回所有权
 
 - `AlphaNavDisplay`（app 层）替换了根栈、设置子栈、帮助子栈的 `NavDisplay`。根栈只在设置 / 帮助 / 故障排查之间播放转场，涉及设备页、运行日志、后台条件、欢迎页的切换都是瞬时。
+- **有交接的边瞬时换页**（v0.13.0）：`AlphaNavDisplay(titleSceneKey = …)` 发现场景宿主里有与本次导航对应的待飞标题时，这一边不再全宽滑动（两侧瞬时，复用瞬时 / 代次装饰器），由场景层接手标题的移动（§10）；受限路由、栈替换、父级正在转场仍然优先瞬时。
 - 转场期间背景相位被锁住（`BackdropClock.lockPhase()`），两页只以公共 G0 为取样源；离场页由 `Modifier.navigationInputGate(false)` 拒绝触摸、焦点与读屏，并在叠层之后再挂一个吞返回的处理器，保证一次返回只到达目标页一次。
 - **不支持预测性返回**：清单 `android:enableOnBackInvokedCallback="false"`，所有 `NavigationBackHandler` 仍只在返回完成时执行业务操作。
 - 返回所有权顺序：顶层模态叠层 → 页内返回梯子（预览、底部面板、快门）→ 当前可弹子栈 → 根栈 → 根页明确退出（`AppExitGate`）。
@@ -47,7 +50,7 @@
 
 所有菜单、气泡、提示、Snackbar、底部面板、对话框都在同一窗口的 `GlassOverlayHost` 里（规则见 AGENTS.md「页内叠层规则」）。v0.12.0 起：
 
-- 进入：菜单 / 气泡 / Snackbar 200 ms，高面板 280 ms，遮罩与面板共用一个进度；面板从锚点侧 8 dp 或底部 12 dp 进入。
+- 进入：菜单 / 气泡 / Snackbar 200 ms，高面板 280 ms，遮罩与面板共用一个进度。v0.13.0 起菜单 / 气泡的枢轴在触发按钮边缘朝向面板的最近点：0.92 → 1、位移 ≤ 6 dp、alpha 在前 60% 到 1，退场沿同一枢轴缩到 0.94、4 dp（`OverlayAnchorMotionComposeTest`）；触发按钮的按压（0.97）在弹层首帧交接给新壳。普通对话框可接邻近锚点（`CapsuleDialog(anchor = …)`，触发按钮 `Modifier.glassAnchor(anchor)`）：0.96 → 1、10 dp 落位；危险确认仍中心落位；高面板不变（底部 12 dp）。
 - 退场：业务内容在关闭的当帧移除，空面板与遮罩继续退场（菜单 / 对话框 120 ms，高面板 200 ms）；模态闸保持到退场末帧，再逐层归还焦点（可用锚点 → 已保存路径末端 → 下层面板）。
 - 退场中重开、同一位置换内容、对话框队列推进：当帧完成，复用外壳。
 - 不透明面板（遥控「更多设置」）用 `GlassBottomSheet(opaque = true, anchor)`：`viewerSheet` 实色、内部无玻璃取样，退场只下移不淡出（叠层宿主的 `shellFill`）。
@@ -58,6 +61,7 @@
 - 网格 → 预览：缩略图从格子的图像矩形飞到预览的图像矩形（280 ms，等比缩放 + 平移），落位换成预览本身；返回：当前这张照片从预览矩形飞回可见格子（200 ms）。端点拿不到、移除动画、飞行被打断、进入后台 → 直接呈现（`ui/components/motion/PhotoFlight.kt`）。
 - 预览翻页完全由 `HorizontalPager` 驱动；程序缩放收尾 200 ms（几何仍为线性）；缩略图 → 清晰预览叠图 120 ms；详情抽屉保持 280 ms 入场（`Regular`）/ 200 ms 退场（`Leaving`），只动遮罩 alpha 与面板图层位移（`ViewerDetailsDrawerComposeTest` 用重组计数守住）。
 - 连接过程：步骤指示用共享活动指示；就绪后 Cancel 立即失去点击与读屏操作（槽位 120 ms 淡出）；下载槽交叉 120 ms。
+- 设备页的「照片传输」「遥控拍摄」入口 → 自动连接卡：外壳接管，见 §10。
 - 实时取景帧不做过渡，也不再给控件做模糊取样：取景控件用 GV Solid（实色深色底）。
 
 ## 7. 动态背景
@@ -103,7 +107,7 @@
 
 - `scripts/ui_motion_guard.sh --strict`：受管范围内不得内联 `tween(`、`spring(`、`CubicBezierEasing(`、`keyframes(`、`snap(`、`animateContentSize`、`expandVertically`、`shrinkVertically`，也不得省略 `animationSpec` 的 `animate*AsState`；豁免 `ui/theme/MotionTokens.kt` 与 `ui/components/motion/`。自测 `scripts/ui_motion_guard_test.sh`。
 - 组合层测试一律 `mainClock.autoAdvance = false` 并用 `ProvideAlphaMotion(visible = true, platformScale = 1f)` 控制倍率；必测四点：移除动画时同帧到终态、动画中途移除动画同帧到终态、不可见时无动画、布局几何不随进度变化。
-- 主要测试：`MotionTokensTest`、`MotionPolicyComposeTest`、`MotionEnterComposeTest`、`MotionOverlayInterruptionTest`、`DeviceMotionComposeTest`、`MiscMotionComposeTest`、`BrowserMotionComposeTest`、`RemoteMotionComposeTest`、`ViewerMotionComposeTest`、`PhotoFlightComposeTest`、`BackdropClockTest`、`BackdropMotionComposeTest`、`BackdropPerfPolicyTest`、`BackdropPerfMonitorComposeTest`、`BackdropWindowSamplesTest`、`PaletteContrastTest`；设备端 `AlphaNavDisplayTest`（返回所有权、转场锁、离场页输入闸）。
+- 主要测试：`MotionTokensTest`、`MotionPolicyComposeTest`、`MotionEnterComposeTest`、`MotionOverlayInterruptionTest`、`DeviceMotionComposeTest`、`MiscMotionComposeTest`、`BrowserMotionComposeTest`、`RemoteMotionComposeTest`、`ViewerMotionComposeTest`、`PhotoFlightComposeTest`、`BackdropClockTest`、`BackdropMotionComposeTest`、`BackdropPerfPolicyTest`、`BackdropPerfMonitorComposeTest`、`BackdropWindowSamplesTest`、`PaletteContrastTest`；v0.13.0 起 `SceneTransitionComposeTest`、`SceneWiringComposeTest`、`ToolHandoffComposeTest`、`OverlayAnchorMotionComposeTest`、`DeviceReflowComposeTest`、`GlassTopBarIslandComposeTest`、`DeviceDetailTopBarComposeTest`；设备端 `AlphaNavDisplayTest`（返回所有权、转场锁、离场页输入闸、有交接的边瞬时）。
 
 ## 9. 已知不足与需要真机确认的点
 
@@ -111,3 +115,28 @@
 - 性能统计的是整个窗口的帧：用户连续约 12 秒的重操作可能让背景降档；定格后最长约 2 分钟内不恢复，若 18 秒的试播里凑不够两个好窗，本前台周期不再试。好窗门槛 `p95 ≤ 0.80` 偏紧（稳定在预算 81% 的设备升不回 20 fps，但仍是 12 fps 在动）；这些阈值等真机实测后再调。
 - 「更多设置」抽屉与实时取景的实色控件在明亮画面上的观感、照片飞行的实际手感，未经真机确认。
 - 单个 `GlassPopover` 跨多个锚点复用时，退场中重开不刷新锚点。
+- 跨页标题飞行、外壳接管、顶栏岛式与设备页重排的帧耗时和观感未经真机确认（API 35 x86_64 模拟器只能证明链路可运行）；顶栏岛在极窄窗口或大字号下退回上下两行。
+- 极窄窗口下的「更多」溢出菜单没有接入岛式布局；蓝牙快门 / 遥控连接页沿用共享顶栏，会继承岛态。
+- 菜单枢轴在面板向上翻转时取实测最近的面板边缘。
+- 设备详情正文在返回时直接落位（移动包含标题端点的整列会改变端点坐标、提前取消飞行）；设备详情首帧尚未读出自定义名称时字串不匹配，就地呈现。
+
+## 10. 场景级连贯动效（v0.13.0）
+
+- **宿主与绘制层**：`ui/components/motion/SceneTransition.kt`。窗口根部的 `GlassBackground` 持有唯一的 `SceneTransitionHost`（`LocalSceneTransitionHost`），在正文与叠层层之间挂一层只有绘制的场景层；嵌套的 `GlassBackground`（Wi-Fi 远程页）复用祖先宿主，自己的叠层出现时中止场景。场景不注册返回处理器、不抢焦点、不进取样源；真实业务页从提交帧起承接输入，飞行中的代理只负责画。
+- **采集与登记**：在导航回调**之前**调用 `LocalSceneTransitionHost.current?.captureTitle(key)` / `captureShell(key)`（返回时 `returning = true`）。两端用修饰符登记：标题 `Modifier.sceneTitleEndpoint(endpoint)`（`endpoint = rememberSceneTitleEndpoint(key, text)`，`endpoint?.onTextLayout` 接到同一个 `Text`；目标标题处于岛态时不参与）；外壳 `Modifier.sceneShellEndpoint(key, shape)` + 内容槽 `Modifier.sceneShellContent(key)`。源端点必须已放置且在安全区内，最多等两个 vsync；拿不到、文字不同（换行 / 省略 / 改名）、键不匹配、原行被顶栏盖住或滚出、叠层出现、`fpsCap == 0`、系统移除动画 → 取消并就地呈现，禁止为动画滚动寻找原项。
+- **展开（同名标题）**：用目标样式的单份字形，从源首基线直线到目标首基线、按字号比等比缩放、全程不透明、无过冲；前进 280 ms `Long` / `Regular`，返回 200 ms `Medium` / `Regular`。
+- **接管（外壳）**：胶囊 / 卡片的等圆角轮廓四边与圆角插值，前进 280 ms，返回 200 ms；高比 ≤ 6、宽比 ≤ 1.6、中心跨距 ≤ 可见窗高 0.7，过限直接落位；卡内真实内容（步骤、就绪、取消）从提交帧起在目标位置实色可点。设备页 → 照片传输：等蓝牙就绪被消费且原入口可见时才采集；设备页 → 遥控拍摄：切页前采集。模态声明、权限、失败 / 重试、直接进入日期页、带主题深链、中途返回 → 直接落位；只有页内返回梯子真正关闭同一访问的连接卡、且卡与原按钮匹配时才画反向壳。
+- **覆盖**：菜单 / 气泡 / 对话框承接触发按钮，见 §5。
+- **重排（留在同一页）**：设备页机身 + 漫光 + 角标在同一绘制层，只在展示状态或说明类别变化时补偿绘制（200 ms `Regular`，中心位移 ≤ 64 dp、等比 0.88–1.14），恢复操作胶囊只做 ≤ 24 dp 的纵向补偿；不进入测量。FAQ 答案 4 dp 落位。
+- **正文落位**：参与交接的新页正文用 `Modifier.sceneBodySettle(key, entering = true)`（+12 dp → 0，alpha 前 70% 到 1），返回 −8 dp → 0；副标题 `Modifier.sceneSubtitleSettle(key, entering)` 在飞行末段淡入。参与路径不再叠加 `HostedPageEnter`（`ToolHandoffPage`）。
+- **背景与预算**：视差 0；场景进行中持 `BackdropClock.lockPhase()`。每窗口至多 1 次主场景、3 个语义对象、1 份移动字形；不新增全根 `LookaheadScope`；12 帧档只保留 1 个标题 / 轮廓、顶栏 G2 固色、重排只移机身；0 档直接落位；只关闭动态背景（`fpsCap` 仍为 20）不影响场景。
+- **已接的路径**：设备清单磁贴 → 设备页标题（返回落回原相机）；设置总览 → 音效 / 电池优化子页标题；帮助 FAQ → 故障排除指南（无主题）、帮助 ↔ 关于。设备页 → 照片传输 / 遥控拍摄的连接卡。保持瞬时：清单 ↔ 设置、设置 → 运行日志 / 后台与运行条件、带主题的排障深链。照片飞行沿用 `PhotoFlight`（§6），外层不再飞标题。
+
+## 11. 顶栏岛式（v0.13.0）
+
+- 页首仍是透明大标题（Title 22/28 左对齐，副标题 Caption 13/18 只在展开态）。内容滚离页首后，标题收拢成居中的 G2 玻璃胶囊，返回 / 动作各自成为独立圆钮，不再有整宽玻璃条；顶缘有一条 `background @ 0.82 → 0` 的渐隐护边，保持到安全顶边下 12 dp，再在标题岛所在的整条带内渐隐到安全顶边下 60 dp（内容沉到顶栏下面，不在岛旁露出清晰文字）。
+- 收拢判定：首项滚离 ≥ 16 dp 或首可见索引 > 0 收拢，回到首项且 ≤ 4 dp 展开（滞回，`derivedStateOf`）。有滚动源的页面传 `listState` / `scrollState`（`rememberTopBarCollapsed(listState)` / `(scrollState)`）；只传 `scrolled: Boolean` 的调用方直接按布尔收拢，同样有 200 ms 形变。
+- 岛态几何：岛顶距安全顶边 8 dp、与圆钮共轴于 `safeTop + 28 dp`，标准高度仍预留 64 dp（正文 padding 不变）；岛高 `max(40 dp, Label 行高 + 16 dp)`、左右 18 dp、宽 80–320 dp，在返回组与动作组之间居中（`C = W − 24 − 2×max(L,R) − 16`）；圆钮 44 dp 视觉 / 48 dp 命中、与岛 ≥ 8 dp，多个相邻动作共用一个端部胶囊；放不下或大字号 → 上下两行。
+- 形变：标题是同一个文本节点，首基线直线 + 等比缩放 200 ms `Regular`；副标题 120 ms 退出；岛底 0.94 → 1、圆钮 0.92 → 1 并横向让位 6 dp；12 帧档岛与圆钮固色；移除动画直接切态。
+- 交互与语义：岛态只有真实按钮与标题胶囊参与命中（岛两侧的页面内容可点），展开态保留标题区防误触；标题仍是唯一的 `heading()` 节点。
+- 接入：`GlassPageScaffold`、`SharedSettingsScreen`、`SettingsSectionScreen`、`DeviceDetailTopBar`、`SharedDevicesScreen(listState)` 都经共享 `GlassTopBar` 获得；照片 `WifiPhotoTopBar` 与预览 / 取景顶栏本轮不动。参数：`GlassTopBar(…, titleModifier, collapsedState, scrollEdge = true, titleOnTextLayout, subtitleModifier)`。
