@@ -16,6 +16,7 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -25,13 +26,18 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.WindowInfo
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.navigation3.runtime.NavEntry
 import androidx.navigation3.runtime.NavKey
 import androidx.navigationevent.DirectNavigationEventInput
@@ -43,6 +49,12 @@ import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleDialog
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassBackground
 import com.sasch.cameragps.sharednew.ui.components.motion.BackdropClock
 import com.sasch.cameragps.sharednew.ui.components.motion.LocalBackdropClock
+import com.sasch.cameragps.sharednew.ui.components.motion.LocalSceneTransitionHost
+import com.sasch.cameragps.sharednew.ui.components.motion.SceneTransitionHost
+import com.sasch.cameragps.sharednew.ui.components.motion.rememberSceneTitleEndpoint
+import com.sasch.cameragps.sharednew.ui.components.motion.sceneTitleEndpoint
+import com.sasch.cameragps.sharednew.ui.settings.SharedSettingsNavRow
+import com.sasch.cameragps.sharednew.ui.theme.AlphaType
 import com.sasch.cameragps.sharednew.ui.components.motion.ProvideAlphaMotion
 import com.sasch.cameragps.sharednew.ui.theme.CameraGpsTheme
 import com.sasch.cameragps.sharednew.ui.theme.MotionTokens.Pace
@@ -313,6 +325,119 @@ class AlphaNavDisplayTest {
             assertEquals(1, clicks)
             requester.requestFocus()
             assertTrue(fieldFocused)
+        }
+    }
+
+    @Test
+    fun matchedTitleSnapsTheStackAndOwnsTheLockUntilItLands() {
+        lateinit var host: SceneTransitionHost
+        val input = DirectNavigationEventInput()
+        var backCalls = 0
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            val window = LocalWindowInfo.current
+            val focused = remember(window) {
+                object : WindowInfo by window {
+                    override val isWindowFocused: Boolean get() = true
+                }
+            }
+            CompositionLocalProvider(LocalWindowInfo provides focused, LocalBackdropClock provides backdrop) {
+                ProvideAlphaMotion(visible = true, platformScale = 1f) {
+                    CameraGpsTheme {
+                        BindBackInput(input)
+                        GlassBackground {
+                            val currentHost = checkNotNull(LocalSceneTransitionHost.current)
+                            SideEffect { host = currentHost }
+
+                            AlphaNavDisplay(
+                                routes,
+                                onBack = {
+                                    backCalls++
+                                    currentHost.captureNavigationTitleOnBack(Route.Parent)
+                                    routes.removeAt(routes.lastIndex)
+                                },
+                                titleSceneKey = { from, to ->
+                                    Route.Parent.takeIf {
+                                        (from == Route.Home && to == Route.Parent) ||
+                                            (from == Route.Parent && to == Route.Home)
+                                    }
+                                },
+                            ) { route ->
+                                NavEntry(route) {
+                                    DisposableEffect(route) {
+                                        mounted += route
+                                        onDispose { mounted -= route }
+                                    }
+                                    if (route == Route.Home) {
+                                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                            SharedSettingsNavRow(
+                                                title = "Shared title",
+                                                sceneKey = Route.Parent,
+                                                onClick = {
+                                                    routes.add(Route.Parent)
+                                                    Snapshot.sendApplyNotifications()
+                                                },
+                                            )
+                                        }
+                                    } else {
+                                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+                                            val endpoint = rememberSceneTitleEndpoint(Route.Parent, "Shared title")
+                                            BasicText(
+                                                text = "Shared title",
+                                                style = AlphaType.Title,
+                                                modifier = Modifier.padding(top = 60.dp).sceneTitleEndpoint(endpoint),
+                                                onTextLayout = endpoint?.onTextLayout,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        advance(0)
+
+        compose.onNodeWithText("Shared title").performClick()
+        compose.mainClock.advanceTimeByFrame()
+        compose.runOnIdle {
+            assertEquals(setOf(Route.Parent), mounted)
+            assertEquals(Route.Parent, host.active.value?.key)
+            assertTrue(backdrop.playback.value.locked)
+        }
+        advance(Pace.Long.ms)
+        compose.runOnIdle {
+            assertEquals(setOf(Route.Parent), mounted)
+            assertFalse(backdrop.playback.value.locked)
+        }
+
+        compose.runOnIdle {
+            input.backCompleted()
+            Snapshot.sendApplyNotifications()
+        }
+        compose.mainClock.advanceTimeByFrame()
+        compose.runOnIdle {
+            assertEquals(setOf(Route.Home), mounted)
+            assertEquals(1, backCalls)
+            assertTrue(host.active.value?.returning == true)
+            assertTrue(backdrop.playback.value.locked)
+        }
+        advance(Pace.Medium.ms)
+        compose.runOnIdle { assertFalse(backdrop.playback.value.locked) }
+
+        compose.onNodeWithText("Shared title").performClick()
+        compose.mainClock.advanceTimeByFrame()
+        compose.runOnIdle {
+            input.backCompleted()
+            Snapshot.sendApplyNotifications()
+        }
+        compose.mainClock.advanceTimeByFrame()
+        compose.runOnIdle {
+            assertEquals(setOf(Route.Home), mounted)
+            assertEquals(2, backCalls)
+            assertEquals(null, host.active.value)
+            assertFalse(backdrop.playback.value.locked)
         }
     }
 

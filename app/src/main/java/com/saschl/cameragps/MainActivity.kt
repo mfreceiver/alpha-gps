@@ -44,6 +44,7 @@ import androidx.navigation3.runtime.NavEntry
 import androidx.navigation3.runtime.NavKey
 import androidx.navigation3.runtime.rememberNavBackStack
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassBackground
+import com.sasch.cameragps.sharednew.ui.components.motion.LocalSceneTransitionHost
 import com.sasch.cameragps.sharednew.ui.components.glass.glassContentSource
 import com.sasch.cameragps.sharednew.ui.components.motion.BindBackdropFrameMetrics
 import com.sasch.cameragps.sharednew.ui.components.motion.ProvideAlphaMotion
@@ -63,6 +64,7 @@ import com.saschl.cameragps.ui.WelcomeScreen
 import com.saschl.cameragps.ui.device.CameraDeviceManager
 import com.saschl.cameragps.ui.settings.BackgroundConditionsScreen
 import com.saschl.cameragps.ui.nav.AlphaNavDisplay
+import com.saschl.cameragps.ui.nav.captureNavigationTitleOnBack
 import com.saschl.cameragps.ui.nav.RootNavigationBackHandler
 import com.saschl.cameragps.ui.settings.SettingsScreen
 import com.sasch.cameragps.sharednew.ui.device.LocalOpenBackgroundConditions
@@ -242,10 +244,16 @@ class MainActivity : AppCompatActivity() {
                 !darkTheme
         }
 
+        val titleHost = LocalSceneTransitionHost.current
         fun popBackStackIfPossible() {
             if (backStack.size > 1) {
+                val previous = backStack[backStack.lastIndex - 1]
+                appTitleSceneKey(backStack.last(), previous)?.let {
+                    titleHost?.captureNavigationTitleOnBack(it)
+                }
                 backStack.removeAt(backStack.lastIndex)
             } else {
+                titleHost?.cancel()
                 // Explicit exit cancels even an in-flight download, before ON_STOP could
                 // apply the ordinary background exception. BLE/GPS and the FGS stay alive.
                 AppServices.from(this@MainActivity).disconnectAllOnExit(owner = this@MainActivity)
@@ -316,7 +324,12 @@ class MainActivity : AppCompatActivity() {
                 onBack = {
                     popBackStackIfPossible()
                 },
-                instantWhen = { from, to -> !from.allowsNavigationMotion() || !to.allowsNavigationMotion() },
+                instantWhen = { from, to ->
+                    !from.allowsNavigationMotion() || !to.allowsNavigationMotion() ||
+                        (from == AppDestination.Settings && to == AppDestination.Help) ||
+                        (from == AppDestination.Help && to == AppDestination.Settings)
+                },
+                titleSceneKey = ::appTitleSceneKey,
             ) { destination ->
                 when (destination) {
                     AppDestination.Welcome -> {
@@ -341,7 +354,9 @@ class MainActivity : AppCompatActivity() {
                                 // Help and the activity log are top-level destinations: Back from
                                 // them returns to Settings.
                                 onHelpClick = {
-                                    backStack.add(AppDestination.Help)
+                                    if (backStack.last() == AppDestination.Settings) {
+                                        backStack.add(AppDestination.Help)
+                                    }
                                 },
                                 onLogsClick = {
                                     backStack.add(AppDestination.Logs)
@@ -357,8 +372,11 @@ class MainActivity : AppCompatActivity() {
                                     popBackStackIfPossible()
                                 },
                                 onTroubleshootingClick = {
-                                    backStack.add(AppDestination.Troubleshooting())
-                                }
+                                    if (backStack.last() == AppDestination.Help) {
+                                        backStack.add(AppDestination.Troubleshooting())
+                                    }
+                                },
+                                troubleshootingSceneKey = AppDestination.Troubleshooting(),
                             )
                         }
                     }
@@ -367,9 +385,12 @@ class MainActivity : AppCompatActivity() {
                         glassNavEntry(destination) {
                             TroubleshootingScreen(
                                 onBackClick = {
-                                    popBackStackIfPossible()
+                                    if (backStack.last() == destination) popBackStackIfPossible()
                                 },
                                 topic = destination.topic,
+                                sceneKey = backStack.getOrNull(backStack.lastIndex - 1)?.let { previous ->
+                                    appTitleSceneKey(previous, destination)
+                                },
                             )
                         }
                     }
@@ -464,6 +485,13 @@ private sealed interface AppDestination : NavKey {
 
     @Serializable
     data object BackgroundConditions : AppDestination
+}
+
+private fun appTitleSceneKey(from: NavKey, to: NavKey): NavKey? {
+    val guide = AppDestination.Troubleshooting()
+    return if ((from == AppDestination.Help && to == guide) ||
+        (from == guide && to == AppDestination.Help)
+    ) guide else null
 }
 
 private fun NavKey.allowsNavigationMotion(): Boolean = when (this) {

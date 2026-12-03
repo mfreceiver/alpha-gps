@@ -17,6 +17,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -40,6 +41,9 @@ import com.sasch.cameragps.sharednew.ui.components.glass.navigationInputGate
 import com.sasch.cameragps.sharednew.ui.components.motion.BackdropClock
 import com.sasch.cameragps.sharednew.ui.components.motion.LocalBackdropClock
 import com.sasch.cameragps.sharednew.ui.components.motion.LocalMotionPolicy
+import com.sasch.cameragps.sharednew.ui.components.motion.LocalSceneTransitionHost
+import com.sasch.cameragps.sharednew.ui.components.motion.SceneKind
+import com.sasch.cameragps.sharednew.ui.components.motion.SceneTransitionHost
 import com.sasch.cameragps.sharednew.ui.theme.MotionTokens
 import com.sasch.cameragps.sharednew.ui.theme.MotionTokens.Pace
 
@@ -59,6 +63,7 @@ internal fun <T : NavKey> AlphaNavDisplay(
     onBack: (Int) -> Unit,
     modifier: Modifier = Modifier,
     instantWhen: (from: T, to: T) -> Boolean = { _, _ -> false },
+    titleSceneKey: (from: T, to: T) -> Any? = { _, _ -> null },
     content: @Composable (T) -> NavEntry<T>,
 ) {
     val stack = backStack.toList()
@@ -69,18 +74,37 @@ internal fun <T : NavKey> AlphaNavDisplay(
     val backdrop = LocalBackdropClock.current
     val phase = remember(backdrop) { NavigationBackdrop(backdrop) }
 
+    val titleHost = LocalSceneTransitionHost.current
     val history = remember { NavigationHistory(stack) }
-    val (motion, generation) = remember(stack, animate) {
+    val (motion, generation, keepPendingTitle) = remember(stack, animate) {
         val previous = history.stack
         val countChange = stack.size - previous.size
         val commonSize = minOf(previous.size, stack.size)
         val replacesEntries = previous.take(commonSize) != stack.take(commonSize)
         val restricted = !animate || replacesEntries || instantWhen(previous.last(), stack.last())
-        val motion = navigationMotion(countChange < 0, restricted, countChange)
+        val singleStep = countChange == 1 || countChange == -1
+        val key = if (!restricted && singleStep) titleSceneKey(previous.last(), stack.last()) else null
+        // Sample the handoff once per commit. Its expiry or completion must never start a slide.
+        val (pending, active) = Snapshot.withoutReadObservation {
+            titleHost?.pending?.value to titleHost?.active?.value
+        }
+        val matchingPending = key != null && pending?.kind == SceneKind.Title && pending.key == key
+        val matchingActive = key != null && active?.kind == SceneKind.Title && active.key == key
+        val isPop = countChange < 0
+        val motion = navigationMotion(isPop, restricted || matchingPending || matchingActive, countChange)
         val snap = motion == NavigationMotion.Instant && previous != stack
-        motion to if (snap) history.generation + 1 else history.generation
+        Triple(
+            motion,
+            if (snap) history.generation + 1 else history.generation,
+            matchingPending && pending.returning == isPop,
+        )
     }
     SideEffect {
+        if (history.stack != stack && !keepPendingTitle && titleHost != null) {
+            if (titleHost.pending.value?.kind == SceneKind.Title || titleHost.active.value?.kind == SceneKind.Title) {
+                titleHost.cancel()
+            }
+        }
         history.stack = stack
         history.generation = generation
     }
@@ -138,6 +162,15 @@ internal fun <T : NavKey> AlphaNavDisplay(
             },
         )
     }
+}
+
+/** Let the committed snap retire an interrupted forward handoff before measuring the return page. */
+internal fun SceneTransitionHost.captureNavigationTitleOnBack(key: Any) {
+    val flight = active.value
+    val request = pending.value
+    if (flight?.kind == SceneKind.Title && flight.key == key) return
+    if (request?.kind == SceneKind.Title && request.key == key && !request.returning) return
+    captureTitle(key, returning = true)
 }
 
 @Composable

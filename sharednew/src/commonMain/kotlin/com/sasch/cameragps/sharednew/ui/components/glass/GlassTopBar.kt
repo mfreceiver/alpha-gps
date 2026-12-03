@@ -26,6 +26,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.ui.Alignment
@@ -113,6 +114,9 @@ private fun rememberTopBarCollapsed(
     return state
 }
 
+/** Supplies the text layout callback through scaffolds that already forward the title modifier. */
+val LocalTopBarTitleOnTextLayout = compositionLocalOf<((TextLayoutResult) -> Unit)?> { null }
+
 private val LocalTopBarBackdrop = staticCompositionLocalOf<GlassBackdrop?> { null }
 
 /**
@@ -182,6 +186,8 @@ fun GlassTopBar(
     titleModifier: Modifier = Modifier,
     collapsedState: State<Boolean>? = null,
     scrollEdge: Boolean = true,
+    titleOnTextLayout: ((TextLayoutResult) -> Unit)? = LocalTopBarTitleOnTextLayout.current,
+    subtitleModifier: Modifier = Modifier,
 ) {
     val collapsed = collapsedState?.value ?: scrolled
     val target = if (collapsed) 1f else 0f
@@ -320,6 +326,7 @@ fun GlassTopBar(
                     color = colors.textPrimary,
                     maxLines = if (collapsed && stacked) 2 else 1,
                     overflow = TextOverflow.Ellipsis,
+                    onTextLayout = titleOnTextLayout,
                     modifier = titleModifier.semantics { heading() }.motionReplacement(title)
                         .drawWithContent {
                             val p = progress()
@@ -359,7 +366,7 @@ fun GlassTopBar(
                             color = colors.textSecondary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.motionReplacement(subtitle).graphicsLayer { alpha = opacity() },
+                            modifier = subtitleModifier.motionReplacement(subtitle).graphicsLayer { alpha = opacity() },
                         )
                     }
                 }.single().measure(Constraints.fixed(captionLayout.size.width, captionLayout.size.height))

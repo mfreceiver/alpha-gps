@@ -14,8 +14,12 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -26,7 +30,11 @@ import cameragps.sharednew.generated.resources.keyboard_arrow_right_24px
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassCard
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassSurface
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassSwitch
+import com.sasch.cameragps.sharednew.ui.components.motion.LocalSceneTransitionHost
+import com.sasch.cameragps.sharednew.ui.components.motion.SceneKind
 import com.sasch.cameragps.sharednew.ui.components.motion.motionReplacement
+import com.sasch.cameragps.sharednew.ui.components.motion.rememberSceneTitleEndpoint
+import com.sasch.cameragps.sharednew.ui.components.motion.sceneTitleEndpoint
 import com.sasch.cameragps.sharednew.ui.theme.AlphaDimens
 import com.sasch.cameragps.sharednew.ui.theme.AlphaShapes
 import com.sasch.cameragps.sharednew.ui.theme.AlphaTheme
@@ -137,6 +145,8 @@ fun SharedToggleRow(
 /**
  * A tappable settings row that opens a sub-page or a picker: one glass row (radius 24, ≥ 72 dp)
  * with title, optional [description] / current [value] and a trailing chevron.
+ * [sceneTitleMinTop] is the bottom of the overlaid top bar in root pixels, when this row can scroll
+ * behind it. The row stays clickable when its title cannot participate in a handoff.
  */
 @Composable
 fun SharedSettingsNavRow(
@@ -145,12 +155,45 @@ fun SharedSettingsNavRow(
     modifier: Modifier = Modifier,
     description: String? = null,
     value: String? = null,
+    sceneKey: Any? = null,
+    sceneTitleMinTop: (() -> Float)? = null,
 ) {
     val secondary = value ?: description
+    val endpoint = rememberSceneTitleEndpoint(sceneKey, title)
+    val host = LocalSceneTransitionHost.current
+    val titleTop = if (endpoint != null && sceneTitleMinTop != null) {
+        remember(endpoint) { mutableFloatStateOf(Float.NEGATIVE_INFINITY) }
+    } else null
+    val endpointModifier = Modifier.sceneTitleEndpoint(endpoint)
+    val titleModifier = if (titleTop != null && sceneTitleMinTop != null) {
+        endpointModifier.onGloballyPositioned { coordinates ->
+            titleTop.floatValue = coordinates.positionInRoot().y
+            if (titleTop.floatValue < sceneTitleMinTop()) {
+                val flight = host?.active?.value
+                val request = host?.pending?.value
+                if ((flight?.kind == SceneKind.Title && flight.key == sceneKey && flight.returning) ||
+                    (request?.kind == SceneKind.Title && request.key == sceneKey && request.returning)
+                ) {
+                    host.cancel()
+                }
+            }
+        }
+    } else endpointModifier
     GlassSurface(
         modifier = modifier.fillMaxWidth(),
         shape = AlphaShapes.row,
-        onClick = onClick,
+        onClick = {
+            if (sceneKey != null && host != null) {
+                val flight = host.active.value
+                val request = host.pending.value
+                val reversing = (flight?.kind == SceneKind.Title && flight.key == sceneKey && flight.returning) ||
+                    (request?.kind == SceneKind.Title && request.key == sceneKey && request.returning)
+                // Keep the reverse scene until navigation snaps to and installs the new page.
+                val visible = titleTop == null || sceneTitleMinTop == null || titleTop.floatValue >= sceneTitleMinTop()
+                if (!reversing && visible) host.captureTitle(sceneKey)
+            }
+            onClick()
+        },
         contentPadding = PaddingValues(horizontal = AlphaDimens.cardPadding, vertical = 12.dp),
     ) {
         Row(
@@ -163,6 +206,8 @@ fun SharedSettingsNavRow(
                     text = title,
                     style = AlphaType.Label,
                     color = AlphaTheme.colors.textPrimary,
+                    modifier = titleModifier,
+                    onTextLayout = endpoint?.onTextLayout,
                 )
                 if (!secondary.isNullOrBlank()) {
                     Text(

@@ -75,6 +75,8 @@ import com.sasch.cameragps.sharednew.ui.device.relativeAge
 import com.sasch.cameragps.sharednew.ui.components.motion.MotionEnter
 import com.sasch.cameragps.sharednew.ui.components.motion.motionReplacement
 import com.sasch.cameragps.sharednew.ui.components.motion.rememberCompositionSettled
+import com.sasch.cameragps.sharednew.ui.components.motion.rememberSceneTitleEndpoint
+import com.sasch.cameragps.sharednew.ui.components.motion.sceneTitleEndpoint
 import com.sasch.cameragps.sharednew.ui.theme.AlphaDimens
 import com.sasch.cameragps.sharednew.ui.theme.AlphaShapes
 import com.sasch.cameragps.sharednew.ui.theme.AlphaTheme
@@ -103,6 +105,7 @@ fun SharedDeviceList(
     onOpenInfo: (BluetoothDeviceInfo) -> Unit,
     onOpenDetails: (BluetoothDeviceInfo) -> Unit,
     listState: LazyListState = rememberLazyListState(),
+    titleSceneKey: (BluetoothDeviceInfo) -> Any? = { null },
     onOpenTroubleshooting: () -> Unit,
 ) {
     var deviceToPair by remember { mutableStateOf<BluetoothDeviceInfo?>(null) }
@@ -146,6 +149,7 @@ fun SharedDeviceList(
                     hapticsEnabled = hapticsEnabled,
                     onConnect = { onConnect(device) },
                     onOpenDetails = { onOpenDetails(device) },
+                    titleSceneKey = titleSceneKey(device),
                     onOpenInfo = { onOpenInfo(device) },
                     onOpenTroubleshooting = onOpenTroubleshooting,
                 )
@@ -233,7 +237,7 @@ private fun SectionHeader(title: String, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun DeviceCard(
+internal fun DeviceCard(
     device: BluetoothDeviceInfo,
     item: DeviceListItem?,
     hapticsEnabled: Boolean,
@@ -242,7 +246,11 @@ private fun DeviceCard(
     /** Saved rows only: the trailing ⓘ (camera info dialog). Null = no trailing button. */
     onOpenInfo: (() -> Unit)?,
     onOpenTroubleshooting: () -> Unit,
+    titleSceneKey: Any? = null,
 ) {
+    val endpoint = rememberSceneTitleEndpoint(
+        titleSceneKey, device.name, enabled = !device.name.equals(device.identifier, ignoreCase = true),
+    )
     val colors = AlphaTheme.colors
     val isTransmissionActive = item?.isTransmissionActive == true
     val locationDisabled = item?.locationDisabledByCamera == true
@@ -269,6 +277,8 @@ private fun DeviceCard(
             ) {
                 Text(
                     text = device.name,
+                    modifier = Modifier.sceneTitleEndpoint(endpoint),
+                    onTextLayout = endpoint?.onTextLayout,
                     style = AlphaType.Label,
                     color = colors.textPrimary,
                     maxLines = 2,

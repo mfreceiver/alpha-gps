@@ -7,6 +7,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -31,8 +32,18 @@ import com.saschl.cameragps.ui.device.SCREENSHOT_MODE
 import com.saschl.cameragps.ui.device.mockDeviceListItems
 import com.saschl.cameragps.ui.device.rememberDeviceDetailViewModel
 import com.saschl.cameragps.ui.device.rememberDeviceRecord
+import com.saschl.cameragps.ui.pairing.PairingAssociation
 import com.saschl.cameragps.utils.PreferencesManager
 import org.jetbrains.compose.resources.stringResource
+
+internal data class DeviceTitleKey(val association: PairingAssociation)
+
+internal class DeviceListTitleScenes(
+    val keyOf: (AssociatedDeviceCompat) -> DeviceTitleKey,
+    val capture: (AssociatedDeviceCompat, String) -> Unit,
+)
+
+internal val LocalDeviceListTitleScenes = compositionLocalOf<DeviceListTitleScenes?> { null }
 
 /**
  * Android host for the shared device list: maps CDM associations to the shared
@@ -69,6 +80,7 @@ fun AssociatedDevicesList(
     }
 
     val empty = associatedDevices.isEmpty()
+    val scenes = LocalDeviceListTitleScenes.current
     Box(Modifier.hostedContentReplacement(empty)) {
         if (empty) {
             EmptyStateCard(
@@ -101,7 +113,13 @@ fun AssociatedDevicesList(
                 hapticsEnabled = PreferencesManager.isHapticsEnabled(context),
                 onConnect = { }, // tap-to-pair path: Android never lists unsaved devices
                 onOpenInfo = { info -> onInfoAddressChange(resolve(info)?.address) },
-                onOpenDetails = { info -> resolve(info)?.let(onConnect) },
+                titleSceneKey = { info -> resolve(info)?.let { scenes?.keyOf?.invoke(it) } },
+                onOpenDetails = { info ->
+                    resolve(info)?.let { camera ->
+                        scenes?.capture?.invoke(camera, info.name)
+                        onConnect(camera)
+                    }
+                },
                 onOpenTroubleshooting = onOpenTroubleshooting,
             )
         }

@@ -10,8 +10,12 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.LinkAnnotation
@@ -97,7 +101,8 @@ private data class FaqItem(
 @Composable
 fun HelpScreen(
     onBackClick: () -> Unit,
-    onTroubleshootingClick: () -> Unit = {}
+    onTroubleshootingClick: () -> Unit = {},
+    troubleshootingSceneKey: Any? = null,
 ) {
     // Reading pages pause the backdrop; the short About page keeps it moving.
     val backStack = rememberNavBackStack(HelpDestination.Faq)
@@ -121,6 +126,7 @@ fun HelpScreen(
                     onBackClick = { navigateBack() },
                     onAboutClick = { backStack.add(HelpDestination.About) },
                     onTroubleshootingClick = onTroubleshootingClick,
+                    troubleshootingSceneKey = troubleshootingSceneKey,
                 )
             }
 
@@ -166,6 +172,7 @@ private fun HelpFaqScreen(
     onBackClick: () -> Unit,
     onAboutClick: () -> Unit,
     onTroubleshootingClick: () -> Unit,
+    troubleshootingSceneKey: Any?,
 ) {
     val faqItems = remember {
         listOf(
@@ -188,8 +195,10 @@ private fun HelpFaqScreen(
         onBackClick = onBackClick,
         scrolled = listState.isScrolledUnderTopBar,
     ) { innerPadding ->
+        val listTop = remember { mutableFloatStateOf(0f) }
+        val barHeight = with(LocalDensity.current) { innerPadding.calculateTopPadding().toPx() }
         ScrollbarLazyColumn(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize().onGloballyPositioned { listTop.floatValue = it.positionInRoot().y },
             state = listState,
             verticalArrangement = Arrangement.spacedBy(12.dp),
             scrollbarGutter = 0.dp,
@@ -212,6 +221,8 @@ private fun HelpFaqScreen(
                     title = stringResource(Res.string.guide_title),
                     description = stringResource(Res.string.guide_intro),
                     onClick = onTroubleshootingClick,
+                    sceneKey = troubleshootingSceneKey,
+                    sceneTitleMinTop = { listTop.floatValue + barHeight },
                 )
             }
 
