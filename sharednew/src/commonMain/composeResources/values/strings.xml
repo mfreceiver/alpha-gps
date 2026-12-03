@@ -329,7 +329,7 @@
     <string name="whats_new_0150_sounds">“Event sounds” becomes “Alert tones”: each event is simply on or off, with no sound picker.</string>
     <string name="whats_new_0150_startup">Release notes now appear on the first screen after a cold start.</string>
     <string name="whats_new_0150_info">“Keep active” in the camera info keeps only its switch and help button.</string>
-    <string name="whats_new_0150_viewer">Photo preview: shooting data sits under the title bar, and the file line with Download stays below the photo instead of moving when it loads.</string>
+    <string name="whats_new_0150_viewer">Photo preview: shooting data sits in a slim bar under the title bar, and the file line, Download and the check box share one row below the photo. Nothing moves when the photo loads.</string>
     <string name="whats_new_0142_notice">While a tool waits for Bluetooth, its note stays in one place above the buttons and carries the Cancel action.</string>
     <string name="whats_new_0142_words">On-screen notes leave with their words: no more empty bubble while a message changes or closes.</string>
     <string name="whats_new_version">Version %1$s</string>
