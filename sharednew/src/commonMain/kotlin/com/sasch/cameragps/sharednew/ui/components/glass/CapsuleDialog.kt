@@ -49,6 +49,9 @@ import cameragps.sharednew.generated.resources.Res
 import cameragps.sharednew.generated.resources.close_24px
 import cameragps.sharednew.generated.resources.m0_dialog_close
 import com.diamondedge.logging.logging
+import com.sasch.cameragps.sharednew.ui.components.motion.DialogAnchorDistance
+import com.sasch.cameragps.sharednew.ui.components.motion.DialogShift
+import com.sasch.cameragps.sharednew.ui.components.motion.dialogPanelMotion
 import com.sasch.cameragps.sharednew.ui.dialog.LocalDialogOverlayKey
 import com.sasch.cameragps.sharednew.ui.theme.AlphaDimens
 import com.sasch.cameragps.sharednew.ui.theme.AlphaShapes
@@ -157,6 +160,7 @@ fun CapsuleDialog(
     destructive: Boolean = false,
     icon: Painter? = null,
     iconTint: Color = Color.Unspecified,
+    anchor: GlassAnchorState? = null,
 ) {
     CapsuleDialog(
         onDismissRequest = onDismissRequest,
@@ -168,6 +172,7 @@ fun CapsuleDialog(
         iconTint = iconTint,
         destructive = destructive,
         centered = true,
+        anchor = anchor,
     ) {
         if (message != null) {
             Text(
@@ -190,6 +195,7 @@ fun CapsuleDialog(
  * - [onClose] adds a ✕ at the top end, in a header row shared with [title] (never overlapping the
  *   content; info dialogs: ✕ instead of an OK button).
  * - Place it inside a [GlassBackground] for same-window blur and modal keyboard focus.
+ * - [anchor] returns focus to the trigger and gives a nearby non-destructive panel its entry edge.
  * - The content scrolls when the window is short (landscape, IME); the buttons stay visible.
  */
 @Composable
@@ -206,6 +212,7 @@ fun CapsuleDialog(
     onClose: (() -> Unit)? = null,
     dismissOnBack: Boolean = true,
     dismissOnScrimClick: Boolean = true,
+    anchor: GlassAnchorState? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val host = LocalGlassOverlayHost.current
@@ -213,7 +220,13 @@ fun CapsuleDialog(
         LaunchedEffect(Unit) { dialogLog.w { MISSING_DIALOG_HOST } }
         return
     }
-    GlassOverlay(host, scrim = AlphaTheme.colors.scrim, replacementKey = LocalDialogOverlayKey.current) { entry ->
+    if (!destructive) anchor?.press?.HandOff()
+    GlassOverlay(
+        host,
+        scrim = AlphaTheme.colors.scrim,
+        returnFocus = anchor?.focusHandle,
+        replacementKey = LocalDialogOverlayKey.current,
+    ) { entry ->
         val onDismissRequest = host.guardAction(entry, onDismissRequest)
         NavigationBackHandler(
             state = rememberNavigationEventState(NavigationEventInfo.None),
@@ -232,6 +245,9 @@ fun CapsuleDialog(
         ) {
             OverlayPanel(
                 entry, AlphaShapes.dialog, modifier.widthIn(max = AlphaDimens.dialogWidth).fillMaxWidth(),
+                panelMotion = { panel ->
+                    dialogPanelMotion(anchor?.bounds.takeUnless { destructive }, panel, DialogShift.toPx(), DialogAnchorDistance.toPx())
+                },
             ) { motion ->
                 CapsuleDialogPanel(
                     confirm = confirm?.let { it.copy(onClick = host.guardAction(entry, it.onClick)) },

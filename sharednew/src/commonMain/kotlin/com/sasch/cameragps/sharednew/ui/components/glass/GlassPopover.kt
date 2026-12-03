@@ -25,7 +25,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -36,7 +35,6 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
-import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.semantics.Role
@@ -44,6 +42,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
@@ -52,6 +51,12 @@ import androidx.compose.ui.unit.dp
 import androidx.navigationevent.NavigationEventInfo
 import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
+import com.sasch.cameragps.sharednew.ui.components.motion.OverlayPanelMotion
+import com.sasch.cameragps.sharednew.ui.components.motion.OverlayPressSource
+import com.sasch.cameragps.sharednew.ui.components.motion.PopoverEnterShift
+import com.sasch.cameragps.sharednew.ui.components.motion.PopoverExitShift
+import com.sasch.cameragps.sharednew.ui.components.motion.overlayPressAnchor
+import com.sasch.cameragps.sharednew.ui.components.motion.popoverPanelMotion
 import com.sasch.cameragps.sharednew.ui.theme.AlphaShapes
 import com.sasch.cameragps.sharednew.ui.theme.AlphaTheme
 import com.sasch.cameragps.sharednew.ui.theme.AlphaType
@@ -113,10 +118,12 @@ private fun resolvePopoverPosition(
  */
 @Stable
 class GlassAnchorState {
-    var bounds: Rect? by mutableStateOf(null)
-        internal set
-
     internal val focusHandle = OverlayFocusHandle()
+    internal val press = OverlayPressSource()
+
+    var bounds: Rect?
+        get() = press.bounds
+        internal set(value) { press.bounds = value }
 }
 
 @Composable
@@ -127,7 +134,7 @@ fun rememberGlassAnchor(): GlassAnchorState = remember { GlassAnchorState() }
  * the focus return target — put it on the button that opens the popover.
  */
 fun Modifier.glassAnchor(state: GlassAnchorState): Modifier =
-    onGloballyPositioned { state.bounds = it.boundsInRoot() }.overlayFocusTarget(state.focusHandle)
+    overlayPressAnchor(state.press).overlayFocusTarget(state.focusHandle)
 
 /**
  * Full-size overlay box that places its single child next to [anchor] via [popoverPosition]. It
@@ -140,12 +147,23 @@ private fun AnchoredBox(
     placement: PopoverPlacement,
     gap: Dp,
     margin: Dp,
-    content: @Composable (direction: () -> Float) -> Unit,
+    content: @Composable (Density.(IntRect) -> OverlayPanelMotion?) -> Unit,
 ) {
     var origin by remember { mutableStateOf(Offset.Zero) }
-    val direction = remember { mutableFloatStateOf(0f) }
+    val direction = remember { mutableStateOf<Float?>(null) }
     Layout(
-        content = { content { direction.floatValue } },
+        content = {
+            content { panel ->
+                val edge = direction.value
+                if (anchor == null || anchor.isEmpty || edge == null) null else {
+                    val rootAnchor = IntRect(
+                        anchor.left.roundToInt(), anchor.top.roundToInt(),
+                        anchor.right.roundToInt(), anchor.bottom.roundToInt(),
+                    )
+                    popoverPanelMotion(rootAnchor, panel, edge, PopoverEnterShift.toPx(), PopoverExitShift.toPx())
+                }
+            }
+        },
         modifier = Modifier.fillMaxSize().onGloballyPositioned { origin = it.positionInRoot() },
     ) { measurables, constraints ->
         val loose = constraints.copy(minWidth = 0, minHeight = 0)
@@ -167,7 +185,7 @@ private fun AnchoredBox(
                 gap = gap.roundToPx(),
                 margin = margin.roundToPx(),
             )
-            direction.floatValue = pos.shiftDirection
+            direction.value = pos.shiftDirection
             placeable.place(pos.offset)
         }
     }
@@ -180,7 +198,7 @@ private fun AnchoredBox(
 /**
  * Anchored G3 glass popover (N6) — drawn **in-page** through the [GlassBackground] overlay host
  * (never a platform `Popup`). Tap outside or system back calls [onDismissRequest]. Opens with a
- * short anchored slide. Without a [GlassBackground] above it, it renders nothing.
+ * short expansion from the triggering edge. Without a [GlassBackground] above it, it renders nothing.
  *
  * Focus (like the platform `Popup(focusable = true)` it replaces): on open keyboard focus moves onto
  * the panel and the layers below (page, lower overlays) cannot take it back; on close it returns to
@@ -205,6 +223,7 @@ fun GlassPopover(
 ) {
     val host = LocalGlassOverlayHost.current ?: return
     if (!expanded) return
+    anchor.press.HandOff()
     GlassOverlay(host, returnFocus = anchor.focusHandle) { entry ->
         val onDismissRequest = host.guardAction(entry, onDismissRequest)
         NavigationBackHandler(
@@ -215,9 +234,9 @@ fun GlassPopover(
         Box(
             Modifier.fillMaxSize().pointerInput(onDismissRequest) { detectTapGestures { onDismissRequest() } },
         ) {
-            AnchoredBox(anchor.bounds, placement, gap = 4.dp, margin = 8.dp) { direction ->
+            AnchoredBox(anchor.bounds, placement, gap = 4.dp, margin = 8.dp) { motionFromAnchor ->
                 val panelFocus = rememberModalPanelFocus()
-                OverlayPanel(entry, AlphaShapes.popover, modifier.widthIn(min = 180.dp, max = 320.dp), direction) { motion ->
+                OverlayPanel(entry, AlphaShapes.popover, modifier.widthIn(min = 180.dp, max = 320.dp), panelMotion = motionFromAnchor) { motion ->
                     GlassSurface(
                         modifier = motion
                             .pointerInput(Unit) { detectTapGestures { } }
@@ -328,9 +347,10 @@ private fun GlassMenuRow(item: GlassMenuItem, dismiss: () -> Unit) {
 @Composable
 internal fun GlassTooltip(text: String, anchor: GlassAnchorState) {
     val host = LocalGlassOverlayHost.current ?: return
+    anchor.press.HandOff()
     GlassOverlay(host, modal = false) { entry ->
-        AnchoredBox(anchor.bounds, PopoverPlacement.AboveEnd, gap = 6.dp, margin = 8.dp) { direction ->
-            OverlayPanel(entry, AlphaShapes.capsule, Modifier.widthIn(max = 260.dp), direction) { motion ->
+        AnchoredBox(anchor.bounds, PopoverPlacement.AboveEnd, gap = 6.dp, margin = 8.dp) { motionFromAnchor ->
+            OverlayPanel(entry, AlphaShapes.capsule, Modifier.widthIn(max = 260.dp), panelMotion = motionFromAnchor) { motion ->
                 GlassSurface(
                     modifier = motion,
                     level = GlassLevel.Modal,

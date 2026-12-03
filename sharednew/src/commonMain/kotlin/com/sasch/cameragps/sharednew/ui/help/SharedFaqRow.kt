@@ -1,6 +1,7 @@
 package com.sasch.cameragps.sharednew.ui.help
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -12,6 +13,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
@@ -19,10 +23,11 @@ import cameragps.sharednew.generated.resources.Res
 import cameragps.sharednew.generated.resources.faq_answer_collapsed
 import cameragps.sharednew.generated.resources.faq_answer_expanded
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassSurface
-import com.sasch.cameragps.sharednew.ui.components.motion.MotionEnter
+import com.sasch.cameragps.sharednew.ui.components.motion.rememberEnterProgress
 import com.sasch.cameragps.sharednew.ui.components.motion.rememberCompositionSettled
 import com.sasch.cameragps.sharednew.ui.theme.AlphaTheme
 import com.sasch.cameragps.sharednew.ui.theme.AlphaType
+import com.sasch.cameragps.sharednew.ui.theme.MotionTokens
 import org.jetbrains.compose.resources.stringResource
 
 @Composable
@@ -51,8 +56,15 @@ fun SharedFaqRow(
                 Text(subtitle, style = AlphaType.Caption, color = AlphaTheme.colors.textSecondary)
             }
             if (expanded) {
-                // In-place fade keeps the answer's links at their final hit coordinates.
-                MotionEnter(settled, shiftY = 0.dp, content = answer)
+                val progress = rememberEnterProgress(settled)
+                // Move the answer's pixels while its links stay at their final hit coordinates.
+                Box(
+                    Modifier.drawWithContent {
+                        translate(top = (1f - progress.value) * MotionTokens.TextShift.toPx()) {
+                            this@drawWithContent.drawContent()
+                        }
+                    }.graphicsLayer { alpha = progress.value },
+                ) { answer() }
             }
         }
     }

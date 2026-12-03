@@ -117,8 +117,21 @@ import com.sasch.cameragps.sharednew.ui.theme.MotionTokens
 import com.sasch.cameragps.sharednew.ui.theme.MotionTokens.Pace
 import com.sasch.cameragps.sharednew.ui.theme.cameraBodyGlow
 import kotlin.math.roundToInt
+import kotlin.reflect.KClass
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
+
+private data class DeviceStatusCategory(
+    val state: DevicePageState,
+    val receipt: KClass<out GpsReceipt>,
+    val previousWrite: Boolean,
+    val pairingUnknown: Boolean,
+    val writeFailed: Boolean,
+    val timeSync: TimeSyncInfoKind?,
+    val weakSignal: Boolean,
+    val linkFailure: BleFailureReason?,
+    val recovery: DeviceRecoveryAction?,
+)
 
 /**
  * The result line of the camera page.
@@ -133,6 +146,22 @@ internal fun DeviceResultCard(
     onRecovery: ((DeviceRecoveryAction) -> Unit)? = null,
 ) {
     val action = model.recovery.takeIf { !model.connected && onRecovery != null }
+    val reflow = LocalDeviceReflow.current
+    if (reflow != null) {
+        SideEffect {
+            reflow.statusCategory = DeviceStatusCategory(
+                state = model.state,
+                receipt = model.receipt::class,
+                previousWrite = model.lastConfirmedWrite != RelativeAge.Never,
+                pairingUnknown = model.pairingUnknown,
+                writeFailed = model.writeFailed,
+                timeSync = model.timeSync?.kind,
+                weakSignal = model.weakSignal,
+                linkFailure = model.linkFailure,
+                recovery = model.recovery,
+            )
+        }
+    }
     val actionAppeared = rememberRecoveryAppeared(action)
     GlassCard(Modifier.fillMaxWidth().testTag("device_status_card"), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)) {
         BoxWithConstraints(Modifier.fillMaxWidth()) {
@@ -313,6 +342,8 @@ private fun linkFailureText(reason: BleFailureReason?, instruction: Boolean): St
     },
 )
 
+private data class DeviceIndicatorCategory(val itemCount: Int, val action: DeviceRecoveryAction?, val battery: Boolean)
+
 @Composable
 internal fun DeviceIndicatorStrip(
     model: DevicePagePresentation,
@@ -347,7 +378,12 @@ internal fun DeviceIndicatorStrip(
     // Cancel actions are rendered by the result card instead.
     val action = model.recovery.takeIf { model.connected }
     val settled = rememberCompositionSettled()
-    if (items.isEmpty() && action == null && model.battery == null) return
+    val visible = items.isNotEmpty() || action != null || model.battery != null
+    val reflow = LocalDeviceReflow.current
+    if (reflow != null) {
+        SideEffect { reflow.indicatorCategory = DeviceIndicatorCategory(items.size, action, model.battery != null) }
+    }
+    if (!visible) return
 
     MotionEnter(settled, Modifier.fillMaxWidth()) {
         IndicatorStripContent(model, items, action, nowMillis, onRecovery)
@@ -428,7 +464,7 @@ private fun RecoveryButton(
         is DeviceRecoveryAction.Troubleshoot -> Res.string.q_alert_open_guide
     }
     key(label) {
-        MotionEnter(appeared, modifier.testTag("device_recovery_slot")) {
+        MotionEnter(appeared, modifier.deviceReflow(action).testTag("device_recovery_slot")) {
             CapsuleButton(
                 text = stringResource(label),
                 onClick = { onRecovery(action) },
@@ -454,7 +490,7 @@ internal fun CameraBody(state: DevicePageState) {
         val width = minOf(maxWidth, maxHeight * ratio)
         val height = width / ratio
         if (width < 32.dp || height < 32.dp) return@BoxWithConstraints
-        Box(Modifier.size(width, height)) {
+        Box(Modifier.size(width, height).deviceReflow()) {
             val opacity = rememberMotionFloat(if (dimmed) MotionTokens.MutedImageAlpha else 1f, Pace.Short, "bodyAlpha")
             if (colors.isDark) {
                 Canvas(Modifier.matchParentSize()) {

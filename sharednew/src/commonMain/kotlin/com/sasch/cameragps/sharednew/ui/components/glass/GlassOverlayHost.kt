@@ -13,16 +13,20 @@ import androidx.compose.runtime.currentCompositeKeyHashCode
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.currentCompositionLocalContext
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
@@ -33,6 +37,7 @@ import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
 import androidx.navigationevent.NavigationEventInfo
@@ -40,6 +45,7 @@ import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
 import com.sasch.cameragps.sharednew.ui.components.motion.LocalMotionPolicy
 import com.sasch.cameragps.sharednew.ui.components.motion.OverlayMotion
+import com.sasch.cameragps.sharednew.ui.components.motion.OverlayPanelMotion
 import com.sasch.cameragps.sharednew.ui.theme.GlassLevel
 import com.sasch.cameragps.sharednew.ui.theme.MotionTokens
 import kotlin.math.roundToInt
@@ -171,7 +177,8 @@ class GlassOverlayHost internal constructor() {
         // The saved path starts at the panel of the overlay below (not its gate, whose restore
         // would stop on the focusable panel container and pass for the saved child).
         val belowRoot = if (below == null) pageFocus else below.panelFocus ?: below.focusGroup
-        val anchor = entry.returnFocus?.let { anchor -> FocusAttempt(FocusReturn.Anchor) { anchor.moveFocusHere() } }
+        // A popover can reopen on a new trigger while reusing its saved path.
+        val anchor = FocusAttempt(FocusReturn.Anchor) { entry.returnFocus?.moveFocusHere() == true }
         var saved: OverlayFocusPath? = null
         val restoreBelow = buildList {
             add(FocusAttempt(FocusReturn.Saved) { saved?.restore() ?: false })
@@ -240,7 +247,10 @@ internal class GlassOverlayEntry(
     }
 }
 
-internal data class OverlayShell(val bounds: IntRect, val shape: Shape, val shift: Float)
+internal data class OverlayShell(val bounds: IntRect, val shape: Shape, val motion: OverlayPanelMotion) {
+    constructor(bounds: IntRect, shape: Shape, shift: Float) :
+        this(bounds, shape, OverlayPanelMotion(enterOffset = Offset(0f, shift)))
+}
 
 private data class OverlayKey(val slot: Long, val modal: Boolean, val tall: Boolean)
 
@@ -285,33 +295,53 @@ internal fun OverlayPanel(
     shape: Shape,
     modifier: Modifier = Modifier,
     anchorDirection: (() -> Float)? = null,
+    panelMotion: (Density.(IntRect) -> OverlayPanelMotion?)? = null,
     content: @Composable (Modifier) -> Unit,
 ) {
     val density = LocalDensity.current
+    val animate = LocalMotionPolicy.current.animate
+    var bounds by remember { mutableStateOf<IntRect?>(null) }
+    fun Density.defaultMotion(height: Float): OverlayPanelMotion {
+        val shift = when {
+            entry.tall -> height
+            anchorDirection != null -> MotionTokens.AnchorShift.toPx() * anchorDirection()
+            else -> MotionTokens.PanelShift.toPx()
+        }
+        return OverlayPanelMotion(enterOffset = Offset(0f, shift))
+    }
+    val resolveShell = rememberUpdatedState { measured: IntRect ->
+        val motion = panelMotion?.invoke(density, measured) ?: with(density) { defaultMotion(measured.height.toFloat()) }
+        OverlayShell(measured, shape, motion)
+    }
+    val shell by remember { derivedStateOf { bounds?.let(resolveShell.value) } }
     Box(
         modifier.onGloballyPositioned { coordinates ->
             if (entry.phase == OverlayPhase.Showing && coordinates.size.width > 0 && coordinates.size.height > 0) {
                 val position = coordinates.positionInRoot()
                 val origin = IntOffset(position.x.roundToInt(), position.y.roundToInt())
-                val shift = with(density) {
-                    when {
-                        entry.tall -> coordinates.size.height.toFloat()
-                        anchorDirection != null -> MotionTokens.AnchorShift.toPx() * anchorDirection()
-                        else -> MotionTokens.PanelShift.toPx()
-                    }
-                }
-                entry.shell = OverlayShell(IntRect(origin, coordinates.size), shape, shift)
+                val measured = IntRect(origin, coordinates.size)
+                bounds = measured
+                entry.shell = shell
             }
         },
         propagateMinConstraints = true,
     ) {
         content(Modifier.graphicsLayer {
-            val shift = when {
-                entry.tall -> size.height
-                anchorDirection != null -> MotionTokens.AnchorShift.toPx() * anchorDirection()
-                else -> MotionTokens.PanelShift.toPx()
+            if (animate) {
+                val placed = shell
+                // Keep the last drawn pivot, even if a clamped panel's anchor moved without
+                // changing its measured bounds.
+                if (placed != null && entry.phase == OverlayPhase.Showing) entry.shell = placed
+                val geometry = placed?.motion ?: defaultMotion(size.height)
+                geometry.applyTo(this, entry.motion, exiting = false)
+            } else {
+                transformOrigin = TransformOrigin.Center
+                translationX = 0f
+                translationY = 0f
+                scaleX = 1f
+                scaleY = 1f
+                alpha = 1f
             }
-            translationY = (1f - entry.motion.progress) * shift
         })
     }
 }
@@ -395,16 +425,13 @@ private fun ExitingOverlayShell(host: GlassOverlayHost, entry: GlassOverlayEntry
     Layout(
         modifier = Modifier.fillMaxSize(),
         content = {
+            val motion = Modifier.graphicsLayer {
+                shell.motion.applyTo(this, entry.motion, exiting = true, fadeShell = shellFill == null)
+            }
             val surface = if (shellFill != null) {
-                Modifier.graphicsLayer {
-                    translationY = (1f - entry.motion.progress) * shell.shift
-                }.background(shellFill, shell.shape)
+                motion.background(shellFill, shell.shape)
             } else {
-                Modifier.graphicsLayer {
-                    val progress = entry.motion.progress
-                    alpha = progress
-                    translationY = (1f - progress) * shell.shift
-                }.glass(GlassLevel.Modal, shell.shape)
+                motion.glass(GlassLevel.Modal, shell.shape)
             }
             Box(
                 surface

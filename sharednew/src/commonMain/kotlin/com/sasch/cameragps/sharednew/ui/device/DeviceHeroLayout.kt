@@ -14,23 +14,43 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.SubcomposeLayout
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.util.lerp
 import com.sasch.cameragps.sharednew.ui.components.glass.overlayFocusLevel
+import com.sasch.cameragps.sharednew.ui.components.motion.LocalBackdropClock
+import com.sasch.cameragps.sharednew.ui.components.motion.LocalMotionPolicy
+import com.sasch.cameragps.sharednew.ui.components.motion.rememberMotionFloat
 import com.sasch.cameragps.sharednew.ui.theme.AlphaDimens
+import com.sasch.cameragps.sharednew.ui.theme.MotionTokens.Pace
 import com.sasch.cameragps.sharednew.ui.theme.WindowClass
 import com.sasch.cameragps.sharednew.ui.theme.windowClassOf
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
@@ -77,17 +97,23 @@ internal fun DeviceHeroLayout(
             .padding(horizontal = AlphaDimens.screenMargin)
             .padding(bottom = 16.dp)
         val maxContentWidth = if (window == WindowClass.NearSquare) 560.dp else maxWidth
+        val density = LocalDensity.current
+        val reflow = remember(maxWidth, maxHeight, topInset, density, direction, scrollState) {
+            DeviceReflowScope(scrollState)
+        }
         Box(frame, contentAlignment = Alignment.TopCenter) {
-            DevicePageColumn(
-                modifier = Modifier.widthIn(max = maxContentWidth).fillMaxSize(),
-                shortWindow = window == WindowClass.Landscape,
-                topInset = topInset,
-                scrollState = scrollState,
-                status = status,
-                camera = camera,
-                indicators = indicators,
-                entries = entries,
-            )
+            CompositionLocalProvider(LocalDeviceReflow provides reflow) {
+                DevicePageColumn(
+                    modifier = Modifier.widthIn(max = maxContentWidth).fillMaxSize(),
+                    shortWindow = window == WindowClass.Landscape,
+                    topInset = topInset,
+                    scrollState = scrollState,
+                    status = status,
+                    camera = camera,
+                    indicators = indicators,
+                    entries = entries,
+                )
+            }
         }
     }
 }
@@ -187,6 +213,114 @@ private fun DeviceScrollableBody(
             header.placeRelative(0, top)
             image?.placeRelative(0, top + header.height + gap)
             strip.placeRelative(0, stripTop)
+        }
+    }
+}
+
+
+internal val LocalDeviceReflow = compositionLocalOf<DeviceReflowScope?> { null }
+
+internal class DeviceReflowScope(val scroll: ScrollState) {
+    var statusCategory by mutableStateOf<Any?>(null)
+    var indicatorCategory by mutableStateOf<Any?>(null)
+}
+
+private data class ReflowPlacement(
+    val bounds: Rect,
+    val category: Any?,
+    val indicatorCategory: Any?,
+    val scrollOffset: Int,
+)
+
+private class DeviceReflowFlight(
+    val offset: Offset,
+    val scale: Float,
+    val scrollOffset: Int,
+    val start: Float,
+    val end: Float,
+) {
+    fun remaining(progress: Float): Float = ((end - progress) / (end - start)).coerceIn(0f, 1f)
+}
+
+private class DeviceReflowHistory {
+    var previous: ReflowPlacement? = null
+    var flight by mutableStateOf<DeviceReflowFlight?>(null)
+    var target by mutableFloatStateOf(0f)
+}
+
+private val CameraReflowDistance = 64.dp
+private val RecoveryReflowDistance = 24.dp
+
+/** Compensates a completed layout in the draw phase. Progress is never observed by layout. */
+@Composable
+internal fun Modifier.deviceReflow(action: DeviceRecoveryAction? = null): Modifier {
+    val scope = LocalDeviceReflow.current ?: return this
+    val isCamera = action == null
+    val fpsCap = LocalBackdropClock.current?.playback?.value?.fpsCap ?: 20
+    val animate = LocalMotionPolicy.current.animate && fpsCap >= if (isCamera) 12 else 20
+    val allowed = animate && !scope.scroll.isScrollInProgress
+    val density = LocalDensity.current
+    val distance = with(density) { (if (isCamera) CameraReflowDistance else RecoveryReflowDistance).toPx() }
+    // Changing action identity, window or motion policy discards both endpoints.
+    val history = remember(scope, action, allowed) { DeviceReflowHistory() }
+    val progress = key(history) { rememberMotionFloat(history.target, Pace.Medium, "device reflow", enabled = allowed) }
+
+    val track = onPlaced { coordinates ->
+        val category = scope.statusCategory
+        val indicatorCategory = scope.indicatorCategory
+        val scrollOffset = scope.scroll.value
+        val bounds = Rect(
+            coordinates.positionInRoot(),
+            Size(coordinates.size.width.toFloat(), coordinates.size.height.toFloat()),
+        )
+        val old = history.previous
+        history.previous = ReflowPlacement(bounds, category, indicatorCategory, scrollOffset)
+        Snapshot.withoutReadObservation {
+            val current = history.flight
+            if (!allowed || old == null || bounds.isEmpty || old.bounds.isEmpty ||
+                scrollOffset != old.scrollOffset
+            ) {
+                history.flight = null
+            } else if (old.bounds != bounds) {
+                val categoryChanged = category != old.category || indicatorCategory != old.indicatorCategory
+                val from = progress.value
+                val remaining = current?.remaining(from) ?: 0f
+                val offset = old.bounds.center - bounds.center + (current?.offset ?: Offset.Zero) * remaining
+                val previousScale = lerp(1f, current?.scale ?: 1f, remaining)
+                val widthScale = old.bounds.width * previousScale / bounds.width
+                val heightScale = old.bounds.height * previousScale / bounds.height
+                val cameraMoves = isCamera && categoryChanged &&
+                    offset.getDistance() <= distance && widthScale in 0.88f..1.14f &&
+                    heightScale in 0.88f..1.14f
+                val recoveryMoves = !isCamera && categoryChanged && old.bounds.size == bounds.size &&
+                    offset.x == 0f && abs(offset.y) <= distance
+                history.flight = if (cameraMoves || recoveryMoves) {
+                    history.target += 1f
+                    DeviceReflowFlight(offset, if (isCamera) widthScale else 1f, scrollOffset, from, history.target)
+                } else null
+            }
+        }
+    }
+
+    fun activeFlight(): DeviceReflowFlight? =
+        history.flight?.takeIf { allowed && !scope.scroll.isScrollInProgress && it.scrollOffset == scope.scroll.value }
+
+    return if (isCamera) {
+        track.graphicsLayer {
+            val flight = activeFlight()
+            val remaining = flight?.remaining(progress.value) ?: 0f
+            val offset = (flight?.offset ?: Offset.Zero) * remaining
+            val scale = lerp(1f, flight?.scale ?: 1f, remaining)
+            translationX = offset.x
+            translationY = offset.y
+            scaleX = scale
+            scaleY = scale
+        }
+    } else {
+        track.drawWithContent {
+            val flight = activeFlight()
+            val y = flight?.let { it.offset.y * it.remaining(progress.value) } ?: 0f
+            translate(top = y) { this@drawWithContent.drawContent() }
         }
     }
 }
