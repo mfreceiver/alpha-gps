@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListState
@@ -35,6 +36,7 @@ import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PixelMap
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
@@ -52,6 +54,7 @@ import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
@@ -376,13 +379,45 @@ class GlassTopBarIslandComposeTest {
     }
 
     @Test
-    fun scrollEdgeCoversTheStatusBarUpToTwentyEightDpBelowTheSafeTop() {
+    fun scrollEdgeCoversTheStatusBarAndTheWholeIslandBand() {
         render(initialOffset = 16, safeTop = 24.dp)
         settle()
         val edge = compose.onNodeWithTag("top_bar_scroll_edge").fetchSemanticsNode().boundsInRoot
         assertEquals(0f, edge.top, 0.5f)
-        assertEquals(52f, edge.height, 0.5f)
+        assertEquals(84f, edge.height, 0.5f)
         assertEquals(360f, edge.width, 0.5f)
+    }
+
+    @Test
+    fun scrollEdgeVeilsTheContentBesideTheIsland() {
+        val edge = mutableStateOf(false)
+        render(title = "Settings", actionCount = 0, safeTop = 24.dp, initialOffset = 48, scrollEdgeState = edge, inkColumn = true)
+        settle()
+        val top = compose.onNodeWithTag("window").fetchSemanticsNode().boundsInRoot.top.toInt()
+        val paper = background!!.toArgb()
+
+        // The column between the Back button and the island, across the island's own height.
+        fun strongestInk(): Int {
+            val image = compose.onRoot().captureToImage().asAndroidBitmap()
+            var strongest = 0
+            for (y in 36..70) {
+                for (x in 76..124) {
+                    val c = image.getPixel(x, top + y)
+                    val d = abs(((c shr 16) and 0xFF) - ((paper shr 16) and 0xFF)) +
+                        abs(((c shr 8) and 0xFF) - ((paper shr 8) and 0xFF)) +
+                        abs((c and 0xFF) - (paper and 0xFF))
+                    if (d > strongest) strongest = d
+                }
+            }
+            return strongest
+        }
+
+        val bare = strongestInk()
+        assertTrue("the sampled column must cross the ink block (strongest $bare)", bare > 400)
+        commit { edge.value = true }
+        settle()
+        val veiled = strongestInk()
+        assertTrue("ink beside the island must sink under the veil ($veiled vs $bare)", veiled < bare / 2)
     }
 
     @Test
@@ -421,6 +456,8 @@ class GlassTopBarIslandComposeTest {
         fontScale: Float = 1f,
         direction: LayoutDirection = LayoutDirection.Ltr,
         scrollEdge: Boolean = true,
+        scrollEdgeState: MutableState<Boolean>? = null,
+        inkColumn: Boolean = false,
         localizedTitle: Boolean = false,
         clock: BackdropClock? = null,
         referenceFrame: Boolean = false,
@@ -464,7 +501,7 @@ class GlassTopBarIslandComposeTest {
                                             rememberTopBarCollapsed(scrollState)
                                         } else null,
                                         windowInsets = WindowInsets(top = safeTop),
-                                        scrollEdge = scrollEdge,
+                                        scrollEdge = scrollEdgeState?.value ?: scrollEdge,
                                     )
                                 },
                             ) { padding ->
@@ -490,6 +527,12 @@ class GlassTopBarIslandComposeTest {
                                     Box(
                                         Modifier.background(colors.background).clickable { bodyClicks++ }.then(body),
                                     ) {
+                                        if (inkColumn) {
+                                            Box(
+                                                Modifier.offset(y = 70.dp).size(200.dp, 200.dp)
+                                                    .background(colors.textPrimary),
+                                            )
+                                        }
                                         Box(Modifier.height(900.dp))
                                     }
                                     Box(Modifier.padding(padding).size(1.dp).testTag("body").layout { measurable, constraints ->

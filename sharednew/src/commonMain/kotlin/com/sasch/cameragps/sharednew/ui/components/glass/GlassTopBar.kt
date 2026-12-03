@@ -158,8 +158,13 @@ private val IslandMaxWidth = 320.dp
 private val IslandMinHeight = 40.dp
 private val TitlePadding = 18.dp
 private val ExpandedButtonInset = 4.dp
-private val ScrollEdgeHeight = 28.dp
+private val ScrollEdgeHeight = 60.dp
+private val ScrollEdgeHoldHeight = 12.dp
+private val ScrollEdgeMidHeight = 40.dp
+private val ScrollEdgeLowHeight = 50.dp
 private const val ScrollEdgeAlpha = 0.82f
+private const val ScrollEdgeMidAlphaFactor = 0.88f
+private const val ScrollEdgeLowAlphaFactor = 0.7f
 private const val IslandAppearanceStart = 0.25f
 private const val IslandInitialScale = 0.94f
 private const val ButtonAppearanceStart = 0.15f
@@ -171,8 +176,12 @@ private const val ButtonInitialScale = 0.92f
  * [scrolled] when the caller already knows. Either way the title morphs over [Pace.Medium]
  * unless motion is off. Both layouts share the same reserved height.
  *
- * [scrollEdge] tints the window's top edge (status bar included) up to the safe top + 28 dp
- * while collapsed. Set it to false when the scroll source stays entirely below the toolbar.
+ * [scrollEdge] tints the window's top edge (status bar included) while collapsed. The veil holds
+ * full strength to 12 dp below the safe top, stays strong past the island's lower edge and fades out
+ * by the bottom of the band the island
+ * and the round buttons sit in (safe top + 60 dp), so scrolled content sinks under the bar instead
+ * of showing crisp beside the island. Set it to false when the scroll source stays entirely below
+ * the toolbar.
  */
 @Composable
 fun GlassTopBar(
@@ -220,11 +229,18 @@ fun GlassTopBar(
                     Modifier.fillMaxWidth().height(with(density) { edgeHeight.toDp() }).testTag("top_bar_scroll_edge")
                         .drawWithCache {
                         val tint = colors.background.copy(alpha = ScrollEdgeAlpha)
-                        val brush = Brush.verticalGradient(
-                            0f to tint,
-                            (windowInsets.getTop(this).toFloat() / size.height).coerceIn(0f, 1f) to tint,
-                            1f to Color.Transparent,
-                        )
+                        val safeTop = windowInsets.getTop(this).toFloat()
+                        val scale = this.density
+                        fun fraction(dp: Float): Float =
+                            ((safeTop + dp * scale) / size.height).coerceIn(0f, 1f)
+                        // Stops below the safe top: hold over the island, ease off under the buttons.
+                        val stops = mutableListOf(0f to tint, fraction(ScrollEdgeHoldHeight.value) to tint)
+                        val mid = fraction(ScrollEdgeMidHeight.value)
+                        val low = fraction(ScrollEdgeLowHeight.value)
+                        if (mid > stops.last().first) stops += mid to tint.copy(alpha = ScrollEdgeAlpha * ScrollEdgeMidAlphaFactor)
+                        if (low > stops.last().first) stops += low to tint.copy(alpha = ScrollEdgeAlpha * ScrollEdgeLowAlphaFactor)
+                        stops += 1f to Color.Transparent
+                        val brush = Brush.verticalGradient(*stops.toTypedArray())
                         onDrawBehind {
                             val opacity = motion.value
                             if (opacity > 0f) drawRect(brush, alpha = opacity)
