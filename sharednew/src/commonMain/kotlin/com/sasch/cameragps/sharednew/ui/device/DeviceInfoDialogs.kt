@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -402,22 +401,25 @@ internal fun DeviceInfoDialog(
                             onValueChange = onKeepActiveChange,
                         ),
                 ) {
-                    Text(
-                        stringResource(Res.string.device_info_keep_active),
-                        style = AlphaType.Label,
-                        color = colors.textPrimary,
-                    )
-                    if (onOpenBackgroundConditions != null) {
-                        GlassIconButton(
-                            icon = painterResource(Res.drawable.info_24px),
-                            contentDescription = stringResource(Res.string.bg_conditions_title),
-                            onClick = onOpenBackgroundConditions,
-                            modifier = Modifier.padding(start = 4.dp),
-                            emphasis = IconEmphasis.Subtle,
-                            touchTarget = AlphaDimens.minDenseTouchTarget,
+                    // The label and its explainer share the flexible part; the label wraps only when it must.
+                    Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            stringResource(Res.string.device_info_keep_active),
+                            style = AlphaType.Label,
+                            color = colors.textPrimary,
+                            modifier = Modifier.weight(1f, fill = false),
                         )
+                        if (onOpenBackgroundConditions != null) {
+                            GlassIconButton(
+                                icon = painterResource(Res.drawable.info_24px),
+                                contentDescription = stringResource(Res.string.bg_conditions_title),
+                                onClick = onOpenBackgroundConditions,
+                                modifier = Modifier.padding(start = 4.dp),
+                                emphasis = IconEmphasis.Subtle,
+                                touchTarget = AlphaDimens.minDenseTouchTarget,
+                            )
+                        }
                     }
-                    Spacer(Modifier.weight(1f))
                     GlassSwitch(checked = keepActive, onCheckedChange = null)
                 }
             }
