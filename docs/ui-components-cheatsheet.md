@@ -172,8 +172,11 @@ GlassBackground {
 }
 snackbar.show(message, actionLabel = null, onAction = null, duration = GlassSnackbarDuration.Short)
 // Short 3 s（带操作 5 s）/ Long 6 s / Indefinite；同文案排队去重；snackbar.dismiss(data) / clear()
-snackbar.replace(message, actionLabel = null, onAction = null, duration = GlassSnackbarDuration.Short)
+snackbar.replace(message, actionLabel = null, onAction = null, duration = GlassSnackbarDuration.Short, dismissLabel = null)
 // 立即顶替当前消息（原位换字），等待中的保持顺序
+snackbar.replace(message, dismissLabel = "关闭提示", duration = GlassSnackbarDuration.Indefinite)
+// dismissLabel = 右端的 ✕，只把条收起（不给动作回调）；常驻状态用 Indefinite + dismissLabel
+// actionLabel = 文字动作胶囊，点了先撤条再执行 onAction；两者互斥，dismissLabel 优先
 ```
 文字随外框一起离场：换提示时旧消息带字淡出，关闭时整条带字淡下，不出现空外框；退场中的按钮不可点、不可聚焦，触摸落到后面的页面（v0.14.2）。锚定的条最高只升到所在区域顶部留 160 dp 处，不会升出屏幕。
 
