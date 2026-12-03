@@ -281,13 +281,9 @@ internal fun DeviceTaskEntries(
         if (onRemoteControl != null) {
             val remoteHint = when {
                 disconnecting -> Res.string.m2_bt_disconnecting
-                // Once the link is up the entry hint is spent: a failure the user has since fixed
-                // must stop shouting, and the camera record hint still applies.
-                bluetoothReady -> if (remoteEntry == PhotoTransferEntry.NeedsConnect) {
-                    Res.string.m2_photo_transfer_connect_first
-                } else {
-                    null
-                }
+                // Once the link is up every entry hint is spent: the photo entry block hides its
+                // own hint the same way, and a failure the user has since fixed must stop shouting.
+                bluetoothReady -> null
                 remoteEntry == PhotoTransferEntry.Failed -> Res.string.m2_photo_transfer_bt_failed
                 remoteEntry == PhotoTransferEntry.NeedsConnect -> Res.string.m2_photo_transfer_connect_first
                 else -> Res.string.m2_tool_hint_bt_first
@@ -311,7 +307,10 @@ internal fun DeviceTaskEntries(
                         modifier = if (disconnecting) {
                             Modifier.clearAndSetSemantics {}
                         } else {
-                            Modifier.motionReplacement(remoteHint)
+                            // The hint appears and leaves on its own, so let a screen reader know.
+                            Modifier.motionReplacement(remoteHint).semantics {
+                                liveRegion = LiveRegionMode.Polite
+                            }
                         },
                     )
                 }
