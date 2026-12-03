@@ -667,7 +667,12 @@ private fun PortraitViewer(
  * info strip used to carry it): tapping the bar opens the details drawer. Until the extended read
  * arrives (and when it fails) the cells show the pixel size, known as soon as the capture is
  * listed, so the bar is on screen from the first frame and the photo below it never moves. With
- * nothing to show it shrinks to the glyph alone; without a details drawer it is absent.
+ * nothing to show it shrinks to the glyph alone, the same 32 dp line with the glyph centred in
+ * it; without a details drawer it is absent.
+ *
+ * The bar is one focus target — its click. Keyboard and D-pad users get the focus back here
+ * when the details drawer closes; in touch mode a click does not take focus, so nothing is
+ * focused then, as on any other button.
  */
 @Composable
 private fun ViewerExifHud(parts: ViewerParts, modifier: Modifier = Modifier, stripFocus: FocusRequester? = null) {
@@ -678,18 +683,22 @@ private fun ViewerExifHud(parts: ViewerParts, modifier: Modifier = Modifier, str
     val showDetails = parts.onOpenDetails != null
     if (cells.isEmpty() && !showDetails) return
     GlassSurface(
+        // Only the click is a focus target (a second one in front of it would take the Tab stop
+        // and leave Enter without an action).
         modifier
-            .then(
-                // A clickable alone is not a focus target in touch mode, so the details drawer
-                // could not hand focus back to the bar; make it one when it opens the drawer.
-                if (stripFocus != null && showDetails) Modifier.focusRequester(stripFocus).focusable() else Modifier,
-            )
+            .then(if (stripFocus != null && showDetails) Modifier.focusRequester(stripFocus) else Modifier)
             .then(if (cells.isEmpty()) Modifier.width(IntrinsicSize.Max) else Modifier.fillMaxWidth())
             .testTag(VIEWER_EXIF_HUD_TAG),
         level = GlassLevel.Viewer, shape = AlphaShapes.capsule,
         onClick = parts.onOpenDetails,
         onClickLabel = parts.onOpenDetails?.let { stringResource(Res.string.b1_details_open) },
-        contentPadding = PaddingValues(start = 12.dp, end = if (showDetails) 10.dp else 12.dp, top = 7.dp, bottom = 7.dp),
+        // The glyph alone keeps the line at 32 dp: a 20 dp glyph with 6 dp above and below.
+        contentPadding = PaddingValues(
+            start = if (cells.isEmpty()) 10.dp else 12.dp,
+            end = if (cells.isEmpty() || showDetails) 10.dp else 12.dp,
+            top = if (cells.isEmpty()) 6.dp else 7.dp,
+            bottom = if (cells.isEmpty()) 6.dp else 7.dp,
+        ),
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             cells.forEach { (cell, value) ->
@@ -701,7 +710,8 @@ private fun ViewerExifHud(parts: ViewerParts, modifier: Modifier = Modifier, str
             }
             if (showDetails) Image(
                 painterResource(Res.drawable.info_24px), contentDescription = null,
-                modifier = Modifier.padding(start = 8.dp).size(20.dp).testTag(VIEWER_DETAILS_INDICATOR_TAG),
+                modifier = Modifier.padding(start = if (cells.isEmpty()) 0.dp else 8.dp)
+                    .size(20.dp).testTag(VIEWER_DETAILS_INDICATOR_TAG),
                 colorFilter = ColorFilter.tint(AlphaTheme.colors.onPhotoSecondary),
             )
         }

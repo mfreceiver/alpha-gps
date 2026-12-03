@@ -168,6 +168,12 @@ class ViewerPortraitChromeComposeTest {
         show(capture = blind)
         compose.onNodeWithTag(VIEWER_EXIF_HUD_TAG, useUnmergedTree = true).assertExists()
         compose.onNodeWithTag(VIEWER_DETAILS_INDICATOR_TAG, useUnmergedTree = true).assertExists()
+        val hud = bounds(VIEWER_EXIF_HUD_TAG)
+        val glyph = bounds(VIEWER_DETAILS_INDICATOR_TAG)
+        val layout = "hud=$hud glyph=$glyph"
+        assertEquals("as tall as a bar with cells: $layout", px(32f), hud.height, px(1f))
+        assertEquals("the glyph centred, a paddings width on either side: $layout",
+            glyph.left - hud.left, hud.right - glyph.right, px(1f))
     }
 
     @Test

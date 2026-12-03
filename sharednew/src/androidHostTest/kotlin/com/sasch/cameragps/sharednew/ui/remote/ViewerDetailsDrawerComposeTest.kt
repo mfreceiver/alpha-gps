@@ -13,6 +13,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.input.InputModeManager
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
@@ -83,6 +86,8 @@ import java.util.Collections
 class ViewerDetailsDrawerComposeTest : WifiLoggingTest() {
     @get:Rule
     val compose = createComposeRule()
+
+    private lateinit var inputModes: InputModeManager
 
     private val paneTitle = "Photo details"
     private fun pane() = SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, paneTitle)
@@ -250,6 +255,7 @@ class ViewerDetailsDrawerComposeTest : WifiLoggingTest() {
         val stripFocus = FocusRequester()
         compose.mainClock.autoAdvance = false
         compose.setContent {
+            inputModes = LocalInputModeManager.current
             CameraGpsTheme(darkTheme = true) {
                 GlassBackground {
                     ViewerBody(
@@ -265,7 +271,9 @@ class ViewerDetailsDrawerComposeTest : WifiLoggingTest() {
             }
         }
         compose.mainClock.advanceTimeBy(100)
-        compose.runOnIdle { stripFocus.requestFocus() }
+        // Keyboard mode: a click is a focus target for D-pad and keyboard users (in touch mode
+        // the request is refused and nothing is focused, as on any other button).
+        compose.runOnIdle { inputModes.requestInputMode(InputMode.Keyboard); stripFocus.requestFocus() }
         compose.mainClock.advanceTimeBy(50)
         compose.onNodeWithTag(VIEWER_EXIF_HUD_TAG, useUnmergedTree = true).assertIsFocused()
 
@@ -278,7 +286,9 @@ class ViewerDetailsDrawerComposeTest : WifiLoggingTest() {
         compose.runOnIdle { drawer.hide() }
         compose.mainClock.advanceTimeBy(VIEWER_DETAILS_EXIT_MILLIS / 2L)
         compose.onNode(pane()).assertExists()
-        compose.runOnIdle { stripFocus.requestFocus() }
+        // Keyboard mode: a click is a focus target for D-pad and keyboard users (in touch mode
+        // the request is refused and nothing is focused, as on any other button).
+        compose.runOnIdle { inputModes.requestInputMode(InputMode.Keyboard); stripFocus.requestFocus() }
         compose.onNodeWithTag(VIEWER_EXIF_HUD_TAG, useUnmergedTree = true).assertIsNotFocused()
 
         // Finish exit animation: drawer leaves and the EXIF bar regains focus.
@@ -286,6 +296,11 @@ class ViewerDetailsDrawerComposeTest : WifiLoggingTest() {
         compose.waitForIdle()
         compose.onAllNodes(pane()).assertCountEquals(0)
         compose.onNodeWithTag(VIEWER_EXIF_HUD_TAG, useUnmergedTree = true).assertIsFocused()
+
+        // The focus is the bar's own click, the only focus target on it: Enter opens the drawer again.
+        compose.onNodeWithTag(VIEWER_EXIF_HUD_TAG, useUnmergedTree = true).performKeyInput { pressKey(Key.Enter) }
+        compose.mainClock.advanceTimeBy(VIEWER_DETAILS_ENTER_MILLIS + 50L)
+        compose.onNode(pane()).assertExists()
     }
 
     @Test
@@ -304,6 +319,7 @@ class ViewerDetailsDrawerComposeTest : WifiLoggingTest() {
         val stripFocus = FocusRequester()
         compose.mainClock.autoAdvance = false
         compose.setContent {
+            inputModes = LocalInputModeManager.current
             CameraGpsTheme(darkTheme = true) {
                 GlassBackground {
                     ViewerBody(
@@ -319,7 +335,9 @@ class ViewerDetailsDrawerComposeTest : WifiLoggingTest() {
             }
         }
         compose.mainClock.advanceTimeBy(100)
-        compose.runOnIdle { stripFocus.requestFocus() }
+        // Keyboard mode: a click is a focus target for D-pad and keyboard users (in touch mode
+        // the request is refused and nothing is focused, as on any other button).
+        compose.runOnIdle { inputModes.requestInputMode(InputMode.Keyboard); stripFocus.requestFocus() }
         compose.runOnIdle { drawer.show() }
         compose.mainClock.advanceTimeBy(VIEWER_DETAILS_ENTER_MILLIS + 50L)
         compose.onNode(pane()).assertExists()
