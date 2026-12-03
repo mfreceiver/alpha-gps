@@ -89,6 +89,7 @@ class DeviceDetailViewModel(
         val address: String,
         val associationId: Int?,
         val id: String = Uuid.random().toString(),
+        val purpose: ToolPurpose = ToolPurpose.Photo,
     ) {
         var receipt: DeviceConnectionReceipt? = null
     }
@@ -185,13 +186,19 @@ class DeviceDetailViewModel(
         associationId: Int? = null,
         purpose: ToolPurpose = ToolPurpose.Photo,
     ) {
-        if (photoRequest != null) return
+        val pending = photoRequest
+        if (pending != null) {
+            // Tapping the other tool takes the waiting entry over; tapping the same one again is a
+            // repeat press and must not start a second request.
+            if (pending.purpose == purpose) return
+            abandonPhotoTransfer()
+        }
         val inFlight = manual
         if (inFlight?.action == DeviceConnectionAction.Disconnect) {
             _photoTransfer.value = PhotoTransferEntry.Disconnecting
             return
         }
-        val request = Request(device.uppercase(), associationId)
+        val request = Request(device.uppercase(), associationId, purpose = purpose)
         val tappedAt = clock.markNow()
         photoRequest = request
         _toolPurpose.value = purpose

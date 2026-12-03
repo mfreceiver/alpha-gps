@@ -222,7 +222,8 @@ fun DeviceDetailContent(
             indicators = { DeviceIndicatorStrip(presentation, now, onRecovery) },
             entries = {
                 DeviceTaskEntries(
-                    photoTransfer = photoTransfer,
+                    // Each entry shows the progress of the request that belongs to it, never the other's.
+                    photoTransfer = if (toolPurpose == ToolPurpose.Photo) photoTransfer else PhotoTransferEntry.Idle,
                     bluetoothReady = status == DeviceConnectionStatus.Connected,
                     disconnecting = connection.pending == PendingConnection.Disconnecting,
                     remoteEntry = if (toolPurpose == ToolPurpose.Remote) photoTransfer else PhotoTransferEntry.Idle,

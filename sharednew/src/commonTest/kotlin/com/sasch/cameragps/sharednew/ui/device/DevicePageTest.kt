@@ -286,6 +286,36 @@ class DevicePageTest : WifiLoggingTest() {
     }
 
     @Test
+    fun aPhotoTapTakesOverAWaitingRemoteRequest() = withMain {
+        val rig = photoRig()
+        rig.model.requestPhotoTransfer("aa:bb", purpose = ToolPurpose.Remote)
+        assertEquals(PhotoTransferEntry.ConnectingBluetooth, rig.model.photoTransfer.value)
+
+        rig.model.requestPhotoTransfer("aa:bb")
+        assertEquals(ToolPurpose.Photo, rig.model.toolPurpose.value)
+        assertEquals(PhotoTransferEntry.ConnectingBluetooth, rig.model.photoTransfer.value)
+
+        rig.actions.finish(DeviceConnectionOutcome.Connected)
+        val ready = assertNotNull(rig.model.photoReady.value)
+        assertTrue(rig.model.consumePhotoTransferReady(ready))
+        assertEquals(ToolPurpose.Photo, rig.model.toolPurpose.value)
+    }
+
+    @Test
+    fun aRemoteTapTakesOverAWaitingPhotoRequest() = withMain {
+        val rig = photoRig()
+        rig.model.requestPhotoTransfer("aa:bb")
+        rig.model.requestPhotoTransfer("aa:bb", purpose = ToolPurpose.Remote)
+        assertEquals(ToolPurpose.Remote, rig.model.toolPurpose.value)
+        assertEquals(PhotoTransferEntry.ConnectingBluetooth, rig.model.photoTransfer.value)
+
+        rig.actions.finish(DeviceConnectionOutcome.Connected)
+        val ready = assertNotNull(rig.model.photoReady.value)
+        assertTrue(rig.model.consumePhotoTransferReady(ready))
+        assertEquals(ToolPurpose.Remote, rig.model.toolPurpose.value)
+    }
+
+    @Test
     fun photoTransferDoesNotSwitchOnACameraWithoutARecord() = withMain {
         val source = Records(recorded = false)
         val rig = photoRig(source)
