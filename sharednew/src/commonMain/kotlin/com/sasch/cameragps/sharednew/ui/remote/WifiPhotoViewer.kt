@@ -77,6 +77,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -574,7 +575,7 @@ internal fun ViewerBody(
         // The wide layouts' side panel is not modal and never hides the photo.
         ViewerSemanticsGate(hidden = { viewerHidesBackgroundSemantics(portrait, drawer.modalActive, hasDetails) }) {
             when (windowClass) {
-                WindowClass.Portrait -> PortraitViewer(parts, photo, strip, film, zoomState)
+                WindowClass.Portrait -> PortraitViewer(parts, photo, film, zoomState, stripFocus)
                 WindowClass.NearSquare -> WideViewer(parts, photo, strip, film, landscape = false)
                 WindowClass.Landscape -> WideViewer(parts, photo, strip, film, landscape = true)
             }
@@ -622,117 +623,72 @@ internal fun viewerHudCells(details: ViewerDetails): List<Pair<ViewerHudCell, St
 }
 
 /**
- * A — tall portrait: top bar, the EXIF bar, the photo in an area of its own, the info strip with the
- * actions, then the filmstrip (design v3 page 20). The strip and the actions sit below the photo and
- * keep their place whether or not the image has loaded (v0.15.0: they used to float over the photo
- * and climb into it once a wide image was fitted). An upward swipe in the lower
- * [DETAILS_SWIPE_ZONE_FRACTION] of the photo area opens the details drawer; see [detailsSwipeUpToOpen].
+ * A — tall portrait: top bar with the file line, the EXIF bar, the photo in an area of its own, the
+ * action row, then the filmstrip. The actions sit below the photo and keep their place whether or
+ * not the image has loaded (v0.15.0: they used to float over the photo and climb into it once a
+ * wide image was fitted). The file line ("JPG · 9.3 MB") is in the top bar and the details glyph at
+ * the end of the EXIF bar, so under the photo there is only the download control, centred, with the
+ * check box at the end of the row; the control changes in place from one download phase to the
+ * next. Tapping the EXIF bar, or an upward swipe in the lower [DETAILS_SWIPE_ZONE_FRACTION] of
+ * the photo area, opens the details drawer; see [detailsSwipeUpToOpen]. When the drawer closes it
+ * hands focus back to the bar ([stripFocus], which the wide layouts give to their info strip).
  */
 @Composable
 private fun PortraitViewer(
     parts: ViewerParts,
     photo: @Composable (Modifier) -> Unit,
-    strip: @Composable (Modifier) -> Unit,
     film: @Composable (Modifier) -> Unit,
     zoomState: ViewerZoomState,
+    stripFocus: FocusRequester,
 ) {
     viewerCompositionProbe("layout")
     Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
-        ViewerTopBar(parts)
-        ViewerExifHud(parts, Modifier.padding(start = 12.dp, end = 12.dp, top = 2.dp, bottom = 8.dp))
+        ViewerTopBar(parts, fileLine = parts.info)
+        // The bar is the details opener in this layout, so it is where the drawer returns focus.
+        ViewerExifHud(parts, Modifier.padding(start = 12.dp, end = 12.dp, top = 2.dp, bottom = 8.dp), stripFocus)
         val isZoomed = { zoomState.value.scale > 1f }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             photo(Modifier.fillMaxSize().detailsSwipeUpToOpen(parts.onOpenDetails, isZoomed = isZoomed))
         }
-        PortraitDock(parts, strip, isZoomed)
+        ViewerActionRow(
+            parts,
+            Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
+            snackbar = rememberViewerTransferNotice(parts.transfer),
+        )
         film(Modifier.fillMaxWidth().padding(top = 4.dp))
     }
-}
-
-/** Narrowest dock row (inside its margins) that still leaves the info strip a useful half: a 336 dp window. */
-private val PortraitDockInlineMinWidth = 312.dp
-
-/**
- * The portrait dock under the photo: one 48 dp row. Wide enough, the info strip takes the left
- * half, the download control the right and the check box the far end. Narrow, or with large text,
- * the strip keeps a row of its own above [ViewerActionRow]. A control that needs the whole row
- * (progress, "Saved" beside a RAW action) takes the strip's place for that phase only; the row
- * and the filmstrip below it never move either way, so neither does the photo. A transfer's
- * result floats just above the row.
- */
-@Composable
-private fun PortraitDock(parts: ViewerParts, strip: @Composable (Modifier) -> Unit, isZoomed: () -> Boolean) {
-    val snackbar = rememberViewerTransferNotice(parts.transfer)
-    // Both branches end in a 48 dp row with the same margins, so the filmstrip never moves.
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val rowWidth = maxWidth - 24.dp
-        val wholeRow = viewerControlTakesTheDockRow(parts.download)
-        val inline = rowWidth >= PortraitDockInlineMinWidth && LocalDensity.current.fontScale <= 1.25f
-        if (inline) {
-            val rowTop = remember { WindowTopEdge() }
-            Row(
-                Modifier.padding(horizontal = 12.dp, vertical = 8.dp).fillMaxWidth()
-                    .height(AlphaDimens.minTouchTarget).windowTopEdge(rowTop).testTag(VIEWER_ACTION_ROW_TAG),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                if (!wholeRow) {
-                    Box(Modifier.weight(1f).fillMaxHeight()) {
-                        strip(
-                            Modifier.widthIn(max = (rowWidth - 8.dp) / 2).fillMaxWidth()
-                                .detailsSwipeUpToOpen(parts.onOpenDetails, fromAnywhere = true, isZoomed = isZoomed),
-                        )
-                    }
-                }
-                ViewerDownloadControlSlot(
-                    parts,
-                    if (wholeRow) Modifier.weight(1f).fillMaxHeight() else Modifier.fillMaxHeight(),
-                )
-                ViewerSelectionToggle(parts)
-            }
-            GlassSnackbarHost(snackbar, above = rowTop, gap = 8.dp)
-        } else {
-            Column(
-                Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                strip(
-                    Modifier.widthIn(max = PortraitStripMaxWidth).fillMaxWidth()
-                        .detailsSwipeUpToOpen(parts.onOpenDetails, fromAnywhere = true, isZoomed = isZoomed),
-                )
-                ViewerActionRow(parts, Modifier.fillMaxWidth(), snackbar = snackbar)
-            }
-        }
-    }
-}
-
-/** Download phases whose control needs the whole dock row: progress, or "Saved" beside a RAW action. */
-internal fun viewerControlTakesTheDockRow(download: ViewerDownloadState?): Boolean {
-    if (download == null) return false
-    return download.phase == ViewerDownloadPhase.Downloading ||
-        (download.phase == ViewerDownloadPhase.Saved && download.alsoDownloadRaw.isNotEmpty())
 }
 
 /**
  * The portrait EXIF bar under the top bar: one viewer-glass capsule, a cell each for shutter,
  * aperture, ISO and focal length in the style of the live view's read-only strip, and with its
- * slim height (a 32 dp line, no 48 dp minimum). Tapping it opens the details drawer, like the info
- * strip. Absent only when there is nothing to show (no capture).
+ * slim height (a 32 dp line, no 48 dp minimum). The details glyph sits at its right end (where the
+ * info strip used to carry it): tapping the bar opens the details drawer. Until the extended read
+ * arrives (and when it fails) the cells show the pixel size, known as soon as the capture is
+ * listed, so the bar is on screen from the first frame and the photo below it never moves. With
+ * nothing to show it shrinks to the glyph alone; without a details drawer it is absent.
  */
 @Composable
-private fun ViewerExifHud(parts: ViewerParts, modifier: Modifier = Modifier) {
+private fun ViewerExifHud(parts: ViewerParts, modifier: Modifier = Modifier, stripFocus: FocusRequester? = null) {
     val metadata by parts.metadata.collectAsState()
     val capture = parts.capture ?: return
     val details = remember(capture, metadata) { viewerDetails(capture, metadata) }
     val cells = viewerHudCells(details)
-    if (cells.isEmpty()) return
+    val showDetails = parts.onOpenDetails != null
+    if (cells.isEmpty() && !showDetails) return
     GlassSurface(
-        modifier.testTag(VIEWER_EXIF_HUD_TAG),
+        modifier
+            .then(
+                // A clickable alone is not a focus target in touch mode, so the details drawer
+                // could not hand focus back to the bar; make it one when it opens the drawer.
+                if (stripFocus != null && showDetails) Modifier.focusRequester(stripFocus).focusable() else Modifier,
+            )
+            .then(if (cells.isEmpty()) Modifier.width(IntrinsicSize.Max) else Modifier.fillMaxWidth())
+            .testTag(VIEWER_EXIF_HUD_TAG),
         level = GlassLevel.Viewer, shape = AlphaShapes.capsule,
         onClick = parts.onOpenDetails,
         onClickLabel = parts.onOpenDetails?.let { stringResource(Res.string.b1_details_open) },
-        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp),
+        contentPadding = PaddingValues(start = 12.dp, end = if (showDetails) 10.dp else 12.dp, top = 7.dp, bottom = 7.dp),
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             cells.forEach { (cell, value) ->
@@ -742,6 +698,11 @@ private fun ViewerExifHud(parts: ViewerParts, modifier: Modifier = Modifier) {
                     modifier = Modifier.weight(1f).motionReplacement(cell),
                 )
             }
+            if (showDetails) Image(
+                painterResource(Res.drawable.info_24px), contentDescription = null,
+                modifier = Modifier.padding(start = 8.dp).size(20.dp).testTag(VIEWER_DETAILS_INDICATOR_TAG),
+                colorFilter = ColorFilter.tint(AlphaTheme.colors.onPhotoSecondary),
+            )
         }
     }
 }
@@ -798,10 +759,17 @@ private fun WideViewer(
     }
 }
 
+/**
+ * The viewer's top bar: back, the title with the capture time under it, the RAW preview tag, the
+ * selection count and the position. With [fileLine] (portrait, v0.15.0) a third line under the
+ * title carries the capture's files — "JPG · 9.3 MB" — which the wide layouts show in the info
+ * strip over the photo instead.
+ */
 @Composable
 private fun ViewerTopBar(
     parts: ViewerParts,
     modifier: Modifier = Modifier,
+    fileLine: ViewerInfoStrip? = null,
 ) {
     val settled = rememberCompositionSettled()
     BoxWithConstraints(modifier.fillMaxWidth()) {
@@ -836,6 +804,7 @@ private fun ViewerTopBar(
                         maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
                 }
+                fileLine?.let { ViewerFileLine(it) }
             }
             if (parts.showRawPreviewTag) InfoTag(
                 stringResource(Res.string.viewer_raw_preview_tag),
@@ -1134,6 +1103,36 @@ private fun ViewerPhotoLayers(
 }
 
 /**
+ * The capture's file line under the title of the portrait top bar: the format and the size the
+ * info strip shows ([ViewerInfoStripBar]), "JPG · 9.3 MB", in the muted caption style of the
+ * capture time above it. A capture without the fixed format keeps the strip's warning colour.
+ */
+@Composable
+private fun ViewerFileLine(info: ViewerInfoStrip, modifier: Modifier = Modifier) {
+    val colors = AlphaTheme.colors
+    val sizeLabel = stringResource(Res.string.m7_viewer_file_size)
+    val size = formatByteSize(info.sizeBytes)
+    val format = info.formatText
+    Row(
+        modifier.testTag(VIEWER_FILE_LINE_TAG),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        if (format != null) Text(
+            if (info.missingFormat) stringResource(Res.string.m7_viewer_only_format, format) else format,
+            color = viewerFormatColor(info.missingFormat, colors), style = AlphaType.Caption,
+            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
+        )
+        if (format != null && info.sizeBytes > 0) Text("·", color = colors.onPhotoMuted, style = AlphaType.Caption)
+        if (info.sizeBytes > 0) Text(
+            size, color = colors.onPhotoMuted, style = AlphaType.Caption,
+            maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false).semantics { contentDescription = "$sizeLabel $size" },
+        )
+    }
+}
+
+/**
  * Single-layer glass info strip: "JPG + RAW · 24.6 MB" on one viewer-glass layer, no tag chips. The
  * size is what the default download format fetches (the grid tag's number, with its unit here). With
  * [onOpenDetails] (portrait) the strip is a button opening the details drawer, marked by an info icon.
@@ -1225,7 +1224,7 @@ private fun Modifier.detailsSwipeUpToOpen(
 /** Enter animation of the portrait details drawer (scrim fade + sheet slide), ms. */
 const val VIEWER_DETAILS_ENTER_MILLIS = 280
 internal const val VIEWER_DETAILS_EXIT_MILLIS = 200
-private const val VIEWER_DETAILS_INDICATOR_TAG = "viewer-details-indicator"
+internal const val VIEWER_DETAILS_INDICATOR_TAG = "viewer-details-indicator"
 
 /**
  * The portrait details drawer as its own subtree: the only place besides the semantics gate that

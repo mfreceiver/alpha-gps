@@ -12,9 +12,6 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.foundation.focusable
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
@@ -22,6 +19,9 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotFocused
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.input.key.Key
@@ -96,7 +96,7 @@ class ViewerDetailsDrawerComposeTest : WifiLoggingTest() {
     // ---- recomposition scope -----------------------------------------------------------------------
 
     @Test
-    fun togglingTheDrawerDoesNotRecomposeThePhotoStripOrFilmstrip() {
+    fun togglingTheDrawerDoesNotRecomposeThePhotoOrTheFilmstrip() {
         var photoCompositions = 0
         var stripCompositions = 0
         var filmCompositions = 0
@@ -133,7 +133,8 @@ class ViewerDetailsDrawerComposeTest : WifiLoggingTest() {
         }
         compose.waitForIdle()
         val before = Triple(photoCompositions, stripCompositions, filmCompositions)
-        assertTrue("slots composed once at least: $before", before.first > 0 && before.second > 0 && before.third > 0)
+        // The portrait layout has no info strip any more (v0.15.0): its slot is never composed.
+        assertTrue("slots composed once at least: $before", before.first > 0 && before.second == 0 && before.third > 0)
         compose.onAllNodes(pane()).assertCountEquals(0)
 
         compose.runOnIdle { drawer.show() }
@@ -219,8 +220,8 @@ class ViewerDetailsDrawerComposeTest : WifiLoggingTest() {
         assertTrue("the real pager, its page and the filmstrip were counted: $settled",
             listOf("viewer", "layout", "pager", "page", "filmstrip").all { (settled[it] ?: 0) > 0 })
 
-        // Open the drawer from the info strip: the details show the cached data, no new read.
-        compose.onNodeWithText("JPG + RAW", substring = true).performClick()
+        // Open the drawer from the EXIF bar: the details show the cached data, no new read.
+        compose.onNodeWithTag(VIEWER_EXIF_HUD_TAG).performClick()
         compose.waitForIdle()
         compose.onNode(pane()).assertExists()
         assertEquals("opening reads nothing more", listOf(42L), connection.heads.toList())
@@ -247,7 +248,6 @@ class ViewerDetailsDrawerComposeTest : WifiLoggingTest() {
             onOpenDetails = { drawer.show() },
         )
         val stripFocus = FocusRequester()
-        var stripFocused = false
         compose.mainClock.autoAdvance = false
         compose.setContent {
             CameraGpsTheme(darkTheme = true) {
@@ -258,14 +258,7 @@ class ViewerDetailsDrawerComposeTest : WifiLoggingTest() {
                         drawer = drawer,
                         stripFocus = stripFocus,
                         photo = { modifier -> Box(modifier.fillMaxSize()) },
-                        strip = { modifier ->
-                            Box(
-                                modifier
-                                    .focusRequester(stripFocus)
-                                    .onFocusChanged { stripFocused = it.isFocused }
-                                    .focusable(),
-                            )
-                        },
+                        strip = { modifier -> Box(modifier) },
                         film = { modifier -> Box(modifier) },
                     )
                 }
@@ -274,24 +267,25 @@ class ViewerDetailsDrawerComposeTest : WifiLoggingTest() {
         compose.mainClock.advanceTimeBy(100)
         compose.runOnIdle { stripFocus.requestFocus() }
         compose.mainClock.advanceTimeBy(50)
-        assertTrue("strip starts focused", stripFocused)
+        compose.onNodeWithTag(VIEWER_EXIF_HUD_TAG, useUnmergedTree = true).assertIsFocused()
 
         compose.runOnIdle { drawer.show() }
         compose.mainClock.advanceTimeBy(VIEWER_DETAILS_ENTER_MILLIS + 50L)
         compose.onNode(pane()).assertExists()
 
         // Start closing: mid-exit (< VIEWER_DETAILS_EXIT_MILLIS), the modal gate stays active
-        // and strip focus is NOT restored yet.
+        // and the opener (the EXIF bar) does not get its focus back yet.
         compose.runOnIdle { drawer.hide() }
         compose.mainClock.advanceTimeBy(VIEWER_DETAILS_EXIT_MILLIS / 2L)
         compose.onNode(pane()).assertExists()
-        compose.runOnIdle { assertTrue("focus cannot enter background mid-exit", !stripFocus.requestFocus() || !stripFocused) }
+        compose.runOnIdle { stripFocus.requestFocus() }
+        compose.onNodeWithTag(VIEWER_EXIF_HUD_TAG, useUnmergedTree = true).assertIsNotFocused()
 
-        // Finish exit animation: drawer leaves and strip regains focus.
+        // Finish exit animation: drawer leaves and the EXIF bar regains focus.
         compose.mainClock.advanceTimeBy(VIEWER_DETAILS_EXIT_MILLIS + 64L)
         compose.waitForIdle()
         compose.onAllNodes(pane()).assertCountEquals(0)
-        assertTrue("strip regains focus after drawer completely exits", stripFocused)
+        compose.onNodeWithTag(VIEWER_EXIF_HUD_TAG, useUnmergedTree = true).assertIsFocused()
     }
 
     @Test
@@ -308,7 +302,6 @@ class ViewerDetailsDrawerComposeTest : WifiLoggingTest() {
             onOpenDetails = { drawer.show() },
         )
         val stripFocus = FocusRequester()
-        var stripFocused = false
         compose.mainClock.autoAdvance = false
         compose.setContent {
             CameraGpsTheme(darkTheme = true) {
@@ -319,14 +312,7 @@ class ViewerDetailsDrawerComposeTest : WifiLoggingTest() {
                         drawer = drawer,
                         stripFocus = stripFocus,
                         photo = { modifier -> Box(modifier.fillMaxSize()) },
-                        strip = { modifier ->
-                            Box(
-                                modifier
-                                    .focusRequester(stripFocus)
-                                    .onFocusChanged { stripFocused = it.isFocused }
-                                    .focusable(),
-                            )
-                        },
+                        strip = { modifier -> Box(modifier) },
                         film = { modifier -> Box(modifier) },
                     )
                 }
@@ -337,7 +323,7 @@ class ViewerDetailsDrawerComposeTest : WifiLoggingTest() {
         compose.runOnIdle { drawer.show() }
         compose.mainClock.advanceTimeBy(VIEWER_DETAILS_ENTER_MILLIS + 50L)
         compose.onNode(pane()).assertExists()
-        assertTrue("sheet took focus on open", !stripFocused)
+        compose.onNodeWithTag(VIEWER_EXIF_HUD_TAG, useUnmergedTree = true).assertIsNotFocused()
 
         // Close and then reopen mid-exit before VIEWER_DETAILS_EXIT_MILLIS elapses.
         compose.runOnIdle { drawer.hide() }
@@ -345,7 +331,7 @@ class ViewerDetailsDrawerComposeTest : WifiLoggingTest() {
         compose.runOnIdle { drawer.show() }
         compose.mainClock.advanceTimeBy(VIEWER_DETAILS_ENTER_MILLIS + 50L)
         compose.onNode(pane()).assertExists()
-        assertTrue("reopening mid-exit keeps drawer modal and focused, never returning focus to strip", !stripFocused)
+        compose.onNodeWithTag(VIEWER_EXIF_HUD_TAG, useUnmergedTree = true).assertIsNotFocused()
     }
 
     @Test

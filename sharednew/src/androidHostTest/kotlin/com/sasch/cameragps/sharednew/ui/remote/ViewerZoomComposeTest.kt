@@ -20,6 +20,7 @@ import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.requestFocus
@@ -59,7 +60,9 @@ class ViewerZoomComposeTest {
     ))
 
     @Test
-    fun zoomedSwipeFromRealInfoStripDoesNotOpenButFitSwipeDoes() {
+    fun theExifBarOpensTheDetailsOnATapNeverOnASwipe() {
+        // The portrait layout has no info strip under the photo (v0.15.0); the EXIF bar under the
+        // top bar is the details opener. It is a button: a swipe over it does nothing, a tap opens.
         val zoom = ViewerZoomState()
         val drawer = ViewerDrawerState(false)
         val info = viewerInfoStrip(capture, WifiFormatPolicy.Original)
@@ -87,14 +90,11 @@ class ViewerZoomComposeTest {
                 }
             }
         }
-        compose.onNodeWithTag("photo").performTouchInput { doubleClick() }
-        compose.runOnIdle { assertTrue(zoom.value.scale > 1f) }
-        compose.onNodeWithTag("strip").performTouchInput { swipeUp(startY = centerY, endY = centerY - 150f) }
-        compose.runOnIdle { assertFalse("zoomed strip swipe opened drawer", drawer.open) }
-        compose.onNodeWithTag("photo").performTouchInput { doubleClick() }
-        compose.runOnIdle { assertEquals(1f, zoom.value.scale) }
-        compose.onNodeWithTag("strip").performTouchInput { swipeUp(startY = centerY, endY = centerY - 150f) }
-        compose.runOnIdle { assertTrue("fit strip swipe did not open drawer", drawer.open) }
+        compose.onNodeWithTag("strip").assertDoesNotExist()
+        compose.onNodeWithTag(VIEWER_EXIF_HUD_TAG).performTouchInput { swipeUp(startY = centerY, endY = centerY - 150f) }
+        compose.runOnIdle { assertFalse("a swipe over the EXIF bar opened the drawer", drawer.open) }
+        compose.onNodeWithTag(VIEWER_EXIF_HUD_TAG).performClick()
+        compose.runOnIdle { assertTrue("a tap on the EXIF bar opens the drawer", drawer.open) }
     }
 
     @Test

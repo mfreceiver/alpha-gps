@@ -307,6 +307,8 @@ internal const val VIEWER_ACTION_ROW_TAG = "viewerActionRow"
 internal const val VIEWER_EXIF_HUD_TAG = "viewerExifHud"
 /** The download control's slot in the portrait dock and the wide panel; it crossfades in place. */
 internal const val VIEWER_DOWNLOAD_SLOT_TAG = "viewerDownloadSlot"
+/** Test tag of the file line under the title of the portrait top bar. */
+internal const val VIEWER_FILE_LINE_TAG = "viewerFileLine"
 
 /** What the viewer does with its transfer-result snackbar when the transfer status changes. */
 internal enum class ViewerNoticeAction { None, Show, Clear }
