@@ -12,6 +12,12 @@ import cameragps.sharednew.generated.resources.whats_new_0141_bar
 import cameragps.sharednew.generated.resources.whats_new_0141_identity
 import cameragps.sharednew.generated.resources.whats_new_0141_menus
 import cameragps.sharednew.generated.resources.whats_new_0141_taps
+import cameragps.sharednew.generated.resources.whats_new_0150_notice
+import cameragps.sharednew.generated.resources.whats_new_0150_title
+import cameragps.sharednew.generated.resources.whats_new_0150_battery
+import cameragps.sharednew.generated.resources.whats_new_0150_sounds
+import cameragps.sharednew.generated.resources.whats_new_0150_startup
+import cameragps.sharednew.generated.resources.whats_new_0150_info
 import cameragps.sharednew.generated.resources.whats_new_0142_notice
 import cameragps.sharednew.generated.resources.whats_new_0142_words
 import cameragps.sharednew.generated.resources.whats_new_0120_flight
