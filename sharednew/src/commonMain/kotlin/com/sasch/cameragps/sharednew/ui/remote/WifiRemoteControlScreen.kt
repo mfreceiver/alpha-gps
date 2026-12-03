@@ -850,6 +850,7 @@ private fun RemoteConnectControls(
             GlassTopBar(
                 title = stringResource(Res.string.remote_mode_wifi_title),
                 scrolled = scrolled,
+                scrollEdge = false,
                 windowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
                 navigationIcon = {
                     GlassIconButton(

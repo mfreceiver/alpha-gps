@@ -75,6 +75,7 @@ fun RemoteControlChooserScreen(
                 GlassTopBar(
                     title = stringResource(Res.string.remote_chooser_title),
                     scrolled = scroll.isScrolledUnderTopBar,
+                    scrollEdge = false,
                     navigationIcon = {
                         GlassIconButton(
                             icon = painterResource(Res.drawable.arrow_back_24px),
