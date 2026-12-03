@@ -160,18 +160,21 @@ fun DeviceDetailContent(
 
     // A tool tap that has to reach for Bluetooth explains itself for a moment instead of leaving a
     // line of text under the buttons. The card keeps showing the real link, so nothing flickers.
-    val toolNoticeText = when (toolNotice) {
-        ToolNotice.ConnectingPhoto -> stringResource(Res.string.m2_photo_transfer_hint_bt_first)
-        ToolNotice.ConnectingRemote -> stringResource(Res.string.m2_tool_hint_bt_first)
-        ToolNotice.Failed -> stringResource(Res.string.m2_photo_transfer_bt_failed)
-        ToolNotice.NeedsConnect -> stringResource(Res.string.m2_photo_transfer_connect_first)
-        ToolNotice.Disconnecting -> stringResource(Res.string.m2_bt_disconnecting)
+    val toolNoticeText = when (toolNotice?.kind) {
+        ToolNoticeKind.ConnectingPhoto -> stringResource(Res.string.m2_photo_transfer_hint_bt_first)
+        ToolNoticeKind.ConnectingRemote -> stringResource(Res.string.m2_tool_hint_bt_first)
+        ToolNoticeKind.Failed -> stringResource(Res.string.m2_photo_transfer_bt_failed)
+        ToolNoticeKind.NeedsConnect -> stringResource(Res.string.m2_photo_transfer_connect_first)
+        ToolNoticeKind.Disconnecting -> stringResource(Res.string.m2_bt_disconnecting)
         null -> null
     }
-    LaunchedEffect(toolNotice, toolNoticeText) {
+    // Keyed by the notice id: a second tap replaces the words instead of restarting the same show,
+    // and the notice is cleared only once the snackbar has finished, so the message is not cut off.
+    LaunchedEffect(toolNotice?.id) {
+        val notice = toolNotice ?: return@LaunchedEffect
         val text = toolNoticeText ?: return@LaunchedEffect
-        viewModel.dismissToolNotice()
         snackbar.show(text)
+        viewModel.dismissToolNotice(notice.id)
     }
 
     val sceneHost = LocalSceneTransitionHost.current

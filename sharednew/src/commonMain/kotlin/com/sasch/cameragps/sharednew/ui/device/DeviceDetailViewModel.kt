@@ -39,7 +39,10 @@ enum class ToolPurpose { Photo, Remote }
  * touch the page's connection state, so the result card keeps reading the real link instead of
  * flickering through a request that may fail a frame later.
  */
-enum class ToolNotice { ConnectingPhoto, ConnectingRemote, Failed, NeedsConnect, Disconnecting }
+enum class ToolNoticeKind { ConnectingPhoto, ConnectingRemote, Failed, NeedsConnect, Disconnecting }
+
+/** A one-off notice; [id] lets a repeated tap re-raise the same words. */
+data class ToolNotice(val kind: ToolNoticeKind, val id: Long)
 
 class DeviceDetailViewModel(
     private val dataSource: DeviceDetailDataSource,
@@ -179,10 +182,16 @@ class DeviceDetailViewModel(
 
     private val _toolNotice = MutableStateFlow<ToolNotice?>(null)
     val toolNotice: StateFlow<ToolNotice?> = _toolNotice.asStateFlow()
+    private var toolNoticeSequence = 0L
 
-    /** The page has shown (or dropped) the tool notice. */
-    fun dismissToolNotice() {
-        _toolNotice.value = null
+    private fun announceToolNotice(kind: ToolNoticeKind) {
+        toolNoticeSequence += 1
+        _toolNotice.value = ToolNotice(kind, toolNoticeSequence)
+    }
+
+    /** The page finished showing the notice [id]; a newer one is left alone. */
+    fun dismissToolNotice(id: Long) {
+        if (_toolNotice.value?.id == id) _toolNotice.value = null
     }
     private val _photoReady = MutableStateFlow<PhotoTransferReady?>(null)
     val photoReady: StateFlow<PhotoTransferReady?> = _photoReady.asStateFlow()
@@ -212,7 +221,7 @@ class DeviceDetailViewModel(
         val inFlight = manual
         if (inFlight?.action == DeviceConnectionAction.Disconnect) {
             _photoTransfer.value = PhotoTransferEntry.Disconnecting
-            _toolNotice.value = ToolNotice.Disconnecting
+            announceToolNotice(ToolNoticeKind.Disconnecting)
             return
         }
         val request = Request(device.uppercase(), associationId, purpose = purpose)
@@ -225,11 +234,13 @@ class DeviceDetailViewModel(
         val phase = sessions.value[request.address]?.phase
         val linkDown = phase == null || phase == BleSessionPhase.Disconnected || phase == BleSessionPhase.Error
         if (linkDown) {
-            _toolNotice.value = if (purpose == ToolPurpose.Remote) {
-                ToolNotice.ConnectingRemote
-            } else {
-                ToolNotice.ConnectingPhoto
-            }
+            announceToolNotice(
+                if (purpose == ToolPurpose.Remote) {
+                    ToolNoticeKind.ConnectingRemote
+                } else {
+                    ToolNoticeKind.ConnectingPhoto
+                },
+            )
         }
         photoJob = viewModelScope.launch {
             val result = try {
@@ -262,8 +273,8 @@ class DeviceDetailViewModel(
                 else -> PhotoTransferEntry.Failed
             }
             when (entry) {
-                PhotoTransferEntry.Failed -> _toolNotice.value = ToolNotice.Failed
-                PhotoTransferEntry.NeedsConnect -> _toolNotice.value = ToolNotice.NeedsConnect
+                PhotoTransferEntry.Failed -> announceToolNotice(ToolNoticeKind.Failed)
+                PhotoTransferEntry.NeedsConnect -> announceToolNotice(ToolNoticeKind.NeedsConnect)
                 else -> Unit
             }
             _photoTransfer.value = entry

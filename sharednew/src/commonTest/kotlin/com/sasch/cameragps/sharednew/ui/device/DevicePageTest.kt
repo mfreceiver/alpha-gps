@@ -289,17 +289,17 @@ class DevicePageTest : WifiLoggingTest() {
     fun aToolTapExplainsItselfWithoutTouchingTheConnectionCard() = withMain {
         val rig = photoRig()
         rig.model.requestPhotoTransfer("aa:bb", purpose = ToolPurpose.Remote)
-        assertEquals(ToolNotice.ConnectingRemote, rig.model.toolNotice.value)
+        assertEquals(ToolNoticeKind.ConnectingRemote, rig.model.toolNotice.value?.kind)
         // The card keeps reading the real link: a request that may fail a frame later must not
         // flicker through "connecting" and back.
         assertEquals(PendingConnection.None, rig.model.connection.value.pending)
         assertNull(rig.model.connection.value.failure)
 
-        rig.model.dismissToolNotice()
+        rig.model.dismissToolNotice(rig.model.toolNotice.value!!.id)
         assertNull(rig.model.toolNotice.value)
 
         rig.actions.finish(DeviceConnectionOutcome.Cancelled)
-        assertEquals(ToolNotice.Failed, rig.model.toolNotice.value)
+        assertEquals(ToolNoticeKind.Failed, rig.model.toolNotice.value?.kind)
         assertEquals(PendingConnection.None, rig.model.connection.value.pending)
         assertNull(rig.model.connection.value.failure)
     }
@@ -309,7 +309,7 @@ class DevicePageTest : WifiLoggingTest() {
         val rig = photoRig(Flags(enabled = false, log = mutableListOf()))
         rig.model.requestPhotoTransfer("aa:bb")
         assertEquals(PhotoTransferEntry.NeedsConnect, rig.model.photoTransfer.value)
-        assertEquals(ToolNotice.NeedsConnect, rig.model.toolNotice.value)
+        assertEquals(ToolNoticeKind.NeedsConnect, rig.model.toolNotice.value?.kind)
     }
 
     @Test
@@ -425,7 +425,7 @@ class DevicePageTest : WifiLoggingTest() {
         rig.actions.finish(DeviceConnectionOutcome.Failed(BleFailureReason.GattFailure))
         assertEquals(0L, testScheduler.currentTime)
         assertEquals(PhotoTransferEntry.Failed, rig.model.photoTransfer.value)
-        assertEquals(ToolNotice.Failed, rig.model.toolNotice.value)
+        assertEquals(ToolNoticeKind.Failed, rig.model.toolNotice.value?.kind)
         assertEquals(DeviceConnectionUiState(), rig.model.connection.value)
         assertNull(rig.model.photoReady.value)
 
