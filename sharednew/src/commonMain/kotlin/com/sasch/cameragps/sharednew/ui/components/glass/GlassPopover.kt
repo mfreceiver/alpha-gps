@@ -224,7 +224,11 @@ fun GlassPopover(
     val host = LocalGlassOverlayHost.current ?: return
     if (!expanded) return
     anchor.press.HandOff()
-    GlassOverlay(host, returnFocus = anchor.focusHandle) { entry ->
+    val anchorBounds = anchor.bounds
+    val anchorRect = anchorBounds?.let {
+        IntRect(it.left.roundToInt(), it.top.roundToInt(), it.right.roundToInt(), it.bottom.roundToInt())
+    }
+    GlassOverlay(host, returnFocus = anchor.focusHandle, anchor = anchorRect) { entry ->
         val onDismissRequest = host.guardAction(entry, onDismissRequest)
         NavigationBackHandler(
             state = rememberNavigationEventState(NavigationEventInfo.None),
@@ -236,7 +240,7 @@ fun GlassPopover(
         ) {
             AnchoredBox(anchor.bounds, placement, gap = 4.dp, margin = 8.dp) { motionFromAnchor ->
                 val panelFocus = rememberModalPanelFocus()
-                OverlayPanel(entry, AlphaShapes.popover, modifier.widthIn(min = 180.dp, max = 320.dp), panelMotion = motionFromAnchor) { motion ->
+                OverlayPanel(entry, AlphaShapes.popover, modifier.widthIn(min = 180.dp, max = 320.dp), panelMotion = motionFromAnchor, anchor = anchorRect) { motion ->
                     GlassSurface(
                         modifier = motion
                             .pointerInput(Unit) { detectTapGestures { } }
@@ -348,9 +352,13 @@ private fun GlassMenuRow(item: GlassMenuItem, dismiss: () -> Unit) {
 internal fun GlassTooltip(text: String, anchor: GlassAnchorState) {
     val host = LocalGlassOverlayHost.current ?: return
     anchor.press.HandOff()
-    GlassOverlay(host, modal = false) { entry ->
+    val anchorBounds = anchor.bounds
+    val anchorRect = anchorBounds?.let {
+        IntRect(it.left.roundToInt(), it.top.roundToInt(), it.right.roundToInt(), it.bottom.roundToInt())
+    }
+    GlassOverlay(host, modal = false, anchor = anchorRect) { entry ->
         AnchoredBox(anchor.bounds, PopoverPlacement.AboveEnd, gap = 6.dp, margin = 8.dp) { motionFromAnchor ->
-            OverlayPanel(entry, AlphaShapes.capsule, Modifier.widthIn(max = 260.dp), panelMotion = motionFromAnchor) { motion ->
+            OverlayPanel(entry, AlphaShapes.capsule, Modifier.widthIn(max = 260.dp), panelMotion = motionFromAnchor, anchor = anchorRect) { motion ->
                 GlassSurface(
                     modifier = motion,
                     level = GlassLevel.Modal,
