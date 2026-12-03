@@ -306,7 +306,7 @@ class DeviceHeroComposeTest {
     }
 
     @Test
-    fun outOfRangePhotoReceiptRendersBothFailureMessagesInTheSameFrame() {
+    fun outOfRangePhotoReceiptStaysOffTheResultCard() {
         val terminal = CompletableDeferred<DeviceConnectionOutcome>()
         val controls = PageControls()
         val model = connectionModel(PageActions(terminal), controls)
@@ -323,8 +323,9 @@ class DeviceHeroComposeTest {
             controls.sessions.value = mapOf(session.identifier to session.copy(phase = BleSessionPhase.Error))
             terminal.complete(DeviceConnectionOutcome.Failed(BleFailureReason.OutOfRange))
         }
-        compose.onNodeWithText("Bluetooth could not connect").assertIsDisplayed()
-        compose.onNodeWithText("Camera is out of range").assertIsDisplayed()
+        compose.onAllNodesWithText("Bluetooth could not connect").assertCountEquals(0)
+        compose.onAllNodesWithText("Camera is out of range").assertCountEquals(0)
+        compose.runOnIdle { assertEquals(PhotoTransferEntry.Failed, model.photoTransfer.value) }
     }
 
     @Test
@@ -381,7 +382,8 @@ class DeviceHeroComposeTest {
             assertEquals(PhotoTransferEntry.ConnectingBluetooth, model.photoTransfer.value)
             terminal.complete(DeviceConnectionOutcome.Cancelled)
         }
-        compose.onNodeWithText("Bluetooth could not connect").assertIsDisplayed()
+        compose.onAllNodesWithText("Bluetooth could not connect").assertCountEquals(0)
+        compose.onNodeWithText("Bluetooth not connected").assertIsDisplayed()
     }
 
     private fun connectionModel(actions: PageActions, controls: PageControls = PageControls()) =
@@ -417,11 +419,26 @@ class DeviceHeroComposeTest {
     }
 
     @Test
-    fun aReadyLinkHidesThePreviousGateFailure() {
+    fun aPhotoTapExplainsItselfInAPassingNotice() {
+        val terminal = CompletableDeferred<DeviceConnectionOutcome>()
+        val model = connectionModel(PageActions(terminal))
+        compose.setContent {
+            CameraGpsTheme {
+                GlassBackground(contentIsBackdropSource = false) {
+                    DeviceDetailContent(model, session.identifier, onWifiRemote = { error("Opened without a link") })
+                }
+            }
+        }
+        compose.onNodeWithText("Photo transfer").performClick()
+        compose.onNodeWithText("Bluetooth connects first, then the transfer starts").assertIsDisplayed()
+    }
+
+    @Test
+    fun aToolFailureNeverLeavesAStandingHint() {
         page = presentation(camera = null)
         photoEntry = PhotoTransferEntry.Failed
         render()
-        compose.onNodeWithText("Bluetooth could not connect").assertIsDisplayed()
+        compose.onAllNodesWithText("Bluetooth could not connect").assertCountEquals(0)
         compose.runOnIdle { page = presentation() }
         compose.onAllNodesWithText("Bluetooth could not connect").assertCountEquals(0)
         assertEntriesPinned()

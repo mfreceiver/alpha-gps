@@ -25,13 +25,13 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * Remote shooting takes the same Bluetooth-first route as photo transfer, so its entry carries the
- * same kind of hint while the link is down instead of letting the Wi-Fi step complain about the
- * phone.
+ * Remote shooting takes the same Bluetooth-first route as photo transfer. The entry itself carries
+ * no standing explanation: the page shows a one-off notice when a tap has to reach for Bluetooth,
+ * so nothing changes under the buttons between taps.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "en-w390dp-h844dp-port-mdpi")
-class DeviceRemoteHintComposeTest {
+class DeviceRemoteEntryComposeTest {
     @get:Rule
     val compose = createComposeRule()
 
@@ -61,47 +61,34 @@ class DeviceRemoteHintComposeTest {
     }
 
     @Test
-    fun whileBluetoothIsDownTheRemoteEntrySaysItConnectsFirst() {
+    fun theRemoteEntryCarriesNoStandingExplanation() {
         show()
-        compose.onNodeWithText("Remote shooting").assertExists()
-        compose.onNodeWithText("Bluetooth connects first, then remote shooting opens").assertExists()
-        compose.onNodeWithText("Remote shooting").assertHasClickAction()
-    }
-
-    @Test
-    fun theHintLeavesOnceTheLinkIsUp() {
-        show()
-        compose.runOnIdle { bluetoothReady = true }
-        compose.onNodeWithText("Remote shooting").assertExists()
+        compose.onNodeWithText("Remote shooting").assertExists().assertHasClickAction()
         compose.onNodeWithText("Bluetooth connects first, then remote shooting opens").assertDoesNotExist()
+        compose.onNodeWithText("Bluetooth could not connect").assertDoesNotExist()
     }
 
     @Test
-    fun disconnectingReplacesTheHintAndDisablesTheEntry() {
+    fun disconnectingDisablesTheEntryWithoutAddingATextLine() {
         show()
         compose.runOnIdle { disconnecting = true }
         compose.onNodeWithText("Remote shooting").assertIsNotEnabled()
-        // The result card announces the disconnect; the hint stays visual only.
         compose.onNodeWithText("Disconnecting Bluetooth…").assertDoesNotExist()
-        compose.onNodeWithText("Bluetooth connects first, then remote shooting opens").assertDoesNotExist()
     }
 
     @Test
-    fun whileTheLinkItAskedForIsConnectingTheEntryKeepsItsHintAndTakesNoSecondTap() {
+    fun whileTheLinkItAskedForIsConnectingTheEntryTakesNoSecondTap() {
         show()
         compose.runOnIdle { remoteEntry = PhotoTransferEntry.ConnectingBluetooth }
-        compose.onNodeWithText("Bluetooth connects first, then remote shooting opens").assertExists()
         compose.onNodeWithText("Remote shooting").assertIsNotEnabled()
     }
 
     @Test
-    fun aFailedLinkIsReportedUnderTheEntryAndTheEntryCanBeTappedAgain() {
+    fun aFailedEntryIsStillTappable() {
         show()
         compose.runOnIdle { remoteEntry = PhotoTransferEntry.Failed }
-        compose.onNodeWithText("Bluetooth could not connect").assertExists()
-        compose.onNodeWithText("Bluetooth connects first, then remote shooting opens").assertDoesNotExist()
+        compose.onNodeWithText("Bluetooth could not connect").assertDoesNotExist()
         compose.onNodeWithText("Remote shooting").assertHasClickAction()
-
         compose.onNodeWithText("Remote shooting").performClick()
         assertEquals(1, remoteClicks)
     }

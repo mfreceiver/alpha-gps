@@ -1,12 +1,10 @@
 package com.sasch.cameragps.sharednew.ui.device
 
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
@@ -28,16 +26,10 @@ import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -70,14 +62,11 @@ import com.sasch.cameragps.sharednew.ui.components.glass.GlassSnackbarHost
 import com.sasch.cameragps.sharednew.ui.components.glass.rememberGlassSnackbarHostState
 import com.sasch.cameragps.sharednew.ui.components.motion.LocalSceneTransitionHost
 import com.sasch.cameragps.sharednew.ui.components.motion.MotionEnter
-import com.sasch.cameragps.sharednew.ui.components.motion.motionReplacement
 import com.sasch.cameragps.sharednew.ui.components.motion.rememberCompositionSettled
 import com.sasch.cameragps.sharednew.ui.components.motion.sceneShellEndpoint
 import com.sasch.cameragps.sharednew.ui.help.GuideTopic
 import com.sasch.cameragps.sharednew.ui.remote.shouldAnnounceGpsRecovery
 import com.sasch.cameragps.sharednew.ui.theme.AlphaShapes
-import com.sasch.cameragps.sharednew.ui.theme.AlphaTheme
-import com.sasch.cameragps.sharednew.ui.theme.AlphaType
 import kotlin.time.Clock
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -148,6 +137,7 @@ fun DeviceDetailContent(
 
     // Location linking after leaving the BLE shutter page: only camera-acknowledged new writes count.
     val snackbar = rememberGlassSnackbarHostState()
+    val toolNotice by viewModel.toolNotice.collectAsState()
     val recovery by remember(deviceId, viewModel, gpsRecoveryBaseline, session) {
         derivedStateOf(structuralEqualityPolicy()) {
             val fix = phoneFix
@@ -164,6 +154,22 @@ fun DeviceDetailContent(
             snackbar.show(restoredText)
             onGpsRecoveryResolved()
         }
+    }
+
+    // A tool tap that has to reach for Bluetooth explains itself for a moment instead of leaving a
+    // line of text under the buttons. The card keeps showing the real link, so nothing flickers.
+    val toolNoticeText = when (toolNotice) {
+        ToolNotice.ConnectingPhoto -> stringResource(Res.string.m2_photo_transfer_hint_bt_first)
+        ToolNotice.ConnectingRemote -> stringResource(Res.string.m2_tool_hint_bt_first)
+        ToolNotice.Failed -> stringResource(Res.string.m2_photo_transfer_bt_failed)
+        ToolNotice.NeedsConnect -> stringResource(Res.string.m2_photo_transfer_connect_first)
+        ToolNotice.Disconnecting -> stringResource(Res.string.m2_bt_disconnecting)
+        null -> null
+    }
+    LaunchedEffect(toolNotice, toolNoticeText) {
+        val text = toolNoticeText ?: return@LaunchedEffect
+        viewModel.dismissToolNotice()
+        snackbar.show(text)
     }
 
     val sceneHost = LocalSceneTransitionHost.current
@@ -279,57 +285,21 @@ internal fun DeviceTaskEntries(
             }
         }
         if (onRemoteControl != null) {
-            val remoteHint = when {
-                disconnecting -> Res.string.m2_bt_disconnecting
-                // Once the link is up every entry hint is spent: the photo entry block hides its
-                // own hint the same way, and a failure the user has since fixed must stop shouting.
-                bluetoothReady -> null
-                remoteEntry == PhotoTransferEntry.Failed -> Res.string.m2_photo_transfer_bt_failed
-                remoteEntry == PhotoTransferEntry.NeedsConnect -> Res.string.m2_photo_transfer_connect_first
-                else -> Res.string.m2_tool_hint_bt_first
-            }
-            Column(
-                Modifier.fillMaxWidth(),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                if (remoteHint != null) {
-                    Text(
-                        stringResource(remoteHint),
-                        style = AlphaType.Caption,
-                        textAlign = TextAlign.Center,
-                        // The disconnect is announced by the result card; the other hints are not.
-                        color = if (remoteHint == Res.string.m2_photo_transfer_bt_failed) {
-                            AlphaTheme.colors.danger
-                        } else {
-                            AlphaTheme.colors.textSecondary
-                        },
-                        modifier = if (disconnecting) {
-                            Modifier.clearAndSetSemantics {}
-                        } else {
-                            // The hint appears and leaves on its own, so let a screen reader know.
-                            Modifier.motionReplacement(remoteHint).semantics {
-                                liveRegion = LiveRegionMode.Polite
-                            }
-                        },
-                    )
-                }
-                CapsuleButton(
-                    text = stringResource(Res.string.remote_entry),
-                    onClick = {
-                        if (remoteHandoffKey != null) sceneHost?.captureShell(remoteHandoffKey)
-                        onRemoteControl()
-                    },
-                    role = CapsuleRole.Secondary,
-                    size = if (remoteHandoffKey == null) CapsuleSize.Medium else CapsuleSize.Large,
-                    icon = painterResource(Res.drawable.camera_24px),
-                    enabled = !disconnecting,
-                    maxLines = 2,
-                    // The link this entry asked for is still coming up: no second request.
-                    loading = remoteEntry == PhotoTransferEntry.ConnectingBluetooth && !bluetoothReady,
-                    modifier = Modifier.fillMaxWidth().deviceToolShell(remoteHandoffKey, toolbarBottom),
-                )
-            }
+            CapsuleButton(
+                text = stringResource(Res.string.remote_entry),
+                onClick = {
+                    if (remoteHandoffKey != null) sceneHost?.captureShell(remoteHandoffKey)
+                    onRemoteControl()
+                },
+                role = CapsuleRole.Secondary,
+                size = if (remoteHandoffKey == null) CapsuleSize.Medium else CapsuleSize.Large,
+                icon = painterResource(Res.drawable.camera_24px),
+                enabled = !disconnecting,
+                maxLines = 2,
+                // The link this entry asked for is still coming up: no second request.
+                loading = remoteEntry == PhotoTransferEntry.ConnectingBluetooth && !bluetoothReady,
+                modifier = Modifier.fillMaxWidth().deviceToolShell(remoteHandoffKey, toolbarBottom),
+            )
         }
     }
 }
@@ -344,68 +314,17 @@ private fun PhotoTransferEntryBlock(
     modifier: Modifier = Modifier,
     buttonModifier: Modifier = Modifier,
 ) {
-    Column(
-        modifier,
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        val hint = when {
-            entry == PhotoTransferEntry.Disconnecting -> Res.string.m2_bt_disconnecting
-            bluetoothReady -> null
-            entry == PhotoTransferEntry.Failed -> Res.string.m2_photo_transfer_bt_failed
-            entry == PhotoTransferEntry.NeedsConnect -> Res.string.m2_photo_transfer_connect_first
-            else -> Res.string.m2_photo_transfer_hint_bt_first
-        }
-        val hintMotion = Modifier.motionReplacement(hint)
-        when (hint) {
-            Res.string.m2_bt_disconnecting -> Text(
-                stringResource(Res.string.m2_bt_disconnecting),
-                style = AlphaType.Caption,
-                color = AlphaTheme.colors.textSecondary,
-                textAlign = TextAlign.Center,
-                // The same status is announced by the result card.
-                modifier = hintMotion.clearAndSetSemantics {},
-            )
-            Res.string.m2_photo_transfer_bt_failed -> Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = hintMotion.semantics { liveRegion = LiveRegionMode.Polite },
-            ) {
-                Image(
-                    painterResource(Res.drawable.m2_error_24px),
-                    contentDescription = null,
-                    colorFilter = ColorFilter.tint(AlphaTheme.colors.danger),
-                    modifier = Modifier.size(16.dp),
-                )
-                Text(
-                    stringResource(Res.string.m2_photo_transfer_bt_failed),
-                    style = AlphaType.Caption,
-                    color = AlphaTheme.colors.danger,
-                )
-            }
-            null -> Unit
-            else -> Text(
-                stringResource(hint),
-                style = AlphaType.Caption,
-                color = AlphaTheme.colors.textSecondary,
-                textAlign = TextAlign.Center,
-                modifier = if (hint == Res.string.m2_photo_transfer_connect_first) {
-                    hintMotion.semantics { liveRegion = LiveRegionMode.Polite }
-                } else hintMotion,
-            )
-        }
-        CapsuleButton(
-            text = stringResource(Res.string.m2_photo_transfer),
-            onClick = onClick,
-            role = role,
-            size = buttonSize,
-            icon = painterResource(Res.drawable.m2_photo_library_24px),
-            enabled = entry != PhotoTransferEntry.Opening && entry != PhotoTransferEntry.Disconnecting,
-            maxLines = 2,
-            loading = entry == PhotoTransferEntry.ConnectingBluetooth,
-            modifier = buttonModifier.fillMaxWidth(),
-        )
-    }
+    CapsuleButton(
+        text = stringResource(Res.string.m2_photo_transfer),
+        onClick = onClick,
+        role = role,
+        size = buttonSize,
+        icon = painterResource(Res.drawable.m2_photo_library_24px),
+        enabled = entry != PhotoTransferEntry.Opening && entry != PhotoTransferEntry.Disconnecting,
+        maxLines = 2,
+        loading = entry == PhotoTransferEntry.ConnectingBluetooth,
+        modifier = modifier.fillMaxWidth().then(buttonModifier),
+    )
 }
 
 @Composable

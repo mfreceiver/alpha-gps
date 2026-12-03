@@ -286,6 +286,40 @@ class DevicePageTest : WifiLoggingTest() {
     }
 
     @Test
+    fun aToolTapExplainsItselfWithoutTouchingTheConnectionCard() = withMain {
+        val rig = photoRig()
+        rig.model.requestPhotoTransfer("aa:bb", purpose = ToolPurpose.Remote)
+        assertEquals(ToolNotice.ConnectingRemote, rig.model.toolNotice.value)
+        // The card keeps reading the real link: a request that may fail a frame later must not
+        // flicker through "connecting" and back.
+        assertEquals(PendingConnection.None, rig.model.connection.value.pending)
+        assertNull(rig.model.connection.value.failure)
+
+        rig.model.dismissToolNotice()
+        assertNull(rig.model.toolNotice.value)
+
+        rig.actions.finish(DeviceConnectionOutcome.Cancelled)
+        assertEquals(ToolNotice.Failed, rig.model.toolNotice.value)
+        assertEquals(PendingConnection.None, rig.model.connection.value.pending)
+        assertNull(rig.model.connection.value.failure)
+    }
+
+    @Test
+    fun aPhotoTapRaisesThePhotoNoticeAndADisabledCameraAsksForAConnection() = withMain {
+        val rig = photoRig(Flags(enabled = false, log = mutableListOf()))
+        rig.model.requestPhotoTransfer("aa:bb")
+        assertEquals(PhotoTransferEntry.NeedsConnect, rig.model.photoTransfer.value)
+        assertEquals(ToolNotice.NeedsConnect, rig.model.toolNotice.value)
+    }
+
+    @Test
+    fun aToolTapOnALinkedCameraRaisesNoNotice() = withMain {
+        val rig = photoRig(initial = BleSessionPhase.Connected)
+        rig.model.requestPhotoTransfer("aa:bb", purpose = ToolPurpose.Remote)
+        assertNull(rig.model.toolNotice.value)
+    }
+
+    @Test
     fun aPhotoTapTakesOverAWaitingRemoteRequest() = withMain {
         val rig = photoRig()
         rig.model.requestPhotoTransfer("aa:bb", purpose = ToolPurpose.Remote)
@@ -391,7 +425,8 @@ class DevicePageTest : WifiLoggingTest() {
         rig.actions.finish(DeviceConnectionOutcome.Failed(BleFailureReason.GattFailure))
         assertEquals(0L, testScheduler.currentTime)
         assertEquals(PhotoTransferEntry.Failed, rig.model.photoTransfer.value)
-        assertEquals(DeviceConnectionUiState(failure = BleFailureReason.GattFailure), rig.model.connection.value)
+        assertEquals(ToolNotice.Failed, rig.model.toolNotice.value)
+        assertEquals(DeviceConnectionUiState(), rig.model.connection.value)
         assertNull(rig.model.photoReady.value)
 
         rig.calls.clear()
@@ -518,7 +553,7 @@ class DevicePageTest : WifiLoggingTest() {
     @Test
     fun cancelWhileConnectingIsAPersistedManualDisconnect() = withMain {
         val rig = photoRig()
-        rig.model.requestPhotoTransfer(ID)
+        rig.model.connect(ID)
         assertEquals(PendingConnection.Connecting, rig.model.connection.value.pending)
         rig.controls.set(session(BleSessionPhase.Connecting))
         assertEquals(

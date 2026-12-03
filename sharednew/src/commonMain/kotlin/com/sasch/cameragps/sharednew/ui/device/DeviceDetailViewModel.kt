@@ -1,5 +1,6 @@
 package com.sasch.cameragps.sharednew.ui.device
 
+import com.sasch.cameragps.sharednew.bluetooth.BleSessionPhase
 import com.diamondedge.logging.logging
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -32,6 +33,13 @@ data class PhotoTransferReady(val requestId: String)
 
 /** The tool a tool-entry connection is for. Remote shooting takes the same route as photo transfer. */
 enum class ToolPurpose { Photo, Remote }
+
+/**
+ * A one-off message about a tool tap that had to connect Bluetooth first. Tool attempts do not
+ * touch the page's connection state, so the result card keeps reading the real link instead of
+ * flickering through a request that may fail a frame later.
+ */
+enum class ToolNotice { ConnectingPhoto, ConnectingRemote, Failed, NeedsConnect, Disconnecting }
 
 class DeviceDetailViewModel(
     private val dataSource: DeviceDetailDataSource,
@@ -168,6 +176,14 @@ class DeviceDetailViewModel(
 
     private val _photoTransfer = MutableStateFlow(PhotoTransferEntry.Idle)
     val photoTransfer: StateFlow<PhotoTransferEntry> = _photoTransfer.asStateFlow()
+
+    private val _toolNotice = MutableStateFlow<ToolNotice?>(null)
+    val toolNotice: StateFlow<ToolNotice?> = _toolNotice.asStateFlow()
+
+    /** The page has shown (or dropped) the tool notice. */
+    fun dismissToolNotice() {
+        _toolNotice.value = null
+    }
     private val _photoReady = MutableStateFlow<PhotoTransferReady?>(null)
     val photoReady: StateFlow<PhotoTransferReady?> = _photoReady.asStateFlow()
     private val _toolPurpose = MutableStateFlow(ToolPurpose.Photo)
@@ -196,6 +212,7 @@ class DeviceDetailViewModel(
         val inFlight = manual
         if (inFlight?.action == DeviceConnectionAction.Disconnect) {
             _photoTransfer.value = PhotoTransferEntry.Disconnecting
+            _toolNotice.value = ToolNotice.Disconnecting
             return
         }
         val request = Request(device.uppercase(), associationId, purpose = purpose)
@@ -203,7 +220,17 @@ class DeviceDetailViewModel(
         photoRequest = request
         _toolPurpose.value = purpose
         _photoTransfer.value = PhotoTransferEntry.ConnectingBluetooth
-        if (inFlight == null) _connection.value = DeviceConnectionUiState(PendingConnection.Connecting)
+        // A tool tap explains itself only while the link is still down; an established link
+        // finishes its handshake silently and the button just spins.
+        val phase = sessions.value[request.address]?.phase
+        val linkDown = phase == null || phase == BleSessionPhase.Disconnected || phase == BleSessionPhase.Error
+        if (linkDown) {
+            _toolNotice.value = if (purpose == ToolPurpose.Remote) {
+                ToolNotice.ConnectingRemote
+            } else {
+                ToolNotice.ConnectingPhoto
+            }
+        }
         photoJob = viewModelScope.launch {
             val result = try {
                 withTimeoutOrNull(PHOTO_TRANSFER_CONNECT_TIMEOUT - tappedAt.elapsedNow()) {
@@ -234,8 +261,10 @@ class DeviceDetailViewModel(
                     receipt.reason == DeviceConnectionRejection.NeedsConnect -> PhotoTransferEntry.NeedsConnect
                 else -> PhotoTransferEntry.Failed
             }
-            if (manual == null) {
-                _connection.value = DeviceConnectionUiState(failure = (outcome as? DeviceConnectionOutcome.Failed)?.reason)
+            when (entry) {
+                PhotoTransferEntry.Failed -> _toolNotice.value = ToolNotice.Failed
+                PhotoTransferEntry.NeedsConnect -> _toolNotice.value = ToolNotice.NeedsConnect
+                else -> Unit
             }
             _photoTransfer.value = entry
             if (entry == PhotoTransferEntry.Opening) {
