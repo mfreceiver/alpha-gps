@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -42,6 +43,7 @@ import androidx.compose.ui.layout.Placeable
 import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.semantics
@@ -161,10 +163,12 @@ private const val ButtonInitialScale = 0.92f
 
 /**
  * A transparent large title at rest, and a floating title island with separate button groups
- * when collapsed. Pass [collapsedState] from [rememberTopBarCollapsed] for scroll motion, or
- * [scrolled] to select a resting layout. Both layouts share the same reserved height.
+ * when collapsed. Pass [collapsedState] from [rememberTopBarCollapsed] for hysteresis, or
+ * [scrolled] when the caller already knows. Either way the title morphs over [Pace.Medium]
+ * unless motion is off. Both layouts share the same reserved height.
  *
- * Set [scrollEdge] to false when the scroll source stays entirely below the toolbar.
+ * [scrollEdge] tints the window's top edge (status bar included) up to the safe top + 28 dp
+ * while collapsed. Set it to false when the scroll source stays entirely below the toolbar.
  */
 @Composable
 fun GlassTopBar(
@@ -185,16 +189,13 @@ fun GlassTopBar(
     val frameCap = remember(clock) {
         derivedStateOf(structuralEqualityPolicy()) { clock?.playback?.value?.fpsCap ?: 20 }
     }.value
-    val animate = collapsedState != null && frameCap > 0 && LocalMotionPolicy.current.animate
+    val animate = frameCap > 0 && LocalMotionPolicy.current.animate
     val backdrop = if (frameCap <= 12) null else LocalTopBarBackdrop.current ?: LocalGlassBackdrop.current
     val colors = AlphaTheme.colors
     val density = LocalDensity.current
     val direction = LocalLayoutDirection.current
 
-    BoxWithConstraints(
-        modifier.fillMaxWidth().windowInsetsPadding(windowInsets)
-            .semantics { isTraversalGroup = true },
-    ) {
+    BoxWithConstraints(modifier.fillMaxWidth().semantics { isTraversalGroup = true }) {
         // Reset the animation when the safe width, font scale, or direction changes.
         val (motion, subtitleMotion) = key(constraints.maxWidth, density, direction) {
             rememberMotionFloat(target, Pace.Medium, "top bar island", animate) to
@@ -204,7 +205,30 @@ fun GlassTopBar(
         val islandStyle = AlphaType.Label.copy(textAlign = TextAlign.Center)
         val titleScale = with(density) { AlphaType.Label.fontSize.toPx() / AlphaType.Title.fontSize.toPx() }
 
-        SubcomposeLayout(Modifier.fillMaxWidth()) { constraints ->
+        // The scroll edge sits outside the bar's insets so the status bar stays covered too.
+        if (scrollEdge) {
+            val safeTop = windowInsets.getTop(density)
+            val edgeHeight = safeTop + with(density) { ScrollEdgeHeight.roundToPx() }
+            if (edgeHeight > 0) {
+                Box(
+                    Modifier.fillMaxWidth().height(with(density) { edgeHeight.toDp() }).testTag("top_bar_scroll_edge")
+                        .drawWithCache {
+                        val tint = colors.background.copy(alpha = ScrollEdgeAlpha)
+                        val brush = Brush.verticalGradient(
+                            0f to tint,
+                            (windowInsets.getTop(this).toFloat() / size.height).coerceIn(0f, 1f) to tint,
+                            1f to Color.Transparent,
+                        )
+                        onDrawBehind {
+                            val opacity = motion.value
+                            if (opacity > 0f) drawRect(brush, alpha = opacity)
+                        }
+                    },
+                )
+            }
+        }
+
+        SubcomposeLayout(Modifier.fillMaxWidth().windowInsetsPadding(windowInsets)) { constraints ->
             val width = constraints.maxWidth
             val hitSize = HitSize.roundToPx()
             val buttonSize = ButtonSize.roundToPx()
@@ -271,19 +295,6 @@ fun GlassTopBar(
             val collapsedHeight = islandY + islandHeight + islandInset
             val height = maxOf(expandedHeight, collapsedHeight).coerceIn(constraints.minHeight, constraints.maxHeight)
             val progress = { if (stacked) target else motion.value }
-
-            val edge = if (scrollEdge) subcompose(TopBarSlot.ScrollEdge) {
-                Box(Modifier.drawWithCache {
-                    val brush = Brush.verticalGradient(
-                        0f to colors.background.copy(alpha = ScrollEdgeAlpha),
-                        1f to Color.Transparent, endY = size.height,
-                    )
-                    onDrawBehind {
-                        val opacity = progress()
-                        if (opacity > 0f) drawRect(brush, alpha = opacity)
-                    }
-                })
-            }.single().measure(Constraints.fixed(width, ScrollEdgeHeight.roundToPx())) else null
 
             val island = subcompose(TopBarSlot.Island) {
                 TopBarGlass(backdrop, progress, IslandAppearanceStart, IslandInitialScale)
@@ -377,7 +388,6 @@ fun GlassTopBar(
                         translationY = (p - target) * (islandAxis - expandedAxis)
                     }
                 }
-                edge?.placeRelative(0, 0)
                 island.placeRelative(islandStart, islandY)
                 titleHit.placeRelative(
                     if (collapsed) islandStart else expandedStart,
@@ -395,7 +405,7 @@ fun GlassTopBar(
     }
 }
 
-private enum class TopBarSlot { Navigation, Actions, ScrollEdge, Island, TitleHit, Title, Subtitle, NavigationGlass, ActionsGlass }
+private enum class TopBarSlot { Navigation, Actions, Island, TitleHit, Title, Subtitle, NavigationGlass, ActionsGlass }
 
 @Composable
 private fun TopBarButtons(order: Float, content: @Composable RowScope.() -> Unit) {

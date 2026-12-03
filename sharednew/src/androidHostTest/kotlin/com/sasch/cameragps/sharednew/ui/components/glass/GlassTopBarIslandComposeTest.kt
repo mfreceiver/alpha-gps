@@ -23,6 +23,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
@@ -360,6 +361,37 @@ class GlassTopBarIslandComposeTest {
     }
 
     @Test
+    fun callersWithoutAScrollSourceMorphToo() {
+        val collapsed = mutableStateOf(false)
+        render(scrolledState = collapsed)
+        assertEquals(56f, heading().left)
+        assertTrue(abs(inkBounds().left - heading().left) < 4f)
+        commit { collapsed.value = true }
+        compose.mainClock.advanceTimeBy(96)
+        assertTrue(abs(inkBounds().left - heading().left) >= 4f)
+        settle()
+        assertEquals(180f, heading().center.x, 1f)
+        assertTrue(abs(inkBounds().left - heading().left) < 4f)
+        assertHeadingUnique()
+    }
+
+    @Test
+    fun scrollEdgeCoversTheStatusBarUpToTwentyEightDpBelowTheSafeTop() {
+        render(initialOffset = 16, safeTop = 24.dp)
+        settle()
+        val edge = compose.onNodeWithTag("top_bar_scroll_edge").fetchSemanticsNode().boundsInRoot
+        assertEquals(0f, edge.top, 0.5f)
+        assertEquals(52f, edge.height, 0.5f)
+        assertEquals(360f, edge.width, 0.5f)
+    }
+
+    @Test
+    fun scrollEdgeIsAbsentWhenTheCallerOptsOut() {
+        render(safeTop = 24.dp, scrollEdge = false)
+        compose.onNodeWithTag("top_bar_scroll_edge").assertDoesNotExist()
+    }
+
+    @Test
     fun exportsLightAndDarkReferenceFramesWhenEnabled() {
         render(title = "Settings", referenceFrame = true, safeTop = 24.dp)
         export("expanded")
@@ -385,6 +417,7 @@ class GlassTopBarIslandComposeTest {
         back: Boolean = true,
         safeTop: Dp = 0.dp,
         scrolled: Boolean? = null,
+        scrolledState: MutableState<Boolean>? = null,
         fontScale: Float = 1f,
         direction: LayoutDirection = LayoutDirection.Ltr,
         scrollEdge: Boolean = true,
@@ -426,8 +459,10 @@ class GlassTopBarIslandComposeTest {
                                         subtitle = if (referenceFrame) null else "Identity",
                                         navigationIcon = navigation,
                                         actions = { repeat(actionCount) { buttonIcon("Action ${it + 1}") } },
-                                        scrolled = scrolled == true,
-                                        collapsedState = if (scrolled == null) rememberTopBarCollapsed(scrollState) else null,
+                                        scrolled = scrolledState?.value ?: (scrolled == true),
+                                        collapsedState = if (scrolled == null && scrolledState == null) {
+                                            rememberTopBarCollapsed(scrollState)
+                                        } else null,
                                         windowInsets = WindowInsets(top = safeTop),
                                         scrollEdge = scrollEdge,
                                     )
