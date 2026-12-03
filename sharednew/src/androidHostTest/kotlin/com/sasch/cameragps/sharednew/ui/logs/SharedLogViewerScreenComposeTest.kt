@@ -31,7 +31,7 @@ class SharedLogViewerScreenComposeTest {
     val compose = createComposeRule()
 
     @Test
-    fun clearConfirmationHidesTheLogPageUntilDismissedAndClearsOnlyOnConfirm() {
+    fun thePageOffersTheCopyActionAndNothingElse() {
         val repository = LogRepository()
         repository.insertLog(1, 4, null, "A log entry", null)
         val formatter = object : LogFormatter {
@@ -39,23 +39,15 @@ class SharedLogViewerScreenComposeTest {
         }
         compose.setContent {
             CameraGpsTheme {
-                SharedLogViewerScreen(formatter, repository, onBackClick = {})
+                SharedLogViewerScreen(formatter, onBackClick = {})
             }
         }
 
-        val logEntry = compose.onNodeWithText("A log entry")
-        val clear = compose.onNodeWithContentDescription("Clear all logs")
-        logEntry.assertExists()
-        clear.performClick()
-        compose.onNodeWithText("Clear all logs? This cannot be undone.").assertExists()
-        logEntry.assertDoesNotExist()
-        compose.onNodeWithText("Cancel").performClick()
-        logEntry.assertExists()
-
-        clear.performClick()
-        clear.assertDoesNotExist()
-        compose.onNode(hasText("Clear all logs") and hasClickAction()).performClick()
-        compose.onNodeWithText("No logs available yet.", substring = true).assertExists()
+        compose.onNodeWithText("A log entry").assertExists()
+        compose.onNodeWithContentDescription("Copy logs").performClick()
+        compose.onNodeWithContentDescription("Clear all logs").assertDoesNotExist()
+        compose.onNode(hasClickAction() and hasText("Clear all logs")).assertDoesNotExist()
+        compose.onNodeWithText("Clear all logs? This cannot be undone.").assertDoesNotExist()
     }
 
     @Test
@@ -67,7 +59,7 @@ class SharedLogViewerScreenComposeTest {
         }
         compose.setContent {
             CameraGpsTheme {
-                SharedLogViewerScreen(formatter, repository, onBackClick = {})
+                SharedLogViewerScreen(formatter, onBackClick = {})
             }
         }
 

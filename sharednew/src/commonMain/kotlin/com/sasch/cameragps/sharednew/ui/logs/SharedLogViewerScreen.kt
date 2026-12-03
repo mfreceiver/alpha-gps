@@ -1,7 +1,6 @@
 package com.sasch.cameragps.sharednew.ui.logs
 
 import androidx.compose.foundation.layout.Box
-import com.sasch.cameragps.sharednew.database.logging.RemoteDiagnostics
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -24,7 +23,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -40,26 +38,17 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import cameragps.sharednew.generated.resources.Res
-import cameragps.sharednew.generated.resources.baseline_view_list_24
-import cameragps.sharednew.generated.resources.remote_summary_copy
-import cameragps.sharednew.generated.resources.cancel_button
 import cameragps.sharednew.generated.resources.content_copy_24px
-import cameragps.sharednew.generated.resources.delete_24px
 import cameragps.sharednew.generated.resources.keyboard_arrow_right_24px
 import cameragps.sharednew.generated.resources.log_level
-import cameragps.sharednew.generated.resources.logs_clear_all
 import cameragps.sharednew.generated.resources.logs_empty
 import cameragps.sharednew.generated.resources.logs_title
-import cameragps.sharednew.generated.resources.m9_logs_clear_confirm
 import cameragps.sharednew.generated.resources.m9_logs_copied
 import cameragps.sharednew.generated.resources.m9_logs_copied_latest
 import cameragps.sharednew.generated.resources.m9_logs_copy
 import cameragps.sharednew.generated.resources.m9_logs_copy_empty
 import com.sasch.cameragps.sharednew.database.logging.LogEntry
-import com.sasch.cameragps.sharednew.database.logging.LogRepository
 import com.sasch.cameragps.sharednew.logging.LogFormatter
-import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleDialog
-import com.sasch.cameragps.sharednew.ui.components.glass.DialogAction
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassIconButton
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassMenu
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassMenuItem
@@ -78,7 +67,6 @@ import com.sasch.cameragps.sharednew.ui.theme.AlphaDimens
 import com.sasch.cameragps.sharednew.ui.theme.AlphaShapes
 import com.sasch.cameragps.sharednew.ui.theme.AlphaTheme
 import com.sasch.cameragps.sharednew.ui.theme.AlphaType
-import kotlinx.coroutines.launch
 import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.format.FormatStringsInDatetimeFormats
@@ -117,27 +105,21 @@ internal fun logLevelName(priority: Int): String =
 @Composable
 fun SharedLogViewerScreen(
     logFormatter: LogFormatter,
-    logRepository: LogRepository,
     onBackClick: () -> Unit,
     logLevel: Int? = null,
-    appVersion: String = "",
     onLogLevelChange: (Int) -> Unit = {},
 ) {
     BackdropPause("logs")
-    val scope = rememberCoroutineScope()
     val scrollState = rememberScrollState()
     @Suppress("DEPRECATION")
     val clipboard = LocalClipboardManager.current
     val logs by remember(logFormatter) { logFormatter.format() }.collectAsState(emptyList())
-    var showClearConfirm by remember { mutableStateOf(false) }
     // Copy feedback (formerly an inline notice line) is an in-page glass snackbar.
     val snackbar = rememberGlassSnackbarHostState()
     var snackbarHeight by remember { mutableIntStateOf(0) }
     val density = LocalDensity.current
 
-    val summary by RemoteDiagnostics.latest.collectAsState()
     val copyLabel = stringResource(Res.string.m9_logs_copy)
-    val clearLabel = stringResource(Res.string.logs_clear_all)
     val nothingToCopy = stringResource(Res.string.m9_logs_copy_empty)
     val copiedAll = stringResource(Res.string.m9_logs_copied, logs.size.coerceAtMost(LOG_COPY_MAX_ENTRIES))
     val copiedLatest = stringResource(Res.string.m9_logs_copied_latest, LOG_COPY_MAX_ENTRIES)
@@ -146,17 +128,8 @@ fun SharedLogViewerScreen(
         title = stringResource(Res.string.logs_title),
         onBackClick = onBackClick,
         scrolled = scrollState.isScrolledUnderTopBar,
+        // One action only: copy the whole log. The page keeps no summary or clear controls.
         actions = {
-            if (summary.isNotEmpty()) {
-                GlassIconButton(
-                    icon = painterResource(Res.drawable.baseline_view_list_24),
-                    contentDescription = stringResource(Res.string.remote_summary_copy),
-                    onClick = {
-                        clipboard.setText(AnnotatedString("AlphaGPS $appVersion\n" + summary.joinToString("\n")))
-                        snackbar.show(summary.first())
-                    },
-                )
-            }
             GlassIconButton(
                 icon = painterResource(Res.drawable.content_copy_24px),
                 contentDescription = copyLabel,
@@ -172,34 +145,9 @@ fun SharedLogViewerScreen(
                     }
                 },
             )
-            GlassIconButton(
-                icon = painterResource(Res.drawable.delete_24px),
-                contentDescription = clearLabel,
-                enabled = logs.isNotEmpty() || summary.isNotEmpty(),
-                onClick = { showClearConfirm = true },
-            )
         },
         overlay = {
             GlassSnackbarHost(snackbar, Modifier.onSizeChanged { snackbarHeight = it.height })
-            if (showClearConfirm) {
-                CapsuleDialog(
-                    onDismissRequest = { showClearConfirm = false },
-                    title = clearLabel,
-                    message = stringResource(Res.string.m9_logs_clear_confirm),
-                    confirm = DialogAction(
-                        label = clearLabel,
-                        onClick = {
-                            showClearConfirm = false
-                            scope.launch { logRepository.clearAllLogs() }
-                        },
-                    ),
-                    dismiss = DialogAction(
-                        label = stringResource(Res.string.cancel_button),
-                        onClick = { showClearConfirm = false },
-                    ),
-                    destructive = true,
-                )
-            }
         },
     ) { paddingValues ->
         Column(

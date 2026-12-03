@@ -31,7 +31,6 @@
     <string name="step2_granted">✓ Granted</string>
     <string name="view_logs">View logs</string>
     <string name="logs_title">Logs</string>
-    <string name="logs_clear_all">Clear all logs</string>
     <string name="logs_empty">No logs available yet. Logs will appear here as the app runs.</string>
     <string name="camera_gps_permissions">AlphaGPS Permissions</string>
     <!-- Permission request strings -->
@@ -329,6 +328,10 @@
     <string name="whats_new_0130_refine">Camera info and the background conditions page are more compact, and the background ribbons drift half again as fast.</string>
     <string name="whats_new_0140_pages">Switching between the camera list, settings, logs and the background pages now slides like the rest of the app.</string>
     <string name="whats_new_0140_remote">Remote shooting now connects Bluetooth first, as photo transfer does; while Bluetooth is down it no longer reports the phone's Wi-Fi.</string>
+    <string name="whats_new_0141_bar">Pages whose content starts below the top bar no longer dim a strip of the background when they scroll.</string>
+    <string name="whats_new_0141_identity">The camera page caption waits for the model and firmware instead of flashing the Bluetooth name first.</string>
+    <string name="whats_new_0141_menus">A menu reopened in quick succession now opens from the button's current position.</string>
+    <string name="whats_new_0141_taps">Repeated taps on a help entry no longer stack the same page twice.</string>
     <string name="whats_new_version">Version %1$s</string>
     <string name="whats_new_close">Got it</string>
     <string name="whats_new_170_wifi_remote">New experimental Wi-Fi feature for browsing and downloading photos. Currently validated only with the Sony α6700.\n\nTo open it, tap your camera in the device list, then tap “Wi-Fi photo transfer”.</string>
@@ -479,7 +482,6 @@
     <string name="m9_logs_copied">Copied %1$d log entries</string>
     <string name="m9_logs_copied_latest">Copied the latest %1$d log entries (only the newest are copied)</string>
     <string name="m9_logs_copy_empty">No logs to copy</string>
-    <string name="m9_logs_clear_confirm">Clear all logs? This cannot be undone.</string>
     <string name="m9_help_about_entry_desc">Version, source, license and privacy</string>
     <string name="m9_about_version_line">Version %1$s · %2$s</string>
     <string name="m9_about_upstream_title">Upstream project</string>
@@ -808,7 +810,6 @@
     <string name="wifi_remote_copy_password">Copy Wi-Fi password</string>
     <string name="wifi_remote_ssid_copied">Network name copied</string>
     <string name="wifi_remote_password_copied">Wi-Fi password copied</string>
-    <string name="remote_summary_copy">Copy latest remote session summary</string>
     <string name="remote_probe">Read camera properties into session summary</string>
     <string name="remote_probe_reading">Reading camera properties…</string>
     <string name="remote_probe_recorded">Read %1$d saved to summary</string>

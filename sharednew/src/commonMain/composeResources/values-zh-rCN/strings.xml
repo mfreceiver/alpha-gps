@@ -148,7 +148,6 @@
     <string name="continue_anyway">仍然继续</string>
     <string name="permissions_missing_description">需开启以下权限以确保功能完整：\n%1$s</string>
     <string name="header_device_list">我的相机</string>
-    <string name="logs_clear_all">清除所有日志</string>
     <string name="logs_empty">暂无日志。日志将在应用运行时显示于此处。</string>
     <string name="grant_permissions">授予权限</string>
     <string name="welcome_feature_device_management_title">设备管理</string>
@@ -300,6 +299,10 @@
     <string name="whats_new_0130_refine">相机信息与「后台与运行条件」页更精简；背景彩带流速提高一半。</string>
     <string name="whats_new_0140_pages">相机清单、设置、日志与后台页面之间的切换也有了同样的滑入动画。</string>
     <string name="whats_new_0140_remote">遥控拍摄会先像照片传输一样连接蓝牙；蓝牙未连接时给出提示，不再先报手机 Wi-Fi。</string>
+    <string name="whats_new_0141_bar">内容从顶栏下方开始的页面，滚动时背景不再被压暗一条。</string>
+    <string name="whats_new_0141_identity">设备页顶栏直接显示型号与固件，不再先闪一下蓝牙名。</string>
+    <string name="whats_new_0141_menus">菜单快速关掉再打开时，从按钮当前的位置展开。</string>
+    <string name="whats_new_0141_taps">帮助页连点条目不会叠出两个相同页面。</string>
     <string name="whats_new_170_wifi_remote">新增实验性 Wi-Fi 照片功能，支持浏览和下载图像。目前仅在索尼 α6700 上验证过。\n\n打开方式：在设备列表中点击你的相机，然后点击“Wi-Fi 照片传输”。</string>
     <string name="whats_new_162_time">在相机的详细信息中查看并切换自动时间校正。该设置决定相机是否使用手机调整其日期和时间。</string>
     <string name="whats_new_162_notifications">位置传输通知现已能更稳定地更新。</string>
@@ -447,7 +450,6 @@
     <string name="m9_logs_copied">已复制 %1$d 条日志</string>
     <string name="m9_logs_copied_latest">已复制最新的 %1$d 条日志（仅复制最新部分）</string>
     <string name="m9_logs_copy_empty">暂无日志可复制</string>
-    <string name="m9_logs_clear_confirm">清除所有日志？此操作无法撤销。</string>
     <string name="m9_help_about_entry_desc">版本、源码、许可与隐私</string>
     <string name="m9_about_version_line">版本 %1$s · %2$s</string>
     <string name="m9_about_upstream_title">上游项目</string>
@@ -776,7 +778,6 @@
     <string name="wifi_remote_copy_password">复制 Wi-Fi 密码</string>
     <string name="wifi_remote_ssid_copied">已复制网络名称</string>
     <string name="wifi_remote_password_copied">已复制 Wi-Fi 密码</string>
-    <string name="remote_summary_copy">复制最近遥控会话摘要</string>
     <string name="remote_probe">读取相机参数到遥控会话摘要</string>
     <string name="remote_probe_reading">正在读取相机参数…</string>
     <string name="remote_probe_recorded">第 %1$d 次读取已记入摘要</string>
