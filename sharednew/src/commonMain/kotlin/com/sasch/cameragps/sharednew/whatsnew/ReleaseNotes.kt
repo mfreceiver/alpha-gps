@@ -8,6 +8,10 @@ import cameragps.sharednew.generated.resources.whats_new_0130_tools
 import cameragps.sharednew.generated.resources.whats_new_0130_refine
 import cameragps.sharednew.generated.resources.whats_new_0140_pages
 import cameragps.sharednew.generated.resources.whats_new_0140_remote
+import cameragps.sharednew.generated.resources.whats_new_0141_bar
+import cameragps.sharednew.generated.resources.whats_new_0141_identity
+import cameragps.sharednew.generated.resources.whats_new_0141_menus
+import cameragps.sharednew.generated.resources.whats_new_0141_taps
 import cameragps.sharednew.generated.resources.whats_new_0120_flight
 import cameragps.sharednew.generated.resources.whats_new_0120_motion
 import cameragps.sharednew.generated.resources.whats_new_0120_motion_setting
@@ -34,6 +38,15 @@ data class ReleaseNotes(val version: String, val highlights: List<StringResource
 object ReleaseNotesCatalog {
     fun forVersion(version: String): ReleaseNotes? =
         when (version.removePrefix("v")) {
+            "0.14.1" -> ReleaseNotes(
+                version = "0.14.1",
+                highlights = buildList {
+                    add(Res.string.whats_new_0141_bar)
+                    add(Res.string.whats_new_0141_identity)
+                    add(Res.string.whats_new_0141_menus)
+                    add(Res.string.whats_new_0141_taps)
+                },
+            )
             "0.14.0" -> ReleaseNotes(
                 version = "0.14.0",
                 highlights = buildList {

@@ -188,6 +188,8 @@ v5 起外框按**父级**深度解析，卡片是真正的毛玻璃。
 | 副标题取值；Ⓘ 身份行；Room 9 → 10 迁移 | `DeviceDetailSubtitleTest`、`DeviceDetailTopBarComposeTest`、`DeviceInfoMigrationTest`、`DeviceInfoMigrationRoomTest` |
 | 文字只用 `AlphaType`、不用原生颜色 | `scripts/ui_style_guard.sh` |
 
+运行日志页顶栏只有一个「复制全部」动作（v0.14.1 起去掉复制摘要与清空，清空日志在应用数据里做）。
+
 ## 11. 保持不变的部分
 
 AlphaType 六档、八个颜色角色的语义、G1 / G2 / G3 / GV 四个层级、胶囊与圆环造型、叠层规则（`GlassOverlayHost`、逐层还焦）、
@@ -198,4 +200,4 @@ AlphaType 六档、八个颜色角色的语义、G1 / G2 / G3 / GV 四个层级�
 - 图标在 48 px 下最左侧的带尾偏细；启动器里的实际观感待所有者真机确认（真机项不进待办）。
 - 设备页副标题等设备记录读出后才出现（`identityLoaded`，v0.14.1 起）：第一帧不显示蓝牙名再换成型号，而是直接以「型号 · 固件」或记录里的名字出现。
 - 型号与固件只有连过一次 Wi-Fi 之后才有；实际相机返回的字符串待索尼相机确认。
-- 动态背景与连贯动效见 v0.12.0。
+- 动态背景、连贯动效与场景交接见 `docs/design/motion/README.md`。
