@@ -332,6 +332,8 @@
     <string name="whats_new_0141_identity">The camera page caption waits for the model and firmware instead of flashing the Bluetooth name first.</string>
     <string name="whats_new_0141_menus">A menu reopened in quick succession now opens from the button's current position.</string>
     <string name="whats_new_0141_taps">Repeated taps on a help entry no longer stack the same page twice.</string>
+    <string name="whats_new_0142_notice">While a tool waits for Bluetooth, its note stays in one place above the buttons and carries the Cancel action.</string>
+    <string name="whats_new_0142_words">On-screen notes leave with their words: no more empty bubble while a message changes or closes.</string>
     <string name="whats_new_version">Version %1$s</string>
     <string name="whats_new_close">Got it</string>
     <string name="whats_new_170_wifi_remote">New experimental Wi-Fi feature for browsing and downloading photos. Currently validated only with the Sony α6700.\n\nTo open it, tap your camera in the device list, then tap “Wi-Fi photo transfer”.</string>

@@ -303,6 +303,8 @@
     <string name="whats_new_0141_identity">设备页顶栏直接显示型号与固件，不再先闪一下蓝牙名。</string>
     <string name="whats_new_0141_menus">菜单快速关掉再打开时，从按钮当前的位置展开。</string>
     <string name="whats_new_0141_taps">帮助页连点条目不会叠出两个相同页面。</string>
+    <string name="whats_new_0142_notice">工具等待蓝牙连接时，提示条固定在按钮上方，并带有「取消」。</string>
+    <string name="whats_new_0142_words">提示文字随外框一起消失，不再出现没有文字的空气泡。</string>
     <string name="whats_new_170_wifi_remote">新增实验性 Wi-Fi 照片功能，支持浏览和下载图像。目前仅在索尼 α6700 上验证过。\n\n打开方式：在设备列表中点击你的相机，然后点击“Wi-Fi 照片传输”。</string>
     <string name="whats_new_162_time">在相机的详细信息中查看并切换自动时间校正。该设置决定相机是否使用手机调整其日期和时间。</string>
     <string name="whats_new_162_notifications">位置传输通知现已能更稳定地更新。</string>
