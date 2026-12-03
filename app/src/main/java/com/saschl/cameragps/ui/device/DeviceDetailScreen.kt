@@ -111,7 +111,6 @@ fun DeviceDetailScreen(
     // to the Bluetooth name and then fly the custom name in a frame later.
     val listedName = remember(device.address, device.id) { initialName ?: device.name }
     val resolvedName = viewModel.uiState.collectAsState().value.deviceName.ifEmpty { listedName }
-    val identityLoaded by viewModel.identityLoaded.collectAsState()
     val settled = rememberHostedPageSettled()
     // Remote shooting needs the camera's Bluetooth link first: without it the Wi-Fi report would
     // be about the phone, not about why the camera cannot be reached.
@@ -201,7 +200,9 @@ fun DeviceDetailScreen(
                     model = deviceRecord?.model,
                     firmware = deviceRecord?.firmware,
                     scrolled = scroll.isScrolledUnderTopBar,
-                    identityLoaded = identityLoaded,
+                    // The row itself is the record: until its model arrives the caption stays
+                    // empty instead of flashing the Bluetooth name first.
+                    identityLoaded = deviceRecord != null,
                     onBack = closePage,
                     onInfo = { dialogRoute = DeviceDialogRoute.Info },
                 )
