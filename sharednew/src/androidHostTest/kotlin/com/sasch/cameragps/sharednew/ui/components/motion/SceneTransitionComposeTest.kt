@@ -1,0 +1,651 @@
+package com.sasch.cameragps.sharednew.ui.components.motion
+
+import androidx.activity.ComponentActivity
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.absoluteOffset
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.MotionDurationScale
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PixelMap
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.toSize
+import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleDialog
+import com.sasch.cameragps.sharednew.ui.components.glass.GlassBackground
+import com.sasch.cameragps.sharednew.ui.components.glass.GlassOverlay
+import com.sasch.cameragps.sharednew.ui.components.glass.LocalGlassOverlayHost
+import com.sasch.cameragps.sharednew.ui.theme.AlphaType
+import com.sasch.cameragps.sharednew.ui.theme.CameraGpsTheme
+import com.sasch.cameragps.sharednew.ui.theme.GlassRenderMode
+import com.sasch.cameragps.sharednew.ui.theme.MotionTokens
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "w360dp-h640dp-mdpi")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class SceneTransitionComposeTest {
+    private val durationScale = object : MotionDurationScale {
+        override var scaleFactor by mutableFloatStateOf(1f)
+    }
+
+    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>(effectContext = durationScale)
+    private val lockChanges = mutableListOf<Boolean>()
+    private val backdrop = BackdropClock(onPlaybackChange = {
+        if (it.locked != (lockChanges.lastOrNull() ?: false)) lockChanges += it.locked
+    })
+    private lateinit var host: SceneTransitionHost
+    private lateinit var nestedHost: SceneTransitionHost
+    private var target by mutableStateOf(false)
+    private var mounted by mutableStateOf(true)
+    private var modal by mutableStateOf(false)
+    private var notice by mutableStateOf(false)
+    private var focused by mutableStateOf(true)
+    private var targetEnabled by mutableStateOf(true)
+    private var titleModifierAttached by mutableStateOf(true)
+    private var shell by mutableStateOf(false)
+    private var wideShell by mutableStateOf(false)
+    private var longShellTravel by mutableStateOf(false)
+    private var viewportHeight by mutableStateOf(420.dp)
+    private var targetHeight by mutableStateOf(144.dp)
+    private var label by mutableStateOf("Camera")
+    private var clipTitle by mutableStateOf(false)
+    private var delayTextLayout by mutableStateOf(false)
+    private var omitTarget by mutableStateOf(false)
+    private var rtl by mutableStateOf(false)
+    private var releaseTextLayout: (() -> Unit)? = null
+    private var clicks = 0
+    private val titleBounds = mutableMapOf<Boolean, Rect>()
+    private val slot get() = compose.onNodeWithTag("scene_fixture")
+
+    @Test
+    fun titleTakesOverOnTheFirstDrawAndRestoresTheSameTargetLayoutAtTheEnd() {
+        show()
+        val source = compose.runOnIdle { titleBounds.getValue(false) }
+        val originalGlyphs = redPixels()
+        open()
+        val flight = active()
+        assertEquals(SceneKind.Title, flight.kind)
+        assertEquals(0f, progress())
+        assertEquals(source, flight.from)
+        assertEquals(15f / 22f, flight.fromScale, 0.001f)
+        assertEquals(1f, flight.toScale)
+        val targetRect = compose.runOnIdle { titleBounds.getValue(true) }
+        assertEquals(targetRect, flight.to)
+        val firstGlyphs = redPixels()
+        assertEquals(originalGlyphs.center.x, firstGlyphs.center.x, 3f)
+        assertEquals(originalGlyphs.center.y, firstGlyphs.center.y, 3f)
+        assertTrue(firstGlyphs.top > targetRect.bottom)
+        compose.onAllNodesWithText("Camera", useUnmergedTree = true).assertCountEquals(1)
+
+        advance(96)
+        val middleGlyphs = redPixels()
+        assertTrue(middleGlyphs.center.x in firstGlyphs.center.x..targetRect.right)
+        assertTrue(middleGlyphs.center.y in targetRect.top..(firstGlyphs.center.y - 1f))
+        assertEquals(targetRect, compose.runOnIdle { titleBounds.getValue(true) })
+        assertEquals(MotionTokens.Regular.transform(96f / MotionTokens.LongMs), progress(), 0.001f)
+
+        advance(176)
+        assertNotNull(compose.runOnIdle { host.active.value })
+        frame()
+        assertIdle()
+        assertTrue(redPixels().bottom <= targetRect.bottom)
+        assertEquals(targetRect, compose.runOnIdle { titleBounds.getValue(true) })
+        compose.onAllNodesWithText("Camera", useUnmergedTree = true).assertCountEquals(1)
+    }
+
+    @Test
+    fun returnUsesRegularCurveAndTheSameLargeGlyphAtBothEnds() {
+        show()
+        open()
+        advance(288)
+        close()
+        val flight = active()
+        assertTrue(flight.returning)
+        assertEquals(1f, flight.fromScale)
+        assertEquals(15f / 22f, flight.toScale, 0.001f)
+        assertEquals(0f, progress())
+        advance(96)
+        assertEquals(MotionTokens.Regular.transform(96f / MotionTokens.MediumMs), progress(), 0.001f)
+        advance(96)
+        assertNotNull(compose.runOnIdle { host.active.value })
+        frame()
+        assertIdle()
+        assertTrue(redPixels().top >= flight.to.top)
+    }
+
+    @Test
+    fun differentTextFallsBackWithoutTakingTheTargetPaint() {
+        show()
+        change {
+            host.captureTitle(Key)
+            label = "Renamed"
+            target = true
+        }
+        assertIdle()
+        assertTrue(redPixels().bottom < 100f)
+        compose.onAllNodesWithText("Renamed").assertCountEquals(1)
+    }
+
+    @Test
+    fun ellipsizedTargetFallsBackWithoutTakingTheTargetPaint() {
+        show()
+        change { clipTitle = true }
+        open()
+        assertIdle()
+        assertTrue(redPixels().bottom < 100f)
+        compose.onAllNodesWithText("Camera").assertCountEquals(1)
+    }
+
+    @Test
+    fun targetThatHasAlreadyDrawnDoesNotJumpBackToTheSource() {
+        show()
+        change { delayTextLayout = true }
+        open()
+        assertNull(compose.runOnIdle { host.active.value })
+        assertTrue(redPixels().bottom < 100f)
+        change { checkNotNull(releaseTextLayout).invoke() }
+        assertIdle()
+        assertTrue(redPixels().bottom < 100f)
+    }
+
+    @Test
+    fun requestExpiresAfterTwoFramesWithNoTarget() {
+        show()
+        change { omitTarget = true }
+        open()
+        assertNotNull(compose.runOnIdle { host.pending.value })
+        frame()
+        assertIdle()
+        change { omitTarget = false }
+        assertTrue(redPixels().bottom < 100f)
+        assertIdle()
+    }
+
+    @Test
+    fun nestedModalCancelsAtOnceAndReleasesTheOnlyLock() {
+        show()
+        assertSame(host, nestedHost)
+        open()
+        assertLocked()
+        advance(48)
+        change { modal = true }
+        assertIdle()
+        assertLocks(true, false)
+    }
+
+    @Test
+    fun nestedNoticeTakesPrecedenceOverTheSceneLayer() {
+        show()
+        open()
+        assertLocked()
+        change { notice = true }
+        assertIdle()
+        assertLocks(true, false)
+    }
+
+    @Test
+    fun removingMotionMidFlightRestoresTheRealTargetOnTheNextDraw() {
+        show()
+        open()
+        advance(48)
+        assertLocked()
+        change { durationScale.scaleFactor = 0f }
+        assertIdle()
+        assertTrue(redPixels().bottom < 100f)
+        assertLocks(true, false)
+    }
+
+    @Test
+    fun zeroFrameCapSkipsTheSceneAndTwelveAllowsOneObject() {
+        show()
+        change { backdrop.setCap(0) }
+        open()
+        assertIdle()
+        assertLocks()
+        close()
+        change { backdrop.setCap(12) }
+        open()
+        assertLocked()
+        advance(288)
+        assertIdle()
+        assertLocks(true, false)
+    }
+
+    @Test
+    fun focusLossDoesNotReplayOnReturn() {
+        show()
+        open()
+        assertLocked()
+        change { focused = false }
+        assertIdle()
+        assertTrue(redPixels().bottom < 100f)
+        change { focused = true }
+        assertIdle()
+        assertLocks(true, false)
+    }
+
+    @Test
+    fun backDuringFlightCancelsAndShowsTheReturnedPageImmediately() {
+        show()
+        open()
+        advance(48)
+        close()
+        assertIdle()
+        assertTrue(redPixels().top > 140f)
+        assertLocks(true, false)
+    }
+
+    @Test
+    fun disablingTargetOrDestroyingHostReleasesItsLock() {
+        show()
+        open()
+        assertLocked()
+        change { targetEnabled = false }
+        assertIdle()
+        assertLocks(true, false)
+        change {
+            targetEnabled = true
+            target = false
+        }
+        open()
+        assertLocked()
+        change { mounted = false }
+        assertIdle()
+        assertLocks(true, false, true, false)
+    }
+
+    @Test
+    fun viewportChangeRetiresTheFlightWithoutReplay() {
+        show()
+        open()
+        assertLocked()
+        change { viewportHeight = 400.dp }
+        assertIdle()
+        assertLocks(true, false)
+        assertTrue(redPixels().bottom < 100f)
+    }
+
+    @Test
+    fun detachingTheModifierCancelsEvenWhenItsRememberedHandleRemains() {
+        show()
+        open()
+        assertLocked()
+        change { titleModifierAttached = false }
+        assertIdle()
+        assertTrue(redPixels().bottom < 100f)
+        close()
+        assertIdle()
+        assertLocks(true, false)
+    }
+
+    @Test
+    fun replacingPendingCaptureRetiresTheOldGeneration() {
+        show()
+        var old = 0L
+        change {
+            host.captureTitle(Key)
+            old = checkNotNull(host.pending.value).generation
+        }
+        change {
+            host.captureTitle(Key)
+            target = true
+        }
+        val current = active()
+        assertTrue(current.generation > old)
+        frame()
+        assertSame(current, active())
+        assertLocks(true)
+        advance(288)
+        assertIdle()
+        assertLocks(true, false)
+    }
+
+    @Test
+    fun shellOwnsTheOuterPaintWhileTheRealContentsRemainAtTheirDestination() {
+        shell = true
+        show()
+        open()
+        val flight = active()
+        assertEquals(SceneKind.Shell, flight.kind)
+        assertEquals(0f, progress())
+        assertEquals(144f, flight.to.height)
+        assertEquals(40f, flight.from.height)
+        val initial = pixels()
+        assertTrue(initial[flight.from.center.x.toInt(), flight.from.center.y.toInt()].blue > 0.5f)
+        assertFalse(initial[flight.from.left.toInt() + 2, flight.from.top.toInt() + 2] ==
+            initial[flight.from.center.x.toInt(), flight.from.center.y.toInt()])
+        assertFalse(isYellow(initial[100, 160]))
+        assertTrue(initial[145, 105].red > 0.8f)
+        compose.onNodeWithTag("shell_content").performClick()
+        assertEquals(1, compose.runOnIdle { clicks })
+
+        advance(96)
+        val middle = pixels()
+        assertFalse(isYellow(middle[100, 160]))
+        val center = androidx.compose.ui.geometry.lerp(flight.from.center, flight.to.center, progress())
+        assertTrue(middle[center.x.toInt(), center.y.toInt()].blue > 0.5f)
+        assertTrue(middle[145, 105].red < initial[145, 105].red)
+
+        advance(192)
+        assertIdle()
+        assertTrue(isYellow(pixels()[100, 160]))
+        assertEquals(Color.Green, pixels()[145, 105])
+    }
+
+    @Test
+    fun shellHeightRatioOverSixFallsBack() {
+        shell = true
+        targetHeight = 241.dp
+        show()
+        open()
+        assertIdle()
+        assertTrue(isYellow(pixels()[100, 160]))
+    }
+
+    @Test
+    fun shellWidthRatioOverOnePointSixFallsBack() {
+        shell = true
+        wideShell = true
+        show()
+        open()
+        assertIdle()
+        assertTrue(isYellow(pixels()[100, 160]))
+    }
+
+    @Test
+    fun shellCenterTravelOverSevenTenthsOfTheViewportFallsBack() {
+        shell = true
+        longShellTravel = true
+        show()
+        open()
+        assertIdle()
+        assertTrue(isYellow(pixels()[100, 100]))
+    }
+
+    @Test
+    fun bodySettlesFromTwelveDpOnOpenAndMinusEightDpOnReturn() {
+        show()
+        val background = pixels()[248, 292]
+        assertEquals(Color.Green, pixels()[248, 300])
+
+        open()
+        assertEquals(background, pixels()[248, 292])
+        assertTrue(pixels()[248, 313].red > 0.8f)
+        compose.onNodeWithTag("body").performClick()
+        assertEquals(1, compose.runOnIdle { clicks })
+        advance(96)
+        val enterY = 296 + (12 * (1f - progress())).toInt()
+        assertTrue(pixels()[248, enterY].red < 0.5f)
+        assertTrue(pixels()[248, 291].red > 0.8f)
+        advance(192)
+        assertEquals(Color.Green, pixels()[248, 300])
+
+        close()
+        val first = pixels()
+        assertTrue(first[248, 291].red in 0.6f..0.85f)
+        assertTrue(first[248, 308].red > 0.8f)
+        advance(96)
+        val returnY = 296 - (8 * (1f - progress())).toInt()
+        assertTrue(pixels()[248, returnY].red < first[248, 291].red)
+        advance(112)
+        assertEquals(Color.Green, pixels()[248, 300])
+    }
+
+    @Test
+    fun subtitleWaitsForTheTitleBeforeRevealing() {
+        show()
+        open()
+        advance(48)
+        assertTrue(progress() < 0.45f)
+        assertTrue(pixels()[248, 258].red > 0.8f)
+        advance(112)
+        assertTrue(progress() > 0.45f)
+        assertTrue(pixels()[248, 258].red < 0.8f)
+        advance(128)
+        assertEquals(Color.Cyan, pixels()[248, 258])
+    }
+
+    @Test
+    fun rtlTitleUsesTheRightEdgeOfEachRealLine() {
+        rtl = true
+        show()
+        val source = redPixels()
+        open()
+        val from = redPixels()
+        assertEquals(0f, progress())
+        assertEquals(source.right, from.right, 2f)
+        advance(96)
+        val mid = redPixels()
+        advance(192)
+        val end = redPixels()
+        assertTrue(mid.right in minOf(from.right, end.right)..maxOf(from.right, end.right))
+        assertIdle()
+    }
+
+    private fun show() {
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            val window = LocalWindowInfo.current
+            val controlledWindow = remember(window) {
+                object : androidx.compose.ui.platform.WindowInfo by window {
+                    override val isWindowFocused: Boolean get() = focused
+                }
+            }
+            CompositionLocalProvider(
+                LocalWindowInfo provides controlledWindow,
+                LocalBackdropClock provides backdrop,
+                LocalLayoutDirection provides if (rtl) LayoutDirection.Rtl else LayoutDirection.Ltr,
+            ) {
+                CameraGpsTheme(darkTheme = false, glassRenderMode = GlassRenderMode.Solid) {
+                    ProvideAlphaMotion(visible = true, platformScale = 1f) {
+                        if (mounted) Box(Modifier.size(320.dp, viewportHeight).testTag("scene_fixture")) {
+                            GlassBackground(contentIsBackdropSource = false) {
+                                val sceneHost = checkNotNull(LocalSceneTransitionHost.current)
+                                SideEffect { host = sceneHost }
+                                GlassBackground(contentIsBackdropSource = false) {
+                                    val nestedScene = checkNotNull(LocalSceneTransitionHost.current)
+                                    SideEffect { nestedHost = nestedScene }
+                                    if (!target || !omitTarget) androidx.compose.runtime.key(target) {
+                                        if (shell) Shell() else {
+                                            Title()
+                                            Body()
+                                        }
+                                    }
+                                    if (modal) CapsuleDialog(
+                                        onDismissRequest = {},
+                                        title = "Modal",
+                                        message = null,
+                                        confirm = null,
+                                        dismiss = null,
+                                    )
+                                    if (notice) GlassOverlay(checkNotNull(LocalGlassOverlayHost.current), modal = false) {
+                                        Text("Notice", style = AlphaType.Label)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        frame()
+    }
+
+    @Composable
+    private fun Title() {
+        val atTarget = target
+        val text = if (atTarget) label else "Camera"
+        val endpoint = rememberSceneTitleEndpoint(Key, text, enabled = !atTarget || targetEnabled)
+        val width = if (atTarget && clipTitle) 28.dp else 110.dp
+        Text(
+            text = text,
+            modifier = Modifier.offset(if (atTarget) 100.dp else 32.dp, if (atTarget) 56.dp else 148.dp)
+                .width(width)
+                .onGloballyPositioned { titleBounds[atTarget] = Rect(it.positionInRoot(), it.size.toSize()) }
+                .sceneTitleEndpoint(endpoint.takeIf { titleModifierAttached }),
+            color = Color.Red,
+            style = if (atTarget) AlphaType.Title else AlphaType.Label,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            onTextLayout = { result ->
+                if (atTarget && delayTextLayout) releaseTextLayout = { endpoint?.onTextLayout?.invoke(result) }
+                else endpoint?.onTextLayout?.invoke(result)
+            },
+        )
+    }
+
+    @Composable
+    private fun Body() {
+        if (target) Box(
+            Modifier.absoluteOffset(240.dp, 254.dp).size(28.dp, 12.dp)
+                .sceneSubtitleSettle(Key, entering = true)
+                .background(Color.Cyan),
+        )
+        Box(
+            Modifier.absoluteOffset(240.dp, 294.dp).size(28.dp, 20.dp)
+                .sceneBodySettle(Key, entering = target)
+                .background(Color.Green)
+                .clickable { clicks++ }
+                .testTag("body"),
+        )
+    }
+
+    @Composable
+    private fun Shell() {
+        val atTarget = target
+        val sceneHost = checkNotNull(LocalSceneTransitionHost.current)
+        val shape = if (atTarget) RoundedCornerShape(28.dp) else RoundedCornerShape(percent = 50)
+        val top = when {
+            longShellTravel && atTarget -> 30.dp
+            longShellTravel -> 380.dp
+            atTarget -> 76.dp
+            else -> 240.dp
+        }
+        Box(
+            Modifier.absoluteOffset(70.dp, top)
+                .size(if (atTarget && wideShell) 161.dp else 100.dp, if (atTarget) targetHeight else 40.dp)
+                .sceneShellEndpoint(Key, shape, primary = !atTarget)
+                .drawBehind { if (!sceneHost.hidesShell(Key)) drawRect(Color.Yellow) },
+        ) {
+            if (atTarget) Box(
+                Modifier.absoluteOffset(70.dp, 24.dp).size(12.dp)
+                    .sceneShellContent(Key)
+                    .background(Color.Green)
+                    .clickable { clicks++ }
+                    .testTag("shell_content"),
+            )
+        }
+    }
+
+    private fun open() = change {
+        if (shell) host.captureShell(Key) else host.captureTitle(Key)
+        target = true
+    }
+
+    private fun close() = change {
+        if (shell) host.captureShell(Key, returning = true) else host.captureTitle(Key, returning = true)
+        target = false
+    }
+
+    private fun change(action: () -> Unit) {
+        compose.runOnIdle {
+            action()
+            Snapshot.sendApplyNotifications()
+        }
+        frame()
+    }
+
+    private fun frame() {
+        compose.mainClock.advanceTimeByFrame()
+        compose.waitForIdle()
+    }
+
+    private fun advance(ms: Long) {
+        compose.mainClock.advanceTimeBy(ms)
+        compose.waitForIdle()
+    }
+
+    private fun active(): SceneActive = compose.runOnIdle { checkNotNull(host.active.value) }
+    private fun progress(): Float = compose.runOnIdle { checkNotNull(host.active.value).progress.value }
+
+    private fun assertIdle() = compose.runOnIdle {
+        assertNull(host.active.value)
+        assertNull(host.pending.value)
+        assertFalse(backdrop.playback.value.locked)
+    }
+
+    private fun assertLocked() = compose.runOnIdle { assertTrue(backdrop.playback.value.locked) }
+    private fun assertLocks(vararg expected: Boolean) = compose.runOnIdle {
+        assertEquals(expected.toList(), lockChanges)
+    }
+
+    private fun pixels(): PixelMap = slot.captureToImage().toPixelMap()
+
+    private fun redPixels(): Rect {
+        val pixels = pixels()
+        var left = pixels.width
+        var top = pixels.height
+        var right = -1
+        var bottom = -1
+        for (y in 0 until pixels.height) for (x in 0 until pixels.width) {
+            val p = pixels[x, y]
+            if (p.red > 0.9f && p.green < 0.1f && p.blue < 0.1f) {
+                left = minOf(left, x)
+                top = minOf(top, y)
+                right = maxOf(right, x)
+                bottom = maxOf(bottom, y)
+            }
+        }
+        assertTrue("No title glyphs drawn", right >= left)
+        return Rect(Offset(left.toFloat(), top.toFloat()), Offset(right.toFloat(), bottom.toFloat()))
+    }
+
+    private fun isYellow(pixel: Color) = pixel.red > 0.9f && pixel.green > 0.9f && pixel.blue < 0.1f
+
+    private companion object {
+        const val Key = "camera-1"
+    }
+}

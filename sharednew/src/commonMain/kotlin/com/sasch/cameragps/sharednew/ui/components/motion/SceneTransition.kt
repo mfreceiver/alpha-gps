@@ -1,0 +1,706 @@
+package com.sasch.cameragps.sharednew.ui.components.motion
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.State
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.MotionDurationScale
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.lerp
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.inset
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.graphics.takeOrElse
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.findRootCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.platform.InspectorInfo
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.intl.LocaleList
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.toSize
+import androidx.compose.ui.util.lerp
+import com.sasch.cameragps.sharednew.ui.components.glass.GlassOverlayHost
+import com.sasch.cameragps.sharednew.ui.components.glass.LocalGlassNavigationTarget
+import com.sasch.cameragps.sharednew.ui.components.glass.glassRimBrush
+import com.sasch.cameragps.sharednew.ui.theme.AlphaTheme
+import com.sasch.cameragps.sharednew.ui.theme.GlassLevel
+import com.sasch.cameragps.sharednew.ui.theme.GlassToken
+import com.sasch.cameragps.sharednew.ui.theme.GlassTokens
+import com.sasch.cameragps.sharednew.ui.theme.MotionTokens
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import androidx.compose.ui.graphics.layer.CompositingStrategy as LayerCompositingStrategy
+
+enum class SceneKind { Title, Shell }
+
+class ScenePending internal constructor(
+    val kind: SceneKind,
+    val key: Any,
+    val generation: Long,
+    val returning: Boolean,
+    internal val source: SceneEndpoint,
+    internal val anchor: SceneAnchor,
+) {
+    internal var frameNanos: Long? = null
+}
+
+class SceneActive internal constructor(
+    val kind: SceneKind,
+    val key: Any,
+    val generation: Long,
+    val returning: Boolean,
+    val from: Rect,
+    val to: Rect,
+    val fromScale: Float,
+    val toScale: Float,
+    internal val source: SceneEndpoint,
+    internal val target: SceneEndpoint,
+    internal val drawing: SceneDrawing,
+) {
+    internal val fraction = mutableFloatStateOf(0f)
+    val progress: State<Float> get() = fraction
+    internal var shellContent: SceneShellContent? = null
+}
+
+/** One scene slot per window. Capture immediately before committing navigation. */
+@Stable
+class SceneTransitionHost internal constructor(
+    private val scope: CoroutineScope,
+    private val clock: BackdropClock?,
+    private val animate: () -> Boolean,
+    private val scale: () -> Float,
+) {
+    private val activeState = mutableStateOf<SceneActive?>(null)
+    private val pendingState = mutableStateOf<ScenePending?>(null)
+    val active: State<SceneActive?> get() = activeState
+    val pending: State<ScenePending?> get() = pendingState
+
+    private val endpoints = mutableSetOf<SceneEndpoint>()
+    private val overlays = mutableStateListOf<SceneOverlay>()
+    private var generation = 0L
+    private var phaseLock: AutoCloseable? = null
+    private var pendingJob: Job? = null
+    private var flightJob: Job? = null
+    private var viewport by mutableStateOf<SceneViewport?>(null)
+    private var insets = IntRect.Zero
+
+    fun captureTitle(key: Any, returning: Boolean = false) = capture(SceneKind.Title, key, returning)
+
+    fun captureShell(key: Any, returning: Boolean = false) = capture(SceneKind.Shell, key, returning)
+
+    fun cancel() {
+        pendingState.value = null
+        pendingJob?.cancel()
+        pendingJob = null
+        activeState.value?.shellContent = null
+        activeState.value = null
+        flightJob?.cancel()
+        flightJob = null
+        phaseLock?.close()
+        phaseLock = null
+    }
+
+    /** Read from the draw/layer callback on the real shell only. The card contents stay in place. */
+    fun hidesShell(key: Any): Boolean =
+        drawableScene()?.let { it.kind == SceneKind.Shell && it.key == key } == true
+
+    private fun capture(kind: SceneKind, key: Any, returning: Boolean) {
+        val interrupted = activeState.value != null || pendingState.value?.let { it.returning != returning } == true
+        cancel()
+        if (interrupted || !allowed()) return
+        val source = endpoints.singleOrNull {
+            it.kind == kind && it.key == key && isInside(it.anchor)
+        } ?: return
+        val request = ScenePending(kind, key, ++generation, returning, source, checkNotNull(source.anchor))
+        pendingState.value = request
+        pendingJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            repeat(2) { withFrameNanos { request.frameNanos = it } }
+            if (pendingState.value === request) {
+                pendingState.value = null
+                pendingJob = null
+            }
+        }
+    }
+
+    internal fun allowed(): Boolean =
+        animate() && scale() > 0f && clock?.playback?.value?.fpsCap != 0 && overlays.none { it.blocksScene }
+
+    internal fun addOverlay(overlay: SceneOverlay) {
+        overlays.add(overlay)
+        if (overlay.blocksScene) cancel()
+    }
+
+    internal fun removeOverlay(overlay: SceneOverlay) {
+        overlays.remove(overlay)
+    }
+
+    internal fun place(bounds: Rect, rootSize: IntSize) {
+        updateViewport(SceneViewport(bounds, rootSize))
+    }
+
+    internal fun setInsets(insets: IntRect) {
+        if (this.insets == insets) return
+        this.insets = insets
+        cancel()
+    }
+
+    private fun updateViewport(next: SceneViewport) {
+        if (viewport == next) return
+        if (viewport != null) cancel()
+        viewport = next
+    }
+
+    internal fun register(endpoint: SceneEndpoint) {
+        endpoint.attachment++
+        endpoints.add(endpoint)
+    }
+
+    internal fun unregister(endpoint: SceneEndpoint) {
+        endpoints.remove(endpoint)
+        endpoint.anchor = null
+        endpoint.presented = false
+        val scene = activeState.value
+        if (scene?.target === endpoint || scene?.source === endpoint) cancel()
+        // The committed navigation may remove the captured page before measuring its replacement.
+        // Pending owns only the measured snapshot, so this expected removal does not lose it.
+    }
+
+    internal fun update(endpoint: SceneEndpoint, anchor: SceneAnchor?) {
+        val before = endpoint.anchor
+        endpoint.anchor = anchor
+        if (endpoint !in endpoints) return
+
+        val scene = activeState.value
+        if (scene != null && (scene.target === endpoint || scene.source === endpoint) && before != anchor) {
+            cancel()
+            return
+        }
+        val request = pendingState.value ?: return
+        if (request.source === endpoint) {
+            if (request.anchor != anchor) cancel()
+            return
+        }
+        if (request.kind != endpoint.kind || request.key != endpoint.key) return
+
+        val safe = safeBounds() ?: return
+        if (anchor == null || endpoint.presented || !allowed() || !isInside(anchor) || !isInside(request.anchor)) {
+            cancel()
+            return
+        }
+        val drawing = sceneDrawing(request.anchor, anchor, safe.height)
+        if (drawing == null) {
+            cancel()
+            return
+        }
+        start(request, endpoint, anchor, drawing)
+    }
+
+    private fun start(
+        request: ScenePending,
+        target: SceneEndpoint,
+        anchor: SceneAnchor,
+        drawing: SceneDrawing,
+    ) {
+        val scene = SceneActive(
+            request.kind, request.key, request.generation, request.returning,
+            request.anchor.rect, anchor.rect, drawing.fromScale, drawing.toScale, request.source, target, drawing,
+        )
+        pendingState.value = null
+        pendingJob?.cancel()
+        pendingJob = null
+        phaseLock = clock?.lockPhase()
+        activeState.value = scene
+        val pace = if (request.returning) MotionTokens.Pace.Medium else MotionTokens.Pace.Long
+        flightJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            var lastFrame = request.frameNanos
+            var elapsed = 0.0
+            while (activeState.value === scene) {
+                // Start at the layout handoff's vsync. Read scale on each tick so changing it to
+                // zero can retire the proxy without waiting for a recomposition or a tween to end.
+                withFrameNanos { now ->
+                    val durationScale = scale()
+                    if (!allowed()) {
+                        cancel()
+                        return@withFrameNanos
+                    }
+                    val previous = lastFrame ?: now
+                    lastFrame = now
+                    elapsed += (now - previous) / durationScale.toDouble()
+                    val time = (elapsed / (pace.ms * NanosPerMillis)).toFloat().coerceIn(0f, 1f)
+                    scene.fraction.floatValue = MotionTokens.Regular.transform(time)
+                    if (time == 1f && activeState.value === scene) cancel()
+                }
+            }
+        }
+    }
+
+    internal fun hidesTitle(endpoint: SceneEndpoint): Boolean =
+        drawableScene()?.let { it.source === endpoint || it.target === endpoint } == true
+
+    internal fun drawableScene(): SceneActive? = activeState.value?.takeIf { allowed() }
+
+    internal fun releaseShellContent(content: SceneShellContent) {
+        val scene = activeState.value ?: return
+        if (scene.shellContent === content) scene.shellContent = null
+    }
+
+    private fun safeBounds(): Rect? {
+        val placed = viewport ?: return null
+        return placed.bounds.intersect(
+            Rect(
+                insets.left.toFloat(), insets.top.toFloat(),
+                (placed.rootSize.width - insets.right).toFloat(),
+                (placed.rootSize.height - insets.bottom).toFloat(),
+            ),
+        ).takeUnless { it.isEmpty }
+    }
+
+    private fun isInside(anchor: SceneAnchor?): Boolean =
+        anchor != null && safeBounds()?.covers(anchor.rect) == true
+
+    internal fun draw(scope: DrawScope, material: GlassToken, accent: Color) {
+        val scene = drawableScene() ?: return
+        val placed = viewport ?: return
+        val clip = safeBounds()?.translate(-placed.bounds.topLeft) ?: return
+        with(scope) {
+            clipRect(clip.left, clip.top, clip.right, clip.bottom) {
+                val progress = scene.progress.value
+                val origin = placed.bounds.topLeft
+                scene.drawing.draw(this, progress, origin, material, accent)
+                scene.shellContent?.draw(this, progress, origin)
+            }
+        }
+    }
+}
+
+private data class SceneViewport(val bounds: Rect, val rootSize: IntSize)
+
+internal class SceneOverlay(private val host: GlassOverlayHost, private val nested: Boolean) {
+    // Root notices draw above the proxy. A notice in a nested background is below this layer,
+    // so it takes precedence by retiring the proxy.
+    val blocksScene: Boolean get() = host.hasOverlay || (nested && host.entries.isNotEmpty())
+}
+
+val LocalSceneTransitionHost = compositionLocalOf<SceneTransitionHost?> { null }
+
+@Composable
+internal fun rememberSceneTransitionHost(): SceneTransitionHost {
+    val scope = rememberCoroutineScope()
+    val durationScale = scope.coroutineContext[MotionDurationScale]
+    val clock = LocalBackdropClock.current
+    val window = LocalWindowInfo.current
+    val size = window.containerSize
+    val density = LocalDensity.current
+    val direction = LocalLayoutDirection.current
+    val locale = LocaleList.current
+    val animate = rememberUpdatedState(LocalMotionPolicy.current.animate)
+    val host = remember(scope, clock, window, size, density, direction, locale) {
+        SceneTransitionHost(
+            scope, clock,
+            animate = { animate.value && window.isWindowFocused },
+            scale = { durationScale?.scaleFactor ?: 1f },
+        )
+    }
+    DisposableEffect(host) { onDispose { host.cancel() } }
+    LaunchedEffect(host) {
+        snapshotFlow { host.allowed() }.collect { if (!it) host.cancel() }
+    }
+    return host
+}
+
+@Composable
+internal fun ObserveSceneOverlay(host: SceneTransitionHost, overlay: GlassOverlayHost, nested: Boolean) {
+    DisposableEffect(host, overlay, nested) {
+        val entry = SceneOverlay(overlay, nested)
+        host.addOverlay(entry)
+        onDispose { host.removeOverlay(entry) }
+    }
+}
+
+@Composable
+internal fun BoxScope.SceneTransitionLayer(host: SceneTransitionHost) {
+    val density = LocalDensity.current
+    val direction = LocalLayoutDirection.current
+    val safeDrawing = WindowInsets.safeDrawing
+    val insets = IntRect(
+        safeDrawing.getLeft(density, direction), safeDrawing.getTop(density),
+        safeDrawing.getRight(density, direction), safeDrawing.getBottom(density),
+    )
+    SideEffect { host.setInsets(insets) }
+    val material = GlassTokens.of(GlassLevel.Modal, AlphaTheme.colors.isDark)
+    val accent = AlphaTheme.colors.accent
+    Box(
+        Modifier.matchParentSize()
+            .onGloballyPositioned { host.place(it.sceneRect(), it.findRootCoordinates().size) }
+            .drawBehind { host.draw(this, material, accent) },
+    )
+}
+
+internal class SceneEndpoint(val key: Any, val kind: SceneKind) {
+    var attachment = 0
+    var anchor: SceneAnchor? = null
+    var presented = false
+}
+
+internal sealed interface SceneAnchor {
+    val rect: Rect
+
+    data class Title(
+        override val rect: Rect,
+        val layout: TextLayoutResult,
+        val textSize: Float,
+        val lineStart: Offset,
+        val color: Color,
+    ) : SceneAnchor
+
+    data class Shell(
+        override val rect: Rect,
+        val radius: Float,
+        val primary: Boolean,
+    ) : SceneAnchor
+}
+
+/** Connect [onTextLayout] to the same Text that receives [sceneTitleEndpoint]. */
+@Stable
+class SceneTitleEndpoint internal constructor(
+    internal val host: SceneTransitionHost,
+    internal val endpoint: SceneEndpoint,
+    private val text: String,
+    private val fallbackColor: Color,
+) {
+    private var rect: Rect? = null
+    private var layout: TextLayoutResult? = null
+    private var positionedIn = -1
+
+    val onTextLayout: (TextLayoutResult) -> Unit = {
+        layout = it
+        report()
+    }
+
+    internal fun place(coordinates: LayoutCoordinates) {
+        rect = coordinates.visibleSceneRect()
+        positionedIn = endpoint.attachment
+        report()
+    }
+
+    private fun report() {
+        if (positionedIn != endpoint.attachment) return
+        val result = layout ?: return
+        val bounds = rect
+        val input = result.layoutInput
+        val textUnit = input.style.fontSize
+        val sizePx = if (textUnit.isSp) with(input.density) { textUnit.toPx() } else 0f
+        val anchor = if (bounds != null && input.text.text == text && text.isNotEmpty() &&
+            result.lineCount == 1 && !result.hasVisualOverflow && !result.isLineEllipsized(0) &&
+            sizePx.isFinite() && sizePx > 0f
+        ) {
+            val x = if (input.layoutDirection == LayoutDirection.Rtl) result.getLineRight(0)
+            else result.getLineLeft(0)
+            SceneAnchor.Title(
+                bounds, result, sizePx, Offset(x, result.firstBaseline),
+                input.style.color.takeOrElse { fallbackColor },
+            )
+        } else null
+        host.update(endpoint, anchor)
+    }
+}
+
+/** [enabled] must be false while a sticky header, title island, or other chrome obscures the text. */
+@Composable
+fun rememberSceneTitleEndpoint(key: Any?, text: String, enabled: Boolean = true): SceneTitleEndpoint? {
+    val host = LocalSceneTransitionHost.current ?: return null
+    if (key == null || !enabled || !LocalGlassNavigationTarget.current) return null
+    val color = LocalContentColor.current
+    return remember(host, key, text, color) {
+        SceneTitleEndpoint(host, SceneEndpoint(key, SceneKind.Title), text, color)
+    }
+}
+
+/** Apply at the text's own bounds, inside any padding. Only the text draw is gated. */
+fun Modifier.sceneTitleEndpoint(endpoint: SceneTitleEndpoint?): Modifier {
+    if (endpoint == null) return this
+    return then(SceneRegistration(endpoint.host, endpoint.endpoint))
+        .onGloballyPositioned(endpoint::place)
+        .drawWithContent {
+            if (!endpoint.host.hidesTitle(endpoint.endpoint)) {
+                endpoint.endpoint.presented = true
+                drawContent()
+            }
+        }
+}
+
+/** Report the frame of a uniformly rounded shell. Gate its paint with [SceneTransitionHost.hidesShell]. */
+@Composable
+fun Modifier.sceneShellEndpoint(
+    key: Any?,
+    shape: Shape,
+    primary: Boolean = false,
+    enabled: Boolean = true,
+): Modifier {
+    val host = LocalSceneTransitionHost.current ?: return this
+    if (key == null || !enabled || !LocalGlassNavigationTarget.current) return this
+    val direction = LocalLayoutDirection.current
+    val density = LocalDensity.current
+    val endpoint = remember(host, key, shape, primary) { SceneEndpoint(key, SceneKind.Shell) }
+    return then(SceneRegistration(host, endpoint)).onGloballyPositioned { coordinates ->
+        val rect = coordinates.visibleSceneRect()
+        val radius = rect?.let { shape.uniformRadius(it.size, direction, density) }
+        host.update(endpoint, if (rect != null && radius != null) SceneAnchor.Shell(rect, radius, primary) else null)
+    }.drawWithContent {
+        if (!host.hidesShell(key)) endpoint.presented = true
+        drawContent()
+    }
+}
+
+/**
+ * Keep the real card contents above its moving fill. Apply to the content slot inside the shell,
+ * with its normal layout and input. Only that slot's drawing is recorded during the takeover.
+ */
+@Composable
+fun Modifier.sceneShellContent(key: Any?): Modifier {
+    val host = LocalSceneTransitionHost.current ?: return this
+    if (key == null) return this
+    val layer = rememberGraphicsLayer()
+    val content = remember(host, key, layer) { SceneShellContent(layer) }
+    DisposableEffect(host, content) { onDispose { host.releaseShellContent(content) } }
+    return onGloballyPositioned { content.rect = it.visibleSceneRect() }.drawWithContent {
+        val scene = host.drawableScene()
+        val rect = content.rect
+        if (scene?.kind == SceneKind.Shell && scene.key == key && rect != null && scene.to.covers(rect)) {
+            layer.record { this@drawWithContent.drawContent() }
+            scene.shellContent = content
+        } else {
+            if (layer.size != IntSize.Zero) layer.record(size = IntSize.Zero) {}
+            drawContent()
+        }
+    }
+}
+
+internal class SceneShellContent(private val layer: GraphicsLayer) {
+    var rect: Rect? = null
+
+    fun draw(scope: DrawScope, progress: Float, origin: Offset) {
+        val where = rect?.topLeft?.minus(origin) ?: return
+        layer.alpha = ((progress - ShellContentStart) / (1f - ShellContentStart)).coerceAtLeast(0f)
+        layer.compositingStrategy = LayerCompositingStrategy.ModulateAlpha
+        with(scope) { translate(where.x, where.y) { drawLayer(layer) } }
+    }
+}
+
+private data class SceneRegistration(
+    val host: SceneTransitionHost,
+    val endpoint: SceneEndpoint,
+) : ModifierNodeElement<SceneRegistrationNode>() {
+    override fun create() = SceneRegistrationNode(host, endpoint)
+    override fun update(node: SceneRegistrationNode) = node.update(host, endpoint)
+    override fun InspectorInfo.inspectableProperties() {
+        name = "sceneEndpoint"
+    }
+}
+
+private class SceneRegistrationNode(
+    private var host: SceneTransitionHost,
+    private var endpoint: SceneEndpoint,
+) : Modifier.Node() {
+    override fun onAttach() = host.register(endpoint)
+    override fun onDetach() = host.unregister(endpoint)
+
+    fun update(host: SceneTransitionHost, endpoint: SceneEndpoint) {
+        if (this.host === host && this.endpoint === endpoint) return
+        if (isAttached) this.host.unregister(this.endpoint)
+        this.host = host
+        this.endpoint = endpoint
+        if (isAttached) host.register(endpoint)
+    }
+}
+
+/** Call on non-shared title-scene content. The settled layout and all input exist from the first frame. */
+@Composable
+fun Modifier.sceneBodySettle(key: Any?, entering: Boolean): Modifier {
+    val host = LocalSceneTransitionHost.current ?: return this
+    if (key == null) return this
+    return graphicsLayer {
+        val p = host.titleProgress(key, entering)
+        val shift = if (entering) MotionTokens.PanelShift else -MotionTokens.AnchorShift
+        translationY = shift.toPx() * (1f - p)
+        alpha = if (entering) (p / BodyEnterFadeEnd).coerceAtMost(1f) else lerp(BodyReturnStartAlpha, 1f, p)
+        compositingStrategy = CompositingStrategy.ModulateAlpha
+    }
+}
+
+/** Settle a subtitle in the last part of the title flight, in its final layout slot. */
+@Composable
+fun Modifier.sceneSubtitleSettle(key: Any?, entering: Boolean): Modifier {
+    val host = LocalSceneTransitionHost.current ?: return this
+    if (key == null) return this
+    return graphicsLayer {
+        val p = host.titleProgress(key, entering)
+        val reveal = ((p - SubtitleRevealStart) / (1f - SubtitleRevealStart)).coerceAtLeast(0f)
+        translationY = MotionTokens.TextShift.toPx() * (1f - reveal)
+        alpha = reveal
+        compositingStrategy = CompositingStrategy.ModulateAlpha
+    }
+}
+
+private fun SceneTransitionHost.titleProgress(key: Any, entering: Boolean): Float {
+    val scene = drawableScene() ?: return 1f
+    return if (scene.kind == SceneKind.Title && scene.key == key && scene.returning != entering) {
+        scene.progress.value
+    } else 1f
+}
+
+internal sealed interface SceneDrawing {
+    val fromScale: Float get() = 1f
+    val toScale: Float get() = 1f
+
+    fun draw(scope: DrawScope, progress: Float, origin: Offset, material: GlassToken, accent: Color)
+
+    class Title(from: SceneAnchor.Title, to: SceneAnchor.Title) : SceneDrawing {
+        private val large = if (from.textSize > to.textSize) from else to
+        private val start = from.rect.topLeft + from.lineStart
+        private val end = to.rect.topLeft + to.lineStart
+        override val fromScale = from.textSize / large.textSize
+        override val toScale = to.textSize / large.textSize
+
+        override fun draw(scope: DrawScope, progress: Float, origin: Offset, material: GlassToken, accent: Color) {
+            val anchor = lerp(start, end, progress) - origin
+            val factor = lerp(fromScale, toScale, progress)
+            with(scope) {
+                withTransform({
+                    translate(anchor.x, anchor.y)
+                    scale(factor, factor, Offset.Zero)
+                    translate(-large.lineStart.x, -large.lineStart.y)
+                }) { drawText(large.layout, color = large.color) }
+            }
+        }
+    }
+
+    class Shell(private val from: SceneAnchor.Shell, private val to: SceneAnchor.Shell) : SceneDrawing {
+        override fun draw(scope: DrawScope, progress: Float, origin: Offset, material: GlassToken, accent: Color) {
+            val rect = lerp(from.rect, to.rect, progress).translate(-origin)
+            val radius = lerp(from.radius, to.radius, progress).coerceAtMost(rect.minDimension / 2f)
+            val wash = when {
+                from.primary -> 1f - progress / PrimaryWashEnd
+                to.primary -> 1f - (1f - progress) / PrimaryWashEnd
+                else -> 0f
+            }.coerceIn(0f, 1f) * PrimaryWashAlpha
+            with(scope) {
+                inset(rect.left, rect.top, size.width - rect.right, size.height - rect.bottom) {
+                    drawRoundRect(material.solidFill, cornerRadius = CornerRadius(radius))
+                    if (wash > 0f) drawRoundRect(accent.copy(alpha = wash), cornerRadius = CornerRadius(radius))
+                    val rim = material.rimWidth.toPx()
+                    if (size.minDimension > rim) {
+                        inset(rim / 2f) {
+                            drawRoundRect(
+                                glassRimBrush(material),
+                                cornerRadius = CornerRadius((radius - rim / 2f).coerceAtLeast(0f)),
+                                style = Stroke(rim),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun sceneDrawing(from: SceneAnchor, to: SceneAnchor, visibleHeight: Float): SceneDrawing? = when {
+    from is SceneAnchor.Title && to is SceneAnchor.Title &&
+        from.layout.layoutInput.text == to.layout.layoutInput.text -> SceneDrawing.Title(from, to)
+    from is SceneAnchor.Shell && to is SceneAnchor.Shell &&
+        sizeRatio(from.rect.width, to.rect.width) <= ShellWidthLimit &&
+        sizeRatio(from.rect.height, to.rect.height) <= ShellHeightLimit &&
+        (from.rect.center - to.rect.center).getDistance() <= visibleHeight * ShellTravelLimit ->
+        SceneDrawing.Shell(from, to)
+    else -> null
+}
+
+private fun sizeRatio(a: Float, b: Float): Float = maxOf(a, b) / minOf(a, b)
+
+private fun LayoutCoordinates.sceneRect(): Rect = Rect(positionInRoot(), size.toSize())
+
+private fun LayoutCoordinates.visibleSceneRect(): Rect? {
+    if (!isAttached) return null
+    val rect = sceneRect()
+    return rect.takeIf { !it.isEmpty && boundsInRoot().covers(it) }
+}
+
+private fun Rect.covers(other: Rect) =
+    other.left >= left - BoundsTolerance && other.top >= top - BoundsTolerance &&
+        other.right <= right + BoundsTolerance && other.bottom <= bottom + BoundsTolerance
+
+private fun Shape.uniformRadius(
+    size: Size,
+    direction: LayoutDirection,
+    density: Density,
+): Float? = when (val outline = createOutline(size, direction, density)) {
+    is Outline.Rectangle -> 0f
+    is Outline.Rounded -> outline.roundRect.run {
+        val corner = topLeftCornerRadius
+        corner.x.takeIf {
+            corner.x == corner.y && corner == topRightCornerRadius &&
+                corner == bottomLeftCornerRadius && corner == bottomRightCornerRadius
+        }
+    }
+    is Outline.Generic -> null
+}
+
+private const val NanosPerMillis = 1_000_000.0
+private const val BoundsTolerance = 0.5f
+private const val BodyEnterFadeEnd = 0.70f
+private const val BodyReturnStartAlpha = 0.25f
+private const val SubtitleRevealStart = 0.45f
+private const val ShellWidthLimit = 1.6f
+private const val ShellHeightLimit = 6f
+private const val ShellTravelLimit = 0.7f
+private const val PrimaryWashEnd = 0.5f
+private const val PrimaryWashAlpha = 0.18f
+private const val ShellContentStart = 0.20f

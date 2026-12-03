@@ -23,6 +23,10 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.hideFromAccessibility
 import com.sasch.cameragps.sharednew.ui.components.motion.LocalBackdropPhase
+import com.sasch.cameragps.sharednew.ui.components.motion.LocalSceneTransitionHost
+import com.sasch.cameragps.sharednew.ui.components.motion.ObserveSceneOverlay
+import com.sasch.cameragps.sharednew.ui.components.motion.SceneTransitionLayer
+import com.sasch.cameragps.sharednew.ui.components.motion.rememberSceneTransitionHost
 import com.sasch.cameragps.sharednew.ui.theme.AlphaColors
 import com.sasch.cameragps.sharednew.ui.theme.AlphaTheme
 import com.sasch.cameragps.sharednew.ui.theme.BackdropOrb
@@ -57,6 +61,9 @@ fun GlassBackground(
 ) {
     val backdrop = rememberGlassBackdrop()
     val overlayHost = remember { GlassOverlayHost() }
+    val parentScene = LocalSceneTransitionHost.current
+    val sceneHost = parentScene ?: rememberSceneTransitionHost()
+    ObserveSceneOverlay(sceneHost, overlayHost, nested = parentScene != null)
     val colors = AlphaTheme.colors
     val sharedPhase = LocalBackdropPhase.current
     val navigationInProgress = LocalGlassNavigationInProgress.current
@@ -66,6 +73,7 @@ fun GlassBackground(
     CompositionLocalProvider(
         LocalGlassBackdrop provides backdrop,
         LocalGlassOverlayHost provides overlayHost,
+        LocalSceneTransitionHost provides sceneHost,
     ) {
         Box(modifier = modifier.fillMaxSize().navigationInputGate(navigationTarget)) {
             Box(
@@ -86,6 +94,7 @@ fun GlassBackground(
                     .overlayLayerGate(overlayHost.pageFocus) { overlayHost.isCovered(null) },
                 content = content,
             )
+            if (parentScene == null) SceneTransitionLayer(sceneHost)
             // A modal layer closed: focus back to what it covered, layer by layer (anchor / saved child).
             // Keyed on the modal overlays; settles against the ones live when it runs.
             val modalEntries = overlayHost.modalEntries()
