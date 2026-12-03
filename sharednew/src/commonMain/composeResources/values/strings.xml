@@ -327,6 +327,8 @@
     <string name="whats_new_0130_island">Once a page scrolls, its title gathers into a centered glass pill while the Back and action buttons float on their own.</string>
     <string name="whats_new_0130_tools">Photo transfer and Remote shooting grow out of their button into the connection card; menus and dialogs open from the control that triggered them.</string>
     <string name="whats_new_0130_refine">Camera info and the background conditions page are more compact, and the background ribbons drift half again as fast.</string>
+    <string name="whats_new_0140_pages">Switching between the camera list, settings, logs and the background pages now slides like the rest of the app.</string>
+    <string name="whats_new_0140_remote">Remote shooting now connects Bluetooth first, as photo transfer does; while Bluetooth is down it no longer reports the phone's Wi-Fi.</string>
     <string name="whats_new_version">Version %1$s</string>
     <string name="whats_new_close">Got it</string>
     <string name="whats_new_170_wifi_remote">New experimental Wi-Fi feature for browsing and downloading photos. Currently validated only with the Sony α6700.\n\nTo open it, tap your camera in the device list, then tap “Wi-Fi photo transfer”.</string>
@@ -544,6 +546,7 @@
     <string name="m2_age_hours">%1$d h ago</string>
     <string name="m2_age_days">%1$d d ago</string>
     <string name="m2_photo_transfer">Photo transfer</string>
+    <string name="m2_tool_hint_bt_first">Bluetooth connects first, then remote shooting opens</string>
     <string name="m2_photo_transfer_hint_bt_first">Bluetooth connects first, then the transfer starts</string>
     <string name="m2_photo_transfer_bt_failed">Bluetooth could not connect</string>
     <string name="m2_photo_transfer_connect_first">Tap Connect first to turn this camera on</string>

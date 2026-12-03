@@ -14,6 +14,7 @@ import androidx.annotation.RequiresPermission
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
@@ -94,6 +95,9 @@ fun DeviceDetailScreen(
     val photoHandoffKey = "$cameraKey/tool/photo"
     val remoteHandoffKey = "$cameraKey/tool/remote"
     var snapToolEntry by remember(cameraKey) { mutableStateOf(false) }
+    // Tapping Remote shooting while Bluetooth is down requests the link and opens the tool once
+    // the camera answers, exactly like photo transfer.
+    var remoteEntryRequested by rememberSaveable(device.address, device.id) { mutableStateOf(false) }
     var snapDeviceReturn by remember(cameraKey) { mutableStateOf(false) }
     fun closeTool(key: String, close: () -> Unit) {
         snapDeviceReturn = sceneHost?.active?.value?.key == key ||
@@ -109,6 +113,25 @@ fun DeviceDetailScreen(
     val listedName = remember(device.address, device.id) { initialName ?: device.name }
     val resolvedName = viewModel.uiState.collectAsState().value.deviceName.ifEmpty { listedName }
     val settled = rememberHostedPageSettled()
+    // Remote shooting needs the camera's Bluetooth link first: without it the Wi-Fi report would
+    // be about the phone, not about why the camera cannot be reached.
+    val session by remember(device.address, viewModel) { viewModel.observeSession(device.address) }
+        .collectAsState(viewModel.sessions.value[device.address.uppercase()])
+    val bluetoothReady = deviceConnectionStatus(session) == DeviceConnectionStatus.Connected
+    val openRemoteEntry: () -> Unit = {
+        snapToolEntry = sceneHost?.pending?.value?.key == remoteHandoffKey &&
+            !context.hasAutomaticWifiEntryPermissions()
+        if (snapToolEntry) sceneHost?.cancel()
+        viewModel.abandonPhotoTransfer()
+        timber.log.Timber.i("Wi-Fi entry purpose=RemoteControl routeOpen=true")
+        remoteRoute = RemoteRoute.Wifi.name
+    }
+    LaunchedEffect(bluetoothReady, remoteEntryRequested) {
+        if (bluetoothReady && remoteEntryRequested) {
+            remoteEntryRequested = false
+            openRemoteEntry()
+        }
+    }
     // Keep the footer's viewport across a tool visit so a return can find the same visible button.
     val scroll = rememberScrollState()
     if (photoTransferOpen) {
@@ -124,14 +147,11 @@ fun DeviceDetailScreen(
     when (remoteRouteOf(remoteRoute)) {
         RemoteRoute.None -> Unit
         RemoteRoute.Chooser -> {
-            val session by remember(device.address, viewModel) {
-                viewModel.observeSession(device.address)
-            }.collectAsState(viewModel.sessions.value[device.address.uppercase()])
             HostedPageEnter(
                 settled, Modifier.fillMaxSize(), shiftY = MotionTokens.PanelShift,
             ) {
                 RemoteControlChooserScreen(
-                    bluetoothReady = deviceConnectionStatus(session) == DeviceConnectionStatus.Connected,
+                    bluetoothReady = bluetoothReady,
                     onBle = { remoteRoute = RemoteRoute.Ble.name },
                     onWifi = { remoteRoute = RemoteRoute.Wifi.name },
                     onBack = { remoteRoute = RemoteRoute.None.name },
@@ -208,12 +228,16 @@ fun DeviceDetailScreen(
                     onPhotoTransferOpenChange(true)
                 },
                 onRemoteControl = {
-                    snapToolEntry = sceneHost?.pending?.value?.key == remoteHandoffKey &&
-                        !context.hasAutomaticWifiEntryPermissions()
-                    if (snapToolEntry) sceneHost?.cancel()
-                    viewModel.abandonPhotoTransfer()
-                    timber.log.Timber.i("Wi-Fi entry purpose=RemoteControl routeOpen=true")
-                    remoteRoute = RemoteRoute.Wifi.name
+                    // Bluetooth first, exactly like photo transfer: no Wi-Fi report about the
+                    // phone while the camera itself is not reachable over Bluetooth.
+                    if (!bluetoothReady) {
+                        remoteEntryRequested = true
+                        if (sceneHost?.pending?.value?.key == remoteHandoffKey) sceneHost?.cancel()
+                        if (onConnectRequested != null) onConnectRequested(device.address)
+                        else viewModel.connect(device.address, device.id)
+                    } else {
+                        openRemoteEntry()
+                    }
                 },
                 gpsRecoveryBaseline = gpsRecoveryBaseline,
                 onGpsRecoveryResolved = { gpsRecoveryBaseline = null },

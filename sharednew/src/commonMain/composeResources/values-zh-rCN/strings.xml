@@ -298,6 +298,8 @@
     <string name="whats_new_0130_island">页面向下滚动后，标题收拢成居中的玻璃胶囊，返回与操作按钮各自悬浮。</string>
     <string name="whats_new_0130_tools">点「照片传输」或「遥控拍摄」时，按钮会展开成连接进度卡；菜单与对话框从触发它们的位置出现。</string>
     <string name="whats_new_0130_refine">相机信息与「后台与运行条件」页更精简；背景彩带流速提高一半。</string>
+    <string name="whats_new_0140_pages">相机清单、设置、日志与后台页面之间的切换也有了同样的滑入动画。</string>
+    <string name="whats_new_0140_remote">遥控拍摄会先像照片传输一样连接蓝牙；蓝牙未连接时给出提示，不再先报手机 Wi-Fi。</string>
     <string name="whats_new_170_wifi_remote">新增实验性 Wi-Fi 照片功能，支持浏览和下载图像。目前仅在索尼 α6700 上验证过。\n\n打开方式：在设备列表中点击你的相机，然后点击“Wi-Fi 照片传输”。</string>
     <string name="whats_new_162_time">在相机的详细信息中查看并切换自动时间校正。该设置决定相机是否使用手机调整其日期和时间。</string>
     <string name="whats_new_162_notifications">位置传输通知现已能更稳定地更新。</string>
@@ -512,6 +514,7 @@
     <string name="m2_age_hours">%1$d 小时前</string>
     <string name="m2_age_days">%1$d 天前</string>
     <string name="m2_photo_transfer">照片传输</string>
+    <string name="m2_tool_hint_bt_first">将先连接蓝牙，再打开遥控</string>
     <string name="m2_photo_transfer_hint_bt_first">将先连接蓝牙，再开始传输</string>
     <string name="m2_photo_transfer_bt_failed">蓝牙未能连接</string>
     <string name="m2_photo_transfer_connect_first">请先点「连接」开启这台相机</string>

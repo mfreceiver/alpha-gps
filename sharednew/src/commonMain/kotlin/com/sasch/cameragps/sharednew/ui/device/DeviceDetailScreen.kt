@@ -51,6 +51,7 @@ import cameragps.sharednew.generated.resources.m2_age_hours
 import cameragps.sharednew.generated.resources.m2_age_just_now
 import cameragps.sharednew.generated.resources.m2_age_minutes
 import cameragps.sharednew.generated.resources.m2_bt_disconnecting
+import cameragps.sharednew.generated.resources.m2_tool_hint_bt_first
 import cameragps.sharednew.generated.resources.m2_error_24px
 import cameragps.sharednew.generated.resources.m2_photo_library_24px
 import cameragps.sharednew.generated.resources.m2_photo_transfer
@@ -272,19 +273,39 @@ internal fun DeviceTaskEntries(
             }
         }
         if (onRemoteControl != null) {
-            CapsuleButton(
-                text = stringResource(Res.string.remote_entry),
-                onClick = {
-                    if (remoteHandoffKey != null) sceneHost?.captureShell(remoteHandoffKey)
-                    onRemoteControl()
-                },
-                role = CapsuleRole.Secondary,
-                size = if (remoteHandoffKey == null) CapsuleSize.Medium else CapsuleSize.Large,
-                icon = painterResource(Res.drawable.camera_24px),
-                enabled = !disconnecting,
-                maxLines = 2,
-                modifier = Modifier.fillMaxWidth().deviceToolShell(remoteHandoffKey, toolbarBottom),
-            )
+            val remoteHint = when {
+                disconnecting -> Res.string.m2_bt_disconnecting
+                bluetoothReady -> null
+                else -> Res.string.m2_tool_hint_bt_first
+            }
+            Column(
+                Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                if (remoteHint != null) {
+                    Text(
+                        stringResource(remoteHint),
+                        style = AlphaType.Caption,
+                        color = AlphaTheme.colors.textSecondary,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.motionReplacement(remoteHint),
+                    )
+                }
+                CapsuleButton(
+                    text = stringResource(Res.string.remote_entry),
+                    onClick = {
+                        if (remoteHandoffKey != null) sceneHost?.captureShell(remoteHandoffKey)
+                        onRemoteControl()
+                    },
+                    role = CapsuleRole.Secondary,
+                    size = if (remoteHandoffKey == null) CapsuleSize.Medium else CapsuleSize.Large,
+                    icon = painterResource(Res.drawable.camera_24px),
+                    enabled = !disconnecting,
+                    maxLines = 2,
+                    modifier = Modifier.fillMaxWidth().deviceToolShell(remoteHandoffKey, toolbarBottom),
+                )
+            }
         }
     }
 }
