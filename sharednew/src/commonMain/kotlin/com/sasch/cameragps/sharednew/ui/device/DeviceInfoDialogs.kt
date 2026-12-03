@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -64,7 +65,6 @@ import cameragps.sharednew.generated.resources.m2_disconnect_bt_message
 import cameragps.sharednew.generated.resources.m2_disconnect_bt_title
 import cameragps.sharednew.generated.resources.m2_edit_24px
 import cameragps.sharednew.generated.resources.m2_info_bluetooth
-import cameragps.sharednew.generated.resources.m2_info_keep_active_hint
 import cameragps.sharednew.generated.resources.m2_info_location
 import cameragps.sharednew.generated.resources.m2_info_location_active
 import cameragps.sharednew.generated.resources.m2_info_location_idle
@@ -388,45 +388,37 @@ internal fun DeviceInfoDialog(
             }
 
             GlassInsetBlock(modifier = Modifier.fillMaxWidth()) {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    // The whole row is the toggle (one target, one announcement); the switch only draws.
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = AlphaDimens.minTouchTarget)
-                            .toggleable(
-                                value = keepActive,
-                                role = Role.Switch,
-                                onValueChange = onKeepActiveChange,
-                            ),
-                    ) {
-                        Text(
-                            stringResource(Res.string.device_info_keep_active),
-                            style = AlphaType.Label,
-                            color = colors.textPrimary,
-                            modifier = Modifier.weight(1f).padding(end = 12.dp),
+                // One row (v0.15.0): the whole row is the toggle (one target, one announcement) and the
+                // switch only draws. The explainer is a button right after the label; it consumes its
+                // own tap, which therefore never flips the switch.
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = AlphaDimens.minTouchTarget)
+                        .toggleable(
+                            value = keepActive,
+                            role = Role.Switch,
+                            onValueChange = onKeepActiveChange,
+                        ),
+                ) {
+                    Text(
+                        stringResource(Res.string.device_info_keep_active),
+                        style = AlphaType.Label,
+                        color = colors.textPrimary,
+                    )
+                    if (onOpenBackgroundConditions != null) {
+                        GlassIconButton(
+                            icon = painterResource(Res.drawable.info_24px),
+                            contentDescription = stringResource(Res.string.bg_conditions_title),
+                            onClick = onOpenBackgroundConditions,
+                            modifier = Modifier.padding(start = 4.dp),
+                            emphasis = IconEmphasis.Subtle,
+                            touchTarget = AlphaDimens.minDenseTouchTarget,
                         )
-                        GlassSwitch(checked = keepActive, onCheckedChange = null)
                     }
-                    // The one-line hint, with the explainer behind an info button of its own (so the
-                    // tap never flips the switch).
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                        Text(
-                            stringResource(Res.string.m2_info_keep_active_hint),
-                            style = AlphaType.Caption,
-                            color = colors.textSecondary,
-                            modifier = Modifier.weight(1f),
-                        )
-                        if (onOpenBackgroundConditions != null) {
-                            GlassIconButton(
-                                icon = painterResource(Res.drawable.info_24px),
-                                contentDescription = stringResource(Res.string.bg_conditions_title),
-                                onClick = onOpenBackgroundConditions,
-                                emphasis = IconEmphasis.Subtle,
-                            )
-                        }
-                    }
+                    Spacer(Modifier.weight(1f))
+                    GlassSwitch(checked = keepActive, onCheckedChange = null)
                 }
             }
 

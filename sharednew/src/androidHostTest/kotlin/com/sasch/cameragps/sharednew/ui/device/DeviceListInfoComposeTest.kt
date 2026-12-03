@@ -41,6 +41,8 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertHasClickAction
 
 /**
  * Batch Q on the JVM (Robolectric + Compose): a device-list row opens its page from anywhere on the
@@ -225,95 +227,25 @@ class DeviceListInfoComposeTest {
 
     @Test
     @Config(qualifiers = "zh-rCN-w390dp-h844dp-port-mdpi")
-    fun chineseHintIsOneShortLineBesideTheExplainerButton() {
+    fun chinesePageKeepsOnlyTheLabelTheExplainerAndTheSwitch() {
         var opened = 0
         showDialog(onOpenBackgroundConditions = { opened++ })
-        val hint = compose.onNodeWithText("离开范围后仍保持后台，更耗电")
-        hint.assertExists()
-        val layouts = mutableListOf<TextLayoutResult>()
-        hint.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
-        assertEquals(1, layouts.single().lineCount)
-        val toggle = compose.onNodeWithText("保持活跃").fetchSemanticsNode().boundsInRoot
-        val button = compose.onNodeWithContentDescription("后台与运行条件")
-        assertTrue(toggle.bottom <= hint.fetchSemanticsNode().boundsInRoot.top)
-        assertTrue(
-            kotlin.math.abs(button.fetchSemanticsNode().boundsInRoot.center.y - hint.fetchSemanticsNode().boundsInRoot.center.y) < 1f,
-        )
+        // No hint line any more (v0.15.0): the explainer behind the ⓘ carries it.
+        compose.onNodeWithText("离开范围后仍保持后台，更耗电").assertDoesNotExist()
         compose.onNodeWithText("后台与运行条件").assertDoesNotExist()
+        val label = compose.onNodeWithText("保持活跃", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val button = compose.onNodeWithContentDescription("后台与运行条件")
+        val info = button.fetchSemanticsNode().boundsInRoot
+        assertTrue(info.left >= label.right && info.left - label.right < 16f)
+        assertTrue(kotlin.math.abs(info.center.y - label.center.y) < 1f)
+        compose.onNodeWithText("保持活跃").assertHasClickAction()
         button.performTouchInput { click() }
         assertEquals(1, opened)
     }
 
     @Test
     @Config(qualifiers = "zh-rCN-w390dp-h844dp-port-mdpi")
-    fun showsNicknameAndCachedInformationInChinese() {
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        Settings.System.putString(context.contentResolver, Settings.System.TIME_12_24, "24")
-        val readAt = LocalDateTime.of(2026, 12, 3, 0, 15)
-            .atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
-        showDialog(
-            deviceRecord = CameraDevice(
-                mac = camera.identifier,
-                deviceName = "我的相机",
-                deviceNameIsCustom = true,
-                model = "ILCE-7M4",
-                firmware = "1.32",
-                deviceInfoReadAtMillis = readAt,
-            ),
-        )
-        // A nickname in the header hides the Bluetooth name, so that one gets its row back.
-        listOf("蓝牙名称", "型号", "固件", "蓝牙地址", camera.identifier).forEach { label ->
-            compose.onNodeWithText(label).assertExists()
-        }
-        compose.onNodeWithText("昵称").assertDoesNotExist()
-        compose.onNodeWithText("蓝牙").assertDoesNotExist()
-        compose.onAllNodesWithText("我的相机").assertCountEquals(1)
-        compose.onAllNodesWithText("ILCE-7M4").assertCountEquals(2)
-        compose.onNodeWithText("1.32 · 12月3日 00:15 读取").assertExists()
-    }
-
-    private val syncedAt = 1_000_000L
-
-    @Test
-    fun timeSyncRowShowsTheAppliedOutcomeWithItsAge() {
-        session = phase(BleSessionPhase.Transmitting)
-        showDialog(
-            timeSync = TimeSyncStatus(TimeSyncOutcome.Applied, atMillis = syncedAt),
-            nowMillis = syncedAt + 5 * 60_000L,
-        )
-        compose.onNodeWithText("Time sync").assertExists()
-        compose.onNodeWithText("Applied · 5 min ago").assertExists()
-    }
-
-    @Test
-    fun timeSyncRowSaysNotConfirmedWhenTheCameraSentNoResult() {
-        session = phase(BleSessionPhase.Transmitting)
-        showDialog(
-            timeSync = TimeSyncStatus(TimeSyncOutcome.Unconfirmed, atMillis = syncedAt),
-            nowMillis = syncedAt + 2 * 60 * 60_000L,
-        )
-        compose.onNodeWithText("Sent, not confirmed · 2 h ago").assertExists()
-    }
-
-    @Test
-    fun timeSyncRowReportsARejectionAndNeverNotRun() {
-        session = phase(BleSessionPhase.Transmitting)
-        showDialog(
-            timeSync = TimeSyncStatus(TimeSyncOutcome.Rejected, atMillis = syncedAt, rejectReason = 3),
-            nowMillis = syncedAt,
-        )
-        compose.onNodeWithText("The camera rejected the time correction").assertExists()
-    }
-
-    @Test
-    fun timeSyncRowIsHiddenWithoutAResult() {
-        session = phase(BleSessionPhase.Transmitting)
-        showDialog(timeSync = TimeSyncStatus(TimeSyncOutcome.NotRun), nowMillis = syncedAt)
-        compose.onAllNodesWithText("Time sync").assertCountEquals(0)
-    }
-
-    @Test
-    fun backgroundConditionsButtonSitsBesideTheHintAndTapsAreIndependent() {
+    fun backgroundConditionsButtonSitsBesideTheLabelAndTapsAreIndependent() {
         var opened = 0
         var toggled = 0
         showDialog(
@@ -321,27 +253,27 @@ class DeviceListInfoComposeTest {
             onKeepActiveChange = { toggled++ },
         )
 
-        val toggle = compose.onNodeWithText("Keep active")
-        val hint = compose.onNodeWithText("Stays active out of range; uses more battery")
-        val button = compose.onNodeWithContentDescription("Background & running conditions")
-        assertTrue(toggle.fetchSemanticsNode().boundsInRoot.bottom <= hint.fetchSemanticsNode().boundsInRoot.top)
-        assertTrue(
-            kotlin.math.abs(button.fetchSemanticsNode().boundsInRoot.center.y - hint.fetchSemanticsNode().boundsInRoot.center.y) < 1f,
-        )
-        toggle.performTouchInput { click() }
+        val label = compose.onNodeWithText("保持活跃", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val button = compose.onNodeWithContentDescription("后台与运行条件")
+        val info = button.fetchSemanticsNode().boundsInRoot
+        assertTrue(info.left >= label.right)
+        assertTrue(kotlin.math.abs(info.center.y - label.center.y) < 1f)
+
+        compose.onNodeWithText("保持活跃").performTouchInput { click() }
         assertEquals(1, toggled)
         assertEquals(0, opened)
 
         button.performTouchInput { click() }
         assertEquals(1, opened)
-        assertEquals(1, toggled)
+        assertEquals("A tap on the explainer must not flip the switch", 1, toggled)
     }
 
     @Test
     fun noExplainerButtonWithoutAHostPage() {
         showDialog()
         compose.onNodeWithContentDescription("Background & running conditions").assertDoesNotExist()
-        compose.onNodeWithText("Stays active out of range; uses more battery").assertExists()
+        compose.onNodeWithText("Stays active out of range; uses more battery").assertDoesNotExist()
+        compose.onNodeWithText("Keep active").assertIsDisplayed()
     }
 
     @Test

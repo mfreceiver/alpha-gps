@@ -552,7 +552,6 @@
     <string name="m2_info_location_idle">Not writing</string>
     <string name="m2_info_rename">Rename camera</string>
     <string name="m2_info_remove">Remove camera</string>
-    <string name="m2_info_keep_active_hint">Stays active out of range; uses more battery</string>
     <string name="m2_rename_title">Rename camera</string>
     <string name="m2_list_section_paired">Paired</string>
     <string name="m2_list_connected_syncing">Connected · syncing location</string>

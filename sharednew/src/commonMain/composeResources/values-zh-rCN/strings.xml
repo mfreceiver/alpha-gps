@@ -520,7 +520,6 @@
     <string name="m2_info_location_idle">未写入</string>
     <string name="m2_info_rename">重命名相机</string>
     <string name="m2_info_remove">移除相机</string>
-    <string name="m2_info_keep_active_hint">离开范围后仍保持后台，更耗电</string>
     <string name="m2_rename_title">重命名相机</string>
     <string name="m2_list_section_paired">已配对</string>
     <string name="m2_list_connected_syncing">已连接 · 位置同步中</string>
