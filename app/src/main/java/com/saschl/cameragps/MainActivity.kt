@@ -316,7 +316,12 @@ class MainActivity : AppCompatActivity() {
         }
 
         CompositionLocalProvider(
-            LocalOpenBackgroundConditions provides { backStack.add(AppDestination.BackgroundConditions) },
+            // A double tap on a row must not stack the same page twice.
+            LocalOpenBackgroundConditions provides {
+                if (backStack.last() != AppDestination.BackgroundConditions) {
+                    backStack.add(AppDestination.BackgroundConditions)
+                }
+            },
         ) {
             RootNavigationBackHandler(backStack) { popBackStackIfPossible() }
             AlphaNavDisplay(
@@ -354,7 +359,9 @@ class MainActivity : AppCompatActivity() {
                                     }
                                 },
                                 onLogsClick = {
-                                    backStack.add(AppDestination.Logs)
+                                    if (backStack.last() != AppDestination.Logs) {
+                                        backStack.add(AppDestination.Logs)
+                                    }
                                 }
                             )
                         }
@@ -404,10 +411,13 @@ class MainActivity : AppCompatActivity() {
                                     photoTransferAddress = address,
                                     onPhotoTransferRoute = route,
                                     onSettingsClick = {
-                                        backStack.add(AppDestination.Settings)
+                                        if (backStack.last() != AppDestination.Settings) {
+                                            backStack.add(AppDestination.Settings)
+                                        }
                                     },
                                     onTroubleshootingClick = { topic ->
-                                        backStack.add(AppDestination.Troubleshooting(topic))
+                                        val target = AppDestination.Troubleshooting(topic)
+                                        if (backStack.last() != target) backStack.add(target)
                                     }
                                 )
                             }

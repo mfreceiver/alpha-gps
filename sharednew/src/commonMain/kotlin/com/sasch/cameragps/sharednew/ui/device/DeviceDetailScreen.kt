@@ -222,6 +222,7 @@ fun DeviceDetailContent(
                     photoTransfer = photoTransfer,
                     bluetoothReady = status == DeviceConnectionStatus.Connected,
                     disconnecting = connection.pending == PendingConnection.Disconnecting,
+                    remoteConnecting = connection.pending == PendingConnection.Connecting,
                     photoRole = presentation.photoRole,
                     onPhotoTransfer = onWifiRemote?.let {
                         {
@@ -248,6 +249,7 @@ internal fun DeviceTaskEntries(
     photoRole: CapsuleRole,
     onPhotoTransfer: (() -> Unit)?,
     onRemoteControl: (() -> Unit)?,
+    remoteConnecting: Boolean = false,
     photoHandoffKey: Any? = null,
     remoteHandoffKey: Any? = null,
     toolbarBottom: () -> Float = { 0f },
@@ -289,7 +291,12 @@ internal fun DeviceTaskEntries(
                         style = AlphaType.Caption,
                         color = AlphaTheme.colors.textSecondary,
                         textAlign = TextAlign.Center,
-                        modifier = Modifier.motionReplacement(remoteHint),
+                        // The disconnect is announced by the result card; the other hints are not.
+                        modifier = if (disconnecting) {
+                            Modifier.clearAndSetSemantics {}
+                        } else {
+                            Modifier.motionReplacement(remoteHint)
+                        },
                     )
                 }
                 CapsuleButton(
@@ -303,6 +310,8 @@ internal fun DeviceTaskEntries(
                     icon = painterResource(Res.drawable.camera_24px),
                     enabled = !disconnecting,
                     maxLines = 2,
+                    // The link this entry asked for is still coming up: no second request.
+                    loading = remoteConnecting && !bluetoothReady,
                     modifier = Modifier.fillMaxWidth().deviceToolShell(remoteHandoffKey, toolbarBottom),
                 )
             }

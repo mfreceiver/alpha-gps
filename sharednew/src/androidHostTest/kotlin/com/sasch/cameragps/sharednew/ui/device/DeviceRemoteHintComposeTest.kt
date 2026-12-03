@@ -37,6 +37,7 @@ class DeviceRemoteHintComposeTest {
 
     private var bluetoothReady by mutableStateOf(false)
     private var disconnecting by mutableStateOf(false)
+    private var remoteConnecting by mutableStateOf(false)
     private var remoteClicks = 0
 
     private fun show() {
@@ -48,6 +49,7 @@ class DeviceRemoteHintComposeTest {
                             photoTransfer = PhotoTransferEntry.Idle,
                             bluetoothReady = bluetoothReady,
                             disconnecting = disconnecting,
+                            remoteConnecting = remoteConnecting,
                             photoRole = CapsuleRole.Secondary,
                             onPhotoTransfer = null,
                             onRemoteControl = { remoteClicks++ },
@@ -79,8 +81,17 @@ class DeviceRemoteHintComposeTest {
         show()
         compose.runOnIdle { disconnecting = true }
         compose.onNodeWithText("Remote shooting").assertIsNotEnabled()
-        compose.onNodeWithText("Disconnecting Bluetooth…").assertExists()
+        // The result card announces the disconnect; the hint stays visual only.
+        compose.onNodeWithText("Disconnecting Bluetooth…").assertDoesNotExist()
         compose.onNodeWithText("Bluetooth connects first, then remote shooting opens").assertDoesNotExist()
+    }
+
+    @Test
+    fun whileTheLinkItAskedForIsConnectingTheEntryKeepsItsHintAndTakesNoSecondTap() {
+        show()
+        compose.runOnIdle { remoteConnecting = true }
+        compose.onNodeWithText("Bluetooth connects first, then remote shooting opens").assertExists()
+        compose.onNodeWithText("Remote shooting").assertIsNotEnabled()
     }
 
     @Test

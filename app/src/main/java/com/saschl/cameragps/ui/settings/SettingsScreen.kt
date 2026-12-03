@@ -106,7 +106,7 @@ fun SettingsScreen(
             SettingsDestination.BackgroundConditions -> {
                 NavEntry(SettingsDestination.BackgroundConditions) {
                     CompositionLocalProvider(LocalSettingsSectionSceneKey provides destination) {
-                        BackgroundConditionsScreen(onBackClick = { navigateBack() })
+                        BackgroundConditionsScreen(onBackClick = { navigateBack(destination) })
                     }
                 }
             }
@@ -170,7 +170,9 @@ private fun SettingsOverviewScreen(
                 SharedSettingsNavRow(
                     title = stringResource(Res.string.bg_conditions_title),
                     description = stringResource(Res.string.bg_conditions_desc),
-                    onClick = { onOpenDestination(SettingsDestination.BackgroundConditions) }
+                    onClick = { onOpenDestination(SettingsDestination.BackgroundConditions) },
+                    sceneKey = SettingsDestination.BackgroundConditions,
+                    sceneTitleMinTop = sceneTitleMinTop,
                 )
                 AutoStartAfterRebootRow()
             }
