@@ -772,8 +772,9 @@ private fun WideViewer(
 
 /**
  * The viewer's top bar: back, the title with the capture time under it, the RAW preview tag, the
- * selection count and the position. In portrait (v0.15.0) the grid tile's format badge follows
- * the title as a tag; the wide layouts show the capture's files in the info strip over the photo.
+ * selection count and the position. The grid tile's format badge follows the title as a tag in
+ * every layout (v0.15.0); the wide layouts also list the capture's files in the info strip over
+ * the photo.
  */
 @Composable
 private fun ViewerTopBar(
