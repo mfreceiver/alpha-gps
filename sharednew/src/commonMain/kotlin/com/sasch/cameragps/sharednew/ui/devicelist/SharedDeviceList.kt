@@ -14,7 +14,9 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -100,6 +102,7 @@ fun SharedDeviceList(
     onConnect: (BluetoothDeviceInfo) -> Unit,
     onOpenInfo: (BluetoothDeviceInfo) -> Unit,
     onOpenDetails: (BluetoothDeviceInfo) -> Unit,
+    listState: LazyListState = rememberLazyListState(),
     onOpenTroubleshooting: () -> Unit,
 ) {
     var deviceToPair by remember { mutableStateOf<BluetoothDeviceInfo?>(null) }
@@ -127,6 +130,7 @@ fun SharedDeviceList(
     // scroll indicator is drawn inside the margin.
     ScrollbarLazyColumn(
         modifier = Modifier.fillMaxSize(),
+        state = listState,
         verticalArrangement = Arrangement.spacedBy(10.dp),
         contentPadding = withScreenMargin(contentPadding, LocalLayoutDirection.current),
         scrollbarGutter = 0.dp,

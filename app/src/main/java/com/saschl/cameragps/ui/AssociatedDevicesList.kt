@@ -2,6 +2,8 @@ package com.saschl.cameragps.ui
 
 import android.companion.CompanionDeviceManager
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -53,6 +55,7 @@ fun AssociatedDevicesList(
     infoAddress: String? = null,
     onInfoAddressChange: (String?) -> Unit = {},
     onConnectRequested: ((address: String) -> Unit)? = null,
+    listState: LazyListState = rememberLazyListState(),
 ) {
     val context = LocalContext.current
     val viewModel: DeviceListViewModel = viewModel {
@@ -93,6 +96,7 @@ fun AssociatedDevicesList(
             SharedDeviceList(
                 devices = devices,
                 items = items,
+                listState = listState,
                 // Read on every recomposition so a toggle in settings applies on return
                 hapticsEnabled = PreferencesManager.isHapticsEnabled(context),
                 onConnect = { }, // tap-to-pair path: Android never lists unsaved devices

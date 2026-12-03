@@ -1,62 +1,115 @@
 package com.sasch.cameragps.sharednew.ui.components.glass
 
-import androidx.compose.animation.core.Animatable
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.ScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Placeable
+import androidx.compose.ui.layout.SubcomposeLayout
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.traversalIndex
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.util.lerp
+import com.sasch.cameragps.sharednew.ui.components.motion.LocalBackdropClock
 import com.sasch.cameragps.sharednew.ui.components.motion.LocalMotionPolicy
 import com.sasch.cameragps.sharednew.ui.components.motion.motionReplacement
+import com.sasch.cameragps.sharednew.ui.components.motion.rememberMotionFloat
+import com.sasch.cameragps.sharednew.ui.theme.AlphaShapes
 import com.sasch.cameragps.sharednew.ui.theme.AlphaTheme
 import com.sasch.cameragps.sharednew.ui.theme.AlphaType
 import com.sasch.cameragps.sharednew.ui.theme.GlassLevel
-import com.sasch.cameragps.sharednew.ui.theme.MotionTokens
 import com.sasch.cameragps.sharednew.ui.theme.MotionTokens.Pace
 import com.sasch.cameragps.sharednew.ui.theme.glassBlurActive
 
-/** Pure: whether content has scrolled under the top bar (any offset from the very top). */
+/** Pure legacy test for any offset from the top. */
 fun topBarScrolled(firstVisibleItemIndex: Int, firstVisibleItemScrollOffset: Int): Boolean =
     firstVisibleItemIndex > 0 || firstVisibleItemScrollOffset > 0
 
-/** [topBarScrolled] for a lazy list. */
+/** Whether the lazy list has crossed the top bar's collapse threshold. */
 val LazyListState.isScrolledUnderTopBar: Boolean
-    get() = topBarScrolled(firstVisibleItemIndex, firstVisibleItemScrollOffset)
+    @Composable get() = rememberTopBarCollapsed(this).value
 
-/** [topBarScrolled] for a plain scroll container. */
-val ScrollState.isScrolledUnderTopBar: Boolean get() = value > 0
+/** Whether the scroll container has crossed the top bar's collapse threshold. */
+val ScrollState.isScrolledUnderTopBar: Boolean
+    @Composable get() = rememberTopBarCollapsed(this).value
+
+@Composable
+fun rememberTopBarCollapsed(listState: LazyListState): State<Boolean> =
+    rememberTopBarCollapsed(listState, { listState.firstVisibleItemIndex }, { listState.firstVisibleItemScrollOffset })
+
+@Composable
+fun rememberTopBarCollapsed(scrollState: ScrollState): State<Boolean> =
+    rememberTopBarCollapsed(scrollState, { 0 }, { scrollState.value })
+
+@Composable
+private fun rememberTopBarCollapsed(
+    source: Any,
+    index: () -> Int,
+    offset: () -> Int,
+): State<Boolean> {
+    val density = LocalDensity.current
+    val expandAt = with(density) { 4.dp.toPx() }
+    val collapseAt = with(density) { 16.dp.toPx() }
+    val previous = remember(source, density) { mutableStateOf(false) }
+    val state = remember(source, density) {
+        derivedStateOf(structuralEqualityPolicy()) {
+            when {
+                index() > 0 || offset() >= collapseAt -> true
+                offset() <= expandAt -> false
+                else -> previous.value
+            }
+        }
+    }
+    // Latch the last presented state so travel inside the dead zone emits no new target.
+    val collapsed = state.value
+    SideEffect { previous.value = collapsed }
+    return state
+}
 
 private val LocalTopBarBackdrop = staticCompositionLocalOf<GlassBackdrop?> { null }
 
@@ -89,14 +142,29 @@ fun GlassScrollingScaffold(
     }
 }
 
-private val TopBarShape = RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp)
+private val BarHeight = 64.dp
+private val HitSize = 48.dp
+private val ButtonSize = 44.dp
+private val ButtonInset = 12.dp
+private val IslandInset = 8.dp
+private val IslandMinWidth = 80.dp
+private val IslandMaxWidth = 320.dp
+private val IslandMinHeight = 40.dp
+private val TitlePadding = 18.dp
+private val ExpandedButtonInset = 4.dp
+private val ScrollEdgeHeight = 28.dp
+private const val ScrollEdgeAlpha = 0.82f
+private const val IslandAppearanceStart = 0.25f
+private const val IslandInitialScale = 0.94f
+private const val ButtonAppearanceStart = 0.15f
+private const val ButtonInitialScale = 0.92f
 
 /**
- * Top bar (N5): left-aligned Title (+ optional Caption [subtitle]), [navigationIcon] / [actions]
- * slots for [GlassIconButton]s, ≥ 64 dp. Transparent over the backdrop at rest; when [scrolled]
- * (content passes under it — use [isScrolledUnderTopBar]) a G2 floating glass layer fades in
- * behind it. Pads the status bar itself ([windowInsets]); the title is a heading for TalkBack.
- * Replaces Material `TopAppBar` / `CenterAlignedTopAppBar`.
+ * A transparent large title at rest, and a floating title island with separate button groups
+ * when collapsed. Pass [collapsedState] from [rememberTopBarCollapsed] for scroll motion, or
+ * [scrolled] to select a resting layout. Both layouts share the same reserved height.
+ *
+ * Set [scrollEdge] to false when the scroll source stays entirely below the toolbar.
  */
 @Composable
 fun GlassTopBar(
@@ -106,74 +174,258 @@ fun GlassTopBar(
     navigationIcon: (@Composable () -> Unit)? = null,
     actions: @Composable RowScope.() -> Unit = {},
     scrolled: Boolean = false,
-    windowInsets: WindowInsets = WindowInsets.statusBars,
+    windowInsets: WindowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top),
+    titleModifier: Modifier = Modifier,
+    collapsedState: State<Boolean>? = null,
+    scrollEdge: Boolean = true,
 ) {
+    val collapsed = collapsedState?.value ?: scrolled
+    val target = if (collapsed) 1f else 0f
+    val clock = LocalBackdropClock.current
+    val frameCap = remember(clock) {
+        derivedStateOf(structuralEqualityPolicy()) { clock?.playback?.value?.fpsCap ?: 20 }
+    }.value
+    val animate = collapsedState != null && frameCap > 0 && LocalMotionPolicy.current.animate
+    val backdrop = if (frameCap <= 12) null else LocalTopBarBackdrop.current ?: LocalGlassBackdrop.current
     val colors = AlphaTheme.colors
-    // Prevent taps on the title area from reaching a control that's scrolled behind the bar.
-    Box(modifier.fillMaxWidth().pointerInput(Unit) { detectTapGestures { } }) {
-        TopBarGlass(scrolled, Modifier.matchParentSize())
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .windowInsetsPadding(windowInsets)
-                .heightIn(min = 64.dp)
-                .padding(start = if (navigationIcon != null) 4.dp else 16.dp, end = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (navigationIcon != null) {
-                navigationIcon()
-                Spacer(Modifier.width(4.dp))
-            }
-            Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
-                Text(
-                    title,
-                    style = AlphaType.Title,
-                    color = colors.textPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.semantics { heading() }.motionReplacement(title),
+    val density = LocalDensity.current
+    val direction = LocalLayoutDirection.current
+
+    BoxWithConstraints(
+        modifier.fillMaxWidth().windowInsetsPadding(windowInsets)
+            .semantics { isTraversalGroup = true },
+    ) {
+        // Reset the animation when the safe width, font scale, or direction changes.
+        val (motion, subtitleMotion) = key(constraints.maxWidth, density, direction) {
+            rememberMotionFloat(target, Pace.Medium, "top bar island", animate) to
+                rememberMotionFloat(target, Pace.Short, "top bar subtitle", animate && subtitle != null)
+        }
+        val textMeasurer = rememberTextMeasurer()
+        val islandStyle = AlphaType.Label.copy(textAlign = TextAlign.Center)
+        val titleScale = with(density) { AlphaType.Label.fontSize.toPx() / AlphaType.Title.fontSize.toPx() }
+
+        SubcomposeLayout(Modifier.fillMaxWidth()) { constraints ->
+            val width = constraints.maxWidth
+            val hitSize = HitSize.roundToPx()
+            val buttonSize = ButtonSize.roundToPx()
+            val buttonInset = ButtonInset.roundToPx()
+            val hitInset = buttonInset - (hitSize - buttonSize) / 2
+            val buttonSpace = (width - hitInset * 2).coerceAtLeast(0)
+            val loose = constraints.copy(minWidth = 0, minHeight = 0)
+            val nav = subcompose(TopBarSlot.Navigation) {
+                TopBarButtons(-1f) { navigationIcon?.invoke() }
+            }.single().measure(loose.copy(maxWidth = buttonSpace))
+            val end = subcompose(TopBarSlot.Actions) {
+                TopBarButtons(1f, actions)
+            }.single().measure(loose.copy(maxWidth = buttonSpace - nav.width))
+
+            val expandedInset = ExpandedButtonInset.roundToPx()
+            val expandedStart = if (navigationIcon == null) 16.dp.roundToPx()
+                else expandedInset * 2 + nav.width
+            val expandedWidth = (width - expandedStart - expandedInset - end.width).coerceAtLeast(0)
+            val expandedTitle = textMeasurer.measure(
+                title, AlphaType.Title, overflow = TextOverflow.Ellipsis, maxLines = 1,
+                constraints = Constraints(maxWidth = expandedWidth),
+            )
+            val caption = subtitle?.let {
+                textMeasurer.measure(
+                    it, AlphaType.Caption, overflow = TextOverflow.Ellipsis, maxLines = 1,
+                    constraints = Constraints(maxWidth = expandedWidth),
                 )
-                if (subtitle != null) {
-                    Text(
-                        subtitle,
-                        style = AlphaType.Caption,
-                        color = colors.textSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.motionReplacement(subtitle),
-                    )
-                }
             }
-            actions()
+            val expandedTextHeight = expandedTitle.size.height + (caption?.size?.height ?: 0)
+            val barHeight = BarHeight.roundToPx()
+            val islandInset = IslandInset.roundToPx()
+            val expandedHeight = maxOf(barHeight, expandedTextHeight + islandInset * 2, nav.height, end.height)
+            val expandedY = (expandedHeight - expandedTextHeight) / 2
+
+            val minIsland = IslandMinWidth.roundToPx()
+            val maxIsland = IslandMaxWidth.roundToPx()
+            val titlePadding = TitlePadding.roundToPx()
+            val symmetricSpace = width - 2 * (buttonInset + maxOf(nav.width, end.width) + islandInset)
+            val betweenStart = if (nav.width == 0) islandInset else buttonInset + nav.width + islandInset
+            val betweenEnd = width - if (end.width == 0) islandInset else buttonInset + end.width + islandInset
+            val betweenSpace = betweenEnd - betweenStart
+            val centered = symmetricSpace >= minIsland
+            val oneLineSpace = (if (centered) symmetricSpace else betweenSpace).coerceAtMost(maxIsland)
+            val label = textMeasurer.measure(title, islandStyle, maxLines = 1)
+            val stacked = oneLineSpace < minIsland ||
+                (density.fontScale > 1f && label.size.width + titlePadding * 2 > oneLineSpace)
+            val islandWidth = if (stacked) {
+                (width - buttonInset * 2).coerceIn(0, maxIsland)
+            } else {
+                (label.size.width + titlePadding * 2).coerceIn(minIsland, oneLineSpace)
+            }
+            val islandStart = if (centered || stacked) (width - islandWidth) / 2
+                else betweenStart + (betweenSpace - islandWidth) / 2
+            val islandTextWidth = (islandWidth - titlePadding * 2).coerceAtLeast(0)
+            val islandTitle = textMeasurer.measure(
+                title, islandStyle, overflow = TextOverflow.Ellipsis,
+                maxLines = if (stacked) 2 else 1,
+                constraints = Constraints(maxWidth = islandTextWidth),
+            )
+            val islandHeight = maxOf(IslandMinHeight.roundToPx(), islandTitle.size.height + islandInset * 2)
+            val islandY = if (stacked) barHeight else islandInset
+            val islandTitleX = islandStart + (islandWidth - islandTitle.size.width) / 2
+            val islandTitleY = islandY + (islandHeight - islandTitle.size.height) / 2
+            val collapsedHeight = islandY + islandHeight + islandInset
+            val height = maxOf(expandedHeight, collapsedHeight).coerceIn(constraints.minHeight, constraints.maxHeight)
+            val progress = { if (stacked) target else motion.value }
+
+            val edge = if (scrollEdge) subcompose(TopBarSlot.ScrollEdge) {
+                Box(Modifier.drawWithCache {
+                    val brush = Brush.verticalGradient(
+                        0f to colors.background.copy(alpha = ScrollEdgeAlpha),
+                        1f to Color.Transparent, endY = size.height,
+                    )
+                    onDrawBehind {
+                        val opacity = progress()
+                        if (opacity > 0f) drawRect(brush, alpha = opacity)
+                    }
+                })
+            }.single().measure(Constraints.fixed(width, ScrollEdgeHeight.roundToPx())) else null
+
+            val island = subcompose(TopBarSlot.Island) {
+                TopBarGlass(backdrop, progress, IslandAppearanceStart, IslandInitialScale)
+            }.single().measure(Constraints.fixed(islandWidth, islandHeight))
+            val titleHit = subcompose(TopBarSlot.TitleHit) {
+                Box(Modifier.pointerInput(Unit) { detectTapGestures { } })
+            }.single().measure(
+                if (collapsed) Constraints.fixed(islandWidth, islandHeight)
+                else Constraints.fixed(expandedWidth, expandedHeight),
+            )
+
+            val titleLayout = if (collapsed) islandTitle else expandedTitle
+            val titleX = if (collapsed) islandTitleX else expandedStart
+            val titleY = if (collapsed) islandTitleY else expandedY
+            // The one real heading is laid out at its target immediately. While both endpoints
+            // fit, draw the larger glyphs along the measured first-baseline path in that node.
+            fun physicalX(start: Int, text: TextLayoutResult): Int =
+                if (layoutDirection == LayoutDirection.Ltr) start else width - start - text.size.width
+            val titlePlaceable = subcompose(TopBarSlot.Title) {
+                Text(
+                    text = title,
+                    style = if (collapsed) islandStyle else AlphaType.Title,
+                    color = colors.textPrimary,
+                    maxLines = if (collapsed && stacked) 2 else 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = titleModifier.semantics { heading() }.motionReplacement(title)
+                        .drawWithContent {
+                            val p = progress()
+                            if (p == target || expandedTitle.hasVisualOverflow || islandTitle.hasVisualOverflow) {
+                                drawContent()
+                            } else {
+                                val scale = lerp(1f, titleScale, p)
+                                val x = lerp(
+                                    physicalX(expandedStart, expandedTitle).toFloat(),
+                                    physicalX(islandTitleX, islandTitle).toFloat(), p,
+                                ) - physicalX(titleX, titleLayout)
+                                val baseline = lerp(
+                                    expandedY + expandedTitle.firstBaseline,
+                                    islandTitleY + islandTitle.firstBaseline, p,
+                                ) - titleY
+                                scale(scale, scale, pivot = Offset(x, baseline)) {
+                                    drawText(expandedTitle, colors.textPrimary,
+                                        topLeft = Offset(x, baseline - expandedTitle.firstBaseline))
+                                }
+                            }
+                        },
+                )
+            }.single().measure(Constraints.fixedWidth(titleLayout.size.width))
+
+            val captionPlaceable = caption?.let { captionLayout ->
+                val opacity = { if (stacked) 1f - target else 1f - subtitleMotion.value }
+                subcompose(TopBarSlot.Subtitle) {
+                    if (collapsed) {
+                        Box(Modifier.drawBehind {
+                            val alpha = opacity()
+                            if (alpha > 0f) drawText(captionLayout, colors.textSecondary, alpha = alpha)
+                        })
+                    } else {
+                        Text(
+                            text = subtitle.orEmpty(),
+                            style = AlphaType.Caption,
+                            color = colors.textSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.motionReplacement(subtitle).graphicsLayer { alpha = opacity() },
+                        )
+                    }
+                }.single().measure(Constraints.fixed(captionLayout.size.width, captionLayout.size.height))
+            }
+
+            val expandedAxis = expandedHeight / 2
+            val islandAxis = if (stacked) barHeight / 2 else islandY + islandHeight / 2
+            val navStart = if (collapsed) hitInset else expandedInset
+            val endStart = width - end.width - if (collapsed) hitInset else expandedInset
+            val buttonAxis = if (collapsed) islandAxis else expandedAxis
+
+            fun buttonGlass(slot: TopBarSlot, groupWidth: Int) = if (groupWidth > 0) {
+                val visualWidth = (groupWidth - (hitSize - buttonSize)).coerceAtLeast(0)
+                subcompose(slot) {
+                    TopBarGlass(backdrop, progress, ButtonAppearanceStart, ButtonInitialScale)
+                }.single().measure(Constraints.fixed(visualWidth, buttonSize))
+            } else null
+            val navGlass = buttonGlass(TopBarSlot.NavigationGlass, nav.width)
+            val endGlass = buttonGlass(TopBarSlot.ActionsGlass, end.width)
+
+            layout(width, height) {
+                fun placeButton(placeable: Placeable, x: Int, shift: Int, centerY: Int) {
+                    placeable.placeRelativeWithLayer(x, centerY - placeable.height / 2) {
+                        val p = progress()
+                        translationX = (p - target) * shift * if (direction == LayoutDirection.Ltr) 1 else -1
+                        translationY = (p - target) * (islandAxis - expandedAxis)
+                    }
+                }
+                edge?.placeRelative(0, 0)
+                island.placeRelative(islandStart, islandY)
+                titleHit.placeRelative(
+                    if (collapsed) islandStart else expandedStart,
+                    if (collapsed) islandY else 0,
+                )
+                titlePlaceable.placeRelative(titleX, titleY)
+                captionPlaceable?.placeRelative(expandedStart, expandedY + expandedTitle.size.height)
+                val shift = hitInset - expandedInset
+                navGlass?.let { placeButton(it, navStart + (nav.width - it.width) / 2, shift, buttonAxis) }
+                endGlass?.let { placeButton(it, endStart + (end.width - it.width) / 2, -shift, buttonAxis) }
+                placeButton(nav, navStart, shift, buttonAxis)
+                placeButton(end, endStart, -shift, buttonAxis)
+            }
         }
     }
 }
 
+private enum class TopBarSlot { Navigation, Actions, ScrollEdge, Island, TitleHit, Title, Subtitle, NavigationGlass, ActionsGlass }
+
 @Composable
-private fun TopBarGlass(scrolled: Boolean, modifier: Modifier) {
-    val glassAlpha = if (LocalMotionPolicy.current.animate) {
-        val opacity = remember { Animatable(if (scrolled) 1f else 0f) }
-        var mounted by remember { mutableStateOf(scrolled) }
-        LaunchedEffect(scrolled) {
-            if (scrolled) mounted = true
-            val spec = if (scrolled) MotionTokens.spec<Float>(Pace.Medium)
-                else MotionTokens.spec(Pace.Short, MotionTokens.Leaving)
-            val target = if (scrolled) 1f else 0f
-            if (opacity.value != target) opacity.animateTo(target, spec)
-            if (!scrolled) mounted = false
-        }
-        if (!scrolled && !mounted) return
-        opacity.asState()
-    } else {
-        if (!scrolled) return
-        null
-    }
-    val backdrop = LocalTopBarBackdrop.current ?: LocalGlassBackdrop.current
+private fun TopBarButtons(order: Float, content: @Composable RowScope.() -> Unit) {
+    Row(
+        modifier = Modifier.semantics {
+            isTraversalGroup = true
+            traversalIndex = order
+        },
+        verticalAlignment = Alignment.CenterVertically,
+        content = content,
+    )
+}
+
+@Composable
+private fun TopBarGlass(
+    backdrop: GlassBackdrop?,
+    progress: () -> Float,
+    appearanceStart: Float,
+    initialScale: Float,
+) {
     CompositionLocalProvider(LocalGlassBackdrop provides backdrop) {
         Box(
-            modifier
-                .graphicsLayer { alpha = glassAlpha?.value ?: 1f }
-                .glass(GlassLevel.Float, TopBarShape),
+            Modifier
+                .graphicsLayer {
+                    val appearance = ((progress() - appearanceStart) / (1f - appearanceStart)).coerceIn(0f, 1f)
+                    alpha = appearance
+                    scaleX = lerp(initialScale, 1f, appearance)
+                    scaleY = scaleX
+                }
+                .glass(GlassLevel.Float, AlphaShapes.capsule),
         )
     }
 }

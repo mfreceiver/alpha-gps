@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -73,6 +75,7 @@ fun DevicesScreen(
      * Connect is taken over; null keeps the direct manual connect.
      */
     onConnectRequested: ((address: String) -> Unit)? = null,
+    listState: LazyListState = rememberLazyListState(),
 ) {
     val context = LocalContext.current
 
@@ -96,6 +99,7 @@ fun DevicesScreen(
     val settled = rememberHostedPageSettled()
     SharedDevicesScreen(
         title = stringResource(Res.string.header_device_list),
+        listState = listState.takeIf { associatedDevices.isNotEmpty() },
         topBarActions = {
             // Help and the activity log are reached from Settings; only the settings icon stays here.
             GlassIconButton(
@@ -147,6 +151,7 @@ fun DevicesScreen(
             AssociatedDevicesList(
                 associatedDevices = associatedDevices,
                 deviceManager = deviceManager,
+                listState = listState,
                 onConnect = onConnect,
                 onDisassociate = onDisassociate,
                 onOpenTroubleshooting = { onTroubleshootingClick(null) },

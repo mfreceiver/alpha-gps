@@ -1,6 +1,9 @@
 package com.sasch.cameragps.sharednew.ui.device
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.Modifier
 import cameragps.sharednew.generated.resources.Res
 import cameragps.sharednew.generated.resources.arrow_back_24px
 import cameragps.sharednew.generated.resources.back
@@ -33,16 +36,19 @@ fun DeviceDetailTopBar(
     bluetoothName: String,
     model: String?,
     firmware: String?,
-    scrolled: Boolean,
+    scrolled: Boolean = false,
     onBack: () -> Unit,
     onInfo: () -> Unit,
+    titleModifier: Modifier = Modifier,
+    collapsedState: State<Boolean>? = null,
 ) {
     GlassTopBar(
         title = title,
         subtitle = deviceDetailSubtitle(
             model, firmware, bluetoothName, title, stringResource(Res.string.device_info_firmware),
         ),
-        scrolled = scrolled,
+        titleModifier = titleModifier,
+        collapsedState = collapsedState ?: rememberUpdatedState(scrolled),
         navigationIcon = {
             GlassIconButton(
                 icon = painterResource(Res.drawable.arrow_back_24px),

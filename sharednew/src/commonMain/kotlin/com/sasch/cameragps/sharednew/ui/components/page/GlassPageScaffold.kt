@@ -2,11 +2,9 @@ package com.sasch.cameragps.sharednew.ui.components.page
 
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.WindowInsetsSides
-import androidx.compose.foundation.layout.only
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import cameragps.sharednew.generated.resources.Res
 import cameragps.sharednew.generated.resources.arrow_back_24px
@@ -26,8 +24,8 @@ import org.jetbrains.compose.resources.stringResource
  * [actions], and the content below. Both the bar and the content are limited to the readable width
  * on near-square / landscape windows ([ScreenContent]).
  *
- * [scrolled]: pass the content's [isScrolledUnderTopBar] so the bar's G2 glass fades in once the
- * content has moved; false (default) keeps the bar transparent.
+ * Pass [collapsedState] from the actual scroll source, or use the content's
+ * [isScrolledUnderTopBar] for [scrolled]. The expanded bar is transparent.
  *
  * Apply the padding received by [content] inside its scrollable area so the first item starts
  * below the bar and can scroll behind it. The page lives inside [GlassBackground], so overlays (`GlassSnackbarHost`, `CapsuleDialog` …)
@@ -40,8 +38,13 @@ fun GlassPageScaffold(
     modifier: Modifier = Modifier,
     actions: @Composable RowScope.() -> Unit = {},
     scrolled: Boolean = false,
+    titleModifier: Modifier = Modifier,
+    collapsedState: State<Boolean>? = null,
     content: @Composable (PaddingValues) -> Unit,
-) = GlassPageScaffold(title, onBackClick, modifier, actions, scrolled, overlay = {}, content = content)
+) = GlassPageScaffold(
+    title, onBackClick, modifier, actions, scrolled, overlay = {},
+    titleModifier = titleModifier, collapsedState = collapsedState, content = content,
+)
 
 @Composable
 fun GlassPageScaffold(
@@ -51,8 +54,11 @@ fun GlassPageScaffold(
     actions: @Composable RowScope.() -> Unit = {},
     scrolled: Boolean = false,
     overlay: @Composable () -> Unit,
+    titleModifier: Modifier = Modifier,
+    collapsedState: State<Boolean>? = null,
     content: @Composable (PaddingValues) -> Unit,
 ) {
+    val toolbarState = collapsedState ?: rememberUpdatedState(scrolled)
     GlassBackground(modifier = modifier) {
         GlassScrollingScaffold(
             topBar = {
@@ -67,8 +73,8 @@ fun GlassPageScaffold(
                             )
                         },
                         actions = actions,
-                        scrolled = scrolled,
-                        windowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top),
+                        titleModifier = titleModifier,
+                        collapsedState = toolbarState,
                     )
                 }
             },

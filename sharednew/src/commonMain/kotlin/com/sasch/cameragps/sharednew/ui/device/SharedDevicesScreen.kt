@@ -2,12 +2,14 @@ package com.sasch.cameragps.sharednew.ui.device
 
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import com.sasch.cameragps.sharednew.ui.components.ScreenContent
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassTopBar
+import com.sasch.cameragps.sharednew.ui.components.glass.rememberTopBarCollapsed
 
 /**
  * Device list scaffold: transparent over the app's GlassBackground (design v3), with a
@@ -18,6 +20,7 @@ fun SharedDevicesScreen(
     title: String,
     topBarActions: @Composable () -> Unit,
     snackbarHost: @Composable () -> Unit = {},
+    listState: LazyListState? = null,
     content: @Composable (PaddingValues) -> Unit,
 ) {
     Scaffold(
@@ -28,6 +31,8 @@ fun SharedDevicesScreen(
                 GlassTopBar(
                     title = title,
                     actions = { topBarActions() },
+                    collapsedState = listState?.let { rememberTopBarCollapsed(it) },
+                    scrollEdge = false,
                 )
             }
         },
