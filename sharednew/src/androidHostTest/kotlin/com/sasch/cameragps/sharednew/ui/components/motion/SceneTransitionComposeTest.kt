@@ -198,12 +198,15 @@ class SceneTransitionComposeTest {
     }
 
     @Test
-    fun requestExpiresAfterTwoFramesWithNoTarget() {
+    fun pendingSurvivesTheWindowWithoutATargetThenExpires() {
         show()
         change { omitTarget = true }
         open()
         assertNotNull(compose.runOnIdle { host.pending.value })
         frame()
+        // A heavy destination frame must not drop the handoff (wall-clock budget).
+        compose.runOnIdle { assertNotNull(host.pending.value) }
+        advance(220)
         assertIdle()
         change { omitTarget = false }
         assertTrue(redPixels().bottom < 100f)

@@ -161,8 +161,16 @@ class SceneTransitionHost internal constructor(
         } ?: return
         val request = ScenePending(kind, key, ++generation, returning, source, checkNotNull(source.anchor))
         pendingState.value = request
+        // The window is a wall-clock budget instead of a fixed frame count: a heavy first
+        // frame on the destination page (bond reads, IO) must not kill the handoff before
+        // the target title has laid out. frameNanos keeps tracking the latest vsync so a
+        // late start() does not inherit a stale time base.
         pendingJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            repeat(2) { withFrameNanos { request.frameNanos = it } }
+            val started = withFrameNanos { request.frameNanos = it; it }
+            while (pendingState.value === request) {
+                val now = withFrameNanos { request.frameNanos = it; it }
+                if (now - started >= PendingWindowNanos) break
+            }
             if (pendingState.value === request) {
                 pendingState.value = null
                 pendingJob = null
@@ -694,6 +702,10 @@ private fun Shape.uniformRadius(
 }
 
 private const val NanosPerMillis = 1_000_000.0
+
+/** How long a captured handoff waits for the target title to lay out. 200 ms instead of a
+ *  fixed frame count so first-frame jank on the destination page cannot drop the flight. */
+private const val PendingWindowNanos = 200_000_000L
 private const val BoundsTolerance = 0.5f
 private const val BodyEnterFadeEnd = 0.70f
 private const val BodyReturnStartAlpha = 0.25f

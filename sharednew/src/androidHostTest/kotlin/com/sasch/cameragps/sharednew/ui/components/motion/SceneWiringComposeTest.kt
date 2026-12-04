@@ -125,7 +125,8 @@ class SceneWiringComposeTest {
             close(CameraKey)
         }
         assertNull(compose.runOnIdle { host.active.value })
-        advance(32)
+        // A fallback capture lingers for its wall-clock budget before expiring.
+        advance(240)
         assertIdle()
         assertTitleCount(0)
     }
@@ -135,6 +136,8 @@ class SceneWiringComposeTest {
         show { CameraPages() }
         change { destinationTitle = "Renamed" }
         clickCamera()
+        // The rename fallback keeps the pending alive for its budget; no flight may start.
+        advance(240)
         assertIdle()
         compose.onAllNodesWithText("Renamed").assertCountEquals(1)
 
@@ -145,7 +148,7 @@ class SceneWiringComposeTest {
         }
         clickCamera()
         assertNull(compose.runOnIdle { host.active.value })
-        advance(32)
+        advance(240)
         assertIdle()
         assertTitleCount(1)
     }
@@ -201,7 +204,7 @@ class SceneWiringComposeTest {
         sectionCollapsed = true
         show { SettingsPages() }
         clickSetting()
-        advance(32)
+        advance(240)
         assertIdle()
         assertTitleCount(1)
         change {
