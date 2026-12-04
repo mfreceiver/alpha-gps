@@ -197,6 +197,24 @@ def source_location_reference(value, is_url):
     )
 
 
+PRIVATE_NETWORK_HOST = re.compile(
+    rb"^(?:10\.\d{1,3}\.\d{1,3}\.\d{1,3}"
+    rb"|192\.168\.\d{1,3}\.\d{1,3}"
+    rb"|172\.(?:1[6-9]|2[0-9]|3[01])\.\d{1,3}\.\d{1,3})$"
+)
+TEST_SOURCE_PATH = re.compile(
+    rb"^(?:app|sharednew)/src/(?:test|androidTest|commonTest|androidHostTest)/"
+)
+
+
+def private_network_test_fixture(path, category, value):
+    """测试源码里的 RFC 1918 字面量是相机地址等夹具，不是本机私有主机。"""
+    if category != "host:port" or not TEST_SOURCE_PATH.match(path):
+        return False
+    host, _ = value.rsplit(b":", 1)
+    return bool(PRIVATE_NETWORK_HOST.match(host))
+
+
 def allowed_blob_match(path, category, value, is_url):
     if category == "home":
         return value == HOME_PLACEHOLDER and (
@@ -214,7 +232,7 @@ def allowed_blob_match(path, category, value, is_url):
         if category == "email" and value.rsplit(b"@", 1) in ([b"443", b"evil.com"], [b"port", b"evil.com"]):
             return True
     if category == "host:port":
-        return source_location_reference(value, is_url)
+        return source_location_reference(value, is_url) or private_network_test_fixture(path, category, value)
     return False
 
 
