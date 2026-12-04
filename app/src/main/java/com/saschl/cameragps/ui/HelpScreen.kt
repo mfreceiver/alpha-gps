@@ -69,12 +69,15 @@ import cameragps.sharednew.generated.resources.is_there_documenation_answer
 import cameragps.sharednew.generated.resources.m9_help_about_entry_desc
 import com.sasch.cameragps.sharednew.ui.components.ScrollbarLazyColumn
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassCard
+import com.sasch.cameragps.sharednew.ui.components.glass.GlassSnackbarHost
 import com.sasch.cameragps.sharednew.ui.components.glass.isScrolledUnderTopBar
+import com.sasch.cameragps.sharednew.ui.components.glass.rememberGlassSnackbarHostState
 import com.sasch.cameragps.sharednew.ui.components.motion.LocalSceneTransitionHost
 import com.sasch.cameragps.sharednew.ui.components.page.GlassPageScaffold
 import com.sasch.cameragps.sharednew.ui.components.motion.BackdropPause
 import com.sasch.cameragps.sharednew.ui.help.AlphaGpsLinks
 import com.sasch.cameragps.sharednew.ui.help.SharedFaqRow
+import com.sasch.cameragps.sharednew.ui.help.rememberOpenExternalLink
 import com.sasch.cameragps.sharednew.ui.settings.SharedSettingsNavRow
 import com.sasch.cameragps.sharednew.ui.theme.AlphaDimens
 import com.sasch.cameragps.sharednew.ui.theme.AlphaTheme
@@ -123,18 +126,13 @@ fun HelpScreen(
         }
     }
 
+    // The stack is typed by NavKey, so the compiler cannot prove the `when` exhaustive. A key
+    // outside the hierarchy above is a programming or restore error: it fails with its type
+    // instead of opening a blank page.
     AlphaNavDisplay(
         backStack = backStack,
         onBack = { navigateBack() },
-        titleSceneKey = { from, to ->
-            if ((from == HelpDestination.Faq && to == HelpDestination.About) ||
-                (from == HelpDestination.About && to == HelpDestination.Faq)
-            ) {
-                HelpDestination.About
-            } else {
-                null
-            }
-        },
+        titleSceneKey = ::helpAboutEdge,
     ) { destination ->
         when (destination) {
             HelpDestination.Faq -> NavEntry(destination) {
@@ -193,9 +191,23 @@ fun HelpScreen(
                 PrivacyScreen(onBackClick = { navigateBack() })
             }
 
-            else -> NavEntry(destination) {}
+            else -> throw IllegalStateException(
+                "No help page for ${destination::class.qualifiedName}"
+            )
         }
     }
+}
+
+/**
+ * The only pair of help pages whose titles share the same words: the "About" row on the FAQ page
+ * and the About page title. Both directions fly the [HelpDestination.About] title; every other
+ * edge (FAQ → Privacy, About → licenses or the license text, a page onto itself) slides instead.
+ * This is the function the [AlphaNavDisplay] of the help stack is given.
+ */
+internal fun helpAboutEdge(from: NavKey, to: NavKey): Any? = when {
+    from == HelpDestination.Faq && to == HelpDestination.About -> HelpDestination.About
+    from == HelpDestination.About && to == HelpDestination.Faq -> HelpDestination.About
+    else -> null
 }
 
 @Composable
@@ -222,11 +234,15 @@ private fun HelpFaqScreen(
     }
 
     val listState = rememberLazyListState()
+    val snackbar = rememberGlassSnackbarHostState()
+    val open = rememberOpenExternalLink(snackbar)
     GlassPageScaffold(
         title = stringResource(Res.string.help_faq_title),
         onBackClick = onBackClick,
         scrolled = listState.isScrolledUnderTopBar,
     ) { innerPadding ->
+        // Same-page host: a README or Issues link no app could open is reported here.
+        GlassSnackbarHost(snackbar)
         val listTop = remember { mutableFloatStateOf(0f) }
         val barHeight = with(LocalDensity.current) { innerPadding.calculateTopPadding().toPx() }
         ScrollbarLazyColumn(
@@ -261,7 +277,7 @@ private fun HelpFaqScreen(
             }
 
             items(faqItems) { faq ->
-                FaqRow(faq = faq, initiallyExpanded = faq == faqItems.first())
+                FaqRow(faq = faq, initiallyExpanded = faq == faqItems.first(), open = open)
             }
 
             item {
@@ -283,8 +299,9 @@ private fun HelpFaqScreen(
     }
 }
 
+/** One expandable question; the documentation and issue links open through [open]. */
 @Composable
-private fun FaqRow(faq: FaqItem, initiallyExpanded: Boolean) {
+private fun FaqRow(faq: FaqItem, initiallyExpanded: Boolean, open: (String) -> Unit) {
     SharedFaqRow(
         question = stringResource(faq.questionRes),
         subtitle = faq.subtitleRes?.let { stringResource(it) },
@@ -299,15 +316,21 @@ private fun FaqRow(faq: FaqItem, initiallyExpanded: Boolean) {
             )
             val answer = stringResource(faq.answerRes)
             val reportIssue = stringResource(Res.string.help_report_issue)
+            // The listener keeps the link's style and URL semantics and only replaces the default
+            // handler, which failed silently when no app could take the address.
             Text(
                 text = buildAnnotatedString {
                     append(answer)
                     append("\n")
-                    withLink(LinkAnnotation.Url(AlphaGpsLinks.README, linkStyle)) {
+                    withLink(LinkAnnotation.Url(AlphaGpsLinks.README, linkStyle, linkInteractionListener = {
+                        open(AlphaGpsLinks.README)
+                    })) {
                         append(AlphaGpsLinks.REPOSITORY)
                     }
                     append("\n\n")
-                    withLink(LinkAnnotation.Url(AlphaGpsLinks.ISSUES, linkStyle)) {
+                    withLink(LinkAnnotation.Url(AlphaGpsLinks.ISSUES, linkStyle, linkInteractionListener = {
+                        open(AlphaGpsLinks.ISSUES)
+                    })) {
                         append(reportIssue)
                     }
                 },
@@ -324,7 +347,8 @@ private fun FaqRow(faq: FaqItem, initiallyExpanded: Boolean) {
     }
 }
 
-private sealed interface HelpDestination : NavKey {
+/** Pages of the help sub-stack; [helpAboutEdge] is the only title-flight edge. */
+internal sealed interface HelpDestination : NavKey {
     @Serializable
     data object Faq : HelpDestination
 

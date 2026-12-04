@@ -34,7 +34,6 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
@@ -49,7 +48,6 @@ import cameragps.sharednew.generated.resources.guide_accuracy_step_precise
 import cameragps.sharednew.generated.resources.guide_accuracy_step_precise_path_android
 import cameragps.sharednew.generated.resources.guide_accuracy_title
 import cameragps.sharednew.generated.resources.guide_common_cause_prefix
-import cameragps.sharednew.generated.resources.guide_intro
 import cameragps.sharednew.generated.resources.guide_link_location_a6400
 import cameragps.sharednew.generated.resources.guide_link_location_zve10
 import cameragps.sharednew.generated.resources.guide_link_remote_a6400
@@ -86,8 +84,10 @@ import com.sasch.cameragps.sharednew.ui.components.ScreenContent
 import com.sasch.cameragps.sharednew.ui.components.ScrollbarLazyColumn
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassCard
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassInsetBlock
+import com.sasch.cameragps.sharednew.ui.components.glass.GlassSnackbarHost
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassSurface
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassWarningCard
+import com.sasch.cameragps.sharednew.ui.components.glass.rememberGlassSnackbarHostState
 import com.sasch.cameragps.sharednew.ui.components.motion.LocalMotionPolicy
 import com.sasch.cameragps.sharednew.ui.components.motion.rememberMotionFloat
 import com.sasch.cameragps.sharednew.ui.theme.AlphaShapes
@@ -232,18 +232,20 @@ fun TroubleshootingGuideContent(
 
     // Keep the emphasis clock outside the lazy item and independent of scroll cancellation.
     val highlight = rememberGuideHighlight(topic)
-    val reducedMotion = LocalMotionPolicy.current.reduced
+    // Captured once per composition and used by an effect keyed on the topic alone: a later policy
+    // change never pulls a reader who scrolled on back to the deep-linked card.
+    val animate = LocalMotionPolicy.current.animate
     LaunchedEffect(topic) {
         val index = sections.indexOfFirst { topic != null && it.topic == topic }
         if (index < 0) return@LaunchedEffect
-        if (reducedMotion) {
-            listState.scrollToItem(index + 1)
-        } else {
-            listState.animateScrollToItem(index + 1)
-        }
+        if (animate) listState.animateScrollToItem(index) else listState.scrollToItem(index)
     }
 
+    val snackbar = rememberGlassSnackbarHostState()
+    val open = rememberOpenExternalLink(snackbar)
     ScreenContent(modifier = Modifier.fillMaxSize()) {
+        // Same-page host: a documentation link no app could open is reported here.
+        GlassSnackbarHost(snackbar)
         ScrollbarLazyColumn(
             modifier = Modifier.fillMaxSize(),
             state = listState,
@@ -256,18 +258,12 @@ fun TroubleshootingGuideContent(
                 bottom = 32.dp + innerPadding.calculateBottomPadding(),
             ),
         ) {
-            item {
-                Text(
-                    text = stringResource(Res.string.guide_intro),
-                    style = AlphaType.Body,
-                    color = AlphaTheme.colors.textSecondary,
-                )
-            }
             itemsIndexed(sections) { index, section ->
                 GuideSectionCard(
                     number = index + 1,
                     section = section,
                     highlight = highlight.takeIf { section.topic != null && section.topic == topic },
+                    open = open,
                 )
             }
         }
@@ -314,8 +310,7 @@ internal fun Modifier.guideHighlightBorder(alpha: State<Float>, color: Color): M
 
 /** One problem: a G1 card with a numbered heading, its explanation, the steps and doc links. */
 @Composable
-private fun GuideSectionCard(number: Int, section: GuideSection, highlight: State<Float>?) {
-    val uriHandler = LocalUriHandler.current
+private fun GuideSectionCard(number: Int, section: GuideSection, highlight: State<Float>?, open: (String) -> Unit) {
     val colors = AlphaTheme.colors
     GlassCard(
         modifier = Modifier
@@ -373,7 +368,7 @@ private fun GuideSectionCard(number: Int, section: GuideSection, highlight: Stat
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = AlphaDimens.minTouchTarget)
-                    .clickable(role = Role.Button) { uriHandler.openUri(url) },
+                    .clickable(role = Role.Button) { open(url) },
                 contentAlignment = Alignment.CenterStart,
             ) {
                 Text(

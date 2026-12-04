@@ -15,6 +15,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import cameragps.sharednew.generated.resources.Res
@@ -113,6 +116,9 @@ internal fun closesByItself(view: PairingView?, shown: Boolean, source: PairingR
  *   system's own pairing is not cancelled. Null once the bond is confirmed and only the host's
  *   part is still running: there is nothing left to leave.
  * - [onClose]: Done on a result.
+ *
+ * Every view speaks its one main status line when it appears; a camera that cannot be paired has
+ * a single OK, which is the same way out as its Cancel would be.
  */
 @Composable
 internal fun PairingDialog(
@@ -150,7 +156,9 @@ internal fun PairingDialog(
         PairingView.Waiting -> null
     }
     // While the request is still the user's to leave there is a Cancel; a result only has Done.
-    val dismiss = if (onCancel != null && !done) {
+    // A camera that cannot be paired is one way out, and its OK is that way: a second button
+    // would only be the same exit under another name.
+    val dismiss = if (onCancel != null && !done && view != PairingView.Unavailable) {
         DialogAction(stringResource(Res.string.cancel), onCancel)
     } else {
         null
@@ -186,6 +194,7 @@ internal fun PairingDialog(
                         )
                         PairingText(
                             stringResource(Res.string.pairing_with_device_please_wait, deviceName),
+                            announce = true,
                             textAlign = TextAlign.Center,
                             modifier = Modifier.weight(1f, fill = false),
                         )
@@ -195,6 +204,7 @@ internal fun PairingDialog(
                 PairingView.Succeeded -> {
                     PairingText(
                         stringResource(Res.string.successfully_paired_with_device, deviceName),
+                        announce = true,
                         color = colors.success,
                         textAlign = TextAlign.Center,
                         modifier = Modifier.fillMaxWidth(),
@@ -204,6 +214,7 @@ internal fun PairingDialog(
                 PairingView.ConnectManually -> {
                     PairingText(
                         stringResource(Res.string.pairing_connect_manually, deviceName),
+                        announce = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
@@ -212,6 +223,7 @@ internal fun PairingDialog(
                     // Camera-side troubleshooting steps (the dialog scrolls)
                     PairingText(
                         stringResource(Res.string.failed_to_pair_with_device, deviceName),
+                        announce = true,
                         color = colors.danger,
                         modifier = Modifier.fillMaxWidth(),
                     )
@@ -222,23 +234,24 @@ internal fun PairingDialog(
                 }
 
                 PairingView.Incomplete -> {
-                    PairingText(stringResource(Res.string.pairing_incomplete_message, deviceName))
+                    PairingText(stringResource(Res.string.pairing_incomplete_message, deviceName), announce = true)
                 }
 
                 PairingView.BluetoothOff -> {
-                    PairingText(stringResource(Res.string.pairing_bluetooth_off_message))
+                    PairingText(stringResource(Res.string.pairing_bluetooth_off_message), announce = true)
                 }
 
                 PairingView.PermissionMissing -> {
-                    PairingText(stringResource(Res.string.bluetooth_connect_permanently_denied))
+                    PairingText(stringResource(Res.string.bluetooth_connect_permanently_denied), announce = true)
                 }
 
+                // Shares its title with Failed: this line is what tells the two apart when spoken.
                 PairingView.Unavailable -> {
-                    PairingText(stringResource(Res.string.pairing_target_unavailable))
+                    PairingText(stringResource(Res.string.pairing_target_unavailable), announce = true)
                 }
 
                 PairingView.Confirm -> {
-                    PairingText(stringResource(Res.string.to_pair_with_your_camera_please, deviceName))
+                    PairingText(stringResource(Res.string.to_pair_with_your_camera_please, deviceName), announce = true)
                     PairingText(stringResource(Res.string._1_turn_on_your_camera))
                     PairingText(stringResource(Res.string._2_go_to_camera_settings_and_enable_bluetooth_pairing_mode))
                     PairingText(stringResource(Res.string._3_make_sure_the_camera_is_discoverable))
@@ -260,6 +273,11 @@ private fun openAppSettings(context: Context) {
     context.startActivity(intent)
 }
 
+/**
+ * One line of the dialog. [announce] marks the line that says what state the request is in: it is
+ * the view's one polite live region, so a new view is spoken once, briefly, from its main line.
+ * Steps, hints and the progress ring stay silent.
+ */
 @Composable
 private fun PairingText(
     text: String,
@@ -267,11 +285,16 @@ private fun PairingText(
     color: Color = Color.Unspecified,
     secondary: Boolean = false,
     textAlign: TextAlign? = null,
+    announce: Boolean = false,
 ) {
     val colors = AlphaTheme.colors
     Text(
         text = text,
-        modifier = modifier,
+        modifier = if (announce) {
+            modifier.semantics { liveRegion = LiveRegionMode.Polite }
+        } else {
+            modifier
+        },
         style = AlphaType.Body,
         color = when {
             color != Color.Unspecified -> color

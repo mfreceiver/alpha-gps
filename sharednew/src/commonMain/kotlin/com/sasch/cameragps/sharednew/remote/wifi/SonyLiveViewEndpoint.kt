@@ -1,15 +1,25 @@
 package com.sasch.cameragps.sharednew.remote.wifi
 
+/**
+ * The one address form a camera peer may take: exactly four decimal segments in 0..255 without
+ * leading zeros. The live-view endpoint and the manual address field share it, so the field
+ * accepts exactly what the connection later requires. It only inspects the text: no name lookup,
+ * connection attempt or port is involved.
+ */
+internal fun isCameraIpv4Literal(host: String): Boolean {
+    val address = host.split('.')
+    return address.size == 4 && address.all {
+        it.toIntOrNull()?.let { value -> value in 0..255 && value.toString() == it } == true
+    }
+}
+
 /** Only the literal IPv4 peer of the PTP connection may serve the advertised stream. */
 internal class SonyLiveViewEndpoint private constructor(val url: String) {
     override fun toString() = "SonyLiveViewEndpoint(redacted)"
 
     companion object {
         fun fromUrl(url: String, cameraHost: String): SonyLiveViewEndpoint {
-            val address = cameraHost.split('.')
-            require(address.size == 4 && address.all {
-                it.toIntOrNull()?.let { value -> value in 0..255 && value.toString() == it } == true
-            }) { "Camera peer must be a literal IPv4 address" }
+            require(isCameraIpv4Literal(cameraHost)) { "Camera peer must be a literal IPv4 address" }
             require(url.length <= 2048 && url.all { it.code in 0x21..0x7e } && '#' !in url && '\\' !in url) {
                 "Invalid live-view URL"
             }

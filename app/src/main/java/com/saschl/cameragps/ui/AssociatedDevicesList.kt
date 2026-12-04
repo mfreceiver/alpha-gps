@@ -1,7 +1,6 @@
 package com.saschl.cameragps.ui
 
 import android.companion.CompanionDeviceManager
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
@@ -13,18 +12,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.viewmodel.compose.viewModel
-import cameragps.sharednew.generated.resources.Res
-import cameragps.sharednew.generated.resources.no_devices_message
-import cameragps.sharednew.generated.resources.no_devices_title
 import com.sasch.cameragps.sharednew.bluetooth.BluetoothDeviceInfo
-import com.sasch.cameragps.sharednew.ui.components.motion.hostedContentReplacement
 import com.sasch.cameragps.sharednew.ui.device.DeviceDialogRoute
 import com.sasch.cameragps.sharednew.ui.device.DeviceDialogs
 import com.sasch.cameragps.sharednew.ui.devicelist.DeviceListViewModel
-import com.sasch.cameragps.sharednew.ui.devicelist.EmptyStateCard
 import com.sasch.cameragps.sharednew.ui.devicelist.SharedDeviceList
 import com.saschl.cameragps.AppServices
 import com.saschl.cameragps.service.AssociatedDeviceCompat
@@ -33,8 +26,6 @@ import com.saschl.cameragps.ui.device.mockDeviceListItems
 import com.saschl.cameragps.ui.device.rememberDeviceDetailViewModel
 import com.saschl.cameragps.ui.device.rememberDeviceRecord
 import com.saschl.cameragps.ui.pairing.PairingAssociation
-import com.saschl.cameragps.utils.PreferencesManager
-import org.jetbrains.compose.resources.stringResource
 
 internal data class DeviceTitleKey(val association: PairingAssociation)
 
@@ -73,59 +64,54 @@ fun AssociatedDevicesList(
         DeviceListViewModel(AndroidDeviceListDataSource(AppServices.from(context)))
     }
     val realItems by viewModel.items.collectAsState()
-    val items = if (SCREENSHOT_MODE) mockDeviceListItems else realItems
+    // null until the list's first derived value exists; an empty map is a read that found no
+    // camera. Only the first one holds a saved camera's status line back.
+    val statusReady = SCREENSHOT_MODE || realItems != null
+    val items = (if (SCREENSHOT_MODE) mockDeviceListItems else realItems).orEmpty()
     // The dialog belongs to the list: leaving the list (a camera page opened) closes it.
     DisposableEffect(Unit) {
         onDispose { onInfoAddressChange(null) }
     }
 
-    val empty = associatedDevices.isEmpty()
+    // No empty card. With no camera saved, the pairing guide above the list is the whole message;
+    // when the associations could not be read (a missing permission), the permission card is. A
+    // list that was read before is still shown while that permission is missing.
     val scenes = LocalDeviceListTitleScenes.current
-    Box(Modifier.hostedContentReplacement(empty)) {
-        if (empty) {
-            EmptyStateCard(
-                title = stringResource(Res.string.no_devices_title),
-                message = stringResource(Res.string.no_devices_message),
-            )
-        } else {
-            val devices = associatedDevices.map { compat ->
-                BluetoothDeviceInfo(
-                    identifier = compat.address.uppercase(),
-                    // A name the user chose wins over the association name; CDM is left
-                    // alone, so its own record keeps whatever the pairing flow set.
-                    name = items[compat.address.uppercase()]?.customName ?: compat.name,
-                    // Drives the card's status line; mirrors the old "remote text only
-                    // while transmitting" gating
-                    isConnected = items[compat.address.uppercase()]?.isTransmissionActive == true,
-                    isSaved = true,
-                    isPaired = compat.isPaired,
-                )
-            }
-
-            fun resolve(info: BluetoothDeviceInfo): AssociatedDeviceCompat? =
-                associatedDevices.firstOrNull { it.address.uppercase() == info.identifier }
-
-            SharedDeviceList(
-                devices = devices,
-                items = items,
-                listState = listState,
-                // Read on every recomposition so a toggle in settings applies on return
-                hapticsEnabled = PreferencesManager.isHapticsEnabled(context),
-                onConnect = { }, // tap-to-pair path: Android never lists unsaved devices
-                onOpenInfo = { info -> onInfoAddressChange(resolve(info)?.address) },
-                titleSceneKey = { info -> resolve(info)?.let { scenes?.keyOf?.invoke(it) } },
-                onOpenDetails = { info ->
-                    resolve(info)?.let { camera ->
-                        scenes?.capture?.invoke(camera, info.name)
-                        onConnect(camera)
-                    }
-                },
-                onOpenTroubleshooting = onOpenTroubleshooting,
+    if (associatedDevices.isNotEmpty()) {
+        val devices = associatedDevices.map { compat ->
+            BluetoothDeviceInfo(
+                identifier = compat.address.uppercase(),
+                // A name the user chose wins over the association name; CDM is left
+                // alone, so its own record keeps whatever the pairing flow set.
+                name = items[compat.address.uppercase()]?.customName ?: compat.name,
+                // Drives the card's status line; mirrors the old "remote text only
+                // while transmitting" gating
+                isConnected = items[compat.address.uppercase()]?.isTransmissionActive == true,
+                isSaved = true,
+                isPaired = compat.isPaired,
             )
         }
-    }
 
-    if (empty) return
+        fun resolve(info: BluetoothDeviceInfo): AssociatedDeviceCompat? =
+            associatedDevices.firstOrNull { it.address.uppercase() == info.identifier }
+
+        SharedDeviceList(
+            devices = devices,
+            items = items,
+            listState = listState,
+            statusReady = statusReady,
+            onConnect = { }, // tap-to-pair path: Android never lists unsaved devices
+            onOpenInfo = { info -> onInfoAddressChange(resolve(info)?.address) },
+            titleSceneKey = { info -> resolve(info)?.let { scenes?.keyOf?.invoke(it) } },
+            onOpenDetails = { info ->
+                resolve(info)?.let { camera ->
+                    scenes?.capture?.invoke(camera, info.name)
+                    onConnect(camera)
+                }
+            },
+            onOpenTroubleshooting = onOpenTroubleshooting,
+        )
+    }
 
     // A removed (or otherwise vanished) camera closes its dialog with it.
     val infoDevice = infoAddress?.let { address -> associatedDevices.firstOrNull { it.address.equals(address, ignoreCase = true) } }

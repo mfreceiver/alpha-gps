@@ -15,7 +15,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -27,6 +26,7 @@ import cameragps.sharednew.generated.resources.m9_link_open
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassIconButton
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassSnackbarHostState
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassSurface
+import com.sasch.cameragps.sharednew.ui.help.rememberOpenExternalLink
 import com.sasch.cameragps.sharednew.ui.theme.AlphaDimens
 import com.sasch.cameragps.sharednew.ui.theme.AlphaShapes
 import com.sasch.cameragps.sharednew.ui.theme.AlphaTheme
@@ -58,7 +58,8 @@ internal fun BodyText(text: String, modifier: Modifier = Modifier) {
 /**
  * A web address row: tapping the row opens [url] in the browser, the trailing icon copies it.
  * Both targets are ≥ 48 dp. Where the system shows no clipboard confirmation (before Android 13)
- * the copy is confirmed in-page through [snackbar] — the page's single host.
+ * the copy is confirmed in-page through [snackbar] — the page's single host, which also reports
+ * an address no app could open.
  */
 @Composable
 internal fun LinkRow(
@@ -68,7 +69,7 @@ internal fun LinkRow(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    val uriHandler = LocalUriHandler.current
+    val open = rememberOpenExternalLink(snackbar)
     val copyLabel = stringResource(Res.string.m9_link_copy)
     val openLabel = stringResource(Res.string.m9_link_open)
     val copiedText = stringResource(Res.string.m9_link_copied)
@@ -80,7 +81,7 @@ internal fun LinkRow(
         GlassSurface(
             modifier = Modifier.weight(1f),
             shape = AlphaShapes.row,
-            onClick = { runCatching { uriHandler.openUri(url) } },
+            onClick = { open(url) },
             onClickLabel = openLabel,
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
         ) {

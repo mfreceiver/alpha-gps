@@ -225,7 +225,8 @@ private object LoadingIcon
 /**
  * Operation capsule button (≥ 48 dp touch). Text is required — icon-only actions use
  * [GlassIconButton]. [loading] keeps the label, swaps the icon for a spinner and ignores clicks;
- * TalkBack hears the loading state.
+ * TalkBack hears the loading state. The label wraps rather than truncating, so a large font keeps
+ * the whole action; a caller that needs a single line passes [maxLines] = 1.
  */
 @Composable
 fun CapsuleButton(
@@ -239,7 +240,7 @@ fun CapsuleButton(
     loading: Boolean = false,
     glass: Boolean = false,
     glassLevel: GlassLevel = GlassLevel.Float,
-    maxLines: Int = 1,
+    maxLines: Int = Int.MAX_VALUE,
     verticalPadding: Dp = 0.dp,
 ) {
     val alpha = AlphaTheme.colors
@@ -314,7 +315,8 @@ fun CapsuleButton(
             modifier = Modifier.motionReplacement(text),
             maxLines = maxLines,
             overflow = TextOverflow.Ellipsis,
-            textAlign = if (verticalPadding > 0.dp) TextAlign.Center else null,
+            // A wrapped label fills the available width; keep its lines centred in the capsule.
+            textAlign = TextAlign.Center,
         )
     }
 }

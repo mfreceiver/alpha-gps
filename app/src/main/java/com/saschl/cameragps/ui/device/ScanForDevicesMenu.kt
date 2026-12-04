@@ -23,7 +23,11 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.getSystemService
@@ -44,16 +48,16 @@ import cameragps.sharednew.generated.resources.scan_timeout_creators_app_hint
 import cameragps.sharednew.generated.resources.scan_timeout_title
 import cameragps.sharednew.generated.resources.the_request_was_canceled
 import cameragps.sharednew.generated.resources.the_user_explicitly_declined_the_request
-import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleButton
-import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleRole
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassCard
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassWarningCard
+import com.sasch.cameragps.sharednew.ui.components.glass.StatusTone
 import com.sasch.cameragps.sharednew.ui.components.motion.HostedPageEnter
 import com.sasch.cameragps.sharednew.ui.components.motion.hostedContentReplacement
 import com.sasch.cameragps.sharednew.ui.components.motion.rememberHostedPageSettled
 import com.sasch.cameragps.sharednew.ui.devicelist.AddCameraButton
 import com.sasch.cameragps.sharednew.ui.help.GuideStepRow
 import com.sasch.cameragps.sharednew.ui.help.GuideTopic
+import com.sasch.cameragps.sharednew.ui.theme.AlphaDimens
 import com.sasch.cameragps.sharednew.ui.theme.AlphaTheme
 import com.sasch.cameragps.sharednew.ui.theme.AlphaType
 import com.saschl.cameragps.service.AssociatedDeviceCompat
@@ -73,6 +77,12 @@ fun ScanForDevicesMenu(
     isBluetoothEnabled: Boolean,
     isLocationEnabled: Boolean,
     associatedDevices: List<AssociatedDeviceCompat>,
+    /**
+     * The saved-camera list could not be read (a permission is missing). An empty list then does
+     * not stand for "no cameras yet", so the first-time guide stays hidden and the permission
+     * notice speaks instead.
+     */
+    associationsUnreadable: Boolean = false,
     /**
      * Every new association goes here, paired or not: the pairing flow reads the real bond and
      * completes an already paired camera without asking.
@@ -154,6 +164,8 @@ fun ScanForDevicesMenu(
     }
 
     val startAssociation: () -> Unit = {
+        // The outcome of the previous request is gone in the frame the new one starts.
+        issue = ScanIssue.None
         scope.launch {
             try {
                 val intentSender =
@@ -178,85 +190,128 @@ fun ScanForDevicesMenu(
     ) {
 
         if (!isBluetoothEnabled) {
-            HostedPageEnter(settled, Modifier.padding(horizontal = 16.dp)) { BluetoothWarningCard() }
+            HostedPageEnter(settled, Modifier.padding(horizontal = AlphaDimens.screenMargin)) { BluetoothWarningCard() }
         }
 
         if (!isLocationEnabled) {
-            HostedPageEnter(settled, Modifier.padding(horizontal = 16.dp)) { LocationWarningCard() }
+            HostedPageEnter(settled, Modifier.padding(horizontal = AlphaDimens.screenMargin)) { LocationWarningCard() }
         }
 
         AddCameraButton(onClick = startAssociation)
         val current = issue
-        val issueMotion = Modifier.hostedContentReplacement(current)
         if (current != ScanIssue.None) {
-            Column(
-                modifier = issueMotion,
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                when (current) {
-                    ScanIssue.None -> Unit
-
-                    // Cancelled / declined by the user: a quiet grey line, not an error.
-                    is ScanIssue.Quiet -> Text(
-                        text = current.text,
-                        style = AlphaType.Caption,
-                        color = AlphaTheme.colors.textMuted,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.padding(horizontal = 16.dp),
-                    )
-
-                    // The camera was not found in time: warning card with a link to the re-pairing steps.
-                    ScanIssue.Timeout -> Box(Modifier.padding(horizontal = 16.dp)) {
-                        GlassWarningCard(
-                            title = stringResource(Res.string.scan_timeout_title),
-                            message = stringResource(Res.string.scan_timeout_creators_app_hint),
-                            actionLabel = stringResource(Res.string.scan_timeout_action),
-                            onAction = { onTroubleshootingClick(GuideTopic.Repair) },
-                        )
-                    }
-
-                    // Something broke on our side: say so, offer a retry and point to the activity log.
-                    is ScanIssue.Internal -> {
-                        Text(
-                            text = current.message,
-                            style = AlphaType.Body,
-                            color = AlphaTheme.colors.danger,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.padding(horizontal = 16.dp),
-                        )
-                        Text(
-                            text = stringResource(Res.string.scan_internal_error_log_hint),
-                            style = AlphaType.Caption,
-                            color = AlphaTheme.colors.textSecondary,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.padding(horizontal = 16.dp),
-                        )
-                        CapsuleButton(
-                            text = stringResource(Res.string.scan_internal_error_retry),
-                            onClick = {
-                                if (issue == current) {
-                                    issue = ScanIssue.None
-                                    startAssociation()
-                                }
-                            },
-                            role = CapsuleRole.Tonal,
-                        )
-                    }
-
-                    is ScanIssue.Notice -> Text(
-                        text = current.text,
-                        style = AlphaType.Body,
-                        color = AlphaTheme.colors.danger,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.padding(horizontal = 16.dp),
-                    )
-                }
-            }
+            ScanIssueResult(
+                issue = current,
+                modifier = Modifier.hostedContentReplacement(current),
+                // A retry belongs to the result on screen: it only runs while that is still current.
+                onRetry = { if (issue == current) startAssociation() },
+                onGuide = { onTroubleshootingClick(it) },
+            )
         }
-        if (associatedDevices.isEmpty()) {
-            HostedPageEnter(settled, Modifier.padding(horizontal = 16.dp)) { FirstTimePairingGuideCard() }
+
+        // "No cameras yet" is only true once the list was read. When it could not be read, the
+        // permission notice stands in and nothing here claims the list is empty.
+        if (associatedDevices.isEmpty() && !associationsUnreadable) {
+            HostedPageEnter(settled, Modifier.padding(horizontal = AlphaDimens.screenMargin)) { FirstTimePairingGuideCard() }
         }
+    }
+}
+
+/**
+ * Shows the outcome of one association request, graded by how much the user has to act.
+ *
+ * Each outcome announces itself through exactly one polite live region, and that node is never
+ * the action: the one line of a quiet or notice outcome, or a warning outcome read as its title
+ * and message while the button stays outside the announced node.
+ *
+ * [onRetry] is used by the one outcome that offers a retry; the caller decides whether that
+ * outcome is still the one on screen.
+ */
+@Composable
+internal fun ScanIssueResult(
+    issue: ScanIssue,
+    modifier: Modifier = Modifier,
+    onRetry: () -> Unit,
+    onGuide: (GuideTopic) -> Unit,
+) {
+    when (issue) {
+        ScanIssue.None -> Unit
+
+        // Cancelled / declined by the user: nothing went wrong for them, so a quiet muted line.
+        is ScanIssue.Quiet -> ScanIssueLine(issue.text, AlphaTheme.colors.textMuted, modifier)
+
+        // The request did not lead to a pairing, but nothing is broken either.
+        is ScanIssue.Notice -> ScanIssueLine(issue.text, AlphaTheme.colors.warningText, modifier)
+
+        // The camera was not found in time: warning card with a link to the re-pairing steps.
+        ScanIssue.Timeout -> ScanIssueCard(
+            modifier = modifier,
+            title = stringResource(Res.string.scan_timeout_title),
+            message = stringResource(Res.string.scan_timeout_creators_app_hint),
+            tone = StatusTone.Warning,
+            actionLabel = stringResource(Res.string.scan_timeout_action),
+            onAction = { onGuide(GuideTopic.Repair) },
+        )
+
+        // Something broke on this phone: say so, offer a retry and point to the activity log.
+        is ScanIssue.Internal -> {
+            val title = stringResource(Res.string.internal_error_happened)
+            ScanIssueCard(
+                modifier = modifier,
+                title = title,
+                message = listOfNotNull(
+                    issue.message.takeIf { it.isNotBlank() && it != title },
+                    stringResource(Res.string.scan_internal_error_log_hint),
+                ).joinToString(separator = "\n"),
+                tone = StatusTone.Error,
+                actionLabel = stringResource(Res.string.scan_internal_error_retry),
+                onAction = onRetry,
+            )
+        }
+    }
+}
+
+/** One centered line of text; the line itself is what gets announced. */
+@Composable
+private fun ScanIssueLine(text: String, color: Color, modifier: Modifier) {
+    Text(
+        text = text,
+        style = AlphaType.Caption,
+        color = color,
+        textAlign = TextAlign.Center,
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = AlphaDimens.screenMargin)
+            .semantics { liveRegion = LiveRegionMode.Polite },
+    )
+}
+
+/**
+ * A warning outcome as an error-toned [GlassWarningCard]. The card has no announcement hook of
+ * its own, so the merged wrapper around it is the live region: the announcement is the title and
+ * the message, and merging keeps the clickable action out of that node so it is not read as well.
+ */
+@Composable
+private fun ScanIssueCard(
+    modifier: Modifier,
+    title: String,
+    message: String,
+    tone: StatusTone,
+    actionLabel: String,
+    onAction: () -> Unit,
+) {
+    Box(
+        modifier = modifier
+            .padding(horizontal = AlphaDimens.screenMargin)
+            .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+    ) {
+        GlassWarningCard(
+            title = title,
+            message = message,
+            tone = tone,
+            actionLabel = actionLabel,
+            onAction = onAction,
+        )
     }
 }
 
@@ -287,7 +342,7 @@ private fun FirstTimePairingGuideCard() {
 }
 
 /** Outcome of the last CompanionDeviceManager request, graded by how much the user must act. */
-private sealed interface ScanIssue {
+internal sealed interface ScanIssue {
     data object None : ScanIssue
 
     /** The user cancelled or declined: informational only. */

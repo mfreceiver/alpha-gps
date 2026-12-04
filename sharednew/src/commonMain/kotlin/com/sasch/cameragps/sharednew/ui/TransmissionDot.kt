@@ -19,7 +19,7 @@ fun TransmissionDot(
     isRunning: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    val color = if (isRunning) AlphaTheme.colors.success else AlphaTheme.colors.error
+    val color = if (isRunning) AlphaTheme.colors.success else AlphaTheme.colors.danger
     ActivityIndicator(modifier.size(12.dp), active = isRunning) { dotBounds, phase ->
         Box(dotBounds, contentAlignment = Alignment.Center) {
             Box(

@@ -27,20 +27,25 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.unit.dp
 import com.sasch.cameragps.sharednew.bluetooth.BleSessionPhase
 import com.sasch.cameragps.sharednew.bluetooth.session.CameraSession
+import com.sasch.cameragps.sharednew.bluetooth.status.CameraLiveStatus
 import com.sasch.cameragps.sharednew.ui.components.motion.HostedPageEnter
 import com.sasch.cameragps.sharednew.ui.components.motion.ProvideAlphaMotion
 import com.sasch.cameragps.sharednew.ui.components.motion.rememberHostedPageSettled
 import com.sasch.cameragps.sharednew.ui.theme.CameraGpsTheme
 import com.sasch.cameragps.sharednew.ui.theme.GlassRenderMode
 import com.sasch.cameragps.sharednew.ui.theme.MotionTokens
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.roundToInt
+import kotlin.math.sin
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -91,7 +96,7 @@ class DeviceMotionComposeTest {
         compose.onNodeWithText("Connect").assertExists()
 
         changePage(presentation(BleSessionPhase.EnablingGps))
-        val cancel = compose.onNodeWithText("Cancel").assertHasClickAction()
+        val cancel = compose.onNodeWithText("Cancel and disconnect").assertHasClickAction()
         val slot = compose.onNodeWithTag("device_recovery_slot", useUnmergedTree = true)
         val initialBounds = bounds(slot)
         val point = Offset(initialBounds.left + 14f, initialBounds.bottom - 12f)
@@ -114,6 +119,84 @@ class DeviceMotionComposeTest {
         changePage(presentation(BleSessionPhase.Transmitting))
         cancel.assertDoesNotExist()
         slot.assertDoesNotExist()
+    }
+
+    @Test
+    fun signalChangeUsesNewSweepOnCommit() {
+        // The arc is a status value like its colour: the new sweep is in the commit frame itself.
+        page = signalPresentation(rssi = -50)
+        show { DeviceResultCard(page, onRecovery = {}) }
+        arcCenter = bounds(compose.onNode(hasContentDescription("Bluetooth signal", substring = true))).center
+        // Top right is drawn by every level above none; left only by a full ring, bottom by half.
+        fun arc() = sweepColours(-45f, 180f, 90f)
+        val strong = arc()
+        assertTrue("a full ring is drawn on every side: $strong", strong.all { isArcColour(it) })
+
+        // Strong -> weak: the arc now stops at the right, with no halfway frame in between.
+        changePage(signalPresentation(rssi = -95))
+        val weak = arc()
+        assertTrue("the quarter arc still covers the top right: ${weak[0]}", isArcColour(weak[0]))
+        assertTrue("left ${weak[1]} should be track, not arc", isTrackColour(weak[1]))
+        assertTrue("bottom ${weak[2]} should be track, not arc", isTrackColour(weak[2]))
+        advance(MotionTokens.MediumMs / 2)
+        assertEquals(weak, arc())
+        advance(MotionTokens.MediumMs / 2)
+        assertEquals(weak, arc())
+
+        // And back: the closed ring is complete in its commit frame too.
+        changePage(signalPresentation(rssi = -50))
+        val closed = arc()
+        assertTrue("the full ring is back at once: $closed", closed.all { isArcColour(it) })
+        advance(MotionTokens.MediumMs)
+        assertEquals(closed, arc())
+    }
+
+    /** Centre of the signal ring in root pixels; written by the test that samples the arc. */
+    private var arcCenter = Offset.Zero
+
+    /** The stroke centreline of the signal arc: its 42 dp canvas less half of the 3 dp stroke. */
+    private val arcRadius = 19.5f
+
+    /**
+     * The most colourful pixel where the arc passes at each of [angles] (degrees, 0 = right,
+     * clockwise). Samples sit on pixel centres inside the stroke band: a pixel at the band's edge
+     * is blended with what is under it, so where a fractional point rounds to must not matter.
+     */
+    private fun sweepColours(vararg angles: Float): List<Color> {
+        val pixels = compose.onNodeWithTag("motion_canvas").captureToImage().toPixelMap()
+        return angles.map { angleDegrees ->
+            val angle = (angleDegrees * PI / 180.0).toFloat()
+            var best = Color.Black
+            for (step in -2..2) {
+                val radius = arcRadius + step * 0.25f
+                val x = (arcCenter.x + radius * cos(angle) - 0.5f).roundToInt()
+                val y = (arcCenter.y + radius * sin(angle) - 0.5f).roundToInt()
+                val color = pixels[x, y]
+                if (chroma(color) > chroma(best)) best = color
+            }
+            best
+        }
+    }
+
+    /** The arc takes its level's status colour; the faint track under it is neutral grey. */
+    private fun isArcColour(color: Color) = chroma(color) > 0.12f
+
+    private fun isTrackColour(color: Color) = chroma(color) < 0.06f
+
+    private fun chroma(color: Color): Float =
+        maxOf(color.red, color.green, color.blue) - minOf(color.red, color.green, color.blue)
+
+    private fun signalPresentation(rssi: Int): DevicePagePresentation {
+        val session = CameraSession("camera", BleSessionPhase.Transmitting)
+        val status = CameraLiveStatus(session.identifier, session.phase, rssiDbm = rssi, rssiAtMillis = 1_000L)
+        return devicePagePresentation(
+            session = session,
+            pending = PendingConnection.None,
+            live = status,
+            phoneFix = null,
+            nowMillis = 1_000L,
+            canOpenGuide = false,
+        )
     }
 
     @Test
@@ -187,7 +270,7 @@ class DeviceMotionComposeTest {
         assertEquals(dim, pixel(point))
 
         changePage(presentation(BleSessionPhase.EnablingGps))
-        val cancel = compose.onNodeWithText("Cancel").assertHasClickAction()
+        val cancel = compose.onNodeWithText("Cancel and disconnect").assertHasClickAction()
         val cancelBounds = bounds(cancel)
         assertEquals(bounds(compose.onNodeWithTag("device_recovery_slot", useUnmergedTree = true)), cancelBounds)
         val buttonPixel = cancelBounds.center + Offset(-14f, 12f)

@@ -6,6 +6,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.Clipboard
 import androidx.compose.ui.platform.LocalClipboard
 import cameragps.sharednew.generated.resources.Res
 import cameragps.sharednew.generated.resources.content_copy_24px
@@ -23,25 +24,30 @@ import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleButton
 import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleRole
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassCard
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassIconButton
-import com.sasch.cameragps.sharednew.ui.components.glass.GlassSnackbarHost
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassTextField
-import com.sasch.cameragps.sharednew.ui.components.glass.rememberGlassSnackbarHostState
 import com.sasch.cameragps.sharednew.ui.theme.AlphaTheme
 import com.sasch.cameragps.sharednew.ui.theme.AlphaType
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
-/** Join the camera network in system settings, then continue opening the session here. */
+/**
+ * Join the camera network in system settings, then continue opening the session here.
+ *
+ * [onCopied] receives the confirmation text once a credential reached the system clipboard. The
+ * page that hosts this card owns the single message queue, so a copy confirmation and a connection
+ * result never stack two messages.
+ */
 @Composable
 internal fun WifiManualJoin(
     credentials: CameraWifiCredentials,
     onWifiSettings: () -> Unit,
     onContinue: () -> Unit,
+    onCopied: (String) -> Unit = {},
 ) {
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
-    val snackbar = rememberGlassSnackbarHostState()
     val ssidCopied = stringResource(Res.string.wifi_remote_ssid_copied)
     val passwordCopied = stringResource(Res.string.wifi_remote_password_copied)
     GlassCard(Modifier.fillMaxWidth()) {
@@ -56,8 +62,7 @@ internal fun WifiManualJoin(
             copyLabel = stringResource(Res.string.wifi_remote_copy_ssid),
             onCopy = {
                 scope.launch {
-                    clipboard.setClipEntry(wifiCredentialClip(credentials.ssid, sensitive = false))
-                    snackbar.show(ssidCopied)
+                    copyToClipboard(clipboard, credentials.ssid, sensitive = false, ssidCopied, onCopied)
                 }
             },
         )
@@ -67,8 +72,7 @@ internal fun WifiManualJoin(
             copyLabel = stringResource(Res.string.wifi_remote_copy_password),
             onCopy = {
                 scope.launch {
-                    clipboard.setClipEntry(wifiCredentialClip(credentials.password, sensitive = true))
-                    snackbar.show(passwordCopied)
+                    copyToClipboard(clipboard, credentials.password, sensitive = true, passwordCopied, onCopied)
                 }
             },
         )
@@ -84,7 +88,24 @@ internal fun WifiManualJoin(
             modifier = Modifier.fillMaxWidth(),
         )
     }
-    GlassSnackbarHost(snackbar)
+}
+
+/** Reports [confirmation] only after the clipboard accepted the entry; a refused copy stays silent. */
+private suspend fun copyToClipboard(
+    clipboard: Clipboard,
+    value: String,
+    sensitive: Boolean,
+    confirmation: String,
+    onCopied: (String) -> Unit,
+) {
+    try {
+        clipboard.setClipEntry(wifiCredentialClip(value, sensitive))
+        onCopied(confirmation)
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        // Nothing reached the clipboard, so there is nothing to confirm.
+    }
 }
 
 @Composable

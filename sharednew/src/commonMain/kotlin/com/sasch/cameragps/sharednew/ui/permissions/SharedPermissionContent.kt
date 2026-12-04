@@ -16,7 +16,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -124,7 +126,12 @@ fun SharedLocationPermissionContent(
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     PermissionError(error)
-                    CapsuleButton(text = stringResource(Res.string.app_settings), onClick = onOpenAppSettings)
+                    // Opening the system settings is the way out, not the primary action here.
+                    CapsuleButton(
+                        text = stringResource(Res.string.app_settings),
+                        onClick = onOpenAppSettings,
+                        role = CapsuleRole.Secondary,
+                    )
                     CapsuleButton(
                         text = stringResource(Res.string.continue_anyway),
                         onClick = onContinueAnyway,
@@ -230,7 +237,13 @@ private fun PermissionStepCard(
                 contentAlignment = Alignment.Center,
             ) {
                 if (granted) {
-                    StatusBadge(text = grantedText, tone = StatusTone.Success)
+                    StatusBadge(
+                        text = grantedText,
+                        tone = StatusTone.Success,
+                        // The granted badge is the result a screen reader waits for; it is the one
+                        // node announced, never the whole page.
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    )
                 } else {
                     CapsuleButton(text = grantLabel, onClick = onGrant)
                 }
@@ -246,6 +259,7 @@ private fun PermissionError(text: String, modifier: Modifier = Modifier) {
         style = AlphaType.Caption,
         color = AlphaTheme.colors.danger,
         textAlign = TextAlign.Center,
-        modifier = modifier.padding(top = 4.dp),
+        // Announced when it appears or its text changes; the surrounding page stays silent.
+        modifier = modifier.padding(top = 4.dp).semantics { liveRegion = LiveRegionMode.Polite },
     )
 }

@@ -3,7 +3,9 @@ package com.sasch.cameragps.sharednew.ui.remote
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -32,6 +34,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -40,12 +43,25 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.testTag
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
@@ -55,7 +71,10 @@ import androidx.compose.ui.util.lerp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
+import kotlin.math.roundToInt
 import cameragps.sharednew.generated.resources.remote_wifi_playback_hint
+import cameragps.sharednew.generated.resources.review_property_writing
+import cameragps.sharednew.generated.resources.review_select_first_option
 import cameragps.sharednew.generated.resources.Res
 import cameragps.sharednew.generated.resources.baseline_view_list_24
 import cameragps.sharednew.generated.resources.close_24px
@@ -146,6 +165,7 @@ import com.sasch.cameragps.sharednew.ui.components.glass.InfoTagStyle
 import com.sasch.cameragps.sharednew.ui.components.glass.LocalGlassOverlayEntry
 import com.sasch.cameragps.sharednew.ui.components.glass.LocalGlassOverlayHost
 import com.sasch.cameragps.sharednew.ui.components.motion.BackdropPause
+import com.sasch.cameragps.sharednew.ui.components.motion.LocalMotionPolicy
 import com.sasch.cameragps.sharednew.ui.components.motion.MotionEnter
 import com.sasch.cameragps.sharednew.ui.components.motion.motionReplacement
 import com.sasch.cameragps.sharednew.ui.components.motion.rememberCompositionSettled
@@ -262,7 +282,8 @@ internal fun localizedPropertyValue(
 
 /**
  * Full-width evenly distributed HUD glass bar for read-only & low-frequency status values:
- * shooting mode, focus mode, metering, and drive mode (values only, no labels).
+ * shooting mode, focus mode, metering, and drive mode (values only on screen; each value is named
+ * when it is read out, as the strip is one control that opens the settings).
  */
 @Composable
 internal fun RemoteTopReadOnlyStrip(
@@ -271,21 +292,13 @@ internal fun RemoteTopReadOnlyStrip(
     modifier: Modifier = Modifier,
 ) {
     val settled = rememberCompositionSettled()
-    val values = buildList {
-        propertiesState.byKey(CameraShootingPropertyKey.ExposureProgram)?.let {
-            add(localizedPropertyValue(it.key, it.rawValue, it.displayValue, compact = true))
-        }
-        propertiesState.byKey(CameraShootingPropertyKey.FocusMode)?.let {
-            add(localizedPropertyValue(it.key, it.rawValue, it.displayValue, compact = true))
-        }
-        propertiesState.byKey(CameraShootingPropertyKey.MeteringMode)?.let {
-            add(localizedPropertyValue(it.key, it.rawValue, it.displayValue, compact = true))
-        }
-        propertiesState.byKey(CameraShootingPropertyKey.DriveMode)?.let {
-            add(localizedPropertyValue(it.key, it.rawValue, it.displayValue, compact = true))
-        }
-    }
-    if (values.isEmpty()) return
+    val shown = listOf(
+        CameraShootingPropertyKey.ExposureProgram,
+        CameraShootingPropertyKey.FocusMode,
+        CameraShootingPropertyKey.MeteringMode,
+        CameraShootingPropertyKey.DriveMode,
+    ).mapNotNull { propertiesState.byKey(it) }
+    if (shown.isEmpty()) return
     MotionEnter(settled, modifier) {
         GlassSurface(
             modifier = Modifier.fillMaxWidth(),
@@ -299,7 +312,9 @@ internal fun RemoteTopReadOnlyStrip(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                for (value in values) {
+                for (prop in shown) {
+                    val name = stringResource(cameraPropertyLabelRes(prop.key))
+                    val value = localizedPropertyValue(prop.key, prop.rawValue, prop.displayValue, compact = true)
                     Text(
                         text = value,
                         style = AlphaType.Caption,
@@ -307,7 +322,9 @@ internal fun RemoteTopReadOnlyStrip(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         textAlign = TextAlign.Center,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .semantics { contentDescription = "$name, $value" },
                     )
                 }
             }
@@ -318,6 +335,8 @@ internal fun RemoteTopReadOnlyStrip(
 /**
  * High-frequency 5-cell exposure bar pinned to the top of the bottom liquid-glass dock:
  * Shutter · Aperture · ISO · EV · WB. Writable cells open the in-place horizontal ruler dial below.
+ * A cell is read as one thing — property, value, and whether it is read-only or being written — and
+ * only a cell that can change something has an action.
  */
 @Composable
 internal fun RemoteExposureBar(
@@ -331,6 +350,8 @@ internal fun RemoteExposureBar(
     val colors = AlphaTheme.colors
     val accentTint = GlassTints.of(GlassTintRole.Accent, colors).tint
     val neutralTint = GlassTints.of(GlassTintRole.Neutral, colors).tint
+    val readOnlyLabel = stringResource(Res.string.remote_params_readonly)
+    val writingLabel = stringResource(Res.string.review_property_writing)
     Row(
         modifier = modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -345,7 +366,9 @@ internal fun RemoteExposureBar(
                 GlassSurface(
                     modifier = Modifier
                         .weight(1f)
-                        .heightIn(min = AlphaDimens.minTouchTarget),
+                        .heightIn(min = AlphaDimens.minTouchTarget)
+                        // The action opens the dial; a write in flight is said with the value.
+                        .semantics(mergeDescendants = true) { if (writing) stateDescription = writingLabel },
                     level = GlassLevel.Viewer,
                     shape = AlphaShapes.inset,
                     tint = if (active) accentTint else neutralTint,
@@ -366,6 +389,8 @@ internal fun RemoteExposureBar(
                     modifier = Modifier
                         .weight(1f)
                         .heightIn(min = AlphaDimens.minTouchTarget)
+                        // Property, value and "read-only" as one thing, with nothing to press.
+                        .semantics(mergeDescendants = true) { stateDescription = readOnlyLabel }
                         .padding(horizontal = 4.dp, vertical = 6.dp),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -431,6 +456,12 @@ private fun ExposureCellContent(
  * - Fixed center pointer stays anchored at the horizontal center.
  * - Half-viewport start/end padding ensures every stop (including first and last) centers under the needle.
  * - Dragging scrubs with haptic detents and commits on settle; tapping left/right stops nudges smoothly.
+ *
+ * A value reaches [onSetProperty] only through what the user asked for: a drag the pointer started, a
+ * tap on a stop, an arrow key or an accessibility adjustment of the scale. The scale follows the
+ * camera silently — when the deck opens, when the camera answers or refuses, or when the stops change
+ * — so a camera value outside the offered stops is shown as it is and is never replaced by the first
+ * stop. The readout is the camera's value, except while the pointer or a write in flight owns the scale.
  */
 @Composable
 internal fun RemoteHorizontalDialDeck(
@@ -445,29 +476,46 @@ internal fun RemoteHorizontalDialDeck(
         val colors = AlphaTheme.colors
         val haptics = LocalHapticFeedback.current
         val scope = rememberCoroutineScope()
-        val currentIndex = property.options.indexOfFirst { it.rawValue == property.rawValue }.coerceAtLeast(0)
-        val listState = rememberLazyListState(initialFirstVisibleItemIndex = currentIndex)
+        val animated = LocalMotionPolicy.current.animate
+        val options = property.options
+        val propertyLabel = stringResource(cameraPropertyLabelRes(property.key))
+        val firstSelectable = stringResource(Res.string.review_select_first_option)
+        // Where the camera's value sits on the scale, or -1 when the camera reports a stop that is
+        // not offered. The scale still opens on the first stop; nothing follows or writes for -1.
+        val actualIndex = options.indexOfFirst { it.rawValue == property.rawValue }
+        val startIndex = actualIndex.coerceAtLeast(0)
+        val listState = rememberLazyListState(initialFirstVisibleItemIndex = startIndex)
         val fling = rememberSnapFlingBehavior(lazyListState = listState)
-        var userDragged by remember { mutableStateOf(false) }
-        var lastHapticIndex by remember { mutableIntStateOf(currentIndex) }
+        // Set by a drag the pointer started, cleared once the scale comes to rest. Only then may a
+        // value be committed: programmatic follows and accessibility scrolls never set it.
+        var userDrag by remember { mutableStateOf(false) }
+        var lastHapticIndex by remember { mutableIntStateOf(startIndex) }
+        val writing = propertiesState.writingKey == property.key
         val busy = propertiesState.writingKey != null || propertiesState.loading
+        val adjustable = property.writable && !busy && options.size >= 2
 
-        val centeredIndex by remember(property.options.size, currentIndex) {
+        val centeredIndex by remember(options.size, startIndex) {
             derivedStateOf {
                 val info = listState.layoutInfo
                 if (info.visibleItemsInfo.isEmpty()) {
-                    currentIndex
+                    startIndex
                 } else {
                     val viewportCenter = (info.viewportStartOffset + info.viewportEndOffset) / 2
                     info.visibleItemsInfo.minByOrNull { item ->
                         abs((item.offset + item.size / 2) - viewportCenter)
-                    }?.index ?: currentIndex
+                    }?.index ?: startIndex
                 }
             }
         }
 
+        LaunchedEffect(listState) {
+            listState.interactionSource.interactions.collect { interaction ->
+                if (interaction is DragInteraction.Start) userDrag = true
+            }
+        }
+
         LaunchedEffect(centeredIndex) {
-            if (listState.isScrollInProgress && centeredIndex != lastHapticIndex) {
+            if (userDrag && listState.isScrollInProgress && centeredIndex != lastHapticIndex) {
                 lastHapticIndex = centeredIndex
                 if (hapticsEnabled) {
                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -477,40 +525,66 @@ internal fun RemoteHorizontalDialDeck(
             }
         }
 
-        LaunchedEffect(listState.isScrollInProgress, centeredIndex) {
-            if (listState.isScrollInProgress) {
-                userDragged = true
-                return@LaunchedEffect
-            }
-            if (userDragged && !busy) {
-                val target = property.options.getOrNull(centeredIndex)
-                if (target != null && target.rawValue != property.rawValue) {
-                    delay(120)
-                    userDragged = false
-                    onSetProperty(property.key, target.rawValue)
-                } else {
-                    userDragged = false
+        // A drag the pointer started commits the stop under the needle once the scale rests.
+        LaunchedEffect(listState, options, busy) {
+            snapshotFlow { listState.isScrollInProgress }.collect { scrolling ->
+                if (scrolling || !userDrag) return@collect
+                userDrag = false
+                if (busy || !property.writable) return@collect
+                val target = options.getOrNull(centeredIndex) ?: return@collect
+                if (target.rawValue != property.rawValue) {
+                    delay(DialSettleCommitMillis)
+                    // A drag that began during the pause owns the scale again.
+                    if (!userDrag) onSetProperty(property.key, target.rawValue)
                 }
             }
         }
 
-        LaunchedEffect(currentIndex) {
-            if (!listState.isScrollInProgress && !userDragged && property.options.isNotEmpty()) {
-                listState.animateScrollToItem(currentIndex)
+        // Silent follow of the camera's value: when the deck opens, when the camera answers or
+        // refuses, or when the stops change. Never while the pointer owns the scale, never for a
+        // value outside the stops, and never a write.
+        LaunchedEffect(actualIndex, options, propertiesState.writeStatus, animated) {
+            if (actualIndex < 0 || userDrag) return@LaunchedEffect
+            if (animated) listState.animateScrollToItem(actualIndex) else listState.scrollToItem(actualIndex)
+        }
+
+        // Moves the scale to a stop. Programmatic, whatever asks for it: it commits nothing.
+        val moveTo: (Int) -> Unit = { index ->
+            scope.launch {
+                if (animated) listState.animateScrollToItem(index) else listState.scrollToItem(index)
+            }
+        }
+        // What a tap on a stop, an arrow key and the accessibility adjustment do: at most one
+        // write, and only for a value the camera is not on yet.
+        val select: (Int) -> Unit = { index ->
+            options.getOrNull(index)?.let { target ->
+                moveTo(index)
+                if (target.rawValue != property.rawValue && property.writable && !busy) {
+                    onSetProperty(property.key, target.rawValue)
+                }
             }
         }
 
         val quickResetRaw = when (property.key) {
-            CameraShootingPropertyKey.Iso -> 0x00ffffffL.takeIf { raw -> property.options.any { it.rawValue == raw } }
-            CameraShootingPropertyKey.ExposureBias -> 0L.takeIf { raw -> property.options.any { it.rawValue == raw } }
-            CameraShootingPropertyKey.WhiteBalance -> 0x0002L.takeIf { raw -> property.options.any { it.rawValue == raw } }
+            CameraShootingPropertyKey.Iso -> 0x00ffffffL.takeIf { raw -> options.any { it.rawValue == raw } }
+            CameraShootingPropertyKey.ExposureBias -> 0L.takeIf { raw -> options.any { it.rawValue == raw } }
+            CameraShootingPropertyKey.WhiteBalance -> 0x0002L.takeIf { raw -> options.any { it.rawValue == raw } }
             else -> null
         }
         val settled = rememberCompositionSettled()
-        val centeredOption = property.options.getOrNull(centeredIndex)
-        val liveReadout = centeredOption?.let {
-            localizedPropertyValue(property.key, it.rawValue, it.label, compact = true)
-        } ?: localizedPropertyValue(property.key, property.rawValue, property.displayValue, compact = true)
+        val centeredOption = options.getOrNull(centeredIndex)
+        // The readout is the camera's value, except while the pointer or a write in flight owns the
+        // scale: then it is the stop under the needle.
+        val cameraReadout = localizedPropertyValue(
+            property.key, property.rawValue, property.displayValue, compact = true,
+        )
+        val liveReadout = if (userDrag || writing) {
+            centeredOption?.let {
+                localizedPropertyValue(property.key, it.rawValue, it.label, compact = true)
+            } ?: cameraReadout
+        } else {
+            cameraReadout
+        }
 
         val itemWidth = when (property.key) {
             CameraShootingPropertyKey.WhiteBalance -> 84.dp
@@ -521,88 +595,90 @@ internal fun RemoteHorizontalDialDeck(
             modifier = modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Box(Modifier.fillMaxWidth()) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            text = stringResource(cameraPropertyLabelRes(property.key)),
-                            style = AlphaType.Caption,
-                            color = colors.onPhotoSecondary,
-                            maxLines = 1,
-                        )
-                        val statusText = when (propertiesState.writeStatus) {
-                            PropertyWriteStatus.Applied -> stringResource(Res.string.remote_params_applied)
-                            PropertyWriteStatus.Rejected, PropertyWriteStatus.Unsupported ->
-                                stringResource(Res.string.remote_params_rejected)
-                            PropertyWriteStatus.Failed -> stringResource(Res.string.remote_params_write_failed)
-                            else -> null
-                        }
-                        val statusColor = when (propertiesState.writeStatus) {
-                            PropertyWriteStatus.Applied -> colors.onPhotoSecondary
-                            PropertyWriteStatus.Rejected, PropertyWriteStatus.Unsupported -> colors.onPhotoWarning
-                            else -> colors.onPhotoDanger
-                        }
-                        val statusHeight = with(LocalDensity.current) { AlphaType.Tag.lineHeight.toDp() }
-                        val replacement = Modifier.motionReplacement(statusText?.let { propertiesState.writeStatus })
-                        Box(Modifier.heightIn(min = statusHeight)) {
-                            if (statusText != null) {
-                                Text(
-                                    text = statusText,
-                                    style = AlphaType.Tag,
-                                    color = statusColor,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = replacement.semantics { liveRegion = LiveRegionMode.Polite },
-                                )
-                            }
-                        }
-                    }
-                    if (quickResetRaw != null) {
-                        val quickLabel = localizedPropertyValue(
-                            property.key,
-                            quickResetRaw,
-                            property.options.first { it.rawValue == quickResetRaw }.label,
-                            compact = true,
-                        )
-                        val labelWidth = rememberTextMeasurer().measure(quickLabel, AlphaType.Label, maxLines = 1).size.width
-                        val slotWidth = with(LocalDensity.current) { labelWidth.toDp() } + CapsuleSize.Small.horizontalPadding * 2
-                        Box(Modifier.width(slotWidth.coerceAtLeast(AlphaDimens.minTouchTarget))) {
-                            if (property.rawValue != quickResetRaw) MotionEnter(settled) {
-                                CapsuleButton(
-                                    text = quickLabel,
-                                    onClick = {
-                                        userDragged = false
-                                        onSetProperty(property.key, quickResetRaw)
-                                    },
-                                    role = CapsuleRole.Tonal,
-                                    size = CapsuleSize.Small,
-                                    glass = true,
-                                    glassLevel = GlassLevel.Viewer,
-                                    enabled = !busy,
-                                )
-                            }
-                        }
-                    }
-                    CapsuleButton(
-                        text = stringResource(Res.string.remote_params_done),
-                        onClick = onClose,
-                        role = CapsuleRole.GlassPrimary,
-                        size = CapsuleSize.Small,
-                        glassLevel = GlassLevel.Viewer,
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = propertyLabel,
+                        style = AlphaType.Caption,
+                        color = colors.onPhotoSecondary,
+                        maxLines = 1,
                     )
+                    val statusText = when (propertiesState.writeStatus) {
+                        PropertyWriteStatus.Applied -> stringResource(Res.string.remote_params_applied)
+                        PropertyWriteStatus.Rejected, PropertyWriteStatus.Unsupported ->
+                            stringResource(Res.string.remote_params_rejected)
+                        PropertyWriteStatus.Failed -> stringResource(Res.string.remote_params_write_failed)
+                        else -> null
+                    }
+                    val statusColor = when (propertiesState.writeStatus) {
+                        PropertyWriteStatus.Applied -> colors.onPhotoSecondary
+                        PropertyWriteStatus.Rejected, PropertyWriteStatus.Unsupported -> colors.onPhotoWarning
+                        else -> colors.onPhotoDanger
+                    }
+                    val statusHeight = with(LocalDensity.current) { AlphaType.Tag.lineHeight.toDp() }
+                    val replacement = Modifier.motionReplacement(statusText?.let { propertiesState.writeStatus })
+                    Box(Modifier.heightIn(min = statusHeight)) {
+                        if (statusText != null) {
+                            Text(
+                                text = statusText,
+                                style = AlphaType.Tag,
+                                color = statusColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = replacement.semantics { liveRegion = LiveRegionMode.Polite },
+                            )
+                        }
+                    }
                 }
-                Text(
-                    text = liveReadout,
-                    style = AlphaType.Heading,
-                    color = colors.onPhoto,
-                    maxLines = 1,
-                    modifier = Modifier.align(Alignment.Center),
+                if (quickResetRaw != null) {
+                    val quickLabel = localizedPropertyValue(
+                        property.key,
+                        quickResetRaw,
+                        options.first { it.rawValue == quickResetRaw }.label,
+                        compact = true,
+                    )
+                    val labelWidth = rememberTextMeasurer().measure(quickLabel, AlphaType.Label, maxLines = 1).size.width
+                    val slotWidth = with(LocalDensity.current) { labelWidth.toDp() } + CapsuleSize.Regular.horizontalPadding * 2
+                    Box(Modifier.width(slotWidth.coerceAtLeast(AlphaDimens.minTouchTarget))) {
+                        if (property.rawValue != quickResetRaw) MotionEnter(settled) {
+                            CapsuleButton(
+                                text = quickLabel,
+                                onClick = { onSetProperty(property.key, quickResetRaw) },
+                                role = CapsuleRole.Tonal,
+                                size = CapsuleSize.Regular,
+                                glass = true,
+                                glassLevel = GlassLevel.Viewer,
+                                enabled = !busy,
+                            )
+                        }
+                    }
+                }
+                CapsuleButton(
+                    text = stringResource(Res.string.remote_params_done),
+                    onClick = onClose,
+                    role = CapsuleRole.GlassPrimary,
+                    size = CapsuleSize.Regular,
+                    glassLevel = GlassLevel.Viewer,
                 )
             }
+
+            // The readout has its own centred line under the actions and wraps; it never shares the
+            // line with them. Read out once per new camera value, not per stop while scrubbing.
+            Text(
+                text = liveReadout,
+                style = AlphaType.Heading,
+                color = colors.onPhoto,
+                textAlign = TextAlign.Center,
+                // One node: the words stay measurable, the camera's value is what is read out.
+                modifier = Modifier.fillMaxWidth().semantics {
+                    contentDescription = cameraReadout
+                    liveRegion = LiveRegionMode.Polite
+                },
+            )
 
             // Recessed glass ruler trough with fixed center indicator needle and moving scale.
             GlassSurface(
@@ -613,14 +689,65 @@ internal fun RemoteHorizontalDialDeck(
             ) {
                 BoxWithConstraints(Modifier.fillMaxSize()) {
                     val sidePadding = ((maxWidth - itemWidth) / 2).coerceAtLeast(0.dp)
+                    // One stop along the scale, counted from the camera's value.
+                    val step: (Int) -> Unit = { delta ->
+                        if (actualIndex >= 0) select(actualIndex + delta)
+                    }
                     LazyRow(
                         state = listState,
                         flingBehavior = fling,
                         contentPadding = PaddingValues(horizontal = sidePadding),
                         verticalAlignment = Alignment.Bottom,
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .onKeyEvent { event ->
+                                if (event.type != KeyEventType.KeyUp || !adjustable) {
+                                    false
+                                } else {
+                                    when (event.key) {
+                                        Key.DirectionRight -> { step(1); true }
+                                        Key.DirectionLeft -> { step(-1); true }
+                                        else -> false
+                                    }
+                                }
+                            }
+                            .focusable()
+                            // The whole scale is the one adjustable control of the dial: its name,
+                            // the camera's value and the range of stops. The stops are drawn, not
+                            // announced one by one.
+                            .semantics {
+                                testTag = RemoteDialScaleTag
+                                contentDescription = propertyLabel
+                                stateDescription = cameraReadout
+                                if (adjustable && actualIndex >= 0) {
+                                    progressBarRangeInfo = ProgressBarRangeInfo(
+                                        actualIndex.toFloat(),
+                                        0f..options.lastIndex.toFloat(),
+                                        steps = (options.size - 2).coerceAtLeast(0),
+                                    )
+                                    setProgress { value ->
+                                        val index = value.roundToInt()
+                                        if (index !in options.indices) {
+                                            false
+                                        } else {
+                                            select(index)
+                                            true
+                                        }
+                                    }
+                                }
+                                // A camera value outside the stops has no position on the scale: say
+                                // the value, and offer the first stop instead of pretending a position.
+                                if (adjustable && actualIndex < 0) {
+                                    customActions = listOf(
+                                        CustomAccessibilityAction(firstSelectable) {
+                                            onSetProperty(property.key, options.first().rawValue)
+                                            true
+                                        },
+                                    )
+                                }
+                            },
                     ) {
-                        itemsIndexed(property.options, key = { _, item -> item.rawValue }) { index, option ->
+                        itemsIndexed(options, key = { _, item -> item.rawValue }) { index, option ->
                             val isCentered = index == centeredIndex
                             val distance = remember(listState, index) {
                                 derivedStateOf {
@@ -644,16 +771,14 @@ internal fun RemoteHorizontalDialDeck(
                                             else -> lerp(0.52f, 0.28f, (stops - 2f).coerceAtMost(1f))
                                         }
                                     }
-                                    .clickable(enabled = !busy, role = Role.Button) {
-                                        userDragged = false
-                                        scope.launch { listState.animateScrollToItem(index) }
-                                        if (option.rawValue != property.rawValue) {
-                                            if (hapticsEnabled) {
-                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            }
-                                            onSetProperty(property.key, option.rawValue)
+                                    .clickable(enabled = !busy) {
+                                        if (option.rawValue != property.rawValue && hapticsEnabled) {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         }
+                                        select(index)
                                     }
+                                    // A stop is for the pointer and the eye; the scale above speaks for it.
+                                    .clearAndSetSemantics { testTag = "$RemoteDialStopTagPrefix$index" }
                                     .padding(top = 12.dp, bottom = 8.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.SpaceBetween,
@@ -731,6 +856,15 @@ internal fun RemoteHorizontalDialDeck(
         }
     }
 }
+
+/** Pause between the scale coming to rest and the write that rest commits. */
+private const val DialSettleCommitMillis = 120L
+
+/** [testTag] of the ruler scale: the dial's one adjustable control for pointer and accessibility. */
+internal const val RemoteDialScaleTag = "remote_dial_scale"
+
+/** [testTag] prefix of the stops on the scale, followed by the stop's index in the property's options. */
+internal const val RemoteDialStopTagPrefix = "remote_dial_stop_"
 
 /** Hosted viewer sheet for low-frequency and read-only camera settings. */
 @Composable

@@ -4,6 +4,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -24,6 +25,7 @@ import com.sasch.cameragps.sharednew.ui.devicelist.EmptyStateCard
 import com.sasch.cameragps.sharednew.ui.devicelist.SharedDeviceList
 import org.jetbrains.compose.resources.stringResource
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 
@@ -119,7 +121,6 @@ class DeviceListLayoutTest {
                                 isShutterActive = false,
                             )
                         ),
-                        hapticsEnabled = false,
                         onConnect = { connections++ },
                         onOpenInfo = {},
                         onOpenDetails = { details = it },
@@ -130,6 +131,68 @@ class DeviceListLayoutTest {
         }
 
         compose.onNodeWithText(device.name).performClick()
+        compose.runOnIdle {
+            assertEquals(device, details)
+            assertEquals(0, connections)
+        }
+    }
+
+    @Test
+    fun footerOpensTroubleshootingOnce() {
+        var helpRequests = 0
+        lateinit var helpLabel: String
+        compose.setContent {
+            MaterialTheme {
+                helpLabel = stringResource(Res.string.device_list_need_help)
+                DeviceListLayout(onNeedHelp = { helpRequests++ }, header = { AddCameraButton {} }) {
+                    SharedDeviceList(
+                        devices = emptyList(),
+                        items = emptyMap(),
+                        onConnect = {},
+                        onOpenInfo = {},
+                        onOpenDetails = {},
+                        onOpenTroubleshooting = {},
+                    )
+                }
+            }
+        }
+        // The footer is a plain capsule button: a full touch target, not a text link.
+        val footer = compose.onNodeWithText(helpLabel).assertHasClickAction().fetchSemanticsNode().boundsInRoot
+        assertTrue("footer $footer", footer.height >= 48f && footer.width >= 48f)
+        compose.onNodeWithText(helpLabel).performClick()
+        compose.runOnIdle { assertEquals(1, helpRequests) }
+    }
+
+    @Test
+    fun theWholeCardOpensThePageWithoutConnecting() {
+        val device = BluetoothDeviceInfo("CAMERA", "My Sony", isConnected = true, isSaved = true)
+        var details: BluetoothDeviceInfo? = null
+        var connections = 0
+        compose.setContent {
+            MaterialTheme {
+                DeviceListLayout(onNeedHelp = {}) {
+                    SharedDeviceList(
+                        devices = listOf(device),
+                        items = mapOf(
+                            device.identifier to DeviceListItem(
+                                identifier = device.identifier,
+                                customName = null,
+                                isAlwaysOnEnabled = true,
+                                isTransmissionActive = true,
+                                isRemoteFeatureActive = false,
+                                isShutterActive = false,
+                            )
+                        ),
+                        onConnect = { connections++ },
+                        onOpenInfo = {},
+                        onOpenDetails = { details = it },
+                        onOpenTroubleshooting = {},
+                    )
+                }
+            }
+        }
+        // The status line under the name is part of the card, not a control of its own.
+        compose.onNodeWithText("Sending location").performClick()
         compose.runOnIdle {
             assertEquals(device, details)
             assertEquals(0, connections)
@@ -162,7 +225,6 @@ class DeviceListLayoutTest {
                                 locationDisabledByCamera = locationDisabled.value,
                             )
                         ),
-                        hapticsEnabled = false,
                         onConnect = {},
                         onOpenInfo = {},
                         onOpenDetails = { detailsRequests++ },

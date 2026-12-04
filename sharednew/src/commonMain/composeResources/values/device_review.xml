@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Device list row status: the phone is currently sending location to this camera. -->
+    <string name="review_location_sending">Sending location</string>
+    <!-- Device list row status: no location transfer is running for this saved camera. -->
+    <string name="review_location_idle">Location transfer inactive</string>
+    <!-- Cancelling an in-progress connection also disables the camera, so it will not retry by itself. -->
+    <string name="review_cancel_disconnect">Cancel and disconnect</string>
+    <!-- Shown in the device page snackbar when Bluetooth or app settings cannot be opened. -->
+    <string name="review_phone_settings_failed">Couldn’t open the phone settings.</string>
+</resources>

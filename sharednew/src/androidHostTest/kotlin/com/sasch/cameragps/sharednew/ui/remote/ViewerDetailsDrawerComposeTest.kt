@@ -1,8 +1,5 @@
 package com.sasch.cameragps.sharednew.ui.remote
 
-import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.test.hasAnyAncestor
-import androidx.compose.ui.test.hasText
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -10,44 +7,61 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.InputModeManager
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInputModeManager
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
-import androidx.compose.ui.test.junit4.v2.createComposeRule
-import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotFocused
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
 import com.sasch.cameragps.sharednew.bluetooth.session.CameraSessionRegistry
 import com.sasch.cameragps.sharednew.remote.wifi.CatalogSnapshot
 import com.sasch.cameragps.sharednew.remote.wifi.ExifTestData
+import com.sasch.cameragps.sharednew.remote.wifi.PhotoExif
 import com.sasch.cameragps.sharednew.remote.wifi.PhotoMetadataState
 import com.sasch.cameragps.sharednew.remote.wifi.WifiCameraCapture
 import com.sasch.cameragps.sharednew.remote.wifi.WifiCameraPhoto
+import com.sasch.cameragps.sharednew.remote.wifi.WifiDownloadFormatSetting
+import com.sasch.cameragps.sharednew.remote.wifi.WifiFormatPolicy
 import com.sasch.cameragps.sharednew.remote.wifi.WifiImageTransferState
 import com.sasch.cameragps.sharednew.remote.wifi.WifiLoggingTest
 import com.sasch.cameragps.sharednew.remote.wifi.WifiRemoteConnection
 import com.sasch.cameragps.sharednew.remote.wifi.WifiRemoteController
-import com.sasch.cameragps.sharednew.remote.wifi.WifiRemoteState
 import com.sasch.cameragps.sharednew.remote.wifi.WifiRemotePhase
-import com.sasch.cameragps.sharednew.remote.wifi.WifiFormatPolicy
-import com.sasch.cameragps.sharednew.remote.wifi.WifiDownloadFormatSetting
+import com.sasch.cameragps.sharednew.remote.wifi.WifiRemoteState
 import com.sasch.cameragps.sharednew.remote.wifi.groupCameraPhotos
+import com.sasch.cameragps.sharednew.remote.wifi.toBasicMetadata
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassBackground
+import com.sasch.cameragps.sharednew.ui.components.motion.ProvideAlphaMotion
 import com.sasch.cameragps.sharednew.ui.theme.CameraGpsTheme
 import com.sasch.cameragps.sharednew.ui.theme.WindowClass
+import java.util.Collections
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -59,6 +73,7 @@ import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flow
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -66,7 +81,6 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
-import java.util.Collections
 
 /**
  * The portrait details drawer in real Compose on the JVM (Robolectric):
@@ -76,16 +90,27 @@ import java.util.Collections
  *    without the drawer, and opening / closing the drawer issues no further camera read and does
  *    not recompose the viewer's page scope, its layout, the real pager, its page or the filmstrip
  *    ([LocalViewerCompositionProbe]). Checked by mutation: reading the drawer flag in the page
- *    scope makes this test fail.
- * Frame timing and the look of the sheet are device checks (docs/todo.md).
+ *    scope makes this test fail;
+ *  - the sheet's transition follows the motion policy: with a system scale of zero, also when it
+ *    drops mid-enter or mid-exit, the end state shows within two frames and the modal gate is
+ *    released (the drawer samples give the policy a visible window and a mutable scale);
+ *  - the accessibility dismiss action is the close button's, and a finished exit returns the
+ *    focus to the opener once; a photo that vanishes releases the gate with no exit to wait for;
+ *  - at double text size on a narrow phone the exposure grid wraps instead of being cut.
+ * The look of the sheet is a device check.
  */
 @RunWith(RobolectricTestRunner::class)
 // A phone in portrait (class A): Robolectric's default 320 × 470 dp window would be class C.
 @Config(sdk = [35], qualifiers = "w411dp-h891dp")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class ViewerDetailsDrawerComposeTest : WifiLoggingTest() {
+    /** The system's animation scale of these samples; the sheet's transition follows it. */
+    private val durationScale = object : MotionDurationScale {
+        override var scaleFactor by mutableFloatStateOf(1f)
+    }
+
     @get:Rule
-    val compose = createComposeRule()
+    val compose = createComposeRule(effectContext = durationScale)
 
     private lateinit var inputModes: InputModeManager
 
@@ -256,35 +281,33 @@ class ViewerDetailsDrawerComposeTest : WifiLoggingTest() {
         compose.mainClock.autoAdvance = false
         compose.setContent {
             inputModes = LocalInputModeManager.current
-            CameraGpsTheme(darkTheme = true) {
-                GlassBackground {
-                    ViewerBody(
-                        windowClass = WindowClass.Portrait,
-                        parts = parts,
-                        drawer = drawer,
-                        stripFocus = stripFocus,
-                        photo = { modifier -> Box(modifier.fillMaxSize()) },
-                        strip = { modifier -> Box(modifier) },
-                        film = { modifier -> Box(modifier) },
-                    )
-                }
+            AnimatedViewer {
+                ViewerBody(
+                    windowClass = WindowClass.Portrait,
+                    parts = parts,
+                    drawer = drawer,
+                    stripFocus = stripFocus,
+                    photo = { modifier -> Box(modifier.fillMaxSize()) },
+                    strip = { modifier -> Box(modifier) },
+                    film = { modifier -> Box(modifier) },
+                )
             }
         }
         compose.mainClock.advanceTimeBy(100)
         // Keyboard mode: a click is a focus target for D-pad and keyboard users (in touch mode
         // the request is refused and nothing is focused, as on any other button).
         compose.runOnIdle { inputModes.requestInputMode(InputMode.Keyboard); stripFocus.requestFocus() }
-        compose.mainClock.advanceTimeBy(50)
+        advance(50)
         compose.onNodeWithTag(VIEWER_EXIF_HUD_TAG, useUnmergedTree = true).assertIsFocused()
 
-        compose.runOnIdle { drawer.show() }
-        compose.mainClock.advanceTimeBy(VIEWER_DETAILS_ENTER_MILLIS + 50L)
+        commit { drawer.show() }
+        advance(VIEWER_DETAILS_ENTER_MILLIS + 50L)
         compose.onNode(pane()).assertExists()
 
         // Start closing: mid-exit (< VIEWER_DETAILS_EXIT_MILLIS), the modal gate stays active
         // and the opener (the EXIF bar) does not get its focus back yet.
-        compose.runOnIdle { drawer.hide() }
-        compose.mainClock.advanceTimeBy(VIEWER_DETAILS_EXIT_MILLIS / 2L)
+        commit { drawer.hide() }
+        advance(VIEWER_DETAILS_EXIT_MILLIS / 2L)
         compose.onNode(pane()).assertExists()
         // Keyboard mode: a click is a focus target for D-pad and keyboard users (in touch mode
         // the request is refused and nothing is focused, as on any other button).
@@ -292,14 +315,14 @@ class ViewerDetailsDrawerComposeTest : WifiLoggingTest() {
         compose.onNodeWithTag(VIEWER_EXIF_HUD_TAG, useUnmergedTree = true).assertIsNotFocused()
 
         // Finish exit animation: drawer leaves and the EXIF bar regains focus.
-        compose.mainClock.advanceTimeBy(VIEWER_DETAILS_EXIT_MILLIS + 64L)
+        advance(VIEWER_DETAILS_EXIT_MILLIS + 64L)
         compose.waitForIdle()
         compose.onAllNodes(pane()).assertCountEquals(0)
         compose.onNodeWithTag(VIEWER_EXIF_HUD_TAG, useUnmergedTree = true).assertIsFocused()
 
         // The focus is the bar's own click, the only focus target on it: Enter opens the drawer again.
         compose.onNodeWithTag(VIEWER_EXIF_HUD_TAG, useUnmergedTree = true).performKeyInput { pressKey(Key.Enter) }
-        compose.mainClock.advanceTimeBy(VIEWER_DETAILS_ENTER_MILLIS + 50L)
+        advance(VIEWER_DETAILS_ENTER_MILLIS + 50L)
         compose.onNode(pane()).assertExists()
     }
 
@@ -320,18 +343,16 @@ class ViewerDetailsDrawerComposeTest : WifiLoggingTest() {
         compose.mainClock.autoAdvance = false
         compose.setContent {
             inputModes = LocalInputModeManager.current
-            CameraGpsTheme(darkTheme = true) {
-                GlassBackground {
-                    ViewerBody(
-                        windowClass = WindowClass.Portrait,
-                        parts = parts,
-                        drawer = drawer,
-                        stripFocus = stripFocus,
-                        photo = { modifier -> Box(modifier.fillMaxSize()) },
-                        strip = { modifier -> Box(modifier) },
-                        film = { modifier -> Box(modifier) },
-                    )
-                }
+            AnimatedViewer {
+                ViewerBody(
+                    windowClass = WindowClass.Portrait,
+                    parts = parts,
+                    drawer = drawer,
+                    stripFocus = stripFocus,
+                    photo = { modifier -> Box(modifier.fillMaxSize()) },
+                    strip = { modifier -> Box(modifier) },
+                    film = { modifier -> Box(modifier) },
+                )
             }
         }
         compose.mainClock.advanceTimeBy(100)
@@ -385,5 +406,300 @@ class ViewerDetailsDrawerComposeTest : WifiLoggingTest() {
             .assertCountEquals(0)
         compose.onAllNodes(hasText("—") and details and !hasAnyAncestor(cleared), useUnmergedTree = true)
             .assertCountEquals(0)
+    }
+
+    // ---- motion policy, dismiss action, large text -------------------------------------------------
+
+    /** Motion on, with the system scale read from [durationScale]; the dark viewer theme. */
+    @Composable
+    private fun AnimatedViewer(content: @Composable () -> Unit) {
+        ProvideAlphaMotion(visible = true, platformScale = 1f) {
+            CameraGpsTheme(darkTheme = true) { GlassBackground { content() } }
+        }
+    }
+
+    private fun detailsParts(
+        drawer: ViewerDrawerState,
+        capture: WifiCameraCapture,
+        metadata: MutableStateFlow<PhotoMetadataState> = MutableStateFlow(PhotoMetadataState.Idle),
+    ) = ViewerParts(
+        title = "A.JPG", capturedAt = null, position = "1 / 2", selectedCount = 0,
+        info = viewerInfoStrip(capture, WifiFormatPolicy.Original),
+        capture = capture, image = null as ImageBitmap?,
+        metadata = metadata,
+        download = null, transfer = WifiImageTransferState(), selected = false, selectEnabled = true,
+        onBack = {}, onToggleSelected = {}, onDownload = {}, onCancel = {},
+        onOpenDetails = { drawer.show() },
+    )
+
+    private val emptyParts = ViewerParts(
+        title = "A.JPG", capturedAt = null, position = "1 / 2", selectedCount = 0,
+        info = null, capture = null, image = null as ImageBitmap?,
+        metadata = MutableStateFlow<PhotoMetadataState>(PhotoMetadataState.Idle),
+        download = null, transfer = WifiImageTransferState(), selected = false, selectEnabled = true,
+        onBack = {}, onToggleSelected = {}, onDownload = {}, onCancel = {}, onOpenDetails = {},
+    )
+
+    /** Top edge of the sheet as placed now, its layer translation included. */
+    private fun sheetTop() = compose.onNode(pane()).fetchSemanticsNode().boundsInRoot.top
+
+    /**
+     * Applies [change] the way a running app does: the state write reaches the composition before
+     * the paused clock moves on. A bare `runOnIdle` leaves the recomposition pending here until an
+     * unrelated idle pass, so the following frames ran against the previous tree.
+     */
+    private fun commit(change: () -> Unit) {
+        compose.runOnIdle { change(); Snapshot.sendApplyNotifications() }
+        settle()
+    }
+
+    /** Moves the paused clock, then gives state written by an effect during those frames a frame. */
+    private fun advance(millis: Long) {
+        compose.mainClock.advanceTimeBy(millis)
+        settle()
+    }
+
+    private fun settle() {
+        compose.mainClock.advanceTimeByFrame()
+        compose.waitForIdle()
+    }
+
+    /** Keyboard mode, the EXIF bar (the opener) focused. */
+    private fun focusTheOpenerInKeyboardMode(stripFocus: FocusRequester) {
+        compose.runOnIdle { inputModes.requestInputMode(InputMode.Keyboard); stripFocus.requestFocus() }
+        compose.mainClock.advanceTimeBy(50)
+        compose.onNodeWithTag(VIEWER_EXIF_HUD_TAG, useUnmergedTree = true).assertIsFocused()
+    }
+
+    private fun showAnimatedDrawer(
+        drawer: ViewerDrawerState,
+        stripFocus: FocusRequester,
+        parts: ViewerParts = detailsParts(drawer, WifiCameraCapture("a", photos.take(2))),
+    ) {
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            inputModes = LocalInputModeManager.current
+            AnimatedViewer {
+                ViewerBody(
+                    WindowClass.Portrait, parts, drawer, stripFocus,
+                    photo = { Box(it.fillMaxSize()) }, strip = {}, film = {},
+                )
+            }
+        }
+        compose.mainClock.advanceTimeBy(100)
+        focusTheOpenerInKeyboardMode(stripFocus)
+    }
+
+    @Test
+    fun dropScaleDuringDrawerEnterAndExit() {
+        val drawer = ViewerDrawerState(initiallyOpen = false)
+        showAnimatedDrawer(drawer, FocusRequester())
+
+        // Fully in: where the sheet rests.
+        commit { drawer.show() }
+        advance(VIEWER_DETAILS_ENTER_MILLIS + 50L)
+        val resting = sheetTop()
+
+        // Half way out the sheet is still in frame, below its resting place, and the gate holds.
+        commit { drawer.hide() }
+        advance(VIEWER_DETAILS_EXIT_MILLIS / 2L)
+        compose.onNode(pane()).assertExists()
+        assertTrue("sheet on its way out: ${sheetTop()} vs $resting", sheetTop() > resting + 1f)
+
+        // Animations removed mid-exit (scale 0): two frames on, far short of the exit time that
+        // was left, the sheet is gone, the modal gate is released and the opener is focused again.
+        commit { durationScale.scaleFactor = 0f }
+        advance(32)
+        compose.onAllNodes(pane()).assertCountEquals(0)
+        assertFalse("modal gate released", drawer.modalActive)
+        compose.onNodeWithTag(VIEWER_EXIF_HUD_TAG, useUnmergedTree = true).assertIsFocused()
+
+        // Motion back while the drawer is closed, then in again: half way it is below its place.
+        commit { durationScale.scaleFactor = 1f }
+        advance(32)
+        commit { drawer.show() }
+        advance(VIEWER_DETAILS_ENTER_MILLIS / 2L)
+        compose.onNode(pane()).assertExists()
+        assertTrue("sheet on its way in: ${sheetTop()} vs $resting", sheetTop() > resting + 1f)
+
+        // Animations removed mid-enter: the sheet lands at once, in place, and stays there.
+        commit { durationScale.scaleFactor = 0f }
+        advance(32)
+        compose.onNode(pane()).assertExists()
+        assertEquals(resting, sheetTop(), 0.5f)
+
+        // With no motion left, closing is over within the same two frames.
+        commit { drawer.hide() }
+        advance(32)
+        compose.onAllNodes(pane()).assertCountEquals(0)
+        assertFalse("modal gate released without motion", drawer.modalActive)
+        compose.onNodeWithTag(VIEWER_EXIF_HUD_TAG, useUnmergedTree = true).assertIsFocused()
+    }
+
+    @Test
+    fun dismissActionRestoresOnlyTheStrip() {
+        val drawer = ViewerDrawerState(initiallyOpen = false)
+        val stripFocus = FocusRequester()
+        showAnimatedDrawer(drawer, stripFocus)
+
+        commit { drawer.show() }
+        advance(VIEWER_DETAILS_ENTER_MILLIS + 50L)
+        compose.onNode(pane()).assertExists()
+        compose.onNodeWithTag(VIEWER_EXIF_HUD_TAG, useUnmergedTree = true).assertIsNotFocused()
+
+        // The accessibility way out is the close button's: the request closes at once (the
+        // business side), while the sheet still leaves with its animation.
+        compose.onNode(pane()).performSemanticsAction(SemanticsActions.Dismiss)
+        assertFalse("closed by the action itself", drawer.open)
+        commit { }
+        advance(VIEWER_DETAILS_EXIT_MILLIS / 2L)
+        compose.onNode(pane()).assertExists()
+        compose.onNodeWithTag(VIEWER_EXIF_HUD_TAG, useUnmergedTree = true).assertIsNotFocused()
+
+        // Really gone: the pending restore is consumed and the opener is focused. (In keyboard mode
+        // the framework keeps focus on the viewer's last active control by itself, so a second
+        // restore is told apart by the flag and by the reopen below, not by clearing focus.)
+        advance(VIEWER_DETAILS_EXIT_MILLIS + 0L)
+        compose.onAllNodes(pane()).assertCountEquals(0)
+        assertFalse("restore consumed by the finished exit", drawer.restoreFocusOnExit)
+        compose.onNodeWithTag(VIEWER_EXIF_HUD_TAG, useUnmergedTree = true).assertIsFocused()
+
+        // Reopened, the strip does not get its focus back (the sheet has it); the next real
+        // close restores it again.
+        commit { drawer.show() }
+        advance(VIEWER_DETAILS_ENTER_MILLIS + 50L)
+        compose.onNode(pane()).assertExists()
+        compose.onNodeWithTag(VIEWER_EXIF_HUD_TAG, useUnmergedTree = true).assertIsNotFocused()
+        commit { drawer.hide() }
+        advance(VIEWER_DETAILS_EXIT_MILLIS + 64L)
+        compose.onAllNodes(pane()).assertCountEquals(0)
+        compose.onNodeWithTag(VIEWER_EXIF_HUD_TAG, useUnmergedTree = true).assertIsFocused()
+    }
+
+    @Test
+    fun aVanishedPhotoReleasesTheModalGateWithoutAnExitToWaitFor() {
+        val drawer = ViewerDrawerState(initiallyOpen = false)
+        val photo = WifiCameraCapture("a", photos.take(2))
+        var capture by mutableStateOf<WifiCameraCapture?>(photo)
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            val shown = capture
+            AnimatedViewer {
+                ViewerBody(
+                    WindowClass.Portrait, if (shown != null) detailsParts(drawer, shown) else emptyParts, drawer, FocusRequester(),
+                    photo = { Box(it.fillMaxSize().testTag(BEHIND_THE_SHEET)) }, strip = {}, film = {},
+                )
+            }
+        }
+        advance(100)
+        commit { drawer.show() }
+        advance(VIEWER_DETAILS_ENTER_MILLIS + 50L)
+        compose.onNode(pane()).assertExists()
+        assertTrue(drawer.modalActive)
+        // The sheet is modal: the photo behind it is hidden from accessibility services.
+        compose.onNodeWithTag(BEHIND_THE_SHEET).assertDoesNotExist()
+
+        // The photo goes away mid-exit (the user leaves the browser): nothing is left on screen
+        // to animate out, so the gate does not wait for the rest of the exit duration.
+        commit { drawer.hide() }
+        advance(VIEWER_DETAILS_EXIT_MILLIS / 2L)
+        commit { capture = null }
+        advance(32)
+        compose.onAllNodes(pane()).assertCountEquals(0)
+        assertFalse("gate released with the photo, mid-exit", drawer.modalActive)
+
+        // A photo that vanishes while the sheet is open lets go of the page as well: nothing is
+        // drawn, the photo behind is reachable to accessibility again, and a returning photo
+        // brings the sheet and its gate back with it.
+        commit { capture = photo; drawer.show() }
+        advance(VIEWER_DETAILS_ENTER_MILLIS + 50L)
+        compose.onNode(pane()).assertExists()
+        compose.onNodeWithTag(BEHIND_THE_SHEET).assertDoesNotExist()
+        commit { capture = null }
+        advance(32)
+        compose.onAllNodes(pane()).assertCountEquals(0)
+        compose.onNodeWithTag(BEHIND_THE_SHEET).assertExists()
+        commit { capture = photo }
+        advance(VIEWER_DETAILS_ENTER_MILLIS + 50L)
+        compose.onNode(pane()).assertExists()
+        assertTrue("the gate closes again with the sheet", drawer.modalActive)
+        compose.onNodeWithTag(BEHIND_THE_SHEET).assertDoesNotExist()
+        commit { drawer.hide() }
+        advance(VIEWER_DETAILS_EXIT_MILLIS + 64L)
+        compose.onAllNodes(pane()).assertCountEquals(0)
+        assertFalse("gate released after the real close", drawer.modalActive)
+        // The page behind the sheet is exposed to accessibility again. (Focus returning to the
+        // strip after an ordinary close is what the two tests above hold.)
+        compose.onNodeWithTag(BEHIND_THE_SHEET).assertExists()
+    }
+
+    /** The photo behind the sheet; its semantics disappear while the sheet is modal. */
+    private val BEHIND_THE_SHEET = "behind-the-sheet"
+
+    // A narrow phone (class A) at double text size: the exposure grid's cells are half width.
+    @Config(qualifiers = "w320dp-h640dp")
+    @Test
+    fun largeTextExposureLabelsAndValuesWrapInsteadOfBeingCut() {
+        val capture = WifiCameraCapture("a", photos.take(2))
+        val ready = PhotoMetadataState.Ready(
+            capture.preview.toBasicMetadata().copy(
+                exif = PhotoExif(
+                    apertureF = 2.8, exposureTimeSeconds = 1.0 / 250, iso = 25600,
+                    focalLengthMm = 24.0, focalLength35mm = 36, exposureBiasEv = -2.5,
+                ),
+                extendedRead = true,
+            ),
+        )
+        val drawer = ViewerDrawerState(initiallyOpen = true)
+        compose.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 2f)) {
+                CameraGpsTheme(darkTheme = true) {
+                    GlassBackground {
+                        ViewerBody(
+                            WindowClass.Portrait, detailsParts(drawer, capture, MutableStateFlow(ready)), drawer, FocusRequester(),
+                            photo = { Box(it.fillMaxSize()) }, strip = {}, film = {},
+                        )
+                    }
+                }
+            }
+        }
+        // The longest label wraps onto several lines rather than being kept to one and cut.
+        assertTrue("the longest label wraps", layoutsOf("Exposure compensation").single().lineCount >= 2)
+
+        // Every label and value of the exposure grid stays inside what it was given: each line
+        // within its own width, nothing ellipsized, and the lines within their height.
+        val labels = listOf("Aperture", "Shutter speed", "ISO", "Exposure compensation")
+        val values = listOf("f/2.8", "1/250s", "ISO 25600", "-2.5 EV")
+        (labels + values).forEach { text ->
+            val results = layoutsOf(text)
+            assertTrue("one '$text' in the sheet: ${results.size}", results.size == 1)
+            results.forEach { assertInsideItsBox(text, it) }
+        }
+    }
+
+    private fun assertInsideItsBox(text: String, layout: TextLayoutResult) {
+        repeat(layout.lineCount) { line ->
+            val left = layout.multiParagraph.getLineLeft(line)
+            val right = layout.multiParagraph.getLineRight(line)
+            assertTrue(
+                "'$text' line $line runs past its box: $left..$right in ${layout.size.width}",
+                left >= -1f && right <= layout.size.width + 1f,
+            )
+            assertFalse("'$text' line $line ellipsized", layout.isLineEllipsized(line))
+        }
+        assertTrue(
+            "'$text' lines taller than their box: ${layout.multiParagraph.height} in ${layout.size.height}",
+            layout.multiParagraph.height <= layout.size.height + 1f,
+        )
+    }
+
+    /** Layout results of the sheet's own [text] nodes (the sheet merges its texts otherwise). */
+    private fun layoutsOf(text: String): List<TextLayoutResult> {
+        val results = mutableListOf<TextLayoutResult>()
+        val nodes = compose.onAllNodes(hasText(text) and hasAnyAncestor(pane()), useUnmergedTree = true)
+        repeat(nodes.fetchSemanticsNodes().size) { index ->
+            nodes[index].performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(results) }
+        }
+        return results
     }
 }

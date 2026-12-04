@@ -237,8 +237,18 @@ internal fun wifiFailureText(failure: WifiRemoteFailure?): StringResource = when
  * Full-screen connection overlay with reserved icon, text, and action slots. The remote path has
  * three steps. Photo transfer passes a fourth step for reading the catalog.
  *
+ * Whole-page stages: the overlay covers the page while an attempt runs; a ready session shows the
+ * green frame for its short hold and then the page takes over — the day list for photo transfer,
+ * live view for remote control. A failed attempt ends on a card that keeps its settings actions;
+ * photo transfer keeps that card until the user leaves, remote control also lets it time out
+ * when it offers no action. Leaving the card by its background or its return button goes where
+ * [dismissLabel] says; closing a failure on the remote page only reveals the connection controls.
+ *
  * [onCancel] ends the active attempt. [onDismiss] leaves a failed or unsupported attempt via the
  * background or the existing timeout. A failure that needs a settings change waits for input.
+ * [dismissLabel] names where [onDismiss] leads; it is read for the transparent area outside the
+ * card and for the existing return button. [retryLabel] with [onRetry] adds one secondary action
+ * to a failed card (an address submitted by hand: edit it and retry on the same page).
  */
 @Composable
 internal fun WifiConnectionOverlay(
@@ -255,6 +265,9 @@ internal fun WifiConnectionOverlay(
     onFallbackAction: (() -> Unit)? = null,
     enterCard: Boolean = false,
     handoffKey: Any? = null,
+    dismissLabel: String? = null,
+    retryLabel: String? = null,
+    onRetry: (() -> Unit)? = null,
 ) {
     val ended = frame is WifiConnectionFrame.Failed || frame is WifiConnectionFrame.Unsupported
     val permission = frame.needsPermissionAction() && onAppSettings != null
@@ -262,6 +275,7 @@ internal fun WifiConnectionOverlay(
         frame.failure == WifiRemoteFailure.WifiDisabled && onWifiSettings != null
     val vpnBlocked = frame is WifiConnectionFrame.Failed && frame.failure == WifiRemoteFailure.NetworkBlockedByVpn
     val hasFallback = ended && fallbackActionLabel != null && onFallbackAction != null
+    val hasRetry = frame is WifiConnectionFrame.Failed && retryLabel != null && onRetry != null
     val waitsForSettings = permission || wifiSettingsAction || vpnBlocked || hasFallback
     val readsCatalog = totalSteps > WifiConnectStep.ReadCatalog.ordinal
     val presentedFrame = if (!readsCatalog && frame is WifiConnectionFrame.Progress && frame.step == WifiConnectStep.ReadCatalog) {
@@ -272,19 +286,20 @@ internal fun WifiConnectionOverlay(
     val accessibilityEnabled = rememberAccessibilityEnabled()
     val autoDismissMs = connectionFailureAutoDismissMs(hint.length, accessibilityEnabled)
     val dismissNow by rememberUpdatedState(onDismiss)
-    if (ended && !readsCatalog && !waitsForSettings && autoDismissMs != null) {
+    if (ended && !readsCatalog && !waitsForSettings && !hasRetry && autoDismissMs != null) {
         LaunchedEffect(frame, autoDismissMs) {
             delay(autoDismissMs)
             dismissNow()
         }
     }
+    val dismissText = dismissLabel ?: stringResource(Res.string.mw_connect_dismiss)
     Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         if (ended) {
             Box(
                 Modifier.matchParentSize().clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
-                    onClickLabel = stringResource(Res.string.mw_connect_dismiss),
+                    onClickLabel = dismissText,
                     onClick = onDismiss,
                 ),
             )
@@ -340,6 +355,9 @@ internal fun WifiConnectionOverlay(
                             onVpnSettings = onVpnSettings,
                             fallbackActionLabel = fallbackActionLabel.takeIf { hasFallback },
                             onFallbackAction = onFallbackAction.takeIf { hasFallback },
+                            dismissLabel = dismissText,
+                            retryLabel = retryLabel.takeIf { hasRetry },
+                            onRetry = onRetry.takeIf { hasRetry },
                         )
                     }
                 }
@@ -507,6 +525,9 @@ private fun FrameAction(
     onVpnSettings: (() -> Unit)?,
     fallbackActionLabel: String?,
     onFallbackAction: (() -> Unit)?,
+    dismissLabel: String,
+    retryLabel: String?,
+    onRetry: (() -> Unit)?,
 ) {
     when (frame) {
         is WifiConnectionFrame.Progress, WifiConnectionFrame.Ready -> {
@@ -524,7 +545,7 @@ private fun FrameAction(
         }
         is WifiConnectionFrame.Failed, WifiConnectionFrame.Unsupported -> {
             val hasFallback = fallbackActionLabel != null && onFallbackAction != null
-            key(frame, permission, onWifiSettings != null, onVpnSettings != null, hasFallback) {
+            key(frame, permission, onWifiSettings != null, onVpnSettings != null, hasFallback, retryLabel != null) {
                 MotionEnter(settled, Modifier.fillMaxWidth()) {
                     Column(
                         modifier = Modifier.fillMaxWidth(),
@@ -559,6 +580,15 @@ private fun FrameAction(
                                 }
                             }
                         }
+                        // Same slot as the settings and fallback actions; the card keeps its return.
+                        if (retryLabel != null && onRetry != null) {
+                            CapsuleButton(
+                                text = retryLabel,
+                                onClick = onRetry,
+                                role = CapsuleRole.Secondary,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
                         if (hasFallback) {
                             CapsuleButton(
                                 text = fallbackActionLabel,
@@ -567,7 +597,7 @@ private fun FrameAction(
                                 modifier = Modifier.fillMaxWidth(),
                             )
                             CapsuleButton(
-                                text = stringResource(Res.string.mw_connect_dismiss),
+                                text = dismissLabel,
                                 onClick = onDismiss,
                                 role = CapsuleRole.Secondary,
                                 modifier = Modifier.fillMaxWidth(),

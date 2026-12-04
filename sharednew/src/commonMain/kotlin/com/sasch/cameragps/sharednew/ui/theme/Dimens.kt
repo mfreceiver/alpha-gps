@@ -41,4 +41,17 @@ object AlphaDimens {
     val primaryButtonHeight = 56.dp
     val heroButtonHeight = 68.dp
     val iconSize = 24.dp
+
+    // Device page (dense by design): the status card and the metric strip are the two cards
+    // that sit below the camera body, so they use a tighter padding than [cardPadding].
+    /** Horizontal padding of the device status card. */
+    val deviceStatusPaddingHorizontal = 12.dp
+    /** Vertical padding of the device status card. */
+    val deviceStatusPaddingVertical = 10.dp
+    /** Padding of the device metric strip. */
+    val deviceMetricPadding = 10.dp
+    /** Width from which the metric strip keeps its recovery button on the same row. */
+    val deviceMetricsInlineWithActionMinWidth = 340.dp
+    /** Width from which the metric strip lays its cells out on one row (no recovery button). */
+    val deviceMetricsInlineMinWidth = 304.dp
 }

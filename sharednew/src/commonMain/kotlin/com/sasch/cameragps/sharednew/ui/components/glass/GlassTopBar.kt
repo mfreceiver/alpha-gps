@@ -58,7 +58,6 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
-import com.sasch.cameragps.sharednew.ui.components.motion.LocalBackdropClock
 import com.sasch.cameragps.sharednew.ui.components.motion.LocalMotionPolicy
 import com.sasch.cameragps.sharednew.ui.components.motion.motionReplacement
 import com.sasch.cameragps.sharednew.ui.components.motion.rememberMotionFloat
@@ -120,6 +119,14 @@ val LocalTopBarTitleOnTextLayout = compositionLocalOf<((TextLayoutResult) -> Uni
 private val LocalTopBarBackdrop = staticCompositionLocalOf<GlassBackdrop?> { null }
 
 /**
+ * The glass source of the island and of both round button groups. It is the bar's dedicated body
+ * source when [GlassScrollingScaffold] provides one, else the page's source; it does not depend on
+ * the backdrop clock's frame budget.
+ */
+@Composable
+internal fun topBarBackdrop(): GlassBackdrop? = LocalTopBarBackdrop.current ?: LocalGlassBackdrop.current
+
+/**
  * Floats [topBar] over the full-size body inside the current [GlassBackground]. Apply the returned
  * top padding inside the scrollable content so items can move through the bar's bounds.
  *
@@ -174,7 +181,8 @@ private const val ButtonInitialScale = 0.92f
  * A transparent large title at rest, and a floating title island with separate button groups
  * when collapsed. Pass [collapsedState] from [rememberTopBarCollapsed] for hysteresis, or
  * [scrolled] when the caller already knows. Either way the title morphs over [Pace.Medium]
- * unless motion is off. Both layouts share the same reserved height.
+ * unless motion is off. Both layouts share the same reserved height. The bar's glass and its
+ * morph follow the motion policy alone: a lower or paused backdrop frame budget changes neither.
  *
  * [scrollEdge] tints the window's top edge (status bar included) while collapsed. The veil holds
  * full strength to 12 dp below the safe top, stays strong past the island's lower edge and fades out
@@ -200,12 +208,10 @@ fun GlassTopBar(
 ) {
     val collapsed = collapsedState?.value ?: scrolled
     val target = if (collapsed) 1f else 0f
-    val clock = LocalBackdropClock.current
-    val frameCap = remember(clock) {
-        derivedStateOf(structuralEqualityPolicy()) { clock?.playback?.value?.fpsCap ?: 20 }
-    }.value
-    val animate = frameCap > 0 && LocalMotionPolicy.current.animate
-    val backdrop = if (frameCap <= 12) null else LocalTopBarBackdrop.current ?: LocalGlassBackdrop.current
+    // The backdrop's frame budget limits the background only: the island and the round buttons
+    // follow the foreground motion policy and always sample whatever source the page provides.
+    val animate = LocalMotionPolicy.current.animate
+    val backdrop = topBarBackdrop()
     val colors = AlphaTheme.colors
     val density = LocalDensity.current
     val direction = LocalLayoutDirection.current

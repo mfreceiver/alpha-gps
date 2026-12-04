@@ -265,7 +265,6 @@ class SceneWiringComposeTest {
                         isSaved = true, isPaired = true,
                     ),
                     item = null,
-                    hapticsEnabled = false,
                     onConnect = {},
                     onOpenDetails = {
                         host.captureTitle(CameraKey)

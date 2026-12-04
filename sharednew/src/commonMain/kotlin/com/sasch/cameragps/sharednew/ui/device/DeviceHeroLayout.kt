@@ -15,10 +15,12 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -223,6 +225,27 @@ internal val LocalDeviceReflow = compositionLocalOf<DeviceReflowScope?> { null }
 internal class DeviceReflowScope(val scroll: ScrollState) {
     var statusCategory by mutableStateOf<Any?>(null)
     var indicatorCategory by mutableStateOf<Any?>(null)
+
+    // Camera bodies that are composed with a drawable size. The body and a side camera are never
+    // shown at once; a token per body keeps this correct if a handover ever overlaps.
+    private val cameraBodies = mutableStateListOf<Any>()
+
+    /** True while the camera body is on screen, where a waiting state shows its own progress badge. */
+    val hasCameraBody: Boolean get() = cameraBodies.isNotEmpty()
+
+    /**
+     * Registers the calling camera body for as long as it is composed. Only the camera body calls
+     * this, and only once it has a size to draw in; the result card's icon slot reads
+     * [hasCameraBody] so that a waiting progress is shown in exactly one of the two places.
+     */
+    @Composable
+    fun RegisterCameraBody() {
+        DisposableEffect(this) {
+            val token = Any()
+            cameraBodies += token
+            onDispose { cameraBodies -= token }
+        }
+    }
 }
 
 private data class ReflowPlacement(

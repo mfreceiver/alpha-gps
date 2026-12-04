@@ -2,12 +2,10 @@ package com.saschl.cameragps.ui
 
 import android.content.Intent
 import android.provider.Settings
-import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.unit.dp
 import cameragps.sharednew.generated.resources.Res
 import cameragps.sharednew.generated.resources.bluetooth_disabled_message
 import cameragps.sharednew.generated.resources.bluetooth_disabled_title
@@ -57,7 +55,6 @@ private fun SystemStateWarningCard(
     GlassWarningCard(
         title = title,
         message = message,
-        modifier = Modifier.padding(bottom = 8.dp),
         tone = StatusTone.Error,
         icon = painterResource(R.drawable.warning_24px),
         actionLabel = actionLabel,

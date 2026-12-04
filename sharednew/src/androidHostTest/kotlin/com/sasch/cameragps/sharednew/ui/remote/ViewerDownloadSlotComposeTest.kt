@@ -1,12 +1,8 @@
 package com.sasch.cameragps.sharednew.ui.remote
 
-import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.onNodeWithContentDescription
-import androidx.compose.ui.test.performTouchInput
-import androidx.compose.ui.test.click
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -18,12 +14,23 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertHasNoClickAction
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -53,7 +60,8 @@ import org.robolectric.annotation.GraphicsMode
  * The viewer's bottom action row (download slot + check box) keeps the same bounds in every
  * download phase and transfer result, in portrait and in the wide side panel, at normal and large
  * font scale — so starting, finishing, failing or cancelling a download never moves the photo or the
- * filmstrip. A finished transfer's result is an overlay snackbar, not a row of its own.
+ * filmstrip. A finished transfer's result is an overlay snackbar, not a row of its own. Saved and
+ * over-the-limit are read-only states: nothing to press, and the limit is said in words.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w411dp-h891dp")
@@ -76,6 +84,13 @@ class ViewerDownloadSlotComposeTest {
         val transfer: WifiImageTransferState = WifiImageTransferState(),
         val saved: Set<WifiPhotoDownload> = emptySet(),
         val browserLoading: Boolean = false,
+    )
+
+    /** A file the camera marks as not downloadable: over the transfer limit. */
+    private val oversize = Case(
+        "oversize",
+        WifiCameraCapture("a", listOf(jpg.copy(size = 600L * 1024 * 1024, downloadable = false))),
+        WifiFormatPolicy.Original,
     )
 
     private val downloading = WifiImageTransferState(
@@ -122,14 +137,16 @@ class ViewerDownloadSlotComposeTest {
 
     private var current by mutableStateOf(cases.first())
     private var shownImage by mutableStateOf<ImageBitmap?>(null)
+    private var shownFontScale by mutableStateOf(1f)
 
     private fun show(windowClass: WindowClass, fontScale: Float, image: ImageBitmap? = null) {
         val photo: @Composable (Modifier) -> Unit = { modifier -> Box(modifier.fillMaxSize().testTag("photo-bounds")) }
         val slot: @Composable (Modifier) -> Unit = { modifier -> Box(modifier) }
         shownImage = image
+        shownFontScale = fontScale
         compose.setContent {
             val density = LocalDensity.current
-            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale)) {
+            CompositionLocalProvider(LocalDensity provides Density(density.density, shownFontScale)) {
                 CameraGpsTheme(darkTheme = true) {
                     GlassBackground {
                         ViewerBody(windowClass, parts(current, image), ViewerDrawerState(initiallyOpen = false), FocusRequester(), photo, slot, slot)
@@ -282,5 +299,78 @@ class ViewerDownloadSlotComposeTest {
         compose.onNode(hasText("0%", substring = true)).assertDoesNotExist()
         compose.onNodeWithContentDescription("Cancel").performTouchInput { click() }
         compose.runOnIdle { assertEquals(1, cancellations) }
+    }
+
+    private val inDownloadSlot = hasAnyAncestor(hasTestTag(VIEWER_DOWNLOAD_SLOT_TAG))
+
+    /** The over-the-limit line: shown in the download slot, with nothing to press. */
+    private fun assertOversizeLineIsReadOnlyAndFits(before: Rect) {
+        val line = compose.onNode(hasText("512 MB", substring = true))
+        line.assertHasNoClickAction()
+        val layouts = mutableListOf<TextLayoutResult>()
+        line.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        val layout = layouts.single()
+        // The paragraph reports the width it was given, not the glyphs it drew, so a line narrower
+        // than its box is judged by its lines: each has to end inside the text's own bounds.
+        for (index in 0 until layout.lineCount) {
+            val text = layout.layoutInput.text
+            assertTrue(
+                "limit line cut: $text",
+                layout.getLineRight(index) - layout.getLineLeft(index) <= layout.size.width + 1f,
+            )
+            assertFalse("limit line ends in an ellipsis: $text", layout.isLineEllipsized(index))
+        }
+        assertTrue(
+            "limit line taller than its box: ${layout.layoutInput.text}",
+            layout.multiParagraph.height <= layout.size.height + 1f,
+        )
+        // The full sentence stays as the accessibility state of the slot, in the page's language.
+        val sentence = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.StateDescription) and inDownloadSlot)
+            .fetchSemanticsNode().config[SemanticsProperties.StateDescription]
+        assertTrue("the limit sentence is the slot's state: $sentence", sentence.contains("512 MB"))
+        compose.onAllNodes(hasClickAction() and inDownloadSlot).assertCountEquals(0)
+        compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.Disabled) and inDownloadSlot)
+            .assertCountEquals(0)
+        assertEquals("the limit does not change the row", before, rowBounds())
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h720dp")
+    fun savedAndOversizeAreReadOnlyAndExplainTheLimit() {
+        current = cases.first { it.name == "ready" }
+        show(WindowClass.Portrait, 1f)
+        val before = rowBounds()
+
+        // Saved without a RAW to add is a state, not a disabled button: the word is there, with
+        // nothing to press and nothing marked disabled.
+        current = cases.first { it.name == "saved" }
+        compose.waitForIdle()
+        compose.onNodeWithText("Saved").assertHasNoClickAction()
+        compose.onAllNodes(hasClickAction() and inDownloadSlot).assertCountEquals(0)
+        compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.Disabled) and inDownloadSlot)
+            .assertCountEquals(0)
+        assertEquals(before, rowBounds())
+
+        // Over the size limit: the limit is said as a plain line, no action anywhere in the slot.
+        current = oversize
+        compose.waitForIdle()
+        assertOversizeLineIsReadOnlyAndFits(before)
+
+        // The same at double text size on a narrow phone: the line still fits, and the row is as
+        // tall as it is for any other state at that size.
+        compose.runOnIdle { shownFontScale = 2f; current = cases.first { it.name == "saved" } }
+        compose.waitForIdle()
+        val tallBefore = rowBounds()
+        compose.runOnIdle { current = oversize }
+        compose.waitForIdle()
+        assertOversizeLineIsReadOnlyAndFits(tallBefore)
+    }
+
+    @Test
+    @Config(qualifiers = "zh-rCN-w320dp-h720dp")
+    fun oversizeLimitIsSaidInChineseToo() {
+        current = oversize
+        show(WindowClass.Portrait, 2f)
+        assertOversizeLineIsReadOnlyAndFits(rowBounds())
     }
 }

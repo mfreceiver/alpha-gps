@@ -29,7 +29,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -45,17 +45,15 @@ import cameragps.sharednew.generated.resources.guide_open_button
 import cameragps.sharednew.generated.resources.info_24px
 import cameragps.sharednew.generated.resources.location_linking_disabled_by_camera
 import cameragps.sharednew.generated.resources.m2_bluetooth_24px
-import cameragps.sharednew.generated.resources.m2_list_connected_syncing
-import cameragps.sharednew.generated.resources.m2_list_not_connected
 import cameragps.sharednew.generated.resources.m2_list_section_paired
 import cameragps.sharednew.generated.resources.m2_list_syncing_ago
 import cameragps.sharednew.generated.resources.nearby_cameras
 import cameragps.sharednew.generated.resources.not_paired_tap_to_pair_again
 import cameragps.sharednew.generated.resources.q_list_info_a11y
 import cameragps.sharednew.generated.resources.q_list_open_device
+import cameragps.sharednew.generated.resources.review_location_idle
+import cameragps.sharednew.generated.resources.review_location_sending
 import cameragps.sharednew.generated.resources.tap_to_connect
-import cameragps.sharednew.generated.resources.transmission_active
-import cameragps.sharednew.generated.resources.transmission_inactive
 import com.sasch.cameragps.sharednew.bluetooth.BluetoothDeviceInfo
 import com.sasch.cameragps.sharednew.ui.components.ScrollbarLazyColumn
 import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleButton
@@ -98,14 +96,17 @@ import org.jetbrains.compose.resources.stringResource
 fun SharedDeviceList(
     devices: List<BluetoothDeviceInfo>,
     items: Map<String, DeviceListItem>,
-    /** User setting: shutter press/completion haptics (default on). */
-    hapticsEnabled: Boolean = true,
     contentPadding: PaddingValues = PaddingValues(top = 8.dp, bottom = 16.dp),
     onConnect: (BluetoothDeviceInfo) -> Unit,
     onOpenInfo: (BluetoothDeviceInfo) -> Unit,
     onOpenDetails: (BluetoothDeviceInfo) -> Unit,
     listState: LazyListState = rememberLazyListState(),
     titleSceneKey: (BluetoothDeviceInfo) -> Any? = { null },
+    /**
+     * False until [items] has been derived for the first time. A saved row then keeps its name,
+     * ⓘ and tap but draws no status: a missing [DeviceListItem] must not read as "not sending".
+     */
+    statusReady: Boolean = true,
     onOpenTroubleshooting: () -> Unit,
 ) {
     var deviceToPair by remember { mutableStateOf<BluetoothDeviceInfo?>(null) }
@@ -146,11 +147,11 @@ fun SharedDeviceList(
                 DeviceCard(
                     device = device,
                     item = items[device.identifier.uppercase()],
-                    hapticsEnabled = hapticsEnabled,
                     onConnect = { onConnect(device) },
                     onOpenDetails = { onOpenDetails(device) },
                     titleSceneKey = titleSceneKey(device),
                     onOpenInfo = { onOpenInfo(device) },
+                    statusReady = statusReady,
                     onOpenTroubleshooting = onOpenTroubleshooting,
                 )
             }
@@ -168,7 +169,6 @@ fun SharedDeviceList(
                 DeviceCard(
                     device = device,
                     item = items[device.identifier.uppercase()],
-                    hapticsEnabled = hapticsEnabled,
                     onConnect = { deviceToPair = device },
                     onOpenDetails = { onOpenDetails(device) },
                     onOpenInfo = null,
@@ -232,21 +232,27 @@ private fun SectionHeader(title: String, modifier: Modifier = Modifier) {
         text = title,
         style = AlphaType.Caption,
         color = AlphaTheme.colors.textSecondary,
-        modifier = modifier.padding(start = 4.dp, top = 4.dp, bottom = 2.dp),
+        modifier = modifier
+            .padding(start = 4.dp, top = 4.dp, bottom = 2.dp)
+            .semantics { heading() },
     )
 }
+
+/** What a row's status line says. Also the key of its replacement animation. */
+private enum class RowStatus { TapToConnect, Sending, Inactive }
 
 @Composable
 internal fun DeviceCard(
     device: BluetoothDeviceInfo,
     item: DeviceListItem?,
-    hapticsEnabled: Boolean,
     onConnect: () -> Unit,
     onOpenDetails: () -> Unit,
     /** Saved rows only: the trailing ⓘ (camera info dialog). Null = no trailing button. */
     onOpenInfo: (() -> Unit)?,
     onOpenTroubleshooting: () -> Unit,
     titleSceneKey: Any? = null,
+    /** False while [item] is still unknown: a saved row then shows no status dot or line. */
+    statusReady: Boolean = true,
 ) {
     val endpoint = rememberSceneTitleEndpoint(
         titleSceneKey, device.name, enabled = !device.name.equals(device.identifier, ignoreCase = true),
@@ -284,44 +290,47 @@ internal fun DeviceCard(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
-                val transmissionStatusDescription = when {
-                    locationDisabled ->
-                        stringResource(Res.string.location_linking_disabled_by_camera)
-
-                    isTransmissionActive -> stringResource(Res.string.transmission_active)
-                    else -> stringResource(Res.string.transmission_inactive)
-                }
                 val now = rememberMinuteClock(
                     enabled = (device.isConnected && item?.lastWriteAtMillis != null) || item?.freshBatteryPercent != null,
                 )
                 val writeAge = ageText(relativeAge(item?.lastWriteAtMillis, now))
-                val statusText = when {
-                    device.isConnected && writeAge != null ->
-                        stringResource(Res.string.m2_list_syncing_ago, writeAge)
-
-                    device.isConnected -> stringResource(Res.string.m2_list_connected_syncing)
-                    !device.isSaved -> stringResource(Res.string.tap_to_connect)
-                    else -> stringResource(Res.string.m2_list_not_connected)
+                // "Sending" / "inactive" is read from the item alone. While the items are still
+                // unknown a saved row shows no status at all: a missing item must not read as
+                // "inactive". Unsaved rows keep their static tap hint either way.
+                val status = when {
+                    !device.isSaved -> RowStatus.TapToConnect
+                    !statusReady -> null
+                    isTransmissionActive -> RowStatus.Sending
+                    else -> RowStatus.Inactive
                 }
-                Row(
-                    modifier = Modifier.motionReplacement(
-                        Triple(device.isConnected, device.isSaved, transmissionStatusDescription),
-                    ),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    StatusDot(
-                        tone = if (isTransmissionActive) StatusTone.Success else StatusTone.Neutral,
-                        modifier = Modifier.semantics { contentDescription = transmissionStatusDescription },
-                    )
-                    Text(
-                        text = statusText,
-                        style = AlphaType.Caption,
-                        color = if (device.isConnected) colors.success else colors.textSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
-                    )
+                val statusText = when (status) {
+                    RowStatus.TapToConnect -> stringResource(Res.string.tap_to_connect)
+                    RowStatus.Sending ->
+                        writeAge?.let { stringResource(Res.string.m2_list_syncing_ago, it) }
+                            ?: stringResource(Res.string.review_location_sending)
+                    RowStatus.Inactive -> stringResource(Res.string.review_location_idle)
+                    null -> ""
+                }
+                // The status dot is decoration; the line next to it already says the same thing.
+                // The replacement is keyed on the status, so an age update does not replay it.
+                if (status != null) {
+                    Row(
+                        modifier = Modifier.motionReplacement(status),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        StatusDot(
+                            tone = if (status == RowStatus.Sending) StatusTone.Success else StatusTone.Neutral,
+                        )
+                        Text(
+                            text = statusText,
+                            style = AlphaType.Caption,
+                            color = if (status == RowStatus.Sending) colors.success else colors.textSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                    }
                 }
                 if (!device.isPaired) {
                     MotionEnter(settled) {

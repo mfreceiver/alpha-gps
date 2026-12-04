@@ -59,6 +59,7 @@ import com.sasch.cameragps.sharednew.ui.components.glass.GlassBackground
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassCard
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassIconTile
 import com.sasch.cameragps.sharednew.ui.components.glass.StatusTone
+import com.sasch.cameragps.sharednew.ui.components.motion.LocalMotionPolicy
 import com.sasch.cameragps.sharednew.ui.components.motion.rememberMotionFloat
 import com.sasch.cameragps.sharednew.ui.theme.AlphaTheme
 import com.sasch.cameragps.sharednew.ui.theme.AlphaType
@@ -110,6 +111,7 @@ fun SharedWelcomeScreen(onGetStarted: () -> Unit) {
     val pages = WelcomePage.entries
     val pager = rememberPagerState { pages.size }
     val scope = rememberCoroutineScope()
+    val animate = LocalMotionPolicy.current.animate
     val lastPage = pager.currentPage == pages.lastIndex
     val position =
         stringResource(Res.string.welcome_page_position, pager.currentPage + 1, pages.size)
@@ -170,8 +172,14 @@ fun SharedWelcomeScreen(onGetStarted: () -> Unit) {
                             if (lastPage) Res.string.welcome_get_started_button else Res.string.welcome_next,
                         ),
                         onClick = {
-                            if (lastPage) onGetStarted()
-                            else scope.launch { pager.animateScrollToPage(pager.currentPage + 1) }
+                            if (lastPage) {
+                                onGetStarted()
+                            } else if (animate) {
+                                // Swipes stay with the pager; this is only the button's programmatic page turn.
+                                scope.launch { pager.animateScrollToPage(pager.currentPage + 1) }
+                            } else {
+                                scope.launch { pager.scrollToPage(pager.currentPage + 1) }
+                            }
                         },
                         role = CapsuleRole.Primary,
                         size = CapsuleSize.Large,

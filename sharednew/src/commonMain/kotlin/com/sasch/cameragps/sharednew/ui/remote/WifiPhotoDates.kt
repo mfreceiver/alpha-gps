@@ -5,6 +5,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -31,8 +32,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import cameragps.sharednew.generated.resources.Res
 import cameragps.sharednew.generated.resources.m2_error_24px
@@ -45,6 +49,8 @@ import cameragps.sharednew.generated.resources.mw_weekday_4
 import cameragps.sharednew.generated.resources.mw_weekday_5
 import cameragps.sharednew.generated.resources.mw_weekday_6
 import cameragps.sharednew.generated.resources.mw_weekday_7
+import cameragps.sharednew.generated.resources.review_date_open
+import cameragps.sharednew.generated.resources.review_photo_read_incomplete
 import cameragps.sharednew.generated.resources.wifi_remote_browser_failed
 import cameragps.sharednew.generated.resources.wifi_remote_dates_count
 import cameragps.sharednew.generated.resources.wifi_remote_dates_empty
@@ -53,11 +59,13 @@ import cameragps.sharednew.generated.resources.wifi_remote_dates_unknown
 import com.sasch.cameragps.sharednew.remote.wifi.DateGroup
 import com.sasch.cameragps.sharednew.remote.wifi.UNKNOWN_DATE_KEY
 import com.sasch.cameragps.sharednew.remote.wifi.WifiPhotoBrowserState
+import com.sasch.cameragps.sharednew.ui.components.verticalScrollbar
 import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleButton
 import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleRole
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassProgressCircle
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassProgressSize
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassSurface
+import com.sasch.cameragps.sharednew.ui.components.glass.overlayFocusLevel
 import com.sasch.cameragps.sharednew.ui.components.motion.motionReplacement
 import com.sasch.cameragps.sharednew.ui.theme.AlphaDimens
 import com.sasch.cameragps.sharednew.ui.theme.AlphaShapes
@@ -101,9 +109,12 @@ private fun daySubtitle(key: String): String {
 /**
  * The day list shown before any photo grid (newest day first, "unknown date" last). The whole card
  * is already enumerated, so this costs no camera traffic; opening a day is a local view change.
- * While the card is being read it only says so (no honest progress exists); a failed read offers
- * "read again". One column on a phone, a wider centred column on near-square windows and two
- * columns in landscape.
+ * While the card is being read it only says so (no honest progress exists).
+ *
+ * Days that are already listed stay on screen when a later read fails: a line above the list says
+ * so and offers "read again", and the list keeps its scroll position. Only a failed first read,
+ * which has nothing to show, is replaced by the full error message. One column on a phone, a wider
+ * centred column on near-square windows and two columns in landscape.
  */
 @Composable
 internal fun WifiPhotoDateList(
@@ -117,9 +128,11 @@ internal fun WifiPhotoDateList(
     onVisibleCovers: (Long, List<Long>) -> Unit = { _, _ -> },
 ) {
     val windowClass = currentWindowClass()
+    // Days that are already listed win over a failed later read: only a failed first read, which
+    // has nothing to show, is an error page.
     val content = when {
-        browser.failed -> DateListContent.Failed
         browser.dates.isNotEmpty() -> DateListContent.List
+        browser.failed -> DateListContent.Failed
         browser.loading -> DateListContent.Loading
         else -> DateListContent.Empty
     }
@@ -158,24 +171,35 @@ internal fun WifiPhotoDateList(
                     onVisibleCovers(browser.browserGeneration, visibleHandles)
                 }
             }
-            Box(slot.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-                LazyVerticalGrid(
-                    GridCells.Fixed(columns),
-                    Modifier.let {
-                        if (windowClass == WindowClass.NearSquare) it.widthIn(max = 640.dp) else it
-                    }.fillMaxSize(),
-                    state = gridState,
-                    contentPadding = PaddingValues(
-                        start = AlphaDimens.screenMargin,
-                        end = AlphaDimens.screenMargin,
-                        top = 8.dp,
-                        bottom = 8.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(),
-                    ),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    items(browser.dates, key = { it.key }) { group ->
-                        DateRow(group, group.coverHandle?.let(coverThumbnails::get), enabled, onOpen)
+            // The list always sits in the same slot: a failed later read only adds the line above
+            // it, so the grid keeps its state, its rows and its scroll position.
+            Column(slot.fillMaxSize()) {
+                if (browser.failed) {
+                    PhotoReadIssue(onRetry = onRetry, retryEnabled = enabled)
+                }
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+                    LazyVerticalGrid(
+                        GridCells.Fixed(columns),
+                        Modifier.let {
+                            if (windowClass == WindowClass.NearSquare) it.widthIn(max = 640.dp) else it
+                        }.fillMaxSize()
+                            .verticalScrollbar(gridState.scrollIndicatorState)
+                            // Focus level of the overlay system: a menu or dialog opened from a row
+                            // returns keyboard focus to that row (GlassOverlayFocus.kt).
+                            .overlayFocusLevel(),
+                        state = gridState,
+                        contentPadding = PaddingValues(
+                            start = AlphaDimens.screenMargin,
+                            end = AlphaDimens.screenMargin,
+                            top = 8.dp,
+                            bottom = 8.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(),
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        items(browser.dates, key = { it.key }) { group ->
+                            DateRow(group, group.coverHandle?.let(coverThumbnails::get), enabled, onOpen)
+                        }
                     }
                 }
             }
@@ -183,8 +207,51 @@ internal fun WifiPhotoDateList(
     }
 }
 
+/**
+ * The line shown above content that is already on screen when a later read of the camera failed:
+ * one sentence, one "read again" button. [onRetry] starts a new read; the button is disabled while
+ * [retryEnabled] is false (another camera operation is running). It never replaces or moves the
+ * content below it.
+ */
+@Composable
+internal fun PhotoReadIssue(
+    onRetry: () -> Unit,
+    modifier: Modifier = Modifier,
+    retryEnabled: Boolean = true,
+) {
+    Column(
+        modifier.fillMaxWidth().padding(horizontal = AlphaDimens.screenMargin, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(
+            stringResource(Res.string.review_photo_read_incomplete),
+            style = AlphaType.Caption,
+            color = AlphaTheme.colors.warningText,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+        )
+        CapsuleButton(
+            text = stringResource(Res.string.mw_dates_reload),
+            onClick = onRetry,
+            role = CapsuleRole.Secondary,
+            enabled = retryEnabled,
+        )
+    }
+}
+
 private enum class DateListContent { Failed, Loading, Empty, List }
 
+/** From this text scale on the photo count moves under the date, where it has the whole width. */
+private val DateCountLargeTextScale = 1.3f
+
+/** Below this row width the count moves under the date even at normal text size. */
+private val DateCountNarrowRowWidth = 300.dp
+
+/**
+ * One day. The count closes the row at normal text size and enough width; with large text, or in
+ * a narrow row, it moves under the date. Either way it wraps and is never cut short.
+ */
 @Composable
 private fun DateRow(
     group: DateGroup,
@@ -192,56 +259,64 @@ private fun DateRow(
     enabled: Boolean,
     onOpen: (String) -> Unit,
 ) {
+    val count = stringResource(Res.string.wifi_remote_dates_count, group.count)
     GlassSurface(
         modifier = Modifier.fillMaxWidth().heightIn(min = AlphaDimens.rowMinHeight),
         level = GlassLevel.Card,
         shape = AlphaShapes.row,
         onClick = { onOpen(group.key) },
         enabled = enabled,
+        onClickLabel = stringResource(Res.string.review_date_open),
         contentPadding = PaddingValues(horizontal = AlphaDimens.screenMargin, vertical = 12.dp),
         contentAlignment = Alignment.CenterStart,
     ) {
-        Row(
-            Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(48.dp)
-                    .clip(AlphaShapes.inset)
-                    .background(
-                        if (cover != null) AlphaTheme.colors.thumbnailFrame
-                        else AlphaTheme.colors.textMuted.copy(alpha = 0.14f)
-                    ),
-                contentAlignment = Alignment.Center,
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val countBesideDate = LocalDensity.current.fontScale < DateCountLargeTextScale &&
+                maxWidth >= DateCountNarrowRowWidth
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                if (cover != null) {
-                    FittedThumbnail(cover, Modifier.fillMaxSize())
-                } else {
-                    Icon(
-                        painterResource(Res.drawable.mw_photo_library_24px),
-                        contentDescription = null,
-                        tint = AlphaTheme.colors.textMuted,
-                        modifier = Modifier.size(AlphaDimens.iconSize),
-                    )
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(AlphaShapes.inset)
+                        .background(
+                            if (cover != null) AlphaTheme.colors.thumbnailFrame
+                            else AlphaTheme.colors.textMuted.copy(alpha = 0.14f)
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (cover != null) {
+                        FittedThumbnail(cover, Modifier.fillMaxSize())
+                    } else {
+                        Icon(
+                            painterResource(Res.drawable.mw_photo_library_24px),
+                            contentDescription = null,
+                            tint = AlphaTheme.colors.textMuted,
+                            modifier = Modifier.size(AlphaDimens.iconSize),
+                        )
+                    }
                 }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(dateGroupLabel(group), style = AlphaType.Heading, color = AlphaTheme.colors.textPrimary)
+                    val subtitle = daySubtitle(group.key)
+                    if (subtitle.isNotEmpty()) Text(
+                        subtitle, style = AlphaType.Caption,
+                        color = AlphaTheme.colors.textSecondary
+                    )
+                    if (!countBesideDate) DateCount(count)
+                }
+                if (countBesideDate) DateCount(count)
             }
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(dateGroupLabel(group), style = AlphaType.Heading, color = AlphaTheme.colors.textPrimary)
-                val subtitle = daySubtitle(group.key)
-                if (subtitle.isNotEmpty()) Text(
-                    subtitle, style = AlphaType.Caption,
-                    color = AlphaTheme.colors.textSecondary
-                )
-            }
-            Text(
-                stringResource(Res.string.wifi_remote_dates_count, group.count),
-                style = AlphaType.Body, color = AlphaTheme.colors.textSecondary,
-                maxLines = 1, overflow = TextOverflow.Ellipsis,
-            )
         }
     }
+}
+
+@Composable
+private fun DateCount(count: String) {
+    Text(count, style = AlphaType.Body, color = AlphaTheme.colors.textSecondary)
 }
 
 @Composable

@@ -24,6 +24,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -51,6 +52,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -88,6 +90,10 @@ import org.jetbrains.compose.resources.stringResource
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -114,6 +120,13 @@ class GlassTopBarIslandComposeTest {
     private var background = Color.Unspecified
     private var bodyClicks = 0
     private var bodyMeasures = 0
+    private var pageBackdrop by mutableStateOf(false)
+    private var bareBar by mutableStateOf(false)
+    private var blur by mutableStateOf(false)
+    private var resolveTick by mutableIntStateOf(0)
+    private var resolveRuns = 0
+    private var pageSource: GlassBackdrop? = null
+    private var barSource: GlassBackdrop? = null
 
     @Before
     fun manualClock() {
@@ -347,20 +360,102 @@ class GlassTopBarIslandComposeTest {
             }
         }
         compose.runOnIdle { assertEquals(2, list.firstVisibleItemIndex) }
-        assertEquals(180f, heading().center.x, 1f)
+        // The list has section headings of its own; the bar's title is the heading named here.
+        fun title(): Rect =
+            compose.onNode(Heading and hasText("My Cameras")).fetchSemanticsNode().boundsInRoot
+        assertEquals(180f, title().center.x, 1f)
         commit { list.requestScrollToItem(0, 0) }
-        assertEquals(16f, heading().left)
+        assertEquals(16f, title().left)
         commit { list.requestScrollToItem(1) }
-        assertEquals(180f, heading().center.x, 1f)
+        assertEquals(180f, title().center.x, 1f)
     }
 
     @Test
-    fun zeroFrameBudgetSkipsMotionButTheHeadingRemainsAvailable() {
-        val backdropClock = BackdropClock().apply { setCap(0) }
-        render(clock = backdropClock)
+    fun foregroundMorphIsIndependentOfBackdropBudget() {
+        // The frame budget only paces the backdrop. The bar's morph follows the motion
+        // policy, so every budget draws the same in-flight frame and lands the same way.
+        val clock = BackdropClock().apply { setCap(20) }
+        render(clock = clock)
+        val expandedInk = inkBounds()
+        for (budget in listOf(20, 12, 0)) {
+            commit { clock.setCap(budget) }
+            assertEquals(budget, clock.playback.value.fpsCap)
+            scrollTo(16)
+            val islandHeading = heading()
+            compose.mainClock.advanceTimeBy(96)
+            val middle = inkBounds()
+            assertTrue(
+                "Budget $budget: expanded $expandedInk, middle $middle, heading $islandHeading",
+                middle.left > expandedInk.left && middle.left < islandHeading.left + 5,
+            )
+            assertEquals(islandHeading, heading())
+            assertHeadingUnique()
+            settle()
+            assertTrue(
+                "Budget $budget: the glyphs land on the island heading",
+                abs(inkBounds().left - islandHeading.left) < 4f,
+            )
+            assertTrue(inkBounds().width < expandedInk.width)
+            scrollTo(0)
+            settle()
+            assertEquals(expandedInk, inkBounds())
+        }
+    }
+
+    @Test
+    fun budgetChangeKeepsEffectiveTopBarSource() {
+        // The bar resolves its source through topBarBackdrop(), the same function the real
+        // bar calls, inside the slot the scaffold provides to it.
+        val clock = BackdropClock().apply { setCap(20) }
+        blur = true
+        pageBackdrop = true
+        render(clock = clock)
+        val page = pageSource
+        val dedicated = barSource
+        assertNotNull(page)
+        assertNotNull("A blurred scaffold gives the bar a source of its own", dedicated)
+        assertNotSame(page, dedicated)
+        // The frame budget takes no part in resolving that source.
+        for (budget in listOf(12, 0, 20)) {
+            val probesBefore = compose.runOnIdle { resolveRuns }
+            commit {
+                clock.setCap(budget)
+                resolveTick++
+            }
+            assertEquals(budget, clock.playback.value.fpsCap)
+            compose.runOnIdle { assertEquals(probesBefore + 1, resolveRuns) }
+            assertSame(page, pageSource)
+            assertSame("Budget $budget", dedicated, barSource)
+        }
+        // A bar outside a scaffold samples the page's source.
+        commit { bareBar = true }
+        assertSame(page, barSource)
+        // So does a bar in a scaffold that does not blur.
+        commit {
+            bareBar = false
+            blur = false
+        }
+        assertSame(page, barSource)
+        // Without a page backdrop there is nothing for the bar to sample.
+        commit { pageBackdrop = false }
+        assertNull(pageSource)
+        assertNull(barSource)
+        // Back on a paused budget, the morph still runs; removing motion lands it at once.
+        commit { pageBackdrop = true }
+        commit { blur = true }
+        val paused = barSource
+        assertNotNull(paused)
+        commit { clock.setCap(0) }
+        assertSame(paused, barSource)
         scrollTo(16)
+        compose.mainClock.advanceTimeBy(64)
+        val intermediate = inkBounds()
+        assertTrue(intermediate.left < heading().left - 4f)
+        commit { visible = false }
+        assertTrue(inkBounds().left > intermediate.left)
         assertTrue(abs(inkBounds().left - heading().left) < 4f)
         assertHeadingUnique()
+        assertSame(paused, barSource)
     }
 
     @Test
@@ -486,7 +581,10 @@ class GlassTopBarIslandComposeTest {
                 LocalBackdropClock provides clock,
             ) {
                 ProvideAlphaMotion(visible, platformScale = 1f) {
-                    CameraGpsTheme(dark, glassRenderMode = GlassRenderMode.Solid) {
+                    CameraGpsTheme(
+                        dark,
+                        glassRenderMode = if (blur) GlassRenderMode.Blur else GlassRenderMode.Solid,
+                    ) {
                         val colors = AlphaTheme.colors
                         val scrollState = rememberScrollState(initialOffset)
                         SideEffect {
@@ -494,25 +592,34 @@ class GlassTopBarIslandComposeTest {
                             ink = colors.textPrimary
                             background = colors.background
                         }
+                        val bar: @Composable () -> Unit = {
+                            val page = LocalGlassBackdrop.current
+                            val resolved = topBarBackdrop()
+                            // Reading the tick lets a test ask for the sources again after a change
+                            // nothing in this bar observes, such as the frame budget.
+                            val tick = resolveTick
+                            SideEffect {
+                                pageSource = page
+                                barSource = resolved
+                                resolveRuns = tick
+                            }
+                            val navigation: (@Composable () -> Unit)? =
+                                if (back) ({ buttonIcon("Back") }) else null
+                            GlassTopBar(
+                                title = if (localizedTitle) stringResource(Res.string.header_device_list) else title,
+                                subtitle = if (referenceFrame) null else "Identity",
+                                navigationIcon = navigation,
+                                actions = { repeat(actionCount) { buttonIcon("Action ${it + 1}") } },
+                                scrolled = scrolledState?.value ?: (scrolled == true),
+                                collapsedState = if (scrolled == null && scrolledState == null) {
+                                    rememberTopBarCollapsed(scrollState)
+                                } else null,
+                                windowInsets = WindowInsets(top = safeTop),
+                                scrollEdge = scrollEdgeState?.value ?: scrollEdge,
+                            )
+                        }
                         val toolbar: @Composable () -> Unit = {
-                            GlassScrollingScaffold(
-                                topBar = {
-                                    val navigation: (@Composable () -> Unit)? =
-                                        if (back) ({ buttonIcon("Back") }) else null
-                                    GlassTopBar(
-                                        title = if (localizedTitle) stringResource(Res.string.header_device_list) else title,
-                                        subtitle = if (referenceFrame) null else "Identity",
-                                        navigationIcon = navigation,
-                                        actions = { repeat(actionCount) { buttonIcon("Action ${it + 1}") } },
-                                        scrolled = scrolledState?.value ?: (scrolled == true),
-                                        collapsedState = if (scrolled == null && scrolledState == null) {
-                                            rememberTopBarCollapsed(scrollState)
-                                        } else null,
-                                        windowInsets = WindowInsets(top = safeTop),
-                                        scrollEdge = scrollEdgeState?.value ?: scrollEdge,
-                                    )
-                                },
-                            ) { padding ->
+                            GlassScrollingScaffold(topBar = bar) { padding ->
                                 val body = Modifier.fillMaxSize().verticalScroll(scrollState)
                                 if (referenceFrame) {
                                     Column(body.padding(padding).padding(horizontal = 16.dp, vertical = 6.dp)) {
@@ -551,8 +658,9 @@ class GlassTopBarIslandComposeTest {
                                 }
                             }
                         }
+                        val page: @Composable () -> Unit = { if (bareBar) bar() else toolbar() }
                         Box(Modifier.size(width, if (referenceFrame) 260.dp else 152.dp).testTag("window")) {
-                            if (referenceFrame) GlassBackground { toolbar() } else toolbar()
+                            if (referenceFrame || pageBackdrop) GlassBackground { page() } else page()
                         }
                     }
                 }

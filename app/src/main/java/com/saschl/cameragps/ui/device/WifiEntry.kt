@@ -26,7 +26,7 @@ import cameragps.sharednew.generated.resources.Res
 import cameragps.sharednew.generated.resources.mw_connect_grant
 import cameragps.sharednew.generated.resources.remote_wifi_busy
 import cameragps.sharednew.generated.resources.remote_wifi_download_busy
-import cameragps.sharednew.generated.resources.wifi_entry_interrupted
+import cameragps.sharednew.generated.resources.review_entry_retry
 import cameragps.sharednew.generated.resources.wifi_entry_setup_unavailable
 import cameragps.sharednew.generated.resources.wifi_remote_other_camera
 import cameragps.sharednew.generated.resources.wifi_remote_permission
@@ -34,8 +34,7 @@ import com.sasch.cameragps.sharednew.remote.wifi.WifiEntryResult
 import com.sasch.cameragps.sharednew.remote.wifi.WifiRemoteController
 import com.sasch.cameragps.sharednew.remote.wifi.WifiRemoteFailure
 import com.sasch.cameragps.sharednew.remote.wifi.WifiRemoteVisit
-import com.sasch.cameragps.sharednew.ui.components.glass.GlassSnackbarHost
-import com.sasch.cameragps.sharednew.ui.components.glass.rememberGlassSnackbarHostState
+import com.sasch.cameragps.sharednew.ui.components.glass.GlassSnackbarHostState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.first
@@ -156,21 +155,26 @@ internal fun rememberWifiPermissionEntry(
     }
 }
 
-/** Both Wi-Fi pages use the same permission gate and entry-result messages. */
+/**
+ * Both Wi-Fi pages use the same permission gate and entry-result messages. The messages go into
+ * [messages], the page's own queue: the shared screen renders it, so an entry result and anything
+ * the page reports (a copied credential, a settings screen that cannot open) never stack two bars.
+ */
 @Composable
 internal fun rememberWifiEntry(
     visit: WifiRemoteVisit,
     controller: WifiRemoteController,
     onAppSettings: (() -> Unit)? = null,
+    messages: GlassSnackbarHostState,
 ): (String?) -> Unit {
     val context = LocalContext.current
-    val snackbar = rememberGlassSnackbarHostState()
-    GlassSnackbarHost(snackbar)
     val busy = stringResource(Res.string.remote_wifi_busy)
     val otherCamera = stringResource(Res.string.wifi_remote_other_camera)
     val downloading = stringResource(Res.string.remote_wifi_download_busy)
     val setupUnavailable = stringResource(Res.string.wifi_entry_setup_unavailable)
-    val interrupted = stringResource(Res.string.wifi_entry_interrupted)
+    // Said on the page while it stays open, so it asks for a new attempt. The failure card of an
+    // attempt the page left behind keeps its own wording.
+    val interrupted = stringResource(Res.string.review_entry_retry)
     val permission = stringResource(Res.string.wifi_remote_permission)
     val grant = stringResource(Res.string.mw_connect_grant)
 
@@ -178,9 +182,9 @@ internal fun rememberWifiEntry(
         controller.entryFailed(visit, failure)
         if (!visit.isRetired && controller.owner.value == visit.identifier) {
             if (failure == WifiRemoteFailure.NetworkPermissionDenied && onAppSettings != null) {
-                snackbar.show(permission, actionLabel = grant, onAction = onAppSettings)
+                messages.show(permission, actionLabel = grant, onAction = onAppSettings)
             } else {
-                snackbar.show(if (failure == WifiRemoteFailure.NetworkPermissionDenied) permission else interrupted)
+                messages.show(if (failure == WifiRemoteFailure.NetworkPermissionDenied) permission else interrupted)
             }
         }
     }
@@ -196,15 +200,15 @@ internal fun rememberWifiEntry(
             requiredPermissions = { host -> networkPermissions(automatic = host == null) },
             permissionGranted = { ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED },
             onFailure = ::reportFailure,
-            onBusy = { snackbar.show(busy) },
+            onBusy = { messages.show(busy) },
             onReady = { host, attempt, isCurrent ->
                 when (controller.switchPurpose(visit, host, attempt, isCurrent)) {
                     WifiEntryResult.Started, WifiEntryResult.Reused -> Unit
-                    WifiEntryResult.OtherCamera -> snackbar.show(otherCamera)
-                    WifiEntryResult.DownloadBusy -> snackbar.show(downloading)
+                    WifiEntryResult.OtherCamera -> messages.show(otherCamera)
+                    WifiEntryResult.DownloadBusy -> messages.show(downloading)
                     WifiEntryResult.Interrupted -> reportFailure(WifiRemoteFailure.EntryInterrupted)
-                    WifiEntryResult.SetupUnavailable -> snackbar.show(setupUnavailable)
-                    WifiEntryResult.SessionChanged -> snackbar.show(busy)
+                    WifiEntryResult.SetupUnavailable -> messages.show(setupUnavailable)
+                    WifiEntryResult.SessionChanged -> messages.show(busy)
                 }
             },
         )

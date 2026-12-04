@@ -36,7 +36,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
@@ -56,10 +55,9 @@ import cameragps.sharednew.generated.resources.Res
 import cameragps.sharednew.generated.resources.arrow_back_24px
 import cameragps.sharednew.generated.resources.back
 import cameragps.sharednew.generated.resources.cancel_button
-import cameragps.sharednew.generated.resources.m2_battery_24px
-import cameragps.sharednew.generated.resources.m2_photo_library_24px
 import cameragps.sharednew.generated.resources.refresh_24px
-import cameragps.sharednew.generated.resources.remote_mode_wifi_desc
+import cameragps.sharednew.generated.resources.review_back_to_camera
+import cameragps.sharednew.generated.resources.review_back_to_connection
 import cameragps.sharednew.generated.resources.remote_mode_wifi_title
 import cameragps.sharednew.generated.resources.remote_shutter_cd
 import cameragps.sharednew.generated.resources.remote_focus_action
@@ -70,9 +68,6 @@ import cameragps.sharednew.generated.resources.remote_movie_action
 import cameragps.sharednew.generated.resources.remote_movie_done
 import cameragps.sharednew.generated.resources.remote_movie_rejected
 import cameragps.sharednew.generated.resources.remote_movie_running
-import cameragps.sharednew.generated.resources.remote_params_more_cd
-import cameragps.sharednew.generated.resources.remote_status_remaining_shots
-import cameragps.sharednew.generated.resources.settings_24px
 import cameragps.sharednew.generated.resources.remote_wifi_capture_confirmed
 import cameragps.sharednew.generated.resources.remote_wifi_capture_rejected
 import cameragps.sharednew.generated.resources.remote_wifi_capture_uncertain
@@ -88,21 +83,9 @@ import cameragps.sharednew.generated.resources.remote_wifi_live_waiting
 import cameragps.sharednew.generated.resources.remote_wifi_switch_confirm
 import cameragps.sharednew.generated.resources.remote_wifi_switch_message
 import cameragps.sharednew.generated.resources.remote_wifi_switch_title
-import cameragps.sharednew.generated.resources.wifi_remote_approval
-import cameragps.sharednew.generated.resources.wifi_remote_blocked_heading
-import cameragps.sharednew.generated.resources.wifi_remote_auto_connect
-import cameragps.sharednew.generated.resources.wifi_remote_closing
-import cameragps.sharednew.generated.resources.wifi_remote_connect
-import cameragps.sharednew.generated.resources.wifi_remote_disconnect
-import cameragps.sharednew.generated.resources.wifi_remote_ip
-import cameragps.sharednew.generated.resources.wifi_remote_joining
 import cameragps.sharednew.generated.resources.wifi_remote_lost
-import cameragps.sharednew.generated.resources.wifi_remote_manual
-import cameragps.sharednew.generated.resources.wifi_remote_opening
 import cameragps.sharednew.generated.resources.wifi_remote_other_camera
 import cameragps.sharednew.generated.resources.wifi_remote_permission
-import cameragps.sharednew.generated.resources.wifi_remote_preparing
-import cameragps.sharednew.generated.resources.wifi_remote_settings
 import com.sasch.cameragps.sharednew.remote.wifi.CameraShootingPropertyKey
 import com.sasch.cameragps.sharednew.remote.wifi.RemoteActionStatus
 import com.sasch.cameragps.sharednew.remote.wifi.WifiCaptureStatus
@@ -118,19 +101,21 @@ import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleDialog
 import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleRole
 import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleSize
 import com.sasch.cameragps.sharednew.ui.components.glass.DialogAction
-import com.sasch.cameragps.sharednew.ui.components.glass.GlassAnchorState
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassBackground
-import com.sasch.cameragps.sharednew.ui.components.glass.GlassFloatingBar
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassIconButton
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassProgressCircle
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassProgressSize
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassShutterButton
+import com.sasch.cameragps.sharednew.ui.components.glass.GlassSnackbarHost
+import com.sasch.cameragps.sharednew.ui.components.glass.GlassSnackbarHostState
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassSurface
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassTopBar
 import com.sasch.cameragps.sharednew.ui.components.glass.InfoTag
 import com.sasch.cameragps.sharednew.ui.components.glass.InfoTagStyle
-import com.sasch.cameragps.sharednew.ui.components.glass.glassAnchor
+import com.sasch.cameragps.sharednew.ui.components.glass.LocalGlassOverlayHost
 import com.sasch.cameragps.sharednew.ui.components.glass.rememberGlassAnchor
+import com.sasch.cameragps.sharednew.ui.components.glass.rememberGlassSnackbarHostState
+import com.sasch.cameragps.sharednew.ui.components.glass.rememberTopBarCollapsed
 import com.sasch.cameragps.sharednew.ui.components.motion.BackdropPause
 import com.sasch.cameragps.sharednew.ui.components.motion.LocalSceneTransitionHost
 import com.sasch.cameragps.sharednew.ui.components.motion.MotionEnter
@@ -166,6 +151,13 @@ internal fun wifiShutterEnabled(state: WifiRemoteState): Boolean =
  * status. No R3 parameter controls live here.
  *
  * [onConnect] asks the platform to start the remote-shooting entry for this host.
+ *
+ * Whole-page stages: connecting overlay (failure and unsupported cards included, they wait for
+ * input or for the dismissed failure to step back to the connection page), live view, connection
+ * page (automatic path, manual address and manual network join).
+ *
+ * [messages] is the page's message queue. The platform entry and everything the page reports go
+ * into it, so two sources never stack two bars; the host here is the only place it is rendered.
  */
 @Composable
 fun WifiRemoteControlScreen(
@@ -180,6 +172,7 @@ fun WifiRemoteControlScreen(
     onVpnSettings: (() -> Unit)? = null,
     networkPermissionMessage: String = stringResource(Res.string.wifi_remote_permission),
     visit: WifiRemoteVisit = remember(identifier) { WifiRemoteVisit(identifier, WifiSessionPurpose.RemoteControl) },
+    messages: GlassSnackbarHostState = rememberGlassSnackbarHostState(),
 ) {
     val id = visit.identifier
     val sessions by controller.sessions.collectAsState()
@@ -293,6 +286,13 @@ fun WifiRemoteControlScreen(
                 onDismiss = {
                     if (state.phase == WifiRemotePhase.Failed) failureDismissed = true else close()
                 },
+                // The card's own return button and the transparent area around it say where they go:
+                // a dismissed failure steps back to the connection page, anything else leaves it.
+                dismissLabel = if (state.phase == WifiRemotePhase.Failed) {
+                    stringResource(Res.string.review_back_to_connection)
+                } else {
+                    stringResource(Res.string.review_back_to_camera)
+                },
                 onAppSettings = onAppSettings,
                 onWifiSettings = onWifiSettings,
                 onVpnSettings = onVpnSettings,
@@ -338,8 +338,12 @@ fun WifiRemoteControlScreen(
                 networkPermissionMessage = networkPermissionMessage,
                 onAppSettings = onAppSettings,
                 onVpnSettings = onVpnSettings,
+                onCopied = { messages.show(it) },
             )
         }
+        // Kept outside the branch above so the queue is not dropped with a branch, and held while
+        // a modal overlay has focus: the message appears once that overlay has closed.
+        if (LocalGlassOverlayHost.current?.hasOverlay != true) GlassSnackbarHost(messages)
     }
 }
 
@@ -556,107 +560,6 @@ private fun RemoteLiveImage(frame: State<WifiLiveViewFrame?>) {
 }
 
 @Composable
-private fun RemoteLiveTopBar(
-    state: WifiRemoteState,
-    onBack: () -> Unit,
-    onOpenMore: () -> Unit,
-    moreAnchor: GlassAnchorState,
-    modifier: Modifier,
-) {
-    val settled = rememberCompositionSettled()
-    val colors = AlphaTheme.colors
-    val battery = state.cameraProperties.batteryPercent
-    val shots = state.cameraProperties.remainingShots
-    val shotsDesc = shots?.let { stringResource(Res.string.remote_status_remaining_shots, it) }
-    Row(
-        modifier = modifier,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        GlassIconButton(
-            icon = painterResource(Res.drawable.arrow_back_24px),
-            contentDescription = stringResource(Res.string.back),
-            onClick = onBack,
-            container = GlassLevel.Viewer,
-        )
-        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-            if (state.cameraName.isNotEmpty()) MotionEnter(settled) {
-                GlassFloatingBar(
-                    level = GlassLevel.Viewer,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                ) {
-                    Text(
-                        state.cameraName,
-                        style = AlphaType.Label,
-                        color = colors.onPhoto,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-        }
-        if (battery != null || shots != null) MotionEnter(settled) {
-            val telemetryCd = listOfNotNull(battery?.let { "$it%" }, shotsDesc).joinToString(", ")
-            GlassFloatingBar(
-                level = GlassLevel.Viewer,
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.semantics(mergeDescendants = true) {
-                    contentDescription = telemetryCd
-                },
-            ) {
-                if (battery != null) {
-                    val batteryTint = if (battery <= 15) colors.onPhotoWarning else colors.onPhotoSecondary
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(3.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Image(
-                            painter = painterResource(Res.drawable.m2_battery_24px),
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp),
-                            colorFilter = ColorFilter.tint(batteryTint),
-                        )
-                        Text(
-                            text = "$battery%",
-                            style = AlphaType.Caption,
-                            color = if (battery <= 15) colors.onPhotoWarning else colors.onPhoto,
-                            maxLines = 1,
-                        )
-                    }
-                }
-                if (shots != null) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(3.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Image(
-                            painter = painterResource(Res.drawable.m2_photo_library_24px),
-                            contentDescription = null,
-                            modifier = Modifier.size(15.dp),
-                            colorFilter = ColorFilter.tint(colors.onPhotoSecondary),
-                        )
-                        Text(
-                            text = shots.toString(),
-                            style = AlphaType.Caption,
-                            color = colors.onPhoto,
-                            maxLines = 1,
-                        )
-                    }
-                }
-            }
-        }
-        GlassIconButton(
-            icon = painterResource(Res.drawable.settings_24px),
-            contentDescription = stringResource(Res.string.remote_params_more_cd),
-            onClick = onOpenMore,
-            modifier = Modifier.glassAnchor(moreAnchor),
-            container = GlassLevel.Viewer,
-        )
-    }
-}
-
-@Composable
 private fun RemoteLiveStatus(
     state: WifiRemoteState,
     frame: State<WifiLiveViewFrame?>,
@@ -841,15 +744,16 @@ private fun RemoteConnectControls(
     networkPermissionMessage: String,
     onAppSettings: (() -> Unit)?,
     onVpnSettings: (() -> Unit)?,
+    onCopied: (String) -> Unit,
 ) {
     val scroll = rememberScrollState()
-    val scrolled by remember { derivedStateOf { scroll.value > 0 } }
+    val collapsedState = rememberTopBarCollapsed(scroll)
     Scaffold(
         containerColor = Color.Transparent,
         topBar = {
             GlassTopBar(
                 title = stringResource(Res.string.remote_mode_wifi_title),
-                scrolled = scrolled,
+                scrolled = collapsedState.value,
                 scrollEdge = false,
                 windowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
                 navigationIcon = {
@@ -883,6 +787,7 @@ private fun RemoteConnectControls(
             connectionBlocked = blockedMessage != null,
             onAppSettings = onAppSettings,
             onVpnSettings = onVpnSettings,
+            onCopied = onCopied,
         )
     }
 }

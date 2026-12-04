@@ -45,7 +45,8 @@ fun AndroidWifiRemoteControlScreen(
             Unit
         }
     }
-    val start = rememberWifiEntry(model.visit, controller, onAppSettings = openAppSettings)
+    val messages = rememberWifiMessages(model.visit)
+    val start = rememberWifiEntry(model.visit, controller, onAppSettings = openAppSettings, messages = messages)
     WifiRemoteControlScreen(
         identifier = identifier,
         controller = controller,
@@ -64,6 +65,7 @@ fun AndroidWifiRemoteControlScreen(
         onClose = onClose,
         onFallbackToBle = onFallbackToBle,
         onAppSettings = openAppSettings,
-        onVpnSettings = { context.openVpnSettings() },
+        onVpnSettings = rememberVpnSettingsAction(context, messages),
+        messages = messages,
     )
 }

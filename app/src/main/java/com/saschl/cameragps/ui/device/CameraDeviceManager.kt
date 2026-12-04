@@ -436,7 +436,7 @@ fun CameraDeviceManager(
             }
         }
 
-        // Shared by the detail screen's Remove button and the list's swipe-to-delete
+        // Shared by the detail screen's Remove button and the device page's own removal entry
         val disassociateDevice: (AssociatedDeviceCompat) -> Unit = { device ->
             associatedDevices.find { ass ->
                 associationIdentity.matches(associationIdentity.of(device), associationIdentity.of(ass))
@@ -554,6 +554,8 @@ fun CameraDeviceManager(
                                 onDisassociate = disassociateDevice,
                                 onSettingsClick = onSettingsClick,
                                 onTroubleshootingClick = onTroubleshootingClick,
+                                // Not readable (permission missing): the list must not pass for empty.
+                                associationsUnreadable = associationsUnreadable,
                                 infoAddress = infoCameraAddress,
                                 onInfoAddressChange = { infoCameraAddress = it },
                                 // The ⓘ dialog's Connect goes through its own gate, like the page's.
@@ -678,7 +680,7 @@ fun CameraDeviceManager(
                     onDismissRequest = { dismissedPairingFailedAddress = failedAddress },
                     title = stringResource(Res.string.pairing_failed_title),
                     icon = painterResource(Res.drawable.m2_error_24px),
-                    iconTint = AlphaTheme.colors.error,
+                    iconTint = AlphaTheme.colors.danger,
                     confirm = DialogAction(
                         label = stringResource(Res.string.guide_open_button),
                         onClick = {
@@ -697,7 +699,7 @@ fun CameraDeviceManager(
                             text = reason,
                             modifier = Modifier.hostedContentReplacement(reason),
                             style = AlphaType.Body,
-                            color = AlphaTheme.colors.onSurfaceVariant,
+                            color = AlphaTheme.colors.textSecondary,
                         )
                         listOf(
                             stringResource(Res.string.pairing_failed_hint_intro),
@@ -708,7 +710,7 @@ fun CameraDeviceManager(
                             Text(
                                 text = line,
                                 style = AlphaType.Body,
-                                color = AlphaTheme.colors.onSurfaceVariant,
+                                color = AlphaTheme.colors.textSecondary,
                             )
                         }
                     }

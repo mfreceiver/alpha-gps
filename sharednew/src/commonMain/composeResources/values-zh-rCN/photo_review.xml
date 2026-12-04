@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 照片浏览、预览与遥控评审修复（2026 年 12 月）。 -->
+    <string name="review_date_open">打开当天的照片</string>
+    <string name="review_photo_read_incomplete">未能刷新相机照片。</string>
+    <string name="review_back_to_camera">返回相机页面</string>
+    <string name="review_back_to_connection">返回连接选项</string>
+    <string name="review_vpn_unavailable">无法打开此设备的 VPN 设置。</string>
+    <string name="review_edit_address_retry">修改地址并重试</string>
+    <string name="review_entry_retry">连接已中断，请重试。</string>
+    <string name="review_photo_limit">超过 512 MB</string>
+    <string name="review_select_first_option">选择第一个可用值</string>
+    <string name="review_property_writing">正在写入</string>
+</resources>

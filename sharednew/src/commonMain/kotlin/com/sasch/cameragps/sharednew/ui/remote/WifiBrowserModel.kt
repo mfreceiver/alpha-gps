@@ -40,6 +40,15 @@ internal sealed interface WifiConnectionFrame {
  * Maps the controller state to the overlay frame. Pure (unit-tested): the existing connection flow
  * and its phases are untouched, this only decides what to draw.
  *
+ * Whole-page stages of a visit:
+ * 1. Entry — the card walks through preparing the camera, approving the network and joining it.
+ * 2. Ready — the session is up. Remote control leaves the overlay for live view; photo transfer
+ *    reads the day list first, which is the card's last step.
+ * 3. The page — remote control shows live view, or the connection controls once a failure card is
+ *    closed. Photo transfer shows the day list; a failed first read is the full-page error with
+ *    "read again", and a failed later read only marks the list that is already on screen.
+ * 4. Failure — the card keeps its settings actions; leaving it goes back to the camera page.
+ *
  * - [awaitingAutoConnect]: the screen will start the automatic connection itself (Idle right after
  *   entry is the first step, not an empty page).
  * - [catalogShown]: the day list has already been shown on this connection; a later catalog read
@@ -76,10 +85,15 @@ internal fun wifiConnectionFrame(
     }
 }
 
-/** Keep the completion frame visible even before the hold effect starts. */
+/**
+ * Keep the completion frame visible even before the hold effect starts. A first catalog read that
+ * failed never shows it: the green frame would promise a day list that is not there.
+ */
 internal fun shownWifiConnectionFrame(
     frame: WifiConnectionFrame?, readingCatalog: Boolean, holdReady: Boolean, ready: Boolean,
-): WifiConnectionFrame? = frame ?: if (ready && (readingCatalog || holdReady)) WifiConnectionFrame.Ready else null
+    catalogFailed: Boolean = false,
+): WifiConnectionFrame? = frame
+    ?: if (ready && (readingCatalog || holdReady) && !catalogFailed) WifiConnectionFrame.Ready else null
 
 /** A failure frame closes itself after this base delay — extended for long messages, disabled when TalkBack is on. */
 internal const val CONNECTION_FAILURE_AUTO_DISMISS_MS = 5_000L

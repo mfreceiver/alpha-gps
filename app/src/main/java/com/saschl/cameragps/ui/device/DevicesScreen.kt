@@ -19,11 +19,20 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import cameragps.sharednew.generated.resources.Res
 import cameragps.sharednew.generated.resources.header_device_list
 import cameragps.sharednew.generated.resources.m2_list_grant
@@ -59,6 +68,12 @@ fun DevicesScreen(
     isLocationEnabled: Boolean,
     associatedDevices: List<AssociatedDeviceCompat>,
     /**
+     * The saved cameras could not be read (a missing permission); [associatedDevices] is then the
+     * last list that was read. With no camera to show, the pairing guide stands back for the
+     * permission notice instead of claiming there are no cameras.
+     */
+    associationsUnreadable: Boolean = false,
+    /**
      * A camera the system picker just associated. The host owns its pairing, so the request
      * survives leaving this list (e.g. when a single camera opens its page directly).
      */
@@ -92,14 +107,17 @@ fun DevicesScreen(
         )
     }
 
-    val missingPermissions = requiredPermissions.filter {
-        ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED
+    val missingPermissions = rememberMissingPermissions(requiredPermissions) {
+        ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
     }
 
     val settled = rememberHostedPageSettled()
+    // The top bar folds over the saved cameras. With none it reads a list that never moved, so an
+    // offset left over from cameras that were just removed cannot keep it folded.
+    val emptyListState = rememberLazyListState()
     SharedDevicesScreen(
         title = stringResource(Res.string.header_device_list),
-        listState = listState.takeIf { associatedDevices.isNotEmpty() },
+        listState = if (associatedDevices.isNotEmpty()) listState else emptyListState,
         topBarActions = {
             // Help and the activity log are reached from Settings; only the settings icon stays here.
             GlassIconButton(
@@ -143,6 +161,7 @@ fun DevicesScreen(
                     isBluetoothEnabled,
                     isLocationEnabled,
                     associatedDevices,
+                    associationsUnreadable = associationsUnreadable,
                     onPairingRequested = onPairingRequested,
                     onTroubleshootingClick = onTroubleshootingClick
                 )
@@ -175,20 +194,23 @@ private fun MissingPermissionsCard(description: String, onOpenSettings: () -> Un
             Icon(
                 painterResource(Res.drawable.m2_warning_24px),
                 contentDescription = null,
-                tint = AlphaTheme.colors.error,
+                tint = AlphaTheme.colors.danger,
                 modifier = Modifier.size(24.dp),
             )
             Text(
                 text = stringResource(Res.string.permissions_missing_title),
                 style = AlphaType.Label,
-                color = AlphaTheme.colors.onSurface,
-                modifier = Modifier.weight(1f),
+                color = AlphaTheme.colors.textPrimary,
+                // Read out as it appears; the grant action is reached from the text that follows.
+                modifier = Modifier
+                    .weight(1f)
+                    .semantics { liveRegion = LiveRegionMode.Polite },
             )
         }
         Text(
             text = description,
             style = AlphaType.Body,
-            color = AlphaTheme.colors.onSurfaceVariant,
+            color = AlphaTheme.colors.textSecondary,
         )
         CapsuleButton(
             text = stringResource(Res.string.m2_list_grant),
@@ -196,4 +218,20 @@ private fun MissingPermissionsCard(description: String, onOpenSettings: () -> Un
             role = CapsuleRole.Tonal,
         )
     }
+}
+
+/**
+ * The permissions in [required] that are not granted. Read once on entry and again every time the
+ * page comes back to the front: permissions are granted in the system settings, and nothing else
+ * reports it back to this page. There is no polling, so while the page stays in front the list is
+ * not read again. [isGranted] is the system check; a test that drives the lifecycle passes its own.
+ */
+@Composable
+internal fun rememberMissingPermissions(
+    required: List<String>,
+    isGranted: (String) -> Boolean,
+): List<String> {
+    var missing by remember(required) { mutableStateOf(required.filterNot(isGranted)) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { missing = required.filterNot(isGranted) }
+    return missing
 }

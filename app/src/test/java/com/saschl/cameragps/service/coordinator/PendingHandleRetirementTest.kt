@@ -1,5 +1,8 @@
 package com.saschl.cameragps.service.coordinator
 
+import com.diamondedge.logging.FixedLogLevel
+import com.diamondedge.logging.KmLogging
+import com.diamondedge.logging.PlatformLogger
 import com.sasch.cameragps.sharednew.bluetooth.BleSessionPhase
 import com.sasch.cameragps.sharednew.bluetooth.location.GeoLocation
 import com.sasch.cameragps.sharednew.bluetooth.location.LocationSource
@@ -27,6 +30,8 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.After
+import org.junit.Before
 import org.junit.Test
 
 /**
@@ -41,6 +46,18 @@ import org.junit.Test
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class PendingHandleRetirementTest {
+
+    @Before
+    fun silenceOrchestratorLogs() {
+        // The orchestrator logs transport events; without an installed backend the JVM test
+        // would call android.util.Log, whose stub throws and kills the collector coroutine.
+        KmLogging.setLoggers()
+    }
+
+    @After
+    fun restoreLogging() {
+        KmLogging.setLoggers(PlatformLogger(FixedLogLevel(true)))
+    }
 
     @Test
     fun `sweep retires a never-connected pending handle, ends its Connecting session, keeps the other camera`() {

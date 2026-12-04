@@ -26,8 +26,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.State
 import androidx.compose.runtime.produceState
@@ -42,7 +46,6 @@ import cameragps.sharednew.generated.resources.a1_setting_off
 import cameragps.sharednew.generated.resources.a1_setting_unknown
 import cameragps.sharednew.generated.resources.a1_setting_unsupported
 import cameragps.sharednew.generated.resources.bg_conditions_title
-import cameragps.sharednew.generated.resources.cancel
 import cameragps.sharednew.generated.resources.cancel_button
 import cameragps.sharednew.generated.resources.check_circle_24px
 import cameragps.sharednew.generated.resources.delete_24px
@@ -84,6 +87,7 @@ import cameragps.sharednew.generated.resources.remove
 import cameragps.sharednew.generated.resources.rename_camera_hint
 import cameragps.sharednew.generated.resources.rename_camera_label
 import cameragps.sharednew.generated.resources.rename_camera_save
+import cameragps.sharednew.generated.resources.review_cancel_disconnect
 import com.sasch.cameragps.sharednew.bluetooth.BleSessionPhase
 import com.sasch.cameragps.sharednew.bluetooth.session.CameraSession
 import com.sasch.cameragps.sharednew.bluetooth.session.CameraSettingState
@@ -293,51 +297,69 @@ internal fun DeviceInfoDialog(
             val status = deviceConnectionStatus(session)
             val headline = connectionHeadline(status, pending)
             val action = connectionAction(status, pending)
+            val control = when (action) {
+                ConnectionAction.Disconnect -> InfoLinkControl(
+                    label = stringResource(Res.string.m2_disconnect_bt_confirm),
+                    role = CapsuleRole.DangerOutlined,
+                    onClick = onDisconnect,
+                )
+                // Cancelling a pending connection also disables the camera: the label says so, unlike
+                // the Cancel of a dialog that only closes the dialog.
+                ConnectionAction.CancelConnecting -> InfoLinkControl(
+                    label = stringResource(Res.string.review_cancel_disconnect),
+                    role = CapsuleRole.Secondary,
+                    onClick = onCancelConnecting,
+                )
+                ConnectionAction.Connect -> InfoLinkControl(
+                    label = stringResource(Res.string.device_connection_connect),
+                    role = CapsuleRole.Tonal,
+                    onClick = onConnect,
+                )
+                ConnectionAction.None -> null
+            }
 
-            // Name with ✎ right beside it on the left, the link control on the right. A long name
-            // is cut with an ellipsis; the capsule keeps its full width.
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Text(
-                        deviceName,
-                        style = AlphaType.Heading,
-                        color = colors.textPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false).motionReplacement(deviceName),
-                    )
-                    GlassIconButton(
-                        icon = painterResource(Res.drawable.m2_edit_24px),
-                        contentDescription = stringResource(Res.string.m2_info_rename),
-                        onClick = onRename,
-                        emphasis = IconEmphasis.Primary,
-                        touchTarget = AlphaDimens.minDenseTouchTarget + 4.dp,
-                    )
-                }
-                Box(Modifier.motionReplacement(action)) {
-                    when (action) {
-                        ConnectionAction.Disconnect -> InfoChip(
-                            text = stringResource(Res.string.m2_disconnect_bt_confirm),
-                            role = CapsuleRole.DangerOutlined,
-                            onClick = onDisconnect,
-                        )
-                        ConnectionAction.CancelConnecting -> InfoChip(
-                            text = stringResource(Res.string.cancel),
-                            role = CapsuleRole.Secondary,
-                            onClick = onCancelConnecting,
-                        )
-                        ConnectionAction.Connect -> InfoChip(
-                            text = stringResource(Res.string.device_connection_connect),
-                            role = CapsuleRole.Tonal,
-                            onClick = onConnect,
-                        )
-                        ConnectionAction.None -> Unit
+            // Name with ✎ right beside it, the link control next to it. A long name is cut with an
+            // ellipsis. The control may wrap onto two lines, but it never takes the width the name
+            // and its rename button need: beside the name it only goes where its label really fits
+            // in two lines next to the name's share; otherwise (large text, or a long label such as
+            // "Cancel and disconnect" on a narrow dialog) it moves under the name row with the full
+            // width. The type never shrinks.
+            val largeText = LocalDensity.current.fontScale > 1.25f
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val actionRoom = (maxWidth - InfoHeaderNameMinWidth).coerceAtLeast(0.dp)
+                val actionBesideName = control != null && !largeText && labelFitsBesideName(control.label, actionRoom)
+                Column(verticalArrangement = Arrangement.spacedBy(InfoHeaderGap)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text(
+                                deviceName,
+                                style = AlphaType.Heading,
+                                color = colors.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false).motionReplacement(deviceName),
+                            )
+                            GlassIconButton(
+                                icon = painterResource(Res.drawable.m2_edit_24px),
+                                contentDescription = stringResource(Res.string.m2_info_rename),
+                                onClick = onRename,
+                                emphasis = IconEmphasis.Primary,
+                                touchTarget = AlphaDimens.minDenseTouchTarget + 4.dp,
+                            )
+                        }
+                        if (control != null && actionBesideName) {
+                            InfoLinkAction(control, maxLines = 2, modifier = Modifier.widthIn(max = actionRoom))
+                        }
+                    }
+                    if (control != null && !actionBesideName) {
+                        // Full width here: the label fits in the lines it needs.
+                        InfoLinkAction(control, maxLines = Int.MAX_VALUE, modifier = Modifier.align(Alignment.End))
                     }
                 }
             }
@@ -468,6 +490,37 @@ private fun CameraIdentityRows(bluetoothName: String, deviceId: String, device: 
 /** Minimum height of one row in the dialog's list; every row shares it so the list keeps one pitch. */
 private val InfoRowHeight = 40.dp
 
+/**
+ * Width the header keeps for the name and its rename button while the link control sits beside
+ * them: the button and a name of about eleven characters, uncut.
+ */
+private val InfoHeaderNameMinWidth = 144.dp
+
+/**
+ * Whether a link label laid out in [room] (capsule included) needs no more than its two lines.
+ * Measured with the label's real type, so a long label moves the control under the name row
+ * instead of squeezing the name or clipping itself.
+ */
+@Composable
+private fun labelFitsBesideName(label: String, room: Dp): Boolean {
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    return remember(label, room, density) {
+        val textWidth = with(density) {
+            (room - CapsuleSize.Small.horizontalPadding * 2).coerceAtLeast(0.dp).roundToPx()
+        }
+        !measurer.measure(
+            label,
+            style = AlphaType.Label,
+            maxLines = 2,
+            constraints = Constraints(maxWidth = textWidth),
+        ).hasVisualOverflow
+    }
+}
+
+/** Gap between the name row and a link control that moved under it (large text). */
+private val InfoHeaderGap = 8.dp
+
 @Composable
 private fun IdentityRow(label: String, value: String, replacementKey: String? = value) {
     // The label takes the width it needs (at most half the row) so short labels such as "Bluetooth
@@ -546,7 +599,15 @@ private fun InfoStatusValue(text: String, tone: StatusTone, confirmed: Boolean =
             tint = AlphaTheme.colors.success, modifier = motion.size(20.dp),
         )
     } else {
-        Text(text, motion, style = InfoValueStyle, color = statusToneColor(tone, AlphaTheme.colors), maxLines = 1)
+        // One line in the row's value slot: a long value is cut with an ellipsis, not hard-clipped.
+        Text(
+            text,
+            motion,
+            style = InfoValueStyle,
+            color = statusToneColor(tone, AlphaTheme.colors),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
@@ -593,10 +654,21 @@ private fun TimeSyncValue(info: TimeSyncInfo) {
     Text(text, motion, style = InfoValueStyle, color = tint)
 }
 
+/** The one link control the header offers, chosen by the connection state. */
+private class InfoLinkControl(val label: String, val role: CapsuleRole, val onClick: () -> Unit)
+
+/** The header's link control (32 dp capsule, 48 dp touch target); [maxLines] lets its label wrap. */
+@Composable
+private fun InfoLinkAction(control: InfoLinkControl, maxLines: Int, modifier: Modifier = Modifier) {
+    Box(modifier.motionReplacement(control.label)) {
+        InfoChip(text = control.label, role = control.role, onClick = control.onClick, maxLines = maxLines)
+    }
+}
+
 /** Compact in-row action (32 dp capsule, 48 dp touch target). */
 @Composable
-private fun InfoChip(text: String, role: CapsuleRole, onClick: () -> Unit) {
-    CapsuleButton(text = text, onClick = onClick, role = role, size = CapsuleSize.Small)
+private fun InfoChip(text: String, role: CapsuleRole, onClick: () -> Unit, maxLines: Int) {
+    CapsuleButton(text = text, onClick = onClick, role = role, size = CapsuleSize.Small, maxLines = maxLines)
 }
 
 @Composable

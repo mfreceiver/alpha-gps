@@ -32,6 +32,7 @@ import cameragps.sharednew.generated.resources.wifi_remote_connect
 import cameragps.sharednew.generated.resources.wifi_remote_connected
 import cameragps.sharednew.generated.resources.wifi_remote_disconnect
 import cameragps.sharednew.generated.resources.wifi_remote_ip
+import cameragps.sharednew.generated.resources.wifi_remote_invalid_ip
 import cameragps.sharednew.generated.resources.wifi_remote_joining
 import cameragps.sharednew.generated.resources.wifi_remote_manual
 import cameragps.sharednew.generated.resources.wifi_remote_manual_hide
@@ -47,6 +48,7 @@ import cameragps.sharednew.generated.resources.wifi_remote_vpn_settings
 import com.sasch.cameragps.sharednew.remote.wifi.WifiRemoteFailure
 import com.sasch.cameragps.sharednew.remote.wifi.WifiRemotePhase
 import com.sasch.cameragps.sharednew.remote.wifi.WifiRemoteState
+import com.sasch.cameragps.sharednew.remote.wifi.isCameraIpv4Literal
 import com.sasch.cameragps.sharednew.ui.components.ScreenContent
 import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleButton
 import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleRole
@@ -82,6 +84,7 @@ internal fun WifiConnectFallbackContent(
     onContinueManualJoin: () -> Unit,
     onDisconnect: () -> Unit,
     networkPermissionMessage: String,
+    onCopied: (String) -> Unit = {},
     modifier: Modifier = Modifier,
     contentPadding: PaddingValues = PaddingValues(0.dp),
     scrollState: ScrollState = rememberScrollState(),
@@ -236,7 +239,7 @@ internal fun WifiConnectFallbackContent(
             }
             state.manualNetwork?.let { credentials ->
                 MotionEnter(settled, Modifier.fillMaxWidth()) {
-                    WifiManualJoin(credentials, onWifiSettings, onContinueManualJoin)
+                    WifiManualJoin(credentials, onWifiSettings, onContinueManualJoin, onCopied)
                 }
             }
             if (busy) {
@@ -284,18 +287,24 @@ private fun WifiManualConnectFields(
         role = CapsuleRole.Secondary,
         modifier = Modifier.fillMaxWidth(),
     )
+    val address = host.trim()
+    // Blank while typing is not an error: the address may still be discovered automatically. A
+    // complete-looking address that the camera endpoint would refuse is an error at once.
+    val invalidAddress = address.isNotEmpty() && !isCameraIpv4Literal(address)
     GlassTextField(
         value = host,
         onValueChange = onHostChange,
         label = stringResource(Res.string.wifi_remote_ip),
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii),
+        supportingText = if (invalidAddress) stringResource(Res.string.wifi_remote_invalid_ip) else null,
+        isError = invalidAddress,
         modifier = Modifier.fillMaxWidth(),
     )
     CapsuleButton(
         text = stringResource(Res.string.wifi_remote_connect),
         onClick = onManualConnect,
         role = if (primary) CapsuleRole.Primary else CapsuleRole.Tonal,
-        enabled = enabled && (supportsAddressDiscovery || host.isNotBlank()),
+        enabled = enabled && !invalidAddress && (supportsAddressDiscovery || address.isNotEmpty()),
         modifier = Modifier.fillMaxWidth(),
     )
 }

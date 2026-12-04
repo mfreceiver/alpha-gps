@@ -32,6 +32,8 @@ import cameragps.sharednew.generated.resources.Res
 import cameragps.sharednew.generated.resources.arrow_back_24px
 import cameragps.sharednew.generated.resources.back
 import cameragps.sharednew.generated.resources.cancel_button
+import cameragps.sharednew.generated.resources.review_back_to_camera
+import cameragps.sharednew.generated.resources.review_edit_address_retry
 import cameragps.sharednew.generated.resources.wifi_remote_browse
 import cameragps.sharednew.generated.resources.wifi_remote_browse_unsupported
 import cameragps.sharednew.generated.resources.wifi_remote_clear_selection_back
@@ -75,9 +77,13 @@ import com.sasch.cameragps.sharednew.ui.components.glass.DialogAction
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassBackground
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassIconButton
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassScrollingScaffold
+import com.sasch.cameragps.sharednew.ui.components.glass.GlassSnackbarHost
+import com.sasch.cameragps.sharednew.ui.components.glass.GlassSnackbarHostState
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassTopBar
 import com.sasch.cameragps.sharednew.ui.components.glass.isScrolledUnderTopBar
 import com.sasch.cameragps.sharednew.ui.components.glass.LocalGlassNavigationTarget
+import com.sasch.cameragps.sharednew.ui.components.glass.rememberGlassSnackbarHostState
+import com.sasch.cameragps.sharednew.ui.components.glass.LocalGlassOverlayHost
 import com.sasch.cameragps.sharednew.ui.components.motion.BackdropPause
 import com.sasch.cameragps.sharednew.ui.components.motion.LocalMotionPolicy
 import com.sasch.cameragps.sharednew.ui.components.motion.LocalSceneTransitionHost
@@ -292,7 +298,9 @@ class WifiRemoteViewModel internal constructor(
 
     internal fun tryTogglePhotoSelection(captureId: String): Boolean {
         val state = sessionState() ?: return false
-        if (!state.photoBrowser.open || state.photoBrowser.failed || state.photoBrowser.loading || state.imageTransfer.busy) return false
+        // A failed later read keeps the photos on screen, so they stay selectable: only a load,
+        // a transfer or a closed browser refuses.
+        if (!state.photoBrowser.open || state.photoBrowser.loading || state.imageTransfer.busy) return false
         // Only captures on the current page can be toggled. The selection itself survives day changes.
         val index = captureIndex(state.photoBrowser)
         val capture = index.indexById[captureId]?.let(index.captures::get) ?: return false
@@ -329,7 +337,7 @@ class WifiRemoteViewModel internal constructor(
      * Starts a long-press-and-drag selection at the capture [anchorId] of the current page and applies
      * the anchor itself right away (anchor selected -> the gesture deselects, otherwise it selects).
      * Refused (null) while the browser is loading, a transfer runs, the viewer is open or the anchor is
-     * not on this page.
+     * not on this page. A failed later read does not refuse: its photos are still on screen.
      */
     internal fun beginRangeSelection(
         anchorId: String,
@@ -337,7 +345,7 @@ class WifiRemoteViewModel internal constructor(
     ): RangeSelectionSession? {
         val state = sessionState() ?: return null
         val browser = state.photoBrowser
-        if (!browser.open || browser.failed || browser.loading || state.imageTransfer.busy || viewedPhotoIndex != null) return null
+        if (!browser.open || browser.loading || state.imageTransfer.busy || viewedPhotoIndex != null) return null
         val index = visibleIndex ?: captureIndex(browser)
         if (!index.matches(browser)) return null
         val anchor = index.indexById[anchorId] ?: return null
@@ -375,7 +383,9 @@ class WifiRemoteViewModel internal constructor(
         if (session.token != selectionGestureToken) return false
         val state = sessionState() ?: return false
         val browser = state.photoBrowser
-        if (!browser.open || browser.failed || browser.loading || state.imageTransfer.busy || viewedPhotoIndex != null) return false
+        // A failed read alone does not end a drag: the page below it is unchanged. The reload
+        // that follows sets loading, and a new revision or generation fails matches().
+        if (!browser.open || browser.loading || state.imageTransfer.busy || viewedPhotoIndex != null) return false
         if (visibleIndex != null && visibleIndex !== session.index) return false
         if (!session.index.matches(browser)) return false
         val captures = session.index.captures
@@ -775,6 +785,14 @@ fun WifiRemoteScreen(viewModel: WifiRemoteViewModel, onConnect: (String) -> Unit
                       * Diagnostics hook (frame timing); see [WifiPhotoViewer].
                       */
                      onViewerDetailsVisibleChanged: (Boolean) -> Unit = {},
+                     /** Whether the user allows touch feedback; it only gates the grid's long-press pulse. */
+                     hapticsEnabled: Boolean = true,
+                     /**
+                      * The page's single message queue. The platform entry owns it, so its own
+                      * results (a refused connection, a settings screen that cannot open) and the
+                      * page's copy confirmations share one host and never stack two bars.
+                      */
+                     messages: GlassSnackbarHostState = rememberGlassSnackbarHostState(),
 ) {
     var noticeAcknowledged by remember { mutableStateOf(isExperimentalNoticeAcknowledged()) }
     val controller = viewModel.controller
@@ -787,6 +805,29 @@ fun WifiRemoteScreen(viewModel: WifiRemoteViewModel, onConnect: (String) -> Unit
     // Refusing an occupied entry also consumes automatic connection for this route.
     // The controls become available when the owner leaves, without starting a connection.
     var autoConnectAttempted by rememberSaveable(id) { mutableStateOf(false) }
+    // A manual address retry: set when the connection controls submit an address, cleared by an
+    // automatic connection. Kept per visit only — a restored page never replays the request.
+    var manualAttempt by remember(viewModel.visit) { mutableStateOf(false) }
+    // The user sent this failure card away (to edit the address); a new attempt shows it again.
+    var failureCardDismissed by remember(viewModel.visit, state.phase, state.failure) {
+        mutableStateOf(false)
+    }
+    val backToCamera = stringResource(Res.string.review_back_to_camera)
+    val editAddressRetry = stringResource(Res.string.review_edit_address_retry)
+    // Another camera holds the Wi-Fi: the address is not what failed, so there is nothing to edit.
+    val editAndRetry = manualAttempt && !otherCamera
+    // The controls submit through these two: only an address the user typed marks the attempt
+    // as manual, so its failure card can offer to edit the address on this page.
+    val submitManual: (String) -> Unit = {
+        manualAttempt = true
+        failureCardDismissed = false
+        onConnect(it)
+    }
+    val submitAutomatic: () -> Unit = {
+        manualAttempt = false
+        failureCardDismissed = false
+        onConnectAutomatically()
+    }
     LaunchedEffect(viewModel) {
         controller.reuseVisit(viewModel.visit)
     }
@@ -804,7 +845,11 @@ fun WifiRemoteScreen(viewModel: WifiRemoteViewModel, onConnect: (String) -> Unit
         if (shouldConnect || blocked) {
             autoConnectAttempted = true
             onAutoEntryConsumed()
-            if (shouldConnect) onConnectAutomatically()
+            if (shouldConnect) {
+                manualAttempt = false
+                failureCardDismissed = false
+                onConnectAutomatically()
+            }
         }
     }
     val browser = state.photoBrowser
@@ -841,12 +886,15 @@ fun WifiRemoteScreen(viewModel: WifiRemoteViewModel, onConnect: (String) -> Unit
     }
     // The connection overlay (automatic connection only): the frame is a pure mapping of the
     // controller state; the green "ready" frame is held briefly after the catalog read.
+    // A failure card closed for the manual-address retry stays closed until the next phase or
+    // failure. The manual fields stay expanded across the visit's pages, not only in one branch.
+    var manualSetup by rememberSaveable(id) { mutableStateOf(false) }
     val frame = if (!controller.supportsAutomaticConnection) null else wifiConnectionFrame(
         state,
         awaitingAutoConnect = autoConnectOnEntry && !autoConnectAttempted && noticeAcknowledged && !otherCamera,
         catalogShown = viewModel.catalogShown,
-    )
-    val shownFrame = rememberShownWifiConnectionFrame(frame, ready)
+    )?.takeUnless { it is WifiConnectionFrame.Failed && failureCardDismissed }
+    val shownFrame = rememberShownWifiConnectionFrame(frame, ready, catalogFailed = state.photoBrowser.failed)
     val showViewer = shownFrame == null && viewModel.viewedPhotoIndex != null && ready && state.photoBrowser.open
     val handoffKey = rememberToolConnectionHandoff(
         visit = viewModel.visit,
@@ -925,6 +973,15 @@ fun WifiRemoteScreen(viewModel: WifiRemoteViewModel, onConnect: (String) -> Unit
                 totalSteps = WifiConnectStep.entries.size,
                 enterCard = settled,
                 handoffKey = handoffKey,
+                // Both the background and the return button leave for the camera page.
+                dismissLabel = backToCamera,
+                retryLabel = editAddressRetry.takeIf { editAndRetry },
+                onRetry = if (editAndRetry) ({
+                    // Only this card closes. The manual fields open on the same page with the
+                    // address as it was; nothing is started until the user taps Connect again.
+                    failureCardDismissed = true
+                    manualSetup = true
+                }) else null,
             )
 
             showViewer ->
@@ -956,6 +1013,7 @@ fun WifiRemoteScreen(viewModel: WifiRemoteViewModel, onConnect: (String) -> Unit
                                     state, viewModel, onDownloadPhotos, downloadFormat, gridOptions,
                                     onGridOptionsChange = onGridOptionsChange,
                                     flight = flight,
+                                    hapticsEnabled = hapticsEnabled,
                                 )
                             }
                         }
@@ -965,25 +1023,37 @@ fun WifiRemoteScreen(viewModel: WifiRemoteViewModel, onConnect: (String) -> Unit
 
             else -> WifiConnectionControls(
                 state = state, viewModel = viewModel, otherCamera = otherCamera,
-                onConnect = onConnect, onConnectAutomatically = onConnectAutomatically,
+                onConnect = submitManual, onConnectAutomatically = submitAutomatic,
+                manual = manualSetup, onToggleManual = { manualSetup = !manualSetup },
                 onWifiSettings = onWifiSettings, onBack = back, wifiSettingsLabel = wifiSettingsLabel,
                 networkPermissionMessage = networkPermissionMessage,
                 openingSessionMessage = openingSessionMessage,
                 onAppSettings = onAppSettings,
                 onVpnSettings = onVpnSettings,
+                onCopied = { messages.show(it) },
             )
         }
+        // The page's message host. It is not part of any branch above, and it waits while a modal
+        // overlay (dialog, bottom sheet) has the page; the message appears once that overlay closes.
+        if (LocalGlassOverlayHost.current?.hasOverlay != true) GlassSnackbarHost(messages)
         if (shownFrame == null && noticeAcknowledged && flight != null) PhotoFlightOverlay(flight)
         else if (flight != null) SideEffect { flight.cancel() }
     }
 }
 
 @Composable
-internal fun rememberShownWifiConnectionFrame(frame: WifiConnectionFrame?, ready: Boolean): WifiConnectionFrame? {
+internal fun rememberShownWifiConnectionFrame(
+    frame: WifiConnectionFrame?, ready: Boolean, catalogFailed: Boolean = false,
+): WifiConnectionFrame? {
     var readingCatalog by remember { mutableStateOf(false) }
     var holdReady by remember { mutableStateOf(false) }
-    LaunchedEffect(frame, ready) {
+    LaunchedEffect(frame, ready, catalogFailed) {
         when {
+            // The first catalog read failed: no green frame, and a hold that was running ends here.
+            catalogFailed -> {
+                readingCatalog = false
+                holdReady = false
+            }
             frame == WifiConnectionFrame.Progress(WifiConnectStep.ReadCatalog) -> readingCatalog = true
             frame == null && readingCatalog && ready -> {
                 readingCatalog = false
@@ -997,13 +1067,15 @@ internal fun rememberShownWifiConnectionFrame(frame: WifiConnectionFrame?, ready
             }
         }
     }
-    return shownWifiConnectionFrame(frame, readingCatalog, holdReady, ready)
+    return shownWifiConnectionFrame(frame, readingCatalog, holdReady, ready, catalogFailed)
 }
 
 /**
  * The plain connection page: the manual / non-automatic path (IP entry, manual network join) and
  * the rare idle state outside the overlay (another camera holds Wi-Fi, a finished session). The
- * automatic path never stops here — its progress is the overlay.
+ * automatic path never stops here — its progress is the overlay. [manual] and [onToggleManual]
+ * belong to the page (the expanded state survives the overlay and back), the address to the
+ * ViewModel, so a failed manual attempt can return here with everything as it was.
  */
 @Composable
 private fun WifiConnectionControls(
@@ -1012,6 +1084,8 @@ private fun WifiConnectionControls(
     otherCamera: Boolean,
     onConnect: (String) -> Unit,
     onConnectAutomatically: () -> Unit,
+    manual: Boolean,
+    onToggleManual: () -> Unit,
     onWifiSettings: () -> Unit,
     onBack: () -> Unit,
     wifiSettingsLabel: String,
@@ -1019,10 +1093,10 @@ private fun WifiConnectionControls(
     openingSessionMessage: String,
     onAppSettings: (() -> Unit)?,
     onVpnSettings: (() -> Unit)?,
+    onCopied: (String) -> Unit,
 ) {
     val controller = viewModel.controller
     val id = viewModel.identifier.uppercase()
-    var manual by remember { mutableStateOf(false) }
     val scroll = rememberScrollState()
     val shutdownMessage = when (state.wifiShutdown) {
         WifiShutdownStatus.Requested -> Res.string.wifi_remote_shutdown_requested
@@ -1053,13 +1127,14 @@ private fun WifiConnectionControls(
             host = viewModel.host,
             onHostChange = { viewModel.host = it.take(64) },
             manual = manual,
-            onToggleManual = { manual = !manual },
+            onToggleManual = onToggleManual,
             onAutoConnect = onConnectAutomatically,
             onManualConnect = { onConnect(viewModel.host) },
             onWifiSettings = onWifiSettings,
             onContinueManualJoin = { controller.continueManualConnection(viewModel.visit) },
             onDisconnect = onBack,
             networkPermissionMessage = networkPermissionMessage,
+            onCopied = onCopied,
             modifier = Modifier.fillMaxSize(),
             contentPadding = padding,
             scrollState = scroll,

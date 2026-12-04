@@ -43,7 +43,6 @@ import cameragps.sharednew.generated.resources.permission_notifications
 import com.google.accompanist.permissions.ExperimentalPermissionsApi
 import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleDialog
 import com.sasch.cameragps.sharednew.ui.components.glass.DialogAction
-import com.sasch.cameragps.sharednew.ui.permissions.SharedBluetoothPermissionContent
 import com.sasch.cameragps.sharednew.ui.permissions.SharedLocationPermissionContent
 import com.sasch.cameragps.sharednew.ui.theme.AlphaTheme
 import com.sasch.cameragps.sharednew.ui.theme.AlphaType
@@ -215,52 +214,6 @@ private fun RationaleText(text: String, emphasized: Boolean = false) {
         style = if (emphasized) AlphaType.Label else AlphaType.Body,
         color = if (emphasized) AlphaTheme.colors.textPrimary else AlphaTheme.colors.textSecondary,
     )
-}
-
-/**
- * Gates [content] behind the BLUETOOTH_CONNECT runtime permission.
- * Shows a permission-request UI when the permission is missing, with an optional
- * "continue anyway" escape hatch (consistent with [EnhancedLocationPermissionBox]).
- */
-@OptIn(ExperimentalPermissionsApi::class)
-@Composable
-fun BluetoothConnectPermissionGate(
-    modifier: Modifier = Modifier,
-    content: @Composable BoxScope.() -> Unit,
-) {
-    val context = LocalContext.current
-
-    var ignorePermissions by remember {
-        mutableStateOf(PreferencesManager.isPermissionsIgnored(context))
-    }
-
-    val bluetoothConnectPermission = rememberPermissionState(
-        permission = Manifest.permission.BLUETOOTH_CONNECT
-    )
-
-    val isGranted = bluetoothConnectPermission.status.isGranted
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .then(modifier),
-        contentAlignment = if (isGranted || ignorePermissions) Alignment.TopStart else Alignment.Center,
-    ) {
-        if (isGranted || ignorePermissions) {
-            content()
-        } else {
-            SharedBluetoothPermissionContent(
-                showSettings = !bluetoothConnectPermission.status.shouldShowRationale,
-                onGrant = { bluetoothConnectPermission.launchPermissionRequest() },
-                onOpenAppSettings = {
-                    val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-                        data = Uri.fromParts("package", context.packageName, null)
-                    }
-                    context.startActivity(intent)
-                },
-            )
-        }
-    }
 }
 
 /**

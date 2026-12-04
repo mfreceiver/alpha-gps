@@ -28,11 +28,9 @@ import cameragps.sharednew.generated.resources.q_bt_signal_stale_a11y
 import cameragps.sharednew.generated.resources.q_bt_signal_unknown
 import com.sasch.cameragps.sharednew.bluetooth.status.SignalLevel
 import com.sasch.cameragps.sharednew.ui.components.glass.statusIconColor
-import com.sasch.cameragps.sharednew.ui.components.motion.rememberMotionFloat
 import com.sasch.cameragps.sharednew.ui.theme.AlphaColors
 import com.sasch.cameragps.sharednew.ui.theme.AlphaDimens
 import com.sasch.cameragps.sharednew.ui.theme.AlphaTheme
-import com.sasch.cameragps.sharednew.ui.theme.MotionTokens.Pace
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
@@ -43,7 +41,8 @@ import org.jetbrains.compose.resources.stringResource
 /**
  * Bluetooth glyph (brand blue while connected, grey otherwise) inside a ring whose arc shows the
  * link's signal level ([signalArcFraction], coloured by [signalTone]) over a faint track. Not
- * connected: grey glyph, no ring. While connected, a level change moves the arc to its new endpoint.
+ * connected: grey glyph, no ring. The arc is a status value: a level change draws the new arc in
+ * the commit itself and is never interpolated, the same way the status colours are not.
  */
 @Composable
 internal fun BluetoothSignalRing(
@@ -71,14 +70,13 @@ internal fun BluetoothSignalRing(
         contentAlignment = Alignment.Center,
     ) {
         if (connected) {
-            val animatedSweep = rememberMotionFloat(signalArcFraction(level), Pace.Medium, label = "signalArc")
+            val sweep = signalArcFraction(level)
             Canvas(Modifier.size(42.dp)) {
                 val stroke = 3.dp.toPx()
                 val inset = stroke / 2
                 val arcSize = Size(size.width - stroke, size.height - stroke)
                 val topLeft = Offset(inset, inset)
                 drawArc(trackColor, 0f, 360f, useCenter = false, topLeft = topLeft, size = arcSize, style = Stroke(stroke))
-                val sweep = animatedSweep.value
                 if (sweep > 0f) {
                     drawArc(
                         arcColor,

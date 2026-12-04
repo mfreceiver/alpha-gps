@@ -1,20 +1,21 @@
 package com.sasch.cameragps.sharednew.ui.device
 
 import com.sasch.cameragps.sharednew.bluetooth.BleFailure
+import com.sasch.cameragps.sharednew.bluetooth.BleFailureReason
 import com.sasch.cameragps.sharednew.bluetooth.BleSessionPhase
 import com.sasch.cameragps.sharednew.bluetooth.location.PhoneLocationFix
 import com.sasch.cameragps.sharednew.bluetooth.session.CameraSession
 import com.sasch.cameragps.sharednew.bluetooth.status.CameraLiveStatus
-import com.sasch.cameragps.sharednew.bluetooth.status.TimeSyncStatus
-import com.sasch.cameragps.sharednew.bluetooth.BleFailureReason
 import com.sasch.cameragps.sharednew.bluetooth.status.GpsWriteStats
 import com.sasch.cameragps.sharednew.bluetooth.status.TimeSyncOutcome
+import com.sasch.cameragps.sharednew.bluetooth.status.TimeSyncStatus
+import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleRole
 import com.sasch.cameragps.sharednew.ui.help.GuideTopic
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
-import kotlin.test.assertTrue
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 /** Device-page result sentence and concurrent GPS, clock and signal conditions. */
 class DeviceStatusCardLogicTest {
@@ -209,5 +210,103 @@ class DeviceStatusCardLogicTest {
             } else DeviceRecoveryAction.Connect
             assertEquals(action, model.recovery)
         }
+    }
+
+    @Test
+    fun recoveryTargetsMatchActualFailureAndHostCapabilities() {
+        fun failed(reason: BleFailureReason) = current.copy(lastFailure = BleFailure(reason))
+
+        fun failedPage(
+            reason: BleFailureReason,
+            canOpenGuide: Boolean = true,
+            canOpenBluetoothSettings: Boolean = false,
+            canOpenAppSettings: Boolean = false,
+        ) = devicePagePresentation(
+            session = null,
+            pending = PendingConnection.None,
+            live = failed(reason),
+            phoneFix = null,
+            nowMillis = now,
+            canOpenGuide = canOpenGuide,
+            canOpenBluetoothSettings = canOpenBluetoothSettings,
+            canOpenAppSettings = canOpenAppSettings,
+        )
+
+        // Bluetooth off and a missing permission are fixed in the phone's settings. That is the
+        // action when the host can take the user there, and only then.
+        val settings = mapOf(
+            BleFailureReason.BluetoothOff to DeviceRecoveryAction.OpenBluetoothSettings,
+            BleFailureReason.PermissionMissing to DeviceRecoveryAction.OpenAppSettings,
+        )
+        for ((reason, action) in settings) {
+            assertEquals(DevicePageState.LinkFailure, failedPage(reason).state)
+            assertEquals(DeviceRecoveryAction.Connect, failedPage(reason).recovery)
+            assertEquals(
+                action,
+                failedPage(reason, canOpenBluetoothSettings = true, canOpenAppSettings = true).recovery,
+            )
+            // Only the matching way out is offered; the other failure keeps Connect.
+            assertEquals(
+                if (reason == BleFailureReason.BluetoothOff) action else DeviceRecoveryAction.Connect,
+                failedPage(reason, canOpenBluetoothSettings = true).recovery,
+            )
+            assertEquals(
+                if (reason == BleFailureReason.PermissionMissing) action else DeviceRecoveryAction.Connect,
+                failedPage(reason, canOpenAppSettings = true).recovery,
+            )
+            // Like Connect, a settings action leaves the primary role to photo transfer.
+            assertEquals(
+                CapsuleRole.Tonal,
+                failedPage(reason, canOpenBluetoothSettings = true, canOpenAppSettings = true).photoRole,
+            )
+        }
+        // Authentication is fixed at the camera: the repair guide stays ahead of the settings.
+        assertEquals(
+            DeviceRecoveryAction.Troubleshoot(GuideTopic.Repair),
+            failedPage(
+                BleFailureReason.AuthenticationFailed, canOpenBluetoothSettings = true, canOpenAppSettings = true,
+            ).recovery,
+        )
+        // Without a guide to open, the authentication failure falls back to Connect as before.
+        assertEquals(
+            DeviceRecoveryAction.Connect,
+            failedPage(
+                BleFailureReason.AuthenticationFailed,
+                canOpenGuide = false,
+                canOpenBluetoothSettings = true,
+                canOpenAppSettings = true,
+            ).recovery,
+        )
+        // No other failure is addressed by the phone's settings.
+        for (reason in BleFailureReason.entries - settings.keys - BleFailureReason.AuthenticationFailed) {
+            assertEquals(
+                DeviceRecoveryAction.Connect,
+                failedPage(reason, canOpenBluetoothSettings = true, canOpenAppSettings = true).recovery,
+            )
+        }
+        // Controls: a link being made keeps its cancel; a working link keeps the primary role.
+        assertEquals(
+            DeviceRecoveryAction.Cancel,
+            devicePagePresentation(
+                session = linked.copy(phase = BleSessionPhase.Connecting),
+                pending = PendingConnection.Connecting,
+                live = failed(BleFailureReason.BluetoothOff),
+                phoneFix = null,
+                nowMillis = now,
+                canOpenBluetoothSettings = true,
+                canOpenAppSettings = true,
+            ).recovery,
+        )
+        val working = devicePagePresentation(
+            session = linked,
+            pending = PendingConnection.None,
+            live = current,
+            phoneFix = null,
+            nowMillis = now,
+            canOpenBluetoothSettings = true,
+            canOpenAppSettings = true,
+        )
+        assertNull(working.recovery)
+        assertEquals(CapsuleRole.Primary, working.photoRole)
     }
 }

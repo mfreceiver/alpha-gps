@@ -20,10 +20,15 @@ import androidx.compose.ui.platform.LocalView
 import androidx.core.net.toUri
 import androidx.lifecycle.viewmodel.compose.rememberViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
+import cameragps.sharednew.generated.resources.Res
+import cameragps.sharednew.generated.resources.review_vpn_unavailable
+import com.sasch.cameragps.sharednew.remote.wifi.WifiRemoteVisit
+import com.sasch.cameragps.sharednew.ui.components.glass.GlassSnackbarHostState
 import com.sasch.cameragps.sharednew.ui.remote.WifiRemoteScreen
 import com.sasch.cameragps.sharednew.ui.remote.WifiRemoteViewModel
 import com.saschl.cameragps.AppServices
 import com.saschl.cameragps.utils.PreferencesManager
+import org.jetbrains.compose.resources.stringResource
 
 @Composable
 fun AndroidWifiRemoteScreen(identifier: String, entryConnectAttempted: MutableState<Boolean>, onClose: () -> Unit) {
@@ -46,7 +51,9 @@ fun AndroidWifiRemoteScreen(identifier: String, entryConnectAttempted: MutableSt
             Unit
         }
     }
-    val start = rememberWifiEntry(model.visit, controller, onAppSettings = openAppSettings)
+    val messages = rememberWifiMessages(model.visit)
+    val start = rememberWifiEntry(model.visit, controller, onAppSettings = openAppSettings, messages = messages)
+    val openVpnSettings = rememberVpnSettingsAction(context, messages)
     val connect: (String?) -> Unit = { host ->
         entryConnectAttempted.value = true
         start(host)
@@ -63,8 +70,9 @@ fun AndroidWifiRemoteScreen(identifier: String, entryConnectAttempted: MutableSt
             )
         },
         onAcknowledgeExperimentalNotice = { PreferencesManager.acknowledgeWifiRemoteNotice(context) },
+        hapticsEnabled = PreferencesManager.isHapticsEnabled(context),
         onAppSettings = openAppSettings,
-        onVpnSettings = { context.openVpnSettings() },
+        onVpnSettings = openVpnSettings,
         onDownloadPhotos = { downloads -> controller.downloadPhotos(identifier, downloads) },
         onWifiSettings = {
             // Android 10+: the inline Wi-Fi panel keeps the user in flow; older devices (or a
@@ -84,8 +92,17 @@ fun AndroidWifiRemoteScreen(identifier: String, entryConnectAttempted: MutableSt
             PreferencesManager.setWifiGridOptions(context, it)
         },
         onClose = onClose,
-        onViewerDetailsVisibleChanged = onViewerDetailsVisibleChanged)
+        onViewerDetailsVisibleChanged = onViewerDetailsVisibleChanged,
+        messages = messages)
 }
+
+/**
+ * The one message queue of a Wi-Fi page. It belongs to the visit, so the platform entry and the
+ * shared page report into the same queue, and nothing said about an earlier camera survives here.
+ */
+@Composable
+internal fun rememberWifiMessages(visit: WifiRemoteVisit): GlassSnackbarHostState =
+    remember(visit.identifier, visit.purpose) { GlassSnackbarHostState() }
 
 @Composable
 internal fun KeepScreenOnWhileRemoteActive(active: Boolean) {
@@ -105,12 +122,26 @@ internal fun Context.activity(): Activity? = when (this) {
     else -> null
 }
 
-internal fun Context.openVpnSettings() {
-    try {
-        startActivity(Intent(Settings.ACTION_VPN_SETTINGS))
-    } catch (_: ActivityNotFoundException) {
-        // Some Android builds do not offer a VPN settings activity.
-    } catch (_: SecurityException) {
-        // Some Android builds restrict access to the VPN settings activity.
+/** Opens the system VPN settings; false when this build offers no such screen or refuses the call. */
+internal fun Context.openVpnSettings(start: (Intent) -> Unit = { startActivity(it) }): Boolean = try {
+    start(Intent(Settings.ACTION_VPN_SETTINGS))
+    true
+} catch (_: ActivityNotFoundException) {
+    // Some Android builds do not offer a VPN settings activity.
+    false
+} catch (_: SecurityException) {
+    // Some Android builds restrict access to the VPN settings activity.
+    false
+}
+
+/**
+ * The VPN settings action of both Wi-Fi pages. A settings screen that cannot open says so once in
+ * the page's message queue instead of failing silently; the camera state is left as it is.
+ */
+@Composable
+internal fun rememberVpnSettingsAction(context: Context, messages: GlassSnackbarHostState): () -> Unit {
+    val unavailable = stringResource(Res.string.review_vpn_unavailable)
+    return remember(context, messages, unavailable) {
+        { if (!context.openVpnSettings()) messages.show(unavailable) }
     }
 }

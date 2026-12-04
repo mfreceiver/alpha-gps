@@ -9,14 +9,13 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.Constraints
 import cameragps.sharednew.generated.resources.m7_viewer_download_busy
-import cameragps.sharednew.generated.resources.m7_viewer_download_too_large
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassSnackbarDuration
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassSnackbarHost
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassSnackbarHostState
 import com.sasch.cameragps.sharednew.ui.components.glass.WindowTopEdge
 import com.sasch.cameragps.sharednew.ui.components.glass.windowTopEdge
 import com.sasch.cameragps.sharednew.ui.theme.AlphaDimens
-import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animate
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.NonRestartableComposable
@@ -32,6 +31,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.layout
 import com.sasch.cameragps.sharednew.remote.wifi.PhotoMetadataState
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -107,6 +107,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -140,6 +141,7 @@ import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.dismiss
 import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.selected
@@ -159,6 +161,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import cameragps.sharednew.generated.resources.Res
 import cameragps.sharednew.generated.resources.r_viewer_no_raw
+import cameragps.sharednew.generated.resources.review_photo_limit
 import cameragps.sharednew.generated.resources.viewer_also_download_raw
 import cameragps.sharednew.generated.resources.viewer_raw_preview_tag
 import cameragps.sharednew.generated.resources.arrow_back_24px
@@ -383,14 +386,7 @@ internal fun WifiPhotoViewer(
                 }
             }
         }
-        LaunchedEffect(currentIndex) {
-            if (currentIndex in captures.indices) {
-                val visible = filmstrip.layoutInfo.visibleItemsInfo
-                val inView = visible.isNotEmpty() &&
-                        currentIndex in (visible.first().index + 1) until visible.last().index
-                if (!inView) filmstrip.animateScrollToItem((currentIndex - 2).coerceAtLeast(0))
-            }
-        }
+        FilmstripFollow(currentIndex, captures.size, filmstrip)
 
         val shownPreview = preview?.takeIf { it.handle == current?.preview?.handle }
         val shownImage = shownPreview?.image ?: current?.let { thumbnails[it.thumbnail.handle] }
@@ -459,6 +455,8 @@ internal fun WifiPhotoViewer(
             }
         }
         val film: @Composable (Modifier) -> Unit = { modifier ->
+            // Read in the strip slot's own scope, so a policy change recomposes nothing above it.
+            val animated by rememberUpdatedState(LocalMotionPolicy.current.animate)
             ViewerFilmstrip(
                 captures = captures,
                 thumbnails = thumbnails,
@@ -468,12 +466,37 @@ internal fun WifiPhotoViewer(
                 highlighted = pager.settledPage,
                 onSelect = { index ->
                     flight?.cancel()
-                    scope.launch { pager.animateScrollToPage(index) }
+                    scope.launch {
+                        // The user's own jump: animated while motion is on, at once otherwise.
+                        if (animated) pager.animateScrollToPage(index) else pager.scrollToPage(index)
+                    }
                 },
                 modifier = modifier,
             )
         }
         ViewerBody(windowClass, parts, drawer, stripFocus, photo, strip, film, zoom, backdrop)
+    }
+}
+
+/**
+ * Keeps the current photo in view on the filmstrip. A strip the user is scrolling freely on their
+ * own is never pulled back: it only moves when the current photo is out of view, then so that the
+ * photo sits with a margin. The motion policy is read here, in this scope, so the move animates
+ * only while motion is on; a policy removed mid-move restarts the follow, which then lands at once.
+ */
+@Composable
+private fun FilmstripFollow(currentIndex: Int, count: Int, filmstrip: LazyListState) {
+    val animate = LocalMotionPolicy.current.animate
+    LaunchedEffect(currentIndex, count, animate) {
+        if (currentIndex in 0 until count) {
+            val visible = filmstrip.layoutInfo.visibleItemsInfo
+            val inView = visible.isNotEmpty() &&
+                    currentIndex in (visible.first().index + 1) until visible.last().index
+            val target = (currentIndex - 2).coerceAtLeast(0)
+            if (!inView) {
+                if (animate) filmstrip.animateScrollToItem(target) else filmstrip.scrollToItem(target)
+            }
+        }
     }
 }
 
@@ -1210,29 +1233,46 @@ private fun Modifier.detailsSwipeUpToOpen(
     }
 }
 
-/** Enter animation of the portrait details drawer (scrim fade + sheet slide), ms. */
-const val VIEWER_DETAILS_ENTER_MILLIS = 280
-internal const val VIEWER_DETAILS_EXIT_MILLIS = 200
+/** Enter / exit animation of the portrait details drawer (scrim fade + sheet slide), ms: the tall panel's tokens. */
+const val VIEWER_DETAILS_ENTER_MILLIS = MotionTokens.LongMs
+internal const val VIEWER_DETAILS_EXIT_MILLIS = MotionTokens.MediumMs
 internal const val VIEWER_DETAILS_INDICATOR_TAG = "viewer-details-indicator"
 
 /**
  * The portrait details drawer as its own subtree: the only place besides the semantics gate that
- * reads [ViewerDrawerState.open] / [ViewerDrawerState.modalActive]. The enter / exit animation is
- * one [Animatable] whose value is read only inside `graphicsLayer` blocks (scrim alpha, sheet
- * translationY), so animating redraws two layers and recomposes nothing; the drawer stays composed
- * until the exit animation has finished, and focus returns to [stripFocus] only after exit.
+ * reads [ViewerDrawerState.open] / [ViewerDrawerState.modalActive]. The enter / exit transition is
+ * a float state that follows the motion policy and is read only inside `graphicsLayer` blocks
+ * (scrim alpha, sheet translationY), so animating redraws two layers and recomposes nothing.
+ * It is an `animate*AsState`, not a started `Animatable`: the policy is read while the sheet
+ * moves, so removing animations mid-way shows the target on the next frame. The drawer stays
+ * composed until the exit has really finished, and focus returns to [stripFocus] after a finished
+ * exit only, once.
  */
 @Composable
 private fun ViewerDetailsDrawerLayer(drawer: ViewerDrawerState, parts: ViewerParts, stripFocus: FocusRequester) {
     val capture = parts.capture
     val open = drawer.open && capture != null
-    val progress = remember { Animatable(if (open) 1f else 0f) }
-    LaunchedEffect(open) {
+    val animate = LocalMotionPolicy.current.animate
+    val progress: State<Float> = if (animate) {
+        animateFloatAsState(
+            targetValue = if (open) 1f else 0f,
+            animationSpec = MotionTokens.spec(
+                if (open) Pace.Long else Pace.Medium,
+                if (open) MotionTokens.Regular else MotionTokens.Leaving,
+            ),
+            label = "viewerDetails",
+        )
+    } else {
+        rememberUpdatedState(if (open) 1f else 0f)
+    }
+    // Exit bookkeeping. Keyed on the open flag, the policy and the shown photo, so a reopen (or a
+    // policy switch) mid-exit cancels the old one: focus returns once per finished exit.
+    LaunchedEffect(open, animate, capture?.id) {
         if (open) {
             drawer.leaving = true
-            progress.animateTo(1f, MotionTokens.spec(Pace.Long))
         } else {
-            progress.animateTo(0f, MotionTokens.spec(Pace.Medium, MotionTokens.Leaving))
+            // Without a photo nothing is on screen to animate out: release at once.
+            if (capture != null) snapshotFlow { progress.value }.first { it == 0f }
             drawer.leaving = false
             if (drawer.restoreFocusOnExit) {
                 drawer.restoreFocusOnExit = false
@@ -1299,6 +1339,9 @@ private fun ViewerDetailsDrawer(
                 .semantics {
                     isTraversalGroup = true
                     paneTitle = title
+                    // The standard way out for accessibility services (the close button's action);
+                    // only while open, so a sheet on its way out offers nothing to act on.
+                    if (open) dismiss(closeLabel) { onClose(); true }
                 }
                 .focusRequester(sheetFocus)
                 .focusable(),
@@ -1487,15 +1530,19 @@ private fun DetailRow(
     }
 }
 
-/** One cell of the exposure grid: label above, value (or its placeholder, same height) below. */
+/**
+ * One cell of the exposure grid: label above, value (or its placeholder, same height) below. The
+ * row height is a minimum, not a fixed one: a label or value that wraps at large text grows the
+ * cell instead of being cut.
+ */
 @Composable
 private fun ExifGridCell(label: String, value: String?, modifier: Modifier, valueModifier: Modifier) {
     Column(modifier) {
-        Text(label, color = AlphaTheme.colors.onPhotoMuted, style = AlphaType.Caption, maxLines = 1)
-        Box(Modifier.fillMaxWidth().height(DetailRowHeight), contentAlignment = Alignment.CenterStart) {
+        Text(label, color = AlphaTheme.colors.onPhotoMuted, style = AlphaType.Caption)
+        Box(Modifier.fillMaxWidth().heightIn(min = DetailRowHeight), contentAlignment = Alignment.CenterStart) {
             if (value != null) Text(
                 value, color = AlphaTheme.colors.onPhoto, style = AlphaType.Label,
-                modifier = valueModifier, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = valueModifier,
             )
             else PlaceholderBar(Modifier.fillMaxWidth(0.6f))
         }
@@ -1739,15 +1786,19 @@ private fun ViewerDownloadControl(
     when (download.phase) {
         ViewerDownloadPhase.Downloading -> DownloadProgressCapsule(transfer, parts.onCancel, fill)
         // The Viewer-glass variant keeps controls readable on both the photo and the wide panel.
+        // Saved is a state, not an action: a tag (icon + text) centred in the slot, like the one
+        // above the RAW action.
         ViewerDownloadPhase.Saved -> if (download.alsoDownloadRaw.isNotEmpty()) {
             ViewerSavedWithRaw(stackSaved) { parts.onDownload(download.alsoDownloadRaw) }
         } else {
-            CapsuleButton(
-                text = stringResource(Res.string.wifi_remote_download_saved), onClick = {},
-                modifier = fill,
-                icon = painterResource(Res.drawable.check_24px), enabled = false,
-                glass = true, glassLevel = GlassLevel.Viewer,
-            )
+            Box(fill, contentAlignment = Alignment.Center) {
+                InfoTag(
+                    stringResource(Res.string.wifi_remote_download_saved),
+                    style = InfoTagStyle.OnPhoto,
+                    contentColor = AlphaTheme.colors.onPhotoSecondary,
+                    icon = painterResource(Res.drawable.check_24px),
+                )
+            }
         }
         // The info strip already says "Only RAW" in the warning colour; the full reason is the
         // button's state for TalkBack.
@@ -1760,18 +1811,29 @@ private fun ViewerDownloadControl(
             enabled = download.enabled,
             glass = true, glassLevel = GlassLevel.Viewer,
         )
-        // Disabled with the reason as the label itself (short form; the full sentence is the state).
-        ViewerDownloadPhase.OtherTransfer, ViewerDownloadPhase.TooLarge -> CapsuleButton(
-            text = stringResource(
-                if (download.phase == ViewerDownloadPhase.TooLarge) Res.string.m7_viewer_download_too_large
-                else Res.string.m7_viewer_download_busy
-            ),
+        // Busy with another transfer: disabled, with the reason as the label itself (the full
+        // sentence is the state).
+        ViewerDownloadPhase.OtherTransfer -> CapsuleButton(
+            text = stringResource(Res.string.m7_viewer_download_busy),
             onClick = {},
             modifier = described,
             role = CapsuleRole.GlassPrimary,
             enabled = false,
             glassLevel = GlassLevel.Viewer,
         )
+        // Over the size limit: nothing can be tapped here, so the limit is said as a readable
+        // line in the same slot height rather than as a button that cannot be pressed. The full
+        // sentence is the accessibility state.
+        ViewerDownloadPhase.TooLarge -> Box(described, contentAlignment = Alignment.Center) {
+            Text(
+                stringResource(Res.string.review_photo_limit),
+                style = AlphaType.Caption,
+                color = AlphaTheme.colors.onPhotoSecondary,
+                textAlign = TextAlign.Center,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
         else -> CapsuleButton(
             text = stringResource(Res.string.wifi_remote_download),
             onClick = { if (download.asks) onAsk() else parts.onDownload(download.downloads) },

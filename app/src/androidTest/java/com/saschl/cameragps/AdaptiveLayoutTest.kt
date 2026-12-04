@@ -78,7 +78,6 @@ class AdaptiveLayoutTest {
                                     isShutterActive = false,
                                 )
                             ),
-                            hapticsEnabled = false,
                             onConnect = {},
                             onOpenInfo = {},
                             onOpenDetails = {},
@@ -130,7 +129,6 @@ class AdaptiveLayoutTest {
                             isShutterActive = false,
                         )
                     ),
-                    hapticsEnabled = false,
                     onConnect = {},
                     onOpenInfo = {},
                     onOpenDetails = {},

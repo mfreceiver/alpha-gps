@@ -1,26 +1,43 @@
 package com.sasch.cameragps.sharednew.ui.remote
 
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasStateDescription
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
-import androidx.compose.ui.test.click
+import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import com.sasch.cameragps.sharednew.bluetooth.session.CameraSessionRegistry
 import com.sasch.cameragps.sharednew.remote.wifi.CameraPropertiesState
 import com.sasch.cameragps.sharednew.remote.wifi.CameraPropertyOption
@@ -40,8 +57,8 @@ import com.sasch.cameragps.sharednew.remote.wifi.WifiRemoteState
 import com.sasch.cameragps.sharednew.remote.wifi.WifiSessionPurpose
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassBackground
 import com.sasch.cameragps.sharednew.ui.theme.CameraGpsTheme
-import kotlinx.coroutines.CoroutineScope
 import kotlin.coroutines.EmptyCoroutineContext
+import kotlinx.coroutines.CoroutineScope
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -409,7 +426,8 @@ class RemoteLiveViewComposeTest {
         compose.onNodeWithText("f/2.4").performClick()
         compose.onNodeWithText("Done").assertExists()
         compose.onNodeWithContentDescription("Shutter").assertDoesNotExist()
-        compose.onNodeWithText("f/4").performClick()
+        // Stops are for the pointer and the eye; the scale above them speaks. One tap, one write.
+        compose.onNodeWithTag(RemoteDialStopTagPrefix + 2).performTouchInput { click() }
         assertEquals(CameraShootingPropertyKey.Aperture to 400L, written)
         compose.onNodeWithText("Done").performClick()
         compose.onNodeWithContentDescription("Shutter").assertExists()
@@ -428,7 +446,7 @@ class RemoteLiveViewComposeTest {
         compose.onNodeWithText("The phone’s VPN blocked access to the camera").assertExists()
         compose.onNodeWithText("Turn the VPN off, or let this app bypass it in the VPN app, then try again.")
             .assertExists()
-        compose.onNodeWithText("Return").assertIsEnabled()
+        compose.onNodeWithText("Return to connection options").assertIsEnabled()
         compose.onNodeWithText("Tap outside the card to return.").assertDoesNotExist()
         compose.onNodeWithText("Open VPN settings").performClick()
         compose.runOnIdle {
@@ -461,7 +479,7 @@ class RemoteLiveViewComposeTest {
     fun dismissedWifiRemoteVpnFailureShowsHintWithoutASettingsCallback() {
         showWifiRemoteFailure(WifiRemoteFailure.NetworkBlockedByVpn, onFallbackToBle = {})
         compose.onNodeWithText("Use Bluetooth shutter instead").assertIsEnabled()
-        compose.onNodeWithText("Return").assertIsEnabled()
+        compose.onNodeWithText("Return to connection options").assertIsEnabled()
         compose.onNodeWithText("Open VPN settings").assertDoesNotExist()
         compose.onRoot().performTouchInput { click(Offset(10f, 400f)) }
         compose.onNodeWithText("The phone’s VPN blocked access to the camera").assertDoesNotExist()
@@ -511,4 +529,265 @@ class RemoteLiveViewComposeTest {
         }
     }
 
+    // ---- The dial reads the camera's value; only what the user asks for is written --------------
+
+    private fun aperture(rawValue: Long, displayValue: String, options: List<Pair<Long, String>>) =
+        CameraShootingProperty(
+            key = CameraShootingPropertyKey.Aperture,
+            dataType = 4,
+            rawValue = rawValue,
+            displayValue = displayValue,
+            writable = true,
+            options = options.map { CameraPropertyOption(it.first, it.second) },
+        )
+
+    /** A camera and the page's view of it: every write is recorded and answered with the new value. */
+    private class Dial(initial: CameraShootingProperty) {
+        var property by mutableStateOf(initial)
+        var writingKey by mutableStateOf<CameraShootingPropertyKey?>(null)
+        val writes = mutableListOf<Pair<CameraShootingPropertyKey, Long>>()
+        var closed = 0
+
+        fun set(key: CameraShootingPropertyKey, value: Long) {
+            writes += key to value
+            // The camera answers with the value and the name it has for it.
+            property = property.copy(
+                rawValue = value,
+                displayValue = property.options.firstOrNull { it.rawValue == value }?.label ?: property.displayValue,
+            )
+        }
+    }
+
+    private fun showDial(dial: Dial, fontScale: Float = 1f) = compose.setContent {
+        CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
+            CameraGpsTheme(darkTheme = true) {
+                GlassBackground(contentIsBackdropSource = false) {
+                    RemoteHorizontalDialDeck(
+                        property = dial.property,
+                        propertiesState = CameraPropertiesState(
+                            properties = listOf(dial.property),
+                            batteryPercent = 82,
+                            remainingShots = 1240,
+                            canWrite = true,
+                            writingKey = dial.writingKey,
+                        ),
+                        hapticsEnabled = false,
+                        onSetProperty = dial::set,
+                        onClose = { dial.closed++ },
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                    )
+                }
+            }
+        }
+    }
+
+    @Test
+    fun dialShowsRawValueAbsentFromOptionsUntilUserActs() {
+        // The camera reports f/2.4 but offers only f/1.4 and f/4. Nothing may "correct" the camera.
+        val dial = Dial(aperture(240L, "f/2.4", listOf(140L to "f/1.4", 400L to "f/4")))
+        showDial(dial)
+        compose.waitForIdle()
+        val scale = compose.onNodeWithTag(RemoteDialScaleTag)
+        scale.assert(hasStateDescription("f/2.4"))
+        scale.assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.ProgressBarRangeInfo))
+        scale.assert(SemanticsMatcher.keyNotDefined(SemanticsActions.SetProgress))
+        assertEquals("opening the dial wrote for the camera", emptyList<Pair<CameraShootingPropertyKey, Long>>(), dial.writes)
+
+        // TalkBack hears the real value and gets one explicit way forward, never a made-up position.
+        val offered = scale.fetchSemanticsNode().config[SemanticsActions.CustomActions]
+        assertEquals(listOf("Select first available value"), offered.map { it.label })
+        offered.single().action()
+        assertEquals(listOf(CameraShootingPropertyKey.Aperture to 140L), dial.writes)
+        compose.waitForIdle()
+        scale.assert(
+            SemanticsMatcher.expectValue(
+                SemanticsProperties.ProgressBarRangeInfo,
+                ProgressBarRangeInfo(0f, 0f..1f, 0),
+            ),
+        )
+        scale.assert(SemanticsMatcher.keyNotDefined(SemanticsActions.CustomActions))
+
+        // With no stops at all there is nothing to adjust, and nothing is written for it either.
+        compose.runOnIdle { dial.property = dial.property.copy(options = emptyList()) }
+        scale.assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.ProgressBarRangeInfo))
+        scale.assert(SemanticsMatcher.keyNotDefined(SemanticsActions.SetProgress))
+        assertEquals(1, dial.writes.size)
+    }
+
+    @Test
+    fun dialAdjustsOnceAndExposesRealReadout() {
+        val stops = listOf(140L to "f/1.4", 240L to "f/2.4", 400L to "f/4")
+        val dial = Dial(aperture(240L, "f/2.4", stops))
+        showDial(dial)
+        compose.waitForIdle()
+        // Opening the dial and following the camera's value is silent.
+        assertEquals(emptyList<Pair<CameraShootingPropertyKey, Long>>(), dial.writes)
+        val scale = compose.onNodeWithTag(RemoteDialScaleTag)
+        scale.assert(hasContentDescription("Aperture"))
+        scale.assert(hasStateDescription("f/2.4"))
+        // f/2.4 is the middle of f/1.4 · f/2.4 · f/4.
+        assertEquals(ProgressBarRangeInfo(1f, 0f..2f, 1), scale.fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo])
+        // The readout line is the camera's value and is announced politely.
+        compose.onNodeWithContentDescription("f/2.4").assert(
+            SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite),
+        )
+
+        // An adjustment past the last stop is refused.
+        scale.performSemanticsAction(SemanticsActions.SetProgress) { assertEquals(false, it(2.6f)) }
+        compose.waitForIdle()
+        assertEquals(0, dial.writes.size)
+
+        // One adjustment to another stop is one write...
+        scale.performSemanticsAction(SemanticsActions.SetProgress) { assertEquals(true, it(1.6f)) }
+        compose.waitForIdle()
+        assertEquals(listOf(CameraShootingPropertyKey.Aperture to 400L), dial.writes)
+        // ...and the readout follows the camera's answer.
+        compose.onNodeWithContentDescription("f/4").assertExists()
+        compose.onNodeWithContentDescription("f/2.4").assertDoesNotExist()
+
+        // Landing again on the value the camera has writes nothing more.
+        scale.performSemanticsAction(SemanticsActions.SetProgress) { assertEquals(true, it(2f)) }
+        compose.waitForIdle()
+        assertEquals(1, dial.writes.size)
+
+        // A new order of stops is followed silently...
+        compose.runOnIdle { dial.property = dial.property.copy(options = dial.property.options.reversed()) }
+        compose.waitForIdle()
+        assertEquals(ProgressBarRangeInfo(0f, 0f..2f, 1), scale.fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo])
+        assertEquals(1, dial.writes.size)
+
+        // ...a tap on a stop the camera is not on writes exactly once...
+        compose.onNodeWithTag(RemoteDialStopTagPrefix + 2).performTouchInput { click() }
+        compose.waitForIdle()
+        assertEquals(
+            listOf(CameraShootingPropertyKey.Aperture to 400L, CameraShootingPropertyKey.Aperture to 140L),
+            dial.writes,
+        )
+
+        // ...an arrow step off the end does nothing, one step back writes once more...
+        scale.performKeyInput { pressKey(Key.DirectionRight) }
+        compose.waitForIdle()
+        assertEquals(2, dial.writes.size)
+        scale.performKeyInput { pressKey(Key.DirectionLeft) }
+        compose.waitForIdle()
+        assertEquals(CameraShootingPropertyKey.Aperture to 240L, dial.writes.last())
+        assertEquals(3, dial.writes.size)
+
+        // ...and closing asks for nothing.
+        compose.onNodeWithText("Done").performClick()
+        assertEquals(1, dial.closed)
+        assertEquals(3, dial.writes.size)
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h640dp")
+    fun doubleScaleReadoutDoesNotIntersectActions() {
+        // A value with no short name of its own: the readout is the camera's words, and they are long.
+        val longValue = "Fluorescent daylight white balance preset"
+        val dial = Dial(
+            CameraShootingProperty(
+                key = CameraShootingPropertyKey.WhiteBalance,
+                dataType = 0x10,
+                rawValue = 0x9999L,
+                displayValue = longValue,
+                writable = true,
+                options = listOf(
+                    CameraPropertyOption(0x0002, "Auto"),
+                    CameraPropertyOption(0x0004, "Daylight"),
+                ),
+            ),
+        )
+        showDial(dial, fontScale = 2f)
+        compose.waitForIdle()
+        val readout = compose.onNodeWithContentDescription(longValue).fetchSemanticsNode().boundsInRoot
+        val done = compose.onNodeWithText("Done").fetchSemanticsNode().boundsInRoot
+        val ruler = compose.onNodeWithTag(RemoteDialScaleTag).fetchSemanticsNode().boundsInRoot
+        val root = compose.onRoot().fetchSemanticsNode().boundsInRoot
+        // Its own line: under the actions, above the ruler and inside the window.
+        assertEquals(true, readout.top >= done.bottom)
+        assertEquals(true, readout.bottom <= ruler.top)
+        assertEquals(true, readout.left >= root.left && readout.right <= root.right)
+        // Wrapped, not cut, while what is read out stays the real value.
+        val layouts = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithText(longValue, useUnmergedTree = true).performSemanticsAction(SemanticsActions.GetTextLayoutResult) {
+            it(layouts)
+        }
+        assertEquals(false, layouts.single().hasVisualOverflow)
+        assertEquals(true, layouts.single().lineCount >= 2)
+        compose.onNodeWithTag(RemoteDialScaleTag).assert(hasStateDescription(longValue))
+        // The actions keep their full height at 200%.
+        assertEquals(true, done.height >= with(compose.density) { 48.dp.toPx() })
+    }
+
+    @Test
+    fun propertyCellsSayReadOnlyOrWritingAndOnlyWritableOnesAct() {
+        val properties = mutableStateOf(
+            CameraPropertiesState(
+                canWrite = true,
+                properties = listOf(
+                    // A primary-bar property the camera does not let this mode change.
+                    CameraShootingProperty(
+                        key = CameraShootingPropertyKey.ShutterSpeed,
+                        dataType = 0x0004,
+                        rawValue = 0x0140,
+                        displayValue = "1/320",
+                        writable = false,
+                    ),
+                    aperture(240L, "f/2.4", listOf(140L to "f/1.4", 240L to "f/2.4", 400L to "f/4")),
+                ),
+            ),
+        )
+        val clicked = mutableListOf<CameraShootingPropertyKey>()
+        compose.setContent {
+            CameraGpsTheme(darkTheme = true) {
+                GlassBackground(contentIsBackdropSource = false) {
+                    RemoteExposureBar(
+                        propertiesState = properties.value,
+                        activeDialKey = null,
+                        onSelectKey = { clicked += it },
+                    )
+                }
+            }
+        }
+        // A read-only cell is property, value and "read-only" in one thing, with nothing to press.
+        compose.onNode(hasText("1/320")).assert(hasStateDescription("Read-only")).assertHasNoClickAction()
+        // A writable cell says nothing extra and opens the dial.
+        val cell = compose.onNode(hasText("f/2.4"))
+        cell.assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.StateDescription))
+        cell.performClick()
+        assertEquals(listOf(CameraShootingPropertyKey.Aperture), clicked)
+        // While its value is being written the cell says so next to its name (the value makes way
+        // for a spinner); the action stays.
+        compose.runOnIdle { properties.value = properties.value.copy(writingKey = CameraShootingPropertyKey.Aperture) }
+        compose.onNode(hasText("Aperture")).assert(hasStateDescription("Writing")).performClick()
+        assertEquals(2, clicked.size)
+    }
+
+    @Test
+    fun readOnlyStripNamesEveryValueItShows() {
+        var opened = 0
+        val properties = CameraPropertiesState(
+            properties = listOf(
+                CameraShootingProperty(
+                    key = CameraShootingPropertyKey.ExposureProgram,
+                    dataType = 6,
+                    rawValue = 131075L,
+                    displayValue = "A",
+                    writable = false,
+                ),
+            ),
+        )
+        compose.setContent {
+            CameraGpsTheme(darkTheme = true) {
+                GlassBackground(contentIsBackdropSource = false) {
+                    RemoteTopReadOnlyStrip(propertiesState = properties, onOpenMore = { opened++ })
+                }
+            }
+        }
+        // The strip is one control that opens the settings; the value it shows is named with its property.
+        val strip = compose.onNode(hasContentDescription("Mode, A"))
+        strip.assert(hasText("A"))
+        strip.performClick()
+        assertEquals(1, opened)
+    }
 }

@@ -13,7 +13,6 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.dp
 import cameragps.sharednew.generated.resources.Res
 import cameragps.sharednew.generated.resources.help_about_description
@@ -50,6 +49,7 @@ import com.sasch.cameragps.sharednew.ui.components.motion.sceneBodySettle
 import com.sasch.cameragps.sharednew.ui.components.motion.sceneTitleEndpoint
 import com.sasch.cameragps.sharednew.ui.components.page.GlassPageScaffold
 import com.sasch.cameragps.sharednew.ui.help.AlphaGpsLinks
+import com.sasch.cameragps.sharednew.ui.help.rememberOpenExternalLink
 import com.sasch.cameragps.sharednew.ui.settings.SharedSettingsColumn
 import com.sasch.cameragps.sharednew.ui.settings.SharedSettingsNavRow
 import com.sasch.cameragps.sharednew.ui.theme.AlphaTheme
@@ -74,10 +74,11 @@ fun AboutScreen(
     sceneKey: Any? = null,
 ) {
     val context = LocalContext.current
-    val uriHandler = LocalUriHandler.current
     val version = remember { appVersionName(context) }
     val scrollState = rememberScrollState()
     val snackbar = rememberGlassSnackbarHostState()
+    // Web addresses open through the page's snackbar: a refused link is reported in-page.
+    val open = rememberOpenExternalLink(snackbar)
     val title = stringResource(Res.string.help_about_title)
     val scrolled = scrollState.isScrolledUnderTopBar
     // The About entry on the FAQ page carries the same words; the title moves between the two.
@@ -146,7 +147,7 @@ fun AboutScreen(
                         BodyText(stringResource(Res.string.m9_about_support_body))
                         CapsuleButton(
                             text = stringResource(Res.string.m9_about_support_button),
-                            onClick = { runCatching { uriHandler.openUri(AlphaGpsLinks.UPSTREAM_SPONSOR) } },
+                            onClick = { open(AlphaGpsLinks.UPSTREAM_SPONSOR) },
                             role = CapsuleRole.Tonal,
                             modifier = Modifier.fillMaxWidth(),
                         )

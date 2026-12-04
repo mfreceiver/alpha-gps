@@ -25,13 +25,21 @@ import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertHeightIsEqualTo
+import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleButton
@@ -48,6 +56,7 @@ import com.sasch.cameragps.sharednew.ui.theme.LightAlphaColors
 import com.sasch.cameragps.sharednew.ui.theme.MotionTokens
 import kotlin.math.abs
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
@@ -120,6 +129,58 @@ class MotionControlComposeTest {
         assertEquals(bounds, node.fetchSemanticsNode().boundsInRoot)
         node.performTouchInput { up() }
         assertEquals(1, clicks)
+    }
+
+    @Test
+    fun defaultCapsuleGrowsToFitTranslatedLabelAtDoubleScale() {
+        // A narrow sample: a 150 dp default capsule in a 320 dp viewport at 200 % text size.
+        var label by mutableStateOf(ENGLISH_LABEL)
+        var maxLines by mutableIntStateOf(Int.MAX_VALUE)
+        var clicks = 0
+        render(viewport = 320.dp) {
+            CompositionLocalProvider(LocalDensity provides Density(1f, fontScale = 2f)) {
+                CapsuleButton(
+                    text = label,
+                    onClick = { clicks++ },
+                    modifier = Modifier.width(150.dp).testTag("capsule"),
+                    maxLines = maxLines,
+                )
+            }
+        }
+        val capsule = compose.onNodeWithTag("capsule")
+        println(
+            "Wrapped label: default CapsuleButton (Primary, Regular) 150 dp wide in a 320 dp viewport, " +
+                "fontScale 2, LocalDensity override. Screens that rely on this default: permission " +
+                "explanations and the battery optimization card, the welcome pages, the Wi-Fi " +
+                "connection overlay / manual join / photo transfer prompts, the remote shutter and " +
+                "Wi-Fi remote pages, device list rows and dialogs, About, Licenses (retry), " +
+                "snackbar actions and status rows. Callers that pass maxLines explicitly keep their " +
+                "own contract (CapsuleDialog side-by-side row = 1, device detail rows = 2)."
+        )
+        for ((language, value) in listOf("English" to ENGLISH_LABEL, "Chinese" to CHINESE_LABEL)) {
+            commit { label = value }
+            val layout = labelLayout(value)
+            println("$language label \"$value\": ${layout.lineCount} lines, " +
+                "${capsule.fetchSemanticsNode().boundsInRoot.height} dp tall")
+            assertTrue("$language label wraps", layout.lineCount > 1)
+            assertFalse("$language label is not clipped", layout.hasVisualOverflow)
+            capsule.assertHeightIsAtLeast(48.dp)
+            capsule.assertHasClickAction()
+            val text = compose.onNodeWithText(value, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+            val button = capsule.fetchSemanticsNode().boundsInRoot
+            assertTrue("label inside the capsule", text.left >= button.left && text.right <= button.right)
+            assertTrue("label inside the capsule", text.top >= button.top && text.bottom <= button.bottom)
+        }
+        capsule.performClick()
+        assertEquals(1, clicks)
+
+        // A caller that needs one line still gets the old contract.
+        commit { maxLines = 1 }
+        val clamped = labelLayout(CHINESE_LABEL)
+        assertEquals(1, clamped.lineCount)
+        assertTrue(clamped.hasVisualOverflow)
+        assertTrue(clamped.isLineEllipsized(0))
+        capsule.assertHeightIsEqualTo(48.dp)
     }
 
     @Test
@@ -312,6 +373,13 @@ class MotionControlComposeTest {
     private fun PixelMap.colors(): List<Color> =
         List(width * height) { this[it % width, it / width] }
 
+    private fun labelLayout(text: String): TextLayoutResult {
+        val results = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithText(text, useUnmergedTree = true)
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(results) }
+        return results.single()
+    }
+
     private fun showPress() = render {
         val scale = rememberPressScale(pressed, enabled)
         SideEffect { pressScale = scale }
@@ -327,12 +395,12 @@ class MotionControlComposeTest {
 
     private fun readScale() = compose.runOnIdle { pressScale.value }
 
-    private fun render(content: @Composable () -> Unit) {
+    private fun render(viewport: Dp = 300.dp, content: @Composable () -> Unit) {
         compose.mainClock.autoAdvance = false
         compose.setContent {
             ProvideAlphaMotion(visible, platformScale = 1f) {
                 CameraGpsTheme(darkTheme = false, glassRenderMode = GlassRenderMode.Solid) {
-                    Box(Modifier.size(300.dp).background(Color.Gray)) { content() }
+                    Box(Modifier.size(viewport).background(Color.Gray)) { content() }
                 }
             }
         }
@@ -353,4 +421,10 @@ class MotionControlComposeTest {
     }
 
     private fun advance(ms: Int) = compose.mainClock.advanceTimeBy(ms.toLong())
+
+    private companion object {
+        /** Every word fits a 110 dp line even at 200 % text, so the label wraps instead of clipping. */
+        const val ENGLISH_LABEL = "Pair the device again"
+        const val CHINESE_LABEL = "打开应用设置并检查电池"
+    }
 }

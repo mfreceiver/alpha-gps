@@ -4,23 +4,35 @@ import android.content.ClipDescription
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import com.sasch.cameragps.sharednew.remote.wifi.CameraWifiCredentials
 import com.sasch.cameragps.sharednew.remote.wifi.WifiRemoteFailure
 import com.sasch.cameragps.sharednew.remote.wifi.WifiRemotePhase
 import com.sasch.cameragps.sharednew.remote.wifi.WifiRemoteState
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassBackground
+import com.sasch.cameragps.sharednew.ui.components.glass.GlassSnackbarHost
+import com.sasch.cameragps.sharednew.ui.components.glass.GlassSnackbarHostState
 import com.sasch.cameragps.sharednew.ui.theme.CameraGpsTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -45,7 +57,10 @@ class WifiConnectFallbackContentComposeTest {
     private var settingsOpened = 0
     private var continued = 0
 
-    private fun show(supportsAutomaticConnection: Boolean = true) {
+    /** The page's one message queue; the page, not the manual join card, renders it. */
+    private val messages = GlassSnackbarHostState()
+
+    private fun show(supportsAutomaticConnection: Boolean = true, supportsAddressDiscovery: Boolean = false) {
         compose.setContent {
             CameraGpsTheme {
                 GlassBackground {
@@ -53,7 +68,7 @@ class WifiConnectFallbackContentComposeTest {
                         state = state,
                         supportsAutomaticConnection = supportsAutomaticConnection,
                         supportsManualSetup = false,
-                        supportsAddressDiscovery = false,
+                        supportsAddressDiscovery = supportsAddressDiscovery,
                         host = host,
                         onHostChange = { host = it },
                         manual = manual,
@@ -64,13 +79,89 @@ class WifiConnectFallbackContentComposeTest {
                         onContinueManualJoin = { continued++ },
                         onDisconnect = {},
                         networkPermissionMessage = "Nearby devices permission is needed.",
+                        onCopied = { messages.show(it) },
                         notice = if (blocked) "Another camera is connected." else null,
                         connectionBlocked = blocked,
                         onAppSettings = { settingsOpened++ },
                     )
+                    GlassSnackbarHost(messages)
                 }
             }
         }
+    }
+
+    private val addressField
+        get() = compose.onNode(hasContentDescription("Camera IP address"))
+
+    @Test
+    fun copyAndEntryFailuresShareOneQueue() {
+        state = WifiRemoteState(
+            phase = WifiRemotePhase.AwaitingManualNetwork,
+            manualNetwork = CameraWifiCredentials("Test camera", "test-password", null),
+        )
+        compose.mainClock.autoAdvance = false
+        show(supportsAutomaticConnection = false)
+        compose.mainClock.advanceTimeBy(1_000) // the page's entrance is over
+        // An entry result that has no usable action is said without a button.
+        compose.runOnIdle {
+            messages.show("Nearby devices permission is needed.", actionLabel = null, onAction = null)
+            Snapshot.sendApplyNotifications()
+        }
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.waitForIdle()
+        compose.onNodeWithText("Nearby devices permission is needed.").assertExists()
+        compose.onAllNodes(hasText("Grant permission") and hasClickAction()).assertCountEquals(0)
+        compose.onAllNodesWithTag("glass_snackbar").assertCountEquals(1)
+
+        compose.onNodeWithContentDescription("Copy Wi-Fi password").performScrollTo().performClick()
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.waitForIdle()
+        // The copy confirmation waits behind the entry message: never two bars.
+        compose.onAllNodesWithTag("glass_snackbar").assertCountEquals(1)
+        compose.onNodeWithText("Nearby devices permission is needed.").assertExists()
+        compose.onNodeWithText("Wi-Fi password copied").assertDoesNotExist()
+
+        // The entry message leaves after its short timeout; the copy confirmation follows in order.
+        compose.mainClock.advanceTimeBy(3_500)
+        compose.waitForIdle()
+        compose.onAllNodesWithText("Nearby devices permission is needed.").assertCountEquals(0)
+        compose.onNodeWithText("Wi-Fi password copied").assertExists()
+        compose.onAllNodesWithTag("glass_snackbar").assertCountEquals(1)
+        compose.runOnIdle { assertEquals("Wi-Fi password copied", messages.current?.message) }
+    }
+
+    @Test
+    fun invalidAddressIsFlaggedAtOnceAndBlocksSubmit() {
+        show()
+        compose.onNodeWithText("Manual connection").performClick()
+        val connect = compose.onNodeWithText("Connect")
+        connect.assertIsNotEnabled()
+        addressField.performScrollTo().performTextReplacement("192.168.1.999")
+        addressField.assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Error))
+        connect.assertIsNotEnabled() // said at once, while the field still has focus
+        addressField.performTextReplacement("camera.local")
+        addressField.assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Error))
+        connect.assertIsNotEnabled()
+        addressField.performTextReplacement("192.168.1.1")
+        addressField.assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Error))
+        connect.assertIsEnabled()
+        // Clearing the field on the way to a new address is not an error, but sends nothing.
+        addressField.performTextClearance()
+        addressField.assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Error))
+        connect.assertIsNotEnabled()
+        compose.runOnIdle { assertEquals(0, manualConnects) }
+    }
+
+    @Test
+    fun blankAddressSubmitsOnlyWithAddressDiscovery() {
+        show(supportsAddressDiscovery = true)
+        compose.onNodeWithText("Manual connection").performClick()
+        val connect = compose.onNodeWithText("Connect")
+        connect.assertIsEnabled()
+        connect.performScrollTo().performClick()
+        compose.runOnIdle { assertEquals("", host); assertEquals(1, manualConnects) }
+        addressField.performScrollTo().performTextInput("192.168.01.1")
+        connect.assertIsNotEnabled()
     }
 
     @Test

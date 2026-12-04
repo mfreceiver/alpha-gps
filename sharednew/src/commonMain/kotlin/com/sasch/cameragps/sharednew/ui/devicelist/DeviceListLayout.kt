@@ -4,10 +4,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -20,8 +17,6 @@ import com.sasch.cameragps.sharednew.ui.components.AdaptiveAction
 import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleButton
 import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleRole
 import com.sasch.cameragps.sharednew.ui.theme.AlphaDimens
-import com.sasch.cameragps.sharednew.ui.theme.AlphaTheme
-import com.sasch.cameragps.sharednew.ui.theme.AlphaType
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
@@ -48,13 +43,12 @@ fun DeviceListLayout(
                 .padding(horizontal = AlphaDimens.screenMargin, vertical = 4.dp),
             contentAlignment = Alignment.Center,
         ) {
-            TextButton(onClick = onNeedHelp, modifier = Modifier.heightIn(min = AlphaDimens.minTouchTarget)) {
-                Text(
-                    stringResource(Res.string.device_list_need_help),
-                    style = AlphaType.Label,
-                    color = AlphaTheme.colors.primary,
-                )
-            }
+            // A real button (48 dp, Label text): the only way into troubleshooting from this list.
+            CapsuleButton(
+                text = stringResource(Res.string.device_list_need_help),
+                onClick = onNeedHelp,
+                role = CapsuleRole.Secondary,
+            )
         }
     }
 }

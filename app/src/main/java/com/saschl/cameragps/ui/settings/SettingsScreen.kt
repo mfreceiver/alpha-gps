@@ -67,6 +67,8 @@ fun SettingsScreen(
         }
     }
 
+    // Same as the help stack: a key outside the hierarchy above fails with its type instead of
+    // opening a blank page.
     AlphaNavDisplay(
         backStack = settingsBackStack,
         onBack = { navigateBack() },
@@ -111,9 +113,9 @@ fun SettingsScreen(
                 }
             }
 
-            else -> {
-                NavEntry(destination) {}
-            }
+            else -> throw IllegalStateException(
+                "No settings page for ${destination::class.qualifiedName}"
+            )
         }
     }
 }
@@ -229,8 +231,5 @@ private sealed interface SettingsDestination : NavKey {
 
     @Serializable
     data object BackgroundConditions : SettingsDestination
-
-    @Serializable
-    data object Language : SettingsDestination
 
 }

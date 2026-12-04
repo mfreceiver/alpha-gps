@@ -1,10 +1,10 @@
 package com.sasch.cameragps.sharednew.ui.remote
 
 import androidx.compose.runtime.getValue
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
@@ -30,13 +30,13 @@ import com.sasch.cameragps.sharednew.remote.wifi.WifiRemoteState
 import com.sasch.cameragps.sharednew.remote.wifi.WifiSessionPurpose
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassBackground
 import com.sasch.cameragps.sharednew.ui.theme.CameraGpsTheme
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flow
-import kotlin.coroutines.EmptyCoroutineContext
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -317,5 +317,57 @@ class WifiConnectionOverlayComposeTest {
         compose.onNodeWithText("Reading the photo list").assertExists()
         compose.runOnIdle { frame = WifiConnectionFrame.Ready }
         compose.onNodeWithText("Opening the photo days…").assertExists()
+    }
+
+    @Test
+    fun failedManualAttemptOffersEditAndRetryWithoutLeaving() {
+        frame = WifiConnectionFrame.Failed(WifiRemoteFailure.InvalidAddress)
+        var retried = 0
+        compose.setContent {
+            CameraGpsTheme {
+                GlassBackground {
+                    WifiConnectionOverlay(
+                        frame = frame,
+                        networkPermissionMessage = "Nearby devices permission is needed.",
+                        onCancel = { cancelled++ },
+                        onDismiss = { dismissed++ },
+                        onAppSettings = { appSettingsOpened++ },
+                        dismissLabel = "Return to camera page",
+                        retryLabel = "Edit address and retry",
+                        onRetry = { retried++ },
+                        totalSteps = WifiConnectStep.entries.size,
+                    )
+                }
+            }
+        }
+        // An action on the page makes the card wait, and the transparent area says where it goes.
+        compose.mainClock.advanceTimeBy(20_000)
+        compose.onNodeWithText("Edit address and retry").assertIsEnabled()
+        compose.onNodeWithText("Tap outside the card to return.").assertExists()
+        compose.onNode(SemanticsMatcher("Return action") { node ->
+            node.config.getOrNull(SemanticsActions.OnClick)?.label == "Return to camera page"
+        }).assertExists()
+        compose.onNodeWithText("Return to camera page").assertDoesNotExist()
+        compose.onNodeWithText("Edit address and retry").performClick()
+        compose.runOnIdle {
+            assertEquals(1, retried)
+            assertEquals(0, dismissed)
+            assertEquals(0, cancelled)
+        }
+        compose.onRoot().performTouchInput { click(Offset(4f, 4f)) }
+        compose.runOnIdle { assertEquals(1, dismissed) }
+    }
+
+    @Test
+    fun failedCardsWithoutARetryKeepTheirOriginalReturn() {
+        frame = WifiConnectionFrame.Failed(WifiRemoteFailure.EntryInterrupted)
+        show(totalSteps = 4)
+        compose.onNodeWithText("Edit address and retry").assertDoesNotExist()
+        compose.onNode(SemanticsMatcher("Return action") { node ->
+            node.config.getOrNull(SemanticsActions.OnClick)?.label == "Return"
+        }).assertExists()
+        compose.runOnIdle { frame = WifiConnectionFrame.Unsupported }
+        compose.onNodeWithText("Edit address and retry").assertDoesNotExist()
+        compose.onNodeWithText("Return").assertDoesNotExist()
     }
 }

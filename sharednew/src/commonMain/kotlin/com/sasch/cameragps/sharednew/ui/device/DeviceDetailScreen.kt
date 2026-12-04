@@ -51,6 +51,7 @@ import cameragps.sharednew.generated.resources.m2_photo_transfer_connect_first
 import cameragps.sharednew.generated.resources.m2_photo_transfer_hint_bt_first
 import cameragps.sharednew.generated.resources.remote_entry
 import cameragps.sharednew.generated.resources.remote_gps_restored
+import cameragps.sharednew.generated.resources.review_phone_settings_failed
 import cameragps.sharednew.generated.resources.snackbar_dismiss
 import com.sasch.cameragps.sharednew.bluetooth.coordinator.GpsRecoveryBaseline
 import com.sasch.cameragps.sharednew.bluetooth.coordinator.GpsRecoveryStatus
@@ -66,8 +67,6 @@ import com.sasch.cameragps.sharednew.ui.components.glass.WindowTopEdge
 import com.sasch.cameragps.sharednew.ui.components.glass.rememberGlassSnackbarHostState
 import com.sasch.cameragps.sharednew.ui.components.glass.windowTopEdge
 import com.sasch.cameragps.sharednew.ui.components.motion.LocalSceneTransitionHost
-import com.sasch.cameragps.sharednew.ui.components.motion.MotionEnter
-import com.sasch.cameragps.sharednew.ui.components.motion.rememberCompositionSettled
 import com.sasch.cameragps.sharednew.ui.components.motion.sceneShellEndpoint
 import com.sasch.cameragps.sharednew.ui.help.GuideTopic
 import com.sasch.cameragps.sharednew.ui.remote.shouldAnnounceGpsRecovery
@@ -102,6 +101,10 @@ fun DeviceDetailContent(
     keepPhotoWaitOnDispose: () -> Boolean = { false },
     photoHandoffKey: Any? = null,
     remoteHandoffKey: Any? = null,
+    // Open the phone's Bluetooth / app settings from a link failure. Return false when the host
+    // could not open them: the page then reports it instead of pretending the settings opened.
+    onOpenBluetoothSettings: (() -> Boolean)? = null,
+    onOpenAppSettings: (() -> Boolean)? = null,
 ) {
     val session by remember(deviceId, viewModel) { viewModel.observeSession(deviceId) }
         .collectAsState(viewModel.sessions.value[deviceId.uppercase()])
@@ -218,6 +221,8 @@ fun DeviceDetailContent(
         bond = bond,
         remoteRecovery = recovery == GpsRecoveryStatus.DisabledByCamera,
         canOpenGuide = onOpenTroubleshooting != null,
+        canOpenBluetoothSettings = onOpenBluetoothSettings != null,
+        canOpenAppSettings = onOpenAppSettings != null,
     )
     val density = LocalDensity.current
     val toolbarHeight = with(density) { contentPadding.calculateTopPadding().toPx() }
@@ -225,12 +230,19 @@ fun DeviceDetailContent(
     // Where the tool buttons start: the notice bar is placed against this edge instead of against
     // a measured height, so page insets cannot shift it.
     val entriesTop = remember { WindowTopEdge() }
+    val settingsFailedText = stringResource(Res.string.review_phone_settings_failed)
     Box(modifier.fillMaxSize().onGloballyPositioned { pageTop.value = it.boundsInRoot().top }) {
         val onRecovery: (DeviceRecoveryAction) -> Unit = { action ->
             when (action) {
                 DeviceRecoveryAction.Connect ->
                     if (onConnectRequested != null) onConnectRequested() else viewModel.connect(deviceId, connectionAssociationId)
                 DeviceRecoveryAction.Cancel -> viewModel.cancelConnecting(deviceId, connectionAssociationId)
+                // Only the settings screen is opened here. A settings page that did not open is
+                // reported in the page's own bar; no connection is requested on the user's behalf.
+                DeviceRecoveryAction.OpenBluetoothSettings ->
+                    if (onOpenBluetoothSettings?.invoke() != true) snackbar.show(settingsFailedText)
+                DeviceRecoveryAction.OpenAppSettings ->
+                    if (onOpenAppSettings?.invoke() != true) snackbar.show(settingsFailedText)
                 is DeviceRecoveryAction.Troubleshoot -> onOpenTroubleshooting?.invoke(action.topic)
             }
         }
@@ -322,25 +334,24 @@ internal fun DeviceTaskEntries(
     remoteHandoffKey: Any? = null,
     toolbarBottom: () -> Float = { 0f },
 ) {
-    val settled = rememberCompositionSettled()
     val sceneHost = LocalSceneTransitionHost.current
     Column(Modifier.fillMaxWidth().testTag("device_task_entries"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (onPhotoTransfer != null) {
-            MotionEnter(settled, Modifier.fillMaxWidth()) {
-                PhotoTransferEntryBlock(
-                    entry = if (disconnecting) PhotoTransferEntry.Disconnecting else photoTransfer,
-                    bluetoothReady = bluetoothReady,
-                    onClick = onPhotoTransfer,
-                    role = photoRole,
-                    modifier = Modifier.fillMaxWidth(),
-                    buttonSize = if (photoHandoffKey == null) CapsuleSize.Medium else CapsuleSize.Large,
-                    buttonModifier = Modifier.deviceToolShell(
-                        photoHandoffKey,
-                        toolbarBottom,
-                        primary = photoRole == CapsuleRole.Primary || photoRole == CapsuleRole.GlassPrimary,
-                    ),
-                )
-            }
+            // Both entries are in place when the parent layout commits: neither waits for an
+            // entrance of its own, which had the photo button arrive after the remote button.
+            PhotoTransferEntryBlock(
+                entry = if (disconnecting) PhotoTransferEntry.Disconnecting else photoTransfer,
+                bluetoothReady = bluetoothReady,
+                onClick = onPhotoTransfer,
+                role = photoRole,
+                modifier = Modifier.fillMaxWidth(),
+                buttonSize = if (photoHandoffKey == null) CapsuleSize.Medium else CapsuleSize.Large,
+                buttonModifier = Modifier.deviceToolShell(
+                    photoHandoffKey,
+                    toolbarBottom,
+                    primary = photoRole == CapsuleRole.Primary || photoRole == CapsuleRole.GlassPrimary,
+                ),
+            )
         }
         if (onRemoteControl != null) {
             CapsuleButton(

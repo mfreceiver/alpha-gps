@@ -182,6 +182,15 @@ internal fun RootNavigationBackHandler(backStack: List<NavKey>, onBack: () -> Un
     )
 }
 
+/**
+ * One composed stack entry, as [AlphaNavDisplay] installs it.
+ *
+ * An outgoing entry stays in composition until its transition has finished or snapped
+ * (`active || animate` below). Disposal therefore reports "no longer part of a transition", not
+ * that a navigation was committed: the commit is the back-stack change itself, and it can be
+ * followed, interrupted or reversed while the old page is still composed. Pages must not use
+ * `onDispose` (or `DisposableEffect` cleanup) as the signal to persist or to finalise a choice.
+ */
 @Composable
 private fun NavigationEntry(
     active: Boolean,

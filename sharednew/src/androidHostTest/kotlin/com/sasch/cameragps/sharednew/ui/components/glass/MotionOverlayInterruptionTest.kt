@@ -21,6 +21,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -190,6 +191,37 @@ class MotionOverlayInterruptionTest {
         startTransition()
         compose.onNodeWithTag("opener").assertIsFocused()
         compose.runOnIdle { assertTrue(host.entries.isEmpty()) }
+    }
+
+    @Test
+    fun zeroingDuringEnterKeepsOnlyTheEnteredPanel() {
+        show()
+        commit { first = true }
+        startTransition()
+        compose.mainClock.advanceTimeBy(64)
+        val entered = entry()
+        val middle = compose.runOnIdle { entered.motion.progress }
+        assertTrue("Expected an enter in progress, got $middle", middle > 0f && middle < 1f)
+
+        commit { durationScale.scaleFactor = 0f }
+        compose.onAllNodes(pane("First")).assertCountEquals(1)
+        compose.runOnIdle {
+            assertSame(entered, host.entries.single())
+            assertEquals(OverlayPhase.Showing, entered.phase)
+            assertEquals(1f, entered.motion.progress)
+        }
+        compose.onNode(pane("First")).assertIsFocused()
+        // The page under the modal is hidden from the merged tree; it still must not hold focus.
+        compose.onNodeWithTag("opener", useUnmergedTree = true).assertIsNotFocused()
+
+        // The panel that finished its enter closes once, without a user dismissal.
+        commit { first = false }
+        startTransition()
+        compose.onNodeWithTag("opener").assertIsFocused()
+        compose.runOnIdle {
+            assertTrue(host.entries.isEmpty())
+            assertEquals(0, dismissals)
+        }
     }
 
     @Test

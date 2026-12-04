@@ -156,6 +156,8 @@ import com.sasch.cameragps.sharednew.ui.components.motion.MotionEnter
 import com.sasch.cameragps.sharednew.ui.components.motion.motionReplacement
 import com.sasch.cameragps.sharednew.ui.components.motion.rememberCompositionSettled
 import com.sasch.cameragps.sharednew.ui.components.motion.rememberReplacementProgress
+import com.sasch.cameragps.sharednew.ui.components.verticalScrollbar
+import com.sasch.cameragps.sharednew.ui.components.glass.overlayFocusLevel
 import com.sasch.cameragps.sharednew.ui.theme.AlphaShapes
 import com.sasch.cameragps.sharednew.ui.theme.AlphaTheme
 import com.sasch.cameragps.sharednew.ui.theme.AlphaType
@@ -177,6 +179,11 @@ internal fun WifiPhotoBrowser(
     gridOptions: WifiGridOptions = WifiGridOptions(),
     onGridOptionsChange: (WifiGridOptions) -> Unit,
     flight: PhotoFlightState? = null,
+    /**
+     * The user's "touch feedback" switch. It only gates the long-press pulse of a range selection:
+     * selecting, dragging and the automatic scroll work either way.
+     */
+    hapticsEnabled: Boolean = true,
 ) {
     val controller = viewModel.controller
     val identifier = viewModel.identifier
@@ -233,10 +240,14 @@ internal fun WifiPhotoBrowser(
     }
     val dateKey = browser.dateKey
     val datesScreen = dateKey == null
-    val showGrid = !datesScreen && !browser.failed && captures.isNotEmpty()
+    // Photos that are already on screen stay when a later read fails; only the line above the
+    // grid says so (see PhotoReadIssue).
+    val showGrid = !datesScreen && captures.isNotEmpty()
     // Long-press-and-drag range selection. The pointer handler is keyed on the day, never on the
     // selection, and reads the live day through rememberUpdatedState.
     val latestIndex by rememberUpdatedState(visibleIndex)
+    // Read when the pulse is due: a gesture that is already running follows a change of the switch.
+    val latestHapticsEnabled by rememberUpdatedState(hapticsEnabled)
     val density = LocalDensity.current
     val haptics = LocalHapticFeedback.current
     val actionPx = with(density) { TileActionSize.toPx() }
@@ -329,7 +340,10 @@ internal fun WifiPhotoBrowser(
     }
     val gridGesture = if (gestureEnabled) Modifier.pointerInput(gestureEnabled, browser.pageRevision, gridOptions.onlyUnsaved) {
         awaitEachGesture {
-            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            // Main pass, so the tile's click layer has already seen the press: the long-press wait
+            // cancels on a down it finds consumed, which a first read in the initial pass can hit
+            // when the handler resumes inside the same dispatch (as under Robolectric).
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Main)
             val hit = hitTestTile(visibleTiles(), down.position.x, down.position.y, actionPx)
             // The checkbox / magnifier corners stay independent actions.
             if (hit == null || hit.zone != TileZone.Body) return@awaitEachGesture
@@ -339,7 +353,8 @@ internal fun WifiPhotoBrowser(
             if (anchor == null || anchor.zone != TileZone.Body) return@awaitEachGesture
             val anchorId = index.captures.getOrNull(anchor.captureIndex)?.id ?: return@awaitEachGesture
             val session = viewModel.beginRangeSelection(anchorId, index) ?: return@awaitEachGesture
-            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+            // The pulse follows the switch as it is now; a refused or busy start never pulses.
+            if (latestHapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
             drag.start(session, session.anchorIndex, pressed.position.x, pressed.position.y)
             dragActive = true
             pressed.consume()
@@ -387,73 +402,96 @@ internal fun WifiPhotoBrowser(
                             onVisibleCovers = { gen, handles -> controller.requestDateCovers(identifier, gen, handles) },
                         )
                     } else {
+                        // What the day has to show. Photos that are already on screen stay there
+                        // when a later read fails or while it reloads; then only the line above the
+                        // grid says so. A failed read is an error page only when it left nothing.
+                        val allSaved = !showGrid && gridOptions.onlyUnsaved && pageIndex.captures.isNotEmpty()
                         val message = when {
+                            showGrid -> null
+                            allSaved -> Res.string.wifi_remote_browser_all_saved
                             browser.failed -> Res.string.wifi_remote_browser_failed
-                            showGrid || browser.loading -> null
-                            gridOptions.onlyUnsaved && pageIndex.captures.isNotEmpty() -> Res.string.wifi_remote_browser_all_saved
+                            browser.loading -> null
                             else -> Res.string.wifi_remote_browser_empty
                         }
-                        Box(Modifier.fillMaxSize().motionReplacement(if (showGrid) DayGrid else message)) {
-                            if (!showGrid) {
-                                CenteredMessage(
-                                    modifier = Modifier.fillMaxSize().padding(
-                                        bottom = (footerHeight - navBottom).coerceAtLeast(0.dp)
-                                    ),
-                                ) {
-                                    if (message != null) {
-                                        val allSaved = message == Res.string.wifi_remote_browser_all_saved
-                                        PhotoBrowserMessage(
-                                            message = stringResource(message),
-                                            isError = browser.failed,
-                                            actionLabel = when {
-                                                browser.failed -> stringResource(Res.string.mw_dates_reload)
-                                                allSaved -> stringResource(Res.string.wifi_remote_browser_show_all)
-                                                else -> null
-                                            },
-                                            actionEnabled = !busy,
-                                            onAction = {
-                                                if (browser.failed) {
-                                                    controller.browseDate(identifier, dateKey, expectedRevision = browser.pageRevision)
-                                                } else {
-                                                    onGridOptionsChange(gridOptions.copy(onlyUnsaved = false))
-                                                }
-                                            },
-                                        )
+                        // The grid and the message always sit in this slot, so a failed read neither
+                        // moves nor rebuilds the grid: its state, scroll position and footer stay.
+                        Column(Modifier.fillMaxSize()) {
+                            if (browser.failed && (showGrid || allSaved)) {
+                                PhotoReadIssue(
+                                    onRetry = {
+                                        controller.browseDate(identifier, dateKey, expectedRevision = browser.pageRevision)
+                                    },
+                                    retryEnabled = !busy,
+                                )
+                            }
+                            Box(Modifier.fillMaxSize().motionReplacement(if (showGrid) DayGrid else message)) {
+                                if (!showGrid) {
+                                    CenteredMessage(
+                                        modifier = Modifier.fillMaxSize().padding(
+                                            bottom = (footerHeight - navBottom).coerceAtLeast(0.dp)
+                                        ),
+                                    ) {
+                                        if (message != null) {
+                                            val allSaved = message == Res.string.wifi_remote_browser_all_saved
+                                            // "All saved" keeps its own action; a failed read then only adds
+                                            // the line above, so there is one sentence and one "Read again".
+                                            PhotoBrowserMessage(
+                                                message = stringResource(message),
+                                                isError = browser.failed && !allSaved,
+                                                actionLabel = when {
+                                                    allSaved -> stringResource(Res.string.wifi_remote_browser_show_all)
+                                                    browser.failed -> stringResource(Res.string.mw_dates_reload)
+                                                    else -> null
+                                                },
+                                                actionEnabled = !busy,
+                                                onAction = {
+                                                    if (allSaved) {
+                                                        onGridOptionsChange(gridOptions.copy(onlyUnsaved = false))
+                                                    } else {
+                                                        controller.browseDate(identifier, dateKey, expectedRevision = browser.pageRevision)
+                                                    }
+                                                },
+                                            )
+                                        }
                                     }
-                                }
-                            } else {
-                                val tileShape = RoundedCornerShape(gridSize.cornerDp.dp)
-                                LazyVerticalGrid(
-                                    state = gridState,
-                                    // Small / medium / large: 4 / 3 / 2 columns on a phone, more on wider windows.
-                                    columns = GridCells.Adaptive(minSize = gridSize.minTileDp.dp),
-                                    modifier = Modifier.fillMaxSize().then(gridGesture),
-                                    contentPadding = PaddingValues(
-                                        start = GridMargin, end = GridMargin, top = 4.dp,
-                                        // The footer already includes the navigation inset.
-                                        bottom = maxOf(footerHeight, navBottom) + 8.dp,
-                                    ),
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                                ) {
-                                    items(captures, key = { it.id }) { capture ->
-                                        val handle = capture.thumbnail.handle
-                                        PhotoGridTile(
-                                            capture = capture,
-                                            image = thumbnails[handle],
-                                            fadeOnArrival = arrivingThumbnail == handle,
-                                            gridState = gridState,
-                                            spinner = tileSpinnerVisible(browser.loading, thumbnailsLoading, transfer.busy),
-                                            isSelected = capture.id in selectedIds,
-                                            selecting = selecting,
-                                            actionsEnabled = actionsEnabled,
-                                            options = gridOptions,
-                                            policy = policy,
-                                            saved = browser.savedDownloads,
-                                            shape = tileShape,
-                                            viewModel = viewModel,
-                                            flight = flight,
-                                        )
+                                } else {
+                                    val tileShape = RoundedCornerShape(gridSize.cornerDp.dp)
+                                    LazyVerticalGrid(
+                                        state = gridState,
+                                        // Small / medium / large: 4 / 3 / 2 columns on a phone, more on wider windows.
+                                        columns = GridCells.Adaptive(minSize = gridSize.minTileDp.dp),
+                                        modifier = Modifier.fillMaxSize().then(gridGesture)
+                                            .verticalScrollbar(gridState.scrollIndicatorState)
+                                            // Focus level of the overlay system: a menu or dialog opened from a
+                                            // tile returns keyboard focus to that tile (GlassOverlayFocus.kt).
+                                            .overlayFocusLevel(),
+                                        contentPadding = PaddingValues(
+                                            start = GridMargin, end = GridMargin, top = 4.dp,
+                                            // The footer already includes the navigation inset.
+                                            bottom = maxOf(footerHeight, navBottom) + 8.dp,
+                                        ),
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        items(captures, key = { it.id }) { capture ->
+                                            val handle = capture.thumbnail.handle
+                                            PhotoGridTile(
+                                                capture = capture,
+                                                image = thumbnails[handle],
+                                                fadeOnArrival = arrivingThumbnail == handle,
+                                                gridState = gridState,
+                                                spinner = tileSpinnerVisible(browser.loading, thumbnailsLoading, transfer.busy),
+                                                isSelected = capture.id in selectedIds,
+                                                selecting = selecting,
+                                                actionsEnabled = actionsEnabled,
+                                                options = gridOptions,
+                                                policy = policy,
+                                                saved = browser.savedDownloads,
+                                                shape = tileShape,
+                                                viewModel = viewModel,
+                                                flight = flight,
+                                            )
+                                        }
                                     }
                                 }
                             }

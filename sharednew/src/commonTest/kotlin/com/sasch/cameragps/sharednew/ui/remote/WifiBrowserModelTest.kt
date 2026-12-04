@@ -10,14 +10,15 @@ import com.sasch.cameragps.sharednew.remote.wifi.WifiRemotePhase
 import com.sasch.cameragps.sharednew.remote.wifi.WifiRemoteState
 import com.sasch.cameragps.sharednew.remote.wifi.formatByteSize
 import com.sasch.cameragps.sharednew.remote.wifi.groupCameraPhotos
+import com.sasch.cameragps.sharednew.remote.wifi.isCameraIpv4Literal
 import com.sasch.cameragps.sharednew.ui.theme.DarkAlphaColors
 import com.sasch.cameragps.sharednew.ui.theme.LightAlphaColors
-import kotlinx.datetime.LocalDate
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.datetime.LocalDate
 
 class WifiBrowserModelTest {
     private fun frame(
@@ -88,6 +89,32 @@ class WifiBrowserModelTest {
         assertNull(shownWifiConnectionFrame(null, false, false, true))
         assertNull(shownWifiConnectionFrame(null, true, true, false))
         assertEquals(WifiConnectionFrame.Closing, shownWifiConnectionFrame(WifiConnectionFrame.Closing, true, true, false))
+    }
+
+    @Test
+    fun aFailedCatalogReadNeverShowsTheReadyFrame() {
+        // A read that ended in an error must not flash the ready card for the length of the hold.
+        assertNull(shownWifiConnectionFrame(null, readingCatalog = true, holdReady = false, ready = true, catalogFailed = true))
+        assertNull(shownWifiConnectionFrame(null, readingCatalog = false, holdReady = true, ready = true, catalogFailed = true))
+        assertNull(shownWifiConnectionFrame(null, readingCatalog = true, holdReady = true, ready = true, catalogFailed = true))
+        // An earlier failure does not stain the next successful read.
+        assertEquals(
+            WifiConnectionFrame.Ready,
+            shownWifiConnectionFrame(null, readingCatalog = true, holdReady = false, ready = true, catalogFailed = false),
+        )
+        assertEquals(
+            WifiConnectionFrame.Ready,
+            shownWifiConnectionFrame(null, readingCatalog = false, holdReady = true, ready = true, catalogFailed = false),
+        )
+    }
+
+    @Test
+    fun cameraAddressLiteralAcceptsOnlyWhatTheEndpointTakes() {
+        listOf("192.168.1.1", "0.0.0.0", "255.255.255.255").forEach { assertTrue(isCameraIpv4Literal(it), it) }
+        listOf(
+            "", "192.168.1", "192.168.1.1.1", "256.0.0.1", "192.168.01.1", "192.168.1.1:15740",
+            "camera.local", " 192.168.1.1", "192.168.1.1 ", "192.168.1.a", "-1.2.3.4", "+1.2.3.4", "1.2.3.4.",
+        ).forEach { assertFalse(isCameraIpv4Literal(it), it) }
     }
 
     @Test

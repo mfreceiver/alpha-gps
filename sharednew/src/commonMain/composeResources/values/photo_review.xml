@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Photo browser, viewer and remote review fixes (December 2026). -->
+    <string name="review_date_open">Open photos from this day</string>
+    <string name="review_photo_read_incomplete">Couldn’t refresh these photos.</string>
+    <string name="review_back_to_camera">Return to camera page</string>
+    <string name="review_back_to_connection">Return to connection options</string>
+    <string name="review_vpn_unavailable">Couldn’t open VPN settings on this device.</string>
+    <string name="review_edit_address_retry">Edit address and retry</string>
+    <string name="review_entry_retry">Connection interrupted. Try again.</string>
+    <string name="review_photo_limit">Over 512 MB</string>
+    <string name="review_select_first_option">Select first available value</string>
+    <string name="review_property_writing">Writing</string>
+</resources>

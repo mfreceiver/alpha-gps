@@ -85,4 +85,72 @@ class WifiConnectionHoldComposeTest {
             compose.runOnIdle { assertEquals(null, rendered.last()) }
         }
     }
+
+    @Test
+    fun readFailureNeverPublishesAReadyFrame() {
+        compose.mainClock.autoAdvance = false
+        var frame: WifiConnectionFrame? by mutableStateOf(WifiConnectionFrame.Progress(WifiConnectStep.ReadCatalog))
+        var catalogFailed by mutableStateOf(false)
+        val rendered = mutableListOf<WifiConnectionFrame?>()
+        compose.setContent {
+            val shown = rememberShownWifiConnectionFrame(frame, ready = true, catalogFailed = catalogFailed)
+            SideEffect { rendered.add(shown) }
+        }
+        compose.mainClock.advanceTimeByFrame()
+        // The read ends and its failure is known in the same composition: no ready card at all,
+        // not even in the composition that precedes the effect.
+        compose.runOnIdle { rendered.clear(); frame = null; catalogFailed = true }
+        recompose()
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.runOnIdle {
+            assertTrue("a failed read shows nothing: $rendered", rendered.isNotEmpty())
+            assertTrue("a failed read never shows Ready: $rendered", rendered.all { it == null })
+        }
+
+        // A failure that lands while the ready card is already up ends the card at once.
+        compose.runOnIdle { frame = WifiConnectionFrame.Progress(WifiConnectStep.ReadCatalog); catalogFailed = false }
+        recompose()
+        compose.runOnIdle { frame = null; rendered.clear() }
+        recompose()
+        compose.mainClock.advanceTimeBy(100)
+        compose.runOnIdle { assertEquals(WifiConnectionFrame.Ready, rendered.last()) }
+        compose.runOnIdle { catalogFailed = true; rendered.clear() }
+        recompose()
+        compose.runOnIdle { assertEquals("the failure ends the hold in the same frame", null, rendered.first()) }
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.runOnIdle { assertTrue(rendered.all { it == null }) }
+    }
+
+    @Test
+    fun failureDuringHoldDoesNotShortenNextSuccessfulHold() {
+        compose.mainClock.autoAdvance = false
+        var frame: WifiConnectionFrame? by mutableStateOf(WifiConnectionFrame.Progress(WifiConnectStep.ReadCatalog))
+        var catalogFailed by mutableStateOf(false)
+        val rendered = mutableListOf<WifiConnectionFrame?>()
+        compose.setContent {
+            val shown = rememberShownWifiConnectionFrame(frame, ready = true, catalogFailed = catalogFailed)
+            SideEffect { rendered.add(shown) }
+        }
+        compose.mainClock.advanceTimeByFrame()
+        compose.runOnIdle { frame = null; rendered.clear() }
+        recompose() // completion and launch of the hold
+        compose.mainClock.advanceTimeBy(128)
+        compose.runOnIdle { assertEquals(WifiConnectionFrame.Ready, rendered.last()) }
+        compose.runOnIdle { catalogFailed = true }
+        recompose()
+        compose.runOnIdle { assertEquals("the failure ends the hold at once", null, rendered.last()) }
+
+        // The next read that succeeds gets its whole hold: the failed one leaves no timer behind.
+        compose.runOnIdle { frame = WifiConnectionFrame.Progress(WifiConnectStep.ReadCatalog); catalogFailed = false }
+        recompose()
+        compose.runOnIdle { frame = null; rendered.clear() }
+        recompose()
+        compose.mainClock.advanceTimeBy(350)
+        compose.runOnIdle {
+            assertTrue(rendered.isNotEmpty())
+            assertTrue("the next successful read holds its full 400 ms: $rendered", rendered.all { it == WifiConnectionFrame.Ready })
+        }
+        compose.mainClock.advanceTimeBy(100)
+        compose.runOnIdle { assertEquals(null, rendered.last()) }
+    }
 }

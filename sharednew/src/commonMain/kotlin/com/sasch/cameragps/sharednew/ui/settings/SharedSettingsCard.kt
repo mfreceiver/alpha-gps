@@ -21,7 +21,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -86,7 +85,8 @@ fun SharedSettingsGroup(
 
 /**
  * A labelled toggle row (title + optional description + [GlassSwitch]) for use inside a settings card.
- * Without [trailing] the whole row is one ≥ 48 dp switch target announced as "title, description".
+ * Without [trailing] the whole row is one ≥ 48 dp switch target whose merged node reads the title
+ * and the description once, exactly as they are written.
  */
 @Composable
 fun SharedToggleRow(
@@ -98,16 +98,15 @@ fun SharedToggleRow(
     enabled: Boolean = true,
     trailing: (@Composable () -> Unit)? = null,
 ) {
-    val label = if (description.isNullOrBlank()) title else "$title. $description"
     val rowModifier = if (trailing == null) {
-        Modifier
-            .toggleable(
-                value = checked,
-                enabled = enabled,
-                role = Role.Switch,
-                onValueChange = onCheckedChange,
-            )
-            .semantics { contentDescription = label }
+        // toggleable merges the row: the texts below are the node's own text. A joined
+        // contentDescription on top of them made screen readers announce everything twice.
+        Modifier.toggleable(
+            value = checked,
+            enabled = enabled,
+            role = Role.Switch,
+            onValueChange = onCheckedChange,
+        )
     } else {
         Modifier
     }

@@ -6,6 +6,7 @@
 
 1. **字号只用 `AlphaType` 6 档**（+ Mono），颜色只用 `AlphaTheme.colors` 的角色色。UI 代码里不得出现 `fontSize =`、`MaterialTheme.typography`、`Color.White`、`Color(0x`（token 目录 `ui/theme/` 除外）——`scripts/ui_style_guard.sh` 守卫，见 §6。
 2. **不开系统窗口**：不用 `Popup` / `Dialog` / `DropdownMenu` / `ModalBottomSheet` / `AlertDialog` / M3 `TooltipBox` / `Snackbar`。一律用本库页内叠层组件（通过 `GlassBackground` 内置的 `GlassOverlayHost` 渲染）。因此页面根必须是 `GlassBackground { … }`，否则 `GlassPopover`/`GlassMenu`/`GlassSnackbarHost`/`GlassBottomSheet` 不渲染（`CapsuleDialog` 也不例外：没有叠层宿主时只写一条 `MISSING_DIALOG_HOST` 运行日志，不渲染，也不再回退系统 `Dialog`）。
+   允许没有顶栏的只有两个**全屏引导**：欢迎页（`SharedWelcomeScreen`）与权限引导（`SharedPermissionContent`）。它们没有 `GlassTopBar`、没有返回键，标题居中（Title + `heading()`），权限页还自建 `GlassBackground` 并把内容限宽 560 dp（`PermissionPage`）——这是有意的形态（引导不该有返回），不是漏用 `GlassPageScaffold`；其它二级页面不得照此省略顶栏。
 3. 触控目标 ≥ 48 dp（密集行 ≥ 40 dp）；纯图标必须有 `contentDescription`；行级开关/单选把交互放在整行（`Modifier.toggleable` / `selectable`），控件本身传 `onXxx = null` 只做显示。
 4. 不用分隔线；卡片间距 `AlphaDimens.cardGap`，屏边距 `AlphaDimens.screenMargin`。
 5. 新文案只追加到 `values/` 与 `values-zh-rCN/` 末尾。
@@ -42,7 +43,8 @@
 | 强调按钮底 | Primary 按钮的纵向渐变：亮 `#6D42AF → #5533AB` + 白字；暗 `#D7C8FF → #C8B9FF` + `#28164D`（sRGB 插值，`interpolateCapsuleSrgb`） | 只用于 `CapsuleRole.Primary`；链接、选中态、进度用实色 `accent` | 渐变逐点 ≥ 4.5（`PaletteContrastTest`） |
 | 蓝牙识别色 | `bluetoothBlue`（亮 #006BC6 / 暗 #73C5FF，在彩带主题的卡片玻璃上 ≥3:1） | **仅**设备页状态卡的蓝牙图标（信号环中心）；是识别色不是状态色，信号强弱由环的颜色/弧长表达 | 3（图标，`PaletteContrastTest.bluetoothBlueIconReadableOnCardGlass`） |
 
-- 面板底色（非文字角色）：`viewerSheet`（#20202B，不透明，亮暗同值）——预览页竖屏详情抽屉的面板底。抽屉不用玻璃/模糊：面板不透明盖住下层，只做遮罩淡入 + 面板 `graphicsLayer` 位移；面板上文字只用 `onPhoto*` 角色，`PaletteContrastTest` 把它与其上的 Viewer 玻璃按钮一起列入 Viewer 底色矩阵。
+- 面板底色（非文字角色）：`viewerSheet`（#20202B，不透明，亮暗同值）——预览页竖屏详情抽屉的面板底。抽屉不用玻璃/模糊：面板不透明盖住下层，只做遮罩淡入 + 面板 `graphicsLayer` 位移；面板上文字只用 `onPhoto*` 角色，`PaletteContrastTest` 把它与其上的 Viewer 玻璃按钮一起列入 Viewer 底色矩阵。`viewerSheet` 保持不透明。
+- 照片专用材质（同样不是文字角色，不进 8 角色，也不作正文状态色）：`viewerBackground`（#000000，Viewer 舞台底）、`thumbnailFrame`（#0E0E10，照片格的不透明衬底）、`thumbnailBadgeStroke`（#FFFFFF，照片格角标描边）；亮暗主题同值，只用于照片网格、缩略图与 Viewer。`PaletteContrastTest` 守 `viewerSheet` / `viewerBackground` 的对比，`WifiBrowserModelTest` 守 `thumbnailFrame` 的不透明度。
 - `warning` 只作装饰（亮 #EFAE42 / 暗 #FFD387），不能当文字或图标色；文字用 `warningText`（亮 #794900 / 暗 #FFD387），图标用 `warningIcon`（亮 #915800 / 暗 #FFC369）。
 - Container 类颜色（primaryContainer、errorContainer…）不作为文字底色；需要色块用玻璃 tint（`GlassSurface(tint = …)`）。
 - 状态 → 颜色统一走 `statusToneColor(tone, colors, forText)` / `statusIconColor(tone, colors)`（`StatusTone { Neutral, Active, Success, Warning, Error, Accent }`）。
@@ -62,6 +64,7 @@ Modifier.glass(level, shape, shadow = true, tint = Color.Transparent)  // 自定
 - `GlassLevel`：`Card`(G1) / `Float`(G2) / `Modal`(G3) / `Viewer`(GV)。
 - 卡片自身的玻璃按**父级**深度解析：页面上的 `GlassCard` / `GlassSurface` 是顶层玻璃（真实模糊 + 双层阴影）；只有卡片**里面**的玻璃才自动降级为"不模糊的半透明亮片"（`LocalGlassDepth` + 1）。叠层组件始终是顶层玻璃。自定义玻璃要模糊就直接用 `Modifier.glass(…)`，不要放进 `GlassSurface` 的内容里。
 - 照片网格不作取样源：`GlassBackground(contentIsBackdropSource = false)`。
+- 手工交接外壳只有一处：`WifiConnectionOverlay` 的 `ConnectionCard`（整页内联状态，不是页内叠层，也不经 `GlassOverlayHost`）。它用一个 `matchParentSize` 的空 `GlassSurface(GlassLevel.Modal)` 先画卡片自身的材质（外壳正被场景接管时不画），再给内容 `LocalGlassDepth provides LocalGlassDepth.current + 1`，让卡内的玻璃按「卡片内」深度解析；外壳 key 挂在这个空面上供场景接管（§8）。这是外壳交接的既有写法，不授权其它页面自建深度——需要同样效果先改组件库。
 
 ## 4. 组件清单
 
@@ -69,9 +72,9 @@ Modifier.glass(level, shape, shadow = true, tint = Color.Transparent)  // 自定
 ```kotlin
 CapsuleButton(text, onClick, modifier = Modifier, role = CapsuleRole.Primary, size = CapsuleSize.Regular,
               icon: Painter? = null, enabled = true, loading = false, glass = false,
-              glassLevel = GlassLevel.Float, maxLines = 1)  // 窄屏可折行的按钮可增大 maxLines
+              glassLevel = GlassLevel.Float, maxLines = Int.MAX_VALUE)  // 文字默认折行，不省略
 // CapsuleRole { Primary, Secondary, Tonal, Danger, DangerOutlined, GlassPrimary }
-// CapsuleSize { Small(32), Regular(48), Medium(52), Large(56), Hero(68) } —— 只管高度/圆角/内边距，文字永远 AlphaType.Label
+// CapsuleSize { Small(32), Regular(48), Medium(52), Large(56), Hero(68) } —— 只定最小高度/圆角/内边距，文字永远 AlphaType.Label
 CapsuleButton("下载", onClick, role = CapsuleRole.GlassPrimary, glassLevel = GlassLevel.Viewer) // 照片上（onPhoto 文字）
 CapsuleButton("连接", onClick, role = CapsuleRole.Tonal, glass = true)                            // N12 玻璃变体
 
@@ -79,6 +82,7 @@ GlassIconButton(icon: Painter, contentDescription: String?, onClick, modifier = 
                 emphasis = IconEmphasis.Standard, touchTarget = 48.dp, container: GlassLevel? = null, tint = Unspecified)
 // IconEmphasis { Standard, Primary, Subtle, Danger }；长按显示页内 tooltip（不开窗口）
 ```
+- `CapsuleButton` 的文字默认**折行**（`maxLines = Int.MAX_VALUE`，逐行居中）：窄屏或 200% 字号下按钮随文字长高，不出现省略号；`CapsuleSize` 只定最小高度 / 圆角 / 内边距，折行后仍 ≥ 48 dp 可点。只有明确要求单行或限高的调用方才显式传 `maxLines`（`CapsuleDialog` 横排按钮传 1、竖排折行）。`MotionControlComposeTest.defaultCapsuleGrowsToFitTranslatedLabelAtDoubleScale` 守住 150 dp / 2× 字号下中英文都不截断。
 
 ```kotlin
 GlassShutterButton(onClick, contentDescription: String /* 必传 */, modifier = Modifier, enabled = true,
@@ -122,7 +126,7 @@ GlassTopBar(title, modifier = Modifier, subtitle: String? = null,
             collapsedState = rememberTopBarCollapsed(listState),   // 或 rememberTopBarCollapsed(scrollState)；scrolled: Boolean 仍兼容
             windowInsets = WindowInsets.statusBars)
 ```
-页首是透明的大标题（左对齐，Title 22/28，可带 Caption 副标题）。滚动后（v0.13.0 起）标题沿首基线收拢成**居中的标题岛**（一枚 G2 胶囊，Label 字号），返回 / 动作各自成为独立的圆形玻璃按钮，顶缘有一道 `background` 渐隐护边；不再有整宽玻璃条。形变 200 ms，4 / 16 dp 滞回；岛的宽度、居中和窄屏两行规则见 `docs/design/motion/README.md` §11。`titleModifier` / `titleOnTextLayout` / `subtitleModifier` 原样透传给标题与副标题（跨页标题飞行用，见 §8）；`scrollEdge = false` 关掉顶缘护边。让列表内容"真的经过"顶栏玻璃需要把顶栏放到内容取样区之外（见 glass-material-notes §5.1），属页面结构改动。
+页首是透明的大标题（左对齐，Title 22/28，可带 Caption 副标题）。滚动后（v0.13.0 起）标题沿首基线收拢成**居中的标题岛**（一枚 G2 胶囊，Label 字号），返回 / 动作各自成为独立的圆形玻璃按钮，顶缘有一道 `background` 渐隐护边；不再有整宽玻璃条。形变 200 ms，4 / 16 dp 滞回；形变与玻璃只随前景动效策略（`LocalMotionPolicy`），不随背景帧率档位变化（背景降到 12 帧或定格时顶栏照常收拢）；岛的宽度、居中和窄屏两行规则见 `docs/design/motion/README.md` §11。`titleModifier` / `titleOnTextLayout` / `subtitleModifier` 原样透传给标题与副标题（跨页标题飞行用，见 §8）；`scrollEdge = false` 关掉顶缘护边。让列表内容"真的经过"顶栏玻璃需要把顶栏放到内容取样区之外（见 glass-material-notes §5.1），属页面结构改动。
 
 顶栏动作超过两个时改用数据驱动的 `TopBarActions`（v0.14.x）：它最多在栏上留两个圆钮，其余收进行尾的「更多」`GlassMenu`（每项用动作自己的 `contentDescription` 作标签）。`actions = { … }` 槽无法枚举，所以不要靠往里加按钮来实现溢出。
 ```kotlin
@@ -150,6 +154,7 @@ GlassPopover(expanded, onDismissRequest, anchor, modifier, placement = PopoverPl
 // GlassMenuItem(label, onClick, icon: Painter? = null, enabled = true, destructive = false, selected: Boolean? = null)
 // PopoverPlacement { BelowEnd, BelowStart, AboveEnd, AboveStart }；放不下自动翻转并夹在屏内
 ```
+- 选择用哪种：**即时生效的单选**用 `GlassMenu`（`selected` 打勾，点选即关）；**需要确认或逐项解释**的用 `CapsuleDialog` + `SharedRadioOption` 列表（取消左 / 确认右）；要把**几个显示设置放在一起**调节用 `GlassPopover`（自定义内容，改动即时生效，如照片页的视图选项）。不要拿对话框做即时单选，也不要往菜单项里塞多段说明。
 - 焦点（替代 `Popup(focusable = true)`，`GlassOverlayFocus.kt`）：Popover/Menu/`CapsuleDialog`/`GlassBottomSheet` 打开时键盘/方向键焦点移入面板容器（Tab/方向键再到条目）。**modal 叠层仅最顶层可获焦**：底页和被上层模态盖住的下层弹层是同一种层门控（焦点组拒绝进入 + 对读屏隐藏）；Snackbar/tooltip 等非模态叠层在最顶层模态之上时不受影响。关闭**逐层恢复**：关上层回到下层打开它的锚点（或下层打开前焦点路径末端的原按钮/输入框，路径经面板、对话框/底部面板内容、`ScrollbarLazyColumn` 逐级保存；都不可用才落到面板容器），关最后一层回到 `glassAnchor`（锚点不可用则回到打开前底页的焦点项）；菜单条目同帧打开对话框时，对话框关闭后回到菜单的锚点；先关下层也不会丢失返回目标。打开前该层没有焦点（触屏使用）则关闭后不强加焦点。`glassAnchor` 同时登记焦点返回目标，放在打开弹层的按钮上。弹层或页面内的可聚焦列表用 `ScrollbarLazyColumn`（自带焦点层）；调用方自建的 `verticalScroll`/`LazyColumn` 是叠层系统看不到的焦点组，其内条目关闭上层后只回到最近一级（对话框面板容器），见 todo #27。已关闭的弹层（打开后首帧前即关闭）不入栈、不抢焦点。无 `GlassBackground` 时 `CapsuleDialog` 的平台 `Dialog` 回退已退役（无宿主时 `CapsuleDialog` 只记 `MISSING_DIALOG_HOST` 日志、不渲染），没有需要豁免的窗口路径。
 
 ### 进度（N8）
@@ -219,6 +224,7 @@ SharedSettingsNavRow(title, onClick, description = null, value = null)
 SharedToggleRow(title, description, checked, onCheckedChange)
 SharedRadioOption(label, selected, onClick, description = null, enabled = true)  // 行级 selectable；外层 selectableGroup；enabled=false 置灰不可选
 ```
+- `SharedToggleRow` 的读屏：交互放在整行（`Modifier.toggleable(role = Role.Switch)` 自动合并子节点），读屏把标题、描述、开关各读**一次**；不要再给整行拼接 `contentDescription`（标题和描述会被读两遍）。控件本身仍传 `onCheckedChange = null` 只做显示。
 - 页内单选弹层范例：`WifiFormatChooserDialog`（`ui/remote/WifiFormatChooser.kt`，`CapsuleDialog` + `SharedRadioOption` 列表，取消左/确认右，无可选项时确认禁用）。
 - 页内下拉范例：运行日志页的日志级别行（`SharedLogViewerScreen.kt` `LogLevelSelector`：`glassAnchor` + `GlassMenu`，`selected` 打勾，行语义 `Role.DropdownList` + `stateDescription`）。
 
@@ -262,23 +268,26 @@ SharedRadioOption(label, selected, onClick, description = null, enabled = true) 
 |---|---|---|---|
 | 1. 主动取消 / 拒绝 | 用户主动关闭弹窗、取消授权或拒绝对话框 | 不提示，或仅弱化灰色 `AlphaType.Caption`（`textMuted`） | 不使用 `danger` / 红色，不打断操作 |
 | 2. 可自恢复 / 状态说明 | 相机关闭位置联动、弱信号、临时超限等状态提示 | 状态卡 / 行内 `AlphaType.Caption`（Amber `warningText` 或 `statusToneColor(StatusTone.Warning, colors)`） | 可选附带小胶囊引导按钮，不弹框 |
-| 3. 需要用户动作 | 缺少权限、蓝牙/定位关闭、配对失效、CDM 超时等需用户处理 | `GlassWarningCard`（`StatusTone.Warning` 或 `StatusTone.Error` + 明确动作按钮） | 给出可执行的下一步（去设置、重试、排障深链） |
+| 3. 需要用户动作 | 缺少权限、蓝牙/定位关闭、配对失效、CDM 超时等需用户处理 | `GlassWarningCard`（`StatusTone.Warning` 或 `StatusTone.Error` + 明确动作按钮） | 给出可执行的下一步（去设置、重试、排障深链）；「打开应用设置」这类出口不是主操作，用 `CapsuleRole.Secondary` |
 | 4. 不可恢复 / 需阻断确认 | 删除相机、断开连接、清空选区等高风险或无法自动继续的异常 | `CapsuleDialog`（页内模态，取消左、确认右，危险操作 `destructive = true`） | 不开系统 `AlertDialog` |
-| 5. 瞬时结果 | 复制日志、单张下载失败/取消、权限缺失等即时反馈 | `GlassSnackbarHost` + `snackbar.show(...)` | 页内底部叠层，live region 播报，不占常规布局 |
+| 5. 瞬时结果 | 复制日志、单张下载失败/取消、权限缺失等即时反馈；外链没有可打开的应用 | `GlassSnackbarHost` + `snackbar.show(...)` | 页内底部叠层，live region 播报，不占常规布局；外链打不开只提示一次（`rememberOpenExternalLink`），不记 URL、不重试 |
+
+- **局部播报**：需要读屏用户知道的结果变化只给**变化的那一个节点**加 `semantics { liveRegion = LiveRegionMode.Polite }`（授权结果的 `StatusBadge(modifier = …)`、权限缺失那一句 `Text`），不给整卡 / 整页加，避免重复朗读；结果换了就只播新的那一个（旧的动作按钮随状态消失，不另播报）。
 
 ## 8. 动效助手（v0.12.0 / v0.13.0 起，规格 `docs/design/motion/README.md`）
 
 | 场景 | 用法 |
 | --- | --- |
 | 页内内容出现 | 在拥有 `when` / `if` 的父组合里调一次 `rememberCompositionSettled()`，把新内容包进 `MotionEnter(settled) { … }`（200 ms、8 dp；页面内路由切换用 `shiftY = MotionTokens.PanelShift` 或 `shiftX = MotionTokens.AnchorShift`）。消失不做动画：直接停止组合。app 侧同义封装：`rememberHostedPageSettled()` / `HostedPageEnter`。 |
-| 同一位置换内容 | `Box(Modifier.motionReplacement(key)) { 新内容 }`（120 ms、4 dp；旧内容当帧移除；首次组合不起动画，再次变化立即到位）。 |
+| 同一位置换内容 | `Box(Modifier.motionReplacement(key)) { 新内容 }`（120 ms、4 dp；旧内容当帧移除；首次组合不起动画，再次变化立即到位）。可中断：动效策略中途变为「不动画」时 `rememberReplacementProgress` 回到 null、旧协程随组合取消，位移当帧归零；恢复后同一个 key 不补播。 |
+| 原语可中断性 | 八个原语都遵守同一条契约：策略变为「不动画」→ 当帧到位、不多出第二个实例、焦点不变（`MotionPolicyComposeTest`、`MotionOverlayInterruptionTest`）。原语内部用 `Animatable.animateTo` / 挂起 `animate`，由键控重组与效果取消兜住，不改写；页面代码不得自己调用它们——新的装饰动效只用本表的原语，或带 `animationSpec` 的 `animate*AsState`（规格 `docs/design/motion/README.md` §3）。 |
 | 按压 | `Modifier.motionPress(pressed, enabled)`（120 ms，1 ↔ 0.97）。 |
 | 选中块 / 滑块 / 高亮移动 | `rememberMotionFloat(target, Pace.Medium, "label")`，只在 `graphicsLayer` / Canvas 里读。 |
 | 不确定进度 | `ActivityIndicator(Modifier, active = busy) { modifier, phase -> … }`（不可见或移除动画时不订帧）。 |
 | 时长 | `MotionTokens.spec(Pace.Short / Medium / Long, easing = MotionTokens.Regular / Leaving)`，不要写字面量毫秒。 |
-| 页面切换 | app 层 `AlphaNavDisplay`；不要直接用 `NavDisplay`。所有 push / pop 边都滑动（280 / 200 ms），只有栈替换瞬时；带 `titleSceneKey` 时，有标题交接的那条边瞬时换页，由标题飞行承担过渡。 |
-| 叠层 | 组件自带进退场，并以触发按钮为枢轴（菜单 / 气泡 0.92 → 1、对话框 0.96 → 1）；不透明高面板用 `GlassBottomSheet(opaque = true, anchor)`。 |
+| 页面切换 | app 层 `AlphaNavDisplay`；不要直接用 `NavDisplay`。所有 push / pop 边都滑动（280 / 200 ms，返回也用 `Regular`），只有栈替换瞬时；带 `titleSceneKey` 时，有标题交接的那条边瞬时换页，由标题飞行承担过渡。只有导航边飞标题：设置子栈三条边、帮助子栈 FAQ ↔ 关于；页内弹窗与业务状态切换不飞（「换画面」的三类见 motion README §4），不给所有入口统一加标题飞行。 |
+| 叠层 | 组件自带进退场，并以触发按钮为枢轴（菜单 / 气泡 0.92 → 1、对话框 0.96 → 1）；进入用 `Regular`、退出用 `Leaving`（面板与遮罩同一进度），点外部 / 返回键 / 选中一项关闭都是同一条退场；不透明高面板用 `GlassBottomSheet(opaque = true, anchor)`。 |
 | 跨页同名标题 / 外壳 | 导航回调**之前** `LocalSceneTransitionHost.current?.captureTitle(key)` / `captureShell(key)`（返回加 `returning = true`；app 层返回用 `captureNavigationTitleOnBack`）。目标端：`rememberSceneTitleEndpoint(key, text)` → 标题 `Modifier.sceneTitleEndpoint(endpoint)` 且把 `endpoint?.onTextLayout` 接到同一个 `Text`；外壳 `Modifier.sceneShellEndpoint(key, shape)` + 内容 `sceneShellContent(key)`；正文 `Modifier.sceneBodySettle(key, entering)`。两端的 key 与文字（或形状）对不上就地呈现，不补画；页面里不用 `SharedTransitionLayout` / `sharedElement` / `animateBounds` / `LookaheadScope`。 |
 | 顶栏收拢 | `rememberTopBarCollapsed(listState)` / `(scrollState)` 交给 `GlassTopBar(collapsedState = …)`；只拿得到布尔值时仍传 `scrolled`。 |
 | 背景暂停 | 常驻页首行 `BackdropPause("reason")`；转场 / 飞行期间 `LocalBackdropClock.current?.lockPhase()`。 |
-| 测试 | `mainClock.autoAdvance = false` + `ProvideAlphaMotion(visible = true, platformScale = 1f)`；必测：移除动画同帧到终态、中途移除同帧到终态、不可见无动画、几何不随进度变。 |
+| 测试 | `mainClock.autoAdvance = false` + `ProvideAlphaMotion(visible = true, platformScale = 1f)`；必测：移除动画同帧到终态、中途移除同帧到终态、不可见无动画、几何不随进度变。「中途移除」用 `createComposeRule(effectContext = durationScale)` 注入的 `MotionDurationScale` 状态翻转倍率并提交后当帧断言——只改 `platformScale` 验证不到真实路径；零倍率与中途归零分别各有用例。 |

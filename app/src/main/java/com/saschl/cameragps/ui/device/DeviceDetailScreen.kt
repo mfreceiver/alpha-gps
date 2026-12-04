@@ -9,7 +9,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import androidx.annotation.RequiresPermission
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.rememberScrollState
@@ -257,6 +259,19 @@ fun DeviceDetailScreen(
                 keepPhotoWaitOnDispose = { activity?.isChangingConfigurations == true },
                 photoHandoffKey = photoHandoffKey,
                 remoteHandoffKey = remoteHandoffKey,
+                // Recovery for a link that fails on the phone's side: hand the user over to the
+                // screen that fixes it. Only that screen is opened; the connection stays theirs.
+                onOpenBluetoothSettings = {
+                    context.openPhoneSettings(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
+                },
+                onOpenAppSettings = {
+                    context.openPhoneSettings(
+                        Intent(
+                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            Uri.fromParts("package", context.packageName, null),
+                        ),
+                    )
+                },
             )
         }
     }
@@ -285,6 +300,19 @@ fun DeviceDetailScreen(
         connectionAssociationId = device.id,
     )
 }
+
+/**
+ * Opens one of the phone's settings screens. False when this phone has no such screen (or will
+ * not show it), so the page reports that instead of pretending the settings opened.
+ */
+private fun Context.openPhoneSettings(intent: Intent): Boolean =
+    try {
+        startActivity(intent)
+        true
+    } catch (e: RuntimeException) {
+        timber.log.Timber.w(e, "Could not open the phone settings")
+        false
+    }
 
 /** Visual check only. WifiEntry owns requesting permissions and starting the visit. */
 private fun Context.hasAutomaticWifiEntryPermissions(): Boolean {

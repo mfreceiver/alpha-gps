@@ -3,35 +3,39 @@ package com.sasch.cameragps.sharednew.ui.device
 import android.graphics.Bitmap
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.asAndroidBitmap
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.captureToImage
-import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
-import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.Density
@@ -59,6 +63,7 @@ import com.sasch.cameragps.sharednew.ui.components.glass.GlassTopBar
 import com.sasch.cameragps.sharednew.ui.help.GuideTopic
 import com.sasch.cameragps.sharednew.ui.theme.CameraGpsTheme
 import java.io.File
+import kotlin.math.abs
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.jetbrains.compose.resources.painterResource
@@ -66,7 +71,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
-import kotlin.math.abs
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -90,6 +94,8 @@ class DeviceHeroComposeTest {
         rssiAtMillis = now,
     )
     private var page by mutableStateOf(presentation())
+    private var boxWidth by mutableStateOf(390.dp)
+    private var boxHeight by mutableStateOf(290.dp)
     private var dark by mutableStateOf(false)
     private var photoEntry by mutableStateOf(PhotoTransferEntry.Idle)
     private val recoveryClicks = mutableListOf<DeviceRecoveryAction>()
@@ -142,12 +148,19 @@ class DeviceHeroComposeTest {
 
     /** Renders the page at an exact window size so split-screen boundaries stay deterministic. */
     private fun renderInBox(width: Dp, height: Dp, topInset: Dp, scale: Float = 1f) {
+        boxWidth = width
+        boxHeight = height
+        renderInResizableBox(topInset, scale)
+    }
+
+    /** The same page in a window whose size can change while it is on screen. */
+    private fun renderInResizableBox(topInset: Dp = 88.dp, scale: Float = 1f) {
         compose.setContent {
             val density = LocalDensity.current
             CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = scale)) {
                 CameraGpsTheme(darkTheme = dark) {
                     GlassBackground(contentIsBackdropSource = false) {
-                        Box(Modifier.size(width, height).testTag("device_page")) {
+                        Box(Modifier.size(boxWidth, boxHeight).testTag("device_page")) {
                             DeviceHeroLayout(
                                 PaddingValues(top = topInset),
                                 rememberScrollState(),
@@ -517,8 +530,9 @@ class DeviceHeroComposeTest {
 
         compose.onNodeWithText(photoWaiting).assertIsDisplayed()
         compose.onNode(closeAction).assertIsDisplayed()
-        // The bar clears the hint; it is not a Cancel for the link.
+        // The bar clears the hint; it is not a Cancel for the link, whichever name that goes by.
         compose.onAllNodes(hasText("Cancel") and hasClickAction()).assertCountEquals(0)
+        compose.onAllNodes(hasText("Cancel and disconnect") and hasClickAction()).assertCountEquals(0)
         compose.onAllNodesWithTag("device_cancel_waiting").assertCountEquals(0)
         assertNoticeSitsAGapAboveTheButtons()
         exportRoot("tool-notice-waiting")
@@ -548,6 +562,7 @@ class DeviceHeroComposeTest {
 
         compose.onNode(hasContentDescription("关闭提示") and hasClickAction()).assertIsDisplayed()
         compose.onAllNodes(hasText("取消") and hasClickAction()).assertCountEquals(0)
+        compose.onAllNodes(hasText("取消并断开") and hasClickAction()).assertCountEquals(0)
         compose.onAllNodesWithTag("glass_snackbar").assertCountEquals(1)
         assertNoticeSitsAGapAboveTheButtons()
         exportRoot("tool-notice-waiting-zh-dark")
@@ -633,7 +648,7 @@ class DeviceHeroComposeTest {
         render()
         val cases = listOf(
             Triple(presentation(), "Bluetooth connected", null),
-            Triple(presentation(camera = session.copy(phase = BleSessionPhase.EnablingGps)), "Connecting Bluetooth…", "Cancel"),
+            Triple(presentation(camera = session.copy(phase = BleSessionPhase.EnablingGps)), "Connecting Bluetooth…", "Cancel and disconnect"),
             Triple(presentation(camera = null, status = live.copy(gps = live.gps.copy(lastWriteAtMillis = now - 480_000))),
                 "Bluetooth not connected", "Connect"),
             Triple(presentation(camera = null, status = live.copy(lastFailure = BleFailure(BleFailureReason.BluetoothOff))),
@@ -721,7 +736,7 @@ class DeviceHeroComposeTest {
         render()
         val card = layoutBounds(compose.onNodeWithTag("device_status_card").fetchSemanticsNode())
         val heading = layoutBounds(compose.onNodeWithText("Connecting Bluetooth…").assertIsDisplayed().fetchSemanticsNode())
-        val cancel = compose.onNodeWithText("Cancel").assertIsDisplayed()
+        val cancel = compose.onNodeWithText("Cancel and disconnect").assertIsDisplayed()
         val cancelBounds = layoutBounds(cancel.fetchSemanticsNode())
         // Before the first confirmed write the strip has no cell to show, so the action sits in the card.
         assertTrue("Cancel should be inside the status card: $cancelBounds vs $card",
@@ -741,8 +756,8 @@ class DeviceHeroComposeTest {
         // An earlier confirmed write is still worth showing while a new connection is set up.
         compose.onNodeWithContentDescription("Previous confirmed write", substring = true).assertIsDisplayed()
         val strip = layoutBounds(compose.onNodeWithTag("device_indicator_strip").fetchSemanticsNode())
-        val cancel = layoutBounds(compose.onNodeWithText("Cancel").assertIsDisplayed().fetchSemanticsNode())
-        compose.onAllNodesWithText("Cancel").assertCountEquals(1)
+        val cancel = layoutBounds(compose.onNodeWithText("Cancel and disconnect").assertIsDisplayed().fetchSemanticsNode())
+        compose.onAllNodesWithText("Cancel and disconnect").assertCountEquals(1)
         assertTrue("Cancel belongs to the card above the strip: $cancel vs $strip", cancel.bottom <= strip.top)
     }
 
@@ -774,7 +789,7 @@ class DeviceHeroComposeTest {
         render()
         val card = layoutBounds(compose.onNodeWithTag("device_status_card").fetchSemanticsNode())
         val heading = layoutBounds(compose.onNodeWithText("正在连接蓝牙…").assertIsDisplayed().fetchSemanticsNode())
-        val cancel = compose.onNodeWithText("取消").assertIsDisplayed()
+        val cancel = compose.onNodeWithText("取消并断开").assertIsDisplayed()
         val cancelBounds = layoutBounds(cancel.fetchSemanticsNode())
         assertTrue("取消应在结果句右端: $cancelBounds vs $heading", cancelBounds.left >= heading.right)
         assertTrue("取消应在状态卡内: $cancelBounds vs $card",
@@ -805,7 +820,7 @@ class DeviceHeroComposeTest {
         render(scale = 2f)
         val card = layoutBounds(compose.onNodeWithTag("device_status_card").fetchSemanticsNode())
         val heading = layoutBounds(compose.onNodeWithText("正在连接蓝牙…").fetchSemanticsNode())
-        val cancel = layoutBounds(compose.onNodeWithText("取消").fetchSemanticsNode())
+        val cancel = layoutBounds(compose.onNodeWithText("取消并断开").fetchSemanticsNode())
         assertTrue("取消应移到结果句下方: $cancel vs $heading", cancel.top >= heading.bottom)
         assertTrue("取消应贴近卡片右缘: $cancel vs $card", card.right - cancel.right < 40f)
     }
@@ -828,7 +843,7 @@ class DeviceHeroComposeTest {
         render(scale = 2f)
         val card = layoutBounds(compose.onNodeWithTag("device_status_card").fetchSemanticsNode())
         val heading = layoutBounds(compose.onNodeWithText("Connecting Bluetooth…").fetchSemanticsNode())
-        val cancel = layoutBounds(compose.onNodeWithText("Cancel").fetchSemanticsNode())
+        val cancel = layoutBounds(compose.onNodeWithText("Cancel and disconnect").fetchSemanticsNode())
         assertTrue("Cancel should drop under the result: $cancel vs $heading", cancel.top >= heading.bottom)
         assertTrue("Cancel should hug the trailing edge of the card: $cancel vs $card", card.right - cancel.right < 40f)
     }
@@ -846,6 +861,158 @@ class DeviceHeroComposeTest {
         assertTrue("The action should sit at the trailing edge: $fix vs $strip", strip.right - fix.right < 40f)
         compose.onNodeWithText("Fix steps").performClick()
         assertEquals(listOf<DeviceRecoveryAction>(DeviceRecoveryAction.Troubleshoot(GuideTopic.LocationLink)), recoveryClicks)
+    }
+
+    @Test
+    fun resultTitleIsOnlyLiveRegionWhenReceiptAgeChanges() {
+        val liveRegion = SemanticsMatcher.keyIsDefined(SemanticsProperties.LiveRegion)
+        val inCard = hasAnyAncestor(hasTestTag("device_status_card"))
+        fun announcedLines(): List<String> = compose.onAllNodes(liveRegion and inCard, useUnmergedTree = true)
+            .fetchSemanticsNodes()
+            .map { node -> node.config.getOrNull(SemanticsProperties.Text)?.joinToString { it.text }.orEmpty() }
+
+        page = presentation()
+        render()
+        compose.onNodeWithText("GPS written just now").assertIsDisplayed()
+        // The title is the one announced line of the result; the receipt under it is not.
+        assertEquals(listOf("Bluetooth connected"), announcedLines())
+
+        // The receipt ages on the clock: the caption changes, the title does not, and no second
+        // line of the card has become something a reader keeps hearing.
+        compose.runOnIdle {
+            page = presentation(status = live.copy(gps = live.gps.copy(lastWriteAtMillis = now - 180_000)))
+        }
+        compose.onNodeWithText("GPS written 3 min ago").assertIsDisplayed()
+        compose.onAllNodesWithText("GPS written just now").assertCountEquals(0)
+        assertEquals(listOf("Bluetooth connected"), announcedLines())
+    }
+
+    @Test
+    fun compactWaitingHasProgressWithoutCameraAndFullLayoutHasOnlyOne() {
+        page = presentation(camera = session.copy(phase = BleSessionPhase.EnablingGps))
+        renderInResizableBox()
+        // A waiting progress is in exactly one of two places: the result card's icon slot, or the
+        // badge of a camera body that is on screen. Counted by what is on screen, not by the state.
+        fun cardHeight() = layoutBounds(compose.onNodeWithTag("device_status_card").fetchSemanticsNode()).height
+        fun entriesHeight() = layoutBounds(compose.onNodeWithTag("device_task_entries").fetchSemanticsNode()).height
+
+        // A short window scrolls the whole page and never composes the camera body.
+        compose.waitForIdle()
+        compose.onAllNodesWithTag("camera_body").assertCountEquals(0)
+        assertProgressCount(slot = 1, badge = 0)
+        val cardWithSlotProgress = cardHeight()
+        val taskEntries = entriesHeight()
+        compose.onNodeWithText("Connecting Bluetooth…").assertIsDisplayed()
+        export("compact-connecting-progress")
+
+        // A little taller: a single column whose body would stay under the minimum, so still no body.
+        compose.runOnIdle { boxHeight = 360.dp }
+        compose.waitForIdle()
+        compose.onAllNodesWithTag("camera_body").assertCountEquals(0)
+        assertProgressCount(slot = 1, badge = 0)
+        assertEquals("The slot progress is the icon slot's own size: $cardWithSlotProgress", cardWithSlotProgress, cardHeight(), 0.5f)
+        assertEquals(taskEntries, entriesHeight(), 0.5f)
+
+        // Tall enough for the body: its badge carries the progress and the card keeps its signal ring.
+        compose.runOnIdle { boxHeight = 700.dp }
+        compose.waitForIdle()
+        compose.onNodeWithTag("camera_body").assertIsDisplayed()
+        assertProgressCount(slot = 0, badge = 1)
+        assertEquals(cardWithSlotProgress, cardHeight(), 0.5f)
+        assertEquals(taskEntries, entriesHeight(), 0.5f)
+        export("portrait-connecting-badge-progress")
+
+        // Connected: no waiting state, so neither place shows a progress; the card's slot is the
+        // signal ring again.
+        compose.runOnIdle { page = presentation() }
+        compose.waitForIdle()
+        assertProgressCount(slot = 0, badge = 0)
+        compose.onAllNodes(hasContentDescription("Bluetooth signal", substring = true) and hasAnyAncestor(hasTestTag("device_status_card")))
+            .assertCountEquals(1)
+
+        // Back to waiting with the body on screen: the badge takes the progress in place, and the
+        // card's slot never shows a second one.
+        compose.runOnIdle { page = presentation(camera = session.copy(phase = BleSessionPhase.EnablingGps)) }
+        compose.waitForIdle()
+        assertProgressCount(slot = 0, badge = 1)
+
+        // The window shrinks again: the body goes, and the progress returns to the card.
+        compose.runOnIdle { boxHeight = 290.dp }
+        compose.waitForIdle()
+        compose.onAllNodesWithTag("camera_body").assertCountEquals(0)
+        assertProgressCount(slot = 1, badge = 0)
+    }
+
+    @Test
+    @Config(qualifiers = "en-w844dp-h390dp-land-mdpi")
+    fun landscapeWaitingKeepsTheProgressOnTheSideCamera() {
+        page = presentation(camera = session.copy(phase = BleSessionPhase.EnablingGps))
+        render()
+        // The body sits beside the column here; its badge is still the one progress.
+        assertProgressCount(slot = 0, badge = 1)
+        val badge = layoutBounds(compose.onNodeWithTag("camera_body_badge").fetchSemanticsNode())
+        val card = layoutBounds(compose.onNodeWithTag("device_status_card").fetchSemanticsNode())
+        assertTrue("The badge belongs to the body on the left: $badge vs $card", badge.left < card.left)
+        export("landscape-connecting-badge-progress")
+    }
+
+    @Test
+    fun settingsActionRunsOnceWithoutRequestingBluetooth() {
+        val terminal = CompletableDeferred<DeviceConnectionOutcome>()
+        val actions = PageActions(terminal)
+        val model = connectionModel(actions)
+        var opens = 0
+        var succeeds by mutableStateOf(true)
+        compose.setContent {
+            CameraGpsTheme {
+                GlassBackground(contentIsBackdropSource = false) {
+                    DeviceDetailContent(
+                        model,
+                        session.identifier,
+                        bond = DeviceBondSnapshot.BluetoothOff,
+                        onOpenBluetoothSettings = { opens++; succeeds },
+                    )
+                }
+            }
+        }
+        compose.onNodeWithText("Phone Bluetooth is off").assertIsDisplayed()
+        // The phone's settings are the one action of the card: no Connect that would fail the same way.
+        compose.onAllNodes(hasClickAction() and hasAnyAncestor(hasTestTag("device_status_card")), useUnmergedTree = true)
+            .assertCountEquals(1)
+        compose.onAllNodesWithText("Connect").assertCountEquals(0)
+        compose.onNodeWithText("Open Bluetooth Settings").performClick()
+        compose.runOnIdle {
+            assertEquals(1, opens)
+            assertEquals(0, actions.requests)
+        }
+
+        // The phone could not open the settings: the page says so on the spot, and still asks for
+        // nothing on the user's behalf.
+        compose.runOnIdle { succeeds = false }
+        compose.onNodeWithText("Open Bluetooth Settings").performClick()
+        // The apostrophe is the typographic one of the resource.
+        compose.onNodeWithText("Couldn’t open the phone settings.").assertIsDisplayed()
+        compose.runOnIdle {
+            assertEquals(2, opens)
+            assertEquals(0, actions.requests)
+        }
+    }
+
+    /**
+     * Asserts where a waiting state shows its progress: only in the result card's icon slot, only on
+     * the badge of a camera body, or nowhere. The badge clears its subtree for the merged tree that
+     * accessibility reads, but the unmerged tree still lists its ring, so the rings are told apart by
+     * ancestry: the one below the badge's tag, and the rest in the slot.
+     */
+    private fun assertProgressCount(slot: Int, badge: Int) {
+        val indeterminate = SemanticsMatcher.expectValue(
+            SemanticsProperties.ProgressBarRangeInfo, ProgressBarRangeInfo.Indeterminate,
+        )
+        val onBadge = indeterminate and hasAnyAncestor(hasTestTag("camera_body_badge"))
+        compose.onAllNodesWithTag("camera_body_badge").assertCountEquals(badge)
+        compose.onAllNodesWithTag("device_status_progress").assertCountEquals(slot)
+        compose.onAllNodes(onBadge, useUnmergedTree = true).assertCountEquals(badge)
+        compose.onAllNodes(indeterminate and !onBadge, useUnmergedTree = true).assertCountEquals(slot)
     }
 
     /** Layout position and size, ignoring clipping by scroll containers. */

@@ -10,6 +10,7 @@ import com.sasch.cameragps.sharednew.database.devices.CameraDevice
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.flowOf
@@ -21,6 +22,8 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -52,7 +55,7 @@ class DeviceListViewModelTest {
                     ),
                 )
                 runCurrent()
-                val item = model.items.value.getValue("A")
+                val item = assertNotNull(model.items.value).getValue("A")
                 assertEquals(disabled, item.locationDisabledByCamera)
                 assertTrue(item.isTransmissionActive)
             }
@@ -100,12 +103,90 @@ class DeviceListViewModelTest {
             store.put("devices", model)
             backgroundScope.launch { model.items.collect() }
             runCurrent()
-            val items = model.items.value
+            val items = assertNotNull(model.items.value)
             assertEquals(now - 5_000, items.getValue("A").lastWriteAtMillis)
             assertEquals(80, items.getValue("A").freshBatteryPercent)
             assertEquals(null, items.getValue("B").freshBatteryPercent)
             assertEquals(null, items.getValue("C").lastWriteAtMillis)
             assertEquals(null, items.getValue("C").freshBatteryPercent)
+        } finally {
+            store.clear()
+            backgroundScope.cancel()
+            runCurrent()
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test
+    fun itemsIsNullUntilAllInputsEmitThenEmptyIsReady() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val store = ViewModelStore()
+        // Settings come from the database: the one input that can still be on its way.
+        val settings = MutableSharedFlow<List<CameraDevice>>()
+        try {
+            val source = object : DeviceListDataSource {
+                override val sessions = MutableStateFlow(emptyMap<String, CameraSession>())
+                override val transmissionActive = MutableStateFlow(true)
+                override val deviceSettings = settings
+            }
+            val model = DeviceListViewModel(source)
+            // Nobody is looking yet: no value, and not "no cameras" either.
+            assertEquals(null, model.items.value)
+            store.put("devices", model)
+            backgroundScope.launch { model.items.collect() }
+            runCurrent()
+            // Subscribed, settings not read yet: still no answer.
+            assertEquals(null, model.items.value)
+            settings.emit(emptyList())
+            runCurrent()
+            // Read, and there is no camera: a real answer, not "unknown".
+            assertEquals(emptyMap<String, DeviceListItem>(), model.items.value)
+        } finally {
+            store.clear()
+            backgroundScope.cancel()
+            runCurrent()
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test
+    fun listKeepsIdentityWhileWaitingForTransmissionState() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val store = ViewModelStore()
+        val settings = MutableSharedFlow<List<CameraDevice>>()
+        try {
+            val source = object : DeviceListDataSource {
+                override val sessions = MutableStateFlow(
+                    mapOf("A" to CameraSession("A", BleSessionPhase.Transmitting))
+                )
+                override val transmissionActive = MutableStateFlow(false)
+                override val deviceSettings = settings
+                override val liveStatuses = flowOf(mapOf("A" to status("A", lastWriteAt = 1_000)))
+            }
+            val model = DeviceListViewModel(source, nowMillis = { 60_000L })
+            store.put("devices", model)
+            backgroundScope.launch { model.items.collect() }
+            runCurrent()
+            // Nothing is derived yet, so there is no row that could call the camera idle.
+            assertEquals(null, model.items.value)
+            settings.emit(
+                listOf(
+                    CameraDevice(mac = "A", deviceName = "Kitchen", deviceNameIsCustom = true)
+                )
+            )
+            runCurrent()
+            val idle = assertNotNull(model.items.value).getValue("A")
+            assertEquals("Kitchen", idle.customName)
+            assertEquals(1_000, idle.lastWriteAtMillis)
+            assertFalse(idle.isTransmissionActive)
+            source.transmissionActive.value = true
+            runCurrent()
+            // Same row, read once: only the transmission flag moved with the gate.
+            val sending = assertNotNull(model.items.value).getValue("A")
+            assertEquals(setOf("A"), model.items.value?.keys)
+            assertEquals("Kitchen", sending.customName)
+            assertEquals(1_000, sending.lastWriteAtMillis)
+            assertTrue(sending.isTransmissionActive)
         } finally {
             store.clear()
             backgroundScope.cancel()

@@ -109,7 +109,15 @@ class DeviceListViewModel(
         .distinctUntilChanged(::sameDisplay)
 
 
-    val items: StateFlow<Map<String, DeviceListItem>> = combine(
+    /**
+     * Rows per device, keyed by identifier.
+     *
+     * `null` means no value has been derived yet: at least one input has not
+     * emitted, so nothing is known about any camera and the list must not draw
+     * a status for it. An empty map means the inputs were read and no device is
+     * known, which is a real answer.
+     */
+    val items: StateFlow<Map<String, DeviceListItem>?> = combine(
         dataSource.sessions,
         dataSource.transmissionActive,
         dataSource.deviceSettings,
@@ -134,5 +142,5 @@ class DeviceListViewModel(
                 batteryObtainedAtMillis = live[identifier]?.batteryObtainedAtMillis,
             )
         }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), initialValue = null)
 }

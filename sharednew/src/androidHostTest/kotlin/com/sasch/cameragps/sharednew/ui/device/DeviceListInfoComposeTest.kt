@@ -2,13 +2,17 @@ package com.sasch.cameragps.sharednew.ui.device
 
 import android.content.Context
 import android.provider.Settings
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertHasClickAction
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -18,21 +22,25 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
 import androidx.test.core.app.ApplicationProvider
+import cameragps.sharednew.generated.resources.Res
+import cameragps.sharednew.generated.resources.m2_info_rename
 import com.sasch.cameragps.sharednew.bluetooth.BleSessionPhase
 import com.sasch.cameragps.sharednew.bluetooth.BluetoothDeviceInfo
 import com.sasch.cameragps.sharednew.bluetooth.session.CameraSession
 import com.sasch.cameragps.sharednew.bluetooth.session.CameraSettingState
-import com.sasch.cameragps.sharednew.ui.components.glass.GlassBackground
 import com.sasch.cameragps.sharednew.bluetooth.status.TimeSyncOutcome
 import com.sasch.cameragps.sharednew.bluetooth.status.TimeSyncStatus
 import com.sasch.cameragps.sharednew.database.devices.CameraDevice
+import com.sasch.cameragps.sharednew.ui.components.glass.GlassBackground
 import com.sasch.cameragps.sharednew.ui.devicelist.DeviceListItem
 import com.sasch.cameragps.sharednew.ui.devicelist.SharedDeviceList
-import kotlin.time.Clock
 import com.sasch.cameragps.sharednew.ui.theme.CameraGpsTheme
 import java.time.LocalDateTime
 import java.time.ZoneId
+import kotlin.time.Clock
+import org.jetbrains.compose.resources.stringResource
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -41,13 +49,15 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
-import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertHasClickAction
 
 /**
  * Batch Q on the JVM (Robolectric + Compose): a device-list row opens its page from anywhere on the
  * card while its ⓘ opens the camera-info dialog without also opening the page; the dialog's name
- * row offers Connect / Cancel / Disconnect by connection state.
+ * row offers Connect / Cancel and disconnect / Disconnect by connection state. Cancelling a link
+ * also switches the camera off, which is why its label is not the plain Cancel of a dialog.
+ *
+ * A row's status line only appears once something was read about the camera (December 2026 review):
+ * before that the row keeps its name, its ⓘ and its tap and claims nothing.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "en-w390dp-h844dp-port-mdpi")
@@ -63,21 +73,76 @@ class DeviceListInfoComposeTest {
         isSaved = true,
     )
 
-    private fun showList(onOpenDetails: () -> Unit, onOpenInfo: () -> Unit) {
+    private fun showList(
+        onOpenDetails: () -> Unit,
+        onOpenInfo: () -> Unit,
+        items: Map<String, DeviceListItem> = emptyMap(),
+        statusReady: Boolean = true,
+        device: BluetoothDeviceInfo = camera,
+    ) {
         compose.setContent {
             CameraGpsTheme {
                 GlassBackground {
                     SharedDeviceList(
-                        devices = listOf(camera),
-                        items = emptyMap(),
+                        devices = listOf(device),
+                        items = items,
                         onConnect = {},
                         onOpenInfo = { onOpenInfo() },
                         onOpenDetails = { onOpenDetails() },
                         onOpenTroubleshooting = {},
+                        statusReady = statusReady,
                     )
                 }
             }
         }
+    }
+
+    private fun item(transmissionActive: Boolean) = DeviceListItem(
+        identifier = camera.identifier,
+        customName = null,
+        isAlwaysOnEnabled = false,
+        isTransmissionActive = transmissionActive,
+        isRemoteFeatureActive = false,
+        isShutterActive = false,
+    )
+
+    @Test
+    fun aRowWhoseStatusIsNotReadYetCarriesNoStatusLineButStillOpens() {
+        var details = 0
+        var info = 0
+        showList(onOpenDetails = { details++ }, onOpenInfo = { info++ }, statusReady = false)
+        compose.onNodeWithText("ILCE-7M4").assertExists()
+        // Nothing has been read about this camera yet, so the row claims neither idle nor sending.
+        compose.onAllNodesWithText("Location transfer inactive").assertCountEquals(0)
+        compose.onAllNodesWithText("Sending location", substring = true).assertCountEquals(0)
+        compose.onAllNodesWithText("Not connected").assertCountEquals(0)
+        compose.onNodeWithContentDescription("Camera info: ILCE-7M4").performClick()
+        compose.onNodeWithText("ILCE-7M4").performClick()
+        compose.waitForIdle()
+        assertEquals(1, info)
+        assertEquals(1, details)
+    }
+
+    @Test
+    fun aReadRowWithoutALinkSaysOnceThatNoLocationIsSent() {
+        showList(onOpenDetails = {}, onOpenInfo = {})
+        compose.onAllNodesWithText("Location transfer inactive").assertCountEquals(1)
+        compose.onAllNodesWithText("Not connected").assertCountEquals(0)
+    }
+
+    @Test
+    fun theRowStatusFollowsTheTransmissionFlagOnly() {
+        // The link flag on the item decides; the row never guesses from the device's own flag.
+        showList(onOpenDetails = {}, onOpenInfo = {}, device = camera.copy(isConnected = true), items = mapOf(camera.identifier to item(transmissionActive = false)))
+        compose.onAllNodesWithText("Location transfer inactive").assertCountEquals(1)
+        compose.onAllNodesWithText("Sending location", substring = true).assertCountEquals(0)
+    }
+
+    @Test
+    fun aRowThatSendsLocationWithoutAFreshWriteTimeSaysJustThat() {
+        showList(onOpenDetails = {}, onOpenInfo = {}, items = mapOf(camera.identifier to item(transmissionActive = true)))
+        compose.onAllNodesWithText("Sending location").assertCountEquals(1)
+        compose.onAllNodesWithText("Location transfer inactive").assertCountEquals(0)
     }
 
     @Test
@@ -109,6 +174,9 @@ class DeviceListInfoComposeTest {
     private var session by mutableStateOf<CameraSession?>(null)
     private var pending by mutableStateOf(PendingConnection.None)
 
+    /** The ✎ button's description, read in the composition: it is translated with the locale. */
+    private var renameLabel = ""
+
     private fun showDialog(
         onConnect: () -> Unit = {},
         onCancel: () -> Unit = {},
@@ -118,33 +186,55 @@ class DeviceListInfoComposeTest {
         onOpenBackgroundConditions: (() -> Unit)? = null,
         onKeepActiveChange: (Boolean) -> Unit = {},
         deviceRecord: CameraDevice? = null,
+        scale: Float = 1f,
     ) {
         compose.setContent {
-            CameraGpsTheme {
-                GlassBackground {
-                    DeviceInfoDialog(
-                        deviceName = deviceRecord?.takeIf { it.deviceNameIsCustom }?.deviceName ?: camera.name,
-                        bluetoothName = camera.name,
-                        deviceId = camera.identifier,
-                        deviceRecord = deviceRecord,
-                        session = session,
-                        pending = pending,
-                        onConnect = onConnect,
-                        onCancelConnecting = onCancel,
-                        onDisconnect = onDisconnect,
-                        keepActive = false,
-                        onKeepActiveChange = onKeepActiveChange,
-                        onClose = {},
-                        onRename = {},
-                        onRemove = {},
-                        timeSync = timeSync,
-                        nowMillis = nowMillis,
-                        onOpenBackgroundConditions = onOpenBackgroundConditions,
-                    )
+            val density = LocalDensity.current
+            renameLabel = stringResource(Res.string.m2_info_rename)
+            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = scale)) {
+                CameraGpsTheme {
+                    GlassBackground {
+                        DeviceInfoDialog(
+                            deviceName = deviceRecord?.takeIf { it.deviceNameIsCustom }?.deviceName ?: camera.name,
+                            bluetoothName = camera.name,
+                            deviceId = camera.identifier,
+                            deviceRecord = deviceRecord,
+                            session = session,
+                            pending = pending,
+                            onConnect = onConnect,
+                            onCancelConnecting = onCancel,
+                            onDisconnect = onDisconnect,
+                            keepActive = false,
+                            onKeepActiveChange = onKeepActiveChange,
+                            onClose = {},
+                            onRename = {},
+                            onRemove = {},
+                            timeSync = timeSync,
+                            nowMillis = nowMillis,
+                            onOpenBackgroundConditions = onOpenBackgroundConditions,
+                        )
+                    }
                 }
             }
         }
     }
+
+    /** How a text node was laid out: its line count, and where its last line ends. */
+    private fun textLayout(text: String): TextLayoutResult {
+        val results = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithText(text, useUnmergedTree = true)
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(results) }
+        return results.single()
+    }
+
+    /**
+     * Whether a text node shows its whole string: no line was cut for lack of room. In this Compose
+     * version [TextLayoutResult.hasVisualOverflow] also flags a line that used only part of the width
+     * it was allowed, so it cannot tell a cut line from an unused allowance.
+     */
+    private fun TextLayoutResult.showsWholeText(): Boolean =
+        !multiParagraph.didExceedMaxLines &&
+            getLineEnd(lineCount - 1, visibleEnd = true) >= layoutInput.text.trimEnd().length
 
     private fun phase(p: BleSessionPhase) = CameraSession(
         "AA:BB:CC:DD:EE:FF",
@@ -165,22 +255,86 @@ class DeviceListInfoComposeTest {
         compose.onAllNodesWithText("Disconnect").assertCountEquals(0)
 
         session = phase(BleSessionPhase.Connecting)
-        compose.onNodeWithText("Cancel").performClick()
+        // Cancelling the link also switches the camera off, so the chip says more than "Cancel".
+        compose.onNodeWithText("Cancel and disconnect").performClick()
         compose.onAllNodesWithText("Connect").assertCountEquals(0)
+        compose.onAllNodesWithText("Cancel").assertCountEquals(0)
 
         session = phase(BleSessionPhase.Transmitting)
         // Disconnect only asks for the confirmation route; it does not disconnect by itself.
         compose.onNodeWithText("Disconnect").performClick()
         compose.onAllNodesWithText("Cancel").assertCountEquals(0)
+        compose.onAllNodesWithText("Cancel and disconnect").assertCountEquals(0)
 
         // A disconnect in flight: no action at all.
         pending = PendingConnection.Disconnecting
         compose.waitForIdle()
-        listOf("Connect", "Cancel", "Disconnect").forEach { compose.onAllNodesWithText(it).assertCountEquals(0) }
+        listOf("Connect", "Cancel", "Cancel and disconnect", "Disconnect").forEach {
+            compose.onAllNodesWithText(it).assertCountEquals(0)
+        }
 
         assertEquals(1, connects)
         assertEquals(1, cancels)
         assertEquals(1, disconnects)
+    }
+
+    @Test
+    fun theLongerCancelLabelNeitherSqueezesTheNameNorIsCut() {
+        assertHeaderFits(cancelLabel = "Cancel and disconnect")
+    }
+
+    @Test
+    fun atDoubleTextSizeTheActionMovesUnderTheNameAndStaysReachable() {
+        assertHeaderFits(cancelLabel = "Cancel and disconnect", scale = 2f, underTheName = true)
+    }
+
+    @Test
+    @Config(qualifiers = "zh-rCN-w390dp-h844dp-port-mdpi")
+    fun chineseHeaderAtDoubleTextSizeKeepsNameRenameAndCancelReachable() {
+        assertHeaderFits(cancelLabel = "取消并断开", scale = 2f, underTheName = true)
+    }
+
+    /**
+     * The header keeps its name uncut and the ✎ beside it; the link control
+     * never overlaps either and its label is never cut. With [underTheName] it sits on its own row
+     * below the name (large text), where the full width is its own.
+     */
+    private fun assertHeaderFits(cancelLabel: String, scale: Float = 1f, underTheName: Boolean = false) {
+        var cancels = 0
+        session = phase(BleSessionPhase.Connecting)
+        showDialog(
+            onCancel = { cancels++ },
+            deviceRecord = CameraDevice(mac = camera.identifier, deviceName = "My camera", deviceNameIsCustom = true),
+            scale = scale,
+        )
+        val name = compose.onNodeWithText("My camera").fetchSemanticsNode().boundsInRoot
+        val rename = compose.onNodeWithContentDescription(renameLabel).fetchSemanticsNode().boundsInRoot
+        val cancel = compose.onNodeWithText(cancelLabel).fetchSemanticsNode().boundsInRoot
+        // The name keeps its whole words: the control never takes so much room that the name is cut.
+        assertTrue("the name is cut: $name", textLayout("My camera").showsWholeText())
+        assertTrue("rename $rename stays on the name row $name", kotlin.math.abs(rename.center.y - name.center.y) < 24f)
+        val sideBySide = cancel.left >= rename.right - 1f && kotlin.math.abs(cancel.center.y - name.center.y) < 24f
+        val below = cancel.top >= name.bottom - 1f
+        assertTrue("action $cancel neither covers the name $name nor the ✎ $rename", sideBySide || below)
+        if (underTheName) assertTrue("action $cancel must start under the name $name", below)
+        val layout = textLayout(cancelLabel)
+        assertTrue("$cancelLabel lines ${layout.lineCount}", layout.lineCount in 1..2)
+        assertTrue("$cancelLabel is cut", layout.showsWholeText())
+        compose.onNodeWithContentDescription(renameLabel).assertIsDisplayed().assertHasClickAction()
+        compose.onNodeWithText(cancelLabel).assertIsDisplayed().performClick()
+        compose.runOnIdle { assertEquals(1, cancels) }
+    }
+
+    @Test
+    @Config(qualifiers = "zh-rCN-w390dp-h844dp-port-mdpi")
+    fun chineseDialogNamesThePersistentCancelDifferentlyFromADialogCancel() {
+        var cancels = 0
+        session = phase(BleSessionPhase.Connecting)
+        showDialog(onCancel = { cancels++ })
+        compose.onNodeWithText("取消并断开").assertIsDisplayed().performClick()
+        // The plain Cancel keeps meaning "close this dialog only".
+        compose.onAllNodesWithText("取消").assertCountEquals(0)
+        compose.runOnIdle { assertEquals(1, cancels) }
     }
 
     @Test

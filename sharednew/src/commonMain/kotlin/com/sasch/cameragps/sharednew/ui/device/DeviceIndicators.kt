@@ -45,10 +45,10 @@ fun locationSignalTone(level: LocationSignalLevel): StatusTone = when (level) {
     LocationSignalLevel.Unknown -> StatusTone.Neutral
 }
 
-/** "Location writes" metric icon: the theme's primary (accent blue). */
+/** "Location writes" metric icon: the active tone; the theme resolves [StatusTone.Active] to a color. */
 val WrittenMetricTone: StatusTone = StatusTone.Active
 
-/** "Last write" metric icon: the secondary teal accent. */
+/** "Last write" metric icon: the secondary accent tone; the theme resolves [StatusTone.Accent]. */
 val LastWriteMetricTone: StatusTone = StatusTone.Accent
 
 /**

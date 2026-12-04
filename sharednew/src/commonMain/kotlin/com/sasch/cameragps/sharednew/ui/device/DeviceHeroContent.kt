@@ -16,9 +16,11 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -34,10 +36,13 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import cameragps.sharednew.generated.resources.Res
+import cameragps.sharednew.generated.resources.battery_optimization_open_app_settings
 import cameragps.sharednew.generated.resources.camera_body
-import cameragps.sharednew.generated.resources.cancel
 import cameragps.sharednew.generated.resources.device_connection_connect
 import cameragps.sharednew.generated.resources.device_hero_auth_failed
 import cameragps.sharednew.generated.resources.device_hero_bluetooth_off
@@ -82,6 +87,7 @@ import cameragps.sharednew.generated.resources.m2_gps_fixed_24px
 import cameragps.sharednew.generated.resources.m2_schedule_24px
 import cameragps.sharednew.generated.resources.m2_upload_24px
 import cameragps.sharednew.generated.resources.m2_warning_24px
+import cameragps.sharednew.generated.resources.open_bluetooth_settings
 import cameragps.sharednew.generated.resources.q_alert_location_write_failed
 import cameragps.sharednew.generated.resources.q_alert_open_guide
 import cameragps.sharednew.generated.resources.q_alert_signal_weak
@@ -91,9 +97,11 @@ import cameragps.sharednew.generated.resources.q_cell_location_signal
 import cameragps.sharednew.generated.resources.q_cell_location_writes
 import cameragps.sharednew.generated.resources.q_location_accuracy
 import cameragps.sharednew.generated.resources.remote_gps_disabled_by_camera
+import cameragps.sharednew.generated.resources.review_cancel_disconnect
 import com.sasch.cameragps.sharednew.bluetooth.BleFailureReason
 import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleButton
 import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleRole
+import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleSize
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassCard
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassProgressCircle
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassProgressSize
@@ -105,6 +113,7 @@ import com.sasch.cameragps.sharednew.ui.components.motion.motionReplacement
 import com.sasch.cameragps.sharednew.ui.components.motion.rememberCompositionSettled
 import com.sasch.cameragps.sharednew.ui.components.motion.rememberMotionFloat
 import com.sasch.cameragps.sharednew.ui.help.GuideTopic
+import com.sasch.cameragps.sharednew.ui.theme.AlphaDimens
 import com.sasch.cameragps.sharednew.ui.theme.AlphaShapes
 import com.sasch.cameragps.sharednew.ui.theme.AlphaTheme
 import com.sasch.cameragps.sharednew.ui.theme.AlphaType
@@ -115,6 +124,7 @@ import com.sasch.cameragps.sharednew.ui.theme.cameraBodyGlow
 import kotlin.math.roundToInt
 import kotlin.reflect.KClass
 import org.jetbrains.compose.resources.painterResource
+import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
 
 private data class DeviceStatusCategory(
@@ -159,13 +169,27 @@ internal fun DeviceResultCard(
         }
     }
     val actionAppeared = rememberRecoveryAppeared(action)
-    GlassCard(Modifier.fillMaxWidth().testTag("device_status_card"), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)) {
+    // Dense by design (v4): the status card is the only full-width card with a tighter padding.
+    GlassCard(
+        Modifier.fillMaxWidth().testTag("device_status_card"),
+        contentPadding = PaddingValues(
+            horizontal = AlphaDimens.deviceStatusPaddingHorizontal,
+            vertical = AlphaDimens.deviceStatusPaddingVertical,
+        ),
+    ) {
         BoxWithConstraints(Modifier.fillMaxWidth()) {
-            // The result text keeps at least 150 dp beside the 48 dp icon slot; narrow windows and
-            // large text move the action under the text instead of squeezing it.
-            val actionBesideText = action != null && maxWidth >= 320.dp && LocalDensity.current.fontScale <= 1.25f
+            val fontScale = LocalDensity.current.fontScale
+            // The action only ever uses the room the result line does not need: what is left after
+            // the icon slot, the gaps and the line's own minimum. A narrow window, large text, or a
+            // label that needs more than two lines in that room moves it under the result line
+            // instead of squeezing the line into broken words.
+            val actionRoom = (maxWidth - ResultIconSlot - ResultTextGap * 2 - ResultTextMinWidth * fontScale)
+                .coerceAtLeast(0.dp)
+            val besideLabel = action?.let { stringResource(recoveryLabel(it)) }
+            val actionBesideText = action != null && maxWidth >= 320.dp && fontScale <= 1.25f &&
+                besideLabel != null && actionFitsBesideText(besideLabel, actionRoom)
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                DeviceResultRow(model, action, actionBesideText, onRecovery, actionAppeared)
+                DeviceResultRow(model, action, actionBesideText, actionRoom, onRecovery, actionAppeared)
                 if (action != null && !actionBesideText && onRecovery != null) {
                     RecoveryButton(action, onRecovery, actionAppeared, Modifier.align(Alignment.End))
                 }
@@ -174,47 +198,64 @@ internal fun DeviceResultCard(
     }
 }
 
+/** The slot of the state icon at the start of the result row. */
+private val ResultIconSlot = 48.dp
+
+/**
+ * Room the result line keeps beside the action: about fourteen Latin characters or seven CJK
+ * glyphs per line, so a heading may wrap but is never squeezed into broken words.
+ */
+private val ResultTextMinWidth = 128.dp
+
+/** Gap between the icon slot, the result line and the action. */
+private val ResultTextGap = 10.dp
+
+/**
+ * Whether a recovery label laid out in [room] (capsule included) needs no more than its two lines.
+ * Measured with the label's real type, so a long word or a larger font moves the action under the
+ * result line rather than clipping it.
+ */
+@Composable
+private fun actionFitsBesideText(label: String, room: Dp): Boolean {
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    return remember(label, room, density) {
+        val textWidth = with(density) {
+            (room - CapsuleSize.Regular.horizontalPadding * 2).coerceAtLeast(0.dp).roundToPx()
+        }
+        !measurer.measure(
+            label,
+            style = AlphaType.Label,
+            maxLines = 2,
+            constraints = Constraints(maxWidth = textWidth),
+        ).hasVisualOverflow
+    }
+}
+
 @Composable
 private fun DeviceResultRow(
     model: DevicePagePresentation,
     action: DeviceRecoveryAction?,
     actionBesideText: Boolean,
+    actionRoom: Dp,
     onRecovery: ((DeviceRecoveryAction) -> Unit)?,
     actionAppeared: Boolean,
 ) {
     val colors = AlphaTheme.colors
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        val icon = when (model.state) {
-            DevicePageState.LocationPaused, DevicePageState.LocationWriteFailure ->
-                Res.drawable.m2_warning_24px to colors.warningIcon
-            DevicePageState.LinkFailure -> Res.drawable.m2_error_24px to colors.danger
-            DevicePageState.Disconnected, DevicePageState.Unpaired, DevicePageState.Pairing ->
-                Res.drawable.m2_bluetooth_disabled_24px to colors.textSecondary
-            else -> null
-        }
-        Box(
-            Modifier.size(48.dp).motionReplacement(icon?.first ?: model.connected),
-            contentAlignment = Alignment.Center,
-        ) {
-            if (icon == null) {
-                BluetoothSignalRing(model.connected, model.signal, stale = model.signalStale)
-            } else {
-                Image(
-                    painterResource(icon.first),
-                    contentDescription = null,
-                    modifier = Modifier.size(26.dp),
-                    colorFilter = ColorFilter.tint(icon.second),
-                )
-            }
-        }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(ResultTextGap)) {
+        DeviceResultIcon(model)
         // One result line sits level with the 48 dp icon slot instead of leaving the space under it empty.
         Box(Modifier.weight(1f).heightIn(min = 48.dp), contentAlignment = Alignment.CenterStart) {
-            Column(
-                Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
+            // Only the result title is a live region. The captions below it (receipt and write
+            // ages, time sync) change on a clock and must not each become an announcement.
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 val result = deviceResultText(model)
-                Text(result, Modifier.motionReplacement(result), color = colors.textPrimary, style = AlphaType.Heading)
+                Text(
+                    result,
+                    Modifier.motionReplacement(result).semantics { liveRegion = LiveRegionMode.Polite },
+                    color = colors.textPrimary,
+                    style = AlphaType.Heading,
+                )
                 // The connected title is only "Bluetooth connected" (v0.15.0): the write receipt is the
                 // first caption under it, so a long receipt can never wrap the heading. Relative age
                 // changes while the receipt still describes the same write, so the key is its kind.
@@ -297,7 +338,52 @@ private fun DeviceResultRow(
             }
         }
         if (actionBesideText && action != null && onRecovery != null) {
-            RecoveryButton(action, onRecovery, actionAppeared, Modifier.align(Alignment.CenterVertically))
+            RecoveryButton(
+                action, onRecovery, actionAppeared,
+                Modifier.widthIn(max = actionRoom).align(Alignment.CenterVertically),
+            )
+        }
+    }
+}
+
+/**
+ * The 48 dp icon slot of the result card: a state icon, the Bluetooth signal ring, or (while the
+ * camera is connecting, pairing or disconnecting and no camera body shows a badge) the single
+ * progress ring of the page.
+ */
+@Composable
+private fun DeviceResultIcon(model: DevicePagePresentation) {
+    val colors = AlphaTheme.colors
+    val icon = when (model.state) {
+        DevicePageState.LocationPaused, DevicePageState.LocationWriteFailure ->
+            Res.drawable.m2_warning_24px to colors.warningIcon
+        DevicePageState.LinkFailure -> Res.drawable.m2_error_24px to colors.danger
+        DevicePageState.Disconnected, DevicePageState.Unpaired, DevicePageState.Pairing ->
+            Res.drawable.m2_bluetooth_disabled_24px to colors.textSecondary
+        else -> null
+    }
+    Box(
+        Modifier.size(ResultIconSlot).motionReplacement(icon?.first ?: model.connected),
+        contentAlignment = Alignment.Center,
+    ) {
+        val waiting = model.state == DevicePageState.Connecting ||
+            model.state == DevicePageState.Disconnecting || model.state == DevicePageState.Pairing
+        // Read inside this slot, so only the slot recomposes when a camera body comes or goes.
+        // Without a body (compact page, no room for the body, body under 32 dp) this slot carries
+        // the progress; with one the body's badge keeps it and this slot keeps its icon.
+        val bodyShowsProgress = waiting && LocalDeviceReflow.current?.hasCameraBody == true
+        when {
+            waiting && !bodyShowsProgress -> GlassProgressCircle(
+                modifier = Modifier.testTag("device_status_progress"),
+                size = GlassProgressSize.Medium,
+            )
+            icon == null -> BluetoothSignalRing(model.connected, model.signal, stale = model.signalStale)
+            else -> Image(
+                painterResource(icon.first),
+                contentDescription = null,
+                modifier = Modifier.size(26.dp),
+                colorFilter = ColorFilter.tint(icon.second),
+            )
         }
     }
 }
@@ -405,12 +491,16 @@ private fun IndicatorStripContent(
     GlassSurface(
         Modifier.fillMaxWidth().testTag("device_indicator_strip"),
         level = GlassLevel.Card,
-        contentPadding = PaddingValues(10.dp),
+        contentPadding = PaddingValues(AlphaDimens.deviceMetricPadding),
     ) {
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val largeText = LocalDensity.current.fontScale > 1.25f
             // Two cells plus a recovery button need more room than the cells alone.
-            val wide = maxWidth >= if (action != null && items.size >= 2) 340.dp else 304.dp
+            val wide = maxWidth >= if (action != null && items.size >= 2) {
+                AlphaDimens.deviceMetricsInlineWithActionMinWidth
+            } else {
+                AlphaDimens.deviceMetricsInlineMinWidth
+            }
             // The column spans the strip so an action below the cells can sit at the trailing edge.
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (action != null && !largeText && wide && items.isNotEmpty()) {
@@ -438,6 +528,15 @@ private fun rememberRecoveryAppeared(action: DeviceRecoveryAction?): Boolean {
     return appeared
 }
 
+private fun recoveryLabel(action: DeviceRecoveryAction): StringResource = when (action) {
+    DeviceRecoveryAction.Connect -> Res.string.device_connection_connect
+    // Cancelling a pending connection also disables the camera: the label says so.
+    DeviceRecoveryAction.Cancel -> Res.string.review_cancel_disconnect
+    DeviceRecoveryAction.OpenBluetoothSettings -> Res.string.open_bluetooth_settings
+    DeviceRecoveryAction.OpenAppSettings -> Res.string.battery_optimization_open_app_settings
+    is DeviceRecoveryAction.Troubleshoot -> Res.string.q_alert_open_guide
+}
+
 @Composable
 private fun RecoveryButton(
     action: DeviceRecoveryAction,
@@ -445,11 +544,7 @@ private fun RecoveryButton(
     appeared: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    val label = when (action) {
-        DeviceRecoveryAction.Connect -> Res.string.device_connection_connect
-        DeviceRecoveryAction.Cancel -> Res.string.cancel
-        is DeviceRecoveryAction.Troubleshoot -> Res.string.q_alert_open_guide
-    }
+    val label = recoveryLabel(action)
     key(label) {
         MotionEnter(appeared, modifier.deviceReflow(action).testTag("device_recovery_slot")) {
             CapsuleButton(
@@ -477,6 +572,11 @@ internal fun CameraBody(state: DevicePageState) {
         val width = minOf(maxWidth, maxHeight * ratio)
         val height = width / ratio
         if (width < 32.dp || height < 32.dp) return@BoxWithConstraints
+        val reflow = LocalDeviceReflow.current
+        // Registered for every state, not only while a badge shows: a state change must never pass
+        // through a frame in which both the badge and the result card claim the progress. Only a
+        // body that passed the size check above gets here, so this is the drawable-size fact.
+        if (reflow != null) reflow.RegisterCameraBody()
         Box(Modifier.size(width, height).deviceReflow()) {
             val opacity = rememberMotionFloat(if (dimmed) MotionTokens.MutedImageAlpha else 1f, Pace.Short, "bodyAlpha")
             if (colors.isDark) {
@@ -504,38 +604,54 @@ internal fun CameraBody(state: DevicePageState) {
                 else -> null
             }
             if (badge != null) {
-                Box(Modifier.align(Alignment.BottomEnd).offset(7.dp, 4.dp).size(28.dp).clearAndSetSemantics {}) {
-                    val badgeMotion = Modifier.motionReplacement(badge)
-                    MotionEnter(settled, Modifier.matchParentSize()) {
-                        GlassSurface(
-                            modifier = Modifier.size(28.dp),
-                            level = GlassLevel.Float,
-                            shape = AlphaShapes.capsule,
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            if (badge == CameraBadge.Waiting) {
-                                GlassProgressCircle(size = GlassProgressSize.Small, modifier = badgeMotion)
-                            }
-                        }
-                    }
-                    // The paused and failed glyphs stay readable even during the shell's entrance.
-                    Box(
-                        Modifier.matchParentSize().then(badgeMotion),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        when (badge) {
-                            CameraBadge.Paused -> Canvas(Modifier.size(14.dp)) {
-                                for (x in listOf(0.34f, 0.66f)) {
-                                    val offset = size.width * x
-                                    drawLine(colors.warningIcon, Offset(offset, size.height * 0.19f),
-                                        Offset(offset, size.height * 0.81f), 2.dp.toPx(), StrokeCap.Round)
+                // The tag sits on the outer box: the inner one clears its own semantics (and what
+                // accessibility merges from below) for the waiting state, and that would drop a tag
+                // set on it. The tag therefore stands for "the body badge is present".
+                Box(
+                    Modifier.align(Alignment.BottomEnd).offset(7.dp, 4.dp).size(28.dp)
+                        .testTag("camera_body_badge"),
+                ) {
+                    Box(Modifier.matchParentSize().clearAndSetSemantics {}) {
+                        val badgeMotion = Modifier.motionReplacement(badge)
+                        MotionEnter(settled, Modifier.matchParentSize()) {
+                            GlassSurface(
+                                modifier = Modifier.size(28.dp),
+                                level = GlassLevel.Float,
+                                shape = AlphaShapes.capsule,
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                // From the frame the body is registered the result card leaves the
+                                // progress to this badge. Until then the card shows it and the badge
+                                // stays empty, so the two never show a progress at the same time.
+                                val cardLeavesProgress = reflow == null || reflow.hasCameraBody
+                                if (badge == CameraBadge.Waiting && cardLeavesProgress) {
+                                    GlassProgressCircle(size = GlassProgressSize.Small, modifier = badgeMotion)
                                 }
                             }
-                            CameraBadge.Failed -> Image(
-                                painterResource(Res.drawable.m2_error_24px), null, Modifier.size(16.dp),
-                                colorFilter = ColorFilter.tint(colors.danger),
-                            )
-                            CameraBadge.Waiting -> Unit
+                        }
+                        // The paused and failed glyphs stay readable even during the shell's entrance.
+                        // A waiting badge is progress only: an empty glyph layer would still run the
+                        // replacement animation each time the badge changes.
+                        if (badge != CameraBadge.Waiting) {
+                            Box(
+                                Modifier.matchParentSize().then(badgeMotion),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (badge == CameraBadge.Paused) {
+                                    Canvas(Modifier.size(14.dp)) {
+                                        for (x in listOf(0.34f, 0.66f)) {
+                                            val offset = size.width * x
+                                            drawLine(colors.warningIcon, Offset(offset, size.height * 0.19f),
+                                                Offset(offset, size.height * 0.81f), 2.dp.toPx(), StrokeCap.Round)
+                                        }
+                                    }
+                                } else {
+                                    Image(
+                                        painterResource(Res.drawable.m2_error_24px), null, Modifier.size(16.dp),
+                                        colorFilter = ColorFilter.tint(colors.danger),
+                                    )
+                                }
+                            }
                         }
                     }
                 }

@@ -175,7 +175,12 @@ internal enum class DevicePageState {
 
 internal sealed interface DeviceRecoveryAction {
     data object Connect : DeviceRecoveryAction
+    /** Cancels the pending connection, which also disables the camera (no retry by itself). */
     data object Cancel : DeviceRecoveryAction
+    /** Opens the system Bluetooth settings; offered only when the host can do it. */
+    data object OpenBluetoothSettings : DeviceRecoveryAction
+    /** Opens this app's page in the system settings; offered only when the host can do it. */
+    data object OpenAppSettings : DeviceRecoveryAction
     data class Troubleshoot(val topic: GuideTopic) : DeviceRecoveryAction
 }
 
@@ -206,7 +211,9 @@ internal data class DevicePagePresentation(
 ) {
     val photoRole: CapsuleRole
         get() = when (recovery) {
-            DeviceRecoveryAction.Connect, is DeviceRecoveryAction.Troubleshoot -> CapsuleRole.Tonal
+            // While a recovery owns the primary role, the photo entry steps back to Tonal.
+            DeviceRecoveryAction.Connect, DeviceRecoveryAction.OpenBluetoothSettings,
+            DeviceRecoveryAction.OpenAppSettings, is DeviceRecoveryAction.Troubleshoot -> CapsuleRole.Tonal
             else -> CapsuleRole.Primary
         }
 }
@@ -221,6 +228,10 @@ internal fun devicePagePresentation(
     remoteRecovery: Boolean = false,
     canOpenGuide: Boolean = true,
     requestFailure: BleFailureReason? = null,
+    /** The host can open the system Bluetooth settings (see [DeviceRecoveryAction.OpenBluetoothSettings]). */
+    canOpenBluetoothSettings: Boolean = false,
+    /** The host can open this app's system settings page (see [DeviceRecoveryAction.OpenAppSettings]). */
+    canOpenAppSettings: Boolean = false,
 ): DevicePagePresentation {
     val connection = connectionHeadline(deviceConnectionStatus(session), pending)
     val connected = connection == ConnectionHeadline.Connected
@@ -280,6 +291,12 @@ internal fun devicePagePresentation(
     val recovery = when {
         guide != null && canOpenGuide -> DeviceRecoveryAction.Troubleshoot(guide)
         state == DevicePageState.Connecting -> DeviceRecoveryAction.Cancel
+        // Bluetooth off or a missing permission is fixed in the phone's settings, so that is the
+        // primary action when the host can take the user there; without it Connect stays.
+        state == DevicePageState.LinkFailure && linkFailure == BleFailureReason.BluetoothOff &&
+            canOpenBluetoothSettings -> DeviceRecoveryAction.OpenBluetoothSettings
+        state == DevicePageState.LinkFailure && linkFailure == BleFailureReason.PermissionMissing &&
+            canOpenAppSettings -> DeviceRecoveryAction.OpenAppSettings
         state == DevicePageState.Disconnected || state == DevicePageState.Unpaired ||
             state == DevicePageState.LinkFailure -> DeviceRecoveryAction.Connect
         else -> null
