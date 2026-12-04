@@ -27,8 +27,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -82,10 +80,7 @@ import com.saschl.cameragps.ui.pairing.PairingRequestSource
 import com.saschl.cameragps.ui.pairing.readBondState
 import com.saschl.cameragps.ui.pairing.startDevicePresenceObservation
 import com.sasch.cameragps.sharednew.ui.help.GuideTopic
-import kotlinx.coroutines.async
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.selects.select
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 import timber.log.Timber
@@ -520,8 +515,16 @@ fun CameraDeviceManager(
                                 titleHost?.pending?.value?.let { it.key == key && it.returning } == true
                             titleHost?.captureTitle(key)
                             val captured = titleHost?.pending?.value?.key == key
+                            if (captured) {
+                                // Entering plays the standard page slide, like Settings. The
+                                // capture only primes the return leg: drop the forward request
+                                // so no flight races the slide. On real devices the page's heavy
+                                // first frame regularly missed the handoff window anyway, which
+                                // showed the entry with no animation at all.
+                                titleHost?.cancel()
+                            }
                             openedTitle = if (captured) OpenedDeviceTitle(key, name) else null
-                            snapDeviceOpenFor = key.takeIf { captured || reversing }
+                            snapDeviceOpenFor = key.takeIf { reversing }
                             Timber.i("Device title capture key=$key captured=$captured reversing=$reversing")
                         }
                     },
@@ -577,28 +580,6 @@ fun CameraDeviceManager(
                 val key = titleKey(page)
                 val opened = openedTitle?.takeIf { it.key == key && photoTransferAddress == null }
                 val snap = photoTransferAddress == null && snapDeviceOpenFor == key
-                if (opened != null && titleHost != null) {
-                    // Diagnosis for the "list → page with no flight" report. The page is
-                    // committed instantly either way; this only records whether the captured
-                    // handoff took off, and how long the destination's first layout took.
-                    val pendingState = titleHost.pending
-                    val activeState = titleHost.active
-                    LaunchedEffect(opened.key, opened.name) {
-                        val enteredAt = withFrameNanos { it }
-                        val first = select {
-                            async { snapshotFlow { activeState.value?.key }.first { it == opened.key } }
-                                .onAwait { "flightStarted" }
-                            async { snapshotFlow { pendingState.value?.key }.first { it != opened.key } }
-                                .onAwait { "handoffLost" }
-                        }
-                        val atMs = withFrameNanos { (it - enteredAt) / 1_000_000 }
-                        val flying = activeState.value?.key == opened.key
-                        Timber.i(
-                            "Device title handoff key=${opened.key} " +
-                                if (flying) "flightStarted at ${atMs}ms" else "lost with no flight at ${atMs}ms",
-                        )
-                    }
-                }
                 HostedPageEnter(settled && !snap, shiftFromEnd = true, shiftY = 0.dp) {
                     EnhancedLocationPermissionBox {
                         CompositionLocalProvider(LocalDeviceDetailTitleSceneKey provides { title ->

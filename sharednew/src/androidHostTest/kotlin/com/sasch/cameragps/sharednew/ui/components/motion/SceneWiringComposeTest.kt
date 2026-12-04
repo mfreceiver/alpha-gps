@@ -241,6 +241,9 @@ class SceneWiringComposeTest {
         compose.onAllNodesWithText("Camera information").assertCountEquals(1)
     }
 
+    // Host mechanics for the card-row → top-bar edge, including the return flight.
+    // Production enters the device page with the standard slide (CameraDeviceManager
+    // primes the return leg only); these tests keep covering the flight itself.
     @Composable
     private fun CameraPages() {
         if (detail) {
