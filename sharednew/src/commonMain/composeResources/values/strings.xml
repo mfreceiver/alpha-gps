@@ -330,6 +330,7 @@
     <string name="whats_new_0150_startup">Release notes now appear on the first screen after a cold start.</string>
     <string name="whats_new_0150_info">“Keep active” in the camera info keeps only its switch and help button.</string>
     <string name="whats_new_0150_viewer">Photo preview: the title bar now carries a format tag after the file name, shooting data sit in a slim bar beneath it with the details button at its end, and Download is centred in one row under the photo. Nothing moves when the photo loads.</string>
+    <string name="whats_new_0152_handoff">Camera pages open with their title flight again: the transition now survives a heavier first frame instead of cutting straight in.</string>
     <string name="whats_new_0151_cancel">On the camera page, Cancel now stops only this connection attempt: opening the page again resumes the usual automatic connection, and Disconnect still asks first.</string>
     <string name="whats_new_0151_password">The camera Wi-Fi password in manual join is hidden by default; you can reveal or copy it, and it hides again when you leave the page or switch away from the app.</string>
     <string name="whats_new_0151_back">During Wi-Fi setup, Back now cancels the current attempt just like Cancel. Automatic connection is available again on your next visit.</string>
