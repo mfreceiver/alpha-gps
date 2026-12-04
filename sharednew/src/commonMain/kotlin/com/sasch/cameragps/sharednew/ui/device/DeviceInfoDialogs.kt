@@ -46,6 +46,7 @@ import cameragps.sharednew.generated.resources.a1_setting_off
 import cameragps.sharednew.generated.resources.a1_setting_unknown
 import cameragps.sharednew.generated.resources.a1_setting_unsupported
 import cameragps.sharednew.generated.resources.bg_conditions_title
+import cameragps.sharednew.generated.resources.cancel
 import cameragps.sharednew.generated.resources.cancel_button
 import cameragps.sharednew.generated.resources.check_circle_24px
 import cameragps.sharednew.generated.resources.delete_24px
@@ -87,7 +88,6 @@ import cameragps.sharednew.generated.resources.remove
 import cameragps.sharednew.generated.resources.rename_camera_hint
 import cameragps.sharednew.generated.resources.rename_camera_label
 import cameragps.sharednew.generated.resources.rename_camera_save
-import cameragps.sharednew.generated.resources.review_cancel_disconnect
 import com.sasch.cameragps.sharednew.bluetooth.BleSessionPhase
 import com.sasch.cameragps.sharednew.bluetooth.session.CameraSession
 import com.sasch.cameragps.sharednew.bluetooth.session.CameraSettingState
@@ -303,10 +303,9 @@ internal fun DeviceInfoDialog(
                     role = CapsuleRole.DangerOutlined,
                     onClick = onDisconnect,
                 )
-                // Cancelling a pending connection also disables the camera: the label says so, unlike
-                // the Cancel of a dialog that only closes the dialog.
+                // "Cancel" ends only this page visit's wait; it is not the dialog-close Cancel.
                 ConnectionAction.CancelConnecting -> InfoLinkControl(
-                    label = stringResource(Res.string.review_cancel_disconnect),
+                    label = stringResource(Res.string.cancel),
                     role = CapsuleRole.Secondary,
                     onClick = onCancelConnecting,
                 )
@@ -321,8 +320,8 @@ internal fun DeviceInfoDialog(
             // Name with ✎ right beside it, the link control next to it. A long name is cut with an
             // ellipsis. The control may wrap onto two lines, but it never takes the width the name
             // and its rename button need: beside the name it only goes where its label really fits
-            // in two lines next to the name's share; otherwise (large text, or a long label such as
-            // "Cancel and disconnect" on a narrow dialog) it moves under the name row with the full
+            // in two lines next to the name's share; otherwise (large text, or a label such as
+            // "Open app settings" on a narrow dialog) it moves under the name row with the full
             // width. The type never shrinks.
             val largeText = LocalDensity.current.fontScale > 1.25f
             BoxWithConstraints(Modifier.fillMaxWidth()) {

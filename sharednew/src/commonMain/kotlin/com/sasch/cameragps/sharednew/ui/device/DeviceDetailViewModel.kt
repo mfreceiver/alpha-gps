@@ -83,16 +83,45 @@ class DeviceDetailViewModel(
 
     private var loadJob: Job? = null
 
+    private var visitId: String? = null
+    private var visitAddress: String? = null
+
+    /** Android route owners keep the same token across config changes. */
+    fun beginVisit(address: String, associationId: Int, id: String) {
+        val normalized = address.uppercase()
+        if (visitId == id && visitAddress == normalized) return
+        visitAddress?.let { previous -> visitId?.let { endVisit(previous, it) } }
+        visitId = id
+        visitAddress = normalized
+        serviceActions.beginDeviceVisit(normalized, associationId, id)
+        serviceActions.resumeConnection(normalized, associationId)
+    }
+
+    fun endVisit(address: String, id: String) {
+        val normalized = address.uppercase()
+        if (visitId == id && visitAddress == normalized) {
+            visitId = null
+            visitAddress = null
+        }
+        serviceActions.endDeviceVisit(normalized, id)
+    }
+
     /**
      * [onReEnabled] (iOS only) fires when a disabled device was switched back on; Android reads the
      * flags as they are, so a manual disconnect survives re-opening the screen.
      */
     fun load(address: String, deviceName: String? = null, onReEnabled: (() -> Unit)? = null) {
+        val normalized = address.uppercase()
         loadJob?.cancel()
         loadJob = viewModelScope.launch {
             if (stateStore.load(address, deviceName, reEnableDisabled = onReEnabled != null)) onReEnabled?.invoke()
-            dataSource.observeDeviceEnabled(address.uppercase()).collect(stateStore::publishDeviceEnabled)
+            dataSource.observeDeviceEnabled(normalized).collect(stateStore::publishDeviceEnabled)
         }
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        visitAddress?.let { address -> visitId?.let { endVisit(address, it) } }
     }
 
     @OptIn(ExperimentalUuidApi::class)
@@ -165,16 +194,24 @@ class DeviceDetailViewModel(
     }
 
     /**
-     * The explicit Cancel button persists a disconnect. Leaving the photo entry only abandons
-     * that page's wait, and never invokes this action.
+     * Aborts only the current attempt. It never persists a disconnect: the device stays enabled,
+     * presence observation stays as it is, and the next page visit may auto-connect again. A commit
+     * that already reached Room keeps its enabled switch (Cancel never rolls it back); a delivery
+     * that only reaches the service later dies in the generation check.
      */
     fun cancelConnecting(device: String, associationId: Int? = null) {
         if (manual?.action == DeviceConnectionAction.Disconnect) return
         abandonPhotoTransfer()
         val previous = manual
         manual = null
+        _connection.value = DeviceConnectionUiState()
+        // Cancel only the page's pending hand-off; the service-side attempt is aborted by the
+        // visit-scoped cancelAttempt below.
         previous?.job?.cancel()
-        disconnect(device, associationId)
+        val id = visitId?.takeIf { visitAddress == device.uppercase() } ?: return
+        viewModelScope.launch {
+            serviceActions.cancelAttempt(device.uppercase(), associationId, id)
+        }
     }
 
     private val _photoTransfer = MutableStateFlow(PhotoTransferEntry.Idle)

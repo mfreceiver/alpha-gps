@@ -70,14 +70,13 @@ class CameraLiveStatusHubTest {
     }
 
     @Test
-    fun newSessionResetsCountersSignalAndTimeSyncButKeepsTimestampsAndBattery() = runTest {
+    fun newSessionResetsCountersSignalAndTimeSyncButKeepsTimestamps() = runTest {
         val f = Fixture(backgroundScope)
         f.hub.onSessionStarted("A")
         f.hub.onGpsQueued("A")
         f.hub.onGpsWriteResult("A", true)
         f.hub.onRssi("A", -55)
         f.hub.onTimeSync("A", TimeSyncOutcome.Applied)
-        f.hub.onBattery("A", 64)
         runCurrent()
         assertEquals(SignalLevel.Excellent, f.hub.statusOf("A")!!.signalLevel)
 
@@ -91,7 +90,6 @@ class CameraLiveStatusHubTest {
         assertNull(s.rssiDbm)
         assertEquals(SignalLevel.Unknown, s.signalLevel)
         assertEquals(TimeSyncOutcome.NotRun, s.timeSync.outcome)
-        assertEquals(64, s.battery?.percent)
     }
 
     @Test
@@ -110,15 +108,6 @@ class CameraLiveStatusHubTest {
         f.hub.onSessionEnded("A")
         runCurrent()
         assertEquals(TimeSyncOutcome.Unconfirmed, f.hub.statusOf("A")!!.timeSync.outcome)
-    }
-
-    @Test
-    fun batteryKeepsObtainedAtAndCameraId() = runTest {
-        val f = Fixture(backgroundScope)
-        f.now = 42_000
-        f.hub.onBattery("aa:bb", 150) // out-of-range input is clamped, never stored as >100
-        runCurrent()
-        assertEquals(CameraBattery(100, 42_000, "AA:BB"), f.hub.statusOf("AA:BB")!!.battery)
     }
 
     @Test

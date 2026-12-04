@@ -1,10 +1,16 @@
 package com.sasch.cameragps.sharednew.ui.remote
 
 import android.content.ClipDescription
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -12,6 +18,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
@@ -22,10 +29,20 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.test.requestFocus
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextRange
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.sasch.cameragps.sharednew.remote.wifi.CameraWifiCredentials
 import com.sasch.cameragps.sharednew.remote.wifi.WifiRemoteFailure
 import com.sasch.cameragps.sharednew.remote.wifi.WifiRemotePhase
@@ -33,6 +50,7 @@ import com.sasch.cameragps.sharednew.remote.wifi.WifiRemoteState
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassBackground
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassSnackbarHost
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassSnackbarHostState
+import com.sasch.cameragps.sharednew.ui.components.glass.LocalGlassNavigationTarget
 import com.sasch.cameragps.sharednew.ui.theme.CameraGpsTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -56,39 +74,92 @@ class WifiConnectFallbackContentComposeTest {
     private var manualConnects = 0
     private var settingsOpened = 0
     private var continued = 0
+    private var navigationTarget by mutableStateOf(true)
+    private var keyboardInput by mutableStateOf(false)
+    private var pageMounted by mutableStateOf(true)
 
     /** The page's one message queue; the page, not the manual join card, renders it. */
     private val messages = GlassSnackbarHostState()
 
-    private fun show(supportsAutomaticConnection: Boolean = true, supportsAddressDiscovery: Boolean = false) {
-        compose.setContent {
+    /** A real lifecycle, so ON_PAUSE/ON_STOP can arrive without the activity leaving the test. */
+    private val lifecycleOwner = object : LifecycleOwner {
+        val registry = LifecycleRegistry(this)
+        override val lifecycle: Lifecycle get() = registry
+    }.apply { registry.currentState = Lifecycle.State.RESUMED }
+
+    @Composable
+    private fun Wrapped(supportsAutomaticConnection: Boolean, supportsAddressDiscovery: Boolean) {
+        CompositionLocalProvider(
+            LocalLifecycleOwner provides lifecycleOwner,
+            LocalGlassNavigationTarget provides navigationTarget,
+        ) {
             CameraGpsTheme {
-                GlassBackground {
-                    WifiConnectFallbackContent(
-                        state = state,
-                        supportsAutomaticConnection = supportsAutomaticConnection,
-                        supportsManualSetup = false,
-                        supportsAddressDiscovery = supportsAddressDiscovery,
-                        host = host,
-                        onHostChange = { host = it },
-                        manual = manual,
-                        onToggleManual = { manual = !manual },
-                        onAutoConnect = {},
-                        onManualConnect = { manualConnects++ },
-                        onWifiSettings = {},
-                        onContinueManualJoin = { continued++ },
-                        onDisconnect = {},
-                        networkPermissionMessage = "Nearby devices permission is needed.",
-                        onCopied = { messages.show(it) },
-                        notice = if (blocked) "Another camera is connected." else null,
-                        connectionBlocked = blocked,
-                        onAppSettings = { settingsOpened++ },
-                    )
-                    GlassSnackbarHost(messages)
+                if (pageMounted) {
+                    GlassBackground {
+                        if (keyboardInput) {
+                            val inputMode = LocalInputModeManager.current
+                            DisposableEffect(inputMode) {
+                                inputMode.requestInputMode(InputMode.Keyboard)
+                                onDispose {}
+                            }
+                        }
+                        WifiConnectFallbackContent(
+                            state = state,
+                            supportsAutomaticConnection = supportsAutomaticConnection,
+                            supportsManualSetup = false,
+                            supportsAddressDiscovery = supportsAddressDiscovery,
+                            host = host,
+                            onHostChange = { host = it },
+                            manual = manual,
+                            onToggleManual = { manual = !manual },
+                            onAutoConnect = {},
+                            onManualConnect = { manualConnects++ },
+                            onWifiSettings = {},
+                            onContinueManualJoin = { continued++ },
+                            onDisconnect = {},
+                            networkPermissionMessage = "Nearby devices permission is needed.",
+                            onCopied = { messages.show(it) },
+                            notice = if (blocked) "Another camera is connected." else null,
+                            connectionBlocked = blocked,
+                            onAppSettings = { settingsOpened++ },
+                        )
+                        GlassSnackbarHost(messages)
+                    }
                 }
             }
         }
     }
+
+    private fun show(supportsAutomaticConnection: Boolean = true, supportsAddressDiscovery: Boolean = false) {
+        compose.setContent { Wrapped(supportsAutomaticConnection, supportsAddressDiscovery) }
+    }
+
+    private fun manualJoin(password: String) {
+        state = WifiRemoteState(
+            phase = WifiRemotePhase.AwaitingManualNetwork,
+            manualNetwork = CameraWifiCredentials("Test camera", password, null),
+        )
+    }
+
+    // Unmerged: a leaving page can fold the field into a parent, but the field's own state is
+    // what these tests are about.
+    private val passwordField get() = compose.onNodeWithContentDescription("Wi-Fi password", useUnmergedTree = true)
+    private val ssidField get() = compose.onNodeWithContentDescription("Wi-Fi network", useUnmergedTree = true)
+
+    private fun frame() {
+        compose.mainClock.advanceTimeByFrame()
+        compose.waitForIdle()
+    }
+
+    private fun masked(text: String) = SemanticsMatcher.expectValue(
+        SemanticsProperties.EditableText,
+        AnnotatedString("•".repeat(text.length)),
+    )
+
+    private fun plain(text: String) = SemanticsMatcher.expectValue(
+        SemanticsProperties.EditableText,
+        AnnotatedString(text),
+    )
 
     private val addressField
         get() = compose.onNode(hasContentDescription("Camera IP address"))
@@ -213,5 +284,127 @@ class WifiConnectFallbackContentComposeTest {
         val clip = wifiCredentialClip("test-password", sensitive = true).clipData
         assertEquals("test-password", clip.getItemAt(0).text)
         assertTrue(clip.description.extras!!.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE))
+    }
+
+    // --- D0: the manual join password stays masked unless the user reveals it for this visit ---
+
+    @Test
+    fun manualJoinStartsMaskedAndKeepsTheNetworkNameReadable() {
+        manualJoin("test-password")
+        show(supportsAutomaticConnection = false)
+        compose.mainClock.advanceTimeBy(1_000)
+        passwordField.assert(masked("test-password"))
+        passwordField.assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Password))
+        ssidField.assert(plain("Test camera"))
+        compose.onNodeWithText("Show password").assertExists()
+        compose.onNodeWithText("Hide password").assertDoesNotExist()
+    }
+
+    @Test
+    fun revealingSurvivesRecompositionAndCopyUntilTheUserHidesIt() {
+        manualJoin("test-password")
+        show(supportsAutomaticConnection = false)
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.onNodeWithText("Show password").performClick()
+        passwordField.assert(plain("test-password"))
+        compose.onNodeWithText("Hide password").assertExists()
+
+        compose.runOnIdle { blocked = true } // unrelated recomposition
+        compose.onNodeWithText("Another camera is connected.").assertExists()
+        passwordField.assert(plain("test-password"))
+
+        compose.onNodeWithContentDescription("Copy Wi-Fi password").performClick()
+        compose.onNodeWithText("Wi-Fi password copied").assertExists()
+        passwordField.assert(plain("test-password"))
+
+        compose.onNodeWithText("Hide password").performClick()
+        passwordField.assert(masked("test-password"))
+        compose.onNodeWithText("Show password").assertExists()
+    }
+
+    @Test
+    fun pausingKeepsTheRevealButStoppingHidesIt() {
+        manualJoin("test-password")
+        show(supportsAutomaticConnection = false)
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.onNodeWithText("Show password").performClick()
+        passwordField.assert(plain("test-password"))
+
+        compose.runOnIdle { lifecycleOwner.registry.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE) }
+        passwordField.assert(plain("test-password"))
+
+        compose.runOnIdle { lifecycleOwner.registry.handleLifecycleEvent(Lifecycle.Event.ON_STOP) }
+        passwordField.assert(masked("test-password"))
+        compose.onNodeWithText("Show password").assertExists()
+    }
+
+    @Test
+    fun aCredentialSwapAndLeavingThePageBothHideTheReveal() {
+        manualJoin("test-password")
+        show(supportsAutomaticConnection = false)
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.onNodeWithText("Show password").performClick()
+        passwordField.assert(plain("test-password"))
+
+        compose.runOnIdle { manualJoin("second-password") }
+        passwordField.assert(masked("second-password"))
+
+        compose.onNodeWithText("Show password").performClick()
+        passwordField.assert(plain("second-password"))
+        compose.runOnIdle { navigationTarget = false }
+        passwordField.assert(masked("second-password"))
+        compose.runOnIdle { navigationTarget = true }
+        passwordField.assert(masked("second-password"))
+        compose.onNodeWithText("Show password").assertExists()
+    }
+
+    @Test
+    fun touchRevealKeepsTheFieldsFocusAndSelection() {
+        manualJoin("test-password")
+        show(supportsAutomaticConnection = false)
+        compose.mainClock.advanceTimeBy(1_000)
+        passwordField.requestFocus()
+        passwordField.performSemanticsAction(SemanticsActions.SetSelection) { it(2, 6, true) }
+        passwordField.assert(
+            SemanticsMatcher.expectValue(SemanticsProperties.TextSelectionRange, TextRange(2, 6)),
+        )
+
+        compose.onNodeWithText("Show password").performClick()
+        passwordField.assert(plain("test-password"))
+        passwordField.assertIsFocused()
+        passwordField.assert(
+            SemanticsMatcher.expectValue(SemanticsProperties.TextSelectionRange, TextRange(2, 6)),
+        )
+    }
+
+    @Test
+    fun keyboardActivationLeavesFocusOnTheToggle() {
+        manualJoin("test-password")
+        keyboardInput = true
+        show(supportsAutomaticConnection = false)
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.onNodeWithText("Show password").requestFocus()
+        compose.onNodeWithText("Show password").performKeyInput { pressKey(Key.Enter) }
+        passwordField.assert(plain("test-password"))
+        compose.onNodeWithText("Hide password").assertIsFocused()
+    }
+
+    @Test
+    fun aRecreatedPageStartsMaskedAgain() {
+        manualJoin("test-password")
+        show(supportsAutomaticConnection = false)
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.onNodeWithText("Show password").performClick()
+        passwordField.assert(plain("test-password"))
+
+        // A new page composition (process recreation / re-entering) has no remembered reveal.
+        compose.runOnIdle { pageMounted = false }
+        frame()
+        compose.runOnIdle { pageMounted = true }
+        frame()
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.waitForIdle()
+        passwordField.assert(masked("test-password"))
+        compose.onNodeWithText("Show password").assertExists()
     }
 }

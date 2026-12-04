@@ -764,7 +764,7 @@ class BleAttemptSummaryTest {
     }
 
     @Test
-    fun onlyTheConnectionOverlaysCancelEndsAWifiPreparationAsUserCancelled() = runTest {
+    fun onlyAnInProgressUserExitEndsAWifiPreparationAsUserCancelled() = runTest {
         val f = Fixture(backgroundScope, testScheduler)
         f.connect("A")
         runCurrent()
@@ -808,7 +808,7 @@ class BleAttemptSummaryTest {
         assertEquals("ssid", preparations().single()["stage"])
         answerOrphanedRead()
 
-        // Leaving the screen (Back) in the same situation, then the background policy.
+        // A passive disposal (Back routing or task removal) in the same situation, then the background policy.
         controller.connectAutomatically("A")
         runCurrent()
         assertEquals(WifiRemotePhase.PreparingCamera, f.session("A").wifiRemote.phase)
@@ -828,7 +828,7 @@ class BleAttemptSummaryTest {
         answerOrphanedRead()
 
         // A Cancel that finds no preparation in flight — the network approval is awaited — marks nothing, so the
-        // next preparation, ended by Back, is an ordinary cancellation.
+        // next preparation, ended by a passive disposal, is an ordinary cancellation.
         f.transport.release("A", ssid)
         controller.connectAutomatically("A")
         runCurrent()
@@ -848,6 +848,27 @@ class BleAttemptSummaryTest {
             listOf("userCancelled", "cancelled", "cancelled", "ready", "cancelled"),
             preparations().map { it["end"] },
         )
+
+        // A real active exit while the camera is awaiting its SSID is still marked as the user's request;
+        // the next preparation, disposed passively, is not.
+        answerOrphanedRead()
+        f.transport.hold("A", ssid)
+        controller.connectAutomatically("A")
+        runCurrent()
+        assertEquals(WifiRemotePhase.PreparingCamera, f.session("A").wifiRemote.phase)
+        controller.disconnectOnUserRequest("A")
+        runCurrent()
+        answerOrphanedRead()
+        assertEquals("userCancelled", preparations().last()["end"])
+        f.transport.hold("A", ssid)
+        controller.connectAutomatically("A")
+        runCurrent()
+        WifiRemoteVisit("A", WifiSessionPurpose.Browse).let { visit ->
+            assertTrue(controller.reuseVisit(visit))
+            controller.onRemoteScreenDisposed(visit)
+        }
+        runCurrent()
+        assertEquals("cancelled", preparations().last()["end"])
 
         // The handshake summary of the connection is unaffected by the preparations that followed it.
         assertEquals(1, f.summaries().size)

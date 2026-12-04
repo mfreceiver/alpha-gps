@@ -94,7 +94,7 @@
     <string name="haptic_feedback_description">Vibrate for key actions in the app</string>
     <string name="dynamic_background_title">Animated background</string>
     <string name="dynamic_background_summary">Gently animate the background ribbons. Motion pauses while you browse photos, shoot, or read long pages.</string>
-    <string name="show_welcome_again_description">Reopen the onboarding flow the next time the app starts</string>
+    <string name="show_welcome_again_description">Show the welcome screen the next time the app starts from a fully closed state.</string>
     <string name="log_settings">Log Settings</string>
     <string name="log_level">Log Level</string>
     <string name="log_level_description">Minimum log level to record</string>
@@ -228,8 +228,8 @@
     <string name="once_your_camera_is_ready_tap_continue_to_start_pairing">\nOnce your camera is ready, tap \'Continue\' to start pairing.</string>
     <string name="quick_start_feature_title">Quickstart</string>
     <string name="quick_start_feature_description">On the next screen, follow the instructions to pair your camera. Once pairing is complete, the app will automatically connect to your camera and start transmitting location data. If it does not start immediately, try restarting your camera.</string>
-    <string name="reset_welcome">Show welcome screen on next launch</string>
-    <string name="will_show_welcome">Will show welcome screen on next launch!</string>
+    <string name="reset_welcome">Show welcome screen again</string>
+    <string name="will_show_welcome">The welcome screen will appear on the next cold start.</string>
     <string name="faq_subtitle_documentation">Project guide and issue tracker</string>
     <string name="faq_subtitle_privacy">How your data is handled</string>
     <string name="faq_subtitle_service">Start transmitting location</string>
@@ -330,6 +330,13 @@
     <string name="whats_new_0150_startup">Release notes now appear on the first screen after a cold start.</string>
     <string name="whats_new_0150_info">“Keep active” in the camera info keeps only its switch and help button.</string>
     <string name="whats_new_0150_viewer">Photo preview: the title bar now carries a format tag after the file name, shooting data sit in a slim bar beneath it with the details button at its end, and Download is centred in one row under the photo. Nothing moves when the photo loads.</string>
+    <string name="whats_new_0151_cancel">On the camera page, Cancel now stops only this connection attempt: opening the page again resumes the usual automatic connection, and Disconnect still asks first.</string>
+    <string name="whats_new_0151_password">The camera Wi-Fi password in manual join is hidden by default; you can reveal or copy it, and it hides again when you leave the page or switch away from the app.</string>
+    <string name="whats_new_0151_back">During Wi-Fi setup, Back now cancels the current attempt just like Cancel. Automatic connection is available again on your next visit.</string>
+    <string name="whats_new_0151_viewfinder">The viewfinder uses the standard top bar: battery, shots remaining and camera settings stay within reach, low battery is highlighted, and the background stays paused until the settings sheet has left.</string>
+    <string name="whats_new_0151_welcome">Show welcome screen again now takes effect on the next cold start; coming back from the background keeps your current page.</string>
+    <string name="whats_new_0151_glass">The top bar keeps its glass look and still follows your motion settings when the background slows down or pauses.</string>
+    <string name="whats_new_0151_photos">If a photo read fails, the dates, photos and selection already shown stay on screen and can be retried in place.</string>
     <string name="whats_new_0142_notice">While a tool waits for Bluetooth, its note stays in one place above the buttons and carries the Cancel action.</string>
     <string name="whats_new_0142_words">On-screen notes leave with their words: no more empty bubble while a message changes or closes.</string>
     <string name="whats_new_version">Version %1$s</string>
@@ -846,6 +853,7 @@
     <string name="remote_params_more_cd">More camera settings</string>
     <string name="remote_params_done">Done</string>
     <string name="remote_status_remaining_shots">%1$d left</string>
+    <string name="review_viewfinder_battery">Battery %1$d%</string>
     <string name="remote_val_auto">Auto</string>
     <string name="remote_val_bulb">BULB</string>
     <string name="remote_val_iso_ext">%1$d (Ext)</string>

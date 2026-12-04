@@ -25,6 +25,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -164,7 +165,7 @@ import com.sasch.cameragps.sharednew.ui.components.glass.InfoTag
 import com.sasch.cameragps.sharednew.ui.components.glass.InfoTagStyle
 import com.sasch.cameragps.sharednew.ui.components.glass.LocalGlassOverlayEntry
 import com.sasch.cameragps.sharednew.ui.components.glass.LocalGlassOverlayHost
-import com.sasch.cameragps.sharednew.ui.components.motion.BackdropPause
+import com.sasch.cameragps.sharednew.ui.components.glass.LocalOverlayBackdropPauseReason
 import com.sasch.cameragps.sharednew.ui.components.motion.LocalMotionPolicy
 import com.sasch.cameragps.sharednew.ui.components.motion.MotionEnter
 import com.sasch.cameragps.sharednew.ui.components.motion.motionReplacement
@@ -878,8 +879,26 @@ internal fun RemoteMoreSettingsDrawer(
     anchor: GlassAnchorState? = null,
 ) {
     if (!visible) return
-    BackdropPause("more_settings")
     val title = stringResource(Res.string.remote_params_title)
+    // The panel's own overlay entry holds the pause from registration until it is really removed,
+    // so the exiting shell still sits on a still backdrop. The reason is declared here, where the
+    // sheet is declared; the body and other overlays do not inherit it.
+    CompositionLocalProvider(LocalOverlayBackdropPauseReason provides "more_settings") {
+        RemoteMoreSettingsSheet(visible, state, onSetProperty, onRefresh, onProbe, onDismiss, title, anchor)
+    }
+}
+
+@Composable
+private fun RemoteMoreSettingsSheet(
+    visible: Boolean,
+    state: WifiRemoteState,
+    onSetProperty: (CameraShootingPropertyKey, Long) -> Unit,
+    onRefresh: () -> Unit,
+    onProbe: (() -> Unit)?,
+    onDismiss: () -> Unit,
+    title: String,
+    anchor: GlassAnchorState?,
+) {
     GlassBottomSheet(
         visible = visible,
         onDismissRequest = onDismiss,

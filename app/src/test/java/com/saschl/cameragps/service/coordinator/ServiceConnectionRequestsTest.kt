@@ -92,7 +92,7 @@ class ServiceConnectionRequestsTest {
 
         fun announceConnect(id: Int, address: String = CAMERA) {
             service.receivedStart(id)
-            service.receivedConnect(address, id)
+            service.receivedConnect(requests.request(address, DeviceConnectionSource.Resume), id)
         }
 
         suspend fun connect(id: Int, source: DeviceConnectionSource, address: String = CAMERA) {
@@ -101,8 +101,9 @@ class ServiceConnectionRequestsTest {
 
         suspend fun boot(id: Int) {
             service.receivedStart(id)
-            service.receivedBatch(id)
-            service.reconnect(requests.snapshotAssociations(), dao::getAllCameraDevices, id)
+            val candidates = requests.snapshotRequests(DeviceConnectionSource.Boot)
+            service.receivedBatch(candidates, id)
+            service.reconnect(candidates, dao::getAllCameraDevices, id)
         }
     }
 

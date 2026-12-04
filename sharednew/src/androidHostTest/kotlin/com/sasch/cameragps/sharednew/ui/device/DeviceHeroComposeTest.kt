@@ -51,7 +51,6 @@ import com.sasch.cameragps.sharednew.bluetooth.location.PhoneLocationFix
 import com.sasch.cameragps.sharednew.bluetooth.session.CameraAutoCorrectionControls
 import com.sasch.cameragps.sharednew.bluetooth.session.CameraAutoCorrectionSetting
 import com.sasch.cameragps.sharednew.bluetooth.session.CameraSession
-import com.sasch.cameragps.sharednew.bluetooth.status.CameraBattery
 import com.sasch.cameragps.sharednew.bluetooth.status.CameraLiveStatus
 import com.sasch.cameragps.sharednew.bluetooth.status.GpsWriteStats
 import com.sasch.cameragps.sharednew.bluetooth.status.TimeSyncOutcome
@@ -530,9 +529,8 @@ class DeviceHeroComposeTest {
 
         compose.onNodeWithText(photoWaiting).assertIsDisplayed()
         compose.onNode(closeAction).assertIsDisplayed()
-        // The bar clears the hint; it is not a Cancel for the link, whichever name that goes by.
+        // The bar clears the hint; it is not a Cancel for the link.
         compose.onAllNodes(hasText("Cancel") and hasClickAction()).assertCountEquals(0)
-        compose.onAllNodes(hasText("Cancel and disconnect") and hasClickAction()).assertCountEquals(0)
         compose.onAllNodesWithTag("device_cancel_waiting").assertCountEquals(0)
         assertNoticeSitsAGapAboveTheButtons()
         exportRoot("tool-notice-waiting")
@@ -562,7 +560,6 @@ class DeviceHeroComposeTest {
 
         compose.onNode(hasContentDescription("关闭提示") and hasClickAction()).assertIsDisplayed()
         compose.onAllNodes(hasText("取消") and hasClickAction()).assertCountEquals(0)
-        compose.onAllNodes(hasText("取消并断开") and hasClickAction()).assertCountEquals(0)
         compose.onAllNodesWithTag("glass_snackbar").assertCountEquals(1)
         assertNoticeSitsAGapAboveTheButtons()
         exportRoot("tool-notice-waiting-zh-dark")
@@ -648,7 +645,7 @@ class DeviceHeroComposeTest {
         render()
         val cases = listOf(
             Triple(presentation(), "Bluetooth connected", null),
-            Triple(presentation(camera = session.copy(phase = BleSessionPhase.EnablingGps)), "Connecting Bluetooth…", "Cancel and disconnect"),
+            Triple(presentation(camera = session.copy(phase = BleSessionPhase.EnablingGps)), "Connecting Bluetooth…", "Cancel"),
             Triple(presentation(camera = null, status = live.copy(gps = live.gps.copy(lastWriteAtMillis = now - 480_000))),
                 "Bluetooth not connected", "Connect"),
             Triple(presentation(camera = null, status = live.copy(lastFailure = BleFailure(BleFailureReason.BluetoothOff))),
@@ -716,15 +713,12 @@ class DeviceHeroComposeTest {
     }
 
     @Test
-    fun theIndicatorStripIgnoresTheCameraBattery() {
-        // A cached battery changes neither the content nor the height of the strip (v0.15.0).
-        page = presentation(status = live.copy(battery = CameraBattery(82, now - 60_000, session.identifier)))
+    fun theIndicatorStripShowsTheLiveCells() {
+        page = presentation(status = live.copy(gps = live.gps.copy(lastWriteAtMillis = now - 60_000)))
         render()
-        compose.onAllNodesWithText("Camera battery", substring = true).assertCountEquals(0)
-        val withBattery = compose.onNodeWithTag("device_indicator_strip").fetchSemanticsNode().boundsInRoot
-        compose.runOnIdle { page = presentation(status = live.copy(battery = null)) }
-        compose.onAllNodesWithText("Camera battery", substring = true).assertCountEquals(0)
-        assertEquals(withBattery, compose.onNodeWithTag("device_indicator_strip").fetchSemanticsNode().boundsInRoot)
+        compose.onNodeWithTag("device_indicator_strip").assertIsDisplayed()
+        compose.onNodeWithText("Confirmed writes this link", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("12", useUnmergedTree = true).assertExists()
     }
 
     @Test
@@ -736,7 +730,7 @@ class DeviceHeroComposeTest {
         render()
         val card = layoutBounds(compose.onNodeWithTag("device_status_card").fetchSemanticsNode())
         val heading = layoutBounds(compose.onNodeWithText("Connecting Bluetooth…").assertIsDisplayed().fetchSemanticsNode())
-        val cancel = compose.onNodeWithText("Cancel and disconnect").assertIsDisplayed()
+        val cancel = compose.onNodeWithText("Cancel").assertIsDisplayed()
         val cancelBounds = layoutBounds(cancel.fetchSemanticsNode())
         // Before the first confirmed write the strip has no cell to show, so the action sits in the card.
         assertTrue("Cancel should be inside the status card: $cancelBounds vs $card",
@@ -756,8 +750,8 @@ class DeviceHeroComposeTest {
         // An earlier confirmed write is still worth showing while a new connection is set up.
         compose.onNodeWithContentDescription("Previous confirmed write", substring = true).assertIsDisplayed()
         val strip = layoutBounds(compose.onNodeWithTag("device_indicator_strip").fetchSemanticsNode())
-        val cancel = layoutBounds(compose.onNodeWithText("Cancel and disconnect").assertIsDisplayed().fetchSemanticsNode())
-        compose.onAllNodesWithText("Cancel and disconnect").assertCountEquals(1)
+        val cancel = layoutBounds(compose.onNodeWithText("Cancel").assertIsDisplayed().fetchSemanticsNode())
+        compose.onAllNodesWithText("Cancel").assertCountEquals(1)
         assertTrue("Cancel belongs to the card above the strip: $cancel vs $strip", cancel.bottom <= strip.top)
     }
 
@@ -789,7 +783,7 @@ class DeviceHeroComposeTest {
         render()
         val card = layoutBounds(compose.onNodeWithTag("device_status_card").fetchSemanticsNode())
         val heading = layoutBounds(compose.onNodeWithText("正在连接蓝牙…").assertIsDisplayed().fetchSemanticsNode())
-        val cancel = compose.onNodeWithText("取消并断开").assertIsDisplayed()
+        val cancel = compose.onNodeWithText("取消").assertIsDisplayed()
         val cancelBounds = layoutBounds(cancel.fetchSemanticsNode())
         assertTrue("取消应在结果句右端: $cancelBounds vs $heading", cancelBounds.left >= heading.right)
         assertTrue("取消应在状态卡内: $cancelBounds vs $card",
@@ -820,7 +814,7 @@ class DeviceHeroComposeTest {
         render(scale = 2f)
         val card = layoutBounds(compose.onNodeWithTag("device_status_card").fetchSemanticsNode())
         val heading = layoutBounds(compose.onNodeWithText("正在连接蓝牙…").fetchSemanticsNode())
-        val cancel = layoutBounds(compose.onNodeWithText("取消并断开").fetchSemanticsNode())
+        val cancel = layoutBounds(compose.onNodeWithText("取消").fetchSemanticsNode())
         assertTrue("取消应移到结果句下方: $cancel vs $heading", cancel.top >= heading.bottom)
         assertTrue("取消应贴近卡片右缘: $cancel vs $card", card.right - cancel.right < 40f)
     }
@@ -843,7 +837,7 @@ class DeviceHeroComposeTest {
         render(scale = 2f)
         val card = layoutBounds(compose.onNodeWithTag("device_status_card").fetchSemanticsNode())
         val heading = layoutBounds(compose.onNodeWithText("Connecting Bluetooth…").fetchSemanticsNode())
-        val cancel = layoutBounds(compose.onNodeWithText("Cancel and disconnect").fetchSemanticsNode())
+        val cancel = layoutBounds(compose.onNodeWithText("Cancel").fetchSemanticsNode())
         assertTrue("Cancel should drop under the result: $cancel vs $heading", cancel.top >= heading.bottom)
         assertTrue("Cancel should hug the trailing edge of the card: $cancel vs $card", card.right - cancel.right < 40f)
     }

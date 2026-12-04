@@ -14,14 +14,77 @@ import com.saschl.cameragps.service.coordinator.DeviceConnectionRequests
 import com.saschl.cameragps.service.coordinator.DeviceConnectionSource
 import com.saschl.cameragps.service.serviceIntent
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 import timber.log.Timber
 
 internal class AndroidDeviceDetailServiceActions(
-    private val context: Context,
     private val requests: DeviceConnectionRequests,
     private val bluetoothReady: (String) -> Boolean,
     private val observePresence: (DeviceConnectionRequest, Boolean) -> Unit,
+    private val scope: CoroutineScope,
+    private val hasLocationPermission: () -> Boolean,
+    private val startForegroundService: (DeviceConnectionRequest) -> Boolean,
+    private val startDisconnectService: (DeviceConnectionRequest) -> Boolean,
+    private val shutdownService: (String) -> Unit,
 ) : DeviceDetailServiceActions {
+
+    constructor(
+        context: Context,
+        requests: DeviceConnectionRequests,
+        bluetoothReady: (String) -> Boolean,
+        observePresence: (DeviceConnectionRequest, Boolean) -> Unit,
+        scope: CoroutineScope,
+    ) : this(
+        requests, bluetoothReady, observePresence, scope,
+        hasLocationPermission = { LocationSenderService.hasLocationPermission(context) },
+        startForegroundService = { context.startForegroundService(it.serviceIntent(context)) != null },
+        startDisconnectService = { context.startService(it.serviceIntent(context)) != null },
+        shutdownService = { address ->
+            context.startService(Intent(context, LocationSenderService::class.java).apply {
+                action = SonyBluetoothConstants.ACTION_REQUEST_SHUTDOWN
+                putExtra("address", address)
+            })
+        },
+    )
+
+    override fun beginDeviceVisit(deviceAddress: String, associationId: Int?, visitId: String) {
+        requests.beginDeviceVisit(deviceAddress, associationId, visitId)
+    }
+
+    override fun endDeviceVisit(deviceAddress: String, visitId: String) {
+        requests.endDeviceVisit(deviceAddress, visitId)
+    }
+
+    override suspend fun cancelAttempt(
+        deviceAddress: String,
+        associationId: Int?,
+        visitId: String,
+    ): Boolean = requests.cancelAttempt(deviceAddress, associationId, visitId)
+
+    /**
+     * Next page entry: join whatever is already running for this camera, otherwise use the same
+     * auto-connect delivery as the app-start resume. Never touches the enabled switch.
+     */
+    override fun resumeConnection(deviceAddress: String, associationId: Int?): Boolean {
+        if (!hasLocationPermission()) return false
+        val request = requests.request(deviceAddress, DeviceConnectionSource.Resume, associationId)
+            ?: return false
+        requests.joinConnection(request)?.let { return true }
+        if (bluetoothReady(request.address)) requests.readyConnection(request)?.let { return true }
+        scope.launch {
+            try {
+                requests.submit(request) { approved ->
+                    requests.deliver(approved, ::startForeground) is DeviceConnectionReceipt.Accepted
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: RuntimeException) {
+                Timber.w(e, "Could not submit resume request for %s", request.address)
+            }
+        }
+        return true
+    }
 
     override fun isConnectionOwnerCurrent(deviceAddress: String, associationId: Int?): Boolean =
         requests.request(deviceAddress, DeviceConnectionSource.Connect, associationId) != null
@@ -77,7 +140,7 @@ internal class AndroidDeviceDetailServiceActions(
 
     private fun deliverDisconnect(request: DeviceConnectionRequest): BleFailureReason? {
         setPresenceObservation(request, false)
-        return deliverToService { context.startService(request.serviceIntent(context)) }
+        return deliverToService { startDisconnectService(request) }
     }
 
     private fun setPresenceObservation(request: DeviceConnectionRequest, enabled: Boolean) {
@@ -89,16 +152,11 @@ internal class AndroidDeviceDetailServiceActions(
         requests.request(deviceAddress, DeviceConnectionSource.KeepActive)?.let(::startForeground)
     }
 
-    private fun startForeground(request: DeviceConnectionRequest): BleFailureReason? {
-        if (!LocationSenderService.hasLocationPermission(context)) {
-            Timber.w("Location permission missing, not starting service for %s", request.address)
-            return BleFailureReason.PermissionMissing
-        }
-        return deliverToService { context.startForegroundService(request.serviceIntent(context)) }
-    }
+    private fun startForeground(request: DeviceConnectionRequest) =
+        startLocationForeground(request, hasLocationPermission, startForegroundService)
 
-    private fun deliverToService(start: () -> android.content.ComponentName?): BleFailureReason? = try {
-        if (start() == null) BleFailureReason.GattFailure else null
+    private fun deliverToService(start: () -> Boolean): BleFailureReason? = try {
+        if (start()) null else BleFailureReason.GattFailure
     } catch (e: RuntimeException) {
         Timber.w(e, "Could not deliver a camera connection request")
         e.failureReason()
@@ -108,10 +166,29 @@ internal class AndroidDeviceDetailServiceActions(
         if (this is SecurityException) BleFailureReason.PermissionMissing else BleFailureReason.GattFailure
 
     override fun requestShutdown(deviceAddress: String) {
-        val shutdownIntent = Intent(context, LocationSenderService::class.java).apply {
-            action = SonyBluetoothConstants.ACTION_REQUEST_SHUTDOWN
-            putExtra("address", deviceAddress.uppercase())
-        }
-        context.startService(shutdownIntent)
+        shutdownService(deviceAddress.uppercase())
+    }
+}
+
+/** Shared permission gate for Activity resume, page entry and explicit connection starts. */
+internal fun Context.startLocationForeground(request: DeviceConnectionRequest): BleFailureReason? =
+    startLocationForeground(request, { LocationSenderService.hasLocationPermission(this) }) {
+        startForegroundService(it.serviceIntent(this)) != null
+    }
+
+private fun startLocationForeground(
+    request: DeviceConnectionRequest,
+    hasLocationPermission: () -> Boolean,
+    startForegroundService: (DeviceConnectionRequest) -> Boolean,
+): BleFailureReason? {
+    if (!hasLocationPermission()) {
+        Timber.w("Location permission missing, not starting service for %s", request.address)
+        return BleFailureReason.PermissionMissing
+    }
+    return try {
+        if (startForegroundService(request)) null else BleFailureReason.GattFailure
+    } catch (e: RuntimeException) {
+        Timber.w(e, "Could not start the location service for %s", request.address)
+        if (e is SecurityException) BleFailureReason.PermissionMissing else BleFailureReason.GattFailure
     }
 }

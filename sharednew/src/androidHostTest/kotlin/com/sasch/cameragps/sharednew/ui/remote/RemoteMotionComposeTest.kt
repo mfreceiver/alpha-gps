@@ -218,13 +218,16 @@ class RemoteMotionComposeTest {
         assertNotEquals(sheetFill.toArgb(), pixel(x, upper).toArgb())
         assertEquals(phase, clock.phase.value, 0.0)
         assertTrue("live_view" in clock.playback.value.pausedBy)
-        assertFalse("more_settings" in clock.playback.value.pausedBy)
+        // D4: the panel's pause reason covers its exit window and releases only when the entry
+        // is removed from the host.
+        assertTrue("more_settings" in clock.playback.value.pausedBy)
 
         compose.mainClock.advanceTimeBy(MotionTokens.MediumMs.toLong() - 96L)
         compose.mainClock.advanceTimeByFrame()
         compose.runOnIdle {
             assertTrue(host.entries.isEmpty())
             assertNull(entry.shellFill)
+            assertFalse("more_settings" in clock.playback.value.pausedBy)
         }
         opener.assertIsFocused()
     }

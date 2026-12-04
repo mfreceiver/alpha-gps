@@ -4,8 +4,6 @@
     <string name="review_location_sending">正在传输位置</string>
     <!-- 设备清单行状态：这台已保存的相机当前没有位置传输。 -->
     <string name="review_location_idle">未传输位置</string>
-    <!-- 取消进行中的连接会同时停用这台相机，之后它不会自行重试。 -->
-    <string name="review_cancel_disconnect">取消并断开</string>
     <!-- 无法打开蓝牙或应用设置时，显示在设备页的提示条中。 -->
     <string name="review_phone_settings_failed">无法打开手机设置。</string>
 </resources>

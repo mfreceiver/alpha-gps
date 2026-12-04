@@ -96,7 +96,7 @@ class DeviceMotionComposeTest {
         compose.onNodeWithText("Connect").assertExists()
 
         changePage(presentation(BleSessionPhase.EnablingGps))
-        val cancel = compose.onNodeWithText("Cancel and disconnect").assertHasClickAction()
+        val cancel = compose.onNodeWithText("Cancel").assertHasClickAction()
         val slot = compose.onNodeWithTag("device_recovery_slot", useUnmergedTree = true)
         val initialBounds = bounds(slot)
         val point = Offset(initialBounds.left + 14f, initialBounds.bottom - 12f)
@@ -270,7 +270,7 @@ class DeviceMotionComposeTest {
         assertEquals(dim, pixel(point))
 
         changePage(presentation(BleSessionPhase.EnablingGps))
-        val cancel = compose.onNodeWithText("Cancel and disconnect").assertHasClickAction()
+        val cancel = compose.onNodeWithText("Cancel").assertHasClickAction()
         val cancelBounds = bounds(cancel)
         assertEquals(bounds(compose.onNodeWithTag("device_recovery_slot", useUnmergedTree = true)), cancelBounds)
         val buttonPixel = cancelBounds.center + Offset(-14f, 12f)

@@ -199,14 +199,13 @@ class WifiRemoteController internal constructor(
     private val automaticConnector: WifiAutomaticConnector? = null,
     private val manualSetupConnector: WifiManualSetupConnector? = null,
     private val backgroundDownloadTimeoutMs: Long = 30 * 60 * 1_000L,
-    /** Receives (identifier, percent) once per session when the camera reports its battery level. */
-    private val onBatteryRead: (String, Int) -> Unit = { _, _ -> },
     /** Receives (identifier, model, firmware) once when a session has camera identification. */
     private val onDeviceInfoRead: (String, String?, String?) -> Unit = { _, _, _ -> },
     /**
      * Told, just before the attempt on a device is cancelled, that the user asked to end it
-     * ([disconnectOnUserRequest]). The camera preparation uses it to tell the user's Cancel from
-     * every other way an attempt ends; the default hears nothing.
+     * ([disconnectOnUserRequest]): the connection overlay's Cancel or system Back while the
+     * attempt is still in progress. The camera preparation uses it to tell the user's decision
+     * from every other way an attempt ends; the default hears nothing.
      */
     private val onUserCancelRequested: (String) -> Unit = {},
     /** Where the thumbnail letterbox diagnostics scan runs (a child of the loader); tests swap it. */
@@ -1646,11 +1645,13 @@ class WifiRemoteController internal constructor(
                     controlLinkLost = true
                     throw WifiRemoteConnectException(WifiRemoteFailure.NetworkLost)
                 }
-                launch {
-                    val percent = try { opened.readBatteryPercent() }
-                    catch (cancelled: CancellationException) { throw cancelled }
-                    catch (_: Exception) { null }
-                    if (percent != null) onBatteryRead(id, percent)
+                // Remote diagnostics keep their best-effort battery read; Browse has no consumer.
+                if (purpose != WifiSessionPurpose.Browse) {
+                    launch {
+                        try { opened.readBatteryPercent() }
+                        catch (cancelled: CancellationException) { throw cancelled }
+                        catch (_: Exception) { }
+                    }
                 }
                 opened.deviceInfo?.let { info ->
                     if (info.model != null || info.firmware != null) {

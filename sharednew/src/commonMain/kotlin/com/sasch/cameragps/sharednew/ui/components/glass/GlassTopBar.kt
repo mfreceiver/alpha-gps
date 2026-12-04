@@ -190,6 +190,12 @@ private const val ButtonInitialScale = 0.92f
  * and the round buttons sit in (safe top + 60 dp), so scrolled content sinks under the bar instead
  * of showing crisp beside the island. Set it to false when the scroll source stays entirely below
  * the toolbar.
+ *
+ * Set [viewer] for the full-screen live viewfinder: the bar keeps the standard navigation, title
+ * and action layout but has no scroll source, no morph and no scroll edge. [viewerStatus] adds an
+ * optional read-only status capsule after the title; it stays beside the title when the row has
+ * room and moves to a second bar row when the actions need the width. Pass zero [windowInsets] when
+ * the viewer shell already applies the safe area.
  */
 @Composable
 fun GlassTopBar(
@@ -205,7 +211,22 @@ fun GlassTopBar(
     scrollEdge: Boolean = true,
     titleOnTextLayout: ((TextLayoutResult) -> Unit)? = LocalTopBarTitleOnTextLayout.current,
     subtitleModifier: Modifier = Modifier,
+    viewer: Boolean = false,
+    viewerStatus: (@Composable () -> Unit)? = null,
 ) {
+    if (viewer) {
+        ViewerTopBar(
+            title = title,
+            modifier = modifier,
+            navigationIcon = navigationIcon,
+            actions = actions,
+            status = viewerStatus,
+            windowInsets = windowInsets,
+            titleModifier = titleModifier,
+            titleOnTextLayout = titleOnTextLayout,
+        )
+        return
+    }
     val collapsed = collapsedState?.value ?: scrolled
     val target = if (collapsed) 1f else 0f
     // The backdrop's frame budget limits the background only: the island and the round buttons
@@ -443,6 +464,139 @@ fun GlassTopBar(
 }
 
 private enum class TopBarSlot { Navigation, Actions, Island, TitleHit, Title, Subtitle, NavigationGlass, ActionsGlass }
+
+private enum class ViewerSlot { Navigation, Title, Status, Actions }
+
+private val ViewerBarMinHeight = 48.dp
+private val ViewerGap = 8.dp
+
+/**
+ * Viewer layout: navigation, title, optional status and actions on one transparent row. The status
+ * shares the row only when the measured title still fits next to it; otherwise the status moves to
+ * a second row so the navigation, the title and both action slots keep their width. There is no
+ * scroll source, so the bar never morphs, backs itself with a full-width veil, or reads a backdrop
+ * frame budget.
+ */
+@Composable
+private fun ViewerTopBar(
+    title: String,
+    modifier: Modifier,
+    navigationIcon: (@Composable () -> Unit)?,
+    actions: @Composable RowScope.() -> Unit,
+    status: (@Composable () -> Unit)?,
+    windowInsets: WindowInsets,
+    titleModifier: Modifier,
+    titleOnTextLayout: ((TextLayoutResult) -> Unit)?,
+) {
+    SubcomposeLayout(
+        modifier.fillMaxWidth()
+            .windowInsetsPadding(windowInsets)
+            .semantics { isTraversalGroup = true },
+    ) { constraints ->
+        val width = constraints.maxWidth
+        val gap = ViewerGap.roundToPx()
+        val loose = constraints.copy(minWidth = 0, minHeight = 0)
+        val nav = navigationIcon?.let { icon ->
+            subcompose(ViewerSlot.Navigation) { ViewerBarGroup(-1f) { icon() } }
+                .single()
+                .measure(loose)
+        }
+        val end = subcompose(ViewerSlot.Actions) { ViewerActionsGroup(2f, actions) }
+            .single()
+            .measure(loose.copy(maxWidth = width))
+        val statusPlaceable = status?.let { slot ->
+            subcompose(ViewerSlot.Status) { ViewerBarGroup(1f) { slot() } }
+                .single()
+                .measure(loose.copy(maxWidth = (width - (nav?.width ?: 0) - gap).coerceAtLeast(0)))
+        }
+        val navWidth = nav?.width ?: 0
+        val actionsWidth = navWidth + end.width
+        val titleMax = (width - actionsWidth - gap * 2).coerceAtLeast(0)
+        val titlePlaceable = if (title.isNotEmpty()) {
+            subcompose(ViewerSlot.Title) {
+                ViewerTitle(title = title, modifier = titleModifier, onTextLayout = titleOnTextLayout)
+            }.single().measure(loose.copy(maxWidth = titleMax))
+        } else null
+        val statusInline = statusPlaceable != null &&
+            navWidth + gap + (titlePlaceable?.width ?: 0) + gap +
+            statusPlaceable.width + gap + end.width <= width
+        val rowHeight = maxOf(
+            ViewerBarMinHeight.roundToPx(),
+            nav?.height ?: 0,
+            end.height,
+            titlePlaceable?.height ?: 0,
+        )
+        val secondRowTop = rowHeight + gap
+        val barHeight = if (statusPlaceable != null && !statusInline) {
+            secondRowTop + statusPlaceable.height
+        } else {
+            rowHeight
+        }
+
+        layout(width, barHeight) {
+            nav?.placeRelative(0, (rowHeight - nav.height) / 2)
+            titlePlaceable?.placeRelative(navWidth + gap, (rowHeight - titlePlaceable.height) / 2)
+            statusPlaceable?.let {
+                if (statusInline) {
+                    it.placeRelative(
+                        width - end.width - gap - it.width,
+                        (rowHeight - it.height) / 2,
+                    )
+                } else {
+                    it.placeRelative(navWidth + gap, secondRowTop)
+                }
+            }
+            end.placeRelative(width - end.width, (rowHeight - end.height) / 2)
+        }
+    }
+}
+
+@Composable
+private fun ViewerBarGroup(order: Float, content: @Composable () -> Unit) {
+    Box(
+        Modifier.semantics {
+            isTraversalGroup = true
+            traversalIndex = order
+        },
+    ) {
+        content()
+    }
+}
+
+@Composable
+private fun ViewerActionsGroup(order: Float, content: @Composable RowScope.() -> Unit) {
+    Row(
+        modifier = Modifier.semantics {
+            isTraversalGroup = true
+            traversalIndex = order
+        },
+        verticalAlignment = Alignment.CenterVertically,
+        content = content,
+    )
+}
+
+@Composable
+private fun ViewerTitle(
+    title: String,
+    modifier: Modifier,
+    onTextLayout: ((TextLayoutResult) -> Unit)?,
+) {
+    GlassFloatingBar(
+        level = GlassLevel.Viewer,
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+    ) {
+        Text(
+            text = title,
+            style = AlphaType.Label,
+            color = AlphaTheme.colors.onPhoto,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = modifier.semantics { heading() },
+            onTextLayout = { onTextLayout?.invoke(it) },
+        )
+    }
+}
+
 
 @Composable
 private fun TopBarButtons(order: Float, content: @Composable RowScope.() -> Unit) {

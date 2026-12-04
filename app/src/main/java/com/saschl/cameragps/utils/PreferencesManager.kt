@@ -10,7 +10,8 @@ import com.sasch.cameragps.sharednew.ui.remote.WifiGridOptions
 
 object PreferencesManager {
     private const val PREFS_NAME = "camera_gps_prefs"
-    private const val KEY_FIRST_LAUNCH = "is_first_launch"
+    internal const val KEY_FIRST_LAUNCH = "is_first_launch"
+    internal const val KEY_WELCOME_REDISPLAY_PENDING = "welcome_redisplay_pending"
     private const val KEY_WIFI_REMOTE_NOTICE_ACKNOWLEDGED = "wifi_remote_notice_acknowledged"
     private const val KEY_APP_ENABLED = "app_enabled"
     private const val KEY_BATTERY_OPTIMIZATION_DIALOG_DISMISSED = "battery_optimization_dialog_dismissed"
@@ -43,18 +44,44 @@ object PreferencesManager {
         getPreferences(context).edit { putString("last_seen_release_version", version) }
     }
 
-    fun isFirstLaunch(context: Context): Boolean {
-        return getPreferences(context).getBoolean(KEY_FIRST_LAUNCH, true)
-    }
+    fun isFirstLaunch(context: Context): Boolean = isFirstLaunch(getPreferences(context))
+
+    /** Onboarding is unfinished: the first install, or a redisplay a cold start has applied. */
+    internal fun isFirstLaunch(preferences: SharedPreferences): Boolean =
+        preferences.getBoolean(KEY_FIRST_LAUNCH, true)
 
     fun setFirstLaunchCompleted(context: Context) {
         getPreferences(context).edit {
             putBoolean(KEY_FIRST_LAUNCH, false)
         }
     }
-    fun showFirstLaunch(context: Context) {
-        getPreferences(context).edit {
+
+    /**
+     * Requests the welcome page for the next cold start; repeated requests merge. It waits in
+     * [KEY_WELCOME_REDISPLAY_PENDING] so a resume, a rotation or a second activity in the running
+     * process cannot show it, and it stays separate from [KEY_FIRST_LAUNCH] so upgrades are never
+     * treated as a request.
+     */
+    fun showFirstLaunch(context: Context) = showFirstLaunch(getPreferences(context))
+
+    internal fun showFirstLaunch(preferences: SharedPreferences) {
+        preferences.edit {
+            putBoolean(KEY_WELCOME_REDISPLAY_PENDING, true)
+        }
+    }
+
+    internal fun isWelcomeRedisplayPending(preferences: SharedPreferences): Boolean =
+        preferences.getBoolean(KEY_WELCOME_REDISPLAY_PENDING, false)
+
+    /**
+     * Turns a pending redisplay into ordinary unfinished onboarding in one write: the welcome page
+     * then returns even if this process dies before it is shown, and later cold starts do not
+     * repeat it.
+     */
+    internal fun consumeWelcomeRedisplay(preferences: SharedPreferences) {
+        preferences.edit {
             putBoolean(KEY_FIRST_LAUNCH, true)
+            putBoolean(KEY_WELCOME_REDISPLAY_PENDING, false)
         }
     }
 

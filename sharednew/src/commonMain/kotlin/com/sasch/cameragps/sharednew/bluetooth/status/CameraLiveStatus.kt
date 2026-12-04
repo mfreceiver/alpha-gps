@@ -2,8 +2,6 @@ package com.sasch.cameragps.sharednew.bluetooth.status
 
 import com.sasch.cameragps.sharednew.bluetooth.BleFailure
 import com.sasch.cameragps.sharednew.bluetooth.BleSessionPhase
-import kotlin.time.Duration.Companion.hours
-import kotlin.time.Duration.Companion.minutes
 
 /**
  * Read-only, per-camera status snapshot for the device page. Pure data: the screens format it,
@@ -23,8 +21,6 @@ data class CameraLiveStatus(
     val rssiAtMillis: Long? = null,
     /** Negotiated ATT MTU (mirrors `CameraSession.mtu`); null while unknown. */
     val mtu: Int? = null,
-    /** Last battery reading obtained over the Wi-Fi/PTP session, cached across sessions. */
-    val battery: CameraBattery? = null,
     /** Most recent BLE connection/handshake failure, cleared on a new attempt or manual disconnect. */
     val lastFailure: BleFailure? = null,
 ) {
@@ -108,31 +104,3 @@ data class GpsWriteStats(
     val lastWriteAtMillis: Long? = null,
     val lastFailureAtMillis: Long? = null,
 )
-
-/**
- * Battery level obtained from the camera over PTP. It is only readable while a Wi-Fi/PTP session is
- * open, so it is a cached observation: show [percent] with its age ([freshness]).
- */
-data class CameraBattery(
-    val percent: Int,
-    val obtainedAtMillis: Long,
-    /** Camera the reading belongs to (the BLE address); the cache is keyed by it. */
-    val cameraId: String,
-) {
-    init {
-        require(percent in 0..100) { "Battery percent out of range" }
-    }
-
-    fun ageMillis(nowMillis: Long): Long = (nowMillis - obtainedAtMillis).coerceAtLeast(0)
-
-    fun freshness(nowMillis: Long): BatteryFreshness = batteryFreshness(ageMillis(nowMillis))
-}
-
-/** Display policy for a cached battery value: <=30 min as is, up to 24 h greyed with its age, older unknown. */
-enum class BatteryFreshness { Fresh, Stale, Expired }
-
-fun batteryFreshness(ageMillis: Long): BatteryFreshness = when {
-    ageMillis <= 30.minutes.inWholeMilliseconds -> BatteryFreshness.Fresh
-    ageMillis <= 24.hours.inWholeMilliseconds -> BatteryFreshness.Stale
-    else -> BatteryFreshness.Expired
-}

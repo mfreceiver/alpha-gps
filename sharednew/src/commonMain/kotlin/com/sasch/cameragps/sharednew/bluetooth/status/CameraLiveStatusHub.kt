@@ -37,7 +37,7 @@ interface CameraStatusPersistence {
 }
 
 /**
- * Aggregates the per-camera live status (time correction, GPS write statistics, signal, battery)
+ * Aggregates the per-camera live status (time correction, GPS write statistics, signal)
  * and joins it with the session registry (phase, MTU) into [CameraLiveStatus].
  *
  * Consumption from a ViewModel:
@@ -63,7 +63,6 @@ class CameraLiveStatusHub(
         val gps: GpsWriteStats = GpsWriteStats(),
         val rssiDbm: Int? = null,
         val rssiAtMillis: Long? = null,
-        val battery: CameraBattery? = null,
     )
 
     private val telemetry = MutableStateFlow<Map<String, Telemetry>>(emptyMap())
@@ -98,7 +97,7 @@ class CameraLiveStatusHub(
 
     // ---- Recorders (internal: fed by the orchestrator and Wi-Fi controller) ----
 
-    /** A new BLE link: counters, signal and time-sync result restart; timestamps and battery stay. */
+    /** A new BLE link: counters, signal and time-sync result restart; timestamps stay. */
     internal fun onSessionStarted(address: String) = edit(address) {
         it.copy(
             timeSync = TimeSyncStatus(),
@@ -148,10 +147,6 @@ class CameraLiveStatusHub(
         it.copy(rssiDbm = rssiDbm, rssiAtMillis = if (rssiDbm == null) null else clock())
     }
 
-    internal fun onBattery(address: String, percent: Int) = edit(address) {
-        it.copy(battery = CameraBattery(percent.coerceIn(0, 100), clock(), address.uppercase()))
-    }
-
     /** Drops everything remembered about [address] (device removed from the app). */
     fun forget(address: String) {
         val id = address.uppercase()
@@ -196,7 +191,6 @@ class CameraLiveStatusHub(
                 rssiDbm = t.rssiDbm,
                 rssiAtMillis = t.rssiAtMillis,
                 mtu = session?.mtu,
-                battery = t.battery,
                 lastFailure = session?.failure ?: failures[id],
             )
         }

@@ -41,6 +41,10 @@ internal data class DeviceConnectionRequest(
     val source: DeviceConnectionSource,
     val id: String = UUID.randomUUID().toString(),
     val intentVersion: Long? = null,
+    /** Non-persistent device-page visit this request was created for, null for app-wide work. */
+    val visitId: String? = null,
+    /** Association cancellation generation at creation time. */
+    val visitGeneration: Long? = null,
 ) {
     val pairingOwner: String get() = "$associationId/$id"
 }
@@ -53,17 +57,26 @@ internal class DeviceConnectionRequests(
     private val appEnabled: () -> Boolean,
     private val linkEpoch: (String) -> Long = { 0L },
     private val linkUp: (String) -> Boolean = { true },
+    private val isConnectionReady: (String) -> Boolean = { false },
+    private val retireConnectingHandle: (String) -> Boolean = { false },
 ) {
     private val intentLocks = mutableMapOf<String, Mutex>()
     private val deliveries = mutableMapOf<String, Attempt>()
     private val running = mutableMapOf<String, Attempt>()
-    private val linkAssociations = mutableMapOf<String, Int>()
+    private val linkOwners = mutableMapOf<String, DeviceConnectionRequest>()
+    private val cancelledLinkEpochs = mutableMapOf<String, Long>()
+    private val visits = mutableMapOf<String, DeviceVisit>()
+    // Process lifetime: removing a visit must never make an already queued command current.
+    private val cancelGenerations = mutableMapOf<Pair<String, Int>, Long>()
+
+    private class DeviceVisit(val associationId: Int, val id: String, var cancelled: Boolean = false)
 
     private class Attempt(val owner: DeviceConnectionRequest, val deliveredLinkEpoch: Long? = null) {
         val outcome = CompletableDeferred<DeviceConnectionOutcome>()
         // A service start that was already queued may discover another start opened the link first.
         val joined = mutableListOf<Attempt>()
         var observer: Job? = null
+        var deferObservedOutcome: ((DeviceConnectionOutcome) -> Unit)? = null
     }
 
     /** Runs after authorizing a request against Room and the association, on the same dispatcher. */
@@ -71,6 +84,10 @@ internal class DeviceConnectionRequests(
         request: DeviceConnectionRequest,
         start: (DeviceConnectionRequest) -> BleFailureReason?,
     ): DeviceConnectionReceipt {
+        admitExplicitRetry(request)
+        if (isAttemptSuppressed(request)) {
+            return DeviceConnectionReceipt.Rejected(request.id, DeviceConnectionRejection.AssociationChanged)
+        }
         if (request.source == DeviceConnectionSource.Disconnect) {
             retireAssociation(request.address, request.associationId)
         } else {
@@ -96,16 +113,20 @@ internal class DeviceConnectionRequests(
     }
 
     fun joinConnection(request: DeviceConnectionRequest): DeviceConnectionReceipt.Accepted? {
-        val attempt = running[request.address]?.takeIf { it.owner.sameAssociation(request) }
+        if (isAttemptSuppressed(request)) return null
+        val attempt = running[request.address]?.takeIf {
+            it.owner.sameAssociation(request) && generationIsCurrent(it.owner)
+        }
             ?: deliveries.values.firstOrNull {
                 it.owner.source != DeviceConnectionSource.Disconnect && it.owner.sameAssociation(request) &&
+                    !isAttemptSuppressed(it.owner) &&
                     (request.intentVersion == null || request.intentVersion == it.owner.intentVersion)
             } ?: return null
         return accepted(request, attempt, DeviceConnectionAcceptance.JoinedAttempt)
     }
 
     fun readyConnection(request: DeviceConnectionRequest): DeviceConnectionReceipt? =
-        if (linkAssociations[request.address] == request.associationId) {
+        if (!isAttemptSuppressed(request) && linkOwners[request.address]?.associationId == request.associationId) {
             DeviceConnectionReceipt.Accepted(
                 request.id, DeviceConnectionAcceptance.JoinedAttempt,
                 CompletableDeferred(DeviceConnectionOutcome.Connected),
@@ -136,9 +157,13 @@ internal class DeviceConnectionRequests(
         start: () -> BleFailureReason?,
         watch: (String) -> ((DeviceConnectionOutcome) -> Unit) -> Job?,
     ): BleFailureReason? {
+        if (isAttemptSuppressed(request)) {
+            deliveries.remove(request.id)?.let { finish(it, DeviceConnectionOutcome.Cancelled) }
+            return null
+        }
         val delivery = deliveries.remove(request.id)
         val previous = running[request.address]
-        val previousAssociation = linkAssociations[request.address]
+        val previousAssociation = linkOwners[request.address]?.associationId
         if (reuseHandle && previousAssociation != null && previousAssociation != request.associationId) {
             // The service may reuse a parked handle. Its terminal still belongs to the association
             // that opened it, so a replacement association cannot use it to enter Photos.
@@ -146,7 +171,8 @@ internal class DeviceConnectionRequests(
             delivery?.let { finish(it, DeviceConnectionOutcome.Cancelled) }
             return start()
         }
-        val attempt = if (previous != null && previous.owner.sameAssociation(request) && reuseHandle) {
+        val attempt = if (previous != null && previous.owner.sameAssociation(request) &&
+            generationIsCurrent(previous.owner) && reuseHandle) {
             delivery?.let(previous.joined::add)
             previous
         } else {
@@ -171,7 +197,7 @@ internal class DeviceConnectionRequests(
         if (failure != null) {
             finish(attempt, DeviceConnectionOutcome.Failed(failure))
         } else {
-            linkAssociations[request.address] = request.associationId
+            linkOwners[request.address] = request
             if (delivery != null && !delivery.outcome.isCompleted && observedEpoch != null &&
                 linkEpoch(request.address) != observedEpoch && !linkUp(request.address)
             ) {
@@ -180,7 +206,10 @@ internal class DeviceConnectionRequests(
                 finish(delivery, DeviceConnectionOutcome.Failed(BleFailureReason.OutOfRange))
             }
             if (!attempt.outcome.isCompleted && observe != null) {
-                attempt.observer = observe { finish(attempt, it) }
+                attempt.observer = observe { outcome ->
+                    val defer = attempt.deferObservedOutcome
+                    if (defer == null) finish(attempt, outcome) else defer(outcome)
+                }
             }
         }
         return failure
@@ -206,7 +235,9 @@ internal class DeviceConnectionRequests(
             Timber.d("Ignoring a duplicate connection terminal")
             return
         }
-        val result = if (isAssociated(attempt.owner)) outcome else DeviceConnectionOutcome.Cancelled
+        val result = if (isAssociated(attempt.owner) &&
+            (attempt.owner.source == DeviceConnectionSource.Disconnect || generationIsCurrent(attempt.owner))
+        ) outcome else DeviceConnectionOutcome.Cancelled
         if (running[attempt.owner.address] === attempt) running.remove(attempt.owner.address)
         attempt.outcome.complete(result)
         attempt.joined.forEach { finish(it, result) }
@@ -232,7 +263,29 @@ internal class DeviceConnectionRequests(
         val normalized = address.uppercase()
         val associationId = snapshotAssociations()[normalized] ?: return null
         if (expectedAssociation != null && expectedAssociation != associationId) return null
-        return DeviceConnectionRequest(normalized, associationId, source, id = requestId)
+        return stampRequest(normalized, associationId, source, requestId)
+    }
+
+    /** Capture ownership before suspending for the batch's Room read or service command lock. */
+    fun snapshotRequests(source: DeviceConnectionSource): Map<String, DeviceConnectionRequest> =
+        snapshotAssociations().mapValues { (address, associationId) ->
+            stampRequest(address, associationId, source, UUID.randomUUID().toString())
+        }
+
+    private fun stampRequest(
+        address: String,
+        associationId: Int,
+        source: DeviceConnectionSource,
+        requestId: String,
+    ): DeviceConnectionRequest {
+        val visit = visits[address]?.takeIf { it.associationId == associationId }
+        val suppressDuringVisit = source != DeviceConnectionSource.Connect &&
+            source != DeviceConnectionSource.Photo && source != DeviceConnectionSource.KeepActive
+        return DeviceConnectionRequest(
+            address, associationId, source, id = requestId, visitId = visit?.id,
+            visitGeneration = if (visit?.cancelled == true && suppressDuringVisit) -1L
+                else cancelGeneration(address, associationId),
+        )
     }
 
     fun isAssociated(request: DeviceConnectionRequest): Boolean =
@@ -244,6 +297,112 @@ internal class DeviceConnectionRequests(
     private fun isAllowedByAppSwitch(request: DeviceConnectionRequest): Boolean =
         request.source == DeviceConnectionSource.Connect || request.source == DeviceConnectionSource.Photo || appEnabled()
 
+    fun beginDeviceVisit(address: String, associationId: Int?, visitId: String): Boolean {
+        val normalized = address.uppercase()
+        val association = associationId ?: snapshotAssociations()[normalized] ?: return false
+        val current = visits[normalized]
+        if (current?.id == visitId && current.associationId == association) return false
+        visits[normalized] = DeviceVisit(association, visitId)
+        return true
+    }
+
+    /** Leaves only the visit that actually ends; a late end of visit A never clears visit B. */
+    fun endDeviceVisit(address: String, visitId: String) {
+        val normalized = address.uppercase()
+        if (visits[normalized]?.id == visitId) visits.remove(normalized)
+    }
+
+    /** Cancel the pending attempt without changing the enabled intent or presence observation. */
+    suspend fun cancelAttempt(address: String, associationId: Int?, visitId: String): Boolean {
+        val normalized = address.uppercase()
+        val visit = visits[normalized]?.takeIf { it.id == visitId } ?: return false
+        val association = visit.associationId
+        if (associationId != null && association != associationId) return false
+        if (snapshotAssociations()[normalized] != association || isConnectionReady(normalized)) return false
+        if (visit.cancelled) return false
+
+        // Invalidate before waiting for Room. Joiners immediately reject the old generation.
+        val key = normalized to association
+        val previousGeneration = cancelGenerations[key]
+        val attempt = running[normalized]?.takeIf { it.owner.associationId == association }
+        val observedAttempt = attempt?.takeIf { generationIsCurrent(it.owner) }
+        var observedOutcome: DeviceConnectionOutcome? = null
+        // A terminal can arrive before the lock decides whether this cancellation takes effect.
+        observedAttempt?.deferObservedOutcome = { observedOutcome = it }
+        val cancellationGeneration = (previousGeneration ?: 0L) + 1L
+        cancelGenerations[key] = cancellationGeneration
+        visit.cancelled = true
+        val pending = deliveries.values.filter {
+            it.owner.address == normalized && it.owner.associationId == association &&
+                it.owner.source != DeviceConnectionSource.Disconnect
+        }
+        val link = linkOwners[normalized]?.takeIf { it.associationId == association }
+        try {
+            return intentLock(normalized).withLock {
+                if (isConnectionReady(normalized)) {
+                    if (cancelGenerations[key] == cancellationGeneration) {
+                        if (previousGeneration == null) cancelGenerations.remove(key)
+                        else cancelGenerations[key] = previousGeneration
+                    }
+                    visit.cancelled = false
+                    return@withLock false
+                }
+                pending.forEach { finishDelivery(it.owner, DeviceConnectionOutcome.Cancelled) }
+                if (attempt != null && running[normalized] === attempt) {
+                    finish(attempt, DeviceConnectionOutcome.Cancelled)
+                }
+                if (link != null && linkOwners[normalized] === link) {
+                    val epoch = linkEpoch(normalized)
+                    if (retireConnectingHandle(normalized) && linkEpoch(normalized) != epoch) {
+                        cancelledLinkEpochs[normalized] = linkEpoch(normalized)
+                    }
+                }
+                true
+            }
+        } finally {
+            if (observedAttempt != null) {
+                observedAttempt.deferObservedOutcome = null
+                if (!observedAttempt.outcome.isCompleted) {
+                    observedOutcome?.let { finish(observedAttempt, it) }
+                }
+            }
+        }
+    }
+
+    /**
+     * An event already queued by retirement can reach the new observer before its own Connected
+     * event. A native loss of the replacement increments the epoch; a later pause follows its
+     * Connected event. Both still settle the new receipt.
+     */
+    fun disconnectBelongsToAttempt(address: String): () -> Boolean {
+        val retiredEpoch = cancelledLinkEpochs[address]
+        return { retiredEpoch == null || linkEpoch(address) != retiredEpoch }
+    }
+
+    private fun cancelGeneration(address: String, associationId: Int) =
+        cancelGenerations[address to associationId] ?: 0L
+
+    private fun generationIsCurrent(request: DeviceConnectionRequest) =
+        (request.visitGeneration ?: 0L) == cancelGeneration(request.address, request.associationId)
+
+    private fun currentVisit(request: DeviceConnectionRequest) =
+        visits[request.address]?.takeIf { it.associationId == request.associationId }
+
+    fun isAttemptSuppressed(request: DeviceConnectionRequest): Boolean {
+        if (request.source == DeviceConnectionSource.Disconnect) return false
+        val visit = currentVisit(request)
+        return !generationIsCurrent(request) ||
+            (request.visitId != null && request.visitId != visit?.id) ||
+            (visit?.cancelled == true && request.source != DeviceConnectionSource.KeepActive)
+    }
+
+    private fun admitExplicitRetry(request: DeviceConnectionRequest) {
+        if (request.source != DeviceConnectionSource.Connect && request.source != DeviceConnectionSource.Photo) return
+        if (!generationIsCurrent(request)) return
+        val visit = currentVisit(request) ?: return
+        if (request.visitId == visit.id) visit.cancelled = false
+    }
+
     suspend fun submit(
         request: DeviceConnectionRequest,
         current: () -> Boolean = { true },
@@ -251,7 +410,8 @@ internal class DeviceConnectionRequests(
         onRejected: (DeviceConnectionRejection) -> Unit = {},
         start: (DeviceConnectionRequest) -> Boolean,
     ): Boolean {
-        if (!current() || !isAllowedByAppSwitch(request) || !isAssociated(request)) {
+        admitExplicitRetry(request)
+        if (!current() || isAttemptSuppressed(request) || !isAllowedByAppSwitch(request) || !isAssociated(request)) {
             onRejected(DeviceConnectionRejection.AssociationChanged)
             return false
         }
@@ -265,8 +425,8 @@ internal class DeviceConnectionRequests(
         return intentLock(request).withLock {
             val row = devices.findDevice(request.address)
             currentCoroutineContext().ensureActive()
-            if (!current() || !isAllowedByAppSwitch(request) || !isAssociated(request) ||
-                row?.intentVersion != initial?.intentVersion || !request.permits(row)
+            if (!current() || isAttemptSuppressed(request) || !isAllowedByAppSwitch(request) ||
+                !isAssociated(request) || row?.intentVersion != initial?.intentVersion || !request.permits(row)
             ) {
                 Timber.d("Connection request %s from %s no longer eligible", request.id, request.source)
                 onRejected(if (current() && isAssociated(request)) request.rejectionFor(row)
@@ -369,6 +529,8 @@ internal class DeviceConnectionRequests(
         onFailure: (BleFailureReason) -> Unit = {},
         onCommitted: (DeviceConnectionRequest) -> Unit = {},
     ): Boolean = intentLock(request).withLock {
+        admitExplicitRetry(request)
+        if (isAttemptSuppressed(request)) return@withLock false
         fun mayCommit(): Boolean {
             if (!isAssociated(request)) return false
             val failure = if (enabled) bondFailure(request.address) else null
@@ -436,8 +598,10 @@ internal class DeviceConnectionRequests(
         return owner.substringBefore('/').toIntOrNull() == associationId
     }
 
-    private fun intentLock(request: DeviceConnectionRequest): Mutex =
-        intentLocks.getOrPut(request.address) { Mutex() }
+    private fun intentLock(request: DeviceConnectionRequest): Mutex = intentLock(request.address)
+
+    private fun intentLock(address: String): Mutex =
+        intentLocks.getOrPut(address) { Mutex() }
 }
 
 /** Capture the preceding failure before dispatch so a synchronous discovery failure still belongs to this attempt. */
@@ -446,6 +610,7 @@ internal fun watchDeviceConnection(
     registry: CameraSessionRegistry,
     events: Flow<OrchestratorEvent>,
     address: String,
+    acceptsEarlyDisconnect: () -> Boolean = { true },
 ): ((DeviceConnectionOutcome) -> Unit) -> Job {
     val previousFailure = registry.failures.value[address]
     return { complete ->
@@ -455,7 +620,7 @@ internal fun watchDeviceConnection(
                 // Readiness is observed as session state inside awaitConnectionSignal: the shared
                 // event stream drops events while nobody collects, so success must never depend on
                 // catching HandshakeCompleted.
-                val outcome = awaitConnectionSignal(registry, events, address, previousFailure)
+                val outcome = awaitConnectionSignal(registry, events, address, previousFailure, acceptsEarlyDisconnect)
                 delivered = true
                 complete(outcome)
             } finally {
@@ -470,6 +635,7 @@ private suspend fun awaitConnectionSignal(
     events: Flow<OrchestratorEvent>,
     address: String,
     previousFailure: BleFailure?,
+    acceptsEarlyDisconnect: () -> Boolean,
 ): DeviceConnectionOutcome = coroutineScope {
     val terminal = CompletableDeferred<DeviceConnectionOutcome>()
     val readyObserver = launch(start = CoroutineStart.UNDISPATCHED) {
@@ -483,10 +649,16 @@ private suspend fun awaitConnectionSignal(
         terminal.complete(DeviceConnectionOutcome.Failed(failures.getValue(address).reason))
     }
     val linkObserver = launch(start = CoroutineStart.UNDISPATCHED) {
+        var sawConnection = false
         val event = events.first {
             when (it) {
+                is OrchestratorEvent.DeviceConnected -> {
+                    if (it.identifier == address) sawConnection = true
+                    false
+                }
                 is OrchestratorEvent.HandshakeCompleted -> it.identifier == address
-                is OrchestratorEvent.DeviceDisconnected -> it.identifier == address
+                is OrchestratorEvent.DeviceDisconnected ->
+                    it.identifier == address && (sawConnection || acceptsEarlyDisconnect())
                 else -> false
             }
         }

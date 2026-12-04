@@ -43,6 +43,8 @@ import androidx.compose.ui.unit.IntRect
 import androidx.navigationevent.NavigationEventInfo
 import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
+import com.sasch.cameragps.sharednew.ui.components.motion.BackdropClock
+import com.sasch.cameragps.sharednew.ui.components.motion.LocalBackdropClock
 import com.sasch.cameragps.sharednew.ui.components.motion.LocalMotionPolicy
 import com.sasch.cameragps.sharednew.ui.components.motion.OverlayMotion
 import com.sasch.cameragps.sharednew.ui.components.motion.OverlayPanelMotion
@@ -93,13 +95,14 @@ class GlassOverlayHost internal constructor() {
         shellFill: Color? = null,
         anchor: IntRect? = null,
         exitWithContent: Boolean = false,
+        pause: OverlayPauseTicket? = null,
     ): GlassOverlayEntry {
         val retired = entries.lastOrNull { it.key == key && it.phase == OverlayPhase.Exiting }
         val entry = retired ?: GlassOverlayEntry(
             content, locals, modal, returnFocus, key, tall, animate, scrim,
         ).also(::register)
         entry.lease = lease
-        entry.update(content, locals, scrim, returnFocus, shellFill, exitWithContent)
+        entry.update(content, locals, scrim, returnFocus, shellFill, exitWithContent, pause)
         if (retired != null) {
             // The recorded shell belongs to the panel that was next to the previous anchor. Reusing
             // it would both keep the old exit frame on screen and seed the new entrance with the old
@@ -146,6 +149,9 @@ class GlassOverlayHost internal constructor() {
         entry.panelFocus = null
         entry.shell = null
         entry.shellFill = null
+        // The one release of an opt-in backdrop pause: an entry holds it from registration until it
+        // is really removed, so the exiting shell keeps the page still for its whole exit.
+        entry.syncPause(null)
     }
 
     internal fun acceptsInput(entry: GlassOverlayEntry): Boolean =
@@ -245,6 +251,22 @@ internal class GlassOverlayEntry(
     val focusGroup = OverlayFocusHandle()
     var panelFocus: OverlayFocusHandle? = null
 
+    /**
+     * Opt-in backdrop pause of this overlay (see [LocalOverlayBackdropPauseReason]). Held from
+     * registration until [GlassOverlayHost.remove]; [GlassOverlayHost.beginClose] deliberately keeps
+     * it so the exiting shell is still drawn over a still backdrop.
+     */
+    private var pause: OverlayPauseTicket? = null
+
+    /** Balances the pause ticket this entry holds against [next]; no-op for the same ticket. */
+    fun syncPause(next: OverlayPauseTicket?) {
+        val held = pause
+        if (held == next) return
+        held?.let { it.clock.resume(it.reason) }
+        next?.let { it.clock.pause(it.reason) }
+        pause = next
+    }
+
     fun update(
         content: @Composable (GlassOverlayEntry) -> Unit,
         locals: CompositionLocalContext,
@@ -252,6 +274,7 @@ internal class GlassOverlayEntry(
         returnFocus: OverlayFocusHandle?,
         shellFill: Color? = null,
         exitWithContent: Boolean = false,
+        pause: OverlayPauseTicket? = null,
     ) {
         this.content = content
         this.locals = locals
@@ -259,8 +282,11 @@ internal class GlassOverlayEntry(
         this.returnFocus = returnFocus
         this.shellFill = shellFill
         this.exitWithContent = exitWithContent
+        syncPause(pause)
     }
 }
+
+internal data class OverlayPauseTicket(val clock: BackdropClock, val reason: String)
 
 internal data class OverlayShell(
     val bounds: IntRect,
@@ -280,6 +306,16 @@ val LocalGlassOverlayHost = staticCompositionLocalOf<GlassOverlayHost?> { null }
 
 /** The overlay entry whose content is being composed. */
 internal val LocalGlassOverlayEntry = staticCompositionLocalOf<GlassOverlayEntry?> { null }
+
+/**
+ * Opt-in backdrop pause of an overlay, read where the overlay is declared: when non-null and a
+ * [BackdropClock] is provided, the host holds `clock.pause(reason)` from the moment the entry is
+ * registered until it is really removed — including through its exit shell — and releases it
+ * exactly once. The default (null) keeps every overlay side-effect free. Overlay content is
+ * composed with the default again, so a nested overlay or popover declares its own reason instead
+ * of inheriting this one.
+ */
+internal val LocalOverlayBackdropPauseReason = staticCompositionLocalOf<String?> { null }
 
 /**
  * Registers the active content at the call site and lets the host finish its visual lifetime.
@@ -306,10 +342,17 @@ internal fun GlassOverlay(
     val overlayKey = replacementKey ?: OverlayKey(currentCompositeKeyHashCode, modal, tall)
     val locals = currentCompositionLocalContext
     val animate = LocalMotionPolicy.current.animate
+    val pauseReason = LocalOverlayBackdropPauseReason.current
+    val pause = if (pauseReason == null) {
+        null
+    } else {
+        LocalBackdropClock.current?.let { OverlayPauseTicket(it, pauseReason) }
+    }
     val lease = remember(host, overlayKey) { Any() }
     DisposableEffect(host, lease) {
         val entry = host.show(
             overlayKey, lease, modal, tall, animate, scrim, returnFocus, locals, content, shellFill, anchor, exitWithContent,
+            pause,
         )
         onDispose {
             if (entry.lease === lease) host.beginClose(entry)
@@ -317,7 +360,7 @@ internal fun GlassOverlay(
     }
     SideEffect {
         host.entries.firstOrNull { it.lease === lease && it.phase == OverlayPhase.Showing }
-            ?.update(content, locals, scrim, returnFocus, shellFill, exitWithContent)
+            ?.update(content, locals, scrim, returnFocus, shellFill, exitWithContent, pause)
     }
 }
 
@@ -443,7 +486,11 @@ private fun OverlayLayer(host: GlassOverlayHost, entry: GlassOverlayEntry) {
         if (withContent) {
             CompositionLocalProvider(locals) {
                 // A call site may be inside another glass surface or overlay.
-                CompositionLocalProvider(LocalGlassDepth provides 0, LocalGlassOverlayEntry provides entry) {
+                CompositionLocalProvider(
+                    LocalGlassDepth provides 0,
+                    LocalGlassOverlayEntry provides entry,
+                    LocalOverlayBackdropPauseReason provides null,
+                ) {
                     key(entry.lease) { content(entry) }
                 }
             }

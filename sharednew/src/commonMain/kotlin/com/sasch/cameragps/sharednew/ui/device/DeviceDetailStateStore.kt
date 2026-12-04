@@ -58,6 +58,21 @@ interface DeviceDetailServiceActions {
 
     /** Start/stop the platform's "camera appeared" observation that auto-connects the camera. */
     fun setPresenceObservation(deviceAddress: String, enabled: Boolean) = Unit
+
+    /** Register the non-persistent device-page stay that cancel and auto-connect suppression scope. */
+    fun beginDeviceVisit(deviceAddress: String, associationId: Int?, visitId: String) = Unit
+
+    /** End only this page stay; a late end of visit A must not clear a newer visit B. */
+    fun endDeviceVisit(deviceAddress: String, visitId: String) = Unit
+
+    /**
+     * Abort this attempt only: no Disconnect, no enabled=false, no presence stop. Automatic
+     * reconnects stay suppressed for the same visit. True when the visit was the current one.
+     */
+    suspend fun cancelAttempt(deviceAddress: String, associationId: Int?, visitId: String): Boolean = false
+
+    /** A new page entry joins an in-flight attempt or asks the usual auto-connect path again. */
+    fun resumeConnection(deviceAddress: String, associationId: Int?): Boolean = false
 }
 
 data class DeviceDetailToggleState(

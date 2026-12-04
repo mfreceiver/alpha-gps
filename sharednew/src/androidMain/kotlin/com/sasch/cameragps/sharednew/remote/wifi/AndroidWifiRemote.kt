@@ -34,7 +34,6 @@ fun createAndroidWifiRemoteController(
     return WifiRemoteController(scope, orchestrator.registry, connector,
         orchestrator::claimWifiControls, orchestrator::releaseWifiControls,
         AndroidWifiAutomaticConnector(automatic),
-        onBatteryRead = orchestrator.liveStatus::onBattery,
         onDeviceInfoRead = onDeviceInfoRead,
         onUserCancelRequested = orchestrator::noteWifiPreparationCancelledByUser,
     )

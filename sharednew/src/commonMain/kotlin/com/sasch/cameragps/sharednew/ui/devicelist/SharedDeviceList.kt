@@ -291,7 +291,7 @@ internal fun DeviceCard(
                     overflow = TextOverflow.Ellipsis,
                 )
                 val now = rememberMinuteClock(
-                    enabled = (device.isConnected && item?.lastWriteAtMillis != null) || item?.freshBatteryPercent != null,
+                    enabled = device.isConnected && item?.lastWriteAtMillis != null,
                 )
                 val writeAge = ageText(relativeAge(item?.lastWriteAtMillis, now))
                 // "Sending" / "inactive" is read from the item alone. While the items are still

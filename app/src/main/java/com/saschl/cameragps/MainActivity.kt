@@ -54,9 +54,8 @@ import com.sasch.cameragps.sharednew.ui.theme.CameraGpsTheme
 import com.sasch.cameragps.sharednew.whatsnew.WhatsNewDialog
 import com.sasch.cameragps.sharednew.whatsnew.rememberWhatsNewState
 import com.saschl.cameragps.service.LocationSenderService
-import com.saschl.cameragps.service.coordinator.DeviceConnectionRequest
 import com.saschl.cameragps.service.coordinator.DeviceConnectionSource
-import com.saschl.cameragps.service.serviceIntent
+import com.saschl.cameragps.ui.device.startLocationForeground
 import com.saschl.cameragps.ui.EnhancedLocationPermissionBox
 import com.saschl.cameragps.ui.HelpScreen
 import com.sasch.cameragps.sharednew.ui.help.GuideTopic
@@ -218,21 +217,30 @@ class MainActivity : AppCompatActivity() {
         val logRepository = FileTree.logRepository
         val lifecycleState by ProcessLifecycleOwner.get().lifecycle.currentStateFlow.collectAsState()
 
+        val preferences = PreferencesManager.getPreferences(context)
         val startDestination = remember {
-            if (PreferencesManager.isFirstLaunch(context)) {
+            if (PreferencesManager.isFirstLaunch(preferences)) {
                 AppDestination.Welcome
             } else {
                 AppDestination.Devices
             }
         }
         val backStack = rememberNavBackStack(startDestination)
+        // A pending "show the welcome screen again" request applies to the first navigation tree
+        // of this process, before the first frame: whatever stack the system restored is replaced
+        // by the welcome page, so the old destination is never drawn first.
+        installWelcomeStart(
+            backStack = backStack,
+            preferences = preferences,
+            gate = (context.applicationContext as CameraGpsApplication).welcomeColdStart,
+        )
         val appVersion = remember(context) {
             context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty()
         }
         val whatsNew = rememberWhatsNewState(
             version = appVersion,
             previousVersion = PreferencesManager.getLastSeenReleaseVersion(context),
-            firstLaunch = PreferencesManager.isFirstLaunch(context),
+            firstLaunch = PreferencesManager.isFirstLaunch(preferences),
             saveVersion = { PreferencesManager.setLastSeenReleaseVersion(context, it) },
         )
 
@@ -275,18 +283,6 @@ class MainActivity : AppCompatActivity() {
         }
 
         LaunchedEffect(lifecycleState) {
-            Timber.d("Lifecycle state changed: $lifecycleState")
-            when (lifecycleState) {
-                Lifecycle.State.RESUMED -> {
-                    if (PreferencesManager.isFirstLaunch(context)) {
-                        resetBackStackTo(AppDestination.Welcome)
-                    }
-                }
-                else -> { /* No action needed */ }
-            }
-        }
-
-        LaunchedEffect(lifecycleState) {
             when (lifecycleState) {
                 Lifecycle.State.RESUMED -> {
                     Timber.d("App started, will resume transmission for configured devices")
@@ -296,18 +292,14 @@ class MainActivity : AppCompatActivity() {
                     }
                     val services = AppServices.from(context)
                     val requests = services.connectionRequests
-                    val associations = requests.snapshotAssociations()
+                    val candidates = requests.snapshotRequests(DeviceConnectionSource.Resume)
                     for (device in services.deviceDao.getAllCameraDevices()) {
                         val address = device.mac.uppercase()
-                        val associationId = associations[address] ?: continue
+                        val request = candidates[address]?.copy(intentVersion = device.intentVersion) ?: continue
                         if (!device.deviceEnabled) continue
-                        val request = DeviceConnectionRequest(
-                            address, associationId, DeviceConnectionSource.Resume, intentVersion = device.intentVersion,
-                        )
                         requests.submit(request) { approved ->
-                            runCatching { context.startForegroundService(approved.serviceIntent(context)) }
-                                .onFailure { Timber.w(it, "Could not resume transmission for %s", address) }
-                                .isSuccess
+                            requests.deliver(approved) { context.startLocationForeground(it) }
+                            true
                         }
                     }
                 }
@@ -466,6 +458,53 @@ class MainActivity : AppCompatActivity() {
 private fun glassNavEntry(key: NavKey, content: @Composable () -> Unit): NavEntry<NavKey> =
     NavEntry(key) { Box(Modifier.fillMaxSize().glassContentSource()) { content() } }
 
+/**
+ * The stack a navigation tree shows on its first frame.
+ *
+ * Only the first tree of a process acts on a pending redisplay request: it turns the request into
+ * ordinary unfinished onboarding and returns the welcome page as the root. Every later tree of the
+ * process — a rotation, a return from system settings, a second activity — keeps [restored], and a
+ * pending request waits for the next cold start. Unfinished onboarding also wins over a restored
+ * stack, so a process that dies right after the decision still lands on the welcome page.
+ */
+internal fun welcomeStartStack(
+    preferences: SharedPreferences,
+    gate: WelcomeColdStartGate,
+    restored: List<NavKey>,
+): List<NavKey> {
+    val onboarded = !PreferencesManager.isFirstLaunch(preferences)
+    if (!gate.claim()) {
+        return restored.ifEmpty { listOf(if (onboarded) AppDestination.Devices else AppDestination.Welcome) }
+    }
+    val requested = PreferencesManager.isWelcomeRedisplayPending(preferences)
+    if (requested) {
+        PreferencesManager.consumeWelcomeRedisplay(preferences)
+    }
+    return if (requested || !onboarded) {
+        listOf(AppDestination.Welcome)
+    } else {
+        restored.ifEmpty { listOf(AppDestination.Devices) }
+    }
+}
+
+/** Applies [welcomeStartStack] to the live stack; only the first tree of a process writes. */
+internal fun installWelcomeStart(
+    backStack: MutableList<NavKey>,
+    preferences: SharedPreferences,
+    gate: WelcomeColdStartGate,
+) {
+    val start = welcomeStartStack(preferences, gate, backStack.toList())
+    if (start == backStack.toList()) return
+    if (backStack.isEmpty()) {
+        backStack.add(start[0])
+        return
+    }
+    backStack[0] = start[0]
+    while (backStack.size > 1) {
+        backStack.removeAt(backStack.lastIndex)
+    }
+}
+
 /** Navigation 3 retains this entry until the back stack changes. Observe the route in its content. */
 internal fun devicesNavEntry(
     route: MutableState<String?>,
@@ -474,7 +513,7 @@ internal fun devicesNavEntry(
     content(route.value) { route.value = it }
 }
 
-private sealed interface AppDestination : NavKey {
+internal sealed interface AppDestination : NavKey {
     @Serializable
     data object Welcome : AppDestination
     @Serializable

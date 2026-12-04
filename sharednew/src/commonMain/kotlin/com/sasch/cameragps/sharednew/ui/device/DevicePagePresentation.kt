@@ -4,8 +4,6 @@ import com.sasch.cameragps.sharednew.bluetooth.BleFailureReason
 import com.sasch.cameragps.sharednew.bluetooth.BleSessionPhase
 import com.sasch.cameragps.sharednew.bluetooth.location.PhoneLocationFix
 import com.sasch.cameragps.sharednew.bluetooth.session.CameraSession
-import com.sasch.cameragps.sharednew.bluetooth.status.BatteryFreshness
-import com.sasch.cameragps.sharednew.bluetooth.status.CameraBattery
 import com.sasch.cameragps.sharednew.bluetooth.status.CameraLiveStatus
 import com.sasch.cameragps.sharednew.bluetooth.status.SignalLevel
 import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleRole
@@ -17,8 +15,8 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 
 /**
- * Read-only live status for the device page (signal, GPS write counters, time correction, cached
- * battery). Android passes the orchestrator's `liveStatus` hub; tests and hosts without it use [None].
+ * Read-only live status for the device page (signal, GPS write counters, time correction). Android
+ * passes the orchestrator's `liveStatus` hub; tests and hosts without it use [None].
  */
 interface DeviceLiveStatusSource {
     fun observe(address: String): Flow<CameraLiveStatus?>
@@ -83,27 +81,6 @@ enum class PhotoTransferEntry {
      * not connect it by itself, and points at the page's Connect button instead.
      */
     NeedsConnect,
-}
-
-/** Battery as the device page shows it. The page never opens a Wi-Fi session just to read it. */
-sealed interface BatteryDisplay {
-    /** No cached reading, or one older than the cache keeps (24 h). */
-    data object Unknown : BatteryDisplay
-
-    /** [ageMinutes] is only set when the reading is older than 30 minutes. */
-    data class Value(val percent: Int, val ageMinutes: Long?) : BatteryDisplay
-}
-
-fun batteryDisplay(battery: CameraBattery?, nowMillis: Long): BatteryDisplay {
-    if (battery == null) return BatteryDisplay.Unknown
-    return when (battery.freshness(nowMillis)) {
-        BatteryFreshness.Fresh -> BatteryDisplay.Value(battery.percent, ageMinutes = null)
-        BatteryFreshness.Stale -> BatteryDisplay.Value(
-            battery.percent,
-            ageMinutes = battery.ageMillis(nowMillis) / 1.minutes.inWholeMilliseconds,
-        )
-        BatteryFreshness.Expired -> BatteryDisplay.Unknown
-    }
 }
 
 /** Coarse quality of the phone's own location fix, from its horizontal accuracy radius. */
@@ -175,7 +152,7 @@ internal enum class DevicePageState {
 
 internal sealed interface DeviceRecoveryAction {
     data object Connect : DeviceRecoveryAction
-    /** Cancels the pending connection, which also disables the camera (no retry by itself). */
+    /** Cancels only this page visit's pending connection; the camera stays enabled. */
     data object Cancel : DeviceRecoveryAction
     /** Opens the system Bluetooth settings; offered only when the host can do it. */
     data object OpenBluetoothSettings : DeviceRecoveryAction
@@ -200,7 +177,6 @@ internal data class DevicePagePresentation(
     val phoneLocationLevel: LocationSignalLevel,
     val writesThisLink: Int?,
     val timeSync: TimeSyncInfo?,
-    val battery: CameraBattery?,
     val signal: SignalLevel,
     val signalStale: Boolean,
     val weakSignal: Boolean,
@@ -310,7 +286,6 @@ internal fun devicePagePresentation(
         phoneLocationLevel = locationLevel,
         writesThisLink = gps?.writtenCount,
         timeSync = timeSync,
-        battery = live?.battery?.takeIf { batteryDisplay(it, nowMillis) is BatteryDisplay.Value },
         signal = current?.signalLevel ?: SignalLevel.Unknown,
         signalStale = isRssiStale(current?.rssiAtMillis, nowMillis),
         weakSignal = weak,

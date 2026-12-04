@@ -6,6 +6,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.ImageBitmap
@@ -56,10 +57,15 @@ import com.sasch.cameragps.sharednew.remote.wifi.WifiRemotePhase
 import com.sasch.cameragps.sharednew.remote.wifi.WifiRemoteState
 import com.sasch.cameragps.sharednew.remote.wifi.WifiSessionPurpose
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassBackground
+import com.sasch.cameragps.sharednew.ui.components.motion.BackdropClock
+import com.sasch.cameragps.sharednew.ui.components.motion.LocalBackdropClock
+import com.sasch.cameragps.sharednew.ui.components.motion.ProvideAlphaMotion
 import com.sasch.cameragps.sharednew.ui.theme.CameraGpsTheme
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlinx.coroutines.CoroutineScope
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -789,5 +795,68 @@ class RemoteLiveViewComposeTest {
         strip.assert(hasText("A"))
         strip.performClick()
         assertEquals(1, opened)
+    }
+
+    // --- D4: the more panel's own overlay entry owns its backdrop pause until the shell is gone ---
+
+    @Test
+    fun theMorePanelOwnsItsPauseUntilItsShellIsGone() {
+        val clock = BackdropClock().apply {
+            setForeground(true)
+            setFocused(true)
+        }
+        var mounted by mutableStateOf(true)
+        frame.value = WifiLiveViewFrame(ImageBitmap(32, 32))
+        state.value = state.value.copy(preview = WifiPreviewStatus.Streaming, hasLiveView = true)
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            CompositionLocalProvider(LocalBackdropClock provides clock) {
+                ProvideAlphaMotion(visible = true, platformScale = 1f) {
+                    CameraGpsTheme(darkTheme = false) {
+                        GlassBackground(contentIsBackdropSource = false) {
+                            if (mounted) {
+                                RemoteLiveView(
+                                    state.value, frame, hapticsEnabled = false, onBack = {},
+                                    onProbe = {}, onShutter = {}, onRetryLiveView = {},
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.waitForIdle()
+        assertTrue("live_view" in clock.playback.value.pausedBy)
+
+        compose.onNodeWithContentDescription("More camera settings").performClick()
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.waitForIdle()
+        assertTrue("more_settings" in clock.playback.value.pausedBy)
+        assertTrue("live_view" in clock.playback.value.pausedBy)
+
+        compose.onNodeWithContentDescription("Close").performClick()
+        // Click → recompose → disposal closes the entry → the exit shell takes over.
+        repeat(3) {
+            compose.mainClock.advanceTimeByFrame()
+            compose.waitForIdle()
+        }
+        // The body is gone at once; the empty shell keeps the panel's pause until it is removed.
+        compose.onNodeWithText("Read camera properties into session summary").assertDoesNotExist()
+        assertTrue("more_settings" in clock.playback.value.pausedBy)
+        assertTrue("live_view" in clock.playback.value.pausedBy)
+
+        compose.mainClock.advanceTimeBy(400)
+        compose.waitForIdle()
+        assertFalse("more_settings" in clock.playback.value.pausedBy)
+        assertTrue("live_view" in clock.playback.value.pausedBy)
+
+        compose.runOnIdle {
+            mounted = false
+            Snapshot.sendApplyNotifications()
+        }
+        compose.mainClock.advanceTimeByFrame()
+        compose.waitForIdle()
+        assertFalse("live_view" in clock.playback.value.pausedBy)
     }
 }

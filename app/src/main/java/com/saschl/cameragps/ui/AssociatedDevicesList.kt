@@ -21,8 +21,10 @@ import com.sasch.cameragps.sharednew.ui.devicelist.DeviceListViewModel
 import com.sasch.cameragps.sharednew.ui.devicelist.SharedDeviceList
 import com.saschl.cameragps.AppServices
 import com.saschl.cameragps.service.AssociatedDeviceCompat
+import com.saschl.cameragps.ui.device.activity
 import com.saschl.cameragps.ui.device.SCREENSHOT_MODE
 import com.saschl.cameragps.ui.device.mockDeviceListItems
+import com.saschl.cameragps.ui.device.rememberDeviceVisit
 import com.saschl.cameragps.ui.device.rememberDeviceDetailViewModel
 import com.saschl.cameragps.ui.device.rememberDeviceRecord
 import com.saschl.cameragps.ui.pairing.PairingAssociation
@@ -69,8 +71,11 @@ fun AssociatedDevicesList(
     val statusReady = SCREENSHOT_MODE || realItems != null
     val items = (if (SCREENSHOT_MODE) mockDeviceListItems else realItems).orEmpty()
     // The dialog belongs to the list: leaving the list (a camera page opened) closes it.
-    DisposableEffect(Unit) {
-        onDispose { onInfoAddressChange(null) }
+    val activity = context.activity()
+    DisposableEffect(activity) {
+        onDispose {
+            if (activity?.isChangingConfigurations != true) onInfoAddressChange(null)
+        }
     }
 
     // No empty card. With no camera saved, the pairing guide above the list is the whole message;
@@ -138,6 +143,7 @@ private fun DeviceInfoDialogHost(
     onConnectRequested: ((address: String) -> Unit)? = null,
 ) {
     val viewModel = rememberDeviceDetailViewModel(device, deviceManager)
+    val endVisit = rememberDeviceVisit(device, viewModel)
     LaunchedEffect(viewModel, device.address) {
         viewModel.load(device.address, device.name)
         viewModel.refreshCameraSettings(device.address)
@@ -150,7 +156,10 @@ private fun DeviceInfoDialogHost(
         route = route,
         onRoute = { next ->
             route = next
-            if (next == DeviceDialogRoute.None) onClosed()
+            if (next == DeviceDialogRoute.None) {
+                endVisit()
+                onClosed()
+            }
         },
         viewModel = viewModel,
         deviceId = device.address,

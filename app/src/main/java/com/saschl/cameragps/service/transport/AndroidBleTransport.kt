@@ -236,6 +236,26 @@ class AndroidBleTransport(
     }
 
     /**
+     * Cancels a page's connection attempt by retiring only the not-yet-ready handle of [mac]: a
+     * pending connect, a handshake in flight, or a parked autoConnect. A handle that already became
+     * ready is left alone (the late cancel is a no-op), and no other camera is touched.
+     *
+     * @return true when a not-ready handle was retired.
+     */
+    @RequiresPermission(android.Manifest.permission.BLUETOOTH_CONNECT)
+    fun retireConnectingHandle(mac: String, isReady: (String) -> Boolean): Boolean {
+        val address = mac.uppercase()
+        return registry.retireConnecting(
+            address,
+            isReady = { isReady(address) },
+            close = ::closeGatt,
+            onDisconnected = {
+                eventChannel.trySend(BleTransportEvent.Disconnected(address, statusCode = null, isManual = false))
+            },
+        )
+    }
+
+    /**
      * Number of registered GATT handles, whatever their state: active links, connects still
      * pending and handles parked on `autoConnect` waiting for the camera to reappear. This is
      * the number shutdown eligibility must look at — counting only active links would stop the

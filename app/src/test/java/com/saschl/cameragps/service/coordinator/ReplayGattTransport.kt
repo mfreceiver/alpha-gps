@@ -85,6 +85,11 @@ internal class ReplayGattTransport(private val scope: CoroutineScope) : BlePerip
         return true
     }
 
+    fun retireConnecting(address: String): Boolean =
+        registry.retireConnecting(address, isReady = { false }, close = ::close) {
+            emit(BleTransportEvent.Disconnected(address, statusCode = null))
+        }
+
     fun retireParked(address: String): Boolean =
         registry.retireParkedHandle(address, ::close) {
             emit(BleTransportEvent.Disconnected(address, statusCode = null))

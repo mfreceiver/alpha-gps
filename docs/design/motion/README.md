@@ -102,7 +102,7 @@
 - **运行**：欢迎、权限说明、设备清单、设备详情（未进入照片或遥控）、配对与连接过程、遥控模式选择、设置总览与各子页、关于。
 - **进入即停**：相机照片日期列表与网格（含下载 / 多选 / 结果汇总）、遥控蓝牙快门、运行日志、帮助 FAQ 正文、故障排查正文、许可证与隐私。
 - **媒体背后停钟**：单张预览与详情抽屉、遥控实时取景与 Wi-Fi 快门、更多设置抽屉。
-- 页内菜单、提示、确认、重命名随发起页；后台 / 锁屏 / 失焦 / 划走 / 根页退出停钟；旋转保留相位，冷启动从 0 开始。
+- 页内菜单、提示、确认、重命名随发起页；带内容的面板（更多设置、提示条）从关闭开始到 `GlassOverlayHost.finishClose()` 移除空壳为止都算停钟，外壳退场期间不恢复背景。后台 / 锁屏 / 失焦 / 划走 / 根页退出停钟；旋转保留相位，冷启动从 0 开始。
 
 ### 7.4 帧率自动降级
 
@@ -156,6 +156,7 @@
 - 形变：标题是同一个文本节点，首基线直线 + 等比缩放 200 ms `Regular`；副标题 120 ms 退出；岛底 0.94 → 1、圆钮 0.92 → 1 并横向让位 6 dp。标题在任一端放不下（会被省略）时直接画目标态，没有中间帧。
 - 形变与玻璃只随前景动效策略（`LocalMotionPolicy`），**不依赖背景帧率档位**：系统移除动画或页面不可见时，下一次提交直接到位；背景降到 12 帧或定格（0 档）时顶栏照常收拢，玻璃不变色、不减配（`foregroundMorphIsIndependentOfBackdropBudget`）。取样源由 `topBarBackdrop()` 解析：`GlassScrollingScaffold` 为正文取样时给顶栏一个专用源，否则用页面根的源，两者都没有时不模糊；换档只换时钟，不换取样源（`budgetChangeKeepsEffectiveTopBarSource`）。
 - 交互与语义：岛态只有真实按钮与标题胶囊参与命中（岛两侧的页面内容可点），展开态保留标题区防误触；标题仍是唯一的 `heading()` 节点。
-- 接入：`GlassPageScaffold`、`SharedSettingsScreen`、`SettingsSectionScreen`、`DeviceDetailTopBar`、`SharedDevicesScreen(listState)` 都经共享 `GlassTopBar` 获得；照片 `WifiPhotoTopBar` 与预览 / 取景顶栏本轮不动。正文本身不穿过顶栏的页面（连接中、遥控选择、蓝牙快门等用 `Scaffold` + `padding` 的页）传 `scrollEdge = false`，否则滚动时会在标题岛旁压暗一条没有内容的背景（v0.14.1 起）。参数：`GlassTopBar(…, titleModifier, collapsedState, scrollEdge = true, titleOnTextLayout, subtitleModifier)`。
+- 取景分支（v0.15.0，`GlassTopBar(viewer = true, viewerStatus = …)`）：同一顶栏负责导航、标题、可选状态槽与动作，业务页不再自己摆第二套位置 / inset / heading / 叠层。它没有滚动源（`scrolled = false`、无 `collapsedState`、`scrollEdge = false`），不做伪滚动；不解析 `topBarBackdrop()`、不订阅背景帧率档位，也不画整宽玻璃条，只有标题和状态文字有局部 GV 背板。上层已处理 safe area 时传零 `WindowInsets`；`viewerStatus = null` 时不额外 subcompose、不订阅状态。标题与状态文字用 onPhoto / onPhotoSecondary，电量 ≤ 15% 用 onPhotoWarning；读屏把状态合成一句话，图标不带自己的描述，状态与可点的「更多」分开。宽窗状态与标题同排，窄窗先保住两个动作的宽度，状态可落到栏内第二行并按自然高度长高（横屏按图像列宽而非窗口宽判断）。默认调用方的测量、像素、4 / 16 dp 滞回与 A1 契约都不因这个分支改变。
+- 接入：`GlassPageScaffold`、`SharedSettingsScreen`、`SettingsSectionScreen`、`DeviceDetailTopBar`、`SharedDevicesScreen(listState)` 都经共享 `GlassTopBar` 获得；照片 `WifiPhotoTopBar` 与预览顶栏仍按各自版面，不接入岛式；取景顶栏经上面的 `viewer` 分支复用共享顶栏。正文本身不穿过顶栏的页面（连接中、遥控选择、蓝牙快门等用 `Scaffold` + `padding` 的页）传 `scrollEdge = false`，否则滚动时会在标题岛旁压暗一条没有内容的背景（v0.14.1 起）。参数：`GlassTopBar(…, titleModifier, collapsedState, scrollEdge = true, titleOnTextLayout, subtitleModifier, viewer, viewerStatus)`。
 - 动作溢出：栏上最多并排两个动作圆钮；更多动作用 `TopBarActions`（数据驱动）收进行尾的「更多」圆钮，点开是同一宿主的 `GlassMenu`，列表项用各动作的文案。`actions = { … }` 槽不能枚举，页面不要靠往里加按钮来溢出。
 

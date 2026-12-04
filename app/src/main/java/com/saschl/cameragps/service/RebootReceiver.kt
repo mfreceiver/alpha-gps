@@ -4,6 +4,8 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import androidx.core.content.ContextCompat
+import com.saschl.cameragps.AppServices
+import com.saschl.cameragps.service.coordinator.DeviceConnectionSource
 import com.saschl.cameragps.utils.PreferencesManager
 import timber.log.Timber
 
@@ -24,6 +26,9 @@ class RebootReceiver : BroadcastReceiver() {
         }
 
         if (shouldAutoStartAfter(intent.action, PreferencesManager.getAutoStartAfterBootEnabled(context), appEnabled)) {
+            serviceIntent.putBootConnectionRequests(
+                AppServices.from(context).connectionRequests.snapshotRequests(DeviceConnectionSource.Boot),
+            )
             ContextCompat.startForegroundService(context, serviceIntent)
         }
     }

@@ -63,7 +63,7 @@ class AppServices(context: Context) {
      * The platform's single confined dispatcher (threading rule) — deliberately
      * never cancelled; the orchestrator survives service restarts.
      */
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    internal val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     val backdropClock = BackdropClock()
     internal val backdropPerformance = run {
@@ -141,6 +141,15 @@ class AppServices(context: Context) {
             appEnabled = { PreferencesManager.isAppEnabled(appContext) },
             linkEpoch = { transport.linkEpoch(it) },
             linkUp = { transport.isConnected(it) },
+            isConnectionReady = {
+                transport.isConnected(it) && orchestrator.registry.get(it)?.isLocationReady == true
+            },
+            retireConnectingHandle = {
+                transport.retireConnectingHandle(it) { address ->
+                    transport.isConnected(address) &&
+                        orchestrator.registry.get(address)?.isLocationReady == true
+                }
+            },
         )
     }
 

@@ -45,6 +45,8 @@ import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
@@ -81,6 +83,7 @@ import com.sasch.cameragps.sharednew.ui.devicelist.SharedDeviceList
 import com.sasch.cameragps.sharednew.ui.theme.AlphaTheme
 import com.sasch.cameragps.sharednew.ui.theme.AlphaType
 import com.sasch.cameragps.sharednew.ui.theme.CameraGpsTheme
+import com.sasch.cameragps.sharednew.ui.theme.GlassLevel
 import com.sasch.cameragps.sharednew.ui.theme.GlassRenderMode
 import com.sasch.cameragps.sharednew.ui.theme.MotionTokens
 import java.io.File
@@ -548,6 +551,215 @@ class GlassTopBarIslandComposeTest {
         export("zh-island")
     }
 
+    @Test
+    fun optionalViewerEntryLeavesTheDefaultExpandedBarGeometryAndPixelsUnchanged() {
+        renderDefaultEntryComparison(scrolled = false)
+        assertDefaultEntryMatches()
+    }
+
+    @Test
+    fun optionalViewerEntryLeavesTheDefaultCollapsedBarGeometryAndPixelsUnchanged() {
+        renderDefaultEntryComparison(scrolled = true)
+        assertDefaultEntryMatches()
+    }
+
+    private val viewerSlot: @Composable () -> Unit = {
+        GlassFloatingBar(
+            modifier = Modifier.semantics { contentDescription = "82%, 1240 left" },
+            level = GlassLevel.Viewer,
+        ) {
+            Text("82%, 1240 left", style = AlphaType.Caption, color = AlphaTheme.colors.onPhoto)
+        }
+    }
+
+    @Test
+    fun viewerEntryStaysExpandedWithoutAScrollSource() {
+        render(viewer = true, viewerStatus = viewerSlot, scrolled = true)
+
+        compose.onAllNodes(Heading, useUnmergedTree = true).assertCountEquals(1)
+        assertEquals(68f, heading().left, 1f)
+        compose.onNodeWithTag("top_bar_scroll_edge").assertDoesNotExist()
+        compose.onNodeWithText("Identity").assertDoesNotExist()
+    }
+
+    @Test
+    fun viewerEntryIgnoresTheScrollPositionAndKeepsNoScrollEdge() {
+        render(viewer = true, viewerStatus = viewerSlot, scrollEdge = true)
+        val expanded = heading()
+
+        scrollTo(16)
+        settle()
+        assertEquals(expanded, heading())
+        compose.onNodeWithTag("top_bar_scroll_edge").assertDoesNotExist()
+        compose.onNodeWithText("Identity").assertDoesNotExist()
+    }
+
+    @Test
+    fun viewerEntryKeepsItsBoundsAcrossBackdropBudgets() {
+        val clock = BackdropClock().apply { setCap(20) }
+        render(viewer = true, viewerStatus = viewerSlot, clock = clock)
+        val headingBefore = heading()
+        val statusBefore = button("82%, 1240 left")
+
+        for (budget in listOf(20, 12, 0)) {
+            commit { clock.setCap(budget) }
+            assertEquals(budget, clock.playback.value.fpsCap)
+            assertEquals(headingBefore, heading())
+            assertEquals(statusBefore, button("82%, 1240 left"))
+        }
+    }
+
+    @Test
+    fun viewerEntryUsesTheSolidFallbackWithoutABackdropSource() {
+        blur = true
+        pageBackdrop = false
+        render(viewer = true, viewerStatus = viewerSlot)
+        val status = button("82%, 1240 left")
+        val pixel = pixels()[(status.left + 6f).toInt(), status.center.y.toInt()]
+        assertTrue("viewer capsule stays dark over the page: $pixel", pixel.red < 0.2f)
+    }
+
+    @Test
+    fun viewerEntryMovesTheStatusToASecondRowWhenTheActionsNeedTheWidth() {
+        width = 200.dp
+        render(viewer = true, viewerStatus = viewerSlot, title = "ILCE-7RM5 Alpha")
+
+        val back = button("Back")
+        val title = heading()
+        val status = button("82%, 1240 left")
+        val action = button("Action 1")
+        assertTrue(status.left >= back.right + 7f)
+        assertTrue("status ${status.top} below title ${title.bottom}", status.top >= title.bottom)
+        assertEquals(back.center.y, action.center.y, 1f)
+    }
+
+    private fun renderDefaultEntryComparison(scrolled: Boolean) {
+        compose.setContent {
+            ProvideAlphaMotion(true, platformScale = 1f) {
+                CameraGpsTheme(
+                    dark,
+                    glassRenderMode = if (blur) GlassRenderMode.Blur else GlassRenderMode.Solid,
+                ) {
+                    Box(
+                        Modifier.size(width, 240.dp)
+                            .background(AlphaTheme.colors.background)
+                            .testTag("window"),
+                    ) {
+                        Column(Modifier.fillMaxWidth()) {
+                            comparisonBar("plain-bar", explicitDefaults = false, scrolled = scrolled)
+                            Box(Modifier.height(40.dp))
+                            comparisonBar("explicit-bar", explicitDefaults = true, scrolled = scrolled)
+                        }
+                    }
+                }
+            }
+        }
+        compose.mainClock.advanceTimeByFrame()
+        settle()
+    }
+
+    @Composable
+    private fun comparisonBar(tag: String, explicitDefaults: Boolean, scrolled: Boolean) {
+        if (explicitDefaults) {
+            GlassTopBar(
+                title = "Photos",
+                modifier = Modifier.testTag(tag),
+                titleModifier = Modifier.testTag("$tag-title"),
+                navigationIcon = {
+                    GlassIconButton(
+                        icon = painterResource(Res.drawable.arrow_back_24px),
+                        contentDescription = "Back",
+                        onClick = {},
+                        modifier = Modifier.testTag("$tag-back"),
+                    )
+                },
+                actions = {
+                    GlassIconButton(
+                        icon = painterResource(Res.drawable.settings_24px),
+                        contentDescription = "Action 1",
+                        onClick = {},
+                        modifier = Modifier.testTag("$tag-action"),
+                    )
+                },
+                scrolled = scrolled,
+                scrollEdge = false,
+                viewer = false,
+                viewerStatus = null,
+            )
+        } else {
+            GlassTopBar(
+                title = "Photos",
+                modifier = Modifier.testTag(tag),
+                titleModifier = Modifier.testTag("$tag-title"),
+                navigationIcon = {
+                    GlassIconButton(
+                        icon = painterResource(Res.drawable.arrow_back_24px),
+                        contentDescription = "Back",
+                        onClick = {},
+                        modifier = Modifier.testTag("$tag-back"),
+                    )
+                },
+                actions = {
+                    GlassIconButton(
+                        icon = painterResource(Res.drawable.settings_24px),
+                        contentDescription = "Action 1",
+                        onClick = {},
+                        modifier = Modifier.testTag("$tag-action"),
+                    )
+                },
+                scrolled = scrolled,
+                scrollEdge = false,
+            )
+        }
+    }
+
+    private fun assertDefaultEntryMatches() {
+        val plain = compose.onNodeWithTag("plain-bar").fetchSemanticsNode().boundsInRoot
+        val explicit = compose.onNodeWithTag("explicit-bar").fetchSemanticsNode().boundsInRoot
+        assertEquals(plain.width, explicit.width, 0.01f)
+        assertEquals(plain.height, explicit.height, 0.01f)
+        fun relative(tag: String, origin: Rect): Rect {
+            val bounds = compose.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot
+            return Rect(
+                bounds.left - origin.left,
+                bounds.top - origin.top,
+                bounds.right - origin.left,
+                bounds.bottom - origin.top,
+            )
+        }
+        val plainTitle = relative("plain-bar-title", plain)
+        val explicitTitle = relative("explicit-bar-title", explicit)
+        assertEquals(plainTitle.left, explicitTitle.left, 0.01f)
+        assertEquals(plainTitle.top, explicitTitle.top, 0.01f)
+        assertEquals(plainTitle.width, explicitTitle.width, 0.01f)
+        assertEquals(plainTitle.height, explicitTitle.height, 0.01f)
+        val plainBack = relative("plain-bar-back", plain)
+        val explicitBack = relative("explicit-bar-back", explicit)
+        assertEquals(plainBack, explicitBack)
+        val plainAction = relative("plain-bar-action", plain)
+        val explicitAction = relative("explicit-bar-action", explicit)
+        assertEquals(plainAction, explicitAction)
+
+        val plainPixels = compose.onNodeWithTag("plain-bar").captureToImage().toPixelMap()
+        val explicitPixels = compose.onNodeWithTag("explicit-bar").captureToImage().toPixelMap()
+        assertEquals(plainPixels.width, explicitPixels.width)
+        assertEquals(plainPixels.height, explicitPixels.height)
+        var diffCount = 0
+        var maxDelta = 0f
+        var first = ""
+        for (y in 0 until plainPixels.height) {
+            for (x in 0 until plainPixels.width) {
+                val delta = colorDelta(plainPixels[x, y], explicitPixels[x, y])
+                if (delta >= 0.01f) {
+                    if (diffCount == 0) first = "$x,$y: ${plainPixels[x, y]} vs ${explicitPixels[x, y]}"
+                    diffCount++
+                    if (delta > maxDelta) maxDelta = delta
+                }
+            }
+        }
+        assertEquals("Default bar pixels differ ($diffCount, max $maxDelta, first $first)", 0, diffCount)
+    }
+
     private fun render(
         title: String = "Photos",
         actionCount: Int = 1,
@@ -565,6 +777,8 @@ class GlassTopBarIslandComposeTest {
         clock: BackdropClock? = null,
         referenceFrame: Boolean = false,
         keyboardInput: Boolean = false,
+        viewer: Boolean = false,
+        viewerStatus: (@Composable () -> Unit)? = null,
     ) {
         compose.setContent {
             val density = Density(LocalDensity.current.density, fontScale)
@@ -616,6 +830,8 @@ class GlassTopBarIslandComposeTest {
                                 } else null,
                                 windowInsets = WindowInsets(top = safeTop),
                                 scrollEdge = scrollEdgeState?.value ?: scrollEdge,
+                                viewer = viewer,
+                                viewerStatus = viewerStatus,
                             )
                         }
                         val toolbar: @Composable () -> Unit = {

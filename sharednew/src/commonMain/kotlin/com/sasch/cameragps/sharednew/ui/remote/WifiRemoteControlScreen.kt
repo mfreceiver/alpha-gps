@@ -253,10 +253,48 @@ fun WifiRemoteControlScreen(
         confirmSwitch = false
         close()
     }
+    val attemptLeave = remember(visit) { WifiAttemptLeave() }
+    // Shared by the Progress card's Cancel, the Disconnect button and system Back: while this
+    // visit is really connecting, leaving ends the attempt as the user's own request. The
+    // ownership snapshot is taken before the visit retires, so an old visit can close its own
+    // page but never notify the camera or end a newer owner.
+    val cancelAttemptAndLeave = {
+        if (attemptLeave.take()) {
+            val ownedVisit = controller.ownsVisit(visit)
+            controller.exitVisit(visit, userCancelledConnection = true)
+            sceneHost.closeToolHandoff(handoffKey, ownedVisit, onClose)
+        }
+    }
+    // Judged at the moment of the Back on the latest controller snapshot plus the card actually
+    // on screen — a stale Progress closure must not mark a visit that already reached Ready.
+    val connectionInProgress = {
+        val published = controller.sessions.value[id]?.wifiRemote ?: WifiRemoteState()
+        wifiBackCancelsConnection(
+            entry = controller.entryState(id, published),
+            identifier = id,
+            owner = controller.owner.value,
+            purpose = visit.purpose,
+            visitActive = !visit.isRetired,
+            visitOwnsSession = controller.ownsVisit(visit),
+            catalogShown = true,
+            shownFrame = frame,
+        )
+    }
+    val disconnectOrCancel = {
+        if (connectionInProgress()) cancelAttemptAndLeave() else close()
+    }
     NavigationBackHandler(
         state = rememberNavigationEventState(NavigationEventInfo.None),
         isBackEnabled = true,
-        onBackCompleted = if (confirmSwitch) cancelSwitch else close,
+        onBackCompleted = {
+            when {
+                // A cancelled attempt is already leaving; a second Back must not leave twice.
+                attemptLeave.started -> Unit
+                confirmSwitch -> cancelSwitch()
+                connectionInProgress() -> cancelAttemptAndLeave()
+                else -> close()
+            }
+        },
     )
 
     GlassBackground(contentIsBackdropSource = !showLiveView) {
@@ -278,11 +316,9 @@ fun WifiRemoteControlScreen(
                 frame = frame,
                 enterCard = settled,
                 networkPermissionMessage = networkPermissionMessage,
-                onCancel = {
-                    val ownedVisit = controller.ownsVisit(visit)
-                    controller.exitVisit(visit, userCancelledConnection = true)
-                    sceneHost.closeToolHandoff(handoffKey, ownedVisit, onClose)
-                },
+                // Cancel, the Disconnect button below and system Back while the attempt is really
+                // running all end it the same way: the user's own request, then the device page.
+                onCancel = cancelAttemptAndLeave,
                 onDismiss = {
                     if (state.phase == WifiRemotePhase.Failed) failureDismissed = true else close()
                 },
@@ -333,8 +369,8 @@ fun WifiRemoteControlScreen(
                 onManualConnect = { requestConnection(host) },
                 onWifiSettings = onWifiSettings,
                 onContinueManualJoin = { controller.continueManualConnection(visit) },
-                onDisconnect = close,
-                onBack = close,
+                onDisconnect = disconnectOrCancel,
+                onBack = disconnectOrCancel,
                 networkPermissionMessage = networkPermissionMessage,
                 onAppSettings = onAppSettings,
                 onVpnSettings = onVpnSettings,

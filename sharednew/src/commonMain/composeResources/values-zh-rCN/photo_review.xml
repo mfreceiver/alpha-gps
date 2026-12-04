@@ -11,4 +11,6 @@
     <string name="review_photo_limit">超过 512 MB</string>
     <string name="review_select_first_option">选择第一个可用值</string>
     <string name="review_property_writing">正在写入</string>
+    <string name="review_show_wifi_password">显示密码</string>
+    <string name="review_hide_wifi_password">隐藏密码</string>
 </resources>

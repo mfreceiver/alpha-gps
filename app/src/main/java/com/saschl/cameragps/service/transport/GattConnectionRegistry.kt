@@ -224,6 +224,30 @@ internal class GattConnectionRegistry<G : Any> {
         return true
     }
 
+    /**
+     * Retires this address's handle only while it has not reached readiness (pending connect,
+     * handshake in flight, or a parked autoConnect). The readiness check runs under the same lock
+     * as the removal, so a link that became ready first keeps its handle. Identity is the address's
+     * current entry, never a blind match by address in the caller.
+     */
+    fun retireConnecting(
+        address: String,
+        isReady: () -> Boolean,
+        close: (G) -> Unit,
+        onDisconnected: () -> Unit,
+    ): Boolean {
+        val entry = synchronized(lock) {
+            val entry = connections[address] ?: return false
+            if (isReady()) return false
+            connections.remove(address)
+            retiredGatts.add(entry.gatt)
+            entry
+        }
+        close(entry.gatt)
+        if (!entry.disconnectedReported) reportLinkLoss(address, onDisconnected)
+        return true
+    }
+
     private fun reportLinkLoss(address: String, onDisconnected: () -> Unit) = synchronized(lock) {
         linkEpochs[address] = (linkEpochs[address] ?: 0L) + 1
         onDisconnected()

@@ -43,6 +43,7 @@ import androidx.compose.ui.unit.dp
 import cameragps.sharednew.generated.resources.Res
 import cameragps.sharednew.generated.resources.battery_optimization_open_app_settings
 import cameragps.sharednew.generated.resources.camera_body
+import cameragps.sharednew.generated.resources.cancel
 import cameragps.sharednew.generated.resources.device_connection_connect
 import cameragps.sharednew.generated.resources.device_hero_auth_failed
 import cameragps.sharednew.generated.resources.device_hero_bluetooth_off
@@ -97,7 +98,7 @@ import cameragps.sharednew.generated.resources.q_cell_location_signal
 import cameragps.sharednew.generated.resources.q_cell_location_writes
 import cameragps.sharednew.generated.resources.q_location_accuracy
 import cameragps.sharednew.generated.resources.remote_gps_disabled_by_camera
-import cameragps.sharednew.generated.resources.review_cancel_disconnect
+import cameragps.sharednew.generated.resources.review_phone_settings_failed
 import com.sasch.cameragps.sharednew.bluetooth.BleFailureReason
 import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleButton
 import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleRole
@@ -467,7 +468,7 @@ internal fun DeviceIndicatorStrip(
     // Cancel actions are rendered by the result card instead.
     val action = model.recovery.takeIf { model.connected }
     val settled = rememberCompositionSettled()
-    // The camera battery is not shown here (v0.15.0): the owner found it meaningless on this page.
+    // The camera battery is not shown here; the page has no battery projection.
     val visible = items.isNotEmpty() || action != null
     val reflow = LocalDeviceReflow.current
     if (reflow != null) {
@@ -530,8 +531,8 @@ private fun rememberRecoveryAppeared(action: DeviceRecoveryAction?): Boolean {
 
 private fun recoveryLabel(action: DeviceRecoveryAction): StringResource = when (action) {
     DeviceRecoveryAction.Connect -> Res.string.device_connection_connect
-    // Cancelling a pending connection also disables the camera: the label says so.
-    DeviceRecoveryAction.Cancel -> Res.string.review_cancel_disconnect
+    // Cancel only ends this wait; it does not disconnect the camera.
+    DeviceRecoveryAction.Cancel -> Res.string.cancel
     DeviceRecoveryAction.OpenBluetoothSettings -> Res.string.open_bluetooth_settings
     DeviceRecoveryAction.OpenAppSettings -> Res.string.battery_optimization_open_app_settings
     is DeviceRecoveryAction.Troubleshoot -> Res.string.q_alert_open_guide

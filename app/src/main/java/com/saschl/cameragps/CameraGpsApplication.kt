@@ -14,6 +14,20 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import timber.log.Timber
+import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * One welcome decision per process: only the first navigation tree that installs may act on a
+ * pending "show the welcome screen again" request. A configuration change or a second activity in
+ * the same process gets a new navigation tree but not a new decision; a component that starts the
+ * process without a UI (the companion service, for example) never composes and never claims it.
+ */
+internal class WelcomeColdStartGate {
+    private val claimed = AtomicBoolean(false)
+
+    /** True for exactly one caller per process. */
+    fun claim(): Boolean = claimed.compareAndSet(false, true)
+}
 
 /**
  * Process entry point: one-time logging setup and the
@@ -28,6 +42,12 @@ class CameraGpsApplication : Application() {
         private set
 
     val services: AppServices by lazy { AppServices(this) }
+
+    /**
+     * The welcome decision of this process. Memory only: the request itself lives in the
+     * preferences, so it survives until the cold start that shows the welcome page.
+     */
+    internal val welcomeColdStart = WelcomeColdStartGate()
 
     override fun onCreate() {
         super.onCreate()

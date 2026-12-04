@@ -46,7 +46,7 @@ internal enum class ReplayCamera { A, B }
 internal enum class ReplayAction {
     Appear, Disappear, PauseRead, PauseServiceRead, ResumeRead, PauseInsert, ResumeInsert,
     ReplaceStart, Reassociate, Deny, Grant,
-    Connect, Disconnect, Photo, Abandon, Navigate, HoldConfig, Answer, Timeout, LateReply, Tick,
+    Connect, Disconnect, Cancel, Photo, Abandon, Navigate, HoldConfig, Answer, Timeout, LateReply, Tick,
 }
 
 internal data class ReplayEvent(val action: ReplayAction, val camera: ReplayCamera) {
@@ -94,6 +94,10 @@ internal class ConnectionReplayRig(private val test: TestScope) {
         { true },
         linkEpoch = transport::linkEpoch,
         linkUp = transport::isConnected,
+        isConnectionReady = { address ->
+            transport.isConnected(address) && orchestrator.registry.get(address)?.isLocationReady == true
+        },
+        retireConnectingHandle = transport::retireConnecting,
     )
     private val location = ReplayLocation()
     private val summaries = mutableListOf<String>()
@@ -160,7 +164,10 @@ internal class ConnectionReplayRig(private val test: TestScope) {
         },
         stop = ::stopService,
         watch = { address ->
-            val watch = watchDeviceConnection(scope, orchestrator.registry, orchestrator.events, address)
+            val watch = watchDeviceConnection(
+                scope, orchestrator.registry, orchestrator.events, address,
+                requests.disconnectBelongsToAttempt(address),
+            )
             val subscribe: ((DeviceConnectionOutcome) -> Unit) -> Job = { complete ->
                 watch(complete).also { observer ->
                     track("receipt observer", observer)
@@ -235,7 +242,11 @@ internal class ConnectionReplayRig(private val test: TestScope) {
             ReplayAction.Deny -> denied.add(address)
             ReplayAction.Grant -> denied.remove(address)
             ReplayAction.Connect -> page.connect(address, association)
-            ReplayAction.Disconnect -> page.cancelConnecting(address, association)
+            ReplayAction.Disconnect -> page.disconnect(address, association)
+            ReplayAction.Cancel -> {
+                page.beginVisit(address, association, "page-$association")
+                page.cancelConnecting(address, association)
+            }
             ReplayAction.Photo -> page.requestPhotoTransfer(address, association)
             ReplayAction.Abandon -> {
                 receipts.lastOrNull { it.request.address == address &&
@@ -278,8 +289,10 @@ internal class ConnectionReplayRig(private val test: TestScope) {
                 service.receivedDisappearance(address, start)
             }
             else -> {
-                latestConnect[address] = start
-                service.receivedConnect(address, start)
+                if (requests.isAssociated(request) && !requests.isAttemptSuppressed(request)) {
+                    latestConnect[address] = start
+                }
+                service.receivedConnect(request, start)
             }
         }
         track("service command", scope.launch {
@@ -340,6 +353,20 @@ internal class ConnectionReplayRig(private val test: TestScope) {
         val actions = object : DeviceDetailServiceActions {
             override fun startAlwaysOn(deviceAddress: String) = Unit
             override fun requestShutdown(deviceAddress: String) = Unit
+            override fun beginDeviceVisit(deviceAddress: String, associationId: Int?, visitId: String) {
+                requests.beginDeviceVisit(deviceAddress, associationId, visitId)
+            }
+
+            override fun endDeviceVisit(deviceAddress: String, visitId: String) {
+                requests.endDeviceVisit(deviceAddress, visitId)
+            }
+
+            override suspend fun cancelAttempt(
+                deviceAddress: String,
+                associationId: Int?,
+                visitId: String,
+            ): Boolean = requests.cancelAttempt(deviceAddress, associationId, visitId)
+
             override fun isConnectionOwnerCurrent(deviceAddress: String, associationId: Int?) =
                 associations[deviceAddress] == associationId
 
@@ -394,6 +421,85 @@ internal class ConnectionReplayRig(private val test: TestScope) {
 
     private fun request(address: String, source: DeviceConnectionSource): DeviceConnectionRequest =
         checkNotNull(requests.request(address, source, requestId = "${source.name}-${nextStart + 1}-$address"))
+
+    /** Opens the non-persistent visit a composed device page would register from load(). */
+    fun beginVisit(camera: ReplayCamera, visitId: String): Boolean =
+        requests.beginDeviceVisit(camera.name, associations.getValue(camera.name), visitId)
+
+    fun endVisit(camera: ReplayCamera, visitId: String) {
+        requests.endDeviceVisit(camera.name, visitId)
+    }
+
+    suspend fun cancelVisit(camera: ReplayCamera, visitId: String): Boolean =
+        requests.cancelAttempt(camera.name, associations.getValue(camera.name), visitId)
+
+    fun newRequest(camera: ReplayCamera, source: DeviceConnectionSource): DeviceConnectionRequest =
+        request(camera.name, source)
+
+    fun dispatch(request: DeviceConnectionRequest) {
+        enqueue(request)
+    }
+
+    fun settleNow() {
+        test.runCurrent()
+    }
+
+    fun bootRequests(): Map<String, DeviceConnectionRequest> = requests.snapshotRequests(DeviceConnectionSource.Boot)
+
+    fun dispatchBoot(candidates: Map<String, DeviceConnectionRequest>) {
+        val start = ++nextStart
+        service.receivedStart(start)
+        service.receivedBatch(candidates, start)
+        val request = candidates.values.single()
+        track("boot command", scope.launch {
+            commandMutex.withLock {
+                if (requests.isAssociated(request) && !requests.isAttemptSuppressed(request)) {
+                    latestConnect[request.address] = start
+                }
+                executed = Command(request, start)
+                try {
+                    service.reconnect(candidates, dao::getAllCameraDevices, start)
+                } finally {
+                    executed = null
+                }
+            }
+        })
+    }
+
+    fun join(request: DeviceConnectionRequest): DeviceConnectionReceipt? = requests.joinConnection(request)
+
+    fun deliver(request: DeviceConnectionRequest): DeviceConnectionReceipt =
+        requests.deliver(request) { enqueue(it); null }
+
+    fun device(camera: ReplayCamera): CameraDevice = dao.table.single { it.mac == camera.name }
+
+    fun deviceEvents(camera: ReplayCamera): List<String> = dao.events.filter { it.contains(camera.name) }
+
+    fun dispatchCount(): Int = dispatches.size
+
+    fun lastDispatchAuthorized(): Boolean = dispatches.lastOrNull()?.authorized == true
+
+    fun handleCount(): Int = transport.count()
+
+    /** Makes the next read of [address] suspend until the returned gate is completed. */
+    fun pauseReadsOf(camera: ReplayCamera): CompletableDeferred<Unit> {
+        val gate = CompletableDeferred<Unit>()
+        dao.afterRead = { address -> if (address == camera.name) gate.await() }
+        return gate
+    }
+
+    fun pauseFinalReadOf(camera: ReplayCamera): CompletableDeferred<Unit> {
+        val gate = CompletableDeferred<Unit>()
+        var reads = 0
+        dao.afterRead = { address ->
+            if (address == camera.name && ++reads == 2) gate.await()
+        }
+        return gate
+    }
+
+    fun resumeReads() {
+        dao.afterRead = {}
+    }
 
     private fun track(kind: String, job: Job) {
         val observation = ObservedJob(kind, job)

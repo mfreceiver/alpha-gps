@@ -11,4 +11,6 @@
     <string name="review_photo_limit">Over 512 MB</string>
     <string name="review_select_first_option">Select first available value</string>
     <string name="review_property_writing">Writing</string>
+    <string name="review_show_wifi_password">Show password</string>
+    <string name="review_hide_wifi_password">Hide password</string>
 </resources>

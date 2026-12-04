@@ -398,4 +398,61 @@ class GattConnectionRegistryTest {
         assertFalse(registry.retireParkedHandle("AA", {}) { error("Handle is already gone") })
         assertEquals(listOf(1L), emittedEpochs)
     }
+
+    @Test
+    fun `retireConnecting removes a pending or handshaking handle and reports exactly one loss`() {
+        val registry = GattConnectionRegistry<FakeGatt>()
+        val pending = FakeGatt(1)
+        assertTrue(registry.register("AA", pending))
+        var closes = 0
+        var reports = 0
+
+        assertTrue(registry.retireConnecting("AA", { false }, { gatt ->
+            assertEquals(pending, gatt)
+            closes++
+        }) { reports++ })
+        assertNull(registry.entry("AA"))
+        assertEquals(1, closes)
+        assertEquals(1, reports)
+        assertEquals(1L, registry.linkEpoch("AA"))
+
+        val handshaking = FakeGatt(2)
+        assertTrue(registry.register("AA", handshaking))
+        registry.update(handshaking, "AA") { it.isActive = true }
+        assertTrue(registry.retireConnecting("AA", { false }, { closes++ }) { reports++ })
+        assertEquals(2, closes)
+        assertEquals(2, reports)
+        assertFalse(registry.isActive("AA"))
+    }
+
+    @Test
+    fun `retireConnecting leaves a ready connection untouched`() {
+        val registry = GattConnectionRegistry<FakeGatt>()
+        val gatt = FakeGatt(1)
+        assertTrue(registry.register("AA", gatt))
+        assertTrue(registry.activate(gatt, "AA") {})
+
+        assertFalse(registry.retireConnecting("AA", { true }, { error("Ready handle was closed") }) {
+            error("Ready handle reported a disconnect")
+        })
+        assertSame(gatt, registry.entry("AA")?.gatt)
+        assertTrue(registry.isActive("AA"))
+    }
+
+    @Test
+    fun `the handle retired is the one removed under the lock, never its replacement`() {
+        val registry = GattConnectionRegistry<FakeGatt>()
+        val old = FakeGatt(1)
+        val replacement = FakeGatt(2)
+        assertTrue(registry.register("AA", old))
+
+        assertTrue(registry.retireConnecting("AA", { false }, {
+            assertSame(old, it)
+            // Closing the old GATT may race the next visit registering a new handle.
+            assertTrue(registry.register("AA", replacement))
+        }) {})
+        assertSame(replacement, registry.entry("AA")?.gatt)
+        assertNull(registry.update(old, "AA") { it.mtu = 100 })
+        assertEquals(23, registry.entry("AA")?.mtu)
+    }
 }

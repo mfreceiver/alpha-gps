@@ -31,9 +31,8 @@ import org.robolectric.annotation.Config
 /**
  * Remote shooting takes the same Bluetooth-first route as photo transfer. The entry itself carries
  * no standing explanation and no third slot opens under the buttons: while a tap waits for the
- * link the page's notice bar says why (see DeviceHeroComposeTest). Cancelling that link also
- * switches the camera off, so it stays in the status card as "Cancel and disconnect" and is never
- * offered by the entries.
+ * link the page's notice bar says why (see DeviceHeroComposeTest). The entries never offer a
+ * Cancel for the link; it stays in the status card.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "en-w390dp-h844dp-port-mdpi")
@@ -101,9 +100,8 @@ class DeviceRemoteEntryComposeTest {
         assertNoPersistentCancel()
     }
 
-    /** The entries offer no cancel of the link: neither a plain one nor the persistent label. */
+    /** The entries offer no cancel of the link: neither a plain one nor the card's Cancel. */
     private fun assertNoPersistentCancel() {
-        compose.onAllNodesWithText("Cancel and disconnect").assertCountEquals(0)
         compose.onAllNodes(hasText("Cancel") and hasClickAction()).assertCountEquals(0)
     }
 

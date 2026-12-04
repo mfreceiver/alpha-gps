@@ -94,7 +94,10 @@ class LocationSenderService : LifecycleService() {
             connect = ::startDeviceConnection,
             stop = ::requestShutdown,
             watch = { address ->
-                watchDeviceConnection(lifecycleScope, orchestrator.registry, orchestrator.events, address)
+                watchDeviceConnection(
+                    lifecycleScope, orchestrator.registry, orchestrator.events, address,
+                    services.connectionRequests.disconnectBelongsToAttempt(address),
+                )
             },
         )
     }
@@ -238,8 +241,10 @@ class LocationSenderService : LifecycleService() {
         serviceConnections.receivedStart(startId)
         val request = when (command) {
             is ServiceCommand.Connect -> {
-                serviceConnections.receivedConnect(command.address, startId)
-                command.request ?: services.connectionRequests.request(command.address, DeviceConnectionSource.Legacy)
+                val connect = command.request
+                    ?: services.connectionRequests.request(command.address, DeviceConnectionSource.Legacy)
+                serviceConnections.receivedConnect(connect, startId)
+                connect
             }
             is ServiceCommand.Disconnect -> {
                 serviceConnections.receivedDisconnect(command.address, startId)
@@ -254,9 +259,11 @@ class LocationSenderService : LifecycleService() {
             }
             else -> null
         }
-        val bootAssociations = if (command == ServiceCommand.ReconnectAlwaysOn) {
-            serviceConnections.receivedBatch(startId)
-            services.connectionRequests.snapshotAssociations()
+        val bootRequests = if (command == ServiceCommand.ReconnectAlwaysOn) {
+            val candidates = intent?.bootConnectionRequests()
+                ?: services.connectionRequests.snapshotRequests(DeviceConnectionSource.Boot)
+            serviceConnections.receivedBatch(candidates, startId)
+            candidates
         } else {
             emptyMap()
         }
@@ -264,7 +271,7 @@ class LocationSenderService : LifecycleService() {
         lifecycleScope.launch {
             commandMutex.withLock {
                 lastHandledStartId = startId
-                handleStartCommand(command, request, bootAssociations, startId)
+                handleStartCommand(command, request, bootRequests, startId)
                 Timber.i(
                     "processed start command $startId with intent action ${intent?.action} and address ${
                         intent?.getStringExtra(
@@ -324,7 +331,7 @@ class LocationSenderService : LifecycleService() {
     private suspend fun handleStartCommand(
         command: ServiceCommand,
         request: DeviceConnectionRequest?,
-        bootAssociations: Map<String, Int>,
+        bootRequests: Map<String, DeviceConnectionRequest>,
         startId: Int,
     ) {
         when (command) {
@@ -333,7 +340,7 @@ class LocationSenderService : LifecycleService() {
             }
 
             is ServiceCommand.ReconnectAlwaysOn -> {
-                serviceConnections.reconnect(bootAssociations, services.deviceDao::getAllCameraDevices, startId)
+                serviceConnections.reconnect(bootRequests, services.deviceDao::getAllCameraDevices, startId)
             }
 
             is ServiceCommand.Shutdown -> {

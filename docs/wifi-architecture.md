@@ -306,8 +306,11 @@ The Wi-Fi screen enters the grouped browser automatically once the session is re
   until the user leaves. Remote-shooting failures can return to the connection controls after a
   reading timeout that starts at 5 seconds and scales with the message length. Settings actions and
   accessibility can keep the card visible. Both modes keep the VPN failure card visible even when
-  Android has no VPN settings activity. The user can tap outside the card to leave it. Cancel ends
-  an attempt in progress.
+  Android has no VPN settings activity. The user can tap outside the card to leave it. While the
+  attempt is still connecting, the Progress card's Cancel and system Back are the same active exit:
+  both tell the preparation this was the user's decision and end it immediately. Once the attempt
+  has stopped connecting (for example while the network approval is awaited), a late Cancel marks
+  nothing; Back is then an ordinary refusal and never colours the next preparation.
 - **Day list.** `openCatalog()` enumerates the whole card once (it always did: the v4 content
   catalog and `GET_OBJECT_HANDLES` both list every object, and the result is kept in memory as a
   `CatalogSnapshot`). The days and their counts come from that snapshot, so the list adds no camera
@@ -391,7 +394,7 @@ Two read-only data layers sit beside the Wi-Fi remote. Neither draws UI; pages c
 
 **Per-camera live status.** `CameraSessionOrchestrator.liveStatus` (a `CameraLiveStatusHub`) exposes
 `statuses: StateFlow<Map<String, CameraLiveStatus>>` and `observe(address)`. It merges the registry's
-`CameraSession` (phase, MTU) with telemetry recorded by the BLE and Wi-Fi layers:
+`CameraSession` (phase, MTU) with telemetry recorded by the BLE layer:
 
 - time-sync outcome (`TimeSyncStatus`: NotRun/InProgress/Applied/Unconfirmed/Rejected/Failed/Unsupported);
 - GPS write counters: `queuedCount` (packets accepted into the GATT queue) is kept apart from
@@ -401,9 +404,14 @@ Two read-only data layers sit beside the Wi-Fi remote. Neither draws UI; pages c
   disconnected. No coordinates are recorded;
 - signal: `acquireSignalMonitoring(address)` returns a refcounted lease; while at least one lease is open
   and the session is `Transmitting`, `readRemoteRssi` runs every 10 s, bypassing the ATT operation queue
-  (so a lost callback can never delay GPS writes). Level mapping is the pure `signalLevelFromRssi`;
-- battery: one best-effort read after the PTP session is ready (`SonyBatteryReader`), cached with the
-  time it was obtained (`CameraBattery.freshness`).
+  (so a lost callback can never delay GPS writes). Level mapping is the pure `signalLevelFromRssi`.
+
+There is no cached camera-battery value in this live status. A Wi-Fi session still performs one
+best-effort `SonyBatteryReader` read when the PTP session becomes ready, but its consumers are
+diagnostics only: it records `battery=` in the remote diagnostics report, and Browse skips the read
+entirely. The battery and remaining-shot values shown while shooting come from the live PTP shooting
+properties (`cameraProperties.batteryPercent` / `remainingShots`), refreshed by the remote-control
+property path with the last valid value retained on failure.
 
 **Photo metadata.** `WifiRemoteController.loadMetadata(identifier, handle, extended)` publishes
 `metadata: StateFlow<PhotoMetadataState>` (Idle/Loading/Ready/Unavailable(reason)). Basic data (format,

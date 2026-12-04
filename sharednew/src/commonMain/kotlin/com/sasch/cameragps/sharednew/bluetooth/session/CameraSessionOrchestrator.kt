@@ -102,7 +102,7 @@ class CameraSessionOrchestrator(
 
     val registry = CameraSessionRegistry()
 
-    /** Per-camera live status (time correction, GPS write counters, signal, MTU, battery); read-only for UI. */
+    /** Per-camera live status (time correction, GPS write counters, signal, MTU); read-only for UI. */
     val liveStatus = CameraLiveStatusHub(registry, scope, persistence = statusPersistence)
 
     private val rssiMonitor = RssiMonitor(transport, registry, scope, report = { id, rssi -> liveStatus.onRssi(id, rssi) })
@@ -300,10 +300,11 @@ class CameraSessionOrchestrator(
 
     /**
      * The user asked to end the camera Wi-Fi preparation in flight on [identifier] (the
-     * connection overlay's Cancel). It is still cancelled like any other attempt; only its
-     * summary then ends as `userCancelled` instead of `cancelled`. A request that finds no
-     * preparation in flight — the attempt is elsewhere, or already over — is dropped at once,
-     * so it can never colour a later preparation.
+     * connection overlay's Cancel or system Back while the attempt is still in progress). It is
+     * still cancelled like any other attempt; only its summary then ends as `userCancelled`
+     * instead of `cancelled`. A request that finds no preparation in flight — the attempt is
+     * elsewhere, already over, or no longer connecting — is dropped at once, so it can never
+     * colour a later preparation.
      */
     internal fun noteWifiPreparationCancelledByUser(identifier: String) {
         wifiPreparations[identifier.uppercase()]?.userCancelled = true

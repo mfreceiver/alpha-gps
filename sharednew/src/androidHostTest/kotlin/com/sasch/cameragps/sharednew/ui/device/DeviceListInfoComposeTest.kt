@@ -53,8 +53,8 @@ import org.robolectric.annotation.GraphicsMode
 /**
  * Batch Q on the JVM (Robolectric + Compose): a device-list row opens its page from anywhere on the
  * card while its ⓘ opens the camera-info dialog without also opening the page; the dialog's name
- * row offers Connect / Cancel and disconnect / Disconnect by connection state. Cancelling a link
- * also switches the camera off, which is why its label is not the plain Cancel of a dialog.
+ * row offers Connect / Cancel / Disconnect by connection state. Cancel ends only this visit's
+ * pending connection and leaves the camera enabled.
  *
  * A row's status line only appears once something was read about the camera (December 2026 review):
  * before that the row keeps its name, its ⓘ and its tap and claims nothing.
@@ -255,21 +255,19 @@ class DeviceListInfoComposeTest {
         compose.onAllNodesWithText("Disconnect").assertCountEquals(0)
 
         session = phase(BleSessionPhase.Connecting)
-        // Cancelling the link also switches the camera off, so the chip says more than "Cancel".
-        compose.onNodeWithText("Cancel and disconnect").performClick()
+        // Cancel ends this visit's wait; it does not disable the camera.
+        compose.onNodeWithText("Cancel").performClick()
         compose.onAllNodesWithText("Connect").assertCountEquals(0)
-        compose.onAllNodesWithText("Cancel").assertCountEquals(0)
 
         session = phase(BleSessionPhase.Transmitting)
         // Disconnect only asks for the confirmation route; it does not disconnect by itself.
         compose.onNodeWithText("Disconnect").performClick()
         compose.onAllNodesWithText("Cancel").assertCountEquals(0)
-        compose.onAllNodesWithText("Cancel and disconnect").assertCountEquals(0)
 
         // A disconnect in flight: no action at all.
         pending = PendingConnection.Disconnecting
         compose.waitForIdle()
-        listOf("Connect", "Cancel", "Cancel and disconnect", "Disconnect").forEach {
+        listOf("Connect", "Cancel", "Disconnect").forEach {
             compose.onAllNodesWithText(it).assertCountEquals(0)
         }
 
@@ -279,19 +277,19 @@ class DeviceListInfoComposeTest {
     }
 
     @Test
-    fun theLongerCancelLabelNeitherSqueezesTheNameNorIsCut() {
-        assertHeaderFits(cancelLabel = "Cancel and disconnect")
+    fun theCancelLabelNeitherSqueezesTheNameNorIsCut() {
+        assertHeaderFits(cancelLabel = "Cancel")
     }
 
     @Test
     fun atDoubleTextSizeTheActionMovesUnderTheNameAndStaysReachable() {
-        assertHeaderFits(cancelLabel = "Cancel and disconnect", scale = 2f, underTheName = true)
+        assertHeaderFits(cancelLabel = "Cancel", scale = 2f, underTheName = true)
     }
 
     @Test
     @Config(qualifiers = "zh-rCN-w390dp-h844dp-port-mdpi")
     fun chineseHeaderAtDoubleTextSizeKeepsNameRenameAndCancelReachable() {
-        assertHeaderFits(cancelLabel = "取消并断开", scale = 2f, underTheName = true)
+        assertHeaderFits(cancelLabel = "取消", scale = 2f, underTheName = true)
     }
 
     /**
@@ -327,13 +325,12 @@ class DeviceListInfoComposeTest {
 
     @Test
     @Config(qualifiers = "zh-rCN-w390dp-h844dp-port-mdpi")
-    fun chineseDialogNamesThePersistentCancelDifferentlyFromADialogCancel() {
+    fun chineseDialogUsesThePlainCancel() {
         var cancels = 0
         session = phase(BleSessionPhase.Connecting)
         showDialog(onCancel = { cancels++ })
-        compose.onNodeWithText("取消并断开").assertIsDisplayed().performClick()
-        // The plain Cancel keeps meaning "close this dialog only".
-        compose.onAllNodesWithText("取消").assertCountEquals(0)
+        compose.onNodeWithText("取消").assertIsDisplayed().performClick()
+        compose.onAllNodesWithText("取消并断开").assertCountEquals(0)
         compose.runOnIdle { assertEquals(1, cancels) }
     }
 
@@ -431,7 +428,7 @@ class DeviceListInfoComposeTest {
     }
 
     @Test
-    fun connectedRowShowsWriteAgeAndOnlyAFreshBatteryTag() {
+    fun connectedRowShowsWriteAgeAndNoBatteryTag() {
         compose.setContent {
             CameraGpsTheme {
                 GlassBackground {
@@ -446,7 +443,6 @@ class DeviceListInfoComposeTest {
                                 isRemoteFeatureActive = false,
                                 isShutterActive = false,
                                 lastWriteAtMillis = Clock.System.now().toEpochMilliseconds() - 3 * 60_000L,
-                                freshBatteryPercent = 87,
                             ),
                         ),
                         onConnect = {},

@@ -4,9 +4,12 @@ import com.diamondedge.logging.FixedLogLevel
 import com.diamondedge.logging.KmLogging
 import com.diamondedge.logging.PlatformLogger
 import com.sasch.cameragps.sharednew.bluetooth.transport.BleOperationQueue
+import com.sasch.cameragps.sharednew.ui.device.DeviceConnectionOutcome
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
@@ -96,6 +99,238 @@ class ConnectionReplayTest {
         val events = "ABCDEFG".toList()
         val fails: (List<Char>) -> Boolean = { it.containsAll("ADG".toList()) || it.containsAll("BE".toList()) }
         assertEquals("BE".toList(), shortestFailingSubsequence(events, events, fails))
+    }
+
+    @Test
+    fun cancellingBeforeDeliveryKeepsThePersistedIntentAndRejectsTheQueuedStart() =
+        scenario("cancel before delivery") { rig ->
+            val before = rig.device(ReplayCamera.A)
+            rig.beginVisit(ReplayCamera.A, "visit-1")
+            val queued = rig.newRequest(ReplayCamera.A, DeviceConnectionSource.Resume)
+
+            assertTrue(rig.cancelVisit(ReplayCamera.A, "visit-1"))
+            rig.dispatch(queued)
+            rig.settleNow()
+
+            assertEquals(before, rig.device(ReplayCamera.A))
+            assertEquals(0, rig.dispatchCount())
+            assertTrue(rig.deviceEvents(ReplayCamera.A).none { it.startsWith("enable:") })
+        }
+
+    @Test
+    fun aCancelledVisitsQueuedDeliveryCannotStartAfterANewVisit() =
+        scenario("stale delivery after a new visit") { rig ->
+            rig.beginVisit(ReplayCamera.A, "visit-1")
+            val stale = rig.newRequest(ReplayCamera.A, DeviceConnectionSource.Resume)
+            assertTrue(rig.cancelVisit(ReplayCamera.A, "visit-1"))
+            rig.endVisit(ReplayCamera.A, "visit-1")
+            rig.beginVisit(ReplayCamera.A, "visit-2")
+
+            rig.dispatch(stale)
+            rig.settleNow()
+            assertEquals(0, rig.dispatchCount())
+
+            val fresh = rig.newRequest(ReplayCamera.A, DeviceConnectionSource.Resume)
+            rig.dispatch(fresh)
+            rig.settleNow()
+            assertEquals(1, rig.dispatchCount())
+            assertTrue(rig.lastDispatchAuthorized())
+            assertTrue(rig.cancelVisit(ReplayCamera.A, "visit-2"))
+            rig.settleNow()
+        }
+
+    @Test
+    fun staleProcessResumeAndBootCannotRunInTheGapAfterCancelAndExit() =
+        scenario("queued automatic work across an empty visit") { rig ->
+            val before = rig.device(ReplayCamera.A)
+            val oldResume = rig.newRequest(ReplayCamera.A, DeviceConnectionSource.Resume)
+            val oldBoot = rig.bootRequests().filterKeys { it == oldResume.address }
+            val oldKeepActive = rig.newRequest(ReplayCamera.A, DeviceConnectionSource.KeepActive)
+            rig.beginVisit(ReplayCamera.A, "visit-1")
+            val pageResume = rig.newRequest(ReplayCamera.A, DeviceConnectionSource.Resume)
+            assertTrue(rig.cancelVisit(ReplayCamera.A, "visit-1"))
+            rig.endVisit(ReplayCamera.A, "visit-1")
+            rig.dispatch(oldResume)
+            rig.dispatch(pageResume)
+            rig.dispatch(oldKeepActive)
+            rig.dispatchBoot(oldBoot)
+            rig.settleNow()
+
+            assertEquals(0, rig.dispatchCount())
+            assertEquals(0, rig.handleCount())
+            assertEquals(before, rig.device(ReplayCamera.A))
+            rig.beginVisit(ReplayCamera.A, "visit-2")
+            val fresh = rig.newRequest(ReplayCamera.A, DeviceConnectionSource.Resume)
+            rig.dispatch(fresh)
+            rig.dispatch(oldResume) // Later startId, older authorization.
+            rig.settleNow()
+            assertEquals(1, rig.dispatchCount())
+            assertEquals(1, rig.handleCount())
+        }
+
+    @Test
+    fun lateBootStartIdCannotSupersedeTheFreshBootForTheSameCamera() =
+        scenario("stale delivered boot batch cannot claim a newer visit") { rig ->
+            val camera = ReplayCamera.A
+            val stale = rig.bootRequests().filterKeys { it == camera.name }
+            rig.beginVisit(camera, "visit-1")
+            assertTrue(rig.cancelVisit(camera, "visit-1"))
+            rig.endVisit(camera, "visit-1")
+            rig.beginVisit(camera, "visit-2")
+            val fresh = rig.bootRequests().filterKeys { it == camera.name }
+
+            rig.dispatchBoot(fresh)
+            rig.dispatchBoot(stale)
+            rig.settleNow()
+
+            assertEquals(1, rig.dispatchCount())
+            assertEquals(1, rig.handleCount())
+        }
+
+    @Test
+    fun leavingWithoutCancellingStillRejectsThatVisitsQueuedCommand() =
+        scenario("expired page request after normal exit") { rig ->
+            val camera = ReplayCamera.A
+            rig.beginVisit(camera, "visit-1")
+            val ended = rig.newRequest(camera, DeviceConnectionSource.Resume)
+            rig.endVisit(camera, "visit-1")
+            rig.dispatch(ended)
+            rig.settleNow()
+            assertEquals(0, rig.dispatchCount())
+
+            rig.dispatch(rig.newRequest(camera, DeviceConnectionSource.Resume))
+            rig.settleNow()
+            assertEquals(1, rig.dispatchCount())
+        }
+
+    @Test
+    fun newVisitDoesNotJoinTheCancelledReceiptWhileCancelWaitsForIntentLock() =
+        scenario("old cancel waits while new visit starts") { rig ->
+            val before = rig.device(ReplayCamera.A)
+            rig.beginVisit(ReplayCamera.A, "visit-1")
+            val old = rig.newRequest(ReplayCamera.A, DeviceConnectionSource.Resume)
+            val first = rig.deliver(old)
+            rig.settleNow()
+            assertEquals(1, rig.handleCount())
+
+            val read = rig.pauseFinalReadOf(ReplayCamera.A)
+            rig.dispatch(rig.newRequest(ReplayCamera.A, DeviceConnectionSource.Resume))
+            rig.settleNow()
+            val cancel = backgroundScope.async { rig.cancelVisit(ReplayCamera.A, "visit-1") }
+            rig.settleNow()
+            assertTrue(!cancel.isCompleted)
+
+            rig.endVisit(ReplayCamera.A, "visit-1")
+            rig.beginVisit(ReplayCamera.A, "visit-2")
+            val next = rig.newRequest(ReplayCamera.A, DeviceConnectionSource.Resume)
+            assertEquals(null, rig.join(next))
+            val second = rig.deliver(next)
+            rig.dispatch(old.copy(id = "late-old-start"))
+            read.complete(Unit)
+            rig.resumeReads()
+            rig.settleNow()
+
+            assertTrue(cancel.await())
+            assertEquals(DeviceConnectionOutcome.Cancelled, first.awaitTerminal().outcome)
+            assertTrue(rig.join(next) != null)
+            assertEquals(2, rig.dispatchCount())
+            assertEquals(1, rig.handleCount())
+            assertEquals(before, rig.device(ReplayCamera.A))
+            ReplayEvent.parse("Tick:A").forEach(rig::step)
+            assertEquals(DeviceConnectionOutcome.Connected, second.awaitTerminal().outcome)
+        }
+
+    @Test
+    fun readyWhileCancelWaitsPreservesTheVisitAndItsRequests() =
+        scenario("handshake finishes before cancellation gets the intent lock") { rig ->
+            val camera = ReplayCamera.A
+            val before = rig.device(camera)
+            rig.beginVisit(camera, "visit-1")
+            val resume = rig.newRequest(camera, DeviceConnectionSource.Resume)
+            val receipt = rig.deliver(resume)
+            rig.settleNow()
+
+            val read = rig.pauseFinalReadOf(camera)
+            rig.dispatch(rig.newRequest(camera, DeviceConnectionSource.Resume))
+            rig.settleNow()
+            val cancel = backgroundScope.async { rig.cancelVisit(camera, "visit-1") }
+            rig.settleNow()
+            assertTrue(!cancel.isCompleted)
+            ReplayEvent.parse("Tick:A").forEach(rig::step)
+
+            read.complete(Unit)
+            rig.resumeReads()
+            rig.settleNow()
+
+            assertEquals(false, cancel.await())
+            assertEquals(DeviceConnectionOutcome.Connected, receipt.awaitTerminal().outcome)
+            assertEquals(resume.visitGeneration, rig.newRequest(camera, DeviceConnectionSource.Resume).visitGeneration)
+            rig.dispatch(resume)
+            rig.settleNow()
+            assertTrue(rig.lastDispatchAuthorized())
+            assertEquals(2, rig.dispatchCount())
+            assertEquals(1, rig.handleCount())
+            assertEquals(before, rig.device(camera))
+        }
+
+    @Test
+    fun cancellingDuringTheRoomReadWinsOverTheQueuedStart() =
+        scenario("cancel during the Room read") { rig ->
+            rig.beginVisit(ReplayCamera.A, "visit-1")
+            val queued = rig.newRequest(ReplayCamera.A, DeviceConnectionSource.Resume)
+            val gate = rig.pauseReadsOf(ReplayCamera.A)
+
+            rig.dispatch(queued)
+            rig.settleNow()
+            val cancelled = backgroundScope.async { rig.cancelVisit(ReplayCamera.A, "visit-1") }
+            rig.settleNow()
+            gate.complete(Unit)
+            rig.resumeReads()
+            rig.settleNow()
+
+            assertTrue(cancelled.await())
+            assertEquals(0, rig.dispatchCount())
+            assertTrue(rig.device(ReplayCamera.A).deviceEnabled)
+        }
+
+    @Test
+    fun cancellingOneCameraLeavesAnotherCamerasConnectionAlone() =
+        scenario("visit-scoped cancel next to another camera") { rig ->
+            rig.beginVisit(ReplayCamera.B, "visit-b")
+            val other = rig.newRequest(ReplayCamera.B, DeviceConnectionSource.Resume)
+            rig.dispatch(other)
+            rig.settleNow()
+            assertEquals(1, rig.handleCount())
+
+            rig.beginVisit(ReplayCamera.A, "visit-a")
+            assertTrue(rig.cancelVisit(ReplayCamera.A, "visit-a"))
+            rig.settleNow()
+            assertEquals(1, rig.handleCount())
+
+            assertTrue(rig.cancelVisit(ReplayCamera.B, "visit-b"))
+            rig.settleNow()
+            assertEquals(0, rig.handleCount())
+        }
+
+    private fun scenario(
+        label: String,
+        block: suspend TestScope.(ConnectionReplayRig) -> Unit,
+    ) {
+        runTest {
+            Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+            try {
+                val rig = ConnectionReplayRig(this)
+                try {
+                    rig.start()
+                    block(this, rig)
+                    rig.finish()
+                } finally {
+                    rig.close()
+                }
+            } finally {
+                Dispatchers.resetMain()
+            }
+        }
     }
 
     private enum class Checks {

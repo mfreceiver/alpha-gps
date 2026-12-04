@@ -2,6 +2,9 @@ package com.saschl.cameragps.ui.device
 
 import android.companion.CompanionDeviceManager
 import androidx.compose.runtime.Composable
+import java.util.UUID
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.key
@@ -176,9 +179,27 @@ internal fun rememberDeviceDetailViewModel(
                 observePresence = { request, enabled ->
                     presence.set(request.address, enabled, request.associationId)
                 },
+                scope = services.scope,
             ),
             cameraSettings = orchestrator,
             liveStatusSource = OrchestratorLiveStatusSource(orchestrator),
         )
     }
+}
+
+/** Owns the pending connection visit for one detail route or standalone list dialog. */
+@Composable
+internal fun rememberDeviceVisit(device: AssociatedDeviceCompat, viewModel: DeviceDetailViewModel): () -> Unit {
+    val activity = LocalContext.current.activity()
+    val id = rememberSaveable(device.address, device.id) { UUID.randomUUID().toString() }
+    val end = remember(viewModel, device.address, id) {
+        { viewModel.endVisit(device.address, id) }
+    }
+    DisposableEffect(viewModel, device.address, device.id, id, activity) {
+        viewModel.beginVisit(device.address, device.id, id)
+        onDispose {
+            if (activity?.isChangingConfigurations != true) end()
+        }
+    }
+    return end
 }

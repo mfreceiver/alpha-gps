@@ -92,6 +92,7 @@ fun DeviceDetailScreen(
     var remoteRoute by rememberSaveable(device.address, device.id) { mutableStateOf(RemoteRoute.None.name) }
     var gpsRecoveryBaseline by remember(device.address, device.id) { mutableStateOf<GpsRecoveryBaseline?>(null) }
     val viewModel = rememberDeviceDetailViewModel(device, deviceManager)
+    val endVisit = rememberDeviceVisit(device, viewModel)
     val context = LocalContext.current
     val activity = context.activity()
     val sceneHost = LocalSceneTransitionHost.current
@@ -106,6 +107,7 @@ fun DeviceDetailScreen(
         close()
     }
     val closePage = {
+        endVisit()
         viewModel.abandonPhotoTransfer()
         onClose()
     }

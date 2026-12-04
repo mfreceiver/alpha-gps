@@ -31,6 +31,7 @@ class WifiRemoteControllerMetadataTest : WifiLoggingTest() {
         val heads = mutableListOf<Pair<Long, Int>>()
         var headGate: CompletableDeferred<Unit>? = null
         var battery: Int? = null
+        var batteryReads = 0
         var previewGate: CompletableDeferred<Unit>? = null
         private val snapshot get() = CatalogSnapshot.of(groupCameraPhotos(photos))
         override suspend fun openCatalog() = snapshot.dates
@@ -44,7 +45,10 @@ class WifiRemoteControllerMetadataTest : WifiLoggingTest() {
             headGate?.await()
             return ExifTestData.jpeg(ExifTestData.sampleExif())
         }
-        override suspend fun readBatteryPercent() = battery
+        override suspend fun readBatteryPercent(): Int? {
+            batteryReads++
+            return battery
+        }
         override val images: Flow<ImageBitmap> = emptyFlow()
         override val lost: Flow<Unit> = flow { awaitCancellation() }
         override suspend fun capture() = error("unused")
@@ -53,21 +57,22 @@ class WifiRemoteControllerMetadataTest : WifiLoggingTest() {
 
     private fun kotlinx.coroutines.test.TestScope.open(
         connection: Connection,
-        batteries: MutableList<Pair<String, Int>> = mutableListOf(),
+        purpose: WifiSessionPurpose = WifiSessionPurpose.Browse,
         onDeviceInfoRead: (String, String?, String?) -> Unit = { _, _, _ -> },
     ): Pair<WifiRemoteController, CameraSessionRegistry> {
         val registry = CameraSessionRegistry()
         val controller = WifiRemoteController(
             backgroundScope, registry, { _, _ -> connection }, {}, {},
-            onBatteryRead = { id, percent -> batteries += id to percent },
             onDeviceInfoRead = onDeviceInfoRead,
         )
-        controller.connect("camera", "127.0.0.1")
+        controller.connect("camera", "127.0.0.1", purpose)
         runCurrent()
-        controller.browseDates("camera")
-        runCurrent()
-        controller.browseDate("camera", "2026-01-01")
-        runCurrent()
+        if (purpose == WifiSessionPurpose.Browse) {
+            controller.browseDates("camera")
+            runCurrent()
+            controller.browseDate("camera", "2026-01-01")
+            runCurrent()
+        }
         return controller to registry
     }
 
@@ -163,20 +168,20 @@ class WifiRemoteControllerMetadataTest : WifiLoggingTest() {
     }
 
     @Test
-    fun theBatteryLevelIsReportedOncePerSession() = runTest {
-        val batteries = mutableListOf<Pair<String, Int>>()
+    fun browseNeverReadsTheBattery() = runTest {
         val connection = Connection().apply { battery = 76 }
-        val (controller, _) = open(connection, batteries)
-        assertEquals(listOf("CAMERA" to 76), batteries.map { it.first.uppercase() to it.second })
+        val (controller, _) = open(connection)
+        assertEquals(0, connection.batteryReads)
         controller.closeAndJoin()
     }
 
     @Test
-    fun anUnknownBatteryReportsNothing() = runTest {
-        val batteries = mutableListOf<Pair<String, Int>>()
-        val (controller, _) = open(Connection(), batteries)
-        assertTrue(batteries.isEmpty())
+    fun remoteControlKeepsOneDiagnosticBatteryReadPerSession() = runTest {
+        val connection = Connection().apply { battery = 76 }
+        val (controller, _) = open(connection, purpose = WifiSessionPurpose.RemoteControl)
+        assertEquals(1, connection.batteryReads)
         controller.closeAndJoin()
+        assertEquals(1, connection.batteryReads)
     }
 
     @Test

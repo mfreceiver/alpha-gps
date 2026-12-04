@@ -287,7 +287,7 @@ class ToolHandoffComposeTest {
         assertEquals(entryPaint, pixel(sample))
         compose.runOnIdle {
             assertEquals(1, closes)
-            assertEquals(0, userCancels)
+            assertEquals(1, userCancels)
         }
     }
 

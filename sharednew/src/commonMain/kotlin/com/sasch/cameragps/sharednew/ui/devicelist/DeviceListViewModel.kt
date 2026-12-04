@@ -4,8 +4,6 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.sasch.cameragps.sharednew.bluetooth.session.CameraSession
 import com.sasch.cameragps.sharednew.bluetooth.status.CameraLiveStatus
-import com.sasch.cameragps.sharednew.ui.device.BatteryDisplay
-import com.sasch.cameragps.sharednew.ui.device.batteryDisplay
 import com.sasch.cameragps.sharednew.database.devices.CameraDevice
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
@@ -14,7 +12,6 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
-import kotlin.time.Clock
 import kotlinx.coroutines.flow.stateIn
 
 /**
@@ -27,8 +24,8 @@ interface DeviceListDataSource {
     val deviceSettings: Flow<List<CameraDevice>>
 
     /**
-     * Live status per upper-case address (last GPS write, cached battery). Defaults to none, so
-     * hosts without a status hub render rows without those two hints.
+     * Live status per upper-case address (last GPS write). Defaults to none, so hosts without a
+     * status hub render rows without that hint.
      */
     val liveStatuses: Flow<Map<String, CameraLiveStatus>> get() = flowOf(emptyMap())
 }
@@ -53,25 +50,18 @@ data class DeviceListItem(
     val locationDisabledByCamera: Boolean = false,
     /** Last camera-acknowledged GPS write (epoch ms); null = none seen. */
     val lastWriteAtMillis: Long? = null,
-    /** Cached camera battery percent, only when the reading is fresh (at most 30 min old); never a placeholder. */
-    val freshBatteryPercent: Int? = null,
-    val batteryObtainedAtMillis: Long? = null,
 )
 
 /** The live-status values a list row shows, reduced so unrelated status churn (RSSI) is ignored. */
 internal data class DeviceLiveSlice(
     val lastWriteAtMillis: Long?,
-    val freshBatteryPercent: Int?,
-    val batteryObtainedAtMillis: Long? = null,
 ) {
     /**
      * Rows show the write age in whole minutes, so a newer write within the same minute is not a
      * visible change and must not recompose the card (writes land about once a second).
      */
     fun sameDisplayAs(other: DeviceLiveSlice): Boolean =
-        freshBatteryPercent == other.freshBatteryPercent &&
-            batteryObtainedAtMillis == other.batteryObtainedAtMillis &&
-            lastWriteAtMillis?.div(MINUTE_MILLIS) == other.lastWriteAtMillis?.div(MINUTE_MILLIS)
+        lastWriteAtMillis?.div(MINUTE_MILLIS) == other.lastWriteAtMillis?.div(MINUTE_MILLIS)
 
     private companion object {
         const val MINUTE_MILLIS = 60_000L
@@ -80,15 +70,8 @@ internal data class DeviceLiveSlice(
 
 internal fun liveSlicesOf(
     statuses: Map<String, CameraLiveStatus>,
-    nowMillis: Long,
 ): Map<String, DeviceLiveSlice> = statuses.mapValues { (_, status) ->
-    val freshBattery = (batteryDisplay(status.battery, nowMillis) as? BatteryDisplay.Value)
-        ?.takeIf { it.ageMinutes == null }
-    DeviceLiveSlice(
-        lastWriteAtMillis = status.lastWriteAtMillis,
-        freshBatteryPercent = freshBattery?.percent,
-        batteryObtainedAtMillis = status.battery?.obtainedAtMillis?.takeIf { freshBattery != null },
-    )
+    DeviceLiveSlice(lastWriteAtMillis = status.lastWriteAtMillis)
 }
 
 internal fun sameDisplay(a: Map<String, DeviceLiveSlice>, b: Map<String, DeviceLiveSlice>): Boolean =
@@ -101,11 +84,10 @@ internal fun sameDisplay(a: Map<String, DeviceLiveSlice>, b: Map<String, DeviceL
  */
 class DeviceListViewModel(
     dataSource: DeviceListDataSource,
-    nowMillis: () -> Long = { Clock.System.now().toEpochMilliseconds() },
 ) : ViewModel() {
 
     private val liveSlices: Flow<Map<String, DeviceLiveSlice>> = dataSource.liveStatuses
-        .map { liveSlicesOf(it, nowMillis()) }
+        .map(::liveSlicesOf)
         .distinctUntilChanged(::sameDisplay)
 
 
@@ -138,8 +120,6 @@ class DeviceListViewModel(
                 isShutterActive = session?.shutterSequenceActive == true,
                 locationDisabledByCamera = session?.locationDisabledByCamera == true,
                 lastWriteAtMillis = live[identifier]?.lastWriteAtMillis,
-                freshBatteryPercent = live[identifier]?.freshBatteryPercent,
-                batteryObtainedAtMillis = live[identifier]?.batteryObtainedAtMillis,
             )
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), initialValue = null)

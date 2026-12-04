@@ -903,6 +903,35 @@ fun WifiRemoteScreen(viewModel: WifiRemoteViewModel, onConnect: (String) -> Unit
         automaticEntry = state.phase == WifiRemotePhase.Idle && autoConnectOnEntry && !autoConnectAttempted,
     )
     val sceneHost = LocalSceneTransitionHost.current
+    val attemptLeave = remember(viewModel.visit) { WifiAttemptLeave() }
+    // Shared by the Progress card's Cancel, the Disconnect button and system Back: while this
+    // visit is really connecting, leaving ends the attempt as the user's own request. The
+    // ownership snapshot is taken before the visit retires, so an old visit can close its own
+    // page but never notify the camera or end a newer owner.
+    val cancelAttemptAndLeave = {
+        if (attemptLeave.take()) {
+            flight?.cancel()
+            val ownedVisit = controller.ownsVisit(viewModel.visit)
+            viewModel.disconnectAndExit(userCancelledConnection = true) {
+                sceneHost.closeToolHandoff(handoffKey, ownedVisit, onClose)
+            }
+        }
+    }
+    // Judged at the moment of the Back on the latest controller snapshot plus the card actually
+    // on screen — a stale Progress closure must not mark a visit that already reached Ready.
+    val connectionInProgress = {
+        val published = controller.sessions.value[id]?.wifiRemote ?: WifiRemoteState()
+        wifiBackCancelsConnection(
+            entry = controller.entryState(id, published),
+            identifier = id,
+            owner = controller.owner.value,
+            purpose = viewModel.visit.purpose,
+            visitActive = !viewModel.visit.isRetired,
+            visitOwnsSession = controller.ownsVisit(viewModel.visit),
+            catalogShown = viewModel.catalogShown,
+            shownFrame = shownFrame,
+        )
+    }
     val back = {
         val ownedVisit = controller.ownsVisit(viewModel.visit)
         if (viewModel.viewedPhotoIndex != null && ownedVisit) {
@@ -910,15 +939,20 @@ fun WifiRemoteScreen(viewModel: WifiRemoteViewModel, onConnect: (String) -> Unit
         } else {
             flight?.cancel()
         }
-        val interrupted = sceneHost?.active?.value?.takeIf { handoffKey != null && it.key == handoffKey }
-        viewModel.navigateBack { sceneHost.closeToolHandoff(handoffKey, ownedVisit, onClose) }
-        // The back ladder may stay on this screen (for example during a catalog read).
-        if (interrupted != null && sceneHost.active.value === interrupted) sceneHost.cancel()
+        if (connectionInProgress()) {
+            cancelAttemptAndLeave()
+        } else {
+            val interrupted = sceneHost?.active?.value?.takeIf { handoffKey != null && it.key == handoffKey }
+            viewModel.navigateBack { sceneHost.closeToolHandoff(handoffKey, ownedVisit, onClose) }
+            // The back ladder may stay on this screen (for example during a catalog read).
+            if (interrupted != null && sceneHost.active.value === interrupted) sceneHost.cancel()
+        }
     }
     NavigationBackHandler(
         state = rememberNavigationEventState(NavigationEventInfo.None),
         isBackEnabled = true,
-        onBackCompleted = back,
+        // A cancelled attempt is already leaving; a second Back must not leave twice.
+        onBackCompleted = { if (!attemptLeave.started) back() },
     )
     var viewerWasShown by remember { mutableStateOf(false) }
     SideEffect { viewerWasShown = showViewer }
@@ -956,15 +990,10 @@ fun WifiRemoteScreen(viewModel: WifiRemoteViewModel, onConnect: (String) -> Unit
             shownFrame != null -> WifiConnectionOverlay(
                 frame = shownFrame,
                 networkPermissionMessage = networkPermissionMessage,
-                // Cancel ends the attempt and goes back to the device page; so does leaving a
-                // failure (entering again is the retry). This button is the one way of leaving
-                // that is recorded as the user's own request.
-                onCancel = {
-                    val ownedVisit = controller.ownsVisit(viewModel.visit)
-                    viewModel.disconnectAndExit(userCancelledConnection = true) {
-                        sceneHost.closeToolHandoff(handoffKey, ownedVisit, onClose)
-                    }
-                },
+                // Cancel, the Disconnect button below and system Back while the attempt is really
+                // running all end it the same way: the user's own request, then the device page.
+                // Leaving a failure stays a plain close (entering again is the retry).
+                onCancel = cancelAttemptAndLeave,
                 onDismiss = close,
                 onAppSettings = onAppSettings,
                 onWifiSettings = onWifiSettings,
@@ -1025,7 +1054,9 @@ fun WifiRemoteScreen(viewModel: WifiRemoteViewModel, onConnect: (String) -> Unit
                 state = state, viewModel = viewModel, otherCamera = otherCamera,
                 onConnect = submitManual, onConnectAutomatically = submitAutomatic,
                 manual = manualSetup, onToggleManual = { manualSetup = !manualSetup },
-                onWifiSettings = onWifiSettings, onBack = back, wifiSettingsLabel = wifiSettingsLabel,
+                onWifiSettings = onWifiSettings, onBack = back,
+                onDisconnect = { if (connectionInProgress()) cancelAttemptAndLeave() else back() },
+                wifiSettingsLabel = wifiSettingsLabel,
                 networkPermissionMessage = networkPermissionMessage,
                 openingSessionMessage = openingSessionMessage,
                 onAppSettings = onAppSettings,
@@ -1088,6 +1119,7 @@ private fun WifiConnectionControls(
     onToggleManual: () -> Unit,
     onWifiSettings: () -> Unit,
     onBack: () -> Unit,
+    onDisconnect: () -> Unit,
     wifiSettingsLabel: String,
     networkPermissionMessage: String,
     openingSessionMessage: String,
@@ -1132,7 +1164,7 @@ private fun WifiConnectionControls(
             onManualConnect = { onConnect(viewModel.host) },
             onWifiSettings = onWifiSettings,
             onContinueManualJoin = { controller.continueManualConnection(viewModel.visit) },
-            onDisconnect = onBack,
+            onDisconnect = onDisconnect,
             networkPermissionMessage = networkPermissionMessage,
             onCopied = onCopied,
             modifier = Modifier.fillMaxSize(),
@@ -1161,5 +1193,71 @@ private fun WifiConnectionControls(
                 )
             }
         }
+    }
+}
+
+/**
+ * Whether a completed system Back on [identifier]'s page should end the connection attempt the
+ * way the Cancel button does, instead of the page's normal back ladder.
+ *
+ * True only while this visit is really connecting — the phases that own a preparation job, or the
+ * first catalog read still covered by its cancellable progress card (Browse), including the
+ * manual path once it prepares, joins or opens the session. Idle (no attempt yet), Ready (the
+ * 400 ms hold is not an attempt), Failed, Unsupported and Closing keep the old semantics: a
+ * failed card is left with a plain close, and a ready remote session is never cancelled by Back.
+ *
+ * [entry] must be the latest controller entry state, [shownFrame] the card actually on screen,
+ * [visitOwnsSession] the controller's claim that this visit is the bound attempt, and
+ * [visitActive] read before the visit retires; a page whose visit retired, that is not the
+ * owner, or whose purpose differs never cancels. This also keeps a stale page of the same
+ * camera from ending a newer visit's attempt.
+ */
+internal fun wifiBackCancelsConnection(
+    entry: WifiRemoteState,
+    identifier: String,
+    owner: String?,
+    purpose: WifiSessionPurpose,
+    visitActive: Boolean,
+    visitOwnsSession: Boolean,
+    catalogShown: Boolean,
+    shownFrame: WifiConnectionFrame?,
+): Boolean {
+    if (!visitActive) return false
+    if (owner != null && !owner.equals(identifier, ignoreCase = true)) return false
+    if (entry.purpose != purpose) return false
+    return when (entry.phase) {
+        // The synthetic first-entry card can retire this visit (no late connection may land) even
+        // while no preparation job exists yet; without an owner there is no one to notify. It is
+        // deliberately not tied to ownership: at this point no attempt exists yet.
+        WifiRemotePhase.Idle -> shownFrame is WifiConnectionFrame.Progress
+        WifiRemotePhase.PreparingCamera,
+        WifiRemotePhase.AwaitingNetworkApproval,
+        WifiRemotePhase.AwaitingManualNetwork,
+        WifiRemotePhase.JoiningNetwork,
+        WifiRemotePhase.OpeningSession,
+        -> visitOwnsSession
+        // Only the first catalog read (before the day list was ever shown) is covered by a
+        // cancellable card; later refreshes keep the browser's busy ladder ("cannot leave yet").
+        WifiRemotePhase.Ready -> visitOwnsSession && !catalogShown &&
+            shownFrame == WifiConnectionFrame.Progress(WifiConnectStep.ReadCatalog)
+        WifiRemotePhase.Closing,
+        WifiRemotePhase.Failed,
+        -> false
+    }
+}
+
+/**
+ * One-shot latch for the cancel-and-leave path: the Progress card's Cancel, the Disconnect button
+ * and system Back can arrive in the same frame, but the page leaves and the camera is notified at
+ * most once. Main-thread only; deliberately not snapshot state (it must not recompose anything).
+ */
+internal class WifiAttemptLeave {
+    var started: Boolean = false
+        private set
+
+    fun take(): Boolean {
+        if (started) return false
+        started = true
+        return true
     }
 }

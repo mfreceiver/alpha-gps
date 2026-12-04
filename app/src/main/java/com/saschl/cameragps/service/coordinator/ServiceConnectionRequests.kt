@@ -21,20 +21,22 @@ internal class ServiceConnectionRequests(
     private val latestDeviceStart = mutableMapOf<String, Int>()
     private val latestDisconnect = mutableMapOf<String, Int>()
     private val latestDisappearance = mutableMapOf<String, Int>()
-    private var latestBatchStart = 0
+    private val latestBatchStart = mutableMapOf<String, Int>()
     private var latestStart = 0
 
     fun receivedStart(startId: Int) {
         latestStart = startId
     }
 
-    fun receivedConnect(address: String, startId: Int) {
-        latestDeviceStart[address] = startId
+    fun receivedConnect(request: DeviceConnectionRequest?, startId: Int) {
+        if (request != null && requests.isAssociated(request) && !requests.isAttemptSuppressed(request)) {
+            latestDeviceStart[request.address] = startId
+        }
     }
 
     fun receivedDisconnect(address: String, startId: Int) {
         latestDisconnect[address] = startId
-        receivedConnect(address, startId)
+        latestDeviceStart[address] = startId
     }
 
     fun receivedDisappearance(address: String, startId: Int) {
@@ -44,8 +46,12 @@ internal class ServiceConnectionRequests(
     fun isCurrentDisappearance(address: String, startId: Int): Boolean =
         latestDisappearance[address] == startId && (latestDeviceStart[address] ?: 0) <= startId
 
-    fun receivedBatch(startId: Int) {
-        latestBatchStart = startId
+    fun receivedBatch(candidates: Map<String, DeviceConnectionRequest>, startId: Int) {
+        candidates.values.forEach { request ->
+            if (requests.isAssociated(request) && !requests.isAttemptSuppressed(request)) {
+                latestBatchStart[request.address] = startId
+            }
+        }
     }
 
     fun isCurrentDisconnect(address: String, startId: Int): Boolean =
@@ -61,7 +67,7 @@ internal class ServiceConnectionRequests(
     }
 
     suspend fun reconnect(
-        associations: Map<String, Int>,
+        candidates: Map<String, DeviceConnectionRequest>,
         loadDevices: suspend () -> List<CameraDevice>,
         startId: Int,
     ) {
@@ -69,12 +75,9 @@ internal class ServiceConnectionRequests(
         try {
             for (device in bootReconnectTargets(loadDevices())) {
                 val address = device.mac.uppercase()
-                val associationId = associations[address] ?: continue
-                val request = DeviceConnectionRequest(
-                    address, associationId, DeviceConnectionSource.Boot, intentVersion = device.intentVersion,
-                )
+                val request = candidates[address]?.copy(intentVersion = device.intentVersion) ?: continue
                 if (attempt(request) {
-                        latestBatchStart == startId && (latestDeviceStart[address] ?: 0) <= startId
+                        latestBatchStart[address] == startId && (latestDeviceStart[address] ?: 0) <= startId
                     }
                 ) accepted = true
             }

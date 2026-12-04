@@ -8,7 +8,6 @@ import com.sasch.cameragps.sharednew.bluetooth.BleSessionPhase
 import com.sasch.cameragps.sharednew.bluetooth.session.CameraAutoCorrectionControls
 import com.sasch.cameragps.sharednew.bluetooth.session.CameraAutoCorrectionSetting
 import com.sasch.cameragps.sharednew.bluetooth.session.CameraSession
-import com.sasch.cameragps.sharednew.bluetooth.status.CameraBattery
 import com.sasch.cameragps.sharednew.bluetooth.status.CameraLiveStatus
 import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleRole
 import com.sasch.cameragps.sharednew.ui.help.GuideTopic
@@ -41,7 +40,7 @@ import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
-/** Device page (M2): connection slot, photo-transfer entry, battery and age display. */
+/** Device page (M2): connection slot, photo-transfer entry, and age display. */
 @OptIn(ExperimentalCoroutinesApi::class)
 class DevicePageTest : WifiLoggingTest() {
     private val connected = DeviceConnectionStatus.Connected
@@ -182,19 +181,6 @@ class DevicePageTest : WifiLoggingTest() {
         assertEquals(DevicePageState.Disconnected, model(DeviceBondSnapshot.Bonded).state)
         assertTrue(model(DeviceBondSnapshot.Unknown).pairingUnknown)
         assertEquals(DevicePageState.LinkFailure, model(DeviceBondSnapshot.PermissionMissing).state)
-    }
-
-    @Test
-    fun batteryIsUnknownWithoutACacheAndShowsItsAgeOnlyPastThirtyMinutes() {
-        val now = 100.hours.inWholeMilliseconds
-        fun cached(age: Long) = CameraBattery(80, obtainedAtMillis = now - age, cameraId = "AA:BB")
-
-        assertEquals(BatteryDisplay.Unknown, batteryDisplay(null, now))
-        assertEquals(BatteryDisplay.Value(80, null), batteryDisplay(cached(0), now))
-        assertEquals(BatteryDisplay.Value(80, null), batteryDisplay(cached(30.minutes.inWholeMilliseconds), now))
-        assertEquals(BatteryDisplay.Value(80, 31), batteryDisplay(cached(31.minutes.inWholeMilliseconds), now))
-        assertEquals(BatteryDisplay.Value(80, 180), batteryDisplay(cached(3.hours.inWholeMilliseconds), now))
-        assertEquals(BatteryDisplay.Unknown, batteryDisplay(cached(25.hours.inWholeMilliseconds), now))
     }
 
     @Test
@@ -485,14 +471,16 @@ class DevicePageTest : WifiLoggingTest() {
         rig.model.requestPhotoTransfer(ID)
         val old = rig.actions.last
         rig.calls.clear()
+        rig.model.beginVisit(ID, 1, "visit")
         rig.model.cancelConnecting(ID)
         assertEquals(PhotoTransferEntry.Idle, rig.model.photoTransfer.value)
-        assertEquals(listOf("enabled=false", "observe AA:BB false", "disconnect AA:BB"), rig.calls)
+        assertEquals(emptyList(), rig.calls)
+        assertTrue(rig.source.isDeviceEnabled(ID))
         old.complete(DeviceConnectionOutcome.Connected)
         advanceTimeBy(31.seconds)
         assertEquals(PhotoTransferEntry.Idle, rig.model.photoTransfer.value)
         assertNull(rig.model.photoReady.value)
-        assertFalse(rig.calls.any { it.startsWith("connect") })
+        assertFalse(rig.calls.any { it.startsWith("connect") || it.startsWith("disconnect") })
     }
 
     @Test
@@ -561,7 +549,7 @@ class DevicePageTest : WifiLoggingTest() {
     }
 
     @Test
-    fun cancelWhileConnectingIsAPersistedManualDisconnect() = withMain {
+    fun cancelWhileConnectingOnlyAbortsThisAttempt() = withMain {
         val rig = photoRig()
         rig.model.connect(ID)
         assertEquals(PendingConnection.Connecting, rig.model.connection.value.pending)
@@ -572,15 +560,36 @@ class DevicePageTest : WifiLoggingTest() {
         )
         rig.calls.clear()
 
+        rig.model.beginVisit(ID, 1, "visit")
         rig.model.cancelConnecting(ID)
-        assertEquals(listOf("enabled=false", "observe AA:BB false", "disconnect AA:BB"), rig.calls)
-        assertFalse(rig.source.isDeviceEnabled(ID))
-        assertEquals(PendingConnection.Disconnecting, rig.model.connection.value.pending)
+        assertEquals(emptyList(), rig.calls)
+        assertTrue(rig.source.isDeviceEnabled(ID))
+        assertEquals(PendingConnection.None, rig.model.connection.value.pending)
         assertEquals(PhotoTransferEntry.Idle, rig.model.photoTransfer.value)
+        assertEquals(1, rig.actions.cancelledVisits.size)
 
         rig.actions.finish(DeviceConnectionOutcome.Disconnected)
         assertEquals(PendingConnection.None, rig.model.connection.value.pending)
         assertNull(rig.model.photoReady.value)
+        assertTrue(rig.source.isDeviceEnabled(ID))
+    }
+
+    @Test
+    fun sameViewModelResubmitsOnceForEachRouteVisit() = withMain {
+        val rig = photoRig()
+        rig.model.beginVisit(ID, 1, "first")
+        rig.model.load(ID, "Camera")
+        rig.model.beginVisit(ID, 1, "first")
+        rig.model.load(ID, "Camera")
+        assertEquals(listOf("first"), rig.actions.begunVisits)
+        assertEquals(1, rig.actions.resumeCount)
+
+        rig.model.cancelConnecting(ID, 1)
+        assertEquals(listOf("first"), rig.actions.cancelledVisits)
+        rig.model.endVisit(ID, "first")
+        rig.model.beginVisit(ID, 1, "second")
+        assertEquals(listOf("first", "second"), rig.actions.begunVisits)
+        assertEquals(2, rig.actions.resumeCount)
     }
 
     @Test
@@ -653,6 +662,14 @@ class DevicePageTest : WifiLoggingTest() {
         private val controls: Controls,
     ) : DeviceDetailServiceActions {
         val requestIds = mutableListOf<String>()
+        var resumeCount = 0
+        override fun resumeConnection(deviceAddress: String, associationId: Int?): Boolean {
+            resumeCount++
+            return true
+        }
+
+        val begunVisits = mutableListOf<String>()
+        val cancelledVisits = mutableListOf<String>()
         private val attempts = mutableMapOf<Int, CompletableDeferred<DeviceConnectionOutcome>>()
         lateinit var last: CompletableDeferred<DeviceConnectionOutcome>
             private set
@@ -660,6 +677,19 @@ class DevicePageTest : WifiLoggingTest() {
 
         fun finish(outcome: DeviceConnectionOutcome) {
             assertTrue(last.complete(outcome))
+        }
+
+        override fun beginDeviceVisit(deviceAddress: String, associationId: Int?, visitId: String) {
+            begunVisits += visitId
+        }
+
+        override suspend fun cancelAttempt(
+            deviceAddress: String,
+            associationId: Int?,
+            visitId: String,
+        ): Boolean {
+            cancelledVisits += visitId
+            return true
         }
 
         override fun isConnectionOwnerCurrent(deviceAddress: String, associationId: Int?) =

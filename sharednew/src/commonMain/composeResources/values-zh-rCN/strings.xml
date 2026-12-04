@@ -105,8 +105,8 @@
     <string name="once_your_camera_is_ready_tap_continue_to_start_pairing">\n相机准备就绪后，点击继续开始配对。</string>
     <string name="quick_start_feature_title">快速开始</string>
     <string name="quick_start_feature_description">在下一个屏幕上，按照说明配对您的相机。配对完成后，应用将自动连接到您的相机并开始传输位置数据。如果没有立即开始，请尝试重启相机。</string>
-    <string name="reset_welcome">下次启动时显示欢迎屏幕</string>
-    <string name="will_show_welcome">下次启动时将显示欢迎屏幕！</string>
+    <string name="reset_welcome">重新显示欢迎页</string>
+    <string name="will_show_welcome">将在下次冷启动时显示欢迎页。</string>
     <string name="faq_subtitle_documentation">项目文档与问题反馈</string>
     <string name="faq_subtitle_privacy">了解数据如何处理</string>
     <string name="faq_subtitle_service">启动位置传输</string>
@@ -188,7 +188,7 @@
     <string name="scanning_paused_message">在设置中开启自动扫描，以寻找附近的相机。</string>
     <string name="scanning_for_cameras">正在搜索附近的相机…</string>
     <string name="auto_scan">亮屏时扫描</string>
-    <string name="show_welcome_again_description">下次启动应用时重新显示入门引导</string>
+    <string name="show_welcome_again_description">应用完全关闭后，下次启动时显示欢迎页。</string>
     <string name="device_already_associated">该设备已关联。</string>
     <string name="device_association_removed_retry">该设备此前已关联过。为避免重复已解除关联。请重试。</string>
     <string name="device_management">设备管理</string>
@@ -301,6 +301,13 @@
     <string name="whats_new_0150_startup">更新说明在冷启动后的第一个界面就显示。</string>
     <string name="whats_new_0150_info">相机信息里的「保持活跃」只保留开关和帮助入口。</string>
     <string name="whats_new_0150_viewer">单张预览：文件名后面直接显示格式标签，拍摄参数显示在顶栏下方的细条里（右端是详情按钮），下载按钮在照片下方居中，不再随照片加载而移动。</string>
+    <string name="whats_new_0151_cancel">设备页的「取消」只结束这次连接尝试：再次进入相机页面会按原设置自动连接，已连接相机的「断开」仍需确认。</string>
+    <string name="whats_new_0151_password">手动加入相机 Wi-Fi 时，密码默认隐藏，可临时显示或复制；离开页面或切到后台后会重新隐藏。</string>
+    <string name="whats_new_0151_back">Wi-Fi 连接进行中，按系统返回与点「取消」一样结束本次尝试；下次进入仍会自动连接。</string>
+    <string name="whats_new_0151_viewfinder">取景器改用标准顶栏：电量、剩余张数和更多设置都在手边，低电量会高亮；关闭参数面板时背景保持暂停，直到面板退场。</string>
+    <string name="whats_new_0151_welcome">设置中的「重新显示欢迎页」改为下次冷启动生效；从后台返回时仍停留在当前页面。</string>
+    <string name="whats_new_0151_glass">动态背景降速或暂停时，顶栏仍保留玻璃外观，并继续跟随系统的动效设置。</string>
+    <string name="whats_new_0151_photos">读取照片出错时，已显示的日期、照片和选区会保留，可在当前页面重新读取。</string>
     <string name="whats_new_0142_notice">工具等待蓝牙连接时，提示条固定在按钮上方，并带有「取消」。</string>
     <string name="whats_new_0142_words">提示文字随外框一起消失，不再出现没有文字的空气泡。</string>
     <string name="whats_new_170_wifi_remote">新增实验性 Wi-Fi 照片功能，支持浏览和下载图像。目前仅在索尼 α6700 上验证过。\n\n打开方式：在设备列表中点击你的相机，然后点击“Wi-Fi 照片传输”。</string>
@@ -814,6 +821,7 @@
     <string name="remote_params_more_cd">更多相机参数</string>
     <string name="remote_params_done">完成</string>
     <string name="remote_status_remaining_shots">余 %1$d 张</string>
+    <string name="review_viewfinder_battery">电量 %1$d%</string>
     <string name="remote_val_auto">自动</string>
     <string name="remote_val_bulb">B 门</string>
     <string name="remote_val_iso_ext">%1$d (扩展)</string>
