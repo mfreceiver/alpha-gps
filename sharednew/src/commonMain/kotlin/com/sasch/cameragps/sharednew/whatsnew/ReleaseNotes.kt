@@ -19,6 +19,13 @@ import cameragps.sharednew.generated.resources.whats_new_0150_sounds
 import cameragps.sharednew.generated.resources.whats_new_0150_startup
 import cameragps.sharednew.generated.resources.whats_new_0150_viewer
 import cameragps.sharednew.generated.resources.whats_new_0150_info
+import cameragps.sharednew.generated.resources.whats_new_0151_back
+import cameragps.sharednew.generated.resources.whats_new_0151_cancel
+import cameragps.sharednew.generated.resources.whats_new_0151_glass
+import cameragps.sharednew.generated.resources.whats_new_0151_password
+import cameragps.sharednew.generated.resources.whats_new_0151_photos
+import cameragps.sharednew.generated.resources.whats_new_0151_viewfinder
+import cameragps.sharednew.generated.resources.whats_new_0151_welcome
 import cameragps.sharednew.generated.resources.whats_new_0142_notice
 import cameragps.sharednew.generated.resources.whats_new_0142_words
 import cameragps.sharednew.generated.resources.whats_new_0120_flight
@@ -47,6 +54,18 @@ data class ReleaseNotes(val version: String, val highlights: List<StringResource
 object ReleaseNotesCatalog {
     fun forVersion(version: String): ReleaseNotes? =
         when (version.removePrefix("v")) {
+            "0.15.1" -> ReleaseNotes(
+                version = "0.15.1",
+                highlights = buildList {
+                    add(Res.string.whats_new_0151_cancel)
+                    add(Res.string.whats_new_0151_password)
+                    add(Res.string.whats_new_0151_back)
+                    add(Res.string.whats_new_0151_viewfinder)
+                    add(Res.string.whats_new_0151_welcome)
+                    add(Res.string.whats_new_0151_glass)
+                    add(Res.string.whats_new_0151_photos)
+                },
+            )
             "0.15.0" -> ReleaseNotes(
                 version = "0.15.0",
                 highlights = buildList {
