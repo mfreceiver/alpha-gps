@@ -301,6 +301,7 @@
     <string name="whats_new_0150_startup">更新说明在冷启动后的第一个界面就显示。</string>
     <string name="whats_new_0150_info">相机信息里的「保持活跃」只保留开关和帮助入口。</string>
     <string name="whats_new_0150_viewer">单张预览：文件名后面直接显示格式标签，拍摄参数显示在顶栏下方的细条里（右端是详情按钮），下载按钮在照片下方居中，不再随照片加载而移动。</string>
+    <string name="whats_new_0153_slide">进入相机页改为与其它页面一致的侧滑入场，不再依赖可能错过首帧的标题飞行；返回时标题仍会尽量飞回原相机行。</string>
     <string name="whats_new_0152_handoff">进入相机页的标题飞行动画恢复：转场能撑过较慢的首帧，不再直接切入。</string>
     <string name="whats_new_0151_cancel">设备页的「取消」只结束这次连接尝试：再次进入相机页面会按原设置自动连接，已连接相机的「断开」仍需确认。</string>
     <string name="whats_new_0151_password">手动加入相机 Wi-Fi 时，密码默认隐藏，可临时显示或复制；离开页面或切到后台后会重新隐藏。</string>

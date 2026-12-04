@@ -47,6 +47,7 @@ import cameragps.sharednew.generated.resources.whats_new_170_wifi_remote
 import cameragps.sharednew.generated.resources.whats_new_171_rx0
 import cameragps.sharednew.generated.resources.whats_new_171_zv1
 import cameragps.sharednew.generated.resources.whats_new_0152_handoff
+import cameragps.sharednew.generated.resources.whats_new_0153_slide
 import org.jetbrains.compose.resources.StringResource
 
 data class ReleaseNotes(val version: String, val highlights: List<StringResource>)
@@ -55,6 +56,12 @@ data class ReleaseNotes(val version: String, val highlights: List<StringResource
 object ReleaseNotesCatalog {
     fun forVersion(version: String): ReleaseNotes? =
         when (version.removePrefix("v")) {
+            "0.15.3" -> ReleaseNotes(
+                version = "0.15.3",
+                highlights = buildList {
+                    add(Res.string.whats_new_0153_slide)
+                },
+            )
             "0.15.2" -> ReleaseNotes(
                 version = "0.15.2",
                 highlights = buildList {
