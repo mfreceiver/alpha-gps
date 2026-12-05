@@ -69,6 +69,14 @@ class LocationPacketUtcWindowTest {
         val packet = LocationPacketBuilder.buildLocationDataPacket(config, 0.0, 0.0, PlatformTimeZoneInfo())
         val after = Instant.now()
         val window = Duration.between(before, after)
+        if (window.isNegative) {
+            // Without this the candidate range below is empty and a clock that was set back would be
+            // reported as a wrongly encoded date.
+            fail(
+                "$label: clock precondition failed (时钟前提失败): the host clock went backwards during the " +
+                    "call, so the date bytes cannot be judged (before=$before, after=$after)"
+            )
+        }
         if (window > Duration.ofSeconds(2)) {
             fail(
                 "$label: clock precondition failed (时钟前提失败): the call took ${window.toMillis()} ms, " +
