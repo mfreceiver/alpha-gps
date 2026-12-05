@@ -244,7 +244,7 @@ COLOR_ALIASES = re.compile(
     r"(?:on)?(?:Primary|Secondary|Tertiary|Error)(?:Container|Fixed(?:Dim|Variant)?)?|"
     r"surface(?:Dim|Bright|Tint|Container(?:Lowest|Low|High|Highest)?)?|"
     r"outline(?:Variant)?|background|onBackground|onSurface(?:Variant)?|"
-    r"inverse(?:Surface|OnSurface|Primary)|scrim",
+    r"inverse(?:Surface|OnSurface|Primary)",
     re.I,
 )
 COLOR_SOURCE = {"colors", "colorScheme", "palette"}

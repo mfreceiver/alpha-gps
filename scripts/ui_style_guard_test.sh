@@ -152,6 +152,7 @@ import androidx.compose.material3.TextButton
     /* letterSpacing = 1.sp /* nested comment */ Popup {} */
     val help = "HorizontalDivider(); Color(0xFF000000); lineHeight"
     val nearMiss = body.lineHeightMultiplier
+    val tier = AlphaType.Label.lineHeight.toDp()
     val role = Role.Button
     val wash = from.primary
     semantics { error("Invalid") }
@@ -172,7 +173,7 @@ guard "$R" --strict
 check '局部调色板变量的 M3 别名受管' rc_is 1
 
 # 场景 10 变异验证：逐个删掉一种模式生成变异守卫，断言对应违规被漏检，原守卫才拒绝
-ALTS=('\bfontSize =' '\bMaterialTheme \. typography\b' '\bColor \. White\b' '\bColor \( 0[xX][0-9a-fA-F]' '\bColor \. Black\b' '\. sp\b' '\bletterSpacing\b' '\blineHeight\b')
+ALTS=('\bfontSize =' '\bMaterialTheme \. typography\b' '\bColor \. White\b' '\bColor \( 0[xX][0-9a-fA-F]' '\bColor \. Black\b' '\. sp\b' '\bletterSpacing\b' '\blineHeight =|(?<!AlphaType \. Title )(?<!AlphaType \. Heading )(?<!AlphaType \. Body )(?<!AlphaType \. Label )(?<!AlphaType \. Caption )(?<!AlphaType \. Tag )(?<!AlphaType \. Mono )\. lineHeight\b')
 SNIPS=('Text("a", fontSize = custom)' 'MaterialTheme.typography.bodyLarge' 'Color.White' 'Color(0x80FFFFFF)' 'Color.Black' '15.sp' 'letterSpacing = custom' 'style.lineHeight')
 joined=$(IFS='|'; echo "${ALTS[*]}")
 check "测试中的模式表与守卫 PATTERN 一致" grep -qxF "PATTERN='$joined'" "$GUARD"
