@@ -29,9 +29,11 @@ import org.robolectric.annotation.Config
  * real `AndroidPairingPlatform` on Robolectric's Bluetooth stack, and the bond broadcasts
  * delivered to the receivers the app really registered.
  *
- * What is asserted is what the page gets told and what is left behind: how often the bonded camera
- * is handed over (`onBonded`), how often the page is told the request is over (`onClosed`), whether
- * the app still listens for bond broadcasts, and what the manager writes into the run log.
+ * What is asserted is the step the page is on and what is left behind: the dialog step the page
+ * shows ([PairingView], read through the manager's own view observation), how often the bonded
+ * camera is handed over (`onBonded`), how often the page is told the request is over
+ * (`onClosed`), whether the app still listens for bond broadcasts, and what the manager writes
+ * into the run log (which is only a side witness: the page's step is what the user gets).
  *
  * The confirm button, and with it the path that asks the system to pair, needs a click; there is
  * no Compose test rule on this module's unit test classpath, so every test here starts from a
@@ -44,6 +46,12 @@ class PairingManagerTest {
     private lateinit var page: ActivityController<ComponentActivity>
     private var handoffs = 0
     private var closed = 0
+
+    /** Every step the page showed, oldest first; null is "nothing is shown". */
+    private val views = mutableListOf<PairingView?>()
+
+    /** The step the page is on now. */
+    private val shownStep: PairingView? get() = views.lastOrNull()
 
     private val adapter: BluetoothAdapter get() = BluetoothAdapter.getDefaultAdapter()
 
@@ -74,6 +82,7 @@ class PairingManagerTest {
         assertEquals(0, handoffs)
         assertEquals(0, closed)
         assertEquals(1, bondListeners())
+        assertEquals("the page is still waiting for its own camera", PairingView.Waiting, shownStep)
         assertFalse(rig.logs().any { it.contains("ended") })
 
         // The same unrelated broadcast handed straight to the receiver the app registered, so
@@ -83,6 +92,7 @@ class PairingManagerTest {
         assertEquals(0, handoffs)
         assertEquals(0, closed)
         assertEquals(1, bondListeners())
+        assertEquals(PairingView.Waiting, shownStep)
         assertFalse(rig.logs().any { it.contains("ended") })
 
         // The camera's own broadcast still completes it: the wait was left untouched.
@@ -95,16 +105,29 @@ class PairingManagerTest {
     fun onlyABondingThatBecameBondedHandsTheCameraOverAndOnlyOnce() {
         bondInStore(CAMERA, BluetoothDevice.BOND_BONDING)
         showPairing(CAMERA)
+        assertTrue("the page is not waiting yet", rig.await { shownStep == PairingView.Waiting })
         // The pairing has only begun.
         bondBroadcast(CAMERA, BluetoothDevice.BOND_BONDING, BluetoothDevice.BOND_NONE)
         rig.settle()
         assertEquals(0, handoffs)
         assertEquals(1, bondListeners())
 
+        // A broadcast that says "bonded" is not the bond: the system's own record still says the
+        // pairing is running, so the page keeps waiting.
+        bondBroadcast(CAMERA, BluetoothDevice.BOND_BONDED, BluetoothDevice.BOND_BONDING)
+        rig.settle()
+        assertEquals("a broadcast alone handed the camera over", 0, handoffs)
+        assertEquals(0, closed)
+        assertEquals(1, bondListeners())
+        assertEquals(PairingView.Waiting, shownStep)
+        assertFalse(rig.logs().any { it.contains("ended") })
+
+        // The system's record agrees now, and its broadcast completes the pairing.
         bondInStore(CAMERA, BluetoothDevice.BOND_BONDED)
         bondBroadcast(CAMERA, BluetoothDevice.BOND_BONDED, BluetoothDevice.BOND_BONDING)
         assertTrue(rig.await { handoffs == 1 })
         assertTrue(rig.await { closed == 1 })
+        assertTrue(rig.await { shownStep == PairingView.Succeeded })
         assertTrue(rig.logs().contains("Pairing attempt #1 ended: bonded (broadcast)"))
         assertEquals(0, bondListeners())
 
@@ -115,6 +138,7 @@ class PairingManagerTest {
         rig.settle()
         assertEquals(1, handoffs)
         assertEquals(1, closed)
+        assertEquals(PairingView.Succeeded, shownStep)
     }
 
     @Test
@@ -122,11 +146,14 @@ class PairingManagerTest {
         bondInStore(CAMERA, BluetoothDevice.BOND_BONDING)
         showPairing(CAMERA)
         bondBroadcast(CAMERA, BluetoothDevice.BOND_BONDING, BluetoothDevice.BOND_NONE)
+        assertEquals(PairingView.Waiting, shownStep)
         bondInStore(CAMERA, BluetoothDevice.BOND_NONE)
         bondBroadcast(CAMERA, BluetoothDevice.BOND_NONE, BluetoothDevice.BOND_BONDING)
-        rig.settle()
+        assertTrue("the page never left the waiting step", rig.await { shownStep == PairingView.Failed })
         assertEquals(0, handoffs)
         assertEquals(0, closed)
+        // The failure is a step the user acts on, so the page still listens for them to retry.
+        assertEquals(1, bondListeners())
         assertTrue(rig.logs().contains("Pairing attempt #1 wait ended: failed (bond-none)"))
     }
 
@@ -153,6 +180,10 @@ class PairingManagerTest {
         bondInStore(CAMERA, BluetoothDevice.BOND_BONDING)
         showPairing(CAMERA, PairingRequestSource.NewAssociation)
         assertEquals(1, bondListeners())
+        assertTrue("the page is not waiting yet", rig.await { shownStep == PairingView.Waiting })
+
+        // The receiver the page registered while it was still open.
+        val receiverWhileOpen = bondReceiver()
 
         leavePage()
 
@@ -164,6 +195,20 @@ class PairingManagerTest {
         rig.settle()
         assertEquals(0, handoffs)
         assertEquals(0, closed)
+
+        // The same broadcast handed straight to the receiver the page had registered: it is no
+        // longer registered, and on its own it must not hand anything over or close anything.
+        receiverWhileOpen.onReceive(rig.app, bondIntent(CAMERA, BluetoothDevice.BOND_BONDED, BluetoothDevice.BOND_BONDING))
+        rig.settle()
+        assertEquals("the retired page still handed the camera over", 0, handoffs)
+        assertEquals("the retired page still closed the request", 0, closed)
+        assertEquals(0, bondListeners())
+        // A request that was retired is over: nothing that reaches its old receiver can end it again.
+        assertEquals(
+            "the retired request was ended a second time",
+            1,
+            rig.logs().count { it.contains("Pairing attempt #1 ended") },
+        )
     }
 
     @Test
@@ -171,7 +216,7 @@ class PairingManagerTest {
         bondInStore(CAMERA, BluetoothDevice.BOND_BONDING)
         rig.deny(Manifest.permission.BLUETOOTH_CONNECT)
         showPairing(CAMERA)
-        rig.settle()
+        assertTrue("the page is not on the permission step", rig.await { shownStep == PairingView.PermissionMissing })
         assertEquals(0, handoffs)
         assertEquals(0, closed)
         assertTrue(rig.logs().contains("Pairing attempt #1 wait ended: blocked (PermissionMissing)"))
@@ -180,7 +225,7 @@ class PairingManagerTest {
     @Test
     fun anAddressTheBluetoothStackCannotUseEndsTheWaitWithAReasonAndNothingIsHandedOver() {
         showPairing("not-a-mac")
-        rig.settle()
+        assertTrue("the page is not on the unavailable step", rig.await { shownStep == PairingView.Unavailable })
         assertEquals(0, handoffs)
         assertEquals(0, closed)
         assertTrue(rig.logs().contains("Pairing attempt #1 wait ended: blocked (Unavailable)"))
@@ -190,12 +235,13 @@ class PairingManagerTest {
     fun losingTheBluetoothPermissionDuringTheWaitBlocksTheHandoverWithAReason() {
         bondInStore(CAMERA, BluetoothDevice.BOND_BONDING)
         showPairing(CAMERA)
+        assertTrue("the page is not waiting yet", rig.await { shownStep == PairingView.Waiting })
         bondInStore(CAMERA, BluetoothDevice.BOND_BONDED)
         rig.deny(Manifest.permission.BLUETOOTH_CONNECT)
 
         bondBroadcast(CAMERA, BluetoothDevice.BOND_BONDED, BluetoothDevice.BOND_BONDING)
 
-        rig.settle()
+        assertTrue("the page is not on the permission step", rig.await { shownStep == PairingView.PermissionMissing })
         assertEquals(0, handoffs)
         assertEquals(0, closed)
         assertTrue(rig.logs().contains("Pairing attempt #1 wait ended: blocked (PermissionMissing)"))
@@ -208,11 +254,15 @@ class PairingManagerTest {
 
     /** What the system broadcasts when a device's bond state changed from [previous] to [state]. */
     private fun bondBroadcast(address: String?, state: Int, previous: Int) {
+        rig.app.sendBroadcast(bondIntent(address, state, previous))
+    }
+
+    private fun bondIntent(address: String?, state: Int, previous: Int): Intent {
         val intent = Intent(BluetoothDevice.ACTION_BOND_STATE_CHANGED)
             .putExtra(BluetoothDevice.EXTRA_BOND_STATE, state)
             .putExtra(BluetoothDevice.EXTRA_PREVIOUS_BOND_STATE, previous)
         if (address != null) intent.putExtra(BluetoothDevice.EXTRA_DEVICE, adapter.getRemoteDevice(address))
-        rig.app.sendBroadcast(intent)
+        return intent
     }
 
     /** Any other Bluetooth broadcast, carrying the extras a bond broadcast would. */
@@ -248,6 +298,7 @@ class PairingManagerTest {
                             PairingHandoffResult.Completed
                         },
                         onClosed = { closed++ },
+                        onViewChanged = { views += it },
                     )
                 }
             }
