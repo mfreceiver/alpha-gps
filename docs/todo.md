@@ -12,6 +12,23 @@
 
 > 前端与动效的架构背景、逐条核查和完整转场规格表见 `docs/ui-architecture-plan-2026-12.md`（§0 为所有者决定与修订，与正文冲突时以 §0 为准）。阶段 1a、1b、2、3、4、5 与调试基建（调试包 x86_64、虚拟相机与虚拟照片库）已合入，落地状态见方案 §0.4，跨页反馈的逐组结论见方案 §0.5；剩余 #85（真机确认）。下文 `app/.../ui/` 指 `app/src/main/java/com/saschl/cameragps/ui/`，`sharednew/.../ui/` 指 `sharednew/src/commonMain/kotlin/com/sasch/cameragps/sharednew/ui/`。
 
+## P1
+
+### 86. B0 / F-E01：统一本机检查入口
+- 做什么：新增可执行的 `scripts/check.sh`（编排自测 → `verify_ui.sh` → 六个发版离线自测 → 一次 Gradle 调用，两个测试任务各带任务选项 `--rerun`）与它的自测 `scripts/check_test.sh`；AGENTS.md 的验证命令改为引用它。
+- 验收：`bash scripts/check_test.sh && scripts/check.sh` 退出 0，末行 `check: PASS`，日志含两组本次执行的测试及数量；连跑两次都真实执行。
+- 依据：docs/audit-2026-12-plan.md F-E01；docs/audit-2026-12.md E1、T3、T4。
+
+### 87. B0 / F-E02：把四类工作规则写进 AGENTS.md
+- 做什么：在 AGENTS.md 增加任务前声明、修 bug、熔断、检查与决定四条可执行条文；每批结束由独立会话按提交差异复审。
+- 验收：`rg -n '任务前声明|修 bug|熔断|检查与决定' AGENTS.md` 四条均可定位。
+- 依据：docs/audit-2026-12-plan.md F-E02；docs/audit-2026-12.md M1、M2。
+
+### 89. B0 / F-T07：正式应用 Kover 并保存第一份覆盖率基线
+- 做什么：版本目录、根与两个子模块应用 Kover，根聚合 app 与 sharednew 的报告并排除生成的资源类；默认不设门槛。
+- 验收：`./gradlew --no-daemon koverXmlReport koverHtmlReport :sharednew:testAndroidHostTest --rerun :app:testDebugUnitTest --rerun` 后报告非空且含 LocationPacketBuilder 与 LocationSenderService；基线数字记入 docs/audit-2026-12-plan.md 第 10 节。
+- 依据：docs/audit-2026-12-plan.md F-T07；docs/audit-2026-12.md T3。
+
 ## P2
 
 ### 70. 验证连接阶段的可退出性、重试和失败卡操作

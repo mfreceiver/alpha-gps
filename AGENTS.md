@@ -15,6 +15,7 @@
 ## 文档目录
 - `docs/todo.md` 待办；`docs/wifi-architecture.md` Wi-Fi 架构；`docs/design/` 界面设计方案（索引 `docs/design/README.md`，视觉体系（颜色 / 材质 / 背景 / 图标）当前生效版本 v5，设备页结构 v4，其余页面版面 v3）。设计里的待开发拆分不复制进 todo，开发时再按上面的纪律入 todo。
 - `docs/design/motion/README.md` 动效标准与动态背景（v0.12.0）：动效原语与时长、导航与返回所有权、页内叠层、照片飞行、背景时钟 / 驻留 / 帧率降级。
+- 根目录三份短文档：`ARCHITECTURE.md` 架构（组成、依赖方向、资源归谁管、关键接缝）；`DECISIONS.md` 已决定的重大事项（只追加，改变决定另起编号）；`SMOKE_TESTS.md` 核心路径冒烟清单（自动项与真机项、什么时候跑、结果怎么记）。边界或数据流变了同步第一份，核心路径变了同步第三份，重大决定追加到第二份。
 
 ## 构建与发版要点
 - 开发分支即 `main`（不再使用独立功能分支）；主发布仓库地址（host/仓库路径/本机远端名）**不入库**，见本机 `scripts/release.local.env`（已 .gitignore，格式示例见入库的 `scripts/release.local.env.example`，也可用环境变量 `ALPHAGPS_PRIMARY_HOST/REPO/REMOTE`）；公开地址只写 GitHub：https://github.com/mfreceiver/alpha-gps（Issues：/issues）。**任何入库文件/代码/注释/测试不得出现主发布仓库的主机名、端口、仓库路径或其产品名。** `origin` 是上游 Saschl/alpha-gps，仅用于 fetch，不再全量跟踪上游：只在需要时 `git fetch origin`，对比差异后挑选有价值的改动（`git cherry-pick`/手工移植）到 `main`，不做整体 merge/rebase。
