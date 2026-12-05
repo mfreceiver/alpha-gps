@@ -1,9 +1,7 @@
 package com.saschl.cameragps.service.coordinator
 
 import com.sasch.cameragps.sharednew.database.devices.CameraDevice
-import com.sasch.cameragps.sharednew.database.devices.CameraDeviceDAO
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableStateFlow
+import com.saschl.cameragps.ui.device.FakeCameraDeviceDao
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -17,58 +15,14 @@ import org.junit.Test
  */
 class DeviceRemovalCoordinatorTest {
 
-    private class FakeDao(devices: List<CameraDevice>) : CameraDeviceDAO {
-        val table = devices.toMutableList()
-        val events = mutableListOf<String>()
-
-        override suspend fun getAllCameraDevices(): List<CameraDevice> = table.toList()
-
-        override fun observeAllDevices(): Flow<List<CameraDevice>> = MutableStateFlow(table.toList())
-
-        override suspend fun insertDevice(device: CameraDevice) {
-            table += device
-        }
-
-        override suspend fun setDeviceName(deviceId: String, name: String, isCustom: Boolean) = Unit
-        override suspend fun setDeviceInfo(mac: String, model: String?, firmware: String?, readAtMillis: Long) = 0
-
-        override suspend fun getDeviceName(address: String): String? =
-            table.firstOrNull { it.mac == address.uppercase() }?.deviceName
-
-        override suspend fun deleteDevice(device: CameraDevice) {
-            events += "delete:${device.mac}"
-            table.removeAll { it.mac == device.mac.uppercase() }
-        }
-
-        override suspend fun setDeviceEnabled(deviceId: String, enabled: Boolean) = Unit
-        override suspend fun findDevice(address: String): CameraDevice? = null
-        override suspend fun withdrawPlaceholder(deviceId: String, expectedVersion: Long, owner: String) = 0
-        override suspend fun clearDisabledPlaceholder(deviceId: String, owner: String) = 0
-        override suspend fun enablePlaceholder(deviceId: String, placeholderName: String, expectedVersion: Long, owner: String) = 0
-
-        override suspend fun isDeviceAlwaysOnEnabled(address: String) = false
-
-        override suspend fun setAlwaysOnEnabled(deviceId: String, enabled: Boolean) = Unit
-
-        override suspend fun isDeviceEnabled(address: String): Boolean =
-            table.firstOrNull { it.mac == address.uppercase() }?.deviceEnabled ?: false
-
-
-        override suspend fun getAlwaysOnEnabledDeviceCount(): Int = 0
-        override suspend fun getKeepActiveDeviceCount(): Int = 0
-
-        override suspend fun getEnabledDeviceCount(): Int = table.count { it.deviceEnabled }
-
-        override suspend fun setRemoteControlEnabled(deviceId: String, enabled: Boolean): Int = 0
-
-        override suspend fun isRemoteControlEnabled(address: String): Boolean = false
-    }
-
     private fun device(mac: String) = CameraDevice(mac = mac, deviceEnabled = true)
+
+    /** The table as the removal starts: these cameras saved, none of them written during the test. */
+    private fun tableWith(vararg devices: CameraDevice) = FakeCameraDeviceDao().apply { table += devices }
 
     @Test
     fun `shutdown judgement sees the committed delete of the last device`() = runBlocking {
-        val dao = FakeDao(listOf(device("AA:01")))
+        val dao = tableWith(device("AA:01"))
         var stopServiceDecision: Boolean? = null
         val coordinator = DeviceRemovalCoordinator(dao) { _ ->
             dao.events += "shutdown-request"
@@ -85,7 +39,7 @@ class DeviceRemovalCoordinatorTest {
 
     @Test
     fun `removing one of several devices does not stop the service`() = runBlocking {
-        val dao = FakeDao(listOf(device("AA:01"), device("AA:02")))
+        val dao = tableWith(device("AA:01"), device("AA:02"))
         var stopServiceDecision: Boolean? = null
         val coordinator = DeviceRemovalCoordinator(dao) { _ ->
             stopServiceDecision = dao.getEnabledDeviceCount() == 0
