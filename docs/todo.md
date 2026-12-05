@@ -19,6 +19,16 @@
 - 验收：`scripts/check.sh` 通过；W3、W4、C1、L2 的埋错各红在预期断言；连同 F-T01、F-T02，八个漏网各有失败记录，13 个单点各有至少两个互相独立的测试能发现。
 - 依据：docs/audit-2026-12-plan.md F-T03；docs/audit-2026-12.md T10 与埋错实验。
 
+### 94. B2 / F-T04 上半：前台定位服务、伴随设备服务与配对在主机上可测
+- 做什么：用 Robolectric 让真实的 `LocationSenderService`、`CameraDeviceCompanionService`、`PairingManager` 的关键分支在主机上跑到（划走任务卡只结束 Wi-Fi、无权限不升前台、等待偏好期间设备消失、配对广播只交接一次等）。
+- 验收：`--tests "*LocationSenderServiceLifecycleTest"`、`"*CameraDeviceCompanionServiceTest"`、`"*PairingManagerTest"` 全绿；删掉 `onTaskRemoved` 里结束 Wi-Fi 的那一步必须有测试变红；`scripts/check.sh` 通过。
+- 依据：docs/audit-2026-12-plan.md F-T04；docs/audit-2026-12.md T2（后台服务、通知、配对没有任何测试）。
+
+### 95. B2 / F-T04 下半：停靠句柄的退休逻辑只留一份，图片存储接缝有设备测试
+- 做什么：把 `AndroidBleTransport.retireParkedHandle` 的逻辑提成生产与测试共用的一份并在真实入口验证委托；给 `AndroidCameraImageStore`、`AndroidHeifConverter`、`AndroidCameraThumbnailDecoder` 补设备测试；修好 `sharednew` 设备测试包缺 x86_64 原生解码库的构建配置。
+- 验收：`--tests "*PendingHandleRetirementTest"` 等全绿；把退休委托改成直接返回 false 必须有测试变红；`sharednew` 的设备测试在共用模拟器上 0 失败（含带实拍样本的那一轮）；发布包仍然只有 arm64-v8a。
+- 依据：docs/audit-2026-12-plan.md F-T04；docs/audit-2026-12.md T2、T4；设备测试基线见 `SMOKE_TESTS.md` 自动 2。
+
 ## P2
 
 ### 70. 验证连接阶段的可退出性、重试和失败卡操作
