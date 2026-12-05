@@ -1,5 +1,6 @@
 package com.sasch.cameragps.sharednew.remote.wifi
 
+import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -35,6 +36,45 @@ class PtpIpPacketCodecTest {
         assertFailsWith<IllegalArgumentException> {
             PtpIpPacketCodec.encode(PtpIpPacket(1, ByteArray(9)), maxPacketBytes = 16)
         }
+    }
+
+    @Test
+    fun headerAloneOverTheDefaultLimitIsRejectedBeforeAnyBodyIsRead() = runTest {
+        // The connection the camera talks to is built with the codec's default limit: 8 MiB per packet.
+        val limit = 8L * 1024 * 1024
+        for (declared in listOf(limit + 1, 0xFFFF_FFFFL)) {
+            var reads = 0
+            val connection = CameraPtpIpConnection(object : CameraByteConnection {
+                override suspend fun write(bytes: ByteArray) = Unit
+                override suspend fun read(): ByteArray? {
+                    reads += 1
+                    // The first read delivers the header alone; every further read would be body.
+                    return if (reads == 1) header(declared) else null
+                }
+                override suspend fun close() = Unit
+            })
+            val failure = assertFailsWith<IllegalArgumentException> { connection.receive() }
+            assertEquals("Invalid PTP/IP packet length: $declared", failure.message)
+            assertEquals(1, reads, "a header declaring $declared bytes must not get its body requested")
+        }
+        // Exactly at the limit the header is accepted and the body is asked for.
+        var reads = 0
+        val connection = CameraPtpIpConnection(object : CameraByteConnection {
+            override suspend fun write(bytes: ByteArray) = Unit
+            override suspend fun read(): ByteArray? {
+                reads += 1
+                return if (reads == 1) header(limit) else null
+            }
+            override suspend fun close() = Unit
+        })
+        assertFailsWith<CameraByteStreamClosed> { connection.receive() }
+        assertEquals(2, reads)
+    }
+
+    /** A packet header announcing [length] bytes, little endian, delivered without any body. */
+    private fun header(length: Long, type: Int = 6): ByteArray = ByteArray(PtpIpPacketCodec.HEADER_BYTES).also {
+        for (index in 0..3) it[index] = (length ushr (index * 8)).toByte()
+        it[4] = type.toByte()
     }
 
     @Test
