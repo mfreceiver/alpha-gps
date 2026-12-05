@@ -1,5 +1,6 @@
 package com.sasch.cameragps.sharednew.ui.components.motion
 
+import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -43,6 +44,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toSize
+import com.diamondedge.logging.FixedLogLevel
+import com.diamondedge.logging.KmLogging
+import com.diamondedge.logging.PlatformLogger
 import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleDialog
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassBackground
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassOverlay
@@ -63,6 +67,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowLog
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w360dp-h640dp-mdpi")
@@ -251,7 +256,19 @@ class SceneTransitionComposeTest {
     fun zeroFrameCapSkipsTheSceneAndTwelveAllowsOneObject() {
         show()
         change { backdrop.setCap(0) }
-        open()
+        KmLogging.setLoggers(PlatformLogger(FixedLogLevel(true)))
+        try {
+            ShadowLog.clear()
+            open()
+            val entry = ShadowLog.getLogsForTag("AlphaScene").single()
+            assertEquals(Log.INFO, entry.type)
+            assertEquals(
+                "phase=capture kind=Title key=$Key returning=false generation=1 reason=background fpsCap == 0",
+                entry.msg,
+            )
+        } finally {
+            KmLogging.setLoggers(PlatformLogger(FixedLogLevel(true)))
+        }
         assertIdle()
         assertLocks()
         close()

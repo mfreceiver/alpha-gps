@@ -65,6 +65,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.toSize
 import androidx.compose.ui.util.lerp
+import com.diamondedge.logging.logging
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassOverlayHost
 import com.sasch.cameragps.sharednew.ui.components.glass.LocalGlassNavigationTarget
 import com.sasch.cameragps.sharednew.ui.components.glass.glassRimBrush
@@ -76,8 +77,11 @@ import com.sasch.cameragps.sharednew.ui.theme.MotionTokens
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.launch
 import androidx.compose.ui.graphics.layer.CompositingStrategy as LayerCompositingStrategy
+
+private val sceneLog = logging("AlphaScene")
 
 enum class SceneKind { Title, Shell }
 
@@ -90,6 +94,7 @@ class ScenePending internal constructor(
     internal val anchor: SceneAnchor,
 ) {
     internal var frameNanos: Long? = null
+    internal var loggedMissingSafeBounds = false
 }
 
 class SceneActive internal constructor(
@@ -136,7 +141,19 @@ class SceneTransitionHost internal constructor(
 
     fun captureShell(key: Any, returning: Boolean = false) = capture(SceneKind.Shell, key, returning)
 
-    fun cancel() {
+    fun cancel() = cancel("explicit cancellation")
+
+    internal fun cancel(reason: String, phase: String = "cancel") {
+        pendingState.value?.let { log(phase, it.kind, it.key, it.returning, it.generation, reason) }
+        activeState.value?.let { log(phase, it.kind, it.key, it.returning, it.generation, reason) }
+        clear()
+    }
+
+    private fun log(phase: String, kind: SceneKind, key: Any, returning: Boolean, generation: Long, reason: String) {
+        sceneLog.i { "phase=$phase kind=$kind key=$key returning=$returning generation=$generation reason=$reason" }
+    }
+
+    private fun clear() {
         pendingState.value = null
         pendingJob?.cancel()
         pendingJob = null
@@ -153,12 +170,30 @@ class SceneTransitionHost internal constructor(
         drawableScene()?.let { it.kind == SceneKind.Shell && it.key == key } == true
 
     private fun capture(kind: SceneKind, key: Any, returning: Boolean) {
-        val interrupted = activeState.value != null || pendingState.value?.let { it.returning != returning } == true
-        cancel()
-        if (interrupted || !allowed()) return
+        val interruption = when {
+            activeState.value != null -> "interrupted by active flight"
+            pendingState.value?.let { it.returning != returning } == true -> "interrupted by opposite pending direction"
+            else -> null
+        }
+        cancel(interruption ?: "replaced by new capture")
+        val blocked = interruption ?: blockedReason()
+        if (blocked != null) {
+            log("capture", kind, key, returning, generation + 1, blocked)
+            return
+        }
         val source = endpoints.singleOrNull {
             it.kind == kind && it.key == key && isInside(it.anchor)
-        } ?: return
+        }
+        if (source == null) {
+            val matching = endpoints.filter { it.kind == kind && it.key == key }
+            val reason = when {
+                matching.isEmpty() -> "source endpoint unregistered"
+                matching.none { isInside(it.anchor) } -> "source anchor missing or outside safe bounds"
+                else -> "multiple source endpoints inside safe bounds"
+            }
+            log("capture", kind, key, returning, generation + 1, reason)
+            return
+        }
         val request = ScenePending(kind, key, ++generation, returning, source, checkNotNull(source.anchor))
         pendingState.value = request
         // The window is a wall-clock budget instead of a fixed frame count: a heavy first
@@ -172,18 +207,24 @@ class SceneTransitionHost internal constructor(
                 if (now - started >= PendingWindowNanos) break
             }
             if (pendingState.value === request) {
+                log("pending", kind, key, returning, request.generation, "target timed out after 200 ms")
                 pendingState.value = null
                 pendingJob = null
             }
         }
     }
 
-    internal fun allowed(): Boolean =
-        animate() && scale() > 0f && clock?.playback?.value?.fpsCap != 0 && overlays.none { it.blocksScene }
+    internal fun blockedReason(): String? = when {
+        !animate() -> "motion disabled or window unfocused"
+        !(scale() > 0f) -> "duration scale is not positive"
+        clock?.playback?.value?.fpsCap == 0 -> "background fpsCap == 0"
+        overlays.any { it.blocksScene } -> "overlay blocks scene"
+        else -> null
+    }
 
     internal fun addOverlay(overlay: SceneOverlay) {
         overlays.add(overlay)
-        if (overlay.blocksScene) cancel()
+        if (overlay.blocksScene) cancel("overlay blocks scene")
     }
 
     internal fun removeOverlay(overlay: SceneOverlay) {
@@ -197,12 +238,12 @@ class SceneTransitionHost internal constructor(
     internal fun setInsets(insets: IntRect) {
         if (this.insets == insets) return
         this.insets = insets
-        cancel()
+        cancel("safe drawing insets changed")
     }
 
     private fun updateViewport(next: SceneViewport) {
         if (viewport == next) return
-        if (viewport != null) cancel()
+        if (viewport != null) cancel("viewport changed")
         viewport = next
     }
 
@@ -216,7 +257,10 @@ class SceneTransitionHost internal constructor(
         endpoint.anchor = null
         endpoint.presented = false
         val scene = activeState.value
-        if (scene?.target === endpoint || scene?.source === endpoint) cancel()
+        when {
+            scene?.target === endpoint -> cancel("target endpoint unregistered")
+            scene?.source === endpoint -> cancel("source endpoint unregistered")
+        }
         // The committed navigation may remove the captured page before measuring its replacement.
         // Pending owns only the measured snapshot, so this expected removal does not lose it.
     }
@@ -228,24 +272,41 @@ class SceneTransitionHost internal constructor(
 
         val scene = activeState.value
         if (scene != null && (scene.target === endpoint || scene.source === endpoint) && before != anchor) {
-            cancel()
+            val role = if (scene.source === endpoint) "source" else "target"
+            cancel("$role anchor changed", phase = "flight")
             return
         }
         val request = pendingState.value ?: return
         if (request.source === endpoint) {
-            if (request.anchor != anchor) cancel()
+            if (request.anchor != anchor) cancel("source anchor changed", phase = "pending")
             return
         }
         if (request.kind != endpoint.kind || request.key != endpoint.key) return
 
-        val safe = safeBounds() ?: return
-        if (anchor == null || endpoint.presented || !allowed() || !isInside(anchor) || !isInside(request.anchor)) {
-            cancel()
+        val safe = safeBounds()
+        if (safe == null) {
+            if (!request.loggedMissingSafeBounds) {
+                request.loggedMissingSafeBounds = true
+                log("pending", request.kind, request.key, request.returning, request.generation, "safe bounds unavailable")
+            }
             return
         }
-        val drawing = sceneDrawing(request.anchor, anchor, safe.height)
+        val mismatch = when {
+            anchor == null -> "target anchor missing"
+            endpoint.presented -> "target already presented"
+            else -> blockedReason() ?: when {
+                !isInside(anchor) -> "target anchor outside safe bounds"
+                !isInside(request.anchor) -> "source anchor outside safe bounds"
+                else -> null
+            }
+        }
+        if (mismatch != null) {
+            cancel(mismatch, phase = "pending")
+            return
+        }
+        val drawing = sceneDrawing(request.anchor, checkNotNull(anchor), safe.height)
         if (drawing == null) {
-            cancel()
+            cancel("source and target cannot be drawn together", phase = "pending")
             return
         }
         start(request, endpoint, anchor, drawing)
@@ -275,8 +336,9 @@ class SceneTransitionHost internal constructor(
                 // zero can retire the proxy without waiting for a recomposition or a tween to end.
                 withFrameNanos { now ->
                     val durationScale = scale()
-                    if (!allowed()) {
-                        cancel()
+                    val blocked = blockedReason()
+                    if (blocked != null) {
+                        cancel(blocked, phase = "flight")
                         return@withFrameNanos
                     }
                     val previous = lastFrame ?: now
@@ -284,7 +346,7 @@ class SceneTransitionHost internal constructor(
                     elapsed += (now - previous) / durationScale.toDouble()
                     val time = (elapsed / (pace.ms * NanosPerMillis)).toFloat().coerceIn(0f, 1f)
                     scene.fraction.floatValue = MotionTokens.Regular.transform(time)
-                    if (time == 1f && activeState.value === scene) cancel()
+                    if (time == 1f && activeState.value === scene) clear()
                 }
             }
         }
@@ -293,7 +355,7 @@ class SceneTransitionHost internal constructor(
     internal fun hidesTitle(endpoint: SceneEndpoint): Boolean =
         drawableScene()?.let { it.source === endpoint || it.target === endpoint } == true
 
-    internal fun drawableScene(): SceneActive? = activeState.value?.takeIf { allowed() }
+    internal fun drawableScene(): SceneActive? = activeState.value?.takeIf { blockedReason() == null }
 
     internal fun releaseShellContent(content: SceneShellContent) {
         val scene = activeState.value ?: return
@@ -357,9 +419,11 @@ internal fun rememberSceneTransitionHost(): SceneTransitionHost {
             scale = { durationScale?.scaleFactor ?: 1f },
         )
     }
-    DisposableEffect(host) { onDispose { host.cancel() } }
+    DisposableEffect(host) { onDispose { host.cancel("scene host disposed") } }
     LaunchedEffect(host) {
-        snapshotFlow { host.allowed() }.collect { if (!it) host.cancel() }
+        snapshotFlow { host.blockedReason() }
+            .distinctUntilChangedBy { it != null }
+            .collect { reason -> if (reason != null) host.cancel(reason) }
     }
     return host
 }
