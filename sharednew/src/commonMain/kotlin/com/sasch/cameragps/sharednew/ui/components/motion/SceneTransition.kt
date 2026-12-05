@@ -183,9 +183,10 @@ class SceneTransitionHost internal constructor(
     }
 
     /**
-     * Ends the waiting or flying [kind]/[key] scene the way a failed handoff ends: the destination
-     * plays the fallback its edge declared, instead of being cut in by a plain [cancel]. Returns
-     * false when no such scene is waiting or flying.
+     * Ends the waiting or flying [kind]/[key] scene the way a failed handoff ends, instead of
+     * being cut in by a plain [cancel]. A waiting scene's destination plays the fallback its
+     * edge declared; a flying one leaves its destination, which is already on screen, as it is
+     * and lands the shared element at once. Returns false when no such scene is waiting or flying.
      */
     fun fallback(kind: SceneKind, key: Any, reason: String): Boolean {
         val request = pendingState.value
@@ -195,16 +196,21 @@ class SceneTransitionHost internal constructor(
         }
         val scene = activeState.value
         if (scene != null && scene.kind == kind && scene.key == key) {
-            publishFallback(
-                SceneFallbackEvent(
-                    scene.key, scene.generation, scene.kind, scene.returning,
-                    scene.fallback, scene.waitedMs, reason,
-                ),
-                scene.pendingWindowMs,
-            )
+            fallback(scene, reason, waitedMs = 0L)
             return true
         }
         return false
+    }
+
+    /** [waitedMs] adds the time an airborne scene spent waiting for its target to come back. */
+    private fun fallback(scene: SceneActive, reason: String, waitedMs: Long) {
+        publishFallback(
+            SceneFallbackEvent(
+                scene.key, scene.generation, scene.kind, scene.returning,
+                scene.fallback, scene.waitedMs + waitedMs, reason, afterTakeoff = true,
+            ),
+            scene.pendingWindowMs,
+        )
     }
 
     internal fun cancelScene(reason: String, phase: String = "cancel", key: Any? = null) {
@@ -341,7 +347,8 @@ class SceneTransitionHost internal constructor(
         clearPending()
         clearFlight()
         log("fallback", event.kind, event.key, event.returning, event.generation,
-            event.reason, timing = " motion=${event.motion} waitedMs=${event.waitedMs}")
+            event.reason, timing = " motion=${event.motion} waitedMs=${event.waitedMs}" +
+                if (event.afterTakeoff) " afterTakeoff=true" else "")
         fallbackExpiry = scope.launch(start = CoroutineStart.UNDISPATCHED) {
             val start = withFrameNanos { it }
             while ((withFrameNanos { it } - start) / NanosPerMillisecond < windowMs) {
@@ -514,13 +521,14 @@ class SceneTransitionHost internal constructor(
                         if (photo == null) {
                             waitingForPhoto = true
                             missingTargetNanos += now - previous
-                            if (missingTargetNanos / NanosPerMillisecond >= scene.pendingWindowMs) {
-                                fallback(scene.kind, scene.key, "photo target did not return within ${scene.pendingWindowMs} ms")
+                            val missingMs = missingTargetNanos / NanosPerMillisecond
+                            if (missingMs >= scene.pendingWindowMs) {
+                                fallback(scene, "photo target did not return within ${scene.pendingWindowMs} ms", missingMs)
                             }
                             return@withFrameNanos
                         }
                         if (!drawing.bitmap.hasSamePhotoAspect(photo.image)) {
-                            fallback(scene.kind, scene.key, "photo aspect ratio mismatch")
+                            fallback(scene, "photo aspect ratio mismatch", missingTargetNanos / NanosPerMillisecond)
                             return@withFrameNanos
                         }
                         scene.target = targetEndpoint
@@ -956,11 +964,16 @@ internal sealed interface SceneDrawing {
 
         fun rectAt(progress: Float): Rect {
             val (from, to, start) = segment
-            return lerp(from, to, (progress - start) / (1f - start))
+            // A segment that starts at the end of the curve has nothing left to interpolate.
+            if (start >= 1f) return to
+            return lerp(from, to, ((progress - start) / (1f - start)).coerceIn(0f, 1f))
         }
 
+        /** Continues toward [to] from the rect shown at [progress]. No-op once the curve is done. */
         fun redirect(to: Rect, progress: Float) {
-            if (destination != to) segment = Segment(rectAt(progress), to, progress)
+            // The easing can round to 1f one frame before its time ends; a segment started there
+            // would divide by zero on the next draw.
+            if (destination != to && progress < 1f) segment = Segment(rectAt(progress), to, progress)
         }
 
         override fun draw(scope: DrawScope, progress: Float, origin: Offset, material: GlassToken, accent: Color) {

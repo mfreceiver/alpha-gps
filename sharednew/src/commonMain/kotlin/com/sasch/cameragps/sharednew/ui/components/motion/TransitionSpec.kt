@@ -85,7 +85,13 @@ enum class CaptureFailure {
     NoFlight,
 }
 
-/** Destination-only motion published when an accepted snapshot cannot start a flight. */
+/**
+ * Destination-only motion published when an accepted snapshot cannot start or finish a flight.
+ * [afterTakeoff] is set when the flight was already on screen: the destination is visible by
+ * then, so it stays as it is instead of fading in again, and only the shared element lands
+ * at once. [waitedMs] is the whole time the handoff waited for the target, in the pending
+ * window and in flight.
+ */
 data class SceneFallbackEvent(
     val key: Any,
     val generation: Long,
@@ -94,6 +100,7 @@ data class SceneFallbackEvent(
     val motion: FallbackMotion,
     val waitedMs: Long,
     val reason: String,
+    val afterTakeoff: Boolean = false,
 )
 
 /** Shared element rendered by the scene layer. */

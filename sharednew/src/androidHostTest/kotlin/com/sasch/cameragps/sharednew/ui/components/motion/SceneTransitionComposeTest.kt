@@ -411,26 +411,30 @@ class SceneTransitionComposeTest {
     }
 
     @Test
-    fun aFlightTheDestinationRetiresFallsBackOnTheDestination() {
+    fun aFlightTheDestinationRetiresLeavesItsDestinationOnScreen() {
         applyFallback = true
         show()
         open()
         advance(48)
         assertEquals(SceneKind.Title, active().kind)
+        // The flight already revealed its destination; only the title is still in the air.
+        val shown = magentaBounds()
+        assertNotNull(shown)
         change {
             assertFalse(host.fallback(SceneKind.Shell, Key, "another kind"))
             assertTrue(host.fallback(SceneKind.Title, Key, "target hidden under the top bar"))
             assertNull(host.active.value)
             assertNull(host.pending.value)
-            assertEquals(FallbackMotion.Fade, host.fallback.value?.motion)
-            assertEquals("target hidden under the top bar", host.fallback.value?.reason)
+            val event = checkNotNull(host.fallback.value)
+            assertEquals(FallbackMotion.Fade, event.motion)
+            assertEquals("target hidden under the top bar", event.reason)
+            assertTrue(event.afterTakeoff)
         }
-        // The publication frame holds the destination back; the entrance then fades it into place.
-        assertNull(magentaBounds())
-        val rest = awaitMarker()
-        advance(256)
-        assertEquals(rest, magentaBounds())
+        // What is on screen stays; nothing fades in a second time and the title lands at once.
+        assertEquals(shown, magentaBounds())
         assertNull(host.fallback.value)
+        advance(256)
+        assertEquals(shown, magentaBounds())
         assertFalse(host.fallback(SceneKind.Title, Key, "nothing left to retire"))
     }
 

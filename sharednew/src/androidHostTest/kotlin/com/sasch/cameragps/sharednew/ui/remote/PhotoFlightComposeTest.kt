@@ -45,6 +45,7 @@ import com.sasch.cameragps.sharednew.remote.wifi.groupCameraPhotos
 import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleDialog
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassBackground
 import com.sasch.cameragps.sharednew.ui.components.motion.CaptureResult
+import com.sasch.cameragps.sharednew.ui.components.motion.DefaultPendingWindowMs
 import com.sasch.cameragps.sharednew.ui.components.motion.FallbackMotion
 import com.sasch.cameragps.sharednew.ui.components.motion.SceneKey
 import com.sasch.cameragps.sharednew.ui.components.motion.ScenePhotoRole
@@ -76,6 +77,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowLog
 import kotlin.math.roundToInt
 
 @RunWith(RobolectricTestRunner::class)
@@ -302,19 +304,76 @@ class PhotoFlightComposeTest {
     }
 
     @Test
-    fun missingActiveTargetTimesOutIntoFade() {
+    fun missingActiveTargetLandsAtOnceWithoutFadingTheViewerAgain() {
         val scene = showEndpoints()
         commit { scene.target = bitmap(Color.Green) }
         open(scene)
         advance(48)
+        assertTrue(compose.runOnIdle { sceneHost.active.value != null })
+        // The flight is on screen, so the destination around it is already visible.
+        val chrome = Offset(270f, 310f)
+        assertEquals(Color.Magenta, pixel(chrome))
         commit { scene.target = null }
         advance(120)
         assertTrue(compose.runOnIdle { sceneHost.active.value != null })
         advance(96)
-        val fallback = compose.runOnIdle { checkNotNull(sceneHost.fallback.value) }
-        assertEquals(FallbackMotion.Fade, fallback.motion)
-        assertTrue(fallback.reason.contains("did not return"))
         assertNull(compose.runOnIdle { sceneHost.active.value })
+        assertEquals(Color.Magenta, pixel(chrome))
+        advance(MotionTokens.MediumMs / 2)
+        assertEquals(Color.Magenta, pixel(chrome))
+        val line = ShadowLog.getLogsForTag("AlphaScene").single { it.msg.startsWith("phase=fallback ") }.msg
+        assertTrue(line.contains("motion=Fade"))
+        assertTrue(line.contains("afterTakeoff=true"))
+        assertTrue(line.endsWith("reason=photo target did not return within $DefaultPendingWindowMs ms"))
+        // The reported wait is the time in flight, not the pending window that preceded it.
+        val waitedMs = Regex("waitedMs=(\\d+)").find(line)!!.groupValues[1].toLong()
+        assertTrue(waitedMs >= DefaultPendingWindowMs)
+    }
+
+    @Test
+    fun aspectMismatchAfterTakeoffSwapsThePhotoWithoutFadingTheViewerAgain() {
+        val scene = showEndpoints()
+        commit { scene.target = bitmap(Color.Green) }
+        open(scene)
+        advance(48)
+        assertTrue(compose.runOnIdle { sceneHost.active.value != null })
+        val chrome = Offset(270f, 310f)
+        assertEquals(Color.Magenta, pixel(chrome))
+        commit { scene.target = bitmap(Color.Green, width = 20) }
+        assertNull(compose.runOnIdle { sceneHost.active.value })
+        assertEquals(Color.Magenta, pixel(chrome))
+        assertEquals(Color.Green, pixel(Offset(200f, 240f)))
+        assertTrue(ShadowLog.getLogsForTag("AlphaScene").any {
+            it.msg.startsWith("phase=fallback ") && it.msg.contains("afterTakeoff=true") &&
+                it.msg.endsWith("reason=photo aspect ratio mismatch")
+        })
+    }
+
+    @Test
+    fun aRedirectAtTheEndOfTheCurveKeepsTheLastRect() {
+        val from = Rect(0f, 0f, 40f, 20f)
+        val first = Rect(100f, 100f, 140f, 120f)
+        val moved = Rect(200f, 200f, 240f, 220f)
+        val drawing = SceneDrawing.Photo(bitmap(Color.Red), from, first)
+        val same = { expected: Rect, actual: Rect ->
+            assertEquals(expected.left, actual.left, 0f)
+            assertEquals(expected.top, actual.top, 0f)
+            assertEquals(expected.right, actual.right, 0f)
+            assertEquals(expected.bottom, actual.bottom, 0f)
+        }
+        same(first, drawing.rectAt(1f))
+        // Nothing is left to interpolate from, so a move that late is not started at all. A
+        // segment started at 1f used to divide by zero on the next draw.
+        drawing.redirect(moved, 1f)
+        same(first, drawing.rectAt(1f))
+        same(first, drawing.destination)
+        // Halfway between `from` and `first`: where the proxy is when the target moves.
+        val shown = Rect(50f, 50f, 90f, 70f)
+        val midway = SceneDrawing.Photo(bitmap(Color.Red), from, first)
+        same(shown, midway.rectAt(0.5f))
+        midway.redirect(moved, 0.5f)
+        same(shown, midway.rectAt(0.5f))
+        same(moved, midway.rectAt(1f))
     }
 
     @Test

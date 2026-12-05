@@ -98,7 +98,9 @@ fun Modifier.sceneFallbackMotion(key: Any?, returning: Boolean? = null): Modifie
                 host.beginFallback(event.generation)
                 onDispose { host.consumeFallback(event.generation) }
             }
-            if (!animate || event.motion == FallbackMotion.None) {
+            // A flight that already took off leaves this content on screen: only the shared
+            // element needs a place to land, and it gets one in the same frame.
+            if (!animate || event.afterTakeoff || event.motion == FallbackMotion.None) {
                 SideEffect { host.consumeFallback(event.generation) }
                 null
             } else {
@@ -112,10 +114,11 @@ fun Modifier.sceneFallbackMotion(key: Any?, returning: Boolean? = null): Modifie
         }
     }
     return graphicsLayer {
-        // Layout can reject the target after this modifier composed. Start at zero on that draw.
+        // Layout can reject the target after this modifier composed. Start at zero on that draw,
+        // unless the flight had already revealed this content.
         val current = host.fallback.value?.takeIf { it.isLegOf(key, returning) && animate }
         val fraction = when {
-            current == null -> 1f
+            current == null || current.afterTakeoff -> 1f
             current.generation == event?.generation -> progress?.value ?: 1f
             else -> 0f
         }
