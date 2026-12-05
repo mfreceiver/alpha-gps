@@ -10,7 +10,7 @@
 - **什么时候跑**（`DECISIONS.md` D-008）：
   - 自动 1：每次改动交付前。
   - 自动 2：改到 Android 系统接缝、原生解码库、资源、测试运行器时，以及发版候选。
-  - 真机 3 到 8：改到相关功能时，以及发版候选。对应关系见下表。
+  - 真机 3 到 8：改到相关功能时，以及发版候选。对应关系见下表。需要手机和相机的真机项由所有者安排时间执行（`DECISIONS.md` D-020）；执行者拿不到设备时照实写 `待真机验证`，不写通过。
 - **执行者不得为了让结果变成通过而修改所有者给的期望**（文末「所有者的验收样例」）。
 
 | 改到哪一类功能（路径在 `ARCHITECTURE.md`） | 至少要跑的真机项 |
@@ -36,20 +36,20 @@
 ### 自动 2　设备自动测试
 
 - **业务承诺**：需要真实 Android 系统的测试（界面仪器测试、原生解码）在设备上实际安装并运行过。
-- **前置**：一台已解锁的设备或模拟器。调试包是 x86_64 的，对应 API 35 的 x86_64 模拟器；arm64 的部分对应真机。先运行 `adb devices -l` 确认只列出目标设备，再记录 `adb shell getprop ro.build.version.sdk` 与 `adb shell getprop ro.product.cpu.abi`。
-- **操作**：
+- **前置**：一台已解锁的设备或模拟器。调试包是 x86_64 的，对应 API 35 的 x86_64 模拟器；arm64 的部分对应真机。**共用模拟器按它所属项目的使用纪律执行**（纪律原文在那个项目的本机资料里，不入库）：先向它的管理脚本查状态，确认空闲再用；所有 adb 设备命令都显式写 `-s <串号>`，不用 `-e`、`-d`，也不用不带设备参数的命令；不执行 `adb kill-server`、`adb disconnect`；Gradle 设备测试一律带 `ANDROID_SERIAL=<串号>`；本机同一时刻只跑一个模拟器；是自己启动的，用完就关，是别人启动的，用完不去关；局域网里的其它设备一律不碰。开始前用 `adb -s <串号> shell getprop ro.build.version.sdk` 与 `adb -s <串号> shell getprop ro.product.cpu.abi` 记录 API 级别与 ABI。
+- **操作**（`<串号>` 换成那台共用模拟器的串号）：
 
 ```bash
-./gradlew --no-daemon --rerun-tasks :app:connectedDebugAndroidTest
-./gradlew --no-daemon --rerun-tasks :sharednew:connectedAndroidDeviceTest
-./gradlew --no-daemon --rerun-tasks :heif:connectedDebugAndroidTest
+ANDROID_SERIAL=<串号> ./gradlew --no-daemon --rerun-tasks :app:connectedDebugAndroidTest
+ANDROID_SERIAL=<串号> ./gradlew --no-daemon --rerun-tasks :sharednew:connectedAndroidDeviceTest
+ANDROID_SERIAL=<串号> ./gradlew --no-daemon --rerun-tasks :heif:connectedDebugAndroidTest
 # 额外：用相机原图样本跑照片解码（样本只在本机，见 DECISIONS.md D-011）
-./gradlew --no-daemon --rerun-tasks -PsonyImageFixtures=sharednew/src/cameraImageTest/fixtures/sony :sharednew:connectedAndroidDeviceTest
+ANDROID_SERIAL=<串号> ./gradlew --no-daemon --rerun-tasks -PsonyImageFixtures=sharednew/src/cameraImageTest/fixtures/sony :sharednew:connectedAndroidDeviceTest
 ```
 
 - **可观察结果**：每个模块都有本轮的非空报告，记录提交号、命令、API 级别、ABI、测试总数 / 跳过 / 失败、耗时，以及原图样本是否到位。报告位置用下面这条命令找：
   `find app/build sharednew/build heif/build -type f \( -name 'TEST-*.xml' -o -name index.html \) -path '*connected*'`
-- **是否可用虚拟设备**：可以。模拟器没有蓝牙和相机，只能覆盖不依赖它们的部分；共用模拟器的使用已获所有者同意（`DECISIONS.md` D-010）。
+- **是否可用虚拟设备**：可以。模拟器没有蓝牙和相机，只能覆盖不依赖它们的部分；共用模拟器的使用已获所有者同意（`DECISIONS.md` D-010），并按它所属项目的纪律使用（见前置）。
 - **失败证据位置**：上面找到的 XML 与 HTML 报告；本机保留失败用例和脱敏后的 logcat 片段，不上传整份设备日志。
 - **什么时候跑**：见「怎么用」。
 
@@ -115,14 +115,14 @@
 
 ## 所有者的验收样例
 
-所有者 2026-12-05 给出的两条（原话，`DECISIONS.md` D-019 的方案 5.4 有登记）。它们描述的是担心会出问题的地方，对应到上面的条目如下；对应条目的操作与可观察结果里已经写入。
+所有者 2026-12-05 给出的两条（原话，登记在 `docs/audit-2026-12-plan.md` 5.4）。它们描述的是担心会出问题的地方，对应到上面的条目如下；对应条目的操作与可观察结果里已经写入。
 
 | 所有者原话 | 对应条目 |
 |---|---|
 | 「无法正常建联，尤其是新设备。」 | 真机 3（首次建联） |
 | 「通过蓝牙拉起WiFi连接传输照片，随后返回设备页面，再次进入传输或遥控界面，担心WiFi连接未能成功再次拉起。」 | 真机 4、真机 5（返回后再进入） |
 
-执行者不得修改这两条期望。样例说的是「现在的版本就会出现」还是「担心改动之后出现」，待所有者说明；说明之前按最高要求对待。
+执行者不得修改这两条期望。所有者已说明（2026-12-05，`DECISIONS.md` D-020）：这两条说的是**担心改动之后会出问题**，现在的版本是正常的。所以它们是回归防线——结构调整之前先有对应的自动测试或冒烟记录，之后每一批都要保持通过；不需要当作现存的缺陷去修。
 
 ## 运行记录
 
