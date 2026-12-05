@@ -2,6 +2,8 @@ package com.sasch.cameragps.sharednew.remote.wifi
 
 import java.net.ServerSocket
 import java.net.Socket
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -31,6 +33,58 @@ class AndroidPtpIpConnectionTest {
                 assertContentEquals(first.body, receivedFirst.body)
                 assertEquals(second.type, receivedSecond.type)
                 assertContentEquals(second.body, receivedSecond.body)
+            } finally {
+                connection.close()
+                worker.join(3_000)
+            }
+        }
+    }
+
+    @Test
+    fun putsThePacketOnTheWireAsLaidOutAndReadsAPresetFrame() = runBlocking {
+        // Both byte strings are written out by hand from the PTP/IP packet layout (length and type,
+        // little endian). The request is what must reach the camera for an Operation Request without
+        // parameters (code 0x1002, transaction 2); the response is the Cmd_Response the camera sends
+        // (code 0x2001, same transaction, no parameters). Neither side is built with the codec.
+        val requestOnTheWire = byteArrayOf(
+            0x12, 0x00, 0x00, 0x00, 0x06, 0x00, 0x00, 0x00,
+            0x01, 0x00, 0x00, 0x00, 0x02, 0x10, 0x02, 0x00, 0x00, 0x00,
+        )
+        // 14 bytes in total: 8 of header, the 2-byte code, the 4-byte transaction.
+        val responseFromTheCamera = byteArrayOf(
+            0x0e, 0x00, 0x00, 0x00, 0x07, 0x00, 0x00, 0x00, 0x01, 0x20, 0x02, 0x00, 0x00, 0x00,
+        )
+        val reachedTheCamera = LinkedBlockingQueue<ByteArray>()
+        ServerSocket(0).use { server ->
+            val worker = thread {
+                server.accept().use { peer ->
+                    peer.soTimeout = 3_000
+                    val request = ByteArray(requestOnTheWire.size)
+                    val input = peer.getInputStream()
+                    var filled = 0
+                    while (filled < request.size) {
+                        val count = input.read(request, filled, request.size - filled)
+                        if (count < 0) break
+                        filled += count
+                    }
+                    reachedTheCamera.put(request.copyOf(filled))
+                    // The frame arrives in two pieces, as TCP may deliver it.
+                    peer.getOutputStream().write(responseFromTheCamera, 0, 5)
+                    peer.getOutputStream().write(responseFromTheCamera, 5, responseFromTheCamera.size - 5)
+                }
+            }
+            val socket = Socket("127.0.0.1", server.localPort)
+            val connection = AndroidPtpIpConnection(socket)
+            try {
+                connection.send(PtpIpPacket(6, byteArrayOf(0x01, 0x00, 0x00, 0x00, 0x02, 0x10, 0x02, 0x00, 0x00, 0x00)))
+                assertContentEquals(requestOnTheWire, reachedTheCamera.poll(3, TimeUnit.SECONDS))
+                val response = withTimeout(3_000) { connection.receive() }
+                assertEquals(7, response.type, "packet type")
+                assertContentEquals(byteArrayOf(0x01, 0x20, 0x02, 0x00, 0x00, 0x00), response.body, "response payload")
+                assertEquals(
+                    PtpIpOperationResponse(code = 0x2001, transactionId = 2, parameters = emptyList()),
+                    PtpIpOperations.response(response),
+                )
             } finally {
                 connection.close()
                 worker.join(3_000)
