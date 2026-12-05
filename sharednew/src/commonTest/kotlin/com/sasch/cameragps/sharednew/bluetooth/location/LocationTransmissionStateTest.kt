@@ -217,18 +217,19 @@ class LocationTransmissionStateTest {
         f.source.locations.emit(fresh)
         runCurrent()
         assertEquals(listOf("A", "B"), f.queued.drop(countAtExpiry))
-        val freshPacket = f.port.packets.last()
-        assertTrue(freshPacket != f.port.packets.first())
+        assertEquals(AT_53, f.port.packets.last().coordinates(), "the new fix is written with its own coordinates")
 
         f.source.locations.emit(fresh.copy(latitude = 54.0, elapsedRealtimeMillis = 34_000))
         advanceTimeBy(SonyBluetoothConstants.LOCATION_UPDATE_INTERVAL_MS)
         runCurrent()
-        assertEquals(listOf(freshPacket, freshPacket), f.port.packets.takeLast(2))
+        // Every tick rewrites that same fix: the same coordinates, whatever the wall clock did in between.
+        assertEquals(listOf(AT_53, AT_53), f.port.packets.takeLast(2).map { it.coordinates() })
     }
 
     @Test
     fun aSampleExactlyAtTheAccuracyThresholdIsWrittenLikeASlightlyBetterOne() = runTest {
-        val threshold = SonyBluetoothConstants.ACCURACY_THRESHOLD_METERS
+        // The rule under test: a new fix replaces the cached one unless it is more than 200 m less accurate.
+        val threshold = 200.0
         val interval = SonyBluetoothConstants.LOCATION_UPDATE_INTERVAL_MS
         // (sample, how much less accurate than the cached fix, packets written for it per tick)
         val samples = listOf(
@@ -243,8 +244,10 @@ class LocationTransmissionStateTest {
             runCurrent()
             f.source.locations.emit(sample(ageMillis = 0, accuracyMeters = 5.0))
             runCurrent()
-            val firstPacket = f.port.packets.single()
-            fun sampleWrites() = f.port.packets.count { it != firstPacket }
+            assertEquals(AT_START, f.port.packets.single().coordinates(), "$label: the first fix is written at once")
+            // A packet counts as written for the new sample by its coordinates alone: every packet also
+            // carries the wall-clock time, so two writes of one sample need not be byte-for-byte equal.
+            fun newSampleWrites() = f.port.packets.count { it.coordinates() == ONE_STEP_NORTH }
 
             // One second later the phone delivers a fix that is `difference` less accurate than the cached one.
             advanceTimeBy(1_000)
@@ -257,13 +260,17 @@ class LocationTransmissionStateTest {
             advanceTimeBy(interval - 1_000)
             runCurrent()
             assertEquals(2, f.port.writes, "$label: the tick writes one packet")
-            assertEquals(writesPerTick, sampleWrites(), "$label: written by the first tick after it arrived")
+            assertEquals(writesPerTick, newSampleWrites(), "$label: written by the first tick after it arrived")
 
             // Three more ticks follow, all while the cached fix is well under 30 s old.
             advanceTimeBy(15_000)
             runCurrent()
             assertEquals(5, f.port.writes, "$label: one packet per tick")
-            assertEquals(writesPerTick * 4, sampleWrites(), "$label: written by all four ticks since it arrived")
+            assertEquals(writesPerTick * 4, newSampleWrites(), "$label: written by all four ticks since it arrived")
+            assertTrue(
+                f.port.packets.all { it.coordinates() == AT_START || it.coordinates() == ONE_STEP_NORTH },
+                "$label: only the cached fix or the new sample is ever written",
+            )
         }
     }
 
@@ -275,16 +282,19 @@ class LocationTransmissionStateTest {
         runCurrent()
         f.source.locations.emit(sample(ageMillis = 0, accuracyMeters = 5.0))
         runCurrent()
-        val firstPacket = f.port.packets.single()
+        assertEquals(AT_START, f.port.packets.single().coordinates(), "the first fix is written at once")
         advanceTimeBy(1_000)
         val newer = sample(ageMillis = 0, accuracyMeters = 5.0, latitude = 52.53)
         f.source.locations.emit(newer)
         runCurrent()
         advanceTimeBy(SonyBluetoothConstants.LOCATION_UPDATE_INTERVAL_MS - 1_000)
         runCurrent()
-        val newerPacket = f.port.packets.last()
         assertEquals(2, f.port.writes)
-        assertFalse(newerPacket == firstPacket, "the tick after the newer sample writes that sample")
+        assertEquals(
+            ONE_STEP_NORTH,
+            f.port.packets.last().coordinates(),
+            "the tick after the newer sample writes that sample",
+        )
 
         // Right after that tick the phone delivers a fix that was taken half a second before the newer one.
         val older = sample(ageMillis = 4_500, accuracyMeters = 5.0, latitude = 52.54)
@@ -296,10 +306,14 @@ class LocationTransmissionStateTest {
         assertEquals(3, f.port.writes, "one packet per tick")
         assertEquals(
             0,
-            f.port.packets.count { it != firstPacket && it != newerPacket },
+            f.port.packets.count { it.coordinates() == TWO_STEPS_NORTH },
             "the camera was written a fix that is older than the newest one",
         )
-        assertEquals(newerPacket, f.port.packets.last(), "the tick rewrote the newest sample")
+        assertEquals(
+            ONE_STEP_NORTH,
+            f.port.packets.last().coordinates(),
+            "the tick rewrote the newest sample",
+        )
     }
 
     @Test
@@ -347,6 +361,11 @@ class LocationTransmissionStateTest {
             )
         }
     }
+
+    /** The latitude and longitude fields of a written packet (bytes 11–18), without the wall-clock time it carries. */
+    private fun List<Byte>.coordinates() = (11..18).joinToString(" ") { hex(this[it]) }
+
+    private fun hex(byte: Byte) = byte.toInt().and(0xFF).toString(16).uppercase().padStart(2, '0')
 
     /** A fix taken [ageMillis] before the virtual "now"; freshness is judged on the virtual monotonic clock. */
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -458,6 +477,12 @@ class LocationTransmissionStateTest {
     }
 
     private companion object {
+        /** Bytes 11–18 of a packet, for the latitudes used below; the longitude is always 13.405 (07 FD 70 D0). */
+        const val AT_START = "1F 4D EA 80 07 FD 70 D0"
+        const val ONE_STEP_NORTH = "1F 4F 71 20 07 FD 70 D0"
+        const val TWO_STEPS_NORTH = "1F 50 F7 C0 07 FD 70 D0"
+        const val AT_53 = "1F 97 28 80 07 FD 70 D0"
+
         fun fix() = GeoLocation(52.52, 13.405, 5.0, Clock.System.now().toEpochMilliseconds())
     }
 }
