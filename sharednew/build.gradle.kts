@@ -205,9 +205,6 @@ configurations.configureEach {
 
 val generateHeifTestFixtures = tasks.register("generateHeifTestFixtures") {
     val fixtures = rootProject.layout.projectDirectory.dir("heif/src/androidTest/assets")
-    val arwPrefix =
-        layout.projectDirectory.file("src/commonTest/resources/sony/DSC04175-preview-prefix.bin")
-    inputs.file(arwPrefix)
     inputs.files(
         fixtures.file("red-422-10bit.hif"), fixtures.file("red-422-10bit-rotated.hif"),
         fixtures.file("red-422-preview.hif")
@@ -225,13 +222,6 @@ val generateHeifTestFixtures = tasks.register("generateHeifTestFixtures") {
         val output = heifTestFixturesDir.get().file("com/sasch/cameragps/sharednew/remote/wifi/HeifTestFixtures.kt").asFile
         output.parentFile.mkdirs()
         output.writeText("package com.sasch.cameragps.sharednew.remote.wifi\n\ninternal object HeifTestFixtures {\n$entries\n}\n")
-        output.appendText(
-            "\ninternal object SonyArwTestFixture { const val path = ${
-                JsonOutput.toJson(
-                    arwPrefix.asFile.absolutePath
-                ).replace("$", "\\$")
-            } }\n"
-        )
     }
 }
 
