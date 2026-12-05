@@ -203,21 +203,34 @@ fun <S> StateTransitionBox(
     val blocked = remember(state, host) {
         Snapshot.withoutReadObservation { host?.blockedReason() != null }
     }
-    SideEffect { committed.value = state }
+    val fallback = when (recipe) {
+        is TransitionRecipe.InPlace -> recipe.motion
+        is TransitionRecipe.Flight -> if (blocked) FallbackMotion.None else recipe.fallback
+        else -> FallbackMotion.None
+    }
+    val animate = LocalMotionPolicy.current.animate
+    SideEffect {
+        if (committed.value != state) {
+            sceneLog.i {
+                val motion = when {
+                    captured -> flight
+                    animate -> fallback
+                    else -> FallbackMotion.None
+                }
+                "phase=replace from=${committed.value} to=$state recipe=$recipe captured=$captured motion=$motion"
+            }
+            committed.value = state
+        }
+    }
 
     key(state) {
         val root = if (flight != null && captured) {
             modifier.sceneFallbackMotion(flight.key, flight.returning)
         } else {
-            val motion = when (recipe) {
-                is TransitionRecipe.InPlace -> recipe.motion
-                is TransitionRecipe.Flight -> if (blocked) FallbackMotion.None else recipe.fallback
-                else -> FallbackMotion.None
-            }
-            if (motion == FallbackMotion.None) modifier else {
+            if (fallback == FallbackMotion.None) modifier else {
                 val progress = rememberEnterProgress(settled = true)
                 val direction = LocalLayoutDirection.current
-                modifier.graphicsLayer { applyDestinationMotion(motion, direction, progress.value) }
+                modifier.graphicsLayer { applyDestinationMotion(fallback, direction, progress.value) }
             }
         }
         Box(root, propagateMinConstraints = true) { content(state) }

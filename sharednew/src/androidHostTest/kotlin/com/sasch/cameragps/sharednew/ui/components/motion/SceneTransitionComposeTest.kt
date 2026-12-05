@@ -327,7 +327,7 @@ class SceneTransitionComposeTest {
         KmLogging.setLoggers(PlatformLogger(FixedLogLevel(true)))
         ShadowLog.clear()
         checkFailure(Key, CaptureFailure.Interrupted, returning = true)
-        assertInterruptionLogs("interrupted by opposite pending direction")
+        assertInterruptionLogs("pending", "interrupted by opposite pending direction")
         assertIdle()
     }
 
@@ -634,7 +634,7 @@ class SceneTransitionComposeTest {
         KmLogging.setLoggers(PlatformLogger(FixedLogLevel(true)))
         ShadowLog.clear()
         close()
-        assertInterruptionLogs("interrupted by active flight")
+        assertInterruptionLogs("flight", "interrupted by active flight")
         assertIdle()
         assertTrue(redPixels().top > 140f)
         assertLocks(true, false)
@@ -879,14 +879,30 @@ class SceneTransitionComposeTest {
 
     @Test
     fun stateBoxRunsADeclaredFlightAndItsPostCommitFallback() {
+        KmLogging.setLoggers(PlatformLogger(FixedLogLevel(true)))
+        ShadowLog.clear()
         showPages(::flightSpec)
         change {
             assertTrue(host.capture(flightSpec(0, 1)) is CaptureResult.Captured)
             page = 1
         }
-        assertEquals(SceneKey.HelpAbout, active().key)
+        val scene = active()
+        assertEquals(SceneKey.HelpAbout, scene.key)
         advance(288)
         assertIdle()
+        val lines = ShadowLog.getLogsForTag("AlphaScene").map { it.msg }
+        val recipe = flightSpec(0, 1).recipe
+        assertEquals(
+            "phase=replace from=0 to=1 recipe=$recipe captured=true motion=$recipe",
+            lines.single { it.startsWith("phase=replace ") },
+        )
+        val identity = "kind=Title key=HelpAbout returning=false generation=${scene.generation}"
+        val takeoff = lines.single { it.startsWith("phase=takeoff ") }
+        val landed = lines.single { it.startsWith("phase=landed ") }
+        assertTrue(takeoff.startsWith("phase=takeoff $identity waitedMs="))
+        assertTrue(landed.startsWith("phase=landed $identity durationMs="))
+        assertTrue(landed.substringAfter("durationMs=").toLong() in 280L..296L)
+        assertTrue(lines.indexOf(takeoff) < lines.indexOf(landed))
 
         change { page = 0 }
         advance(256)
@@ -1203,10 +1219,10 @@ class SceneTransitionComposeTest {
         assertFalse(backdrop.playback.value.locked)
     }
 
-    private fun assertInterruptionLogs(rejection: String) {
+    private fun assertInterruptionLogs(stage: String, rejection: String) {
         val messages = ShadowLog.getLogsForTag("AlphaScene").map { it.msg }
         assertEquals(2, messages.size)
-        assertTrue(messages[0].startsWith("phase=cancel "))
+        assertTrue(messages[0].startsWith("phase=cancel stage=$stage "))
         assertTrue(messages[0].endsWith("reason=interrupted by new capture"))
         assertTrue(messages[1].startsWith("phase=capture "))
         assertTrue(messages[1].endsWith("reason=$rejection"))

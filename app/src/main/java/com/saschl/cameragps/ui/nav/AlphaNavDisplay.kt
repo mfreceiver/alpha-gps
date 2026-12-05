@@ -33,6 +33,7 @@ import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
 import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventDispatcherOwner
 import androidx.navigationevent.compose.rememberNavigationEventState
+import com.diamondedge.logging.logging
 import com.sasch.cameragps.sharednew.ui.components.glass.LocalGlassNavigationInProgress
 import com.sasch.cameragps.sharednew.ui.components.glass.LocalGlassNavigationTarget
 import com.sasch.cameragps.sharednew.ui.components.glass.navigationInputGate
@@ -49,6 +50,8 @@ import com.sasch.cameragps.sharednew.ui.components.motion.animateNavigationSlide
 import com.sasch.cameragps.sharednew.ui.components.motion.clipNavigationUnderlay
 import com.sasch.cameragps.sharednew.ui.components.motion.navigationSlide
 import com.sasch.cameragps.sharednew.ui.components.motion.sceneFallbackMotion
+
+private val sceneLog = logging("AlphaScene")
 
 internal enum class NavigationMotion { Push, Pop, Instant }
 
@@ -78,10 +81,10 @@ internal fun <T : NavKey> AlphaNavDisplay(
 
     val host = LocalSceneTransitionHost.current
     val history = remember { NavigationHistory(stack) }
-    val (motion, generation, flight) = remember(stack, animate) {
+    val (motion, generation, flight, recipe, reason) = remember(stack, animate) {
         val previous = history.stack
         if (previous == stack) {
-            return@remember Triple(NavigationMotion.Instant, history.generation, history.flight)
+            return@remember NavigationDecision(NavigationMotion.Instant, history.generation, history.flight)
         }
         val countChange = stack.size - previous.size
         val isPop = countChange < 0
@@ -106,13 +109,36 @@ internal fun <T : NavKey> AlphaNavDisplay(
             spec?.recipe is TransitionRecipe.InPlace -> NavigationMotion.Instant
             else -> navigationMotion(isPop, restricted = false, entryCountChange = countChange)
         }
-        Triple(
+        val recipe = spec?.recipe ?: when {
+            replacesEntries -> TransitionRecipe.Instant
+            isPop -> TransitionRecipe.PopSlide
+            else -> TransitionRecipe.PushSlide
+        }
+        val reason = when {
+            restricted -> "restricted"
+            handoff != null -> "handoff"
+            recipe is TransitionRecipe.InPlace -> "in-place"
+            else -> null
+        }
+        NavigationDecision(
             motion,
             if (motion == NavigationMotion.Instant) history.generation + 1 else history.generation,
             handoff,
+            recipe,
+            reason,
         )
     }
     SideEffect {
+        if (history.stack != stack) {
+            sceneLog.i {
+                val previous = history.stack
+                val commonEntries = previous.zip(stack).takeWhile { (old, new) -> old == new }.size
+                val steps = maxOf(previous.size, stack.size) - commonEntries
+                val reasonField = reason?.let { " reason=$it" }.orEmpty()
+                val stepsField = if (steps > 1) " steps=$steps" else ""
+                "phase=navigate from=${previous.last()} to=${stack.last()} recipe=$recipe motion=$motion$reasonField$stepsField"
+            }
+        }
         if (history.stack != stack && host != null) {
             val pending = host.pending.value
             if (pending?.kind == SceneKind.Title &&
@@ -279,6 +305,14 @@ private fun NavigationEntry(
         )
     }
 }
+
+private data class NavigationDecision(
+    val motion: NavigationMotion,
+    val generation: Int,
+    val flight: TransitionRecipe.Flight?,
+    val recipe: TransitionRecipe = TransitionRecipe.Instant,
+    val reason: String? = null,
+)
 
 private class NavigationHistory<T>(var stack: List<T>) {
     var generation = 0

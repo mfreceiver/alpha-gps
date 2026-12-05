@@ -81,7 +81,7 @@ import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.launch
 import androidx.compose.ui.graphics.layer.CompositingStrategy as LayerCompositingStrategy
 
-private val sceneLog = logging("AlphaScene")
+internal val sceneLog = logging("AlphaScene")
 
 class ScenePending internal constructor(
     val kind: SceneKind,
@@ -213,23 +213,36 @@ class SceneTransitionHost internal constructor(
         )
     }
 
-    internal fun cancelScene(reason: String, phase: String = "cancel", key: Any? = null) {
+    internal fun cancelScene(reason: String, key: Any? = null) {
         pendingState.value?.takeIf { key == null || it.key == key }?.let {
-            log(phase, it.kind, it.key, it.returning, it.generation, reason)
+            log("cancel", it.kind, it.key, it.returning, it.generation, reason, stage = "pending")
             clearPending()
         }
         activeState.value?.takeIf { key == null || it.key == key }?.let {
-            log(phase, it.kind, it.key, it.returning, it.generation, reason)
+            log("cancel", it.kind, it.key, it.returning, it.generation, reason, stage = "flight")
             clearFlight()
         }
         fallbackState.value?.takeIf { key == null || it.key == key }?.let {
-            log(phase, it.kind, it.key, it.returning, it.generation, reason)
+            log("cancel", it.kind, it.key, it.returning, it.generation, reason, stage = "fallback")
             consumeFallback(it.generation)
         }
     }
 
-    private fun log(phase: String, kind: SceneKind, key: Any, returning: Boolean, generation: Long, reason: String, timing: String = "") {
-        sceneLog.i { "phase=$phase kind=$kind key=$key returning=$returning generation=$generation${timing} reason=$reason" }
+    private fun log(
+        phase: String,
+        kind: SceneKind,
+        key: Any,
+        returning: Boolean,
+        generation: Long,
+        reason: String? = null,
+        timing: String = "",
+        stage: String? = null,
+    ) {
+        sceneLog.i {
+            val stageField = stage?.let { " stage=$it" }.orEmpty()
+            val reasonField = reason?.let { " reason=$it" }.orEmpty()
+            "phase=$phase$stageField kind=$kind key=$key returning=$returning generation=$generation$timing$reasonField"
+        }
     }
 
     private fun clearPending() {
@@ -429,7 +442,7 @@ class SceneTransitionHost internal constructor(
         val scene = activeState.value
         if (scene != null && scene.kind != SceneKind.Photo && (scene.target === endpoint || scene.source === endpoint) && before != anchor) {
             val role = if (scene.source === endpoint) "source" else "target"
-            cancelScene("$role anchor changed", phase = "flight")
+            cancelScene("$role anchor changed during flight")
             return
         }
         val request = pendingState.value ?: return
@@ -438,7 +451,7 @@ class SceneTransitionHost internal constructor(
                 !endpoint.photoEnabled() || !isInside(anchor)
             ) return
         } else if (request.source === endpoint) {
-            if (request.anchor != anchor) cancelScene("source anchor changed", phase = "pending")
+            if (request.anchor != anchor) cancelScene("source anchor changed while pending")
             return
         }
         if (request.kind != endpoint.kind || request.key != endpoint.key) return
@@ -458,7 +471,7 @@ class SceneTransitionHost internal constructor(
             return
         }
         blockedReason()?.let {
-            cancelScene(it, phase = "pending")
+            cancelScene(it)
             return
         }
         val mismatch = when {
@@ -497,9 +510,11 @@ class SceneTransitionHost internal constructor(
         clearPending()
         phaseLock = clock?.lockPhase()
         activeState.value = scene
+        log("takeoff", scene.kind, scene.key, scene.returning, scene.generation, timing = " waitedMs=${scene.waitedMs}")
         val pace = if (request.returning) MotionTokens.Pace.Medium else MotionTokens.Pace.Long
         flightJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            var lastFrame = request.frameNanos
+            var firstFrame = request.frameNanos
+            var lastFrame = firstFrame
             var elapsed = 0.0
             var missingTargetNanos = 0L
             var waitingForPhoto = false
@@ -510,9 +525,10 @@ class SceneTransitionHost internal constructor(
                     val durationScale = scale()
                     val blocked = blockedReason()
                     if (blocked != null) {
-                        cancelScene(blocked, phase = "flight")
+                        cancelScene(blocked)
                         return@withFrameNanos
                     }
+                    val started = firstFrame ?: now.also { firstFrame = it }
                     val previous = lastFrame ?: now
                     lastFrame = now
                     if (drawing is SceneDrawing.Photo) {
@@ -541,7 +557,11 @@ class SceneTransitionHost internal constructor(
                     elapsed += (now - previous) / durationScale.toDouble()
                     val time = (elapsed / (pace.ms * NanosPerMillis)).toFloat().coerceIn(0f, 1f)
                     scene.fraction.floatValue = MotionTokens.Regular.transform(time)
-                    if (time == 1f && activeState.value === scene) clearFlight()
+                    if (time == 1f && activeState.value === scene) {
+                        val durationMs = (now - started) / NanosPerMillisecond
+                        log("landed", scene.kind, scene.key, scene.returning, scene.generation, timing = " durationMs=$durationMs")
+                        clearFlight()
+                    }
                 }
             }
         }

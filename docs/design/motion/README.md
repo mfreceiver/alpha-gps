@@ -157,7 +157,8 @@
 - `pendingWindowMs` 按边配置，默认 200 ms，以帧时间戳量经过的毫秒数，不随动画倍率或刷新率缩放。等待期间目的页保留最终布局，匹配的标题 / 外壳与正文保持隐藏。起飞时代理接管共享元素；取消时立即显示真实内容。`cancel(key)` 只退休同键的等待、飞行或回退，省略键则清空整个宿主。
 - 目标锚点不可用、已绘制、越出安全区、与源端点不能共同绘制，或等待超时，宿主即发布 `SceneFallbackEvent`。目的页根部挂 `Modifier.sceneFallbackMotion(key, returning)`（`returning` 把保持与回退限定在该边的一条腿，留在原处的另一条腿不接手），在匹配请求等待期间挂载时先隐藏根部；事件发布时接上回退，正文落位修饰符此时直接回到终态。回退只动绘制层，以 200 ms `Medium` / `Regular` 淡入并按声明横移 8 dp、纵移 12 dp 或仅淡入；横向随布局方向镜像。`PushSlide` / `PopSlide` 在此阶段分别映射为结束侧 / 起始侧入场，`None` 和移除动画时立即显示。目的页播完消费该代事件，无目的页接手时事件过一个等待窗口清除。新采集或取消可立即退休事件。飞行已经起飞后才放弃的（照片目标消失满等待窗口、全尺寸预览的宽高比不同，或目的页自己调用 `host.fallback`），事件带 `afterTakeoff`：目的页已经在屏幕上，保持原样不再次淡入，只让共享元素当帧落位。
 - 页内切换用 `StateTransitionBox(state, specOf)`。在修改状态前调用 `host.capture(specOf(old, new))`，容器当帧替换内容。飞行采集成功时容器保持匹配的目的页，目标失败时接收宿主回退；源采集失败时播放声明的页内回退，动效关闭或叠层阻断导致的未采集则当帧呈现。`InPlace` 执行目的页入场，`Instant` 当帧呈现。`state` 是页面的粗粒度分支键（显示哪条路由），每次变化都会销毁重建分支，滚动位置等需要保留的状态放在容器外。
-- `AlphaScene` 记录采集失败、取消与回退发布。日志含 `phase`、`kind`、`key`、`returning`、`generation` 和 `reason`；`phase=fallback` 另含 `motion`、`waitedMs`（整个交接里等待目标的时间）与起飞后放弃的 `afterTakeoff=true`。
+- `AlphaScene` 在每次导航栈提交时写一条 `phase=navigate`（起点、终点、声明的方案与实际切换方式），在页内状态提交时写一条 `phase=replace`（起点、终点、方案、是否采集成功与实际动效）。
+- 场景日志以 `kind`、`key`、`returning`、`generation` 串联同一次交接。`phase=capture` 记录采集失败及原因，`phase=takeoff` 记录起飞和等待目标的 `waitedMs`，`phase=landed` 记录自然结束和实际飞行耗时 `durationMs`，`phase=cancel` 记录取消原因与当时的 `stage`（`pending` / `flight` / `fallback`）。`phase=fallback` 仍记录 `reason`、`motion`、整个交接里等待目标的 `waitedMs` 与起飞后放弃的 `afterTakeoff=true`。
 
 ## 11. 顶栏岛式（v0.13.0）
 
