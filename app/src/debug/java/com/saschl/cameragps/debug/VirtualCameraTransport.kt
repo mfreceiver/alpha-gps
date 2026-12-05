@@ -7,6 +7,7 @@ import com.sasch.cameragps.sharednew.bluetooth.transport.BleTransportEvent
 import com.saschl.cameragps.service.transport.CameraBleTransport
 import com.saschl.cameragps.service.transport.ConnectStartResult
 import com.saschl.cameragps.service.transport.GattConnectionRegistry
+import com.saschl.cameragps.service.transport.wifiMtuRequestFor
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.merge
@@ -19,6 +20,7 @@ internal class VirtualCameraTransport(
 ) : CameraBleTransport {
     private class Radio {
         var generation = 0
+        val protocol = VirtualCameraProtocol()
     }
 
     private val registry = GattConnectionRegistry<Radio>()
@@ -132,28 +134,48 @@ internal class VirtualCameraTransport(
         if (old.failureMode != new.failureMode && new.failureMode == VirtualFailure.LinkLoss) {
             scheduleDrop(new.mac, radio)
         }
+        if (old.battery != new.battery) radio.protocol.batteryChanged(new).forEach(::emit)
     }
 
     override fun hasCharacteristic(identifier: String, characteristicUuid: String) =
-        route(identifier, { delegate.hasCharacteristic(identifier, characteristicUuid) }) { false }
+        route(identifier, { delegate.hasCharacteristic(identifier, characteristicUuid) }) { registry.isActive(it) && characteristicUuid.lowercase() in VirtualCameraProtocol.characteristics }
 
     override fun supportsWriteWithResponse(identifier: String, characteristicUuid: String) =
-        route(identifier, { delegate.supportsWriteWithResponse(identifier, characteristicUuid) }) { false }
+        route(identifier, { delegate.supportsWriteWithResponse(identifier, characteristicUuid) }) { registry.isActive(it) && characteristicUuid.lowercase() in VirtualCameraProtocol.writable }
 
     override fun finishRead(identifier: String, characteristicUuid: String) =
         route(identifier, { delegate.finishRead(identifier, characteristicUuid) }) {}
 
     override fun wifiMtuRequest(identifier: String): Int? =
-        route(identifier, { delegate.wifiMtuRequest(identifier) }) { null }
+        route(identifier, { delegate.wifiMtuRequest(identifier) }) { wifiMtuRequestFor(currentMtu(it)) }
 
     override fun initiateMtuRequest(identifier: String, mtu: Int) =
-        route(identifier, { delegate.initiateMtuRequest(identifier, mtu) }) { false }
+        route(identifier, { delegate.initiateMtuRequest(identifier, mtu) }) { id ->
+            withActiveRadio(id) { entry ->
+                entry.mtu = mtu.coerceIn(23, 517)
+                emit(BleTransportEvent.MtuChanged(id, entry.mtu, BleOperationStatus.Success))
+            }
+        }
 
     override fun currentMtu(identifier: String) =
         route(identifier, { delegate.currentMtu(identifier) }) { registry.entry(it)?.mtu }
 
     override fun initiateReadRssi(identifier: String) =
-        route(identifier, { delegate.initiateReadRssi(identifier) }) { false }
+        route(identifier, { delegate.initiateReadRssi(identifier) }) { id ->
+            withActiveRadio(id) { emit(BleTransportEvent.RssiRead(id, -48, BleOperationStatus.Success)) }
+        }
+
+    private fun withActiveRadio(id: String, callback: (GattConnectionRegistry.Entry<Radio>) -> Unit): Boolean {
+        val camera = controller.find(id) ?: return false
+        val entry = registry.entry(id)?.takeIf { it.isActive } ?: return false
+        val generation = entry.gatt.generation
+        later(camera.latencyMs) {
+            registry.update(entry.gatt, id) { current ->
+                if (current.isActive && current.gatt.generation == generation) callback(current)
+            }
+        }
+        return true
+    }
 
     override suspend fun initiateOperation(
         identifier: String,
@@ -164,7 +186,29 @@ internal class VirtualCameraTransport(
         if (!VirtualCameraController.reserves(identifier)) {
             return delegate.initiateOperation(identifier, operation, token, canRetry)
         }
-        return false
+        val id = identifier.uppercase()
+        return registry.startOperation(id, operation, token, awaitBusyRetry = { false }) { radio, _ ->
+            val camera = controller.find(id)
+            if (camera == null || !radio.protocol.respondsTo(operation)) {
+                return@startOperation GattConnectionRegistry.StartResult.Rejected
+            }
+            val generation = radio.generation
+            later(camera.latencyMs) {
+                registry.update(radio, id) { entry ->
+                    val pending = entry.operation?.takeIf { it.token === token }
+                    if (!entry.isActive || radio.generation != generation || pending == null) return@update
+                    val current = controller.find(id) ?: return@update
+                    val reply = radio.protocol.answer(current, operation) ?: return@update
+                    val completed = pending.complete(reply.answer) ?: return@update
+                    reply.fix?.let { fix ->
+                        controller.update(id) { it.copy(packets = it.packets + 1, lastFix = fix) }
+                    }
+                    emit(completed)
+                    reply.notifications.forEach(::emit)
+                }
+            }
+            GattConnectionRegistry.StartResult.Started
+        }
     }
 
     override fun retireUnansweredOperation(identifier: String, token: BleOperationToken) =
