@@ -187,7 +187,7 @@ snackbar.replace(message, dismissLabel = "关闭提示", duration = GlassSnackba
 
 ### 状态（N10、N11、N15–N17）
 ```kotlin
-StatusLine(title, tone, modifier = Modifier, supportingText: String? = null)
+StatusLine(title, tone, modifier = Modifier, supportingText: String? = null, compact = false)
 StatusRow(items: List<StatusItem>, modifier = Modifier)
 StatusItem(label, value, icon: Painter? = null, tone = StatusTone.Neutral,
            iconTone: StatusTone? = null,   // 只给图标着色（null = 跟随 tone）
@@ -197,7 +197,7 @@ StatusBadge(text, tone, modifier = Modifier, showCheck = tone == StatusTone.Succ
 StatusDot(tone, modifier = Modifier)
 GlassWarningCard(title, message: String?, modifier = Modifier, tone = StatusTone.Warning,
                  icon: Painter? = null, actionLabel: String? = null, actionModifier = Modifier,
-                 onAction: (() -> Unit)? = null)  // 仅 actionLabel 与 onAction 同时提供时显示动作
+                 onAction: (() -> Unit)? = null, actionRole = CapsuleRole.Tonal)  // 仅 actionLabel 与 onAction 同时提供时显示动作
 GlassIconTile(icon, modifier = Modifier, tone = StatusTone.Active, size = 44.dp, contentDescription: String? = null)
 RevealValueRow(label, value, revealed, onRevealedChange: (Boolean) -> Unit, modifier = Modifier,
                masked = maskValue(value))   // maskValue("AA:BB:CC:DD:EE:FF", visibleSuffix = 2) == "••:••:••:••:••:FF"
@@ -268,17 +268,33 @@ SharedRadioOption(label, selected, onClick, description = null, enabled = true) 
 |---|---|---|---|
 | 1. 主动取消 / 拒绝 | 用户主动关闭弹窗、取消授权或拒绝对话框 | 不提示，或仅弱化灰色 `AlphaType.Caption`（`textMuted`） | 不使用 `danger` / 红色，不打断操作 |
 | 2. 可自恢复 / 状态说明 | 相机关闭位置联动、弱信号、临时超限等状态提示 | 状态卡 / 行内 `AlphaType.Caption`（Amber `warningText` 或 `statusToneColor(StatusTone.Warning, colors)`） | 可选附带小胶囊引导按钮，不弹框 |
-| 3. 需要用户动作 | 缺少权限、蓝牙/定位关闭、配对失效、CDM 超时等需用户处理 | `GlassWarningCard`（`StatusTone.Warning` 或 `StatusTone.Error` + 明确动作按钮） | 给出可执行的下一步（去设置、重试、排障深链）；「打开应用设置」这类出口不是主操作，用 `CapsuleRole.Secondary` |
+| 3. 需要用户动作 | 缺少权限、蓝牙/定位关闭、配对失效、CDM 超时等需用户处理 | `GlassWarningCard`（`StatusTone.Warning` 或 `StatusTone.Error` + 明确动作按钮） | 给出可执行的下一步（去设置、重试、排障深链）；权限页的「打开应用设置」是出口，用 `Secondary`。受阻工具流程的连接卡或页内警示卡中，该动作负责修复，用 `Primary` |
 | 4. 不可恢复 / 需阻断确认 | 删除相机、断开连接、清空选区等高风险或无法自动继续的异常 | `CapsuleDialog`（页内模态，取消左、确认右，危险操作 `destructive = true`） | 不开系统 `AlertDialog` |
 | 5. 瞬时结果 | 复制日志、单张下载失败/取消、权限缺失等即时反馈；外链没有可打开的应用 | `GlassSnackbarHost` + `snackbar.show(...)` | 页内底部叠层，live region 播报，不占常规布局；外链打不开只提示一次（`rememberOpenExternalLink`），不记 URL、不重试 |
 
 - **局部播报**：需要读屏用户知道的结果变化只给**变化的那一个节点**加 `semantics { liveRegion = LiveRegionMode.Polite }`（授权结果的 `StatusBadge(modifier = …)`、权限缺失那一句 `Text`），不给整卡 / 整页加，避免重复朗读；结果换了就只播新的那一个（旧的动作按钮随状态消失，不另播报）。
+
+### 跨页规则（同一反馈在各页的呈现）
+
+| 反馈 | 规则 | 保留的差异 |
+| --- | --- | --- |
+| Wi-Fi 连接失败 | 修复动作用 `Primary`，与它并列的重试用 `Secondary` | 全屏连接卡和页内警示卡各自保留 |
+| 蓝牙侧失败 | `danger` 只用于图标或短标题，说明文字用次要文字色 | 设备页持续状态、受阻工具、配对步骤和一次性对话框各用原容器 |
+| 权限被拒后的入口 | 权限页的「去设置」是出口，用 `Secondary`。受阻工具的修复动作用 `Primary` | 保留 Snackbar 入口与逐项「授予」 |
+| 成功 | 持续状态用 `StatusLine`（标题行或行内 `compact`），一次性确认用对勾或 `StatusBadge` | 配对对话框保留居中成功句，连接步骤保留 `StepRing` |
+| 进行中 | 整页加载用居中大转圈加一行说明，局部用槽内小转圈，确定进度用线性条 | 入口胶囊用自己的 `loading` 槽 |
+| 危险确认 | 会断开连接或丢弃内容的确认框标 `destructive` | 录像属于快门操作，按钮恒为 `Danger`，直接执行 |
+| 展开说明 | 200 ms、4 dp，在绘制层位移并淡入，链接热区固定在最终位置 | 含控件的整块内容仍用 `MotionEnter` |
+| 状态文字变化 | 120 ms 内上移 4 dp 原位替换 | 只有权限授予徽章瞬时切换 |
+| 蓝牙关闭 | 按条件分别呈现提示 | 保留清单的手机蓝牙开关提示、工具的链路前置提示、快门的入口兼容性检查 |
+| 忙碌时 Back | 按各自任务处理返回 | 照片下载中与设备连接中各保留原提示，遥控实时流返回时取消连接并离开 |
 
 ## 8. 动效助手（v0.12.0 / v0.13.0 起，规格 `docs/design/motion/README.md`）
 
 | 场景 | 用法 |
 | --- | --- |
 | 页内内容出现 | 在拥有 `when` / `if` 的父组合里调一次 `rememberCompositionSettled()`，把新内容包进 `MotionEnter(settled) { … }`（200 ms、8 dp；页面内路由切换用 `shiftY = MotionTokens.PanelShift` 或 `shiftX = MotionTokens.AnchorShift`）。消失不做动画：直接停止组合。app 侧封装位于 `AlphaPageMotion.kt`，入口为 `rememberHostedPageSettled()` / `HostedPageEnter`；原位替换用 `Modifier.hostedContentReplacement(key)`。 |
+| 展开说明文字 | `Modifier.motionTextReveal(settled)`（200 ms、4 dp，仅移动绘制像素并淡入，链接热区在最终位置）。含控件的整块内容用 `MotionEnter`。 |
 | 同一位置换内容 | `Box(Modifier.motionReplacement(key)) { 新内容 }`（120 ms、4 dp；旧内容当帧移除；首次组合不起动画，再次变化立即到位）。可中断：动效策略中途变为「不动画」时 `rememberReplacementProgress` 回到 null、旧协程随组合取消，位移当帧归零；恢复后同一个 key 不补播。 |
 | 原语可中断性 | 八个原语都遵守同一条契约：策略变为「不动画」→ 当帧到位、不多出第二个实例、焦点不变（`MotionPolicyComposeTest`、`MotionOverlayInterruptionTest`）。原语内部用 `Animatable.animateTo` / 挂起 `animate`，由键控重组与效果取消兜住，不改写；页面代码不得自己调用它们——新的装饰动效只用本表的原语，或带 `animationSpec` 的 `animate*AsState`（规格 `docs/design/motion/README.md` §3）。 |
 | 按压 | `Modifier.motionPress(interaction, enabled)`（120 ms，1 ↔ 0.97）。 |

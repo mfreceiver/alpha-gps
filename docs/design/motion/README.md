@@ -29,7 +29,7 @@
 
 | 原语 | 做法 | 助手 |
 | --- | --- | --- |
-| 显隐 | 页内内容出现时 200 ms 淡入 + 最多 8 / 12 dp 位移，布局当帧到位；**没有页内退场**（调用方停止组合，布局同帧收拢）。叠层由宿主负责进退场（§5） | `rememberCompositionSettled()` + `MotionEnter(settled, shiftX, shiftY)`（`ui/components/motion/AlphaPageMotion.kt`；app 侧同义封装 `HostedPageEnter` / `rememberHostedPageSettled`，同文件） |
+| 显隐 | 页内内容出现时 200 ms 淡入 + 最多 8 / 12 dp 位移，布局当帧到位；**没有页内退场**（调用方停止组合，布局同帧收拢）。展开说明文字用绘制层淡入和位移（200 ms、4 dp），链接热区保持在最终位置。含控件的整块仍用 `MotionEnter`。叠层由宿主负责进退场（§5） | `rememberCompositionSettled()` + `MotionEnter(settled, shiftX, shiftY)`，说明文字用 `Modifier.motionTextReveal(settled)`（`ui/components/motion/AlphaPageMotion.kt`；app 侧同义封装 `HostedPageEnter` / `rememberHostedPageSettled`，同文件） |
 | 原位替换 | 新内容当帧出现，120 ms 内上移 4 dp 归位；旧内容当帧移除（不留退场文字，页内没有退场）；首次组合不起动画；再次变化立即到位。「替换」只有三种被认可的视觉，同类操作不得各用一种：状态句与标题文字用这一种（上移 4 dp）；槽位内容（连接步骤、下载槽）用 120 ms 交叉淡入，旧内容同样当帧消失；提示条换消息保留文字滑入 / 退场（§5） | `Modifier.motionReplacement(key)`（`AlphaMotion.kt`） |
 | 按压 | 120 ms 到 0.97、抬起 120 ms 回 1；停用态不缩放 | `Modifier.motionPress(interaction, enabled)` |
 | 指示器定位 | 选中块 / 滑块 / 胶囊高亮 200 ms 移到目标，只动图层或画布 | `rememberMotionFloat(target, Pace.Medium, label)` + `graphicsLayer` / Canvas |
