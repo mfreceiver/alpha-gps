@@ -115,7 +115,7 @@
 
 ### 7.5 日志与设置
 
-- 运行日志（`Timber.tag("AlphaBackdrop")`，在应用内「设置 → 帮助与诊断 → 运行日志」查看；logcat 里没有应用日志）只在状态变化时写：播放 / 暂停轨迹一行 `running=旧→新 reason=… blocked=… fpsCap=…`（`blocked` = 停住时仍在阻断的闸门，运行中为 `-`；停住状态下的页面切换不写日志；帧率档位变化只由降级 / 恢复那一行记录）；降级 / 恢复一行含 `from / to / reason / fpsCap / refreshHz / budget / n / p95Ratio / p95Ms / budgetMs / latePct / lowRam`（`budget` = `deadline` / `display` / `fallback`，说明毫秒数按哪个预算换算；`p95Ratio` 是无量纲的帧耗时 / 预算）。
+- 运行日志（标签 `AlphaBackdrop`，在应用内「设置 → 帮助与诊断 → 运行日志」查看；发布包的应用日志仅写入应用内日志，可调试构建会同时将应用内日志镜像到 logcat，例如 `AlphaScene` 和 `AlphaBackdrop`）只在状态变化时写：播放 / 暂停轨迹一行 `running=旧→新 reason=… blocked=… fpsCap=…`（`blocked` = 停住时仍在阻断的闸门，运行中为 `-`；停住状态下的页面切换不写日志；帧率档位变化只由降级 / 恢复那一行记录）；降级 / 恢复一行含 `from / to / reason / fpsCap / refreshHz / budget / n / p95Ratio / p95Ms / budgetMs / latePct / lowRam`（`budget` = `deadline` / `display` / `fallback`，说明毫秒数按哪个预算换算；`p95Ratio` 是无量纲的帧耗时 / 预算）。
 - 设置文案：「动态背景」——「让背景彩带缓缓流动，浏览照片、拍摄或阅读长文时暂停。」/ Animated background — Gently animate the background ribbons. Motion pauses while you browse photos, shoot, or read long pages.
 
 ## 8. 守卫与测试

@@ -297,7 +297,10 @@ class SceneTransitionComposeTest {
         checkFailure(Key, CaptureFailure.OutOfBounds)
         change { viewportHeight = 420.dp }
         change { assertTrue(host.captureTitle(Key) is CaptureResult.Captured) }
+        KmLogging.setLoggers(PlatformLogger(FixedLogLevel(true)))
+        ShadowLog.clear()
         checkFailure(Key, CaptureFailure.Interrupted, returning = true)
+        assertInterruptionLogs("interrupted by opposite pending direction")
         assertIdle()
     }
 
@@ -415,7 +418,10 @@ class SceneTransitionComposeTest {
         show()
         open()
         advance(48)
+        KmLogging.setLoggers(PlatformLogger(FixedLogLevel(true)))
+        ShadowLog.clear()
         close()
+        assertInterruptionLogs("interrupted by active flight")
         assertIdle()
         assertTrue(redPixels().top > 140f)
         assertLocks(true, false)
@@ -958,6 +964,15 @@ class SceneTransitionComposeTest {
         assertNull(host.active.value)
         assertNull(host.pending.value)
         assertFalse(backdrop.playback.value.locked)
+    }
+
+    private fun assertInterruptionLogs(rejection: String) {
+        val messages = ShadowLog.getLogsForTag("AlphaScene").map { it.msg }
+        assertEquals(2, messages.size)
+        assertTrue(messages[0].startsWith("phase=cancel "))
+        assertTrue(messages[0].endsWith("reason=interrupted by new capture"))
+        assertTrue(messages[1].startsWith("phase=capture "))
+        assertTrue(messages[1].endsWith("reason=$rejection"))
     }
 
     private fun assertLocked() = compose.runOnIdle { assertTrue(backdrop.playback.value.locked) }

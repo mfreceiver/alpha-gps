@@ -229,7 +229,7 @@ class SceneTransitionHost internal constructor(
             pendingState.value?.let { it.returning != returning } == true -> "interrupted by opposite pending direction"
             else -> null
         }
-        cancelScene(interruption ?: "replaced by new capture")
+        cancelScene(if (interruption != null) "interrupted by new capture" else "replaced by new capture")
         val attempt = ++generation
         fun fail(failure: CaptureFailure, detail: String): CaptureResult.NotCaptured {
             log("capture", kind, key, returning, attempt, detail)
