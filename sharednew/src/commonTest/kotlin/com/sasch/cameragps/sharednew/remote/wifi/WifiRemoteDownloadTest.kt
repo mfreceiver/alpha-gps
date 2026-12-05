@@ -72,7 +72,7 @@ class WifiRemoteDownloadTest : WifiLoggingTest() {
         assertNull(browser.dateKey)
         assertTrue(browser.photos.isEmpty())
         assertEquals(generation, browser.browserGeneration)
-        assertEquals(setOf(WifiPhotoDownload(1L)), browser.savedDownloads)
+        assertEquals(setOf(originalFile(1L)), browser.savedDownloads)
         controller.downloadPhoto("camera", 3L)
         runCurrent()
         assertEquals(listOf(1L, 3L), connection.downloadedHandles)
@@ -552,7 +552,7 @@ class WifiRemoteDownloadTest : WifiLoggingTest() {
         // Magnifier preview of another capture, then a single download from the viewer.
         model.previewPhoto("photo:1")
         assertEquals(1, model.viewedPhotoIndex)
-        model.downloadSingleCapture(listOf(WifiPhotoDownload(2))) { controller.downloadPhotos("camera", it) }
+        model.downloadSingleCapture(listOf(originalFile(2))) { controller.downloadPhotos("camera", it) }
         assertNull(model.batchSummary, "a single download must drop the batch summary")
         runCurrent()
         connection.downloadResults!!.send(WifiImageTransferState(WifiImageTransferStatus.Saved))
@@ -564,7 +564,7 @@ class WifiRemoteDownloadTest : WifiLoggingTest() {
             "the failed one-file batch must not settle off a single save elsewhere",
         )
         val saved = registry.get("camera")!!.wifiRemote.photoBrowser.savedDownloads
-        assertTrue(WifiPhotoDownload(0) !in saved, "photo:0 must remain unsaved")
+        assertTrue(originalFile(0) !in saved, "photo:0 must remain unsaved")
         assertTrue("photo:0" in model.selectedPhotoIds, "photo:0 must stay selected")
         controller.closeAndJoin()
     }
@@ -592,7 +592,7 @@ class WifiRemoteDownloadTest : WifiLoggingTest() {
         model.previewPhoto("photo:0")
         assertTrue(model.batchSummarySettled(), "opening the viewer must keep the settled summary")
         // From the viewer: a single download that blocks busy.
-        model.downloadSingleCapture(listOf(WifiPhotoDownload(2))) { controller.downloadPhotos("camera", it) }
+        model.downloadSingleCapture(listOf(originalFile(2))) { controller.downloadPhotos("camera", it) }
         runCurrent()
         assertTrue(registry.get("camera")!!.wifiRemote.imageTransfer.busy)
         assertFalse(model.batchSummarySettled(), "a busy single download must hide the settled summary")
@@ -646,7 +646,7 @@ class WifiRemoteDownloadTest : WifiLoggingTest() {
             submitted = downloads
             download(downloads)
         }
-        assertEquals(listOf(WifiPhotoDownload(1), WifiPhotoDownload(3)), submitted)
+        assertEquals(listOf(originalFile(1), originalFile(3)), submitted)
         runCurrent()
         assertFalse(shouldShowBatchSummary(model.batchSummarySettled(), state().imageTransfer))
         repeat(2) {
@@ -823,7 +823,7 @@ class WifiRemoteDownloadTest : WifiLoggingTest() {
         model.openPhoto("photo:3")
         assertEquals(WifiImageTransferState(), registry.get("camera")!!.wifiRemote.imageTransfer)
         assertEquals(
-            setOf(WifiPhotoDownload(0L), WifiPhotoDownload(2L), WifiPhotoDownload(4L)),
+            setOf(originalFile(0L), originalFile(2L), originalFile(4L)),
             registry.get("camera")!!.wifiRemote.photoBrowser.savedDownloads,
         )
         controller.downloadPhoto("camera", 0L)
@@ -906,11 +906,11 @@ class WifiRemoteDownloadTest : WifiLoggingTest() {
         connection.downloadResult.complete(WifiImageTransferState(WifiImageTransferStatus.Saved))
         controller.downloadPhoto("camera", 42)
         runCurrent()
-        assertEquals(setOf(WifiPhotoDownload(42)), registry.get("camera")!!.wifiRemote.photoBrowser.savedDownloads)
+        assertEquals(setOf(originalFile(42)), registry.get("camera")!!.wifiRemote.photoBrowser.savedDownloads)
         controller.downloadPhoto("camera", 43)
         runCurrent()
         assertEquals(listOf(42L, 43L), connection.downloadedHandles)
-        assertEquals(setOf(WifiPhotoDownload(42), WifiPhotoDownload(43)), registry.get("camera")!!.wifiRemote.photoBrowser.savedDownloads)
+        assertEquals(setOf(originalFile(42), originalFile(43)), registry.get("camera")!!.wifiRemote.photoBrowser.savedDownloads)
         controller.closeAndJoin()
     }
 
@@ -1010,7 +1010,7 @@ class WifiRemoteDownloadTest : WifiLoggingTest() {
         controller.downloadPhoto("camera", 42)
         runCurrent()
         assertEquals(listOf(WifiPhotoDownloadFormat.Jpeg, WifiPhotoDownloadFormat.Original), connection.downloadedFormats)
-        assertEquals(setOf(WifiPhotoDownload(42), WifiPhotoDownload(42, WifiPhotoDownloadFormat.Jpeg)),
+        assertEquals(setOf(originalFile(42), WifiPhotoDownload(42, WifiPhotoDownloadFormat.Jpeg)),
             registry.get("camera")!!.wifiRemote.photoBrowser.savedDownloads)
         controller.closeAndJoin()
 
@@ -1034,14 +1034,14 @@ class WifiRemoteDownloadTest : WifiLoggingTest() {
         runCurrent()
         openFirstDay(controller)
         val batch = listOf(
-            WifiPhotoDownload(43),
+            originalFile(43),
             WifiPhotoDownload(42, WifiPhotoDownloadFormat.Jpeg),
-            WifiPhotoDownload(44)
+            originalFile(44)
         )
         controller.downloadPhotos(
             "camera", batch + listOf(
-                batch.first(), WifiPhotoDownload(999),
-                WifiPhotoDownload(45), WifiPhotoDownload(44, WifiPhotoDownloadFormat.Jpeg)
+                batch.first(), originalFile(999),
+                originalFile(45), WifiPhotoDownload(44, WifiPhotoDownloadFormat.Jpeg)
             )
         )
         runCurrent()
@@ -1085,7 +1085,7 @@ class WifiRemoteDownloadTest : WifiLoggingTest() {
         controller.connect("camera", "127.0.0.1")
         runCurrent()
         openFirstDay(controller)
-        val batch = listOf(WifiPhotoDownload(42), WifiPhotoDownload(43), WifiPhotoDownload(44))
+        val batch = listOf(originalFile(42), originalFile(43), originalFile(44))
         controller.downloadPhotos("camera", batch)
         runCurrent()
         connection.downloadResults!!.send(WifiImageTransferState(WifiImageTransferStatus.Saved))
@@ -1122,13 +1122,13 @@ class WifiRemoteDownloadTest : WifiLoggingTest() {
         runCurrent()
         openFirstDay(controller)
         connection.afterDownload = { controller.cancelPhotoOperation("camera") }
-        controller.downloadPhotos("camera", listOf(WifiPhotoDownload(42), WifiPhotoDownload(43)))
+        controller.downloadPhotos("camera", listOf(originalFile(42), originalFile(43)))
         runCurrent()
         connection.downloadResults!!.send(WifiImageTransferState(WifiImageTransferStatus.Saved))
         runCurrent()
         val cancelled = registry.get("camera")!!.wifiRemote
         assertEquals(listOf(42L), connection.downloadedHandles)
-        assertEquals(setOf(WifiPhotoDownload(42)), cancelled.photoBrowser.savedDownloads)
+        assertEquals(setOf(originalFile(42)), cancelled.photoBrowser.savedDownloads)
         assertEquals(1, cancelled.imageTransfer.completedFiles)
         assertEquals(WifiImageTransferStatus.Cancelled, cancelled.imageTransfer.status)
         controller.closeAndJoin()
@@ -1145,8 +1145,8 @@ class WifiRemoteDownloadTest : WifiLoggingTest() {
         openFirstDay(controller)
         controller.downloadPhotos(
             "camera", listOf(
-                WifiPhotoDownload(43),
-                WifiPhotoDownload(42, WifiPhotoDownloadFormat.Jpeg), WifiPhotoDownload(44)
+                originalFile(43),
+                WifiPhotoDownload(42, WifiPhotoDownloadFormat.Jpeg), originalFile(44)
             )
         )
         runCurrent()
@@ -1158,7 +1158,7 @@ class WifiRemoteDownloadTest : WifiLoggingTest() {
         assertEquals(WifiImageTransferStatus.ConversionFailed, failed.imageTransfer.status)
         assertEquals(1, failed.imageTransfer.completedFiles)
         assertEquals(3, failed.imageTransfer.totalFiles)
-        assertEquals(setOf(WifiPhotoDownload(43)), failed.photoBrowser.savedDownloads)
+        assertEquals(setOf(originalFile(43)), failed.photoBrowser.savedDownloads)
         assertEquals(listOf(43L, 42L), connection.downloadedHandles)
         assertFalse(failed.imageTransfer.busy)
         controller.closeAndJoin()
@@ -1242,7 +1242,7 @@ class WifiRemoteDownloadTest : WifiLoggingTest() {
         val day2First = 4L // first JPG handle on 2024-05-01 (photo:2)
         // The download request must be derived from the selection, never hand-picked.
         fun selectedBatch() = model.selectedPhotos.values
-            .flatMap { capture -> capture.files.map { WifiPhotoDownload(it.handle) } }
+            .flatMap { capture -> capture.files.map { originalFile(it.handle) } }
         controller.connect("camera", "127.0.0.1")
         runCurrent()
         controller.browseDates("camera")
@@ -1295,9 +1295,9 @@ class WifiRemoteDownloadTest : WifiLoggingTest() {
         )
         assertEquals(
             setOf(
-                WifiPhotoDownload(0L), WifiPhotoDownload(1L),
-                WifiPhotoDownload(day2First), WifiPhotoDownload(day2First + 1),
-                WifiPhotoDownload(day2First + 2), WifiPhotoDownload(day2First + 3)
+                originalFile(0L), originalFile(1L),
+                originalFile(day2First), originalFile(day2First + 1),
+                originalFile(day2First + 2), originalFile(day2First + 3)
             ),
             registry.get("camera")!!.wifiRemote.photoBrowser.savedDownloads
         )
@@ -1315,7 +1315,7 @@ class WifiRemoteDownloadTest : WifiLoggingTest() {
             registry.get("camera")!!.wifiRemote.imageTransfer.status
         )
         // …and stale day-2 handles from the older catalog cannot be submitted.
-        controller.downloadPhotos("camera", listOf(WifiPhotoDownload(day2First + 2), WifiPhotoDownload(day2First + 3)))
+        controller.downloadPhotos("camera", listOf(originalFile(day2First + 2), originalFile(day2First + 3)))
         runCurrent()
         assertEquals(
             listOf(0L, 1L, day2First + 2, day2First + 3, day2First, day2First + 1),
@@ -1349,7 +1349,7 @@ class WifiRemoteDownloadTest : WifiLoggingTest() {
             registry.get("camera")!!.wifiRemote.imageTransfer.status
         )
         assertEquals(
-            setOf(WifiPhotoDownload(day2First)),
+            setOf(originalFile(day2First)),
             registry.get("camera")!!.wifiRemote.photoBrowser.savedDownloads,
             "Only the item that finished before the failure is marked saved"
         )
@@ -1362,7 +1362,7 @@ class WifiRemoteDownloadTest : WifiLoggingTest() {
             "Retrying the batch re-downloads only the failed item"
         )
         assertEquals(
-            setOf(WifiPhotoDownload(day2First), WifiPhotoDownload(day2First + 1)),
+            setOf(originalFile(day2First), originalFile(day2First + 1)),
             registry.get("camera")!!.wifiRemote.photoBrowser.savedDownloads
         )
         controller.closeAndJoin()
@@ -1546,7 +1546,7 @@ class WifiRemoteDownloadTest : WifiLoggingTest() {
         controller.connect("camera", "127.0.0.1")
         runCurrent()
         openFirstDay(controller)
-        controller.downloadPhotos("camera", listOf(WifiPhotoDownload(0)))
+        controller.downloadPhotos("camera", listOf(originalFile(0)))
         // A refreshed photo list bumps the generation while the batch is queued.
         registry.updateWifiRemote(
             "camera",
@@ -1574,7 +1574,7 @@ class WifiRemoteDownloadTest : WifiLoggingTest() {
         controller.connect("camera", "127.0.0.1")
         runCurrent()
         openFirstDay(controller)
-        controller.downloadPhotos("camera", listOf(WifiPhotoDownload(0)))
+        controller.downloadPhotos("camera", listOf(originalFile(0)))
         runCurrent()
         val transfer = registry.get("camera")!!.wifiRemote.imageTransfer
         assertEquals(WifiImageTransferStatus.Failed, transfer.status)
@@ -1592,7 +1592,7 @@ class WifiRemoteDownloadTest : WifiLoggingTest() {
         controller.connect("camera", "127.0.0.1")
         runCurrent()
         openFirstDay(controller)
-        controller.downloadPhotos("camera", listOf(WifiPhotoDownload(0), WifiPhotoDownload(2)))
+        controller.downloadPhotos("camera", listOf(originalFile(0), originalFile(2)))
         runCurrent()
         val state = registry.get("camera")!!.wifiRemote
         assertEquals(WifiImageTransferStatus.Failed, state.imageTransfer.status)
@@ -1623,7 +1623,7 @@ class WifiRemoteDownloadTest : WifiLoggingTest() {
         controller.connect("camera", "127.0.0.1")
         runCurrent()
         openFirstDay(controller)
-        controller.downloadPhotos("camera", listOf(WifiPhotoDownload(0), WifiPhotoDownload(2)))
+        controller.downloadPhotos("camera", listOf(originalFile(0), originalFile(2)))
         runCurrent()
         val transfer = registry.get("camera")!!.wifiRemote.imageTransfer
         assertEquals(WifiImageTransferStatus.Failed, transfer.status)
@@ -1658,7 +1658,7 @@ class WifiRemoteDownloadTest : WifiLoggingTest() {
         model.requestBatchDownload(WifiFormatPolicy.JpegOnly, state) { started += it }
 
         // One JPG per capture, never the RAW companions.
-        assertEquals(listOf(listOf(WifiPhotoDownload(0), WifiPhotoDownload(2))), started)
+        assertEquals(listOf(listOf(originalFile(0), originalFile(2))), started)
         assertEquals(2, model.batchSummary?.downloaded)
         // The selection remains until the submitted download succeeds.
         assertEquals(setOf("photo:0", "photo:1"), model.selectedPhotoIds)
@@ -1683,7 +1683,7 @@ class WifiRemoteDownloadTest : WifiLoggingTest() {
 
         // The settings' format decides: no format sheet, JPG + RAW of every selected capture.
         assertEquals(
-            listOf(listOf(WifiPhotoDownload(0), WifiPhotoDownload(1), WifiPhotoDownload(2), WifiPhotoDownload(3))),
+            listOf(listOf(originalFile(0), originalFile(1), originalFile(2), originalFile(3))),
             started
         )
         assertEquals(WifiBatchSummary(4, emptyMap()), model.batchSummary)
@@ -2453,7 +2453,7 @@ class WifiRemoteDownloadTest : WifiLoggingTest() {
         controller.connect("camera", "127.0.0.1")
         runCurrent()
         openFirstDay(controller)
-        controller.downloadPhotos("camera", listOf(WifiPhotoDownload(2)))
+        controller.downloadPhotos("camera", listOf(originalFile(2)))
         runCurrent()
         assertEquals(WifiImageTransferStatus.Failed, registry.get("camera")!!.wifiRemote.imageTransfer.status)
 
@@ -2499,13 +2499,13 @@ class WifiRemoteDownloadTest : WifiLoggingTest() {
         openFirstDay(controller)
         model.togglePhotoSelection("jr")
         val state = registry.get("camera")!!.wifiRemote
-        assertEquals(listOf(WifiPhotoDownload(2), WifiPhotoDownload(3)), model.batchPlan(WifiFormatPolicy.Original, state).downloads)
-        assertEquals(listOf(WifiPhotoDownload(2)), model.batchPlan(WifiFormatPolicy.JpegOnly, state).downloads)
+        assertEquals(listOf(originalFile(2), originalFile(3)), model.batchPlan(WifiFormatPolicy.Original, state).downloads)
+        assertEquals(listOf(originalFile(2)), model.batchPlan(WifiFormatPolicy.JpegOnly, state).downloads)
 
         val started = mutableListOf<List<WifiPhotoDownload>>()
         model.recordBatchSummary(WifiBatchSummary(1, emptyMap()))
-        model.downloadSingleCapture(listOf(WifiPhotoDownload(2), WifiPhotoDownload(3))) { started += it }
-        assertEquals(listOf(listOf(WifiPhotoDownload(2), WifiPhotoDownload(3))), started, "JPG+RAW at once, no format picker")
+        model.downloadSingleCapture(listOf(originalFile(2), originalFile(3))) { started += it }
+        assertEquals(listOf(listOf(originalFile(2), originalFile(3))), started, "JPG+RAW at once, no format picker")
         assertNull(model.batchSummary, "a single download drops an older batch summary")
         model.downloadSingleCapture(emptyList()) { started += it }
         assertEquals(1, started.size, "an empty plan never submits")
@@ -2526,7 +2526,7 @@ class WifiRemoteDownloadTest : WifiLoggingTest() {
 
         model.requestBatchDownload(WifiFormatPolicy.RawOnly, registry.get("camera")!!.wifiRemote) { started += it }
 
-        assertEquals(listOf(listOf(WifiPhotoDownload(3))), started, "only the RAW, the HEIF-only photo is not replaced")
+        assertEquals(listOf(listOf(originalFile(3))), started, "only the RAW, the HEIF-only photo is not replaced")
         assertEquals(WifiBatchSummary(1, mapOf(WifiSkipReason.NoRaw to 1)), model.batchSummary)
         controller.closeAndJoin()
     }
@@ -2564,17 +2564,17 @@ class WifiRemoteDownloadTest : WifiLoggingTest() {
 
         val choices = model.batchChoices(state)
         assertEquals(listOf(WifiFormatPolicy.JpegOnly, WifiFormatPolicy.RawOnly, WifiFormatPolicy.Original), choices.map { it.policy })
-        assertEquals(listOf(WifiPhotoDownload(2)), choices[0].plan.downloads)
+        assertEquals(listOf(originalFile(2)), choices[0].plan.downloads)
         assertEquals(mapOf(WifiSkipReason.NoJpeg to 1), choices[0].plan.skipped, "the HEIF-only photo is skipped under JPG")
-        assertEquals(listOf(WifiPhotoDownload(3)), choices[1].plan.downloads)
+        assertEquals(listOf(originalFile(3)), choices[1].plan.downloads)
         assertEquals(mapOf(WifiSkipReason.NoRaw to 1), choices[1].plan.skipped)
-        assertEquals(listOf(WifiPhotoDownload(1), WifiPhotoDownload(2), WifiPhotoDownload(3)), choices[2].plan.downloads)
+        assertEquals(listOf(originalFile(1), originalFile(2), originalFile(3)), choices[2].plan.downloads)
         for (choice in choices) assertEquals(model.batchPlan(choice.policy, state), choice.plan)
 
         // Confirming a choice is the fixed-setting batch request with that policy.
         val started = mutableListOf<List<WifiPhotoDownload>>()
         model.requestBatchDownload(choices[1].policy, state) { started += it }
-        assertEquals(listOf(listOf(WifiPhotoDownload(3))), started)
+        assertEquals(listOf(listOf(originalFile(3))), started)
         assertEquals(WifiBatchSummary(1, mapOf(WifiSkipReason.NoRaw to 1)), model.batchSummary)
         controller.closeAndJoin()
     }
@@ -2592,7 +2592,7 @@ class WifiRemoteDownloadTest : WifiLoggingTest() {
         val summary = WifiBatchSummary(1, emptyMap())
         model.recordBatchSummary(summary)
 
-        model.pruneHiddenSelection(onlyUnsaved = true, saved = setOf(WifiPhotoDownload(1)))
+        model.pruneHiddenSelection(onlyUnsaved = true, saved = setOf(originalFile(1)))
         assertEquals(setOf("jr"), model.selectedPhotoIds)
         assertEquals(summary, model.batchSummary)
         controller.closeAndJoin()
@@ -2612,22 +2612,22 @@ class WifiRemoteDownloadTest : WifiLoggingTest() {
 
         val started = mutableListOf<List<WifiPhotoDownload>>()
         model.requestBatchDownload(WifiFormatPolicy.Original, state) { started += it }
-        assertEquals(listOf(listOf(WifiPhotoDownload(1), WifiPhotoDownload(2), WifiPhotoDownload(3))), started)
+        assertEquals(listOf(listOf(originalFile(1), originalFile(2), originalFile(3))), started)
 
         // Simulate handle 1 already saved while 2 and 3 failed.
         val partialSavedState = state.copy(
-            photoBrowser = state.photoBrowser.copy(savedDownloads = setOf(WifiPhotoDownload(1))),
+            photoBrowser = state.photoBrowser.copy(savedDownloads = setOf(originalFile(1))),
             imageTransfer = WifiImageTransferState(WifiImageTransferStatus.Failed),
         )
         registry.updateWifiRemote("camera", partialSavedState)
         assertEquals(
-            listOf(WifiPhotoDownload(2), WifiPhotoDownload(3)),
+            listOf(originalFile(2), originalFile(3)),
             model.retryableBatchDownloads(partialSavedState),
         )
 
         val retried = mutableListOf<List<WifiPhotoDownload>>()
         model.retryFailedBatchDownloads(partialSavedState) { retried += it }
-        assertEquals(listOf(listOf(WifiPhotoDownload(2), WifiPhotoDownload(3))), retried)
+        assertEquals(listOf(listOf(originalFile(2), originalFile(3))), retried)
 
         // Catalog generation change or disconnect clears retryable handles and blocks stale callbacks.
         val newGenerationState = partialSavedState.copy(

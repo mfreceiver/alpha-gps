@@ -59,6 +59,7 @@ import com.sasch.cameragps.sharednew.remote.wifi.WifiRemotePhase
 import com.sasch.cameragps.sharednew.remote.wifi.WifiRemoteState
 import com.sasch.cameragps.sharednew.remote.wifi.WifiSessionPurpose
 import com.sasch.cameragps.sharednew.remote.wifi.WifiTransferFailureReason
+import com.sasch.cameragps.sharednew.remote.wifi.originalFile
 import com.sasch.cameragps.sharednew.ui.components.feedback.AlphaHaptics
 import com.sasch.cameragps.sharednew.ui.components.feedback.HapticCue
 import com.sasch.cameragps.sharednew.ui.components.feedback.LocalAlphaHaptics
@@ -190,7 +191,7 @@ class WifiPhotoBrowserComposeTest {
     fun longPressDragReusesTheDayIndexAndTheOnlyUnsavedGrid() {
         val photos = dayPhotos()
         val source = CountedPhotos(photos)
-        val saved = SavedDownloadProbe(WifiPhotoDownload(photos.last().handle))
+        val saved = SavedDownloadProbe(originalFile(photos.last().handle))
         showBrowser(
             WifiPhotoBrowserState(photos = source, savedDownloads = saved),
             options = WifiGridOptions(onlyUnsaved = true),
@@ -221,7 +222,7 @@ class WifiPhotoBrowserComposeTest {
     fun attemptsAndFailuresDoNotReplanTheSelectionUntilTheSavedFilesChange() {
         val photos = dayPhotos()
         val attemptedPhoto = photos.first()
-        val watched = WifiPhotoDownload(photos.last().handle)
+        val watched = originalFile(photos.last().handle)
         val initialSaved = SavedDownloadProbe(watched)
         showBrowser(
             WifiPhotoBrowserState(photos = photos, savedDownloads = initialSaved),
@@ -266,7 +267,7 @@ class WifiPhotoBrowserComposeTest {
         downloadButton.assertExists()
         assertEquals("failed files remain eligible without replanning", initialLookups, initialSaved.lookups)
 
-        val savedAfterRetry = SavedDownloadProbe(watched, setOf(WifiPhotoDownload(attemptedPhoto.handle)))
+        val savedAfterRetry = SavedDownloadProbe(watched, setOf(originalFile(attemptedPhoto.handle)))
         publish(attempt.copy(status = WifiImageTransferStatus.Saved, completedFiles = 1, totalFiles = 1), savedAfterRetry)
         compose.onNodeWithText("Download 1 files (24 MB)").assertExists()
         assertTrue("saving a file invalidates the plan", savedAfterRetry.lookups > 0)
@@ -317,7 +318,7 @@ class WifiPhotoBrowserComposeTest {
     @Test
     fun showAllTurnsOffOnlyUnsavedAndRestoresTheSavedCapture() {
         showBrowser(
-            WifiPhotoBrowserState(photos = listOf(raw), savedDownloads = setOf(WifiPhotoDownload(raw.handle))),
+            WifiPhotoBrowserState(photos = listOf(raw), savedDownloads = setOf(originalFile(raw.handle))),
             options = WifiGridOptions(onlyUnsaved = true),
         )
 
@@ -596,7 +597,7 @@ class WifiPhotoBrowserComposeTest {
         showBrowser(
             WifiPhotoBrowserState(
                 photos = listOf(raw),
-                savedDownloads = setOf(WifiPhotoDownload(raw.handle)),
+                savedDownloads = setOf(originalFile(raw.handle)),
                 failed = true,
             ),
             options = WifiGridOptions(onlyUnsaved = true),

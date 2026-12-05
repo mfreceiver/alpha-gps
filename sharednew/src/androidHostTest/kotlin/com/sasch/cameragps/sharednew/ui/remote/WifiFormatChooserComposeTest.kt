@@ -24,6 +24,7 @@ import com.sasch.cameragps.sharednew.remote.wifi.WifiFormatPolicy
 import com.sasch.cameragps.sharednew.remote.wifi.WifiImageTransferState
 import com.sasch.cameragps.sharednew.remote.wifi.WifiPhotoDownload
 import com.sasch.cameragps.sharednew.remote.wifi.batchFormatChoices
+import com.sasch.cameragps.sharednew.remote.wifi.originalFile
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassBackground
 import com.sasch.cameragps.sharednew.ui.theme.CameraGpsTheme
 import com.sasch.cameragps.sharednew.ui.theme.WindowClass
@@ -95,7 +96,7 @@ class WifiFormatChooserComposeTest {
         compose.onNodeWithText("RAW").assertIsSelected()
         compose.onAllNodesWithText("Download").onLast().performClick()
         compose.waitForIdle()
-        assertEquals(listOf(listOf(WifiPhotoDownload(2))), downloads)
+        assertEquals(listOf(listOf(originalFile(2))), downloads)
         compose.onAllNodesWithText("Download format").assertCountEquals0()
     }
 
@@ -117,7 +118,7 @@ class WifiFormatChooserComposeTest {
         showViewer(jpgOnly, downloads)
         compose.onNodeWithText("Download").performClick()
         compose.waitForIdle()
-        assertEquals(listOf(listOf(WifiPhotoDownload(3))), downloads)
+        assertEquals(listOf(listOf(originalFile(3))), downloads)
         compose.onAllNodesWithText("Download format").assertCountEquals0()
     }
 

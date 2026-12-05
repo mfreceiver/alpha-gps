@@ -15,6 +15,7 @@ import com.sasch.cameragps.sharednew.remote.wifi.WifiPhotoDownloadFormat
 import com.sasch.cameragps.sharednew.remote.wifi.WifiSkipReason
 import com.sasch.cameragps.sharednew.remote.wifi.captureDownloadSize
 import com.sasch.cameragps.sharednew.remote.wifi.formatByteSize
+import com.sasch.cameragps.sharednew.remote.wifi.originalFile
 import com.sasch.cameragps.sharednew.remote.wifi.singleFormatChoices
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -167,7 +168,7 @@ class WifiPhotoViewerModelTest {
         // The label is about the format choice, not what is left: saved / too-large files keep their names.
         val tooLarge = WifiCameraCapture("c", listOf(raw, jpg.copy(downloadable = false)))
         assertEquals("JPG", stripFormatLabel(tooLarge, WifiFormatPolicy.JpegOnly))
-        assertEquals("JPG", viewerInfoStrip(pair, WifiFormatPolicy.JpegOnly, setOf(WifiPhotoDownload(1))).formatText)
+        assertEquals("JPG", viewerInfoStrip(pair, WifiFormatPolicy.JpegOnly, setOf(originalFile(1))).formatText)
         assertNull(stripFormatLabel(WifiCameraCapture("e", emptyList()), WifiFormatPolicy.Original))
     }
 
@@ -197,7 +198,7 @@ class WifiPhotoViewerModelTest {
 
     @Test
     fun aFullySavedCaptureHidesItsStripSizeInsteadOfThePhotoTotal() {
-        val strip = viewerInfoStrip(pair, WifiFormatPolicy.Original, setOf(WifiPhotoDownload(1), WifiPhotoDownload(2)))
+        val strip = viewerInfoStrip(pair, WifiFormatPolicy.Original, setOf(originalFile(1), originalFile(2)))
         assertFalse(strip.missingFormat)
         assertEquals(0L, strip.sizeBytes, "everything saved: no size, the download area says Saved")
     }
@@ -229,10 +230,10 @@ class WifiPhotoViewerModelTest {
         val state = viewerDownloadState(jpgOnly, WifiFormatPolicy.RawOnly, emptySet(), idle, false)
         assertEquals(ViewerDownloadPhase.NoRaw, state.phase)
         assertEquals("JPG", state.manualFormat, "manual \"Download JPG\" button")
-        assertEquals(listOf(WifiPhotoDownload(1)), state.downloads)
+        assertEquals(listOf(originalFile(1)), state.downloads)
         assertTrue(state.enabled)
         assertFalse(state.asks)
-        val saved = viewerDownloadState(jpgOnly, WifiFormatPolicy.RawOnly, setOf(WifiPhotoDownload(1)), idle, false)
+        val saved = viewerDownloadState(jpgOnly, WifiFormatPolicy.RawOnly, setOf(originalFile(1)), idle, false)
         assertEquals(ViewerDownloadPhase.Saved, saved.phase)
     }
 
@@ -240,7 +241,7 @@ class WifiPhotoViewerModelTest {
     fun rawOnlyReadyDownloadsTheRaw() {
         val state = viewerDownloadState(pair, WifiFormatPolicy.RawOnly, emptySet(), idle, false)
         assertEquals(ViewerDownloadPhase.Ready, state.phase)
-        assertEquals(listOf(WifiPhotoDownload(2)), state.downloads)
+        assertEquals(listOf(originalFile(2)), state.downloads)
         assertFalse(state.asks)
     }
 
@@ -269,7 +270,7 @@ class WifiPhotoViewerModelTest {
         assertEquals(singleFormatChoices(pair, emptySet()), state.choices)
         // The chooser rows: format names with what each fetches.
         assertEquals(listOf("JPG", "RAW", "JPG + RAW"), state.choices.map { it.formatText() })
-        assertEquals(listOf(listOf(WifiPhotoDownload(1)), listOf(WifiPhotoDownload(2))), state.choices.take(2).map { it.plan.downloads })
+        assertEquals(listOf(listOf(originalFile(1)), listOf(originalFile(2))), state.choices.take(2).map { it.plan.downloads })
     }
 
     @Test
@@ -278,16 +279,16 @@ class WifiPhotoViewerModelTest {
             val state = viewerDownloadState(capture, null, emptySet(), idle, false)
             assertEquals(ViewerDownloadPhase.Ready, state.phase, capture.id)
             assertFalse(state.asks, "one format: no question")
-            assertEquals(capture.files.map { WifiPhotoDownload(it.handle) }, state.downloads)
+            assertEquals(capture.files.map { originalFile(it.handle) }, state.downloads)
         }
         // JPG already saved: only the RAW is left — downloaded without asking.
-        val rest = viewerDownloadState(pair, null, setOf(WifiPhotoDownload(1)), idle, false)
+        val rest = viewerDownloadState(pair, null, setOf(originalFile(1)), idle, false)
         assertFalse(rest.asks)
-        assertEquals(listOf(WifiPhotoDownload(2)), rest.downloads)
+        assertEquals(listOf(originalFile(2)), rest.downloads)
         // Everything saved / too large: the usual states.
         assertEquals(
             ViewerDownloadPhase.Saved,
-            viewerDownloadState(pair, null, setOf(WifiPhotoDownload(1), WifiPhotoDownload(2)), idle, false).phase,
+            viewerDownloadState(pair, null, setOf(originalFile(1), originalFile(2)), idle, false).phase,
         )
         val huge = WifiCameraCapture("x", listOf(jpg.copy(downloadable = false)))
         assertEquals(ViewerDownloadPhase.TooLarge, viewerDownloadState(huge, null, emptySet(), idle, false).phase)
@@ -404,21 +405,21 @@ class WifiPhotoViewerModelTest {
     fun readyDownloadsTheDefaultFormatPlan() {
         val jpegOnly = viewerDownloadState(pair, WifiFormatPolicy.JpegOnly, emptySet(), idle, browserLoading = false)
         assertEquals(ViewerDownloadPhase.Ready, jpegOnly.phase)
-        assertEquals(listOf(WifiPhotoDownload(1)), jpegOnly.downloads)
+        assertEquals(listOf(originalFile(1)), jpegOnly.downloads)
         assertTrue(jpegOnly.enabled)
         val original = viewerDownloadState(pair, WifiFormatPolicy.Original, emptySet(), idle, browserLoading = false)
-        assertEquals(setOf(WifiPhotoDownload(1), WifiPhotoDownload(2)), original.downloads.toSet())
+        assertEquals(setOf(originalFile(1), originalFile(2)), original.downloads.toSet())
     }
 
     @Test
     fun savedFilesGreyTheButton() {
-        val saved = viewerDownloadState(pair, WifiFormatPolicy.JpegOnly, setOf(WifiPhotoDownload(1)), idle, false)
+        val saved = viewerDownloadState(pair, WifiFormatPolicy.JpegOnly, setOf(originalFile(1)), idle, false)
         assertEquals(ViewerDownloadPhase.Saved, saved.phase)
         assertFalse(saved.enabled)
         // Original with only the JPEG saved still has the RAW to fetch.
-        val partly = viewerDownloadState(pair, WifiFormatPolicy.Original, setOf(WifiPhotoDownload(1)), idle, false)
+        val partly = viewerDownloadState(pair, WifiFormatPolicy.Original, setOf(originalFile(1)), idle, false)
         assertEquals(ViewerDownloadPhase.Ready, partly.phase)
-        assertEquals(listOf(WifiPhotoDownload(2)), partly.downloads)
+        assertEquals(listOf(originalFile(2)), partly.downloads)
     }
 
     @Test
@@ -426,9 +427,9 @@ class WifiPhotoViewerModelTest {
         val state = viewerDownloadState(rawOnly, WifiFormatPolicy.JpegOnly, emptySet(), idle, false)
         assertEquals(ViewerDownloadPhase.NoJpeg, state.phase)
         assertEquals("RAW", state.manualFormat)
-        assertEquals(listOf(WifiPhotoDownload(2)), state.downloads)
+        assertEquals(listOf(originalFile(2)), state.downloads)
         assertTrue(state.enabled)
-        val savedRaw = viewerDownloadState(rawOnly, WifiFormatPolicy.JpegOnly, setOf(WifiPhotoDownload(2)), idle, false)
+        val savedRaw = viewerDownloadState(rawOnly, WifiFormatPolicy.JpegOnly, setOf(originalFile(2)), idle, false)
         assertEquals(ViewerDownloadPhase.Saved, savedRaw.phase)
     }
 
@@ -443,7 +444,7 @@ class WifiPhotoViewerModelTest {
             assertEquals(original.size, size.bytes)
             assertEquals(ViewerDownloadPhase.NoJpeg, download.phase)
             assertTrue(download.enabled)
-            assertEquals(listOf(WifiPhotoDownload(original.handle)), download.downloads)
+            assertEquals(listOf(originalFile(original.handle)), download.downloads)
         }
 
         val mixed = WifiCameraCapture("mixed", listOf(raw.copy(downloadable = false), heif))
@@ -451,7 +452,7 @@ class WifiPhotoViewerModelTest {
         assertEquals(WifiSkipReason.NoJpeg, captureDownloadSize(mixed, policy).reason)
         assertEquals(ViewerDownloadPhase.NoJpeg, mixedDownload.phase)
         assertTrue(mixedDownload.enabled)
-        assertEquals(listOf(WifiPhotoDownload(heif.handle)), mixedDownload.downloads)
+        assertEquals(listOf(originalFile(heif.handle)), mixedDownload.downloads)
 
         val overLimit = WifiCameraCapture("over_limit", listOf(
             raw.copy(downloadable = false),
@@ -614,13 +615,13 @@ class WifiPhotoViewerModelTest {
         assertFalse(isRawOnlyCapture(pair))
 
         // JPG+RAW under JpegOnly with JPG saved: Saved phase carries remaining downloadable RAW.
-        val jpgSaved = viewerDownloadState(pair, WifiFormatPolicy.JpegOnly, setOf(WifiPhotoDownload(1)), idle, false)
+        val jpgSaved = viewerDownloadState(pair, WifiFormatPolicy.JpegOnly, setOf(originalFile(1)), idle, false)
         assertEquals(ViewerDownloadPhase.Saved, jpgSaved.phase)
-        assertEquals(listOf(WifiPhotoDownload(2)), jpgSaved.alsoDownloadRaw)
+        assertEquals(listOf(originalFile(2)), jpgSaved.alsoDownloadRaw)
 
         // Both saved: no secondary RAW action.
         val bothSaved = viewerDownloadState(
-            pair, WifiFormatPolicy.JpegOnly, setOf(WifiPhotoDownload(1), WifiPhotoDownload(2)), idle, false
+            pair, WifiFormatPolicy.JpegOnly, setOf(originalFile(1), originalFile(2)), idle, false
         )
         assertEquals(ViewerDownloadPhase.Saved, bothSaved.phase)
         assertTrue(bothSaved.alsoDownloadRaw.isEmpty())
@@ -628,7 +629,7 @@ class WifiPhotoViewerModelTest {
         // RAW too large: no secondary RAW action.
         val bigRawPair = WifiCameraCapture("b", listOf(jpg, raw.copy(downloadable = false)))
         val bigRawSaved = viewerDownloadState(
-            bigRawPair, WifiFormatPolicy.JpegOnly, setOf(WifiPhotoDownload(1)), idle, false
+            bigRawPair, WifiFormatPolicy.JpegOnly, setOf(originalFile(1)), idle, false
         )
         assertEquals(ViewerDownloadPhase.Saved, bigRawSaved.phase)
         assertTrue(bigRawSaved.alsoDownloadRaw.isEmpty())

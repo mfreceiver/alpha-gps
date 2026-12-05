@@ -27,6 +27,7 @@ import com.sasch.cameragps.sharednew.remote.wifi.WifiFormatPolicy
 import com.sasch.cameragps.sharednew.remote.wifi.WifiImageTransferState
 import com.sasch.cameragps.sharednew.remote.wifi.WifiImageTransferStatus
 import com.sasch.cameragps.sharednew.remote.wifi.WifiPhotoDownload
+import com.sasch.cameragps.sharednew.remote.wifi.originalFile
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassBackground
 import com.sasch.cameragps.sharednew.ui.theme.CameraGpsTheme
 import com.sasch.cameragps.sharednew.ui.theme.WindowClass
@@ -73,7 +74,7 @@ class ViewerPortraitChromeComposeTest {
             bytesReceived = 12_345_678, totalBytes = 25_000_000, completedFiles = 1, totalFiles = 2,
         ),
     )
-    private val savedJpgWithRaw = Case("savedJpgWithRaw", WifiFormatPolicy.JpegOnly, saved = setOf(WifiPhotoDownload(1)))
+    private val savedJpgWithRaw = Case("savedJpgWithRaw", WifiFormatPolicy.JpegOnly, saved = setOf(originalFile(1)))
     private val failed = Case("failed", WifiFormatPolicy.Original, WifiImageTransferState(WifiImageTransferStatus.Failed))
 
     private var current by mutableStateOf(ready)

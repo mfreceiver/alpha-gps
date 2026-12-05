@@ -11,6 +11,7 @@ import com.sasch.cameragps.sharednew.remote.wifi.WifiRemoteState
 import com.sasch.cameragps.sharednew.remote.wifi.formatByteSize
 import com.sasch.cameragps.sharednew.remote.wifi.groupCameraPhotos
 import com.sasch.cameragps.sharednew.remote.wifi.isCameraIpv4Literal
+import com.sasch.cameragps.sharednew.remote.wifi.originalFile
 import com.sasch.cameragps.sharednew.ui.theme.DarkAlphaColors
 import com.sasch.cameragps.sharednew.ui.theme.LightAlphaColors
 import kotlin.test.Test
@@ -239,7 +240,7 @@ class WifiBrowserModelTest {
                 WifiCameraPhoto(7, "DSC0004.ARW", 600_000_000L, "image/x-sony-arw", "2024-05-01T10:03:00Z", downloadable = false),
             ),
         )
-        val saved = setOf(WifiPhotoDownload(1), WifiPhotoDownload(2), WifiPhotoDownload(3), WifiPhotoDownload(6))
+        val saved = setOf(originalFile(1), originalFile(2), originalFile(3), originalFile(6))
         val all = listOf(fullySaved, partiallySaved, tooLarge, mixedSavedAndTooLarge)
         assertEquals(all, filterGridCaptures(all, onlyUnsaved = false, saved))
         assertEquals(listOf(partiallySaved, tooLarge, mixedSavedAndTooLarge), filterGridCaptures(all, onlyUnsaved = true, saved))

@@ -40,7 +40,7 @@ class WifiRemoteLifecycleTest : WifiLoggingTest() {
         assertBrowserIsOpen(registry)
         val visit = WifiRemoteVisit("camera", WifiSessionPurpose.Browse)
         assertTrue(controller.reuseVisit(visit))
-        controller.downloadPhotos("camera", listOf(WifiPhotoDownload(42), WifiPhotoDownload(43)))
+        controller.downloadPhotos("camera", listOf(originalFile(42), originalFile(43)))
         runCurrent()
         controller.onAppVisibilityChanged(false)
         controller.onRemoteScreenDisposed(visit)
@@ -139,7 +139,7 @@ class WifiRemoteLifecycleTest : WifiLoggingTest() {
     fun taskRemovalOrRootBackCancelsDownloadImmediatelyWithoutChangingBleGps() = runTest {
         val (controller, registry, connection) = backgroundFixture()
         assertBrowserIsOpen(registry)
-        controller.downloadPhotos("camera", listOf(WifiPhotoDownload(42), WifiPhotoDownload(43)))
+        controller.downloadPhotos("camera", listOf(originalFile(42), originalFile(43)))
         runCurrent()
         connection.downloadResults!!.send(WifiImageTransferState(WifiImageTransferStatus.Saved))
         runCurrent()

@@ -229,7 +229,7 @@ class WifiRemoteCaptureTest : WifiLoggingTest() {
         controller.downloadPhoto("camera", 42L)
         runCurrent()
         assertEquals(1, connection.downloads)
-        assertEquals(setOf(WifiPhotoDownload(42)), registry.get("camera")?.wifiRemote?.photoBrowser?.savedDownloads)
+        assertEquals(setOf(originalFile(42)), registry.get("camera")?.wifiRemote?.photoBrowser?.savedDownloads)
         controller.leavePhotoBrowser("camera")
         runCurrent()
         assertFalse(registry.get("camera")!!.wifiRemote.photoBrowser.open)

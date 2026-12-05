@@ -42,6 +42,7 @@ import com.sasch.cameragps.sharednew.remote.wifi.WifiImageTransferState
 import com.sasch.cameragps.sharednew.remote.wifi.WifiImageTransferStatus
 import com.sasch.cameragps.sharednew.remote.wifi.WifiPhotoDownload
 import com.sasch.cameragps.sharednew.remote.wifi.WifiTransferFailureReason
+import com.sasch.cameragps.sharednew.remote.wifi.originalFile
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassBackground
 import com.sasch.cameragps.sharednew.ui.theme.CameraGpsTheme
 import com.sasch.cameragps.sharednew.ui.theme.WindowClass
@@ -104,8 +105,8 @@ class ViewerDownloadSlotComposeTest {
         Case("downloading", pair, WifiFormatPolicy.Original, downloading),
         Case("converting", pair, WifiFormatPolicy.JpegOnly,
             WifiImageTransferState(WifiImageTransferStatus.Converting, filename = "A.ARW")),
-        Case("saved", pair, WifiFormatPolicy.Original, saved = setOf(WifiPhotoDownload(1), WifiPhotoDownload(2))),
-        Case("savedJpgWithRaw", pair, WifiFormatPolicy.JpegOnly, saved = setOf(WifiPhotoDownload(1))),
+        Case("saved", pair, WifiFormatPolicy.Original, saved = setOf(originalFile(1), originalFile(2))),
+        Case("savedJpgWithRaw", pair, WifiFormatPolicy.JpegOnly, saved = setOf(originalFile(1))),
         Case("noJpeg", rawOnly, WifiFormatPolicy.JpegOnly),
         Case("noRaw", jpgOnly, WifiFormatPolicy.RawOnly),
         Case("otherTransfer", pair, WifiFormatPolicy.JpegOnly, downloading.copy(filename = "Z.JPG")),
@@ -226,7 +227,7 @@ class ViewerDownloadSlotComposeTest {
         compose.onNodeWithText("Saved").assertExists()
         compose.onNodeWithText("Also download RAW").assertExists().performClick()
         compose.waitForIdle()
-        assertEquals(listOf(WifiPhotoDownload(2)), lastDownloads)
+        assertEquals(listOf(originalFile(2)), lastDownloads)
         assertEquals(before, rowBounds())
     }
     @Test
@@ -246,7 +247,7 @@ class ViewerDownloadSlotComposeTest {
         rawAction.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
         assertFalse(layouts.single().hasVisualOverflow)
         rawAction.performClick()
-        assertEquals(listOf(WifiPhotoDownload(2)), lastDownloads)
+        assertEquals(listOf(originalFile(2)), lastDownloads)
         assertEquals(before, rowBounds())
     }
 

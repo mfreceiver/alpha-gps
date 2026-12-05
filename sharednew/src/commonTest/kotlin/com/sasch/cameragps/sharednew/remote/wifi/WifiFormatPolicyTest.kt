@@ -350,11 +350,20 @@ class WifiFormatPolicyTest {
         assertEquals(listOf(1L, 4L, 6L), handles(jpegPlan), "the JPEG of each capture that has one, in order")
         assertEquals(4000L, jpegPlan.totalBytes)
         assertEquals(mapOf(WifiSkipReason.NoJpeg to 2, WifiSkipReason.TooLarge to 1), jpegPlan.skipped)
+        // Every fetch keeps the camera's own file: the plan names the format next to the handle.
+        assertEquals(
+            listOf(1L, 4L, 6L).map { WifiPhotoDownload(it, format = WifiPhotoDownloadFormat.Original) },
+            jpegPlan.downloads,
+        )
 
         val rawPlan = planDownloads(selection, WifiFormatPolicy.RawOnly, emptySet())
         assertEquals(listOf(2L, 3L, 5L, 9L, 51L), handles(rawPlan), "the RAW of each capture that has one, in order")
         assertEquals(72_005L, rawPlan.totalBytes)
         assertEquals(mapOf(WifiSkipReason.NoRaw to 1), rawPlan.skipped)
+        assertEquals(
+            listOf(2L, 3L, 5L, 9L, 51L).map { WifiPhotoDownload(it, format = WifiPhotoDownloadFormat.Original) },
+            rawPlan.downloads,
+        )
 
         val originalPlan = planDownloads(selection, original, emptySet())
         assertEquals(
@@ -364,6 +373,12 @@ class WifiFormatPolicyTest {
         )
         assertEquals(76_905L, originalPlan.totalBytes)
         assertEquals(mapOf(WifiSkipReason.TooLarge to 1), originalPlan.skipped)
+        assertEquals(
+            listOf(1L, 2L, 3L, 4L, 6L, 5L, 8L, 9L, 51L).map {
+                WifiPhotoDownload(it, format = WifiPhotoDownloadFormat.Original)
+            },
+            originalPlan.downloads,
+        )
 
         // One saved JPG (handle 1) leaves every policy's plan without exactly that file.
         val savedJpg = setOf(WifiPhotoDownload(1, format = WifiPhotoDownloadFormat.Original))
