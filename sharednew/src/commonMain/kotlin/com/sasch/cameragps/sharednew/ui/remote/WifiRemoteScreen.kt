@@ -11,6 +11,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
@@ -22,7 +23,6 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.navigationevent.NavigationEventInfo
@@ -81,15 +81,13 @@ import com.sasch.cameragps.sharednew.ui.components.glass.GlassSnackbarHost
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassSnackbarHostState
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassTopBar
 import com.sasch.cameragps.sharednew.ui.components.glass.isScrolledUnderTopBar
-import com.sasch.cameragps.sharednew.ui.components.glass.LocalGlassNavigationTarget
 import com.sasch.cameragps.sharednew.ui.components.glass.rememberGlassSnackbarHostState
+import com.sasch.cameragps.sharednew.ui.components.glass.LocalGlassNavigationTarget
 import com.sasch.cameragps.sharednew.ui.components.glass.LocalGlassOverlayHost
+import com.sasch.cameragps.sharednew.ui.components.motion.SceneKey
 import com.sasch.cameragps.sharednew.ui.components.motion.BackdropPause
-import com.sasch.cameragps.sharednew.ui.components.motion.LocalMotionPolicy
 import com.sasch.cameragps.sharednew.ui.components.motion.LocalSceneTransitionHost
 import com.sasch.cameragps.sharednew.ui.components.motion.MotionEnter
-import com.sasch.cameragps.sharednew.ui.components.motion.PhotoFlightOverlay
-import com.sasch.cameragps.sharednew.ui.components.motion.PhotoFlightState
 import com.sasch.cameragps.sharednew.ui.components.motion.rememberCompositionSettled
 import com.sasch.cameragps.sharednew.ui.theme.AlphaTheme
 import com.sasch.cameragps.sharednew.ui.theme.AlphaType
@@ -852,17 +850,6 @@ fun WifiRemoteScreen(viewModel: WifiRemoteViewModel, onConnect: (String) -> Unit
             }
         }
     }
-    val browser = state.photoBrowser
-    val flight = if (ready && browser.open && browser.dateKey != null && !browser.failed &&
-        owner == id && LocalMotionPolicy.current.animate && LocalGlassNavigationTarget.current
-    ) {
-        val windowSize = LocalWindowInfo.current.containerSize
-        val savedFilter = browser.savedDownloads.takeIf { gridOptions.onlyUnsaved }
-        remember(
-            viewModel.visit, browser.browserGeneration, browser.dateKey, browser.pageRevision,
-            windowSize, gridOptions.gridSize, savedFilter,
-        ) { PhotoFlightState() }
-    } else null
     val close = { viewModel.disconnectAndExit(onClose = onClose) }
     val browserStateHolder = rememberSaveableStateHolder()
     // Browse-only: as soon as the session is ready, walk straight into the day list — there is
@@ -902,6 +889,20 @@ fun WifiRemoteScreen(viewModel: WifiRemoteViewModel, onConnect: (String) -> Unit
             !viewModel.confirmClearSelectionBack,
     )
     val sceneHost = LocalSceneTransitionHost.current
+    val photoSceneAvailable = ready && state.photoBrowser.open && state.photoBrowser.dateKey != null &&
+        !state.photoBrowser.failed && owner == id && shownFrame == null && noticeAcknowledged &&
+        LocalGlassNavigationTarget.current
+    DisposableEffect(sceneHost, viewModel.visit, photoSceneAvailable) {
+        onDispose { if (photoSceneAvailable) sceneHost?.cancelPhoto() }
+    }
+    val capturePhotoReturn = {
+        val key = viewModel.viewedCapture()?.id?.let(SceneKey::Photo)
+        if (key != null && controller.ownsVisit(viewModel.visit)) {
+            sceneHost?.capturePhoto(key, returning = true)
+        } else {
+            sceneHost?.cancelPhoto()
+        }
+    }
     val attemptLeave = remember(viewModel.visit) { WifiAttemptLeave() }
     // Shared by the Progress card's Cancel, the Disconnect button and system Back: while this
     // visit is really connecting, leaving ends the attempt as the user's own request. The
@@ -909,7 +910,7 @@ fun WifiRemoteScreen(viewModel: WifiRemoteViewModel, onConnect: (String) -> Unit
     // page but never notify the camera or end a newer owner.
     val cancelAttemptAndLeave = {
         if (attemptLeave.take()) {
-            flight?.cancel()
+            sceneHost?.cancelPhoto()
             val ownedVisit = controller.ownsVisit(viewModel.visit)
             viewModel.disconnectAndExit(userCancelledConnection = true) {
                 sceneHost.closeToolHandoff(handoffKey, ownedVisit, onClose)
@@ -934,9 +935,9 @@ fun WifiRemoteScreen(viewModel: WifiRemoteViewModel, onConnect: (String) -> Unit
     val back = {
         val ownedVisit = controller.ownsVisit(viewModel.visit)
         if (viewModel.viewedPhotoIndex != null && ownedVisit) {
-            flight?.requestReturn(viewModel.viewedCapture()?.id)
+            capturePhotoReturn()
         } else {
-            flight?.cancel()
+            sceneHost?.cancelPhoto()
         }
         if (connectionInProgress()) {
             cancelAttemptAndLeave()
@@ -1016,10 +1017,8 @@ fun WifiRemoteScreen(viewModel: WifiRemoteViewModel, onConnect: (String) -> Unit
                 WifiPhotoViewer(
                     state, viewModel, onDownloadPhotos, downloadFormat,
                     onDetailsVisibleChanged = onViewerDetailsVisibleChanged,
-                    flight = flight,
                     onClose = {
-                        if (controller.ownsVisit(viewModel.visit)) flight?.requestReturn(viewModel.viewedCapture()?.id)
-                        else flight?.cancel()
+                        capturePhotoReturn()
                         viewModel.closePhoto()
                     },
                 )
@@ -1040,7 +1039,6 @@ fun WifiRemoteScreen(viewModel: WifiRemoteViewModel, onConnect: (String) -> Unit
                                 WifiPhotoBrowser(
                                     state, viewModel, onDownloadPhotos, downloadFormat, gridOptions,
                                     onGridOptionsChange = onGridOptionsChange,
-                                    flight = flight,
                                     hapticsEnabled = hapticsEnabled,
                                 )
                             }
@@ -1066,8 +1064,6 @@ fun WifiRemoteScreen(viewModel: WifiRemoteViewModel, onConnect: (String) -> Unit
         // The page's message host. It is not part of any branch above, and it waits while a modal
         // overlay (dialog, bottom sheet) has the page; the message appears once that overlay closes.
         if (LocalGlassOverlayHost.current?.hasOverlay != true) GlassSnackbarHost(messages)
-        if (shownFrame == null && noticeAcknowledged && flight != null) PhotoFlightOverlay(flight)
-        else if (flight != null) SideEffect { flight.cancel() }
     }
 }
 

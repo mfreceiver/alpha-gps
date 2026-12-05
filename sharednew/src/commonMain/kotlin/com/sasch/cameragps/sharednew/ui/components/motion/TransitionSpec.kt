@@ -17,6 +17,8 @@ sealed interface SceneKey {
     /** Title shared with the troubleshooting page. */
     data object HelpTroubleshooting : SceneKey
 
+    data class Photo(val captureId: String) : SceneKey
+
     /** Shell shared by a camera tool entry point and its connection card. */
     data class ToolShell(val cameraKey: String, val tool: ToolKind) : SceneKey
 }
@@ -95,4 +97,6 @@ data class SceneFallbackEvent(
 )
 
 /** Shared element rendered by the scene layer. */
-enum class SceneKind { Title, Shell }
+enum class SceneKind { Title, Shell, Photo }
+
+enum class ScenePhotoRole { Grid, Viewer }

@@ -1,8 +1,12 @@
 package com.sasch.cameragps.sharednew.ui.remote
 
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -19,8 +23,8 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.semantics.SemanticsActions
-import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.doubleClick
@@ -38,6 +42,17 @@ import com.sasch.cameragps.sharednew.remote.wifi.WifiRemoteConnection
 import com.sasch.cameragps.sharednew.remote.wifi.WifiRemoteController
 import com.sasch.cameragps.sharednew.remote.wifi.WifiRemotePhase
 import com.sasch.cameragps.sharednew.remote.wifi.groupCameraPhotos
+import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleDialog
+import com.sasch.cameragps.sharednew.ui.components.glass.GlassBackground
+import com.sasch.cameragps.sharednew.ui.components.motion.CaptureResult
+import com.sasch.cameragps.sharednew.ui.components.motion.FallbackMotion
+import com.sasch.cameragps.sharednew.ui.components.motion.SceneKey
+import com.sasch.cameragps.sharednew.ui.components.motion.ScenePhotoRole
+import com.sasch.cameragps.sharednew.ui.components.motion.sceneFallbackMotion
+import com.sasch.cameragps.sharednew.ui.components.motion.scenePhotoEndpoint
+import com.sasch.cameragps.sharednew.ui.components.motion.LocalSceneTransitionHost
+import com.sasch.cameragps.sharednew.ui.components.motion.SceneDrawing
+import com.sasch.cameragps.sharednew.ui.components.motion.SceneTransitionHost
 import com.sasch.cameragps.sharednew.ui.components.motion.PhotoFlightRect
 import com.sasch.cameragps.sharednew.ui.components.motion.ProvideAlphaMotion
 import com.sasch.cameragps.sharednew.ui.components.motion.fittedImageRect
@@ -80,7 +95,12 @@ class PhotoFlightComposeTest {
     private val first get() = captures[0]
     private val second get() = captures[1]
     private val day get() = controller.sessions.value["CAMERA"]?.wifiRemote?.photoBrowser
-    private val flight get() = compose.onNodeWithTag("photo_flight", useUnmergedTree = true)
+    private lateinit var sceneHost: SceneTransitionHost
+
+    private fun flightRect(): Rect = compose.runOnIdle {
+        val active = checkNotNull(sceneHost.active.value)
+        (active.drawing as SceneDrawing.Photo).rectAt(active.progress.value)
+    }
     private val close get() = compose.onNodeWithContentDescription("Back to camera photos")
     private val grid get() = compose.onNode(hasScrollToIndexAction())
     private var visible by mutableStateOf(true)
@@ -101,24 +121,22 @@ class PhotoFlightComposeTest {
         val target = imageBounds(tile(first.name))
         val targetPixel = Offset(target.center.x, target.top + target.height / 4)
         assertFalse("The viewer image is hidden while the opening thumbnail flies", pixel(targetPixel) == Color.Red)
-        frames(1)
-        flight.assertExists()
-        assertRect(source, bounds(flight))
+        assertRect(source, flightRect())
         advance(MotionTokens.LongMs / 2)
-        val middle = bounds(flight)
+        val middle = flightRect()
         advance(MotionTokens.LongMs / 2)
-        flight.assertDoesNotExist()
+        assertNull(compose.runOnIdle { sceneHost.active.value })
         assertRect(target, imageBounds(tile(first.name)))
         assertBetween(source, middle, target)
         assertEquals(color(first.preview.handle), pixel(targetPixel))
         back()
         grid.assertExists()
-        assertRect(target, bounds(flight))
+        assertRect(target, compose.runOnIdle { checkNotNull(sceneHost.active.value).from })
         assertFalse("The destination tile is hidden until landing", pixel(source.center) == Color.Red)
         // The animation's first tick establishes t=0. Allow the recomposition that removes it.
         frames(1)
         advance(MotionTokens.MediumMs)
-        flight.assertDoesNotExist()
+        assertNull(compose.runOnIdle { sceneHost.active.value })
         assertEquals(color(first.preview.handle), pixel(source.center))
     }
 
@@ -134,11 +152,11 @@ class PhotoFlightComposeTest {
         val secondPreview = imageBounds(tile(second.name))
         back()
         grid.assertExists()
-        assertRect(secondPreview, bounds(flight))
+        assertRect(secondPreview, compose.runOnIdle { checkNotNull(sceneHost.active.value).from })
         advance(MotionTokens.MediumMs / 2)
-        assertBetween(secondPreview, bounds(flight), secondTile)
+        assertBetween(secondPreview, flightRect(), secondTile)
         advance(MotionTokens.MediumMs / 2)
-        flight.assertDoesNotExist()
+        assertNull(compose.runOnIdle { sceneHost.active.value })
         assertEquals(color(second.preview.handle), pixel(secondTile.center))
 
         val offscreen = captures.last()
@@ -149,7 +167,7 @@ class PhotoFlightComposeTest {
         close.assertExists()
         back()
         grid.assertExists()
-        flight.assertDoesNotExist()
+        assertNull(compose.runOnIdle { sceneHost.active.value })
         tile(offscreen.name).assertDoesNotExist()
     }
 
@@ -158,45 +176,48 @@ class PhotoFlightComposeTest {
         show(scale = 0f)
         clickFirst()
         close.assertExists()
-        flight.assertDoesNotExist()
+        assertNull(compose.runOnIdle { sceneHost.active.value })
         val target = imageBounds(tile(first.name))
         assertEquals(color(first.preview.handle), pixel(Offset(target.center.x, target.top + target.height / 4)))
         back()
         grid.assertExists()
-        flight.assertDoesNotExist()
+        assertNull(compose.runOnIdle { sceneHost.active.value })
         assertEquals(color(first.preview.handle), pixel(imageBounds(tile(first.name)).center))
     }
 
     @Test
-    fun systemBackDuringAnOpeningCancelsItAndClosesThePreviewOnce() {
+    fun systemBackDuringAnOpeningReversesItAndClosesThePreviewOnce() {
         show()
         clickFirst()
-        flight.assertExists()
+        assertTrue(compose.runOnIdle { sceneHost.active.value != null })
+        advance(MotionTokens.LongMs / 3)
+        val interrupted = flightRect()
         commit { compose.activity.onBackPressedDispatcher.onBackPressed() }
         close.assertDoesNotExist()
         grid.assertExists()
-        flight.assertDoesNotExist()
+        val reverse = compose.runOnIdle { checkNotNull(sceneHost.active.value) }
+        assertTrue(reverse.returning)
+        assertRect(interrupted, reverse.from)
+        assertEquals(color(first.preview.handle), pixel(flightRect().center))
         assertNull(viewModel.viewedPhotoIndex)
         assertEquals("2026-01-01", day?.dateKey)
         advance(MotionTokens.LongMs)
-        flight.assertDoesNotExist()
+        assertNull(compose.runOnIdle { sceneHost.active.value })
     }
 
     @Test
     fun flightIsDecorativeAndDoesNotSwallowThePhotoDoubleTap() {
         show()
         clickFirst()
-        val config = flight.fetchSemanticsNode().config
-        assertFalse(config.contains(SemanticsActions.OnClick))
-        assertFalse(config.contains(SemanticsProperties.Focused))
+        compose.onNodeWithTag("photo_flight", useUnmergedTree = true).assertDoesNotExist()
         advance(MotionTokens.LongMs / 2)
         val photo = tile(first.name)
-        val point = bounds(flight).center
+        val point = flightRect().center
         assertTrue(bounds(photo).contains(point))
         val localPoint = point - bounds(photo).topLeft
         photo.performTouchInput { doubleClick(localPoint) }
         advance(MotionTokens.MediumMs / 2)
-        flight.assertDoesNotExist()
+        assertNull(compose.runOnIdle { sceneHost.active.value })
         val actions = photo.fetchSemanticsNode().config[SemanticsActions.CustomActions]
         assertTrue(actions.any { it.label == "Reset zoom" })
     }
@@ -205,19 +226,178 @@ class PhotoFlightComposeTest {
     fun removingMotionOrLosingVisibilityReleasesAnInFlightImage() {
         show()
         clickFirst()
-        flight.assertExists()
+        assertTrue(compose.runOnIdle { sceneHost.active.value != null })
         commit { durationScale.scaleFactor = 0f }
-        flight.assertDoesNotExist()
+        assertNull(compose.runOnIdle { sceneHost.active.value })
         close.assertExists()
         back()
         commit { durationScale.scaleFactor = 1f }
         clickFirst()
-        flight.assertExists()
+        assertTrue(compose.runOnIdle { sceneHost.active.value != null })
         commit { visible = false }
-        flight.assertDoesNotExist()
+        assertNull(compose.runOnIdle { sceneHost.active.value })
         close.assertExists()
         commit { visible = true }
-        flight.assertDoesNotExist()
+        assertNull(compose.runOnIdle { sceneHost.active.value })
+    }
+
+    @Test
+    fun delayedPhotoHoldsTheViewerBodyAndAspectMismatchFadesFromTheHeldFrame() {
+        val scene = showEndpoints()
+        open(scene)
+        advance(64)
+        assertTrue(compose.runOnIdle { sceneHost.pending.value != null })
+        val chrome = Offset(270f, 310f)
+        val photo = Offset(200f, 240f)
+        val hiddenChrome = pixel(chrome)
+        val hiddenPhoto = pixel(photo)
+        assertFalse(hiddenChrome == Color.Magenta)
+        commit { scene.target = bitmap(Color.Green, width = 20) }
+        val fallback = compose.runOnIdle { checkNotNull(sceneHost.fallback.value) }
+        assertEquals(FallbackMotion.Fade, fallback.motion)
+        assertTrue(fallback.reason.contains("aspect ratio"))
+        assertNull(compose.runOnIdle { sceneHost.active.value })
+        assertFalse(pixel(chrome) == Color.Magenta)
+        assertFalse(pixel(photo) == Color.Green)
+        advance(MotionTokens.MediumMs / 2)
+        val fading = pixel(chrome)
+        assertFalse(fading == hiddenChrome)
+        assertFalse(fading == Color.Magenta)
+        advance(MotionTokens.MediumMs)
+        assertEquals(Color.Magenta, pixel(chrome))
+        assertEquals(Color.Green, pixel(photo))
+        assertFalse(hiddenPhoto == pixel(photo))
+    }
+
+    @Test
+    fun activePhotoRedirectsAfterLayoutAndAfterTheTargetIsRecreated() {
+        val scene = showEndpoints()
+        commit { scene.target = bitmap(Color.Green) }
+        open(scene)
+        advance(48)
+        val flight = compose.runOnIdle { checkNotNull(sceneHost.active.value) }
+        val previous = flightRect()
+        commit {
+            scene.width = 320
+            scene.targetX = 115
+        }
+        assertTrue(compose.runOnIdle { sceneHost.active.value === flight })
+        assertEquals(115f, flight.to.left, 1f)
+        assertBetween(previous, flightRect(), flight.to)
+
+        commit { scene.target = null }
+        val held = flightRect()
+        advance(80)
+        assertRect(held, flightRect())
+        commit {
+            scene.targetX = 165
+            scene.target = bitmap(Color.Green)
+        }
+        assertTrue(compose.runOnIdle { sceneHost.active.value === flight })
+        assertEquals(165f, flight.to.left, 1f)
+        assertEquals(Color.Red, pixel(flightRect().center))
+        advance(MotionTokens.LongMs)
+        assertNull(compose.runOnIdle { sceneHost.active.value })
+        assertEquals(Color.Green, pixel(flight.to.center))
+    }
+
+    @Test
+    fun missingActiveTargetTimesOutIntoFade() {
+        val scene = showEndpoints()
+        commit { scene.target = bitmap(Color.Green) }
+        open(scene)
+        advance(48)
+        commit { scene.target = null }
+        advance(120)
+        assertTrue(compose.runOnIdle { sceneHost.active.value != null })
+        advance(96)
+        val fallback = compose.runOnIdle { checkNotNull(sceneHost.fallback.value) }
+        assertEquals(FallbackMotion.Fade, fallback.motion)
+        assertTrue(fallback.reason.contains("did not return"))
+        assertNull(compose.runOnIdle { sceneHost.active.value })
+    }
+
+    @Test
+    fun returnUsesRegularAndModalOverlayRetiresTheProxy() {
+        val scene = showEndpoints()
+        commit { scene.target = bitmap(Color.Green) }
+        open(scene)
+        advance(MotionTokens.LongMs)
+        commit {
+            assertTrue(sceneHost.capturePhoto(scene.key, returning = true) is CaptureResult.Captured)
+            scene.viewer = false
+        }
+        val returning = compose.runOnIdle { checkNotNull(sceneHost.active.value) }
+        // From this tick on, time advances in complete frames on the same host timeline.
+        val start = compose.runOnIdle { returning.progress.value }
+        assertTrue(start == 0f || start == MotionTokens.Regular.transform(16f / MotionTokens.MediumMs))
+        val offset = if (start == 0f) 0 else 16
+        frames(6)
+        val expected = MotionTokens.Regular.transform((96f + offset) / MotionTokens.MediumMs)
+        assertEquals(expected, compose.runOnIdle { returning.progress.value }, 0.005f)
+        assertTrue(pixel(Offset(60f, 70f)) != Color.Red)
+        commit { scene.modal = true }
+        assertNull(compose.runOnIdle { sceneHost.active.value })
+        assertNull(compose.runOnIdle { sceneHost.fallback.value })
+    }
+
+    @Test
+    fun disabledGridEndpointCannotCaptureEvenWithAVisibleImage() {
+        val scene = showEndpoints()
+        assertEquals(Color.Red, pixel(Offset(60f, 70f)))
+        // This is the same source gate a visible tile uses while the grid is scrolling.
+        commit { scene.gridEnabled = false }
+        assertTrue(compose.runOnIdle { sceneHost.capturePhoto(scene.key) is CaptureResult.NotCaptured })
+        assertNull(compose.runOnIdle { sceneHost.pending.value })
+    }
+
+    private class Endpoints {
+        val key = SceneKey.Photo("test-photo")
+        var viewer by mutableStateOf(false)
+        var target by mutableStateOf<ImageBitmap?>(null)
+        var gridEnabled by mutableStateOf(true)
+        var width by mutableStateOf(360)
+        var targetX by mutableStateOf(150)
+        var modal by mutableStateOf(false)
+    }
+
+    private fun showEndpoints(): Endpoints {
+        val scene = Endpoints()
+        val source = bitmap(Color.Red)
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            ProvideAlphaMotion(visible = true, platformScale = 1f) {
+                CameraGpsTheme {
+                    GlassBackground(Modifier.width(scene.width.dp).testTag("flight_root"), contentIsBackdropSource = false) {
+                        sceneHost = checkNotNull(LocalSceneTransitionHost.current)
+                        if (scene.viewer) {
+                            Box(Modifier.fillMaxSize().sceneFallbackMotion(scene.key, returning = false)) {
+                                Box(Modifier.offset(260.dp, 300.dp).size(20.dp).background(Color.Magenta))
+                                scene.target?.let { image ->
+                                    FittedThumbnail(image, Modifier.offset(scene.targetX.dp, 190.dp).size(100.dp)
+                                        .scenePhotoEndpoint(scene.key, image, source, ScenePhotoRole.Viewer))
+                                }
+                            }
+                        } else {
+                            FittedThumbnail(source, Modifier.offset(20.dp, 30.dp).size(80.dp)
+                                .sceneFallbackMotion(scene.key, returning = true)
+                                .scenePhotoEndpoint(scene.key, source, source, ScenePhotoRole.Grid) { scene.gridEnabled })
+                        }
+                        if (scene.modal) CapsuleDialog(
+                            onDismissRequest = {}, title = "Modal", message = null,
+                            confirm = null, dismiss = null,
+                        )
+                    }
+                }
+            }
+        }
+        frames(2)
+        return scene
+    }
+
+    private fun open(scene: Endpoints) = commit {
+        assertTrue(sceneHost.capturePhoto(scene.key) is CaptureResult.Captured)
+        scene.viewer = true
     }
 
     private fun show(scale: Float = 1f) {
@@ -244,7 +424,10 @@ class PhotoFlightComposeTest {
             ProvideAlphaMotion(visible = visible, platformScale = scale) {
                 CameraGpsTheme {
                     Box(Modifier.fillMaxSize().testTag("flight_root")) {
-                        WifiRemoteScreen(viewModel, {}, {}, {}, { true }, {})
+                        GlassBackground {
+                            sceneHost = checkNotNull(LocalSceneTransitionHost.current)
+                            WifiRemoteScreen(viewModel, {}, {}, {}, { true }, {})
+                        }
                     }
                 }
             }
@@ -327,8 +510,8 @@ class PhotoFlightComposeTest {
 
     private fun color(handle: Long) = if (handle % 2 == 0L) Color.Green else Color.Red
 
-    private fun bitmap(color: Color) = ImageBitmap(40, 20).also { bitmap ->
-        Canvas(bitmap).drawRect(0f, 0f, 40f, 20f, Paint().also { it.color = color })
+    private fun bitmap(color: Color, width: Int = 40) = ImageBitmap(width, 20).also { bitmap ->
+        Canvas(bitmap).drawRect(0f, 0f, width.toFloat(), 20f, Paint().also { it.color = color })
     }
 }
 

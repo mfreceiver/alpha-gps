@@ -45,7 +45,6 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -149,9 +148,11 @@ import com.sasch.cameragps.sharednew.ui.components.glass.rememberGlassSnackbarHo
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassSnackbarHost
 import com.sasch.cameragps.sharednew.ui.components.glass.InfoTag
 import com.sasch.cameragps.sharednew.ui.components.glass.InfoTagStyle
-import com.sasch.cameragps.sharednew.ui.components.motion.PhotoFlightAnchor
-import com.sasch.cameragps.sharednew.ui.components.motion.PhotoFlightState
-import com.sasch.cameragps.sharednew.ui.components.motion.photoFlightRect
+import com.sasch.cameragps.sharednew.ui.components.motion.LocalSceneTransitionHost
+import com.sasch.cameragps.sharednew.ui.components.motion.SceneKey
+import com.sasch.cameragps.sharednew.ui.components.motion.ScenePhotoRole
+import com.sasch.cameragps.sharednew.ui.components.motion.sceneFallbackMotion
+import com.sasch.cameragps.sharednew.ui.components.motion.scenePhotoEndpoint
 import com.sasch.cameragps.sharednew.ui.components.motion.MotionEnter
 import com.sasch.cameragps.sharednew.ui.components.motion.motionReplacement
 import com.sasch.cameragps.sharednew.ui.components.motion.rememberCompositionSettled
@@ -178,7 +179,6 @@ internal fun WifiPhotoBrowser(
     downloadFormat: WifiDownloadFormatSetting = WifiDownloadFormatSetting.Default,
     gridOptions: WifiGridOptions = WifiGridOptions(),
     onGridOptionsChange: (WifiGridOptions) -> Unit,
-    flight: PhotoFlightState? = null,
     /**
      * The user's "touch feedback" switch. It only gates the long-press pulse of a range selection:
      * selecting, dragging and the automatic scroll work either way.
@@ -221,13 +221,6 @@ internal fun WifiPhotoBrowser(
     val selecting = selectedIds.isNotEmpty()
     val gridSize = gridOptions.gridSize
     val gridState = rememberLazyGridState()
-    if (flight != null) {
-        LaunchedEffect(flight, gridState) {
-            snapshotFlow { gridState.isScrollInProgress }.collect { scrolling ->
-                if (scrolling) flight.cancel()
-            }
-        }
-    }
     val dateGridState = key(identifier, browser.browserGeneration) { rememberLazyGridState() }
     // A different day (or the legacy flat list) starts at the top; returning from the viewer keeps
     // the scroll position because the day key does not change.
@@ -489,7 +482,6 @@ internal fun WifiPhotoBrowser(
                                                 saved = browser.savedDownloads,
                                                 shape = tileShape,
                                                 viewModel = viewModel,
-                                                flight = flight,
                                             )
                                         }
                                     }
@@ -685,14 +677,11 @@ private fun PhotoGridTile(
     saved: Set<WifiPhotoDownload>,
     shape: RoundedCornerShape,
     viewModel: WifiRemoteViewModel,
-    flight: PhotoFlightState?,
 ) {
-    val position = remember(capture.id, image, flight) { TileFlightPosition() }
+    val sceneHost = LocalSceneTransitionHost.current
+    val sceneKey = SceneKey.Photo(capture.id)
     fun requestOpen() {
-        val source = position.anchor?.takeIf {
-            !gridState.isScrollInProgress && gridState.layoutInfo.visibleItemsInfo.any { item -> item.key == capture.id }
-        }
-        flight?.requestOpen(source)
+        sceneHost?.capturePhoto(sceneKey)
     }
     // The long-press label says what the gesture will do to this anchor tile.
     val toggleLabel = stringResource(
@@ -701,7 +690,7 @@ private fun PhotoGridTile(
     )
     val inset = TILE_CORNER_INSET_DP.dp
     Box(
-        Modifier.fillMaxWidth().aspectRatio(1f).clip(shape)
+        Modifier.fillMaxWidth().aspectRatio(1f).sceneFallbackMotion(sceneKey, returning = true).clip(shape)
             .background(AlphaTheme.colors.thumbnailFrame)
     ) {
         // The clickable layer is a sibling of the preview button below, so the magnifier is its own
@@ -728,7 +717,7 @@ private fun PhotoGridTile(
                 }
             },
         ) {
-            PhotoTile(capture.id, image, spinner, fadeOnArrival, gridState, flight, position)
+            PhotoTile(capture.id, image, spinner, fadeOnArrival, gridState)
             if (isSelected) {
                 Box(
                     Modifier.fillMaxSize()
@@ -868,10 +857,6 @@ private class RangeDragState {
 /** Touch target of the checkbox / preview overlays on a grid tile. */
 private val TileActionSize = TILE_ACTION_DP.dp
 
-private class TileFlightPosition {
-    var anchor: PhotoFlightAnchor? = null
-}
-
 /** Keys seen before the latest thumbnail delivery; see [WifiPhotoBrowser]. */
 private class ThumbnailArrival {
     var keys: Set<Long> = emptySet()
@@ -892,8 +877,6 @@ private fun PhotoTile(
     loading: Boolean,
     fadeOnArrival: Boolean,
     gridState: LazyGridState,
-    flight: PhotoFlightState?,
-    position: TileFlightPosition,
 ) {
     // Plain holder: only the remember below reads it, so the first arrival adds no recomposition.
     val arrival = remember { TileArrival(image != null) }
@@ -906,17 +889,13 @@ private fun PhotoTile(
     val fade = rememberReplacementProgress(hasImage, enabled = firstVisibleArrival && !gridState.isScrollInProgress)
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         if (image != null) {
-            val geometry = if (flight == null) Modifier else Modifier.onGloballyPositioned { coordinates ->
-                position.anchor = coordinates.photoFlightRect(image)?.let { PhotoFlightAnchor(id, it, image) }
-                if (!gridState.isScrollInProgress && gridState.layoutInfo.visibleItemsInfo.any { it.key == id }) {
-                    position.anchor?.let { flight.target(it, returning = true) }
-                }
-            }
             FittedThumbnail(
                 image,
-                Modifier.fillMaxSize().then(geometry).graphicsLayer {
-                    alpha = if (flight?.hidesGrid(id) == true) 0f else fade?.value ?: 1f
-                },
+                Modifier.fillMaxSize()
+                    .scenePhotoEndpoint(SceneKey.Photo(id), image, image, ScenePhotoRole.Grid) {
+                        !gridState.isScrollInProgress && gridState.layoutInfo.visibleItemsInfo.any { it.key == id }
+                    }
+                    .graphicsLayer { alpha = fade?.value ?: 1f },
             )
         } else if (loading) {
             GlassProgressCircle(onPhoto = true)

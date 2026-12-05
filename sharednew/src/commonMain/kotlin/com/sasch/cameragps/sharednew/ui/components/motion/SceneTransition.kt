@@ -33,6 +33,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.lerp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -106,16 +107,19 @@ class SceneActive internal constructor(
     val generation: Long,
     val returning: Boolean,
     val from: Rect,
-    val to: Rect,
+    to: Rect,
     val fromScale: Float,
     val toScale: Float,
     internal val source: SceneEndpoint,
-    internal val target: SceneEndpoint,
+    target: SceneEndpoint,
     internal val drawing: SceneDrawing,
     internal val fallback: FallbackMotion,
     internal val pendingWindowMs: Long,
     internal val waitedMs: Long,
 ) {
+    internal var target = target
+    private val initialTarget = to
+    val to: Rect get() = (drawing as? SceneDrawing.Photo)?.destination ?: initialTarget
     internal val fraction = mutableFloatStateOf(0f)
     val progress: State<Float> get() = fraction
     internal var shellContent: SceneShellContent? = null
@@ -163,8 +167,21 @@ class SceneTransitionHost internal constructor(
         pendingWindowMs: Long = DefaultPendingWindowMs,
     ): CaptureResult = capture(SceneKind.Shell, key, returning, fallback, pendingWindowMs)
 
+    /** Captures a grid thumbnail or a settled viewer photo before changing pages. */
+    fun capturePhoto(
+        key: SceneKey.Photo,
+        returning: Boolean = false,
+        fallback: FallbackMotion = FallbackMotion.Fade,
+        pendingWindowMs: Long = DefaultPendingWindowMs,
+    ): CaptureResult = capture(SceneKind.Photo, key, returning, fallback, pendingWindowMs)
+
     /** Retires matching scene work. A null key retires the entire slot. */
     fun cancel(key: Any? = null) = cancelScene("explicit cancellation", key = key)
+
+    internal fun cancelPhoto() {
+        val key = sceneKey
+        if (key is SceneKey.Photo) cancel(key)
+    }
 
     /**
      * Ends the waiting or flying [kind]/[key] scene the way a failed handoff ends: the destination
@@ -252,8 +269,15 @@ class SceneTransitionHost internal constructor(
         fallback: FallbackMotion = FallbackMotion.Fade,
         pendingWindowMs: Long = DefaultPendingWindowMs,
     ): CaptureResult {
+        val opening = drawableScene()?.takeIf {
+            kind == SceneKind.Photo && it.kind == kind && it.key == key && returning &&
+                !it.returning && it.target.photoEnabled()
+        }
+        val reverseAnchor = (opening?.drawing as? SceneDrawing.Photo)?.let {
+            SceneAnchor.Photo(it.rectAt(opening.progress.value), it.bitmap, it.bitmap)
+        }
         val interruption = when {
-            activeState.value != null -> "interrupted by active flight"
+            activeState.value != null && reverseAnchor == null -> "interrupted by active flight"
             pendingState.value?.let { it.returning != returning } == true -> "interrupted by opposite pending direction"
             else -> null
         }
@@ -265,18 +289,21 @@ class SceneTransitionHost internal constructor(
         }
         if (interruption != null) return fail(CaptureFailure.Interrupted, interruption)
         policyBlockedReason()?.let { return fail(CaptureFailure.DisabledByPolicy, it) }
-        if (overlays.any { it.blocksScene }) return fail(CaptureFailure.BlockedByOverlay, "overlay blocks scene")
+        if (overlays.any { it.blocksScene(kind) }) return fail(CaptureFailure.BlockedByOverlay, "overlay blocks scene")
 
-        val matching = endpoints.filter { it.kind == kind && it.key == key }
+        val matching = endpoints.filter {
+            it.kind == kind && it.key == key &&
+                (kind != SceneKind.Photo || it.photoRole == photoSourceRole(returning) && it.photoEnabled())
+        }
         val visible = matching.filter { isInside(it.anchor) }
-        val source = visible.singleOrNull() ?: return when {
+        val source = opening?.target ?: visible.singleOrNull() ?: return when {
             matching.isEmpty() -> fail(CaptureFailure.NoSource, "source endpoint unregistered")
             matching.none { it.anchor != null } -> fail(CaptureFailure.OutOfBounds, "source anchor missing")
             visible.isEmpty() -> fail(CaptureFailure.OutOfBounds, "source anchor outside safe bounds")
             else -> fail(CaptureFailure.Interrupted, "multiple source endpoints inside safe bounds")
         }
         val request = ScenePending(
-            kind, key, attempt, returning, source, checkNotNull(source.anchor),
+            kind, key, attempt, returning, source, reverseAnchor ?: checkNotNull(source.anchor),
             fallback, pendingWindowMs.coerceAtLeast(0L),
         )
         pendingState.value = request
@@ -287,8 +314,13 @@ class SceneTransitionHost internal constructor(
                 withFrameNanos {
                     if (request.firstFrameNanos == null) request.firstFrameNanos = it
                     request.frameNanos = it
+                    if (request.kind == SceneKind.Photo) {
+                        findPhotoTarget(request.key, request.returning)?.let { endpoint ->
+                            tryStart(request, endpoint, endpoint.anchor)
+                        }
+                    }
                 }
-            } while (request.waitedMs < request.pendingWindowMs)
+            } while (pendingState.value === request && request.waitedMs < request.pendingWindowMs)
             if (pendingState.value === request) {
                 publishFallback(request, "target timed out after ${request.pendingWindowMs} ms")
             }
@@ -327,11 +359,11 @@ class SceneTransitionHost internal constructor(
     }
 
     internal fun blockedReason(): String? =
-        policyBlockedReason() ?: if (overlays.any { it.blocksScene }) "overlay blocks scene" else null
+        policyBlockedReason() ?: if (overlays.any { it.blocksScene(sceneKind) }) "overlay blocks scene" else null
 
     internal fun addOverlay(overlay: SceneOverlay) {
         overlays.add(overlay)
-        if (overlay.blocksScene) cancelScene("overlay blocks scene")
+        if (overlay.blocksScene(sceneKind)) cancelScene("overlay blocks scene")
     }
 
     internal fun removeOverlay(overlay: SceneOverlay) {
@@ -345,13 +377,23 @@ class SceneTransitionHost internal constructor(
     internal fun setInsets(insets: IntRect) {
         if (this.insets == insets) return
         this.insets = insets
-        cancelScene("safe drawing insets changed")
+        cancelNonPhotoScene("safe drawing insets changed")
     }
 
     private fun updateViewport(next: SceneViewport) {
         if (viewport == next) return
-        if (viewport != null) cancelScene("viewport changed")
+        if (viewport != null) cancelNonPhotoScene("viewport changed")
         viewport = next
+    }
+
+    private val sceneKind: SceneKind?
+        get() = pendingState.value?.kind ?: activeState.value?.kind ?: fallbackState.value?.kind
+
+    private val sceneKey: Any?
+        get() = pendingState.value?.key ?: activeState.value?.key ?: fallbackState.value?.key
+
+    internal fun cancelNonPhotoScene(reason: String) {
+        if (sceneKind != SceneKind.Photo) cancelScene(reason)
     }
 
     internal fun register(endpoint: SceneEndpoint) {
@@ -365,6 +407,7 @@ class SceneTransitionHost internal constructor(
         endpoint.presented = false
         val scene = activeState.value
         when {
+            scene?.kind == SceneKind.Photo -> Unit
             scene?.target === endpoint -> cancelScene("target endpoint unregistered")
             scene?.source === endpoint -> cancelScene("source endpoint unregistered")
         }
@@ -378,18 +421,28 @@ class SceneTransitionHost internal constructor(
         if (endpoint !in endpoints) return
 
         val scene = activeState.value
-        if (scene != null && (scene.target === endpoint || scene.source === endpoint) && before != anchor) {
+        if (scene != null && scene.kind != SceneKind.Photo && (scene.target === endpoint || scene.source === endpoint) && before != anchor) {
             val role = if (scene.source === endpoint) "source" else "target"
             cancelScene("$role anchor changed", phase = "flight")
             return
         }
         val request = pendingState.value ?: return
-        if (request.source === endpoint) {
+        if (request.kind == SceneKind.Photo) {
+            if (!endpoint.isPhotoTarget(request.key, request.returning) ||
+                !endpoint.photoEnabled() || !isInside(anchor)
+            ) return
+        } else if (request.source === endpoint) {
             if (request.anchor != anchor) cancelScene("source anchor changed", phase = "pending")
             return
         }
         if (request.kind != endpoint.kind || request.key != endpoint.key) return
+        tryStart(request, endpoint, anchor)
+    }
 
+    private fun findPhotoTarget(key: Any, returning: Boolean): SceneEndpoint? =
+        endpoints.firstOrNull { it.isPhotoTarget(key, returning) && it.photoEnabled() && isInside(it.anchor) }
+
+    private fun tryStart(request: ScenePending, endpoint: SceneEndpoint, anchor: SceneAnchor?) {
         val safe = safeBounds()
         if (safe == null) {
             if (!request.loggedMissingSafeBounds) {
@@ -404,10 +457,10 @@ class SceneTransitionHost internal constructor(
         }
         val mismatch = when {
             anchor == null -> "target anchor missing"
-            endpoint.presented -> "target already presented"
+            endpoint.presented && request.kind != SceneKind.Photo -> "target already presented"
             else -> when {
                 !isInside(anchor) -> "target anchor outside safe bounds"
-                !isInside(request.anchor) -> "source anchor outside safe bounds"
+                request.kind != SceneKind.Photo && !isInside(request.anchor) -> "source anchor outside safe bounds"
                 else -> null
             }
         }
@@ -417,7 +470,8 @@ class SceneTransitionHost internal constructor(
         }
         val drawing = sceneDrawing(request.anchor, checkNotNull(anchor), safe.height)
         if (drawing == null) {
-            publishFallback(request, "source and target cannot be drawn together")
+            publishFallback(request, if (request.kind == SceneKind.Photo) "photo aspect ratio mismatch"
+            else "source and target cannot be drawn together")
             return
         }
         start(request, endpoint, anchor, drawing)
@@ -441,6 +495,8 @@ class SceneTransitionHost internal constructor(
         flightJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
             var lastFrame = request.frameNanos
             var elapsed = 0.0
+            var missingTargetNanos = 0L
+            var waitingForPhoto = false
             while (activeState.value === scene) {
                 // Start at the layout handoff's vsync. Read scale on each tick so changing it to
                 // zero can retire the proxy without waiting for a recomposition or a tween to end.
@@ -453,6 +509,28 @@ class SceneTransitionHost internal constructor(
                     }
                     val previous = lastFrame ?: now
                     lastFrame = now
+                    if (drawing is SceneDrawing.Photo) {
+                        val targetEndpoint = findPhotoTarget(scene.key, scene.returning)
+                        val photo = targetEndpoint?.anchor as? SceneAnchor.Photo
+                        if (photo == null) {
+                            waitingForPhoto = true
+                            missingTargetNanos += now - previous
+                            if (missingTargetNanos / NanosPerMillisecond >= scene.pendingWindowMs) {
+                                fallback(scene.kind, scene.key, "photo target did not return within ${scene.pendingWindowMs} ms")
+                            }
+                            return@withFrameNanos
+                        }
+                        if (!drawing.bitmap.hasSamePhotoAspect(photo.image)) {
+                            fallback(scene.kind, scene.key, "photo aspect ratio mismatch")
+                            return@withFrameNanos
+                        }
+                        scene.target = targetEndpoint
+                        drawing.redirect(photo.rect, scene.progress.value)
+                        if (waitingForPhoto) {
+                            waitingForPhoto = false
+                            return@withFrameNanos
+                        }
+                    }
                     elapsed += (now - previous) / durationScale.toDouble()
                     val time = (elapsed / (pace.ms * NanosPerMillis)).toFloat().coerceIn(0f, 1f)
                     scene.fraction.floatValue = MotionTokens.Regular.transform(time)
@@ -468,11 +546,15 @@ class SceneTransitionHost internal constructor(
 
     internal fun holdsEndpoint(endpoint: SceneEndpoint): Boolean =
         pendingState.value?.let {
-            it.source !== endpoint && holdsDestination(endpoint.kind, endpoint.key, it.returning)
+            (if (it.kind == SceneKind.Photo) endpoint.isPhotoTarget(it.key, it.returning)
+            else it.source !== endpoint) && holdsDestination(endpoint.kind, endpoint.key, it.returning)
         } == true
 
-    internal fun hidesTitle(endpoint: SceneEndpoint): Boolean =
-        holdsEndpoint(endpoint) || drawableScene()?.let { it.source === endpoint || it.target === endpoint } == true
+    internal fun hidesEndpoint(endpoint: SceneEndpoint): Boolean =
+        holdsEndpoint(endpoint) || drawableScene()?.let {
+            it.source === endpoint || it.target === endpoint ||
+                (it.kind == SceneKind.Photo && endpoint.isPhotoTarget(it.key, it.returning))
+        } == true
 
     internal fun drawableScene(): SceneActive? = activeState.value?.takeIf { blockedReason() == null }
 
@@ -526,9 +608,10 @@ fun SceneTransitionHost.capture(spec: TransitionSpec): CaptureResult {
 private data class SceneViewport(val bounds: Rect, val rootSize: IntSize)
 
 internal class SceneOverlay(private val host: GlassOverlayHost, private val nested: Boolean) {
-    // Root notices draw above the proxy. A notice in a nested background is below this layer,
-    // so it takes precedence by retiring the proxy.
-    val blocksScene: Boolean get() = host.hasOverlay || (nested && host.entries.isNotEmpty())
+    // Photos only yield to modal overlays. Preserve title and shell precedence for notices
+    // in nested backgrounds until their overlay hosts move to the root.
+    fun blocksScene(kind: SceneKind?): Boolean =
+        host.hasOverlay || (kind != SceneKind.Photo && nested && host.entries.isNotEmpty())
 }
 
 val LocalSceneTransitionHost = compositionLocalOf<SceneTransitionHost?> { null }
@@ -544,12 +627,15 @@ internal fun rememberSceneTransitionHost(): SceneTransitionHost {
     val direction = LocalLayoutDirection.current
     val locale = LocaleList.current
     val animate = rememberUpdatedState(LocalMotionPolicy.current.animate)
-    val host = remember(scope, clock, window, size, density, direction, locale) {
+    val host = remember(scope, clock, window, density, direction, locale) {
         SceneTransitionHost(
             scope, clock,
             animate = { animate.value && window.isWindowFocused },
             scale = { durationScale?.scaleFactor ?: 1f },
         )
+    }
+    DisposableEffect(host, size) {
+        onDispose { host.cancelNonPhotoScene("window size changed") }
     }
     DisposableEffect(host) { onDispose { host.cancelScene("scene host disposed") } }
     LaunchedEffect(host) {
@@ -588,7 +674,17 @@ internal fun BoxScope.SceneTransitionLayer(host: SceneTransitionHost) {
     )
 }
 
-internal class SceneEndpoint(val key: Any, val kind: SceneKind) {
+private fun photoSourceRole(returning: Boolean) = if (returning) ScenePhotoRole.Viewer else ScenePhotoRole.Grid
+
+internal class SceneEndpoint(
+    val key: Any,
+    val kind: SceneKind,
+    val photoRole: ScenePhotoRole? = null,
+    val photoEnabled: () -> Boolean = { true },
+) {
+    fun isPhotoTarget(key: Any, returning: Boolean) =
+        kind == SceneKind.Photo && this.key == key && photoRole != photoSourceRole(returning)
+
     var attachment = 0
     var anchor: SceneAnchor? = null
     var presented = false
@@ -596,6 +692,12 @@ internal class SceneEndpoint(val key: Any, val kind: SceneKind) {
 
 internal sealed interface SceneAnchor {
     val rect: Rect
+
+    data class Photo(
+        override val rect: Rect,
+        val image: ImageBitmap,
+        val thumbnail: ImageBitmap?,
+    ) : SceneAnchor
 
     data class Title(
         override val rect: Rect,
@@ -674,11 +776,58 @@ fun Modifier.sceneTitleEndpoint(endpoint: SceneTitleEndpoint?): Modifier {
     return then(SceneRegistration(endpoint.host, endpoint.endpoint))
         .onGloballyPositioned(endpoint::place)
         .drawWithContent {
-            if (!endpoint.host.hidesTitle(endpoint.endpoint)) {
+            if (!endpoint.host.hidesEndpoint(endpoint.endpoint)) {
                 endpoint.endpoint.presented = true
                 drawContent()
             }
         }
+}
+
+/** Apply to the fitted image's container, so only its paint is suppressed during a handoff. */
+@Composable
+fun Modifier.scenePhotoEndpoint(
+    key: SceneKey.Photo,
+    image: ImageBitmap,
+    thumbnail: ImageBitmap?,
+    role: ScenePhotoRole,
+    enabled: Boolean = true,
+): Modifier = scenePhotoEndpoint(key, image, thumbnail, role) { enabled }
+
+@Composable
+internal fun Modifier.scenePhotoEndpoint(
+    key: SceneKey.Photo,
+    image: ImageBitmap,
+    thumbnail: ImageBitmap?,
+    role: ScenePhotoRole,
+    enabled: () -> Boolean,
+): Modifier {
+    val host = LocalSceneTransitionHost.current ?: return this
+    if (!LocalGlassNavigationTarget.current) return this
+    val currentEnabled = rememberUpdatedState(enabled)
+    val endpoint = remember(host, key, role) {
+        SceneEndpoint(key, SceneKind.Photo, role) { currentEnabled.value() }
+    }
+    val placement = remember(endpoint) { PhotoEndpointPlacement() }
+    fun update() {
+        if (placement.attachment != endpoint.attachment) return
+        val fit = placement.coordinates?.photoFlightRect(image)
+        host.update(endpoint, fit?.let {
+            SceneAnchor.Photo(Rect(it.topLeft, Size(it.width, it.height)), image, thumbnail)
+        })
+    }
+    SideEffect { update() }
+    return then(SceneRegistration(host, endpoint)).onGloballyPositioned {
+        placement.coordinates = it
+        placement.attachment = endpoint.attachment
+        update()
+    }.drawWithContent {
+        if (!host.hidesEndpoint(endpoint)) drawContent()
+    }
+}
+
+private class PhotoEndpointPlacement {
+    var attachment = -1
+    var coordinates: LayoutCoordinates? = null
 }
 
 /** Report the frame of a uniformly rounded shell. Gate its paint with [SceneTransitionHost.hidesShell]. */
@@ -770,18 +919,18 @@ private class SceneRegistrationNode(
     }
 }
 
-/** Call on non-shared title-scene content. The settled layout and all input exist from the first frame. */
+/** Call on non-shared scene content. The settled layout and all input exist from the first frame. */
 @Composable
-fun Modifier.sceneBodySettle(key: Any?, entering: Boolean): Modifier {
+fun Modifier.sceneBodySettle(key: Any?, entering: Boolean, kind: SceneKind = SceneKind.Title): Modifier {
     val host = LocalSceneTransitionHost.current ?: return this
     if (key == null) return this
     return graphicsLayer {
-        if (host.holdsDestination(SceneKind.Title, key, returning = !entering)) {
+        if (host.holdsDestination(kind, key, returning = !entering)) {
             alpha = 0f
             translationY = 0f
             return@graphicsLayer
         }
-        val p = host.titleProgress(key, entering)
+        val p = host.bodyProgress(kind, key, entering)
         val shift = if (entering) MotionTokens.PanelShift else -MotionTokens.AnchorShift
         translationY = shift.toPx() * (1f - p)
         alpha = if (entering) (p / BodyEnterFadeEnd).coerceAtMost(1f) else lerp(BodyReturnStartAlpha, 1f, p)
@@ -789,10 +938,9 @@ fun Modifier.sceneBodySettle(key: Any?, entering: Boolean): Modifier {
     }
 }
 
-private fun SceneTransitionHost.titleProgress(key: Any, entering: Boolean): Float {
-    if (holdsDestination(SceneKind.Title, key, returning = !entering)) return 0f
+private fun SceneTransitionHost.bodyProgress(kind: SceneKind, key: Any, entering: Boolean): Float {
     val scene = drawableScene() ?: return 1f
-    return if (scene.kind == SceneKind.Title && scene.key == key && scene.returning != entering) {
+    return if (scene.kind == kind && scene.key == key && scene.returning != entering) {
         scene.progress.value
     } else 1f
 }
@@ -802,6 +950,32 @@ internal sealed interface SceneDrawing {
     val toScale: Float get() = 1f
 
     fun draw(scope: DrawScope, progress: Float, origin: Offset, material: GlassToken, accent: Color)
+
+    class Photo(val bitmap: ImageBitmap, from: Rect, to: Rect) : SceneDrawing {
+        private data class Segment(val from: Rect, val to: Rect, val start: Float)
+
+        private var segment by mutableStateOf(Segment(from, to, 0f))
+        val destination: Rect get() = segment.to
+
+        fun rectAt(progress: Float): Rect {
+            val (from, to, start) = segment
+            return lerp(from, to, (progress - start) / (1f - start))
+        }
+
+        fun redirect(to: Rect, progress: Float) {
+            if (destination != to) segment = Segment(rectAt(progress), to, progress)
+        }
+
+        override fun draw(scope: DrawScope, progress: Float, origin: Offset, material: GlassToken, accent: Color) {
+            val rect = rectAt(progress).translate(-origin)
+            with(scope) {
+                withTransform({
+                    translate(rect.left, rect.top)
+                    scale(rect.width / bitmap.width, rect.height / bitmap.height, Offset.Zero)
+                }) { drawImage(bitmap) }
+            }
+        }
+    }
 
     class Title(from: SceneAnchor.Title, to: SceneAnchor.Title) : SceneDrawing {
         private val large = if (from.textSize > to.textSize) from else to
@@ -860,6 +1034,12 @@ private fun sceneDrawing(from: SceneAnchor, to: SceneAnchor, visibleHeight: Floa
         sizeRatio(from.rect.height, to.rect.height) <= ShellHeightLimit &&
         (from.rect.center - to.rect.center).getDistance() <= visibleHeight * ShellTravelLimit ->
         SceneDrawing.Shell(from, to)
+    from is SceneAnchor.Photo && to is SceneAnchor.Photo -> {
+        val bitmap = from.thumbnail ?: from.image
+        if (bitmap.hasSamePhotoAspect(from.image) && bitmap.hasSamePhotoAspect(to.image)) {
+            SceneDrawing.Photo(bitmap, from.rect, to.rect)
+        } else null
+    }
     else -> null
 }
 
