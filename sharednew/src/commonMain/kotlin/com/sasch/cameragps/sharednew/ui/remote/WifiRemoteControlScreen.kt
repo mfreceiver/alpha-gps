@@ -241,7 +241,6 @@ fun WifiRemoteControlScreen(
     val handoffKey = rememberToolConnectionHandoff(
         visit = visit,
         cardVisible = frame.isToolConnectionCard() && blockedMessage == null,
-        automaticEntry = !handled && entryAction == WifiRemoteEntryAction.Start,
     )
     val sceneHost = LocalSceneTransitionHost.current
     val close = {

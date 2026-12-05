@@ -3,6 +3,7 @@ package com.sasch.cameragps.sharednew.ui.device
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -19,6 +20,14 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleRole
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassBackground
+import com.sasch.cameragps.sharednew.ui.components.motion.CaptureFailure
+import com.sasch.cameragps.sharednew.ui.components.motion.CaptureResult
+import com.sasch.cameragps.sharednew.ui.components.motion.LocalSceneTransitionHost
+import com.sasch.cameragps.sharednew.ui.components.motion.ProvideAlphaMotion
+import com.sasch.cameragps.sharednew.ui.components.motion.SceneKey
+import com.sasch.cameragps.sharednew.ui.components.motion.SceneTransitionHost
+import com.sasch.cameragps.sharednew.ui.components.motion.ToolKind
+import com.sasch.cameragps.sharednew.ui.components.motion.capture
 import com.sasch.cameragps.sharednew.ui.theme.CameraGpsTheme
 import com.sasch.cameragps.sharednew.ui.theme.GlassRenderMode
 import org.junit.Assert.assertEquals
@@ -46,23 +55,41 @@ class DeviceRemoteEntryComposeTest {
     private var remoteClicks = 0
     private var photoClicks = 0
 
-    private fun show(withPhotoEntry: Boolean = false) {
+    private val toolKey = SceneKey.ToolShell("camera", ToolKind.Remote)
+    private lateinit var host: SceneTransitionHost
+
+    private fun show(withPhotoEntry: Boolean = false, toolbarBottom: Float = 0f) {
         compose.setContent {
             CameraGpsTheme(darkTheme = false, glassRenderMode = GlassRenderMode.Solid) {
-                GlassBackground(modifier = Modifier.fillMaxWidth()) {
-                    Box(Modifier.padding(16.dp)) {
-                        DeviceTaskEntries(
-                            photoTransfer = PhotoTransferEntry.Idle,
-                            bluetoothReady = bluetoothReady,
-                            disconnecting = disconnecting,
-                            remoteEntry = remoteEntry,
-                            photoRole = CapsuleRole.Secondary,
-                            onPhotoTransfer = if (withPhotoEntry) ({ photoClicks++ }) else null,
-                            onRemoteControl = { remoteClicks++ },
-                        )
+                ProvideAlphaMotion(visible = true, platformScale = 1f) {
+                    GlassBackground(modifier = Modifier.fillMaxWidth()) {
+                        val current = checkNotNull(LocalSceneTransitionHost.current)
+                        SideEffect { host = current }
+                        Box(Modifier.padding(16.dp)) {
+                            DeviceTaskEntries(
+                                photoTransfer = PhotoTransferEntry.Idle,
+                                bluetoothReady = bluetoothReady,
+                                disconnecting = disconnecting,
+                                remoteEntry = remoteEntry,
+                                photoRole = CapsuleRole.Secondary,
+                                onPhotoTransfer = if (withPhotoEntry) ({ photoClicks++ }) else null,
+                                onRemoteControl = { remoteClicks++ },
+                                remoteHandoffKey = toolKey,
+                                toolbarBottom = { toolbarBottom },
+                            )
+                        }
                     }
                 }
             }
+        }
+    }
+
+    @Test
+    fun aButtonCoveredByTheToolbarCannotSupplyAShell() {
+        show(toolbarBottom = Float.MAX_VALUE)
+        compose.runOnIdle {
+            val result = host.capture(toolTransition(toolKey)) as CaptureResult.NotCaptured
+            assertEquals(CaptureFailure.NoSource, result.failure)
         }
     }
 

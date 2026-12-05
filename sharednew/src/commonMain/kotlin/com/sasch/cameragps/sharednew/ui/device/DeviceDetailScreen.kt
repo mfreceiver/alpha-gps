@@ -67,6 +67,8 @@ import com.sasch.cameragps.sharednew.ui.components.glass.WindowTopEdge
 import com.sasch.cameragps.sharednew.ui.components.glass.rememberGlassSnackbarHostState
 import com.sasch.cameragps.sharednew.ui.components.glass.windowTopEdge
 import com.sasch.cameragps.sharednew.ui.components.motion.LocalSceneTransitionHost
+import com.sasch.cameragps.sharednew.ui.components.motion.SceneKey
+import com.sasch.cameragps.sharednew.ui.components.motion.capture
 import com.sasch.cameragps.sharednew.ui.components.motion.sceneShellEndpoint
 import com.sasch.cameragps.sharednew.ui.help.GuideTopic
 import com.sasch.cameragps.sharednew.ui.remote.shouldAnnounceGpsRecovery
@@ -99,12 +101,13 @@ fun DeviceDetailContent(
     connectionAssociationId: Int? = null,
     bond: DeviceBondSnapshot? = null,
     keepPhotoWaitOnDispose: () -> Boolean = { false },
-    photoHandoffKey: Any? = null,
-    remoteHandoffKey: Any? = null,
+    photoHandoffKey: SceneKey.ToolShell? = null,
+    remoteHandoffKey: SceneKey.ToolShell? = null,
     // Open the phone's Bluetooth / app settings from a link failure. Return false when the host
     // could not open them: the page then reports it instead of pretending the settings opened.
     onOpenBluetoothSettings: (() -> Boolean)? = null,
     onOpenAppSettings: (() -> Boolean)? = null,
+    canCapturePhotoHandoff: () -> Boolean = { true },
 ) {
     val session by remember(deviceId, viewModel) { viewModel.observeSession(deviceId) }
         .collectAsState(viewModel.sessions.value[deviceId.uppercase()])
@@ -191,7 +194,9 @@ fun DeviceDetailContent(
     var photoTapped by remember(viewModel, deviceId, photoHandoffKey) { mutableStateOf(false) }
     val openPhotos by rememberUpdatedState(onWifiRemote?.let { open ->
         {
-            if (photoTapped && photoHandoffKey != null) sceneHost?.captureShell(photoHandoffKey)
+            if (photoTapped && photoHandoffKey != null && canCapturePhotoHandoff()) {
+                sceneHost?.capture(toolTransition(photoHandoffKey))
+            }
             photoTapped = false
             open()
         }
@@ -331,8 +336,8 @@ internal fun DeviceTaskEntries(
     onPhotoTransfer: (() -> Unit)?,
     onRemoteControl: (() -> Unit)?,
     remoteEntry: PhotoTransferEntry = PhotoTransferEntry.Idle,
-    photoHandoffKey: Any? = null,
-    remoteHandoffKey: Any? = null,
+    photoHandoffKey: SceneKey.ToolShell? = null,
+    remoteHandoffKey: SceneKey.ToolShell? = null,
     toolbarBottom: () -> Float = { 0f },
 ) {
     Column(Modifier.fillMaxWidth().testTag("device_task_entries"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -395,18 +400,15 @@ private fun PhotoTransferEntryBlock(
 
 @Composable
 private fun Modifier.deviceToolShell(
-    key: Any?,
+    key: SceneKey.ToolShell?,
     toolbarBottom: () -> Float,
     primary: Boolean = false,
 ): Modifier {
     val host = LocalSceneTransitionHost.current ?: return this
     if (key == null) return this
-    var belowToolbar by remember(host, key) { mutableStateOf(true) }
+    var belowToolbar by remember(host, key) { mutableStateOf(false) }
     return onGloballyPositioned {
         belowToolbar = it.boundsInRoot().top >= toolbarBottom()
-        // The scroll viewport clips at the window, while the floating toolbar can cover it
-        // further down. Reject a return before this placement can become its destination.
-        if (!belowToolbar && host.pending.value?.key == key) host.cancel()
     }.sceneShellEndpoint(key, AlphaShapes.capsule, primary = primary, enabled = belowToolbar)
         .drawWithContent { if (!host.hidesShell(key)) drawContent() }
 }

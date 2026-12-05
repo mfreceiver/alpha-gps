@@ -900,7 +900,6 @@ fun WifiRemoteScreen(viewModel: WifiRemoteViewModel, onConnect: (String) -> Unit
         visit = viewModel.visit,
         cardVisible = shownFrame.isToolConnectionCard() && noticeAcknowledged && !otherCamera &&
             !viewModel.confirmClearSelectionBack,
-        automaticEntry = state.phase == WifiRemotePhase.Idle && autoConnectOnEntry && !autoConnectAttempted,
     )
     val sceneHost = LocalSceneTransitionHost.current
     val attemptLeave = remember(viewModel.visit) { WifiAttemptLeave() }

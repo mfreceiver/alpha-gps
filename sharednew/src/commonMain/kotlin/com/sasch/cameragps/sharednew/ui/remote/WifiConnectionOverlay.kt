@@ -109,6 +109,10 @@ import com.sasch.cameragps.sharednew.ui.components.motion.HostedPageEnter
 import com.sasch.cameragps.sharednew.ui.components.motion.LocalSceneTransitionHost
 import com.sasch.cameragps.sharednew.ui.components.motion.MotionEnter
 import com.sasch.cameragps.sharednew.ui.components.motion.SceneTransitionHost
+import com.sasch.cameragps.sharednew.ui.components.motion.SceneKey
+import com.sasch.cameragps.sharednew.ui.components.motion.capture
+import com.sasch.cameragps.sharednew.ui.components.motion.sceneFallbackMotion
+import com.sasch.cameragps.sharednew.ui.device.toolTransition
 import com.sasch.cameragps.sharednew.ui.components.motion.motionReplacement
 import com.sasch.cameragps.sharednew.ui.components.motion.rememberCompositionSettled
 import com.sasch.cameragps.sharednew.ui.components.motion.rememberMotionFloat
@@ -135,75 +139,87 @@ private val IconSlot = 144.dp
 private val TextSlot = 84.dp
 private val ActionSlot = 48.dp
 
-private val LocalToolHandoffKey = compositionLocalOf<Any?> { null }
+private val LocalToolHandoffKey = compositionLocalOf<SceneKey.ToolShell?> { null }
 
-/** Mount the platform route at its final position when its shell has already been captured. */
 @Composable
 fun ToolHandoffPage(
     settled: Boolean,
-    openingKey: Any? = null,
-    returnKeys: Set<Any> = emptySet(),
+    openingKey: SceneKey.ToolShell? = null,
+    returnKeys: Set<SceneKey.ToolShell> = emptySet(),
     content: @Composable () -> Unit,
 ) {
     val host = LocalSceneTransitionHost.current
-    // Choose once per mounting. Completing or cancelling the shell must not start a second entrance.
-    val takeOver = remember(host, openingKey, returnKeys) {
-        host?.pending?.value?.let { request ->
-            if (request.returning) request.key in returnKeys else request.key == openingKey
-        } == true
+    val request = remember(host, openingKey, returnKeys) {
+        host?.pending?.value?.takeIf {
+            if (it.returning) it.key in returnKeys else it.key == openingKey
+        }?.let { it.key to it.returning }
     }
-    HostedPageEnter(settled && !takeOver, Modifier.fillMaxSize(), shiftY = MotionTokens.PanelShift) {
-        CompositionLocalProvider(LocalToolHandoffKey provides openingKey, content = content)
+    CompositionLocalProvider(LocalToolHandoffKey provides openingKey) {
+        if (request == null) {
+            HostedPageEnter(settled, Modifier.fillMaxSize(), shiftY = MotionTokens.PanelShift, content = content)
+        } else {
+            val (key, returning) = request
+            Box(Modifier.fillMaxSize().sceneFallbackMotion(key, returning), content = { content() })
+
+        }
     }
 }
 
 internal fun WifiConnectionFrame?.isToolConnectionCard(): Boolean =
     this is WifiConnectionFrame.Progress || this == WifiConnectionFrame.Ready
 
-/** Bind only on entry. A fallback or media page retires the handoff for the rest of the visit. */
+/** A card can claim a pending shell as long as the opening request is still waiting. */
 @Composable
 internal fun rememberToolConnectionHandoff(
     visit: WifiRemoteVisit,
     cardVisible: Boolean,
-    automaticEntry: Boolean,
-): Any? {
+): SceneKey.ToolShell? {
     val host = LocalSceneTransitionHost.current ?: return null
     val entryKey = LocalToolHandoffKey.current ?: return null
     val visible = cardVisible && !visit.isRetired
-    val key = remember(host, entryKey, visit) {
-        entryKey.takeIf {
-            host.pending.value?.let { it.key == entryKey && !it.returning } == true && visible && automaticEntry
-        }
-    }
+    var bound by remember(host, entryKey, visit) { mutableStateOf(false) }
     var retired by remember(host, entryKey, visit) { mutableStateOf(false) }
-    if (!retired && (key == null || !visible)) {
+    val matching = host.pending.value?.let { it.key == entryKey && !it.returning } == true
+    if (retired) return null
+    if (!visible && bound) {
         SideEffect {
             retired = true
             host.cancelToolHandoff(entryKey)
         }
     }
-    return key.takeIf { visible && !retired }
+    if (visible && matching && !bound) SideEffect { bound = true }
+    return entryKey.takeIf { visible && (bound || matching) }
 }
 
-internal fun SceneTransitionHost?.cancelToolHandoff(key: Any?) {
-    if (this != null && key != null && (pending.value?.key == key || active.value?.key == key)) cancel()
+internal fun SceneTransitionHost?.cancelToolHandoff(key: SceneKey.ToolShell?) {
+    if (key != null) this?.cancel(key)
 }
+
+fun SceneTransitionHost?.interruptToolOpening(key: SceneKey.ToolShell): Boolean {
+    val interrupted = hasToolOpening(key)
+    if (interrupted || this?.fallback?.value?.let { it.key == key && !it.returning } == true) {
+        cancelToolHandoff(key)
+    }
+    return interrupted
+}
+
+private fun SceneTransitionHost?.hasToolOpening(key: SceneKey.ToolShell): Boolean =
+    this?.active?.value?.let { it.key == key && !it.returning } == true ||
+        this?.pending?.value?.let { it.key == key && !it.returning } == true
 
 /** Call from the existing exit callback, after the return ladder has decided to leave. */
-internal fun SceneTransitionHost?.closeToolHandoff(key: Any?, ownedVisit: Boolean, onClose: () -> Unit) {
-    val interrupted = key != null && (this?.active?.value?.key == key ||
-        this?.pending?.value?.let { it.key == key && !it.returning } == true)
-    if (interrupted) {
-        // Let the platform's close callback see the interruption and mount the device page
-        // at rest. The proxy is retired in this same event, before the next layout.
-        onClose()
-        cancelToolHandoff(key)
-        return
-    }
-    if (key != null && ownedVisit) this?.captureShell(key, returning = true)
-    else cancelToolHandoff(key)
+internal fun SceneTransitionHost?.closeToolHandoff(
+    key: SceneKey.ToolShell?,
+    ownedVisit: Boolean,
+    onClose: () -> Unit,
+) {
+    val interrupted = key != null && hasToolOpening(key)
+    if (!interrupted && key != null && ownedVisit) this?.capture(toolTransition(key, returning = true))
+    // Let the device route detect an interrupted opening before retiring it.
     onClose()
+    if (interrupted || !ownedVisit) cancelToolHandoff(key)
 }
+
 private val RingRadius = 46.dp
 private val RingStroke = 4.dp
 private val StepIcon = 40.dp

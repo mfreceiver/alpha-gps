@@ -41,6 +41,11 @@ import com.sasch.cameragps.sharednew.ui.components.glass.LocalGlassOverlayHost
 import com.sasch.cameragps.sharednew.ui.components.glass.LocalGlassNavigationTarget
 import com.sasch.cameragps.sharednew.ui.components.glass.isScrolledUnderTopBar
 import com.sasch.cameragps.sharednew.ui.components.motion.HostedPageEnter
+import com.sasch.cameragps.sharednew.ui.components.motion.SceneKey
+import com.sasch.cameragps.sharednew.ui.components.motion.ToolKind
+import com.sasch.cameragps.sharednew.ui.components.motion.capture
+import com.sasch.cameragps.sharednew.ui.device.toolTransition
+import com.sasch.cameragps.sharednew.ui.remote.interruptToolOpening
 import com.sasch.cameragps.sharednew.ui.components.motion.LocalSceneTransitionHost
 import com.sasch.cameragps.sharednew.ui.components.motion.rememberHostedPageSettled
 import com.sasch.cameragps.sharednew.ui.device.DeviceBondSnapshot
@@ -97,13 +102,11 @@ fun DeviceDetailScreen(
     val activity = context.activity()
     val sceneHost = LocalSceneTransitionHost.current
     val cameraKey = "${device.address.uppercase()}/$associationId"
-    val photoHandoffKey = "$cameraKey/tool/photo"
-    val remoteHandoffKey = "$cameraKey/tool/remote"
-    var snapToolEntry by remember(cameraKey) { mutableStateOf(false) }
-    var snapDeviceReturn by remember(cameraKey) { mutableStateOf(false) }
-    fun closeTool(key: String, close: () -> Unit) {
-        snapDeviceReturn = sceneHost?.active?.value?.key == key ||
-            sceneHost?.pending?.value?.let { it.key == key && !it.returning } == true
+    val photoHandoffKey = SceneKey.ToolShell(cameraKey, ToolKind.Photo)
+    val remoteHandoffKey = SceneKey.ToolShell(cameraKey, ToolKind.Remote)
+    var interruptedOpening by remember(cameraKey) { mutableStateOf(false) }
+    fun closeTool(key: SceneKey.ToolShell, close: () -> Unit) {
+        interruptedOpening = sceneHost.interruptToolOpening(key)
         close()
     }
     val closePage = {
@@ -122,10 +125,7 @@ fun DeviceDetailScreen(
         .collectAsState(viewModel.sessions.value[device.address.uppercase()])
     val bluetoothReady = deviceConnectionStatus(session) == DeviceConnectionStatus.Connected
     val openRemoteEntry: () -> Unit = {
-        sceneHost?.captureShell(remoteHandoffKey)
-        snapToolEntry = sceneHost?.pending?.value?.key == remoteHandoffKey &&
-            !context.hasAutomaticWifiEntryPermissions()
-        if (snapToolEntry) sceneHost?.cancel()
+        if (context.hasAutomaticWifiEntryPermissions()) sceneHost?.capture(toolTransition(remoteHandoffKey))
         viewModel.abandonPhotoTransfer()
         timber.log.Timber.i("Wi-Fi entry purpose=RemoteControl routeOpen=true")
         remoteRoute = RemoteRoute.Wifi.name
@@ -133,9 +133,7 @@ fun DeviceDetailScreen(
     // Keep the footer's viewport across a tool visit so a return can find the same visible button.
     val scroll = rememberScrollState()
     if (photoTransferOpen) {
-        val enterTool = remember(cameraKey) { settled && !snapToolEntry }
-        SideEffect { snapToolEntry = false }
-        ToolHandoffPage(enterTool, openingKey = photoHandoffKey) {
+        ToolHandoffPage(settled, openingKey = photoHandoffKey) {
             AndroidWifiRemoteScreen(device.address, photoEntryAttempted, onClose = {
                 closeTool(photoHandoffKey) { onPhotoTransferOpenChange(false) }
             })
@@ -175,9 +173,7 @@ fun DeviceDetailScreen(
             return
         }
         RemoteRoute.Wifi -> {
-            val enterTool = remember(cameraKey) { settled && !snapToolEntry }
-            SideEffect { snapToolEntry = false }
-            ToolHandoffPage(enterTool, openingKey = remoteHandoffKey) {
+            ToolHandoffPage(settled, openingKey = remoteHandoffKey) {
                 AndroidWifiRemoteControlScreen(
                     identifier = device.address,
                     onClose = { closeTool(remoteHandoffKey) { remoteRoute = RemoteRoute.None.name } },
@@ -193,8 +189,8 @@ fun DeviceDetailScreen(
     val deviceRecord by rememberDeviceRecord(device.address)
     val bluetoothName = device.bluetoothName ?: device.name
 
-    val enterDevice = remember(cameraKey) { settled && !snapDeviceReturn }
-    SideEffect { snapDeviceReturn = false }
+    val enterDevice = remember(cameraKey) { settled && !interruptedOpening }
+    SideEffect { interruptedOpening = false }
     ToolHandoffPage(enterDevice, returnKeys = setOf(photoHandoffKey, remoteHandoffKey)) {
         GlassScrollingScaffold(
             contentIsBackdropSource = false,
@@ -221,12 +217,10 @@ fun DeviceDetailScreen(
             )
 
             DeviceDetailContent(
-                onWifiRemote = {
-                    snapToolEntry = sceneHost?.pending?.value?.key == photoHandoffKey &&
-                        (!context.hasAutomaticWifiEntryPermissions() ||
-                            !PreferencesManager.isWifiRemoteNoticeAcknowledged(context))
-                    if (snapToolEntry) sceneHost?.cancel()
-                    onPhotoTransferOpenChange(true)
+                onWifiRemote = { onPhotoTransferOpenChange(true) },
+                canCapturePhotoHandoff = {
+                    context.hasAutomaticWifiEntryPermissions() &&
+                        PreferencesManager.isWifiRemoteNoticeAcknowledged(context)
                 },
                 onRemoteControl = {
                     // Bluetooth first, exactly like photo transfer: no Wi-Fi report about the

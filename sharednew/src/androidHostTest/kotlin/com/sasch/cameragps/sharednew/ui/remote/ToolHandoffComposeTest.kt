@@ -1,6 +1,7 @@
 package com.sasch.cameragps.sharednew.ui.remote
 
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.offset
@@ -44,6 +45,12 @@ import com.sasch.cameragps.sharednew.remote.wifi.WifiRemoteVisit
 import com.sasch.cameragps.sharednew.remote.wifi.WifiSessionPurpose
 import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleDialog
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassBackground
+import com.sasch.cameragps.sharednew.ui.components.motion.FallbackMotion
+import com.sasch.cameragps.sharednew.ui.components.motion.SceneKey
+import com.sasch.cameragps.sharednew.ui.components.motion.ToolKind
+import com.sasch.cameragps.sharednew.ui.components.motion.capture
+import com.sasch.cameragps.sharednew.ui.device.toolTransition
+import org.robolectric.shadows.ShadowLog
 import com.sasch.cameragps.sharednew.ui.components.motion.BackdropClock
 import com.sasch.cameragps.sharednew.ui.components.motion.LocalBackdropClock
 import com.sasch.cameragps.sharednew.ui.components.motion.LocalSceneTransitionHost
@@ -123,6 +130,8 @@ class ToolHandoffComposeTest {
     private var deviceOffset by mutableStateOf(0.dp)
     private var deviceWidth = 328.dp
     private var noticeAcknowledged = true
+    private var wifiPermission = true
+    private var showFallbackProbe = false
     private var remoteBluetoothReady = true
     private var photoOpens = 0
     private var closes = 0
@@ -253,12 +262,17 @@ class ToolHandoffComposeTest {
 
     @Test
     fun permissionFailureNeverSuppliesAProgressShell() {
+        wifiPermission = false
+        ShadowLog.clear()
         publish(WifiRemoteState(WifiRemotePhase.Failed, WifiRemoteFailure.NetworkPermissionDenied))
         show()
         tapPhoto()
         ready()
         assertIdle()
         compose.onNodeWithText("Grant permission").assertExists()
+        assertTrue(ShadowLog.getLogsForTag("AlphaScene").none {
+            "phase=capture" in it.msg || "explicit cancellation" in it.msg
+        })
         back()
         assertIdle()
     }
@@ -279,13 +293,29 @@ class ToolHandoffComposeTest {
     }
 
     @Test
-    fun directlyEnteringDatesDoesNotMatchTheButton() {
+    fun aMissingConnectionCardFallsBackFromBelowAfterTheWaitingWindow() {
+        showFallbackProbe = true
         publish(dates())
         show()
         tapPhoto()
         ready()
-        assertIdle()
+        assertEquals(PhotoKey, compose.runOnIdle { host.pending.value?.key })
         cancel.assertDoesNotExist()
+        val top = Offset(155f, 1f)
+        assertTrue(pixel(top) != Color.Magenta)
+
+        advance(208)
+        assertEquals(FallbackMotion.ShiftFromBottom, compose.runOnIdle { host.fallback.value?.motion })
+        assertTrue(ShadowLog.getLogsForTag("AlphaScene").any {
+            "phase=fallback" in it.msg && "motion=ShiftFromBottom" in it.msg
+        })
+        advance(48)
+        assertTrue(pixel(top) != Color.Magenta)
+        advance(240)
+        frame()
+        assertEquals(Color.Magenta, pixel(top))
+        assertIdle()
+        assertEquals(null, compose.runOnIdle { host.fallback.value })
     }
 
     @Test
@@ -328,6 +358,7 @@ class ToolHandoffComposeTest {
         assertIdle()
 
         back()
+        frame()
         val returning = active()
         assertTrue(returning.returning)
         assertEquals(opening.from, returning.to)
@@ -398,25 +429,30 @@ class ToolHandoffComposeTest {
                                 val sceneHost = checkNotNull(LocalSceneTransitionHost.current)
                                 SideEffect { host = sceneHost }
                                 val settled = rememberHostedPageSettled()
-                                var snapDevice by remember { mutableStateOf(false) }
+                                var interruptedOpening by remember { mutableStateOf(false) }
                                 val close: () -> Unit = {
-                                    snapDevice = sceneHost.active.value != null
+                                    interruptedOpening = when (page) {
+                                        Page.Photo -> sceneHost.interruptToolOpening(PhotoKey)
+                                        Page.Remote -> sceneHost.interruptToolOpening(RemoteKey)
+                                        Page.Device -> false
+                                    }
                                     closes++
                                     page = Page.Device
                                 }
                                 when (page) {
-                                    Page.Device -> ToolHandoffPage(settled && !snapDevice, returnKeys = setOf(PhotoKey, RemoteKey)) {
+                                    Page.Device -> ToolHandoffPage(settled && !interruptedOpening, returnKeys = setOf(PhotoKey, RemoteKey)) {
                                         Box {
                                             Box(Modifier.align(Alignment.TopCenter).offset(y = deviceOffset)
                                                 .width(deviceWidth).fillMaxHeight()) {
                                                 DeviceDetailContent(
                                                     device, Camera,
                                                     photoHandoffKey = PhotoKey,
+                                                    canCapturePhotoHandoff = { noticeAcknowledged && wifiPermission },
                                                     remoteHandoffKey = RemoteKey,
                                                     onWifiRemote = { photoOpens++; page = Page.Photo },
                                                     onRemoteControl = {
                                                         if (remoteBluetoothReady) {
-                                                            sceneHost.captureShell(RemoteKey)
+                                                            if (wifiPermission) sceneHost.capture(toolTransition(RemoteKey))
                                                             device.abandonPhotoTransfer()
                                                             page = Page.Remote
                                                         } else {
@@ -437,6 +473,9 @@ class ToolHandoffComposeTest {
                                             autoConnectOnEntry = true,
                                             onAppSettings = {},
                                         )
+                                        if (showFallbackProbe) {
+                                            Box(Modifier.offset(x = 150.dp).size(28.dp).background(Color.Magenta))
+                                        }
                                     }
                                     Page.Remote -> ToolHandoffPage(settled, openingKey = RemoteKey) {
                                         val remote = remember { WifiRemoteVisit(Camera, WifiSessionPurpose.RemoteControl) }
@@ -557,7 +596,7 @@ class ToolHandoffComposeTest {
 
     private companion object {
         const val Camera = "CAMERA"
-        const val PhotoKey = "CAMERA/tool/photo"
-        const val RemoteKey = "CAMERA/tool/remote"
+        val PhotoKey = SceneKey.ToolShell(Camera, ToolKind.Photo)
+        val RemoteKey = SceneKey.ToolShell(Camera, ToolKind.Remote)
     }
 }
