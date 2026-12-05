@@ -39,6 +39,7 @@ class BackdropMotionComposeTest {
     private var resident by mutableStateOf(false)
     private var requests = 0
     private var frames = 0
+    private var lastFrameNanos = 0L
     private var pageCompositions = 0
     private val clock = BackdropClock(
         // Keep pacing deterministic with the Compose test clock's manual frame advances.
@@ -47,7 +48,8 @@ class BackdropMotionComposeTest {
             requests++
             withFrameNanos { time ->
                 frames++
-                draw(time * 10)
+                lastFrameNanos = time * 10
+                draw(lastFrameNanos)
             }
         },
     ).apply {
@@ -117,6 +119,23 @@ class BackdropMotionComposeTest {
     }
 
     @Test
+    fun positiveScaleChangesThePhaseRateWithoutRestartingTheLoop() {
+        show()
+        compose.mainClock.advanceTimeBy(160)
+        val (startTime, startPhase) = compose.runOnIdle { lastFrameNanos to clock.phase.value }
+        compose.mainClock.advanceTimeBy(160)
+        val (normalTime, normalPhase) = compose.runOnIdle { lastFrameNanos to clock.phase.value }
+        compose.runOnIdle { durationScale.scaleFactor = 2f }
+        compose.mainClock.advanceTimeBy(160)
+        val (slowTime, slowPhase) = compose.runOnIdle { lastFrameNanos to clock.phase.value }
+
+        assertTrue(normalPhase > startPhase && slowPhase > normalPhase)
+        val normalRate = (normalPhase - startPhase) / (normalTime - startTime)
+        val slowRate = (slowPhase - normalPhase) / (slowTime - normalTime)
+        assertEquals(normalRate / 2, slowRate, normalRate * 1e-6)
+    }
+
+    @Test
     fun stopAndResumeInOneCompositionFrameRestartsTheCancelledLoop() {
         show()
         compose.mainClock.advanceTimeBy(160)
@@ -149,14 +168,16 @@ class BackdropMotionComposeTest {
         compose.mainClock.autoAdvance = false
         compose.setContent {
             CameraGpsTheme(darkTheme = false) {
-                ProvideBackdropMotion(clock) {
-                    if (clock == null) {
-                        assertNull(LocalBackdropClock.current)
-                        assertNull(LocalBackdropPhase.current)
-                    }
-                    if (resident) BackdropPause("viewer")
-                    GlassBackground(Modifier.testTag("backdrop"), contentIsBackdropSource = false) {
-                        SideEffect { pageCompositions++ }
+                ProvideAlphaMotion(visible = true, platformScale = 1f) {
+                    ProvideBackdropMotion(clock) {
+                        if (clock == null) {
+                            assertNull(LocalBackdropClock.current)
+                            assertNull(LocalBackdropPhase.current)
+                        }
+                        if (resident) BackdropPause("viewer")
+                        GlassBackground(Modifier.testTag("backdrop"), contentIsBackdropSource = false) {
+                            SideEffect { pageCompositions++ }
+                        }
                     }
                 }
             }

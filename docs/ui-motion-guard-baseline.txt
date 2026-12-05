@@ -1,3 +1,2 @@
 # ui_motion_guard.sh 基线：<违规次数> <路径>。只允许下降，迁移完即移除。
 # --strict 要求基线与当前计数一致，清零后移除对应文件条目。
-1 sharednew/src/commonMain/kotlin/com/sasch/cameragps/sharednew/ui/remote/WifiPhotoViewer.kt

@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
@@ -50,6 +51,26 @@ class MotionPolicyComposeTest {
     private lateinit var pressScale: State<Float>
     private var label by mutableStateOf("first")
     private var replacement: State<Float>? = null
+
+    @Test
+    fun zoomProgressUsesTheMediumPaceAndReachesTheTarget() {
+        compose.mainClock.autoAdvance = false
+        val fractions = mutableListOf<Float>()
+        compose.setContent {
+            LaunchedEffect(Unit) { animateZoomProgress { fractions += it } }
+        }
+        compose.mainClock.advanceTimeByFrame()
+        compose.mainClock.advanceTimeBy(MotionTokens.MediumMs.toLong() / 2)
+        compose.runOnIdle {
+            assertEquals(0f, fractions.first())
+            assertTrue(fractions.last() in 0f..1f && fractions.last() != 1f)
+        }
+        compose.mainClock.advanceTimeBy(MotionTokens.MediumMs.toLong() / 2)
+        compose.runOnIdle {
+            assertEquals(1f, fractions.last())
+            assertTrue(fractions.zipWithNext().all { (before, after) -> before <= after })
+        }
+    }
 
     @Test
     fun defaultPolicyAppliesTheTargetOnTheFirstFrame() {

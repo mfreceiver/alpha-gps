@@ -278,10 +278,10 @@ SharedRadioOption(label, selected, onClick, description = null, enabled = true) 
 
 | 场景 | 用法 |
 | --- | --- |
-| 页内内容出现 | 在拥有 `when` / `if` 的父组合里调一次 `rememberCompositionSettled()`，把新内容包进 `MotionEnter(settled) { … }`（200 ms、8 dp；页面内路由切换用 `shiftY = MotionTokens.PanelShift` 或 `shiftX = MotionTokens.AnchorShift`）。消失不做动画：直接停止组合。app 侧同义封装：`rememberHostedPageSettled()` / `HostedPageEnter`。 |
+| 页内内容出现 | 在拥有 `when` / `if` 的父组合里调一次 `rememberCompositionSettled()`，把新内容包进 `MotionEnter(settled) { … }`（200 ms、8 dp；页面内路由切换用 `shiftY = MotionTokens.PanelShift` 或 `shiftX = MotionTokens.AnchorShift`）。消失不做动画：直接停止组合。app 侧封装位于 `AlphaPageMotion.kt`，入口为 `rememberHostedPageSettled()` / `HostedPageEnter`；原位替换用 `Modifier.hostedContentReplacement(key)`。 |
 | 同一位置换内容 | `Box(Modifier.motionReplacement(key)) { 新内容 }`（120 ms、4 dp；旧内容当帧移除；首次组合不起动画，再次变化立即到位）。可中断：动效策略中途变为「不动画」时 `rememberReplacementProgress` 回到 null、旧协程随组合取消，位移当帧归零；恢复后同一个 key 不补播。 |
 | 原语可中断性 | 八个原语都遵守同一条契约：策略变为「不动画」→ 当帧到位、不多出第二个实例、焦点不变（`MotionPolicyComposeTest`、`MotionOverlayInterruptionTest`）。原语内部用 `Animatable.animateTo` / 挂起 `animate`，由键控重组与效果取消兜住，不改写；页面代码不得自己调用它们——新的装饰动效只用本表的原语，或带 `animationSpec` 的 `animate*AsState`（规格 `docs/design/motion/README.md` §3）。 |
-| 按压 | `Modifier.motionPress(pressed, enabled)`（120 ms，1 ↔ 0.97）。 |
+| 按压 | `Modifier.motionPress(interaction, enabled)`（120 ms，1 ↔ 0.97）。 |
 | 选中块 / 滑块 / 高亮移动 | `rememberMotionFloat(target, Pace.Medium, "label")`，只在 `graphicsLayer` / Canvas 里读。 |
 | 不确定进度 | `ActivityIndicator(Modifier, active = busy) { modifier, phase -> … }`（不可见或移除动画时不订帧）。 |
 | 时长 | `MotionTokens.spec(Pace.Short / Medium / Long, easing = MotionTokens.Regular / Leaving)`，不要写字面量毫秒。 |

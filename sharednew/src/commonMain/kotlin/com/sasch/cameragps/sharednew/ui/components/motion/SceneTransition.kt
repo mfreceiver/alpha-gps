@@ -23,7 +23,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
@@ -619,19 +618,20 @@ val LocalSceneTransitionHost = compositionLocalOf<SceneTransitionHost?> { null }
 @Composable
 internal fun rememberSceneTransitionHost(): SceneTransitionHost {
     val scope = rememberCoroutineScope()
-    val durationScale = scope.coroutineContext[MotionDurationScale]
     val clock = LocalBackdropClock.current
     val window = LocalWindowInfo.current
     val size = window.containerSize
     val density = LocalDensity.current
     val direction = LocalLayoutDirection.current
     val locale = LocaleList.current
-    val animate = rememberUpdatedState(LocalMotionPolicy.current.animate)
+    val policy = LocalMotionPolicy.current
+    val animate = rememberUpdatedState(policy.animate)
+    val latestPolicy = rememberUpdatedState(policy)
     val host = remember(scope, clock, window, density, direction, locale) {
         SceneTransitionHost(
             scope, clock,
             animate = { animate.value && window.isWindowFocused },
-            scale = { durationScale?.scaleFactor ?: 1f },
+            scale = { latestPolicy.value.scale },
         )
     }
     DisposableEffect(host, size) {

@@ -16,7 +16,6 @@ import com.sasch.cameragps.sharednew.ui.components.glass.WindowTopEdge
 import com.sasch.cameragps.sharednew.ui.components.glass.windowTopEdge
 import com.sasch.cameragps.sharednew.ui.theme.AlphaDimens
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.animate
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.NonRestartableComposable
 import androidx.compose.runtime.SideEffect
@@ -242,6 +241,7 @@ import com.sasch.cameragps.sharednew.ui.components.motion.scenePhotoEndpoint
 import com.sasch.cameragps.sharednew.ui.components.motion.BackdropPause
 import com.sasch.cameragps.sharednew.ui.components.motion.hasSamePhotoAspect
 import com.sasch.cameragps.sharednew.ui.components.motion.LocalMotionPolicy
+import com.sasch.cameragps.sharednew.ui.components.motion.animateZoomProgress
 import com.sasch.cameragps.sharednew.ui.components.motion.MotionEnter
 import com.sasch.cameragps.sharednew.ui.components.motion.motionReplacement
 import com.sasch.cameragps.sharednew.ui.components.motion.rememberCompositionSettled
@@ -939,7 +939,7 @@ internal fun ViewerPager(
                         }
                         val start = zoom
                         animationJob = animationScope.launch {
-                            animate(0f, 1f, animationSpec = MotionTokens.spec(Pace.Medium)) { fraction, _ ->
+                            animateZoomProgress { fraction ->
                                 zoom = viewerZoomAnimationFrame(start, target, fraction, viewport, imageSize)
                             }
                         }

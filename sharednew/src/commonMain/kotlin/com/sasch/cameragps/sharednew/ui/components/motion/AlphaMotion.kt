@@ -1,16 +1,15 @@
 package com.sasch.cameragps.sharednew.ui.components.motion
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.interaction.InteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
@@ -32,9 +31,15 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
-@Immutable
-data class MotionPolicy(val reduced: Boolean, val visible: Boolean) {
-    val animate: Boolean get() = visible && !reduced
+@Stable
+data class MotionPolicy(
+    val reduced: Boolean,
+    val visible: Boolean,
+    private val readScale: () -> Float = { 1f },
+) {
+    // Frame loops can observe a scale change before the next composition commits.
+    val scale: Float get() = readScale()
+    val animate: Boolean get() = visible && !reduced && scale > 0f
 }
 
 val LocalMotionPolicy = compositionLocalOf { MotionPolicy(reduced = true, visible = false) }
@@ -74,8 +79,10 @@ fun ProvideAlphaMotion(
     content: @Composable () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    val scale = scope.coroutineContext[MotionDurationScale]?.scaleFactor ?: platformScale
-    val policy = MotionPolicy(reduced = scale <= 0f, visible = visible)
+    val policy = remember(scope, visible, platformScale) {
+        val durationScale = scope.coroutineContext[MotionDurationScale]
+        MotionPolicy(reduced = false, visible = visible) { durationScale?.scaleFactor ?: platformScale }
+    }
     val activityClock = remember(policy.animate) { if (policy.animate) ActivityClock(scope) else null }
     CompositionLocalProvider(
         LocalMotionPolicy provides policy,
@@ -109,24 +116,6 @@ internal fun ActivityIndicator(
     } else {
         content(modifier, null)
     }
-}
-
-/** Applies feedback to the drawn inner layer, inside the stable input and focus bounds. */
-@Composable
-fun Modifier.motionPress(pressed: Boolean, enabled: Boolean): Modifier {
-    val scale = rememberPressScale(pressed, enabled)
-    return graphicsLayer {
-        val current = scale.value
-        scaleX = current
-        scaleY = current
-    }
-}
-
-@Composable
-internal fun Modifier.motionPress(interaction: InteractionSource, enabled: Boolean): Modifier {
-    if (!enabled) return this
-    val pressed by interaction.collectIsPressedAsState()
-    return motionPress(pressed, enabled)
 }
 
 @Composable
@@ -186,4 +175,11 @@ internal fun rememberReplacementProgress(contentKey: Any?, enabled: Boolean = tr
 internal fun Modifier.motionReplacement(contentKey: Any?): Modifier {
     val progress = rememberReplacementProgress(contentKey) ?: return this
     return graphicsLayer { translationY = (1f - progress.value) * MotionTokens.TextShift.toPx() }
+}
+
+/** Drives viewer zoom interpolation with the standard medium motion curve. */
+internal suspend fun animateZoomProgress(onFrame: (Float) -> Unit) {
+    animate(0f, 1f, animationSpec = MotionTokens.spec(Pace.Medium)) { fraction, _ ->
+        onFrame(fraction)
+    }
 }

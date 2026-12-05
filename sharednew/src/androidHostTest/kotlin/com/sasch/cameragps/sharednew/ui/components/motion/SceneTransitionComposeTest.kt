@@ -250,6 +250,17 @@ class SceneTransitionComposeTest {
     }
 
     @Test
+    fun slowerPolicyScaleExtendsTheSameFlight() {
+        durationScale.scaleFactor = 2f
+        show()
+        open()
+        advance(320)
+        assertLocked()
+        advance(320)
+        assertIdle()
+    }
+
+    @Test
     fun removingMotionMidFlightRestoresTheRealTargetOnTheNextDraw() {
         show()
         open()

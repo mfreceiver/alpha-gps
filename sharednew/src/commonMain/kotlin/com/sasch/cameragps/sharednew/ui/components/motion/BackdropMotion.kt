@@ -7,9 +7,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
-import androidx.compose.ui.MotionDurationScale
 
 val LocalBackdropClock = compositionLocalOf<BackdropClock?> { null }
 val LocalBackdropPhase = compositionLocalOf<State<Double>?> { null }
@@ -17,10 +16,8 @@ val LocalBackdropPhase = compositionLocalOf<State<Double>?> { null }
 @Composable
 fun ProvideBackdropMotion(clock: BackdropClock?, content: @Composable () -> Unit) {
     if (clock != null) {
-        val durationScale = rememberCoroutineScope().coroutineContext[MotionDurationScale]
-        val readScale: () -> Float = remember(clock, durationScale) {
-            if (durationScale == null) clock.scaleFactor else ({ durationScale.scaleFactor })
-        }
+        val policy = rememberUpdatedState(LocalMotionPolicy.current)
+        val readScale: () -> Float = remember { { policy.value.scale } }
         LaunchedEffect(clock, readScale) {
             // Observe only the zero boundary so a stopped clock can wake without polling frames.
             snapshotFlow { readScale() > 0f }.collect { allowed ->

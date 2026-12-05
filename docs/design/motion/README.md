@@ -23,20 +23,22 @@
 
 曲线：常规 `(0.4, 0, 0.2, 1)`（入场、按下与释放、指示器；同名标题与外壳的前进 **和返回** 也用这一条——返回是同一个对象在往回飞，不是退场）；离场 `(0.4, 0, 1, 1)`（叠层与页面的退场、面板与遮罩共用同一进度，不随关闭方式——点外部、返回键、选中一项——变化）；线性（直接输入、测量值、重复相位）。页内内容被移除没有曲线：调用方停止组合，布局同帧收拢。位移上限：文字基线 4 dp、锚点菜单 / 行 / 提示 8 dp、中央对话框与单目标入场 12 dp；按压缩放 1 ↔ 0.97。全部定义在 `sharednew/src/commonMain/kotlin/com/sasch/cameragps/sharednew/ui/theme/MotionTokens.kt` 的 `object MotionTokens`，`MotionTokens.spec(pace, easing, remaining)` 生成 TweenSpec。
 
+`ProvideAlphaMotion(visible, platformScale)` 从 Compose 效果上下文统一读取 `MotionDurationScale`，缺少该元素时使用 `platformScale`。场景宿主和背景时钟通过 `LocalMotionPolicy.current.scale` 读取当前倍率，倍率归零时可在重组提交前停止。
+
 ## 3. 八个原语与代码落点
 
 | 原语 | 做法 | 助手 |
 | --- | --- | --- |
-| 显隐 | 页内内容出现时 200 ms 淡入 + 最多 8 / 12 dp 位移，布局当帧到位；**没有页内退场**（调用方停止组合，布局同帧收拢）。叠层由宿主负责进退场（§5） | `rememberCompositionSettled()` + `MotionEnter(settled, shiftX, shiftY)`（`ui/components/motion/AlphaPageMotion.kt`；app 侧同义封装 `HostedPageEnter` / `rememberHostedPageSettled`，`HostedPageMotion.kt`） |
+| 显隐 | 页内内容出现时 200 ms 淡入 + 最多 8 / 12 dp 位移，布局当帧到位；**没有页内退场**（调用方停止组合，布局同帧收拢）。叠层由宿主负责进退场（§5） | `rememberCompositionSettled()` + `MotionEnter(settled, shiftX, shiftY)`（`ui/components/motion/AlphaPageMotion.kt`；app 侧同义封装 `HostedPageEnter` / `rememberHostedPageSettled`，同文件） |
 | 原位替换 | 新内容当帧出现，120 ms 内上移 4 dp 归位；旧内容当帧移除（不留退场文字，页内没有退场）；首次组合不起动画；再次变化立即到位。「替换」只有三种被认可的视觉，同类操作不得各用一种：状态句与标题文字用这一种（上移 4 dp）；槽位内容（连接步骤、下载槽）用 120 ms 交叉淡入，旧内容同样当帧消失；提示条换消息保留文字滑入 / 退场（§5） | `Modifier.motionReplacement(key)`（`AlphaMotion.kt`） |
-| 按压 | 120 ms 到 0.97、抬起 120 ms 回 1；停用态不缩放 | `Modifier.motionPress(pressed, enabled)` |
+| 按压 | 120 ms 到 0.97、抬起 120 ms 回 1；停用态不缩放 | `Modifier.motionPress(interaction, enabled)` |
 | 指示器定位 | 选中块 / 滑块 / 胶囊高亮 200 ms 移到目标，只动图层或画布 | `rememberMotionFloat(target, Pace.Medium, label)` + `graphicsLayer` / Canvas |
 | 空间转场 | 页面推进：新页 280 ms 全宽滑入、旧页静止；弹出：离开页 200 ms 滑出；受限路由两侧瞬时（销毁旧业务树）；单目标入场：页内切换用 200 ms `Medium` / `Regular` 淡入，配合纵向 12 dp 或横向 8 dp 位移；照片飞行见 §6 | `app/.../ui/nav/AlphaNavDisplay.kt`（边表 `AppTransitions.kt`）、`MotionEnter` |
 | 手势跟随 | 底部面板拖拽与进退场共用同一个进度，松手按剩余距离 × 200 ms | `ui/components/motion/AlphaOverlayMotion.kt` 的 `OverlayMotion` |
 | 进度与活动 | 确定进度直接画；不确定进度为单色开口弧（1200 ms / 圈），不可见或移除动画时停止订阅帧 | `ActivityIndicator`（`AlphaMotion.kt`），共享一个 `ActivityClock` |
 | 场景交接 | 同名标题或等圆角外壳跨页移动：源端点在导航回调之前采集，目标端点登记后由窗口根部的场景层绘制（前进 280 ms，返回 200 ms）；源端点采集失败或目标失配时走该边声明的回退，被打断或系统移除动画时立即呈现终态（§10） | `capture(spec)` / `captureTitle` / `captureShell`、`rememberSceneTitleEndpoint` + `sceneTitleEndpoint`、`sceneShellEndpoint` + `sceneShellContent`、`StateTransitionBox`（`ui/components/motion/SceneTransition.kt`、`TransitionSpec.kt`） |
 
-策略入口：`MotionPolicy(reduced, visible)`，`LocalMotionPolicy` 默认「不动画」；`ProvideAlphaMotion(visible, platformScale)` 在 Activity 根部提供，动画倍率取 Compose 的 `MotionDurationScale`（系统动画时长缩放）。需要响应「中途移除动画」的动画必须走 `animate*AsState` 路线（`rememberMotionFloat`），`Animatable.animateTo` 在开始时就固定了倍率。
+策略入口：`LocalMotionPolicy.current.animate`，默认「不动画」。预览程序缩放用 `AlphaMotion.kt` 的 `animateZoomProgress`，缩放几何由调用处计算。需要响应「中途移除动画」的动画必须走 `animate*AsState` 路线（`rememberMotionFloat`），`Animatable.animateTo` 在开始时就固定了倍率。
 
 **原语在「中途移除动画」下的可观测契约**（`MotionPolicyComposeTest`、`MotionOverlayInterruptionTest` 直接守住）：
 
@@ -121,7 +123,7 @@
 
 ## 8. 守卫与测试
 
-- `scripts/ui_motion_guard.sh --strict`：受管范围（`sharednew` 与 `app` 的生产源码、`app/src/debug`）内不得内联 `tween(`、`spring(`、`CubicBezierEasing(`、`keyframes(`、`snap(`、`animateContentSize`、`expandVertically`、`shrinkVertically`，不得省略 `animationSpec` 的 `animate*AsState`；页面目录（`ui/components/` 与 `ui/theme/` 之外）另不得出现 `Animatable(`、挂起 `animate(` 与省略过渡参数的 `AnimatedVisibility` / `AnimatedContent` / `Crossfade` / `fadeIn` / `fadeOut` / `slideIn*` / `slideOut*`；豁免只有显式白名单里的 `ui/theme/MotionTokens.kt`、`ui/components/motion/AlphaMotion.kt`、`AlphaOverlayMotion.kt`。基线只允许下降，`--strict` 要求基线与当前计数一致。自测 `scripts/ui_motion_guard_test.sh`；`scripts/verify_ui.sh` 一次跑完两个守卫与两个自测。
+- `scripts/ui_motion_guard.sh --strict`：受管范围（`sharednew` 与 `app` 的生产源码、`app/src/debug`）内不得内联 `tween(`、`spring(`、`CubicBezierEasing(`、`keyframes(`、`snap(`、`animateContentSize`、`expandVertically`、`shrinkVertically`，不得省略 `animationSpec` 的 `animate*AsState`；页面目录（`ui/components/` 与 `ui/theme/` 之外）另不得出现 `Animatable(`、挂起 `animate(` 与省略过渡参数的 `AnimatedVisibility` / `AnimatedContent` / `Crossfade` / `fadeIn` / `fadeOut` / `slideIn*` / `slideOut*`；豁免只有显式白名单里的 `ui/theme/MotionTokens.kt`、`ui/components/motion/AlphaMotion.kt`、`AlphaOverlayMotion.kt`。动效基线已清零，`--strict` 要求基线与当前计数一致。自测 `scripts/ui_motion_guard_test.sh`；`scripts/verify_ui.sh` 一次跑完两个守卫与两个自测。
 - 组合层测试一律 `mainClock.autoAdvance = false` 并用 `ProvideAlphaMotion(visible = true, platformScale = 1f)` 控制倍率；必测四点：移除动画时同帧到终态、动画中途移除动画同帧到终态、不可见时无动画、布局几何不随进度变化。「中途移除动画」用 `createComposeRule(effectContext = durationScale)` 注入的 `MotionDurationScale` 状态翻转倍率，提交后当帧断言：只改 `platformScale` 走不到这条路径，连续推进 120 / 200 ms 之后再断言「同帧」也不算；零倍率（组合前就是 0）与中途归零分别各有用例。
 - 主要测试：`MotionTokensTest`、`MotionPolicyComposeTest`（含原位替换中途归零的可观测契约，§3）、`MotionEnterComposeTest`、`MotionOverlayInterruptionTest`、`DeviceMotionComposeTest`、`MiscMotionComposeTest`、`ExternalLinkComposeTest`（外链打不开时页内提示一次）、`BrowserMotionComposeTest`、`RemoteMotionComposeTest`、`ViewerMotionComposeTest`、`PhotoFlightComposeTest`、`BackdropClockTest`、`BackdropMotionComposeTest`、`BackdropPerfPolicyTest`、`BackdropPerfMonitorComposeTest`、`BackdropWindowSamplesTest`、`PaletteContrastTest`；v0.13.0 起 `SceneTransitionComposeTest`、`SceneWiringComposeTest`、`ToolHandoffComposeTest`、`OverlayAnchorMotionComposeTest`、`DeviceReflowComposeTest`、`GlassTopBarIslandComposeTest`（顶栏形变不随背景帧率档位变化、换档不换取样源）、`DeviceDetailTopBarComposeTest`；app 单元测试 `AppTransitionsTest`（根栈 / 设置 / 帮助三张边表：哪些边飞、飞行回退的方向、带主题深链两腿瞬时）、`HelpNavigationEdgeTest`（帮助子栈只有 FAQ ↔ 关于飞标题）、`LicenseTextLoadTest`（许可全文的四种读取结果）；设备端 `AlphaNavDisplayTest`（返回所有权、转场锁、离场页输入闸、有交接的边瞬时）。
 
