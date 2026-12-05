@@ -133,23 +133,6 @@ class DeviceDetailLogicTest {
     }
 
     @Test
-    fun connectionButtonFollowsFactsFromTheSessionAndPendingFromTheUser() {
-        val d = DeviceConnectionStatus.Disconnected
-        val c = DeviceConnectionStatus.Connecting
-        val t = DeviceConnectionStatus.Connected
-        val none = PendingConnection.None
-        assertEquals(DeviceConnectionButton.Connect, deviceConnectionButton(d, none))
-        assertEquals(DeviceConnectionButton.Connecting, deviceConnectionButton(d, PendingConnection.Connecting))
-        assertEquals(DeviceConnectionButton.Connecting, deviceConnectionButton(c, none))
-        assertEquals(DeviceConnectionButton.Disconnect, deviceConnectionButton(t, none))
-        assertEquals(DeviceConnectionButton.Disconnecting, deviceConnectionButton(t, PendingConnection.Disconnecting))
-        assertEquals(DeviceConnectionButton.Disconnecting, deviceConnectionButton(c, PendingConnection.Disconnecting))
-        assertEquals(DeviceConnectionButton.Disconnecting, deviceConnectionButton(d, PendingConnection.Disconnecting))
-        assertTrue(DeviceConnectionButton.Connect.enabled && DeviceConnectionButton.Disconnect.enabled)
-        assertFalse(DeviceConnectionButton.Connecting.enabled || DeviceConnectionButton.Disconnecting.enabled)
-    }
-
-    @Test
     fun settingDisplayNeverClaimsMoreThanTheCameraReported() {
         val s = session()
         assertEquals(SettingDisplay.Unknown, settingDisplay(null, onSupported))

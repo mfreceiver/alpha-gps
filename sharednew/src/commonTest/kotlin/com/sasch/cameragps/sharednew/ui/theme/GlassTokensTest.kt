@@ -79,7 +79,6 @@ class GlassTokensTest {
     fun touchTargetsMeetGuidelines() {
         assertTrue(AlphaDimens.minTouchTarget >= 48.dp)
         assertTrue(AlphaDimens.minDenseTouchTarget >= 40.dp)
-        assertTrue(AlphaDimens.buttonHeight >= 48.dp)
         assertEquals(318.dp, AlphaDimens.dialogWidth)
     }
 }

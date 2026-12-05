@@ -250,7 +250,7 @@ class PaletteContrastTest {
         // The stale arc is the level colour muted by STALE_ARC_ALPHA; judge the composite, not the token.
         listOf(light, dark).forEach { colors ->
             val card = glassBackgrounds(GlassLevel.Card, colors)
-            val inset = card.map { Contrast.over(colors.onSurface.copy(alpha = if (colors.isDark) 0.07f else 0.05f), it) }
+            val inset = card.map { Contrast.over(colors.textPrimary.copy(alpha = if (colors.isDark) 0.07f else 0.05f), it) }
             SignalLevel.entries.forEach { level ->
                 val arc = signalArcColor(level, colors, stale = true)
                 assertTrue(minRatio(arc, card) >= Contrast.AA_LARGE, "stale arc $level on card dark=${colors.isDark}: ${minRatio(arc, card)}")
@@ -348,7 +348,7 @@ class PaletteContrastTest {
     fun fixedRibbonPrimaryWithoutMaterialBaseline() {
         assertEquals(Color(0xFF5533AB), light.toColorScheme().primary)
         assertEquals(Color(0xFFC8B9FF), dark.toColorScheme().primary)
-        assertEquals(light.error, light.toColorScheme().error)
+        assertEquals(light.danger, light.toColorScheme().error)
         assertEquals(dark.surface, dark.toColorScheme().surface)
         // The old M3 baseline purple must be gone.
         listOf(light, dark).forEach { c ->
@@ -360,12 +360,13 @@ class PaletteContrastTest {
     }
 
     @Test
-    fun roleAliasesPointAtTheSchemeColours() {
+    fun materialSchemeUsesTheDesignPalette() {
         listOf(light, dark).forEach { c ->
-            assertEquals(c.onSurface, c.textPrimary)
-            assertEquals(c.onSurfaceVariant, c.textSecondary)
-            assertEquals(c.primary, c.accent)
-            assertEquals(c.error, c.danger)
+            val scheme = c.toColorScheme()
+            assertEquals(c.textPrimary, scheme.onSurface)
+            assertEquals(c.textSecondary, scheme.onSurfaceVariant)
+            assertEquals(c.accent, scheme.primary)
+            assertEquals(c.danger, scheme.error)
             assertEquals(Color.White, c.onPhoto)
             assertTrue(c.onPhotoMuted.alpha < c.onPhotoSecondary.alpha && c.onPhotoSecondary.alpha < 1f)
         }
@@ -396,7 +397,7 @@ class PaletteContrastTest {
             val peaks = phases.map { phase ->
                 var peak = 1.0
                 sampleGrid(c, width, height, phase, divisions) { sample ->
-                    peak = maxOf(peak, Contrast.ratio(sample, c.background))
+                    peak = maxOf(peak, Contrast.ratio(sample, c.backdropBase))
                 }
                 assertTrue(peak < 1.5, "$context phase=$phase backdrop peak $peak is too strong")
                 assertTrue(peak > 1.1, "$context phase=$phase backdrop peak $peak is too faint")
@@ -451,6 +452,15 @@ class PaletteContrastTest {
     }
 
     @Test
+    fun solidCapsuleMaterialPairsMeetTextContrast() {
+        for (c in listOf(light, dark)) {
+            assertAa(c.onAccentFill, c.accent, what = "accent fill dark=${c.isDark}")
+            assertAa(c.onAccentTonalFill, c.accentTonalFill, what = "tonal fill dark=${c.isDark}")
+            assertAa(c.onDangerFill, c.danger, what = "danger fill dark=${c.isDark}")
+        }
+    }
+
+    @Test
     fun glassCapsulesAreTranslucentAndReadableEverywhere() {
         listOf(light, dark).forEach { c ->
             CapsuleRole.entries.forEach { role ->
@@ -469,7 +479,7 @@ class PaletteContrastTest {
         // On the viewer (always dark, Viewer glass) the label is onPhoto over any photo.
         for (colors in listOf(light, dark)) {
             val viewer = capsuleColors(CapsuleRole.GlassPrimary, true, colors, glassLevel = GlassLevel.Viewer)
-            assertEquals(dark.primaryContainer.copy(alpha = 0.46f), viewer.containerTop)
+            assertEquals(dark.accentTonalFill.copy(alpha = 0.46f), viewer.containerTop)
             assertEquals(colors.onPhoto, viewer.content)
             val bgs = glassBackgrounds(GlassLevel.Viewer, colors, photos + colors.viewerSheet, tint = viewer.containerTop)
             val ratio = minRatio(viewer.content, bgs)
@@ -485,9 +495,9 @@ class PaletteContrastTest {
             for (role in CapsuleRole.entries) {
                 val cc = capsuleColors(role, enabled = false, colors = c, raised = true)
                 assertEquals(null, cc.glow)
-                assertEquals(c.onSurface.copy(alpha = 0.12f), cc.containerTop)
+                assertEquals(c.textPrimary.copy(alpha = 0.12f), cc.containerTop)
                 assertEquals(cc.containerTop, cc.containerBottom)
-                assertEquals(c.onSurface.copy(alpha = if (c.isDark) 0.72f else 0.68f), cc.content)
+                assertEquals(c.textMuted, cc.content)
                 val ratio = minRatio(cc.content, surfaces.map { Contrast.over(cc.containerBottom, it) })
                 assertTrue(ratio >= Contrast.AA_LARGE, "disabled $role dark=${c.isDark}: $ratio")
             }
@@ -518,8 +528,8 @@ class PaletteContrastTest {
             assertTrue(raised.alpha <= 0.25f)
             assertEquals(null, capsuleColors(CapsuleRole.Primary, true, c, raised = false).glow)
         }
-        assertEquals(light.error, capsuleColors(CapsuleRole.Danger, true, light).containerBottom)
-        assertEquals(light.error, capsuleColors(CapsuleRole.DangerOutlined, true, light).border)
+        assertEquals(light.danger, capsuleColors(CapsuleRole.Danger, true, light).containerBottom)
+        assertEquals(light.danger, capsuleColors(CapsuleRole.DangerOutlined, true, light).border)
     }
 
     @Test
@@ -567,8 +577,8 @@ class PaletteContrastTest {
         assertEquals(light.warningIcon, statusToneColor(StatusTone.Warning, light, forText = false))
         assertEquals(light.warningIcon, statusIconColor(StatusTone.Warning, light))
         assertEquals(light.success, statusToneColor(StatusTone.Success, light))
-        assertEquals(dark.error, statusToneColor(StatusTone.Error, dark))
-        assertEquals(dark.primary, statusToneColor(StatusTone.Active, dark))
+        assertEquals(dark.danger, statusToneColor(StatusTone.Error, dark))
+        assertEquals(dark.accent, statusToneColor(StatusTone.Active, dark))
         assertEquals(light.textSecondary, statusToneColor(StatusTone.Neutral, light))
     }
 
@@ -581,7 +591,7 @@ class PaletteContrastTest {
             listOf(WrittenMetricTone, LastWriteMetricTone)
         listOf(light, dark).forEach { colors ->
             val card = glassBackgrounds(GlassLevel.Card, colors)
-            val inset = card.map { Contrast.over(colors.onSurface.copy(alpha = if (colors.isDark) 0.07f else 0.05f), it) }
+            val inset = card.map { Contrast.over(colors.textPrimary.copy(alpha = if (colors.isDark) 0.07f else 0.05f), it) }
             tones.forEach { tone ->
                 val fg = statusIconColor(tone, colors)
                 assertTrue(minRatio(fg, card) >= Contrast.AA_LARGE, "card $tone icon dark=${colors.isDark}")
@@ -594,7 +604,7 @@ class PaletteContrastTest {
     fun accentToneIsTheThemeTealAndDistinctFromPrimary() {
         listOf(light, dark).forEach { c ->
             assertEquals(c.accentTeal, statusToneColor(StatusTone.Accent, c))
-            assertTrue(c.accentTeal != c.primary && c.accentTeal != c.success, "teal must be its own colour")
+            assertTrue(c.accentTeal != c.accent && c.accentTeal != c.success, "teal must be its own colour")
         }
     }
 

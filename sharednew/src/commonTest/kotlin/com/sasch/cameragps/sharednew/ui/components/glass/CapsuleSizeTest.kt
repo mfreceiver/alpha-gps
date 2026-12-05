@@ -10,9 +10,9 @@ import kotlin.test.assertTrue
 class CapsuleSizeTest {
     @Test
     fun sizesAreOrderedAndKeepTheExistingSpecs() {
-        assertEquals(AlphaDimens.buttonHeight, CapsuleSize.Regular.height)
-        assertEquals(AlphaDimens.primaryButtonHeight, CapsuleSize.Large.height)
-        assertEquals(AlphaDimens.heroButtonHeight, CapsuleSize.Hero.height)
+        assertEquals(48.dp, CapsuleSize.Regular.height)
+        assertEquals(56.dp, CapsuleSize.Large.height)
+        assertEquals(68.dp, CapsuleSize.Hero.height)
         // Device page photo-transfer entry: compact 52 dp primary.
         assertEquals(52.dp, CapsuleSize.Medium.height)
         val heights = CapsuleSize.entries.map { it.height }

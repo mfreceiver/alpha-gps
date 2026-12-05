@@ -37,6 +37,7 @@ import androidx.navigationevent.compose.rememberNavigationEventState
 import cameragps.sharednew.generated.resources.Res
 import cameragps.sharednew.generated.resources.m0_dialog_close
 import com.sasch.cameragps.sharednew.ui.theme.AlphaShapes
+import com.sasch.cameragps.sharednew.ui.theme.AlphaSpacing
 import com.sasch.cameragps.sharednew.ui.theme.AlphaTheme
 import com.sasch.cameragps.sharednew.ui.theme.GlassLevel
 import org.jetbrains.compose.resources.stringResource
@@ -128,7 +129,10 @@ fun GlassBottomSheet(
                         }
                         val scroll = if (opaque) Modifier else Modifier.verticalScroll(rememberScrollState())
                         Column(
-                            Modifier.overlayFocusLevel().then(scroll).padding(start = 20.dp, end = 20.dp, bottom = 20.dp),
+                            Modifier.overlayFocusLevel()
+                                .then(scroll)
+                                .padding(horizontal = AlphaSpacing.sheetContentPadding)
+                                .padding(bottom = AlphaSpacing.sheetContentPadding),
                             content = content,
                         )
                     }

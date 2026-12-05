@@ -36,8 +36,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import com.sasch.cameragps.sharednew.ui.components.motion.motionPress
-import com.sasch.cameragps.sharednew.ui.theme.AlphaDimens
 import com.sasch.cameragps.sharednew.ui.theme.AlphaShapes
+import com.sasch.cameragps.sharednew.ui.theme.AlphaSpacing
 import com.sasch.cameragps.sharednew.ui.theme.AlphaTheme
 import com.sasch.cameragps.sharednew.ui.theme.GlassHighlight
 import com.sasch.cameragps.sharednew.ui.theme.GlassLevel
@@ -119,7 +119,7 @@ fun Modifier.glass(
     val backdrop = LocalGlassBackdrop.current
     val token = GlassTokens.of(level, colors.isDark)
     val paint = resolveGlassPaint(token, AlphaTheme.glassRenderMode, backdrop != null, LocalGlassDepth.current, tint, shadow)
-    val baseColor = colors.background
+    val baseColor = colors.backdropBase
     val solid = tintOver(tint, token.solidFill)
     val style = remember(token, baseColor, paint.fill, solid) {
         HazeBlurStyle {
@@ -245,8 +245,8 @@ fun GlassCard(
     modifier: Modifier = Modifier,
     onClick: (() -> Unit)? = null,
     onClickLabel: String? = null,
-    contentPadding: PaddingValues = PaddingValues(AlphaDimens.cardPadding),
-    verticalArrangement: Arrangement.Vertical = Arrangement.spacedBy(AlphaDimens.cardGap),
+    contentPadding: PaddingValues = PaddingValues(AlphaSpacing.cardPadding),
+    verticalArrangement: Arrangement.Vertical = Arrangement.spacedBy(AlphaSpacing.cardGap),
     content: @Composable ColumnScope.() -> Unit,
 ) {
     GlassSurface(
@@ -298,7 +298,7 @@ fun GlassInsetBlock(
     Box(
         modifier = modifier
             .clip(AlphaShapes.inset)
-            .background(colors.onSurface.copy(alpha = insetFillAlpha(colors.isDark)))
+            .background(colors.textPrimary.copy(alpha = insetFillAlpha(colors.isDark)))
             .padding(contentPadding),
         contentAlignment = contentAlignment,
         content = content,

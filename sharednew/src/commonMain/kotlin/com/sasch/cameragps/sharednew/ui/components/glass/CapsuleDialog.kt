@@ -55,6 +55,7 @@ import com.sasch.cameragps.sharednew.ui.components.motion.dialogPanelMotion
 import com.sasch.cameragps.sharednew.ui.dialog.LocalDialogOverlayKey
 import com.sasch.cameragps.sharednew.ui.theme.AlphaDimens
 import com.sasch.cameragps.sharednew.ui.theme.AlphaShapes
+import com.sasch.cameragps.sharednew.ui.theme.AlphaSpacing
 import com.sasch.cameragps.sharednew.ui.theme.AlphaTheme
 import com.sasch.cameragps.sharednew.ui.theme.AlphaType
 import com.sasch.cameragps.sharednew.ui.theme.GlassLevel
@@ -105,9 +106,9 @@ fun DialogButtonRow(
             val textWidth = with(density) {
                 measurer.measure(action.label, style = AlphaType.Label, maxLines = 1).size.width.toDp()
             }
-            val spinnerWidth = if (action.loading) buttonSize.iconSize + 6.dp else 0.dp
+            val spinnerWidth = if (action.loading) buttonSize.spinnerSize + AlphaSpacing.capsuleIconGap else 0.dp
             textWidth + buttonSize.horizontalPadding * 2 + spinnerWidth <=
-                    (maxWidth - AlphaDimens.dialogButtonGap) / 2
+                    (maxWidth - AlphaSpacing.dialogButtonGap) / 2
         }
         val buttons: @Composable (Modifier, Int) -> Unit = { buttonModifier, index ->
             val action = actions[index]
@@ -124,11 +125,11 @@ fun DialogButtonRow(
             )
         }
         if (sideBySide) {
-            Row(horizontalArrangement = Arrangement.spacedBy(AlphaDimens.dialogButtonGap)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(AlphaSpacing.dialogButtonGap)) {
                 actions.indices.forEach { buttons(Modifier.weight(1f), it) }
             }
         } else {
-            Column(verticalArrangement = Arrangement.spacedBy(AlphaDimens.dialogButtonGap)) {
+            Column(verticalArrangement = Arrangement.spacedBy(AlphaSpacing.dialogButtonGap)) {
                 actions.indices.forEach { buttons(Modifier.fillMaxWidth(), it) }
             }
         }
@@ -294,7 +295,7 @@ private fun CapsuleDialogPanel(
         level = GlassLevel.Modal,
         shape = AlphaShapes.dialog,
     ) {
-        Column(Modifier.padding(PaddingValues(AlphaDimens.dialogPadding)), horizontalAlignment = horizontal) {
+        Column(Modifier.padding(PaddingValues(AlphaSpacing.dialogPadding)), horizontalAlignment = horizontal) {
             if (onClose != null) {
                 // ✕ sits in its own header row (title | ✕), so it can never overlap the content.
                 Row(
@@ -329,8 +330,8 @@ private fun CapsuleDialogPanel(
                         colorFilter = ColorFilter.tint(
                             when {
                                 iconTint.isSpecified -> iconTint
-                                destructive -> colors.error
-                                else -> colors.primary
+                                destructive -> colors.danger
+                                else -> colors.accent
                             },
                         ),
                     )

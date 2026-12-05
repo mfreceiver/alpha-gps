@@ -24,23 +24,42 @@ object AlphaShapes {
     val capsule = CircleShape
 }
 
-/** Spacing and size constants of design v3 (page 4). */
+/** Component sizes and layout thresholds of design v3 (page 4). */
 object AlphaDimens {
-    val screenMargin = 16.dp
-    val cardPadding = 20.dp
-    val cardGap = 12.dp
+    // Spacing accessors for existing callers. Use AlphaSpacing in new code.
+    val screenMargin get() = AlphaSpacing.screenMargin
+    val cardPadding get() = AlphaSpacing.cardPadding
+    val cardGap get() = AlphaSpacing.cardGap
+    val dialogPadding get() = AlphaSpacing.dialogPadding
+    val dialogButtonGap get() = AlphaSpacing.dialogButtonGap
+    val deviceStatusPaddingHorizontal get() = AlphaSpacing.deviceStatusPaddingHorizontal
+    val deviceStatusPaddingVertical get() = AlphaSpacing.deviceStatusPaddingVertical
+    val deviceMetricPadding get() = AlphaSpacing.deviceMetricPadding
+
     val rowMinHeight = 72.dp
     /** Minimum touch target of any tappable element. */
     val minTouchTarget = 48.dp
     /** Hard floor for dense icon buttons (toolbars inside a card); prefer [minTouchTarget]. */
     val minDenseTouchTarget = 40.dp
     val dialogWidth = 318.dp
+    val iconSize = 24.dp
+
+    /** Width from which the metric strip keeps its recovery button on the same row. */
+    val deviceMetricsInlineWithActionMinWidth = 340.dp
+    /** Width from which the metric strip lays its cells out on one row (no recovery button). */
+    val deviceMetricsInlineMinWidth = 304.dp
+}
+
+/** Semantic gaps and padding. Equal values can vary independently when their roles differ. */
+object AlphaSpacing {
+    val screenMargin = 16.dp
+    val cardPadding = 20.dp
+    val cardGap = 12.dp
     val dialogPadding = 24.dp
     val dialogButtonGap = 10.dp
-    val buttonHeight = 48.dp
-    val primaryButtonHeight = 56.dp
-    val heroButtonHeight = 68.dp
-    val iconSize = 24.dp
+    val sheetContentPadding = 20.dp
+    /** Gap between a capsule label and its icon or progress indicator. */
+    val capsuleIconGap = 8.dp
 
     // Device page (dense by design): the status card and the metric strip are the two cards
     // that sit below the camera body, so they use a tighter padding than [cardPadding].
@@ -50,8 +69,4 @@ object AlphaDimens {
     val deviceStatusPaddingVertical = 10.dp
     /** Padding of the device metric strip. */
     val deviceMetricPadding = 10.dp
-    /** Width from which the metric strip keeps its recovery button on the same row. */
-    val deviceMetricsInlineWithActionMinWidth = 340.dp
-    /** Width from which the metric strip lays its cells out on one row (no recovery button). */
-    val deviceMetricsInlineMinWidth = 304.dp
 }

@@ -244,7 +244,7 @@ fun backdropColorAt(
 internal class BackdropSampler(colors: AlphaColors, width: Float, height: Float, phase: Double) {
     private class OrbSample(val center: Offset, val radius: Float, val orb: BackdropOrb)
 
-    private val base = colors.background
+    private val base = colors.backdropBase
     private val hasArea = width > 0f && height > 0f
     private val orbs = if (hasArea) {
         colors.orbs.mapIndexedNotNull { i, orb ->

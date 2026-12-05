@@ -39,7 +39,7 @@ import com.saschl.cameragps.service.coordinator.DeviceConnectionRequests
 import com.saschl.cameragps.ui.AssociatedDevicesList
 import com.saschl.cameragps.ui.EnhancedLocationPermissionBox
 import com.saschl.cameragps.ui.device.AndroidDeviceDetailServiceActions
-import com.saschl.cameragps.ui.device.DeviceDetailScreen
+import com.saschl.cameragps.ui.device.AndroidDeviceDetailScreen
 import com.saschl.cameragps.ui.device.deviceDetailDataSource
 import com.saschl.cameragps.ui.pairing.PairingBondState
 import com.saschl.cameragps.utils.PreferencesManager
@@ -191,7 +191,7 @@ class DeviceVisitNavigationTest {
             CameraGpsTheme {
                 EnhancedLocationPermissionBox {
                     if (detail) {
-                        DeviceDetailScreen(
+                        AndroidDeviceDetailScreen(
                             device, cdm, onDisassociate = {}, associationId = device.id,
                             isCurrentAssociation = { true },
                             onClose = { detail = false }, photoTransferOpen = false,

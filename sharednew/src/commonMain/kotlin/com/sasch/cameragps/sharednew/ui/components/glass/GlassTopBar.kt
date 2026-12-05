@@ -259,7 +259,7 @@ fun GlassTopBar(
                 Box(
                     Modifier.fillMaxWidth().height(with(density) { edgeHeight.toDp() }).testTag("top_bar_scroll_edge")
                         .drawWithCache {
-                        val tint = colors.background.copy(alpha = ScrollEdgeAlpha)
+                        val tint = colors.backdropBase.copy(alpha = ScrollEdgeAlpha)
                         val safeTop = windowInsets.getTop(this).toFloat()
                         val scale = this.density
                         fun fraction(dp: Float): Float =

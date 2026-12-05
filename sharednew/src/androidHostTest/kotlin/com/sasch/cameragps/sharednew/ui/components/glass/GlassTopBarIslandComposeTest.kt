@@ -642,7 +642,7 @@ class GlassTopBarIslandComposeTest {
                 ) {
                     Box(
                         Modifier.size(width, 240.dp)
-                            .background(AlphaTheme.colors.background)
+                            .background(AlphaTheme.colors.backdropBase)
                             .testTag("window"),
                     ) {
                         Column(Modifier.fillMaxWidth()) {
@@ -804,7 +804,7 @@ class GlassTopBarIslandComposeTest {
                         SideEffect {
                             scroll = scrollState
                             ink = colors.textPrimary
-                            background = colors.background
+                            background = colors.backdropBase
                         }
                         val bar: @Composable () -> Unit = {
                             val page = LocalGlassBackdrop.current
@@ -856,7 +856,7 @@ class GlassTopBarIslandComposeTest {
                                     }
                                 } else {
                                     Box(
-                                        Modifier.background(colors.background).clickable { bodyClicks++ }.then(body),
+                                        Modifier.background(colors.backdropBase).clickable { bodyClicks++ }.then(body),
                                     ) {
                                         if (inkColumn) {
                                             Box(

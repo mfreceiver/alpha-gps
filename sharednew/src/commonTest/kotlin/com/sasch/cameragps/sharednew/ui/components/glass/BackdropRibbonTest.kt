@@ -38,7 +38,7 @@ class BackdropRibbonTest {
             val y = 95f
             assertTrue(colors.ribbons.any { ribbonColorAt(it, x, y, width, height) != null })
             val shoulder = backdropColorAt(colors, x, y, width, height)
-            assertNotEquals(colors.background, shoulder)
+            assertNotEquals(colors.backdropBase, shoulder)
             assertNotEquals(backdropColorAt(colors.copy(ribbons = emptyList()), x, y, width, height), shoulder)
         }
     }
@@ -48,7 +48,7 @@ class BackdropRibbonTest {
         themes.forEach { colors ->
             listOf(0f to height, width to 0f).forEach { (w, h) ->
                 colors.ribbons.forEach { assertNull(ribbonColorAt(it, 0f, 0f, w, h)) }
-                assertEquals(colors.background, backdropColorAt(colors, 0f, 0f, w, h))
+                assertEquals(colors.backdropBase, backdropColorAt(colors, 0f, 0f, w, h))
             }
         }
     }

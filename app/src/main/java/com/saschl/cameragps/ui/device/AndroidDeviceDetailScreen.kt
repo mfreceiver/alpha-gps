@@ -79,7 +79,7 @@ import com.saschl.cameragps.utils.PreferencesManager
  */
 @Composable
 @RequiresPermission(Manifest.permission.BLUETOOTH_CONNECT)
-fun DeviceDetailScreen(
+fun AndroidDeviceDetailScreen(
     device: AssociatedDeviceCompat,
     deviceManager: CompanionDeviceManager,
     onDisassociate: (device: AssociatedDeviceCompat) -> Unit,

@@ -137,8 +137,8 @@ class BackdropMotionTest {
     @Test
     fun zeroSizedCanvasHasOnlyTheBaseColorAtNonzeroPhase() {
         for (colors in themes) {
-            assertEquals(colors.background, backdropColorAt(colors, 0f, 0f, 0f, 844f, phase = 0.5))
-            assertEquals(colors.background, backdropColorAt(colors, 0f, 0f, 390f, 0f, phase = 0.5))
+            assertEquals(colors.backdropBase, backdropColorAt(colors, 0f, 0f, 0f, 844f, phase = 0.5))
+            assertEquals(colors.backdropBase, backdropColorAt(colors, 0f, 0f, 390f, 0f, phase = 0.5))
         }
     }
 

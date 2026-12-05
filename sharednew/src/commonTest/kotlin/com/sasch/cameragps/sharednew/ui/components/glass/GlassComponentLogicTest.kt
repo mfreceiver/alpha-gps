@@ -68,8 +68,8 @@ class GlassComponentLogicTest {
         assertEquals(light.accent, on.fill)
         assertEquals(on, glassCheckboxColors(ToggleableState.Indeterminate, light, onPhoto = true))
         // The glyph is onPrimary: white on the light theme's deep blue, navy on the dark theme's light blue.
-        assertEquals(light.onPrimary, on.glyph)
-        assertEquals(DarkAlphaColors.onPrimary, glassCheckboxColors(ToggleableState.On, DarkAlphaColors, false).glyph)
+        assertEquals(light.onAccentFill, on.glyph)
+        assertEquals(DarkAlphaColors.onAccentFill, glassCheckboxColors(ToggleableState.On, DarkAlphaColors, false).glyph)
     }
 
     @Test
@@ -339,7 +339,7 @@ class GlassComponentLogicTest {
         val orb = c.orbs.first()
         val (center, _) = orbGeometry(orb, 1000f, 1000f)
         val atCenter = backdropColorAt(c, center.x, center.y, 1000f, 1000f)
-        assertTrue(atCenter != c.background, "an orb centre is tinted")
+        assertTrue(atCenter != c.backdropBase, "an orb centre is tinted")
         assertEquals(1f, atCenter.alpha, 0.001f)
     }
 

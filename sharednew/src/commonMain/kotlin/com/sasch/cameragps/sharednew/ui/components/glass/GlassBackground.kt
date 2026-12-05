@@ -198,7 +198,7 @@ private fun Modifier.drawGlassBackdrop(colors: AlphaColors, phase: () -> Double)
             drawnPhase = p
         }
 
-        drawRect(colors.background)
+        drawRect(colors.backdropBase)
         for (i in orbs.indices) {
             val orb = orbs[i]
             translate(orb.shift.x, orb.shift.y) {

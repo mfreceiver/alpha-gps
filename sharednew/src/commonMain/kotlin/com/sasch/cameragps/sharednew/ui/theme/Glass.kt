@@ -168,32 +168,32 @@ data class GlassTint(val tint: Color, val content: Color)
 
 object GlassTints {
     fun of(role: GlassTintRole, colors: AlphaColors): GlassTint {
-        val neutral = if (colors.isDark) colors.background.copy(alpha = 0.30f) else Color.Transparent
+        val neutral = if (colors.isDark) colors.backdropBase.copy(alpha = 0.30f) else Color.Transparent
         return when (role) {
             GlassTintRole.Neutral -> GlassTint(neutral, colors.textPrimary)
             GlassTintRole.AccentSoft ->
                 if (colors.isDark) {
-                    GlassTint(tintOver(colors.primaryContainer.copy(alpha = 0.24f), neutral), colors.textPrimary)
+                    GlassTint(tintOver(colors.accentTonalFill.copy(alpha = 0.24f), neutral), colors.textPrimary)
                 } else {
-                    GlassTint(colors.primary.copy(alpha = 0.14f), colors.onPrimaryContainer)
+                    GlassTint(colors.accent.copy(alpha = 0.14f), colors.onAccentTonalFill)
                 }
             GlassTintRole.Accent ->
-                if (colors.isDark) GlassTint(colors.primaryContainer.copy(alpha = 0.46f), colors.textPrimary)
-                else GlassTint(colors.primary.copy(alpha = 0.30f), colors.onPrimaryContainer)
+                if (colors.isDark) GlassTint(colors.accentTonalFill.copy(alpha = 0.46f), colors.textPrimary)
+                else GlassTint(colors.accent.copy(alpha = 0.30f), colors.onAccentTonalFill)
             GlassTintRole.Danger ->
-                if (colors.isDark) GlassTint(colors.errorContainer.copy(alpha = 0.46f), colors.onErrorContainer)
-                else GlassTint(colors.error.copy(alpha = 0.18f), colors.onErrorContainer)
+                if (colors.isDark) GlassTint(colors.dangerGlassTint.copy(alpha = 0.46f), colors.onDangerGlassTint)
+                else GlassTint(colors.danger.copy(alpha = 0.18f), colors.onDangerGlassTint)
         }
     }
 }
 
-/** Accent fills and their onPrimary glyphs for selection controls. */
+/** Accent fills and their contrasting glyphs for selection controls. */
 object GlassControlColors {
     /** "On" switch track, checked checkbox. */
     fun accentFill(colors: AlphaColors): Color = colors.accent
 
     /** Glyph / thumb colour drawn on [accentFill]. */
-    fun glyph(colors: AlphaColors): Color = colors.onPrimary
+    fun glyph(colors: AlphaColors): Color = colors.onAccentFill
 }
 
 /**

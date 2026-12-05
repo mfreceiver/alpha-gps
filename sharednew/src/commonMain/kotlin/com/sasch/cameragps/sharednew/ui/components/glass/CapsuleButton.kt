@@ -49,6 +49,7 @@ import com.sasch.cameragps.sharednew.ui.components.motion.motionPress
 import com.sasch.cameragps.sharednew.ui.components.motion.motionReplacement
 import com.sasch.cameragps.sharednew.ui.theme.AlphaColors
 import com.sasch.cameragps.sharednew.ui.theme.AlphaShapes
+import com.sasch.cameragps.sharednew.ui.theme.AlphaSpacing
 import com.sasch.cameragps.sharednew.ui.theme.AlphaTheme
 import com.sasch.cameragps.sharednew.ui.theme.AlphaType
 import com.sasch.cameragps.sharednew.ui.theme.DarkAlphaColors
@@ -90,7 +91,9 @@ enum class CapsuleSize(val height: Dp, val iconSize: Dp, val horizontalPadding: 
     Regular(48.dp, 20.dp, 20.dp, raised = false),
     Medium(52.dp, 22.dp, 22.dp, raised = true),
     Large(56.dp, 22.dp, 24.dp, raised = true),
-    Hero(68.dp, 24.dp, 28.dp, raised = true),
+    Hero(68.dp, 24.dp, 28.dp, raised = true);
+
+    internal val spinnerSize: Dp get() = iconSize - 2.dp
 }
 
 /**
@@ -136,11 +139,11 @@ fun capsuleColors(
     val onViewer = isGlass && glassLevel == GlassLevel.Viewer
     if (!enabled) {
         // Keep the dark GV fill as the backdrop for the muted photo label and icon.
-        val fill = if (onViewer) Color.Transparent else colors.onSurface.copy(alpha = 0.12f)
+        val fill = if (onViewer) Color.Transparent else colors.textPrimary.copy(alpha = 0.12f)
         return CapsuleColors(
             containerTop = fill,
             containerBottom = fill,
-            content = if (onViewer) colors.onPhotoMuted else colors.onSurface.copy(alpha = if (colors.isDark) 0.72f else 0.68f),
+            content = if (onViewer) colors.onPhotoMuted else colors.textMuted,
             rimAlpha = 0f,
             glow = null,
             border = null,
@@ -154,30 +157,30 @@ fun capsuleColors(
     return when (role) {
         CapsuleRole.Primary, CapsuleRole.GlassPrimary -> CapsuleColors(
             containerTop = primaryGradientTop(colors.isDark),
-            containerBottom = colors.primary,
-            content = colors.onPrimary,
+            containerBottom = colors.accent,
+            content = colors.onAccentFill,
             rimAlpha = if (raised) (if (colors.isDark) 0.5f else 0.35f) else 0.3f,
             // Soft accent glow only — the old dark (black 50 %) ring of Large / Hero is gone.
             glow = if (raised) colors.accent.copy(alpha = if (colors.isDark) 0.18f else 0.24f) else null,
             border = null,
         )
         CapsuleRole.Secondary -> {
-            val fill = colors.onSurface.copy(alpha = if (colors.isDark) 0.13f else 0.07f)
+            val fill = colors.textPrimary.copy(alpha = if (colors.isDark) 0.13f else 0.07f)
             CapsuleColors(
-                interpolateCapsuleSrgb(fill, GlassHighlight.copy(alpha = fill.alpha), 0.20f), fill, colors.onSurface,
+                interpolateCapsuleSrgb(fill, GlassHighlight.copy(alpha = fill.alpha), 0.20f), fill, colors.textPrimary,
                 if (colors.isDark) 0.35f else 0.7f, null, null,
             )
         }
         CapsuleRole.Tonal -> CapsuleColors(
-            interpolateCapsuleSrgb(colors.primaryContainer, GlassHighlight, if (colors.isDark) 0.25f else 0.16f),
-            colors.primaryContainer, colors.onPrimaryContainer, if (colors.isDark) 0.5f else 0.35f, null, null,
+            interpolateCapsuleSrgb(colors.accentTonalFill, GlassHighlight, if (colors.isDark) 0.25f else 0.16f),
+            colors.accentTonalFill, colors.onAccentTonalFill, if (colors.isDark) 0.5f else 0.35f, null, null,
         )
         CapsuleRole.Danger -> CapsuleColors(
-            interpolateCapsuleSrgb(colors.error, GlassHighlight, if (colors.isDark) 0.25f else 0.16f),
-            colors.error, colors.onError, if (colors.isDark) 0.5f else 0.35f, null, null,
+            interpolateCapsuleSrgb(colors.danger, GlassHighlight, if (colors.isDark) 0.25f else 0.16f),
+            colors.danger, colors.onDangerFill, if (colors.isDark) 0.5f else 0.35f, null, null,
         )
         CapsuleRole.DangerOutlined -> CapsuleColors(
-            Color.Transparent, Color.Transparent, colors.error, 0f, null, colors.error,
+            Color.Transparent, Color.Transparent, colors.danger, 0f, null, colors.danger,
         )
     }
 }
@@ -294,10 +297,10 @@ fun CapsuleButton(
         val iconMotion = Modifier.motionReplacement(if (loading) LoadingIcon else icon)
         if (loading) {
             GlassProgressCircle(
-                modifier = iconMotion.size(size.iconSize - 2.dp),
+                modifier = iconMotion.size(size.spinnerSize),
                 color = c.content,
             )
-            Spacer(Modifier.width(8.dp))
+            Spacer(Modifier.width(AlphaSpacing.capsuleIconGap))
         } else if (icon != null) {
             // Decorative: the label already names the action.
             Image(
@@ -306,7 +309,7 @@ fun CapsuleButton(
                 modifier = iconMotion.size(size.iconSize),
                 colorFilter = ColorFilter.tint(c.content),
             )
-            Spacer(Modifier.width(8.dp))
+            Spacer(Modifier.width(AlphaSpacing.capsuleIconGap))
         }
         Text(
             text = text,

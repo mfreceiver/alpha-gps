@@ -566,7 +566,7 @@ fun CameraDeviceManager(
                         // manager is not asked again for it on every recomposition: that read belongs
                         // to the refreshes of the list, and it is the list that says whether the camera
                         // is still associated at all.
-                        DeviceDetailScreen(
+                        AndroidDeviceDetailScreen(
                             device = page,
                             photoEntryAttempted = photoEntryAttempted,
                             photoTransferOpen = page.address.equals(photoTransferAddress, ignoreCase = true),

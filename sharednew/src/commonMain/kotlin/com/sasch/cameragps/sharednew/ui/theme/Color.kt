@@ -20,39 +20,49 @@ import androidx.compose.ui.graphics.Color
 data class AlphaColors(
     val isDark: Boolean,
     // Core
-    val primary: Color,
-    val onPrimary: Color,
-    val primaryContainer: Color,
-    val onPrimaryContainer: Color,
-    val secondary: Color,
-    val onSecondary: Color,
-    val secondaryContainer: Color,
-    val onSecondaryContainer: Color,
-    val tertiary: Color,
-    val onTertiary: Color,
-    val tertiaryContainer: Color,
-    val onTertiaryContainer: Color,
+    /** Role accent: emphasis, links, selection, primary buttons. */
+    val accent: Color,
+    /** Foreground on a solid accent fill: primary capsule label, checkmark or switch thumb. */
+    internal val onAccentFill: Color,
+    /** Opaque tonal capsule fill and the source of the dark accent glass tint. */
+    internal val accentTonalFill: Color,
+    /** Foreground on a tonal capsule or on accent-tinted glass in the light theme. */
+    internal val onAccentTonalFill: Color,
+    internal val secondary: Color,
+    internal val onSecondary: Color,
+    internal val secondaryContainer: Color,
+    internal val onSecondaryContainer: Color,
+    internal val tertiary: Color,
+    internal val onTertiary: Color,
+    internal val tertiaryContainer: Color,
+    internal val onTertiaryContainer: Color,
     /** G0 base colour under the backdrop glow. */
-    val background: Color,
-    val surface: Color,
-    val surfaceDim: Color,
-    val surfaceBright: Color,
-    val surfaceContainerLowest: Color,
-    val surfaceContainerLow: Color,
-    val surfaceContainer: Color,
-    val surfaceContainerHigh: Color,
-    val surfaceContainerHighest: Color,
-    val onSurface: Color,
-    val onSurfaceVariant: Color,
-    val outline: Color,
-    val outlineVariant: Color,
-    val inverseSurface: Color,
-    val inverseOnSurface: Color,
-    val inversePrimary: Color,
-    val error: Color,
-    val onError: Color,
-    val errorContainer: Color,
-    val onErrorContainer: Color,
+    internal val backdropBase: Color,
+    internal val surface: Color,
+    internal val surfaceDim: Color,
+    internal val surfaceBright: Color,
+    internal val surfaceContainerLowest: Color,
+    internal val surfaceContainerLow: Color,
+    internal val surfaceContainer: Color,
+    internal val surfaceContainerHigh: Color,
+    internal val surfaceContainerHighest: Color,
+    /** Role textPrimary: main text and titles. */
+    val textPrimary: Color,
+    /** Role textSecondary: descriptions and default icon tint. */
+    val textSecondary: Color,
+    internal val outline: Color,
+    internal val outlineVariant: Color,
+    internal val inverseSurface: Color,
+    internal val inverseOnSurface: Color,
+    internal val inversePrimary: Color,
+    /** Role danger: errors and destructive actions. */
+    val danger: Color,
+    /** Foreground on the solid destructive capsule fill. */
+    internal val onDangerFill: Color,
+    /** Source of the destructive glass tint in the dark theme. */
+    internal val dangerGlassTint: Color,
+    /** Foreground on destructive glass in either theme. */
+    internal val onDangerGlassTint: Color,
     // Status
     /** Success / OK: connected, corrected, located, saved. */
     val success: Color,
@@ -105,7 +115,7 @@ data class AlphaColors(
     val viewerSheet: Color,
     /** Page background of the photo viewer (the Viewer is dark in both themes): pure black. */
     val viewerBackground: Color,
-    /** Low-contrast coloured light orbs of the G0 backdrop (D1), drawn in order over [background]. */
+    /** Low-contrast coloured light orbs of the G0 backdrop (D1), drawn in order over [backdropBase]. */
     val orbs: List<BackdropOrb>,
     // Thumbnails
     /**
@@ -122,18 +132,7 @@ data class AlphaColors(
     val ribbons: List<BackdropRibbon> = emptyList(),
     val inkRing: List<Color> = emptyList(),
     val orbOrbits: List<OrbOrbit> = emptyList(),
-) {
-    // The eight colour roles (audit §3.4). `success` and `warningText` / `warningIcon` (role
-    // `warning`) are constructor fields above; `textMuted` and `onPhoto` too.
-    /** Role `textPrimary`: main text, titles. */
-    val textPrimary: Color get() = onSurface
-    /** Role `textSecondary`: secondary text, descriptions, default icon tint. */
-    val textSecondary: Color get() = onSurfaceVariant
-    /** Role `accent`: emphasis, links, selection, primary buttons. */
-    val accent: Color get() = primary
-    /** Role `danger`: errors and destructive actions. */
-    val danger: Color get() = error
-}
+)
 
 /**
  * One soft radial light of the G0 backdrop: centre ([x], [y]) as fractions of the canvas width /
@@ -145,10 +144,10 @@ data class BackdropOrb(val x: Float, val y: Float, val radius: Float, val color:
 
 val LightAlphaColors = AlphaColors(
     isDark = false,
-    primary = Color(0xFF5533AB),
-    onPrimary = Color(0xFFFFFFFF),
-    primaryContainer = Color(0xFFE9DEFF),
-    onPrimaryContainer = Color(0xFF301351),
+    accent = Color(0xFF5533AB),
+    onAccentFill = Color(0xFFFFFFFF),
+    accentTonalFill = Color(0xFFE9DEFF),
+    onAccentTonalFill = Color(0xFF301351),
     secondary = Color(0xFF545366),
     onSecondary = Color(0xFFFFFFFF),
     secondaryContainer = Color(0xFFE7E4EF),
@@ -157,7 +156,7 @@ val LightAlphaColors = AlphaColors(
     onTertiary = Color(0xFFFFFFFF),
     tertiaryContainer = Color(0xFFC3EDF0),
     onTertiaryContainer = Color(0xFF063B43),
-    background = Color(0xFFF6F5FB),
+    backdropBase = Color(0xFFF6F5FB),
     surface = Color(0xFFFAF9FD),
     surfaceDim = Color(0xFFDCD9E5),
     surfaceBright = Color(0xFFFCFBFF),
@@ -166,17 +165,17 @@ val LightAlphaColors = AlphaColors(
     surfaceContainer = Color(0xFFEEEBF5),
     surfaceContainerHigh = Color(0xFFE8E5F0),
     surfaceContainerHighest = Color(0xFFE1DDEB),
-    onSurface = Color(0xFF222032),
-    onSurfaceVariant = Color(0xFF504D62),
+    textPrimary = Color(0xFF222032),
+    textSecondary = Color(0xFF504D62),
     outline = Color(0xFF716D82),
     outlineVariant = Color(0xFFC9C4D5),
     inverseSurface = Color(0xFF322F42),
     inverseOnSurface = Color(0xFFF5F1FC),
     inversePrimary = Color(0xFFC8B9FF),
-    error = Color(0xFFA82930),
-    onError = Color(0xFFFFFFFF),
-    errorContainer = Color(0xFFFFDFDB),
-    onErrorContainer = Color(0xFF531419),
+    danger = Color(0xFFA82930),
+    onDangerFill = Color(0xFFFFFFFF),
+    dangerGlassTint = Color(0xFFFFDFDB),
+    onDangerGlassTint = Color(0xFF531419),
     success = Color(0xFF19603F),
     successContainer = Color(0xFFD4F2DF),
     onSuccessContainer = Color(0xFF123D26),
@@ -212,10 +211,10 @@ val LightAlphaColors = AlphaColors(
 
 val DarkAlphaColors = AlphaColors(
     isDark = true,
-    primary = Color(0xFFC8B9FF),
-    onPrimary = Color(0xFF28164D),
-    primaryContainer = Color(0xFF413263),
-    onPrimaryContainer = Color(0xFFF9F3FF),
+    accent = Color(0xFFC8B9FF),
+    onAccentFill = Color(0xFF28164D),
+    accentTonalFill = Color(0xFF413263),
+    onAccentTonalFill = Color(0xFFF9F3FF),
     secondary = Color(0xFFC8C5D8),
     onSecondary = Color(0xFF2D2A3C),
     secondaryContainer = Color(0xFF393747),
@@ -224,7 +223,7 @@ val DarkAlphaColors = AlphaColors(
     onTertiary = Color(0xFF00343D),
     tertiaryContainer = Color(0xFF17444E),
     onTertiaryContainer = Color(0xFFC5F0F1),
-    background = Color(0xFF101320),
+    backdropBase = Color(0xFF101320),
     surface = Color(0xFF141623),
     surfaceDim = Color(0xFF121420),
     surfaceBright = Color(0xFF373747),
@@ -233,17 +232,17 @@ val DarkAlphaColors = AlphaColors(
     surfaceContainer = Color(0xFF202130),
     surfaceContainerHigh = Color(0xFF2A293A),
     surfaceContainerHighest = Color(0xFF343343),
-    onSurface = Color(0xFFEDECF6),
-    onSurfaceVariant = Color(0xFFD9D4E5),
+    textPrimary = Color(0xFFEDECF6),
+    textSecondary = Color(0xFFD9D4E5),
     outline = Color(0xFFA8A3B5),
     outlineVariant = Color(0xFF484758),
     inverseSurface = Color(0xFFEBE7F3),
     inverseOnSurface = Color(0xFF292637),
     inversePrimary = Color(0xFF5533AB),
-    error = Color(0xFFFFB8AF),
-    onError = Color(0xFF4F1018),
-    errorContainer = Color(0xFF672029),
-    onErrorContainer = Color(0xFFFFDEDB),
+    danger = Color(0xFFFFB8AF),
+    onDangerFill = Color(0xFF4F1018),
+    dangerGlassTint = Color(0xFF672029),
+    onDangerGlassTint = Color(0xFFFFDEDB),
     success = Color(0xFF82DCA2),
     successContainer = Color(0xFF193F2C),
     onSuccessContainer = Color(0xFFCFF3DA),
@@ -278,23 +277,23 @@ val DarkAlphaColors = AlphaColors(
 )
 
 /** Material 3 scheme for this palette; every role is set so no M3 baseline (purple) leaks through. */
-fun AlphaColors.toColorScheme(): ColorScheme =
+internal fun AlphaColors.toColorScheme(): ColorScheme =
     if (isDark) {
         darkColorScheme(
-            primary = primary, onPrimary = onPrimary,
-            primaryContainer = primaryContainer, onPrimaryContainer = onPrimaryContainer,
+            primary = accent, onPrimary = onAccentFill,
+            primaryContainer = accentTonalFill, onPrimaryContainer = onAccentTonalFill,
             inversePrimary = inversePrimary,
             secondary = secondary, onSecondary = onSecondary,
             secondaryContainer = secondaryContainer, onSecondaryContainer = onSecondaryContainer,
             tertiary = tertiary, onTertiary = onTertiary,
             tertiaryContainer = tertiaryContainer, onTertiaryContainer = onTertiaryContainer,
-            background = background, onBackground = onSurface,
-            surface = surface, onSurface = onSurface,
-            surfaceVariant = surfaceContainerHighest, onSurfaceVariant = onSurfaceVariant,
-            surfaceTint = primary,
+            background = backdropBase, onBackground = textPrimary,
+            surface = surface, onSurface = textPrimary,
+            surfaceVariant = surfaceContainerHighest, onSurfaceVariant = textSecondary,
+            surfaceTint = accent,
             inverseSurface = inverseSurface, inverseOnSurface = inverseOnSurface,
-            error = error, onError = onError,
-            errorContainer = errorContainer, onErrorContainer = onErrorContainer,
+            error = danger, onError = onDangerFill,
+            errorContainer = dangerGlassTint, onErrorContainer = onDangerGlassTint,
             outline = outline, outlineVariant = outlineVariant,
             scrim = Color.Black,
             surfaceBright = surfaceBright, surfaceDim = surfaceDim,
@@ -306,20 +305,20 @@ fun AlphaColors.toColorScheme(): ColorScheme =
         )
     } else {
         lightColorScheme(
-            primary = primary, onPrimary = onPrimary,
-            primaryContainer = primaryContainer, onPrimaryContainer = onPrimaryContainer,
+            primary = accent, onPrimary = onAccentFill,
+            primaryContainer = accentTonalFill, onPrimaryContainer = onAccentTonalFill,
             inversePrimary = inversePrimary,
             secondary = secondary, onSecondary = onSecondary,
             secondaryContainer = secondaryContainer, onSecondaryContainer = onSecondaryContainer,
             tertiary = tertiary, onTertiary = onTertiary,
             tertiaryContainer = tertiaryContainer, onTertiaryContainer = onTertiaryContainer,
-            background = background, onBackground = onSurface,
-            surface = surface, onSurface = onSurface,
-            surfaceVariant = surfaceContainerHighest, onSurfaceVariant = onSurfaceVariant,
-            surfaceTint = primary,
+            background = backdropBase, onBackground = textPrimary,
+            surface = surface, onSurface = textPrimary,
+            surfaceVariant = surfaceContainerHighest, onSurfaceVariant = textSecondary,
+            surfaceTint = accent,
             inverseSurface = inverseSurface, inverseOnSurface = inverseOnSurface,
-            error = error, onError = onError,
-            errorContainer = errorContainer, onErrorContainer = onErrorContainer,
+            error = danger, onError = onDangerFill,
+            errorContainer = dangerGlassTint, onErrorContainer = onDangerGlassTint,
             outline = outline, outlineVariant = outlineVariant,
             scrim = Color.Black,
             surfaceBright = surfaceBright, surfaceDim = surfaceDim,
