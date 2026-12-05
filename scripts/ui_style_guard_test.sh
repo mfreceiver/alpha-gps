@@ -132,6 +132,7 @@ guard "$R" --strict; check "app ui 外带限定名注解的页面同样受管" r
 R=$(new_repo debug)
 for snippet in 'Button {}' 'TextButton(onClick = {}) {}' 'AlertDialog()' 'Dialog {}' 'Popup {}' \
     'DropdownMenu()' 'ModalBottomSheet {}' 'HorizontalDivider()' 'Color.Black' 'Color( 0xFF000000)' \
+    'Color(color = 0xFF000000)' \
     '14.sp' 'letterSpacing = AlphaType.Body.letterSpacing' 'style.lineHeight' \
     'AlphaTheme.colors.error' 'MaterialTheme.colorScheme.onSurface' 'palette.primary'; do
   printf 'package x\n@Composable fun Screen() { %s }\n' "$snippet" > "$R/$DEBUGUI/Screen.kt"
@@ -171,10 +172,16 @@ check '跨行十六进制颜色受管' rc_is 1
 printf 'val p = AlphaTheme.colors\nval shade = p.primary\n' > "$R/$DEBUGUI/Screen.kt"
 guard "$R" --strict
 check '局部调色板变量的 M3 别名受管' rc_is 1
+printf 'val scheme: ColorScheme = MaterialTheme.colorScheme\nval shade = scheme.primary\n' > "$R/$DEBUGUI/Screen.kt"
+guard "$R" --strict
+check '带类型标注的局部调色板变量的 M3 别名受管' rc_is 1
+printf 'val raw: Int = 3\nval text = "$raw"\nval ratio = raw.toFloat()\n' > "$R/$DEBUGUI/Screen.kt"
+guard "$R" --strict
+check '类型标注的普通变量不误报' rc_is 0
 
 # 场景 10 变异验证：逐个删掉一种模式生成变异守卫，断言对应违规被漏检，原守卫才拒绝
-ALTS=('\bfontSize =' '\bMaterialTheme \. typography\b' '\bColor \. White\b' '\bColor \( 0[xX][0-9a-fA-F]' '\bColor \. Black\b' '\. sp\b' '\bletterSpacing\b' '\blineHeight =|(?<!AlphaType \. Title )(?<!AlphaType \. Heading )(?<!AlphaType \. Body )(?<!AlphaType \. Label )(?<!AlphaType \. Caption )(?<!AlphaType \. Tag )(?<!AlphaType \. Mono )\. lineHeight\b')
-SNIPS=('Text("a", fontSize = custom)' 'MaterialTheme.typography.bodyLarge' 'Color.White' 'Color(0x80FFFFFF)' 'Color.Black' '15.sp' 'letterSpacing = custom' 'style.lineHeight')
+ALTS=('\bfontSize =' '\bMaterialTheme \. typography\b' '\bColor \. White\b' '\bColor \( (color = )?0[xX][0-9a-fA-F]' '\bColor \. Black\b' '\. sp\b' '\bletterSpacing\b' '\blineHeight =|(?<!AlphaType \. Title )(?<!AlphaType \. Heading )(?<!AlphaType \. Body )(?<!AlphaType \. Label )(?<!AlphaType \. Caption )(?<!AlphaType \. Tag )(?<!AlphaType \. Mono )\. lineHeight\b')
+SNIPS=('Text("a", fontSize = custom)' 'MaterialTheme.typography.bodyLarge' 'Color.White' 'Color(color = 0x80FFFFFF)' 'Color.Black' '15.sp' 'letterSpacing = custom' 'style.lineHeight')
 joined=$(IFS='|'; echo "${ALTS[*]}")
 check "测试中的模式表与守卫 PATTERN 一致" grep -qxF "PATTERN='$joined'" "$GUARD"
 for i in "${!ALTS[@]}"; do

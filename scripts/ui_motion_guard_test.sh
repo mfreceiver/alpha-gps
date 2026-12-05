@@ -198,12 +198,19 @@ check '默认模式不列明细' test "$(grep -cF "$FIXTURE:" "$TMP/out")" -eq 0
 cat > "$R/$FIXTURE" <<'KT'
 package x
 import androidx.compose.animation.core.animate as animateFloat
+import androidx.compose.animation.core.tween as eased
+import androidx.compose.animation.AnimatedVisibility as Reveal
+import androidx.compose.animation.core.Animatable as Driver
 fun page() {
     Animatable<Float>(0f)
     animateFloat(0f, 1f, animationSpec = spec()) { _, _ -> }
     androidx.compose.animation.core.animate(0f, 1f) { _, _ -> }
     AnimatedVisibility(visible = true) {}
     AnimatedVisibility(visible = true, enter = fadeIn(spec())) {}
+    Reveal(visible = true) {}
+    Reveal(visible = true, enter = fadeIn(spec())) {}
+    Driver<Float>(0f)
+    eased(120)
     AnimatedContent(targetState = state) {}
     Crossfade(state, label = "state") {}
     fadeIn()
@@ -215,8 +222,9 @@ KT
 printf 'val fade = slideOutVertically { height -> height }\n' > "$R/$DEBUG_UI/Debug.kt"
 guard "$R" --strict --list
 check '拒绝页面裸动效和隐式过渡' rc_is 1
-for hit in '4:Animatable' '5:animateFloat' '6:animate' '7:AnimatedVisibility' '8:AnimatedVisibility' \
-    '9:AnimatedContent' '10:Crossfade' '11:fadeIn' '12:fadeOut' '13:slideIn' '14:slideOutHorizontally'; do
+for hit in '7:Animatable' '8:animateFloat' '9:animate' '10:AnimatedVisibility' '11:AnimatedVisibility' \
+    '12:AnimatedVisibility' '14:Animatable' '15:tween' '16:AnimatedContent' '17:Crossfade' '18:fadeIn' \
+    '19:fadeOut' '20:slideIn' '21:slideOutHorizontally'; do
   check "报告页面动效位置：$hit" output_has "$FIXTURE:$hit"
 done
 check 'debug UI 的动效也受管' output_has "$DEBUG_UI/Debug.kt:1:slideOutVertically"
@@ -242,6 +250,17 @@ fun page() {
 KT
 guard "$R" --strict
 check '业务 animate、跟手滚动、注释和显式过渡均不误报' rc_is 0
+cat > "$R/$FIXTURE" <<'KT'
+package x
+import androidx.compose.animation.core.*
+fun animate() = Unit
+fun page() {
+    animate()
+}
+KT
+guard "$R" --strict
+check '通配导入下的同名 animate 仍按受管调用报告' rc_is 1
+check '  报告 animate 的位置' error_has "$FIXTURE:5:animate"
 
 printf 'bad-count %s\n' "$FIXTURE" > "$R/$BASELINE"
 guard "$R"

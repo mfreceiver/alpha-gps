@@ -194,11 +194,25 @@ def imported_names(tokens):
             yield path, alias or path.rsplit(".", 1)[-1]
 
 
+# Names the motion rules recognize, however they were imported.
+GUARDED = SPEC_CALLS | LAYOUT_MOTION | set(TRANSITION_SPECS) | {"Animatable"}
+
+
+def guarded_aliases(tokens):
+    """Import renames of guarded names, e.g. `import androidx.compose.animation.core.tween as eased`."""
+    aliases = {}
+    for path, alias in imported_names(tokens):
+        original = path.rsplit(".", 1)[-1]
+        if alias != original and (original in GUARDED or ANIMATE_AS_STATE.fullmatch(original)):
+            aliases[alias] = original
+    return aliases
+
+
 def findings(tokens, page):
     compose_animate = "androidx.compose.animation.core.animate"
     animate_names = {name for path, name in imported_names(tokens) if path == compose_animate}
     wildcard = any(path == "androidx.compose.animation.core.*" for path, _ in imported_names(tokens))
-    local_animate = any(a[0] == "fun" and b[0] == "animate" for a, b in zip(tokens, tokens[1:]))
+    aliases = guarded_aliases(tokens)
     directive_line = 0
     for index, (token, line) in enumerate(tokens):
         if token in {"import", "package"}:
@@ -210,8 +224,12 @@ def findings(tokens, page):
             part for part, _ in tokens[max(0, index - 8):index + 1]
         ) == compose_animate
         member = index > 0 and tokens[index - 1][0] == "."
+        if not member and name in aliases:
+            name = aliases[name]
+        # A function of the same name declared in the file is no exemption: overload resolution
+        # can still pick the Compose `animate`, so such a helper takes another name.
         imported_animate = not member and (
-            name in animate_names or (name == "animate" and wildcard and not local_animate)
+            name in animate_names or (name == "animate" and wildcard)
         )
         if page and (name == "Animatable" or qualified_animate or imported_animate):
             opening = after_type_arguments(tokens, index + 1)
@@ -248,6 +266,26 @@ COLOR_ALIASES = re.compile(
     re.I,
 )
 COLOR_SOURCE = {"colors", "colorScheme", "palette"}
+# Tokens that can only belong to a type annotation.
+TYPE_TOKENS = {".", "?", "*", "->", "(", ")", "@"}
+
+
+def declared_name(tokens, index):
+    """Name of the property whose `=` follows [index]; an optional `: Type` sits between."""
+    depth = 0
+    while index >= 0:
+        token = tokens[index][0]
+        if token == ">":
+            depth += 1
+        elif token == "<":
+            depth -= 1
+        elif depth == 0:
+            if token == ":":
+                return tokens[index - 1][0] if index >= 1 else None
+            if token in {"val", "var"} or not (token.isidentifier() or token in TYPE_TOKENS):
+                return tokens[index + 1][0]
+        index -= 1
+    return None
 
 
 def style_findings(path, tokens, pattern):
@@ -257,11 +295,12 @@ def style_findings(path, tokens, pattern):
         and source.rsplit(".", 1)[-1] in STYLE_CONTROLS
     }
     palette_names = COLOR_SOURCE | {
-        tokens[i - 2][0] for i, (token, _) in enumerate(tokens)
+        name for i, (token, _) in enumerate(tokens)
         if token in {"AlphaTheme", "MaterialTheme"} and i >= 3 and tokens[i - 1][0] == "="
         and [part for part, _ in tokens[i + 1:i + 3]] in [
             [".", "colors"], [".", "colorScheme"],
         ]
+        for name in [declared_name(tokens, i - 2)] if name is not None
     }
     directive_line = 0
     offsets = []

@@ -37,7 +37,7 @@ COMPOSABLE_DIRS=(
   "app/src/debug"
 )
 EXEMPT_PREFIX="sharednew/src/commonMain/kotlin/com/sasch/cameragps/sharednew/ui/theme/"
-PATTERN='\bfontSize =|\bMaterialTheme \. typography\b|\bColor \. White\b|\bColor \( 0[xX][0-9a-fA-F]|\bColor \. Black\b|\. sp\b|\bletterSpacing\b|\blineHeight =|(?<!AlphaType \. Title )(?<!AlphaType \. Heading )(?<!AlphaType \. Body )(?<!AlphaType \. Label )(?<!AlphaType \. Caption )(?<!AlphaType \. Tag )(?<!AlphaType \. Mono )\. lineHeight\b'
+PATTERN='\bfontSize =|\bMaterialTheme \. typography\b|\bColor \. White\b|\bColor \( (color = )?0[xX][0-9a-fA-F]|\bColor \. Black\b|\. sp\b|\bletterSpacing\b|\blineHeight =|(?<!AlphaType \. Title )(?<!AlphaType \. Heading )(?<!AlphaType \. Body )(?<!AlphaType \. Label )(?<!AlphaType \. Caption )(?<!AlphaType \. Tag )(?<!AlphaType \. Mono )\. lineHeight\b'
 
 STRICT=0; UPDATE=0; LIST=0
 for arg in "$@"; do
