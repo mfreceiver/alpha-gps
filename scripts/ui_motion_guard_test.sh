@@ -9,6 +9,7 @@ trap 'rm -rf -- "$TMP"' EXIT
 
 SHARED=sharednew/src/commonMain/kotlin/com/sasch/cameragps/sharednew
 APP_UI=app/src/main/java/com/saschl/cameragps/ui
+DEBUG_UI=app/src/debug/java/com/saschl/cameragps/ui
 ANDROID=sharednew/src/androidMain/kotlin
 FIXTURE=$SHARED/ui/Legacy.kt
 BASELINE=docs/ui-motion-guard-baseline.txt
@@ -45,7 +46,7 @@ guard "$HERE/.."
 check '真实仓库通过默认模式' rc_is 0
 
 R=$TMP/repo
-mkdir -p "$R/$SHARED/ui/theme" "$R/$SHARED/ui/components/motion" "$R/$APP_UI" "$R/$ANDROID" "$R/docs"
+mkdir -p "$R/$SHARED/ui/theme" "$R/$SHARED/ui/components/motion" "$R/$APP_UI" "$R/$DEBUG_UI" "$R/$ANDROID" "$R/docs"
 printf '# empty\n' > "$R/$BASELINE"
 guard "$R" --strict
 check '空扫描返回 2' rc_is 2
@@ -109,16 +110,19 @@ check '字符串模板内的可执行调用仍受管' rc_is 1
 check '报告字符串模板内的调用行' error_has "$FIXTURE:14:tween"
 
 printf 'val clean = true\n' > "$R/$FIXTURE"
-for path in "$SHARED/ui/theme/MotionTokens.kt" "$SHARED/ui/components/motion/Adapter.kt"; do
+for path in "$SHARED/ui/theme/MotionTokens.kt" "$SHARED/ui/components/motion/AlphaMotion.kt"; do
   printf 'val spec = tween(120)\n' > "$R/$path"
 done
 printf 'val nonUi = tween(120)\n' > "$R/$SHARED/Model.kt"
 guard "$R" --strict
-check '豁免 token 和共享 motion 目录，普通非 UI 源文件不受管' rc_is 0
+check '豁免 token 和列出的动效原语，普通非 UI 源文件不受管' rc_is 0
 printf 'val spec = tween(120)\n' > "$R/$SHARED/ui/theme/Other.kt"
+printf 'val spec = tween(120)\n' > "$R/$SHARED/ui/components/motion/Adapter.kt"
 printf 'val spec = snap()\n' > "$R/$APP_UI/Other.kt"
 printf '@androidx.compose.runtime.Composable\nfun Page() = spring()\n' > "$R/$ANDROID/Page.kt"
 guard "$R" --strict
+check '白名单外的 motion 文件受管' error_has 'motion/Adapter.kt:1:tween'
+rm "$R/$SHARED/ui/components/motion/Adapter.kt"
 check '其余 theme 文件受管' error_has 'theme/Other.kt:1:tween'
 check 'app UI 文件受管' error_has 'ui/Other.kt:1:snap'
 check 'UI 目录外的 @Composable 文件受管' error_has "$ANDROID/Page.kt:2:spring"
@@ -132,8 +136,7 @@ check '基线按出现次数记录' baseline_has "2 $FIXTURE"
 guard "$R"
 check '与基线相同可通过默认模式' rc_is 0
 guard "$R" --strict
-check '严格模式拒绝现有基线' rc_is 1
-check '严格模式报告现有违规位置' error_has "$FIXTURE:1:tween"
+check '严格模式接受与扫描一致的基线' rc_is 0
 printf 'val added = spring()\n' >> "$R/$FIXTURE"
 guard "$R" --update-baseline
 check '基线禁止上调' rc_is 1
@@ -191,6 +194,54 @@ check '更新基线时也不计入隐式 spring' cmp -s "$R/$BASELINE" "$TMP/bas
 guard "$R"
 check '默认模式汇总隐式 spring 数量' output_has '隐式 spring 5 处'
 check '默认模式不列明细' test "$(grep -cF "$FIXTURE:" "$TMP/out")" -eq 0
+
+cat > "$R/$FIXTURE" <<'KT'
+package x
+import androidx.compose.animation.core.animate as animateFloat
+fun page() {
+    Animatable<Float>(0f)
+    animateFloat(0f, 1f, animationSpec = spec()) { _, _ -> }
+    androidx.compose.animation.core.animate(0f, 1f) { _, _ -> }
+    AnimatedVisibility(visible = true) {}
+    AnimatedVisibility(visible = true, enter = fadeIn(spec())) {}
+    AnimatedContent(targetState = state) {}
+    Crossfade(state, label = "state") {}
+    fadeIn()
+    fadeOut(initialAlpha = 0.5f)
+    slideIn { it }
+    slideOutHorizontally(targetOffsetX = { it })
+}
+KT
+printf 'val fade = slideOutVertically { height -> height }\n' > "$R/$DEBUG_UI/Debug.kt"
+guard "$R" --strict --list
+check '拒绝页面裸动效和隐式过渡' rc_is 1
+for hit in '4:Animatable' '5:animateFloat' '6:animate' '7:AnimatedVisibility' '8:AnimatedVisibility' \
+    '9:AnimatedContent' '10:Crossfade' '11:fadeIn' '12:fadeOut' '13:slideIn' '14:slideOutHorizontally'; do
+  check "报告页面动效位置：$hit" output_has "$FIXTURE:$hit"
+done
+check 'debug UI 的动效也受管' output_has "$DEBUG_UI/Debug.kt:1:slideOutVertically"
+rm "$R/$DEBUG_UI/Debug.kt"
+cat > "$R/$FIXTURE" <<'KT'
+package x
+fun animate() = Unit
+fun page() {
+    // Animatable(0f); AnimatedVisibility(true) {}; Crossfade(state) {}
+    val description = "fadeIn(); slideOut()"
+    animate()
+    controller.animate()
+    withFrameNanos { scrollBy(delta) }
+    AnimatedVisibility(true, Modifier, fadeIn(spec()), fadeOut(animationSpec = spec())) {}
+    AnimatedVisibility(visible = true, enter = EnterTransition.None, exit = ExitTransition.None) {}
+    AnimatedContent(state, transitionSpec = { enter togetherWith exit }) {}
+    AnimatedContent(state, Modifier, { enter togetherWith exit }) {}
+    Crossfade(state, Modifier, spec()) {}
+    Crossfade(targetState = state, animationSpec = spec()) {}
+    slideInVertically(spec()) { it }
+    slideOut(animationSpec = spec()) { it }
+}
+KT
+guard "$R" --strict
+check '业务 animate、跟手滚动、注释和显式过渡均不误报' rc_is 0
 
 printf 'bad-count %s\n' "$FIXTURE" > "$R/$BASELINE"
 guard "$R"

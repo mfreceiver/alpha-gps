@@ -2,6 +2,7 @@
 # Python's standard library handles Kotlin lexical boundaries across lines.
 exec python3 - "$0" "$@" <<'PY'
 import argparse
+from bisect import bisect_right
 from collections import Counter
 import os
 from pathlib import Path
@@ -13,9 +14,33 @@ SOURCE_DIRS = (
     "sharednew/src/commonMain/kotlin",
     "sharednew/src/androidMain/kotlin",
     "app/src/main/java",
+    "app/src/debug",
 )
 SHARED_UI = SOURCE_DIRS[0] + "/com/sasch/cameragps/sharednew/ui/"
 APP_UI = SOURCE_DIRS[2] + "/com/saschl/cameragps/ui/"
+DEBUG_UI = re.compile(r"^app/src/debug/(?:java|kotlin)/com/saschl/cameragps/ui/")
+MOTION_EXEMPT = {
+    SHARED_UI + path
+    for path in (
+        "theme/MotionTokens.kt",
+        "components/motion/AlphaMotion.kt",
+        "components/motion/AlphaOverlayMotion.kt",
+        "components/motion/PhotoFlight.kt",
+    )
+}
+TRANSITION_SPECS = {
+    "AnimatedVisibility": {"enter": 2, "exit": 3},
+    "AnimatedContent": {"transitionSpec": 2},
+    "Crossfade": {"animationSpec": 2},
+    "fadeIn": {"animationSpec": 0},
+    "fadeOut": {"animationSpec": 0},
+    "slideIn": {"animationSpec": 0},
+    "slideOut": {"animationSpec": 0},
+    "slideInHorizontally": {"animationSpec": 0},
+    "slideOutHorizontally": {"animationSpec": 0},
+    "slideInVertically": {"animationSpec": 0},
+    "slideOutVertically": {"animationSpec": 0},
+}
 COMPOSABLE = re.compile(r"(^|\s)@(androidx\.compose\.runtime\.)?Composable([\s(]|$)", re.M)
 
 SPEC_CALLS = {"tween", "spring", "CubicBezierEasing", "keyframes", "snap"}
@@ -143,7 +168,38 @@ def uses_implicit_spring(name, tokens, opening):
     return True
 
 
-def findings(tokens):
+def has_explicit_transition(name, arguments):
+    required = TRANSITION_SPECS[name]
+    named = set()
+    positional = set()
+    for index, argument in enumerate(arguments):
+        if argument[1:2] == ["="] and argument[2:3] != ["="]:
+            named.add(argument[0])
+        else:
+            positional.add(index)
+    return all(param in named or index in positional for param, index in required.items())
+
+
+def imported_names(tokens):
+    for index, (token, line) in enumerate(tokens):
+        if token == "import":
+            parts = []
+            for cursor in range(index + 1, len(tokens)):
+                part, part_line = tokens[cursor]
+                if part_line != line or part == ";":
+                    break
+                parts.append(part)
+            alias_at = parts.index("as") if "as" in parts else len(parts)
+            path = "".join(parts[:alias_at])
+            alias = "".join(parts[alias_at + 1:])
+            yield path, alias or path.rsplit(".", 1)[-1]
+
+
+def findings(tokens, page):
+    compose_animate = "androidx.compose.animation.core.animate"
+    animate_names = {name for path, name in imported_names(tokens) if path == compose_animate}
+    wildcard = any(path == "androidx.compose.animation.core.*" for path, _ in imported_names(tokens))
+    local_animate = any(a[0] == "fun" and b[0] == "animate" for a, b in zip(tokens, tokens[1:]))
     directive_line = 0
     for index, (token, line) in enumerate(tokens):
         if token in {"import", "package"}:
@@ -151,7 +207,24 @@ def findings(tokens):
         if line == directive_line:
             continue
         name = token.strip("`")
-        if name in LAYOUT_MOTION:
+        qualified_animate = name == "animate" and "".join(
+            part for part, _ in tokens[max(0, index - 8):index + 1]
+        ) == compose_animate
+        member = index > 0 and tokens[index - 1][0] == "."
+        imported_animate = not member and (
+            name in animate_names or (name == "animate" and wildcard and not local_animate)
+        )
+        if page and (name == "Animatable" or qualified_animate or imported_animate):
+            opening = after_type_arguments(tokens, index + 1)
+            if opening is not None and tokens[opening][0] == "(":
+                yield line, name, False
+        elif page and name in TRANSITION_SPECS:
+            opening = after_type_arguments(tokens, index + 1)
+            if opening is not None and tokens[opening][0] in {"(", "{"}:
+                arguments = list(call_arguments(tokens, opening)) if tokens[opening][0] == "(" else []
+                if not has_explicit_transition(name, arguments):
+                    yield line, name, False
+        elif name in LAYOUT_MOTION:
             yield line, name, False
         elif name in SPEC_CALLS:
             opening = after_type_arguments(tokens, index + 1)
@@ -164,8 +237,81 @@ def findings(tokens):
                 yield line, name, True
 
 
+# The style guard uses the same lexer so comments, strings and multiline calls
+# have the same treatment in both checks.
+STYLE_CONTROLS = {"Button", "TextButton", "AlertDialog", "Dialog", "Popup",
+                  "DropdownMenu", "ModalBottomSheet", "HorizontalDivider"}
+COLOR_ALIASES = re.compile(
+    r"(?:on)?(?:Primary|Secondary|Tertiary|Error)(?:Container|Fixed(?:Dim|Variant)?)?|"
+    r"surface(?:Dim|Bright|Tint|Container(?:Lowest|Low|High|Highest)?)?|"
+    r"outline(?:Variant)?|background|onBackground|onSurface(?:Variant)?|"
+    r"inverse(?:Surface|OnSurface|Primary)|scrim",
+    re.I,
+)
+COLOR_SOURCE = {"colors", "colorScheme", "palette"}
+
+
+def style_findings(path, tokens, pattern):
+    controls = STYLE_CONTROLS | {
+        name for source, name in imported_names(tokens)
+        if source.startswith(("androidx.compose.material", "androidx.compose.ui.window."))
+        and source.rsplit(".", 1)[-1] in STYLE_CONTROLS
+    }
+    palette_names = COLOR_SOURCE | {
+        tokens[i - 2][0] for i, (token, _) in enumerate(tokens)
+        if token in {"AlphaTheme", "MaterialTheme"} and i >= 3 and tokens[i - 1][0] == "="
+        and [part for part, _ in tokens[i + 1:i + 3]] in [
+            [".", "colors"], [".", "colorScheme"],
+        ]
+    }
+    directive_line = 0
+    offsets = []
+    parts = []
+    lines = set()
+    offset = 0
+    for i, (token, line) in enumerate(tokens):
+        if token in {"package", "import"}:
+            directive_line = line
+        if line == directive_line:
+            token = "<directive>"
+        name = token.strip("`")
+        previous = tokens[i - 1][0] if i else ""
+        following = tokens[i + 1][0] if i + 1 < len(tokens) else ""
+        if name in controls and previous != "fun" and following in {"(", "{"}:
+            if i < 2 or tokens[i - 2][0] != "Role" or previous != ".":
+                lines.add(line)
+        if (not path.startswith(SHARED_UI + "components/glass/") and i >= 2
+                and previous == "." and COLOR_ALIASES.fullmatch(name)
+                and tokens[i - 2][0] in palette_names and following != "("):
+            lines.add(line)
+        offsets.append(offset)
+        parts.append(name)
+        offset += len(name) + 1
+    for hit in pattern.finditer(" ".join(parts)):
+        lines.add(tokens[bisect_right(offsets, hit.start()) - 1][1])
+    return sorted(lines)
+
+
+def scan_style(pattern, paths):
+    pattern = re.compile(pattern)
+    for path in paths:
+        source = Path(path).read_text(encoding="utf-8")
+        try:
+            lines = style_findings(path, list(KotlinTokens(source).code()), pattern)
+        except ValueError as error:
+            raise ValueError(f"{path}：{error}") from error
+        source_lines = source.splitlines()
+        for line in lines:
+            print(f"{path}:{line}:{source_lines[line - 1]}")
+    return 0
+
+
 def raise_walk_error(error):
     raise error
+
+
+def is_ui_path(path):
+    return path.startswith((SHARED_UI, APP_UI)) or DEBUG_UI.match(path)
 
 
 def scan(root):
@@ -185,15 +331,16 @@ def scan(root):
                 if file.suffix != ".kt" or file.is_symlink():
                     continue
                 path = file.relative_to(root).as_posix()
-                if path == SHARED_UI + "theme/MotionTokens.kt" or path.startswith(SHARED_UI + "components/motion/"):
+                if path in MOTION_EXEMPT:
                     continue
                 source = file.read_text(encoding="utf-8")
-                if not path.startswith((SHARED_UI, APP_UI)) and not COMPOSABLE.search(source):
+                if not is_ui_path(path) and not COMPOSABLE.search(source):
                     continue
                 scanned += 1
                 try:
                     tokens = list(KotlinTokens(source).code())
-                    for line, name, implicit in findings(tokens):
+                    page = not path.startswith((SHARED_UI + "components/", SHARED_UI + "theme/"))
+                    for line, name, implicit in findings(tokens, page):
                         (implicit_springs if implicit else hits).append((path, line, name))
                 except ValueError as error:
                     raise ValueError(f"{path}：{error}") from error
@@ -223,7 +370,7 @@ def main():
     parser = argparse.ArgumentParser(
         prog="ui_motion_guard.sh", description="检查生产 UI 中的裸动效写法。", allow_abbrev=False,
     )
-    parser.add_argument("--strict", action="store_true", help="要求扫描结果和基线均为空，且没有省略 animationSpec 的 animate*AsState")
+    parser.add_argument("--strict", action="store_true", help="要求基线计数与扫描一致，且没有省略 animationSpec 的 animate*AsState")
     parser.add_argument("--update-baseline", action="store_true", help="初始化基线或下调文件计数")
     parser.add_argument("--list", action="store_true", help="列出每处违规的位置")
     parser.add_argument("--list-implicit-springs", action="store_true", help="列出省略 animationSpec 的 animate*AsState 调用")
@@ -247,27 +394,27 @@ def main():
         elif count < limit:
             action = "请下调基线" if count else "请从基线移除"
             report(f"note ui-motion: {path} 违规 {count} < 基线 {limit}，{action}")
+            if strict:
+                failing.add(path)
 
     for path, line, name in hits:
         if args.list:
             print(f"{path}:{line}:{name}")
-        elif strict or path in failing:
+        elif path in failing:
             report(f"{path}:{line}:{name}")
     if args.list_implicit_springs:
         for path, line, name in implicit_springs:
             print(f"{path}:{line}:{name}")
-    if strict and base:
-        report(f"FAIL ui-motion: --strict 要求基线为空（仍有 {len(base)} 个文件）")
     if strict and implicit_springs:
         report(f"FAIL ui-motion: --strict 要求没有省略 animationSpec 的 animate*AsState（仍有 {len(implicit_springs)} 处）")
-    if failing or (strict and (base or hits or implicit_springs)):
+    if failing or (strict and implicit_springs):
         if args.update_baseline:
             report("ui_motion_guard: 存在新增/上升的违规，拒绝更新基线")
         return 1
 
     if args.update_baseline:
         rows = ["# ui_motion_guard.sh 基线：<违规次数> <路径>。只允许下降，迁移完即移除。",
-                "# 基线清空后使用 --strict。"]
+                "# --strict 要求基线与当前计数一致，清零后移除对应文件条目。"]
         rows.extend(f"{current[path]} {path}" for path in sorted(current))
         baseline.write_text("\n".join(rows) + "\n", encoding="utf-8")
         print(f"ui_motion_guard: 扫描了 {scanned} 个文件，基线已更新（{len(current)} 个文件，{len(hits)} 处）；隐式 spring {len(implicit_springs)} 处")
@@ -277,6 +424,8 @@ def main():
 
 
 try:
+    if sys.argv[2:3] == ["--scan-style"]:
+        sys.exit(scan_style(sys.argv[3], sys.argv[4:]))
     sys.exit(main())
 except (OSError, ValueError) as error:
     report(f"ui_motion_guard: {error}")

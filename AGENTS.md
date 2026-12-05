@@ -25,7 +25,7 @@
 - GitHub 目的地规则：本机 GitHub 远端的 fetch 与 push 侧都必须解析到唯一公开 URL，传输钉在 URL 字面量上（见 `rl_gh_verify_remote`）。
 - **历史已净化（2026-11）**：自有提交范围的私有主机/仓库/账号标识、`@local`/私有邮箱作者与旧版设计 PDF 已从历史移除（保留包名 `cn.vectory.alphagps`）；tag v0.1.x 已随之迁移，已发布 APK 不变。2026-11 再次改写自有历史（10 个 v0.* tag 哈希随之变化、已发布 APK 不变）：移除了发版脚本及其自测中对另一内部项目的名称/路径/证书 DN 引用（统一换成通用默认值 `alphagps/signing/release.jks`、alias `release`，本机真实路径走上面的可选键）；新增入库内容同样不得出现另一内部项目的名称。**每次向 GitHub 推送前必须对待推 tag/分支的全部可达对象做指纹扫描**（私有主机名、端口、主发布仓库的产品名、私有邮箱、`/home/<user>/` 绝对路径），非空不得推送；新增入库内容也不得带这些标识。
 - 发版脚本自测：`scripts/*_test.sh`（无网络、沙箱 + fake curl，不碰真实仓库），改动发版脚本后须全部通过。
-- 验证命令：`./gradlew --no-daemon :sharednew:testAndroidHostTest :app:testDebugUnitTest :app:assembleDebug :app:compileDebugAndroidTestKotlin`。
+- 验证命令：`./gradlew --no-daemon :sharednew:testAndroidHostTest :app:testDebugUnitTest :app:assembleDebug :app:compileDebugAndroidTestKotlin`，以及 `scripts/verify_ui.sh`。
 - 手写 Baseline Profile：`app/src/main/baseline-prof.txt`（HRF 通配规则，AGP `expandReleaseArtProfileWildcards` 展开、R8 改写后编入 APK 的 `assets/dexopt/baseline.prof`；profileinstaller 随 Compose 传递依赖进入 release）。新增热点 UI 包时同步规则。
 - 本机 `local.properties` 的 `sdk.dir=$HOME/Android/Sdk` 不入库（已被 .gitignore 忽略）。
 - **发版仅 arm64**：app 与 heif 的 release 变体仅构建和打包 `arm64-v8a`；debug 变体额外包含 `x86_64`，可在 x86_64 模拟器上原生运行。`scripts/release_assert_apk.sh` 断言发布 APK 的 `lib/` 下仅含 `arm64-v8a` 且至少一个 `.so`。

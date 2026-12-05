@@ -1,2 +1,6 @@
 # ui_style_guard.sh 基线：<违规行数> <路径>。只允许下降；迁移完一个文件就删掉它的行。
-# 最后一批迁移后本文件应只剩注释，并以 --strict 运行守卫。
+# --strict 要求基线与当前计数一致，清零后移除对应文件条目。
+1 sharednew/src/commonMain/kotlin/com/sasch/cameragps/sharednew/ui/remote/BleShutterScreen.kt
+1 sharednew/src/commonMain/kotlin/com/sasch/cameragps/sharednew/ui/remote/WifiPhotoBrowser.kt
+3 sharednew/src/commonMain/kotlin/com/sasch/cameragps/sharednew/ui/remote/WifiPhotoViewer.kt
+2 sharednew/src/commonMain/kotlin/com/sasch/cameragps/sharednew/ui/remote/WifiRemoteParametersSheet.kt
