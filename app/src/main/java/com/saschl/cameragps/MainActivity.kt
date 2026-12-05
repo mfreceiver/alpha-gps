@@ -322,7 +322,7 @@ class MainActivity : AppCompatActivity() {
                 onBack = {
                     popBackStackIfPossible()
                 },
-                instantWhen = { _, to -> isThemedTroubleshootingDestination(to) },
+                instantWhen = ::isThemedTroubleshootingEdge,
                 titleSceneKey = ::appTitleSceneKey,
             ) { destination ->
                 when (destination) {
@@ -537,6 +537,10 @@ internal sealed interface AppDestination : NavKey {
 
 internal fun isThemedTroubleshootingDestination(destination: NavKey): Boolean =
     (destination as? AppDestination.Troubleshooting)?.topic != null
+
+/** A themed guide is a restricted route: both of its legs snap instead of sliding. */
+internal fun isThemedTroubleshootingEdge(from: NavKey, to: NavKey): Boolean =
+    isThemedTroubleshootingDestination(from) || isThemedTroubleshootingDestination(to)
 
 internal fun appTitleSceneKey(from: NavKey, to: NavKey): NavKey? {
     val guide = AppDestination.Troubleshooting()

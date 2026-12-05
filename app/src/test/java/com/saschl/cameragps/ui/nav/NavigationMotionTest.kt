@@ -3,6 +3,7 @@ package com.saschl.cameragps.ui.nav
 import com.saschl.cameragps.AppDestination
 import com.saschl.cameragps.appTitleSceneKey
 import com.saschl.cameragps.isThemedTroubleshootingDestination
+import com.saschl.cameragps.isThemedTroubleshootingEdge
 import com.sasch.cameragps.sharednew.ui.help.GuideTopic
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -33,8 +34,13 @@ class NavigationMotionTest {
             val guide = AppDestination.Troubleshooting(topic)
             assertTrue(isThemedTroubleshootingDestination(guide))
             assertNull(appTitleSceneKey(AppDestination.Help, guide))
+            assertTrue(isThemedTroubleshootingEdge(AppDestination.Devices, guide))
+            assertTrue(isThemedTroubleshootingEdge(guide, AppDestination.Devices))
         }
         val generalGuide = AppDestination.Troubleshooting()
+        assertFalse(isThemedTroubleshootingEdge(AppDestination.Devices, generalGuide))
+        assertFalse(isThemedTroubleshootingEdge(generalGuide, AppDestination.Devices))
+        assertFalse(isThemedTroubleshootingEdge(AppDestination.Devices, AppDestination.Settings))
         assertFalse(isThemedTroubleshootingDestination(generalGuide))
         assertFalse(isThemedTroubleshootingDestination(AppDestination.Devices))
         assertFalse(isThemedTroubleshootingDestination(AppDestination.Settings))
