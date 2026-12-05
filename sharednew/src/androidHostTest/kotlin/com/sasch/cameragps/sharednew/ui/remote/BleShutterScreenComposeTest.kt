@@ -66,7 +66,6 @@ class BleShutterScreenComposeTest {
                     isCustomName = false,
                     controls = controls,
                     live = null,
-                    hapticsEnabled = false,
                     onClose = { closed++ },
                     onLeft = { baselines += it },
                     onOpenGuide = { guides += it },
@@ -177,7 +176,7 @@ class BleShutterScreenComposeTest {
                 if (showScreen) {
                     BleShutterScreen(
                         identifier = "aa:bb", deviceName = "ILCE-7M4", isCustomName = false, controls = controls,
-                        live = null, hapticsEnabled = false, onClose = {}, onLeft = { baselines += it },
+                        live = null, onClose = {}, onLeft = { baselines += it },
                     )
                 }
             }

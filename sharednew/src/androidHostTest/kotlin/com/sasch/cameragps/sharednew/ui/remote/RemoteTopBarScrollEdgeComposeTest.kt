@@ -71,7 +71,6 @@ class RemoteTopBarScrollEdgeComposeTest {
                         isCustomName = false,
                         controls = FakeScrollEdgeBleControls(),
                         live = null,
-                        hapticsEnabled = false,
                         onClose = {},
                         onLeft = {},
                         onOpenGuide = {},
@@ -108,7 +107,6 @@ class RemoteTopBarScrollEdgeComposeTest {
                     WifiRemoteControlScreen(
                         identifier = "AA:BB:CC:DD:EE:FF",
                         controller = controller,
-                        hapticsEnabled = false,
                         onConnect = {},
                         onWifiSettings = {},
                         onClose = {},

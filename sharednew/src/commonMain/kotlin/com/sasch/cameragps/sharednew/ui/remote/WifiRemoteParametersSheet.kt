@@ -43,14 +43,12 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
@@ -151,6 +149,8 @@ import com.sasch.cameragps.sharednew.remote.wifi.PropertyProbeStatus
 import com.sasch.cameragps.sharednew.remote.wifi.PropertyWriteStatus
 import com.sasch.cameragps.sharednew.remote.wifi.WifiCaptureStatus
 import com.sasch.cameragps.sharednew.remote.wifi.WifiRemoteState
+import com.sasch.cameragps.sharednew.ui.components.feedback.HapticCue
+import com.sasch.cameragps.sharednew.ui.components.feedback.LocalAlphaHaptics
 import com.sasch.cameragps.sharednew.ui.components.ScrollbarLazyColumn
 import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleButton
 import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleRole
@@ -468,14 +468,13 @@ private fun ExposureCellContent(
 internal fun RemoteHorizontalDialDeck(
     property: CameraShootingProperty,
     propertiesState: CameraPropertiesState,
-    hapticsEnabled: Boolean,
     onSetProperty: (CameraShootingPropertyKey, Long) -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     key(property.key) {
         val colors = AlphaTheme.colors
-        val haptics = LocalHapticFeedback.current
+        val haptics = LocalAlphaHaptics.current
         val scope = rememberCoroutineScope()
         val animated = LocalMotionPolicy.current.animate
         val options = property.options
@@ -518,9 +517,7 @@ internal fun RemoteHorizontalDialDeck(
         LaunchedEffect(centeredIndex) {
             if (userDrag && listState.isScrollInProgress && centeredIndex != lastHapticIndex) {
                 lastHapticIndex = centeredIndex
-                if (hapticsEnabled) {
-                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                }
+                haptics.perform(HapticCue.Tick)
             } else {
                 lastHapticIndex = centeredIndex
             }
@@ -773,8 +770,8 @@ internal fun RemoteHorizontalDialDeck(
                                         }
                                     }
                                     .clickable(enabled = !busy) {
-                                        if (option.rawValue != property.rawValue && hapticsEnabled) {
-                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        if (option.rawValue != property.rawValue) {
+                                            haptics.perform(HapticCue.Tick)
                                         }
                                         select(index)
                                     }

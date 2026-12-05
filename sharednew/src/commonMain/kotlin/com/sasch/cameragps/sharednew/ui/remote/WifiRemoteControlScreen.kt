@@ -37,9 +37,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
@@ -96,6 +94,8 @@ import com.sasch.cameragps.sharednew.remote.wifi.WifiRemoteVisit
 import com.sasch.cameragps.sharednew.remote.wifi.WifiRemotePhase
 import com.sasch.cameragps.sharednew.remote.wifi.WifiRemoteState
 import com.sasch.cameragps.sharednew.remote.wifi.WifiSessionPurpose
+import com.sasch.cameragps.sharednew.ui.components.feedback.HapticCue
+import com.sasch.cameragps.sharednew.ui.components.feedback.LocalAlphaHaptics
 import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleButton
 import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleDialog
 import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleRole
@@ -163,7 +163,6 @@ internal fun wifiShutterEnabled(state: WifiRemoteState): Boolean =
 fun WifiRemoteControlScreen(
     identifier: String,
     controller: WifiRemoteController,
-    hapticsEnabled: Boolean,
     onConnect: (host: String?) -> Unit,
     onWifiSettings: () -> Unit,
     onClose: () -> Unit,
@@ -344,7 +343,6 @@ fun WifiRemoteControlScreen(
             showLiveView -> RemoteLiveView(
                 state = state,
                 frame = controller.liveViewFrame.collectAsState(),
-                hapticsEnabled = hapticsEnabled,
                 onBack = close,
                 onShutter = { if (controller.ownsVisit(visit)) controller.capture(id) },
                 onRetryLiveView = { if (controller.ownsVisit(visit)) controller.retryLiveView(id) },
@@ -386,7 +384,6 @@ fun WifiRemoteControlScreen(
 internal fun RemoteLiveView(
     state: WifiRemoteState,
     frame: State<WifiLiveViewFrame?>,
-    hapticsEnabled: Boolean,
     onBack: () -> Unit,
     onShutter: () -> Unit,
     onRetryLiveView: () -> Unit,
@@ -475,7 +472,6 @@ internal fun RemoteLiveView(
                                         RemoteHorizontalDialDeck(
                                             property = activeDialProperty,
                                             propertiesState = state.cameraProperties,
-                                            hapticsEnabled = hapticsEnabled,
                                             onSetProperty = { key, raw -> onSetProperty?.invoke(key, raw) },
                                             onClose = {
                                                 activeDialKey = null
@@ -484,7 +480,7 @@ internal fun RemoteLiveView(
                                         )
                                     } else {
                                         RemoteCaptureControls(
-                                            state, hapticsEnabled, onShutter, onFocus, onToggleMovie,
+                                            state, onShutter, onFocus, onToggleMovie,
                                             Modifier.fillMaxWidth(),
                                         )
                                     }
@@ -545,7 +541,6 @@ internal fun RemoteLiveView(
                                         RemoteHorizontalDialDeck(
                                             property = activeDialProperty,
                                             propertiesState = state.cameraProperties,
-                                            hapticsEnabled = hapticsEnabled,
                                             onSetProperty = { key, raw -> onSetProperty?.invoke(key, raw) },
                                             onClose = {
                                                 activeDialKey = null
@@ -554,7 +549,7 @@ internal fun RemoteLiveView(
                                         )
                                     } else {
                                         RemoteCaptureControls(
-                                            state, hapticsEnabled, onShutter, onFocus, onToggleMovie,
+                                            state, onShutter, onFocus, onToggleMovie,
                                             Modifier.widthIn(max = 360.dp).fillMaxWidth(),
                                         )
                                     }
@@ -650,14 +645,13 @@ private fun RemoteLiveStatus(
 @Composable
 private fun RemoteCaptureControls(
     state: WifiRemoteState,
-    hapticsEnabled: Boolean,
     onShutter: () -> Unit,
     onFocus: (() -> Unit)?,
     onToggleMovie: (() -> Unit)?,
     modifier: Modifier,
 ) {
     val colors = AlphaTheme.colors
-    val haptics = LocalHapticFeedback.current
+    val haptics = LocalAlphaHaptics.current
     val settled = rememberCompositionSettled()
     val shooting = state.capture == WifiCaptureStatus.Shooting
     val canShoot = wifiShutterEnabled(state)
@@ -715,7 +709,7 @@ private fun RemoteCaptureControls(
                     CapsuleButton(
                         text = stringResource(Res.string.remote_movie_action),
                         onClick = {
-                            if (hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            haptics.perform(HapticCue.RemoteAction)
                             onToggleMovie()
                         },
                         role = CapsuleRole.Danger,
@@ -729,7 +723,7 @@ private fun RemoteCaptureControls(
             }
             GlassShutterButton(
                 onClick = {
-                    if (hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    haptics.perform(HapticCue.RemoteAction)
                     onShutter()
                 },
                 contentDescription = stringResource(Res.string.remote_shutter_cd),
@@ -742,7 +736,7 @@ private fun RemoteCaptureControls(
                     CapsuleButton(
                         text = stringResource(Res.string.remote_focus_action),
                         onClick = {
-                            if (hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            haptics.perform(HapticCue.RemoteAction)
                             onFocus()
                         },
                         role = CapsuleRole.GlassPrimary,

@@ -503,7 +503,7 @@ class ToolHandoffComposeTest {
                                     Page.Remote -> ToolHandoffPage(settled, openingKey = RemoteKey) {
                                         val remote = remember { WifiRemoteVisit(Camera, WifiSessionPurpose.RemoteControl) }
                                         WifiRemoteControlScreen(
-                                            Camera, controller, hapticsEnabled = false,
+                                            Camera, controller,
                                             onConnect = { start(remote) }, onWifiSettings = {}, onClose = close,
                                             visit = remote,
                                         )

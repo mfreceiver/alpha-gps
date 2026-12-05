@@ -314,7 +314,7 @@ class RemoteMotionComposeTest {
     @Composable
     private fun LiveView(settled: Boolean = false) {
         RemoteLiveView(
-            state, frame, hapticsEnabled = false, onBack = {}, onShutter = {}, onRetryLiveView = {},
+            state, frame, onBack = {}, onShutter = {}, onRetryLiveView = {},
             onFocus = {}, onToggleMovie = {}, onClearWriteStatus = { closes++ }, settled = settled,
         )
     }

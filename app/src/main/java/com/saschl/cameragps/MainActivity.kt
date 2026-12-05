@@ -8,6 +8,7 @@ import android.content.IntentFilter
 import android.content.SharedPreferences
 import android.os.Bundle
 import android.os.PowerManager
+import android.view.HapticFeedbackConstants
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AppCompatActivity
@@ -43,6 +44,9 @@ import androidx.lifecycle.lifecycleScope
 import androidx.navigation3.runtime.NavEntry
 import androidx.navigation3.runtime.NavKey
 import androidx.navigation3.runtime.rememberNavBackStack
+import com.sasch.cameragps.sharednew.ui.components.feedback.AlphaHaptics
+import com.sasch.cameragps.sharednew.ui.components.feedback.HapticCue
+import com.sasch.cameragps.sharednew.ui.components.feedback.LocalAlphaHaptics
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassBackground
 import com.sasch.cameragps.sharednew.ui.components.motion.LocalSceneTransitionHost
 import com.sasch.cameragps.sharednew.ui.components.glass.glassContentSource
@@ -310,7 +314,14 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        val haptics = remember(context, view) {
+            androidAlphaHaptics(
+                isEnabled = { PreferencesManager.isHapticsEnabled(context) },
+                performFeedback = { view.performHapticFeedback(it) },
+            )
+        }
         CompositionLocalProvider(
+            LocalAlphaHaptics provides haptics,
             // A double tap on a row must not stack the same page twice.
             LocalOpenBackgroundConditions provides {
                 if (backStack.last() != AppDestination.BackgroundConditions) {
@@ -454,6 +465,20 @@ class MainActivity : AppCompatActivity() {
                 whatsNew.release?.let { WhatsNewDialog(it, onDismiss = whatsNew::dismiss) }
             }
         }
+    }
+}
+
+internal fun androidAlphaHaptics(
+    isEnabled: () -> Boolean,
+    performFeedback: (Int) -> Unit,
+): AlphaHaptics = AlphaHaptics { cue ->
+    if (isEnabled()) {
+        performFeedback(
+            when (cue) {
+                HapticCue.RemoteAction -> HapticFeedbackConstants.LONG_PRESS
+                HapticCue.Tick -> HapticFeedbackConstants.TEXT_HANDLE_MOVE
+            },
+        )
     }
 }
 

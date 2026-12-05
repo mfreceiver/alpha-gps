@@ -16,7 +16,6 @@ import com.sasch.cameragps.sharednew.remote.wifi.WifiRemoteVisit
 import com.sasch.cameragps.sharednew.remote.wifi.WifiSessionPurpose
 import com.sasch.cameragps.sharednew.ui.remote.WifiRemoteControlScreen
 import com.saschl.cameragps.AppServices
-import com.saschl.cameragps.utils.PreferencesManager
 
 private class RemoteControlVisitModel(identifier: String) : ViewModel() {
     val visit = WifiRemoteVisit(identifier, WifiSessionPurpose.RemoteControl)
@@ -51,7 +50,6 @@ fun AndroidWifiRemoteControlScreen(
         identifier = identifier,
         controller = controller,
         visit = model.visit,
-        hapticsEnabled = PreferencesManager.isHapticsEnabled(context),
         onConnect = start,
         onWifiSettings = {
             if (Build.VERSION.SDK_INT >= 29) {

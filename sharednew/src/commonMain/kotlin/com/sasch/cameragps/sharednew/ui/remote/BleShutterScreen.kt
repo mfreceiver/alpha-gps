@@ -25,9 +25,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -62,6 +60,8 @@ import com.sasch.cameragps.sharednew.bluetooth.coordinator.GpsRecoveryBaseline
 import com.sasch.cameragps.sharednew.bluetooth.coordinator.assessBleLocationCompatibility
 import com.sasch.cameragps.sharednew.bluetooth.coordinator.captureGpsRecoveryBaseline
 import com.sasch.cameragps.sharednew.bluetooth.status.CameraLiveStatus
+import com.sasch.cameragps.sharednew.ui.components.feedback.HapticCue
+import com.sasch.cameragps.sharednew.ui.components.feedback.LocalAlphaHaptics
 import com.sasch.cameragps.sharednew.ui.components.ScreenContent
 import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleButton
 import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleDialog
@@ -109,7 +109,6 @@ fun BleShutterScreen(
     isCustomName: Boolean,
     controls: BleShutterControls,
     live: CameraLiveStatus?,
-    hapticsEnabled: Boolean,
     onClose: () -> Unit,
     onLeft: (GpsRecoveryBaseline) -> Unit,
     onOpenGuide: ((GuideTopic) -> Unit)? = null,
@@ -126,7 +125,7 @@ fun BleShutterScreen(
     val liveNow by rememberUpdatedState(live)
     val controlsNow by rememberUpdatedState(controls)
     val onLeftNow by rememberUpdatedState(onLeft)
-    val haptics = LocalHapticFeedback.current
+    val haptics = LocalAlphaHaptics.current
 
     // "Request sent" is the settled result of a press: Ready again right after Pressing/Releasing.
     var requestSent by remember { mutableStateOf(false) }
@@ -220,7 +219,7 @@ fun BleShutterScreen(
                         Spacer(Modifier.height((viewportHeight * 0.16f).coerceIn(12.dp, 112.dp)))
                         GlassShutterButton(
                             onClick = {
-                                if (hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                haptics.perform(HapticCue.RemoteAction)
                                 controls.trigger(id)
                             },
                             contentDescription = stringResource(Res.string.remote_shutter_cd),

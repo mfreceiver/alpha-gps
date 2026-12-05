@@ -337,7 +337,6 @@ class WifiWizardBackComposeTest {
             WifiRemoteControlScreen(
                 Camera,
                 controller,
-                hapticsEnabled = false,
                 onConnect = {},
                 onWifiSettings = {},
                 onClose = { closes++ },
@@ -362,7 +361,6 @@ class WifiWizardBackComposeTest {
             WifiRemoteControlScreen(
                 Camera,
                 controller,
-                hapticsEnabled = false,
                 onConnect = {},
                 onWifiSettings = {},
                 onClose = { closes++ },
@@ -388,7 +386,6 @@ class WifiWizardBackComposeTest {
             WifiRemoteControlScreen(
                 Camera,
                 controller,
-                hapticsEnabled = false,
                 onConnect = {},
                 onWifiSettings = {},
                 onClose = { closes++ },

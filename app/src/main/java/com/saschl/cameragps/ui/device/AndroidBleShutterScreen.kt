@@ -15,7 +15,6 @@ import com.sasch.cameragps.sharednew.ui.help.GuideTopic
 import com.sasch.cameragps.sharednew.ui.remote.BleShutterControls
 import com.sasch.cameragps.sharednew.ui.remote.BleShutterScreen
 import com.saschl.cameragps.AppServices
-import com.saschl.cameragps.utils.PreferencesManager
 import kotlinx.coroutines.flow.StateFlow
 
 /** The orchestrator's R1 single-shot BLE shutter as the shared page sees it. */
@@ -55,7 +54,6 @@ fun AndroidBleShutterScreen(
         isCustomName = isCustomName,
         controls = controls,
         live = live,
-        hapticsEnabled = PreferencesManager.isHapticsEnabled(context),
         onClose = onClose,
         onLeft = onLeft,
         onOpenGuide = onOpenGuide,

@@ -98,7 +98,7 @@ class RemoteLiveViewComposeTest {
             CameraGpsTheme(darkTheme = false) {
                 GlassBackground(contentIsBackdropSource = false) {
                     RemoteLiveView(
-                        state.value, frame, hapticsEnabled = false, onBack = {},
+                        state.value, frame, onBack = {},
                         onProbe = { state.value = state.value.copy(propertyProbe = PropertyProbeStatus.Reading) },
                         onShutter = { shots++ }, onRetryLiveView = { retries++ },
                     )
@@ -193,7 +193,7 @@ class RemoteLiveViewComposeTest {
         var requests = 0
         compose.setContent {
             CameraGpsTheme {
-                WifiRemoteControlScreen(id, controller, false, { requests++ }, {}, {})
+                WifiRemoteControlScreen(id, controller, { requests++ }, {}, {})
             }
         }
         val connect = compose.onNodeWithText("Connect automatically")
@@ -229,7 +229,7 @@ class RemoteLiveViewComposeTest {
         var requests = 0
         compose.setContent {
             CameraGpsTheme {
-                WifiRemoteControlScreen(id, controller, false, { requests++ }, {}, {}, onAppSettings = {})
+                WifiRemoteControlScreen(id, controller, { requests++ }, {}, {}, onAppSettings = {})
             }
         }
         compose.onNodeWithText("Grant permission").assertDoesNotExist()
@@ -253,7 +253,7 @@ class RemoteLiveViewComposeTest {
         var requests = 0
         compose.setContent {
             CameraGpsTheme {
-                WifiRemoteControlScreen(id, controller, false, { requests++ }, {}, {}, onAppSettings = {})
+                WifiRemoteControlScreen(id, controller, { requests++ }, {}, {}, onAppSettings = {})
             }
         }
         val interrupted = "Connection interrupted. Return to this page and try again."
@@ -286,7 +286,7 @@ class RemoteLiveViewComposeTest {
         var requests = 0
         compose.setContent {
             CameraGpsTheme {
-                WifiRemoteControlScreen(id, controller, false, { requests++ }, {}, {}, onAppSettings = {})
+                WifiRemoteControlScreen(id, controller, { requests++ }, {}, {}, onAppSettings = {})
             }
         }
         compose.onNodeWithText("Connect automatically").performClick()
@@ -330,7 +330,7 @@ class RemoteLiveViewComposeTest {
         restoration.setContent {
             CameraGpsTheme(darkTheme = false) {
                 WifiRemoteControlScreen(
-                    id, controller, hapticsEnabled = false,
+                    id, controller,
                     onConnect = { _ -> error("Unexpected permission request") },
                     onWifiSettings = {},
                     onClose = { closed = true },
@@ -401,7 +401,7 @@ class RemoteLiveViewComposeTest {
             CameraGpsTheme(darkTheme = false) {
                 GlassBackground(contentIsBackdropSource = false) {
                     RemoteLiveView(
-                        richState, frame, hapticsEnabled = false, onBack = {},
+                        richState, frame, onBack = {},
                         onShutter = { shots++ }, onRetryLiveView = { retries++ },
                         onFocus = { focuses++ },
                         onToggleMovie = { movies++ },
@@ -524,7 +524,7 @@ class RemoteLiveViewComposeTest {
         compose.setContent {
             CameraGpsTheme(darkTheme = false) {
                 WifiRemoteControlScreen(
-                    id, controller, hapticsEnabled = false,
+                    id, controller,
                     onConnect = { _ -> },
                     onWifiSettings = {},
                     onClose = {},
@@ -577,7 +577,6 @@ class RemoteLiveViewComposeTest {
                             canWrite = true,
                             writingKey = dial.writingKey,
                         ),
-                        hapticsEnabled = false,
                         onSetProperty = dial::set,
                         onClose = { dial.closed++ },
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
@@ -816,7 +815,7 @@ class RemoteLiveViewComposeTest {
                         GlassBackground(contentIsBackdropSource = false) {
                             if (mounted) {
                                 RemoteLiveView(
-                                    state.value, frame, hapticsEnabled = false, onBack = {},
+                                    state.value, frame, onBack = {},
                                     onProbe = {}, onShutter = {}, onRetryLiveView = {},
                                 )
                             }
