@@ -10,24 +10,34 @@
 
 最后整理：2026-12-05
 
-> 前端与动效的架构背景、逐条核查和完整转场规格表见 `docs/ui-architecture-plan-2026-12.md`（§0 为所有者决定与修订，与正文冲突时以 §0 为准）。P1 的 #80–#82 依次对应它的阶段 1a、1b、2；#67、#79、#74 分别由阶段 3、4、5 完结。下文 `app/.../ui/` 指 `app/src/main/java/com/saschl/cameragps/ui/`，`sharednew/.../ui/` 指 `sharednew/src/commonMain/kotlin/com/sasch/cameragps/sharednew/ui/`。
+> 前端与动效的架构背景、逐条核查和完整转场规格表见 `docs/ui-architecture-plan-2026-12.md`（§0 为所有者决定与修订，与正文冲突时以 §0 为准）。P1 的 #80–#82 依次对应它的阶段 1a、1b、2；#83、#84 对应它的 §0.3（调试与验证基建）；#67、#79、#74 分别由阶段 3、4、5 完结。下文 `app/.../ui/` 指 `app/src/main/java/com/saschl/cameragps/ui/`，`sharednew/.../ui/` 指 `sharednew/src/commonMain/kotlin/com/sasch/cameragps/sharednew/ui/`。
 
 ## P1
 
 ### 80. 修复「神奇移动」的接线与可观测性（架构方案阶段 1a，可进 0.15.4）
 - 做什么：不引入新抽象，只改接线。① 根栈带主题的排障深链传 `instantWhen`，改为瞬时；② 遥控外壳改为与照片同一路径：蓝牙就绪并打开路由的同一回调内采集，删除点击即采集与 app 侧取消；③ 设备页返回的标题飞行不再依赖进入时的采集（`openedTitle` 解耦），返回回退方向改为从起始侧 8 dp；④ `SceneTransitionHost` 把采集失败与飞行取消的原因写入运行日志（tag `AlphaScene`：kind、key、returning、原因），只加日志不改行为；⑤ 规格与实现对齐：设备页进入 / 清单回退、日期列表 ↔ 网格写成「页内横移 200 ms / 8 dp」，并更正 `CameraDeviceManager.kt:519` 的注释；`README.md:11` 注明状态句例外，`SharedPermissionContent.kt:236` 的权限授予徽章改瞬时。
 - 验收：带主题深链不再滑动；蓝牙已连接时点遥控入口能看到外壳飞行，未连接时在连接成功且入口可见后才起飞；设备页返回不论进入时是否采集过都尝试标题飞行，失败时从起始侧淡入而不是硬切；运行日志能查到每一次采集失败或取消的原因；AGENTS.md 的验证命令与两个守卫通过；模拟器或 arm64 真机各走一遍并留录屏。
-- 依据：`docs/ui-architecture-plan-2026-12.md` §0.2（阶段 1a）、§3.4、§6 Q5 / Q6 / Q13 / Q17；`app/src/main/java/com/saschl/cameragps/MainActivity.kt:320-325`、`app/.../ui/device/CameraDeviceManager.kt:156-157,516-532,583`、`app/.../ui/device/DeviceDetailScreen.kt:100-103`、`sharednew/.../ui/device/DeviceDetailScreen.kt:356-372`、`sharednew/.../ui/components/motion/SceneTransition.kt:155-291`。
+- 依据：`docs/ui-architecture-plan-2026-12.md` §0.2（阶段 1a）、§0.3、§3.4、§6 Q5 / Q6 / Q13 / Q17；`app/src/main/java/com/saschl/cameragps/MainActivity.kt:320-325`、`app/.../ui/device/CameraDeviceManager.kt:156-157,516-532,583`、`app/.../ui/device/DeviceDetailScreen.kt:100-103`、`sharednew/.../ui/device/DeviceDetailScreen.kt:356-372`、`sharednew/.../ui/components/motion/SceneTransition.kt:155-291`。模拟器实测（2026-12-05）：背景档位降到 0 之后，设置子栈的四次交接全部静默退回滑动，运行日志里没有一行解释（方案 §0.2 第 8 条）。
 
 ### 81. 按边声明的转场规格与确定性回退（架构方案阶段 1b）
 - 做什么：① 新增 `TransitionSpec.kt`（`SceneKey`、`TransitionRecipe`、`FallbackMotion`、`TransitionSpec`、`CaptureResult`、`SceneFallbackEvent`）与 `app/.../ui/nav/AppTransitions.kt`（根栈 / 设置子栈 / 帮助子栈三张边表，取代 `appTitleSceneKey`、`settingsTitleSceneKey`、`helpAboutEdge`）；`AlphaNavDisplay` 改收 `edgeSpec`，外壳交接可走导航边，栈提交时按 key 取消。② `SceneTransitionHost.capture` 同步返回失败原因，源不可用时当帧走该边声明的滑动；提交后目标失配或超时转为 `SceneFallbackEvent`，目的页用 `Modifier.sceneFallbackMotion(key)` 在绘制层补播 200 ms `Regular` 淡入 + 8 / 12 dp 定向位移，不重建 `NavDisplay`；`cancel(key)` 只取消同 key；不再读背景 `fpsCap`；待飞窗口按边配置，默认保持 200 ms。③ 不变量「交接落定前，目的页的共享元素与正文不可见」：pending 期间保持隐藏，起飞 / 回退 / 取消在同一帧释放。④ 页内边用 `StateTransitionBox` 取代 `snapListReturn` / `snapDeviceOpenFor` / `snapToolEntry` / `snapDeviceReturn` 与 `ToolHandoffPage` 的一次性 `takeOver`。⑤ 测试夹具与生产接线一致，补回退契约测试。⑥ `docs/design/motion/README.md` 写入待飞窗口、回退语义与不变量。
 - 验收：设置子栈、帮助子栈、清单 ↔ 设备页、设备页 ↔ 工具连接卡的每条边，在「源不可用 / 目标失配 / 超时」三种失败下都落到该边声明的回退，录屏逐帧无硬切；回退过程中目的页不出现「先完整显示再变透明」；pending 结束后没有残留隐藏内容；快速连点与中途返回可打断；`SceneWiringComposeTest` 与生产用同一套接线，三张边表单测全覆盖；AGENTS.md 的验证命令与两个守卫通过。
-- 依据：`docs/ui-architecture-plan-2026-12.md` §0.2（阶段 1b、第 1–2 条）、§3.1–§3.4、§4、§5、§6 Q1 / Q14；`app/.../ui/nav/AlphaNavDisplay.kt:84-110`、`sharednew/.../ui/components/motion/SceneTransition.kt:155-291`、`SceneWiringComposeTest.kt:276`。
+- 依据：`docs/ui-architecture-plan-2026-12.md` §0.2（阶段 1b、第 1–2 条、第 8 条）、§3.1–§3.4、§4、§5、§6 Q1 / Q14；`app/.../ui/nav/AlphaNavDisplay.kt:84-110`、`sharednew/.../ui/components/motion/SceneTransition.kt:155-291`、`SceneWiringComposeTest.kt:276`。
 
 ### 82. 照片飞行并入 SceneTransitionHost（架构方案阶段 2）
 - 做什么：把 `PhotoFlight.kt` 拆出纯几何 `PhotoFlightGeometry.kt`；照片作为第三类场景（`SceneKind.Photo`）由同一个 `SceneTransitionHost` 状态机驱动，画在窗口根的 `SceneTransitionLayer`；删除 `PhotoFlightState` / `PhotoFlightOverlay` / `ExpirePendingRequest` 与双重 `drawImage` + `FlightImage` 补丁；宽高比不符改走声明的回退（淡入）而不是静默丢弃；快速连点返回可反向接续；返回腿由 `Leaving` 改 `Regular`。
 - 验收：网格尺寸、已保存的筛选、页面修订号、窗口尺寸变化不再丢飞行；宽高比不符落到回退且无硬切；照片与标题 / 外壳共用同一套门控、待飞窗口与日志；`PhotoFlightComposeTest`、`BrowserMotionComposeTest`、`ViewerMotionComposeTest` 更新后全绿；arm64 真机确认照片手感（`README.md:131`）。
 - 依据：`sharednew/.../ui/components/motion/PhotoFlight.kt:116-129,161-242`、`sharednew/.../ui/remote/WifiRemoteScreen.kt:898`、`sharednew/.../ui/remote/WifiPhotoBrowser.kt:383-394`；`docs/ui-architecture-plan-2026-12.md` §3.3、§5、§6 Q8 / Q16、§7 阶段 2。
+
+### 83. 调试包增加 x86_64 ABI（仅调试包）
+- 做什么：`app` 与 `heif` 的调试变体在 `arm64-v8a` 之外再构建 / 打包 `x86_64`（CMake 目标 `alpha_heif`、`heif`、`de265`），让 x86_64 模拟器原生运行；release 保持只有 `arm64-v8a`，发版脚本的清理与断言不变；更新 `app/build.gradle.kts` 的注释与 AGENTS.md 的「仅 arm64」条目。
+- 验收：`./gradlew --no-daemon :app:assembleDebug` 产物的 `lib/` 下 `arm64-v8a/` 与 `x86_64/` 各含三个 `.so`；release 的原生库合并产物（如 `:app:mergeReleaseNativeLibs`，无需签名）只含 `arm64-v8a/`；AGENTS.md 的验证命令通过；x86_64 模拟器安装后 `primaryCpuAbi=x86_64`，应用可启动。
+- 依据：`app/build.gradle.kts:56-61`、`heif/build.gradle.kts:14-27`、`scripts/release_assert_apk.sh`、AGENTS.md「构建与发版要点 · 仅 arm64」；`docs/ui-architecture-plan-2026-12.md` §0.3；所有者 2026-12-05 批准。
+
+### 84. 调试包内的虚拟相机面板（蓝牙层，阶段 A）
+- 做什么：① 从 `AndroidBleTransport` 抽出传输接口（连接 / 断开 / 计数 / 停靠句柄等方法，`ConnectStartResult` 移出类），调用方改依赖接口；`AppServices` 提供只在调试包生效的覆盖接缝（运行时反射加载 `app/src/debug` 里的实现，release 找不到即为空，不打开 `buildConfig`）。② 调试源集实现虚拟相机传输：`connect` 后按可配置延时发出已连接与服务发现，参照测试替身应答配对 / 握手 / 校时 / 位置写入 / 电量等读写与订阅；虚拟 MAC 的关联与配对状态由覆盖接缝返回。③ 面板只在调试包里，入口放设置总览末尾的调试分组：增删虚拟相机（写入 `camera_devices`）、连接 / 断开 / 掉线、握手与配对结果、位置就绪、电量、应答延时、失败注入，并显示会话实况。UI 用现有玻璃组件并遵守 AGENTS.md 的组件与动效规则，文案只写英文与简体中文。④ 新增 `docs/debug-virtual-camera.md`（用途、入口、能力、不覆盖的范围）。真实的 orchestrator / registry / liveStatus / 界面全部照常运行，release 构建不含任何调试代码与资源。
+- 验收：debug 构建在 x86_64 模拟器上，添加虚拟相机后清单出现磁贴，进入设备页，启用后经「连接中」到「已连接 / 正在发送位置」；在面板里切换断开 / 掉线 / 握手失败后，设备页状态卡随之变化；release 构建（无签名即可）不含 `app/src/debug` 的类与资源；AGENTS.md 的验证命令与两个守卫通过；录屏留证。
+- 依据：`app/src/main/java/com/saschl/cameragps/AppServices.kt:158`、`app/src/main/java/com/saschl/cameragps/service/transport/AndroidBleTransport.kt:82-264`、`sharednew/src/commonMain/kotlin/com/sasch/cameragps/sharednew/bluetooth/transport/BlePeripheralTransport.kt:124-178`、`sharednew/.../bluetooth/session/CameraSessionOrchestrator.kt:64-84`、`sharednew/src/commonTest/kotlin/com/sasch/cameragps/sharednew/bluetooth/transport/TestBleTransport.kt`、`app/src/test/java/com/saschl/cameragps/service/coordinator/ReplayGattTransport.kt`；`docs/ui-architecture-plan-2026-12.md` §0.3；模拟器里没有相机，设备页与工具外壳无法观察（2026-12-05）；所有者 2026-12-05 批准。
 
 ## P2
 
