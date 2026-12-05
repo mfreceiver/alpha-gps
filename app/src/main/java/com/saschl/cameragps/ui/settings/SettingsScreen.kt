@@ -39,6 +39,7 @@ import com.sasch.cameragps.sharednew.ui.settings.SharedSettingsNavRow
 import com.sasch.cameragps.sharednew.ui.settings.SharedSettingsScreen
 import com.sasch.cameragps.sharednew.whatsnew.WhatsNewSettingsRow
 import com.sasch.cameragps.sharednew.whatsnew.WhatsNewState
+import com.saschl.cameragps.debug.DebugHooks
 import com.saschl.cameragps.ui.nav.AlphaNavDisplay
 import com.saschl.cameragps.ui.nav.captureNavigationTitleOnBack
 import kotlinx.serialization.Serializable
@@ -192,6 +193,7 @@ private fun SettingsOverviewScreen(
                 )
                 WhatsNewSettingsRow(whatsNew)
             }
+            DebugHooks.overrides?.settingsGroup?.invoke()
         }
     }
 }

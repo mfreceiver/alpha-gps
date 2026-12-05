@@ -16,14 +16,16 @@ import com.sasch.cameragps.sharednew.remote.wifi.createAndroidWifiRemoteControll
 import com.sasch.cameragps.sharednew.ui.components.motion.BackdropClock
 import com.sasch.cameragps.sharednew.ui.components.motion.BackdropFrameReport
 import com.sasch.cameragps.sharednew.ui.components.motion.BackdropPerfMonitor
+import com.saschl.cameragps.debug.DebugHooks
 import com.saschl.cameragps.service.coordinator.AppExitCoordinator
 import com.saschl.cameragps.service.coordinator.AppExitGate
 import com.saschl.cameragps.service.coordinator.DeviceConnectionRequests
 import com.saschl.cameragps.service.getCompanionAssociations
-import com.saschl.cameragps.ui.pairing.readBondState
 import com.saschl.cameragps.service.location.createLocationSource
 import com.saschl.cameragps.service.transport.AndroidBleTransport
 import com.saschl.cameragps.service.transport.CameraBleTransport
+import com.saschl.cameragps.ui.pairing.PairingBondState
+import com.saschl.cameragps.ui.pairing.readBondState
 import com.saschl.cameragps.utils.PreferencesManager
 import com.saschl.cameragps.utils.SharedPrefsCameraStatusPersistence
 import kotlinx.coroutines.CancellationException
@@ -135,10 +137,16 @@ class AppServices(context: Context) {
         DeviceConnectionRequests(
             devices = deviceDao,
             associations = {
-                appContext.getSystemService<CompanionDeviceManager>()?.getCompanionAssociations()
-                    .orEmpty().associate { it.address.uppercase() to it.id }
+                val virtualAssociations = DebugHooks.overrides?.associations().orEmpty()
+                val systemAssociations = appContext.getSystemService<CompanionDeviceManager>()
+                    ?.getCompanionAssociations().orEmpty().associate { it.address.uppercase() to it.id }
+                if (virtualAssociations.isEmpty()) systemAssociations
+                else systemAssociations + virtualAssociations
             },
-            bondState = { readBondState(appContext, it) },
+            bondState = {
+                if (DebugHooks.overrides?.isBonded(it) == true) PairingBondState.Bonded
+                else readBondState(appContext, it)
+            },
             appEnabled = { PreferencesManager.isAppEnabled(appContext) },
             linkEpoch = { transport.linkEpoch(it) },
             linkUp = { transport.isConnected(it) },
@@ -156,7 +164,10 @@ class AppServices(context: Context) {
 
     val bluetoothManager: BluetoothManager by lazy { appContext.getSystemService()!! }
 
-    val transport: CameraBleTransport by lazy { AndroidBleTransport(appContext, bluetoothManager) }
+    val transport: CameraBleTransport by lazy {
+        val real by lazy { AndroidBleTransport(appContext, bluetoothManager) }
+        DebugHooks.overrides?.createTransport(appContext, bluetoothManager) { real } ?: real
+    }
 
     val orchestrator: CameraSessionOrchestrator by lazy {
         CameraSessionOrchestrator(
