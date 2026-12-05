@@ -25,6 +25,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 
+/** Connecting to the camera: the preflight, who owns an attempt, the manual setup and the session's life. */
 @OptIn(ExperimentalCoroutinesApi::class)
 class WifiRemoteControllerTest : WifiLoggingTest() {
     /** Network-request double for the automatic connector: a channel the test feeds by hand. */
