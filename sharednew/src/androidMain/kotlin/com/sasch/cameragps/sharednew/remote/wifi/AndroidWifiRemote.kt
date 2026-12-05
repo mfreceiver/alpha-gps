@@ -17,6 +17,7 @@ import java.net.InetAddress
 fun createAndroidWifiRemoteController(
     context: Context, scope: CoroutineScope,
     orchestrator: CameraSessionOrchestrator,
+    virtualPhotos: ((String) -> VirtualPhotoLibrary?)? = null,
     onDeviceInfoRead: (String, String?, String?) -> Unit = { _, _, _ -> },
 ): WifiRemoteController {
     val connector = AndroidWifiRemoteConnector(context.applicationContext)
@@ -31,9 +32,13 @@ fun createAndroidWifiRemoteController(
             connector.openOnNetwork(network, host, sessionScope, purpose)
         },
     )
+    val platform = AndroidWifiAutomaticConnector(automatic)
+    val sessionConnector = virtualPhotos?.let {
+        VirtualPhotoAutomaticConnector(platform, orchestrator::prepareCameraWifi, it)
+    } ?: platform
     return WifiRemoteController(scope, orchestrator.registry, connector,
         orchestrator::claimWifiControls, orchestrator::releaseWifiControls,
-        AndroidWifiAutomaticConnector(automatic),
+        sessionConnector,
         onDeviceInfoRead = onDeviceInfoRead,
         onUserCancelRequested = orchestrator::noteWifiPreparationCancelledByUser,
     )

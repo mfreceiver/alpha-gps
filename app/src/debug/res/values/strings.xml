@@ -48,4 +48,8 @@
     <string name="debug_virtual_mode_auth">Authentication failure</string>
     <string name="debug_virtual_mode_timeout">Handshake timeout</string>
     <string name="debug_virtual_mode_drop">Link loss</string>
+    <string name="debug_virtual_photos">Photo library</string>
+    <string name="debug_virtual_photos_off">Off</string>
+    <string name="debug_virtual_photos_small">Small</string>
+    <string name="debug_virtual_photos_large">Large</string>
 </resources>

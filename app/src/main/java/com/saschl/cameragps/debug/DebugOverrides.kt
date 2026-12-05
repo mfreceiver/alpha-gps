@@ -5,6 +5,7 @@ import android.content.Context
 import androidx.compose.runtime.Composable
 import com.saschl.cameragps.service.transport.CameraBleTransport
 import com.sasch.cameragps.sharednew.bluetooth.session.CameraSessionOrchestrator
+import com.sasch.cameragps.sharednew.remote.wifi.VirtualPhotoLibrary
 import kotlinx.coroutines.CoroutineScope
 import timber.log.Timber
 
@@ -29,6 +30,8 @@ internal interface DebugOverrides {
 
     /** Returns true for a bonded virtual camera. False delegates to the platform bond check. */
     fun isBonded(mac: String): Boolean
+
+    fun virtualPhotos(mac: String): VirtualPhotoLibrary? = null
 
     val settingsGroup: (@Composable () -> Unit)?
 }

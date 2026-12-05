@@ -28,6 +28,7 @@ internal data class VirtualCamera(
     val latencyMs: Int = 40,
     val battery: Int = 80,
     val failureMode: VirtualFailure = VirtualFailure.None,
+    val photos: PhotoLibrarySize = PhotoLibrarySize.Off,
     val link: VirtualLink = VirtualLink.Disconnected,
     val phase: BleSessionPhase? = null,
     val locationReady: Boolean = false,
@@ -66,6 +67,8 @@ internal class VirtualCameraController(
             battery = saved["battery.$id"]?.toIntOrNull() ?: 80,
             failureMode = VirtualFailure.entries.firstOrNull { it.name == saved["failure.$id"] }
                 ?: VirtualFailure.None,
+            photos = PhotoLibrarySize.entries.firstOrNull { it.name == saved["photos.$id"] }
+                ?: PhotoLibrarySize.Off,
         )
         camera.mac to camera
     }.toMap())
@@ -150,7 +153,13 @@ internal class VirtualCameraController(
         find(mac)?.let { transport.drop(it.mac) } ?: false
     }
 
-    fun set(mac: String, latency: Int?, battery: Int?, failureMode: VirtualFailure?): VirtualCamera =
+    fun set(
+        mac: String,
+        latency: Int? = null,
+        battery: Int? = null,
+        failureMode: VirtualFailure? = null,
+        photos: PhotoLibrarySize? = null,
+    ): VirtualCamera =
         synchronized(lock) {
             require(latency == null || latency in 0..60_000) { "Latency must be 0–60000 ms" }
             require(battery == null || battery in 0..100) { "Battery must be 0–100" }
@@ -159,6 +168,7 @@ internal class VirtualCameraController(
                 latencyMs = latency ?: camera.latencyMs,
                 battery = battery ?: camera.battery,
                 failureMode = failureMode ?: camera.failureMode,
+                photos = photos ?: camera.photos,
             )
             val updated = records.value + (camera.mac to revised)
             persist(updated, nextId)
@@ -179,6 +189,7 @@ internal class VirtualCameraController(
                 put("latency.${camera.id}", camera.latencyMs.toString())
                 put("battery.${camera.id}", camera.battery.toString())
                 put("failure.${camera.id}", camera.failureMode.name)
+                put("photos.${camera.id}", camera.photos.name)
             }
         })
     }

@@ -15,6 +15,7 @@ internal class VirtualCameraProtocol {
         Sony.AUTO_AREA_ADJUSTMENT_UUID to 0.toByte(),
     )
     private var unlocked = false
+    private var wifiEnabled = false
     private var gpsReady = false
     private var remoteStatus = Sony.STATUS_READY
 
@@ -52,7 +53,7 @@ internal class VirtualCameraProtocol {
                 val current = when (uuid) {
                     Sony.CHARACTERISTIC_LOCATION_ENABLED_IN_CAMERA -> Sony.LOCATION_TRANSFER_AVAILABLE
                     Sony.REMOTE_STATUS_UUID -> remoteStatus
-                    Sony.CAMERA_STATUS_UUID -> wifiOff
+                    Sony.CAMERA_STATUS_UUID -> wifiStatus(camera)
                     BATTERY_UUID -> battery(camera)
                     else -> null
                 }
@@ -68,9 +69,12 @@ internal class VirtualCameraProtocol {
     private fun read(camera: VirtualCamera, uuid: String): ByteArray = when (uuid) {
         Sony.CHARACTERISTIC_READ_UUID -> byteArrayOf(0, 0, 0, 0, 2)
         Sony.CAMERA_SUPPORT_UUID -> byteArrayOf(3, 0, 4, 1)
-        Sony.CAMERA_STATUS_UUID -> wifiOff
+        Sony.CAMERA_STATUS_UUID -> wifiStatus(camera)
         Sony.REMOTE_STATUS_UUID -> remoteStatus
         BATTERY_UUID -> battery(camera)
+        Sony.WIFI_SSID_UUID -> ByteArray(3) + "DIRECT-Virtual-${camera.id}".encodeToByteArray()
+        Sony.WIFI_PASSWORD_UUID -> ByteArray(3) + "virtual-camera".encodeToByteArray()
+        Sony.WIFI_BSSID_UUID -> camera.mac.encodeToByteArray()
         else -> byteArrayOf(correction.getValue(uuid))
     }
 
@@ -111,7 +115,12 @@ internal class VirtualCameraProtocol {
                 }
                 notifications = notification(camera.mac, Sony.REMOTE_STATUS_UUID, remoteStatus)
             }
-            Sony.WIFI_ON_UUID -> status = failure
+            Sony.WIFI_ON_UUID -> {
+                if (camera.photos != PhotoLibrarySize.Off && value.contentEquals(Sony.WIFI_ON_COMMAND)) {
+                    wifiEnabled = true
+                    notifications = notification(camera.mac, Sony.CAMERA_STATUS_UUID, wifiStatus(camera))
+                } else status = failure
+            }
             else -> {
                 val setting = value.singleOrNull()
                 if (setting == 0.toByte() || setting == 1.toByte()) correction[uuid] = setting
@@ -138,21 +147,27 @@ internal class VirtualCameraProtocol {
         if (uuid in subscriptions) listOf(BleTransportEvent.CharacteristicChanged(mac, uuid, value.copyOf()))
         else emptyList()
 
+    private fun wifiStatus(camera: VirtualCamera) =
+        if (wifiEnabled && camera.photos != PhotoLibrarySize.Off) wifiOn else wifiOff
+
     private fun battery(camera: VirtualCamera) = byteArrayOf(camera.battery.toByte())
 
     companion object {
         private const val BATTERY_UUID = "00002a19-0000-1000-8000-00805f9b34fb"
         private val success = BleOperationStatus.Success
         private val failure = BleOperationStatus.Failure
+        private val wifiOn = byteArrayOf(4, 0, 1, 2, 0)
         private val wifiOff = byteArrayOf(4, 0, 1, 0, 0)
         private val timeApplied = byteArrayOf(7, 0, 4, 1, 0, 0, 0, 0)
         private val readable = setOf(
             Sony.CHARACTERISTIC_READ_UUID, Sony.CAMERA_SUPPORT_UUID, Sony.AUTO_TIME_CORRECTION_UUID,
             Sony.AUTO_AREA_ADJUSTMENT_UUID, Sony.CAMERA_STATUS_UUID, Sony.REMOTE_STATUS_UUID, BATTERY_UUID,
+            Sony.WIFI_SSID_UUID, Sony.WIFI_PASSWORD_UUID, Sony.WIFI_BSSID_UUID,
         )
         private val notifiable = setOf(
             Sony.CHARACTERISTIC_LOCATION_ENABLED_IN_CAMERA, Sony.INITIAL_SETTING_RESULT_UUID,
             Sony.CAMERA_STATUS_UUID, Sony.REMOTE_STATUS_UUID, BATTERY_UUID,
+            Sony.WIFI_SSID_UUID, Sony.WIFI_PASSWORD_UUID, Sony.WIFI_BSSID_UUID,
         )
         val writable = setOf(
             Sony.CHARACTERISTIC_ENABLE_UNLOCK_GPS_COMMAND, Sony.CHARACTERISTIC_ENABLE_LOCK_GPS_COMMAND,

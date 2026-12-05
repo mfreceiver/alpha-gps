@@ -29,6 +29,8 @@ internal class RuntimeOverrides : DebugOverrides {
     override fun virtualAssociations(): List<VirtualAssociation> =
         cameras?.snapshot()?.map { VirtualAssociation(it.id, it.mac, it.name) }.orEmpty()
 
+    override fun virtualPhotos(mac: String) = cameras?.find(mac)?.let(::GeneratedPhotoLibrary)
+
     override fun isVirtual(mac: String): Boolean = VirtualCameraController.reserves(mac)
 
     override fun isBonded(mac: String): Boolean = cameras?.find(mac)?.bonded == true

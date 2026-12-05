@@ -108,6 +108,7 @@ internal fun VirtualCameraPanel(controller: VirtualCameraController) {
                     onRemove = { removeMac = camera.mac },
                     onLatency = { runAction { controller.set(camera.mac, it, null, null) } },
                     onBattery = { runAction { controller.set(camera.mac, null, it, null) } },
+                    onPhotos = { runAction { controller.set(camera.mac, photos = it) } },
                     onFailure = { runAction { controller.set(camera.mac, null, null, it) } },
                 )
             }
@@ -139,6 +140,7 @@ private fun VirtualCameraCard(
     onRemove: () -> Unit,
     onLatency: (Int) -> Unit,
     onBattery: (Int) -> Unit,
+    onPhotos: (PhotoLibrarySize) -> Unit,
     onFailure: (VirtualFailure) -> Unit,
 ) {
     GlassCard(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -178,6 +180,18 @@ private fun VirtualCameraCard(
 
         PresetControl(R.string.debug_virtual_latency, latencyPresets, camera.latencyMs, enabled, onLatency)
         PresetControl(R.string.debug_virtual_battery, batteryPresets, camera.battery, enabled, onBattery)
+        PanelCaption(stringResource(R.string.debug_virtual_photos))
+        GlassSegmented(
+            options = listOf(
+                stringResource(R.string.debug_virtual_photos_off),
+                stringResource(R.string.debug_virtual_photos_small),
+                stringResource(R.string.debug_virtual_photos_large),
+            ),
+            selectedIndex = camera.photos.ordinal,
+            onSelect = { onPhotos(PhotoLibrarySize.entries[it]) },
+            height = 54.dp,
+            enabled = enabled,
+        )
         FailureControl(camera.failureMode, enabled, onFailure)
     }
 }

@@ -48,4 +48,8 @@
     <string name="debug_virtual_mode_auth">鉴权失败</string>
     <string name="debug_virtual_mode_timeout">握手超时</string>
     <string name="debug_virtual_mode_drop">掉线</string>
+    <string name="debug_virtual_photos">虚拟照片库</string>
+    <string name="debug_virtual_photos_off">关闭</string>
+    <string name="debug_virtual_photos_small">少量</string>
+    <string name="debug_virtual_photos_large">大量</string>
 </resources>

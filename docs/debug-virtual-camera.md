@@ -1,12 +1,12 @@
 # 调试包虚拟相机
 
-虚拟相机用于在没有实体相机的环境里调试 AlphaGPS 的设备清单、蓝牙会话、GPS 写入和异常状态。阶段 A 模拟蓝牙传输与相机的协议应答，设备关联、会话管理和状态展示仍走应用的正常流程。Wi-Fi、照片浏览与下载、Wi-Fi 遥控均超出阶段 A 的范围。蓝牙可以报告 Wi-Fi 信息，尝试进入使用相机 Wi-Fi 的工具时会显示连接失败。
+虚拟相机用于在没有实体相机的环境里调试 AlphaGPS 的设备清单、蓝牙会话、GPS 写入和异常状态。阶段 A 模拟蓝牙传输与相机的协议应答，设备关联、会话管理和状态展示仍走应用的正常流程。阶段 B 增加虚拟照片库，借助真实的蓝牙准备与照片传输会话，在模拟器上走查连接叠加层、日期列表、网格和单张预览。
 
 ## 调试包入口
 
 `app/src/main` 提供 `DebugOverrides` 接口。 `DebugHooks` 通过反射查找 `RuntimeOverrides`，由调试实现接入虚拟关联、蓝牙传输和设置分组。面板、控制器、传输、广播接收器声明及双语资源都位于 `app/src/debug`。发布变体排除该源集，反射找不到实现时，设置分组和覆盖行为都不会出现。
 
-可用 `./gradlew :app:assembleDebug :app:assembleRelease` 构建两种 APK，发布包可以使用未签名 APK 做静态检查。在 Android Studio 的 APK Analyzer 中搜索 DEX **类定义** `RuntimeOverrides`、`VirtualCameraPanelKt`、`VirtualCameraController` 和 `VirtualCameraReceiver`。这些类只应出现在调试包。发布包的清单应无该接收器，资源表应无 `debug_virtual_` 字符串键。 `DebugHooks` 里的反射类名字符串属于主源集，检查时以类定义为准。
+可用 `./gradlew :app:assembleDebug :app:assembleRelease` 构建两种 APK，发布包可以使用未签名 APK 做静态检查。在 Android Studio 的 APK Analyzer 中搜索 DEX **类定义** `RuntimeOverrides`、`VirtualCameraPanelKt`、`VirtualCameraController`、`VirtualCameraReceiver` 和 `GeneratedPhotoLibrary`。这些类只应出现在调试包。发布包的清单应无该接收器，资源表应无 `debug_virtual_` 字符串键。 `DebugHooks` 里的反射类名字符串属于主源集，检查时以类定义为准。
 
 ## 应用内面板
 
@@ -17,6 +17,14 @@
 - 应答延时可选 0、40、150、500、1500 ms，电量可选 0、5、20、80、100%。经 adb 设为其它合法值时，当前值会加入该卡的预设选项。
 - 「失败模式」菜单用于改变协议应答或模拟掉线。选择鉴权失败或握手超时后，断开再连接可重新走完整握手。
 - 点「移除」并确认后，应用删除该虚拟关联并清理对应的会话和设备记录。取消确认时保留相机。
+
+## 照片传输走查
+
+在虚拟相机卡片上将「虚拟照片库」设为少量（3 天，每天 12 张）或大量（14 天，每天 80 张）。默认关闭，每台相机独立保存设置。图库大小在发起会话时读取，修改后重新进入照片传输即可看到新图库。
+
+返回设备清单并打开对应设备页。先打开「启用应用」，等待蓝牙连接就绪，再点「照片传输」。观察连接叠加层和工具界面的交接，依次打开一个日期和一张照片。图像使用可辨认的渐变和编号，混合横、竖、方三种比例。
+
+蓝牙会返回模拟的 SSID、密码和 BSSID，网络阶段由虚拟连接模拟，无需加入相机热点。连接阶段的停留时间沿用面板的应答延时，并限制在 350–2000 ms；蓝牙指令本身仍按配置的应答延时处理。系统蓝牙、Wi-Fi 与相应权限须满足应用的常规检查。虚拟照片支持按日期浏览、缩略图和预览，下载到本机、HEIF 转换、Wi-Fi 遥控拍摄和实时取景均不可用。
 
 ## adb 命令
 
@@ -30,13 +38,13 @@ vc --es cmd list
 vc --es cmd add --es name "'Two Words'"
 vc --es cmd state --es mac 02:A1:FA:00:00:00
 vc --es cmd connect --es mac 02:A1:FA:00:00:00
-vc --es cmd set --es mac 02:A1:FA:00:00:00 --ei latency 150 --ei battery 20 --es failure none
+vc --es cmd set --es mac 02:A1:FA:00:00:00 --ei latency 150 --ei battery 20 --es failure none --es photos small
 vc --es cmd drop --es mac 02:A1:FA:00:00:00
 vc --es cmd disconnect --es mac 02:A1:FA:00:00:00
 vc --es cmd remove --es mac 02:A1:FA:00:00:00
 ```
 
-地址替换为 `list` 返回的实际地址，也可用 `--ei id <十进制 ID>` 指定。名字含空格时保留 `--es name "'Two Words'"` 的两层引号。`add` 不传 `name` 时使用 `Virtual Camera`。`set` 可单独设置任一参数，延时范围为 0–60000 ms，电量为 0–100%。`list`、无目标的 `state` 和 `remove` 返回数组，其余成功命令返回一台相机的快照。快照可能早于异步握手完成，可再用 `state` 查询。失败返回带 `error` 的 JSON 对象与非零广播结果码。
+地址替换为 `list` 返回的实际地址，也可用 `--ei id <十进制 ID>` 指定。名字含空格时保留 `--es name "'Two Words'"` 的两层引号。`add` 不传 `name` 时使用 `Virtual Camera`。`set` 可单独设置任一参数，延时范围为 0–60000 ms，电量为 0–100%，`photos` 可选 `off`、`small`、`large`。`list`、无目标的 `state` 和 `remove` 返回数组，其余成功命令返回一台相机的快照。快照可能早于异步握手完成，可再用 `state` 查询。失败返回带 `error` 的 JSON 对象与非零广播结果码。
 
 | JSON 字段 | 含义 |
 | --- | --- |
@@ -47,6 +55,7 @@ vc --es cmd remove --es mac 02:A1:FA:00:00:00
 | `locationReady` | 链路已连接且会话可写入位置 |
 | `failure`、`platformStatus` | 应用识别的失败原因和可用时的底层状态码，缺失时为 `null` |
 | `failureMode` | 当前配置的注入模式 |
+| `photos` | 虚拟照片库规模 |
 | `latencyMs`、`battery` | 应答延时（毫秒）与模拟电量（百分比） |
 | `packets`、`lastFix` | 已收到的位置包数和最近一次写入的坐标（`latitude`、`longitude`），无定位时坐标为 `null` |
 

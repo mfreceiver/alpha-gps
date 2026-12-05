@@ -208,7 +208,9 @@ class AppServices(context: Context) {
     private var appVisible = true
     private val wifiRemoteDelegate = lazy {
         val deviceInfoWriteLock = Mutex()
-        createAndroidWifiRemoteController(appContext, scope, orchestrator) { mac, model, firmware ->
+        createAndroidWifiRemoteController(
+            appContext, scope, orchestrator, virtualPhotos = DebugHooks.overrides?.let { it::virtualPhotos },
+        ) { mac, model, firmware ->
             val readAtMillis = Clock.System.now().toEpochMilliseconds()
             scope.launch {
                 try {

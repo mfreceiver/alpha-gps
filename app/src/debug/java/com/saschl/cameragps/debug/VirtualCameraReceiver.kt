@@ -65,6 +65,10 @@ class VirtualCameraReceiver : BroadcastReceiver() {
                 intent.intExtra("latency"),
                 intent.intExtra("battery"),
                 intent.getStringExtra("failure")?.let(::failureMode),
+                intent.getStringExtra("photos")?.let { value ->
+                    PhotoLibrarySize.entries.firstOrNull { it.name.equals(value, ignoreCase = true) }
+                        ?: error("Photos must be off, small or large")
+                },
             )
             "remove" -> {
                 removeVirtualCamera(context, services, controller, target)
@@ -102,6 +106,7 @@ class VirtualCameraReceiver : BroadcastReceiver() {
         .put("failureMode", failureMode.name)
         .put("latencyMs", latencyMs)
         .put("battery", battery)
+        .put("photos", photos.name.lowercase())
         .put("packets", packets)
         .put("lastFix", lastFix?.let {
             JSONObject().put("latitude", it.latitude).put("longitude", it.longitude)
