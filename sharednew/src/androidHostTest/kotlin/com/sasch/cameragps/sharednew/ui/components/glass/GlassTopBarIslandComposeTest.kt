@@ -61,6 +61,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.text.TextLayoutResult
@@ -122,6 +123,7 @@ class GlassTopBarIslandComposeTest {
     private var ink = Color.Unspecified
     private var background = Color.Unspecified
     private var bodyClicks = 0
+    private val buttonClicks = mutableListOf<String>()
     private var bodyMeasures = 0
     private var pageBackdrop by mutableStateOf(false)
     private var bareBar by mutableStateOf(false)
@@ -533,14 +535,48 @@ class GlassTopBarIslandComposeTest {
     }
 
     @Test
-    fun exportsLightAndDarkReferenceFramesWhenEnabled() {
+    fun referenceFramesAreACheckedBarWithOrWithoutTheExport() {
+        // The reference frames are only produced on request; what they show is checked here
+        // every time, from the same real page (cards under the bar, 24 dp status inset).
+        // Expanded: one heading, drawn in the page ink, above the content it belongs to.
         render(title = "Settings", referenceFrame = true, safeTop = 24.dp)
+        assertHeadingUnique()
+        compose.onNodeWithText("Settings").assertIsDisplayed()
+        val expanded = heading()
+        assertTrue("expanded heading $expanded must clear the 24 dp inset", expanded.top >= 24f)
+        assertTrue("expanded glyphs ${inkBounds()} must start at the heading $expanded", abs(inkBounds().left - expanded.left) < 4f)
+        compose.onNodeWithText("Camera 1").assertIsDisplayed()
+        val lightInk = ink
+        val lightPaper = background
         export("expanded")
+
+        // Scrolled into the island: the same single heading, moved to the middle, still drawn.
         scrollTo(16)
         settle()
+        assertHeadingUnique()
+        compose.onNodeWithText("Settings").assertIsDisplayed()
+        val island = heading()
+        assertTrue("island $island must sit right of the expanded heading $expanded", island.left > expanded.left)
+        assertTrue("island glyphs ${inkBounds()} must start at the heading $island", abs(inkBounds().left - island.left) < 4f)
         export("island")
+
+        // Dark theme: the same geometry, redrawn with the dark ink on the dark page.
         commit { dark = true }
+        assertNotEquals(lightInk, ink)
+        assertNotEquals(lightPaper, background)
+        assertEquals(island, heading())
+        assertHeadingUnique()
+        assertTrue("dark island glyphs ${inkBounds()} must start at the heading $island", abs(inkBounds().left - island.left) < 4f)
         export("island-dark")
+
+        // Back at the top the expanded heading returns to where it was, and the buttons answer.
+        commit { dark = false }
+        scrollTo(0)
+        settle()
+        assertEquals(expanded, heading())
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.onNodeWithContentDescription("Action 1").performClick()
+        assertEquals(listOf("Back", "Action 1"), buttonClicks)
     }
 
     @Test
@@ -892,7 +928,7 @@ class GlassTopBarIslandComposeTest {
             "Action 1" -> Res.drawable.settings_24px
             else -> Res.drawable.info_24px
         }
-        GlassIconButton(painterResource(icon), label, onClick = {})
+        GlassIconButton(painterResource(icon), label, onClick = { buttonClicks += label })
     }
 
     private fun scrollTo(value: Int) = commit {
