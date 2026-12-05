@@ -99,6 +99,7 @@ class SceneTransitionComposeTest {
     private var clipTitle by mutableStateOf(false)
     private var delayTextLayout by mutableStateOf(false)
     private var applyFallback = false
+    private var persistentForwardRoot = false
     private var omitTarget by mutableStateOf(false)
     private var rtl by mutableStateOf(false)
     private var releaseTextLayout: (() -> Unit)? = null
@@ -380,6 +381,28 @@ class SceneTransitionComposeTest {
         assertFalse(middle == background || middle == Color.Magenta)
         advance(144)
         assertEquals(Color.Magenta, pixels()[207, 307])
+        assertNull(compose.runOnIdle { host.fallback.value })
+    }
+
+    @Test
+    fun aRootLeftFromTheForwardLegDoesNotClaimTheReturnFallback() {
+        persistentForwardRoot = true
+        show()
+        compose.runOnIdle {
+            assertTrue(
+                host.captureTitle(Key, returning = true, fallback = FallbackMotion.Fade, pendingWindowMs = 64)
+                    is CaptureResult.Captured,
+            )
+        }
+        advance(64)
+        frame()
+        val event = compose.runOnIdle { checkNotNull(host.fallback.value) }
+        assertTrue(event.returning)
+        assertEquals(Color.Magenta, pixels()[47, 307])
+        advance(48)
+        assertEquals(Color.Magenta, pixels()[47, 307])
+        compose.runOnIdle { assertEquals(event, host.fallback.value) }
+        advance(80)
         assertNull(compose.runOnIdle { host.fallback.value })
     }
 
@@ -833,6 +856,13 @@ class SceneTransitionComposeTest {
                                             if (applyFallback && target) {
                                                 Box(Modifier.fillMaxSize().sceneFallbackMotion(Key)) {
                                                     Box(Modifier.absoluteOffset(200.dp, 300.dp).size(14.dp)
+                                                        .background(Color.Magenta))
+                                                    Title()
+                                                    Body()
+                                                }
+                                            } else if (persistentForwardRoot && !target) {
+                                                Box(Modifier.fillMaxSize().sceneFallbackMotion(Key, returning = false)) {
+                                                    Box(Modifier.absoluteOffset(40.dp, 300.dp).size(14.dp)
                                                         .background(Color.Magenta))
                                                     Title()
                                                     Body()

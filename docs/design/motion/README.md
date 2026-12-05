@@ -150,7 +150,7 @@
 
 - 提交前调用 `capture(spec)` 或 `captureTitle` / `captureShell`。`CaptureResult.Captured(generation)` 表示宿主已采集源端点，`NotCaptured(failure, detail)` 供调用方在提交前选择该边的回退。失败原因包括源端点缺失、锚点不可用或超出安全区、叠层阻断、动效策略关闭及交接被打断。
 - `pendingWindowMs` 按边配置，默认 200 ms，以帧时间戳量经过的毫秒数，不随动画倍率或刷新率缩放。等待期间目的页保留最终布局，匹配的标题 / 外壳与正文保持隐藏。起飞时代理接管共享元素；取消时立即显示真实内容。`cancel(key)` 只退休同键的等待、飞行或回退，省略键则清空整个宿主。
-- 目标锚点不可用、已绘制、越出安全区、与源端点不能共同绘制，或等待超时，宿主即发布 `SceneFallbackEvent`。目的页根部挂 `Modifier.sceneFallbackMotion(key)`，在匹配请求等待期间挂载时先隐藏根部；事件发布时接上回退，正文落位修饰符此时直接回到终态。回退只动绘制层，以 200 ms `Medium` / `Regular` 淡入并按声明横移 8 dp、纵移 12 dp 或仅淡入；横向随布局方向镜像。`PushSlide` / `PopSlide` 在此阶段分别映射为结束侧 / 起始侧入场，`None` 和移除动画时立即显示。目的页播完消费该代事件，无目的页接手时事件过一个等待窗口清除。新采集或取消可立即退休事件。
+- 目标锚点不可用、已绘制、越出安全区、与源端点不能共同绘制，或等待超时，宿主即发布 `SceneFallbackEvent`。目的页根部挂 `Modifier.sceneFallbackMotion(key, returning)`（`returning` 把保持与回退限定在该边的一条腿，留在原处的另一条腿不接手），在匹配请求等待期间挂载时先隐藏根部；事件发布时接上回退，正文落位修饰符此时直接回到终态。回退只动绘制层，以 200 ms `Medium` / `Regular` 淡入并按声明横移 8 dp、纵移 12 dp 或仅淡入；横向随布局方向镜像。`PushSlide` / `PopSlide` 在此阶段分别映射为结束侧 / 起始侧入场，`None` 和移除动画时立即显示。目的页播完消费该代事件，无目的页接手时事件过一个等待窗口清除。新采集或取消可立即退休事件。
 - 页内切换用 `StateTransitionBox(state, specOf)`。在修改状态前调用 `host.capture(specOf(old, new))`，容器当帧替换内容。飞行采集成功时容器保持匹配的目的页，目标失败时接收宿主回退；源采集失败时播放声明的页内回退。`InPlace` 执行目的页入场，`Instant` 当帧呈现。
 - `AlphaScene` 记录采集失败、取消与回退发布。日志含 `phase`、`kind`、`key`、`returning`、`generation` 和 `reason`；`phase=fallback` 另含 `motion` 和 `waitedMs`。
 

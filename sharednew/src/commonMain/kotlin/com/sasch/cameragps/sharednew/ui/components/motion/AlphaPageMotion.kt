@@ -75,18 +75,20 @@ internal fun MotionEnter(
 
 /**
  * Attach to the committed destination root. Holds it if mounted during a matching request
- * and plays a published fallback for [key]. Later captures leave the mounted root in place.
+ * and plays a published fallback for [key]. [returning] limits both to one leg of the edge, so a
+ * root left in place from the other leg never claims its event. Later captures leave the mounted
+ * root in place.
  */
 @Composable
-fun Modifier.sceneFallbackMotion(key: Any?): Modifier {
+fun Modifier.sceneFallbackMotion(key: Any?, returning: Boolean? = null): Modifier {
     val host = LocalSceneTransitionHost.current ?: return this
     if (key == null) return this
     val direction = LocalLayoutDirection.current
     val animate = LocalMotionPolicy.current.animate
-    val heldGeneration = remember(host, key) {
-        host.pending.value?.takeIf { it.key == key }?.generation
+    val heldGeneration = remember(host, key, returning) {
+        host.pending.value?.takeIf { it.isLegOf(key, returning) }?.generation
     }
-    val event = host.fallback.value?.takeIf { it.key == key }
+    val event = host.fallback.value?.takeIf { it.isLegOf(key, returning) }
     val progress = key(host, event?.generation) {
         if (event == null) null else {
             DisposableEffect(host, event.generation) {
@@ -108,7 +110,7 @@ fun Modifier.sceneFallbackMotion(key: Any?): Modifier {
     }
     return graphicsLayer {
         // Layout can reject the target after this modifier composed. Start at zero on that draw.
-        val current = host.fallback.value?.takeIf { it.key == key && animate }
+        val current = host.fallback.value?.takeIf { it.isLegOf(key, returning) && animate }
         val fraction = when {
             current == null -> 1f
             current.generation == event?.generation -> progress?.value ?: 1f
@@ -120,6 +122,12 @@ fun Modifier.sceneFallbackMotion(key: Any?): Modifier {
         ) alpha = 0f
     }
 }
+
+private fun ScenePending?.isLegOf(key: Any, returning: Boolean?): Boolean =
+    this != null && this.key == key && (returning == null || this.returning == returning)
+
+private fun SceneFallbackEvent?.isLegOf(key: Any, returning: Boolean?): Boolean =
+    this != null && this.key == key && (returning == null || this.returning == returning)
 
 private fun GraphicsLayerScope.applyDestinationMotion(
     motion: FallbackMotion,
@@ -166,7 +174,7 @@ fun <S> StateTransitionBox(
 
     key(state) {
         val root = if (flight != null && captured) {
-            modifier.sceneFallbackMotion(flight.key)
+            modifier.sceneFallbackMotion(flight.key, flight.returning)
         } else {
             val motion = when (recipe) {
                 is TransitionRecipe.InPlace -> recipe.motion
