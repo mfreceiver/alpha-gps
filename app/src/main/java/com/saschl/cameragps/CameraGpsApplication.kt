@@ -55,13 +55,20 @@ class CameraGpsApplication : Application() {
 
         Timber.plant(logTree)
         // A debuggable build also mirrors the log to logcat, for `adb logcat -s AlphaScene,AlphaBackdrop`.
-        if ((applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0) Timber.plant(Timber.DebugTree())
+        val debuggable = (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+        if (debuggable) Timber.plant(Timber.DebugTree())
         preferencesLoaded = CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             logTree.setMinPriority(PreferencesManager.logLevel(this@CameraGpsApplication))
         }
-        // Keep Logcat/tag generation and also route shared logs into the in-app
-        // process-local buffer and consent-controlled Timber trees. Trees own their thresholds.
-        KmLogging.setLoggers(PlatformLogger(FixedLogLevel(true)), TimberLogger())
+        // Route shared logs into the in-app process-local buffer and the Timber trees; trees
+        // own their thresholds. A release build keeps logcat through the platform logger. A
+        // debuggable build reaches logcat through the DebugTree planted above instead, so each
+        // line is written once.
+        if (debuggable) {
+            KmLogging.setLoggers(TimberLogger())
+        } else {
+            KmLogging.setLoggers(PlatformLogger(FixedLogLevel(true)), TimberLogger())
+        }
 
         val defaultHandler = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler(GlobalExceptionHandler(defaultHandler))
