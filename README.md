@@ -47,7 +47,7 @@ AlphaGPS 是 [Saschl/alpha-gps](https://github.com/Saschl/alpha-gps)（GPL-3.0�
 
 ## 系统要求
 
-- Android 12（API 31）及以上，仅 **arm64**（`arm64-v8a`；不支持 32 位与 x86 设备）。
+- Android 12（API 31）及以上。发布包仅支持 **arm64**（`arm64-v8a`），调试包额外支持 x86_64 模拟器原生运行。
 - 支持蓝牙位置联动的索尼相机（见上表）用于 GPS 写入；相机 Wi-Fi 用于照片浏览/下载。
 - 仅 Android：iOS 应用与 Apple 相关源集已从本仓库移除。
 

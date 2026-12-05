@@ -10,7 +10,7 @@
 
 最后整理：2026-12-05
 
-> 前端与动效的架构背景、逐条核查和完整转场规格表见 `docs/ui-architecture-plan-2026-12.md`（§0 为所有者决定与修订，与正文冲突时以 §0 为准）。P1 的 #80–#82 依次对应它的阶段 1a、1b、2；#83、#84 对应它的 §0.3（调试与验证基建）；#67、#79、#74 分别由阶段 3、4、5 完结。下文 `app/.../ui/` 指 `app/src/main/java/com/saschl/cameragps/ui/`，`sharednew/.../ui/` 指 `sharednew/src/commonMain/kotlin/com/sasch/cameragps/sharednew/ui/`。
+> 前端与动效的架构背景、逐条核查和完整转场规格表见 `docs/ui-architecture-plan-2026-12.md`（§0 为所有者决定与修订，与正文冲突时以 §0 为准）。P1 的 #80–#82 依次对应它的阶段 1a、1b、2；#84 对应它的 §0.3（调试与验证基建）；#67、#79、#74 分别由阶段 3、4、5 完结。下文 `app/.../ui/` 指 `app/src/main/java/com/saschl/cameragps/ui/`，`sharednew/.../ui/` 指 `sharednew/src/commonMain/kotlin/com/sasch/cameragps/sharednew/ui/`。
 
 ## P1
 
@@ -28,11 +28,6 @@
 - 做什么：把 `PhotoFlight.kt` 拆出纯几何 `PhotoFlightGeometry.kt`；照片作为第三类场景（`SceneKind.Photo`）由同一个 `SceneTransitionHost` 状态机驱动，画在窗口根的 `SceneTransitionLayer`；删除 `PhotoFlightState` / `PhotoFlightOverlay` / `ExpirePendingRequest` 与双重 `drawImage` + `FlightImage` 补丁；宽高比不符改走声明的回退（淡入）而不是静默丢弃；快速连点返回可反向接续；返回腿由 `Leaving` 改 `Regular`。
 - 验收：网格尺寸、已保存的筛选、页面修订号、窗口尺寸变化不再丢飞行；宽高比不符落到回退且无硬切；照片与标题 / 外壳共用同一套门控、待飞窗口与日志；`PhotoFlightComposeTest`、`BrowserMotionComposeTest`、`ViewerMotionComposeTest` 更新后全绿；arm64 真机确认照片手感（`README.md:131`）。
 - 依据：`sharednew/.../ui/components/motion/PhotoFlight.kt:116-129,161-242`、`sharednew/.../ui/remote/WifiRemoteScreen.kt:898`、`sharednew/.../ui/remote/WifiPhotoBrowser.kt:383-394`；`docs/ui-architecture-plan-2026-12.md` §3.3、§5、§6 Q8 / Q16、§7 阶段 2。
-
-### 83. 调试包增加 x86_64 ABI（仅调试包）
-- 做什么：`app` 与 `heif` 的调试变体在 `arm64-v8a` 之外再构建 / 打包 `x86_64`（CMake 目标 `alpha_heif`、`heif`、`de265`），让 x86_64 模拟器原生运行；release 保持只有 `arm64-v8a`，发版脚本的清理与断言不变；更新 `app/build.gradle.kts` 的注释与 AGENTS.md 的「仅 arm64」条目。
-- 验收：`./gradlew --no-daemon :app:assembleDebug` 产物的 `lib/` 下 `arm64-v8a/` 与 `x86_64/` 各含三个 `.so`；release 的原生库合并产物（如 `:app:mergeReleaseNativeLibs`，无需签名）只含 `arm64-v8a/`；AGENTS.md 的验证命令通过；x86_64 模拟器安装后 `primaryCpuAbi=x86_64`，应用可启动。
-- 依据：`app/build.gradle.kts:56-61`、`heif/build.gradle.kts:14-27`、`scripts/release_assert_apk.sh`、AGENTS.md「构建与发版要点 · 仅 arm64」；`docs/ui-architecture-plan-2026-12.md` §0.3；所有者 2026-12-05 批准。
 
 ### 84. 调试包内的虚拟相机面板（蓝牙层，阶段 A）
 - 做什么：① 从 `AndroidBleTransport` 抽出传输接口（连接 / 断开 / 计数 / 停靠句柄等方法，`ConnectStartResult` 移出类），调用方改依赖接口；`AppServices` 提供只在调试包生效的覆盖接缝（运行时反射加载 `app/src/debug` 里的实现，release 找不到即为空，不打开 `buildConfig`）。② 调试源集实现虚拟相机传输：`connect` 后按可配置延时发出已连接与服务发现，参照测试替身应答配对 / 握手 / 校时 / 位置写入 / 电量等读写与订阅；虚拟 MAC 的关联与配对状态由覆盖接缝返回。③ 面板只在调试包里，入口放设置总览末尾的调试分组：增删虚拟相机（写入 `camera_devices`）、连接 / 断开 / 掉线、握手与配对结果、位置就绪、电量、应答延时、失败注入，并显示会话实况。UI 用现有玻璃组件并遵守 AGENTS.md 的组件与动效规则，文案只写英文与简体中文。④ 新增 `docs/debug-virtual-camera.md`（用途、入口、能力、不覆盖的范围）。真实的 orchestrator / registry / liveStatus / 界面全部照常运行，release 构建不含任何调试代码与资源。
