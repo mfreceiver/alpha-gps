@@ -14,11 +14,6 @@
 
 ## P1
 
-### 90. B1 / F-T01：用独立字节核对位置包与对时包
-- 做什么：新增 `LocationPacketBuilderGoldenTest`（commonTest）与 `LocationPacketUtcWindowTest`（androidHostTest），期望值全部是手算的字面十六进制；在 `CameraTimeSyncControllerTest` 加固定时间的对时对照表。本批不改生产代码。
-- 验收：`--tests "*LocationPacket*Test"`、`"*CameraTimeSyncControllerTest"`、`"*PlatformTimeZoneInfoTest"` 与 app 的 `"*VirtualCameraTest"` 全绿；交换纬经、日期 +1、包头标志清零、缩放改成 1e6、字节序颠倒，各使新测试变红，还原后转绿。
-- 依据：docs/audit-2026-12-plan.md F-T01；docs/audit-2026-12.md T1、T10、T11 与埋错实验 G1、G2、G3、G7、G8。
-
 ### 91. B1 / F-T02：让连接意图由真正的数据库查询来验证
 - 做什么：新增 `CameraDeviceIntentDaoTest`（androidHostTest，真 SQLite），逐条制造 SQL 反例；迁移测试补「文件库 v8 → 当前 → 关闭 → 重开」。
 - 验收：`--tests "*CameraDeviceIntentDaoTest"`、`"*DeviceInfoMigrationTest"` 全绿；去掉启用占位更新里的幂等条件、把版本等式改成恒真，各使测试变红（Room 编译错误不算检出）。

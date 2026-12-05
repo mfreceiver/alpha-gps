@@ -28,6 +28,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.test.fail
 import kotlin.time.Instant
 import com.sasch.cameragps.sharednew.bluetooth.SonyBluetoothConstants as Sony
 
@@ -94,6 +95,36 @@ class CameraTimeSyncControllerTest {
                 )
                 assertEquals(if (dst > 0) 1 else 0, packet[10].toInt())
             }
+        }
+    }
+
+    @Test
+    fun timeSyncPacketMatchesFixedReferenceTable() {
+        for (row in referenceRows()) {
+            assertPacket(
+                "${row.label}: whole packet",
+                row.expected,
+                LocationPacketBuilder.buildTimeSyncPacket(Instant.parse(row.utc), row.standard, row.dst),
+            )
+        }
+    }
+
+    @Test
+    fun referenceTablePacketsReachTheTimeSyncCharacteristicAndConfirmApplied() = runTest {
+        for (row in referenceRows()) {
+            logger.messages.clear()
+            val f = Fixture(backgroundScope)
+            f.time = CameraTime(Instant.parse(row.utc), row.standard, row.dst)
+            f.start("A")
+            runCurrent()
+            val write = f.transport.writes().single()
+            assertEquals(Sony.TIME_SYNC_CHARACTERISTIC_UUID, write.characteristicUuid, row.label)
+            assertPacket("${row.label}: bytes written to the time-sync characteristic", row.expected, write.value)
+            assertEquals(listOf("A"), f.completed, row.label)
+            f.notify("A", result())
+            runCurrent()
+            assertEquals(TimeSyncOutcome.Applied to null, f.outcomes.last(), row.label)
+            assertTrue(logger.messages.any { "camera applied time/area" in it }, row.label)
         }
     }
 
@@ -649,8 +680,71 @@ class CameraTimeSyncControllerTest {
         override fun isLoggingError() = true
     }
 
+    private data class ReferenceRow(
+        val label: String,
+        val utc: String,
+        val standard: Int,
+        val dst: Int,
+        val expected: String,
+    )
+
     private companion object {
         fun result(applied: Boolean = true, reason: Byte = 0) =
             byteArrayOf(7, 0, 4, if (applied) 1 else 0, 0, 0, 0, reason)
+
+        /**
+         * Fixed wall-clock rows for the 13 time-sync bytes: length marker, two reserved
+         * bytes, local year/month/day and time, DST switch, signed standard hour and its
+         * minutes. Expected packets are literal hex text that shares nothing with the builder.
+         */
+        fun referenceRows() = listOf(
+            ReferenceRow(
+                "leap day crosses midnight into March at +05:45",
+                "2024-02-29T23:45:59Z", 345, 0, "0C 00 00 07 E8 03 01 05 1E 3B 00 05 2D",
+            ),
+            ReferenceRow(
+                "negative offset crosses New Year backwards at -03:30",
+                "2025-01-01T00:15:00Z", -210, 0, "0C 00 00 07 E8 0C 1F 14 2D 00 00 FD 1E",
+            ),
+            ReferenceRow(
+                "positive offset with DST crosses New Year forwards at +10:30 plus 30 min",
+                "2024-12-31T13:00:00Z", 630, 30, "0C 00 00 07 E9 01 01 00 00 00 01 0A 1E",
+            ),
+            ReferenceRow(
+                "zero offset keeps the UTC wall clock",
+                "2024-02-29T00:00:00Z", 0, 0, "0C 00 00 07 E8 02 1D 00 00 00 00 00 00",
+            ),
+        )
+
+        /** Whole-packet comparison against literal hex text; every byte is reported unsigned. */
+        fun assertPacket(label: String, expectedText: String, actual: ByteArray) {
+            val expected = bytes(expectedText)
+            if (actual.size != expected.size) {
+                fail(
+                    "$label: expected ${expected.size} bytes <$expectedText> but was " +
+                        "${actual.size} bytes <${hex(actual)}>"
+                )
+            }
+            val index = expected.indices.firstOrNull { expected[it] != actual[it] }
+            if (index != null) {
+                fail(
+                    "$label: byte[$index] expected ${hex(expected[index])} but was ${hex(actual[index])}; " +
+                        "expected <$expectedText> but was <${hex(actual)}>"
+                )
+            }
+        }
+
+        fun bytes(hexText: String): ByteArray =
+            hexText.split(' ').filter { it.isNotEmpty() }.map { it.toInt(16).toByte() }.toByteArray()
+
+        fun hex(bytes: ByteArray): String = bytes.joinToString(" ") { hex(it) }
+
+        /** Two hex digits of the unsigned value, so 0xFD is never reported as -3. */
+        fun hex(byte: Byte): String {
+            val value = byte.toInt() and 0xFF
+            return HEX_DIGITS[value shr 4].toString() + HEX_DIGITS[value and 0x0F]
+        }
+
+        const val HEX_DIGITS = "0123456789ABCDEF"
     }
 }
