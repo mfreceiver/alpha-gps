@@ -12,13 +12,38 @@ import android.companion.CompanionDeviceManager
 import android.content.Intent
 import android.content.IntentSender
 import android.os.Build
+import com.saschl.cameragps.debug.DebugHooks
 import com.saschl.cameragps.service.AssociatedDeviceCompat
+import com.saschl.cameragps.ui.pairing.stopDevicePresenceObservation
 import com.saschl.cameragps.service.toAssociatedDevice
 import kotlinx.coroutines.CompletableDeferred
 import timber.log.Timber
 import java.util.concurrent.Executor
 
 object DeviceAssociationUtils {
+
+    @SuppressLint("MissingPermission")
+    fun disassociate(
+        manager: CompanionDeviceManager,
+        device: AssociatedDeviceCompat,
+        stopPresence: Boolean = false,
+    ) {
+        val overrides = DebugHooks.overrides
+        if (overrides?.virtualAssociations()?.any {
+                it.id == device.id && it.address.equals(device.address, ignoreCase = true)
+            } == true
+        ) {
+            overrides.disassociateVirtual(device.address)
+            return
+        }
+        if (stopPresence) stopDevicePresenceObservation(manager, device.address, device.id)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            manager.disassociate(device.id)
+        } else {
+            @Suppress("DEPRECATION")
+            manager.disassociate(device.address)
+        }
+    }
 
     @SuppressLint("MissingPermission")
     fun getAssociationResult(intent: Intent, adapter: BluetoothAdapter?): AssociatedDeviceCompat? {

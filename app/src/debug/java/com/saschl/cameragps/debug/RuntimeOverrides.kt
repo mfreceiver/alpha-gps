@@ -4,18 +4,33 @@ import android.bluetooth.BluetoothManager
 import android.content.Context
 import androidx.compose.runtime.Composable
 import com.saschl.cameragps.service.transport.CameraBleTransport
+import kotlinx.coroutines.CoroutineScope
 
 internal class RuntimeOverrides : DebugOverrides {
-    // TODO: Connect the virtual camera transport and settings group.
+    @Volatile
+    private var cameras: VirtualCameraController? = null
+
+    val controller: VirtualCameraController get() = checkNotNull(cameras)
+
+    @Synchronized
+    override fun initialize(context: Context, scope: CoroutineScope) {
+        if (cameras == null) cameras = VirtualCameraController(scope, VirtualCameraController.preferences(context))
+    }
+
     override fun createTransport(
         context: Context,
         bluetoothManager: BluetoothManager,
         real: () -> CameraBleTransport,
-    ): CameraBleTransport = real()
+    ): CameraBleTransport = VirtualCameraTransport(real(), controller)
 
-    override fun associations(): Map<String, Int> = emptyMap()
+    override fun virtualAssociations(): List<VirtualAssociation> =
+        cameras?.snapshot()?.map { VirtualAssociation(it.id, it.mac, it.name) }.orEmpty()
 
-    override fun isBonded(mac: String): Boolean = false
+    override fun isVirtual(mac: String): Boolean = VirtualCameraController.reserves(mac)
+
+    override fun isBonded(mac: String): Boolean = cameras?.find(mac)?.bonded == true
+
+    override fun disassociateVirtual(mac: String): Boolean = cameras?.remove(mac) == true
 
     override val settingsGroup: (@Composable () -> Unit)? = null
 }

@@ -11,6 +11,8 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat
+import com.saschl.cameragps.debug.DebugHooks
+import com.saschl.cameragps.debug.VirtualAssociation
 import timber.log.Timber
 import java.util.Locale
 
@@ -54,7 +56,10 @@ internal data class CompanionAssociation(
  * treat the cameras it cannot see right now as removed.
  */
 internal sealed interface AssociatedDevicesRead {
-    data class Loaded(val devices: List<AssociatedDeviceCompat>) : AssociatedDevicesRead
+    data class Loaded(
+        val devices: List<AssociatedDeviceCompat>,
+        val systemReadable: Boolean = true,
+    ) : AssociatedDevicesRead
 
     /** The Nearby devices permission is missing (or went away under the read). */
     data object PermissionMissing : AssociatedDevicesRead
@@ -64,7 +69,9 @@ internal sealed interface AssociatedDevicesRead {
 internal fun AssociatedDevicesRead.keepPrevious(
     previous: List<AssociatedDeviceCompat>,
 ): List<AssociatedDeviceCompat> = when (this) {
-    is AssociatedDevicesRead.Loaded -> devices
+    is AssociatedDevicesRead.Loaded -> if (systemReadable) devices else {
+        previous.filter { DebugHooks.overrides?.isVirtual(it.address) != true } + devices
+    }
     AssociatedDevicesRead.PermissionMissing -> previous
 }
 
@@ -96,8 +103,20 @@ private fun CompanionDeviceManager.readCompanionAssociations(): List<CompanionAs
     null
 }
 
-internal fun CompanionDeviceManager.getCompanionAssociations(): List<CompanionAssociation> =
-    readCompanionAssociations().orEmpty()
+internal fun mergeCompanionAssociations(
+    system: List<CompanionAssociation>,
+    virtual: List<VirtualAssociation>,
+): List<CompanionAssociation> {
+    if (virtual.isEmpty()) return system
+    val virtualByAddress = virtual.associateBy { it.address.uppercase(Locale.ROOT) }
+    return system.filterNot { it.address.uppercase(Locale.ROOT) in virtualByAddress } +
+        virtualByAddress.map { (address, entry) -> CompanionAssociation(entry.id, address, entry.displayName) }
+}
+
+internal fun CompanionDeviceManager?.getCompanionAssociations(): List<CompanionAssociation> =
+    mergeCompanionAssociations(this?.readCompanionAssociations().orEmpty(), virtualAssociations())
+
+private fun virtualAssociations() = DebugHooks.overrides?.virtualAssociations().orEmpty()
 
 /**
  * The associated cameras as the device list shows them: their identity from the companion manager
@@ -115,19 +134,21 @@ internal fun CompanionDeviceManager.getAssociatedDevices(
 ): AssociatedDevicesRead {
     // Checked up front: without it the system may hand out an empty list (or no address per
     // association), which must not read as "no camera is associated any more".
-    if (ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) !=
+    val virtual = virtualAssociations()
+    val hasPermission = ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) ==
         PackageManager.PERMISSION_GRANTED
-    ) {
-        return AssociatedDevicesRead.PermissionMissing
-    }
-    val associatedDevice = readCompanionAssociations() ?: return AssociatedDevicesRead.PermissionMissing
+    val system = if (hasPermission) readCompanionAssociations() else null
+    if (system == null && virtual.isEmpty()) return AssociatedDevicesRead.PermissionMissing
+    val associatedDevice = mergeCompanionAssociations(system.orEmpty(), virtual)
     if (associatedDevice.isEmpty()) return AssociatedDevicesRead.Loaded(emptyList())
 
-    val isBluetoothOn = adapter.isEnabled
-    val bonded = bondedAddresses(adapter)
+    val isBluetoothOn = system != null && adapter.isEnabled
+    val bonded = if (system != null) bondedAddresses(adapter) else null
+    val overrides = DebugHooks.overrides
     return AssociatedDevicesRead.Loaded(
         associatedDevice.map { association ->
-            val cachedName = bluetoothName(adapter, association.address)
+            val isVirtual = overrides?.isVirtual(association.address) == true
+            val cachedName = if (isVirtual) null else bluetoothName(adapter, association.address)
             AssociatedDeviceCompat(
                 id = association.id,
                 address = association.address,
@@ -138,10 +159,12 @@ internal fun CompanionDeviceManager.getAssociatedDevices(
                     ?: cachedName
                     ?: "N/A",
                 device = association.device,
-                isPaired = listIsPaired(association.address, bonded, isBluetoothOn),
+                isPaired = if (isVirtual) overrides?.isBonded(association.address) == true
+                else listIsPaired(association.address, bonded, isBluetoothOn),
                 bluetoothName = cachedName,
             )
-        }
+        },
+        systemReadable = system != null,
     )
 }
 

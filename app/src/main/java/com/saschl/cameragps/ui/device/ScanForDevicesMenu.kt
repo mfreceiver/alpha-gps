@@ -111,12 +111,10 @@ fun ScanForDevicesMenu(
                         // A camera that is associated already is not paired a second time.
                         if (associatedDevices.any { existingDevice -> existingDevice.address == device.address }) {
                             Timber.i("Device ${device.name} already associated, skipping pairing")
+                            DeviceAssociationUtils.disassociate(deviceManager, device)
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                deviceManager.disassociate(device.id)
                                 issue = ScanIssue.Notice(duplicateAssociatedText)
                             } else {
-                                @Suppress("DEPRECATION")
-                                deviceManager.disassociate(device.address)
                                 issue = ScanIssue.Notice(duplicateRemovedText)
                             }
                             return@let

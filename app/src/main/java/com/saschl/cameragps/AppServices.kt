@@ -24,7 +24,6 @@ import com.saschl.cameragps.service.getCompanionAssociations
 import com.saschl.cameragps.service.location.createLocationSource
 import com.saschl.cameragps.service.transport.AndroidBleTransport
 import com.saschl.cameragps.service.transport.CameraBleTransport
-import com.saschl.cameragps.ui.pairing.PairingBondState
 import com.saschl.cameragps.ui.pairing.readBondState
 import com.saschl.cameragps.utils.PreferencesManager
 import com.saschl.cameragps.utils.SharedPrefsCameraStatusPersistence
@@ -67,6 +66,10 @@ class AppServices(context: Context) {
      * never cancelled; the orchestrator survives service restarts.
      */
     internal val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    init {
+        DebugHooks.overrides?.initialize(appContext, scope)
+    }
 
     val backdropClock = BackdropClock()
     internal val backdropPerformance = run {
@@ -137,16 +140,10 @@ class AppServices(context: Context) {
         DeviceConnectionRequests(
             devices = deviceDao,
             associations = {
-                val virtualAssociations = DebugHooks.overrides?.associations().orEmpty()
-                val systemAssociations = appContext.getSystemService<CompanionDeviceManager>()
-                    ?.getCompanionAssociations().orEmpty().associate { it.address.uppercase() to it.id }
-                if (virtualAssociations.isEmpty()) systemAssociations
-                else systemAssociations + virtualAssociations
+                appContext.getSystemService<CompanionDeviceManager>().getCompanionAssociations()
+                    .associate { it.address.uppercase() to it.id }
             },
-            bondState = {
-                if (DebugHooks.overrides?.isBonded(it) == true) PairingBondState.Bonded
-                else readBondState(appContext, it)
-            },
+            bondState = { readBondState(appContext, it) },
             appEnabled = { PreferencesManager.isAppEnabled(appContext) },
             linkEpoch = { transport.linkEpoch(it) },
             linkUp = { transport.isConnected(it) },

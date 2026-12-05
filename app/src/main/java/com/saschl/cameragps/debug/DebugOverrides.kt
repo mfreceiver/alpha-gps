@@ -4,6 +4,9 @@ import android.bluetooth.BluetoothManager
 import android.content.Context
 import androidx.compose.runtime.Composable
 import com.saschl.cameragps.service.transport.CameraBleTransport
+import kotlinx.coroutines.CoroutineScope
+
+internal data class VirtualAssociation(val id: Int, val address: String, val displayName: String)
 
 internal interface DebugOverrides {
     fun createTransport(
@@ -12,8 +15,13 @@ internal interface DebugOverrides {
         real: () -> CameraBleTransport,
     ): CameraBleTransport
 
-    /** Virtual associations keyed by uppercase MAC, using the same ID type as the system. */
-    fun associations(): Map<String, Int>
+    fun initialize(context: Context, scope: CoroutineScope)
+
+    fun virtualAssociations(): List<VirtualAssociation>
+
+    fun isVirtual(mac: String): Boolean
+
+    fun disassociateVirtual(mac: String): Boolean
 
     /** Returns true for a bonded virtual camera. False delegates to the platform bond check. */
     fun isBonded(mac: String): Boolean

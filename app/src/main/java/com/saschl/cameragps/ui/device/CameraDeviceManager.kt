@@ -4,7 +4,6 @@ import android.annotation.SuppressLint
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothManager
 import android.companion.CompanionDeviceManager
-import android.companion.ObservingDevicePresenceRequest
 import android.content.Intent
 import android.content.IntentFilter
 import android.location.LocationManager
@@ -60,6 +59,7 @@ import com.sasch.cameragps.sharednew.ui.device.LocalDeviceDetailTitleSceneKey
 import com.sasch.cameragps.sharednew.ui.device.autoOpenDeviceAddress
 import com.sasch.cameragps.sharednew.ui.theme.AlphaTheme
 import com.sasch.cameragps.sharednew.ui.theme.AlphaType
+import com.saschl.cameragps.utils.DeviceAssociationUtils
 import com.saschl.cameragps.AppServices
 import com.saschl.cameragps.service.AssociatedDeviceCompat
 import com.saschl.cameragps.service.AssociatedDevicesRead
@@ -452,25 +452,7 @@ fun CameraDeviceManager(
                         services.closeWifiIfStarted(foundDevice.address)
                         if (!associationIdentity.isStill(associationIdentity.of(foundDevice))) return@launch
 
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) {
-                            deviceManager.stopObservingDevicePresence(
-                                ObservingDevicePresenceRequest.Builder()
-                                    .setAssociationId(foundDevice.id)
-                                    .build()
-                            )
-                        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                            @Suppress("DEPRECATION")
-                            deviceManager.stopObservingDevicePresence(
-                                foundDevice.address
-                            )
-                        }
-
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                            deviceManager.disassociate(foundDevice.id)
-                        } else {
-                            @Suppress("DEPRECATION")
-                            deviceManager.disassociate(foundDevice.address)
-                        }
+                        DeviceAssociationUtils.disassociate(deviceManager, foundDevice, stopPresence = true)
 
                         // Explicit removal retires the association's waiters and GATT before
                         // this address can be used by a replacement association.

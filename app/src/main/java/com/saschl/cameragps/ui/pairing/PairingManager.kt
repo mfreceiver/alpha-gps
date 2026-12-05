@@ -30,6 +30,7 @@ import androidx.core.content.IntentCompat
 import androidx.core.content.getSystemService
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.saschl.cameragps.debug.DebugHooks
 import com.saschl.cameragps.service.AssociatedDeviceCompat
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -44,6 +45,10 @@ import timber.log.Timber
  */
 @SuppressLint("MissingPermission") // the permission is the first thing this reads
 internal fun readBondState(context: Context, address: String): PairingBondState {
+    val overrides = DebugHooks.overrides
+    if (overrides?.isVirtual(address) == true) {
+        return if (overrides.isBonded(address)) PairingBondState.Bonded else PairingBondState.Unbonded
+    }
     if (ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) !=
         PackageManager.PERMISSION_GRANTED
     ) {
@@ -334,6 +339,7 @@ internal fun startDevicePresenceObservation(
     address: String,
     associationId: Int,
 ) {
+    if (DebugHooks.overrides?.isVirtual(address) == true) return
     Timber.i("Starting device presence observation")
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) {
         deviceManager.startObservingDevicePresence(
@@ -366,6 +372,7 @@ internal fun stopDevicePresenceObservation(
     address: String,
     associationId: Int,
 ) {
+    if (DebugHooks.overrides?.isVirtual(address) == true) return
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) {
         deviceManager.stopObservingDevicePresence(
             ObservingDevicePresenceRequest.Builder().setAssociationId(associationId).build()
