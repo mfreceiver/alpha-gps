@@ -16,12 +16,10 @@ import android.os.Handler
 import android.os.Looper
 import androidx.annotation.RequiresPermission
 import com.saschl.cameragps.service.transport.GattConnectionRegistry.StartResult
-import com.sasch.cameragps.sharednew.bluetooth.BleFailureReason
 import com.sasch.cameragps.sharednew.bluetooth.SonyBluetoothConstants
 import com.sasch.cameragps.sharednew.bluetooth.transport.BleOperation
 import com.sasch.cameragps.sharednew.bluetooth.transport.BleOperationStatus
 import com.sasch.cameragps.sharednew.bluetooth.transport.BleOperationToken
-import com.sasch.cameragps.sharednew.bluetooth.transport.BlePeripheralTransport
 import com.sasch.cameragps.sharednew.bluetooth.transport.BleTransportEvent
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
@@ -65,7 +63,7 @@ internal fun wifiMtuRequestFor(cachedMtu: Int?): Int? {
 }
 
 /**
- * Android implementation of [BlePeripheralTransport] over BluetoothGatt.
+ * Android implementation of [CameraBleTransport] over BluetoothGatt.
  *
  * Owns the GATT connection registry (bond check + `autoConnect = true`,
  * absorbed from the former `CameraConnectionManager`) and the GATT callback;
@@ -82,7 +80,7 @@ internal fun wifiMtuRequestFor(cachedMtu: Int?): Int? {
 class AndroidBleTransport(
     private val context: Context,
     private val bluetoothManager: BluetoothManager,
-) : BlePeripheralTransport {
+) : CameraBleTransport {
 
     private companion object {
         const val GATT_BUSY_RETRY_DELAY_MS = 100L
@@ -95,26 +93,10 @@ class AndroidBleTransport(
         event !is BleTransportEvent.Connected || registry.entry(event.identifier)?.handle === event.handle
     }
 
-    enum class ConnectStartResult {
-        Started,
-        BluetoothOff,
-        PermissionMissing,
-        BondLost,
-        GattFailure;
-
-        fun toFailureReason(): BleFailureReason = when (this) {
-            Started -> BleFailureReason.Unknown
-            BluetoothOff -> BleFailureReason.BluetoothOff
-            PermissionMissing -> BleFailureReason.PermissionMissing
-            BondLost -> BleFailureReason.BondLost
-            GattFailure -> BleFailureReason.GattFailure
-        }
-    }
-
     fun connect(mac: String): Boolean = connectWithResult(mac) == ConnectStartResult.Started
 
     @SuppressLint("MissingPermission")
-    fun connectWithResult(mac: String): ConnectStartResult {
+    override fun connectWithResult(mac: String): ConnectStartResult {
         val address = mac.uppercase()
         if (registry.has(address)) {
             return ConnectStartResult.Started
@@ -167,12 +149,12 @@ class AndroidBleTransport(
     }
 
     /** `true` if a GATT handle exists for this device (connected or waiting for autoConnect). */
-    fun hasConnection(mac: String): Boolean = registry.has(mac.uppercase())
+    override fun hasConnection(mac: String): Boolean = registry.has(mac.uppercase())
 
-    internal fun linkEpoch(mac: String): Long = registry.linkEpoch(mac.uppercase())
+    override fun linkEpoch(mac: String): Long = registry.linkEpoch(mac.uppercase())
 
     @RequiresPermission(android.Manifest.permission.BLUETOOTH_CONNECT)
-    fun disconnectAll() {
+    override fun disconnectAll() {
         registry.retireAll().forEach { closeGatt(it.gatt) }
     }
 
@@ -186,7 +168,7 @@ class AndroidBleTransport(
      * @return true when a connection existed.
      */
     @RequiresPermission(android.Manifest.permission.BLUETOOTH_CONNECT)
-    fun disconnectDevice(mac: String): Boolean {
+    override fun disconnectDevice(mac: String): Boolean {
         val address = mac.uppercase()
         val connection = registry.retire(address) ?: return false
         closeGatt(connection.gatt)
@@ -199,7 +181,7 @@ class AndroidBleTransport(
      * listening for the camera). Emits a synthetic Disconnected event so the
      * orchestrator clears the session.
      */
-    fun pauseDevice(mac: String) {
+    override fun pauseDevice(mac: String) {
         val address = mac.uppercase()
         if (registry.pause(address)) {
             eventChannel.trySend(BleTransportEvent.Disconnected(address, statusCode = null, isManual = true))
@@ -210,7 +192,7 @@ class AndroidBleTransport(
     fun connectedCount(): Int = registry.activeCount()
 
     /** `true` when the device has a GATT handle whose link is inactive (parked on autoConnect). */
-    fun isHandleParked(mac: String): Boolean =
+    override fun isHandleParked(mac: String): Boolean =
         registry.entry(mac.uppercase())?.isActive == false
 
     /**
@@ -228,7 +210,7 @@ class AndroidBleTransport(
      * @return true when a parked handle was retired.
      */
     @RequiresPermission(android.Manifest.permission.BLUETOOTH_CONNECT)
-    fun retireParkedHandle(mac: String): Boolean {
+    override fun retireParkedHandle(mac: String): Boolean {
         val address = mac.uppercase()
         return registry.retireParkedHandle(address, ::closeGatt) {
             eventChannel.trySend(BleTransportEvent.Disconnected(address, statusCode = null, isManual = false))
@@ -243,7 +225,7 @@ class AndroidBleTransport(
      * @return true when a not-ready handle was retired.
      */
     @RequiresPermission(android.Manifest.permission.BLUETOOTH_CONNECT)
-    fun retireConnectingHandle(mac: String, isReady: (String) -> Boolean): Boolean {
+    override fun retireConnectingHandle(mac: String, isReady: (String) -> Boolean): Boolean {
         val address = mac.uppercase()
         return registry.retireConnecting(
             address,
@@ -261,7 +243,7 @@ class AndroidBleTransport(
      * the number shutdown eligibility must look at — counting only active links would stop the
      * whole service (and kill every GATT) while another camera is still connecting.
      */
-    fun connectionCount(): Int = registry.size
+    override fun connectionCount(): Int = registry.size
 
     /**
      * Drop back to the default connection parameters once the handshake is done —
@@ -269,7 +251,7 @@ class AndroidBleTransport(
      * costs battery on both the phone and the camera.
      */
     @SuppressLint("MissingPermission")
-    fun relaxConnection(mac: String) {
+    override fun relaxConnection(mac: String) {
         val connection = registry.entry(mac.uppercase()) ?: return
         if (!connection.isActive) return
         if (!connection.gatt.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_BALANCED)) {

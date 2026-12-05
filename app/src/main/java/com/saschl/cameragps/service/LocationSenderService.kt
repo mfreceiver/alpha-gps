@@ -33,7 +33,8 @@ import com.saschl.cameragps.service.coordinator.DeviceConnectionSource
 import com.saschl.cameragps.service.coordinator.ServiceConnectionRequests
 import com.saschl.cameragps.service.coordinator.ServiceShutdownCoordinator
 import com.saschl.cameragps.service.coordinator.watchDeviceConnection
-import com.saschl.cameragps.service.transport.AndroidBleTransport
+import com.saschl.cameragps.service.transport.CameraBleTransport
+import com.saschl.cameragps.service.transport.ConnectStartResult
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -45,7 +46,7 @@ import timber.log.Timber
  * Thin Android lifecycle shell. Owns the foreground service, notifications,
  * sounds, intent routing and stopSelf(). All BLE/location/session logic lives
  * in the shared [CameraSessionOrchestrator]; the raw GATT/location plumbing in
- * [AndroidBleTransport] and the flavor-provided
+ * [CameraBleTransport] and the flavor-provided
  * [com.sasch.cameragps.sharednew.bluetooth.location.LocationSource].
  */
 class LocationSenderService : LifecycleService() {
@@ -389,7 +390,7 @@ class LocationSenderService : LifecycleService() {
         acceptDeviceConnection(address)
         orchestrator.onConnectRequested(address)
         val result = transport.connectWithResult(address)
-        return result.takeIf { it != AndroidBleTransport.ConnectStartResult.Started }?.toFailureReason()
+        return result.takeIf { it != ConnectStartResult.Started }?.toFailureReason()
     }
 
     private fun reuseDeviceConnection(address: String) {

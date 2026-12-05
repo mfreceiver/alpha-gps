@@ -23,6 +23,7 @@ import com.saschl.cameragps.service.getCompanionAssociations
 import com.saschl.cameragps.ui.pairing.readBondState
 import com.saschl.cameragps.service.location.createLocationSource
 import com.saschl.cameragps.service.transport.AndroidBleTransport
+import com.saschl.cameragps.service.transport.CameraBleTransport
 import com.saschl.cameragps.utils.PreferencesManager
 import com.saschl.cameragps.utils.SharedPrefsCameraStatusPersistence
 import kotlinx.coroutines.CancellationException
@@ -155,7 +156,7 @@ class AppServices(context: Context) {
 
     val bluetoothManager: BluetoothManager by lazy { appContext.getSystemService()!! }
 
-    val transport by lazy { AndroidBleTransport(appContext, bluetoothManager) }
+    val transport: CameraBleTransport by lazy { AndroidBleTransport(appContext, bluetoothManager) }
 
     val orchestrator: CameraSessionOrchestrator by lazy {
         CameraSessionOrchestrator(

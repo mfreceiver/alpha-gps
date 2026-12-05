@@ -2,6 +2,7 @@ package com.saschl.cameragps.service.coordinator
 
 import com.sasch.cameragps.sharednew.database.devices.CameraDevice
 import com.sasch.cameragps.sharednew.database.devices.CameraDeviceDAO
+import com.saschl.cameragps.service.transport.CameraBleTransport
 
 /**
  * Serializes device removal: the Room delete must be committed before the
@@ -9,7 +10,7 @@ import com.sasch.cameragps.sharednew.database.devices.CameraDeviceDAO
  * current enabled-device count; if the delete were still in flight (or only
  * queued behind it), the count read one device too high, the service stayed
  * alive, and an empty device list kept its foreground service and GATT
- * connections. [AndroidBleTransport.pauseDevice] does not close GATT, so
+ * connections. [CameraBleTransport.pauseDevice] does not close GATT, so
  * nothing else would clean up afterwards.
  */
 class DeviceRemovalCoordinator(

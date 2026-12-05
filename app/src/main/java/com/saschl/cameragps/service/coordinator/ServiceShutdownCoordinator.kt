@@ -3,12 +3,12 @@ package com.saschl.cameragps.service.coordinator
 import android.annotation.SuppressLint
 import com.sasch.cameragps.sharednew.database.devices.CameraDevice
 import com.sasch.cameragps.sharednew.database.devices.CameraDeviceDAO
-import com.saschl.cameragps.service.transport.AndroidBleTransport
+import com.saschl.cameragps.service.transport.CameraBleTransport
 import timber.log.Timber
 
 class ServiceShutdownCoordinator(
     private val deviceDao: CameraDeviceDAO,
-    private val transport: AndroidBleTransport,
+    private val transport: CameraBleTransport,
     private val onShutdownRequested: (Int?) -> Unit,
 ) {
     @SuppressLint("MissingPermission")
