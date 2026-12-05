@@ -125,7 +125,8 @@ printf 'package x\n@Composable\nfun WhatsNewDialog() { val style = MaterialTheme
 guard "$R" --strict; check "whatsnew 对话框的样式违规被 --strict 拒绝" rc_is 1
 check "  报告 whatsnew 对话框路径" err_has "whatsnew/WhatsNewDialog.kt"
 R=$(new_repo appoutside)
-printf 'package x\n@androidx.compose.runtime.Composable fun Screen() { val color = Color.White }\n' > "$R/${APPUI%/ui}/MainActivity.kt"
+# 注解单独成行：夹具里的换行是真实换行，不写成紧跟全限定注解的 \n 转义（发版指纹扫描会把它读成地址）。
+printf '%s\n' 'package x' '@androidx.compose.runtime.Composable fun Screen() { val color = Color.White }' > "$R/${APPUI%/ui}/MainActivity.kt"
 guard "$R" --strict; check "app ui 外带限定名注解的页面同样受管" rc_is 1
 
 # 新规则各自命中，覆盖 debug UI 目录及目录外的 @Composable。

@@ -1105,6 +1105,22 @@ fake_reset
 fp_blocked fp_labels 'host:port 命中 (blob'
 check "放宽后同一文件里的主机端口与邮箱仍被报告" bash -c 'grep -q "email 命中 (blob" "$1"' _ "$TMP/fp_labels.log"
 
+make_sb fp_escape; fake_reset
+# 字符串字面量里紧跟 \n 转义的全限定注解不是邮箱（样式守卫自测的夹具写法）。
+printf "printf 'package x\\\\n@androidx.compose.runtime.Composable fun Screen() { val color = Color.White }\\\\n' > out.kt\n" > "$TMP/fp_escape/scripts/fixture_test.sh"
+git -C "$TMP/fp_escape" add -- scripts/fixture_test.sh
+retag "$TMP/fp_escape"
+FP_TAG_OID=$(git -C "$TMP/fp_escape" rev-parse "refs/tags/$TAGV")
+NOPRIMARY=1 rb "$TMP/fp_escape" "$TMP/fp_escape.log" --publish-github-only; RC=$?
+check "紧跟字符串转义的全限定注解不算邮箱，照常发布" \
+  test "$RC" -eq 0 -a "$(git -C "$TMP/fp_escape-github.git" rev-parse --verify "refs/tags/$TAGV")" == "$FP_TAG_OID"
+check "  夹具里确实含被放行的写法" bash -c 'test "$(grep -Fc -- "$1" "$2")" -eq 1' _ 'x\n@androidx.compose.runtime.Composable fun' "$TMP/fp_escape/scripts/fixture_test.sh"
+printf 'owner=%s\n' "$FP_OWNER" >> "$TMP/fp_escape/scripts/fixture_test.sh"
+retag "$TMP/fp_escape"
+git -C "$TMP/fp_escape-github.git" update-ref -d "refs/tags/$TAGV"
+fake_reset
+fp_blocked fp_escape 'email 命中 (blob'
+
 make_sb fp_note; fake_reset
 FP_NOTE_OID=$(printf 'refactor: point at elsewhere/Widget.kt:12 in the summary\n' | \
   git -C "$TMP/fp_note" -c user.email=t@t -c user.name=t commit-tree 'HEAD^{tree}' -p HEAD)

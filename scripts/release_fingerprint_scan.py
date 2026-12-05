@@ -180,6 +180,9 @@ def generic_matches(data):
                 # Kotlin 的 this@标签.成员 不是邮箱
                 if local in (b"this", b"super"):
                     continue
+                # 字符串字面量里紧跟换行等转义的全限定注解（\n@androidx.compose.runtime.Composable）不是邮箱
+                if local in (b"n", b"t", b"r") and data[match.start() - 1:match.start()] == b"\\":
+                    continue
                 if domain == b"users.noreply.github.com" or EXAMPLE_DOMAIN.search(domain):
                     continue
             if category == "host:port":
