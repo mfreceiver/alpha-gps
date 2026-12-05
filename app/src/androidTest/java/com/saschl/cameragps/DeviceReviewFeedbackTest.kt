@@ -218,17 +218,27 @@ class DeviceReviewFeedbackTest {
             }
         }
 
-        // Scrolled: the title is the centred island.
+        // Scrolled: the title is the centred island. The bounds are in pixels, so the thresholds
+        // are spelled in dp: 40 dp is 40 px on a 160 dpi screen and 105 px on a 420 dpi one.
         compose.onNode(hasScrollToIndexAction()).performScrollToIndex(20)
         compose.waitForIdle()
+        val islandInset = with(compose.density) { 40.dp.toPx() }
         val island = compose.onNode(heading).fetchSemanticsNode().boundsInRoot
-        assertTrue("island $island", island.left > 40f)
+        assertTrue("island $island", island.left > islandInset)
 
-        // The last camera is removed: the offset of the old list must not keep the island.
+        // The last camera is removed: the offset of the old list must not keep the island. With
+        // no navigation icon the expanded title starts at the bar's 16 dp inset.
         compose.runOnIdle { cameras = 0 }
         compose.waitForIdle()
+        val expandedInset = with(compose.density) { 20.dp.toPx() }
         val expanded = compose.onNode(heading).fetchSemanticsNode().boundsInRoot
-        assertTrue("expanded $expanded", expanded.left <= 20f)
+        assertTrue("expanded $expanded", expanded.left <= expandedInset)
+        assertEquals(
+            "expanded title start",
+            with(compose.density) { 16.dp.roundToPx() }.toFloat(),
+            expanded.left,
+            1f,
+        )
     }
 
     @Test
