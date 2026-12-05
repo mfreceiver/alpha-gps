@@ -101,11 +101,10 @@ internal fun <T : NavKey> AlphaNavDisplay(
         val matchingActive = flight != null && active?.kind == flight.kind &&
             active.key == flight.key && active.returning == isPop
         val handoff = flight.takeIf { matchingPending || matchingActive }
+        // A slide follows the stack, whatever direction the table named for the recipe.
         val motion = when {
             restricted || handoff != null -> NavigationMotion.Instant
             spec?.recipe is TransitionRecipe.InPlace -> NavigationMotion.Instant
-            spec?.recipe == TransitionRecipe.PushSlide -> NavigationMotion.Push
-            spec?.recipe == TransitionRecipe.PopSlide -> NavigationMotion.Pop
             else -> navigationMotion(isPop, restricted = false, entryCountChange = countChange)
         }
         Triple(
@@ -127,6 +126,12 @@ internal fun <T : NavKey> AlphaNavDisplay(
                 (flight?.kind != active.kind || flight.key != active.key || flight.returning != active.returning)
             ) {
                 host.cancel(active.key)
+            }
+            // A fallback nobody claimed must not be replayed by the page this commit installs.
+            host.fallback.value?.let { event ->
+                if (flight == null || event.key != flight.key || event.returning != flight.returning) {
+                    host.consumeFallback(event.generation)
+                }
             }
         }
         history.stack = stack

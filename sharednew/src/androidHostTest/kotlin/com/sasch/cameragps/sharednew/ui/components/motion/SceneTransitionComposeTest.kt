@@ -29,6 +29,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PixelMap
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -40,6 +41,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toSize
@@ -109,6 +111,8 @@ class SceneTransitionComposeTest {
     private var pageTitleWidth by mutableStateOf(150.dp)
     private var pageSourceEnabled = true
     private var pageMotionVisible by mutableStateOf(true)
+    private var pageModal by mutableStateOf(false)
+    private var targetShellEndpoint by mutableStateOf(true)
     private val pageTitleBounds = mutableMapOf<Int, Rect>()
     private val titleBounds = mutableMapOf<Boolean, Rect>()
     private val slot get() = compose.onNodeWithTag("scene_fixture")
@@ -424,6 +428,121 @@ class SceneTransitionComposeTest {
     }
 
     @Test
+    fun fallbackFromTheEndEntersFromTheTrailingSide() {
+        val (middle, rest) = enterWithFallback(rtl = false, motion = FallbackMotion.ShiftFromEnd)
+        assertEquals(200f, rest.left, 1f)
+        assertEquals(300f, middle.top, 1f)
+        assertTrue("entered from the trailing side", middle.left > rest.left + 2f)
+    }
+
+    @Test
+    fun fallbackFromTheStartEntersFromTheLeadingSide() {
+        val (middle, rest) = enterWithFallback(rtl = false, motion = FallbackMotion.ShiftFromStart)
+        assertEquals(200f, rest.left, 1f)
+        assertTrue("entered from the leading side", middle.left < rest.left - 2f)
+    }
+
+    @Test
+    fun fallbackFromTheEndMirrorsWithTheLayoutDirection() {
+        val (middle, rest) = enterWithFallback(rtl = true, motion = FallbackMotion.ShiftFromEnd)
+        assertEquals(200f, rest.left, 1f)
+        assertTrue("the trailing side is on the left in RTL", middle.left < rest.left - 2f)
+    }
+
+    @Test
+    fun fallbackFromTheStartMirrorsWithTheLayoutDirection() {
+        val (middle, rest) = enterWithFallback(rtl = true, motion = FallbackMotion.ShiftFromStart)
+        assertEquals(200f, rest.left, 1f)
+        assertTrue("the leading side is on the right in RTL", middle.left > rest.left + 2f)
+    }
+
+    @Test
+    fun fallbackFromBelowRisesTwelveDp() {
+        val (middle, rest) = enterWithFallback(rtl = false, motion = FallbackMotion.ShiftFromBottom)
+        assertEquals(300f, rest.top, 1f)
+        assertEquals(rest.left, middle.left, 1f)
+        assertTrue("entered from below", middle.top > rest.top + 3f)
+    }
+
+    @Test
+    fun fallbackNoneShowsThePageOnThePublicationFrame() {
+        applyFallback = true
+        show()
+        change {
+            host.captureTitle(Key, fallback = FallbackMotion.None, pendingWindowMs = 64)
+            delayTextLayout = true
+            target = true
+        }
+        val background = pixels()[207, 307]
+        assertFalse(background == Color.Magenta)
+        var frames = 0
+        while (pixels()[207, 307] == background && frames < 16) {
+            frame()
+            frames++
+        }
+        assertEquals(Color.Magenta, pixels()[207, 307])
+        // The event is consumed by the effect of the frame after its publication.
+        frame()
+        compose.runOnIdle { assertNull(host.fallback.value) }
+    }
+
+    @Test
+    fun removingMotionDuringTheFallbackShowsThePageAtOnce() {
+        applyFallback = true
+        show()
+        change {
+            host.captureTitle(Key, fallback = FallbackMotion.ShiftFromBottom, pendingWindowMs = 64)
+            delayTextLayout = true
+            target = true
+        }
+        assertTrue(awaitMarker().top > 303f)
+        change { durationScale.scaleFactor = 0f }
+        assertEquals(300f, checkNotNull(magentaBounds()).top, 1f)
+        compose.runOnIdle { assertNull(host.fallback.value) }
+    }
+
+    @Test
+    fun aNonFlightSpecRetiresTheSceneItReplaces() {
+        show()
+        open()
+        assertNotNull(compose.runOnIdle { host.active.value })
+        change {
+            val result = host.capture(TransitionSpec(TransitionRecipe.Instant)) as CaptureResult.NotCaptured
+            assertEquals(CaptureFailure.NoFlight, result.failure)
+        }
+        assertIdle()
+        assertTrue(redPixels().bottom < 100f)
+
+        change { target = false }
+        assertIdle()
+        change { delayTextLayout = true }
+        open()
+        assertNotNull(compose.runOnIdle { host.pending.value })
+        change {
+            val result = host.capture(TransitionSpec(TransitionRecipe.InPlace(FallbackMotion.Fade)))
+            assertEquals(CaptureFailure.NoFlight, (result as CaptureResult.NotCaptured).failure)
+        }
+        assertIdle()
+        assertTrue(redPixels().bottom < 100f)
+    }
+
+    @Test
+    fun aDestinationCardStaysBlankUntilItsShellTakesOver() {
+        shell = true
+        targetShellEndpoint = false
+        show()
+        open()
+        assertNotNull(compose.runOnIdle { host.pending.value })
+        assertNull(compose.runOnIdle { host.active.value })
+        assertFalse(pixels()[145, 105] == Color.Green)
+        change { targetShellEndpoint = true }
+        assertEquals(0f, progress())
+        advance(288)
+        assertIdle()
+        assertEquals(Color.Green, pixels()[145, 105])
+    }
+
+    @Test
     fun focusLossDoesNotReplayOnReturn() {
         show()
         open()
@@ -607,20 +726,6 @@ class SceneTransitionComposeTest {
     }
 
     @Test
-    fun subtitleWaitsForTheTitleBeforeRevealing() {
-        show()
-        open()
-        advance(48)
-        assertTrue(progress() < 0.45f)
-        assertTrue(pixels()[248, 258].red > 0.8f)
-        advance(112)
-        assertTrue(progress() > 0.45f)
-        assertTrue(pixels()[248, 258].red < 0.8f)
-        advance(128)
-        assertEquals(Color.Cyan, pixels()[248, 258])
-    }
-
-    @Test
     fun rtlTitleUsesTheRightEdgeOfEachRealLine() {
         rtl = true
         show()
@@ -744,6 +849,21 @@ class SceneTransitionComposeTest {
     }
 
     @Test
+    fun stateBoxLandsAtOnceWhenAnOverlayBlocksTheFlight() {
+        pageModal = true
+        showPages(::flightSpec)
+        change {
+            val result = host.capture(flightSpec(0, 1)) as CaptureResult.NotCaptured
+            assertEquals(CaptureFailure.BlockedByOverlay, result.failure)
+            page = 1
+        }
+        assertTrue("a blocked flight is a cut, not an entrance", reddishCount() > 0)
+        assertIdle()
+        advance(256)
+        assertNull(compose.runOnIdle { host.fallback.value })
+    }
+
+    @Test
     fun stateBoxUsesInPlaceMotionOnlyForTheDeclaredSwitch() {
         showPages { _, to ->
             TransitionSpec(
@@ -787,6 +907,13 @@ class SceneTransitionComposeTest {
                                         Page(it, SceneKey.HelpAbout)
                                     }
                                 } else if (page == 0) Page(page = 0) else Page(page = 1)
+                                if (pageModal) CapsuleDialog(
+                                    onDismissRequest = {},
+                                    title = "Modal",
+                                    message = null,
+                                    confirm = null,
+                                    dismiss = null,
+                                )
                             }
                         }
                     }
@@ -855,8 +982,7 @@ class SceneTransitionComposeTest {
                                         if (shell) Shell() else {
                                             if (applyFallback && target) {
                                                 Box(Modifier.fillMaxSize().sceneFallbackMotion(Key)) {
-                                                    Box(Modifier.absoluteOffset(200.dp, 300.dp).size(14.dp)
-                                                        .background(Color.Magenta))
+                                                    Marker(x = 200, y = 300)
                                                     Title()
                                                     Body()
                                                 }
@@ -916,13 +1042,21 @@ class SceneTransitionComposeTest {
         )
     }
 
+    /** A 14 px magenta block at ([x], [y]) from the top-left corner, whatever the layout direction. */
+    @Composable
+    private fun Marker(x: Int, y: Int) {
+        Box(
+            Modifier.fillMaxSize().layout { measurable, constraints ->
+                val placeable = measurable.measure(Constraints())
+                layout(constraints.maxWidth, constraints.maxHeight) { placeable.place(x, y) }
+            },
+        ) {
+            Box(Modifier.size(14.dp).background(Color.Magenta))
+        }
+    }
+
     @Composable
     private fun Body() {
-        if (target) Box(
-            Modifier.absoluteOffset(240.dp, 254.dp).size(28.dp, 12.dp)
-                .sceneSubtitleSettle(Key, entering = true)
-                .background(Color.Cyan),
-        )
         Box(
             Modifier.absoluteOffset(240.dp, 294.dp).size(28.dp, 20.dp)
                 .sceneBodySettle(Key, entering = target)
@@ -946,7 +1080,7 @@ class SceneTransitionComposeTest {
         Box(
             Modifier.absoluteOffset(70.dp, top)
                 .size(if (atTarget && wideShell) 161.dp else 100.dp, if (atTarget) targetHeight else 40.dp)
-                .sceneShellEndpoint(Key, shape, primary = !atTarget)
+                .then(if (atTarget && !targetShellEndpoint) Modifier else Modifier.sceneShellEndpoint(Key, shape, primary = !atTarget))
                 .drawBehind { if (!sceneHost.hidesShell(Key)) drawRect(Color.Yellow) },
         ) {
             if (atTarget) Box(
@@ -1042,6 +1176,62 @@ class SceneTransitionComposeTest {
     }
 
     private fun isYellow(pixel: Color) = pixel.red > 0.9f && pixel.green > 0.9f && pixel.blue < 0.1f
+
+    private fun reddishCount(): Int {
+        val pixels = pixels()
+        return (0 until pixels.height).sumOf { y ->
+            (0 until pixels.width).count { x ->
+                val color = pixels[x, y]
+                color.red > 0.3f && color.red - color.green > 0.3f && color.red - color.blue > 0.3f
+            }
+        }
+    }
+
+    /** Bounds of the 14 px magenta marker, faded or not; null while nothing of it shows. */
+    private fun magentaBounds(): Rect? {
+        val pixels = pixels()
+        var left = pixels.width
+        var top = pixels.height
+        var right = -1
+        var bottom = -1
+        for (y in 270 until 350) for (x in 160 until 260) {
+            val p = pixels[x, y]
+            if (p.red - p.green > 0.25f && p.blue - p.green > 0.25f) {
+                left = minOf(left, x)
+                top = minOf(top, y)
+                right = maxOf(right, x)
+                bottom = maxOf(bottom, y)
+            }
+        }
+        return if (right >= left) Rect(Offset(left.toFloat(), top.toFloat()), Offset(right.toFloat(), bottom.toFloat())) else null
+    }
+
+    /** Advances frame by frame to the first draw in which the fading marker shows. */
+    private fun awaitMarker(): Rect {
+        var bounds: Rect? = null
+        var frames = 0
+        while (bounds == null && frames < 16) {
+            frame()
+            frames++
+            bounds = magentaBounds()
+        }
+        return checkNotNull(bounds) { "the marker stays invisible" }
+    }
+
+    /** Runs a title request whose target never lands into its fallback: marker mid-way, then at rest. */
+    private fun enterWithFallback(rtl: Boolean, motion: FallbackMotion): Pair<Rect, Rect> {
+        this.rtl = rtl
+        applyFallback = true
+        show()
+        change {
+            host.captureTitle(Key, fallback = motion, pendingWindowMs = 64)
+            delayTextLayout = true
+            target = true
+        }
+        val middle = awaitMarker()
+        advance(256)
+        return middle to checkNotNull(magentaBounds()) { "the marker is missing at rest" }
+    }
 
     private companion object {
         const val Key = "camera-1"

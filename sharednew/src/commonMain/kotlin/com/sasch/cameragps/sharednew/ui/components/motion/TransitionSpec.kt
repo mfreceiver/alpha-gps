@@ -67,8 +67,21 @@ sealed interface CaptureResult {
     data class NotCaptured(val failure: CaptureFailure, val detail: String) : CaptureResult
 }
 
-/** Why a source snapshot could not be accepted. */
-enum class CaptureFailure { NoSource, OutOfBounds, BlockedByOverlay, DisabledByPolicy, Interrupted }
+/**
+ * Why a source snapshot could not be accepted. [NoSource] and [OutOfBounds] mean the source was
+ * not usable, so the caller presents the fallback it declared. [BlockedByOverlay] and
+ * [DisabledByPolicy] mean nothing may animate right now, so the destination lands at once.
+ * [Interrupted] means the attempt replaced another scene. [NoFlight] means the spec declares no
+ * flight at all.
+ */
+enum class CaptureFailure {
+    NoSource,
+    OutOfBounds,
+    BlockedByOverlay,
+    DisabledByPolicy,
+    Interrupted,
+    NoFlight,
+}
 
 /** Destination-only motion published when an accepted snapshot cannot start a flight. */
 data class SceneFallbackEvent(

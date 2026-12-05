@@ -11,6 +11,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.GraphicsLayerScope
 import androidx.compose.ui.graphics.graphicsLayer
@@ -86,7 +87,9 @@ fun Modifier.sceneFallbackMotion(key: Any?, returning: Boolean? = null): Modifie
     val direction = LocalLayoutDirection.current
     val animate = LocalMotionPolicy.current.animate
     val heldGeneration = remember(host, key, returning) {
-        host.pending.value?.takeIf { it.isLegOf(key, returning) }?.generation
+        Snapshot.withoutReadObservation {
+            host.pending.value?.takeIf { it.isLegOf(key, returning) }?.generation
+        }
     }
     val event = host.fallback.value?.takeIf { it.isLegOf(key, returning) }
     val progress = key(host, event?.generation) {
@@ -149,8 +152,12 @@ private class CommittedState<S>(var value: S)
 
 /**
  * Replaces the current branch in its final layout. Call [SceneTransitionHost.capture] with the same
- * edge spec before changing [state]. A flight without a matching capture uses its local entrance.
+ * edge spec before changing [state]. A flight without a matching capture uses its local entrance,
+ * unless motion is off or an overlay blocks the scene, when it lands at once like any other cut.
  * Use [TransitionRecipe.InPlace] for direct entrances and [TransitionRecipe.Instant] for a cut.
+ *
+ * [state] is the coarse branch key of the page (which route is showing). Each change disposes and
+ * recreates the branch, so keep scroll positions and other retained state outside this container.
  */
 @Composable
 fun <S> StateTransitionBox(
@@ -166,9 +173,16 @@ fun <S> StateTransitionBox(
     }
     val flight = recipe as? TransitionRecipe.Flight
     val captured = remember(state, host) {
-        host?.pending?.value?.let {
-            flight != null && it.key == flight.key && it.kind == flight.kind && it.returning == flight.returning
-        } == true
+        Snapshot.withoutReadObservation {
+            host?.pending?.value?.let {
+                flight != null && it.key == flight.key && it.kind == flight.kind &&
+                    it.returning == flight.returning
+            } == true
+        }
+    }
+    // Sampled once per commit: a flight refused by the policy or by an overlay is a cut.
+    val blocked = remember(state, host) {
+        Snapshot.withoutReadObservation { host?.blockedReason() != null }
     }
     SideEffect { committed.value = state }
 
@@ -178,7 +192,7 @@ fun <S> StateTransitionBox(
         } else {
             val motion = when (recipe) {
                 is TransitionRecipe.InPlace -> recipe.motion
-                is TransitionRecipe.Flight -> recipe.fallback
+                is TransitionRecipe.Flight -> if (blocked) FallbackMotion.None else recipe.fallback
                 else -> FallbackMotion.None
             }
             if (motion == FallbackMotion.None) modifier else {

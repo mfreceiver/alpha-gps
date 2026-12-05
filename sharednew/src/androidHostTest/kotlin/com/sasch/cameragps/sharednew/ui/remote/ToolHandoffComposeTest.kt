@@ -372,7 +372,7 @@ class ToolHandoffComposeTest {
     }
 
     @Test
-    fun zeroCapAndReducedMotionLandImmediately() {
+    fun zeroCapAllowsShellFlightAndReducedMotionLandsImmediately() {
         backdrop.setCap(0)
         show()
         compose.onNodeWithText("Remote shooting").performClick()

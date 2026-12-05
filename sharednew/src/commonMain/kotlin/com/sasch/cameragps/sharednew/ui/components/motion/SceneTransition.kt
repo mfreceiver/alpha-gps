@@ -273,6 +273,7 @@ class SceneTransitionHost internal constructor(
             request.key, request.generation, request.kind, request.returning,
             request.fallback, request.waitedMs, reason,
         )
+        fallbackExpiry?.cancel()
         fallbackState.value = event
         clearPending()
         log("fallback", event.kind, event.key, event.returning, event.generation,
@@ -475,10 +476,16 @@ class SceneTransitionHost internal constructor(
     }
 }
 
-/** Captures the declared flight before the caller commits the state change. */
+/**
+ * Captures the declared flight before the caller commits the state change. A spec without a flight
+ * retires the scene it replaces, so nothing keeps flying or waiting over a slide or a cut.
+ */
 fun SceneTransitionHost.capture(spec: TransitionSpec): CaptureResult {
     val recipe = spec.recipe as? TransitionRecipe.Flight
-        ?: return CaptureResult.NotCaptured(CaptureFailure.Interrupted, "recipe has no flight")
+    if (recipe == null) {
+        cancelScene("replaced by a non-flight transition")
+        return CaptureResult.NotCaptured(CaptureFailure.NoFlight, "recipe has no flight")
+    }
     return capture(recipe.kind, recipe.key, recipe.returning, recipe.fallback, spec.pendingWindowMs)
 }
 
@@ -677,6 +684,8 @@ fun Modifier.sceneShellContent(key: Any?): Modifier {
     val content = remember(host, key, layer) { SceneShellContent(layer) }
     DisposableEffect(host, content) { onDispose { host.releaseShellContent(content) } }
     return onGloballyPositioned { content.rect = it.visibleSceneRect() }.drawWithContent {
+        // A destination card stays blank while the request that will fill it is still waiting.
+        if (host.holdsDestination(SceneKind.Shell, key, returning = false)) return@drawWithContent
         val scene = host.drawableScene()
         val rect = content.rect
         if (scene?.kind == SceneKind.Shell && scene.key == key && rect != null && scene.to.covers(rect)) {
@@ -742,20 +751,6 @@ fun Modifier.sceneBodySettle(key: Any?, entering: Boolean): Modifier {
         val shift = if (entering) MotionTokens.PanelShift else -MotionTokens.AnchorShift
         translationY = shift.toPx() * (1f - p)
         alpha = if (entering) (p / BodyEnterFadeEnd).coerceAtMost(1f) else lerp(BodyReturnStartAlpha, 1f, p)
-        compositingStrategy = CompositingStrategy.ModulateAlpha
-    }
-}
-
-/** Settle a subtitle in the last part of the title flight, in its final layout slot. */
-@Composable
-fun Modifier.sceneSubtitleSettle(key: Any?, entering: Boolean): Modifier {
-    val host = LocalSceneTransitionHost.current ?: return this
-    if (key == null) return this
-    return graphicsLayer {
-        val p = host.titleProgress(key, entering)
-        val reveal = ((p - SubtitleRevealStart) / (1f - SubtitleRevealStart)).coerceAtLeast(0f)
-        translationY = MotionTokens.TextShift.toPx() * (1f - reveal)
-        alpha = reveal
         compositingStrategy = CompositingStrategy.ModulateAlpha
     }
 }
@@ -870,7 +865,6 @@ private const val NanosPerMillisecond = 1_000_000L
 private const val BoundsTolerance = 0.5f
 private const val BodyEnterFadeEnd = 0.70f
 private const val BodyReturnStartAlpha = 0.25f
-private const val SubtitleRevealStart = 0.45f
 private const val ShellWidthLimit = 1.6f
 private const val ShellHeightLimit = 6f
 private const val ShellTravelLimit = 0.7f
