@@ -111,6 +111,10 @@ class CameraTimeSyncControllerTest {
 
     @Test
     fun referenceTablePacketsReachTheTimeSyncCharacteristicAndConfirmApplied() = runTest {
+        // The time-sync characteristic's own address, spelled the way the protocol does (the
+        // Bluetooth base UUID with the 16-bit number CC13) instead of the production constant: a
+        // typo in that constant would otherwise be repeated by the transport stand-in and pass.
+        val timeSyncCharacteristic = "0000cc13-0000-1000-8000-00805f9b34fb"
         for (row in referenceRows()) {
             logger.messages.clear()
             val f = Fixture(backgroundScope)
@@ -118,7 +122,10 @@ class CameraTimeSyncControllerTest {
             f.start("A")
             runCurrent()
             val write = f.transport.writes().single()
-            assertEquals(Sony.TIME_SYNC_CHARACTERISTIC_UUID, write.characteristicUuid, row.label)
+            assertTrue(
+                timeSyncCharacteristic.equals(write.characteristicUuid, ignoreCase = true),
+                "${row.label}: characteristic written to (${write.characteristicUuid})",
+            )
             assertPacket("${row.label}: bytes written to the time-sync characteristic", row.expected, write.value)
             assertEquals(listOf("A"), f.completed, row.label)
             f.notify("A", result())
