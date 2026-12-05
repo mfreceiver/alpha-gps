@@ -193,6 +193,12 @@ private class PairingDialogState {
 }
 
 /**
+ * The [PairingManager] default for `onViewChanged`: nobody watches. It is told apart by identity,
+ * so a page that passes nothing never schedules so much as one coroutine for the observation.
+ */
+private val NoViewObserver: (PairingView?) -> Unit = {}
+
+/**
  * Runs one pairing [request] for the camera called [deviceName] and shows its dialog as an in-page
  * overlay.
  *
@@ -230,10 +236,12 @@ internal fun PairingManager(
      */
     surroundingsChanged: Any? = null,
     /**
-     * Observes the step the dialog is on, as the page shows it: [pairingView] of the current stage
-     * and handoff, or null while nothing is shown. Nothing of the request depends on it.
+     * Observes the step the page shows, exactly as it shows it: the view handed to
+     * [PairingDialog], or null while no dialog is on screen (a success that closes by itself
+     * included). Nothing of the request depends on it, and without an observer nothing is
+     * scheduled for it.
      */
-    onViewChanged: (PairingView?) -> Unit = {},
+    onViewChanged: (PairingView?) -> Unit = NoViewObserver,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -297,7 +305,6 @@ internal fun PairingManager(
     }
 
     val view = pairingView(state.stage, state.handoff)
-    LaunchedEffect(owner, view) { currentOnViewChanged(view) }
     // A success closes by itself where there is nothing left for the user; everything else that
     // is shown is a step the user has seen, or the one result they have to act on.
     val closesByItself = closesByItself(view, state.shown, request.source)
@@ -306,10 +313,15 @@ internal fun PairingManager(
         closesByItself -> false
         else -> view == PairingView.ConnectManually || state.shown
     }
-    if (visible && view != null) {
+    // One value for the dialog and for whoever watches it: what is on screen, or null.
+    val shownView = if (visible && view != null) view else null
+    if (onViewChanged !== NoViewObserver) {
+        LaunchedEffect(owner, shownView) { currentOnViewChanged(shownView) }
+    }
+    if (shownView != null) {
         PairingDialog(
             deviceName = deviceName,
-            view = view,
+            view = shownView,
             onConfirm = attempt::confirm,
             // Once the bond is confirmed the attempt is over; only the host's part may still run.
             onCancel = if (state.handoff == null) attempt::cancel else null,

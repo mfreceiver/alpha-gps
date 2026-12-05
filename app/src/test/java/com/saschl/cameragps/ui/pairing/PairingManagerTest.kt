@@ -127,9 +127,11 @@ class PairingManagerTest {
         bondBroadcast(CAMERA, BluetoothDevice.BOND_BONDED, BluetoothDevice.BOND_BONDING)
         assertTrue(rig.await { handoffs == 1 })
         assertTrue(rig.await { closed == 1 })
-        assertTrue(rig.await { shownStep == PairingView.Succeeded })
         assertTrue(rig.logs().contains("Pairing attempt #1 ended: bonded (broadcast)"))
         assertEquals(0, bondListeners())
+        // A Connect button's request closes by itself: no success step is ever put on screen.
+        assertTrue("the request did not close by itself", rig.await { shownStep == null })
+        assertFalse("a success that closes by itself was shown", views.contains(PairingView.Succeeded))
 
         // The system may repeat itself; nothing more is handed over or closed.
         bondBroadcast(CAMERA, BluetoothDevice.BOND_BONDED, BluetoothDevice.BOND_BONDING)
@@ -138,18 +140,25 @@ class PairingManagerTest {
         rig.settle()
         assertEquals(1, handoffs)
         assertEquals(1, closed)
-        assertEquals(PairingView.Succeeded, shownStep)
+        assertEquals("nothing stays on screen after a request that closed by itself", null, shownStep)
+        assertFalse(views.contains(PairingView.Succeeded))
     }
 
     @Test
     fun aBondThatFallsBackToNoneEndsTheWaitAsFailedWithoutHandingTheCameraOver() {
         bondInStore(CAMERA, BluetoothDevice.BOND_BONDING)
         showPairing(CAMERA)
+        assertTrue("the page is not waiting yet", rig.await { shownStep == PairingView.Waiting })
+        // The pairing has only begun.
         bondBroadcast(CAMERA, BluetoothDevice.BOND_BONDING, BluetoothDevice.BOND_NONE)
+        rig.settle()
         assertEquals(PairingView.Waiting, shownStep)
         bondInStore(CAMERA, BluetoothDevice.BOND_NONE)
         bondBroadcast(CAMERA, BluetoothDevice.BOND_NONE, BluetoothDevice.BOND_BONDING)
-        assertTrue("the page never left the waiting step", rig.await { shownStep == PairingView.Failed })
+        // The whole observation window runs before anything is judged, so that a handover or a
+        // close that follows the failure late on the main thread is still caught.
+        rig.settle()
+        assertEquals("the page is not on the failed step", PairingView.Failed, shownStep)
         assertEquals(0, handoffs)
         assertEquals(0, closed)
         // The failure is a step the user acts on, so the page still listens for them to retry.
@@ -216,7 +225,9 @@ class PairingManagerTest {
         bondInStore(CAMERA, BluetoothDevice.BOND_BONDING)
         rig.deny(Manifest.permission.BLUETOOTH_CONNECT)
         showPairing(CAMERA)
-        assertTrue("the page is not on the permission step", rig.await { shownStep == PairingView.PermissionMissing })
+        // The whole observation window runs before anything is judged.
+        rig.settle()
+        assertEquals("the page is not on the permission step", PairingView.PermissionMissing, shownStep)
         assertEquals(0, handoffs)
         assertEquals(0, closed)
         assertTrue(rig.logs().contains("Pairing attempt #1 wait ended: blocked (PermissionMissing)"))
@@ -225,7 +236,9 @@ class PairingManagerTest {
     @Test
     fun anAddressTheBluetoothStackCannotUseEndsTheWaitWithAReasonAndNothingIsHandedOver() {
         showPairing("not-a-mac")
-        assertTrue("the page is not on the unavailable step", rig.await { shownStep == PairingView.Unavailable })
+        // The whole observation window runs before anything is judged.
+        rig.settle()
+        assertEquals("the page is not on the unavailable step", PairingView.Unavailable, shownStep)
         assertEquals(0, handoffs)
         assertEquals(0, closed)
         assertTrue(rig.logs().contains("Pairing attempt #1 wait ended: blocked (Unavailable)"))
@@ -241,7 +254,10 @@ class PairingManagerTest {
 
         bondBroadcast(CAMERA, BluetoothDevice.BOND_BONDED, BluetoothDevice.BOND_BONDING)
 
-        assertTrue("the page is not on the permission step", rig.await { shownStep == PairingView.PermissionMissing })
+        // The whole observation window runs before anything is judged, so that a handover that
+        // follows the block late on the main thread is still caught.
+        rig.settle()
+        assertEquals("the page is not on the permission step", PairingView.PermissionMissing, shownStep)
         assertEquals(0, handoffs)
         assertEquals(0, closed)
         assertTrue(rig.logs().contains("Pairing attempt #1 wait ended: blocked (PermissionMissing)"))
