@@ -73,6 +73,9 @@ import com.sasch.cameragps.sharednew.ui.components.glass.GlassSnackbarHost
 import com.sasch.cameragps.sharednew.ui.components.glass.isScrolledUnderTopBar
 import com.sasch.cameragps.sharednew.ui.components.glass.rememberGlassSnackbarHostState
 import com.sasch.cameragps.sharednew.ui.components.motion.LocalSceneTransitionHost
+import com.sasch.cameragps.sharednew.ui.components.motion.TransitionSpec
+import com.sasch.cameragps.sharednew.ui.components.motion.TransitionRecipe
+import com.sasch.cameragps.sharednew.ui.components.motion.FallbackMotion
 import com.sasch.cameragps.sharednew.ui.components.page.GlassPageScaffold
 import com.sasch.cameragps.sharednew.ui.components.motion.BackdropPause
 import com.sasch.cameragps.sharednew.ui.help.AlphaGpsLinks
@@ -88,6 +91,8 @@ import com.saschl.cameragps.ui.about.LicensesScreen
 import com.saschl.cameragps.ui.about.PrivacyScreen
 import com.saschl.cameragps.ui.nav.AlphaNavDisplay
 import com.saschl.cameragps.ui.nav.captureNavigationTitleOnBack
+import com.saschl.cameragps.ui.nav.flight
+import com.saschl.cameragps.ui.nav.helpEdgeSpec
 import kotlinx.serialization.Serializable
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
@@ -106,25 +111,27 @@ private data class FaqItem(
 @Composable
 fun HelpScreen(
     onBackClick: () -> Unit,
-    onTroubleshootingClick: () -> Unit = {},
-    troubleshootingSceneKey: Any? = null,
+    onTroubleshootingClick: (() -> Unit)? = null,
+    troubleshootingTransition: TransitionSpec? = null,
 ) {
     // Reading pages pause the backdrop; the short About page keeps it moving.
     val backStack = rememberNavBackStack(HelpDestination.Faq)
 
-    // Help <-> About share the row / page title, so the title itself moves between them.
     val sceneHost = LocalSceneTransitionHost.current
 
     fun navigateBack() {
-        if (backStack.last() == HelpDestination.About) {
-            sceneHost?.captureNavigationTitleOnBack(HelpDestination.About)
-        }
         if (backStack.lastIndex > 0) {
+            helpEdgeSpec(backStack.last(), backStack[backStack.lastIndex - 1]).flight?.let {
+                sceneHost?.captureNavigationTitleOnBack(it.key, it.fallback)
+            }
             backStack.removeAt(backStack.lastIndex)
         } else {
             onBackClick()
         }
     }
+
+    val aboutFlight = checkNotNull(helpEdgeSpec(HelpDestination.Faq, HelpDestination.About).flight)
+    val guideFlight = checkNotNull(helpEdgeSpec(HelpDestination.Faq, HelpDestination.Troubleshooting).flight)
 
     // The stack is typed by NavKey, so the compiler cannot prove the `when` exhaustive. A key
     // outside the hierarchy above is a programming or restore error: it fails with its type
@@ -132,7 +139,7 @@ fun HelpScreen(
     AlphaNavDisplay(
         backStack = backStack,
         onBack = { navigateBack() },
-        titleSceneKey = ::helpAboutEdge,
+        edgeSpec = ::helpEdgeSpec,
     ) { destination ->
         when (destination) {
             HelpDestination.Faq -> NavEntry(destination) {
@@ -142,16 +149,19 @@ fun HelpScreen(
                     onAboutClick = {
                         if (backStack.last() != HelpDestination.About) backStack.add(HelpDestination.About)
                     },
-                    onTroubleshootingClick = onTroubleshootingClick,
-                    troubleshootingSceneKey = troubleshootingSceneKey,
-                    aboutSceneKey = HelpDestination.About,
+                    onTroubleshootingClick = onTroubleshootingClick ?: {
+                        if (backStack.last() == HelpDestination.Faq) backStack.add(HelpDestination.Troubleshooting)
+                    },
+                    troubleshootingFlight = if (onTroubleshootingClick == null) guideFlight
+                        else troubleshootingTransition?.flight,
+                    aboutFlight = aboutFlight,
                 )
             }
 
             HelpDestination.About -> NavEntry(destination) {
                 AboutScreen(
                     onBackClick = { navigateBack() },
-                    sceneKey = HelpDestination.About,
+                    sceneKey = aboutFlight.key,
                     onOpenGplText = {
                         if (backStack.last() != HelpDestination.GplText) backStack.add(HelpDestination.GplText)
                     },
@@ -162,6 +172,10 @@ fun HelpScreen(
                         if (backStack.last() != HelpDestination.Privacy) backStack.add(HelpDestination.Privacy)
                     },
                 )
+            }
+
+            HelpDestination.Troubleshooting -> NavEntry(destination) {
+                TroubleshootingScreen(onBackClick = { navigateBack() }, sceneKey = guideFlight.key)
             }
 
             HelpDestination.Licenses -> NavEntry(destination) {
@@ -198,25 +212,13 @@ fun HelpScreen(
     }
 }
 
-/**
- * The only pair of help pages whose titles share the same words: the "About" row on the FAQ page
- * and the About page title. Both directions fly the [HelpDestination.About] title; every other
- * edge (FAQ → Privacy, About → licenses or the license text, a page onto itself) slides instead.
- * This is the function the [AlphaNavDisplay] of the help stack is given.
- */
-internal fun helpAboutEdge(from: NavKey, to: NavKey): Any? = when {
-    from == HelpDestination.Faq && to == HelpDestination.About -> HelpDestination.About
-    from == HelpDestination.About && to == HelpDestination.Faq -> HelpDestination.About
-    else -> null
-}
-
 @Composable
 private fun HelpFaqScreen(
     onBackClick: () -> Unit,
     onAboutClick: () -> Unit,
     onTroubleshootingClick: () -> Unit,
-    troubleshootingSceneKey: Any?,
-    aboutSceneKey: Any?,
+    troubleshootingFlight: TransitionRecipe.Flight?,
+    aboutFlight: TransitionRecipe.Flight,
 ) {
     val faqItems = remember {
         listOf(
@@ -262,7 +264,8 @@ private fun HelpFaqScreen(
                     title = stringResource(Res.string.help_about_title),
                     description = stringResource(Res.string.m9_help_about_entry_desc),
                     onClick = onAboutClick,
-                    sceneKey = aboutSceneKey,
+                    sceneKey = aboutFlight.key,
+                    sceneFallback = aboutFlight.fallback,
                     sceneTitleMinTop = { listTop.floatValue + barHeight },
                 )
             }
@@ -271,7 +274,8 @@ private fun HelpFaqScreen(
                     title = stringResource(Res.string.guide_title),
                     description = stringResource(Res.string.guide_intro),
                     onClick = onTroubleshootingClick,
-                    sceneKey = troubleshootingSceneKey,
+                    sceneKey = troubleshootingFlight?.key,
+                    sceneFallback = troubleshootingFlight?.fallback ?: FallbackMotion.PushSlide,
                     sceneTitleMinTop = { listTop.floatValue + barHeight },
                 )
             }
@@ -347,13 +351,16 @@ private fun FaqRow(faq: FaqItem, initiallyExpanded: Boolean, open: (String) -> U
     }
 }
 
-/** Pages of the help sub-stack; [helpAboutEdge] is the only title-flight edge. */
+/** Pages of the help sub-stack. */
 internal sealed interface HelpDestination : NavKey {
     @Serializable
     data object Faq : HelpDestination
 
     @Serializable
     data object About : HelpDestination
+
+    @Serializable
+    data object Troubleshooting : HelpDestination
 
     @Serializable
     data object Licenses : HelpDestination

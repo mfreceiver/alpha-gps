@@ -39,11 +39,15 @@ import com.sasch.cameragps.sharednew.ui.components.glass.LocalGlassNavigationInP
 import com.sasch.cameragps.sharednew.ui.components.glass.LocalGlassNavigationTarget
 import com.sasch.cameragps.sharednew.ui.components.glass.navigationInputGate
 import com.sasch.cameragps.sharednew.ui.components.motion.BackdropClock
+import com.sasch.cameragps.sharednew.ui.components.motion.FallbackMotion
 import com.sasch.cameragps.sharednew.ui.components.motion.LocalBackdropClock
 import com.sasch.cameragps.sharednew.ui.components.motion.LocalMotionPolicy
 import com.sasch.cameragps.sharednew.ui.components.motion.LocalSceneTransitionHost
 import com.sasch.cameragps.sharednew.ui.components.motion.SceneKind
 import com.sasch.cameragps.sharednew.ui.components.motion.SceneTransitionHost
+import com.sasch.cameragps.sharednew.ui.components.motion.TransitionRecipe
+import com.sasch.cameragps.sharednew.ui.components.motion.TransitionSpec
+import com.sasch.cameragps.sharednew.ui.components.motion.sceneFallbackMotion
 import com.sasch.cameragps.sharednew.ui.theme.MotionTokens
 import com.sasch.cameragps.sharednew.ui.theme.MotionTokens.Pace
 
@@ -62,8 +66,7 @@ internal fun <T : NavKey> AlphaNavDisplay(
     backStack: List<T>,
     onBack: (Int) -> Unit,
     modifier: Modifier = Modifier,
-    instantWhen: (from: T, to: T) -> Boolean = { _, _ -> false },
-    titleSceneKey: (from: T, to: T) -> Any? = { _, _ -> null },
+    edgeSpec: (from: T, to: T) -> TransitionSpec,
     content: @Composable (T) -> NavEntry<T>,
 ) {
     val stack = backStack.toList()
@@ -74,39 +77,61 @@ internal fun <T : NavKey> AlphaNavDisplay(
     val backdrop = LocalBackdropClock.current
     val phase = remember(backdrop) { NavigationBackdrop(backdrop) }
 
-    val titleHost = LocalSceneTransitionHost.current
+    val host = LocalSceneTransitionHost.current
     val history = remember { NavigationHistory(stack) }
-    val (motion, generation, keepPendingTitle) = remember(stack, animate) {
+    val (motion, generation, flight) = remember(stack, animate) {
         val previous = history.stack
+        if (previous == stack) {
+            return@remember Triple(NavigationMotion.Instant, history.generation, history.flight)
+        }
         val countChange = stack.size - previous.size
+        val isPop = countChange < 0
         val commonSize = minOf(previous.size, stack.size)
-        val replacesEntries = previous.take(commonSize) != stack.take(commonSize)
-        val restricted = !animate || replacesEntries || instantWhen(previous.last(), stack.last())
         val singleStep = countChange == 1 || countChange == -1
-        val key = if (!restricted && singleStep) titleSceneKey(previous.last(), stack.last()) else null
+        val replacesEntries = previous.take(commonSize) != stack.take(commonSize)
+        val spec = if (singleStep) edgeSpec(previous.last(), stack.last()) else null
+        val restricted = !animate || replacesEntries || spec?.recipe == TransitionRecipe.Instant
+        val flight = spec?.flight?.takeIf { !restricted && it.returning == isPop }
         // Sample the handoff once per commit. Its expiry or completion must never start a slide.
         val (pending, active) = Snapshot.withoutReadObservation {
-            titleHost?.pending?.value to titleHost?.active?.value
+            host?.pending?.value to host?.active?.value
         }
-        val matchingPending = key != null && pending?.kind == SceneKind.Title && pending.key == key
-        val matchingActive = key != null && active?.kind == SceneKind.Title && active.key == key
-        val isPop = countChange < 0
-        val motion = navigationMotion(isPop, restricted || matchingPending || matchingActive, countChange)
-        val snap = motion == NavigationMotion.Instant && previous != stack
+        val matchingPending = flight != null && pending?.kind == flight.kind &&
+            pending.key == flight.key && pending.returning == isPop
+        val matchingActive = flight != null && active?.kind == flight.kind &&
+            active.key == flight.key && active.returning == isPop
+        val handoff = flight.takeIf { matchingPending || matchingActive }
+        val motion = when {
+            restricted || handoff != null -> NavigationMotion.Instant
+            spec?.recipe is TransitionRecipe.InPlace -> NavigationMotion.Instant
+            spec?.recipe == TransitionRecipe.PushSlide -> NavigationMotion.Push
+            spec?.recipe == TransitionRecipe.PopSlide -> NavigationMotion.Pop
+            else -> navigationMotion(isPop, restricted = false, entryCountChange = countChange)
+        }
         Triple(
             motion,
-            if (snap) history.generation + 1 else history.generation,
-            matchingPending && pending.returning == isPop,
+            if (motion == NavigationMotion.Instant) history.generation + 1 else history.generation,
+            handoff,
         )
     }
     SideEffect {
-        if (history.stack != stack && !keepPendingTitle && titleHost != null) {
-            if (titleHost.pending.value?.kind == SceneKind.Title || titleHost.active.value?.kind == SceneKind.Title) {
-                titleHost.cancel()
+        if (history.stack != stack && host != null) {
+            val pending = host.pending.value
+            if (pending?.kind == SceneKind.Title &&
+                (flight?.kind != pending.kind || flight.key != pending.key || flight.returning != pending.returning)
+            ) {
+                host.cancel(pending.key)
+            }
+            val active = host.active.value
+            if (active?.kind == SceneKind.Title &&
+                (flight?.kind != active.kind || flight.key != active.key || flight.returning != active.returning)
+            ) {
+                host.cancel(active.key)
             }
         }
         history.stack = stack
         history.generation = generation
+        history.flight = flight
     }
 
     // Keep saved entry state across a snap, which discards even an already interrupted transition.
@@ -140,7 +165,7 @@ internal fun <T : NavKey> AlphaNavDisplay(
         NavDisplay(
             sceneState = scene,
             navigationEventState = idleEvents,
-            modifier = modifier.clipToBounds(),
+            modifier = modifier.clipToBounds().sceneFallbackMotion(flight?.key, flight?.returning),
             sizeTransform = null,
             transitionSpec = {
                 if (motion == NavigationMotion.Push) {
@@ -164,13 +189,16 @@ internal fun <T : NavKey> AlphaNavDisplay(
     }
 }
 
-/** Let the committed snap retire an interrupted forward handoff before measuring the return page. */
-internal fun SceneTransitionHost.captureNavigationTitleOnBack(key: Any) {
+/** Let the commit retire an interrupted forward handoff before measuring the return page. */
+internal fun SceneTransitionHost.captureNavigationTitleOnBack(
+    key: Any,
+    fallback: FallbackMotion = FallbackMotion.PopSlide,
+) {
     val flight = active.value
     val request = pending.value
     if (flight?.kind == SceneKind.Title && flight.key == key) return
     if (request?.kind == SceneKind.Title && request.key == key && !request.returning) return
-    captureTitle(key, returning = true)
+    captureTitle(key, returning = true, fallback = fallback)
 }
 
 @Composable
@@ -230,7 +258,10 @@ private fun NavigationEntry(
     }
 }
 
-private class NavigationHistory<T>(var stack: List<T>, var generation: Int = 0)
+private class NavigationHistory<T>(var stack: List<T>) {
+    var generation = 0
+    var flight: TransitionRecipe.Flight? = null
+}
 
 /** Multiple entries can share a transition, so the stack takes one phase lock for their lifetime. */
 private class NavigationBackdrop(private val clock: BackdropClock?) {

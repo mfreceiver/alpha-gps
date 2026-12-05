@@ -65,6 +65,8 @@ import com.saschl.cameragps.ui.device.CameraDeviceManager
 import com.saschl.cameragps.ui.settings.BackgroundConditionsScreen
 import com.saschl.cameragps.ui.nav.AlphaNavDisplay
 import com.saschl.cameragps.ui.nav.captureNavigationTitleOnBack
+import com.saschl.cameragps.ui.nav.rootEdgeSpec
+import com.saschl.cameragps.ui.nav.flight
 import com.saschl.cameragps.ui.nav.RootNavigationBackHandler
 import com.saschl.cameragps.ui.settings.SettingsScreen
 import com.sasch.cameragps.sharednew.ui.device.LocalOpenBackgroundConditions
@@ -257,8 +259,8 @@ class MainActivity : AppCompatActivity() {
         fun popBackStackIfPossible() {
             if (backStack.size > 1) {
                 val previous = backStack[backStack.lastIndex - 1]
-                appTitleSceneKey(backStack.last(), previous)?.let {
-                    titleHost?.captureNavigationTitleOnBack(it)
+                rootEdgeSpec(backStack.last(), previous).flight?.let {
+                    titleHost?.captureNavigationTitleOnBack(it.key, it.fallback)
                 }
                 backStack.removeAt(backStack.lastIndex)
             } else {
@@ -322,8 +324,7 @@ class MainActivity : AppCompatActivity() {
                 onBack = {
                     popBackStackIfPossible()
                 },
-                instantWhen = ::isThemedTroubleshootingEdge,
-                titleSceneKey = ::appTitleSceneKey,
+                edgeSpec = ::rootEdgeSpec,
             ) { destination ->
                 when (destination) {
                     AppDestination.Welcome -> {
@@ -372,7 +373,7 @@ class MainActivity : AppCompatActivity() {
                                         backStack.add(AppDestination.Troubleshooting())
                                     }
                                 },
-                                troubleshootingSceneKey = AppDestination.Troubleshooting(),
+                                troubleshootingTransition = rootEdgeSpec(destination, AppDestination.Troubleshooting()),
                             )
                         }
                     }
@@ -385,7 +386,7 @@ class MainActivity : AppCompatActivity() {
                                 },
                                 topic = destination.topic,
                                 sceneKey = backStack.getOrNull(backStack.lastIndex - 1)?.let { previous ->
-                                    appTitleSceneKey(previous, destination)
+                                    rootEdgeSpec(previous, destination).flight?.key
                                 },
                             )
                         }
@@ -534,18 +535,3 @@ internal sealed interface AppDestination : NavKey {
     @Serializable
     data object BackgroundConditions : AppDestination
 }
-
-internal fun isThemedTroubleshootingDestination(destination: NavKey): Boolean =
-    (destination as? AppDestination.Troubleshooting)?.topic != null
-
-/** A themed guide is a restricted route: both of its legs snap instead of sliding. */
-internal fun isThemedTroubleshootingEdge(from: NavKey, to: NavKey): Boolean =
-    isThemedTroubleshootingDestination(from) || isThemedTroubleshootingDestination(to)
-
-internal fun appTitleSceneKey(from: NavKey, to: NavKey): NavKey? {
-    val guide = AppDestination.Troubleshooting()
-    return if ((from == AppDestination.Help && to == guide) ||
-        (from == guide && to == AppDestination.Help)
-    ) guide else null
-}
-

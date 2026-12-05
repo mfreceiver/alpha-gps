@@ -42,6 +42,8 @@ import com.sasch.cameragps.sharednew.whatsnew.WhatsNewState
 import com.saschl.cameragps.debug.DebugHooks
 import com.saschl.cameragps.ui.nav.AlphaNavDisplay
 import com.saschl.cameragps.ui.nav.captureNavigationTitleOnBack
+import com.saschl.cameragps.ui.nav.settingsEdgeSpec
+import com.saschl.cameragps.ui.nav.flight
 import kotlinx.serialization.Serializable
 import org.jetbrains.compose.resources.stringResource
 
@@ -59,8 +61,8 @@ fun SettingsScreen(
         val current = settingsBackStack.last()
         if (expected != null && current != expected) return
         if (settingsBackStack.lastIndex > 0) {
-            settingsTitleSceneKey(current, settingsBackStack[settingsBackStack.lastIndex - 1])?.let {
-                titleHost?.captureNavigationTitleOnBack(it)
+            settingsEdgeSpec(current, settingsBackStack[settingsBackStack.lastIndex - 1]).flight?.let {
+                titleHost?.captureNavigationTitleOnBack(it.key, it.fallback)
             }
             settingsBackStack.removeAt(settingsBackStack.lastIndex)
         } else {
@@ -73,7 +75,7 @@ fun SettingsScreen(
     AlphaNavDisplay(
         backStack = settingsBackStack,
         onBack = { navigateBack() },
-        titleSceneKey = ::settingsTitleSceneKey,
+        edgeSpec = ::settingsEdgeSpec,
     ) { destination ->
         when (destination) {
             SettingsDestination.Overview -> {
@@ -94,7 +96,7 @@ fun SettingsScreen(
 
             SettingsDestination.EventSounds -> {
                 NavEntry(SettingsDestination.EventSounds) {
-                    CompositionLocalProvider(LocalSettingsSectionSceneKey provides destination) {
+                    CompositionLocalProvider(LocalSettingsSectionSceneKey provides sectionFlight(SettingsDestination.EventSounds).key) {
                         EventSoundsScreen(onBackClick = { navigateBack(destination) })
                     }
                 }
@@ -108,7 +110,7 @@ fun SettingsScreen(
 
             SettingsDestination.BackgroundConditions -> {
                 NavEntry(SettingsDestination.BackgroundConditions) {
-                    CompositionLocalProvider(LocalSettingsSectionSceneKey provides destination) {
+                    CompositionLocalProvider(LocalSettingsSectionSceneKey provides sectionFlight(SettingsDestination.BackgroundConditions).key) {
                         BackgroundConditionsScreen(onBackClick = { navigateBack(destination) })
                     }
                 }
@@ -157,24 +159,30 @@ private fun SettingsOverviewScreen(
                 DownloadFormatSettingsRows()
             }
             SharedSettingsGroup(title = stringResource(Res.string.r_settings_group_background)) {
+                val soundsFlight = sectionFlight(SettingsDestination.EventSounds)
                 SharedSettingsNavRow(
                     title = stringResource(Res.string.event_sounds_title),
                     description = stringResource(Res.string.event_sounds_open_section_description),
                     onClick = { onOpenDestination(SettingsDestination.EventSounds) },
-                    sceneKey = SettingsDestination.EventSounds,
+                    sceneKey = soundsFlight.key,
+                    sceneFallback = soundsFlight.fallback,
                     sceneTitleMinTop = sceneTitleMinTop,
                 )
+                val batteryFlight = sectionFlight(SettingsDestination.BatteryOptimization)
                 SharedSettingsNavRow(
                     title = stringResource(Res.string.battery_optimization_settings_title),
                     onClick = { onOpenDestination(SettingsDestination.BatteryOptimization) },
-                    sceneKey = SettingsDestination.BatteryOptimization,
+                    sceneKey = batteryFlight.key,
+                    sceneFallback = batteryFlight.fallback,
                     sceneTitleMinTop = sceneTitleMinTop,
                 )
+                val backgroundFlight = sectionFlight(SettingsDestination.BackgroundConditions)
                 SharedSettingsNavRow(
                     title = stringResource(Res.string.bg_conditions_title),
                     description = stringResource(Res.string.bg_conditions_desc),
                     onClick = { onOpenDestination(SettingsDestination.BackgroundConditions) },
-                    sceneKey = SettingsDestination.BackgroundConditions,
+                    sceneKey = backgroundFlight.key,
+                    sceneFallback = backgroundFlight.fallback,
                     sceneTitleMinTop = sceneTitleMinTop,
                 )
                 AutoStartAfterRebootRow()
@@ -203,35 +211,36 @@ private fun BatteryOptimizationSettingsScreen(onBackClick: () -> Unit) {
     SettingsSectionScreen(
         title = stringResource(Res.string.battery_optimization_settings_title),
         onBackClick = onBackClick,
-        sceneKey = SettingsDestination.BatteryOptimization,
+        sceneKey = sectionFlight(SettingsDestination.BatteryOptimization).key,
     ) {
         BatteryOptimizationCard()
     }
 }
 
 
-private fun Any.isSettingsSectionTitle(): Boolean =
-    this == SettingsDestination.EventSounds ||
-        this == SettingsDestination.BatteryOptimization ||
-        this == SettingsDestination.BackgroundConditions
+private fun sectionFlight(section: SettingsDestination.Section) =
+    checkNotNull(settingsEdgeSpec(SettingsDestination.Overview, section).flight)
 
-private fun settingsTitleSceneKey(from: NavKey, to: NavKey): Any? = when {
-    from == SettingsDestination.Overview && to.isSettingsSectionTitle() -> to
-    to == SettingsDestination.Overview && from.isSettingsSectionTitle() -> from
-    else -> null
-}
-
-private sealed interface SettingsDestination : NavKey {
+internal sealed interface SettingsDestination : NavKey {
     @Serializable
     data object Overview : SettingsDestination
 
-    @Serializable
-    data object EventSounds : SettingsDestination
+    sealed interface Section : SettingsDestination {
+        val id: String
+    }
 
     @Serializable
-    data object BatteryOptimization : SettingsDestination
+    data object EventSounds : Section {
+        override val id: String get() = "event_sounds"
+    }
 
     @Serializable
-    data object BackgroundConditions : SettingsDestination
+    data object BatteryOptimization : Section {
+        override val id: String get() = "battery_optimization"
+    }
 
+    @Serializable
+    data object BackgroundConditions : Section {
+        override val id: String get() = "background_conditions"
+    }
 }

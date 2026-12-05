@@ -29,6 +29,7 @@ import cameragps.sharednew.generated.resources.keyboard_arrow_right_24px
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassCard
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassSurface
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassSwitch
+import com.sasch.cameragps.sharednew.ui.components.motion.FallbackMotion
 import com.sasch.cameragps.sharednew.ui.components.motion.LocalSceneTransitionHost
 import com.sasch.cameragps.sharednew.ui.components.motion.SceneKind
 import com.sasch.cameragps.sharednew.ui.components.motion.motionReplacement
@@ -156,6 +157,7 @@ fun SharedSettingsNavRow(
     value: String? = null,
     sceneKey: Any? = null,
     sceneTitleMinTop: (() -> Float)? = null,
+    sceneFallback: FallbackMotion = FallbackMotion.PushSlide,
 ) {
     val secondary = value ?: description
     val endpoint = rememberSceneTitleEndpoint(sceneKey, title)
@@ -173,7 +175,7 @@ fun SharedSettingsNavRow(
                 if ((flight?.kind == SceneKind.Title && flight.key == sceneKey && flight.returning) ||
                     (request?.kind == SceneKind.Title && request.key == sceneKey && request.returning)
                 ) {
-                    host.cancel()
+                    host.cancel(sceneKey)
                 }
             }
         }
@@ -189,7 +191,7 @@ fun SharedSettingsNavRow(
                     (request?.kind == SceneKind.Title && request.key == sceneKey && request.returning)
                 // Keep the reverse scene until navigation snaps to and installs the new page.
                 val visible = titleTop == null || sceneTitleMinTop == null || titleTop.floatValue >= sceneTitleMinTop()
-                if (!reversing && visible) host.captureTitle(sceneKey)
+                if (!reversing && visible) host.captureTitle(sceneKey, fallback = sceneFallback)
             }
             onClick()
         },
