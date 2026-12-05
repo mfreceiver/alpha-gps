@@ -784,7 +784,6 @@ fun WifiRemoteScreen(viewModel: WifiRemoteViewModel, onConnect: (String) -> Unit
                       * Diagnostics hook (frame timing); see [WifiPhotoViewer].
                       */
                      onViewerDetailsVisibleChanged: (Boolean) -> Unit = {},
-                     /** Whether the user allows touch feedback; it only gates the grid's long-press pulse. */
                      /**
                       * The page's single message queue. The platform entry owns it, so its own
                       * results (a refused connection, a settings screen that cannot open) and the
