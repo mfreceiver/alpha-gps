@@ -18,6 +18,7 @@ import com.saschl.cameragps.service.coordinator.DeviceConnectionSource
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CompletableJob
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -248,15 +249,20 @@ class CameraDeviceCompanionServiceTest {
 
     /**
      * The end of one process and the start of the next, for the camera at [address] the user
-     * switched off or left on in the first. The decision is written down the way the user's
-     * disconnect writes it, through the first process's own graph, which is then let go of; the
-     * next process's graph is built over what was written, and the camera — still around, its
+     * switched off or left on in the first.
+     *
+     * In the first process the decision is written down the way the user's disconnect writes it,
+     * through that process's own graph and database. The process then ends: its graph stops, and
+     * its database is closed and forgotten. The next process has nothing of the first one in
+     * memory: the service's callback reads the app's graph, built when the callback first asks for
+     * it, and that graph opens the same database file again. The camera — still around, its
      * association and bond intact — is reported to the service, which belongs to that next process.
      *
      * What comes back is the request the report raised, for the caller to follow to its end.
      */
     private fun presenceAfterRebuild(id: Int, address: String, enabled: Boolean): Job {
         val camera = associate(id, address)
+        val firstProcessDatabase = checkNotNull(rig.database()) { "the first process has no database" }
         val previousProcess = graph()
         val decision = checkNotNull(previousProcess.connectionRequests.request(address, DeviceConnectionSource.Disconnect, id)) {
             "the camera is not associated"
@@ -265,19 +271,35 @@ class CameraDeviceCompanionServiceTest {
             "the user's decision was not written down",
             runBlocking { previousProcess.connectionRequests.commitUserIntent(decision, enabled = enabled) },
         )
+        rig.settle()
 
-        // The next process: a new graph over what the first one wrote, and a finished load.
-        val nextProcess = graph()
-        assertNotSame(previousProcess, nextProcess)
+        // The first process ends: nothing of it may answer afterwards.
+        previousProcess.scope.cancel()
+        rig.endProcess()
+        val closedAnswer = runCatching { runBlocking { firstProcessDatabase.cameraDeviceDao().findDevice(address) } }
+        assertTrue(
+            "the first process's database still answers once the process has ended",
+            closedAnswer.exceptionOrNull() is CancellationException,
+        )
+
+        // The next process reports the camera to the service; its callback builds the app's graph.
+        preferencesLoaded.complete()
+        service.onDeviceAppeared(camera)
+        val request = checkNotNull(service.presenceRequest(id)) { "the callback raised no request" }
+
+        val nextProcess = rig.app.services
+        graphs += nextProcess
+        assertNotSame("the callback reused the first process's graph", previousProcess, nextProcess)
+        val reopenedDatabase = checkNotNull(rig.database()) { "the next process did not open the database" }
+        assertNotSame("the next process reused the first process's database instance", firstProcessDatabase, reopenedDatabase)
+        val storedAfterReopen = runBlocking { reopenedDatabase.cameraDeviceDao().findDevice(address)?.deviceEnabled }
+        assertEquals("the reopened file does not hold what the first process wrote", enabled, storedAfterReopen)
         assertEquals(
-            "the next process does not see the user's decision",
-            enabled,
+            "the next process's graph does not read through the database that process opened",
+            storedAfterReopen,
             runBlocking { nextProcess.deviceDao.findDevice(address)?.deviceEnabled },
         )
-        preferencesLoaded.complete()
-
-        service.onDeviceAppeared(camera)
-        return checkNotNull(service.presenceRequest(id)) { "the callback raised no request" }
+        return request
     }
 
     /** The camera is reported to the service; what comes back is the request its callback raised. */

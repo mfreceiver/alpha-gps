@@ -80,11 +80,32 @@ internal class HostAppRig(private val withDatabase: Boolean = false) {
         return controller.get()
     }
 
+    /** The database instance the app shares right now, or `null` when this process has none. */
+    fun database(): LogDatabase? = databaseField.get(null) as LogDatabase?
+
+    /**
+     * The end of a process, as far as the app's data can see it on the host: the database this rig
+     * handed the app is closed and forgotten, as it would be with the process gone. What was written
+     * through it is on disk, and whatever runs next opens the same file again. Only for a rig created
+     * with `withDatabase`.
+     */
+    fun endProcess() {
+        check(withDatabase) { "only a rig created with `withDatabase` has a process database to end" }
+        main.idle()
+        installedDatabase?.close()
+        installedDatabase = null
+        databaseField.set(null, null)
+    }
+
     /** Everything the app has posted to the notification manager so far. */
     fun postedNotifications(): List<Notification> =
         shadowOf(app.getSystemService<NotificationManager>()!!).getAllNotifications()
 
-    /** Runs the main thread, moving its clock forward step by step, until [condition] holds. */
+    /**
+     * Runs the main thread, moving its clock forward 50 ms at a time, until [condition] holds.
+     * The limit is wall-clock time; how far the main thread's clock has moved by then depends on
+     * how fast the host runs.
+     */
     fun await(timeoutMs: Long = 5_000, condition: () -> Boolean): Boolean {
         val deadline = System.nanoTime() + timeoutMs * 1_000_000L
         while (true) {
@@ -96,22 +117,12 @@ internal class HostAppRig(private val withDatabase: Boolean = false) {
         }
     }
 
-    /** Gives the app [timeoutMs] of main-thread time in which something unwelcome could happen. */
+    /**
+     * Gives the app [timeoutMs] of wall-clock time, the main thread's clock moving along with it,
+     * in which something unwelcome could happen.
+     */
     fun settle(timeoutMs: Long = 1_000) {
         await(timeoutMs) { false }
-    }
-
-    /**
-     * Waits for the app to hand the system a service start (`startService` / `startForegroundService`)
-     * and takes that request, oldest first; null if none leaves within [timeoutMs] of main-thread time.
-     *
-     * Waiting is for the requests a test expects. Whether an unwelcome one has gone out is read
-     * with [startedRequest] once the cause has run to its end.
-     */
-    fun awaitStartRequest(timeoutMs: Long = 2_000): Intent? {
-        val starts = shadowOf(app)
-        if (!await(timeoutMs) { starts.peekNextStartedService() != null }) return null
-        return starts.nextStartedService
     }
 
     /** Takes the next service start the app has handed the system, without waiting for one. */
