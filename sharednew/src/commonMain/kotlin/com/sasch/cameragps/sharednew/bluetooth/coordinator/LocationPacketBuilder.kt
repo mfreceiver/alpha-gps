@@ -25,19 +25,24 @@ object LocationPacketBuilder {
         latitude: Double,
         longitude: Double,
         timeZoneInfo: PlatformTimeZoneInfo,
-    ): ByteArray = buildLocationDataPacket(
-        config,
-        latitude,
-        longitude,
-        timeZoneInfo.standardOffsetMinutes,
-        timeZoneInfo.dstOffsetMinutes,
-        Clock.System.now(),
-    )
+    ): ByteArray {
+        // Read the clock before the zone's offsets are queried, as the packet was always built:
+        // the two getters consult the zone rules and may take time.
+        val now = Clock.System.now()
+        return buildLocationDataPacket(
+            config,
+            latitude,
+            longitude,
+            timeZoneInfo.standardOffsetMinutes,
+            timeZoneInfo.dstOffsetMinutes,
+            now,
+        )
+    }
 
     /**
      * The same packet for one instant and the zone's two offsets as plain numbers. The public
-     * entry reads the clock once and hands over here; a test passes a fixed instant, so the whole
-     * packet, date and zone suffix included, can be compared with a literal expectation.
+     * entry reads the clock once (first) and hands over here; a test passes a fixed instant, so
+     * the whole packet, date and zone suffix included, can be compared with a literal expectation.
      */
     @Suppress("DEPRECATION")
     internal fun buildLocationDataPacket(
