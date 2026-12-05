@@ -24,7 +24,6 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ServiceController
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
-import org.robolectric.shadows.ShadowInstrumentation
 import org.robolectric.shadows.ShadowService
 import timber.log.Timber
 import java.time.Duration
@@ -106,17 +105,17 @@ internal class HostAppRig(private val withDatabase: Boolean = false) {
      * Waits for the app to hand the system a service start (`startService` / `startForegroundService`)
      * and takes that request, oldest first; null if none leaves within [timeoutMs] of main-thread time.
      *
-     * Robolectric keeps those requests on the instrumentation shadow, behind accessors that are not
-     * public in its Java API, so they are reached reflectively.
+     * Waiting is for the requests a test expects. Whether an unwelcome one has gone out is read
+     * with [startedRequest] once the cause has run to its end.
      */
     fun awaitStartRequest(timeoutMs: Long = 2_000): Intent? {
-        val owner = ShadowInstrumentation::class.java
-        val peek = owner.getDeclaredMethod("peekNextStartedService").apply { isAccessible = true }
-        val take = owner.getDeclaredMethod("getNextStartedService").apply { isAccessible = true }
-        val requests = shadowOf(ShadowInstrumentation.getInstrumentation())
-        if (!await(timeoutMs) { peek.invoke(requests) != null }) return null
-        return take.invoke(requests) as Intent?
+        val starts = shadowOf(app)
+        if (!await(timeoutMs) { starts.peekNextStartedService() != null }) return null
+        return starts.nextStartedService
     }
+
+    /** Takes the next service start the app has handed the system, without waiting for one. */
+    fun startedRequest(): Intent? = shadowOf(app).nextStartedService
 
     fun logs(): List<String> = synchronized(lines) { lines.toList() }
 
