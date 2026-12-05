@@ -1,6 +1,7 @@
 package com.saschl.cameragps.ui.nav
 
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
@@ -10,6 +11,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
@@ -32,6 +34,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.WindowInfo
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -50,6 +54,14 @@ import com.sasch.cameragps.sharednew.ui.components.glass.GlassBackground
 import com.sasch.cameragps.sharednew.ui.components.motion.BackdropClock
 import com.sasch.cameragps.sharednew.ui.components.motion.LocalBackdropClock
 import com.sasch.cameragps.sharednew.ui.components.motion.LocalSceneTransitionHost
+import com.sasch.cameragps.sharednew.ui.components.motion.CaptureFailure
+import com.sasch.cameragps.sharednew.ui.components.motion.CaptureResult
+import com.sasch.cameragps.sharednew.ui.components.motion.DefaultPendingWindowMs
+import com.sasch.cameragps.sharednew.ui.components.motion.SceneKey
+import com.sasch.cameragps.sharednew.ui.components.motion.SceneKind
+import com.sasch.cameragps.sharednew.ui.components.motion.TransitionRecipe
+import com.sasch.cameragps.sharednew.ui.components.motion.TransitionSpec
+import com.sasch.cameragps.sharednew.ui.components.motion.capture
 import com.sasch.cameragps.sharednew.ui.components.motion.SceneTransitionHost
 import com.sasch.cameragps.sharednew.ui.components.motion.rememberSceneTitleEndpoint
 import com.sasch.cameragps.sharednew.ui.components.motion.sceneTitleEndpoint
@@ -221,13 +233,13 @@ class AlphaNavDisplayTest {
                 CameraGpsTheme {
                     BindBackInput(input)
                     RootNavigationBackHandler(routes) { calls += "exit" }
-                    AlphaNavDisplay(routes, onBack = {
+                    AlphaNavDisplay(routes, edgeSpec = ::routeEdge, onBack = {
                         calls += "root"
                         routes.removeAt(routes.lastIndex)
                     }) { route ->
                         NavEntry(route) {
                             when (route) {
-                                Route.Parent -> AlphaNavDisplay(child, onBack = {
+                                Route.Parent -> AlphaNavDisplay(child, edgeSpec = ::routeEdge, onBack = {
                                     calls += "child"
                                     child.removeAt(child.lastIndex)
                                 }) { nested ->
@@ -353,15 +365,10 @@ class AlphaNavDisplayTest {
                                 routes,
                                 onBack = {
                                     backCalls++
-                                    currentHost.captureNavigationTitleOnBack(Route.Parent)
+                                    currentHost.captureNavigationTitleOnBack(titleKey)
                                     routes.removeAt(routes.lastIndex)
                                 },
-                                titleSceneKey = { from, to ->
-                                    Route.Parent.takeIf {
-                                        (from == Route.Home && to == Route.Parent) ||
-                                            (from == Route.Parent && to == Route.Home)
-                                    }
-                                },
+                                edgeSpec = ::flightEdge,
                             ) { route ->
                                 NavEntry(route) {
                                     DisposableEffect(route) {
@@ -372,7 +379,7 @@ class AlphaNavDisplayTest {
                                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                                             SharedSettingsNavRow(
                                                 title = "Shared title",
-                                                sceneKey = Route.Parent,
+                                                sceneKey = titleKey,
                                                 onClick = {
                                                     routes.add(Route.Parent)
                                                     Snapshot.sendApplyNotifications()
@@ -381,7 +388,7 @@ class AlphaNavDisplayTest {
                                         }
                                     } else {
                                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-                                            val endpoint = rememberSceneTitleEndpoint(Route.Parent, "Shared title")
+                                            val endpoint = rememberSceneTitleEndpoint(titleKey, "Shared title")
                                             BasicText(
                                                 text = "Shared title",
                                                 style = AlphaType.Title,
@@ -403,7 +410,7 @@ class AlphaNavDisplayTest {
         compose.mainClock.advanceTimeByFrame()
         compose.runOnIdle {
             assertEquals(setOf(Route.Parent), mounted)
-            assertEquals(Route.Parent, host.active.value?.key)
+            assertEquals(titleKey, host.active.value?.key)
             assertTrue(backdrop.playback.value.locked)
         }
         advance(Pace.Long.ms)
@@ -434,11 +441,124 @@ class AlphaNavDisplayTest {
         }
         compose.mainClock.advanceTimeByFrame()
         compose.runOnIdle {
-            assertEquals(setOf(Route.Home), mounted)
+            assertEquals(setOf(Route.Home, Route.Parent), mounted)
             assertEquals(2, backCalls)
+            assertEquals(null, host.active.value)
+        }
+        advance(Pace.Medium.ms)
+        compose.runOnIdle {
+            assertEquals(setOf(Route.Home), mounted)
             assertEquals(null, host.active.value)
             assertFalse(backdrop.playback.value.locked)
         }
+    }
+
+    @Test
+    fun flightWithoutSourceCaptureSlides() {
+        val host = showFlightRoutes(sourceTitle = false)
+        changeRoutes {
+            val result = host.capture(flightEdge(Route.Home, Route.Parent))
+            assertEquals(CaptureFailure.NoSource, (result as CaptureResult.NotCaptured).failure)
+            add(Route.Parent)
+        }
+
+        advance(Pace.Long.ms / 2)
+        compose.runOnIdle {
+            assertEquals(setOf(Route.Home, Route.Parent), mounted)
+            assertTrue(left.getValue(Route.Parent) > 0f)
+        }
+        advance(Pace.Long.ms)
+        compose.runOnIdle { assertEquals(setOf(Route.Parent), mounted) }
+    }
+
+    @Test
+    fun pendingFlightSnapsAndHoldsTheCommittedDestinationUntilFallback() {
+        val host = showFlightRoutes(sourceTitle = true)
+        changeRoutes {
+            assertTrue(host.capture(flightEdge(Route.Home, Route.Parent)) is CaptureResult.Captured)
+            add(Route.Parent)
+        }
+        compose.runOnIdle {
+            assertEquals(setOf(Route.Parent), mounted)
+            assertEquals(titleKey, host.pending.value?.key)
+        }
+        assertEquals(Color.White, centerPixel())
+
+        advance(DefaultPendingWindowMs.toInt())
+        compose.runOnIdle {
+            assertEquals(navigationFallback(returning = false), host.fallback.value?.motion)
+        }
+        advance(Pace.Medium.ms)
+        assertEquals(Color.Red, centerPixel())
+    }
+
+    private fun showFlightRoutes(sourceTitle: Boolean): SceneTransitionHost {
+        lateinit var host: SceneTransitionHost
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            val window = LocalWindowInfo.current
+            val focused = remember(window) {
+                object : WindowInfo by window {
+                    override val isWindowFocused: Boolean get() = true
+                }
+            }
+            CompositionLocalProvider(LocalWindowInfo provides focused) {
+                ProvideAlphaMotion(visible = true, platformScale = 1f) {
+                    CameraGpsTheme {
+                        GlassBackground {
+                            val currentHost = checkNotNull(LocalSceneTransitionHost.current)
+                            SideEffect { host = currentHost }
+                            Box(Modifier.fillMaxSize().background(Color.White)) {
+                                AlphaNavDisplay(routes, onBack = {}, edgeSpec = ::flightEdge) { route ->
+                                    NavEntry(route) {
+                                        DisposableEffect(route) {
+                                            mounted += route
+                                            onDispose { mounted -= route }
+                                        }
+                                        if (route == Route.Home && sourceTitle) {
+                                            val endpoint = rememberSceneTitleEndpoint(titleKey, "Source")
+                                            BasicText(
+                                                "Source",
+                                                modifier = Modifier.padding(60.dp).sceneTitleEndpoint(endpoint),
+                                                onTextLayout = endpoint?.onTextLayout,
+                                            )
+                                        } else if (route == Route.Parent) {
+                                            Box(Modifier.fillMaxSize().background(Color.Red).onGloballyPositioned {
+                                                left[route] = it.localToRoot(Offset.Zero).x
+                                            })
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        advance(0)
+
+        return host
+    }
+
+    private fun centerPixel(): Color {
+        val pixels = compose.onRoot().captureToImage().toPixelMap()
+        return pixels[pixels.width / 2, pixels.height / 2]
+    }
+
+    private val titleKey = SceneKey.HelpAbout
+
+    private fun routeEdge(from: Route, to: Route): TransitionSpec = TransitionSpec(
+        when {
+            from == Route.Restricted || to == Route.Restricted -> TransitionRecipe.Instant
+            from.ordinal > to.ordinal -> TransitionRecipe.PopSlide
+            else -> TransitionRecipe.PushSlide
+        },
+    )
+
+    private fun flightEdge(from: Route, to: Route): TransitionSpec {
+        if (setOf(from, to) != setOf(Route.Home, Route.Parent)) return routeEdge(from, to)
+        val returning = from == Route.Parent
+        return TransitionSpec(TransitionRecipe.Flight(titleKey, SceneKind.Title, returning, navigationFallback(returning)))
     }
 
     private fun showRoutes(
@@ -453,7 +573,7 @@ class AlphaNavDisplayTest {
                     AlphaNavDisplay(
                         routes,
                         onBack = { routes.removeAt(routes.lastIndex) },
-                        instantWhen = { from, to -> from == Route.Restricted || to == Route.Restricted },
+                        edgeSpec = ::routeEdge,
                     ) { route ->
                         NavEntry(route) {
                             DisposableEffect(route) {

@@ -1,23 +1,22 @@
 package com.saschl.cameragps.ui
 
+import com.sasch.cameragps.sharednew.ui.components.motion.TransitionRecipe
+import com.saschl.cameragps.ui.nav.helpEdgeSpec
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
 import org.junit.Test
 
-/** Only the FAQ ↔ About edge flies a title; every other help edge changes page without one. */
 class HelpNavigationEdgeTest {
-
     @Test
-    fun helpAboutEdgeIsBidirectionalAndOnlyMatchesFaq() {
-        assertEquals(HelpDestination.About, helpAboutEdge(HelpDestination.Faq, HelpDestination.About))
-        assertEquals(HelpDestination.About, helpAboutEdge(HelpDestination.About, HelpDestination.Faq))
-
-        assertNull(helpAboutEdge(HelpDestination.Faq, HelpDestination.Privacy))
-        assertNull(helpAboutEdge(HelpDestination.Faq, HelpDestination.Licenses))
-        assertNull(helpAboutEdge(HelpDestination.About, HelpDestination.Licenses))
-        assertNull(helpAboutEdge(HelpDestination.About, HelpDestination.LicenseText("haze")))
-        assertNull(helpAboutEdge(HelpDestination.Licenses, HelpDestination.LicenseText("haze")))
-        assertNull(helpAboutEdge(HelpDestination.Faq, HelpDestination.Faq))
-        assertNull(helpAboutEdge(HelpDestination.About, HelpDestination.About))
+    fun privacyAndLicenseEdgesUseNavigationSlidesInBothDirections() {
+        for ((source, destination) in listOf(
+            HelpDestination.Faq to HelpDestination.Privacy,
+            HelpDestination.About to HelpDestination.Privacy,
+            HelpDestination.About to HelpDestination.Licenses,
+            HelpDestination.About to HelpDestination.GplText,
+            HelpDestination.Licenses to HelpDestination.LicenseText("haze"),
+        )) {
+            assertEquals(TransitionRecipe.PushSlide, helpEdgeSpec(source, destination).recipe)
+            assertEquals(TransitionRecipe.PopSlide, helpEdgeSpec(destination, source).recipe)
+        }
     }
 }
