@@ -188,6 +188,7 @@ snackbar.replace(message, dismissLabel = "关闭提示", duration = GlassSnackba
 ### 状态（N10、N11、N15–N17）
 ```kotlin
 StatusLine(title, tone, modifier = Modifier, supportingText: String? = null, compact = false)
+// compact = 单行 Caption，自带文字色，不合并语义：外层可点击的卡片把这句并进自己的读屏节点
 StatusRow(items: List<StatusItem>, modifier = Modifier)
 StatusItem(label, value, icon: Painter? = null, tone = StatusTone.Neutral,
            iconTone: StatusTone? = null,   // 只给图标着色（null = 跟随 tone）
@@ -279,7 +280,7 @@ SharedRadioOption(label, selected, onClick, description = null, enabled = true) 
 | 反馈 | 规则 | 保留的差异 |
 | --- | --- | --- |
 | Wi-Fi 连接失败 | 修复动作用 `Primary`，与它并列的重试用 `Secondary` | 全屏连接卡和页内警示卡各自保留 |
-| 蓝牙侧失败 | `danger` 只用于图标或短标题，说明文字用次要文字色 | 设备页持续状态、受阻工具、配对步骤和一次性对话框各用原容器 |
+| 蓝牙侧失败 | `danger` 只用于图标或短标题，说明文字用次要文字色；相机暂停了定位的说明用警示文字色 | 设备页持续状态、受阻工具、配对步骤和一次性对话框各用原容器；清单卡的「未配对」「暂停定位」两句与设备页同色 |
 | 权限被拒后的入口 | 权限页的「去设置」是出口，用 `Secondary`。受阻工具的修复动作用 `Primary` | 保留 Snackbar 入口与逐项「授予」 |
 | 成功 | 持续状态用 `StatusLine`（标题行或行内 `compact`），一次性确认用对勾或 `StatusBadge` | 配对对话框保留居中成功句，连接步骤保留 `StepRing` |
 | 进行中 | 整页加载用居中大转圈加一行说明，局部用槽内小转圈，确定进度用线性条 | 入口胶囊用自己的 `loading` 槽 |

@@ -44,7 +44,7 @@
 
 - 策略变为 false（系统移除动画，或页面不可见）时，`rememberReplacementProgress` 重算为 null，旧动画的 `LaunchedEffect` 随旧组合取消，`motionReplacement` 的位移当帧为 0；同一个内容键在策略恢复后也不补播。
 - 叠层的 `OverlayMotion.Run` 按（代次, 是否动画）重启效果，进度直接落到目标值：进入中的面板当帧全开，仍是同一个面板，焦点不变（开启它的按钮尚未获焦），也不会多出第二个面板。
-- 这些原语底层用的是 `Animatable.animateTo` / 挂起 `animate`；固定的倍率由键控重组与效果取消兜住，所以不改写成逐帧重读倍率。页面代码因此**不得**自己调用 `Animatable.animateTo` 或挂起 `animate`：新的装饰动效只用八个原语的助手（`motionReplacement` / `motionPress` / `rememberMotionFloat` / `MotionEnter` / `OverlayMotion` / `PhotoFlight` / `capture(spec)` / `captureTitle` / `captureShell`）或带 `animationSpec` 的 `animate*AsState`。
+- 这些原语底层用的是 `Animatable.animateTo` / 挂起 `animate`；固定的倍率由键控重组与效果取消兜住，所以不改写成逐帧重读倍率。页面代码因此**不得**自己调用 `Animatable.animateTo` 或挂起 `animate`：新的装饰动效只用八个原语的助手（`motionReplacement` / `motionPress` / `rememberMotionFloat` / `MotionEnter` / `motionTextReveal` / `OverlayMotion` / `PhotoFlight` / `capture(spec)` / `captureTitle` / `captureShell`）或带 `animationSpec` 的 `animate*AsState`。
 
 ## 4. 导航与返回所有权
 
