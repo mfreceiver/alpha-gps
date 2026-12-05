@@ -18,6 +18,7 @@ import com.sasch.cameragps.sharednew.database.devices.CameraDevice
 import com.sasch.cameragps.sharednew.database.devices.CameraDeviceDAO
 import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.async
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
@@ -238,9 +239,13 @@ class PendingHandleRetirementTest {
 
         fun session(id: String) = orchestrator.registry.get(id)!!
 
-        /** Runs [block] after every event queued so far was processed by the orchestrator. */
+        /**
+         * Runs [block] after every event queued so far was processed by the orchestrator. A failed
+         * assertion inside [block] fails the test: `join()` would only cancel the coroutine and
+         * hand the failure to the thread's uncaught-exception handler.
+         */
         fun onOrchestratorThread(block: () -> Unit) = runBlocking {
-            scope.launch { block() }.join()
+            scope.async { block() }.await()
         }
     }
 
