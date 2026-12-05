@@ -301,6 +301,10 @@
     <string name="whats_new_0150_startup">更新说明在冷启动后的第一个界面就显示。</string>
     <string name="whats_new_0150_info">相机信息里的「保持活跃」只保留开关和帮助入口。</string>
     <string name="whats_new_0150_viewer">单张预览：文件名后面直接显示格式标签，拍摄参数显示在顶栏下方的细条里（右端是详情按钮），下载按钮在照片下方居中，不再随照片加载而移动。</string>
+    <string name="whats_new_0160_titles">Title flights stay on even when the animated background has stepped down to save power: section titles in Settings, About and the troubleshooting guide fly from the row you tapped to the top bar, and back.</string>
+    <string name="whats_new_0160_photos">Photo flights between the grid and the preview no longer break when the grid size, a saved filter or the window size changes; if the target tile moves mid-flight, the photo continues from where it is, and closing during the opening flies it straight back.</string>
+    <string name="whats_new_0160_tools">Photo transfer and remote control: the connection card grows out of the button you tapped. Opening a camera page fades in with a short sideways shift instead of a full slide; going back still flies the title to its row when it can.</string>
+    <string name="whats_new_0160_feedback">Clearer feedback: when a Wi-Fi connection problem has a fix, the fix is the main button and retry steps back; on the camera list and the camera page only the icon or the short title is red, explanations stay in normal text; switching to remote control asks with a destructive confirmation.</string>
     <string name="whats_new_0153_slide">进入相机页改为与其它页面一致的侧滑入场，不再依赖可能错过首帧的标题飞行；返回时标题仍会尽量飞回原相机行。</string>
     <string name="whats_new_0152_handoff">进入相机页的标题飞行动画恢复：转场能撑过较慢的首帧，不再直接切入。</string>
     <string name="whats_new_0151_cancel">设备页的「取消」只结束这次连接尝试：再次进入相机页面会按原设置自动连接，已连接相机的「断开」仍需确认。</string>
