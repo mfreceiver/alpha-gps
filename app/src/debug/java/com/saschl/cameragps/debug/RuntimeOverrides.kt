@@ -19,7 +19,14 @@ internal class RuntimeOverrides : DebugOverrides {
 
     @Synchronized
     override fun initialize(context: Context, scope: CoroutineScope) {
-        if (cameras == null) cameras = VirtualCameraController(scope, VirtualCameraController.preferences(context))
+        // The controller runs its cameras on the scope it was given. A scope that no longer runs
+        // (each test's app graph is stopped when its test ends) would leave every camera added
+        // afterwards asleep, so a scope other than the controller's gets a controller of its own.
+        // The app has but one graph for its whole process, so there this happens once.
+        val current = cameras
+        if (current == null || current.scope !== scope) {
+            cameras = VirtualCameraController(scope, VirtualCameraController.preferences(context))
+        }
     }
 
     override fun createTransport(
