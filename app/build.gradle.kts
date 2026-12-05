@@ -41,6 +41,14 @@ android {
         }
     }
 
+    // Host (JVM) tests may use Robolectric: they need the merged manifest and resources.
+    // Style: @RunWith(RobolectricTestRunner::class) + @Config(sdk = [35]) per test class.
+    testOptions {
+        unitTests {
+            isIncludeAndroidResources = true
+        }
+    }
+
 
     defaultConfig {
         // Custom build: distinct applicationId so it installs alongside the
@@ -146,6 +154,8 @@ dependencies {
     implementation(libs.androidx.lifecycle.service)
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(libs.robolectric)
+    testImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.sqlite.bundled)
     androidTestImplementation(libs.androidx.espresso.core)
