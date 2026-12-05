@@ -120,13 +120,23 @@ class LocationPacketBuilderGoldenTest {
         }
     }
 
-    /** The offsets only fill the suffix: under +480 the local date is already the next month. */
+    /**
+     * The offsets only fill the suffix and the date written is the UTC one: at a month boundary
+     * (under +480 the local date is already the next month), inside one month (under +480 the
+     * local day is already tomorrow) and at the year boundary (under +480 the local year is
+     * already 2025).
+     */
     @Test
     fun dateSegmentIsTheUtcDateNotTheLocalOne() {
         val cases = listOf(
             DateCase("2024-02-29T23:58:57Z", 480, "07 E8 02 1D 17 3A 39", "01 E0 00 00"),
             // Under -300 the local date is still the leap day.
             DateCase("2024-03-01T00:00:01Z", -300, "07 E8 03 01 00 00 01", "FE D4 00 00"),
+            // Same month on both sides of the date line: under +480 the local day is already the
+            // 16th, so writing the local day would give 0x10 instead of 0x0F.
+            DateCase("2024-03-15T23:58:57Z", 480, "07 E8 03 0F 17 3A 39", "01 E0 00 00"),
+            // Year boundary: under +480 the local year is already 2025 (0x07E1).
+            DateCase("2024-12-31T23:58:57Z", 480, "07 E8 0C 1F 17 3A 39", "01 E0 00 00"),
         )
         for (case in cases) {
             val packet = LocationPacketBuilder.buildLocationDataPacket(
