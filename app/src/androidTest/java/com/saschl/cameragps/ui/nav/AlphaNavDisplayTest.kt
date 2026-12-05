@@ -439,15 +439,34 @@ class AlphaNavDisplayTest {
             input.backCompleted()
             Snapshot.sendApplyNotifications()
         }
-        // The forward flight is still in the air, so the return is a slide rather than a
-        // handoff: the page it returns to mounts a frame or two later than an instant swap.
-        advanceFramesUntil("the pop mounts the page it returns to") { Route.Home in mounted }
+        // The forward flight is still in the air, so the return is a slide rather than a handoff.
+        // First frame after the commit: the return was dispatched exactly once more, and the
+        // scene still in flight is retired (measured on the device).
+        compose.mainClock.advanceTimeByFrame()
+        compose.runOnIdle {
+            assertEquals(2, backCalls)
+            assertEquals(null, host.active.value)
+        }
+        // The page it returns to is mounted by the slide, one frame later than an instant swap
+        // (measured on the device: the second frame). Two frames are the whole tolerance; the
+        // 200 ms of the slide is no mounting budget.
+        val frame = 16
+        val frames = 1 + advanceFramesUntil { Route.Home in mounted }
+        assertTrue("the base page mounts within two frames of the return, took $frames", frames <= 2)
         compose.runOnIdle {
             assertEquals(setOf(Route.Home, Route.Parent), mounted)
             assertEquals(2, backCalls)
             assertEquals(null, host.active.value)
         }
-        advance(Pace.Medium.ms)
+        // Time is counted from the return commit: half-way through the slide the page that is
+        // leaving is still on screen and the backdrop is still held; once the slide's duration
+        // has passed the stack is Home alone and the backdrop is released.
+        advance(Pace.Medium.ms / 2 - frame * frames)
+        compose.runOnIdle {
+            assertEquals(setOf(Route.Home, Route.Parent), mounted)
+            assertTrue(backdrop.playback.value.locked)
+        }
+        advance(Pace.Medium.ms / 2)
         compose.runOnIdle {
             assertEquals(setOf(Route.Home), mounted)
             assertEquals(null, host.active.value)
@@ -610,17 +629,21 @@ class AlphaNavDisplayTest {
     }
 
     /**
-     * Advances test frames, a bounded number of them, until [condition] holds on the main
-     * thread. The clock does not move on its own here, so a page that mounts a frame or two
-     * after its commit is waited for explicitly instead of being assumed mounted.
+     * Advances test frames until [condition] holds on the main thread and returns how many frames
+     * it took. The clock does not move on its own here, so a page that mounts a frame or two
+     * after its commit is waited for explicitly instead of being assumed mounted. The wait is
+     * bounded; how many frames are accepted is the caller's statement, not this helper's.
      */
-    private fun advanceFramesUntil(message: String, condition: () -> Boolean) {
+    private fun advanceFramesUntil(condition: () -> Boolean): Int {
         fun met() = compose.runOnIdle { condition() }
-        repeat(Pace.Medium.ms.toInt() / 16) {
-            if (met()) return
+        var frames = 0
+        repeat(Pace.Medium.ms / 16) {
+            if (met()) return frames
             compose.mainClock.advanceTimeByFrame()
+            frames++
         }
-        assertTrue(message, met())
+        assertTrue("not met within $frames frames", met())
+        return frames
     }
 }
 
