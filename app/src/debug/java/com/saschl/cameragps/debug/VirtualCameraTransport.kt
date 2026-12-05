@@ -19,6 +19,8 @@ internal class VirtualCameraTransport(
     private val controller: VirtualCameraController,
 ) : CameraBleTransport {
     private class Radio {
+        // Read under the registry's lock and bumped under the controller's: every thread must see it.
+        @Volatile
         var generation = 0
         val protocol = VirtualCameraProtocol()
     }

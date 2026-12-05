@@ -128,7 +128,7 @@ fun CameraDeviceManager(
     // A read blocked by the missing permission keeps the previous list; the bookkeeping below must
     // not read "not in the list" as "camera removed" while that is the case.
     var associationsUnreadable by remember {
-        mutableStateOf(initialAssociations is AssociatedDevicesRead.PermissionMissing)
+        mutableStateOf(initialAssociations.systemUnreadable)
     }
     // The gates are remembered per camera; this holder lets them read the current value without
     // being rebuilt whenever a read is blocked or works again.
@@ -286,7 +286,7 @@ fun CameraDeviceManager(
         when (lifecycleState) {
             Lifecycle.State.RESUMED -> {
                 val read = deviceManager.getAssociatedDevices(context, adapter)
-                associationsUnreadable = read is AssociatedDevicesRead.PermissionMissing
+                associationsUnreadable = read.systemUnreadable
                 associatedDevices = read.keepPrevious(associatedDevices)
                 isBluetoothEnabled = adapter.isEnabled
                 isLocationEnabled =
@@ -308,7 +308,7 @@ fun CameraDeviceManager(
     } else {
         val refreshAssociations: () -> Unit = {
             val read = deviceManager.getAssociatedDevices(context, adapter)
-            associationsUnreadable = read is AssociatedDevicesRead.PermissionMissing
+            associationsUnreadable = read.systemUnreadable
             // A read the permission blocked is not an empty system: the list on screen stays.
             associatedDevices = read.keepPrevious(associatedDevices)
         }

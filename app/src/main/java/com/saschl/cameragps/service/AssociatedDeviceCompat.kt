@@ -56,13 +56,23 @@ internal data class CompanionAssociation(
  * treat the cameras it cannot see right now as removed.
  */
 internal sealed interface AssociatedDevicesRead {
+    /**
+     * The system's own associations could not be read (the Nearby devices permission is missing),
+     * whatever this read still has to show: a debug build may list virtual cameras next to them.
+     */
+    val systemUnreadable: Boolean
+
     data class Loaded(
         val devices: List<AssociatedDeviceCompat>,
         val systemReadable: Boolean = true,
-    ) : AssociatedDevicesRead
+    ) : AssociatedDevicesRead {
+        override val systemUnreadable: Boolean get() = !systemReadable
+    }
 
     /** The Nearby devices permission is missing (or went away under the read). */
-    data object PermissionMissing : AssociatedDevicesRead
+    data object PermissionMissing : AssociatedDevicesRead {
+        override val systemUnreadable: Boolean = true
+    }
 }
 
 /** The list to show after a read: a blocked read keeps what was on screen before it. */
