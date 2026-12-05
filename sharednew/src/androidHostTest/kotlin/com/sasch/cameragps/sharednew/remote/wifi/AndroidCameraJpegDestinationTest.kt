@@ -58,27 +58,41 @@ class AndroidCameraJpegDestinationTest {
 
     @Test
     fun publishesOnlyConvertedBytesWithJpegMetadataAndRemovesTemporaryFiles() = runTest {
-        val directory = Files.createTempDirectory("jpeg-test").toFile()
-        try {
-            val original = byteArrayOf(1, 2, 3, 4)
-            val jpeg = ByteArray(150_000) { (it % 251).toByte() }
-            val output = Destination()
-            var savedInfo: SonyImageInfo? = null
-            val destination = AndroidCameraJpegDestination.create(directory, info,
-                CameraImageStore { savedInfo = it; output }) { source, target ->
-                assertContentEquals(original, source.readBytes())
-                target.writeBytes(jpeg)
-            }
-            destination.write(original)
-            assertEquals(null, savedInfo)
-            destination.prepare()
-            assertEquals(info.copy(size = jpeg.size.toLong(), filename = "DSC.jpg", mimeType = "image/jpeg"), savedInfo)
-            assertContentEquals(jpeg, output.bytes.toByteArray())
-            assertTrue(directory.listFiles()!!.isEmpty())
-            assertFalse(output.committed)
-            destination.commit()
-            assertTrue(output.committed)
-        } finally { directory.deleteRecursively() }
+        // A copy goes into storage under the original name with only its last extension replaced.
+        // The name is observed through the real conversion destination, from the metadata it hands
+        // to storage when it asks for the copy's entry.
+        val names = listOf(
+            "DSC.HIF" to "DSC.jpg",
+            "DSC0123.ALBUM.HIF" to "DSC0123.ALBUM.jpg",
+        )
+        for ((originalName, copyName) in names) {
+            val directory = Files.createTempDirectory("jpeg-test").toFile()
+            try {
+                val original = byteArrayOf(1, 2, 3, 4)
+                val jpeg = ByteArray(150_000) { (it % 251).toByte() }
+                val output = Destination()
+                var savedInfo: SonyImageInfo? = null
+                val source = info.copy(filename = originalName)
+                val destination = AndroidCameraJpegDestination.create(directory, source,
+                    CameraImageStore { savedInfo = it; output }) { sourceFile, targetFile ->
+                        assertContentEquals(original, sourceFile.readBytes(), "$originalName: the original is converted")
+                        targetFile.writeBytes(jpeg)
+                    }
+                destination.write(original)
+                assertEquals(null, savedInfo, "$originalName: nothing is registered before the copy exists")
+                destination.prepare()
+                assertEquals(
+                    source.copy(size = jpeg.size.toLong(), filename = copyName, mimeType = "image/jpeg"),
+                    savedInfo,
+                    "$originalName: the copy is registered with a .jpg extension and nothing else changed",
+                )
+                assertContentEquals(jpeg, output.bytes.toByteArray())
+                assertTrue(directory.listFiles()!!.isEmpty(), "$originalName: no temporary file is left behind")
+                assertFalse(output.committed)
+                destination.commit()
+                assertTrue(output.committed)
+            } finally { directory.deleteRecursively() }
+        }
     }
 
     @Test
