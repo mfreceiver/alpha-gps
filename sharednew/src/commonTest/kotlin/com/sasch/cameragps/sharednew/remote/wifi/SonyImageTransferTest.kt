@@ -223,6 +223,91 @@ class SonyImageTransferTest : WifiLoggingTest() {
         queue.close()
     }
 
+    /** Handles 6 and 7 as JPEGs taken on 2024-05-01; entries 1-5 stay undated. */
+    private fun datedPair() = mapOf(
+        6L to infoAt(600_000L, "DSC06.JPG", 0x3801, "20240501T100000"),
+        7L to infoAt(600_000L, "DSC07.JPG", 0x3801, "20240501T100000"),
+    )
+
+    @Test
+    fun downloadRechecksNameSizeAndCaptureTimeOneFieldAtATime() = runTest {
+        val browsed = SonyImageInfo(600_000L, "DSC07.JPG", "image/jpeg", "20240501T100000")
+        val changes = listOf(
+            "name" to browsed.copy(filename = "DSC08.JPG"),
+            "capture time" to browsed.copy(capturedAt = "20240501T100001"),
+            "size" to browsed.copy(size = 600_001L),
+        )
+        for ((field, reread) in changes) {
+            val transport = Transport().apply { objectCount = 7; metadata = datedPair() }
+            val queue = PtpIpCommandQueue(transport, backgroundScope)
+            val outputs = mutableListOf<Destination>()
+            val transfer = SonyImageTransfer(queue, ready()) { Destination().also { outputs += it } }
+            transfer.openCatalog()
+            // Before the download re-reads entry 7, the camera's record for it differs from the
+            // browsed one in exactly this one field.
+            transport.metadata = transport.metadata +
+                    (7L to infoAt(reread.size, reread.filename, 0x3801, reread.capturedAt))
+            val result = transfer.download(7L) {}
+            assertEquals(WifiImageTransferStatus.Failed, result.status, "Only the $field changed")
+            assertEquals(
+                WifiTransferFailureReason.CatalogChanged,
+                result.failureReason,
+                "Only the $field changed"
+            )
+            // Nothing is created for it and not one image byte is requested from the camera.
+            assertTrue(outputs.isEmpty(), "Only the $field changed")
+            assertFalse(transport.operations.any { it.first == 0x9211 }, "Only the $field changed")
+            // The untouched neighbour still saves in full.
+            assertEquals(
+                WifiImageTransferStatus.Saved,
+                transfer.download(6L) {}.status,
+                "Only the $field changed"
+            )
+            assertTrue(
+                outputs.single().let { it.committed && !it.aborted && it.received == transport.size },
+                "Only the $field changed"
+            )
+            queue.close()
+        }
+    }
+
+    @Test
+    fun downloadSavesAnEntryWhoseRereadRecordStillMatches() = runTest {
+        val transport = Transport().apply { objectCount = 7; metadata = datedPair() }
+        val queue = PtpIpCommandQueue(transport, backgroundScope)
+        val outputs = mutableListOf<Destination>()
+        val transfer = SonyImageTransfer(queue, ready()) { Destination().also { outputs += it } }
+        transfer.openCatalog()
+        // Every download re-reads the entry before saving; name, size and capture time all match.
+        transport.metadata = datedPair()
+        val result = transfer.download(7L) {}
+        assertEquals(WifiImageTransferStatus.Saved, result.status)
+        assertEquals("DSC07.JPG", result.filename)
+        assertTrue(outputs.single().let { it.committed && !it.aborted && it.received == transport.size })
+        // One record read while browsing, one re-read before saving.
+        assertEquals(2, transport.operations.count { it.first == 0x1008 && it.second == listOf(7L) })
+        queue.close()
+    }
+
+    @Test
+    fun aDirectoryOfOneHundredAndOneEntriesIsBrowsedToItsLastEntry() = runTest {
+        val transport = Transport().apply { objectCount = 101 }
+        val queue = PtpIpCommandQueue(transport, backgroundScope)
+        val outputs = mutableListOf<Destination>()
+        val transfer = SonyImageTransfer(queue, ready()) { Destination().also { outputs += it } }
+        val dates = transfer.openCatalog()
+        assertEquals(101, dates.sumOf { it.count })
+        val day = transfer.dayPhotos(dates.first().key)
+        assertEquals((101L downTo 1L).toList(), day.photos.map { it.handle })
+        // The entry just past a hundred is selectable and downloads in full, like the first one.
+        for (handle in listOf(101L, 1L)) {
+            assertEquals(WifiImageTransferStatus.Saved, transfer.download(handle) {}.status)
+            assertTrue(outputs.last().let { it.committed && !it.aborted && it.received == transport.size })
+        }
+        assertEquals(2, outputs.size)
+        queue.close()
+    }
+
     @Test
     fun legacyPairsStayTogetherAndIdenticalNamesInOtherFoldersStaySeparate() = runTest {
         val transport = Transport().apply {
@@ -283,6 +368,47 @@ class SonyImageTransferTest : WifiLoggingTest() {
                 result.status)
             queue.close()
         }
+    }
+
+    @Test
+    fun convertedCopyIsReportedUnderTheNameOfTheFileItIsSavedAs() = runTest {
+        val transport = Transport().apply {
+            metadata = mapOf(1L to info(size.toLong(), "DSC0123.ALBUM.HIF", 0xb110))
+        }
+        val queue = PtpIpCommandQueue(transport, backgroundScope)
+        val jpeg = Destination()
+        val original = Destination()
+        val store = object : CameraImageStore {
+            override val canConvertHeif = true
+            var conversions = 0
+            var originals = 0
+            override suspend fun create(info: SonyImageInfo): CameraImageDestination {
+                originals++; return original
+            }
+
+            override suspend fun createJpeg(info: SonyImageInfo): CameraImageDestination {
+                conversions++; return jpeg
+            }
+        }
+        val transfer = SonyImageTransfer(queue, ready(), store = store)
+        transfer.openCatalog()
+        val progress = mutableListOf<WifiImageTransferState>()
+        val result = transfer.download(1, WifiPhotoDownloadFormat.Jpeg) { progress += it }
+        // The user is told the name of the file that ends up on the phone: the camera's name with
+        // only its last extension swapped, from the first progress report to the saved one.
+        val savedAs = "DSC0123.ALBUM.jpg"
+        assertEquals(WifiImageTransferStatus.Saved, result.status)
+        assertEquals(savedAs, result.filename)
+        assertEquals(listOf(savedAs), progress.map { it.filename }.distinct())
+        assertTrue(jpeg.committed && !jpeg.aborted)
+        assertEquals(1 to 0, store.conversions to store.originals)
+        // Asked for the original instead, the same entry keeps the camera's name.
+        val untouched = transfer.download(1) {}
+        assertEquals(WifiImageTransferStatus.Saved, untouched.status)
+        assertEquals("DSC0123.ALBUM.HIF", untouched.filename)
+        assertEquals(1 to 1, store.conversions to store.originals)
+        assertTrue(original.committed && !original.aborted)
+        queue.close()
     }
 
     @Test
