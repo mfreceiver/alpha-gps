@@ -9,6 +9,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -224,6 +225,133 @@ class LocationTransmissionStateTest {
         runCurrent()
         assertEquals(listOf(freshPacket, freshPacket), f.port.packets.takeLast(2))
     }
+
+    @Test
+    fun aSampleExactlyAtTheAccuracyThresholdIsWrittenLikeASlightlyBetterOne() = runTest {
+        val threshold = SonyBluetoothConstants.ACCURACY_THRESHOLD_METERS
+        val interval = SonyBluetoothConstants.LOCATION_UPDATE_INTERVAL_MS
+        // (sample, how much less accurate than the cached fix, packets written for it per tick)
+        val samples = listOf(
+            Triple("a sample exactly at the accuracy threshold", threshold, 1),
+            Triple("a sample slightly beyond the accuracy threshold", threshold + 0.5, 0),
+            Triple("a sample slightly within the accuracy threshold", threshold - 0.5, 1),
+        )
+        for ((label, difference, writesPerTick) in samples) {
+            val f = Fixture(backgroundScope)
+            f.source.elapsed = { testScheduler.currentTime }
+            f.manager.onDeviceReady("A")
+            runCurrent()
+            f.source.locations.emit(sample(ageMillis = 0, accuracyMeters = 5.0))
+            runCurrent()
+            val firstPacket = f.port.packets.single()
+            fun sampleWrites() = f.port.packets.count { it != firstPacket }
+
+            // One second later the phone delivers a fix that is `difference` less accurate than the cached one.
+            advanceTimeBy(1_000)
+            f.source.locations.emit(
+                sample(ageMillis = 0, accuracyMeters = 5.0 + difference, latitude = 52.53),
+            )
+            runCurrent()
+            // A sample that passes the gate waits for the periodic tick: nothing is written at once either way.
+            assertEquals(1, f.port.writes, "$label: a fresh cached fix throttles the new sample")
+            advanceTimeBy(interval - 1_000)
+            runCurrent()
+            assertEquals(2, f.port.writes, "$label: the tick writes one packet")
+            assertEquals(writesPerTick, sampleWrites(), "$label: written by the first tick after it arrived")
+
+            // Three more ticks follow, all while the cached fix is well under 30 s old.
+            advanceTimeBy(15_000)
+            runCurrent()
+            assertEquals(5, f.port.writes, "$label: one packet per tick")
+            assertEquals(writesPerTick * 4, sampleWrites(), "$label: written by all four ticks since it arrived")
+        }
+    }
+
+    @Test
+    fun anOlderSampleArrivingLateIsNeverWrittenInPlaceOfTheNewerOne() = runTest {
+        val f = Fixture(backgroundScope)
+        f.source.elapsed = { testScheduler.currentTime }
+        f.manager.onDeviceReady("A")
+        runCurrent()
+        f.source.locations.emit(sample(ageMillis = 0, accuracyMeters = 5.0))
+        runCurrent()
+        val firstPacket = f.port.packets.single()
+        advanceTimeBy(1_000)
+        val newer = sample(ageMillis = 0, accuracyMeters = 5.0, latitude = 52.53)
+        f.source.locations.emit(newer)
+        runCurrent()
+        advanceTimeBy(SonyBluetoothConstants.LOCATION_UPDATE_INTERVAL_MS - 1_000)
+        runCurrent()
+        val newerPacket = f.port.packets.last()
+        assertEquals(2, f.port.writes)
+        assertFalse(newerPacket == firstPacket, "the tick after the newer sample writes that sample")
+
+        // Right after that tick the phone delivers a fix that was taken half a second before the newer one.
+        val older = sample(ageMillis = 4_500, accuracyMeters = 5.0, latitude = 52.54)
+        f.source.locations.emit(older)
+        runCurrent()
+        // Rejected or merely throttled looks the same right now: wait for a whole tick before counting.
+        advanceTimeBy(SonyBluetoothConstants.LOCATION_UPDATE_INTERVAL_MS)
+        runCurrent()
+        assertEquals(3, f.port.writes, "one packet per tick")
+        assertEquals(
+            0,
+            f.port.packets.count { it != firstPacket && it != newerPacket },
+            "the camera was written a fix that is older than the newest one",
+        )
+        assertEquals(newerPacket, f.port.packets.last(), "the tick rewrote the newest sample")
+    }
+
+    @Test
+    fun aFixUpToThirtySecondsOldIsWrittenAndAnOlderOneNeverIs() = runTest {
+        val limit = 30_000L // A fix older than 30 s is never written to the camera.
+        val interval = SonyBluetoothConstants.LOCATION_UPDATE_INTERVAL_MS
+        val samples = listOf(
+            Triple("a fix 29.999 s old", limit - 1, 1),
+            Triple("a fix exactly 30 s old", limit, 1),
+            Triple("a fix 30.001 s old", limit + 1, 0),
+        )
+        for ((label, age, expectedWrites) in samples) {
+            val f = Fixture(backgroundScope)
+            f.source.elapsed = { testScheduler.currentTime }
+            f.manager.onDeviceReady("A")
+            runCurrent()
+            f.source.locations.emit(sample(ageMillis = 0, accuracyMeters = 5.0))
+            runCurrent()
+            // The cached fix is rewritten on every tick up to and including the one at 30 s after it was taken …
+            advanceTimeBy(limit)
+            runCurrent()
+            val writesAtLimit = (1 + limit / interval).toInt()
+            assertEquals(writesAtLimit, f.port.writes, "$label: the cached fix is rewritten up to the limit")
+            // … and never on a later tick.
+            advanceTimeBy(interval)
+            runCurrent()
+            assertEquals(writesAtLimit, f.port.writes, "$label: the cached fix is not rewritten once it is older than 30 s")
+            assertFalse(f.manager.isTransmitting.value, "$label: nothing is being transmitted")
+
+            // The phone delivers a fix that is `age` old while nothing fresher is cached.
+            f.source.locations.emit(sample(ageMillis = age, accuracyMeters = 5.0, latitude = 52.53))
+            runCurrent()
+            assertEquals(
+                writesAtLimit + expectedWrites,
+                f.port.writes,
+                "$label: written at once when it is within the limit",
+            )
+            // Two more ticks pass: an older fix is not picked up later either.
+            advanceTimeBy(2 * interval)
+            runCurrent()
+            assertEquals(
+                writesAtLimit + expectedWrites,
+                f.port.writes,
+                "$label: no further packet is written for it",
+            )
+        }
+    }
+
+    /** A fix taken [ageMillis] before the virtual "now"; freshness is judged on the virtual monotonic clock. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private fun TestScope.sample(ageMillis: Long, accuracyMeters: Double, latitude: Double = 52.52) =
+        GeoLocation(latitude, 13.405, accuracyMeters, 0L, elapsedRealtimeMillis = testScheduler.currentTime - ageMillis)
 
     @Test
     fun retriesFailedRegistrationOnlyWhileAReadyCameraNeedsTracking() = runTest {
