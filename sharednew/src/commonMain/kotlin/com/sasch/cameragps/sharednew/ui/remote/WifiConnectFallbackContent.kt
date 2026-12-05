@@ -108,6 +108,14 @@ internal fun WifiConnectFallbackContent(
             val settled = rememberCompositionSettled()
             val failure = state.failure
             val hasFailure = failure != null || state.phase == WifiRemotePhase.Failed
+            val (actionLabel, onAction) = when (failure) {
+                WifiRemoteFailure.NetworkPermissionDenied -> stringResource(Res.string.mw_connect_grant) to onAppSettings
+                WifiRemoteFailure.WifiDisabled -> wifiSettingsLabel to onWifiSettings
+                WifiRemoteFailure.NetworkBlockedByVpn -> stringResource(Res.string.wifi_remote_vpn_settings) to onVpnSettings
+                else -> null to null
+            }
+            val fixShown = actionLabel != null && onAction != null
+            val retryRole = if (fixShown) CapsuleRole.Secondary else CapsuleRole.Primary
             if (notice != null) {
                 MotionEnter(settled, Modifier.fillMaxWidth()) {
                     GlassWarningCard(
@@ -120,12 +128,6 @@ internal fun WifiConnectFallbackContent(
                 }
             }
             if (hasFailure) {
-                val (actionLabel, onAction) = when (failure) {
-                    WifiRemoteFailure.NetworkPermissionDenied -> stringResource(Res.string.mw_connect_grant) to onAppSettings
-                    WifiRemoteFailure.WifiDisabled -> wifiSettingsLabel to onWifiSettings
-                    WifiRemoteFailure.NetworkBlockedByVpn -> stringResource(Res.string.wifi_remote_vpn_settings) to onVpnSettings
-                    else -> null to null
-                }
                 val message = if (failure == WifiRemoteFailure.NetworkBlockedByVpn) {
                     stringResource(Res.string.wifi_remote_vpn_hint)
                 } else {
@@ -139,6 +141,7 @@ internal fun WifiConnectFallbackContent(
                         actionLabel = actionLabel,
                         actionModifier = Modifier.fillMaxWidth(),
                         onAction = onAction,
+                        actionRole = if (fixShown) CapsuleRole.Primary else CapsuleRole.Tonal,
                         modifier = Modifier.motionReplacement(message).semantics { liveRegion = LiveRegionMode.Polite },
                     )
                 }
@@ -165,6 +168,7 @@ internal fun WifiConnectFallbackContent(
                                 else Res.string.wifi_remote_prepare_only,
                             ),
                             onClick = onAutoConnect,
+                            role = retryRole,
                             enabled = !connectionBlocked,
                             modifier = Modifier.fillMaxWidth(),
                         )
@@ -190,6 +194,7 @@ internal fun WifiConnectFallbackContent(
                                 wifiSettingsLabel = wifiSettingsLabel,
                                 enabled = !connectionBlocked,
                                 primary = !supportsGuidedSetup,
+                                retryRole = retryRole,
                             )
                         }
                     }
@@ -267,6 +272,7 @@ private fun WifiManualConnectFields(
     wifiSettingsLabel: String,
     enabled: Boolean,
     primary: Boolean,
+    retryRole: CapsuleRole,
 ) {
     Text(
         stringResource(Res.string.wifi_remote_manual),
@@ -303,7 +309,7 @@ private fun WifiManualConnectFields(
     CapsuleButton(
         text = stringResource(Res.string.wifi_remote_connect),
         onClick = onManualConnect,
-        role = if (primary) CapsuleRole.Primary else CapsuleRole.Tonal,
+        role = if (primary) retryRole else CapsuleRole.Tonal,
         enabled = enabled && !invalidAddress && (supportsAddressDiscovery || address.isNotEmpty()),
         modifier = Modifier.fillMaxWidth(),
     )

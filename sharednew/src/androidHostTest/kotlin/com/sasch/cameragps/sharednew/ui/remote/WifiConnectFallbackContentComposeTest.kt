@@ -8,6 +8,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.LocalInputModeManager
@@ -38,6 +39,7 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
@@ -51,6 +53,8 @@ import com.sasch.cameragps.sharednew.ui.components.glass.GlassBackground
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassSnackbarHost
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassSnackbarHostState
 import com.sasch.cameragps.sharednew.ui.components.glass.LocalGlassNavigationTarget
+import com.sasch.cameragps.sharednew.ui.theme.AlphaColors
+import com.sasch.cameragps.sharednew.ui.theme.AlphaTheme
 import com.sasch.cameragps.sharednew.ui.theme.CameraGpsTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -67,6 +71,8 @@ import org.robolectric.annotation.GraphicsMode
 class WifiConnectFallbackContentComposeTest {
     @get:Rule val compose = createComposeRule()
 
+    private lateinit var colors: AlphaColors
+    private var offerAppSettings by mutableStateOf(true)
     private var state by mutableStateOf(WifiRemoteState())
     private var blocked by mutableStateOf(false)
     private var manual by mutableStateOf(false)
@@ -94,6 +100,7 @@ class WifiConnectFallbackContentComposeTest {
             LocalGlassNavigationTarget provides navigationTarget,
         ) {
             CameraGpsTheme {
+                colors = AlphaTheme.colors
                 if (pageMounted) {
                     GlassBackground {
                         if (keyboardInput) {
@@ -121,7 +128,7 @@ class WifiConnectFallbackContentComposeTest {
                             onCopied = { messages.show(it) },
                             notice = if (blocked) "Another camera is connected." else null,
                             connectionBlocked = blocked,
-                            onAppSettings = { settingsOpened++ },
+                            onAppSettings = if (offerAppSettings) ({ settingsOpened++ }) else null,
                         )
                         GlassSnackbarHost(messages)
                     }
@@ -265,6 +272,39 @@ class WifiConnectFallbackContentComposeTest {
         compose.onNodeWithText("Nearby devices permission is needed.").assertExists()
         compose.onNodeWithText("Grant permission").performClick()
         compose.runOnIdle { assertEquals(1, settingsOpened) }
+    }
+
+    @Test
+    fun automaticRetryYieldsToVisibleFixButStaysPrimaryWithoutIt() {
+        state = WifiRemoteState(phase = WifiRemotePhase.Failed, failure = WifiRemoteFailure.NetworkPermissionDenied)
+        show()
+
+        compose.waitForIdle()
+        assertLabelColor("Grant permission", colors.onAccentFill)
+        assertLabelColor("Connect automatically", colors.textPrimary)
+
+        compose.runOnIdle { offerAppSettings = false }
+        compose.onNodeWithText("Grant permission").assertDoesNotExist()
+        assertLabelColor("Connect automatically", colors.onAccentFill)
+    }
+
+    @Test
+    fun manualRetryYieldsToVisibleFixWhenItIsTheOnlyConnectOption() {
+        state = WifiRemoteState(phase = WifiRemotePhase.Failed, failure = WifiRemoteFailure.NetworkPermissionDenied)
+        show(supportsAutomaticConnection = false, supportsAddressDiscovery = true)
+
+        compose.waitForIdle()
+        assertLabelColor("Connect", colors.textPrimary)
+
+        compose.runOnIdle { offerAppSettings = false }
+        assertLabelColor("Connect", colors.onAccentFill)
+    }
+
+    private fun assertLabelColor(label: String, color: Color) {
+        val layouts = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithText(label, useUnmergedTree = true)
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        assertEquals(label, color, layouts.single().layoutInput.style.color)
     }
 
     @Test

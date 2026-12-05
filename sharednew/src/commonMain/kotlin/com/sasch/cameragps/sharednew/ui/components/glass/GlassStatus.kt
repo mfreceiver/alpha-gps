@@ -92,7 +92,7 @@ fun warningCardColors(tone: StatusTone, colors: AlphaColors): Pair<Color, Color>
 /**
  * Warning / notice card (N15): a G1 card with a 4 dp tone-coloured leading edge and a faint tone
  * tint, an optional icon, a Heading [title], Caption-sized [message] (Body for readability) and an
- * optional Tonal capsule action. Replaces ad-hoc `errorContainer` cards (container colours are not
+ * optional capsule action (Tonal by default). Replaces ad-hoc `errorContainer` cards (container colours are not
  * text backgrounds).
  */
 @Composable
@@ -105,6 +105,7 @@ fun GlassWarningCard(
     actionLabel: String? = null,
     actionModifier: Modifier = Modifier,
     onAction: (() -> Unit)? = null,
+    actionRole: CapsuleRole = CapsuleRole.Tonal,
 ) {
     val colors = AlphaTheme.colors
     val (edge, tint) = warningCardColors(tone, colors)
@@ -137,7 +138,7 @@ fun GlassWarningCard(
                 Text(message, style = AlphaType.Body, color = colors.textSecondary)
             }
             if (actionLabel != null && onAction != null) {
-                CapsuleButton(actionLabel, onAction, role = CapsuleRole.Tonal, modifier = actionModifier.padding(top = 4.dp))
+                CapsuleButton(actionLabel, onAction, role = actionRole, modifier = actionModifier.padding(top = 4.dp))
             }
         }
     }

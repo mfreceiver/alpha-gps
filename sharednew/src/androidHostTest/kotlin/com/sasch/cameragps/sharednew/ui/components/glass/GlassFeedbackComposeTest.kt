@@ -2,6 +2,7 @@ package com.sasch.cameragps.sharednew.ui.components.glass
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
@@ -36,6 +37,8 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.sasch.cameragps.sharednew.ui.components.motion.ProvideAlphaMotion
 import com.sasch.cameragps.sharednew.ui.theme.CameraGpsTheme
+import com.sasch.cameragps.sharednew.ui.theme.AlphaColors
+import com.sasch.cameragps.sharednew.ui.theme.AlphaTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -53,6 +56,30 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class GlassFeedbackComposeTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test
+    fun warningCardActionUsesTonalByDefaultAndCanUsePrimary() {
+        lateinit var colors: AlphaColors
+        compose.setContent {
+            CameraGpsTheme {
+                colors = AlphaTheme.colors
+                Column {
+                    GlassWarningCard("First warning", null, actionLabel = "Tonal action", onAction = {})
+                    GlassWarningCard(
+                        "Second warning", null, actionLabel = "Primary action", onAction = {},
+                        actionRole = CapsuleRole.Primary,
+                    )
+                }
+            }
+        }
+        compose.waitForIdle()
+        for ((label, color) in listOf("Tonal action" to colors.onAccentTonalFill, "Primary action" to colors.onAccentFill)) {
+            val layouts = mutableListOf<TextLayoutResult>()
+            compose.onNodeWithText(label, useUnmergedTree = true)
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            assertEquals(label, color, layouts.single().layoutInput.style.color)
+        }
+    }
 
     @Test
     fun snackbarHonorsExtendedTimeoutAndRetiringActionLosesClick() {
