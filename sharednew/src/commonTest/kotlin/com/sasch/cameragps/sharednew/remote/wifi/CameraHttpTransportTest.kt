@@ -59,30 +59,33 @@ class CameraHttpTransportTest : WifiLoggingTest() {
     }
 
     // A head the framing rules reject is an argument problem, reported while opening, and the
-    // connection behind it is closed. Each kind is checked for its own category and message.
+    // connection behind it is closed. Each kind is checked for its own exception category and the
+    // stage that reports it (opening, or the first read of the body); the wording of the diagnostic
+    // is not part of the contract (F-T10), and two limits of the same category are told apart by a
+    // head that exactly fits and one that is a single byte too much.
     @Test fun ambiguousFramingHeadersAreRejectedWhileOpening() = runTest {
         for (headers in listOf(
             "Content-Length: 1\r\nContent-Length: 1",
             "Transfer-Encoding: chunked\r\nTransfer-Encoding: chunked",
             "Content-Length: 1\r\nTransfer-Encoding: chunked",
-        )) assertRejectedHead(headers, IllegalArgumentException::class, "Ambiguous camera HTTP framing")
+        )) assertRejectedHead(headers, IllegalArgumentException::class)
     }
     @Test fun unknownEncodingsAreRejectedWhileOpening() = runTest {
-        assertRejectedHead("Content-Encoding: gzip", IllegalArgumentException::class, "Unsupported camera HTTP encoding")
-        assertRejectedHead("Transfer-Encoding: gzip", IllegalArgumentException::class, "Unsupported camera HTTP transfer")
-        assertRejectedHead("Transfer-Encoding: chunked, gzip", IllegalArgumentException::class, "Unsupported camera HTTP transfer")
+        assertRejectedHead("Content-Encoding: gzip", IllegalArgumentException::class)
+        assertRejectedHead("Transfer-Encoding: gzip", IllegalArgumentException::class)
+        assertRejectedHead("Transfer-Encoding: chunked, gzip", IllegalArgumentException::class)
     }
     // A length that cannot be read at all is a state problem, not an argument one.
     @Test fun unreadableContentLengthIsAnIllegalStateWhileOpening() = runTest {
         for (value in listOf("-1", "abc", "9223372036854775808")) {
-            assertRejectedHead("Content-Length: $value", IllegalStateException::class, "Invalid camera HTTP length")
+            assertRejectedHead("Content-Length: $value", IllegalStateException::class)
         }
     }
     // One line holds at most 8192 bytes before its LF ("X: " + 8188 letters + CR); one more is too long.
     @Test fun headerLinesAreLimitedToEightKibibytes() = runTest {
         val widest = "X: ${"a".repeat(8188)}"
         assertEquals("ok", open(Connection("HTTP/1.1 200 OK\r\n$widest\r\nContent-Length: 2\r\n\r\nok")).body())
-        assertRejectedHead("X: ${"a".repeat(8189)}\r\nContent-Length: 2", IllegalArgumentException::class, "Camera HTTP line too large")
+        assertRejectedHead("X: ${"a".repeat(8189)}\r\nContent-Length: 2", IllegalArgumentException::class)
     }
     // The lines after the status line, CR LF included, hold at most 16 KiB:
     // (8191 + 2) + (8187 + 2) + 2 for the blank line = 16384; one more letter is too much.
@@ -91,7 +94,7 @@ class CameraHttpTransportTest : WifiLoggingTest() {
         val widest = "$first\r\nY: ${"a".repeat(8184)}"
         assertEquals("ok", open(Connection("HTTP/1.0 200 OK\r\n$widest\r\n\r\nok", 4096)).body())
         val tooMuch = "$first\r\nY: ${"a".repeat(8185)}"
-        assertRejectedHead(tooMuch, IllegalArgumentException::class, "Camera HTTP headers too large")
+        assertRejectedHead(tooMuch, IllegalArgumentException::class)
     }
     // The framing of the body is only read once the head is open. A chunk of 8 MiB is still
     // accepted and yields its data; the stream just ends before the announced chunk does.
@@ -106,22 +109,19 @@ class CameraHttpTransportTest : WifiLoggingTest() {
             val stream = open(Connection("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n$length\r\nabc"))
             val failure = assertFails { stream.read() }
             assertEquals(IllegalStateException::class, failure::class, "chunk length $length")
-            assertEquals("Camera HTTP chunk too large", failure.message, "chunk length $length")
         }
     }
     @Test fun aNonHexadecimalChunkLengthIsAnIllegalArgumentWhileReadingTheBody() = runTest {
         val stream = open(Connection("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nZZ\r\nabc"))
         val failure = assertFails { stream.read() }
         assertEquals(IllegalArgumentException::class, failure::class)
-        assertEquals("Invalid camera HTTP chunk", failure.message)
     }
 
-    /** Opens a response carrying [headers] and checks exactly how it is rejected and that the connection closed. */
-    private suspend fun assertRejectedHead(headers: String, type: KClass<out Throwable>, message: String) {
+    /** Opens a response carrying [headers] and checks the exception category and that the connection closed. */
+    private suspend fun assertRejectedHead(headers: String, type: KClass<out Throwable>) {
         val connection = Connection("HTTP/1.1 200 OK\r\n$headers\r\n\r\n")
         val failure = assertFails { open(connection) }
         assertEquals(type, failure::class, headers)
-        assertEquals(message, failure.message, headers)
         assertTrue(connection.closed, "a rejected head must close its connection ($headers)")
     }
 }
