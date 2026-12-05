@@ -76,21 +76,31 @@ class WifiSettingsFeedbackTest {
     }
 
     @Test
-    fun vpnSettingsFailureIsReportedByBothPurposes() {
-        for (refusal in listOf({ ActivityNotFoundException() }, { SecurityException() })) {
-            val context = SettingsContext(compose.activity, refusal)
-            val actions = Actions()
-            install(context, actions)
+    fun vpnSettingsFailureIsReportedByBothPurposes() =
+        refusedVpnSettingsAreReportedByBothPurposes { ActivityNotFoundException() }
 
-            compose.runOnIdle { actions.browse() }
-            compose.runOnIdle { actions.remote() }
-            compose.waitForIdle()
+    @Test
+    fun vpnSettingsBlockedByPolicyIsReportedByBothPurposes() =
+        refusedVpnSettingsAreReportedByBothPurposes { SecurityException() }
 
-            assertEquals(2, context.launched.size)
-            assertTrue(context.launched.all { it.action == Settings.ACTION_VPN_SETTINGS })
-            assertEquals(actions.unavailable, actions.browseMessages.current?.message)
-            assertEquals(actions.unavailable, actions.remoteMessages.current?.message)
-        }
+    /**
+     * Each refusal gets its own activity. [install] hands the page actions to the caller from a
+     * LaunchedEffect that runs once per composition, so a second install on the same activity
+     * would leave the second set of actions uninitialised.
+     */
+    private fun refusedVpnSettingsAreReportedByBothPurposes(refusal: () -> Exception) {
+        val context = SettingsContext(compose.activity, refusal)
+        val actions = Actions()
+        install(context, actions)
+
+        compose.runOnIdle { actions.browse() }
+        compose.runOnIdle { actions.remote() }
+        compose.waitForIdle()
+
+        assertEquals(2, context.launched.size)
+        assertTrue(context.launched.all { it.action == Settings.ACTION_VPN_SETTINGS })
+        assertEquals(actions.unavailable, actions.browseMessages.current?.message)
+        assertEquals(actions.unavailable, actions.remoteMessages.current?.message)
     }
 
     @Test
