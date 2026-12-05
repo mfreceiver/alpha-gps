@@ -322,6 +322,7 @@ class MainActivity : AppCompatActivity() {
                 onBack = {
                     popBackStackIfPossible()
                 },
+                instantWhen = { _, to -> isThemedTroubleshootingDestination(to) },
                 titleSceneKey = ::appTitleSceneKey,
             ) { destination ->
                 when (destination) {
@@ -534,7 +535,10 @@ internal sealed interface AppDestination : NavKey {
     data object BackgroundConditions : AppDestination
 }
 
-private fun appTitleSceneKey(from: NavKey, to: NavKey): NavKey? {
+internal fun isThemedTroubleshootingDestination(destination: NavKey): Boolean =
+    (destination as? AppDestination.Troubleshooting)?.topic != null
+
+internal fun appTitleSceneKey(from: NavKey, to: NavKey): NavKey? {
     val guide = AppDestination.Troubleshooting()
     return if ((from == AppDestination.Help && to == guide) ||
         (from == guide && to == AppDestination.Help)
