@@ -117,7 +117,7 @@ class CameraTimeSyncControllerTest {
         val timeSyncCharacteristic = "0000cc13-0000-1000-8000-00805f9b34fb"
         for (row in referenceRows()) {
             logger.messages.clear()
-            val f = Fixture(backgroundScope)
+            val f = Fixture(backgroundScope, timeSyncCharacteristic)
             f.time = CameraTime(Instant.parse(row.utc), row.standard, row.dst)
             f.start("A")
             runCurrent()
@@ -530,9 +530,12 @@ class CameraTimeSyncControllerTest {
         assertEquals(TimeSyncOutcome.Failed, failed.outcomes.last().first)
     }
 
-    private class Fixture(scope: CoroutineScope) {
+    private class Fixture(
+        scope: CoroutineScope,
+        timeSyncCharacteristic: String = Sony.TIME_SYNC_CHARACTERISTIC_UUID,
+    ) {
         val registry = CameraSessionRegistry()
-        val transport = Transport()
+        val transport = Transport(timeSyncCharacteristic)
         val queue = BleOperationQueue(transport, scope)
         val port = QueuedBleGattPort(queue, transport, registry)
         var time = CameraTime(Instant.parse("2026-10-25T00:59:59Z"), 60, 60)
@@ -574,11 +577,15 @@ class CameraTimeSyncControllerTest {
         )
     }
 
-    private class Transport : TestBleTransport() {
+    /** [timeSyncCharacteristic] is the address the stand-in advertises and acknowledges; the reference case
+     * passes the protocol's literal so that a typo in the production constant cannot be mirrored here. */
+    private class Transport(
+        private val timeSyncCharacteristic: String = Sony.TIME_SYNC_CHARACTERISTIC_UUID,
+    ) : TestBleTransport() {
         private val channel = Channel<BleTransportEvent>(Channel.UNLIMITED)
         override val events = channel.receiveAsFlow()
         val characteristics = mutableSetOf(
-            Sony.TIME_SYNC_CHARACTERISTIC_UUID,
+            timeSyncCharacteristic,
             Sony.CAMERA_SUPPORT_UUID,
             Sony.INITIAL_SETTING_RESULT_UUID
         )
@@ -597,7 +604,7 @@ class CameraTimeSyncControllerTest {
         fun completeWrite(id: String) = emit(
             BleTransportEvent.CharacteristicWritten(
                 id,
-                Sony.TIME_SYNC_CHARACTERISTIC_UUID,
+                timeSyncCharacteristic,
                 writeStatus
             )
         )
