@@ -4,6 +4,7 @@ import android.bluetooth.BluetoothManager
 import android.content.Context
 import androidx.compose.runtime.Composable
 import com.saschl.cameragps.service.transport.CameraBleTransport
+import com.sasch.cameragps.sharednew.bluetooth.session.CameraSessionOrchestrator
 import kotlinx.coroutines.CoroutineScope
 
 internal data class VirtualAssociation(val id: Int, val address: String, val displayName: String)
@@ -16,6 +17,8 @@ internal interface DebugOverrides {
     ): CameraBleTransport
 
     fun initialize(context: Context, scope: CoroutineScope)
+
+    fun bindSession(orchestrator: CameraSessionOrchestrator)
 
     fun virtualAssociations(): List<VirtualAssociation>
 

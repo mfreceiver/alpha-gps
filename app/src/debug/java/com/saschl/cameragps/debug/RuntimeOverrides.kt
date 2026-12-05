@@ -4,6 +4,7 @@ import android.bluetooth.BluetoothManager
 import android.content.Context
 import androidx.compose.runtime.Composable
 import com.saschl.cameragps.service.transport.CameraBleTransport
+import com.sasch.cameragps.sharednew.bluetooth.session.CameraSessionOrchestrator
 import kotlinx.coroutines.CoroutineScope
 
 internal class RuntimeOverrides : DebugOverrides {
@@ -22,6 +23,8 @@ internal class RuntimeOverrides : DebugOverrides {
         bluetoothManager: BluetoothManager,
         real: () -> CameraBleTransport,
     ): CameraBleTransport = VirtualCameraTransport(real(), controller)
+
+    override fun bindSession(orchestrator: CameraSessionOrchestrator) = controller.bind(orchestrator)
 
     override fun virtualAssociations(): List<VirtualAssociation> =
         cameras?.snapshot()?.map { VirtualAssociation(it.id, it.mac, it.name) }.orEmpty()

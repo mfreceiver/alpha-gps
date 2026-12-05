@@ -5,6 +5,8 @@ import com.sasch.cameragps.sharednew.bluetooth.BleFailure
 import com.sasch.cameragps.sharednew.bluetooth.BleSessionPhase
 import com.sasch.cameragps.sharednew.bluetooth.session.CameraSessionOrchestrator
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
@@ -123,17 +125,27 @@ internal class VirtualCameraController(
         true
     }
 
-    fun connect(mac: String) = synchronized(lock) {
-        requireNotNull(find(mac)) { "Unknown virtual camera" }
-        if (!transport.isConnected(mac)) orchestrator.value?.onConnectRequested(mac)
-        transport.connectWithResult(mac)
+    suspend fun connect(mac: String) = withContext(scope.coroutineContext.minusKey(Job)) {
+        synchronized(lock) {
+            val camera = requireNotNull(find(mac)) { "Unknown virtual camera" }
+            if (transport.isConnected(camera.mac)) {
+                if (orchestrator.value?.registry?.get(camera.mac)?.phase == BleSessionPhase.Error) {
+                    orchestrator.value?.retryDiscoveryAndHandshake(camera.mac)
+                }
+            } else if (camera.link != VirtualLink.Connecting) {
+                orchestrator.value?.onConnectRequested(camera.mac)
+            }
+            transport.connectWithResult(camera.mac)
+        }
     }
 
-    fun disconnect(mac: String): Boolean = synchronized(lock) {
-        val camera = find(mac) ?: return false
-        val disconnected = transport.disconnectDevice(camera.mac)
-        if (!disconnected) orchestrator.value?.onManualDisconnect(camera.mac)
-        disconnected
+    suspend fun disconnect(mac: String): Boolean = withContext(scope.coroutineContext.minusKey(Job)) {
+        synchronized(lock) {
+            val camera = find(mac) ?: return@synchronized false
+            val disconnected = transport.disconnectDevice(camera.mac)
+            if (!disconnected) orchestrator.value?.onManualDisconnect(camera.mac)
+            disconnected
+        }
     }
 
     fun drop(mac: String): Boolean = synchronized(lock) {

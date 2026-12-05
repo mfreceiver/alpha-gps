@@ -177,6 +177,7 @@ class AppServices(context: Context) {
             statusPersistence = SharedPrefsCameraStatusPersistence(appContext),
         ).also { orchestrator ->
             orchestrator.start()
+            DebugHooks.overrides?.bindSession(orchestrator)
             scope.launch {
                 orchestrator.events.collect { event ->
                     when (event) {
