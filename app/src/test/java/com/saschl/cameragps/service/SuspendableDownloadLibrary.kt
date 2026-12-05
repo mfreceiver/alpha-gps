@@ -14,8 +14,9 @@ import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * A virtual camera every photo of which is downloadable, through a download that streams for as
- * long as the session lets it: more than twelve seconds of the main thread's clock, against the
- * under-two seconds a test moves it.
+ * long as the session lets it: over a minute of the main thread's clock, several times what the
+ * test's waits move it (the rig steps that clock by 50 ms behind a pause of at least 5 ms), so a
+ * download that ended was ended by the phone.
  *
  * This is the camera's side of a transfer. What it records is what the camera sees of the phone:
  * the progress it reported, whether it was cut off or ran to the end, and how often the phone
@@ -88,7 +89,7 @@ internal class SuspendableDownloadLibrary(
     }
 
     private companion object {
-        const val PHOTO_BYTES = 8L * 1024 * 1024
+        const val PHOTO_BYTES = 40L * 1024 * 1024
         const val CHUNK_BYTES = 64L * 1024
         const val CHUNK_MILLIS = 100L
     }
