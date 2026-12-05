@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -23,6 +24,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertHasClickAction
@@ -31,13 +33,20 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.sasch.cameragps.sharednew.bluetooth.BleSessionPhase
 import com.sasch.cameragps.sharednew.bluetooth.session.CameraSession
 import com.sasch.cameragps.sharednew.bluetooth.status.CameraLiveStatus
+import com.sasch.cameragps.sharednew.ui.components.glass.GlassBackground
 import com.sasch.cameragps.sharednew.ui.components.motion.HostedPageEnter
+import com.sasch.cameragps.sharednew.ui.components.motion.LocalSceneTransitionHost
 import com.sasch.cameragps.sharednew.ui.components.motion.ProvideAlphaMotion
+import com.sasch.cameragps.sharednew.ui.components.motion.SceneTransitionHost
 import com.sasch.cameragps.sharednew.ui.components.motion.rememberHostedPageSettled
+import com.sasch.cameragps.sharednew.ui.components.motion.rememberSceneTitleEndpoint
+import com.sasch.cameragps.sharednew.ui.components.motion.sceneTitleEndpoint
+import com.sasch.cameragps.sharednew.ui.theme.AlphaType
 import com.sasch.cameragps.sharednew.ui.theme.CameraGpsTheme
 import com.sasch.cameragps.sharednew.ui.theme.GlassRenderMode
 import com.sasch.cameragps.sharednew.ui.theme.MotionTokens
@@ -67,6 +76,9 @@ class DeviceMotionComposeTest {
     private var page by mutableStateOf(presentation(BleSessionPhase.Transmitting))
     private var detailOpen by mutableStateOf(false)
     private var listDisposals = 0
+    private var snapListReturn by mutableStateOf(false)
+    private var returned by mutableStateOf(false)
+    private lateinit var titleHost: SceneTransitionHost
 
     @Test
     fun pausedResultReplacesTheOldTextBeforeSettling() {
@@ -252,6 +264,57 @@ class DeviceMotionComposeTest {
     }
 
     @Test
+    fun listReturnFromTheStartSideInLtr() = assertReturnShift(LayoutDirection.Ltr)
+
+    @Test
+    fun listReturnFromTheStartSideInRtl() = assertReturnShift(LayoutDirection.Rtl)
+
+    private fun assertReturnShift(direction: LayoutDirection) {
+        show { CompositionLocalProvider(LocalLayoutDirection provides direction) { Routes() } }
+        val list = compose.onNodeWithTag("device_list_slot", useUnmergedTree = true)
+        val rest = bounds(list)
+        val start = Offset(if (direction == LayoutDirection.Ltr) rest.left + 1f else rest.right - 2f, rest.center.y)
+        val end = Offset(if (direction == LayoutDirection.Ltr) rest.right - 2f else rest.left + 1f, rest.center.y)
+        openDetail()
+        commit { detailOpen = false }
+        advance(48)
+        assertTrue(pixel(start).blue > 0f)
+        assertEquals(Color.Black, pixel(end))
+        advance(MotionTokens.MediumMs)
+        assertEquals(Color.Blue, pixel(end))
+    }
+
+    @Test
+    fun missingForwardEndpointStillAllowsAReturnFlightWithAnInstantListBody() {
+        show {
+            Box(Modifier.size(280.dp, 320.dp)) {
+                GlassBackground(contentIsBackdropSource = false) {
+                    val host = checkNotNull(LocalSceneTransitionHost.current)
+                    SideEffect { titleHost = host }
+                    Routes(withTitle = true)
+                }
+            }
+        }
+        openDetail()
+        advance(MotionTokens.MediumMs)
+        compose.runOnIdle {
+            assertEquals(null, titleHost.pending.value)
+            assertEquals(null, titleHost.active.value)
+        }
+        commit {
+            titleHost.captureTitle("camera", returning = true)
+            snapListReturn = titleHost.pending.value?.key == "camera"
+            assertTrue(snapListReturn)
+            returned = true
+            detailOpen = false
+        }
+        compose.waitForIdle()
+        val list = compose.onNodeWithTag("device_list_slot", useUnmergedTree = true)
+        assertEquals(Color.Blue, pixel(bounds(list).center))
+        compose.runOnIdle { assertTrue(titleHost.active.value?.returning == true) }
+    }
+
+    @Test
     fun zeroScaleAppliesAllTargetsInTheCommitFrame() {
         durationScale.scaleFactor = 0f
         show {
@@ -311,28 +374,36 @@ class DeviceMotionComposeTest {
     }
 
     @Composable
-    private fun Routes() {
+    private fun Routes(withTitle: Boolean = false) {
         val settled = rememberHostedPageSettled()
         if (detailOpen) {
             HostedPageEnter(
                 settled, Modifier.size(160.dp, 48.dp).testTag("device_detail_slot"),
                 shiftFromEnd = true, shiftY = 0.dp,
-            ) { RouteContent("Camera details") }
+            ) { RouteContent("Camera details", titleEnabled = withTitle) }
         } else {
-            HostedPageEnter(
-                settled, Modifier.size(160.dp, 48.dp).testTag("device_list_slot"),
-                shiftFromEnd = true, shiftY = 0.dp,
+            DeviceListPageEnter(
+                settled && !snapListReturn, Modifier.size(160.dp, 48.dp).testTag("device_list_slot"),
             ) {
                 DisposableEffect(Unit) { onDispose { listDisposals++ } }
-                RouteContent("Camera list")
+                RouteContent("Camera list", titleEnabled = withTitle && returned)
             }
         }
     }
 
     @Composable
-    private fun RouteContent(label: String) {
+    private fun RouteContent(label: String, titleEnabled: Boolean = false) {
         Box(Modifier.fillMaxSize().background(Color.Blue), contentAlignment = Alignment.TopStart) {
             Text(label, color = Color.Black)
+            if (titleEnabled) {
+                val endpoint = rememberSceneTitleEndpoint("camera", "Camera")
+                Text(
+                    "Camera", Modifier.align(if (detailOpen) Alignment.BottomStart else Alignment.BottomEnd)
+                        .sceneTitleEndpoint(endpoint),
+                    color = Color.Black, style = AlphaType.Label,
+                    onTextLayout = { endpoint?.onTextLayout?.invoke(it) },
+                )
+            }
         }
     }
 

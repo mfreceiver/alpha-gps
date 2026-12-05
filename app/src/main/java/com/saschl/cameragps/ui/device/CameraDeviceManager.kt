@@ -55,6 +55,7 @@ import com.sasch.cameragps.sharednew.ui.components.motion.HostedPageEnter
 import com.sasch.cameragps.sharednew.ui.components.motion.LocalSceneTransitionHost
 import com.sasch.cameragps.sharednew.ui.components.motion.hostedContentReplacement
 import com.sasch.cameragps.sharednew.ui.components.motion.rememberHostedPageSettled
+import com.sasch.cameragps.sharednew.ui.device.DeviceListPageEnter
 import com.sasch.cameragps.sharednew.ui.device.LocalDeviceDetailTitleSceneKey
 import com.sasch.cameragps.sharednew.ui.device.autoOpenDeviceAddress
 import com.sasch.cameragps.sharednew.ui.theme.AlphaTheme
@@ -513,23 +514,15 @@ fun CameraDeviceManager(
                             snapListReturn = false
                             val reversing = titleHost?.active?.value?.key == key ||
                                 titleHost?.pending?.value?.let { it.key == key && it.returning } == true
-                            titleHost?.captureTitle(key)
-                            val captured = titleHost?.pending?.value?.key == key
-                            if (captured) {
-                                // Entering plays the standard page slide, like Settings. The
-                                // capture only primes the return leg: drop the forward request
-                                // so no flight races the slide. On real devices the page's heavy
-                                // first frame regularly missed the handoff window anyway, which
-                                // showed the entry with no animation at all.
-                                titleHost?.cancel()
-                            }
-                            openedTitle = if (captured) OpenedDeviceTitle(key, name) else null
+                            // The detail enters from the end side. Keep the list title for the
+                            // return flight and retire any return interrupted by reopening it.
+                            if (reversing) titleHost?.cancel()
+                            openedTitle = OpenedDeviceTitle(key, name)
                             snapDeviceOpenFor = key.takeIf { reversing }
-                            Timber.i("Device title capture key=$key captured=$captured reversing=$reversing")
                         }
                     },
                 )
-                HostedPageEnter(settled && !snapListReturn, shiftFromEnd = true, shiftY = 0.dp) {
+                DeviceListPageEnter(settled && !snapListReturn) {
                     EnhancedLocationPermissionBox(
                         modifier = Modifier.glassContentSource(enabled = photoTransferAddress == null),
                     ) {
