@@ -10,7 +10,7 @@
 
 最后整理：2026-12-05
 
-> 前端与动效的架构背景、逐条核查和完整转场规格表见 `docs/ui-architecture-plan-2026-12.md`（§0 为所有者决定与修订，与正文冲突时以 §0 为准）。阶段 1a、1b、2、3、4 与调试基建（调试包 x86_64、虚拟相机与虚拟照片库）已合入，落地状态见方案 §0.4；剩余 #74（阶段 5 的跨页反馈部分）与 #85（真机确认）。下文 `app/.../ui/` 指 `app/src/main/java/com/saschl/cameragps/ui/`，`sharednew/.../ui/` 指 `sharednew/src/commonMain/kotlin/com/sasch/cameragps/sharednew/ui/`。
+> 前端与动效的架构背景、逐条核查和完整转场规格表见 `docs/ui-architecture-plan-2026-12.md`（§0 为所有者决定与修订，与正文冲突时以 §0 为准）。阶段 1a、1b、2、3、4、5 与调试基建（调试包 x86_64、虚拟相机与虚拟照片库）已合入，落地状态见方案 §0.4，跨页反馈的逐组结论见方案 §0.5；剩余 #85（真机确认）。下文 `app/.../ui/` 指 `app/src/main/java/com/saschl/cameragps/ui/`，`sharednew/.../ui/` 指 `sharednew/src/commonMain/kotlin/com/sasch/cameragps/sharednew/ui/`。
 
 ## P2
 
@@ -45,11 +45,6 @@
 - 做什么：分开记录可聚焦列表、只读文章、带嵌套滚动的高面板；有问题处补滚动条/焦点层或改列表组件。密码遮罩与 more_settings 暂停已移出。
 - 验收：2× 中英、矮窗、键盘/读屏下能到末项，弹出菜单再关闭能回到原按钮，Viewer 的滚动/拖动不争抢。
 - 依据：CapsuleDialog、GlassBottomSheet、WifiPhotoViewer、WifiConnectionOverlay、SharedWelcomeScreen；cheatsheet §4；报告 §5.3-8、§5.9.1-7、S20b、§5.4-14b。
-
-### 74. 对齐跨页反馈的不一致项（页面层，架构方案阶段 5 的剩余部分）
-- 做什么：令牌部分已合入——`AlphaColors` 的八个角色成为唯一公开口径，`components/glass/` 内按 M3 命名读取的字段迁到语义角色与主题内部的材质令牌，`Dimens.kt` 分成 `AlphaShapes` / `AlphaDimens` / `AlphaSpacing` 三层，`app/.../ui/device/DeviceDetailScreen.kt` 已改名 `AndroidDeviceDetailScreen.kt`，`SettingsCard.kt` 与无调用的 `DeviceConnectionButton` 已删除。剩余：评审 §2.10 的 12 组跨页反馈不一致（Wi-Fi 连接失败、蓝牙失败、权限被拒、成功反馈、进行中、危险确认、展开说明、状态文字动效、蓝牙关闭、忙碌时 Back、页内入场、`scrollEdge`）只迁了共享对话框与胶囊的图标、转圈尺寸，其余在各页面层。逐组先判断是「值巧合」还是「语义等价」，等价的才统一到同一种视觉词汇；方案核查已判第 12 组为误报、第 6 与第 10 组属于业务差异，保留。不做裸 `.dp` 的全量机械替换。
-- 验收：每组有一句结论（统一到什么，或为何保留）；亮暗与三类窗的几何和对比保持；`PaletteContrastTest` 与两个守卫基线不放宽；不大面积按数值替换。
-- 依据：`docs/ui-architecture-review-2026-12.md` §2.10 的 12 组表与问题 58；`docs/ui-architecture-plan-2026-12.md` §2.2（问题 58 的修正）、§7 阶段 5、§8。
 
 ### 75. 核对设备清单时钟、未保存设备路径与缺硬件状态
 - 做什么：验证分钟跳变、跨平台 SharedDeviceList 未保存设备调用及 CDM/蓝牙不可用分支，分别记录仍可达/已退休路径。
