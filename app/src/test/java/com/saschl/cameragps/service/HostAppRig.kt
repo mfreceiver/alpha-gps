@@ -12,7 +12,7 @@ import android.os.Looper
 import android.util.Log
 import androidx.core.content.ContextCompat
 import androidx.core.content.getSystemService
-import androidx.sqlite.driver.AndroidSQLiteDriver
+import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import androidx.test.core.app.ApplicationProvider
 import com.saschl.cameragps.CameraGpsApplication
 import com.sasch.cameragps.sharednew.database.LogDatabase
@@ -36,10 +36,9 @@ import java.time.Duration
  * Two things the app relies on a device need a stand-in on the host:
  * - Robolectric's main thread runs only what it is told to run, and its clock stands still until
  *   it is moved. [await] and [settle] do both and give the other threads their turn in between.
- * - The app's database runs on the bundled SQLite driver, whose native library is not on this
- *   module's unit test classpath (the Android artifact only ships Android binaries). A rig created
- *   with `withDatabase` hands the database's process-wide accessor an instance on the framework
- *   driver for the duration of the test and puts back what was there before.
+ * - The app keeps one database for the whole process. A rig created with `withDatabase` hands that
+ *   accessor an instance of its own, on the same bundled driver the app ships with, for the
+ *   duration of the test and puts back what was there before.
  *
  * What the app writes into the run log through Timber is collected in [logs]. Services started
  * through [startService] are destroyed by [close], as the system would do after the test.
@@ -63,7 +62,7 @@ internal class HostAppRig(private val withDatabase: Boolean = false) {
         Timber.plant(tree)
         if (withDatabase) {
             installedDatabase = getDatabaseBuilder(app)
-                .setDriver(AndroidSQLiteDriver())
+                .setDriver(BundledSQLiteDriver())
                 .setQueryCoroutineContext(Dispatchers.IO)
                 .build()
             databaseField.set(null, installedDatabase)

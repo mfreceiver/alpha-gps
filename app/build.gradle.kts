@@ -156,6 +156,10 @@ dependencies {
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.robolectric)
     testImplementation(libs.androidx.junit)
+    // Host (JVM) unit tests only, as in sharednew: the android-attributed sqlite-bundled artifact
+    // carries Android natives; the -jvm variant extracts its own desktop native library, so the
+    // bundled driver the app ships with is also the one its host tests run on.
+    testImplementation(libs.androidx.sqlite.bundled.jvm)
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.sqlite.bundled)
     androidTestImplementation(libs.androidx.espresso.core)
