@@ -258,11 +258,13 @@ class MiscMotionComposeTest {
         val expanded = bounds("battery")
         assertTrue(expanded.height > collapsed.height)
         details.assertExists()
+        val finalTextBounds = details.fetchSemanticsNode().boundsInRoot
         assertEquals(0, opaquePixels(details.captureToImage().toPixelMap(), ink))
         compose.onNodeWithText(showLess).assertIsFocused()
         advance(MotionTokens.MediumMs + 16)
         assertTrue(opaquePixels(details.captureToImage().toPixelMap(), ink) > 0)
         assertEquals(expanded, bounds("battery"))
+        assertEquals(finalTextBounds, details.fetchSemanticsNode().boundsInRoot)
 
         compose.onNodeWithText(showLess).performClick()
         compose.mainClock.advanceTimeByFrame()

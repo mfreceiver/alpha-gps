@@ -303,6 +303,7 @@ fun WifiRemoteControlScreen(
                 onDismissRequest = cancelSwitch,
                 title = stringResource(Res.string.remote_wifi_switch_title),
                 message = stringResource(Res.string.remote_wifi_switch_message),
+                destructive = true,
                 dismiss = DialogAction(stringResource(Res.string.cancel_button), cancelSwitch),
                 confirm = DialogAction(stringResource(Res.string.remote_wifi_switch_confirm), onClick = {
                     confirmSwitch = false

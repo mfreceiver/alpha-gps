@@ -13,7 +13,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.GraphicsLayerScope
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.Dp
@@ -72,6 +74,20 @@ internal fun MotionEnter(
             translationY = (1f - current) * shiftY.toPx()
         },
     ) { content() }
+}
+
+/**
+ * Text-only entrance beside [MotionEnter]: moves the text's pixels while links inside retain their
+ * final hit coordinates.
+ */
+@Composable
+internal fun Modifier.motionTextReveal(settled: Boolean): Modifier {
+    val progress = rememberEnterProgress(settled)
+    return drawWithContent {
+        translate(top = (1f - progress.value) * MotionTokens.TextShift.toPx()) {
+            this@drawWithContent.drawContent()
+        }
+    }.graphicsLayer { alpha = progress.value }
 }
 
 /**

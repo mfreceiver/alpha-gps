@@ -33,8 +33,10 @@ import cameragps.sharednew.generated.resources.review_license_missing
 import cameragps.sharednew.generated.resources.try_again
 import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleButton
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassProgressCircle
+import com.sasch.cameragps.sharednew.ui.components.glass.GlassProgressSize
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassSurface
 import com.sasch.cameragps.sharednew.ui.components.glass.isScrolledUnderTopBar
+import com.sasch.cameragps.sharednew.ui.components.motion.hostedContentReplacement
 import com.sasch.cameragps.sharednew.ui.components.page.GlassPageScaffold
 import com.sasch.cameragps.sharednew.ui.components.verticalScrollbar
 import com.sasch.cameragps.sharednew.ui.settings.SharedSettingsColumn
@@ -131,52 +133,55 @@ fun LicenseTextScreen(licenseId: String?, gplText: Boolean = false, onBackClick:
                 .fillMaxSize()
                 .padding(horizontal = 16.dp),
         ) {
-            when (val shown = state) {
-                is LicenseTextState.Ready -> SelectionContainer(Modifier.fillMaxSize()) {
-                    Box(
-                        Modifier
-                            .fillMaxSize()
-                            .verticalScrollbar(scrollState.scrollIndicatorState)
-                            .verticalScroll(scrollState)
-                            .padding(padding)
-                            .padding(bottom = 16.dp)
-                    ) {
+            val shown = state
+            Box(Modifier.fillMaxSize().hostedContentReplacement(shown::class)) {
+                when (shown) {
+                    is LicenseTextState.Ready -> SelectionContainer(Modifier.fillMaxSize()) {
+                        Box(
+                            Modifier
+                                .fillMaxSize()
+                                .verticalScrollbar(scrollState.scrollIndicatorState)
+                                .verticalScroll(scrollState)
+                                .padding(padding)
+                                .padding(bottom = 16.dp)
+                        ) {
+                            Text(
+                                text = shown.text,
+                                style = AlphaType.Mono,
+                                color = AlphaTheme.colors.textSecondary,
+                                modifier = Modifier.fillMaxWidth().padding(16.dp),
+                            )
+                        }
+                    }
+
+                    LicenseTextState.Loading -> LicenseNotice(padding) {
+                        GlassProgressCircle(size = GlassProgressSize.Large)
                         Text(
-                            text = shown.text,
-                            style = AlphaType.Mono,
+                            text = stringResource(Res.string.review_license_loading),
+                            style = AlphaType.Body,
                             color = AlphaTheme.colors.textSecondary,
-                            modifier = Modifier.fillMaxWidth().padding(16.dp),
                         )
                     }
-                }
 
-                LicenseTextState.Loading -> LicenseNotice(padding) {
-                    GlassProgressCircle()
-                    Text(
-                        text = stringResource(Res.string.review_license_loading),
-                        style = AlphaType.Caption,
-                        color = AlphaTheme.colors.textSecondary,
-                    )
-                }
+                    // Nothing to retry: the entry is not one this build bundles.
+                    LicenseTextState.Missing -> LicenseNotice(padding) {
+                        Text(
+                            text = stringResource(Res.string.review_license_missing),
+                            style = AlphaType.Body,
+                            color = AlphaTheme.colors.textSecondary,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
 
-                // Nothing to retry: the entry is not one this build bundles.
-                LicenseTextState.Missing -> LicenseNotice(padding) {
-                    Text(
-                        text = stringResource(Res.string.review_license_missing),
-                        style = AlphaType.Body,
-                        color = AlphaTheme.colors.textSecondary,
-                        textAlign = TextAlign.Center,
-                    )
-                }
-
-                LicenseTextState.Failed -> LicenseNotice(padding) {
-                    Text(
-                        text = stringResource(Res.string.m9_licenses_load_failed),
-                        style = AlphaType.Body,
-                        color = AlphaTheme.colors.textSecondary,
-                        textAlign = TextAlign.Center,
-                    )
-                    CapsuleButton(text = stringResource(Res.string.try_again), onClick = { attempt++ })
+                    LicenseTextState.Failed -> LicenseNotice(padding) {
+                        Text(
+                            text = stringResource(Res.string.m9_licenses_load_failed),
+                            style = AlphaType.Body,
+                            color = AlphaTheme.colors.textSecondary,
+                            textAlign = TextAlign.Center,
+                        )
+                        CapsuleButton(text = stringResource(Res.string.try_again), onClick = { attempt++ })
+                    }
                 }
             }
         }

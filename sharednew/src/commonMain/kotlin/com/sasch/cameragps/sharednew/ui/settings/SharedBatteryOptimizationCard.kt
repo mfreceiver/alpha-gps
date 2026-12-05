@@ -31,6 +31,7 @@ import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleButton
 import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleRole
 import com.sasch.cameragps.sharednew.ui.components.motion.MotionEnter
 import com.sasch.cameragps.sharednew.ui.components.motion.motionReplacement
+import com.sasch.cameragps.sharednew.ui.components.motion.motionTextReveal
 import com.sasch.cameragps.sharednew.ui.components.motion.rememberCompositionSettled
 import com.sasch.cameragps.sharednew.ui.theme.AlphaTheme
 import com.sasch.cameragps.sharednew.ui.theme.AlphaType
@@ -73,14 +74,12 @@ fun SharedBatteryOptimizationCard(
         }
 
         if (expanded) {
-            MotionEnter(settled) {
-                Text(
-                    text = stringResource(Res.string.battery_optimization_settings_description),
-                    style = AlphaType.Body,
-                    color = AlphaTheme.colors.textSecondary,
-                    modifier = Modifier.padding(top = 8.dp),
-                )
-            }
+            Text(
+                text = stringResource(Res.string.battery_optimization_settings_description),
+                style = AlphaType.Body,
+                color = AlphaTheme.colors.textSecondary,
+                modifier = Modifier.padding(top = 8.dp).motionTextReveal(settled),
+            )
         }
 
         CapsuleButton(

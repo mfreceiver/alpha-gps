@@ -61,6 +61,7 @@ import com.sasch.cameragps.sharednew.ui.components.motion.BackdropClock
 import com.sasch.cameragps.sharednew.ui.components.motion.LocalBackdropClock
 import com.sasch.cameragps.sharednew.ui.components.motion.ProvideAlphaMotion
 import com.sasch.cameragps.sharednew.ui.theme.CameraGpsTheme
+import com.sasch.cameragps.sharednew.ui.theme.DarkAlphaColors
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlinx.coroutines.CoroutineScope
 import org.junit.Assert.assertEquals
@@ -192,7 +193,7 @@ class RemoteLiveViewComposeTest {
         val controller = connectionScreenController(registry)
         var requests = 0
         compose.setContent {
-            CameraGpsTheme {
+            CameraGpsTheme(darkTheme = true) {
                 WifiRemoteControlScreen(id, controller, { requests++ }, {}, {})
             }
         }
@@ -206,6 +207,10 @@ class RemoteLiveViewComposeTest {
         compose.runOnIdle { assertEquals(0, requests) }
         connect.performClick()
         compose.onNodeWithText("Switch to remote shooting?").assertExists()
+        val switchLabel = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithText("Switch", useUnmergedTree = true)
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(switchLabel) }
+        assertEquals(DarkAlphaColors.onDangerFill, switchLabel.single().layoutInput.style.color)
         compose.onNodeWithText("Cancel").performClick()
         compose.runOnIdle {
             assertEquals(0, requests)
