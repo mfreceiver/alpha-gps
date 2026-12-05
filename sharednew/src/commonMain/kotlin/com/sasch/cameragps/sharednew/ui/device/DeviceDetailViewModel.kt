@@ -52,7 +52,7 @@ class DeviceDetailViewModel(
     private val clock: TimeSource = TimeSource.Monotonic,
 ) : ViewModel() {
 
-    private val log = logging()
+    private val log = logging("DeviceDetailViewModel")
     val sessions = cameraSettings.sessions
 
     fun observeSession(device: String) = device.uppercase().let { address ->
