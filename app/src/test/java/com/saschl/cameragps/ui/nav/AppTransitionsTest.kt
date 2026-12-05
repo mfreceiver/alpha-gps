@@ -2,8 +2,6 @@ package com.saschl.cameragps.ui.nav
 
 import androidx.navigation3.runtime.NavKey
 import com.saschl.cameragps.AppDestination
-import com.sasch.cameragps.sharednew.ui.components.motion.SceneKey
-import com.sasch.cameragps.sharednew.ui.components.motion.SceneKind
 import com.sasch.cameragps.sharednew.ui.components.motion.TransitionRecipe
 import com.sasch.cameragps.sharednew.ui.components.motion.TransitionSpec
 import com.saschl.cameragps.ui.HelpDestination
@@ -13,17 +11,17 @@ import org.junit.Test
 
 class AppTransitionsTest {
     @Test
-    fun rootSlidesOnOrdinaryEdgesAndSnapsFromWelcome() {
+    fun rootSlidesOnAllPageEdgesAndSnapsFromWelcome() {
         for ((source, destination) in listOf(
             AppDestination.Devices to AppDestination.Settings,
             AppDestination.Devices to AppDestination.Help,
             AppDestination.Settings to AppDestination.Help,
             AppDestination.Settings to AppDestination.Logs,
             AppDestination.Devices to AppDestination.Troubleshooting(),
+            AppDestination.Help to AppDestination.Troubleshooting(),
             AppDestination.Troubleshooting() to AppDestination.BackgroundConditions,
         )) {
-            assertEquals(TransitionRecipe.PushSlide, rootEdgeSpec(source, destination).recipe)
-            assertEquals(TransitionRecipe.PopSlide, rootEdgeSpec(destination, source).recipe)
+            assertSlidePair(::rootEdgeSpec, source, destination)
         }
         assertEquals(
             TransitionRecipe.Instant,
@@ -32,32 +30,24 @@ class AppTransitionsTest {
     }
 
     @Test
-    fun allFlightEdgesDeclareTheirKeyKindDirectionAndNavigationFallback() {
-        assertFlightPair(::rootEdgeSpec, AppDestination.Help, AppDestination.Troubleshooting(), SceneKey.HelpTroubleshooting)
-        assertFlightPair(::helpEdgeSpec, HelpDestination.Faq, HelpDestination.Troubleshooting, SceneKey.HelpTroubleshooting)
-        assertFlightPair(::helpEdgeSpec, HelpDestination.Faq, HelpDestination.About, SceneKey.HelpAbout)
-        for ((destination, id) in listOf(
-            SettingsDestination.EventSounds to "event_sounds",
-            SettingsDestination.BatteryOptimization to "battery_optimization",
-            SettingsDestination.BackgroundConditions to "background_conditions",
+    fun settingsAndHelpSectionsUseNavigationSlidesInBothDirections() {
+        assertSlidePair(::helpEdgeSpec, HelpDestination.Faq, HelpDestination.Troubleshooting)
+        assertSlidePair(::helpEdgeSpec, HelpDestination.Faq, HelpDestination.About)
+        for (destination in listOf(
+            SettingsDestination.EventSounds,
+            SettingsDestination.BatteryOptimization,
+            SettingsDestination.BackgroundConditions,
         )) {
-            assertFlightPair(::settingsEdgeSpec, SettingsDestination.Overview, destination, SceneKey.SettingsSection(id))
+            assertSlidePair(::settingsEdgeSpec, SettingsDestination.Overview, destination)
         }
     }
 
-    private fun assertFlightPair(
+    private fun assertSlidePair(
         edgeSpec: (NavKey, NavKey) -> TransitionSpec,
         source: NavKey,
         destination: NavKey,
-        key: SceneKey,
     ) {
-        assertEquals(
-            TransitionRecipe.Flight(key, SceneKind.Title, false, navigationFallback(false)),
-            edgeSpec(source, destination).recipe,
-        )
-        assertEquals(
-            TransitionRecipe.Flight(key, SceneKind.Title, true, navigationFallback(true)),
-            edgeSpec(destination, source).recipe,
-        )
+        assertEquals(TransitionRecipe.PushSlide, edgeSpec(source, destination).recipe)
+        assertEquals(TransitionRecipe.PopSlide, edgeSpec(destination, source).recipe)
     }
 }

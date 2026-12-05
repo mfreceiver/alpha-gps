@@ -3,13 +3,7 @@ package com.saschl.cameragps.ui.settings
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInRoot
-import androidx.compose.ui.platform.LocalDensity
 import androidx.navigation3.runtime.NavEntry
 import androidx.navigation3.runtime.NavKey
 import androidx.navigation3.runtime.rememberNavBackStack
@@ -30,7 +24,6 @@ import cameragps.sharednew.generated.resources.r_settings_group_help
 import cameragps.sharednew.generated.resources.settings
 import com.sasch.cameragps.sharednew.ui.components.glass.rememberGlassSnackbarHostState
 import com.sasch.cameragps.sharednew.ui.components.glass.isScrolledUnderTopBar
-import com.sasch.cameragps.sharednew.ui.components.motion.LocalSceneTransitionHost
 import com.sasch.cameragps.sharednew.ui.settings.SharedLanguageSettingsCard
 import com.sasch.cameragps.sharednew.ui.settings.SharedSettingsColumn
 import com.sasch.cameragps.sharednew.ui.settings.SharedSettingsGroup
@@ -40,9 +33,7 @@ import com.sasch.cameragps.sharednew.whatsnew.WhatsNewSettingsRow
 import com.sasch.cameragps.sharednew.whatsnew.WhatsNewState
 import com.saschl.cameragps.debug.DebugHooks
 import com.saschl.cameragps.ui.nav.AlphaNavDisplay
-import com.saschl.cameragps.ui.nav.captureNavigationTitleOnBack
 import com.saschl.cameragps.ui.nav.settingsEdgeSpec
-import com.saschl.cameragps.ui.nav.flight
 import kotlinx.serialization.Serializable
 import org.jetbrains.compose.resources.stringResource
 
@@ -54,15 +45,11 @@ fun SettingsScreen(
     onLogsClick: () -> Unit = {},
 ) {
     val settingsBackStack = rememberNavBackStack(SettingsDestination.Overview)
-    val titleHost = LocalSceneTransitionHost.current
 
     fun navigateBack(expected: NavKey? = null) {
         val current = settingsBackStack.last()
         if (expected != null && current != expected) return
         if (settingsBackStack.lastIndex > 0) {
-            settingsEdgeSpec(current, settingsBackStack[settingsBackStack.lastIndex - 1]).flight?.let {
-                titleHost?.captureNavigationTitleOnBack(it.key, it.fallback)
-            }
             settingsBackStack.removeAt(settingsBackStack.lastIndex)
         } else {
             onBackClick()
@@ -95,9 +82,7 @@ fun SettingsScreen(
 
             SettingsDestination.EventSounds -> {
                 NavEntry(SettingsDestination.EventSounds) {
-                    CompositionLocalProvider(LocalSettingsSectionSceneKey provides sectionFlight(SettingsDestination.EventSounds).key) {
-                        EventSoundsScreen(onBackClick = { navigateBack(destination) })
-                    }
+                    EventSoundsScreen(onBackClick = { navigateBack(destination) })
                 }
             }
 
@@ -109,9 +94,7 @@ fun SettingsScreen(
 
             SettingsDestination.BackgroundConditions -> {
                 NavEntry(SettingsDestination.BackgroundConditions) {
-                    CompositionLocalProvider(LocalSettingsSectionSceneKey provides sectionFlight(SettingsDestination.BackgroundConditions).key) {
-                        BackgroundConditionsScreen(onBackClick = { navigateBack(destination) })
-                    }
+                    BackgroundConditionsScreen(onBackClick = { navigateBack(destination) })
                 }
             }
 
@@ -138,11 +121,8 @@ private fun SettingsOverviewScreen(
         scrolled = scrollState.isScrolledUnderTopBar,
         snackbar = snackbar,
     ) { paddingValues ->
-        val columnTop = remember { mutableFloatStateOf(0f) }
-        val barHeight = with(LocalDensity.current) { paddingValues.calculateTopPadding().toPx() }
-        val sceneTitleMinTop = { columnTop.floatValue + barHeight }
         SharedSettingsColumn(
-            modifier = Modifier.fillMaxSize().onGloballyPositioned { columnTop.floatValue = it.positionInRoot().y },
+            modifier = Modifier.fillMaxSize(),
             contentPadding = paddingValues,
             state = scrollState,
         ) {
@@ -157,31 +137,19 @@ private fun SettingsOverviewScreen(
                 DownloadFormatSettingsRows()
             }
             SharedSettingsGroup(title = stringResource(Res.string.r_settings_group_background)) {
-                val soundsFlight = sectionFlight(SettingsDestination.EventSounds)
                 SharedSettingsNavRow(
                     title = stringResource(Res.string.event_sounds_title),
                     description = stringResource(Res.string.event_sounds_open_section_description),
                     onClick = { onOpenDestination(SettingsDestination.EventSounds) },
-                    sceneKey = soundsFlight.key,
-                    sceneFallback = soundsFlight.fallback,
-                    sceneTitleMinTop = sceneTitleMinTop,
                 )
-                val batteryFlight = sectionFlight(SettingsDestination.BatteryOptimization)
                 SharedSettingsNavRow(
                     title = stringResource(Res.string.battery_optimization_settings_title),
                     onClick = { onOpenDestination(SettingsDestination.BatteryOptimization) },
-                    sceneKey = batteryFlight.key,
-                    sceneFallback = batteryFlight.fallback,
-                    sceneTitleMinTop = sceneTitleMinTop,
                 )
-                val backgroundFlight = sectionFlight(SettingsDestination.BackgroundConditions)
                 SharedSettingsNavRow(
                     title = stringResource(Res.string.bg_conditions_title),
                     description = stringResource(Res.string.bg_conditions_desc),
                     onClick = { onOpenDestination(SettingsDestination.BackgroundConditions) },
-                    sceneKey = backgroundFlight.key,
-                    sceneFallback = backgroundFlight.fallback,
-                    sceneTitleMinTop = sceneTitleMinTop,
                 )
                 AutoStartAfterRebootRow()
             }
@@ -210,16 +178,11 @@ private fun BatteryOptimizationSettingsScreen(onBackClick: () -> Unit) {
     SettingsSectionScreen(
         title = stringResource(Res.string.battery_optimization_settings_title),
         onBackClick = onBackClick,
-        sceneKey = sectionFlight(SettingsDestination.BatteryOptimization).key,
         snackbar = snackbar,
     ) {
         BatteryOptimizationCard(snackbar)
     }
 }
-
-
-private fun sectionFlight(section: SettingsDestination.Section) =
-    checkNotNull(settingsEdgeSpec(SettingsDestination.Overview, section).flight)
 
 internal sealed interface SettingsDestination : NavKey {
     @Serializable

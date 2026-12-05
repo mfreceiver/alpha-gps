@@ -24,12 +24,12 @@ class NavigationMotionTest {
     }
 
     @Test
-    fun themedTroubleshootingSnapsFromEitherEntryPointInBothDirections() {
+    fun themedTroubleshootingSlidesFromEitherEntryPointInBothDirections() {
         for (topic in GuideTopic.entries) {
             val guide = AppDestination.Troubleshooting(topic)
             for (source in listOf(AppDestination.Devices, AppDestination.Help)) {
-                assertEquals(TransitionRecipe.Instant, rootEdgeSpec(source, guide).recipe)
-                assertEquals(TransitionRecipe.Instant, rootEdgeSpec(guide, source).recipe)
+                assertEquals(TransitionRecipe.PushSlide, rootEdgeSpec(source, guide).recipe)
+                assertEquals(TransitionRecipe.PopSlide, rootEdgeSpec(guide, source).recipe)
             }
         }
     }

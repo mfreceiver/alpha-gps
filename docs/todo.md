@@ -29,10 +29,10 @@
 - 验收：等待 deadline、late bond、离页/新关联、handoff 成功/失败/部分落盘各一次；任一失败只显示一个可操作结果，重试不重复启用、写库或观察 presence。
 - 依据：PairingAttempt、PairingManager、CameraDeviceManager、AssociatedPairingHandoffTest、PairingAttemptTest；报告 §5.2-20、§5.10-8/9。
 
-### 85. arm64 真机确认场景飞行、单次背景宿主与照片飞行
-- 做什么：架构方案各阶段只在模拟器（软件渲染）上验证了链路，三类只能在真机确认：① 跨页标题飞行（设置总览 ↔ 子页、帮助 ↔ 关于、设备页 → 清单）与外壳接管（设备页 → 照片传输 / 遥控拍摄）的帧耗时与观感；② 单次背景宿主之后，各脚手架页（设置、帮助、关于、日志、设备页）的卡片与顶栏岛的 Haze 取样是否正确（窗口根是唯一取样源），飞行中的非模态提示是否画在代理之上；③ 照片网格 ↔ 预览飞行的手感（前进 280 ms、返回 200 ms）与缩略图 → 清晰预览的叠图。
+### 85. arm64 真机确认全页侧边切换、单次背景宿主与照片飞行
+- 做什么：架构方案各阶段只在模拟器（软件渲染）上验证了链路，三类只能在真机确认：① 统一后的全页侧边切换（清单 ↔ 设备页、设备页 ↔ 照片传输 / 遥控、设置总览 ↔ 子页、帮助 ↔ 关于）的帧耗时、下层裁剪与观感；② 单次背景宿主之后，各脚手架页（设置、帮助、关于、日志、设备页）的卡片与顶栏岛的 Haze 取样是否正确（窗口根是唯一取样源），转场中的非模态提示是否画在之上；③ 照片网格 ↔ 预览飞行的手感（前进 280 ms、返回 200 ms）与缩略图 → 清晰预览的叠图。
 - 验收：每项一段录屏加一句结论；`AlphaScene` 日志里没有预期之外的 `phase=fallback` / `phase=cancel`；发现的问题按项写入本文件；确认后删去 `docs/design/motion/README.md` §9 的对应条目。
-- 依据：`docs/design/motion/README.md` §9、§10、§11；`docs/ui-architecture-plan-2026-12.md` §0.2 第 4 条、§0.4；GlassBackground、SceneTransition、WifiPhotoViewer。
+- 依据：`docs/design/motion/README.md` §4、§6、§9、§10；`docs/ui-architecture-plan-2026-12.md` §0.1、§0.4；GlassBackground、NavigationSlide、WifiPhotoViewer。
 
 ## P3
 

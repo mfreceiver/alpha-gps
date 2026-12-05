@@ -6,7 +6,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -15,7 +14,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.sasch.cameragps.sharednew.bluetooth.BluetoothDeviceInfo
-import com.sasch.cameragps.sharednew.ui.components.motion.SceneKey
 import com.sasch.cameragps.sharednew.ui.device.DeviceDialogRoute
 import com.sasch.cameragps.sharednew.ui.device.DeviceDialogs
 import com.sasch.cameragps.sharednew.ui.devicelist.DeviceListViewModel
@@ -28,13 +26,6 @@ import com.saschl.cameragps.ui.device.mockDeviceListItems
 import com.saschl.cameragps.ui.device.rememberDeviceVisit
 import com.saschl.cameragps.ui.device.rememberDeviceDetailViewModel
 import com.saschl.cameragps.ui.device.rememberDeviceRecord
-
-internal class DeviceListTitleScenes(
-    val keyOf: (AssociatedDeviceCompat) -> SceneKey.DeviceTitle,
-    val onTitleOpened: (AssociatedDeviceCompat, String) -> Unit,
-)
-
-internal val LocalDeviceListTitleScenes = compositionLocalOf<DeviceListTitleScenes?> { null }
 
 /**
  * Android host for the shared device list: maps CDM associations to the shared
@@ -79,7 +70,6 @@ fun AssociatedDevicesList(
     // No empty card. With no camera saved, the pairing guide above the list is the whole message;
     // when the associations could not be read (a missing permission), the permission card is. A
     // list that was read before is still shown while that permission is missing.
-    val scenes = LocalDeviceListTitleScenes.current
     if (associatedDevices.isNotEmpty()) {
         val devices = associatedDevices.map { compat ->
             BluetoothDeviceInfo(
@@ -105,12 +95,8 @@ fun AssociatedDevicesList(
             statusReady = statusReady,
             onConnect = { }, // tap-to-pair path: Android never lists unsaved devices
             onOpenInfo = { info -> onInfoAddressChange(resolve(info)?.address) },
-            titleSceneKey = { info -> resolve(info)?.let { scenes?.keyOf?.invoke(it) } },
             onOpenDetails = { info ->
-                resolve(info)?.let { camera ->
-                    scenes?.onTitleOpened?.invoke(camera, info.name)
-                    onConnect(camera)
-                }
+                resolve(info)?.let { camera -> onConnect(camera) }
             },
             onOpenTroubleshooting = onOpenTroubleshooting,
         )

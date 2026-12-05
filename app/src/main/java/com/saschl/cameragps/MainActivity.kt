@@ -68,9 +68,7 @@ import com.saschl.cameragps.ui.WelcomeScreen
 import com.saschl.cameragps.ui.device.CameraDeviceManager
 import com.saschl.cameragps.ui.settings.BackgroundConditionsScreen
 import com.saschl.cameragps.ui.nav.AlphaNavDisplay
-import com.saschl.cameragps.ui.nav.captureNavigationTitleOnBack
 import com.saschl.cameragps.ui.nav.rootEdgeSpec
-import com.saschl.cameragps.ui.nav.flight
 import com.saschl.cameragps.ui.nav.RootNavigationBackHandler
 import com.saschl.cameragps.ui.settings.SettingsScreen
 import com.sasch.cameragps.sharednew.ui.device.LocalOpenBackgroundConditions
@@ -262,10 +260,6 @@ class MainActivity : AppCompatActivity() {
         val titleHost = LocalSceneTransitionHost.current
         fun popBackStackIfPossible() {
             if (backStack.size > 1) {
-                val previous = backStack[backStack.lastIndex - 1]
-                rootEdgeSpec(backStack.last(), previous).flight?.let {
-                    titleHost?.captureNavigationTitleOnBack(it.key, it.fallback)
-                }
                 backStack.removeAt(backStack.lastIndex)
             } else {
                 titleHost?.cancel()
@@ -384,7 +378,6 @@ class MainActivity : AppCompatActivity() {
                                         backStack.add(AppDestination.Troubleshooting())
                                     }
                                 },
-                                troubleshootingTransition = rootEdgeSpec(destination, AppDestination.Troubleshooting()),
                             )
                         }
                     }
@@ -396,9 +389,6 @@ class MainActivity : AppCompatActivity() {
                                     if (backStack.last() == destination) popBackStackIfPossible()
                                 },
                                 topic = destination.topic,
-                                sceneKey = backStack.getOrNull(backStack.lastIndex - 1)?.let { previous ->
-                                    rootEdgeSpec(previous, destination).flight?.key
-                                },
                             )
                         }
                     }

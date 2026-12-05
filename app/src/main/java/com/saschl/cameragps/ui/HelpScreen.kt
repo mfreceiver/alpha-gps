@@ -11,12 +11,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInRoot
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.LinkAnnotation
@@ -72,10 +68,6 @@ import com.sasch.cameragps.sharednew.ui.components.ScrollbarLazyColumn
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassCard
 import com.sasch.cameragps.sharednew.ui.components.glass.isScrolledUnderTopBar
 import com.sasch.cameragps.sharednew.ui.components.glass.rememberGlassSnackbarHostState
-import com.sasch.cameragps.sharednew.ui.components.motion.LocalSceneTransitionHost
-import com.sasch.cameragps.sharednew.ui.components.motion.TransitionSpec
-import com.sasch.cameragps.sharednew.ui.components.motion.TransitionRecipe
-import com.sasch.cameragps.sharednew.ui.components.motion.FallbackMotion
 import com.sasch.cameragps.sharednew.ui.components.page.GlassPageScaffold
 import com.sasch.cameragps.sharednew.ui.components.motion.BackdropPause
 import com.sasch.cameragps.sharednew.ui.help.AlphaGpsLinks
@@ -90,8 +82,6 @@ import com.saschl.cameragps.ui.about.LicenseTextScreen
 import com.saschl.cameragps.ui.about.LicensesScreen
 import com.saschl.cameragps.ui.about.PrivacyScreen
 import com.saschl.cameragps.ui.nav.AlphaNavDisplay
-import com.saschl.cameragps.ui.nav.captureNavigationTitleOnBack
-import com.saschl.cameragps.ui.nav.flight
 import com.saschl.cameragps.ui.nav.helpEdgeSpec
 import kotlinx.serialization.Serializable
 import org.jetbrains.compose.resources.StringResource
@@ -112,26 +102,17 @@ private data class FaqItem(
 fun HelpScreen(
     onBackClick: () -> Unit,
     onTroubleshootingClick: (() -> Unit)? = null,
-    troubleshootingTransition: TransitionSpec? = null,
 ) {
     // Reading pages pause the backdrop; the short About page keeps it moving.
     val backStack = rememberNavBackStack(HelpDestination.Faq)
 
-    val sceneHost = LocalSceneTransitionHost.current
-
     fun navigateBack() {
         if (backStack.lastIndex > 0) {
-            helpEdgeSpec(backStack.last(), backStack[backStack.lastIndex - 1]).flight?.let {
-                sceneHost?.captureNavigationTitleOnBack(it.key, it.fallback)
-            }
             backStack.removeAt(backStack.lastIndex)
         } else {
             onBackClick()
         }
     }
-
-    val aboutFlight = checkNotNull(helpEdgeSpec(HelpDestination.Faq, HelpDestination.About).flight)
-    val guideFlight = checkNotNull(helpEdgeSpec(HelpDestination.Faq, HelpDestination.Troubleshooting).flight)
 
     // The stack is typed by NavKey, so the compiler cannot prove the `when` exhaustive. A key
     // outside the hierarchy above is a programming or restore error: it fails with its type
@@ -152,16 +133,12 @@ fun HelpScreen(
                     onTroubleshootingClick = onTroubleshootingClick ?: {
                         if (backStack.last() == HelpDestination.Faq) backStack.add(HelpDestination.Troubleshooting)
                     },
-                    troubleshootingFlight = if (onTroubleshootingClick == null) guideFlight
-                        else troubleshootingTransition?.flight,
-                    aboutFlight = aboutFlight,
                 )
             }
 
             HelpDestination.About -> NavEntry(destination) {
                 AboutScreen(
                     onBackClick = { navigateBack() },
-                    sceneKey = aboutFlight.key,
                     onOpenGplText = {
                         if (backStack.last() != HelpDestination.GplText) backStack.add(HelpDestination.GplText)
                     },
@@ -175,7 +152,7 @@ fun HelpScreen(
             }
 
             HelpDestination.Troubleshooting -> NavEntry(destination) {
-                TroubleshootingScreen(onBackClick = { navigateBack() }, sceneKey = guideFlight.key)
+                TroubleshootingScreen(onBackClick = { navigateBack() })
             }
 
             HelpDestination.Licenses -> NavEntry(destination) {
@@ -217,8 +194,6 @@ private fun HelpFaqScreen(
     onBackClick: () -> Unit,
     onAboutClick: () -> Unit,
     onTroubleshootingClick: () -> Unit,
-    troubleshootingFlight: TransitionRecipe.Flight?,
-    aboutFlight: TransitionRecipe.Flight,
 ) {
     val faqItems = remember {
         listOf(
@@ -244,10 +219,8 @@ private fun HelpFaqScreen(
         scrolled = listState.isScrolledUnderTopBar,
         snackbar = snackbar,
     ) { innerPadding ->
-        val listTop = remember { mutableFloatStateOf(0f) }
-        val barHeight = with(LocalDensity.current) { innerPadding.calculateTopPadding().toPx() }
         ScrollbarLazyColumn(
-            modifier = Modifier.fillMaxSize().onGloballyPositioned { listTop.floatValue = it.positionInRoot().y },
+            modifier = Modifier.fillMaxSize(),
             state = listState,
             verticalArrangement = Arrangement.spacedBy(12.dp),
             scrollbarGutter = 0.dp,
@@ -263,9 +236,6 @@ private fun HelpFaqScreen(
                     title = stringResource(Res.string.help_about_title),
                     description = stringResource(Res.string.m9_help_about_entry_desc),
                     onClick = onAboutClick,
-                    sceneKey = aboutFlight.key,
-                    sceneFallback = aboutFlight.fallback,
-                    sceneTitleMinTop = { listTop.floatValue + barHeight },
                 )
             }
             item {
@@ -273,9 +243,6 @@ private fun HelpFaqScreen(
                     title = stringResource(Res.string.guide_title),
                     description = stringResource(Res.string.guide_intro),
                     onClick = onTroubleshootingClick,
-                    sceneKey = troubleshootingFlight?.key,
-                    sceneFallback = troubleshootingFlight?.fallback ?: FallbackMotion.PushSlide,
-                    sceneTitleMinTop = { listTop.floatValue + barHeight },
                 )
             }
 

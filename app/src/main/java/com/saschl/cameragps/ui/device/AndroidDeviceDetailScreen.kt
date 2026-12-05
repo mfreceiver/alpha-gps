@@ -8,17 +8,13 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.content.pm.PackageManager
 import android.net.Uri
-import android.os.Build
 import android.provider.Settings
 import androidx.annotation.RequiresPermission
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -26,7 +22,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
@@ -40,14 +35,8 @@ import com.sasch.cameragps.sharednew.ui.components.glass.GlassScrollingScaffold
 import com.sasch.cameragps.sharednew.ui.components.glass.LocalGlassOverlayHost
 import com.sasch.cameragps.sharednew.ui.components.glass.LocalGlassNavigationTarget
 import com.sasch.cameragps.sharednew.ui.components.glass.isScrolledUnderTopBar
-import com.sasch.cameragps.sharednew.ui.components.motion.HostedPageEnter
-import com.sasch.cameragps.sharednew.ui.components.motion.SceneKey
-import com.sasch.cameragps.sharednew.ui.components.motion.ToolKind
-import com.sasch.cameragps.sharednew.ui.components.motion.capture
-import com.sasch.cameragps.sharednew.ui.device.toolTransition
-import com.sasch.cameragps.sharednew.ui.remote.interruptToolOpening
-import com.sasch.cameragps.sharednew.ui.components.motion.LocalSceneTransitionHost
-import com.sasch.cameragps.sharednew.ui.components.motion.rememberHostedPageSettled
+import com.sasch.cameragps.sharednew.ui.components.motion.NavigationSlideBox
+import com.sasch.cameragps.sharednew.ui.components.motion.NavigationSlideDirection
 import com.sasch.cameragps.sharednew.ui.device.DeviceBondSnapshot
 import com.sasch.cameragps.sharednew.ui.device.DeviceConnectionStatus
 import com.sasch.cameragps.sharednew.ui.device.DeviceDetailContent
@@ -60,13 +49,10 @@ import com.sasch.cameragps.sharednew.ui.device.rememberDeviceDialogRoute
 import com.sasch.cameragps.sharednew.ui.help.GuideTopic
 import com.sasch.cameragps.sharednew.ui.remote.RemoteControlChooserScreen
 import com.sasch.cameragps.sharednew.ui.remote.RemoteRoute
-import com.sasch.cameragps.sharednew.ui.remote.ToolHandoffPage
 import com.sasch.cameragps.sharednew.ui.remote.remoteRouteOf
-import com.sasch.cameragps.sharednew.ui.theme.MotionTokens
 import com.saschl.cameragps.service.AssociatedDeviceCompat
 import com.saschl.cameragps.ui.pairing.PairingBondState
 import com.saschl.cameragps.ui.pairing.readBondState
-import com.saschl.cameragps.utils.PreferencesManager
 
 /**
  * Device page host: title = camera name, back and Ⓘ as icon buttons on a transparent
@@ -100,15 +86,6 @@ fun AndroidDeviceDetailScreen(
     val endVisit = rememberDeviceVisit(device, viewModel)
     val context = LocalContext.current
     val activity = context.activity()
-    val sceneHost = LocalSceneTransitionHost.current
-    val cameraKey = "${device.address.uppercase()}/$associationId"
-    val photoHandoffKey = SceneKey.ToolShell(cameraKey, ToolKind.Photo)
-    val remoteHandoffKey = SceneKey.ToolShell(cameraKey, ToolKind.Remote)
-    var interruptedOpening by remember(cameraKey) { mutableStateOf(false) }
-    fun closeTool(key: SceneKey.ToolShell, close: () -> Unit) {
-        interruptedOpening = sceneHost.interruptToolOpening(key)
-        close()
-    }
     val closePage = {
         endVisit()
         viewModel.abandonPhotoTransfer()
@@ -118,81 +95,72 @@ fun AndroidDeviceDetailScreen(
     // to the Bluetooth name and then fly the custom name in a frame later.
     val listedName = remember(device.address, device.id) { initialName ?: device.name }
     val resolvedName = viewModel.uiState.collectAsState().value.deviceName.ifEmpty { listedName }
-    val settled = rememberHostedPageSettled()
     // Remote shooting needs the camera's Bluetooth link first: without it the Wi-Fi report would
     // be about the phone, not about why the camera cannot be reached.
     val session by remember(device.address, viewModel) { viewModel.observeSession(device.address) }
         .collectAsState(viewModel.sessions.value[device.address.uppercase()])
     val bluetoothReady = deviceConnectionStatus(session) == DeviceConnectionStatus.Connected
     val openRemoteEntry: () -> Unit = {
-        if (context.hasAutomaticWifiEntryPermissions()) sceneHost?.capture(toolTransition(remoteHandoffKey))
         viewModel.abandonPhotoTransfer()
         timber.log.Timber.i("Wi-Fi entry purpose=RemoteControl routeOpen=true")
         remoteRoute = RemoteRoute.Wifi.name
     }
     // Keep the footer's viewport across a tool visit so a return can find the same visible button.
     val scroll = rememberScrollState()
-    if (photoTransferOpen) {
-        ToolHandoffPage(settled, openingKey = photoHandoffKey) {
-            AndroidWifiRemoteScreen(device.address, photoEntryAttempted, onClose = {
-                closeTool(photoHandoffKey) { onPhotoTransferOpenChange(false) }
-            })
-        }
-        return
-    }
-    when (remoteRouteOf(remoteRoute)) {
-        RemoteRoute.None -> Unit
-        RemoteRoute.Chooser -> {
-            HostedPageEnter(
-                settled, Modifier.fillMaxSize(), shiftY = MotionTokens.PanelShift,
-            ) {
-                RemoteControlChooserScreen(
-                    bluetoothReady = bluetoothReady,
-                    onBle = { remoteRoute = RemoteRoute.Ble.name },
-                    onWifi = { remoteRoute = RemoteRoute.Wifi.name },
-                    onBack = { remoteRoute = RemoteRoute.None.name },
-                )
-            }
-            return
-        }
-        RemoteRoute.Ble -> {
-            HostedPageEnter(
-                settled, Modifier.fillMaxSize(), shiftY = MotionTokens.PanelShift,
-            ) {
-                AndroidBleShutterScreen(
-                    identifier = device.address,
-                    deviceName = device.name,
-                    isCustomName = resolvedName != device.name,
-                    onClose = { remoteRoute = RemoteRoute.None.name },
-                    onLeft = { gpsRecoveryBaseline = it },
-                    onOpenGuide = { onOpenTroubleshooting(it) },
-                    onSwitchToWifi = { remoteRoute = RemoteRoute.Wifi.name },
-                    displayName = resolvedName,
-                )
-            }
-            return
-        }
-        RemoteRoute.Wifi -> {
-            ToolHandoffPage(settled, openingKey = remoteHandoffKey) {
-                AndroidWifiRemoteControlScreen(
-                    identifier = device.address,
-                    onClose = { closeTool(remoteHandoffKey) { remoteRoute = RemoteRoute.None.name } },
-                    onFallbackToBle = { remoteRoute = RemoteRoute.Ble.name },
-                )
-            }
-            return
-        }
-    }
     val bond = rememberDeviceBondSnapshot(device.address, associationId, isCurrentAssociation)
     var dialogRoute by rememberDeviceDialogRoute(device.address to device.id)
     val overlayHost = LocalGlassOverlayHost.current
     val deviceRecord by rememberDeviceRecord(device.address)
     val bluetoothName = device.bluetoothName ?: device.name
+    val activeRoute = when {
+        photoTransferOpen -> DeviceToolRoute.PhotoTransfer
+        else -> when (remoteRouteOf(remoteRoute)) {
+            RemoteRoute.None -> DeviceToolRoute.Detail
+            RemoteRoute.Chooser -> DeviceToolRoute.RemoteChooser
+            RemoteRoute.Ble -> DeviceToolRoute.RemoteBle
+            RemoteRoute.Wifi -> DeviceToolRoute.RemoteWifi
+        }
+    }
 
-    val enterDevice = remember(cameraKey) { settled && !interruptedOpening }
-    SideEffect { interruptedOpening = false }
-    ToolHandoffPage(enterDevice, returnKeys = setOf(photoHandoffKey, remoteHandoffKey)) {
-        GlassScrollingScaffold(
+    NavigationSlideBox(
+        state = activeRoute,
+        directionOf = { from, to ->
+            when {
+                from == to -> NavigationSlideDirection.Instant
+                to.depth < from.depth -> NavigationSlideDirection.Pop
+                else -> NavigationSlideDirection.Push
+            }
+        },
+    ) { currentRoute ->
+        when (currentRoute) {
+            DeviceToolRoute.PhotoTransfer -> AndroidWifiRemoteScreen(
+                device.address,
+                photoEntryAttempted,
+                onClose = { onPhotoTransferOpenChange(false) },
+            )
+            DeviceToolRoute.RemoteChooser -> RemoteControlChooserScreen(
+                bluetoothReady = bluetoothReady,
+                onBle = { remoteRoute = RemoteRoute.Ble.name },
+                onWifi = { remoteRoute = RemoteRoute.Wifi.name },
+                onBack = { remoteRoute = RemoteRoute.None.name },
+            )
+            DeviceToolRoute.RemoteBle -> AndroidBleShutterScreen(
+                identifier = device.address,
+                deviceName = device.name,
+                isCustomName = resolvedName != device.name,
+                onClose = { remoteRoute = RemoteRoute.None.name },
+                onLeft = { gpsRecoveryBaseline = it },
+                onOpenGuide = { onOpenTroubleshooting(it) },
+                onSwitchToWifi = { remoteRoute = RemoteRoute.Wifi.name },
+                displayName = resolvedName,
+            )
+            DeviceToolRoute.RemoteWifi -> AndroidWifiRemoteControlScreen(
+                identifier = device.address,
+                onClose = { remoteRoute = RemoteRoute.None.name },
+                onFallbackToBle = { remoteRoute = RemoteRoute.Ble.name },
+            )
+            DeviceToolRoute.Detail -> {
+                GlassScrollingScaffold(
             contentIsBackdropSource = false,
             topBar = {
                 DeviceDetailTopBar(
@@ -218,10 +186,6 @@ fun AndroidDeviceDetailScreen(
 
             DeviceDetailContent(
                 onWifiRemote = { onPhotoTransferOpenChange(true) },
-                canCapturePhotoHandoff = {
-                    context.hasAutomaticWifiEntryPermissions() &&
-                        PreferencesManager.isWifiRemoteNoticeAcknowledged(context)
-                },
                 onRemoteControl = {
                     // Bluetooth first, exactly like photo transfer: no Wi-Fi report about the
                     // phone while the camera itself is not reachable over Bluetooth. The request
@@ -253,8 +217,8 @@ fun AndroidDeviceDetailScreen(
                 onConnectRequested = onConnectRequested?.let { request -> { request(device.address) } },
                 connectionAssociationId = device.id,
                 keepPhotoWaitOnDispose = { activity?.isChangingConfigurations == true },
-                photoHandoffKey = photoHandoffKey,
-                remoteHandoffKey = remoteHandoffKey,
+                photoHandoffKey = null,
+                remoteHandoffKey = null,
                 // Recovery for a link that fails on the phone's side: hand the user over to the
                 // screen that fixes it. Only that screen is opened; the connection stays theirs.
                 onOpenBluetoothSettings = {
@@ -270,7 +234,6 @@ fun AndroidDeviceDetailScreen(
                 },
             )
         }
-    }
 
     // Leaving the page for another root destination retires a waiting tool request at once: the
     // slide takes 280 ms and a link that comes up inside it must not open the tool behind us.
@@ -295,6 +258,17 @@ fun AndroidDeviceDetailScreen(
         onConnectRequested = onConnectRequested?.let { request -> { request(device.address) } },
         connectionAssociationId = device.id,
     )
+            }
+        }
+    }
+}
+
+private enum class DeviceToolRoute(val depth: Int) {
+    Detail(0),
+    PhotoTransfer(1),
+    RemoteChooser(1),
+    RemoteBle(2),
+    RemoteWifi(2),
 }
 
 /**
@@ -309,14 +283,6 @@ private fun Context.openPhoneSettings(intent: Intent): Boolean =
         timber.log.Timber.w(e, "Could not open the phone settings")
         false
     }
-
-/** Visual check only. WifiEntry owns requesting permissions and starting the visit. */
-private fun Context.hasAutomaticWifiEntryPermissions(): Boolean {
-    fun granted(permission: String) = ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
-    if (Build.VERSION.SDK_INT >= 37 && !granted("android.permission.ACCESS_LOCAL_NETWORK")) return false
-    return if (Build.VERSION.SDK_INT >= 33) granted(Manifest.permission.NEARBY_WIFI_DEVICES)
-    else granted(Manifest.permission.ACCESS_FINE_LOCATION) && granted(Manifest.permission.ACCESS_COARSE_LOCATION)
-}
 
 
 /** Read on visible lifecycle events and Bluetooth broadcasts. Connect still rechecks the bond itself. */

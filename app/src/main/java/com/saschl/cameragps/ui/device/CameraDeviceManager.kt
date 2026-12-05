@@ -13,10 +13,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -50,15 +48,9 @@ import com.sasch.cameragps.sharednew.database.devices.CameraDevice
 import com.sasch.cameragps.sharednew.ui.components.glass.glassContentSource
 import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleDialog
 import com.sasch.cameragps.sharednew.ui.components.glass.DialogAction
-import com.sasch.cameragps.sharednew.ui.components.motion.LocalSceneTransitionHost
+import com.sasch.cameragps.sharednew.ui.components.motion.NavigationSlideBox
+import com.sasch.cameragps.sharednew.ui.components.motion.NavigationSlideDirection
 import com.sasch.cameragps.sharednew.ui.components.motion.hostedContentReplacement
-import com.sasch.cameragps.sharednew.ui.components.motion.SceneKey
-import com.sasch.cameragps.sharednew.ui.components.motion.StateTransitionBox
-import com.sasch.cameragps.sharednew.ui.components.motion.capture
-import com.sasch.cameragps.sharednew.ui.device.deviceTitleOpenCapture
-import com.sasch.cameragps.sharednew.ui.device.deviceTransition
-import com.sasch.cameragps.sharednew.ui.device.deviceRemovedTransition
-import com.sasch.cameragps.sharednew.ui.device.LocalDeviceDetailTitleSceneKey
 import com.sasch.cameragps.sharednew.ui.device.autoOpenDeviceAddress
 import com.sasch.cameragps.sharednew.ui.theme.AlphaTheme
 import com.sasch.cameragps.sharednew.ui.theme.AlphaType
@@ -72,9 +64,7 @@ import com.saschl.cameragps.service.coordinator.DeviceRemovalCoordinator
 import com.saschl.cameragps.service.getAssociatedDevices
 import com.saschl.cameragps.service.getCompanionAssociations
 import com.saschl.cameragps.service.keepPrevious
-import com.saschl.cameragps.ui.DeviceListTitleScenes
 import com.saschl.cameragps.ui.EnhancedLocationPermissionBox
-import com.saschl.cameragps.ui.LocalDeviceListTitleScenes
 import com.saschl.cameragps.ui.pairing.PendingPairingRequest
 import com.saschl.cameragps.ui.pairing.PendingPairingRequestSaver
 import com.saschl.cameragps.ui.pairing.PairingAssociation
@@ -150,14 +140,11 @@ fun CameraDeviceManager(
         )
     }
 
-    val titleHost = LocalSceneTransitionHost.current
     val listState = rememberLazyListState()
-    fun titleKey(camera: AssociatedDeviceCompat): SceneKey.DeviceTitle {
+    fun deviceRouteKey(camera: AssociatedDeviceCompat): String {
         val association = associationIdentity.of(camera.address.uppercase(), camera.id)
-        return SceneKey.DeviceTitle("${association.address}/${association.associationId}")
+        return "${association.address}/${association.associationId}"
     }
-    var openedTitle by remember { mutableStateOf<OpenedDeviceTitle?>(null) }
-    var reopening by remember { mutableStateOf<SceneKey.DeviceTitle?>(null) }
     var selectedDeviceAddress by rememberSaveable {
         mutableStateOf<String?>(null)
     }
@@ -481,123 +468,99 @@ fun CameraDeviceManager(
                         }
                         refreshAssociations()
                     }
-                    if (selectedDevice != null && associationIdentity.matches(
-                            associationIdentity.of(selectedDevice), associationIdentity.of(foundDevice),
-                        )
-                    ) {
-                        titleHost?.capture(deviceRemovedTransition(titleKey(foundDevice)))
-                    }
                     selectedDeviceAddress = null
                     // Removing one of several cameras must not auto-open the one left over.
                     autoOpenDismissed = true
                 }
         }
 
-        StateTransitionBox(
-            state = selectedDevice?.let(::titleKey),
-            specOf = { from, to -> deviceTransition(from, to, reopening) },
+        val currentRoute = selectedDevice?.let { SelectedDeviceRoute(deviceRouteKey(it), it) }
+        NavigationSlideBox(
+            state = currentRoute,
+            directionOf = { from, to ->
+                when {
+                    from == to -> NavigationSlideDirection.Instant
+                    to != null -> NavigationSlideDirection.Push
+                    else -> NavigationSlideDirection.Pop
+                }
+            },
         ) { route ->
             if (route == null) {
-                val scenes = DeviceListTitleScenes(
-                    keyOf = ::titleKey,
-                    onTitleOpened = { camera, name ->
-                        if (!SCREENSHOT_MODE && selectedDeviceAddress == null && photoTransferAddress == null) {
-                            val key = titleKey(camera)
-                            openedTitle = OpenedDeviceTitle(key, name)
-                            val returningKey = titleHost?.active?.value?.takeIf { it.returning }?.key
-                                ?: titleHost?.pending?.value?.takeIf { it.returning }?.key
-                            reopening = key.takeIf { it == returningKey }
-                            if (returningKey is SceneKey.DeviceTitle) titleHost?.cancel(returningKey)
-                            deviceTitleOpenCapture(key, reopening)?.let { titleHost?.capture(it) }
-                        }
-                    },
-                )
                 EnhancedLocationPermissionBox(
                     modifier = Modifier.glassContentSource(enabled = photoTransferAddress == null),
                 ) {
-                    CompositionLocalProvider(LocalDeviceListTitleScenes provides scenes) {
-                        DevicesScreen(
-                            listState = listState,
-                            deviceManager = deviceManager,
-                            isBluetoothEnabled = isBluetoothEnabled,
-                            isLocationEnabled = isLocationEnabled,
-                            associatedDevices = associatedDevices,
-                            onPairingRequested = { camera ->
-                                if (!SCREENSHOT_MODE) {
-                                    pickedCamera = camera
-                                    pairingRequests.request(
-                                        associationIdentity.of(camera),
-                                        PairingRequestSource.NewAssociation,
-                                    )
+                    DevicesScreen(
+                        listState = listState,
+                        deviceManager = deviceManager,
+                        isBluetoothEnabled = isBluetoothEnabled,
+                        isLocationEnabled = isLocationEnabled,
+                        associatedDevices = associatedDevices,
+                        onPairingRequested = { camera ->
+                            if (!SCREENSHOT_MODE) {
+                                pickedCamera = camera
+                                pairingRequests.request(
+                                    associationIdentity.of(camera),
+                                    PairingRequestSource.NewAssociation,
+                                )
+                            }
+                        },
+                        onConnect = { device ->
+                            if (!SCREENSHOT_MODE) {
+                                if (photoTransferAddress != null &&
+                                    !photoTransferAddress.equals(device.address, ignoreCase = true)
+                                ) {
+                                    Timber.i("Wi-Fi entry route closed: another camera selected")
+                                    onPhotoTransferRoute(null)
                                 }
-                            },
-                            onConnect = { device ->
-                                if (!SCREENSHOT_MODE) {
-                                    if (photoTransferAddress != null &&
-                                        !photoTransferAddress.equals(device.address, ignoreCase = true)
-                                    ) {
-                                        Timber.i("Wi-Fi entry route closed: another camera selected")
-                                        onPhotoTransferRoute(null)
-                                    }
-                                    selectedDeviceAddress = device.address
-                                }
-                            },
-                            onDisassociate = disassociateDevice,
-                            onSettingsClick = onSettingsClick,
-                            onTroubleshootingClick = onTroubleshootingClick,
-                            // Not readable (permission missing): the list must not pass for empty.
-                            associationsUnreadable = associationsUnreadable,
-                            infoAddress = infoCameraAddress,
-                            onInfoAddressChange = { infoCameraAddress = it },
-                            // The ⓘ dialog's Connect goes through its own gate, like the page's.
-                            onConnectRequested = infoConnectGate?.let { gate ->
-                                { address -> gate.connectRequested(address) }
-                            },
-                        )
-                    }
+                                selectedDeviceAddress = device.address
+                            }
+                        },
+                        onDisassociate = disassociateDevice,
+                        onSettingsClick = onSettingsClick,
+                        onTroubleshootingClick = onTroubleshootingClick,
+                        // Not readable (permission missing): the list must not pass for empty.
+                        associationsUnreadable = associationsUnreadable,
+                        infoAddress = infoCameraAddress,
+                        onInfoAddressChange = { infoCameraAddress = it },
+                        // The ⓘ dialog's Connect goes through its own gate, like the page's.
+                        onConnectRequested = infoConnectGate?.let { gate ->
+                            { address -> gate.connectRequested(address) }
+                        },
+                    )
                 }
             } else {
-                val page = checkNotNull(selectedDevice)
-                val opened = openedTitle?.takeIf { it.key == route }
-                SideEffect { reopening = null }
+                val page = associatedDevices.firstOrNull { deviceRouteKey(it) == route.key } ?: route.device
                 EnhancedLocationPermissionBox {
-                    CompositionLocalProvider(LocalDeviceDetailTitleSceneKey provides { title ->
-                        (opened?.key ?: route).takeUnless { title.equals(page.address, ignoreCase = true) }
-                    }) {
-                        // The association id is the one the list's entry was read with. The companion
-                        // manager is not asked again for it on every recomposition: that read belongs
-                        // to the refreshes of the list, and it is the list that says whether the camera
-                        // is still associated at all.
-                        AndroidDeviceDetailScreen(
-                            device = page,
-                            photoEntryAttempted = photoEntryAttempted,
-                            photoTransferOpen = page.address.equals(photoTransferAddress, ignoreCase = true),
-                            onPhotoTransferOpenChange = { open ->
-                                Timber.i("Wi-Fi entry purpose=Browse routeOpen=$open")
-                                onPhotoTransferRoute(page.address.takeIf { open })
-                            },
-                            deviceManager = deviceManager,
-                            associationId = page.id,
-                            isCurrentAssociation = { associationIdentity.isStill(associationIdentity.of(page)) },
-                            onDisassociate = disassociateDevice,
-                            onOpenTroubleshooting = onTroubleshootingClick,
-                            onClose = close@{
-                                if (selectedDeviceAddress == null && autoOpenDismissed) return@close
-                                titleHost?.capture(deviceTransition(route, null))
-                                openedTitle = null
-                                selectedDeviceAddress = null
-                                autoOpenDismissed = true
-                                // Leaving the page ends a pairing its Connect button asked for.
-                                pairingRequests.pageLeft(page.address)
-                            },
-                            // The page's Connect button goes through its gate: a camera whose
-                            // pairing was lost is paired again before it is connected.
-                            onConnectRequested = connectGate?.let { gate ->
-                                { address -> gate.connectRequested(address) }
-                            },
-                            initialName = opened?.name,
-                        )
-                    }
+                    // The association id is the one the list's entry was read with. The companion
+                    // manager is not asked again for it on every recomposition: that read belongs
+                    // to the refreshes of the list, and it is the list that says whether the camera
+                    // is still associated at all.
+                    AndroidDeviceDetailScreen(
+                        device = page,
+                        photoEntryAttempted = photoEntryAttempted,
+                        photoTransferOpen = page.address.equals(photoTransferAddress, ignoreCase = true),
+                        onPhotoTransferOpenChange = { open ->
+                            Timber.i("Wi-Fi entry purpose=Browse routeOpen=$open")
+                            onPhotoTransferRoute(page.address.takeIf { open })
+                        },
+                        deviceManager = deviceManager,
+                        associationId = page.id,
+                        isCurrentAssociation = { associationIdentity.isStill(associationIdentity.of(page)) },
+                        onDisassociate = disassociateDevice,
+                        onOpenTroubleshooting = onTroubleshootingClick,
+                        onClose = close@{
+                            if (selectedDeviceAddress == null && autoOpenDismissed) return@close
+                            selectedDeviceAddress = null
+                            autoOpenDismissed = true
+                            // Leaving the page ends a pairing its Connect button asked for.
+                            pairingRequests.pageLeft(page.address)
+                        },
+                        // The page's Connect button goes through its gate: a camera whose
+                        // pairing was lost is paired again before it is connected.
+                        onConnectRequested = connectGate?.let { gate ->
+                            { address -> gate.connectRequested(address) }
+                        },
+                    )
                 }
             }
         }
@@ -700,7 +663,12 @@ fun CameraDeviceManager(
     }
 }
 
-private data class OpenedDeviceTitle(val key: SceneKey.DeviceTitle, val name: String)
+/** Route key for [NavigationSlideBox]; equality uses [key] so list refreshes do not re-trigger slides. */
+private class SelectedDeviceRoute(val key: String, val device: AssociatedDeviceCompat) {
+    override fun equals(other: Any?): Boolean = other is SelectedDeviceRoute && other.key == key
+    override fun hashCode(): Int = key.hashCode()
+    override fun toString(): String = key
+}
 
 /** Whether [this] is the camera with [address]; false for no camera. */
 private fun AssociatedDeviceCompat?.addressMatches(address: String): Boolean =

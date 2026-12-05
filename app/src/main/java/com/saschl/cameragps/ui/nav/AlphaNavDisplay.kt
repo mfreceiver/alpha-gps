@@ -3,18 +3,12 @@ package com.saschl.cameragps.ui.nav
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -29,25 +23,21 @@ import androidx.navigation3.scene.rememberSceneState
 import androidx.navigation3.ui.LocalNavAnimatedContentScope
 import androidx.navigation3.ui.NavDisplay
 import androidx.navigationevent.NavigationEventInfo
-import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
 import androidx.navigationevent.compose.NavigationBackHandler
-import androidx.navigationevent.compose.rememberNavigationEventDispatcherOwner
 import androidx.navigationevent.compose.rememberNavigationEventState
 import com.diamondedge.logging.logging
 import com.sasch.cameragps.sharednew.ui.components.glass.LocalGlassNavigationInProgress
-import com.sasch.cameragps.sharednew.ui.components.glass.LocalGlassNavigationTarget
-import com.sasch.cameragps.sharednew.ui.components.glass.navigationInputGate
-import com.sasch.cameragps.sharednew.ui.components.motion.BackdropClock
 import com.sasch.cameragps.sharednew.ui.components.motion.FallbackMotion
 import com.sasch.cameragps.sharednew.ui.components.motion.LocalBackdropClock
 import com.sasch.cameragps.sharednew.ui.components.motion.LocalMotionPolicy
 import com.sasch.cameragps.sharednew.ui.components.motion.LocalSceneTransitionHost
+import com.sasch.cameragps.sharednew.ui.components.motion.NavigationBackdrop
+import com.sasch.cameragps.sharednew.ui.components.motion.NavigationSlideDirection
+import com.sasch.cameragps.sharednew.ui.components.motion.NavigationSlideEntry
 import com.sasch.cameragps.sharednew.ui.components.motion.SceneKind
 import com.sasch.cameragps.sharednew.ui.components.motion.SceneTransitionHost
 import com.sasch.cameragps.sharednew.ui.components.motion.TransitionRecipe
 import com.sasch.cameragps.sharednew.ui.components.motion.TransitionSpec
-import com.sasch.cameragps.sharednew.ui.components.motion.animateNavigationSlideCoverage
-import com.sasch.cameragps.sharednew.ui.components.motion.clipNavigationUnderlay
 import com.sasch.cameragps.sharednew.ui.components.motion.navigationSlide
 import com.sasch.cameragps.sharednew.ui.components.motion.sceneFallbackMotion
 
@@ -176,11 +166,16 @@ internal fun <T : NavKey> AlphaNavDisplay(
             val latestEntry by rememberUpdatedState(entry)
             remember(entry.contentKey, entry.metadata, phase) {
                 NavEntry<T>(navEntry = entry) {
-                    NavigationEntry(
+                    NavigationSlideEntry(
+                        transition = LocalNavAnimatedContentScope.current.transition,
                         active = destination == target,
                         animate = motionEnabled,
                         phase = phase,
-                        motion = entryMotion,
+                        direction = when (entryMotion) {
+                            NavigationMotion.Push -> NavigationSlideDirection.Push
+                            NavigationMotion.Pop -> NavigationSlideDirection.Pop
+                            NavigationMotion.Instant -> NavigationSlideDirection.Instant
+                        },
                         end = entryEnd,
                     ) {
                         latestEntry.Content()
@@ -245,67 +240,6 @@ internal fun RootNavigationBackHandler(backStack: List<NavKey>, onBack: () -> Un
     )
 }
 
-/**
- * One composed stack entry, as [AlphaNavDisplay] installs it.
- *
- * An outgoing entry stays in composition until its transition has finished or snapped
- * (`active || animate` below). Disposal therefore reports "no longer part of a transition", not
- * that a navigation was committed: the commit is the back-stack change itself, and it can be
- * followed, interrupted or reversed while the old page is still composed. Pages must not use
- * `onDispose` (or `DisposableEffect` cleanup) as the signal to persist or to finalise a choice.
- */
-@Composable
-private fun NavigationEntry(
-    active: Boolean,
-    animate: Boolean,
-    phase: NavigationBackdrop,
-    motion: NavigationMotion,
-    end: Int,
-    content: @Composable () -> Unit,
-) {
-    val transition = LocalNavAnimatedContentScope.current.transition
-    val moving = animate && (!active || transition.currentState != transition.targetState || transition.isRunning)
-    if (moving) {
-        DisposableEffect(phase) {
-            val lock = phase.acquire()
-            onDispose { lock.close() }
-        }
-    }
-
-    val isTarget = LocalGlassNavigationTarget.current && active
-    val inProgress = LocalGlassNavigationInProgress.current || moving || phase.active
-    val owner = rememberNavigationEventDispatcherOwner()
-    SideEffect { owner.navigationEventDispatcher.isEnabled = isTarget }
-    CompositionLocalProvider(
-        LocalNavigationEventDispatcherOwner provides owner,
-        LocalGlassNavigationTarget provides isTarget,
-        LocalGlassNavigationInProgress provides inProgress,
-    ) {
-        // The page itself is gated, not only a GlassBackground it may or may not have.
-        val underlay = when (motion) {
-            NavigationMotion.Push -> !active
-            NavigationMotion.Pop -> active
-            NavigationMotion.Instant -> false
-        }
-        val clip = if (underlay) {
-            val coverage = transition.animateNavigationSlideCoverage(returning = motion == NavigationMotion.Pop)
-            Modifier.clipNavigationUnderlay(coverage, end)
-        } else {
-            Modifier
-        }
-        Box(Modifier.fillMaxSize().navigationInputGate(isTarget).then(clip)) {
-            if (active || animate) content()
-        }
-        // This guard is scoped to the retired entry. Shared dispatch skips the entire entry,
-        // so an outgoing guard cannot outrank the target page or its modal overlays.
-        NavigationBackHandler(
-            state = rememberNavigationEventState(NavigationEventInfo.None),
-            isBackEnabled = !isTarget,
-            onBackCompleted = {},
-        )
-    }
-}
-
 private data class NavigationDecision(
     val motion: NavigationMotion,
     val generation: Int,
@@ -317,21 +251,4 @@ private data class NavigationDecision(
 private class NavigationHistory<T>(var stack: List<T>) {
     var generation = 0
     var flight: TransitionRecipe.Flight? = null
-}
-
-/** Multiple entries can share a transition, so the stack takes one phase lock for their lifetime. */
-private class NavigationBackdrop(private val clock: BackdropClock?) {
-    private var users by mutableIntStateOf(0)
-    private var lock: AutoCloseable? = null
-    val active: Boolean get() = users > 0
-
-    fun acquire(): AutoCloseable {
-        if (users++ == 0) lock = clock?.lockPhase()
-        return AutoCloseable {
-            if (--users == 0) {
-                lock?.close()
-                lock = null
-            }
-        }
-    }
 }
