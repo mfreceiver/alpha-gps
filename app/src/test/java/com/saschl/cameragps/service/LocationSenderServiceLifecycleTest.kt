@@ -10,11 +10,13 @@ import android.app.Service
 import android.content.Intent
 import android.location.Location
 import android.location.LocationManager
+import android.os.Looper
 import android.os.SystemClock
 import androidx.core.content.getSystemService
 import com.saschl.cameragps.AppServices
 import com.saschl.cameragps.CameraGpsApplication
 import com.saschl.cameragps.debug.DebugHooks
+import com.saschl.cameragps.debug.GeneratedPhotoLibrary
 import com.saschl.cameragps.debug.PhotoLibrarySize
 import com.saschl.cameragps.debug.RuntimeOverrides
 import com.saschl.cameragps.debug.VirtualFix
@@ -22,6 +24,7 @@ import com.saschl.cameragps.service.coordinator.DeviceConnectionSource
 import com.sasch.cameragps.sharednew.bluetooth.BleFailureReason
 import com.sasch.cameragps.sharednew.bluetooth.BleSessionPhase
 import com.sasch.cameragps.sharednew.remote.wifi.WifiEntryResult
+import com.sasch.cameragps.sharednew.remote.wifi.WifiImageTransferStatus
 import com.sasch.cameragps.sharednew.remote.wifi.WifiRemotePhase
 import com.sasch.cameragps.sharednew.remote.wifi.WifiRemoteState
 import com.sasch.cameragps.sharednew.remote.wifi.WifiRemoteVisit
@@ -66,22 +69,27 @@ private val LOCATION_PROVIDERS = listOf(
  *
  * The camera is the debug build's virtual camera, reached through the transport seam the debug
  * package installs, so a connect command really ends in a transmitting session; the Wi-Fi browse
- * session is the real controller over that camera's photo library.
+ * session is the real controller over that camera's photo library, and for a download the camera
+ * is given [SuspendableDownloadLibrary] in place of its generated one.
  *
  * What is asserted is what the user and the system see: the stickiness returned to the system,
  * the foreground notification and its channel, whether the service stopped itself, whether the
- * Bluetooth and location session and the Wi-Fi session are still there, and what the service
- * writes into the run log.
+ * Bluetooth and location session and the Wi-Fi session are still there, what the camera sees of a
+ * download, and what the service writes into the run log.
  *
  * Robolectric's own service shadow takes every `startForeground()`; [LocationForegroundServiceTypeShadow]
  * adds the rule the platform has applied since Android 14, so that the missing-permission path is
  * the one a device takes.
+ *
+ * The virtual cameras and the photo library overrides outlive a test (they belong to the debug
+ * package's singleton), so each test takes its cameras back out when it ends.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = CameraGpsApplication::class, shadows = [LocationForegroundServiceTypeShadow::class])
 class LocationSenderServiceLifecycleTest {
     private lateinit var rig: HostAppRig
     private lateinit var services: AppServices
+    private val cameras = ArrayList<String>()
 
     @Before
     fun setUp() {
@@ -99,6 +107,13 @@ class LocationSenderServiceLifecycleTest {
     @After
     fun tearDown() {
         rig.close()
+        // The virtual cameras and the libraries installed for them belong to the debug package's
+        // singleton, not to this test's app: they are taken back out here.
+        val overrides = DebugHooks.overrides as RuntimeOverrides
+        cameras.forEach { overrides.setPhotoLibrary(it, null) }
+        cameras.forEach { overrides.controller.remove(it) }
+        cameras.clear()
+        shadowOf(Looper.getMainLooper()).idle()
     }
 
     @Test
@@ -180,6 +195,73 @@ class LocationSenderServiceLifecycleTest {
         assertFalse(shadow.isStoppedBySelf)
         assertFalse(shadow.isForegroundStopped)
         assertEquals(TRANSMISSION_NOTIFICATION_ID, shadow.lastForegroundNotificationId)
+        assertTrue(LocationSenderService.isRunning)
+    }
+
+    @Test
+    fun `swiping the app away while an accepted download is running cancels the download and releases the camera`() {
+        val (camera, library) = cameraWithSuspendableDownload()
+        val service = startConnectedService(camera)
+        val wifi = services.wifiRemote
+        deliverFix(latitude = 52.52, longitude = 13.40)
+        assertTrue("the camera never received the phone's location", cameraReceived(camera, latitude = 52.52, longitude = 13.40))
+        // The user is on the camera's photo page and takes one of them.
+        wifi.onAppVisibilityChanged(true)
+        var entry: WifiEntryResult? = null
+        services.scope.launch { entry = wifi.switchPurpose(WifiRemoteVisit(camera, WifiSessionPurpose.Browse)) }
+        assertTrue(rig.await { entry != null })
+        assertEquals(WifiEntryResult.Started, entry)
+        assertTrue(rig.await { wifi.owner.value == camera && wifiState(camera)?.phase == WifiRemotePhase.Ready })
+        wifi.browseDates(camera)
+        assertTrue(rig.await { !wifiState(camera)?.photoBrowser?.dates.isNullOrEmpty() })
+        val date = requireNotNull(wifiState(camera)).photoBrowser.dates.first()
+        wifi.browseDate(camera, date.key)
+        assertTrue(rig.await { !wifiState(camera)?.photoBrowser?.photos.isNullOrEmpty() })
+        val photo = requireNotNull(wifiState(camera)).photoBrowser.photos.first()
+        assertTrue("the camera's photo cannot be taken", photo.downloadable)
+        wifi.downloadPhoto(camera, photo.handle)
+        assertTrue(
+            "the download never started",
+            rig.await { library.progressReports.isNotEmpty() && wifiState(camera)?.imageTransfer?.status == WifiImageTransferStatus.Downloading },
+        )
+        val transfer = requireNotNull(wifiState(camera)).imageTransfer
+        assertEquals(photo.filename, transfer.filename)
+        assertTrue("no byte of the photo arrived", transfer.bytesReceived > 0)
+        assertEquals(1, transfer.totalFiles)
+
+        // The user leaves the app: the download they took is kept going in the background.
+        wifi.onAppVisibilityChanged(false)
+        val reportsWhenLeft = library.progressReports.size
+        rig.settle()
+        assertEquals("the Wi-Fi session was closed although a download is running", camera, wifi.owner.value)
+        assertEquals(WifiImageTransferStatus.Downloading, wifiState(camera)?.imageTransfer?.status)
+        assertTrue("the accepted download did not go on in the background", library.progressReports.size > reportsWhenLeft)
+        assertEquals(0, library.cutOff.get())
+        assertEquals(0, library.networkRequestCloses.get())
+
+        service.onTaskRemoved(null)
+
+        // The Wi-Fi side is over: the session is gone, the camera was cut off and its network
+        // request released, each exactly once, and nothing more arrives at the camera afterwards.
+        assertTrue("the Wi-Fi session outlived the task", rig.await { wifi.owner.value == null })
+        val reportsWhenReleased = library.progressReports.size
+        rig.settle()
+        assertEquals("the camera went on serving the download after the task was removed", reportsWhenReleased, library.progressReports.size)
+        assertEquals("the download was not cut off exactly once", 1, library.cutOff.get())
+        assertEquals("the download ran to its end although the task was removed", 0, library.finished.get())
+        assertEquals("the camera's network request was not released exactly once", 1, library.networkRequestCloses.get())
+        assertEquals(WifiRemotePhase.Idle, wifiState(camera)?.phase)
+        assertFalse(wifiState(camera)?.photoBrowser?.open == true)
+        // Bluetooth, location and the foreground session are untouched.
+        assertEquals(BleSessionPhase.Transmitting, session(camera)?.phase)
+        assertTrue(services.transport.isConnected(camera))
+        deliverFix(latitude = 52.53, longitude = 13.41)
+        assertTrue("the camera stopped receiving the phone's location", cameraReceived(camera, latitude = 52.53, longitude = 13.41))
+        val shadow = shadowOf(service)
+        assertFalse(shadow.isStoppedBySelf)
+        assertFalse(shadow.isForegroundStopped)
+        assertEquals(TRANSMISSION_NOTIFICATION_ID, shadow.lastForegroundNotificationId)
+        assertTrue(rig.postedNotifications().isNotEmpty())
         assertTrue(LocationSenderService.isRunning)
     }
 
@@ -304,7 +386,23 @@ class LocationSenderServiceLifecycleTest {
             latency = latencyMs,
             photos = if (photoLibrary) PhotoLibrarySize.Small else PhotoLibrarySize.Off,
         )
+        cameras += camera.mac
         return camera.mac
+    }
+
+    /**
+     * A virtual camera with three days of photos, every one of them downloadable through a download
+     * that streams until the phone cuts it off ([SuspendableDownloadLibrary]).
+     */
+    private fun cameraWithSuspendableDownload(): Pair<String, SuspendableDownloadLibrary> {
+        val overrides = DebugHooks.overrides as RuntimeOverrides
+        val camera = overrides.controller.add("Download camera")
+        overrides.controller.set(camera.mac, photos = PhotoLibrarySize.Small)
+        val generated = GeneratedPhotoLibrary(checkNotNull(overrides.controller.find(camera.mac)))
+        val library = SuspendableDownloadLibrary(generated.cameraName, generated.photos)
+        overrides.setPhotoLibrary(camera.mac, library)
+        cameras += camera.mac
+        return camera.mac to library
     }
 
     /** A fix from the phone's location hardware, handed to the app the way the system hands it over. */
