@@ -18,6 +18,11 @@ import com.sasch.cameragps.sharednew.bluetooth.transport.BleTransportEvent
 import com.sasch.cameragps.sharednew.database.devices.CameraDevice
 import com.sasch.cameragps.sharednew.database.devices.CameraDeviceDAO
 import com.sasch.cameragps.sharednew.notification.TransmissionNotificationCoordinator
+import com.sasch.cameragps.sharednew.ui.device.DevicePageState
+import com.sasch.cameragps.sharednew.ui.device.DeviceRecoveryAction
+import com.sasch.cameragps.sharednew.ui.device.PendingConnection
+import com.sasch.cameragps.sharednew.ui.device.devicePagePresentation
+import com.sasch.cameragps.sharednew.ui.help.GuideTopic
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
@@ -709,6 +714,59 @@ class CameraLocationLinkingTest {
         f.notify("A", Sony.CHARACTERISTIC_LOCATION_ENABLED_IN_CAMERA, byteArrayOf(3, 1, 2, 0))
         runCurrent()
         assertTrue(f.orchestrator.sessions.value.isEmpty())
+    }
+
+    @Test
+    fun linkDroppedForInsufficientAuthenticationIsReportedAsAnAuthenticationFailure() = runTest {
+        // ATT "insufficient authentication" (0x05) and "insufficient encryption" (0x0f): the camera
+        // ends a ready link when the stored pairing no longer satisfies its encryption.
+        for (status in listOf(5, 15)) {
+            val f = Fixture(backgroundScope)
+            f.connect("A")
+            runCurrent()
+            assertTrue(f.session("A").isLocationReady)
+            assertNull(f.orchestrator.liveStatus.statusOf("A")?.lastFailure)
+
+            f.transport.connected.remove("A")
+            f.transport.emit(BleTransportEvent.Disconnected("A", status))
+            runCurrent()
+
+            assertTrue(f.orchestrator.sessions.value.isEmpty())
+            val live = f.orchestrator.liveStatus.statusOf("A")
+            assertEquals(
+                BleFailure(BleFailureReason.AuthenticationFailed, BleFailureStage.Handshake, status),
+                live?.lastFailure,
+                "GATT status $status",
+            )
+            // The device page reads that failure: a link failure with the pairing-repair guide,
+            // not an unclassified error offering only a retry.
+            val page = devicePagePresentation(null, PendingConnection.None, live, null, 0L)
+            assertEquals(DevicePageState.LinkFailure, page.state, "GATT status $status")
+            assertEquals(BleFailureReason.AuthenticationFailed, page.linkFailure, "GATT status $status")
+            assertEquals(DeviceRecoveryAction.Troubleshoot(GuideTopic.Repair), page.recovery, "GATT status $status")
+            f.orchestrator.shutdownAll()
+        }
+    }
+
+    @Test
+    fun linkClosedWithStatusZeroIsNotReportedAsAFailure() = runTest {
+        val f = Fixture(backgroundScope)
+        f.connect("A")
+        runCurrent()
+        assertTrue(f.session("A").isLocationReady)
+
+        f.transport.connected.remove("A")
+        f.transport.emit(BleTransportEvent.Disconnected("A", 0))
+        runCurrent()
+
+        assertTrue(f.orchestrator.sessions.value.isEmpty())
+        val live = f.orchestrator.liveStatus.statusOf("A")
+        assertNull(live?.lastFailure)
+        val page = devicePagePresentation(null, PendingConnection.None, live, null, 0L)
+        assertNull(page.linkFailure)
+        assertEquals(DevicePageState.Disconnected, page.state)
+        assertEquals(DeviceRecoveryAction.Connect, page.recovery)
+        f.orchestrator.shutdownAll()
     }
 
     @Test
