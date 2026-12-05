@@ -83,6 +83,43 @@ class ExifMetadataParserTest {
     }
 
     @Test
+    fun handBuiltFrameHeadersKeepWidthAndHeightApart() {
+        // Two JPEG heads written out byte by byte, with no part of the ExifTestData builder: a
+        // landscape and a portrait frame, neither of them square.
+        val landscape = ExifMetadataParser.parse(
+            byteArrayOf(
+                // SOI
+                0xff.toByte(), 0xd8.toByte(),
+                // APP0 "JFIF", 16 bytes long: version 1.01, no unit, 1x1 density, no thumbnail
+                0xff.toByte(), 0xe0.toByte(), 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01,
+                0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00,
+                // SOF0, 11 bytes long: precision 8; height 0x1180 = 4480; width 0x1A40 = 6720;
+                // one component sampling 1x1
+                0xff.toByte(), 0xc0.toByte(), 0x00, 0x0b, 0x08, 0x11, 0x80.toByte(), 0x1a, 0x40, 0x01, 0x01, 0x11, 0x00,
+                // SOS with nothing after it: the scan would follow, the head ends here
+                0xff.toByte(), 0xda.toByte(), 0x00, 0x02,
+            )
+        )!!
+        assertEquals(6720, landscape.pixelWidth, "landscape frame: width is the pair after the height")
+        assertEquals(4480, landscape.pixelHeight, "landscape frame: height is the pair right after the precision")
+        assertNull(landscape.cameraModel, "landscape frame: no EXIF, only the frame header")
+
+        val portrait = ExifMetadataParser.parse(
+            byteArrayOf(
+                // SOI
+                0xff.toByte(), 0xd8.toByte(),
+                // SOF2 (progressive), 11 bytes long: precision 8; height 0x0708 = 1800;
+                // width 0x04B0 = 1200; one component sampling 1x1
+                0xff.toByte(), 0xc2.toByte(), 0x00, 0x0b, 0x08, 0x07, 0x08, 0x04, 0xb0.toByte(), 0x01, 0x01, 0x11, 0x00,
+                // SOS with nothing after it
+                0xff.toByte(), 0xda.toByte(), 0x00, 0x02,
+            )
+        )!!
+        assertEquals(1200, portrait.pixelWidth, "portrait frame: width is the pair after the height")
+        assertEquals(1800, portrait.pixelHeight, "portrait frame: height is the pair right after the precision")
+    }
+
+    @Test
     fun nonJpegDataIsNotMetadata() {
         assertNull(ExifMetadataParser.parse(byteArrayOf()))
         assertNull(ExifMetadataParser.parse(byteArrayOf(1, 2, 3, 4, 5)))
