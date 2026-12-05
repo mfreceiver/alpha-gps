@@ -1,3 +1,5 @@
+import java.util.concurrent.TimeUnit
+import org.gradle.api.GradleException
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
@@ -130,6 +132,76 @@ androidComponents {
             "lib/x86_64/**",
         )
     }
+}
+
+// The device tests need the background location grant to be absent when the runner starts. An
+// install over an earlier build keeps the grants that build was given, and the test process
+// cannot take the grant away from itself: the system ends the app's processes after a revoke.
+// So the grant is taken back here, before the install, while the app on the device is still the
+// old one. A device without the app, or without the grant, is left as it is.
+val revokeBackgroundLocationBeforeDeviceTests =
+    tasks.register("revokeBackgroundLocationBeforeDeviceTests") {
+        group = "verification"
+        description =
+            "Takes the background location grant away from the installed app before the device tests run."
+        val sdkDirectory = androidComponents.sdkComponents.sdkDirectory
+        val applicationId = android.defaultConfig.applicationId
+        outputs.upToDateWhen { false }
+
+        doLast {
+            val appId =
+                applicationId ?: throw GradleException("The app has no applicationId to check.")
+            val adb = sdkDirectory.get().file("platform-tools/adb").asFile
+            val permission = "android.permission.ACCESS_BACKGROUND_LOCATION"
+            val grant = Regex(Regex.escape(permission) + ":\\s*granted=(true|false)")
+
+            fun run(vararg arguments: String): String {
+                val process =
+                    ProcessBuilder(listOf(adb.absolutePath) + arguments)
+                        .redirectErrorStream(true)
+                        .start()
+                val output = process.inputStream.bufferedReader().readText()
+                if (!process.waitFor(60, TimeUnit.SECONDS)) {
+                    process.destroyForcibly()
+                    throw GradleException("adb ${arguments.first()} did not finish within 60 s.")
+                }
+                return output
+            }
+
+            val serials =
+                System.getenv("ANDROID_SERIAL")?.trim()?.takeIf { it.isNotEmpty() }?.let(::listOf)
+                    ?: run("devices").lines().filter { it.matches(Regex("\\S+\\s+device")) }
+                        .map { it.trim().substringBefore(' ') }
+            if (serials.isEmpty()) {
+                throw GradleException("No device or emulator is connected for the device tests.")
+            }
+
+            serials.forEachIndexed { index, serial ->
+                fun onDevice(vararg arguments: String) = run("-s", serial, *arguments)
+                fun granted() =
+                    grant.find(onDevice("shell", "dumpsys", "package", appId))
+                        ?.groupValues?.get(1) == "true"
+                val wasGranted = granted()
+                if (wasGranted) {
+                    onDevice("shell", "pm", "revoke", appId, permission)
+                }
+                if (granted()) {
+                    throw GradleException(
+                        "The background location grant is still there on device ${index + 1}. " +
+                            "The device tests need it ungranted; uninstall the app from that device " +
+                            "or revoke it by hand."
+                    )
+                }
+                logger.lifecycle(
+                    "background location before the device tests, device ${index + 1}: " +
+                        if (wasGranted) "grant taken away" else "no grant to take away"
+                )
+            }
+        }
+    }
+
+tasks.matching { it.name == "connectedDebugAndroidTest" }.configureEach {
+    dependsOn(revokeBackgroundLocationBeforeDeviceTests)
 }
 
 kotlin {
