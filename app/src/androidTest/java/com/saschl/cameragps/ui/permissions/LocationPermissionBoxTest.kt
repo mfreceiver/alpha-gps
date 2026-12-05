@@ -12,6 +12,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.core.content.ContextCompat
 import androidx.test.platform.app.InstrumentationRegistry
 import cameragps.sharednew.generated.resources.Res
+import cameragps.sharednew.generated.resources.step1_granted
 import cameragps.sharednew.generated.resources.step2_title
 import com.saschl.cameragps.ui.EnhancedLocationPermissionBox
 import com.saschl.cameragps.utils.PreferencesManager
@@ -66,14 +67,17 @@ class LocationPermissionBoxTest {
                 Manifest.permission.ACCESS_BACKGROUND_LOCATION
             ),
         )
+        lateinit var foregroundGranted: String
         lateinit var backgroundStep: String
         compose.setContent {
+            foregroundGranted = stringResource(Res.string.step1_granted)
             backgroundStep = stringResource(Res.string.step2_title)
             MaterialTheme {
                 EnhancedLocationPermissionBox { Text("Permission-gated content") }
             }
         }
         compose.onNodeWithText("Permission-gated content").assertDoesNotExist()
+        compose.onNodeWithText(foregroundGranted).assertIsDisplayed()
         compose.onNodeWithText(backgroundStep).assertIsDisplayed()
     }
 }

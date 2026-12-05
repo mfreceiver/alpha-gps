@@ -232,8 +232,7 @@ private fun PermissionStepCard(
             if (!granted) pending()
             Box(
                 modifier = Modifier.fillMaxWidth()
-                    .heightIn(min = AlphaDimens.minTouchTarget)
-                    .motionReplacement(granted),
+                    .heightIn(min = AlphaDimens.minTouchTarget),
                 contentAlignment = Alignment.Center,
             ) {
                 if (granted) {
