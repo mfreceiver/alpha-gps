@@ -25,8 +25,29 @@ object LocationPacketBuilder {
         latitude: Double,
         longitude: Double,
         timeZoneInfo: PlatformTimeZoneInfo,
+    ): ByteArray = buildLocationDataPacket(
+        config,
+        latitude,
+        longitude,
+        timeZoneInfo.standardOffsetMinutes,
+        timeZoneInfo.dstOffsetMinutes,
+        Clock.System.now(),
+    )
+
+    /**
+     * The same packet for one instant and the zone's two offsets as plain numbers. The public
+     * entry reads the clock once and hands over here; a test passes a fixed instant, so the whole
+     * packet, date and zone suffix included, can be compared with a literal expectation.
+     */
+    @Suppress("DEPRECATION")
+    internal fun buildLocationDataPacket(
+        config: LocationDataConfig,
+        latitude: Double,
+        longitude: Double,
+        standardOffsetMinutes: Int,
+        dstOffsetMinutes: Int,
+        now: Instant,
     ): ByteArray {
-        val now = Clock.System.now()
         val utc = now.toLocalDateTime(TimeZone.UTC)
 
         val latE7 = (latitude * 1.0E7).toInt()
@@ -43,8 +64,8 @@ object LocationPacketBuilder {
             utc.second.toByte(),
         )
 
-        val timeZoneOffsetBytes = shortToByteArray(timeZoneInfo.standardOffsetMinutes.toShort())
-        val dstOffsetBytes = shortToByteArray(timeZoneInfo.dstOffsetMinutes.toShort())
+        val timeZoneOffsetBytes = shortToByteArray(standardOffsetMinutes.toShort())
+        val dstOffsetBytes = shortToByteArray(dstOffsetMinutes.toShort())
         val paddingBytes = ByteArray(65)
 
         val data = ByteArray(config.dataSize)
