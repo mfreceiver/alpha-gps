@@ -242,8 +242,7 @@ class GlassComponentLogicTest {
 
     @Test
     fun switchGeometryFollowsN1() {
-        assertEquals(52.dp, GlassSwitchTrackWidth)
-        assertEquals(32.dp, GlassSwitchTrackHeight)
+        // The drawn track and the click target are measured by GlassSwitchComposeTest.
         assertEquals(0.dp, switchThumbOffset(false, 24.dp))
         // 4 dp inset on both sides: 52 - 8 - 24 = 20; a pressed 28 dp thumb stays inside.
         assertEquals(20.dp, switchThumbOffset(true, 24.dp))
