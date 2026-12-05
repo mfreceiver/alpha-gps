@@ -183,17 +183,38 @@ class CameraDeviceIntentDaoTest {
         const val OWNER = "pairing-A"
         const val PLACEHOLDER_NAME = "AlphaGPS placeholder"
 
-        /** A saved camera whose enabled bit carries the user intent. */
-        fun userCamera(enabled: Boolean, version: Long) =
-            CameraDevice(mac = TARGET, deviceEnabled = enabled, intentVersion = version)
+        /** Column values for the target row that no call under test is expected to touch. */
+        const val FIXTURE_MODEL = "ILCE-7M4"
+        const val FIXTURE_FIRMWARE = "1.00"
+        const val FIXTURE_READ_AT = 1_700_000_000_000L
+
+        /**
+         * A saved camera whose enabled bit carries the user intent. The columns no call under test
+         * touches hold fixture values rather than entity defaults, so a call that rewrote them
+         * would change the expected rows too. `deviceNameIsCustom` and `alwaysOnEnabled` stay off:
+         * the row guards set them to mark a protected row.
+         */
+        fun userCamera(enabled: Boolean, version: Long) = CameraDevice(
+            mac = TARGET,
+            deviceEnabled = enabled,
+            remoteControlEnabled = true,
+            intentVersion = version,
+            model = FIXTURE_MODEL,
+            firmware = FIXTURE_FIRMWARE,
+            deviceInfoReadAtMillis = FIXTURE_READ_AT,
+        )
 
         /** The row a pairing writes before it conditionally enables it. */
         fun placeholder(version: Long, owner: String? = OWNER) = CameraDevice(
             mac = TARGET,
             deviceEnabled = false,
             deviceName = PLACEHOLDER_NAME,
+            remoteControlEnabled = true,
             intentVersion = version,
             pairingIntentOwner = owner,
+            model = FIXTURE_MODEL,
+            firmware = FIXTURE_FIRMWARE,
+            deviceInfoReadAtMillis = FIXTURE_READ_AT,
         )
 
         /** Second camera with no column left at its default; it must never change. */
