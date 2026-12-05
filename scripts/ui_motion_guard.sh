@@ -25,7 +25,6 @@ MOTION_EXEMPT = {
         "theme/MotionTokens.kt",
         "components/motion/AlphaMotion.kt",
         "components/motion/AlphaOverlayMotion.kt",
-        "components/motion/PhotoFlight.kt",
     )
 }
 TRANSITION_SPECS = {

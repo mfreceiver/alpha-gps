@@ -4,7 +4,7 @@
 
 ## 0. 硬规则
 
-1. **字号只用 `AlphaType` 6 档**（+ Mono），颜色只用 `AlphaTheme.colors` 的角色色。UI 代码里不得出现 `fontSize =`、`MaterialTheme.typography`、`Color.White`、`Color(0x`（token 目录 `ui/theme/` 除外）——`scripts/ui_style_guard.sh` 守卫，见 §6。
+1. **字号只用 `AlphaType` 6 档**（+ Mono），颜色只用 `AlphaTheme.colors` 的角色色。UI 代码里不得出现 `fontSize =`、`MaterialTheme.typography`、`Color.White` / `Color.Black`、`Color(0x`、`.sp`、`letterSpacing`、`lineHeight`，不用 M3 原生控件，不读 M3 颜色别名（token 目录 `ui/theme/` 除外）——`scripts/ui_style_guard.sh` 守卫，见 §6。
 2. **不开系统窗口**：不用 `Popup` / `Dialog` / `DropdownMenu` / `ModalBottomSheet` / `AlertDialog` / M3 `TooltipBox` / `Snackbar`。一律用本库页内叠层组件（通过 `GlassBackground` 内置的 `GlassOverlayHost` 渲染）。因此页面根必须是 `GlassBackground { … }`，否则 `GlassPopover`/`GlassMenu`/`GlassSnackbarHost`/`GlassBottomSheet` 不渲染（`CapsuleDialog` 也不例外：没有叠层宿主时只写一条 `MISSING_DIALOG_HOST` 运行日志，不渲染，也不再回退系统 `Dialog`）。
    允许没有顶栏的只有两个**全屏引导**：欢迎页（`SharedWelcomeScreen`）与权限引导（`SharedPermissionContent`）。它们没有 `GlassTopBar`、没有返回键，标题居中（Title + `heading()`），权限页还自建 `GlassBackground` 并把内容限宽 560 dp（`PermissionPage`）——这是有意的形态（引导不该有返回），不是漏用 `GlassPageScaffold`；其它二级页面不得照此省略顶栏。
 3. 触控目标 ≥ 48 dp（密集行 ≥ 40 dp）；纯图标必须有 `contentDescription`；行级开关/单选把交互放在整行（`Modifier.toggleable` / `selectable`），控件本身传 `onXxx = null` 只做显示。
@@ -257,8 +257,8 @@ SharedRadioOption(label, selected, onClick, description = null, enabled = true) 
 
 ## 6. 样式守卫
 
-- `scripts/ui_style_guard.sh`：扫描 `sharednew/…/ui/` 与 `app/src/main/java/com/saschl/cameragps/ui/` 下 `*.kt`（豁免 `sharednew/…/ui/theme/`），并把两个生产源码树中其它带 `@Composable` 的 Kotlin 文件（如 `whatsnew/`）一并纳入；模式 `fontSize =`、`MaterialTheme.typography`、`Color.White`、`Color(0x`。
-- 基线 `docs/ui-style-guard-baseline.txt`（`<违规行数> <路径>`）：不在基线的文件必须 0；基线文件只能下降。**迁移完一个页面后运行 `scripts/ui_style_guard.sh --update-baseline`**（只接受下降）并提交基线变化。最后一批清空基线后改用 `--strict`。
+- `scripts/ui_style_guard.sh`：扫描 `sharednew/…/ui/`、`app/src/main/java/com/saschl/cameragps/ui/` 与 `app/src/debug` 的 UI 下 `*.kt`（豁免 `sharednew/…/ui/theme/`），并把生产源码树中其它带 `@Composable` 的 Kotlin 文件一并纳入。违规：`fontSize =`、`MaterialTheme.typography`、`Color.White` / `Color.Black`、`Color(0x`、`.sp`、`letterSpacing`、`lineHeight`；M3 原生控件（`Button` / `TextButton` / `AlertDialog` / `Dialog` / `Popup` / `DropdownMenu` / `ModalBottomSheet` / `HorizontalDivider`，`Scaffold` 与 `Role.Button` 除外）；`ui/components/glass/` 之外读取 M3 颜色别名（`colors.*` / `colorScheme.*` 的 `primary` / `onSurface` / `error` / `background` 等）。注释与字符串不计；与动效守卫共用同一个 Kotlin 词法分析器。
+- 基线 `docs/ui-style-guard-baseline.txt`（`<违规行数> <路径>`）：不在基线的文件必须 0；基线文件只能下降。**迁移完一个页面后运行 `scripts/ui_style_guard.sh --update-baseline`**（只接受下降）并提交基线变化。`--strict` 要求基线与当前计数一致：修掉的条目要同步下调或移除。`scripts/verify_ui.sh` 顺序运行 `ui_style_guard.sh --strict`、`ui_motion_guard.sh --strict` 与两个自测。
 - 扫描必须真实发生：仓库根或任一扫描目录缺失、受管 `*.kt` 为 0 个、grep 出错（如文件不可读）均 rc=2 失败，不当作"无违规"；成功输出报告"扫描了 N 个文件"。
 - 自测：`scripts/ui_style_guard_test.sh`。
 
