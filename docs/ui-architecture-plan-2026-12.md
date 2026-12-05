@@ -14,7 +14,7 @@
 
 | 项 | 决定 |
 |---|---|
-| Q3 设备清单 → 设备页前进腿 | 暂不恢复标题飞行，保持页内横移；返回腿的标题飞行与前进采集解耦。是否重开由真机日志决定（设备页首帧布局稳定 < 100 ms 后改一处配置）。 |
+| Q3 设备清单 → 设备页前进腿 | 恢复磁贴到设备页的标题飞行。目标就绪前隐藏设备页，未采集、失配或超时时从结束侧入场。返回独立采集；返回途中重开同一相机时立即呈现。 |
 | Q2 标题飞行字形 | 保持 1 份（守 `docs/design/motion/README.md:146` 的预算）。仅当真机确认起止跳变明显时，再开启两份字形在进度 0.20–0.80 交叉淡入。 |
 | Q17 `README.md:11` 对 `:31` | 改规格：只把 `SharedPermissionContent.kt:236` 的权限授予徽章改为瞬时；其余状态句保留 120 ms / 4 dp，并在 `README.md:11` 注明例外。 |
 | Q1 背景帧率档位 | `fpsCap == 0` 不再取消前景转场与场景飞行；档位只约束动态背景的绘制。`README.md:114`、`:140`、`:146` 同步修改。 |
@@ -525,7 +525,7 @@ enum class BackdropPauseReason(val tag: String) {
 
 | 编号 | 边 | 宿主类型 | 种类 | 时长与曲线 | 采集时机 | 源 / 目标端点 | 回退（阶段一 / 阶段二） | 往返对称 |
 |---|---|---|---|---|---|---|---|---|
-| E1 | 设备清单磁贴 → 设备页 | 页内切换 | 页内横移（Phase 1）；真机验后可切飞行(Title) | 200 ms `Medium` / `Regular`（横移 8 dp） | Phase 1 仅记录 `SceneKey.DeviceTitle`（不采前进） | 磁贴标题 / `DeviceDetailTopBar` | 确定性页内横移 | Phase 1 非对称（沿用 `7db76bef`）；Phase 1+ 真机过关可对称 |
+| E1 | 设备清单磁贴 → 设备页 | 页内切换 | 飞行(Title) | 280 ms `Long` / `Regular` | 磁贴点击提交前采集 `SceneKey.DeviceTitle` | 磁贴标题 / `DeviceDetailTopBar` | 未采集、失配或等待超时走 `ShiftFromEnd`（200 ms，8 dp） | 与 E2 独立采集；返回途中重开同一相机瞬时 |
 | E2 | 设备页 → 设备清单磁贴（返回） | 页内切换 | 飞行(Title) | 200 ms `Medium` / `Regular` | `onClose` 提交前采集 | `DeviceDetailTopBar`（未收拢） / 磁贴标题（单行可见） | `ShiftFromStart`（200 ms -8 dp）/ `SceneFallback` | 与 E1 见上；不再依赖 E1 采集成功 |
 | E3 | 设置总览 → 音效 / 电池优化 / 后台条件 | 设置子栈 | 飞行(Title) | 280 ms `Long` / `Regular` | 行点击提交前采集 | `SharedSettingsNavRow` / `SettingsSectionScreen` 顶栏 | `PushSlide` / `SceneFallback` | 是（配 E4） |
 | E4 | 上述 3 子页 → 设置总览（返回） | 设置子栈 | 飞行(Title) | 200 ms `Medium` / `Regular` | `navigateBack` 提交前采集 | `SettingsSectionScreen` 顶栏 / 对应行标题 | `PopSlide` / `SceneFallback` | 是（配 E3） |
@@ -562,7 +562,7 @@ enum class BackdropPauseReason(val tag: String) {
 |---|---|---|---|
 | **Q1** | 背景 `fpsCap == 0` 是否取消场景飞行 | **解耦：前景场景飞行不读 `fpsCap`**（仅遵循 `MotionPolicy`） | 与 `GlassTopBar` 岛式形变规则（`README.md:114,157`）一致；消除 `SceneTransition` 与 `PhotoFlight` 行为分裂。 |
 | **Q2** | 【需所有者最终拍板】Title 飞行是否允许 2 份字形交叉淡入 | **默认先保持 1 份（守 `README.md:146` 预算），仅在真机确认跳变明显时开启 2 份交叉淡入** | 单份字形零额外绘制成本；若所有者对字重跳变敏感，放宽到「仅 Title 边允许 2 份字形 280 ms 内交叉淡入」代价极低且观感最好。 |
-| **Q3** | 【需所有者最终拍板】E1 清单→设备页前进是否恢复飞行 | **Phase 1 保持 E1 前进走页内横移 + 解耦 E2 返回飞行；Phase 1 后用真机日志数据决定是否重开 E1 飞行** | 尊重 `7db76bef` 真机首帧重教训；有阶段二零硬切回退兜底后，随时可 1 行配置重开真机验证。 |
+| **Q3** | E1 清单→设备页前进恢复飞行 | **E1 恢复标题飞行；E2 仍独立采集** | 目标未就绪时隐藏设备页，超时走 `ShiftFromEnd`。 |
 | **Q4** | 清单两行设备名与标题端点单行冲突 | **清单保持 `maxLines = 2` 保证 2× 字号可读；两行/省略在阶段一 `capture` 立即返回 `TextOverflow` 走平滑回退** | 兼顾无障碍大字号可读性（todo #77）与零硬切；不强行截断设备名。 |
 | **Q5** | E10 带主题排障深链（代码滑动 vs 规格瞬时） | **改代码：根 `AlphaNavDisplay` 传 `instantWhen` 使带主题深链瞬时** | `README.md:52,147` 两次明文声明瞬时，且深链带高亮定位不应叠加全宽滑动。 |
 | **Q6** | E1 规格措辞「§4 标准滑动」vs 实际 200 ms + 8 dp | **改规格措辞：明确定义为「页内横移（200 ms / 8 dp）」** | 避免与 §4 导航全宽滑动混淆；与实现一致。 |
