@@ -2,18 +2,23 @@
 # 本机统一检查入口（docs/audit-2026-12-plan.md F-E01）。
 #
 # 从仓库根或任意目录运行：scripts/check.sh。依次运行下面四段，任一段失败立即以该段的退出码结束；
-# 全部成功时末行是 "check: PASS (…)"，括号里列出本次实际运行的阶段。
+# 全部成功时末行是 "check: PASS (…)"，括号里列出本次实际运行的阶段；失败时末行是 "check: FAIL (…)"。
 #   1. check-selftest      本入口的编排自测 scripts/check_test.sh（临时目录夹具，不跑真实检查）
 #   2. ui-guards           scripts/verify_ui.sh（两个严格守卫 + 两个守卫自测）
 #   3. release-*-test      发版脚本的离线自测（下面显式列名）
-#   4. gradle-tests        一次 Gradle 调用：两个测试任务各带任务选项 --rerun，其余任务可增量
-# 之后核对两个测试任务本次确实执行（不是从缓存或上次结果恢复），并从本次结果 XML 汇总测试数。
+#   4. gradle-tests        一次 Gradle 调用：两个测试任务各带任务选项 --rerun，其余任务可增量；
+#                          同时生成覆盖率报告（只记录，不设门槛，DECISIONS.md D-009）
+# 之后核对两件事，都只认本次运行写出的文件：两个测试任务本次确实执行（不是从缓存或上次结果恢复）
+# 且结果 XML 里有测试；覆盖率报告是本次新生成的。
 #
 # 只做本机检查：不发布、不改版本、不读取签名口令、不需要手机。
-# 未包含：Lint、设备测试、真机冒烟（后两项见 SMOKE_TESTS.md）。
-# 退出码：某段失败 = 该段的退出码；3 = 入口配置有误（缺脚本、自测未登记）；4 = 测试被静默跳过。
+# 未包含：Lint、设备测试、真机冒烟（见 SMOKE_TESTS.md）。
+# 退出码：某段失败 = 该段的退出码；3 = 入口配置有误（缺脚本、自测未登记）；
+#         4 = 测试证据不对（被静默跳过、没有本次的结果、没有覆盖率报告）；5 = 某段的日志没能写入。
 # 改动本脚本后运行：bash scripts/check_test.sh
 set -euo pipefail
+shopt -s nullglob
+exec 2>&1 # 所有输出（包括出错说明）走同一个流，「输出的最后一行」才是确定的
 
 HERE=$(cd -- "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")" && pwd)
 REPO=$(cd -- "$HERE/.." && pwd)
@@ -35,32 +40,61 @@ SELF_TESTS_ELSEWHERE=(
   ui_motion_guard_test.sh
 )
 
-# 测试任务与各自的结果目录。
+# 测试任务与各自的结果目录（结果目录里的 XML 只在运行后读取，运行前先清掉上一次的）。
 TEST_SPECS=(
   'sharednew:testAndroidHostTest:sharednew/build/test-results/testAndroidHostTest'
   'app:testDebugUnitTest:app/build/test-results/testDebugUnitTest'
+)
+# 覆盖率报告（根项目聚合；生成它的两个任务写在下面的 Gradle 参数里）。
+COVERAGE_XML=build/reports/kover/report.xml
+COVERAGE_HTML=build/reports/kover/html/index.html
+# 第 4 段的 Gradle 参数：--rerun 是任务选项，只作用于紧挨在它前面的那个任务，所以每个测试任务后面各写一个；
+# 写在整条命令末尾会让测试被静默跳过。编排自测会核对这些参数。
+GRADLE_ARGS=(
+  --no-daemon --console=plain
+  :sharednew:testAndroidHostTest --rerun
+  :app:testDebugUnitTest --rerun
+  :app:compileDebugAndroidTestKotlin :app:assembleDebug
+  :koverXmlReport :koverHtmlReport
 )
 
 LOG_DIR=''
 STEPS_RUN=()
 FAIL_HINT=''
 
+finish_fail() { # finish_fail <阶段> <退出码>：失败时的末行
+  printf 'check: FAIL (%s exit=%s)\n' "$1" "$2"
+}
+
 fail_setup() { # 入口配置有误：固定退出码 3
-  printf '[check] FAIL: %s\n' "$*" >&2
+  printf '[check] FAIL: %s\n' "$*"
+  finish_fail setup 3
   exit 3
+}
+
+fail_evidence() { # 测试证据不对：固定退出码 4
+  printf '[check] FAIL: %s\n' "$*"
+  printf '[check] 各段输出与日志：%s\n' "$LOG_DIR"
+  if [ -n "${FAIL_HINT:-}" ]; then printf '[check] %s\n' "$FAIL_HINT"; fi
+  finish_fail gradle-tests 4
+  exit 4
 }
 
 reconcile_self_tests() {
   # 每个 *_test.sh 都必须被登记，每个登记的名字都必须存在；新加自测而忘了登记时在这里失败。
-  local f name listed
-  while IFS= read -r f; do
+  # 用 shell 通配枚举（不用 find | sort）：枚举不出来时，下面「登记的必须存在」会失败，不会悄悄得到空清单。
+  # 指向普通文件的符号链接按脚本对待（同样必须登记）；失效的链接或目录直接报错。
+  local f name listed g
+  for f in "$HERE"/*_test.sh; do
+    if [ -L "$f" ] && [ ! -e "$f" ]; then fail_setup "scripts/${f##*/} 是失效的符号链接"; fi
+    [ -f "$f" ] || fail_setup "scripts/${f##*/} 不是普通文件，无法作为自测登记"
     name=${f##*/}
     listed=0
     for g in "${RELEASE_SELF_TESTS[@]}" "${SELF_TESTS_ELSEWHERE[@]}"; do
       if [ "$g" = "$name" ]; then listed=1; fi
     done
     [ "$listed" -eq 1 ] || fail_setup "scripts/$name 没有登记进统一检查（RELEASE_SELF_TESTS 或 SELF_TESTS_ELSEWHERE）"
-  done < <(find "$HERE" -maxdepth 1 -type f -name '*_test.sh' | LC_ALL=C sort)
+  done
   for g in "${RELEASE_SELF_TESTS[@]}" "${SELF_TESTS_ELSEWHERE[@]}"; do
     [ -f "$HERE/$g" ] || fail_setup "登记的自测不存在：scripts/$g"
   done
@@ -68,56 +102,108 @@ reconcile_self_tests() {
   [ -f "$REPO/gradlew" ] || fail_setup "缺少 gradlew"
 }
 
-sum_tests() { # sum_tests <结果目录>：汇总 XML 里每个 <testsuite … tests="N"> 的 N
-  cat "$1"/TEST-*.xml 2>/dev/null \
-    | tr '\n' ' ' \
-    | { grep -o '<testsuite [^>]*' || true; } \
-    | { grep -o ' tests="[0-9]*"' || true; } \
-    | { grep -o '[0-9]*' || true; } \
-    | awk '{ s += $1 } END { print s + 0 }'
+clear_old_evidence() { # 运行前清掉上一次的测试结果与覆盖率报告，之后看到的都只能是本次写出的
+  local spec results f
+  for spec in "${TEST_SPECS[@]}"; do
+    results=${spec##*:}
+    for f in "$results"/TEST-*.xml; do
+      rm -f -- "$f" || fail_evidence "无法清理上一次的测试结果：$f"
+    done
+  done
+  rm -f -- "$COVERAGE_XML" "$COVERAGE_HTML" || fail_evidence "无法清理上一次的覆盖率报告：$COVERAGE_XML"
 }
 
-verify_tests_ran() { # verify_tests_ran <gradle 输出>：两个测试任务必须本次真实执行，且结果里有测试
-  local log=$1 spec task results line count
+sum_tests() { # sum_tests <XML 文件…>：汇总每个文件里 <testsuite … tests="N"> 的 N
+  if [ $# -eq 0 ]; then echo 0; return 0; fi
+  cat -- "$@" | tr '\n' ' ' | awk '{
+    s = $0; n = 0
+    while (match(s, /<testsuite [^>]*/)) {
+      head = substr(s, RSTART, RLENGTH); s = substr(s, RSTART + RLENGTH)
+      if (match(head, / tests="[0-9]*"/)) { v = substr(head, RSTART, RLENGTH); gsub(/[^0-9]/, "", v); n += v }
+    }
+    print n + 0 }'
+}
+
+verify_tests_ran() { # verify_tests_ran <Gradle 输出日志>
+  local log=$1 spec task results line count files total=0
+  local -a lines=()
   for spec in "${TEST_SPECS[@]}"; do
     task=${spec%:*}
     results=${spec##*:}
-    line=$(grep -E "^> Task :${task}( |$)" "$log" | tail -n 1 || true)
-    [ -n "$line" ] || fail_skipped "Gradle 输出里没有测试任务行：$task"
-    case "$line" in
-      *FROM-CACHE* | *UP-TO-DATE* | *SKIPPED* | *NO-SOURCE*)
-        fail_skipped "$task 没有真实执行（${line#> Task }）：结果来自缓存或上一次运行，不能算本次通过"
-        ;;
-    esac
-    count=$(sum_tests "$results" || true)
-    [ "$count" -gt 0 ] || fail_skipped "$task 的结果目录里没有测试：$results"
+    # 任务行必须恰好出现一次，且不带任何状态后缀（FROM-CACHE、UP-TO-DATE、SKIPPED、NO-SOURCE 或其它）。
+    mapfile -t lines < <(grep -E "^> Task :$task( |$)" "$log" || true)
+    if [ "${#lines[@]}" -ne 1 ]; then
+      if [ "${#lines[@]}" -eq 0 ]; then
+        fail_evidence "Gradle 输出里没有测试任务行：$task"
+      fi
+      fail_evidence "Gradle 输出里测试任务行出现了 ${#lines[@]} 次（应恰好 1 次）：$task"
+    fi
+    line=${lines[0]}
+    if [ "$line" != "> Task :$task" ]; then
+      fail_evidence "$task 没有真实执行：任务行是「$line」，结果来自缓存、上一次运行或被跳过，不能算本次通过"
+    fi
+    files=("$results"/TEST-*.xml)
+    if [ "${#files[@]}" -eq 0 ]; then
+      fail_evidence "$task 本次没有写出测试结果（$results 里没有 TEST-*.xml）"
+    fi
+    count=$(sum_tests "${files[@]}") || fail_evidence "无法读取 $task 的测试结果：$results"
+    [[ $count =~ ^[0-9]+$ ]] || fail_evidence "无法汇总 $task 的测试结果（得到的是「$count」）：$results"
+    if [ "$count" -eq 0 ]; then
+      fail_evidence "$task 本次写出的结果里没有测试（0 个）"
+    fi
     printf '[check]   %s：%s 个测试（本次执行）\n' "$task" "$count"
+    total=$((total + count))
   done
+  printf '[check]   合计：%s 个测试\n' "$total"
+  if [ ! -s "$COVERAGE_XML" ] || [ ! -s "$COVERAGE_HTML" ]; then
+    fail_evidence "本次没有生成覆盖率报告：$COVERAGE_XML、$COVERAGE_HTML"
+  fi
+  local counters
+  # 报告级（整个项目合计）的计数排在 XML 最后，取最后一个 LINE 计数。
+  counters=$(grep -o '<counter type="LINE" missed="[0-9]*" covered="[0-9]*"/>' "$COVERAGE_XML" | tail -n 1 || true)
+  if [ -z "$counters" ]; then fail_evidence "覆盖率报告里没有行覆盖计数：$COVERAGE_XML"; fi
+  printf '[check]   覆盖率报告（只记录，不设门槛）：%s\n' "$COVERAGE_XML"
+  printf '[check]   行覆盖：%s\n' "$(printf '%s' "$counters" | awk '{
+    missed = $0; covered = $0
+    sub(/.*missed="/, "", missed); sub(/".*/, "", missed)
+    sub(/.*covered="/, "", covered); sub(/".*/, "", covered)
+    if (missed + covered > 0) printf "%.2f%%（%s / %s 行）", 100 * covered / (missed + covered), covered, missed + covered
+    else print "无法计算（没有可统计的行）" }')"
 }
 
-fail_skipped() { # 测试被静默跳过：固定退出码 4
-  printf '[check] FAIL: %s\n' "$*" >&2
-  printf '[check] 日志：%s\n' "$LOG_DIR" >&2
-  exit 4
-}
-
-run_step() { # run_step <名称> <命令> [参数…]：失败时立即以同一退出码结束
+run_step() { # run_step <名称> <命令> [参数…]：失败时立即以同一退出码结束；日志写不进去也算失败（退出码 5）
   local name=$1
   shift
-  local start end rc
+  local start end rc trc
+  local -a ps=()
   STEPS_RUN+=("$name")
   start=$(date +%s)
-  printf '\n[check] %s: START\n[check]   $ %s\n' "$name" "${*//$REPO\//}"
+  printf '\n[check] %s: START\n[check]   工作目录：%s\n[check]   $ ' "$name" "$REPO"
+  printf ' %q' "$@"
+  printf '\n'
   set +e
   "$@" 2>&1 | tee "$LOG_DIR/$name.log"
-  rc=${PIPESTATUS[0]}
+  ps=("${PIPESTATUS[@]}")
   set -e
+  rc=${ps[0]}
+  trc=${ps[1]}
   end=$(date +%s)
   if [ "$rc" -ne 0 ]; then
     printf '[check] %s: FAILED exit=%s (%ss)\n' "$name" "$rc" "$((end - start))"
+    if [ "$trc" -ne 0 ]; then
+      printf '[check] 该段的日志 %s 没能完整写入（tee 退出 %s），上面的输出可能不完整\n' "$LOG_DIR/$name.log" "$trc"
+    fi
     printf '[check] 各段输出与日志：%s\n' "$LOG_DIR"
     if [ -n "${FAIL_HINT:-}" ]; then printf '[check] %s\n' "$FAIL_HINT"; fi
+    finish_fail "$name" "$rc"
     exit "$rc"
+  fi
+  if [ "$trc" -ne 0 ]; then
+    printf '[check] %s: RECORD-FAILED exit=%s (%ss)\n' "$name" "$trc" "$((end - start))"
+    printf '[check] 该段命令成功，但日志 %s 没能完整写入\n' "$LOG_DIR/$name.log"
+    printf '[check] 各段输出与日志：%s\n' "$LOG_DIR"
+    finish_fail "$name" 5
+    exit 5
   fi
   printf '[check] %s: OK (%ss)\n' "$name" "$((end - start))"
 }
@@ -130,8 +216,9 @@ run_step ui-guards bash "$HERE/verify_ui.sh"
 for t in "${RELEASE_SELF_TESTS[@]}"; do
   run_step "${t%.sh}" bash "$HERE/$t"
 done
-FAIL_HINT='测试报告（如有）：app/build/reports/tests/testDebugUnitTest/index.html、sharednew/build/reports/tests/testAndroidHostTest/index.html'
-run_step gradle-tests ./gradlew --no-daemon --console=plain :sharednew:testAndroidHostTest --rerun :app:testDebugUnitTest --rerun :app:compileDebugAndroidTestKotlin :app:assembleDebug
+FAIL_HINT='测试报告：app/build/reports/tests/testDebugUnitTest/index.html、sharednew/build/reports/tests/testAndroidHostTest/index.html；覆盖率报告：build/reports/kover/html/index.html'
+clear_old_evidence
+run_step gradle-tests ./gradlew "${GRADLE_ARGS[@]}"
 verify_tests_ran "$LOG_DIR/gradle-tests.log"
 
 rm -rf -- "$LOG_DIR"
