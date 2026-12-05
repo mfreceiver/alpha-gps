@@ -281,7 +281,6 @@ private fun DeviceResultRow(
                 if (instruction != null) {
                     val tint = when (model.state) {
                         DevicePageState.LocationPaused -> colors.warningText
-                        DevicePageState.LinkFailure -> colors.danger
                         else -> colors.textSecondary
                     }
                     Text(instruction, instructionMotion, style = AlphaType.Caption, color = tint)

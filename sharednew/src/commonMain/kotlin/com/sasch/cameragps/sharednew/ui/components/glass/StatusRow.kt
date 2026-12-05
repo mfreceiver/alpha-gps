@@ -83,7 +83,8 @@ fun StatusDot(tone: StatusTone, modifier: Modifier = Modifier) {
 
 /**
  * Headline status line: dot + title (+ optional supporting line), e.g. "● GPS 已定位 / 31.23° N …".
- * Read as one node by TalkBack.
+ * Read as one node by TalkBack. [compact] shows a single caption, with replacement motion left to
+ * the caller so updates within the same status can stay instant.
  */
 @Composable
 fun StatusLine(
@@ -91,27 +92,39 @@ fun StatusLine(
     tone: StatusTone,
     modifier: Modifier = Modifier,
     supportingText: String? = null,
+    compact: Boolean = false,
 ) {
     Row(
         modifier = modifier.semantics(mergeDescendants = true) { },
         verticalAlignment = Alignment.CenterVertically,
     ) {
         StatusDot(tone)
-        Spacer(Modifier.width(8.dp))
-        Column(Modifier.weight(1f)) {
+        Spacer(Modifier.width(if (compact) 4.dp else 8.dp))
+        if (compact) {
             Text(
                 title,
-                modifier = Modifier.motionReplacement(title),
-                style = AlphaType.Heading,
-                color = AlphaTheme.colors.textPrimary,
+                modifier = Modifier.weight(1f, fill = false),
+                style = AlphaType.Caption,
+                color = statusToneColor(tone, AlphaTheme.colors, forText = true),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
-            if (supportingText != null) {
+        } else {
+            Column(Modifier.weight(1f)) {
                 Text(
-                    supportingText,
-                    modifier = Modifier.motionReplacement(supportingText),
-                    style = AlphaType.Caption,
-                    color = AlphaTheme.colors.textSecondary,
+                    title,
+                    modifier = Modifier.motionReplacement(title),
+                    style = AlphaType.Heading,
+                    color = AlphaTheme.colors.textPrimary,
                 )
+                if (supportingText != null) {
+                    Text(
+                        supportingText,
+                        modifier = Modifier.motionReplacement(supportingText),
+                        style = AlphaType.Caption,
+                        color = AlphaTheme.colors.textSecondary,
+                    )
+                }
             }
         }
     }

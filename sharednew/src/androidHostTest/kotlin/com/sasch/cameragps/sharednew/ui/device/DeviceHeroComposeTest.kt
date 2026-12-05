@@ -17,6 +17,7 @@ import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
@@ -38,6 +39,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -61,6 +64,7 @@ import com.sasch.cameragps.sharednew.ui.components.glass.GlassScrollingScaffold
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassTopBar
 import com.sasch.cameragps.sharednew.ui.help.GuideTopic
 import com.sasch.cameragps.sharednew.ui.theme.CameraGpsTheme
+import com.sasch.cameragps.sharednew.ui.theme.LightAlphaColors
 import java.io.File
 import kotlin.math.abs
 import kotlinx.coroutines.CompletableDeferred
@@ -638,6 +642,17 @@ class DeviceHeroComposeTest {
         compose.runOnIdle { page = presentation() }
         compose.onAllNodesWithText("Bluetooth could not connect").assertCountEquals(0)
         assertEntriesPinned()
+    }
+
+    @Test
+    fun linkFailureInstructionUsesSecondaryTextColor() {
+        page = presentation(camera = null, status = live.copy(lastFailure = BleFailure(BleFailureReason.BluetoothOff)))
+        render()
+
+        val layouts = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithText("Turn Bluetooth on in the phone settings.", useUnmergedTree = true)
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        assertEquals(LightAlphaColors.textSecondary, layouts.single().layoutInput.style.color)
     }
 
     @Test

@@ -2,11 +2,15 @@ package com.sasch.cameragps.sharednew.ui.device
 
 import android.content.Context
 import android.provider.Settings
+import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
@@ -14,14 +18,17 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.test.core.app.ApplicationProvider
 import cameragps.sharednew.generated.resources.Res
@@ -34,9 +41,14 @@ import com.sasch.cameragps.sharednew.bluetooth.status.TimeSyncOutcome
 import com.sasch.cameragps.sharednew.bluetooth.status.TimeSyncStatus
 import com.sasch.cameragps.sharednew.database.devices.CameraDevice
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassBackground
+import com.sasch.cameragps.sharednew.ui.components.glass.StatusLine
+import com.sasch.cameragps.sharednew.ui.components.glass.StatusTone
+import com.sasch.cameragps.sharednew.ui.components.motion.ProvideAlphaMotion
 import com.sasch.cameragps.sharednew.ui.devicelist.DeviceListItem
 import com.sasch.cameragps.sharednew.ui.devicelist.SharedDeviceList
+import com.sasch.cameragps.sharednew.ui.theme.AlphaType
 import com.sasch.cameragps.sharednew.ui.theme.CameraGpsTheme
+import com.sasch.cameragps.sharednew.ui.theme.LightAlphaColors
 import java.time.LocalDateTime
 import java.time.ZoneId
 import kotlin.time.Clock
@@ -143,6 +155,49 @@ class DeviceListInfoComposeTest {
         showList(onOpenDetails = {}, onOpenInfo = {}, items = mapOf(camera.identifier to item(transmissionActive = true)))
         compose.onAllNodesWithText("Sending location").assertCountEquals(1)
         compose.onAllNodesWithText("Location transfer inactive").assertCountEquals(0)
+    }
+
+    @Test
+    fun compactStatusMergesItsCaptionAndDoesNotMoveWhenTheAgeChanges() {
+        var sending by mutableStateOf("Sending · 1 min")
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            CameraGpsTheme(darkTheme = false) {
+                ProvideAlphaMotion(visible = true, platformScale = 1f) {
+                    Column {
+                        StatusLine(sending, StatusTone.Success, Modifier.testTag("compact-status"), compact = true)
+                        StatusLine("Inactive", StatusTone.Neutral, compact = true)
+                        StatusLine("Warning", StatusTone.Warning, compact = true)
+                    }
+                }
+            }
+        }
+        compose.mainClock.advanceTimeByFrame()
+
+        compose.onAllNodesWithText("Sending · 1 min").assertCountEquals(1)
+        val status = compose.onNodeWithTag("compact-status")
+        status.assert(hasText("Sending · 1 min"))
+        assertTrue(status.fetchSemanticsNode().config.isMergingSemanticsOfDescendants)
+        val sendingLayout = textLayout("Sending · 1 min").layoutInput
+        assertEquals(AlphaType.Caption.fontSize, sendingLayout.style.fontSize)
+        assertEquals(LightAlphaColors.success, sendingLayout.style.color)
+        assertEquals(1, sendingLayout.maxLines)
+        assertEquals(TextOverflow.Ellipsis, sendingLayout.overflow)
+        assertEquals(LightAlphaColors.textSecondary, textLayout("Inactive").layoutInput.style.color)
+        assertEquals(LightAlphaColors.warningText, textLayout("Warning").layoutInput.style.color)
+
+        val top = compose.onNodeWithText("Sending · 1 min", useUnmergedTree = true)
+            .fetchSemanticsNode().boundsInRoot.top
+        compose.runOnIdle {
+            sending = "Sending · 2 min"
+            Snapshot.sendApplyNotifications()
+        }
+        compose.mainClock.advanceTimeByFrame()
+        assertEquals(
+            top,
+            compose.onNodeWithText("Sending · 2 min", useUnmergedTree = true)
+                .fetchSemanticsNode().boundsInRoot.top,
+        )
     }
 
     @Test

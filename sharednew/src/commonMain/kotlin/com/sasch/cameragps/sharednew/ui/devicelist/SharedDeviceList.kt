@@ -66,7 +66,7 @@ import com.sasch.cameragps.sharednew.ui.components.glass.GlassIconButton
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassIconTile
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassSurface
 import com.sasch.cameragps.sharednew.ui.components.glass.InfoTag
-import com.sasch.cameragps.sharednew.ui.components.glass.StatusDot
+import com.sasch.cameragps.sharednew.ui.components.glass.StatusLine
 import com.sasch.cameragps.sharednew.ui.components.glass.StatusTone
 import com.sasch.cameragps.sharednew.ui.device.ageText
 import com.sasch.cameragps.sharednew.ui.device.relativeAge
@@ -311,26 +311,14 @@ internal fun DeviceCard(
                     RowStatus.Inactive -> stringResource(Res.string.review_location_idle)
                     null -> ""
                 }
-                // The status dot is decoration; the line next to it already says the same thing.
                 // The replacement is keyed on the status, so an age update does not replay it.
                 if (status != null) {
-                    Row(
+                    StatusLine(
+                        title = statusText,
+                        tone = if (status == RowStatus.Sending) StatusTone.Success else StatusTone.Neutral,
                         modifier = Modifier.motionReplacement(status),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        StatusDot(
-                            tone = if (status == RowStatus.Sending) StatusTone.Success else StatusTone.Neutral,
-                        )
-                        Text(
-                            text = statusText,
-                            style = AlphaType.Caption,
-                            color = if (status == RowStatus.Sending) colors.success else colors.textSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false),
-                        )
-                    }
+                        compact = true,
+                    )
                 }
                 if (!device.isPaired) {
                     MotionEnter(settled) {
