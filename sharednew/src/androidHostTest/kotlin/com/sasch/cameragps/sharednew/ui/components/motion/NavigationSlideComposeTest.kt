@@ -55,7 +55,7 @@ class NavigationSlideComposeTest {
                         transitionSpec = {
                             navigationSlide(end, returning).apply {
                                 // Match NavDisplay's stack order and disabled size transform.
-                                targetContentZIndex = if (returning) -1f else 1f
+                                targetContentZIndex = if (targetState) 1f else 0f
                             }.using(null)
                         },
                     ) { blue ->
