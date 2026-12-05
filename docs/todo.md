@@ -8,7 +8,7 @@
 > 5. 按优先级排序（P1 > P2 > P3），同级按紧迫程度。每次编辑后检查是否有已过期条目。
 > 6. 流程与背景说明不放这里（放 README 或 docs/ 下对应文档）；这里只放“还没做的事”。
 
-最后整理：2026-12-05
+最后整理：2026-12-06
 
 > 前端与动效的架构背景、逐条核查和完整转场规格表见 `docs/ui-architecture-plan-2026-12.md`（§0 为所有者决定与修订，与正文冲突时以 §0 为准）。阶段 1a、1b、2、3、4、5 与调试基建（调试包 x86_64、虚拟相机与虚拟照片库）已合入，落地状态见方案 §0.4，跨页反馈的逐组结论见方案 §0.5；剩余 #85（真机确认）。下文 `app/.../ui/` 指 `app/src/main/java/com/saschl/cameragps/ui/`，`sharednew/.../ui/` 指 `sharednew/src/commonMain/kotlin/com/sasch/cameragps/sharednew/ui/`。
 
@@ -18,11 +18,6 @@
 - 做什么：用 Robolectric 让真实的 `LocationSenderService`、`CameraDeviceCompanionService`、`PairingManager` 的关键分支在主机上跑到（划走任务卡只结束 Wi-Fi、无权限不升前台、等待偏好期间设备消失、配对广播只交接一次等）。
 - 验收：`--tests "*LocationSenderServiceLifecycleTest"`、`"*CameraDeviceCompanionServiceTest"`、`"*PairingManagerTest"` 全绿；删掉 `onTaskRemoved` 里结束 Wi-Fi 的那一步必须有测试变红；`scripts/check.sh` 通过。
 - 依据：docs/audit-2026-12-plan.md F-T04；docs/audit-2026-12.md T2（后台服务、通知、配对没有任何测试）。
-
-### 95. B2 / F-T04 下半：停靠句柄的退休逻辑只留一份，图片存储接缝有设备测试
-- 做什么：把 `AndroidBleTransport.retireParkedHandle` 的逻辑提成生产与测试共用的一份并在真实入口验证委托；给 `AndroidCameraImageStore`、`AndroidHeifConverter`、`AndroidCameraThumbnailDecoder` 补设备测试；修好 `sharednew` 设备测试包缺 x86_64 原生解码库的构建配置。
-- 验收：`--tests "*PendingHandleRetirementTest"` 等全绿；把退休委托改成直接返回 false 必须有测试变红；`sharednew` 的设备测试在共用模拟器上 0 失败（含带实拍样本的那一轮）；发布包仍然只有 arm64-v8a。
-- 依据：docs/audit-2026-12-plan.md F-T04；docs/audit-2026-12.md T2、T4；设备测试基线见 `SMOKE_TESTS.md` 自动 2。
 
 ## P2
 
@@ -41,10 +36,15 @@
 - 验收：等待 deadline、late bond、离页/新关联、handoff 成功/失败/部分落盘各一次；任一失败只显示一个可操作结果，重试不重复启用、写库或观察 presence。
 - 依据：PairingAttempt、PairingManager、CameraDeviceManager、AssociatedPairingHandoffTest、PairingAttemptTest；报告 §5.2-20、§5.10-8/9。
 
-### 93. 设备自动测试基线里的 9 个失败逐条分类处理（B2 / F-T05）
-- 做什么：第一次在共用模拟器上实跑设备自动测试（提交 d320f8b4，应用代码与审计时相同）得到 7 + 2 个失败——app：`AdaptiveLayoutTest`、`DeviceReviewFeedbackTest`、`WifiSettingsFeedbackTest`、`TransmissionNotificationTest`、`AlphaNavDisplayTest`（2 个）、`LocationPermissionBoxTest` 各 1 个；sharednew 带样本时 `SonyCameraImageFixtureTest` 2 个（设备测试包里没有 x86_64 的原生解码库 `libalpha_heif.so`）。逐条判定是模拟器环境相关、测试自身问题还是真缺陷：环境相关的让测试自己准备好前置（权限、字号、窗口）或写明只适用真机；测试问题的修测试；真缺陷另立条目。查明 sharednew 设备测试包缺原生库的原因并修正构建配置。
+### 93. 应用设备自动测试基线里的 7 个失败逐条分类处理（B2 / F-T05）
+- 做什么：第一次在共用模拟器上实跑设备自动测试（提交 d320f8b4，应用代码与审计时相同）得到 7 + 2 个失败——app：`AdaptiveLayoutTest`、`DeviceReviewFeedbackTest`、`WifiSettingsFeedbackTest`、`TransmissionNotificationTest`、`AlphaNavDisplayTest`（2 个）、`LocationPermissionBoxTest` 各 1 个。公共库那 2 个的原因已查明并修正（KMP 编译不请求构建类型，原生解码库落到了只含 arm64 的变体；提交 `90649dcf`，带实拍样本的设备测试现为 1053 个 0 失败）。剩下的 7 个逐条判定是模拟器环境相关、测试自身问题还是真缺陷：环境相关的让测试自己准备好前置（权限、字号、窗口）或写明只适用真机；测试问题的修测试；真缺陷另立条目。应用设备测试失败清零后，更新 `SMOKE_TESTS.md` 自动 2 的基线数字。
 - 验收：`SMOKE_TESTS.md` 自动 2 的四条命令在共用模拟器上全部 0 失败；每个原失败用例有一句分类结论和依据；故意把一条仪器断言改错时，对应的设备测试任务返回非零且报告里有该用例。
 - 依据：`SMOKE_TESTS.md` 自动 2「基线与判定」；`docs/audit-2026-12-plan.md` F-T05、第 8 节 B2 与第 6 批的硬门槛。
+
+### 96. 验证真实 HEIF 解码进行到一半时的取消（B2 / F-T04 留下的观察点）
+- 做什么：现在设备测试只证明两件事——调用开始前已取消的转换不产出文件；转换入口把取消传给调用方。原生解码进行到一半时取消，只有 `heif` 模块里「取消回调一开始就返回取消」的主机测试。给解码边界加一个只在测试里可控的内部入口（或用足够大的样本把取消落在解码中途），在设备上验证：解码中途取消后，转换以取消结束、不产出 JPEG、外层的待提交行被清掉。
+- 验收：新增一条设备测试，用计数或日志证明取消发生在解码开始之后、结束之前；转换结果为取消、目标文件不存在、待提交行被移除；把原生取消回调改成永不取消时该用例变红。
+- 依据：`docs/audit-2026-12-plan.md` F-T04（取消传播与临时文件清理两个观察点）；`AndroidHeifConverter.kt`、`heif/src/main/cpp/heif_decoder.cpp`、`heif_jni.cpp`、`HeifDecoderTest.java`；第 2 批第一对的独立复审。
 
 ### 85. arm64 真机确认全页侧边切换、单次背景宿主与照片飞行
 - 做什么：架构方案各阶段只在模拟器（软件渲染）上验证了链路，三类只能在真机确认：① 统一后的全页侧边切换（清单 ↔ 设备页、设备页 ↔ 照片传输 / 遥控、设置总览 ↔ 子页、帮助 ↔ 关于）的帧耗时、下层裁剪与观感；② 单次背景宿主之后，各脚手架页（设置、帮助、关于、日志、设备页）的卡片与顶栏岛的 Haze 取样是否正确（窗口根是唯一取样源），转场中的非模态提示是否画在之上；③ 照片网格 ↔ 预览飞行的手感（前进 280 ms、返回 200 ms）与缩略图 → 清晰预览的叠图。
@@ -52,6 +52,11 @@
 - 依据：`docs/design/motion/README.md` §4、§6、§9、§10；`docs/ui-architecture-plan-2026-12.md` §0.1、§0.4；GlassBackground、NavigationSlide、WifiPhotoViewer。
 
 ## P3
+
+### 97. 为 HEIF 方向用例准备四角可辨的样本
+- 做什么：`generateHeifTestFixtures` 生成的样本是纯红图，旋转样本只能证明「转正了」，分不清两个相反的 90° 转向；方向断言已改为核对 EXIF 方向为「正常」，但还需要一张四角颜色互不相同的样本来核对转正后的像素位置，并覆盖 90 / 180 / 270 三种方向。
+- 验收：设备测试对三种方向各核对两个角的像素颜色；把样本的方向标记改错时用例变红。
+- 依据：`sharednew/build.gradle.kts` 的 `generateHeifTestFixtures`；`AndroidHeifConverterDeviceTest.kt`；第 2 批第一对的独立复审。
 
 ### 65. 核实新增振动/声音的场景与反馈强度
 - 做什么：在快门、失败/完成、危险确认与开关中分项试听/试触；只涵盖 S2 中未解决的扩展，网格门控已修。统一触感入口 `LocalAlphaHaptics` 已合入，按它的 `RemoteAction` / `Tick` 逐项核实。
