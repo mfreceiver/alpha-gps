@@ -264,8 +264,14 @@ class ViewerDetailsDrawerComposeTest : WifiLoggingTest() {
         assertEquals("closing recomposes neither the page scope, the layout, the pager nor the filmstrip", settled, compose.runOnIdle { compositions.toMap() })
     }
 
-    @Test
-    fun exitAnimationKeepsModalGateAndDefersStripFocusUntilFinished() {
+    /** The handles a keyboard-driven portrait viewer hands back to its test. */
+    private data class KeyboardViewer(val drawer: ViewerDrawerState, val stripFocus: FocusRequester)
+
+    /**
+     * A portrait viewer of "A.JPG" whose details drawer starts closed, composed under the stopped
+     * clock with the EXIF bar focused in keyboard mode; the bar's action opens the drawer.
+     */
+    private fun keyboardDrivenPortraitViewer(): KeyboardViewer {
         val drawer = ViewerDrawerState(initiallyOpen = false)
         val capture = WifiCameraCapture("a", photos.take(2))
         val parts = ViewerParts(
@@ -297,6 +303,12 @@ class ViewerDetailsDrawerComposeTest : WifiLoggingTest() {
         // Keyboard mode: a click is a focus target for D-pad and keyboard users (in touch mode
         // the request is refused and nothing is focused, as on any other button).
         compose.runOnIdle { inputModes.requestInputMode(InputMode.Keyboard); stripFocus.requestFocus() }
+        return KeyboardViewer(drawer, stripFocus)
+    }
+
+    @Test
+    fun exitAnimationKeepsModalGateAndDefersStripFocusUntilFinished() {
+        val (drawer, stripFocus) = keyboardDrivenPortraitViewer()
         advance(50)
         compose.onNodeWithTag(VIEWER_EXIF_HUD_TAG, useUnmergedTree = true).assertIsFocused()
 
@@ -328,37 +340,7 @@ class ViewerDetailsDrawerComposeTest : WifiLoggingTest() {
 
     @Test
     fun reopeningMidExitReRequestsSheetFocus() {
-        val drawer = ViewerDrawerState(initiallyOpen = false)
-        val capture = WifiCameraCapture("a", photos.take(2))
-        val parts = ViewerParts(
-            title = "A.JPG", capturedAt = null, position = "1 / 2", selectedCount = 0,
-            info = viewerInfoStrip(capture, WifiFormatPolicy.Original),
-            capture = capture, image = null as ImageBitmap?,
-            metadata = MutableStateFlow<PhotoMetadataState>(PhotoMetadataState.Idle),
-            download = null, transfer = WifiImageTransferState(), selected = false, selectEnabled = true,
-            onBack = {}, onToggleSelected = {}, onDownload = {}, onCancel = {},
-            onOpenDetails = { drawer.show() },
-        )
-        val stripFocus = FocusRequester()
-        compose.mainClock.autoAdvance = false
-        compose.setContent {
-            inputModes = LocalInputModeManager.current
-            AnimatedViewer {
-                ViewerBody(
-                    windowClass = WindowClass.Portrait,
-                    parts = parts,
-                    drawer = drawer,
-                    stripFocus = stripFocus,
-                    photo = { modifier -> Box(modifier.fillMaxSize()) },
-                    strip = { modifier -> Box(modifier) },
-                    film = { modifier -> Box(modifier) },
-                )
-            }
-        }
-        compose.mainClock.advanceTimeBy(100)
-        // Keyboard mode: a click is a focus target for D-pad and keyboard users (in touch mode
-        // the request is refused and nothing is focused, as on any other button).
-        compose.runOnIdle { inputModes.requestInputMode(InputMode.Keyboard); stripFocus.requestFocus() }
+        val (drawer) = keyboardDrivenPortraitViewer()
         compose.runOnIdle { drawer.show() }
         compose.mainClock.advanceTimeBy(VIEWER_DETAILS_ENTER_MILLIS + 50L)
         compose.onNode(pane()).assertExists()
