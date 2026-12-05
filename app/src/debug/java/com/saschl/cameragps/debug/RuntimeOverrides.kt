@@ -5,11 +5,15 @@ import android.content.Context
 import androidx.compose.runtime.Composable
 import com.saschl.cameragps.service.transport.CameraBleTransport
 import com.sasch.cameragps.sharednew.bluetooth.session.CameraSessionOrchestrator
+import com.sasch.cameragps.sharednew.remote.wifi.VirtualPhotoLibrary
 import kotlinx.coroutines.CoroutineScope
 
 internal class RuntimeOverrides : DebugOverrides {
     @Volatile
     private var cameras: VirtualCameraController? = null
+
+    /** Libraries installed for one camera ahead of its generated one; guarded by this instance. */
+    private val photoLibraries = mutableMapOf<String, VirtualPhotoLibrary>()
 
     val controller: VirtualCameraController get() = checkNotNull(cameras)
 
@@ -29,7 +33,15 @@ internal class RuntimeOverrides : DebugOverrides {
     override fun virtualAssociations(): List<VirtualAssociation> =
         cameras?.snapshot()?.map { VirtualAssociation(it.id, it.mac, it.name) }.orEmpty()
 
-    override fun virtualPhotos(mac: String) = cameras?.find(mac)?.let(::GeneratedPhotoLibrary)
+    @Synchronized
+    override fun virtualPhotos(mac: String): VirtualPhotoLibrary? =
+        photoLibraries[mac.uppercase()] ?: cameras?.find(mac)?.let(::GeneratedPhotoLibrary)
+
+    /** Replaces the generated photo library of one virtual camera; `null` restores it. */
+    @Synchronized
+    internal fun setPhotoLibrary(mac: String, library: VirtualPhotoLibrary?) {
+        if (library == null) photoLibraries.remove(mac.uppercase()) else photoLibraries[mac.uppercase()] = library
+    }
 
     override fun isVirtual(mac: String): Boolean = VirtualCameraController.reserves(mac)
 
