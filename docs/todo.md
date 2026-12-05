@@ -14,11 +14,6 @@
 
 ## P1
 
-### 92. B1 / F-T03：补齐八个漏网，给单点保护加另一种观察
-- 做什么：在现有套件里加断言：下载前复核名称与拍摄时间（W3、W4）、认证失败的原因（C1）、精度门槛边界（L2）；其余单点各加一个从另一个入口观察用户结果的用例。
-- 验收：`scripts/check.sh` 通过；W3、W4、C1、L2 的埋错各红在预期断言；连同 F-T01、F-T02，八个漏网各有失败记录，13 个单点各有至少两个互相独立的测试能发现。
-- 依据：docs/audit-2026-12-plan.md F-T03；docs/audit-2026-12.md T10 与埋错实验。
-
 ### 94. B2 / F-T04 上半：前台定位服务、伴随设备服务与配对在主机上可测
 - 做什么：用 Robolectric 让真实的 `LocationSenderService`、`CameraDeviceCompanionService`、`PairingManager` 的关键分支在主机上跑到（划走任务卡只结束 Wi-Fi、无权限不升前台、等待偏好期间设备消失、配对广播只交接一次等）。
 - 验收：`--tests "*LocationSenderServiceLifecycleTest"`、`"*CameraDeviceCompanionServiceTest"`、`"*PairingManagerTest"` 全绿；删掉 `onTaskRemoved` 里结束 Wi-Fi 的那一步必须有测试变红；`scripts/check.sh` 通过。

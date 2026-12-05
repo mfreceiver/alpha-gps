@@ -1,6 +1,8 @@
 package com.saschl.cameragps.service.coordinator
 
+import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
@@ -256,6 +258,57 @@ class AppExitGateTest {
         }
 
     @Test
+    fun `a late callback of a finished exit does nothing while the next real removal still exits`() =
+        runBlocking {
+            // Observed through the ordered log of what actually ran, on a scope whose
+            // queue the test owns. The app's exit teardown is asynchronous (the Wi-Fi
+            // close alone waits up to 3 s), so the flow below finishes some time after
+            // scheduleExit returned — which is when a real connect finds it.
+            val dispatcher = QueuedDispatcher()
+            val g = AppExitGate(CoroutineScope(dispatcher))
+            val activity = Any()
+            g.beginSession(activity)
+
+            // Back at the root page: the owned exit is scheduled…
+            val calls = mutableListOf<String>()
+            g.scheduleExit(
+                owner = activity,
+                teardown = { calls += "teardown" },
+                afterwards = { calls += "afterwards" },
+            )
+            assertTrue("the exit is scheduled but has not run yet", calls.isEmpty())
+            // …and finishes before anything else reaches the app.
+            dispatcher.drain()
+            assertEquals(listOf("teardown", "afterwards"), calls)
+
+            // A background connect (CDM/notification with an address) retires the finished flow.
+            g.cancelPendingExit()
+
+            // A late duplicate of that same exit must not disconnect the camera again.
+            g.scheduleExit(
+                owner = activity,
+                teardown = { calls += "late teardown" },
+                afterwards = { calls += "late afterwards" },
+            )
+            dispatcher.drain()
+            assertEquals("a late callback of the finished exit must not run", listOf("teardown", "afterwards"), calls)
+
+            // The user then really swipes the card away: onTaskRemoved must exit again, once.
+            g.scheduleExit(
+                owner = null,
+                teardown = { calls += "teardown" },
+                afterwards = { calls += "afterwards" },
+            )
+            assertTrue("the new removal's exit is scheduled but has not run yet", calls.size == 2)
+            dispatcher.drain()
+            assertEquals(
+                "the first real removal after the finished flow was retired must exit exactly once",
+                listOf("teardown", "afterwards", "teardown", "afterwards"),
+                calls,
+            )
+        }
+
+    @Test
     fun `retiring a completed flow twice keeps the in-flight snapshot for a pending flow`() =
         runBlocking {
             // Companion of the idempotence fix: a flow still in flight when retired
@@ -396,4 +449,17 @@ class AppExitGateTest {
         }
 
     private suspend fun hang() = CompletableDeferred<Unit>().await()
+
+    /** A scope whose queue the test owns: launched work waits until [drain] is called. */
+    private class QueuedDispatcher : CoroutineDispatcher() {
+        private val waiting = mutableListOf<Runnable>()
+
+        override fun dispatch(context: CoroutineContext, block: Runnable) {
+            waiting += block
+        }
+
+        fun drain() {
+            while (waiting.isNotEmpty()) waiting.removeAt(0).run()
+        }
+    }
 }
