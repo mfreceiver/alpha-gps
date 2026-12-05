@@ -77,7 +77,7 @@ class CameraSessionOrchestrator(
     isTransmissionAllowed: () -> Boolean = { true },
     /** Optional storage of the last GPS write time (see [CameraLiveStatusHub]); in-memory when omitted. */
     statusPersistence: CameraStatusPersistence = CameraStatusPersistence.None,
-    /** Monotonic clock of the attempt summaries; tests substitute virtual time. */
+    /** Monotonic clock for connection diagnostics; tests substitute virtual time. */
     attemptNowMs: () -> Long = ::attemptClockMs,
     /** Receives the one-line attempt summaries; the default logs each at INFO. */
     attemptSink: ((String) -> Unit)? = null,
@@ -91,6 +91,12 @@ class CameraSessionOrchestrator(
     private val attemptNowMs: () -> Long = attemptNowMs
     private val emitAttempt: (String) -> Unit = attemptSink ?: { line -> log.i { line } }
     private val handshakes = HandshakeAttempts(attemptNowMs, emitAttempt)
+
+    /** Log context for the current BLE session, including autoConnect links without a shell request. */
+    private class LinkDiagnostics(val connectRequestedAtMs: Long?, var wasConnected: Boolean = false)
+
+    private val linkDiagnostics = mutableMapOf<String, LinkDiagnostics>()
+
     /** The advisory DD01 subscription retries independently of the required GPS setup steps. */
     private val statusSubscriptionRetries = mutableMapOf<String, Job>()
 
@@ -225,6 +231,7 @@ class CameraSessionOrchestrator(
 
     /** A connection attempt was started by the shell. */
     fun onConnectRequested(identifier: String) {
+        linkDiagnostics[identifier.uppercase()] = LinkDiagnostics(connectRequestedAtMs = attemptNowMs())
         registry.clearFailure(identifier)
         registry.upsert(identifier) { it.copy(phase = BleSessionPhase.Connecting, failure = null) }
     }
@@ -361,6 +368,7 @@ class CameraSessionOrchestrator(
 
     fun clearDevice(identifier: String) {
         val id = identifier.uppercase()
+        linkDiagnostics.remove(id)
         statusSubscriptionRetries.remove(id)?.cancel()
         handshakes.retire(id)
         autoCorrection.clear(id)
@@ -373,6 +381,7 @@ class CameraSessionOrchestrator(
     }
 
     fun shutdownAll(preserveFailures: Boolean = false) {
+        linkDiagnostics.clear()
         statusSubscriptionRetries.values.forEach { it.cancel() }
         statusSubscriptionRetries.clear()
         handshakes.clear()
@@ -392,15 +401,27 @@ class CameraSessionOrchestrator(
             is BleTransportEvent.Connected -> handleConnected(event.identifier)
 
             is BleTransportEvent.Disconnected -> {
-                log.i { "Device ${event.identifier} disconnected (status=${event.statusCode}, manual=${event.isManual})" }
                 val id = event.identifier.uppercase()
                 val previousPhase = registry.get(id)?.phase
+                val failure = if (event.isManual) null else mapDisconnectFailure(event.statusCode, previousPhase)
+                val link = linkDiagnostics[id]
+                log.i {
+                    val statusDetail = if (event.statusCode == null) {
+                        ", no GATT status (${event.statusUnavailableReason ?: "none supplied by transport"})"
+                    } else ""
+                    val elapsed = link?.connectRequestedAtMs?.let {
+                        ", sinceConnectRequestMs=${attemptNowMs() - it}"
+                    }.orEmpty()
+                    val failureDetail = failure?.let { "reason=${it.reason}, stage=${it.stage}" }
+                        ?: "no failure mapped"
+                    "Device ${event.identifier} disconnected (status=${event.statusCode}$statusDetail, manual=${event.isManual}, " +
+                        "phase=${previousPhase ?: "no session"}, wasConnected=${link?.wasConnected == true}" +
+                        "$elapsed, $failureDetail)"
+                }
                 if (event.isManual) {
                     registry.clearFailure(id)
-                } else {
-                    mapDisconnectFailure(event.statusCode, previousPhase)?.let {
-                        registry.recordFailure(id, it)
-                    }
+                } else if (failure != null) {
+                    registry.recordFailure(id, failure)
                 }
                 clearDevice(event.identifier)
                 _events.tryEmit(OrchestratorEvent.DeviceDisconnected(id))
@@ -454,6 +475,7 @@ class CameraSessionOrchestrator(
 
     private fun handleConnected(identifier: String) {
         val id = identifier.uppercase()
+        linkDiagnostics.getOrPut(id) { LinkDiagnostics(connectRequestedAtMs = null) }.wasConnected = true
         registry.clearFailure(id)
         autoCorrection.clear(id)
         timeSync.clear(id)

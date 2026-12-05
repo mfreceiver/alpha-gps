@@ -85,7 +85,14 @@ internal class VirtualCameraTransport(
         route(mac, { delegate.disconnectDevice(mac) }) { id ->
             if (registry.retire(id) == null) return@route false
             link(id, VirtualLink.Disconnected)
-            emit(BleTransportEvent.Disconnected(id, null, isManual = true))
+            emit(
+                BleTransportEvent.Disconnected(
+                    id,
+                    statusCode = null,
+                    isManual = true,
+                    statusUnavailableReason = "local virtual link close",
+                ),
+            )
             true
         }
 
@@ -93,21 +100,40 @@ internal class VirtualCameraTransport(
         if (registry.pause(id)) {
             registry.entry(id)?.gatt?.generation++
             link(id, VirtualLink.Parked)
-            emit(BleTransportEvent.Disconnected(id, null, isManual = true))
+            emit(
+                BleTransportEvent.Disconnected(
+                    id,
+                    statusCode = null,
+                    isManual = true,
+                    statusUnavailableReason = "virtual link paused locally",
+                ),
+            )
         }
     }
 
     override fun retireParkedHandle(mac: String): Boolean =
         route(mac, { delegate.retireParkedHandle(mac) }) { id ->
             registry.retireParkedHandle(id, { link(id, VirtualLink.Disconnected) }) {
-                emit(BleTransportEvent.Disconnected(id, null))
+                emit(
+                    BleTransportEvent.Disconnected(
+                        id,
+                        statusCode = null,
+                        statusUnavailableReason = "parked virtual handle retired after camera disappeared",
+                    ),
+                )
             }
         }
 
     override fun retireConnectingHandle(mac: String, isReady: (String) -> Boolean): Boolean =
         route(mac, { delegate.retireConnectingHandle(mac, isReady) }) { id ->
             registry.retireConnecting(id, { isReady(id) }, { link(id, VirtualLink.Disconnected) }) {
-                emit(BleTransportEvent.Disconnected(id, null))
+                emit(
+                    BleTransportEvent.Disconnected(
+                        id,
+                        statusCode = null,
+                        statusUnavailableReason = "virtual connection attempt cancelled",
+                    ),
+                )
             }
         }
 

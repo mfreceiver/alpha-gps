@@ -36,12 +36,14 @@ sealed interface BleTransportEvent {
 
     /**
      * A peripheral disconnected. [statusCode] is the platform status when available
-     * (Android GATT status), or `null` for synthetic disconnects (e.g. pause).
+     * (Android GATT status). When it is absent, [statusUnavailableReason] describes
+     * how the event arose for logging (e.g. a local pause).
      */
     data class Disconnected(
         override val identifier: String,
         val statusCode: Int?,
         val isManual: Boolean = false,
+        val statusUnavailableReason: String? = null,
     ) : BleTransportEvent
 
     /** A response to an initiated ATT operation. Transports deliver it in [OperationCompleted]. */

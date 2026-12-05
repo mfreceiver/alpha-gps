@@ -2,6 +2,7 @@ package com.sasch.cameragps.sharednew.bluetooth.session
 
 import com.diamondedge.logging.FixedLogLevel
 import com.diamondedge.logging.KmLogging
+import com.diamondedge.logging.Logger
 import com.diamondedge.logging.PlatformLogger
 import com.sasch.cameragps.sharednew.bluetooth.BleSessionPhase
 import com.sasch.cameragps.sharednew.bluetooth.location.GeoLocation
@@ -75,6 +76,58 @@ class BleAttemptSummaryTest {
         "attempt", "end", "gen", "seq", "discovery", "dd01", "dd21", "dd30", "dd31", "cc0d", "cc0e", "cc13",
         "retries", "total",
     )
+
+    @Test
+    fun disconnectLogReportsLinkHistoryAndFailureOrMissingStatus() = runTest {
+        val logs = mutableListOf<String>()
+        KmLogging.setLoggers(object : Logger {
+            override fun verbose(tag: String, msg: String) = Unit
+            override fun debug(tag: String, msg: String) = Unit
+            override fun info(tag: String, msg: String) {
+                if (tag == "CameraSessionOrchestrator" && msg.startsWith("Device A disconnected")) logs += msg
+            }
+            override fun warn(tag: String, msg: String, t: Throwable?) = Unit
+            override fun error(tag: String, msg: String, t: Throwable?) = Unit
+            override fun isLoggingVerbose() = false
+            override fun isLoggingDebug() = false
+            override fun isLoggingInfo() = true
+            override fun isLoggingWarning() = false
+            override fun isLoggingError() = false
+        })
+        val f = Fixture(backgroundScope, testScheduler)
+        val t = f.transport
+        t.hold("A", DISCOVER)
+        f.orchestrator.onConnectRequested("a")
+        f.connect("A")
+        runCurrent()
+        advanceTimeBy(125)
+        t.connected -= "A"
+        t.emit(BleTransportEvent.Disconnected("A", 133))
+        runCurrent()
+
+        f.connect("A") // A parked handle can reconnect without a new shell request.
+        runCurrent()
+        t.connected -= "A"
+        t.emit(BleTransportEvent.Disconnected("A", 0))
+        runCurrent()
+
+        f.orchestrator.onConnectRequested("A")
+        advanceTimeBy(20)
+        t.emit(BleTransportEvent.Disconnected("A", null, statusUnavailableReason = "connection attempt cancelled"))
+        runCurrent()
+
+        assertEquals(
+            listOf(
+                "Device A disconnected (status=133, manual=false, phase=DiscoveringServices, " +
+                    "wasConnected=true, sinceConnectRequestMs=125, reason=GattFailure, stage=DiscoverServices)",
+                "Device A disconnected (status=0, manual=false, phase=DiscoveringServices, " +
+                    "wasConnected=true, no failure mapped)",
+                "Device A disconnected (status=null, no GATT status (connection attempt cancelled), " +
+                    "manual=false, phase=Connecting, wasConnected=false, sinceConnectRequestMs=20, no failure mapped)",
+            ),
+            logs,
+        )
+    }
 
     @Test
     fun readyAndCleanupEmitOnce() = runTest {

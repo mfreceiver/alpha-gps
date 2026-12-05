@@ -172,7 +172,14 @@ class AndroidBleTransport(
         val address = mac.uppercase()
         val connection = registry.retire(address) ?: return false
         closeGatt(connection.gatt)
-        eventChannel.trySend(BleTransportEvent.Disconnected(address, statusCode = null, isManual = true))
+        eventChannel.trySend(
+            BleTransportEvent.Disconnected(
+                address,
+                statusCode = null,
+                isManual = true,
+                statusUnavailableReason = "local GATT close",
+            ),
+        )
         return true
     }
 
@@ -184,7 +191,14 @@ class AndroidBleTransport(
     override fun pauseDevice(mac: String) {
         val address = mac.uppercase()
         if (registry.pause(address)) {
-            eventChannel.trySend(BleTransportEvent.Disconnected(address, statusCode = null, isManual = true))
+            eventChannel.trySend(
+                BleTransportEvent.Disconnected(
+                    address,
+                    statusCode = null,
+                    isManual = true,
+                    statusUnavailableReason = "link paused locally",
+                ),
+            )
         }
     }
 
@@ -213,7 +227,13 @@ class AndroidBleTransport(
     override fun retireParkedHandle(mac: String): Boolean {
         val address = mac.uppercase()
         return registry.retireParkedHandle(address, ::closeGatt) {
-            eventChannel.trySend(BleTransportEvent.Disconnected(address, statusCode = null, isManual = false))
+            eventChannel.trySend(
+                BleTransportEvent.Disconnected(
+                    address,
+                    statusCode = null,
+                    statusUnavailableReason = "parked handle retired after camera disappeared",
+                ),
+            )
         }
     }
 
@@ -232,7 +252,13 @@ class AndroidBleTransport(
             isReady = { isReady(address) },
             close = ::closeGatt,
             onDisconnected = {
-                eventChannel.trySend(BleTransportEvent.Disconnected(address, statusCode = null, isManual = false))
+                eventChannel.trySend(
+                    BleTransportEvent.Disconnected(
+                        address,
+                        statusCode = null,
+                        statusUnavailableReason = "connection attempt cancelled",
+                    ),
+                )
             },
         )
     }
