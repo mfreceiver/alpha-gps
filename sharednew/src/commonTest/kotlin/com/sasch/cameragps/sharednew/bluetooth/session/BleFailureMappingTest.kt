@@ -13,14 +13,13 @@ import com.sasch.cameragps.sharednew.bluetooth.transport.BleOperation
 import com.sasch.cameragps.sharednew.bluetooth.transport.BleOperationToken
 import com.sasch.cameragps.sharednew.bluetooth.transport.BlePeripheralTransport
 import com.sasch.cameragps.sharednew.bluetooth.transport.BleTransportEvent
-import com.sasch.cameragps.sharednew.database.devices.CameraDevice
+import com.sasch.cameragps.sharednew.database.FakeCameraDeviceDao
 import com.sasch.cameragps.sharednew.database.devices.CameraDeviceDAO
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.emptyFlow
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlin.test.AfterTest
@@ -58,27 +57,9 @@ class BleFailureMappingTest {
         ) = false
     }
 
-    private class FakeDeviceDao : CameraDeviceDAO {
-        override suspend fun getAllCameraDevices(): List<CameraDevice> = emptyList()
-        override fun observeAllDevices(): Flow<List<CameraDevice>> = flowOf(emptyList())
-        override suspend fun insertDevice(device: CameraDevice) = Unit
-        override suspend fun setDeviceName(deviceId: String, name: String, isCustom: Boolean) = Unit
-        override suspend fun setDeviceInfo(mac: String, model: String?, firmware: String?, readAtMillis: Long) = 0
-        override suspend fun getDeviceName(address: String): String? = null
-        override suspend fun deleteDevice(device: CameraDevice) = Unit
-        override suspend fun setDeviceEnabled(deviceId: String, enabled: Boolean) = Unit
-        override suspend fun findDevice(address: String): CameraDevice? = null
-        override suspend fun withdrawPlaceholder(deviceId: String, expectedVersion: Long, owner: String) = 0
-        override suspend fun clearDisabledPlaceholder(deviceId: String, owner: String) = 0
-        override suspend fun enablePlaceholder(deviceId: String, placeholderName: String, expectedVersion: Long, owner: String) = 0
-        override suspend fun isDeviceAlwaysOnEnabled(address: String): Boolean = false
-        override suspend fun setAlwaysOnEnabled(deviceId: String, enabled: Boolean) = Unit
-        override suspend fun isDeviceEnabled(address: String): Boolean = true
-        override suspend fun getAlwaysOnEnabledDeviceCount(): Int = 0
-        override suspend fun getKeepActiveDeviceCount(): Int = 0
+    /** The table with one camera switched on; everything else is the empty table. */
+    private class OneEnabledCameraDao : CameraDeviceDAO by FakeCameraDeviceDao() {
         override suspend fun getEnabledDeviceCount(): Int = 1
-        override suspend fun setRemoteControlEnabled(deviceId: String, enabled: Boolean): Int = 0
-        override suspend fun isRemoteControlEnabled(address: String): Boolean = false
     }
 
     private fun newOrchestrator(scope: CoroutineScope, transport: BlePeripheralTransport): CameraSessionOrchestrator =
@@ -90,7 +71,7 @@ class BleFailureMappingTest {
                 override fun stop() = Unit
                 override fun hasPreciseAuthorization() = true
             },
-            deviceDao = FakeDeviceDao(),
+            deviceDao = OneEnabledCameraDao(),
             scope = scope,
         ).also { it.start() }
 

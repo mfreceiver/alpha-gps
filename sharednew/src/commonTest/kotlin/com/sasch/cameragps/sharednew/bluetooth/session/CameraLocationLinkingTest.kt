@@ -15,7 +15,7 @@ import com.sasch.cameragps.sharednew.bluetooth.transport.BleOperationStatus
 import com.sasch.cameragps.sharednew.bluetooth.transport.BleOperationToken
 import com.sasch.cameragps.sharednew.bluetooth.transport.TestBleTransport
 import com.sasch.cameragps.sharednew.bluetooth.transport.BleTransportEvent
-import com.sasch.cameragps.sharednew.database.devices.CameraDevice
+import com.sasch.cameragps.sharednew.database.FakeCameraDeviceDao
 import com.sasch.cameragps.sharednew.database.devices.CameraDeviceDAO
 import com.sasch.cameragps.sharednew.notification.TransmissionNotificationCoordinator
 import com.sasch.cameragps.sharednew.ui.device.DevicePageState
@@ -27,7 +27,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceTimeBy
@@ -1647,30 +1646,16 @@ class CameraLocationLinkingTest {
         }
     }
 
-    private class FakeDao : CameraDeviceDAO {
+    /**
+     * The table as this session's tests see it: nothing saved, remote control switched on when the
+     * test says so, and every enable write kept for the assertions.
+     */
+    private class FakeDao : CameraDeviceDAO by FakeCameraDeviceDao() {
         var remoteEnabled = false
         val enableWrites = mutableListOf<Pair<String, Boolean>>()
-        override suspend fun getAllCameraDevices() = emptyList<CameraDevice>()
-        override fun observeAllDevices() = flowOf(emptyList<CameraDevice>())
-        override suspend fun insertDevice(device: CameraDevice) = Unit
-        override suspend fun setDeviceName(deviceId: String, name: String, isCustom: Boolean) = Unit
-        override suspend fun setDeviceInfo(mac: String, model: String?, firmware: String?, readAtMillis: Long) = 0
-        override suspend fun getDeviceName(address: String): String? = null
-        override suspend fun deleteDevice(device: CameraDevice) = Unit
         override suspend fun setDeviceEnabled(deviceId: String, enabled: Boolean) {
             enableWrites += deviceId to enabled
         }
-        override suspend fun findDevice(address: String): CameraDevice? = null
-        override suspend fun withdrawPlaceholder(deviceId: String, expectedVersion: Long, owner: String) = 0
-        override suspend fun clearDisabledPlaceholder(deviceId: String, owner: String) = 0
-        override suspend fun enablePlaceholder(deviceId: String, placeholderName: String, expectedVersion: Long, owner: String) = 0
-        override suspend fun isDeviceAlwaysOnEnabled(address: String) = false
-        override suspend fun setAlwaysOnEnabled(deviceId: String, enabled: Boolean) = Unit
-        override suspend fun isDeviceEnabled(address: String) = true
-        override suspend fun getAlwaysOnEnabledDeviceCount() = 0
-        override suspend fun getKeepActiveDeviceCount() = 0
-        override suspend fun getEnabledDeviceCount() = 0
-        override suspend fun setRemoteControlEnabled(deviceId: String, enabled: Boolean) = 0
         override suspend fun isRemoteControlEnabled(address: String) = remoteEnabled
     }
 }
