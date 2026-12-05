@@ -35,6 +35,13 @@ class LocationPermissionBoxTest {
     fun grantForegroundPermissions() {
         previouslyIgnored = PreferencesManager.isPermissionsIgnored(context)
         PreferencesManager.setPermissionsIgnored(context, false)
+        // The gate under test needs the background grant to be absent. A device that still holds
+        // it from an earlier install would hand the test a different starting state, so it is
+        // taken away here instead of being assumed (minSdk is 31, so the grant always exists).
+        instrumentation.uiAutomation.revokeRuntimePermission(
+            context.packageName,
+            Manifest.permission.ACCESS_BACKGROUND_LOCATION,
+        )
         val permissions = buildList {
             add(Manifest.permission.ACCESS_COARSE_LOCATION)
             add(Manifest.permission.ACCESS_FINE_LOCATION)
