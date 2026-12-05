@@ -1,8 +1,8 @@
 package com.saschl.cameragps.ui.nav
 
-import com.sasch.cameragps.AppDestination
-import com.sasch.cameragps.appTitleSceneKey
-import com.sasch.cameragps.isThemedTroubleshootingDestination
+import com.saschl.cameragps.AppDestination
+import com.saschl.cameragps.appTitleSceneKey
+import com.saschl.cameragps.isThemedTroubleshootingDestination
 import com.sasch.cameragps.sharednew.ui.help.GuideTopic
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
