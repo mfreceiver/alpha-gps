@@ -229,12 +229,18 @@ internal fun PairingManager(
      * the association list can no longer be read.
      */
     surroundingsChanged: Any? = null,
+    /**
+     * Observes the step the dialog is on, as the page shows it: [pairingView] of the current stage
+     * and handoff, or null while nothing is shown. Nothing of the request depends on it.
+     */
+    onViewChanged: (PairingView?) -> Unit = {},
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val owner = request.owner
     val currentOnBonded by rememberUpdatedState(onBonded)
     val currentOnClosed by rememberUpdatedState(onClosed)
+    val currentOnViewChanged by rememberUpdatedState(onViewChanged)
 
     val state = remember(owner) {
         PairingDialogState().also { dialog ->
@@ -291,6 +297,7 @@ internal fun PairingManager(
     }
 
     val view = pairingView(state.stage, state.handoff)
+    LaunchedEffect(owner, view) { currentOnViewChanged(view) }
     // A success closes by itself where there is nothing left for the user; everything else that
     // is shown is a step the user has seen, or the one result they have to act on.
     val closesByItself = closesByItself(view, state.shown, request.source)
