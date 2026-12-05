@@ -46,6 +46,11 @@
 - 验收：等待 deadline、late bond、离页/新关联、handoff 成功/失败/部分落盘各一次；任一失败只显示一个可操作结果，重试不重复启用、写库或观察 presence。
 - 依据：PairingAttempt、PairingManager、CameraDeviceManager、AssociatedPairingHandoffTest、PairingAttemptTest；报告 §5.2-20、§5.10-8/9。
 
+### 93. 设备自动测试基线里的 9 个失败逐条分类处理（B2 / F-T05）
+- 做什么：第一次在共用模拟器上实跑设备自动测试（提交 d320f8b4，应用代码与审计时相同）得到 7 + 2 个失败——app：`AdaptiveLayoutTest`、`DeviceReviewFeedbackTest`、`WifiSettingsFeedbackTest`、`TransmissionNotificationTest`、`AlphaNavDisplayTest`（2 个）、`LocationPermissionBoxTest` 各 1 个；sharednew 带样本时 `SonyCameraImageFixtureTest` 2 个（设备测试包里没有 x86_64 的原生解码库 `libalpha_heif.so`）。逐条判定是模拟器环境相关、测试自身问题还是真缺陷：环境相关的让测试自己准备好前置（权限、字号、窗口）或写明只适用真机；测试问题的修测试；真缺陷另立条目。查明 sharednew 设备测试包缺原生库的原因并修正构建配置。
+- 验收：`SMOKE_TESTS.md` 自动 2 的四条命令在共用模拟器上全部 0 失败；每个原失败用例有一句分类结论和依据；故意把一条仪器断言改错时，对应的设备测试任务返回非零且报告里有该用例。
+- 依据：`SMOKE_TESTS.md` 自动 2「基线与判定」；`docs/audit-2026-12-plan.md` F-T05、第 8 节 B2 与第 6 批的硬门槛。
+
 ### 85. arm64 真机确认全页侧边切换、单次背景宿主与照片飞行
 - 做什么：架构方案各阶段只在模拟器（软件渲染）上验证了链路，三类只能在真机确认：① 统一后的全页侧边切换（清单 ↔ 设备页、设备页 ↔ 照片传输 / 遥控、设置总览 ↔ 子页、帮助 ↔ 关于）的帧耗时、下层裁剪与观感；② 单次背景宿主之后，各脚手架页（设置、帮助、关于、日志、设备页）的卡片与顶栏岛的 Haze 取样是否正确（窗口根是唯一取样源），转场中的非模态提示是否画在之上；③ 照片网格 ↔ 预览飞行的手感（前进 280 ms、返回 200 ms）与缩略图 → 清晰预览的叠图。
 - 验收：每项一段录屏加一句结论；`AlphaScene` 日志里没有预期之外的 `phase=fallback` / `phase=cancel`；发现的问题按项写入本文件；确认后删去 `docs/design/motion/README.md` §9 的对应条目。

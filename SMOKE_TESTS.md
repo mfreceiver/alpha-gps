@@ -26,30 +26,37 @@
 ### 自动 1　日常检查
 
 - **业务承诺**：电脑上能跑的测试都真实执行并通过，调试包能构建，设备测试能编译，界面守卫通过。
-- **前置**：JDK 21、Android SDK、NDK 与 CMake（见 `README.md` 的构建说明）。不需要设备。
+- **前置**：JDK 21、Android SDK、NDK 与 CMake。具体版本与安装步骤排在《改进方案》F-E07（补 README 的前置条件）；在那之前以 `gradle/gradle-daemon-jvm.properties`、`app/build.gradle.kts` 与 `heif/build.gradle.kts` 里写的为准。不需要设备。
 - **操作**：在仓库根目录运行 `scripts/check.sh`。
-- **可观察结果**：末行是 `check: PASS (...)`；输出里有 `sharednew:testAndroidHostTest：N 个测试（本次执行）` 和 `app:testDebugUnitTest：N 个测试（本次执行）`（2026-12-05 的基线是 1,582 与 259），以及 `verify_ui: PASS (2 guards, 2 self-tests)`。测试数应当只随测试的增减而变化；明显不对时要查原因。
+- **可观察结果**：末行是 `check: PASS (...)`；输出里有 `sharednew:testAndroidHostTest：N 个测试（本次执行）` 和 `app:testDebugUnitTest：N 个测试（本次执行）`（2026-12-05 的基线是 1,582 与 259），以及 `verify_ui: PASS (2 guards, 2 self-tests)`。测试数应当只随测试的增减而变化；明显不对时要查原因。末尾还会打印一行 `行覆盖：NN.NN%（a / b 行）`（只记录，见下面「覆盖率报告」）。
 - **是否可用虚拟设备**：不需要设备。
-- **失败证据位置**：终端输出里失败那一步的 `FAILED exit=N` 行，以及它打印的日志目录（名字以 `alphagps-check.` 开头；成功时自动删除，失败时保留）。
+- **失败证据位置**：失败时末行是 `check: FAIL (<哪一段> exit=<退出码>)`，输出里有该段的 `FAILED exit=N` 行，以及它打印的日志目录（名字以 `alphagps-check.` 开头；成功时自动删除，失败时保留）。退出码的含义：某一段自己失败时原样返回它的退出码；3 = 入口配置有误（例如有自测没登记）；4 = 测试证据不对（测试没有真实执行，或结果读不到、个数为 0）；5 = 命令成功了但日志没写进去（同时出现 `RECORD-FAILED`）。
 - **什么时候跑**：每次改动交付前。
-- **覆盖率报告（只记录，不设门槛，`DECISIONS.md` D-009）**：需要看「哪里还没被测到」时运行 `./gradlew --no-daemon koverXmlReport koverHtmlReport :sharednew:testAndroidHostTest --rerun :app:testDebugUnitTest --rerun`，报告在 `build/reports/kover/`（`report.xml` 与 `html/index.html`，不入库）。第一份基线见 `docs/audit-2026-12-plan.md` 第 10 节。
+- **覆盖率报告（只记录，不设门槛，`DECISIONS.md` D-009）**：由同一条命令一起生成，每次都重算。报告在 `build/reports/kover/`（`report.xml` 与 `html/index.html`，不入库）。用它找「哪里还没被测到」，不追分数；基线数字见 `docs/audit-2026-12-plan.md` 第 10 节。
 
 ### 自动 2　设备自动测试
 
 - **业务承诺**：需要真实 Android 系统的测试（界面仪器测试、原生解码）在设备上实际安装并运行过。
-- **前置**：一台已解锁的设备或模拟器。调试包是 x86_64 的，对应 API 35 的 x86_64 模拟器；arm64 的部分对应真机。**共用模拟器按它所属项目的使用纪律执行**（纪律原文在那个项目的本机资料里，不入库）：先向它的管理脚本查状态，确认空闲再用；所有 adb 设备命令都显式写 `-s <串号>`，不用 `-e`、`-d`，也不用不带设备参数的命令；不执行 `adb kill-server`、`adb disconnect`；Gradle 设备测试一律带 `ANDROID_SERIAL=<串号>`；本机同一时刻只跑一个模拟器；是自己启动的，用完就关，是别人启动的，用完不去关；局域网里的其它设备一律不碰。开始前用 `adb -s <串号> shell getprop ro.build.version.sdk` 与 `adb -s <串号> shell getprop ro.product.cpu.abi` 记录 API 级别与 ABI。
+- **前置**：一台已解锁的设备或模拟器。调试包同时含 arm64-v8a 与 x86_64 两种 ABI，arm64 手机和 x86_64 模拟器都能装。**共用模拟器按它所属项目的使用纪律执行**（纪律原文在那个项目的本机资料里，不入库）：先向它的管理脚本查状态，确认空闲再用；所有 adb 设备命令都显式写 `-s <串号>`，不用 `-e`、`-d`，也不用不带设备参数的命令；不执行 `adb kill-server`、`adb disconnect`；Gradle 设备测试一律带 `ANDROID_SERIAL=<串号>`；本机同一时刻只跑一个模拟器；是自己启动的，用完就关，是别人启动的，用完不去关；局域网里的其它设备一律不碰。开始前用 `adb -s <串号> shell getprop ro.build.version.sdk` 与 `adb -s <串号> shell getprop ro.product.cpu.abi` 记录 API 级别与 ABI。
 - **操作**（`<串号>` 换成那台共用模拟器的串号）：
 
 ```bash
 ANDROID_SERIAL=<串号> ./gradlew --no-daemon --rerun-tasks :app:connectedDebugAndroidTest
 ANDROID_SERIAL=<串号> ./gradlew --no-daemon --rerun-tasks :sharednew:connectedAndroidDeviceTest
 ANDROID_SERIAL=<串号> ./gradlew --no-daemon --rerun-tasks :heif:connectedDebugAndroidTest
-# 额外：用相机原图样本跑照片解码（样本只在本机，见 DECISIONS.md D-011）
-ANDROID_SERIAL=<串号> ./gradlew --no-daemon --rerun-tasks -PsonyImageFixtures=sharednew/src/cameraImageTest/fixtures/sony :sharednew:connectedAndroidDeviceTest
+# 额外：用相机原图样本跑照片解码（样本只在本机，见 DECISIONS.md D-011）；样本不在时这一条不跑
+test -f sharednew/src/cameraImageTest/fixtures/sony/manifest.json \
+  && ANDROID_SERIAL=<串号> ./gradlew --no-daemon --rerun-tasks -PsonyImageFixtures=sharednew/src/cameraImageTest/fixtures/sony :sharednew:connectedAndroidDeviceTest
 ```
 
-- **可观察结果**：每个模块都有本轮的非空报告，记录提交号、命令、API 级别、ABI、测试总数 / 跳过 / 失败、耗时，以及原图样本是否到位。报告位置用下面这条命令找：
+- **可观察结果**：每个模块都有本轮的非空报告，记录提交号、命令、API 级别、ABI、测试总数 / 跳过 / 失败、耗时，以及原图样本是否到位。带样本的那次运行，报告里必须有 `SonyCameraImageFixtureTest` 的用例，才说明样本真的被执行了；样本不在本机时那一条记 `未运行（实拍样本未跑）`。报告位置用下面这条命令找：
   `find app/build sharednew/build heif/build -type f \( -name 'TEST-*.xml' -o -name index.html \) -path '*connected*'`
+- **基线与判定**（2026-12-05 第一次在共用模拟器上实跑，Android 15 / API 35 / x86_64，提交 `d320f8b4`，应用代码与审计时相同）：
+  - `app`：66 个测试，7 个失败——`AdaptiveLayoutTest.longCameraNameWrapsWithLargeText`、`DeviceReviewFeedbackTest.emptyListExpandsPreviouslyScrolledToolbar`、`WifiSettingsFeedbackTest.vpnSettingsFailureIsReportedByBothPurposes`、`TransmissionNotificationTest.blockedDisconnectAlertsStillUpdateCountsAndRestoreWaiting`、`AlphaNavDisplayTest.pendingFlightSnapsAndHoldsTheCommittedDestinationUntilFallback`、`AlphaNavDisplayTest.matchedTitleSnapsTheStackAndOwnsTheLockUntilItLands`、`LocationPermissionBoxTest.foregroundGrantRequiresSeparateBackgroundAccess`。
+  - `sharednew`（不带样本）：全部通过（那次的结果被后一次运行覆盖，没有留下计数）。
+  - `heif`：4 个测试全部通过（原生解码库在 x86_64 模拟器上可用）。
+  - `sharednew`（带样本）：1,024 个测试，2 个失败，都是 `SonyCameraImageFixtureTest`——这台模拟器上找不到 `libalpha_heif.so`（`sharednew` 的设备测试包里没有带 x86_64 的原生库，原因待查）。
+  - 这 7 + 2 个失败在改进工作开始之前就存在。它们逐条分类（模拟器环境相关 / 测试自身的问题 / 真缺陷）并处理之前，**自动 2 不能记为通过**；分类处理排在《改进方案》第 2 批（F-T05）。
 - **是否可用虚拟设备**：可以。模拟器没有蓝牙和相机，只能覆盖不依赖它们的部分；共用模拟器的使用已获所有者同意（`DECISIONS.md` D-010），并按它所属项目的纪律使用（见前置）。
 - **失败证据位置**：上面找到的 XML 与 HTML 报告；本机保留失败用例和脱敏后的 logcat 片段，不上传整份设备日志。
 - **什么时候跑**：见「怎么用」。
@@ -68,7 +75,7 @@ ANDROID_SERIAL=<串号> ./gradlew --no-daemon --rerun-tasks -PsonyImageFixtures=
 
 - **业务承诺**：能打开相册、下载照片到手机；离开照片页面再回来时，Wi-Fi 能重新拉起。
 - **前置**：手机与相机，相机 Wi-Fi 已开启，相机里至少有两天的照片和一个还没保存过的文件。
-- **操作**：经蓝牙拉起相机的 Wi-Fi → 打开相册，切换缩略图与预览 → 选一个尚未保存的文件下载 → 用系统返回回到设备页 → 再次进入传输界面。
+- **操作**：经蓝牙拉起相机的 Wi-Fi → 打开相册，切换缩略图与预览 → 选一个尚未保存的文件下载 → 再选一次同一个文件 → 用系统返回回到设备页 → 再次进入传输界面。
 - **可观察结果**：下载的文件出现在系统相册，打开后尺寸、方向、拍摄时间正确；同一个文件再选一次，按现有的跳过规则处理；返回设备页后再次进入时，不用手动干预就能重新连上 Wi-Fi 并看到照片。
 - **是否可用虚拟设备**：否。调试包的虚拟照片库只能看浏览流程，没有真实的 Wi-Fi 握手。
 - **失败证据位置**：应用内运行日志里这次 Wi-Fi 会话的记录。
@@ -89,7 +96,7 @@ ANDROID_SERIAL=<串号> ./gradlew --no-daemon --rerun-tasks -PsonyImageFixtures=
 - **业务承诺**：退到后台时，没有下载的 Wi-Fi 会话结束；正在进行的下载完整保留，做完就释放。
 - **前置**：手机与相机，有蓝牙连接需求，相机里有可批量下载的照片。
 - **操作**：分两次做。第一次：打开相册但不下载，按 Home、锁屏、切换到别的应用。第二次：新开一次会话，接受批量下载后立刻按 Home，等它跑完再回到应用。
-- **可观察结果**：第一次，Wi-Fi 会话结束，蓝牙与定位照常。第二次，整个下载任务保留，所有文件都保存成功；任务成功、失败或取消之后如果应用还在后台，Wi-Fi 会话自动释放；回到前台不会重开已经结束的会话。后台最长保留 30 分钟（这一条由电脑上的虚拟时钟测试守住，真机不必等满）。
+- **可观察结果**：第一次，Wi-Fi 会话结束，蓝牙与定位照常。第二次，整个下载任务保留，不因为退到后台而中断。结果分两种写：全部成功时，所有文件都保存成功；中途有文件失败或被用户取消时，失败的文件不留下半成品，其余已完成的文件保留。两种情况下，任务结束之后如果应用还在后台，Wi-Fi 会话都自动释放；回到前台不会重开已经结束的会话。后台最长保留 30 分钟（这一条由电脑上的虚拟时钟测试守住，真机不必等满）。
 - **是否可用虚拟设备**：后台时长的规则可以；「相机会不会断开」不行。
 - **失败证据位置**：应用内运行日志；电脑上的 `BackgroundWifiPolicyTest`、`WifiRemoteControllerTest` 结果。
 - **什么时候跑**：改到 Wi-Fi 生命周期、下载、前后台切换；发版候选。
@@ -116,7 +123,7 @@ ANDROID_SERIAL=<串号> ./gradlew --no-daemon --rerun-tasks -PsonyImageFixtures=
 
 ## 所有者的验收样例
 
-所有者 2026-12-05 给出的两条（原话，登记在 `docs/audit-2026-12-plan.md` 5.4）。它们描述的是担心会出问题的地方，对应到上面的条目如下；对应条目的操作与可观察结果里已经写入。
+所有者 2026-12-05 给出的两条（原话，登记在 `docs/audit-2026-12-plan.md` 5.4）。所有者只给了这两条；清单里其余条目是执行者按审计与方案拟定的，所有者可以随时增删或修改。这两条描述的是担心会出问题的地方，对应到上面的条目如下；对应条目的操作与可观察结果里已经写入。
 
 | 所有者原话 | 对应条目 |
 |---|---|
