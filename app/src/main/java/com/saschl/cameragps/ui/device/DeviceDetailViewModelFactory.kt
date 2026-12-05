@@ -26,8 +26,8 @@ import com.saschl.cameragps.service.getCompanionAssociations
 import com.saschl.cameragps.service.coordinator.DeviceConnectionRequests
 import com.saschl.cameragps.service.coordinator.DeviceConnectionSource
 import com.saschl.cameragps.ui.pairing.PairingAssociation
-import com.saschl.cameragps.ui.pairing.startDevicePresenceObservation
-import com.saschl.cameragps.ui.pairing.stopDevicePresenceObservation
+import com.saschl.cameragps.service.startDevicePresenceObservation
+import com.saschl.cameragps.service.stopDevicePresenceObservation
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map

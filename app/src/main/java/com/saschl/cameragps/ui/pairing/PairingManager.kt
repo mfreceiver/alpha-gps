@@ -4,15 +4,11 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
-import android.companion.CompanionDeviceManager
-import android.companion.ObservingDevicePresenceRequest
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
-import android.os.Build
-import androidx.annotation.RequiresPermission
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -31,7 +27,6 @@ import androidx.core.content.getSystemService
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.saschl.cameragps.debug.DebugHooks
-import com.saschl.cameragps.service.AssociatedDeviceCompat
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
@@ -318,67 +313,5 @@ internal fun PairingManager(
     // now: the request closes itself instead of staying open where nobody needs it.
     if (closesByItself) {
         LaunchedEffect(owner) { currentOnClosed() }
-    }
-}
-
-@RequiresPermission(allOf = [Manifest.permission.BLUETOOTH_CONNECT])
-fun startDevicePresenceObservation(
-    deviceManager: CompanionDeviceManager,
-    device: AssociatedDeviceCompat
-) {
-    startDevicePresenceObservation(deviceManager, device.address, device.id)
-}
-
-/**
- * Same, for an association read from the system at the time of the call. [associationId] is the
- * companion association id where the platform has one (API 33+); before that only [address]
- * identifies the camera.
- */
-internal fun startDevicePresenceObservation(
-    deviceManager: CompanionDeviceManager,
-    address: String,
-    associationId: Int,
-) {
-    if (DebugHooks.overrides?.isVirtual(address) == true) return
-    Timber.i("Starting device presence observation")
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) {
-        deviceManager.startObservingDevicePresence(
-            ObservingDevicePresenceRequest.Builder().setAssociationId(associationId).build()
-        )
-    } else {
-        @Suppress("DEPRECATION")
-        deviceManager.startObservingDevicePresence(address)
-    }
-}
-
-/**
- * Stops the presence observation of a camera the user manually disconnected, so the system no
- * longer starts the service when it appears. [startDevicePresenceObservation] restores it.
- */
-fun stopDevicePresenceObservation(
-    deviceManager: CompanionDeviceManager,
-    device: AssociatedDeviceCompat
-) {
-    Timber.i("Stopping device presence observation for ${device.name}")
-    stopDevicePresenceObservation(deviceManager, device.address, device.id)
-}
-
-/**
- * Same, for an association resolved at the time of the call. A page's ViewModel can outlive the
- * association it was created for, so its presence changes must not use an object captured earlier.
- */
-internal fun stopDevicePresenceObservation(
-    deviceManager: CompanionDeviceManager,
-    address: String,
-    associationId: Int,
-) {
-    if (DebugHooks.overrides?.isVirtual(address) == true) return
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) {
-        deviceManager.stopObservingDevicePresence(
-            ObservingDevicePresenceRequest.Builder().setAssociationId(associationId).build()
-        )
-    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        @Suppress("DEPRECATION")
-        deviceManager.stopObservingDevicePresence(address)
     }
 }

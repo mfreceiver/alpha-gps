@@ -14,7 +14,7 @@ import android.content.IntentSender
 import android.os.Build
 import com.saschl.cameragps.debug.DebugHooks
 import com.saschl.cameragps.service.AssociatedDeviceCompat
-import com.saschl.cameragps.ui.pairing.stopDevicePresenceObservation
+import com.saschl.cameragps.service.stopDevicePresenceObservation
 import com.saschl.cameragps.service.toAssociatedDevice
 import kotlinx.coroutines.CompletableDeferred
 import timber.log.Timber

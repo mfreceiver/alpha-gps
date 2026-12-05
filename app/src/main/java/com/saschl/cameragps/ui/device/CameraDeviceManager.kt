@@ -79,7 +79,7 @@ import com.saschl.cameragps.ui.pairing.PairingAssociation
 import com.saschl.cameragps.ui.pairing.PairingManager
 import com.saschl.cameragps.ui.pairing.PairingRequestSource
 import com.saschl.cameragps.ui.pairing.readBondState
-import com.saschl.cameragps.ui.pairing.startDevicePresenceObservation
+import com.saschl.cameragps.service.startDevicePresenceObservation
 import com.sasch.cameragps.sharednew.ui.help.GuideTopic
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.painterResource
