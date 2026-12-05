@@ -22,5 +22,9 @@ fun deviceTransition(
     )
 }
 
+/** The list after its camera was removed: it arrives like a return that has no tile to fly back to. */
+fun deviceRemovedTransition(from: SceneKey.DeviceTitle): TransitionSpec =
+    TransitionSpec(TransitionRecipe.InPlace(FallbackMotion.ShiftFromStart))
+
 fun toolTransition(key: SceneKey.ToolShell, returning: Boolean = false): TransitionSpec =
     TransitionSpec(TransitionRecipe.Flight(key, SceneKind.Shell, returning, FallbackMotion.ShiftFromBottom))

@@ -70,6 +70,7 @@ class SceneWiringComposeTest {
     private var sourceWidth = 320.dp
     private var sectionCollapsed by mutableStateOf(false)
     private var rowMinTop by mutableStateOf(0f)
+    private var rowGone by mutableStateOf(false)
     private var platformScale by mutableStateOf(1f)
     private var closes = 0
 
@@ -194,6 +195,53 @@ class SceneWiringComposeTest {
     }
 
     @Test
+    fun aReturnWhoseRowIsUnderTheBarFallsBackInsteadOfBeingCut() {
+        show { SettingsPages() }
+        clickSetting()
+        advance(288)
+        assertIdle()
+        rowMinTop = 300f
+        change { close(SettingsKey) }
+        // The covered row retires the return flight by the edge's fallback, not by a cancel.
+        compose.runOnIdle {
+            assertNull(host.active.value)
+            assertNull(host.pending.value)
+            val event = checkNotNull(host.fallback.value)
+            assertEquals(SettingsKey, event.key)
+            assertTrue(event.returning)
+            assertEquals("target hidden under the top bar", event.reason)
+        }
+        assertTrue(
+            ShadowLog.getLogsForTag("AlphaScene").none { "reason=explicit cancellation" in it.msg },
+        )
+        advance(256)
+        assertTitleCount(1)
+        compose.runOnIdle { assertNull(host.fallback.value) }
+    }
+
+    @Test
+    fun aReturnWhoseRowIsGoneFallsBackWhenTheWindowEnds() {
+        show { SettingsPages() }
+        clickSetting()
+        advance(288)
+        assertIdle()
+        change { rowGone = true }
+        change { close(SettingsKey) }
+        compose.runOnIdle {
+            assertNotNull(host.pending.value)
+            assertNull(host.active.value)
+        }
+        advance(208)
+        compose.runOnIdle {
+            assertNull(host.pending.value)
+            assertNull(host.active.value)
+            assertTrue(host.fallback.value?.returning == true)
+        }
+        // Nothing flew and no glyph is left behind: only the overview's own title is drawn.
+        assertTitleCount(0)
+    }
+
+    @Test
     fun collapsedTargetFallsBackAndFrozenBackgroundStillAllowsFlight() {
         sectionCollapsed = true
         show { SettingsPages() }
@@ -289,7 +337,7 @@ class SceneWiringComposeTest {
             ) {}
         } else {
             SharedSettingsScreen(title = "Settings", onBackClick = {}, scrolled = true) { padding ->
-                Box(Modifier.padding(padding).offset(y = 130.dp)) {
+                if (!rowGone) Box(Modifier.padding(padding).offset(y = 130.dp)) {
                     SharedSettingsNavRow(
                         title = Title,
                         description = "Row description",

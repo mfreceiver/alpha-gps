@@ -29,6 +29,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -149,14 +150,24 @@ fun ToolHandoffPage(
     content: @Composable () -> Unit,
 ) {
     val host = LocalSceneTransitionHost.current
-    val request = remember(host, openingKey, returnKeys) {
-        host?.pending?.value?.takeIf {
-            if (it.returning) it.key in returnKeys else it.key == openingKey
-        }?.let { it.key to it.returning }
+    // Sampled once per mount: a page that is not taken over by a waiting scene enters in place,
+    // unless the policy or an overlay refused that scene, in which case it lands at once.
+    val (request, blocked) = remember(host, openingKey, returnKeys) {
+        Snapshot.withoutReadObservation {
+            val waiting = host?.pending?.value?.takeIf {
+                if (it.returning) it.key in returnKeys else it.key == openingKey
+            }
+            waiting?.let { it.key to it.returning } to (host?.blockedReason() != null)
+        }
     }
     CompositionLocalProvider(LocalToolHandoffKey provides openingKey) {
         if (request == null) {
-            HostedPageEnter(settled, Modifier.fillMaxSize(), shiftY = MotionTokens.PanelShift, content = content)
+            HostedPageEnter(
+                settled && !blocked,
+                Modifier.fillMaxSize(),
+                shiftY = MotionTokens.PanelShift,
+                content = content,
+            )
         } else {
             val (key, returning) = request
             Box(Modifier.fillMaxSize().sceneFallbackMotion(key, returning), content = { content() })

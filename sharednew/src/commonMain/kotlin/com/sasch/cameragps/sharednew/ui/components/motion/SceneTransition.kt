@@ -112,6 +112,9 @@ class SceneActive internal constructor(
     internal val source: SceneEndpoint,
     internal val target: SceneEndpoint,
     internal val drawing: SceneDrawing,
+    internal val fallback: FallbackMotion,
+    internal val pendingWindowMs: Long,
+    internal val waitedMs: Long,
 ) {
     internal val fraction = mutableFloatStateOf(0f)
     val progress: State<Float> get() = fraction
@@ -162,6 +165,31 @@ class SceneTransitionHost internal constructor(
 
     /** Retires matching scene work. A null key retires the entire slot. */
     fun cancel(key: Any? = null) = cancelScene("explicit cancellation", key = key)
+
+    /**
+     * Ends the waiting or flying [kind]/[key] scene the way a failed handoff ends: the destination
+     * plays the fallback its edge declared, instead of being cut in by a plain [cancel]. Returns
+     * false when no such scene is waiting or flying.
+     */
+    fun fallback(kind: SceneKind, key: Any, reason: String): Boolean {
+        val request = pendingState.value
+        if (request != null && request.kind == kind && request.key == key) {
+            publishFallback(request, reason)
+            return true
+        }
+        val scene = activeState.value
+        if (scene != null && scene.kind == kind && scene.key == key) {
+            publishFallback(
+                SceneFallbackEvent(
+                    scene.key, scene.generation, scene.kind, scene.returning,
+                    scene.fallback, scene.waitedMs, reason,
+                ),
+                scene.pendingWindowMs,
+            )
+            return true
+        }
+        return false
+    }
 
     internal fun cancelScene(reason: String, phase: String = "cancel", key: Any? = null) {
         pendingState.value?.takeIf { key == null || it.key == key }?.let {
@@ -268,19 +296,24 @@ class SceneTransitionHost internal constructor(
         return CaptureResult.Captured(attempt)
     }
 
-    private fun publishFallback(request: ScenePending, reason: String) {
-        val event = SceneFallbackEvent(
+    private fun publishFallback(request: ScenePending, reason: String) = publishFallback(
+        SceneFallbackEvent(
             request.key, request.generation, request.kind, request.returning,
             request.fallback, request.waitedMs, reason,
-        )
+        ),
+        request.pendingWindowMs,
+    )
+
+    private fun publishFallback(event: SceneFallbackEvent, windowMs: Long) {
         fallbackExpiry?.cancel()
         fallbackState.value = event
         clearPending()
+        clearFlight()
         log("fallback", event.kind, event.key, event.returning, event.generation,
-            reason, timing = " motion=${event.motion} waitedMs=${event.waitedMs}")
+            event.reason, timing = " motion=${event.motion} waitedMs=${event.waitedMs}")
         fallbackExpiry = scope.launch(start = CoroutineStart.UNDISPATCHED) {
             val start = withFrameNanos { it }
-            while ((withFrameNanos { it } - start) / NanosPerMillisecond < request.pendingWindowMs) {
+            while ((withFrameNanos { it } - start) / NanosPerMillisecond < windowMs) {
                 // Give the destination one window to pick up the event.
             }
             consumeFallback(event.generation)
@@ -399,6 +432,7 @@ class SceneTransitionHost internal constructor(
         val scene = SceneActive(
             request.kind, request.key, request.generation, request.returning,
             request.anchor.rect, anchor.rect, drawing.fromScale, drawing.toScale, request.source, target, drawing,
+            request.fallback, request.pendingWindowMs, request.waitedMs,
         )
         clearPending()
         phaseLock = clock?.lockPhase()

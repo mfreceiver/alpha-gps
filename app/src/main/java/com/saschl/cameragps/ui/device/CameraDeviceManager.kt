@@ -56,6 +56,7 @@ import com.sasch.cameragps.sharednew.ui.components.motion.SceneKey
 import com.sasch.cameragps.sharednew.ui.components.motion.StateTransitionBox
 import com.sasch.cameragps.sharednew.ui.components.motion.capture
 import com.sasch.cameragps.sharednew.ui.device.deviceTransition
+import com.sasch.cameragps.sharednew.ui.device.deviceRemovedTransition
 import com.sasch.cameragps.sharednew.ui.device.LocalDeviceDetailTitleSceneKey
 import com.sasch.cameragps.sharednew.ui.device.autoOpenDeviceAddress
 import com.sasch.cameragps.sharednew.ui.theme.AlphaTheme
@@ -478,6 +479,12 @@ fun CameraDeviceManager(
                             onPhotoTransferRoute(null)
                         }
                         refreshAssociations()
+                    }
+                    if (selectedDevice != null && associationIdentity.matches(
+                            associationIdentity.of(selectedDevice), associationIdentity.of(foundDevice),
+                        )
+                    ) {
+                        titleHost?.capture(deviceRemovedTransition(titleKey(foundDevice)))
                     }
                     selectedDeviceAddress = null
                     // Removing one of several cameras must not auto-open the one left over.

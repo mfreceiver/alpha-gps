@@ -389,6 +389,51 @@ class SceneTransitionComposeTest {
     }
 
     @Test
+    fun aFlightTheDestinationRetiresFallsBackOnTheDestination() {
+        applyFallback = true
+        show()
+        open()
+        advance(48)
+        assertEquals(SceneKind.Title, active().kind)
+        change {
+            assertFalse(host.fallback(SceneKind.Shell, Key, "another kind"))
+            assertTrue(host.fallback(SceneKind.Title, Key, "target hidden under the top bar"))
+            assertNull(host.active.value)
+            assertNull(host.pending.value)
+            assertEquals(FallbackMotion.Fade, host.fallback.value?.motion)
+            assertEquals("target hidden under the top bar", host.fallback.value?.reason)
+        }
+        // The publication frame holds the destination back; the entrance then fades it into place.
+        assertNull(magentaBounds())
+        val rest = awaitMarker()
+        advance(256)
+        assertEquals(rest, magentaBounds())
+        assertNull(host.fallback.value)
+        assertFalse(host.fallback(SceneKind.Title, Key, "nothing left to retire"))
+    }
+
+    @Test
+    fun aWaitingSceneTheDestinationRetiresFallsBackWithoutWaiting() {
+        applyFallback = true
+        show()
+        change { host.captureTitle(Key, fallback = FallbackMotion.Fade); delayTextLayout = true; target = true }
+        assertNotNull(host.pending.value)
+        change {
+            assertTrue(host.fallback(SceneKind.Title, Key, "target hidden under the top bar"))
+            assertNull(host.pending.value)
+            val event = checkNotNull(host.fallback.value)
+            assertEquals(FallbackMotion.Fade, event.motion)
+            assertTrue(event.waitedMs < DefaultPendingWindowMs)
+        }
+        assertNull(magentaBounds())
+        awaitMarker()
+        advance(256)
+        val rest = checkNotNull(magentaBounds())
+        assertEquals(200f, rest.left, 1f)
+        assertEquals(300f, rest.top, 1f)
+    }
+
+    @Test
     fun aRootLeftFromTheForwardLegDoesNotClaimTheReturnFallback() {
         persistentForwardRoot = true
         show()

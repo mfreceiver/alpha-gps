@@ -170,13 +170,9 @@ fun SharedSettingsNavRow(
         endpointModifier.onGloballyPositioned { coordinates ->
             titleTop.floatValue = coordinates.positionInRoot().y
             if (titleTop.floatValue < sceneTitleMinTop()) {
-                val flight = host?.active?.value
-                val request = host?.pending?.value
-                if ((flight?.kind == SceneKind.Title && flight.key == sceneKey && flight.returning) ||
-                    (request?.kind == SceneKind.Title && request.key == sceneKey && request.returning)
-                ) {
-                    host.cancel(sceneKey)
-                }
+                // A title the top bar covers cannot be flown to: the page arrives by the edge's
+                // declared fallback instead of being cut in.
+                sceneKey?.let { host?.fallback(SceneKind.Title, it, "target hidden under the top bar") }
             }
         }
     } else endpointModifier

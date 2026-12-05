@@ -247,6 +247,29 @@ class ToolHandoffComposeTest {
     }
 
     @Test
+    fun aPageAnOverlayRefusedLandsAtOnceWithoutAnEntrance() {
+        showFallbackProbe = true
+        show()
+        tapPhoto()
+        commit { modal = true }
+        ready()
+        // First frame of the committed page: nothing waits or flies, and the probe is already
+        // drawn under the scrim (its red stands out from the page behind the same scrim).
+        fun probeStandsOut(): Boolean = pixel(Offset(155f, 1f)).let { it.red - it.green > 0.2f }
+        compose.runOnIdle {
+            assertNull(host.pending.value)
+            assertNull(host.active.value)
+            assertFalse(backdrop.playback.value.locked)
+        }
+        assertTrue(probeStandsOut())
+        advance(64)
+        assertTrue(probeStandsOut())
+        advance(256)
+        assertTrue(probeStandsOut())
+        compose.onNodeWithText("Covering dialog").assertExists()
+    }
+
+    @Test
     fun firstNoticeNeverSuppliesAProgressShell() {
         noticeAcknowledged = false
         show()
