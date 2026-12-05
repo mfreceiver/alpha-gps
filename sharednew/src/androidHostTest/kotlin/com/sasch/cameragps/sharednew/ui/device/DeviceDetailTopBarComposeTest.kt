@@ -15,6 +15,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import org.junit.Assert.assertEquals
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassBackground
+import com.sasch.cameragps.sharednew.ui.components.motion.SceneKey
 import com.sasch.cameragps.sharednew.ui.theme.CameraGpsTheme
 import org.junit.Rule
 import org.junit.Test
@@ -68,6 +69,7 @@ class DeviceDetailTopBarComposeTest {
             CameraGpsTheme {
                 GlassBackground {
                     DeviceDetailTopBar(
+                        sceneKey = SceneKey.DeviceTitle("camera"),
                         title = "My camera",
                         bluetoothName = "Alpha 7 IV",
                         model = model,

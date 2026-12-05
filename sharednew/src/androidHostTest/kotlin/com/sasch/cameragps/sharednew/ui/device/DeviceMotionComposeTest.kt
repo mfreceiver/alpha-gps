@@ -39,11 +39,12 @@ import com.sasch.cameragps.sharednew.bluetooth.BleSessionPhase
 import com.sasch.cameragps.sharednew.bluetooth.session.CameraSession
 import com.sasch.cameragps.sharednew.bluetooth.status.CameraLiveStatus
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassBackground
-import com.sasch.cameragps.sharednew.ui.components.motion.HostedPageEnter
+import com.sasch.cameragps.sharednew.ui.components.motion.SceneKey
+import com.sasch.cameragps.sharednew.ui.components.motion.StateTransitionBox
+import com.sasch.cameragps.sharednew.ui.components.motion.capture
 import com.sasch.cameragps.sharednew.ui.components.motion.LocalSceneTransitionHost
 import com.sasch.cameragps.sharednew.ui.components.motion.ProvideAlphaMotion
 import com.sasch.cameragps.sharednew.ui.components.motion.SceneTransitionHost
-import com.sasch.cameragps.sharednew.ui.components.motion.rememberHostedPageSettled
 import com.sasch.cameragps.sharednew.ui.components.motion.rememberSceneTitleEndpoint
 import com.sasch.cameragps.sharednew.ui.components.motion.sceneTitleEndpoint
 import com.sasch.cameragps.sharednew.ui.theme.AlphaType
@@ -74,9 +75,9 @@ class DeviceMotionComposeTest {
 
     @get:Rule val compose = createComposeRule(effectContext = durationScale)
     private var page by mutableStateOf(presentation(BleSessionPhase.Transmitting))
+    private val CameraTitleKey = SceneKey.DeviceTitle("camera")
     private var detailOpen by mutableStateOf(false)
     private var listDisposals = 0
-    private var snapListReturn by mutableStateOf(false)
     private var returned by mutableStateOf(false)
     private lateinit var titleHost: SceneTransitionHost
 
@@ -258,6 +259,7 @@ class DeviceMotionComposeTest {
         val middleBlue = pixel(point).blue
         assertTrue(middleBlue > 0f && middleBlue < 1f)
         assertEquals(settledBounds, bounds(detail))
+        assertEquals(Color.Black, pixel(Offset(settledBounds.left + 1f, point.y)))
         advance(MotionTokens.MediumMs / 2)
         assertEquals(Color.Blue, pixel(point))
         assertEquals(settledBounds, bounds(detail))
@@ -302,9 +304,7 @@ class DeviceMotionComposeTest {
             assertEquals(null, titleHost.active.value)
         }
         commit {
-            titleHost.captureTitle("camera", returning = true)
-            snapListReturn = titleHost.pending.value?.key == "camera"
-            assertTrue(snapListReturn)
+            titleHost.capture(deviceTransition(CameraTitleKey, null))
             returned = true
             detailOpen = false
         }
@@ -375,18 +375,18 @@ class DeviceMotionComposeTest {
 
     @Composable
     private fun Routes(withTitle: Boolean = false) {
-        val settled = rememberHostedPageSettled()
-        if (detailOpen) {
-            HostedPageEnter(
-                settled, Modifier.size(160.dp, 48.dp).testTag("device_detail_slot"),
-                shiftFromEnd = true, shiftY = 0.dp,
-            ) { RouteContent("Camera details", titleEnabled = withTitle) }
-        } else {
-            DeviceListPageEnter(
-                settled && !snapListReturn, Modifier.size(160.dp, 48.dp).testTag("device_list_slot"),
-            ) {
+        val state = CameraTitleKey.takeIf { detailOpen }
+        StateTransitionBox(
+            state,
+            specOf = { from, to -> deviceTransition(from, to) },
+            modifier = Modifier.size(160.dp, 48.dp)
+                .testTag(if (state == null) "device_list_slot" else "device_detail_slot"),
+        ) { route ->
+            if (route == null) {
                 DisposableEffect(Unit) { onDispose { listDisposals++ } }
                 RouteContent("Camera list", titleEnabled = withTitle && returned)
+            } else {
+                RouteContent("Camera details", titleEnabled = withTitle)
             }
         }
     }
@@ -396,7 +396,7 @@ class DeviceMotionComposeTest {
         Box(Modifier.fillMaxSize().background(Color.Blue), contentAlignment = Alignment.TopStart) {
             Text(label, color = Color.Black)
             if (titleEnabled) {
-                val endpoint = rememberSceneTitleEndpoint("camera", "Camera")
+                val endpoint = rememberSceneTitleEndpoint(CameraTitleKey, "Camera")
                 Text(
                     "Camera", Modifier.align(if (detailOpen) Alignment.BottomStart else Alignment.BottomEnd)
                         .sceneTitleEndpoint(endpoint),

@@ -7,29 +7,9 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.unit.LayoutDirection
-import androidx.compose.ui.unit.dp
 import com.sasch.cameragps.sharednew.ui.components.ScreenContent
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassTopBar
 import com.sasch.cameragps.sharednew.ui.components.glass.rememberTopBarCollapsed
-import com.sasch.cameragps.sharednew.ui.components.motion.MotionEnter
-import com.sasch.cameragps.sharednew.ui.theme.MotionTokens
-
-/** Enters the device list from the start side when the return has no title flight. */
-@Composable
-fun DeviceListPageEnter(
-    animate: Boolean,
-    modifier: Modifier = Modifier,
-    content: @Composable () -> Unit,
-) {
-    val shiftFromStart = if (LocalLayoutDirection.current == LayoutDirection.Ltr) {
-        -MotionTokens.AnchorShift
-    } else {
-        MotionTokens.AnchorShift
-    }
-    MotionEnter(animate, modifier, shiftX = shiftFromStart, shiftY = 0.dp, content = content)
-}
 
 /**
  * Device list scaffold: transparent over the app's GlassBackground (design v3), with a

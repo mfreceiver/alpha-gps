@@ -14,7 +14,6 @@ import cameragps.sharednew.generated.resources.info_24px
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassIconButton
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassTopBar
 import com.sasch.cameragps.sharednew.ui.components.motion.rememberSceneTitleEndpoint
-import com.sasch.cameragps.sharednew.ui.components.motion.sceneSubtitleSettle
 import com.sasch.cameragps.sharednew.ui.components.motion.sceneTitleEndpoint
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
@@ -64,7 +63,6 @@ fun DeviceDetailTopBar(
         },
         titleModifier = titleModifier.sceneTitleEndpoint(endpoint),
         titleOnTextLayout = endpoint?.onTextLayout,
-        subtitleModifier = Modifier.sceneSubtitleSettle(sceneKey, entering = true),
         collapsedState = collapse,
         navigationIcon = {
             GlassIconButton(

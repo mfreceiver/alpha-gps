@@ -15,6 +15,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.sasch.cameragps.sharednew.bluetooth.BluetoothDeviceInfo
+import com.sasch.cameragps.sharednew.ui.components.motion.SceneKey
 import com.sasch.cameragps.sharednew.ui.device.DeviceDialogRoute
 import com.sasch.cameragps.sharednew.ui.device.DeviceDialogs
 import com.sasch.cameragps.sharednew.ui.devicelist.DeviceListViewModel
@@ -27,13 +28,10 @@ import com.saschl.cameragps.ui.device.mockDeviceListItems
 import com.saschl.cameragps.ui.device.rememberDeviceVisit
 import com.saschl.cameragps.ui.device.rememberDeviceDetailViewModel
 import com.saschl.cameragps.ui.device.rememberDeviceRecord
-import com.saschl.cameragps.ui.pairing.PairingAssociation
-
-internal data class DeviceTitleKey(val association: PairingAssociation)
 
 internal class DeviceListTitleScenes(
-    val keyOf: (AssociatedDeviceCompat) -> DeviceTitleKey,
-    val capture: (AssociatedDeviceCompat, String) -> Unit,
+    val keyOf: (AssociatedDeviceCompat) -> SceneKey.DeviceTitle,
+    val onTitleOpened: (AssociatedDeviceCompat, String) -> Unit,
 )
 
 internal val LocalDeviceListTitleScenes = compositionLocalOf<DeviceListTitleScenes?> { null }
@@ -110,7 +108,7 @@ fun AssociatedDevicesList(
             titleSceneKey = { info -> resolve(info)?.let { scenes?.keyOf?.invoke(it) } },
             onOpenDetails = { info ->
                 resolve(info)?.let { camera ->
-                    scenes?.capture?.invoke(camera, info.name)
+                    scenes?.onTitleOpened?.invoke(camera, info.name)
                     onConnect(camera)
                 }
             },

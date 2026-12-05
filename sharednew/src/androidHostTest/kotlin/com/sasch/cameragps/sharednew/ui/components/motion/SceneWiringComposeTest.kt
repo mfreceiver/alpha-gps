@@ -1,6 +1,7 @@
 package com.sasch.cameragps.sharednew.ui.components.motion
 
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
@@ -17,6 +18,7 @@ import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.lerp
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.WindowInfo
@@ -31,9 +33,9 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import com.sasch.cameragps.sharednew.bluetooth.BluetoothDeviceInfo
-import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleDialog
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassBackground
 import com.sasch.cameragps.sharednew.ui.device.DeviceDetailTopBar
+import com.sasch.cameragps.sharednew.ui.device.deviceTransition
 import com.sasch.cameragps.sharednew.ui.devicelist.DeviceCard
 import com.sasch.cameragps.sharednew.ui.settings.SharedSettingsNavRow
 import com.sasch.cameragps.sharednew.ui.settings.SharedSettingsScreen
@@ -51,6 +53,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowLog
 import kotlin.math.roundToInt
 
 @RunWith(RobolectricTestRunner::class)
@@ -63,94 +66,83 @@ class SceneWiringComposeTest {
     private var detail by mutableStateOf(false)
     private var destinationTitle by mutableStateOf(Title)
     private var sourceTitle = Title
-    private var destinationKey = CameraKey
-    private var sourceVisible by mutableStateOf(true)
+    private var sourceY by mutableStateOf(180.dp)
+    private var sourceWidth = 320.dp
     private var sectionCollapsed by mutableStateOf(false)
     private var rowMinTop by mutableStateOf(0f)
     private var platformScale by mutableStateOf(1f)
-    private var modal by mutableStateOf(false)
     private var closes = 0
 
     @Test
-    fun cameraTilePaintHandsOffToTheRealTopBarAndBack() {
+    fun cameraReturnsFromTheRealTopBarToItsTile() {
         show { CameraPages() }
         change { backdrop.allow("user", false) }
         clickCamera()
+        assertIdle()
+        advance(240)
+        val toolbar = compose.onNode(hasText(Title)).fetchSemanticsNode().boundsInRoot
+
+        change { closeCamera() }
         val flight = active()
         assertEquals(CameraKey, flight.key)
-        assertEquals(0f, progress())
-        assertEquals(15f / 22f, flight.fromScale, 0.001f)
-        assertTrue(flight.from.top > flight.to.bottom)
+        assertTrue(flight.returning)
+        assertEquals(toolbar, flight.from)
+        assertTrue(flight.to.top > flight.from.bottom)
         assertTitleCount(1)
-        val targetBounds = compose.onNode(hasText(Title)).fetchSemanticsNode().boundsInRoot
-        assertEquals(flight.to, targetBounds)
         assertGlyphs(flight.from)
-
         advance(96)
-        val middle = lerp(flight.from, flight.to, progress())
-        assertGlyphs(middle)
-        assertEquals(targetBounds, compose.onNode(hasText(Title)).fetchSemanticsNode().boundsInRoot)
-        advance(192)
-        assertIdle()
-        assertGlyphs(flight.to)
-        assertTitleCount(1)
-
-        change { close(CameraKey) }
-        val returned = active()
-        assertTrue(returned.returning)
-        assertEquals(flight.to, returned.from)
-        assertEquals(flight.from, returned.to)
-        advance(96)
-        assertEquals(MotionTokens.Regular.transform(96f / MotionTokens.MediumMs), progress(), 0.001f)
+        assertGlyphs(lerp(flight.from, flight.to, progress()))
         advance(112)
         assertIdle()
-        assertGlyphs(returned.to)
+        assertGlyphs(flight.to)
         assertEquals(1, closes)
     }
 
     @Test
-    fun cameraBackWhileMovingAndReturnWithTheTileMissingLandImmediately() {
-        show { CameraPages() }
-        clickCamera()
-        advance(96)
-        change { close(CameraKey) }
-        assertIdle()
-        assertTitleCount(1)
-        assertEquals(1, closes)
-
-        clickCamera()
-        advance(288)
-        change {
-            sourceVisible = false
-            close(CameraKey)
-        }
-        assertNull(compose.runOnIdle { host.active.value })
-        // The request waits for its target before publishing the fallback.
-        advance(240)
-        assertIdle()
-        assertTitleCount(0)
+    fun twoLineTileReturnsWithAStartSideFallback() {
+        sourceTitle = "Alpha camera with a"
+        destinationTitle = sourceTitle
+        sourceWidth = 210.dp
+        assertCameraFallback("target anchor missing")
     }
 
     @Test
-    fun cameraRenameAndSameNameWithDifferentIdentityBothFallBack() {
-        show { CameraPages() }
-        change { destinationTitle = "Renamed" }
-        clickCamera()
-        // The renamed destination cannot share the captured glyphs.
-        advance(240)
-        assertIdle()
-        compose.onAllNodesWithText("Renamed").assertCountEquals(1)
+    fun offscreenTileReturnsWithAStartSideFallback() {
+        assertCameraFallback(null) { sourceY = 520.dp }
+    }
 
-        change {
-            detail = false
-            destinationTitle = Title
-            destinationKey = "other-association"
-        }
+    @Test
+    fun renamedCameraReturnsWithAStartSideFallback() {
+        assertCameraFallback("cannot be drawn together") { destinationTitle = "Renamed" }
+    }
+
+    private fun assertCameraFallback(reason: String?, beforeClose: () -> Unit = {}) {
+        show { CameraPages() }
+        val sampleX = 318
+        val sampleY = 350
+        val settled = cameraPixel(sampleX, sampleY)
         clickCamera()
-        assertNull(compose.runOnIdle { host.active.value })
         advance(240)
+        change(beforeClose)
+        val detailPaint = cameraPixel(sampleX, sampleY)
+        check(detailPaint != settled)
+        ShadowLog.clear()
+        change { closeCamera() }
+        assertEquals(detailPaint, cameraPixel(sampleX, sampleY))
+
+        // An offscreen lazy row may have no endpoint before the waiting window expires.
+        repeat(15) {
+            if (compose.runOnIdle { host.fallback.value == null }) advance(16)
+        }
+        assertEquals(FallbackMotion.ShiftFromStart, compose.runOnIdle { host.fallback.value?.motion })
+        val log = ShadowLog.getLogsForTag("AlphaScene").map { it.msg }.single { "phase=fallback" in it }
+        assertTrue(log, "motion=ShiftFromStart" in log && (reason == null || reason in log))
+        advance(48)
+        assertEquals(detailPaint, cameraPixel(sampleX, sampleY))
+        assertTrue(cameraPixel(20, sampleY) != detailPaint)
+        advance(240)
+        assertEquals(settled, cameraPixel(sampleX, sampleY))
         assertIdle()
-        assertTitleCount(1)
     }
 
     @Test
@@ -159,6 +151,8 @@ class SceneWiringComposeTest {
         destinationTitle = Address
         show { CameraPages() }
         clickCamera()
+        advance(240)
+        change { closeCamera() }
         assertIdle()
         compose.onAllNodesWithText(Address).assertCountEquals(1)
     }
@@ -231,61 +225,56 @@ class SceneWiringComposeTest {
         assertGlyphs(flight.to)
     }
 
-    @Test
-    fun aModalOnTheDevicePageRetiresTheTitleFlightAndPhaseLock() {
-        show { CameraPages() }
-        clickCamera()
-        assertNotNull(compose.runOnIdle { host.active.value })
-        advance(96)
-        change { modal = true }
-        assertIdle()
-        advance(288)
-        compose.onAllNodesWithText("Camera information").assertCountEquals(1)
-    }
-
-    // Host mechanics for the card-row → top-bar edge, including the return flight.
-    // Production enters the device page with the standard slide (CameraDeviceManager
-    // primes the return leg only); these tests keep covering the flight itself.
     @Composable
     private fun CameraPages() {
-        if (detail) {
-            DeviceDetailTopBar(
-                title = destinationTitle,
-                bluetoothName = "Bluetooth name",
-                model = null,
-                firmware = null,
-                onBack = { close(destinationKey) },
-                onInfo = {},
-                sceneKey = destinationKey,
-            )
-            if (modal) CapsuleDialog(
-                onDismissRequest = { modal = false },
-                title = "Camera information",
-                message = null,
-                confirm = null,
-                dismiss = null,
-            )
-        } else if (sourceVisible) {
-            Box(Modifier.offset(y = 180.dp).fillMaxWidth()) {
-                DeviceCard(
-                    device = BluetoothDeviceInfo(
-                        identifier = Address, name = sourceTitle, isConnected = false,
-                        isSaved = true, isPaired = true,
-                    ),
-                    item = null,
-                    onConnect = {},
-                    onOpenDetails = {
-                        host.captureTitle(CameraKey)
-                        detail = true
-                        Snapshot.sendApplyNotifications()
-                    },
-                    onOpenInfo = {},
-                    onOpenTroubleshooting = {},
-                    titleSceneKey = CameraKey,
+        StateTransitionBox(
+            state = CameraKey.takeIf { detail },
+            specOf = { from, to -> deviceTransition(from, to) },
+        ) { route ->
+            if (route != null) {
+                DeviceDetailTopBar(
+                    title = destinationTitle,
+                    bluetoothName = "Bluetooth name",
+                    model = null,
+                    firmware = null,
+                    onBack = ::closeCamera,
+                    onInfo = {},
+                    sceneKey = route.takeUnless { destinationTitle == Address },
                 )
+            } else {
+                Box(Modifier.size(320.dp, 420.dp)) {
+                    Box(Modifier.offset(y = 330.dp).size(320.dp, 60.dp).background(Color.Blue))
+                    Box(Modifier.offset(y = sourceY).size(width = sourceWidth, height = 120.dp)) {
+                        DeviceCard(
+                            device = BluetoothDeviceInfo(
+                                identifier = Address, name = sourceTitle, isConnected = false,
+                                isSaved = true, isPaired = true,
+                            ),
+                            item = null,
+                            onConnect = {},
+                            onOpenDetails = {
+                                detail = true
+                                Snapshot.sendApplyNotifications()
+                            },
+                            onOpenInfo = {},
+                            onOpenTroubleshooting = {},
+                            titleSceneKey = CameraKey,
+                        )
+                    }
+                }
             }
         }
     }
+
+    private fun closeCamera() {
+        host.capture(deviceTransition(CameraKey, null))
+        closes++
+        detail = false
+        Snapshot.sendApplyNotifications()
+    }
+
+    private fun cameraPixel(x: Int, y: Int): Color =
+        compose.onNodeWithTag("scene_wiring").captureToImage().toPixelMap()[x, y]
 
     @Composable
     private fun SettingsPages() {
@@ -406,7 +395,7 @@ class SceneWiringComposeTest {
     private companion object {
         const val Title = "Camera"
         const val Address = "00:00:00:00:00:01"
-        const val CameraKey = "camera-association"
+        val CameraKey = SceneKey.DeviceTitle("camera-association")
         const val SettingsKey = "event-sounds"
     }
 }
