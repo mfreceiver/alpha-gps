@@ -52,7 +52,6 @@ import com.diamondedge.logging.logging
 import com.sasch.cameragps.sharednew.ui.components.motion.DialogAnchorDistance
 import com.sasch.cameragps.sharednew.ui.components.motion.DialogShift
 import com.sasch.cameragps.sharednew.ui.components.motion.dialogPanelMotion
-import com.sasch.cameragps.sharednew.ui.dialog.LocalDialogOverlayKey
 import com.sasch.cameragps.sharednew.ui.theme.AlphaDimens
 import com.sasch.cameragps.sharednew.ui.theme.AlphaShapes
 import com.sasch.cameragps.sharednew.ui.theme.AlphaSpacing

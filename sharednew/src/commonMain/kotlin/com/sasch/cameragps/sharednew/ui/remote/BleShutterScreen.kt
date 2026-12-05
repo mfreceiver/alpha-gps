@@ -1,5 +1,6 @@
 package com.sasch.cameragps.sharednew.ui.remote
 
+import com.sasch.cameragps.sharednew.ui.components.motion.BackdropPauseReason
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -115,7 +116,7 @@ fun BleShutterScreen(
     onSwitchToWifi: (() -> Unit)? = null,
     displayName: String? = deviceName,
 ) {
-    BackdropPause("ble_shutter")
+    BackdropPause(BackdropPauseReason.BleShutter)
     val id = identifier.uppercase()
     val compatibility = remember(deviceName, isCustomName) { assessBleLocationCompatibility(deviceName, isCustomName) }
     val states by controls.states.collectAsState()

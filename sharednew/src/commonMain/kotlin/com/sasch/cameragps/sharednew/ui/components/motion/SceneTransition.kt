@@ -606,11 +606,8 @@ fun SceneTransitionHost.capture(spec: TransitionSpec): CaptureResult {
 
 private data class SceneViewport(val bounds: Rect, val rootSize: IntSize)
 
-internal class SceneOverlay(private val host: GlassOverlayHost, private val nested: Boolean) {
-    // Photos only yield to modal overlays. Preserve title and shell precedence for notices
-    // in nested backgrounds until their overlay hosts move to the root.
-    fun blocksScene(kind: SceneKind?): Boolean =
-        host.hasOverlay || (kind != SceneKind.Photo && nested && host.entries.isNotEmpty())
+internal class SceneOverlay(private val host: GlassOverlayHost) {
+    fun blocksScene(@Suppress("UNUSED_PARAMETER") kind: SceneKind?): Boolean = host.hasOverlay
 }
 
 val LocalSceneTransitionHost = compositionLocalOf<SceneTransitionHost?> { null }
@@ -647,9 +644,9 @@ internal fun rememberSceneTransitionHost(): SceneTransitionHost {
 }
 
 @Composable
-internal fun ObserveSceneOverlay(host: SceneTransitionHost, overlay: GlassOverlayHost, nested: Boolean) {
-    DisposableEffect(host, overlay, nested) {
-        val entry = SceneOverlay(overlay, nested)
+internal fun ObserveSceneOverlay(host: SceneTransitionHost, overlay: GlassOverlayHost) {
+    DisposableEffect(host, overlay) {
+        val entry = SceneOverlay(overlay)
         host.addOverlay(entry)
         onDispose { host.removeOverlay(entry) }
     }

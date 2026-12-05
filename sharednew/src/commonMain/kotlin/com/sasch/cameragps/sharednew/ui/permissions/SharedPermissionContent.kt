@@ -184,10 +184,10 @@ fun SharedBluetoothPermissionContent(
     }
 }
 
-/** Width-limited, scrollable page with its own backdrop and rationale overlay host. */
+/** Width-limited permission page using the surrounding window backdrop. */
 @Composable
 private fun PermissionPage(title: String, content: @Composable ColumnScope.() -> Unit) {
-    GlassBackground(Modifier.fillMaxSize()) {
+    GlassBackground(Modifier.fillMaxSize(), contentIsBackdropSource = false) {
         Box(Modifier.fillMaxSize().safeDrawingPadding(), contentAlignment = Alignment.Center) {
             Column(
                 modifier = Modifier.widthIn(max = 560.dp)

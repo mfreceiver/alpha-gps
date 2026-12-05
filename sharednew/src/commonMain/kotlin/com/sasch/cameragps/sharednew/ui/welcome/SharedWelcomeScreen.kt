@@ -117,7 +117,7 @@ fun SharedWelcomeScreen(onGetStarted: () -> Unit) {
         stringResource(Res.string.welcome_page_position, pager.currentPage + 1, pages.size)
     val colors = AlphaTheme.colors
 
-    GlassBackground {
+    GlassBackground(contentIsBackdropSource = false) {
         Scaffold(containerColor = Color.Transparent) { insets ->
             Column(
                 modifier = Modifier.fillMaxSize().padding(insets),

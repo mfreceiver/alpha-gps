@@ -1,5 +1,6 @@
 package com.sasch.cameragps.sharednew.ui.logs
 
+import com.sasch.cameragps.sharednew.ui.components.motion.BackdropPauseReason
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -55,7 +56,6 @@ import com.sasch.cameragps.sharednew.ui.components.glass.GlassMenuItem
 import com.sasch.cameragps.sharednew.ui.components.glass.PopoverPlacement
 import com.sasch.cameragps.sharednew.ui.components.glass.glassAnchor
 import com.sasch.cameragps.sharednew.ui.components.glass.rememberGlassAnchor
-import com.sasch.cameragps.sharednew.ui.components.glass.GlassSnackbarHost
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassSurface
 import com.sasch.cameragps.sharednew.ui.components.glass.isScrolledUnderTopBar
 import com.sasch.cameragps.sharednew.ui.components.glass.rememberGlassSnackbarHostState
@@ -109,7 +109,7 @@ fun SharedLogViewerScreen(
     logLevel: Int? = null,
     onLogLevelChange: (Int) -> Unit = {},
 ) {
-    BackdropPause("logs")
+    BackdropPause(BackdropPauseReason.Logs)
     val scrollState = rememberScrollState()
     @Suppress("DEPRECATION")
     val clipboard = LocalClipboardManager.current
@@ -146,9 +146,8 @@ fun SharedLogViewerScreen(
                 },
             )
         },
-        overlay = {
-            GlassSnackbarHost(snackbar, Modifier.onSizeChanged { snackbarHeight = it.height })
-        },
+        snackbar = snackbar,
+        snackbarModifier = Modifier.onSizeChanged { snackbarHeight = it.height },
     ) { paddingValues ->
         Column(
             modifier = Modifier

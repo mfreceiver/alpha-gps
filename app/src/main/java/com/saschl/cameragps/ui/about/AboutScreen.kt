@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -40,13 +39,10 @@ import cameragps.sharednew.generated.resources.m9_about_version_line
 import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleButton
 import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleRole
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassCard
-import com.sasch.cameragps.sharednew.ui.components.glass.GlassSnackbarHost
-import com.sasch.cameragps.sharednew.ui.components.glass.LocalTopBarTitleOnTextLayout
 import com.sasch.cameragps.sharednew.ui.components.glass.isScrolledUnderTopBar
 import com.sasch.cameragps.sharednew.ui.components.glass.rememberGlassSnackbarHostState
 import com.sasch.cameragps.sharednew.ui.components.motion.rememberSceneTitleEndpoint
 import com.sasch.cameragps.sharednew.ui.components.motion.sceneBodySettle
-import com.sasch.cameragps.sharednew.ui.components.motion.sceneTitleEndpoint
 import com.sasch.cameragps.sharednew.ui.components.page.GlassPageScaffold
 import com.sasch.cameragps.sharednew.ui.help.AlphaGpsLinks
 import com.sasch.cameragps.sharednew.ui.help.rememberOpenExternalLink
@@ -84,86 +80,84 @@ fun AboutScreen(
     // The About entry on the FAQ page carries the same words; the title moves between the two.
     val endpoint = rememberSceneTitleEndpoint(sceneKey, title, enabled = !scrolled)
 
-    CompositionLocalProvider(LocalTopBarTitleOnTextLayout provides endpoint?.onTextLayout) {
-        GlassPageScaffold(
-            title = title,
-            onBackClick = onBackClick,
-            scrolled = scrolled,
-            titleModifier = Modifier.sceneTitleEndpoint(endpoint),
-        ) { padding ->
-            Box(Modifier.fillMaxSize().sceneBodySettle(sceneKey, entering = true)) {
-                GlassSnackbarHost(snackbar)
-                SharedSettingsColumn(Modifier.fillMaxSize(), state = scrollState, contentPadding = padding) {
-                    GlassCard {
-                        Text(
-                            text = "AlphaGPS",
-                            style = AlphaType.Title,
-                            color = AlphaTheme.colors.textPrimary,
-                        )
-                        Text(
-                            text = stringResource(Res.string.m9_about_version_line, version, context.packageName),
-                            style = AlphaType.Caption,
-                            color = AlphaTheme.colors.textSecondary,
-                        )
-                        BodyText(stringResource(Res.string.help_about_description))
-                    }
+    GlassPageScaffold(
+        title = title,
+        onBackClick = onBackClick,
+        scrolled = scrolled,
+        titleEndpoint = endpoint,
+        snackbar = snackbar,
+    ) { padding ->
+        Box(Modifier.fillMaxSize().sceneBodySettle(sceneKey, entering = true)) {
+            SharedSettingsColumn(Modifier.fillMaxSize(), state = scrollState, contentPadding = padding) {
+                GlassCard {
+                    Text(
+                        text = "AlphaGPS",
+                        style = AlphaType.Title,
+                        color = AlphaTheme.colors.textPrimary,
+                    )
+                    Text(
+                        text = stringResource(Res.string.m9_about_version_line, version, context.packageName),
+                        style = AlphaType.Caption,
+                        color = AlphaTheme.colors.textSecondary,
+                    )
+                    BodyText(stringResource(Res.string.help_about_description))
+                }
 
-                    GlassCard {
-                        SectionTitle(stringResource(Res.string.m9_about_upstream_title))
-                        BodyText(stringResource(Res.string.m9_about_upstream_body))
-                        LinkRow("Saschl/alpha-gps", AlphaGpsLinks.UPSTREAM, snackbar)
-                        SectionTitle(stringResource(Res.string.m9_about_modified_title), Modifier.padding(top = 4.dp))
-                        BodyText(stringResource(Res.string.m9_about_modified_body))
-                    }
+                GlassCard {
+                    SectionTitle(stringResource(Res.string.m9_about_upstream_title))
+                    BodyText(stringResource(Res.string.m9_about_upstream_body))
+                    LinkRow("Saschl/alpha-gps", AlphaGpsLinks.UPSTREAM, snackbar)
+                    SectionTitle(stringResource(Res.string.m9_about_modified_title), Modifier.padding(top = 4.dp))
+                    BodyText(stringResource(Res.string.m9_about_modified_body))
+                }
 
-                    GlassCard {
-                        SectionTitle(stringResource(Res.string.m9_about_license_title))
-                        BodyText(stringResource(Res.string.m9_about_license_body))
-                        SharedSettingsNavRow(
-                            title = stringResource(Res.string.m9_about_license_open),
-                            onClick = onOpenGplText,
-                        )
-                        SharedSettingsNavRow(
-                            title = stringResource(Res.string.m9_about_licenses_entry),
-                            description = stringResource(Res.string.m9_about_licenses_entry_desc),
-                            onClick = onOpenLicenses,
-                        )
-                    }
-
-                    GlassCard {
-                        SectionTitle(stringResource(Res.string.m9_about_source_title))
-                        LinkRow(stringResource(Res.string.m9_about_source_repo), AlphaGpsLinks.REPOSITORY, snackbar)
-                        LinkRow(stringResource(Res.string.m9_about_issues), AlphaGpsLinks.ISSUES, snackbar)
-                    }
-
+                GlassCard {
+                    SectionTitle(stringResource(Res.string.m9_about_license_title))
+                    BodyText(stringResource(Res.string.m9_about_license_body))
                     SharedSettingsNavRow(
-                        title = stringResource(Res.string.m9_about_privacy_entry),
-                        description = stringResource(Res.string.m9_about_privacy_entry_desc),
-                        onClick = onOpenPrivacy,
+                        title = stringResource(Res.string.m9_about_license_open),
+                        onClick = onOpenGplText,
                     )
-
-                    GlassCard {
-                        SectionTitle(stringResource(Res.string.m9_about_support_title))
-                        BodyText(stringResource(Res.string.m9_about_support_body))
-                        CapsuleButton(
-                            text = stringResource(Res.string.m9_about_support_button),
-                            onClick = { open(AlphaGpsLinks.UPSTREAM_SPONSOR) },
-                            role = CapsuleRole.Tonal,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
-
-                    Text(
-                        text = stringResource(Res.string.m9_about_icon_credit),
-                        style = AlphaType.Caption,
-                        color = AlphaTheme.colors.textSecondary,
-                    )
-                    Text(
-                        text = stringResource(Res.string.m9_about_trademark),
-                        style = AlphaType.Caption,
-                        color = AlphaTheme.colors.textSecondary,
+                    SharedSettingsNavRow(
+                        title = stringResource(Res.string.m9_about_licenses_entry),
+                        description = stringResource(Res.string.m9_about_licenses_entry_desc),
+                        onClick = onOpenLicenses,
                     )
                 }
+
+                GlassCard {
+                    SectionTitle(stringResource(Res.string.m9_about_source_title))
+                    LinkRow(stringResource(Res.string.m9_about_source_repo), AlphaGpsLinks.REPOSITORY, snackbar)
+                    LinkRow(stringResource(Res.string.m9_about_issues), AlphaGpsLinks.ISSUES, snackbar)
+                }
+
+                SharedSettingsNavRow(
+                    title = stringResource(Res.string.m9_about_privacy_entry),
+                    description = stringResource(Res.string.m9_about_privacy_entry_desc),
+                    onClick = onOpenPrivacy,
+                )
+
+                GlassCard {
+                    SectionTitle(stringResource(Res.string.m9_about_support_title))
+                    BodyText(stringResource(Res.string.m9_about_support_body))
+                    CapsuleButton(
+                        text = stringResource(Res.string.m9_about_support_button),
+                        onClick = { open(AlphaGpsLinks.UPSTREAM_SPONSOR) },
+                        role = CapsuleRole.Tonal,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+
+                Text(
+                    text = stringResource(Res.string.m9_about_icon_credit),
+                    style = AlphaType.Caption,
+                    color = AlphaTheme.colors.textSecondary,
+                )
+                Text(
+                    text = stringResource(Res.string.m9_about_trademark),
+                    style = AlphaType.Caption,
+                    color = AlphaTheme.colors.textSecondary,
+                )
             }
         }
     }

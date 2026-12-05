@@ -5,8 +5,8 @@
 ## 0. 硬规则
 
 1. **字号只用 `AlphaType` 6 档**（+ Mono），颜色只用 `AlphaTheme.colors` 的角色色。UI 代码里不得出现 `fontSize =`、`MaterialTheme.typography`、`Color.White` / `Color.Black`、`Color(0x`、`.sp`、`letterSpacing`、`lineHeight`，不用 M3 原生控件，不读 M3 颜色别名（token 目录 `ui/theme/` 除外）——`scripts/ui_style_guard.sh` 守卫，见 §6。
-2. **不开系统窗口**：不用 `Popup` / `Dialog` / `DropdownMenu` / `ModalBottomSheet` / `AlertDialog` / M3 `TooltipBox` / `Snackbar`。一律用本库页内叠层组件（通过 `GlassBackground` 内置的 `GlassOverlayHost` 渲染）。因此页面根必须是 `GlassBackground { … }`，否则 `GlassPopover`/`GlassMenu`/`GlassSnackbarHost`/`GlassBottomSheet` 不渲染（`CapsuleDialog` 也不例外：没有叠层宿主时只写一条 `MISSING_DIALOG_HOST` 运行日志，不渲染，也不再回退系统 `Dialog`）。
-   允许没有顶栏的只有两个**全屏引导**：欢迎页（`SharedWelcomeScreen`）与权限引导（`SharedPermissionContent`）。它们没有 `GlassTopBar`、没有返回键，标题居中（Title + `heading()`），权限页还自建 `GlassBackground` 并把内容限宽 560 dp（`PermissionPage`）——这是有意的形态（引导不该有返回），不是漏用 `GlassPageScaffold`；其它二级页面不得照此省略顶栏。
+2. **不开系统窗口**：不用 `Popup` / `Dialog` / `DropdownMenu` / `ModalBottomSheet` / `AlertDialog` / M3 `TooltipBox` / `Snackbar`。一律用本库页内叠层组件（通过 `GlassBackground` 内置的 `GlassOverlayHost` 渲染）。因此窗口根使用 `GlassBackground { … }`，否则 `GlassPopover`/`GlassMenu`/`GlassSnackbarHost`/`GlassBottomSheet` 不渲染（`CapsuleDialog` 也不例外：没有叠层宿主时只写一条 `MISSING_DIALOG_HOST` 运行日志，不渲染，也不再回退系统 `Dialog`）。
+   允许没有顶栏的只有两个**全屏引导**：欢迎页（`SharedWelcomeScreen`）与权限引导（`SharedPermissionContent`）。它们没有 `GlassTopBar`、没有返回键，标题居中（Title + `heading()`），权限页复用窗口背景并把内容限宽 560 dp（`PermissionPage`）——这是有意的形态（引导不该有返回），不是漏用 `GlassPageScaffold`；其它二级页面不得照此省略顶栏。
 3. 触控目标 ≥ 48 dp（密集行 ≥ 40 dp）；纯图标必须有 `contentDescription`；行级开关/单选把交互放在整行（`Modifier.toggleable` / `selectable`），控件本身传 `onXxx = null` 只做显示。
 4. 不用分隔线；卡片间距 `AlphaDimens.cardGap`，屏边距 `AlphaDimens.screenMargin`。
 5. 新文案只追加到 `values/` 与 `values-zh-rCN/` 末尾。
@@ -52,7 +52,7 @@
 ## 3. 容器与材质
 
 ```kotlin
-GlassBackground { /* 页面根：G0 背景光斑 + 取样源 + 叠层宿主 */ }
+GlassBackground { /* 窗口根：G0 背景光斑 + 取样源 + 叠层宿主 */ }
 GlassCard(modifier, onClick = null, onClickLabel = null, contentPadding, verticalArrangement) { … }         // G1
 GlassSurface(modifier, level = GlassLevel.Card, shape = AlphaShapes.card, onClick = null, enabled, onClickLabel,
              contentPadding, contentAlignment, tint = Color.Transparent) { … }
@@ -133,13 +133,13 @@ GlassTopBar(title, modifier = Modifier, subtitle: String? = null,
 TopBarActions(listOf(TopBarAction(label, painterResource(Res.drawable.refresh_24px)) { refresh() }, …))   // maxVisible = 2
 ```
 
-二级页面（设置/帮助/关于/许可证/隐私/日志）直接用页面骨架 `GlassPageScaffold`（`ui/components/page/`）：`GlassBackground` + 带返回键的 `GlassTopBar` + `ScreenContent` 限宽。
+二级页面（设置/帮助/关于/许可证/隐私/日志）直接用页面骨架 `GlassPageScaffold`（`ui/components/page/`）：在窗口的 `GlassBackground` 内使用带返回键的 `GlassTopBar` 和 `ScreenContent` 限宽。
 ```kotlin
 GlassPageScaffold(title, onBackClick, modifier = Modifier, actions = { … },
                   scrolled = scrollState.isScrolledUnderTopBar,
                   collapsedState = rememberTopBarCollapsed(listState),   // 或只给 scrolled；两者都可选
-                  titleModifier = Modifier,                              // 跨页标题端点挂这里（§8）
-                  overlay = { /* 同宿主的 CapsuleDialog / Snackbar 等 */ }) { padding -> … }
+                  titleEndpoint = endpoint,
+                  snackbar = snackbarState) { padding -> … }
 ```
 
 ### 弹出菜单 / 气泡（N6）
@@ -289,5 +289,5 @@ SharedRadioOption(label, selected, onClick, description = null, enabled = true) 
 | 叠层 | 组件自带进退场，并以触发按钮为枢轴（菜单 / 气泡 0.92 → 1、对话框 0.96 → 1）；进入用 `Regular`、退出用 `Leaving`（面板与遮罩同一进度），点外部 / 返回键 / 选中一项关闭都是同一条退场；不透明高面板用 `GlassBottomSheet(opaque = true, anchor)`。 |
 | 跨页同名标题 / 外壳 | 导航回调**之前**采集：有边表时 `host.capture(spec)`，否则 `LocalSceneTransitionHost.current?.captureTitle(key)` / `captureShell(key)`（返回加 `returning = true`；app 层返回用 `captureNavigationTitleOnBack`）。返回的 `CaptureResult` 当场说明失败原因（源不可用走该边声明的回退；叠层阻断或动效关闭立即落位）。目标端：`rememberSceneTitleEndpoint(key, text)` → 标题 `Modifier.sceneTitleEndpoint(endpoint)` 且把 `endpoint?.onTextLayout` 接到同一个 `Text`；外壳 `Modifier.sceneShellEndpoint(key, shape)` + 内容 `sceneShellContent(key)`；正文 `Modifier.sceneBodySettle(key, entering)`；提交后的目的页根部挂 `Modifier.sceneFallbackMotion(key, returning)`（`StateTransitionBox` 自带）。等待期间目标保持隐藏，目标失配或超时走该边声明的回退（`AlphaScene` 的 `phase=fallback`），不补画、不为动画滚动寻找原项；页面里不用 `SharedTransitionLayout` / `sharedElement` / `animateBounds` / `LookaheadScope`。 |
 | 顶栏收拢 | `rememberTopBarCollapsed(listState)` / `(scrollState)` 交给 `GlassTopBar(collapsedState = …)`；只拿得到布尔值时仍传 `scrolled`。 |
-| 背景暂停 | 常驻页首行 `BackdropPause("reason")`；转场 / 飞行期间 `LocalBackdropClock.current?.lockPhase()`。 |
+| 背景暂停 | 常驻页首行 `BackdropPause(BackdropPauseReason.Viewer)`；转场 / 飞行期间 `LocalBackdropClock.current?.lockPhase()`。 |
 | 测试 | `mainClock.autoAdvance = false` + `ProvideAlphaMotion(visible = true, platformScale = 1f)`；必测：移除动画同帧到终态、中途移除同帧到终态、不可见无动画、几何不随进度变。「中途移除」用 `createComposeRule(effectContext = durationScale)` 注入的 `MotionDurationScale` 状态翻转倍率并提交后当帧断言——只改 `platformScale` 验证不到真实路径；零倍率与中途归零分别各有用例。 |

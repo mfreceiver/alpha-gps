@@ -63,8 +63,8 @@ class BackdropClockTest {
         val held = rig.clock.phase.value
         assertTrue(held > 0)
 
-        rig.clock.pause("viewer")
-        rig.clock.pause("viewer")
+        rig.clock.pause(BackdropPauseReason.Viewer)
+        rig.clock.pause(BackdropPauseReason.Viewer)
         assertEquals(setOf("viewer"), rig.clock.playback.value.pausedBy)
         rig.advance(3_000)
         assertTrue(loop.isCompleted)
@@ -72,13 +72,13 @@ class BackdropClockTest {
         assertEquals(2, rig.frames.size)
         assertEquals(held, rig.clock.phase.value)
 
-        rig.clock.resume("viewer")
+        rig.clock.resume(BackdropPauseReason.Viewer)
         assertFalse(rig.clock.playback.value.running)
         rig.start()
         rig.advance(200)
         assertEquals(3, rig.requests)
 
-        rig.clock.resume("viewer")
+        rig.clock.resume(BackdropPauseReason.Viewer)
         rig.start()
         rig.advance(10)
         assertEquals(held, rig.clock.phase.value)
@@ -253,10 +253,10 @@ class BackdropClockTest {
         clock.setForeground(true)
         clock.setForeground(true)
         clock.setFocused(true)
-        clock.pause("viewer")
-        clock.pause("viewer")
-        clock.resume("viewer")
-        clock.resume("viewer")
+        clock.pause(BackdropPauseReason.Viewer)
+        clock.pause(BackdropPauseReason.Viewer)
+        clock.resume(BackdropPauseReason.Viewer)
+        clock.resume(BackdropPauseReason.Viewer)
 
         assertEquals(listOf(false, true, false, true), changes.map { it.running })
         assertEquals(setOf("viewer"), changes[2].pausedBy)

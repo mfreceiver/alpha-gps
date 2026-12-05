@@ -1,14 +1,12 @@
 package com.sasch.cameragps.sharednew.ui.settings
 
+import com.sasch.cameragps.sharednew.ui.components.motion.SceneTitleEndpoint
+import com.sasch.cameragps.sharednew.ui.components.glass.GlassSnackbarHostState
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.TextLayoutResult
 import androidx.navigationevent.NavigationEventInfo
 import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
-import com.sasch.cameragps.sharednew.ui.components.glass.LocalTopBarTitleOnTextLayout
 import com.sasch.cameragps.sharednew.ui.components.page.GlassPageScaffold
 
 /**
@@ -20,23 +18,22 @@ fun SharedSettingsScreen(
     title: String,
     onBackClick: () -> Unit,
     scrolled: Boolean = false,
-    titleModifier: Modifier = Modifier,
-    titleOnTextLayout: ((TextLayoutResult) -> Unit)? = null,
+    titleEndpoint: SceneTitleEndpoint? = null,
+    snackbar: GlassSnackbarHostState? = null,
     content: @Composable (innerPadding: PaddingValues) -> Unit,
 ) {
-    CompositionLocalProvider(LocalTopBarTitleOnTextLayout provides titleOnTextLayout) {
-        GlassPageScaffold(
-            title = title,
-            onBackClick = onBackClick,
-            scrolled = scrolled,
-            titleModifier = titleModifier,
-        ) { paddingValues ->
-            NavigationBackHandler(
-                state = rememberNavigationEventState(NavigationEventInfo.None),
-                isBackEnabled = true,
-                onBackCompleted = { onBackClick() },
-            )
-            content(paddingValues)
-        }
+    GlassPageScaffold(
+        title = title,
+        onBackClick = onBackClick,
+        scrolled = scrolled,
+        titleEndpoint = titleEndpoint,
+        snackbar = snackbar,
+    ) { paddingValues ->
+        NavigationBackHandler(
+            state = rememberNavigationEventState(NavigationEventInfo.None),
+            isBackEnabled = true,
+            onBackCompleted = { onBackClick() },
+        )
+        content(paddingValues)
     }
 }

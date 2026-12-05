@@ -37,7 +37,7 @@ fun ProvideBackdropMotion(clock: BackdropClock?, content: @Composable () -> Unit
 }
 
 @Composable
-fun BackdropPause(reason: String) {
+fun BackdropPause(reason: BackdropPauseReason) {
     val clock = LocalBackdropClock.current ?: return
     DisposableEffect(clock, reason) {
         clock.pause(reason)

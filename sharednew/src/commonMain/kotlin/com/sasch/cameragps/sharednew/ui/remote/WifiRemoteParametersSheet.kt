@@ -1,5 +1,6 @@
 package com.sasch.cameragps.sharednew.ui.remote
 
+import com.sasch.cameragps.sharednew.ui.components.motion.BackdropPauseReason
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -880,7 +881,7 @@ internal fun RemoteMoreSettingsDrawer(
     // The panel's own overlay entry holds the pause from registration until it is really removed,
     // so the exiting shell still sits on a still backdrop. The reason is declared here, where the
     // sheet is declared; the body and other overlays do not inherit it.
-    CompositionLocalProvider(LocalOverlayBackdropPauseReason provides "more_settings") {
+    CompositionLocalProvider(LocalOverlayBackdropPauseReason provides BackdropPauseReason.MoreSettings) {
         RemoteMoreSettingsSheet(visible, state, onSetProperty, onRefresh, onProbe, onDismiss, title, anchor)
     }
 }

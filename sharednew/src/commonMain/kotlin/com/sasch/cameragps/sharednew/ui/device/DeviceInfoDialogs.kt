@@ -109,7 +109,7 @@ import com.sasch.cameragps.sharednew.ui.components.glass.statusToneColor
 import com.sasch.cameragps.sharednew.ui.components.motion.MotionEnter
 import com.sasch.cameragps.sharednew.ui.components.motion.motionReplacement
 import com.sasch.cameragps.sharednew.ui.components.motion.rememberCompositionSettled
-import com.sasch.cameragps.sharednew.ui.dialog.LocalDialogOverlayKey
+import com.sasch.cameragps.sharednew.ui.components.glass.LocalDialogOverlayKey
 import com.sasch.cameragps.sharednew.ui.theme.AlphaDimens
 import com.sasch.cameragps.sharednew.ui.theme.AlphaTheme
 import com.sasch.cameragps.sharednew.ui.theme.AlphaType

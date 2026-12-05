@@ -1,5 +1,6 @@
 package com.saschl.cameragps.ui
 
+import com.sasch.cameragps.sharednew.ui.components.motion.BackdropPauseReason
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
@@ -69,7 +70,6 @@ import cameragps.sharednew.generated.resources.is_there_documenation_answer
 import cameragps.sharednew.generated.resources.m9_help_about_entry_desc
 import com.sasch.cameragps.sharednew.ui.components.ScrollbarLazyColumn
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassCard
-import com.sasch.cameragps.sharednew.ui.components.glass.GlassSnackbarHost
 import com.sasch.cameragps.sharednew.ui.components.glass.isScrolledUnderTopBar
 import com.sasch.cameragps.sharednew.ui.components.glass.rememberGlassSnackbarHostState
 import com.sasch.cameragps.sharednew.ui.components.motion.LocalSceneTransitionHost
@@ -143,7 +143,7 @@ fun HelpScreen(
     ) { destination ->
         when (destination) {
             HelpDestination.Faq -> NavEntry(destination) {
-                BackdropPause("help")
+                BackdropPause(BackdropPauseReason.Help)
                 HelpFaqScreen(
                     onBackClick = { navigateBack() },
                     onAboutClick = {
@@ -179,7 +179,7 @@ fun HelpScreen(
             }
 
             HelpDestination.Licenses -> NavEntry(destination) {
-                BackdropPause("help")
+                BackdropPause(BackdropPauseReason.Help)
                 LicensesScreen(
                     onBackClick = { navigateBack() },
                     onOpenLicense = { id ->
@@ -191,17 +191,17 @@ fun HelpScreen(
             }
 
             is HelpDestination.LicenseText -> NavEntry(destination) {
-                BackdropPause("help")
+                BackdropPause(BackdropPauseReason.Help)
                 LicenseTextScreen(licenseId = destination.id, onBackClick = { navigateBack() })
             }
 
             HelpDestination.GplText -> NavEntry(destination) {
-                BackdropPause("help")
+                BackdropPause(BackdropPauseReason.Help)
                 LicenseTextScreen(licenseId = null, gplText = true, onBackClick = { navigateBack() })
             }
 
             HelpDestination.Privacy -> NavEntry(destination) {
-                BackdropPause("help")
+                BackdropPause(BackdropPauseReason.Help)
                 PrivacyScreen(onBackClick = { navigateBack() })
             }
 
@@ -242,9 +242,8 @@ private fun HelpFaqScreen(
         title = stringResource(Res.string.help_faq_title),
         onBackClick = onBackClick,
         scrolled = listState.isScrolledUnderTopBar,
+        snackbar = snackbar,
     ) { innerPadding ->
-        // Same-page host: a README or Issues link no app could open is reported here.
-        GlassSnackbarHost(snackbar)
         val listTop = remember { mutableFloatStateOf(0f) }
         val barHeight = with(LocalDensity.current) { innerPadding.calculateTopPadding().toPx() }
         ScrollbarLazyColumn(

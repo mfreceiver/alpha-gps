@@ -1,5 +1,12 @@
 package com.sasch.cameragps.sharednew.ui.components.page
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import com.sasch.cameragps.sharednew.ui.components.glass.OverlayPageScope
+import com.sasch.cameragps.sharednew.ui.components.glass.GlassSnackbarHost
+import com.sasch.cameragps.sharednew.ui.components.glass.GlassSnackbarHostState
+import com.sasch.cameragps.sharednew.ui.components.motion.SceneTitleEndpoint
+import com.sasch.cameragps.sharednew.ui.components.motion.sceneTitleEndpoint
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.runtime.Composable
@@ -19,8 +26,8 @@ import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
 /**
- * Glass page of the secondary screens (settings, help, about, licenses, privacy, logs): a
- * [GlassBackground] root, a [GlassTopBar] with a back [GlassIconButton], the title and optional
+ * Glass page of the secondary screens (settings, help, about, licenses, privacy, logs):
+ * a [GlassTopBar] with a back [GlassIconButton], the title and optional
  * [actions], and the content below. Both the bar and the content are limited to the readable width
  * on near-square / landscape windows ([ScreenContent]).
  *
@@ -28,8 +35,8 @@ import org.jetbrains.compose.resources.stringResource
  * [isScrolledUnderTopBar] for [scrolled]. The expanded bar is transparent.
  *
  * Apply the padding received by [content] inside its scrollable area so the first item starts
- * below the bar and can scroll behind it. The page lives inside [GlassBackground], so overlays (`GlassSnackbarHost`, `CapsuleDialog` …)
- * can be placed anywhere in it. The overload with an overlay slot also accepts overlays alongside the page content.
+ * below the bar and can scroll behind it. The window [GlassBackground] hosts the page’s overlays,
+ * including [snackbar], above the scene layer.
  */
 @Composable
 fun GlassPageScaffold(
@@ -38,49 +45,38 @@ fun GlassPageScaffold(
     modifier: Modifier = Modifier,
     actions: @Composable RowScope.() -> Unit = {},
     scrolled: Boolean = false,
-    titleModifier: Modifier = Modifier,
     collapsedState: State<Boolean>? = null,
-    content: @Composable (PaddingValues) -> Unit,
-) = GlassPageScaffold(
-    title, onBackClick, modifier, actions, scrolled, overlay = {},
-    titleModifier = titleModifier, collapsedState = collapsedState, content = content,
-)
-
-@Composable
-fun GlassPageScaffold(
-    title: String,
-    onBackClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    actions: @Composable RowScope.() -> Unit = {},
-    scrolled: Boolean = false,
-    overlay: @Composable () -> Unit,
-    titleModifier: Modifier = Modifier,
-    collapsedState: State<Boolean>? = null,
+    titleEndpoint: SceneTitleEndpoint? = null,
+    snackbar: GlassSnackbarHostState? = null,
+    snackbarModifier: Modifier = Modifier,
     content: @Composable (PaddingValues) -> Unit,
 ) {
     val toolbarState = collapsedState ?: rememberUpdatedState(scrolled)
-    GlassBackground(modifier = modifier) {
-        GlassScrollingScaffold(
-            topBar = {
-                ScreenContent {
-                    GlassTopBar(
-                        title = title,
-                        navigationIcon = {
-                            GlassIconButton(
-                                icon = painterResource(Res.drawable.arrow_back_24px),
-                                contentDescription = stringResource(Res.string.back),
-                                onClick = onBackClick,
-                            )
-                        },
-                        actions = actions,
-                        titleModifier = titleModifier,
-                        collapsedState = toolbarState,
-                    )
-                }
-            },
-        ) { padding ->
-            ScreenContent { content(padding) }
+    OverlayPageScope {
+        Box(modifier.fillMaxSize()) {
+            GlassScrollingScaffold(
+                topBar = {
+                    ScreenContent {
+                        GlassTopBar(
+                            title = title,
+                            navigationIcon = {
+                                GlassIconButton(
+                                    icon = painterResource(Res.drawable.arrow_back_24px),
+                                    contentDescription = stringResource(Res.string.back),
+                                    onClick = onBackClick,
+                                )
+                            },
+                            actions = actions,
+                            titleModifier = Modifier.sceneTitleEndpoint(titleEndpoint),
+                            titleOnTextLayout = titleEndpoint?.onTextLayout,
+                            collapsedState = toolbarState,
+                        )
+                    }
+                },
+            ) { padding ->
+                ScreenContent { content(padding) }
+            }
+            if (snackbar != null) GlassSnackbarHost(snackbar, snackbarModifier)
         }
-        overlay()
     }
 }

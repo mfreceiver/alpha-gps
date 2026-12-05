@@ -1,5 +1,6 @@
 package com.sasch.cameragps.sharednew.ui.remote
 
+import com.sasch.cameragps.sharednew.ui.components.motion.BackdropPauseReason
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -956,7 +957,7 @@ fun WifiRemoteScreen(viewModel: WifiRemoteViewModel, onConnect: (String) -> Unit
     var viewerWasShown by remember { mutableStateOf(false) }
     SideEffect { viewerWasShown = showViewer }
     GlassBackground(contentIsBackdropSource = !state.photoBrowser.open) {
-        if (state.photoBrowser.open) BackdropPause("photo_browser")
+        if (state.photoBrowser.open) BackdropPause(BackdropPauseReason.PhotoBrowser)
         val settled = rememberCompositionSettled()
         if (viewModel.confirmClearSelectionBack) {
             CapsuleDialog(

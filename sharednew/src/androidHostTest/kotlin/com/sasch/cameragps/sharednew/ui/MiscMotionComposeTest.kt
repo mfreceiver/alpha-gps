@@ -1,5 +1,6 @@
 package com.sasch.cameragps.sharednew.ui
 
+import com.sasch.cameragps.sharednew.ui.components.glass.rememberGlassSnackbarHostState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -494,7 +495,7 @@ class MiscMotionComposeTest {
             // A short viewport: only the first card fits, so a scroll to any other card is visible.
             Box(Modifier.size(width = 390.dp, height = 300.dp)) {
                 list = rememberLazyListState()
-                TroubleshootingGuideContent(PaddingValues(0.dp), list, topic)
+                TroubleshootingGuideContent(PaddingValues(0.dp), list, topic, rememberGlassSnackbarHostState())
             }
         }
         fun landing() = compose.runOnIdle { list.firstVisibleItemIndex }

@@ -332,8 +332,7 @@ class SceneWiringComposeTest {
                 title = Title,
                 onBackClick = { close(SettingsKey) },
                 scrolled = sectionCollapsed,
-                titleModifier = Modifier.sceneTitleEndpoint(endpoint),
-                titleOnTextLayout = endpoint?.onTextLayout,
+                titleEndpoint = endpoint,
             ) {}
         } else {
             SharedSettingsScreen(title = "Settings", onBackClick = {}, scrolled = true) { padding ->

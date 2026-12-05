@@ -59,11 +59,24 @@ fun GlassBackground(
     phase: (() -> Double)? = null,
     content: @Composable BoxScope.() -> Unit,
 ) {
+    val parentScene = LocalSceneTransitionHost.current
+    if (parentScene != null) {
+        // Legacy screen wrappers still choose whether their content is sampled.
+        // The window owns the backdrop drawing, scene layer and overlay layer.
+        OverlayPageScope {
+            Box(
+                modifier.fillMaxSize()
+                    .navigationInputGate(LocalGlassNavigationTarget.current)
+                    .glassContentSource(contentIsBackdropSource),
+                content = content,
+            )
+        }
+        return
+    }
     val backdrop = rememberGlassBackdrop()
     val overlayHost = remember { GlassOverlayHost() }
-    val parentScene = LocalSceneTransitionHost.current
-    val sceneHost = parentScene ?: rememberSceneTransitionHost()
-    ObserveSceneOverlay(sceneHost, overlayHost, nested = parentScene != null)
+    val sceneHost = rememberSceneTransitionHost()
+    ObserveSceneOverlay(sceneHost, overlayHost)
     val colors = AlphaTheme.colors
     val sharedPhase = LocalBackdropPhase.current
     val navigationInProgress = LocalGlassNavigationInProgress.current
@@ -94,7 +107,7 @@ fun GlassBackground(
                     .overlayLayerGate(overlayHost.pageFocus) { overlayHost.isCovered(null) },
                 content = content,
             )
-            if (parentScene == null) SceneTransitionLayer(sceneHost)
+            SceneTransitionLayer(sceneHost)
             // A modal layer closed: focus back to what it covered, layer by layer (anchor / saved child).
             // Keyed on the modal overlays; settles against the ones live when it runs.
             val modalEntries = overlayHost.modalEntries()

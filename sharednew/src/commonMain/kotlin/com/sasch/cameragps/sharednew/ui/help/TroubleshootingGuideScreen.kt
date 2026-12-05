@@ -1,5 +1,6 @@
 package com.sasch.cameragps.sharednew.ui.help
 
+import com.sasch.cameragps.sharednew.ui.components.glass.GlassSnackbarHostState
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
@@ -84,10 +85,8 @@ import com.sasch.cameragps.sharednew.ui.components.ScreenContent
 import com.sasch.cameragps.sharednew.ui.components.ScrollbarLazyColumn
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassCard
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassInsetBlock
-import com.sasch.cameragps.sharednew.ui.components.glass.GlassSnackbarHost
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassSurface
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassWarningCard
-import com.sasch.cameragps.sharednew.ui.components.glass.rememberGlassSnackbarHostState
 import com.sasch.cameragps.sharednew.ui.components.motion.LocalMotionPolicy
 import com.sasch.cameragps.sharednew.ui.components.motion.rememberMotionFloat
 import com.sasch.cameragps.sharednew.ui.theme.AlphaShapes
@@ -143,6 +142,7 @@ fun TroubleshootingGuideContent(
     innerPadding: PaddingValues,
     listState: LazyListState = rememberLazyListState(),
     topic: GuideTopic? = null,
+    snackbar: GlassSnackbarHostState,
 ) {
     val sections = listOf(
         GuideSection(
@@ -241,11 +241,8 @@ fun TroubleshootingGuideContent(
         if (animate) listState.animateScrollToItem(index) else listState.scrollToItem(index)
     }
 
-    val snackbar = rememberGlassSnackbarHostState()
     val open = rememberOpenExternalLink(snackbar)
     ScreenContent(modifier = Modifier.fillMaxSize()) {
-        // Same-page host: a documentation link no app could open is reported here.
-        GlassSnackbarHost(snackbar)
         ScrollbarLazyColumn(
             modifier = Modifier.fillMaxSize(),
             state = listState,

@@ -1,5 +1,6 @@
 package com.sasch.cameragps.sharednew.ui.components.motion
 
+import com.sasch.cameragps.sharednew.ui.components.page.GlassPageScaffold
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -88,6 +89,7 @@ class SceneTransitionComposeTest {
     private var target by mutableStateOf(false)
     private var mounted by mutableStateOf(true)
     private var modal by mutableStateOf(false)
+    private var scaffold by mutableStateOf(false)
     private var notice by mutableStateOf(false)
     private var focused by mutableStateOf(true)
     private var targetEnabled by mutableStateOf(true)
@@ -240,11 +242,20 @@ class SceneTransitionComposeTest {
     }
 
     @Test
-    fun nestedNoticeTakesPrecedenceOverTheSceneLayer() {
+    fun scaffoldNoticeDrawsAboveAnActiveTitleFlightUntilAModalOpens() {
+        scaffold = true
         show()
         open()
+        advance(48)
         assertLocked()
+        assertTrue(redGlyphCount() > 0)
         change { notice = true }
+        advance(32)
+        assertLocked()
+        assertNotNull(compose.runOnIdle { host.drawableScene() })
+        assertEquals(0, redGlyphCount())
+        assertTrue(isYellow(pixels()[80, 160]))
+        change { modal = true }
         assertIdle()
         assertLocks(true, false)
     }
@@ -1062,8 +1073,10 @@ class SceneTransitionComposeTest {
                                         confirm = null,
                                         dismiss = null,
                                     )
-                                    if (notice) GlassOverlay(checkNotNull(LocalGlassOverlayHost.current), modal = false) {
-                                        Text("Notice", style = AlphaType.Label)
+                                    if (scaffold) GlassPageScaffold("Scaffold", onBackClick = {}) {
+                                        if (notice) GlassOverlay(checkNotNull(LocalGlassOverlayHost.current), modal = false) {
+                                            Box(Modifier.fillMaxSize().background(Color.Yellow))
+                                        }
                                     }
                                 }
                             }

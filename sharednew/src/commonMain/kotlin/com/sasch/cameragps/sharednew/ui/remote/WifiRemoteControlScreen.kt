@@ -1,5 +1,6 @@
 package com.sasch.cameragps.sharednew.ui.remote
 
+import com.sasch.cameragps.sharednew.ui.components.motion.BackdropPauseReason
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -395,7 +396,7 @@ internal fun RemoteLiveView(
     onClearWriteStatus: (() -> Unit)? = null,
     settled: Boolean = false,
 ) {
-    BackdropPause("live_view")
+    BackdropPause(BackdropPauseReason.LiveView)
     val moreAnchor = rememberGlassAnchor()
     var moreDrawerOpen by remember { mutableStateOf(false) }
     var activeDialKey by remember { mutableStateOf<CameraShootingPropertyKey?>(null) }

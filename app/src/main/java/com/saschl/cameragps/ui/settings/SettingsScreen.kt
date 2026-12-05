@@ -28,7 +28,6 @@ import cameragps.sharednew.generated.resources.r_settings_group_background
 import cameragps.sharednew.generated.resources.r_settings_group_general
 import cameragps.sharednew.generated.resources.r_settings_group_help
 import cameragps.sharednew.generated.resources.settings
-import com.sasch.cameragps.sharednew.ui.components.glass.GlassSnackbarHost
 import com.sasch.cameragps.sharednew.ui.components.glass.rememberGlassSnackbarHostState
 import com.sasch.cameragps.sharednew.ui.components.glass.isScrolledUnderTopBar
 import com.sasch.cameragps.sharednew.ui.components.motion.LocalSceneTransitionHost
@@ -132,14 +131,13 @@ private fun SettingsOverviewScreen(
     onOpenDestination: (SettingsDestination) -> Unit,
 ) {
     val scrollState = rememberScrollState()
+    val snackbar = rememberGlassSnackbarHostState()
     SharedSettingsScreen(
         title = stringResource(Res.string.settings),
         onBackClick = onBackClick,
         scrolled = scrollState.isScrolledUnderTopBar,
+        snackbar = snackbar,
     ) { paddingValues ->
-        // In-page confirmation of "reset welcome" (no system Toast window).
-        val snackbar = rememberGlassSnackbarHostState()
-        GlassSnackbarHost(snackbar)
         val columnTop = remember { mutableFloatStateOf(0f) }
         val barHeight = with(LocalDensity.current) { paddingValues.calculateTopPadding().toPx() }
         val sceneTitleMinTop = { columnTop.floatValue + barHeight }
@@ -208,12 +206,14 @@ private fun SettingsOverviewScreen(
 
 @Composable
 private fun BatteryOptimizationSettingsScreen(onBackClick: () -> Unit) {
+    val snackbar = rememberGlassSnackbarHostState()
     SettingsSectionScreen(
         title = stringResource(Res.string.battery_optimization_settings_title),
         onBackClick = onBackClick,
         sceneKey = sectionFlight(SettingsDestination.BatteryOptimization).key,
+        snackbar = snackbar,
     ) {
-        BatteryOptimizationCard()
+        BatteryOptimizationCard(snackbar)
     }
 }
 

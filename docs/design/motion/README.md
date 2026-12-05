@@ -62,7 +62,7 @@
 
 ## 5. 页内叠层
 
-所有菜单、气泡、提示、Snackbar、底部面板、对话框都在同一窗口的 `GlassOverlayHost` 里（规则见 AGENTS.md「页内叠层规则」）。v0.12.0 起：
+窗口根部的 `GlassBackground` 持有唯一 `GlassOverlayHost`，在场景层上方绘制菜单、气泡、提示、Snackbar、底部面板与对话框。只有模态叠层打断场景飞行。离场页的脚手架撤下该页的叠层，避免提示留在目的页。进退场规则如下。
 
 - 进入：菜单 / 气泡 / Snackbar 200 ms，高面板 280 ms，遮罩与面板共用一个进度。v0.13.0 起菜单 / 气泡的枢轴在触发按钮边缘朝向面板的最近点：0.92 → 1、位移 ≤ 6 dp、alpha 在前 60% 到 1，退场沿同一枢轴缩到 0.94、4 dp（`OverlayAnchorMotionComposeTest`）；触发按钮的按压（0.97）在弹层首帧交接给新壳。普通对话框可接邻近锚点（`CapsuleDialog(anchor = …)`，触发按钮 `Modifier.glassAnchor(anchor)`）：0.96 → 1、10 dp 落位；危险确认仍中心落位；高面板不变（底部 12 dp）。
 - 退场：业务内容在关闭的当帧移除，空面板与遮罩继续退场（菜单 / 对话框 120 ms，高面板 200 ms，一律 `Leaving` 曲线，不随关闭方式变化）；模态闸保持到退场末帧，再逐层归还焦点（可用锚点 → 已保存路径末端 → 下层面板）。
@@ -97,7 +97,7 @@
 | 省电模式 | `power_saver` | `PowerManager.isPowerSaveMode` |
 | 系统移除动画 | `animator_scale` | 动画时长缩放为 0 |
 | 性能降级 | 帧率上限 20 / 12 / 0 | §7.4；低内存设备上限 12 |
-| 常驻暂停 | `photo_browser` / `viewer` / `live_view` / `more_settings` / `ble_shutter` / `logs` / `help` / `troubleshooting` | 页面组合时 `BackdropPause(reason)` |
+| 常驻暂停 | `photo_browser` / `viewer` / `live_view` / `more_settings` / `ble_shutter` / `logs` / `help` / `troubleshooting` | 页面组合时 `BackdropPause(BackdropPauseReason.…)`；「更多设置」面板暂停到空壳退场结束 |
 | 转场锁 | `locked` | 导航转场、照片飞行期间 `lockPhase()` |
 
 ### 7.3 逐页：运行与暂停
@@ -139,7 +139,7 @@
 
 ## 10. 场景级连贯动效（v0.13.0）
 
-- **宿主与绘制层**：`ui/components/motion/SceneTransition.kt`。窗口根部的 `GlassBackground` 持有唯一的 `SceneTransitionHost`（`LocalSceneTransitionHost`），在正文与叠层层之间挂一层只有绘制的场景层；嵌套的 `GlassBackground`（Wi-Fi 远程页）复用祖先宿主，自己的叠层出现时中止场景。场景不注册返回处理器、不抢焦点、不进取样源；真实业务页从提交帧起承接输入，飞行中的代理只负责画。
+- **宿主与绘制层**：`ui/components/motion/SceneTransition.kt`。窗口根部的 `GlassBackground` 持有唯一的 `SceneTransitionHost`（`LocalSceneTransitionHost`），在正文与叠层层之间绘制场景。Wi-Fi 等页面的背景容器复用窗口宿主，只控制内容是否参与取样。场景不注册返回处理器、不抢焦点、不进取样源；真实业务页从提交帧起承接输入，飞行中的代理只负责画。
 - **采集与登记**：在导航回调**之前**调用 `captureTitle(key)` / `captureShell(key)`，返回时传 `returning = true`。两端用修饰符登记：标题 `Modifier.sceneTitleEndpoint(endpoint)`（`endpoint = rememberSceneTitleEndpoint(key, text)`，`endpoint?.onTextLayout` 接到同一个 `Text`；目标标题处于岛态时不参与）；外壳 `Modifier.sceneShellEndpoint(key, shape)` + 内容槽 `Modifier.sceneShellContent(key)`。源端点必须已放置且在安全区内，采集结果当场返回，失败原因分三类：源不可用（端点缺失、锚点越出安全区）→ 调用方走该边声明的回退；叠层阻断或动效策略关闭 → 目的画面立即落位；交接被打断 → 被替换的场景立即呈现，新边走它声明的回退。等待期间保持目标画面隐藏（目的页的标题端点、连接卡正文与挂了 `sceneBodySettle` 的正文），目标失配或超时后接上声明的回退；叠层阻断、系统移除动画或主动取消立即释放画面。目的页自己发现目标不可用时（返回设置总览 / 帮助 FAQ，目标行被顶栏盖住）调用 `host.fallback(kind, key, reason)`：等待或飞行中的场景按该边声明的回退收尾，而不是用 `cancel` 硬切。禁止为动画滚动寻找原项。
 - **展开（同名标题）**：用目标样式的单份字形，从源首基线直线到目标首基线、按字号比等比缩放、全程不透明、无过冲；前进 280 ms `Long` / `Regular`，返回 200 ms `Medium` / `Regular`（两个方向同用 `Regular`，返回不用 `Leaving`）。
 - **接管（外壳）**：胶囊 / 卡片的等圆角轮廓四边与圆角插值，前进 280 ms、返回 200 ms，都是 `Regular`；高比 ≤ 6、宽比 ≤ 1.6、中心跨距 ≤ 可见窗高 0.7，过限改走该边声明的回退（目的页从下方 12 dp 淡入）；卡内真实内容（步骤、就绪、取消）从提交帧起在目标位置实色可点。设备页 → 照片传输与遥控拍摄：在蓝牙就绪、路由即将打开的同一回调里采集按钮外壳（已连接时点击即采集）；缺 Wi-Fi 权限或照片传输提示尚未确认时不采集。模态声明、失败 / 重试、直接进入日期页、带主题深链、中途返回 → 直接落位；只有页内返回梯子真正关闭同一访问的连接卡、且卡与原按钮匹配时才画反向壳。

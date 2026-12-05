@@ -13,6 +13,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import com.sasch.cameragps.sharednew.database.logging.LogRepository
 import com.sasch.cameragps.sharednew.logging.LogFormatter
+import com.sasch.cameragps.sharednew.ui.components.glass.GlassBackground
 import com.sasch.cameragps.sharednew.ui.theme.CameraGpsTheme
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -39,7 +40,7 @@ class SharedLogViewerScreenComposeTest {
         }
         compose.setContent {
             CameraGpsTheme {
-                SharedLogViewerScreen(formatter, onBackClick = {})
+                GlassBackground { SharedLogViewerScreen(formatter, onBackClick = {}) }
             }
         }
 
@@ -59,7 +60,7 @@ class SharedLogViewerScreenComposeTest {
         }
         compose.setContent {
             CameraGpsTheme {
-                SharedLogViewerScreen(formatter, onBackClick = {})
+                GlassBackground { SharedLogViewerScreen(formatter, onBackClick = {}) }
             }
         }
 

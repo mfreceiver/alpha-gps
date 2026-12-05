@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -35,8 +36,6 @@ import com.diamondedge.logging.FixedLogLevel
 import com.diamondedge.logging.KmLogging
 import com.diamondedge.logging.PlatformLogger
 import com.sasch.cameragps.sharednew.ui.components.motion.ProvideAlphaMotion
-import com.sasch.cameragps.sharednew.ui.dialog.DialogHost
-import com.sasch.cameragps.sharednew.ui.dialog.DialogQueue
 import com.sasch.cameragps.sharednew.ui.theme.AlphaType
 import com.sasch.cameragps.sharednew.ui.theme.CameraGpsTheme
 import com.sasch.cameragps.sharednew.ui.theme.MotionTokens
@@ -225,20 +224,24 @@ class MotionOverlayInterruptionTest {
     }
 
     @Test
-    fun queuedDialogsReuseTheShellAndKeepOnlyTheCurrentRequestInteractive() {
-        val queue = DialogQueue<String>()
+    fun replacementDialogsReuseTheShellAndKeepOnlyTheCurrentRequestInteractive() {
+        var current by mutableStateOf<String?>(null)
+        val replacementKey = Any()
         show {
-            DialogHost(queue) { name, dismiss -> ExampleDialog(name, dismiss) }
+            current?.let { name ->
+                androidx.compose.runtime.key(name) {
+                    CompositionLocalProvider(LocalDialogOverlayKey provides replacementKey) {
+                        ExampleDialog(name) { current = if (name == "Queued A") "Queued B" else null }
+                    }
+                }
+            }
         }
-        commit {
-            queue.enqueue("Queued A")
-            queue.enqueue("Queued B")
-        }
+        commit { current = "Queued A" }
         startTransition()
         compose.mainClock.advanceTimeBy(MotionTokens.MediumMs.toLong())
         val original = entry()
         val lateAction = compose.runOnIdle {
-            host.guardAction(original) { queue.dismiss("Queued B") }
+            host.guardAction(original) { current = null }
         }
         compose.onNodeWithText("Dismiss Queued A").performClick()
         compose.mainClock.advanceTimeByFrame()
@@ -249,7 +252,7 @@ class MotionOverlayInterruptionTest {
         compose.runOnIdle {
             assertEquals(1f, original.motion.progress)
             lateAction()
-            assertEquals("Queued B", queue.activeDialog)
+            assertEquals("Queued B", current)
         }
     }
 

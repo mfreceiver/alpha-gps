@@ -27,7 +27,6 @@ import cameragps.sharednew.generated.resources.m9_privacy_use_wifi
 import cameragps.sharednew.generated.resources.m9_privacy_use_wifi_desc
 import cameragps.sharednew.generated.resources.m9_privacy_uses_title
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassCard
-import com.sasch.cameragps.sharednew.ui.components.glass.GlassSnackbarHost
 import com.sasch.cameragps.sharednew.ui.components.glass.isScrolledUnderTopBar
 import com.sasch.cameragps.sharednew.ui.components.glass.rememberGlassSnackbarHostState
 import com.sasch.cameragps.sharednew.ui.components.page.GlassPageScaffold
@@ -49,8 +48,8 @@ fun PrivacyScreen(onBackClick: () -> Unit) {
         title = stringResource(Res.string.m9_about_privacy_entry),
         onBackClick = onBackClick,
         scrolled = scrollState.isScrolledUnderTopBar,
+        snackbar = snackbar,
     ) { padding ->
-        GlassSnackbarHost(snackbar)
         SharedSettingsColumn(Modifier.fillMaxSize(), state = scrollState, contentPadding = padding) {
             GlassCard {
                 Text(

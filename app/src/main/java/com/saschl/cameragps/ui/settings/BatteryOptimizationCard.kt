@@ -1,5 +1,6 @@
 package com.saschl.cameragps.ui.settings
 
+import com.sasch.cameragps.sharednew.ui.components.glass.GlassSnackbarHostState
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -28,8 +29,6 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import cameragps.sharednew.generated.resources.Res
 import cameragps.sharednew.generated.resources.battery_optimization_open_failed
 import cameragps.sharednew.generated.resources.battery_optimization_settings_short
-import com.sasch.cameragps.sharednew.ui.components.glass.GlassSnackbarHost
-import com.sasch.cameragps.sharednew.ui.components.glass.rememberGlassSnackbarHostState
 import com.sasch.cameragps.sharednew.ui.settings.SharedBatteryOptimizationCard
 import com.saschl.cameragps.R
 import com.saschl.cameragps.utils.BatteryOptimizationUtil
@@ -37,12 +36,9 @@ import org.jetbrains.compose.resources.stringResource
 import timber.log.Timber
 
 @Composable
-internal fun BatteryOptimizationCard() {
+internal fun BatteryOptimizationCard(snackbar: GlassSnackbarHostState) {
     val context = LocalContext.current
     val openFailedText = stringResource(Res.string.battery_optimization_open_failed)
-    // In-page error notice (no system Toast window); the host draws into the page's GlassBackground.
-    val snackbar = rememberGlassSnackbarHostState()
-    GlassSnackbarHost(snackbar)
 
     val shortDescHtml = stringResource(Res.string.battery_optimization_settings_short)
     val shortDescription = remember(shortDescHtml) {

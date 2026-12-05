@@ -143,8 +143,8 @@ class BackdropMotionComposeTest {
         assertTrue(held > 0)
 
         commit {
-            clock.pause("viewer")
-            clock.resume("viewer")
+            clock.pause(BackdropPauseReason.Viewer)
+            clock.resume(BackdropPauseReason.Viewer)
         }
         compose.mainClock.advanceTimeBy(160)
         compose.runOnIdle { assertTrue(clock.phase.value > held) }
@@ -174,7 +174,7 @@ class BackdropMotionComposeTest {
                             assertNull(LocalBackdropClock.current)
                             assertNull(LocalBackdropPhase.current)
                         }
-                        if (resident) BackdropPause("viewer")
+                        if (resident) BackdropPause(BackdropPauseReason.Viewer)
                         GlassBackground(Modifier.testTag("backdrop"), contentIsBackdropSource = false) {
                             SideEffect { pageCompositions++ }
                         }

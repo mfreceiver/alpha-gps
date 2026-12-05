@@ -16,6 +16,17 @@ import kotlinx.coroutines.job
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
+enum class BackdropPauseReason(val tag: String) {
+    PhotoBrowser("photo_browser"),
+    Viewer("viewer"),
+    LiveView("live_view"),
+    MoreSettings("more_settings"),
+    BleShutter("ble_shutter"),
+    Logs("logs"),
+    Help("help"),
+    Troubleshooting("troubleshooting"),
+}
+
 data class BackdropPlayback(
     val fpsCap: Int,
     val foreground: Boolean,
@@ -45,7 +56,7 @@ class BackdropClock(
     val playback: State<BackdropPlayback> get() = playbackState
 
     private val denied = mutableSetOf<String>()
-    private val pauses = mutableMapOf<String, Int>()
+    private val pauses = mutableMapOf<BackdropPauseReason, Int>()
     private var locks = 0
     private var cap = 20
     private var lowRam = false
@@ -74,12 +85,12 @@ class BackdropClock(
         if (changed) updatePlayback()
     }
 
-    fun pause(reason: String) {
+    fun pause(reason: BackdropPauseReason) {
         pauses[reason] = (pauses[reason] ?: 0) + 1
         updatePlayback()
     }
 
-    fun resume(reason: String) {
+    fun resume(reason: BackdropPauseReason) {
         val count = pauses[reason] ?: return
         if (count == 1) pauses.remove(reason) else pauses[reason] = count - 1
         updatePlayback()
@@ -115,7 +126,7 @@ class BackdropClock(
     ) {
         val previous = playbackState.value
         val fps = if (lowRam) minOf(cap, 12) else cap
-        val next = BackdropPlayback(fps, foreground, focused, denied.toSet(), pauses.keys.toSet(), locks > 0)
+        val next = BackdropPlayback(fps, foreground, focused, denied.toSet(), pauses.keys.mapTo(mutableSetOf()) { it.tag }, locks > 0)
         if (next == previous) return
         if (previous.running && !next.running) {
             loopJob?.cancel()

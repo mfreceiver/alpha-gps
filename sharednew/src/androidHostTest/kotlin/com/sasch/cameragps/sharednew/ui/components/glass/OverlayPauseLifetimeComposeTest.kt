@@ -1,5 +1,6 @@
 package com.sasch.cameragps.sharednew.ui.components.glass
 
+import com.sasch.cameragps.sharednew.ui.components.motion.BackdropPauseReason
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Text
@@ -51,7 +52,7 @@ class OverlayPauseLifetimeComposeTest {
     }
 
     private var show by mutableStateOf(true)
-    private var reason by mutableStateOf<String?>("more_settings")
+    private var reason by mutableStateOf<BackdropPauseReason?>(BackdropPauseReason.MoreSettings)
     private var clock by mutableStateOf(firstClock)
     private var platformScale by mutableFloatStateOf(1f)
     private var withShell by mutableStateOf(true)
@@ -188,7 +189,7 @@ class OverlayPauseLifetimeComposeTest {
         advance(400)
         assertEquals(setOf("more_settings"), pausedBy())
 
-        commit { reason = "viewer" }
+        commit { reason = BackdropPauseReason.Viewer }
         assertEquals(setOf("viewer"), pausedBy())
     }
 

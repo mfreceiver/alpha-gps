@@ -1,5 +1,6 @@
 package com.sasch.cameragps.sharednew.ui.components.glass
 
+import com.sasch.cameragps.sharednew.ui.components.motion.BackdropPauseReason
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
@@ -136,6 +137,13 @@ class GlassOverlayHost internal constructor() {
         focusMemory.onLayerClosed(entry)
     }
 
+    internal fun retirePage(owner: Any) {
+        entries.filter { it.pageOwner === owner }.asReversed().forEach { entry ->
+            remove(entry)
+            focusMemory.onLayerClosed(entry)
+        }
+    }
+
     internal fun dispose() {
         entries.toList().forEach(::remove)
         focusMemory.clear()
@@ -232,6 +240,7 @@ internal class GlassOverlayEntry(
     var locals by mutableStateOf(locals)
     var scrim by mutableStateOf(scrim)
     var phase by mutableStateOf(OverlayPhase.Removed)
+    var pageOwner: Any? = null
     var lease by mutableStateOf<Any?>(null)
     var actionClaimed by mutableStateOf(false)
     val motion = OverlayMotion(animate)
@@ -286,7 +295,7 @@ internal class GlassOverlayEntry(
     }
 }
 
-internal data class OverlayPauseTicket(val clock: BackdropClock, val reason: String)
+internal data class OverlayPauseTicket(val clock: BackdropClock, val reason: BackdropPauseReason)
 
 internal data class OverlayShell(
     val bounds: IntRect,
@@ -304,6 +313,22 @@ private data class OverlayKey(val slot: Long, val modal: Boolean, val tall: Bool
 /** Overlay host of the nearest [GlassBackground]. */
 val LocalGlassOverlayHost = staticCompositionLocalOf<GlassOverlayHost?> { null }
 
+private val LocalOverlayPageOwner = staticCompositionLocalOf<Any?> { null }
+
+/** Scopes overlays to a page even though their visuals live in the window layer. */
+@Composable
+internal fun OverlayPageScope(content: @Composable () -> Unit) {
+    val host = LocalGlassOverlayHost.current
+    val owner = remember { Any() }
+    val target = LocalGlassNavigationTarget.current
+    DisposableEffect(host, owner, target) {
+        onDispose { if (target) host?.retirePage(owner) }
+    }
+    CompositionLocalProvider(LocalOverlayPageOwner provides owner, content = content)
+}
+
+internal val LocalDialogOverlayKey = staticCompositionLocalOf<Any?> { null }
+
 /** The overlay entry whose content is being composed. */
 internal val LocalGlassOverlayEntry = staticCompositionLocalOf<GlassOverlayEntry?> { null }
 
@@ -315,7 +340,7 @@ internal val LocalGlassOverlayEntry = staticCompositionLocalOf<GlassOverlayEntry
  * composed with the default again, so a nested overlay or popover declares its own reason instead
  * of inheriting this one.
  */
-internal val LocalOverlayBackdropPauseReason = staticCompositionLocalOf<String?> { null }
+internal val LocalOverlayBackdropPauseReason = staticCompositionLocalOf<BackdropPauseReason?> { null }
 
 /**
  * Registers the active content at the call site and lets the host finish its visual lifetime.
@@ -338,6 +363,8 @@ internal fun GlassOverlay(
     exitWithContent: Boolean = false,
     content: @Composable (GlassOverlayEntry) -> Unit,
 ) {
+    if (!LocalGlassNavigationTarget.current) return
+    val pageOwner = LocalOverlayPageOwner.current
     require(!modal || !exitWithContent) { "exitWithContent is for non-modal overlays" }
     val overlayKey = replacementKey ?: OverlayKey(currentCompositeKeyHashCode, modal, tall)
     val locals = currentCompositionLocalContext
@@ -354,6 +381,7 @@ internal fun GlassOverlay(
             overlayKey, lease, modal, tall, animate, scrim, returnFocus, locals, content, shellFill, anchor, exitWithContent,
             pause,
         )
+        entry.pageOwner = pageOwner
         onDispose {
             if (entry.lease === lease) host.beginClose(entry)
         }

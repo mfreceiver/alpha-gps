@@ -1,5 +1,6 @@
 package com.sasch.cameragps.sharednew.ui.remote
 
+import com.sasch.cameragps.sharednew.ui.components.motion.BackdropPauseReason
 import androidx.compose.ui.layout.AlignmentLine
 import androidx.compose.ui.layout.FirstBaseline
 import androidx.compose.ui.layout.Layout
@@ -307,7 +308,7 @@ internal fun WifiPhotoViewer(
     onClose: () -> Unit = viewModel::closePhoto,
 ) {
     val sceneHost = LocalSceneTransitionHost.current
-    BackdropPause("viewer")
+    BackdropPause(BackdropPauseReason.Viewer)
     val browser = state.photoBrowser
     val transfer = state.imageTransfer
     /** Null = "ask each time": the download button opens the format chooser. */

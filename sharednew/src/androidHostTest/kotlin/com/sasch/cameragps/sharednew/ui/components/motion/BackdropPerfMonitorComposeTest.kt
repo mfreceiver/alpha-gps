@@ -181,7 +181,7 @@ class BackdropPerfMonitorComposeTest {
         compose.setContent {
             ProvideAlphaMotion(visible = true, platformScale = 1f) {
                 ProvideBackdropMotion(clock) {
-                    if (resident) BackdropPause("viewer")
+                    if (resident) BackdropPause(BackdropPauseReason.Viewer)
                     if (mounted) BindBackdropFrameMetrics(monitor, source)
                 }
             }
