@@ -43,7 +43,7 @@ internal class PtpIpCommandQueue(
         val result = CompletableDeferred<PtpIpTransactionResult>()
     }
 
-    private val log = logging()
+    private val log = logging("PtpIpCommandQueue")
     private val requests = Channel<Pending>(64)
     private val _streamClosed = MutableStateFlow(false)
     val streamClosed = _streamClosed.asStateFlow()

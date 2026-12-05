@@ -49,7 +49,7 @@ internal class RssiMonitor(
     private val readTimeoutMs: Long = DEFAULT_READ_TIMEOUT_MS,
     private val maxFailures: Int = DEFAULT_MAX_FAILURES,
 ) {
-    private val log = logging()
+    private val log = logging("RssiMonitor")
 
     private class Entry {
         var leases = 0

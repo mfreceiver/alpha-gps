@@ -111,7 +111,7 @@ class BleOperationQueue(
      */
     private val onOperationStarted: (String, BleOperation, BleOperationToken) -> Unit = { _, _, _ -> },
 ) {
-    private val log = logging()
+    private val log = logging("BleOperationQueue")
 
     private fun notifyFinished(
         identifier: String,

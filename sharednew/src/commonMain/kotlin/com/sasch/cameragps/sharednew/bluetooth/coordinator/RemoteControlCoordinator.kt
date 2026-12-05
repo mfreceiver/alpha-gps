@@ -42,7 +42,7 @@ class RemoteControlCoordinator(
     private val onBleShutterStateChanged: (String, BleShutterState) -> Unit = { _, _ -> },
     private val prepareTimeoutMs: Long = DEFAULT_PREPARE_TIMEOUT_MS,
 ) {
-    private val log = logging()
+    private val log = logging("RemoteControlCoordinator")
 
     private val activeProbeJobs = mutableMapOf<String, Job>()
     private val monitoredDevices = mutableSetOf<String>()

@@ -11,7 +11,7 @@ internal class BleSessionCoordinator(
     private val port: BleGattPort,
     private val remoteControlCoordinator: RemoteControlCoordinator,
 ) {
-    private val log = logging()
+    private val log = logging("BleSessionCoordinator")
 
     private val locationConfigs = mutableMapOf<String, LocationDataConfig>()
 

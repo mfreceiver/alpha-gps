@@ -52,7 +52,7 @@ internal class SonyWifiBootstrap(
      */
     private val userCancelRequested: () -> Boolean = { false },
 ) {
-    private val log = logging()
+    private val log = logging("SonyWifiBootstrap")
 
     /**
      * Reads the camera's Wi-Fi credentials or gives up; see [readCredentials] for the stages.

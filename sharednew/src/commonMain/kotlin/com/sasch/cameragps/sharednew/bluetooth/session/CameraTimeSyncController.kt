@@ -30,7 +30,7 @@ internal class CameraTimeSyncController(
     private val onStatus: (String, TimeSyncOutcome, Long?) -> Unit = { _, _, _ -> },
     private val currentTime: () -> CameraTime = CameraTime::current,
 ) {
-    private val log = logging()
+    private val log = logging("CameraTimeSyncController")
 
     private class Session {
         var syncJob: Job? = null

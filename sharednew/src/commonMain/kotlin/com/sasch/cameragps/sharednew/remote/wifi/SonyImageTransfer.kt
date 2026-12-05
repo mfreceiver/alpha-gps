@@ -106,7 +106,7 @@ internal class SonyImageTransfer(
     private val decodePreview: (ByteArray) -> ImageBitmap? = { null },
     private val store: CameraImageStore,
 ) {
-    private val log = logging()
+    private val log = logging("SonyImageTransfer")
     private val catalogLog = logging("AlphaCatalog")
     private val catalog = if (events != null && SonyContentCatalog.supported(capabilities))
         SonyContentCatalog(commands, capabilities, events) else null

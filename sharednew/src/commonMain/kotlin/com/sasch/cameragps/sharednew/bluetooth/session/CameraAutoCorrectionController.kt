@@ -15,7 +15,7 @@ internal class CameraAutoCorrectionController(
     private val registry: CameraSessionRegistry,
     private val scope: CoroutineScope,
 ) {
-    private val log = logging()
+    private val log = logging("CameraAutoCorrectionController")
     private val jobs = mutableMapOf<Pair<String, CameraAutoCorrectionSetting>, Job>()
 
     fun refresh(identifier: String) {

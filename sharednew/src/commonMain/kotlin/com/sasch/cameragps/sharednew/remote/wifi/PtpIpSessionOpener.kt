@@ -82,7 +82,7 @@ internal class PtpIpSessionOpener(
     private val scope: CoroutineScope,
     private val timeoutMs: Long = 20_000,
 ) {
-    private val log = logging()
+    private val log = logging("PtpIpSessionOpener")
 
     suspend fun open(clientGuid: ByteArray, clientName: String): PtpIpOpenedSession? {
         var command: PtpIpPacketConnection? = null

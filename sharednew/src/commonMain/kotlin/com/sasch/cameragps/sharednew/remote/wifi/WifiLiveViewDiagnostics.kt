@@ -13,7 +13,7 @@ private val liveViewSequence = AtomicLong(0)
 
 @OptIn(ExperimentalAtomicApi::class)
 internal class WifiLiveViewDiagnostics(attempt: Int, val trigger: LiveViewTrigger) {
-    private val log = logging()
+    private val log = logging("WifiLiveViewDiagnostics")
     private val prefix = "Wi-Fi live view attempt=$attempt stream=${liveViewSequence.addAndFetch(1)}"
     private val started = TimeSource.Monotonic.markNow()
     private var lastFrame: TimeMark? = null

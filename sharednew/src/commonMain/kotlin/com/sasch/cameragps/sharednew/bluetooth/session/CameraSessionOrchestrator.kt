@@ -82,7 +82,7 @@ class CameraSessionOrchestrator(
     /** Receives the one-line attempt summaries; the default logs each at INFO. */
     attemptSink: ((String) -> Unit)? = null,
 ) : CameraAutoCorrectionControls {
-    private val log = logging()
+    private val log = logging("CameraSessionOrchestrator")
 
     /**
      * One local summary line per handshake attempt and per Wi-Fi preparation, on a monotonic

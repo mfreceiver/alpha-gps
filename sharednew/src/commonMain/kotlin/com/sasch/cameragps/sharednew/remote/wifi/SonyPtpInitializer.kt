@@ -127,7 +127,7 @@ internal sealed interface SonyPtpInitializationResult {
 
 /** Sony's observed DD/DID → session → three-connect handshake on the a6700. */
 internal class SonyPtpInitializer(private val commands: PtpIpCommandQueue) {
-    private val log = logging()
+    private val log = logging("SonyPtpInitializer")
     private var sessionOpen = false
     private var initializationStarted = false
 

@@ -215,7 +215,7 @@ class WifiRemoteController internal constructor(
     /** Delay without a newly decoded live-view frame before freezing the last frame and marking `liveViewPaused`. */
     private val liveViewStaleTimeoutMs: Long = 2_000L,
 ) {
-    private val log = logging()
+    private val log = logging("WifiRemoteController")
 
     /** Wi-Fi photo-browser thumbnail diagnostics (see ThumbnailDiagnostics.kt). */
     private val thumbLog = logging("AlphaThumb")

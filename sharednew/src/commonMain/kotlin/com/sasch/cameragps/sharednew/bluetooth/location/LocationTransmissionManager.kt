@@ -52,7 +52,7 @@ class LocationTransmissionManager(
      */
     private val onFixObserved: (PhoneLocationFix?) -> Unit = {},
 ) {
-    private val log = logging()
+    private val log = logging("LocationTransmissionManager")
 
     private val _latestFix = MutableStateFlow<PhoneLocationFix?>(null)
 
