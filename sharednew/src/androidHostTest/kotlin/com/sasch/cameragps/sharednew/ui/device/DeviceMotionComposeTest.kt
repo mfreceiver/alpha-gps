@@ -39,7 +39,12 @@ import com.sasch.cameragps.sharednew.bluetooth.BleSessionPhase
 import com.sasch.cameragps.sharednew.bluetooth.session.CameraSession
 import com.sasch.cameragps.sharednew.bluetooth.status.CameraLiveStatus
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassBackground
+import com.sasch.cameragps.sharednew.ui.components.motion.CaptureResult
+import com.sasch.cameragps.sharednew.ui.components.motion.DefaultPendingWindowMs
+import com.sasch.cameragps.sharednew.ui.components.motion.FallbackMotion
 import com.sasch.cameragps.sharednew.ui.components.motion.SceneKey
+import com.sasch.cameragps.sharednew.ui.components.motion.SceneKind
+import com.sasch.cameragps.sharednew.ui.components.motion.TransitionRecipe
 import com.sasch.cameragps.sharednew.ui.components.motion.StateTransitionBox
 import com.sasch.cameragps.sharednew.ui.components.motion.capture
 import com.sasch.cameragps.sharednew.ui.components.motion.LocalSceneTransitionHost
@@ -57,6 +62,8 @@ import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -64,6 +71,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowLog
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "en-w390dp-h844dp-port-mdpi")
@@ -79,6 +87,9 @@ class DeviceMotionComposeTest {
     private var detailOpen by mutableStateOf(false)
     private var listDisposals = 0
     private var returned by mutableStateOf(false)
+    private var forwardSource by mutableStateOf(false)
+    private var detailTitleReady by mutableStateOf(true)
+    private var reopening by mutableStateOf<SceneKey.DeviceTitle?>(null)
     private lateinit var titleHost: SceneTransitionHost
 
     @Test
@@ -239,8 +250,121 @@ class DeviceMotionComposeTest {
     }
 
     @Test
-    fun listRestsOnItsFirstFrameAndOnlyTheCommittedDetailEnters() {
-        show { Routes() }
+    fun forwardFlightHoldsDetailUntilTheTitleTakesOff() {
+        showForwardRoutes(targetReady = false)
+        val list = compose.onNodeWithTag("device_list_slot", useUnmergedTree = true)
+        val source = bounds(compose.onNodeWithText("Camera"))
+        val point = bounds(list).center
+        assertEquals(Color.Blue, pixel(point))
+
+        commit { captureAndOpenDetail() }
+        compose.onNodeWithText("Camera details").assertExists()
+        advance(64)
+        assertEquals(Color.Black, pixel(point))
+        compose.runOnIdle {
+            assertEquals(CameraTitleKey, titleHost.pending.value?.key)
+            assertNull(titleHost.active.value)
+        }
+
+        commit { detailTitleReady = true }
+        list.assertDoesNotExist()
+        assertEquals(Color.Blue, pixel(point))
+        val target = bounds(compose.onNodeWithText("Camera"))
+        assertTrue(source.left > target.left)
+        val flight = compose.runOnIdle {
+            assertNull(titleHost.pending.value)
+            checkNotNull(titleHost.active.value).also {
+                assertFalse(it.returning)
+                assertEquals(source, it.from)
+                assertEquals(target, it.to)
+                assertEquals(0f, it.progress.value, 0f)
+                assertFalse(it.target.presented)
+            }
+        }
+
+        advance(MotionTokens.LongMs / 2)
+        compose.runOnIdle {
+            assertTrue(flight.progress.value > 0f && flight.progress.value < 1f)
+            assertFalse(flight.target.presented)
+        }
+        advance(MotionTokens.LongMs / 2)
+        assertEquals(Color.Blue, pixel(point))
+        compose.runOnIdle {
+            assertNull(titleHost.active.value)
+            assertTrue(flight.target.presented)
+        }
+        assertEquals(target, bounds(compose.onNodeWithText("Camera")))
+    }
+
+    @Test
+    fun interruptedReturnReopensTheSameCameraWithoutAnotherFlight() {
+        showForwardRoutes()
+        commit { captureAndOpenDetail() }
+        advance(MotionTokens.LongMs)
+        commit {
+            assertTrue(titleHost.capture(deviceTransition(CameraTitleKey, null)) is CaptureResult.Captured)
+            returned = true
+            detailOpen = false
+        }
+        val list = compose.onNodeWithTag("device_list_slot", useUnmergedTree = true)
+        val point = bounds(list).center
+        compose.runOnIdle { assertTrue(titleHost.active.value?.returning == true) }
+        val takeoffs = takeoffCount()
+
+        commit { captureAndOpenDetail() }
+        assertEquals(Color.Blue, pixel(point))
+        compose.runOnIdle {
+            assertEquals(CameraTitleKey, reopening)
+            assertNull(titleHost.active.value)
+            assertNull(titleHost.pending.value)
+            assertNull(titleHost.fallback.value)
+        }
+        advance(MotionTokens.LongMs)
+        compose.runOnIdle { assertNull(titleHost.active.value) }
+        assertEquals(takeoffs, takeoffCount())
+    }
+
+    private fun takeoffCount(): Int =
+        ShadowLog.getLogsForTag("AlphaScene").count { it.msg.startsWith("phase=takeoff ") }
+
+    @Test
+    fun missingDetailTitleTimesOutAndEntersFromTheEnd() {
+        showForwardRoutes(targetReady = false)
+        val rest = bounds(compose.onNodeWithTag("device_list_slot", useUnmergedTree = true))
+        val point = rest.center
+        val start = Offset(rest.left + 1f, point.y)
+        commit { captureAndOpenDetail() }
+        assertEquals(Color.Black, pixel(point))
+        advance(DefaultPendingWindowMs.toInt())
+        compose.runOnIdle {
+            assertNull(titleHost.pending.value)
+            assertNull(titleHost.active.value)
+            val fallback = checkNotNull(titleHost.fallback.value)
+            assertEquals(FallbackMotion.ShiftFromEnd, fallback.motion)
+            assertTrue(fallback.waitedMs >= DefaultPendingWindowMs)
+        }
+        assertTrue(pixel(point).blue < 1f)
+        advance(MotionTokens.MediumMs / 4)
+        assertTrue(pixel(point).blue in 0f..<1f && pixel(point).blue > 0f)
+        assertEquals(Color.Black, pixel(start))
+        advance(MotionTokens.MediumMs)
+        assertEquals(Color.Blue, pixel(start))
+        compose.runOnIdle { assertNull(titleHost.fallback.value) }
+    }
+
+    @Test
+    fun openingWithoutCaptureEntersFromTheEndWithoutAHostHold() {
+        showForwardRoutes()
+        val recipe = deviceTransition(null, CameraTitleKey).recipe
+        assertEquals(
+            TransitionRecipe.Flight(
+                CameraTitleKey,
+                SceneKind.Title,
+                returning = false,
+                FallbackMotion.ShiftFromEnd,
+            ),
+            recipe,
+        )
         val list = compose.onNodeWithTag("device_list_slot", useUnmergedTree = true)
         val settledBounds = bounds(list)
         val point = settledBounds.center
@@ -248,6 +372,10 @@ class DeviceMotionComposeTest {
         assertEquals(0, listDisposals)
 
         openDetail()
+        compose.runOnIdle {
+            assertNull(titleHost.pending.value)
+            assertNull(titleHost.active.value)
+        }
         list.assertDoesNotExist()
         compose.onNodeWithText("Camera details").assertExists()
         val detail = compose.onNodeWithTag("device_detail_slot", useUnmergedTree = true)
@@ -373,20 +501,47 @@ class DeviceMotionComposeTest {
         CameraBody(state)
     }
 
+    private fun showForwardRoutes(targetReady: Boolean = true) {
+        forwardSource = true
+        detailTitleReady = targetReady
+        show {
+            Box(Modifier.size(280.dp, 320.dp)) {
+                GlassBackground(contentIsBackdropSource = false) {
+                    val host = checkNotNull(LocalSceneTransitionHost.current)
+                    SideEffect { titleHost = host }
+                    Box(Modifier.fillMaxSize().background(Color.Black)) { Routes(withTitle = true) }
+                }
+            }
+        }
+    }
+
+    private fun captureAndOpenDetail() {
+        val returning = titleHost.active.value?.takeIf { it.returning }?.key
+        reopening = CameraTitleKey.takeIf { it == returning }
+        if (returning != null) titleHost.cancel(returning)
+        val capture = deviceTitleOpenCapture(CameraTitleKey, reopening)
+        if (reopening == null) {
+            assertTrue(titleHost.capture(checkNotNull(capture)) is CaptureResult.Captured)
+        } else {
+            assertNull(capture)
+        }
+        detailOpen = true
+    }
+
     @Composable
     private fun Routes(withTitle: Boolean = false) {
         val state = CameraTitleKey.takeIf { detailOpen }
         StateTransitionBox(
             state,
-            specOf = { from, to -> deviceTransition(from, to) },
+            specOf = { from, to -> deviceTransition(from, to, reopening) },
             modifier = Modifier.size(160.dp, 48.dp)
                 .testTag(if (state == null) "device_list_slot" else "device_detail_slot"),
         ) { route ->
             if (route == null) {
                 DisposableEffect(Unit) { onDispose { listDisposals++ } }
-                RouteContent("Camera list", titleEnabled = withTitle && returned)
+                RouteContent("Camera list", titleEnabled = withTitle && (returned || forwardSource))
             } else {
-                RouteContent("Camera details", titleEnabled = withTitle)
+                RouteContent("Camera details", titleEnabled = withTitle && detailTitleReady)
             }
         }
     }

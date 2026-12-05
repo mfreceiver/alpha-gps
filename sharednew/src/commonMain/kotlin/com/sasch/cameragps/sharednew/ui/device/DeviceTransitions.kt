@@ -6,9 +6,6 @@ import com.sasch.cameragps.sharednew.ui.components.motion.SceneKind
 import com.sasch.cameragps.sharednew.ui.components.motion.TransitionRecipe
 import com.sasch.cameragps.sharednew.ui.components.motion.TransitionSpec
 
-// A future forward title flight can replace this recipe while retaining ShiftFromEnd as its fallback.
-private val OpenDevice = TransitionSpec(TransitionRecipe.InPlace(FallbackMotion.ShiftFromEnd))
-
 /** Null is the device list. A detail route is identified by its association. */
 fun deviceTransition(
     from: SceneKey.DeviceTitle?,
@@ -16,11 +13,19 @@ fun deviceTransition(
     reopening: SceneKey.DeviceTitle? = null,
 ): TransitionSpec = when {
     from == to || (to != null && to == reopening) -> TransitionSpec(TransitionRecipe.Instant)
-    to != null -> OpenDevice
+    to != null -> TransitionSpec(
+        TransitionRecipe.Flight(to, SceneKind.Title, returning = false, FallbackMotion.ShiftFromEnd),
+    )
     else -> TransitionSpec(
         TransitionRecipe.Flight(checkNotNull(from), SceneKind.Title, returning = true, FallbackMotion.ShiftFromStart),
     )
 }
+
+/** A tile tap can capture before opening, except when interrupting its own return flight. */
+fun deviceTitleOpenCapture(
+    key: SceneKey.DeviceTitle,
+    reopening: SceneKey.DeviceTitle?,
+): TransitionSpec? = if (key == reopening) null else deviceTransition(null, key)
 
 /** The list after its camera was removed: it arrives like a return that has no tile to fly back to. */
 fun deviceRemovedTransition(from: SceneKey.DeviceTitle): TransitionSpec =

@@ -55,6 +55,7 @@ import com.sasch.cameragps.sharednew.ui.components.motion.hostedContentReplaceme
 import com.sasch.cameragps.sharednew.ui.components.motion.SceneKey
 import com.sasch.cameragps.sharednew.ui.components.motion.StateTransitionBox
 import com.sasch.cameragps.sharednew.ui.components.motion.capture
+import com.sasch.cameragps.sharednew.ui.device.deviceTitleOpenCapture
 import com.sasch.cameragps.sharednew.ui.device.deviceTransition
 import com.sasch.cameragps.sharednew.ui.device.deviceRemovedTransition
 import com.sasch.cameragps.sharednew.ui.device.LocalDeviceDetailTitleSceneKey
@@ -507,6 +508,7 @@ fun CameraDeviceManager(
                                 ?: titleHost?.pending?.value?.takeIf { it.returning }?.key
                             reopening = key.takeIf { it == returningKey }
                             if (returningKey is SceneKey.DeviceTitle) titleHost?.cancel(returningKey)
+                            deviceTitleOpenCapture(key, reopening)?.let { titleHost?.capture(it) }
                         }
                     },
                 )
