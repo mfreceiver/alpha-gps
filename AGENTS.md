@@ -29,6 +29,7 @@
 - 手写 Baseline Profile：`app/src/main/baseline-prof.txt`（HRF 通配规则，AGP `expandReleaseArtProfileWildcards` 展开、R8 改写后编入 APK 的 `assets/dexopt/baseline.prof`；profileinstaller 随 Compose 传递依赖进入 release）。新增热点 UI 包时同步规则。
 - 本机 `local.properties` 的 `sdk.dir=$HOME/Android/Sdk` 不入库（已被 .gitignore 忽略）。
 - **发版仅 arm64**：app 与 heif 的 release 变体仅构建和打包 `arm64-v8a`；debug 变体额外包含 `x86_64`，可在 x86_64 模拟器上原生运行。`scripts/release_assert_apk.sh` 断言发布 APK 的 `lib/` 下仅含 `arm64-v8a` 且至少一个 `.so`。
+- **调试包专属的虚拟相机**：仅在 debug 包提供，入口在设置总览末尾的「调试 · 虚拟相机」；面板、adb 广播与模拟器定位注入见 `docs/debug-virtual-camera.md`。阶段 A 只覆盖蓝牙层（`app/src/debug` + 主源集的 `DebugOverrides` / `CameraBleTransport` 接缝），release 不含调试类与资源；不得为此打开 `buildConfig`。
 - `release_build.sh` 构建前清理 compose 资源生成残留（sharednew/build 与 app/build 的生成/中间 assets 目录），并断言 APK 仅含 en+zh-rCN 的 composeResources（`assets/composeResources/*/values*` ⊆ {values, values-zh-rCN}）。
 
 ## Android 后台与退出语义
@@ -50,10 +51,10 @@
 - 窗口适配用 `windowClassOf(widthDp, heightDp)` / `currentWindowClass()`（A 竖长 / B 近方形 / C 横屏）。
 
 ### 动效与动态背景规则（v0.12.0 / v0.13.0，规格 `docs/design/motion/README.md`）
-- 装饰动效只用 `MotionTokens`（120 / 200 / 280 ms 与三条曲线）和八个原语的助手（`ui/components/motion/`：`MotionEnter`、`motionReplacement`、`motionPress`、`rememberMotionFloat`、`ActivityIndicator`、`OverlayMotion`、`PhotoFlight`、`SceneTransition` 的 `captureTitle` / `captureShell`）；生产 UI 不得内联动画时长、专用 easing 或 spring，帧值只在 `graphicsLayer` / draw 里读，不用 `animateContentSize` / `expandVertically` / `shrinkVertically`，`animate*AsState` 不得省略 `animationSpec`。由 `scripts/ui_motion_guard.sh --strict` 守住（基线为空，只允许保持为空），改守卫后跑 `scripts/ui_motion_guard_test.sh`。
+- 装饰动效只用 `MotionTokens`（120 / 200 / 280 ms 与三条曲线）和八个原语的助手（`ui/components/motion/`：`MotionEnter`、`motionReplacement`、`motionPress`、`rememberMotionFloat`、`ActivityIndicator`、`OverlayMotion`、`PhotoFlight`、`SceneTransition` 的 `capture(spec)` / `captureTitle` / `captureShell`、`StateTransitionBox`）；生产 UI 不得内联动画时长、专用 easing 或 spring，帧值只在 `graphicsLayer` / draw 里读，不用 `animateContentSize` / `expandVertically` / `shrinkVertically`，`animate*AsState` 不得省略 `animationSpec`。由 `scripts/ui_motion_guard.sh --strict` 守住（基线为空，只允许保持为空），改守卫后跑 `scripts/ui_motion_guard_test.sh`。
 - 权限、真实进度、状态色、危险操作可用性、生命周期、实时帧、敏感值、布局断点、滚动中的列表**保持瞬时**；系统「移除动画」时直接呈现目标状态；动效不得改变业务时序与退出语义（离页、断开、取消立即生效）。需要响应「中途移除动画」的动画走 `animate*AsState` 路线（`Animatable.animateTo` 在开始时就固定了倍率）。
-- 导航统一走 app 层 `AlphaNavDisplay`（推进 280 ms、弹出 200 ms，受限路由瞬时；转场期间锁背景相位，离场页拒绝触摸 / 焦点 / 读屏）。带 `titleSceneKey` 且两端都登记了同名标题时，该边瞬时换页，由标题飞行承担过渡。返回所有权：模态叠层 → 页内处理器 → 子栈 → 根栈 → 根页明确退出。
-- **跨页 / 外壳移动只走场景层**：同名标题或等圆角外壳要「飞」时用 `SceneTransition`（导航回调前 `captureTitle` / `captureShell`，返回 `returning = true`；两端 `sceneTitleEndpoint` / `sceneShellEndpoint`），页面里不得直接用 `SharedTransitionLayout` / `sharedElement` / `animateBounds` / `LookaheadScope`；拿不到两端就就地呈现，不为动画滚动寻找原项。
+- 导航统一走 app 层 `AlphaNavDisplay(edgeSpec = …)`，边由纯函数边表声明（根栈 / 设置子栈 / 帮助子栈三张表在 `app/.../ui/nav/AppTransitions.kt`，页内设备边表在 `sharednew/.../ui/device/DeviceTransitions.kt`）：未声明的边推进 280 ms、弹出 200 ms，`Instant` 边与栈替换瞬时；边表声明飞行且宿主里有同键同向的交接时该边瞬时换页，由标题 / 外壳飞行承担过渡（转场期间锁背景相位，离场页拒绝触摸 / 焦点 / 读屏）。页面不得自行判断哪条边飞。返回所有权：模态叠层 → 页内处理器 → 子栈 → 根栈 → 根页明确退出。
+- **跨页 / 外壳移动只走场景层**：同名标题或等圆角外壳要「飞」时用 `SceneTransition`（导航回调前 `host.capture(spec)` 或 `captureTitle` / `captureShell`，返回 `returning = true`；两端 `sceneTitleEndpoint` / `sceneShellEndpoint`；页内状态切换用 `StateTransitionBox`），页面里不得直接用 `SharedTransitionLayout` / `sharedElement` / `animateBounds` / `LookaheadScope`。采集失败、目标失配或等待超时都走该边声明的回退（源采集失败：导航滑动 / 页内入场；提交后失配：目的页根部 `sceneFallbackMotion` 补播），不得硬切；等待期间目的页的共享元素与正文保持不可见；不为动画滚动寻找原项。场景飞行与顶栏岛式不读背景帧率档位，只遵循前景动效策略。
 - **顶栏**：页面用 `GlassTopBar`（经 `GlassPageScaffold` / `SharedSettingsScreen` / `DeviceDetailTopBar` / `SharedDevicesScreen`），滚动后是居中的标题岛 + 独立的圆形返回 / 动作按钮；有滚动源的页面传 `listState` / `scrollState` 或 `collapsedState`，不得自绘整宽玻璃条。
 - 页内叠层的进退场、延迟卸载与逐层还焦由 `GlassOverlayHost` 负责（`beginClose` / `finishClose`）：关闭时业务内容当帧移除，空壳与遮罩退场；不透明高面板用 `GlassBottomSheet(opaque = true, anchor)`。带文字的面板（提示条）用 `exitWithContent` 随内容一起退场，不得把显示中的文字抽成空外框。
 - 动态背景：一个窗口一个 `BackdropClock`；运行 = 前台 ∧ 有焦点 ∧ 用户开关 ∧ 非省电 ∧ 未移除动画 ∧ 非常驻页 ∧ 未锁 ∧ 帧率上限 > 0，默认最高 20 fps（低内存 12）；照片、取景、快门、日志、帮助正文、排障正文、隐私进入即停（`BackdropPause(reason)`）；性能不足 20 → 12 → 0，120 s 冷却后试播，降级与恢复写运行日志（`AlphaBackdrop`）；绘制与 `backdropColorAt(..., phase)` 共用相位几何，任意相位每点 < 1.5:1、峰值 > 1.1:1（`PaletteContrastTest`）。
