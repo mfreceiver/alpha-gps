@@ -439,7 +439,9 @@ class AlphaNavDisplayTest {
             input.backCompleted()
             Snapshot.sendApplyNotifications()
         }
-        compose.mainClock.advanceTimeByFrame()
+        // The forward flight is still in the air, so the return is a slide rather than a
+        // handoff: the page it returns to mounts a frame or two later than an instant swap.
+        advanceFramesUntil("the pop mounts the page it returns to") { Route.Home in mounted }
         compose.runOnIdle {
             assertEquals(setOf(Route.Home, Route.Parent), mounted)
             assertEquals(2, backCalls)
@@ -517,9 +519,12 @@ class AlphaNavDisplayTest {
                                         }
                                         if (route == Route.Home && sourceTitle) {
                                             val endpoint = rememberSceneTitleEndpoint(titleKey, "Source")
+                                            // A title endpoint measures itself from a text size in sp,
+                                            // like every page title in the app; unstyled text has none.
                                             BasicText(
                                                 "Source",
                                                 modifier = Modifier.padding(60.dp).sceneTitleEndpoint(endpoint),
+                                                style = AlphaType.Label,
                                                 onTextLayout = endpoint?.onTextLayout,
                                             )
                                         } else if (route == Route.Parent) {
@@ -602,6 +607,20 @@ class AlphaNavDisplayTest {
     private fun advance(milliseconds: Int) {
         compose.mainClock.advanceTimeBy(milliseconds.toLong())
         compose.mainClock.advanceTimeByFrame()
+    }
+
+    /**
+     * Advances test frames, a bounded number of them, until [condition] holds on the main
+     * thread. The clock does not move on its own here, so a page that mounts a frame or two
+     * after its commit is waited for explicitly instead of being assumed mounted.
+     */
+    private fun advanceFramesUntil(message: String, condition: () -> Boolean) {
+        fun met() = compose.runOnIdle { condition() }
+        repeat(Pace.Medium.ms.toInt() / 16) {
+            if (met()) return
+            compose.mainClock.advanceTimeByFrame()
+        }
+        assertTrue(message, met())
     }
 }
 
