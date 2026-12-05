@@ -14,11 +14,6 @@
 
 ## P1
 
-### 91. B1 / F-T02：让连接意图由真正的数据库查询来验证
-- 做什么：新增 `CameraDeviceIntentDaoTest`（androidHostTest，真 SQLite），逐条制造 SQL 反例；迁移测试补「文件库 v8 → 当前 → 关闭 → 重开」。
-- 验收：`--tests "*CameraDeviceIntentDaoTest"`、`"*DeviceInfoMigrationTest"` 全绿；去掉启用占位更新里的幂等条件、把版本等式改成恒真，各使测试变红（Room 编译错误不算检出）。
-- 依据：docs/audit-2026-12-plan.md F-T02；docs/audit-2026-12.md T7 与埋错实验 D1、D2。
-
 ### 92. B1 / F-T03：补齐八个漏网，给单点保护加另一种观察
 - 做什么：在现有套件里加断言：下载前复核名称与拍摄时间（W3、W4）、认证失败的原因（C1）、精度门槛边界（L2）；其余单点各加一个从另一个入口观察用户结果的用例。
 - 验收：`scripts/check.sh` 通过；W3、W4、C1、L2 的埋错各红在预期断言；连同 F-T01、F-T02，八个漏网各有失败记录，13 个单点各有至少两个互相独立的测试能发现。

@@ -70,6 +70,71 @@ class DeviceInfoMigrationTest {
     }
 
     @Test
+    fun versionEightFileKeepsSettingsAndIntentFieldsAcrossMigrateAndReopen() = runBlocking {
+        val file = temporaryFolder.newFile("devices-v8.db")
+        val driver = BundledSQLiteDriver()
+        val schema = checkNotNull(javaClass.getResourceAsStream("/${LogDatabase::class.qualifiedName}/8.json"))
+            .bufferedReader().use { JSONObject(it.readText()).getJSONObject("database") }
+        val entity = schema.getJSONArray("entities").getJSONObject(0)
+        driver.open(file.absolutePath).use { connection ->
+            connection.execSQL(entity.getString("createSql").replace("\${TABLE_NAME}", entity.getString("tableName")))
+            val setup = schema.getJSONArray("setupQueries")
+            for (index in 0 until setup.length()) connection.execSQL(setup.getString(index))
+            connection.execSQL("PRAGMA user_version = ${schema.getInt("version")}")
+            connection.execSQL("INSERT INTO camera_devices VALUES ('AA:BB:CC:DD:EE:11', 1, 1, 'My camera', 1, 1)")
+            connection.execSQL("INSERT INTO camera_devices VALUES ('AA:BB:CC:DD:EE:22', 0, 0, 'Other camera', 0, 0)")
+        }
+
+        val saved = CameraDevice(
+            mac = "AA:BB:CC:DD:EE:11",
+            deviceName = "My camera",
+            deviceNameIsCustom = true,
+            alwaysOnEnabled = true,
+            remoteControlEnabled = true,
+        )
+        val other = CameraDevice(mac = "AA:BB:CC:DD:EE:22", deviceEnabled = false, deviceName = "Other camera")
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        fun open() = Room.databaseBuilder<LogDatabase>(context, file.absolutePath)
+            .setDriver(driver)
+            .build()
+
+        val migrated = open()
+        try {
+            val dao = migrated.cameraDeviceDao()
+            assertEquals(saved, dao.findDevice("aa:bb:cc:dd:ee:11"))
+            assertEquals(other, dao.findDevice("aa:bb:cc:dd:ee:22"))
+            dao.setDeviceEnabled("aa:bb:cc:dd:ee:11", false)
+            assertEquals(1, dao.setDeviceInfo("aa:bb:cc:dd:ee:11", "ILCE-7M4", "1.32", 1_700_000_000_000L))
+        } finally {
+            migrated.close()
+        }
+
+        val reopened = open()
+        try {
+            val dao = reopened.cameraDeviceDao()
+            assertEquals(
+                saved.copy(
+                    deviceEnabled = false,
+                    intentVersion = 1,
+                    model = "ILCE-7M4",
+                    firmware = "1.32",
+                    deviceInfoReadAtMillis = 1_700_000_000_000L,
+                ),
+                dao.findDevice("aa:bb:cc:dd:ee:11"),
+            )
+            assertEquals(other, dao.findDevice("aa:bb:cc:dd:ee:22"))
+        } finally {
+            reopened.close()
+        }
+        driver.open(file.absolutePath).use { connection ->
+            connection.prepare("PRAGMA user_version").use { row ->
+                assertTrue(row.step())
+                assertEquals(10L, row.getLong(0))
+            }
+        }
+    }
+
+    @Test
     fun updatesOnlyChangedIdentificationOnExistingCameras() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val database = Room.inMemoryDatabaseBuilder<LogDatabase>(context)
