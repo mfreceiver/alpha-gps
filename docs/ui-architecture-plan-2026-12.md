@@ -8,7 +8,7 @@
 
 ## 0. 所有者决定与修订（2026-12-05）
 
-> 本节记录方案定稿时所有者的决定，以及主协调人复核后的修订。**与下文正文冲突时以本节为准**；正文保留原样，作为核查记录。落地拆分与验收见 `docs/todo.md` 的 #82（阶段 2）以及并入的 #67、#74、#77、#79；阶段 1a、1b 与 §0.3 的调试包 ABI、虚拟相机均已合入（2026-12-05）。下文 `sharednew/.../ui/` 指 `sharednew/src/commonMain/kotlin/com/sasch/cameragps/sharednew/ui/`，`app/.../ui/` 指 `app/src/main/java/com/saschl/cameragps/ui/`。
+> 本节记录方案定稿时所有者的决定，以及主协调人复核后的修订。**与下文正文冲突时以本节为准**；正文保留原样，作为核查记录。落地状态见 0.4；剩余工作见 `docs/todo.md` 的 #74（阶段 5 的剩余部分）与 #85（真机确认）。下文 `sharednew/.../ui/` 指 `sharednew/src/commonMain/kotlin/com/sasch/cameragps/sharednew/ui/`，`app/.../ui/` 指 `app/src/main/java/com/saschl/cameragps/ui/`。
 
 ### 0.1 已通过的决定（可直接执行）
 
@@ -47,7 +47,26 @@
 
 1. **调试包增加 x86_64 ABI**（已合入）。`app` 与 `heif` 的调试变体在 `arm64-v8a` 之外再构建 / 打包 `x86_64`，模拟器不再经过 ARM64 转译；release 仍只有 `arm64-v8a`，发版脚本的断言不变。
 2. **调试包内的虚拟相机面板，阶段 A 只做蓝牙层**（已合入，用法见 `docs/debug-virtual-camera.md`）。从 `AndroidBleTransport` 抽出传输接口，调试源集提供虚拟相机实现，经仅调试包生效的覆盖接缝注入；真实的 orchestrator、会话、状态与界面全部照常运行。面板可以增删虚拟相机，并切换连接 / 配对 / 握手 / 位置就绪 / 电量 / 应答延时 / 失败注入，用来在模拟器上把「清单 ↔ 设备页 ↔ 工具连接卡」的每条边走到各种状态。release 构建不含任何调试代码与资源。
-3. **阶段 B（Wi-Fi 与照片）暂不做**。假相机端点用于照片飞行、遥控与实时取景，接缝不如蓝牙层干净（`CameraHttpTransport` 是内部类），等阶段 2 开始前再设计。
+3. **阶段 B（Wi-Fi 与照片）只做了浏览用的最小切片**。阶段 2 开始前补了一个调试源集里的虚拟照片库：经 `createAndroidWifiRemoteController` 的 `virtualPhotos` 参数注入，照片的日期列表、网格与预览可以在模拟器上打开，用来验收照片飞行。真实 Wi-Fi 握手、遥控拍摄与实时取景的模拟仍不做。
+
+### 0.4 落地状态（2026-12-05）
+
+| 阶段 | 状态 | 说明 |
+|---|---|---|
+| 1a | 已合入 | 带主题的排障深链两腿瞬时；遥控外壳在打开路由的同一回调内采集；设备页返回的标题飞行与前进采集解耦；`AlphaScene` 日志。 |
+| 1b | 已合入 | `TransitionSpec.kt`、三张导航边表、`CaptureResult`、`SceneFallbackEvent` 与 `sceneFallbackMotion`、`StateTransitionBox`、两阶段回退；场景飞行不再读背景帧率档位；等待期间目的页保持隐藏。 |
+| 2 | 已合入 | 照片飞行并入窗口根的场景宿主（`SceneKind.Photo`、`capturePhoto`、`scenePhotoEndpoint`、`PhotoFlightGeometry.kt`），旧的独立照片飞行状态机已删除。 |
+| 3 | 已合入 | 脚手架页不再自带 `GlassBackground`，窗口根是唯一的背景、场景宿主与根叠层宿主；只有模态叠层打断场景飞行，非模态提示画在飞行之上；`BackdropPauseReason` 枚举；顶栏端点与 Snackbar 改为显式参数；`ui/dialog/` 已删除。 |
+| 4 | 已合入 | `scripts/verify_ui.sh`、两个守卫的显式白名单与页面级拦截（含 `app/src/debug`）、`MotionPolicy` 携带时长倍率、`LocalAlphaHaptics`、动效原语文件整理。 |
+| 5 | 部分合入 | 语义颜色与间距令牌已合入；跨页反馈逐组对齐留在 `docs/todo.md` #74。 |
+| 调试基建 | 已合入 | 调试包的 x86_64 ABI、虚拟相机（蓝牙层）、虚拟照片库（仅浏览），见 0.3 与 `docs/debug-virtual-camera.md`。 |
+
+实现中补充的两条语义（规格见 `docs/design/motion/README.md` §6 与 §10「宿主语义」）：
+
+- **起飞后才放弃的交接不再让目的页闪一下**。0.2 第 2 条的「目的页不可见」只约束等待阶段；飞行已经在屏幕上时（目标中途消失满等待窗口、照片宽高比不同，或目的页自己发现目标不可用），目的页保持原样，只有共享元素当帧落位，日志带 `afterTakeoff=true`。
+- **照片飞行的两条补充**：打开途中关闭时从当前矩形反向飞回；目标在飞行中重排时从当前矩形续飞，不取消。
+
+模拟器（API 35 x86_64，软件渲染）上已逐帧确认：背景档位为 0 时标题飞行照常起飞；设置子页、帮助 ↔ 关于、设备页返回的标题飞行；长名字与被顶栏盖住的行落到声明的回退；照片网格 ↔ 预览的飞行与比例保持。**帧耗时、Haze 模糊取样和各项手感仍未经 arm64 真机确认**，汇总在 `docs/todo.md` #85。
 
 ---
 

@@ -10,14 +10,9 @@
 
 最后整理：2026-12-05
 
-> 前端与动效的架构背景、逐条核查和完整转场规格表见 `docs/ui-architecture-plan-2026-12.md`（§0 为所有者决定与修订，与正文冲突时以 §0 为准）。阶段 1a、1b、2 与 §0.3 的调试包 ABI、虚拟相机（含照片浏览用的虚拟照片库）已合入；#67、#79、#74 分别由阶段 3、4、5 完结。下文 `app/.../ui/` 指 `app/src/main/java/com/saschl/cameragps/ui/`，`sharednew/.../ui/` 指 `sharednew/src/commonMain/kotlin/com/sasch/cameragps/sharednew/ui/`。
+> 前端与动效的架构背景、逐条核查和完整转场规格表见 `docs/ui-architecture-plan-2026-12.md`（§0 为所有者决定与修订，与正文冲突时以 §0 为准）。阶段 1a、1b、2、3、4 与调试基建（调试包 x86_64、虚拟相机与虚拟照片库）已合入，落地状态见方案 §0.4；剩余 #74（阶段 5 的跨页反馈部分）与 #85（真机确认）。下文 `app/.../ui/` 指 `app/src/main/java/com/saschl/cameragps/ui/`，`sharednew/.../ui/` 指 `sharednew/src/commonMain/kotlin/com/sasch/cameragps/sharednew/ui/`。
 
 ## P2
-
-### 67. 单次背景宿主、顶栏端点显式化与叠层收敛（架构方案阶段 3）
-- 做什么：先按「用户反馈优先于装饰动效、同一动作同一顺序」定嵌套非模态提示与标题飞行的优先级、离场页残留提示的归属，再实施：`GlassPageScaffold` 不再自带 `GlassBackground`，窗口根成为唯一 G0、唯一 `SceneTransitionHost` 与唯一根 `GlassOverlayHost`；嵌套背景移除后场景门控改为只有模态叠层打断（已定规则，见方案 §0.2 第 4 条）；`BackdropPause` 改用 `BackdropPauseReason` 枚举；`GlassPageScaffold` 增加 `titleEndpoint` 与 `snackbar` 参数，删除 `LocalTopBarTitleOnTextLayout` 的隐式通道；`LocalDialogOverlayKey` 迁入 `GlassOverlayHost.kt` 后删除 `ui/dialog/DialogHost.kt`、`DialogQueue.kt` 及两个单测。
-- 验收：根/嵌套/转场/无宿主四种树一次 G0、源 0/1、照片零页体源；模态抢占与逐层还焦、旧页输入退休全过；非模态提示不被飞行字形遮挡；arm64 真机验 Haze 采样；本阶段单独提交。
-- 依据：GlassBackground、GlassPageScaffold、glassNavEntry、GlassOverlayHost、GlassBackdropComposeTest、SceneTransitionComposeTest；`docs/ui-review-2026-12-m4.md` S19；`docs/ui-architecture-plan-2026-12.md` §0.2 第 4 条、§7 阶段 3。
 
 ### 70. 验证连接阶段的可退出性、重试和失败卡操作
 - 做什么：复现 Closing 清理挂起、卡外触摸、权限弹窗 STOP 及失败/不支持切换；记录真实状态。连接中 Back 与取消同义已列为已定约束，只做回归验证。
@@ -34,15 +29,15 @@
 - 验收：等待 deadline、late bond、离页/新关联、handoff 成功/失败/部分落盘各一次；任一失败只显示一个可操作结果，重试不重复启用、写库或观察 presence。
 - 依据：PairingAttempt、PairingManager、CameraDeviceManager、AssociatedPairingHandoffTest、PairingAttemptTest；报告 §5.2-20、§5.10-8/9。
 
-### 79. 独立增强样式和动效守卫，并入动效原语卫生与触感管线（架构方案阶段 4）
-- 做什么：原范围不变——检查页面 M3 控件、分隔线和角色别名；对绕开策略的动画作有负例的限定检查，保留组件内部原语和非 UI 业务 timer。另加：新增 `scripts/verify_ui.sh` 顺序跑两个守卫及其自测，并写进 AGENTS.md 的验证命令；动效守卫豁免改为显式文件白名单，页面目录拦截 `Animatable(`、挂起 `animate(` 与无显式 spec 的 `AnimatedVisibility` / `Crossfade` 等；时长倍率由 `MotionPolicy` 携带，`SceneTransition.kt:345` 与 `components/motion/BackdropMotion.kt:20` 不再各自读取；新增 `LocalAlphaHaptics` + `HapticCue`，删除 8 个文件的 `hapticsEnabled` 透传，4 处 `LocalHapticFeedback.current` 改走统一入口；删除 `motionPress` 无调用方的重载（以编译结果为准）；`HostedPageMotion.kt` 并入 `AlphaPageMotion.kt`；`theme/BackdropMotion.kt` 改名 `BackdropGeometryTokens.kt`；`WifiPhotoViewer.kt:935` 的页面内 `animate` 抽成 `components/motion/` 的程序缩放助手。
-- 验收：原验收不变——两个 guard 自测有正反 fixture，能抓真实 TextButton/无策略动画；透明 Scaffold、Role.Button、注释和受控原语不误报，两基线保持空。外加：`verify_ui.sh` 全绿；`MotionDurationScale` 只在 `ProvideAlphaMotion` 读 1 次；`hapticsEnabled` 透传为 0；AGENTS.md 与 cheatsheet 同步。
-- 依据：scripts/ui_style_guard.sh、scripts/ui_motion_guard.sh、各自 _test.sh、cheatsheet §6；报告 S4b；`docs/ui-architecture-plan-2026-12.md` §3.5、§3.6、§7 阶段 4。
+### 85. arm64 真机确认场景飞行、单次背景宿主与照片飞行
+- 做什么：架构方案各阶段只在模拟器（软件渲染）上验证了链路，三类只能在真机确认：① 跨页标题飞行（设置总览 ↔ 子页、帮助 ↔ 关于、设备页 → 清单）与外壳接管（设备页 → 照片传输 / 遥控拍摄）的帧耗时与观感；② 单次背景宿主之后，各脚手架页（设置、帮助、关于、日志、设备页）的卡片与顶栏岛的 Haze 取样是否正确（窗口根是唯一取样源），飞行中的非模态提示是否画在代理之上；③ 照片网格 ↔ 预览飞行的手感（前进 280 ms、返回 200 ms）与缩略图 → 清晰预览的叠图。
+- 验收：每项一段录屏加一句结论；`AlphaScene` 日志里没有预期之外的 `phase=fallback` / `phase=cancel`；发现的问题按项写入本文件；确认后删去 `docs/design/motion/README.md` §9 的对应条目。
+- 依据：`docs/design/motion/README.md` §9、§10、§11；`docs/ui-architecture-plan-2026-12.md` §0.2 第 4 条、§0.4；GlassBackground、SceneTransition、WifiPhotoViewer。
 
 ## P3
 
 ### 65. 核实新增振动/声音的场景与反馈强度
-- 做什么：在快门、失败/完成、危险确认与开关中分项试听/试触；只涵盖 S2 中未解决的扩展，网格门控已修。统一触感入口随 #79 落地后再核实。
+- 做什么：在快门、失败/完成、危险确认与开关中分项试听/试触；只涵盖 S2 中未解决的扩展，网格门控已修。统一触感入口 `LocalAlphaHaptics` 已合入，按它的 `RemoteAction` / `Tick` 逐项核实。
 - 验收：同一真机、开关两态、连续点击、后台下载各验证一次；关时零触感，完成不重复通知。
 - 依据：ui-v5 §7；WifiPhotoBrowser、BleShutterScreen、WifiRemoteParametersSheet、CapsuleDialog；报告 §5.3-8、§5.9.1-10、§5.9.2-7、S2b。
 
@@ -67,6 +62,6 @@
 - 依据：BackdropClock、BackdropPerfPolicy、DeviceHeroContent、WifiRemoteParametersSheet、WifiPhotoViewer、motion §7.4；报告 §5.2-7/14、§5.9.2-13、§6.1-16。
 
 ### 77. 验证 2× 字号下的标题回退与关于页分组
-- 做什么：标题保持两行（Q4 已定：两行 / 省略在采集阶段返回溢出并走声明的回退，随 #81 落地）；两种语言、标准 / 2× 字号及窄窗实测回退是否如声明、返回目标是否正确；核对关于页隐私入口的可发现性，分组是否调整仍按数据定。
+- 做什么：标题保持两行（Q4 已定：两行 / 省略在采集阶段返回溢出并走声明的回退，已随阶段 1b 落地）；两种语言、标准 / 2× 字号及窄窗实测回退是否如声明、返回目标是否正确；核对关于页隐私入口的可发现性，分组是否调整仍按数据定。
 - 验收：真实溢出时落到声明的回退且无硬切，返回目标正确，隐私与许可各能独立打开；按数据决定是否改关于页布局。
 - 依据：GlassTopBar、SharedDeviceList、SettingsScreen、AboutScreen、motion §10/§11；报告 §5.3-7、§5.7-2；`docs/ui-architecture-plan-2026-12.md` §6 Q4。
