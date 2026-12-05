@@ -4,6 +4,8 @@ import android.bluetooth.BluetoothManager
 import android.content.Context
 import androidx.compose.runtime.Composable
 import com.saschl.cameragps.service.transport.CameraBleTransport
+import com.sasch.cameragps.sharednew.bluetooth.session.CameraSessionOrchestrator
+import kotlinx.coroutines.CoroutineScope
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -32,7 +34,15 @@ class DebugHooksTest {
             real: () -> CameraBleTransport,
         ): CameraBleTransport = real()
 
-        override fun associations(): Map<String, Int> = emptyMap()
+        override fun initialize(context: Context, scope: CoroutineScope) = Unit
+
+        override fun bindSession(orchestrator: CameraSessionOrchestrator) = Unit
+
+        override fun virtualAssociations(): List<VirtualAssociation> = emptyList()
+
+        override fun isVirtual(mac: String): Boolean = false
+
+        override fun disassociateVirtual(mac: String): Boolean = false
 
         override fun isBonded(mac: String): Boolean = false
 
