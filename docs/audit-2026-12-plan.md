@@ -1417,6 +1417,14 @@ find app/build sharednew/build heif/build -type f \( -name 'TEST-*.xml' -o -name
 - **设备与样本**：不需要。
 - **放行**：统一入口连跑两次均为真实执行；末行 `check: PASS`；三份文档非空；覆盖率报告非空。
 
+**签收记录（2026-12-05，在提交 d320f8b4 上验收）**
+
+- 做了什么：F-E03 + F-T06 → 160d01cf（三份根文档），所有者补充确认 → 0f039c94，F-E01 → 52b866c3，F-E02 → 64889f63，F-T07 → e1ad3e84。
+- 专项命令：`bash scripts/check_test.sh && scripts/check.sh && scripts/check.sh` → 退出码 0；两次 `check: PASS`；两次 `sharednew:testAndroidHostTest：1582 个测试（本次执行）`、`app:testDebugUnitTest：259 个测试（本次执行）`；入口自测三次 `check_test: 45 passed, 0 failed`。日志留在本机 `/tmp/opencode/b0-gate.log`（不入库）。
+- 数字对照：日常测试 1,841（1,582 + 259）不变；三份根文档 `test -s` 通过；覆盖率报告 `build/reports/kover/report.xml` 非空，行 72.34% / 分支 61.73% / 类 79.76% / 方法 71.80%（只记录，不设门槛，D-009）；六个发版自测（110 场景 / 949 断言）已进入统一入口。
+- 反向验收：F-E01 的五条变异（入口自测内置：失败不退出、`--rerun` 挪到末尾、去掉「测试确实执行」核对、去掉自测对账、跳过 UI 守卫）各自只触发对应的场景组；F-T07 不设门槛属所有者决定；F-E02 的纸面反向验收与 F-E03 的纸面检查交给独立复审。
+- 独立复审：已派发（按提交差异复审 0dd12659..d320f8b4），结果返回后补记在下面。
+
 ### B1 堵最要紧的洞
 
 - **进入条件**：B0 入口可用。
