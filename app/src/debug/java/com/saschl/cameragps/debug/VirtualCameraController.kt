@@ -97,11 +97,12 @@ internal class VirtualCameraController(
 
     fun find(mac: String): VirtualCamera? = records.value[mac.uppercase()]
 
-    fun add(name: String): VirtualCamera = synchronized(lock) {
-        require(name.isNotBlank()) { "Camera name is required" }
+    fun add(name: String, defaultName: ((Int) -> String)? = null): VirtualCamera = synchronized(lock) {
+        val resolvedName = name.trim().ifEmpty { defaultName?.invoke(nextId - FIRST_ID + 1).orEmpty() }
+        require(resolvedName.isNotBlank()) { "Camera name is required" }
         check(nextId <= LAST_ID) { "Virtual camera IDs exhausted" }
         val id = nextId
-        val camera = VirtualCamera(id, address(id), name.trim())
+        val camera = VirtualCamera(id, address(id), resolvedName)
         val updated = records.value + (camera.mac to camera)
         persist(updated, id + 1)
         nextId++

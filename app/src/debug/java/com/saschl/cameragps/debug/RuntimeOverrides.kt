@@ -35,5 +35,7 @@ internal class RuntimeOverrides : DebugOverrides {
 
     override fun disassociateVirtual(mac: String): Boolean = cameras?.remove(mac) == true
 
-    override val settingsGroup: (@Composable () -> Unit)? = null
+    override val settingsGroup: @Composable () -> Unit = {
+        cameras?.let { VirtualCameraPanel(it) }
+    }
 }

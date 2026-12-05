@@ -54,7 +54,7 @@ class VirtualCameraReceiver : BroadcastReceiver() {
         } ?: error("Specify an existing virtual camera with mac or id")
 
         // Start the normal event collector before exercising its transport.
-        val orchestrator = services.orchestrator
+        services.orchestrator
         when (command) {
             "state" -> Unit
             "connect" -> controller.connect(target.mac)
@@ -67,19 +67,7 @@ class VirtualCameraReceiver : BroadcastReceiver() {
                 intent.getStringExtra("failure")?.let(::failureMode),
             )
             "remove" -> {
-                services.closeWifiIfStarted(target.mac)
-                services.connectionRequests.retireAssociation(target.mac, target.id)
-                controller.remove(target.mac)
-                orchestrator.onManualDisconnect(target.mac)
-                orchestrator.clearDevice(target.mac)
-                DeviceRemovalCoordinator(services.deviceDao) { address ->
-                    runCatching {
-                        context.startService(Intent(context, LocationSenderService::class.java).apply {
-                            action = SonyBluetoothConstants.ACTION_REQUEST_SHUTDOWN
-                            putExtra("address", address)
-                        })
-                    }.onFailure { Timber.w(it, "Unable to request location service shutdown") }
-                }.remove(CameraDevice(target.mac))
+                removeVirtualCamera(context, services, controller, target)
                 return list(controller)
             }
             else -> error("Unknown cmd: $command")
@@ -122,4 +110,26 @@ class VirtualCameraReceiver : BroadcastReceiver() {
     private companion object {
         const val ACTION = "cn.vectory.alphagps.debug.VIRTUAL_CAMERA"
     }
+}
+
+internal suspend fun removeVirtualCamera(
+    context: Context,
+    services: AppServices,
+    controller: VirtualCameraController,
+    target: VirtualCamera,
+) {
+    val orchestrator = services.orchestrator
+    services.closeWifiIfStarted(target.mac)
+    services.connectionRequests.retireAssociation(target.mac, target.id)
+    controller.remove(target.mac)
+    orchestrator.onManualDisconnect(target.mac)
+    orchestrator.clearDevice(target.mac)
+    DeviceRemovalCoordinator(services.deviceDao) { address ->
+        runCatching {
+            context.startService(Intent(context, LocationSenderService::class.java).apply {
+                action = SonyBluetoothConstants.ACTION_REQUEST_SHUTDOWN
+                putExtra("address", address)
+            })
+        }.onFailure { Timber.w(it, "Unable to request location service shutdown") }
+    }.remove(CameraDevice(target.mac))
 }
