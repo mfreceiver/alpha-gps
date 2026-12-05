@@ -22,6 +22,7 @@ class WifiRemoteLifecycleTest : WifiLoggingTest() {
     @Test
     fun homeWithoutDownloadClosesOnlyWifiOwnerAndNeverEitherCamerasGps() = runTest {
         val (controller, registry, connection) = backgroundFixture()
+        assertBrowserIsOpen(registry)
         controller.onAppVisibilityChanged(false)
         runCurrent()
         assertNull(controller.owner.value)
@@ -36,6 +37,7 @@ class WifiRemoteLifecycleTest : WifiLoggingTest() {
     @Test
     fun homeDuringBatchRetainsWholeBatchThenClosesAfterFinalSave() = runTest {
         val (controller, registry, connection) = backgroundFixture()
+        assertBrowserIsOpen(registry)
         val visit = WifiRemoteVisit("camera", WifiSessionPurpose.Browse)
         assertTrue(controller.reuseVisit(visit))
         controller.downloadPhotos("camera", listOf(WifiPhotoDownload(42), WifiPhotoDownload(43)))
@@ -60,6 +62,7 @@ class WifiRemoteLifecycleTest : WifiLoggingTest() {
     fun clearingBrowserViewModelCannotCancelBackgroundDownloadButForegroundDisposalStillCloses() = runTest {
         for (background in listOf(true, false)) {
             val (controller, registry, connection) = backgroundFixture()
+            assertBrowserIsOpen(registry)
             val store = ViewModelStore()
             val model = WifiRemoteViewModel("camera", controller)
             assertTrue(controller.reuseVisit(model.visit))
@@ -83,7 +86,8 @@ class WifiRemoteLifecycleTest : WifiLoggingTest() {
 
     @Test
     fun singleDownloadAlreadyAcceptedButNotYetScheduledAlsoSurvivesHome() = runTest {
-        val (controller, _, connection) = backgroundFixture()
+        val (controller, registry, connection) = backgroundFixture()
+        assertBrowserIsOpen(registry)
         controller.downloadPhoto("camera", 42)
         controller.onAppVisibilityChanged(false)
         runCurrent()
@@ -96,7 +100,8 @@ class WifiRemoteLifecycleTest : WifiLoggingTest() {
 
     @Test
     fun returningForegroundDuringDownloadCancelsPendingCloseAndItsDeadline() = runTest {
-        val (controller, _, connection) = backgroundFixture(timeoutMs = 1_000)
+        val (controller, registry, connection) = backgroundFixture(timeoutMs = 1_000)
+        assertBrowserIsOpen(registry)
         controller.downloadPhoto("camera", 42)
         runCurrent()
         controller.onAppVisibilityChanged(false)
@@ -117,6 +122,7 @@ class WifiRemoteLifecycleTest : WifiLoggingTest() {
     fun downloadFailureAndUserCancellationBothEndBackgroundException() = runTest {
         for (cancel in listOf(false, true)) {
             val (controller, registry, connection) = backgroundFixture()
+            assertBrowserIsOpen(registry)
             controller.downloadPhoto("camera", 42)
             runCurrent()
             controller.onAppVisibilityChanged(false)
@@ -132,6 +138,7 @@ class WifiRemoteLifecycleTest : WifiLoggingTest() {
     @Test
     fun taskRemovalOrRootBackCancelsDownloadImmediatelyWithoutChangingBleGps() = runTest {
         val (controller, registry, connection) = backgroundFixture()
+        assertBrowserIsOpen(registry)
         controller.downloadPhotos("camera", listOf(WifiPhotoDownload(42), WifiPhotoDownload(43)))
         runCurrent()
         connection.downloadResults!!.send(WifiImageTransferState(WifiImageTransferStatus.Saved))
@@ -149,9 +156,10 @@ class WifiRemoteLifecycleTest : WifiLoggingTest() {
 
     @Test
     fun thumbnailLoadingIsNotAUserDownloadException() = runTest {
-        val (controller, _, connection) = backgroundFixture(Connection().apply {
+        val (controller, registry, connection) = backgroundFixture(Connection().apply {
             thumbnailHook = { awaitCancellation() }
         })
+        assertBrowserIsOpen(registry)
         val rev = controller.sessions.value["CAMERA"]!!.wifiRemote.photoBrowser.pageRevision
         controller.requestThumbnails("camera", rev, listOf("file:42"), emptyList())
         runCurrent()
@@ -164,7 +172,8 @@ class WifiRemoteLifecycleTest : WifiLoggingTest() {
 
     @Test
     fun previewLoadingIsNotAUserDownloadException() = runTest {
-        val (controller, _, connection) = backgroundFixture(Connection())
+        val (controller, registry, connection) = backgroundFixture(Connection())
+        assertBrowserIsOpen(registry)
         connection.screenPreviewGate = CompletableDeferred()
         controller.showPhotoPreview("camera", 42)
         runCurrent()
@@ -178,6 +187,7 @@ class WifiRemoteLifecycleTest : WifiLoggingTest() {
     @Test
     fun backgroundDeadlineIsBoundedAndRepeatedStopOrDisposeCannotExtendIt() = runTest {
         val (controller, registry, connection) = backgroundFixture(timeoutMs = 1_000)
+        assertBrowserIsOpen(registry)
         val visit = WifiRemoteVisit("camera", WifiSessionPurpose.Browse)
         assertTrue(controller.reuseVisit(visit))
         controller.downloadPhoto("camera", 42)
@@ -197,7 +207,8 @@ class WifiRemoteLifecycleTest : WifiLoggingTest() {
 
     @Test
     fun retiredBackgroundTimerCannotKillNewSameCameraSession() = runTest {
-        val (controller, _, connection) = backgroundFixture(timeoutMs = 1_000)
+        val (controller, registry, connection) = backgroundFixture(timeoutMs = 1_000)
+        assertBrowserIsOpen(registry)
         controller.downloadPhoto("camera", 42)
         runCurrent()
         controller.onAppVisibilityChanged(false)
@@ -222,6 +233,7 @@ class WifiRemoteLifecycleTest : WifiLoggingTest() {
     @Test
     fun backgroundRejectsLateConnectAndDoesNotCloseADifferentDevicesSession() = runTest {
         val (controller, registry, _) = backgroundFixture()
+        assertBrowserIsOpen(registry)
         controller.onRemoteScreenDisposed(WifiRemoteVisit("other", WifiSessionPurpose.Browse))
         assertEquals("CAMERA", controller.owner.value)
         controller.onAppVisibilityChanged(false)
@@ -267,4 +279,12 @@ class WifiRemoteLifecycleTest : WifiLoggingTest() {
         assertNull(controller.owner.value)
         assertEquals(1, releases)
     }
+}
+
+/**
+ * Precondition of every background test: the first day's photo list is open before the test does
+ * anything. It used to live inside the rig's assembly; the rig now only assembles.
+ */
+private fun assertBrowserIsOpen(registry: CameraSessionRegistry) {
+    assertTrue(registry.get("camera")!!.wifiRemote.photoBrowser.open)
 }

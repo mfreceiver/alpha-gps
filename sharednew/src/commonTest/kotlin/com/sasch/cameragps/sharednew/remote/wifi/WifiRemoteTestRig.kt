@@ -16,7 +16,6 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.withContext
-import kotlin.test.assertTrue
 
 /*
  * The rig shared by the WifiRemote controller tests: the camera connection with every failure
@@ -184,7 +183,8 @@ internal fun TestScope.backgroundFixture(
     controller.connect("camera", "127.0.0.1")
     runCurrent()
     openFirstDay(controller)
-    assertTrue(registry.get("camera")!!.wifiRemote.photoBrowser.open)
+    // No assertion here: the rig only assembles. Every caller checks the precondition itself
+    // (the first day is open) right after this call, before it does anything else.
     return BackgroundFixture(controller, registry, connection)
 }
 

@@ -428,6 +428,7 @@ class WifiRemoteControllerTest : WifiLoggingTest() {
     fun entryRefusalsPreserveTheOwnerAndAllowAnExplicitRetryForBothPurposes() = runTest {
         for (purpose in WifiSessionPurpose.entries) {
             val (controller, registry, connection) = backgroundFixture()
+            assertBrowserIsOpen(registry)
             val same = WifiRemoteVisit("camera", purpose)
             val other = WifiRemoteVisit("other", purpose)
             assertEquals(WifiEntryResult.OtherCamera, controller.switchPurpose(other, "127.0.0.1"))
@@ -851,4 +852,12 @@ class WifiRemoteControllerTest : WifiLoggingTest() {
         assertTrue(released)
         assertNull(controller.owner.value)
     }
+}
+
+/**
+ * Precondition of every background test: the first day's photo list is open before the test does
+ * anything. It used to live inside the rig's assembly; the rig now only assembles.
+ */
+private fun assertBrowserIsOpen(registry: CameraSessionRegistry) {
+    assertTrue(registry.get("camera")!!.wifiRemote.photoBrowser.open)
 }
