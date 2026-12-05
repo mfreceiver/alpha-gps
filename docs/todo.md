@@ -14,11 +14,6 @@
 
 ## P1
 
-### 87. B0 / F-E02：把四类工作规则写进 AGENTS.md
-- 做什么：在 AGENTS.md 增加任务前声明、修 bug、熔断、检查与决定四条可执行条文；每批结束由独立会话按提交差异复审。
-- 验收：`rg -n '任务前声明|修 bug|熔断|检查与决定' AGENTS.md` 四条均可定位。
-- 依据：docs/audit-2026-12-plan.md F-E02；docs/audit-2026-12.md M1、M2。
-
 ### 89. B0 / F-T07：正式应用 Kover 并保存第一份覆盖率基线
 - 做什么：版本目录、根与两个子模块应用 Kover，根聚合 app 与 sharednew 的报告并排除生成的资源类；默认不设门槛。
 - 验收：`./gradlew --no-daemon koverXmlReport koverHtmlReport :sharednew:testAndroidHostTest --rerun :app:testDebugUnitTest --rerun` 后报告非空且含 LocationPacketBuilder 与 LocationSenderService；基线数字记入 docs/audit-2026-12-plan.md 第 10 节。
