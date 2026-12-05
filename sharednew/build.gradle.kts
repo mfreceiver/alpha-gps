@@ -338,6 +338,7 @@ kotlin {
         }
 
         getByName("androidDeviceTest") {
+            kotlin.srcDir(generateHeifTestFixtures)
             dependencies {
                 implementation(libs.androidx.runner)
                 implementation(libs.androidx.core)
