@@ -19,12 +19,12 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CompletableJob
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -59,7 +59,8 @@ private const val STARTED_LOG = "Starting LocationSenderService for presence of 
  * reported again after one was granted, is a new one for another association, so that what follows
  * cannot be mistaken for the request that was refused.
  *
- * The app's graphs ([AppServices]) a test builds for its own are cancelled when it ends.
+ * The app's graphs ([AppServices]) a test builds for its own are registered with the rig, which
+ * cancels them, and the app's own graph, when the test ends.
  *
  * The API 36 entry (`onDevicePresenceEvent`) is not reached by this runner; it needs a device.
  */
@@ -74,9 +75,6 @@ class CameraDeviceCompanionServiceTest {
 
     /** What the service's requests wait for in place of the app's preferences. */
     private var preferencesLoaded: CompletableJob = Job()
-
-    /** The app's graphs built by a test, to be cancelled when it ends. */
-    private val graphs = ArrayList<AppServices>()
 
     private val cameraA = "aa:bb:cc:dd:ee:01"
     private val cameraB = "aa:bb:cc:dd:ee:02"
@@ -97,7 +95,6 @@ class CameraDeviceCompanionServiceTest {
     @After
     fun tearDown() {
         rig.close()
-        graphs.forEach { it.scope.cancel() }
     }
 
     @Test
@@ -271,11 +268,9 @@ class CameraDeviceCompanionServiceTest {
             "the user's decision was not written down",
             runBlocking { previousProcess.connectionRequests.commitUserIntent(decision, enabled = enabled) },
         )
-        rig.settle()
 
-        // The first process ends: nothing of it may answer afterwards.
-        previousProcess.scope.cancel()
-        rig.endProcess()
+        // The first process ends: its graph stops, nothing of it may answer afterwards.
+        rig.endProcess(previousProcess)
         val closedAnswer = runCatching { runBlocking { firstProcessDatabase.cameraDeviceDao().findDevice(address) } }
         assertTrue(
             "the first process's database still answers once the process has ended",
@@ -288,10 +283,14 @@ class CameraDeviceCompanionServiceTest {
         val request = checkNotNull(service.presenceRequest(id)) { "the callback raised no request" }
 
         val nextProcess = rig.app.services
-        graphs += nextProcess
         assertNotSame("the callback reused the first process's graph", previousProcess, nextProcess)
         val reopenedDatabase = checkNotNull(rig.database()) { "the next process did not open the database" }
         assertNotSame("the next process reused the first process's database instance", firstProcessDatabase, reopenedDatabase)
+        assertSame(
+            "the next process's graph does not read through the database that process opened",
+            nextProcess.deviceDao,
+            reopenedDatabase.cameraDeviceDao(),
+        )
         val storedAfterReopen = runBlocking { reopenedDatabase.cameraDeviceDao().findDevice(address)?.deviceEnabled }
         assertEquals("the reopened file does not hold what the first process wrote", enabled, storedAfterReopen)
         assertEquals(
@@ -314,8 +313,8 @@ class CameraDeviceCompanionServiceTest {
     /** The start handed to the system since the last one taken, without waiting for one. */
     private fun started(): Intent? = rig.startedRequest()
 
-    /** A new app graph over this test's app, cancelled when the test ends. */
-    private fun graph(): AppServices = AppServices(rig.app).also(graphs::add)
+    /** A new app graph over this test's app, stopped when the test ends. */
+    private fun graph(): AppServices = rig.ownGraph(AppServices(rig.app))
 
     /**
      * Registers the camera the way the system reports it to the app: associated under [id] with a

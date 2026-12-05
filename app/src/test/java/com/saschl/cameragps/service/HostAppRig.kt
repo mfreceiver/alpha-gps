@@ -14,10 +14,13 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.getSystemService
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import androidx.test.core.app.ApplicationProvider
+import com.saschl.cameragps.AppServices
 import com.saschl.cameragps.CameraGpsApplication
 import com.sasch.cameragps.sharednew.database.LogDatabase
 import com.sasch.cameragps.sharednew.database.getDatabaseBuilder
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
 import org.robolectric.Robolectric
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
@@ -27,6 +30,8 @@ import org.robolectric.annotation.Implements
 import org.robolectric.shadows.ShadowService
 import timber.log.Timber
 import java.time.Duration
+import java.util.Collections
+import java.util.IdentityHashMap
 
 /**
  * The real app on Robolectric for tests that drive one of its services: [CameraGpsApplication]
@@ -36,11 +41,17 @@ import java.time.Duration
  * - Robolectric's main thread runs only what it is told to run, and its clock stands still until
  *   it is moved. [await] and [settle] do both and give the other threads their turn in between.
  * - The app keeps one database for the whole process. A rig created with `withDatabase` hands that
- *   accessor an instance of its own, on the same bundled driver the app ships with, for the
- *   duration of the test and puts back what was there before.
+ *   accessor an instance of its own, on the same bundled driver the app ships with.
  *
- * What the app writes into the run log through Timber is collected in [logs]. Services started
- * through [startService] are destroyed by [close], as the system would do after the test.
+ * What the rig hands out, it takes back in [close], whether the test ended normally or with a
+ * failure: the services started through [startService] are destroyed, the app's graphs — the ones
+ * a test registered with [ownGraph] and the app's own, once it has one — are cancelled and waited
+ * for, every database instance the app was handed meanwhile is closed, and what the accessor held
+ * before the rig came is put back. [endProcess] is the end of a process in between: the database
+ * the app has is closed and forgotten, and whatever runs next (see [database]) opens the file
+ * again; that next instance is closed by [close] as well.
+ *
+ * What the app writes into the run log through Timber is collected in [logs].
  */
 internal class HostAppRig(private val withDatabase: Boolean = false) {
     val app: CameraGpsApplication = ApplicationProvider.getApplicationContext()
@@ -54,17 +65,27 @@ internal class HostAppRig(private val withDatabase: Boolean = false) {
     }
     private val databaseField = LogDatabase::class.java.getDeclaredField("instance").apply { isAccessible = true }
     private val previousDatabase: LogDatabase? = if (withDatabase) databaseField.get(null) as LogDatabase? else null
-    private var installedDatabase: LogDatabase? = null
+
+    /** Every database instance the app was handed while this rig lives, told apart by identity. */
+    private val trackedDatabases = Collections.newSetFromMap(IdentityHashMap<LogDatabase, Boolean>())
+
+    /** The instances among those that [close] or [endProcess] has closed already. */
+    private val closedDatabases = Collections.newSetFromMap(IdentityHashMap<LogDatabase, Boolean>())
+
+    /** The app's graphs a test built for its own, to be cancelled and waited for by [close]. */
+    private val ownedGraphs = ArrayList<AppServices>()
+
     private val started = ArrayList<ServiceController<*>>()
 
     init {
         Timber.plant(tree)
         if (withDatabase) {
-            installedDatabase = getDatabaseBuilder(app)
+            val initial = getDatabaseBuilder(app)
                 .setDriver(BundledSQLiteDriver())
                 .setQueryCoroutineContext(Dispatchers.IO)
                 .build()
-            databaseField.set(null, installedDatabase)
+            trackedDatabases += initial
+            databaseField.set(null, initial)
         }
         // The service keeps this flag for other components; another test's service may have left it set.
         LocationSenderService.isRunning = false
@@ -83,17 +104,28 @@ internal class HostAppRig(private val withDatabase: Boolean = false) {
     /** The database instance the app shares right now, or `null` when this process has none. */
     fun database(): LogDatabase? = databaseField.get(null) as LogDatabase?
 
+    /** The database instance the app shared before this rig was created, to be put back by [close]. */
+    fun databaseSharedBefore(): LogDatabase? = previousDatabase
+
     /**
-     * The end of a process, as far as the app's data can see it on the host: the database this rig
-     * handed the app is closed and forgotten, as it would be with the process gone. What was written
-     * through it is on disk, and whatever runs next opens the same file again. Only for a rig created
-     * with `withDatabase`.
+     * Registers an app graph the test built for its own ([AppServices] over [app]), so that
+     * [close] cancels it and waits for its work to end, as it does for the app's own graph.
      */
-    fun endProcess() {
+    fun ownGraph(graph: AppServices): AppServices = graph.also { ownedGraphs += it }
+
+    /**
+     * The end of a process, as far as the app's data can see it on the host. The graphs named in
+     * [endingGraphs] stop first and their work is waited for; then every database instance the app
+     * was handed — this rig's own and any a rebuilt process opened since — is closed, and the
+     * accessor is emptied, as it would be with the process gone. What was written through them is
+     * on disk, and whatever runs next opens the same file again ([database] shows it). Only for a
+     * rig created with `withDatabase`.
+     */
+    fun endProcess(vararg endingGraphs: AppServices) {
         check(withDatabase) { "only a rig created with `withDatabase` has a process database to end" }
-        main.idle()
-        installedDatabase?.close()
-        installedDatabase = null
+        cancelAndWait(endingGraphs.toList())
+        remember(database())
+        trackedDatabases.forEach(::closeOnce)
         databaseField.set(null, null)
     }
 
@@ -130,16 +162,66 @@ internal class HostAppRig(private val withDatabase: Boolean = false) {
 
     fun logs(): List<String> = synchronized(lines) { lines.toList() }
 
+    /**
+     * Takes back everything the rig handed out; see the class description for the order. The
+     * steps run one after the other even when one of them throws, so that a service that will not
+     * be destroyed does not keep the databases open or the accessor from being restored; the first
+     * failure is thrown at the end.
+     */
     fun close() {
-        started.asReversed().forEach { it.destroy() }
-        main.idle()
-        LocationSenderService.isRunning = false
-        // The instance is left open: the app of this test may still be writing to it in the
-        // background. It is only taken out if it is still the one this rig put in.
-        if (installedDatabase != null && databaseField.get(null) === installedDatabase) {
-            databaseField.set(null, previousDatabase)
+        var firstFailure: Throwable? = null
+        fun step(block: () -> Unit) {
+            runCatching(block).onFailure { if (firstFailure == null) firstFailure = it }
         }
-        Timber.forest().filter { it === tree || it === app.logTree || it is Timber.DebugTree }.forEach { Timber.uproot(it) }
+        try {
+            step { started.asReversed().forEach { it.destroy() } }
+            step {
+                val graphs = buildList {
+                    addAll(ownedGraphs)
+                    app.initializedServicesOrNull()?.let(::add)
+                }
+                cancelAndWait(graphs)
+            }
+            step { LocationSenderService.isRunning = false }
+            if (withDatabase) {
+                step {
+                    remember(database())
+                    trackedDatabases.forEach(::closeOnce)
+                }
+            }
+        } finally {
+            // Whatever happened above, the accessor holds again what it held before this rig came.
+            if (withDatabase) databaseField.set(null, previousDatabase)
+            Timber.forest().filter { it === tree || it === app.logTree || it is Timber.DebugTree }.forEach { Timber.uproot(it) }
+        }
+        firstFailure?.let { throw it }
+    }
+
+    /**
+     * Cancels the scopes of [graphs] and waits — running the main thread as it goes, because
+     * their work is confined to it — until the scopes' own jobs have completed. Not waited for:
+     * work a graph launched on its own, which its scope's job does not cover.
+     */
+    private fun cancelAndWait(graphs: List<AppServices>) {
+        val scopes = graphs.distinct().map { it.scope }
+        val jobs = scopes.mapNotNull { it.coroutineContext[Job] }
+        scopes.forEach { it.cancel() }
+        main.idle()
+        if (jobs.isNotEmpty()) {
+            await(timeoutMs = 2_000) { jobs.all { it.isCompleted } }
+        }
+        main.idle()
+    }
+
+    /** Notes a database instance the app was handed, to be closed by [close] or [endProcess]. */
+    private fun remember(instance: LogDatabase?) {
+        if (instance != null && instance !== previousDatabase) trackedDatabases += instance
+    }
+
+    /** Closes an instance the rig is responsible for, once, leaving the one it found in place. */
+    private fun closeOnce(instance: LogDatabase) {
+        if (instance === previousDatabase) return
+        if (closedDatabases.add(instance)) instance.close()
     }
 }
 
