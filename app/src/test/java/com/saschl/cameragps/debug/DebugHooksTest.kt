@@ -6,9 +6,11 @@ import androidx.compose.runtime.Composable
 import com.saschl.cameragps.service.transport.CameraBleTransport
 import com.sasch.cameragps.sharednew.bluetooth.session.CameraSessionOrchestrator
 import kotlinx.coroutines.CoroutineScope
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import timber.log.Timber
 
 class DebugHooksTest {
     @Test
@@ -23,8 +25,22 @@ class DebugHooksTest {
     }
 
     @Test
-    fun constructorFailureReturnsNull() {
-        assertNull(DebugHooks.load(BrokenOverrides::class.java.name))
+    fun logsUnexpectedOverrideFailuresWithoutExceptionDetails() {
+        val messages = mutableListOf<Pair<String, Throwable?>>()
+        val tree = object : Timber.Tree() {
+            override fun log(priority: Int, tag: String?, message: String, t: Throwable?) {
+                messages += message to t
+            }
+        }
+        Timber.plant(tree)
+        try {
+            assertNull(DebugHooks.load("com.saschl.cameragps.debug.MissingOverrides"))
+            assertTrue(messages.isEmpty())
+            assertNull(DebugHooks.load(BrokenOverrides::class.java.name))
+            assertEquals(listOf("Debug overrides could not be loaded" to null), messages)
+        } finally {
+            Timber.uproot(tree)
+        }
     }
 
     internal open class TestOverrides : DebugOverrides {

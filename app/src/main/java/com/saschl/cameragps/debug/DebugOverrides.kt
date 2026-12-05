@@ -6,6 +6,7 @@ import androidx.compose.runtime.Composable
 import com.saschl.cameragps.service.transport.CameraBleTransport
 import com.sasch.cameragps.sharednew.bluetooth.session.CameraSessionOrchestrator
 import kotlinx.coroutines.CoroutineScope
+import timber.log.Timber
 
 internal data class VirtualAssociation(val id: Int, val address: String, val displayName: String)
 
@@ -40,5 +41,8 @@ internal object DebugHooks {
     internal fun load(className: String): DebugOverrides? = runCatching {
         Class.forName(className).asSubclass(DebugOverrides::class.java)
             .getDeclaredConstructor().newInstance()
-    }.getOrNull()
+    }.getOrElse { failure ->
+        if (failure !is ClassNotFoundException) Timber.w("Debug overrides could not be loaded")
+        null
+    }
 }
