@@ -123,6 +123,10 @@ class SceneTransitionComposeTest {
     fun titleTakesOverOnTheFirstDrawAndRestoresTheSameTargetLayoutAtTheEnd() {
         show()
         val source = compose.runOnIdle { titleBounds.getValue(false) }
+        // Fixed anchors of the fixture (mdpi): the label is placed at (32, 148), the title at (100, 56),
+        // both 110 wide; 18 and 25 are one line of each tier with the test font. The flight starts
+        // small and low-left and ends large and higher.
+        assertEquals(Rect(32f, 148f, 142f, 166f), source)
         val originalGlyphs = redPixels()
         open()
         val flight = active()
@@ -132,6 +136,7 @@ class SceneTransitionComposeTest {
         assertEquals(15f / 22f, flight.fromScale, 0.001f)
         assertEquals(1f, flight.toScale)
         val targetRect = compose.runOnIdle { titleBounds.getValue(true) }
+        assertEquals(Rect(100f, 56f, 210f, 81f), targetRect)
         assertEquals(targetRect, flight.to)
         val firstGlyphs = redPixels()
         assertEquals(originalGlyphs.center.x, firstGlyphs.center.x, 3f)

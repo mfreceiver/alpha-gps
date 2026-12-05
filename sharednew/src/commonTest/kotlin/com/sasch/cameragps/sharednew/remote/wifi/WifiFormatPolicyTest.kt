@@ -63,7 +63,7 @@ class WifiFormatPolicyTest {
         assertEquals(mapOf(WifiSkipReason.TooLarge to 1), tooBig.skipped)
         val plan = planDownloads(
             listOf(jpgRaw, jpgRaw, jpgOnly, rawOnly, heifOnly),
-            jpegOnly, saved = setOf(WifiPhotoDownload(6)),
+            jpegOnly, saved = setOf(WifiPhotoDownload(6, format = WifiPhotoDownloadFormat.Original)),
         )
         assertEquals(listOf(1L), handles(plan), "A repeated capture counts once")
         assertEquals(mapOf(WifiSkipReason.AlreadySaved to 1, WifiSkipReason.NoJpeg to 2), plan.skipped.filterValues { it > 0 })
@@ -79,7 +79,7 @@ class WifiFormatPolicyTest {
         val first = file(91, jpegMime, 700)
         val last = file(92, jpegMime, 800)
         val photos = capture("p", tooLarge, first, last)
-        val expected = listOf(WifiPhotoDownload(91))
+        val expected = listOf(WifiPhotoDownload(91, format = WifiPhotoDownloadFormat.Original))
 
         // "Ask each time" in the viewer: the JPG choice carries the request for that JPEG.
         val single = singleFormatChoices(photos, emptySet())
@@ -91,7 +91,10 @@ class WifiFormatPolicyTest {
         // The batch button's JPG choice, next to other captures, asks for the same object.
         val batch = batchFormatChoices(listOf(jpgRaw, photos, rawOnly), emptySet())
         assertEquals(
-            listOf(WifiPhotoDownload(1), WifiPhotoDownload(91)),
+            listOf(
+                WifiPhotoDownload(1, format = WifiPhotoDownloadFormat.Original),
+                WifiPhotoDownload(91, format = WifiPhotoDownloadFormat.Original),
+            ),
             batch.single { it.policy == jpegOnly }.plan.downloads,
         )
 
@@ -113,7 +116,7 @@ class WifiFormatPolicyTest {
         val big = file(30, jpegMime, 600_000_000, downloadable = false)
         val plan = planDownloads(
             listOf(jpgRaw, capture("big", big, file(31, rawMime)), jpgRaw),
-            original, saved = setOf(WifiPhotoDownload(2)),
+            original, saved = setOf(WifiPhotoDownload(2, format = WifiPhotoDownloadFormat.Original)),
         )
         assertEquals(listOf(1L, 31L), handles(plan), "the saved RAW and the oversized JPG are skipped, the rest stays")
         assertEquals(mapOf(WifiSkipReason.AlreadySaved to 2, WifiSkipReason.TooLarge to 1), plan.skipped)
@@ -123,7 +126,7 @@ class WifiFormatPolicyTest {
     fun anEmptyPlanSaysWhyAndTheSamePlanServesASingleCapture() {
         assertTrue(planDownloads(emptyList(), original, emptySet()).files.isEmpty())
         assertNull(planDownloads(emptyList(), original, emptySet()).mainSkipReason)
-        val saved = setOf(WifiPhotoDownload(6))
+        val saved = setOf(WifiPhotoDownload(6, format = WifiPhotoDownloadFormat.Original))
         val single = planDownloads(listOf(jpgOnly), jpegOnly, saved)
         assertTrue(single.files.isEmpty())
         assertEquals(WifiSkipReason.AlreadySaved, single.mainSkipReason)
@@ -286,11 +289,19 @@ class WifiFormatPolicyTest {
         // AlreadySaved: every file of the capture is saved — the tag shows the saved state instead.
         assertEquals(
             CaptureDownloadSize(0, WifiSkipReason.AlreadySaved),
-            captureDownloadSize(jpgOnly, jpegOnly, saved = setOf(WifiPhotoDownload(6))),
+            captureDownloadSize(
+                jpgOnly, jpegOnly, saved = setOf(WifiPhotoDownload(6, format = WifiPhotoDownloadFormat.Original)),
+            ),
         )
         assertEquals(
             CaptureDownloadSize(0, WifiSkipReason.AlreadySaved),
-            captureDownloadSize(jpgRaw, original, saved = setOf(WifiPhotoDownload(1), WifiPhotoDownload(2))),
+            captureDownloadSize(
+                jpgRaw, original,
+                saved = setOf(
+                    WifiPhotoDownload(1, format = WifiPhotoDownloadFormat.Original),
+                    WifiPhotoDownload(2, format = WifiPhotoDownloadFormat.Original),
+                ),
+            ),
         )
     }
 
@@ -306,8 +317,12 @@ class WifiFormatPolicyTest {
         )
         val savedCases = listOf(
             "none saved" to emptySet<WifiPhotoDownload>(),
-            "some saved" to setOf(WifiPhotoDownload(6), WifiPhotoDownload(1)), // jpgOnly, one file of jpgRaw
-            "raw jpeg saved" to setOf(WifiPhotoDownload(4)),                   // JPG of rawJpg (Original mode too)
+            // jpgOnly, and one file of jpgRaw — its JPG, which every policy fetches.
+            "some saved" to setOf(
+                WifiPhotoDownload(6, format = WifiPhotoDownloadFormat.Original),
+                WifiPhotoDownload(1, format = WifiPhotoDownloadFormat.Original),
+            ),
+            "raw jpeg saved" to setOf(WifiPhotoDownload(4, format = WifiPhotoDownloadFormat.Original)),
         )
         for (policy in WifiFormatPolicy.entries) {
             for ((name, saved) in savedCases) {
@@ -322,13 +337,53 @@ class WifiFormatPolicyTest {
         }
     }
 
+    @Test
+    fun aKnownSelectionPlansTheseHandlesAndBytesUnderEachPolicy() {
+        // The same selection as above, counted by hand from the file table (handle: bytes) so the
+        // planner is pinned to fixed handles and sums, not only to its own other function:
+        //   jpgRaw 1 JPG 2000 + 2 RAW 30000 · rawJpg 3 RAW 1000 + 4 JPG 500 · jpgOnly 6 JPG 1500
+        //   rawOnly 5 RAW 40000 · heifRaw 8 HEIF 900 + 9 RAW 1000 · big 50 JPG too large + 51 RAW 5
+        val big = capture("big", file(50, jpegMime, 600_000_000, downloadable = false), file(51, rawMime, 5))
+        val selection = listOf(jpgRaw, rawJpg, jpgOnly, rawOnly, heifRaw, big)
+
+        val jpegPlan = planDownloads(selection, jpegOnly, emptySet())
+        assertEquals(listOf(1L, 4L, 6L), handles(jpegPlan), "the JPEG of each capture that has one, in order")
+        assertEquals(4000L, jpegPlan.totalBytes)
+        assertEquals(mapOf(WifiSkipReason.NoJpeg to 2, WifiSkipReason.TooLarge to 1), jpegPlan.skipped)
+
+        val rawPlan = planDownloads(selection, WifiFormatPolicy.RawOnly, emptySet())
+        assertEquals(listOf(2L, 3L, 5L, 9L, 51L), handles(rawPlan), "the RAW of each capture that has one, in order")
+        assertEquals(72_005L, rawPlan.totalBytes)
+        assertEquals(mapOf(WifiSkipReason.NoRaw to 1), rawPlan.skipped)
+
+        val originalPlan = planDownloads(selection, original, emptySet())
+        assertEquals(
+            listOf(1L, 2L, 3L, 4L, 6L, 5L, 8L, 9L, 51L),
+            handles(originalPlan),
+            "every file that can be fetched, in selection order",
+        )
+        assertEquals(76_905L, originalPlan.totalBytes)
+        assertEquals(mapOf(WifiSkipReason.TooLarge to 1), originalPlan.skipped)
+
+        // One saved JPG (handle 1) leaves every policy's plan without exactly that file.
+        val savedJpg = setOf(WifiPhotoDownload(1, format = WifiPhotoDownloadFormat.Original))
+        assertEquals(listOf(4L, 6L), handles(planDownloads(selection, jpegOnly, savedJpg)))
+        assertEquals(2000L, planDownloads(selection, jpegOnly, savedJpg).totalBytes)
+        val rawPlanSaved = planDownloads(selection, WifiFormatPolicy.RawOnly, savedJpg)
+        assertEquals(listOf(2L, 3L, 5L, 9L, 51L), handles(rawPlanSaved), "a saved JPG is not a RAW: nothing changes")
+        val originalPlanSaved = planDownloads(selection, original, savedJpg)
+        assertEquals(listOf(2L, 3L, 4L, 6L, 5L, 8L, 9L, 51L), handles(originalPlanSaved))
+        assertEquals(74_905L, originalPlanSaved.totalBytes)
+        assertEquals(mapOf(WifiSkipReason.AlreadySaved to 1, WifiSkipReason.TooLarge to 1), originalPlanSaved.skipped)
+    }
+
     // --- skip-reason priority and the saved RAW-only exception -----------------------
 
     @Test
     fun anEmptyPlanPrefersTooLargeOverAlreadySavedWhateverTheFileOrder() {
         val savedJpeg = file(60, jpegMime, 2000)
         val bigRaw = file(61, rawMime, 40_000_000, downloadable = false)
-        val saved = setOf(WifiPhotoDownload(60))
+        val saved = setOf(WifiPhotoDownload(60, format = WifiPhotoDownloadFormat.Original))
         for (files in listOf(listOf(savedJpeg, bigRaw), listOf(bigRaw, savedJpeg))) {
             val c = capture("mixed", *files.toTypedArray())
             val plan = planDownloads(listOf(c), original, saved)
@@ -346,14 +401,22 @@ class WifiFormatPolicyTest {
     fun savedIsOnlyShownWhenEveryCandidateFileIsSaved() {
         val a = file(62, jpegMime, 100)
         val b = file(63, rawMime, 200)
-        val both = setOf(WifiPhotoDownload(62), WifiPhotoDownload(63))
+        val both = setOf(
+            WifiPhotoDownload(62, format = WifiPhotoDownloadFormat.Original),
+            WifiPhotoDownload(63, format = WifiPhotoDownloadFormat.Original),
+        )
         assertEquals(WifiSkipReason.AlreadySaved, planDownloads(listOf(capture("x", a, b)), original, both).mainSkipReason)
         // One file saved, the other still downloadable: the plan is not empty, nothing is "saved".
-        val half = planDownloads(listOf(capture("x", a, b)), original, setOf(WifiPhotoDownload(62)))
+        val half = planDownloads(
+            listOf(capture("x", a, b)), original,
+            setOf(WifiPhotoDownload(62, format = WifiPhotoDownloadFormat.Original)),
+        )
         assertEquals(listOf(63L), handles(half))
         assertEquals(
             CaptureDownloadSize(200, null),
-            captureDownloadSize(capture("x", a, b), original, setOf(WifiPhotoDownload(62))),
+            captureDownloadSize(
+                capture("x", a, b), original, setOf(WifiPhotoDownload(62, format = WifiPhotoDownloadFormat.Original)),
+            ),
         )
         // Only an oversized file: too large, whatever else is absent.
         val big = file(64, rawMime, 600_000_000, downloadable = false)
@@ -362,7 +425,8 @@ class WifiFormatPolicyTest {
 
     @Test
     fun aRawOnlyCaptureTheUserSavedByHandShowsSavedUnderJpegOnlyAndNoSizeWarning() {
-        val saved = setOf(WifiPhotoDownload(5)) // rawOnly's RAW, downloaded from the viewer
+        // rawOnly's RAW, downloaded from the viewer
+        val saved = setOf(WifiPhotoDownload(5, format = WifiPhotoDownloadFormat.Original))
         // Unsaved: the confirmed NoJpeg exception (size + warning) stays.
         assertEquals(CaptureDownloadSize(40000, WifiSkipReason.NoJpeg), captureDownloadSize(rawOnly, jpegOnly))
         // Saved: same wording as the viewer's already-saved button, no size, no warning.
@@ -373,11 +437,19 @@ class WifiFormatPolicyTest {
         // HEIF+RAW: one file saved is not "saved" (the other would still download manually).
         assertEquals(
             CaptureDownloadSize(900 + 1000, WifiSkipReason.NoJpeg),
-            captureDownloadSize(heifRaw, jpegOnly, setOf(WifiPhotoDownload(9))),
+            captureDownloadSize(
+                heifRaw, jpegOnly, setOf(WifiPhotoDownload(9, format = WifiPhotoDownloadFormat.Original)),
+            ),
         )
         assertEquals(
             CaptureDownloadSize(0, WifiSkipReason.AlreadySaved),
-            captureDownloadSize(heifRaw, jpegOnly, setOf(WifiPhotoDownload(8), WifiPhotoDownload(9))),
+            captureDownloadSize(
+                heifRaw, jpegOnly,
+                setOf(
+                    WifiPhotoDownload(8, format = WifiPhotoDownloadFormat.Original),
+                    WifiPhotoDownload(9, format = WifiPhotoDownloadFormat.Original),
+                ),
+            ),
         )
     }
 
@@ -411,7 +483,10 @@ class WifiFormatPolicyTest {
     fun rawOnlySkipsSavedAndOversizedRawsWithTheirOwnReasons() {
         val bigRaw = file(70, rawMime, 600_000_000, downloadable = false)
         val big = capture("big", file(71, jpegMime, 100), bigRaw)
-        val plan = planDownloads(listOf(jpgRaw, big, rawOnly), rawOnlyPolicy, setOf(WifiPhotoDownload(2)))
+        val plan = planDownloads(
+            listOf(jpgRaw, big, rawOnly), rawOnlyPolicy,
+            setOf(WifiPhotoDownload(2, format = WifiPhotoDownloadFormat.Original)),
+        )
         assertEquals(listOf(5L), handles(plan))
         assertEquals(mapOf(WifiSkipReason.AlreadySaved to 1, WifiSkipReason.TooLarge to 1), plan.skipped)
     }
@@ -426,7 +501,9 @@ class WifiFormatPolicyTest {
         // The JPG of a JPG-only capture already saved: shown as saved.
         assertEquals(
             CaptureDownloadSize(0, WifiSkipReason.AlreadySaved),
-            captureDownloadSize(jpgOnly, rawOnlyPolicy, setOf(WifiPhotoDownload(6))),
+            captureDownloadSize(
+                jpgOnly, rawOnlyPolicy, setOf(WifiPhotoDownload(6, format = WifiPhotoDownloadFormat.Original)),
+            ),
         )
     }
 
@@ -487,19 +564,39 @@ class WifiFormatPolicyTest {
     @Test
     fun singleChoicesLeaveOutSavedOrOversizedFiles() {
         // JPG already saved: "JPG + RAW" would fetch only the RAW — same as "RAW", one choice, no question.
-        assertEquals(listOf(WifiFormatPolicy.RawOnly), singleFormatChoices(jpgRaw, setOf(WifiPhotoDownload(1))).map { it.policy })
-        assertTrue(singleFormatChoices(jpgRaw, setOf(WifiPhotoDownload(1), WifiPhotoDownload(2))).isEmpty())
+        assertEquals(
+            listOf(WifiFormatPolicy.RawOnly),
+            singleFormatChoices(jpgRaw, setOf(WifiPhotoDownload(1, format = WifiPhotoDownloadFormat.Original)))
+                .map { it.policy },
+        )
+        assertTrue(
+            singleFormatChoices(
+                jpgRaw,
+                setOf(
+                    WifiPhotoDownload(1, format = WifiPhotoDownloadFormat.Original),
+                    WifiPhotoDownload(2, format = WifiPhotoDownloadFormat.Original),
+                ),
+            ).isEmpty(),
+        )
         val bigRaw = capture("bigRaw", file(80, jpegMime, 100), file(81, rawMime, 600_000_000, downloadable = false))
         assertEquals(listOf(WifiFormatPolicy.JpegOnly), singleFormatChoices(bigRaw, emptySet()).map { it.policy })
     }
 
     @Test
     fun isCaptureFullySavedMatchesOriginalPlanAndRejectsMixedTooLarge() {
-        assertTrue(isCaptureFullySaved(jpgRaw, setOf(WifiPhotoDownload(1), WifiPhotoDownload(2))))
-        assertFalse(isCaptureFullySaved(jpgRaw, setOf(WifiPhotoDownload(1))))
+        assertTrue(
+            isCaptureFullySaved(
+                jpgRaw,
+                setOf(
+                    WifiPhotoDownload(1, format = WifiPhotoDownloadFormat.Original),
+                    WifiPhotoDownload(2, format = WifiPhotoDownloadFormat.Original),
+                ),
+            ),
+        )
+        assertFalse(isCaptureFullySaved(jpgRaw, setOf(WifiPhotoDownload(1, format = WifiPhotoDownloadFormat.Original))))
         val mixedTooLarge = capture("mixed", file(80, jpegMime, 100), file(81, rawMime, 600_000_000, downloadable = false))
         assertFalse(
-            isCaptureFullySaved(mixedTooLarge, setOf(WifiPhotoDownload(80))),
+            isCaptureFullySaved(mixedTooLarge, setOf(WifiPhotoDownload(80, format = WifiPhotoDownloadFormat.Original))),
             "JPG saved with over-limit RAW is not fully saved",
         )
         val allTooLarge = capture("huge", file(82, jpegMime, 600_000_000, downloadable = false))

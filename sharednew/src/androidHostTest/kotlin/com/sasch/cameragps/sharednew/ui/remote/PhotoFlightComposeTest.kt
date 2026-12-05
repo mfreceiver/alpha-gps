@@ -592,5 +592,11 @@ class PhotoFlightGeometryTest {
         assertEquals(to, from.interpolate(to, 1f))
         val midway = from.interpolate(to, 0.5f)
         assertEquals(2f, midway.width / midway.height, 0f)
+        // Counted by hand: every edge travels a quarter, a half, three quarters of its own way.
+        // Left +40, top +70, width +160, height +80 — so the centre moves (30, 40) -> (90, 95) ->
+        // (150, 150) and the 2:1 aspect holds at each stop.
+        assertEquals(PhotoFlightRect(20f, 47.5f, 80f, 40f), from.interpolate(to, 0.25f))
+        assertEquals(PhotoFlightRect(30f, 65f, 120f, 60f), midway)
+        assertEquals(PhotoFlightRect(40f, 82.5f, 160f, 80f), from.interpolate(to, 0.75f))
     }
 }

@@ -11,6 +11,7 @@ import com.sasch.cameragps.sharednew.remote.wifi.WifiFormatPolicy
 import com.sasch.cameragps.sharednew.remote.wifi.WifiImageTransferState
 import com.sasch.cameragps.sharednew.remote.wifi.WifiImageTransferStatus
 import com.sasch.cameragps.sharednew.remote.wifi.WifiPhotoDownload
+import com.sasch.cameragps.sharednew.remote.wifi.WifiPhotoDownloadFormat
 import com.sasch.cameragps.sharednew.remote.wifi.WifiSkipReason
 import com.sasch.cameragps.sharednew.remote.wifi.captureDownloadSize
 import com.sasch.cameragps.sharednew.remote.wifi.formatByteSize
@@ -54,6 +55,11 @@ class WifiPhotoViewerModelTest {
         val halfway = viewerZoomAnimationFrame(start, target, 0.5f, viewport, image)
         assertEquals(1.75f, halfway.scale)
         assertEquals(target.offset * 0.5f, halfway.offset)
+        // The same frame with fixed numbers: zooming around a point above-left of the centre keeps that
+        // point under the finger, so the picture moves down-right by 1.5x its distance to the centre.
+        assertEquals(2.5f, target.scale)
+        assertEquals(Offset(375f, 300f), target.offset)
+        assertEquals(Offset(187.5f, 150f), halfway.offset)
         assertEquals(start, viewerZoomAnimationFrame(target, start, 1f, viewport, image))
         val invalidOffset = ViewerZoom(2.5f, Offset(10000f, -10000f))
         val clamped = viewerZoomAnimationFrame(start, invalidOffset, 0.5f, viewport, image)
@@ -178,10 +184,15 @@ class WifiPhotoViewerModelTest {
             assertEquals(captureDownloadSize(capture, policy).bytes, viewerInfoStrip(capture, policy).sizeBytes, "$policy ${capture.id}")
         }
         // Saved-aware: the strip shows what remains to download, like the grid tag and the button.
+        val savedJpg = setOf(WifiPhotoDownload(1, format = WifiPhotoDownloadFormat.Original))
         assertEquals(
-            captureDownloadSize(pair, WifiFormatPolicy.Original, setOf(WifiPhotoDownload(1))).bytes,
-            viewerInfoStrip(pair, WifiFormatPolicy.Original, setOf(WifiPhotoDownload(1))).sizeBytes,
+            captureDownloadSize(pair, WifiFormatPolicy.Original, savedJpg).bytes,
+            viewerInfoStrip(pair, WifiFormatPolicy.Original, savedJpg).sizeBytes,
         )
+        // The same number, fixed: the pair is RAW 2 (48 MB) + JPG 1 (6.6 MB); with the JPG saved the
+        // strip and the tag both count the RAW alone.
+        assertEquals(48_000_000L, captureDownloadSize(pair, WifiFormatPolicy.Original, savedJpg).bytes)
+        assertEquals(48_000_000L, viewerInfoStrip(pair, WifiFormatPolicy.Original, savedJpg).sizeBytes)
     }
 
     @Test
