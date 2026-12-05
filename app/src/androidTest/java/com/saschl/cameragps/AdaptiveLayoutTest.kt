@@ -11,6 +11,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -42,6 +43,7 @@ import com.sasch.cameragps.sharednew.ui.devicelist.SharedDeviceList
 import com.sasch.cameragps.sharednew.ui.settings.SharedSettingsColumn
 import com.sasch.cameragps.sharednew.ui.settings.SharedSettingsScreen
 import org.jetbrains.compose.resources.stringResource
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -136,16 +138,31 @@ class AdaptiveLayoutTest {
                 )
             }
         }
-        for (text in listOf(name)) {
-            val results = mutableListOf<TextLayoutResult>()
-            compose.onNodeWithText(text, useUnmergedTree = true)
-                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(results) }
-            assertTrue(results.isNotEmpty())
-            assertFalse(
-                "Text must wrap without clipping: $text",
-                results.single().hasVisualOverflow
-            )
-        }
+        val results = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithText(name, useUnmergedTree = true)
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(results) }
+        assertTrue(results.isNotEmpty())
+        val layout = results.single()
+        // A 2x name keeps both of its lines and ends the second one with the declared ellipsis
+        // (Q4 in docs/ui-architecture-plan-2026-12.md): the name is shortened, never cut off.
+        assertEquals("the name must use both of its lines", 2, layout.lineCount)
+        assertFalse("no line may run past its column: $name", layout.didOverflowWidth)
+        assertFalse("the first line is whole", layout.isLineEllipsized(0))
+        assertTrue("the overflow is an ellipsis, not a cut", layout.isLineEllipsized(1))
+        // Nothing above the text clips it: what is drawn is as tall and wide as what was laid
+        // out, and the whole box sits inside the viewport.
+        val drawn = compose.onNodeWithText(name, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val viewport = compose.onNodeWithTag("viewport").fetchSemanticsNode().boundsInRoot
+        assertEquals(
+            "the two lines are drawn in full",
+            Size(layout.size.width.toFloat(), layout.size.height.toFloat()),
+            drawn.size,
+        )
+        assertTrue(
+            "the name stays inside the viewport: $drawn in $viewport",
+            drawn.left >= viewport.left && drawn.right <= viewport.right &&
+                drawn.top >= viewport.top && drawn.bottom <= viewport.bottom,
+        )
         compose.onNodeWithText(name).assertIsDisplayed()
     }
 
