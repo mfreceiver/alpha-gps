@@ -1,6 +1,7 @@
 package com.saschl.cameragps
 
 import android.app.Application
+import android.content.pm.ApplicationInfo
 import com.diamondedge.logging.FixedLogLevel
 import com.diamondedge.logging.KmLogging
 import com.diamondedge.logging.PlatformLogger
@@ -53,6 +54,8 @@ class CameraGpsApplication : Application() {
         super.onCreate()
 
         Timber.plant(logTree)
+        // A debuggable build also mirrors the log to logcat, for `adb logcat -s AlphaScene,AlphaBackdrop`.
+        if ((applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0) Timber.plant(Timber.DebugTree())
         preferencesLoaded = CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             logTree.setMinPriority(PreferencesManager.logLevel(this@CameraGpsApplication))
         }
