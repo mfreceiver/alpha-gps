@@ -33,7 +33,7 @@
 | 原位替换 | 新内容当帧出现，120 ms 内上移 4 dp 归位；旧内容当帧移除（不留退场文字，页内没有退场）；首次组合不起动画；再次变化立即到位。「替换」只有三种被认可的视觉，同类操作不得各用一种：状态句与标题文字用这一种（上移 4 dp）；槽位内容（连接步骤、下载槽）用 120 ms 交叉淡入，旧内容同样当帧消失；提示条换消息保留文字滑入 / 退场（§5） | `Modifier.motionReplacement(key)`（`AlphaMotion.kt`） |
 | 按压 | 120 ms 到 0.97、抬起 120 ms 回 1；停用态不缩放 | `Modifier.motionPress(interaction, enabled)` |
 | 指示器定位 | 选中块 / 滑块 / 胶囊高亮 200 ms 移到目标，只动图层或画布 | `rememberMotionFloat(target, Pace.Medium, label)` + `graphicsLayer` / Canvas |
-| 空间转场 | 页面推进：新页 280 ms 全宽滑入、旧页静止；弹出：离开页 200 ms 滑出；受限路由两侧瞬时（销毁旧业务树）；单目标入场：页内切换用 200 ms `Medium` / `Regular` 淡入，配合纵向 12 dp 或横向 8 dp 位移；照片飞行见 §6 | `app/.../ui/nav/AlphaNavDisplay.kt`（边表 `AppTransitions.kt`）、`MotionEnter` |
+| 空间转场 | 页面推进：新页 280 ms 全宽滑入、旧页静止并逐帧裁剪；弹出：离开页 200 ms 滑出、下层页随之揭开；受限路由两侧瞬时（销毁旧业务树）；单目标入场：页内切换用 200 ms `Medium` / `Regular` 淡入，配合纵向 12 dp 或横向 8 dp 位移；照片飞行见 §6 | `app/.../ui/nav/AlphaNavDisplay.kt`（边表 `AppTransitions.kt`）、`MotionEnter` |
 | 手势跟随 | 底部面板拖拽与进退场共用同一个进度，松手按剩余距离 × 200 ms | `ui/components/motion/AlphaOverlayMotion.kt` 的 `OverlayMotion` |
 | 进度与活动 | 确定进度直接画；不确定进度为单色开口弧（1200 ms / 圈），不可见或移除动画时停止订阅帧 | `ActivityIndicator`（`AlphaMotion.kt`），共享一个 `ActivityClock` |
 | 场景交接 | 同名标题或等圆角外壳跨页移动：源端点在导航回调之前采集，目标端点登记后由窗口根部的场景层绘制（前进 280 ms，返回 200 ms）；源端点采集失败或目标失配时走该边声明的回退，被打断或系统移除动画时立即呈现终态（§10） | `capture(spec)` / `captureTitle` / `captureShell`、`rememberSceneTitleEndpoint` + `sceneTitleEndpoint`、`sceneShellEndpoint` + `sceneShellContent`、`StateTransitionBox`（`ui/components/motion/SceneTransition.kt`、`TransitionSpec.kt`） |
@@ -56,6 +56,7 @@
   - 页内弹窗：设置里的「更新说明」是 `WhatsNewSettingsRow` 点开的 `CapsuleDialog`（页内叠层，§5），不进任何栈，返回所有权在叠层。
   - 业务状态切换：设备清单 → 设备页及其各个连接状态、工具访问（照片传输 / 遥控拍摄 → 连接卡）、相机照片的日期列表 ↔ 网格，都是同一个根目的地内的状态变化，按路径使用页内横移、场景交接（§10 的同名标题 / 外壳接管）或瞬时切换；由 `StateTransitionBox` 按设备边表换页（§10「宿主语义」）。
   - 设置「帮助与诊断」等六行入口因此只有三行飞标题：不给另外三行统一加 `captureTitle`，设备页返回清单的标题交接见 §10。
+- 滑动时，下层页面只绘制尚未被移动页面覆盖的区域。裁剪边缘逐帧贴合移动页面的边缘，下层页面保持原有布局，RTL 时镜像。
 - 转场期间背景相位被锁住（`BackdropClock.lockPhase()`），两页只以公共 G0 为取样源；离场页由 `Modifier.navigationInputGate(false)` 拒绝触摸、焦点与读屏，并在叠层之后再挂一个吞返回的处理器，保证一次返回只到达目标页一次。
 - **不支持预测性返回**：清单 `android:enableOnBackInvokedCallback="false"`，所有 `NavigationBackHandler` 仍只在返回完成时执行业务操作。
 - 返回所有权顺序：顶层模态叠层 → 页内返回梯子（预览、底部面板、快门）→ 当前可弹子栈 → 根栈 → 根页明确退出（`AppExitGate`）。

@@ -2,8 +2,6 @@ package com.saschl.cameragps.ui.nav
 
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -47,9 +45,10 @@ import com.sasch.cameragps.sharednew.ui.components.motion.SceneKind
 import com.sasch.cameragps.sharednew.ui.components.motion.SceneTransitionHost
 import com.sasch.cameragps.sharednew.ui.components.motion.TransitionRecipe
 import com.sasch.cameragps.sharednew.ui.components.motion.TransitionSpec
+import com.sasch.cameragps.sharednew.ui.components.motion.animateNavigationSlideCoverage
+import com.sasch.cameragps.sharednew.ui.components.motion.clipNavigationUnderlay
+import com.sasch.cameragps.sharednew.ui.components.motion.navigationSlide
 import com.sasch.cameragps.sharednew.ui.components.motion.sceneFallbackMotion
-import com.sasch.cameragps.sharednew.ui.theme.MotionTokens
-import com.sasch.cameragps.sharednew.ui.theme.MotionTokens.Pace
 
 internal enum class NavigationMotion { Push, Pop, Instant }
 
@@ -139,6 +138,10 @@ internal fun <T : NavKey> AlphaNavDisplay(
         history.flight = flight
     }
 
+    val entryMotion by rememberUpdatedState(motion)
+    val end = if (LocalLayoutDirection.current == LayoutDirection.Ltr) 1 else -1
+    val entryEnd by rememberUpdatedState(end)
+
     // Keep saved entry state across a snap, which discards even an already interrupted transition.
     val decorator = rememberSaveableStateHolderNavEntryDecorator<T>()
     val entries = stack.map { destination ->
@@ -147,7 +150,13 @@ internal fun <T : NavKey> AlphaNavDisplay(
             val latestEntry by rememberUpdatedState(entry)
             remember(entry.contentKey, entry.metadata, phase) {
                 NavEntry<T>(navEntry = entry) {
-                    NavigationEntry(active = destination == target, animate = motionEnabled, phase = phase) {
+                    NavigationEntry(
+                        active = destination == target,
+                        animate = motionEnabled,
+                        phase = phase,
+                        motion = entryMotion,
+                        end = entryEnd,
+                    ) {
                         latestEntry.Content()
                     }
                 }
@@ -155,7 +164,6 @@ internal fun <T : NavKey> AlphaNavDisplay(
         }
     }
     val decorated = rememberDecoratedNavEntries(entries, listOf(decorator))
-    val end = if (LocalLayoutDirection.current == LayoutDirection.Ltr) 1 else -1
 
     // Register the stack before its pages so page-local handlers keep priority.
     NavigationBackHandler(
@@ -174,18 +182,14 @@ internal fun <T : NavKey> AlphaNavDisplay(
             sizeTransform = null,
             transitionSpec = {
                 if (motion == NavigationMotion.Push) {
-                    slideInHorizontally(MotionTokens.spec(Pace.Long)) { width -> end * width } togetherWith
-                        // Visually None. Keep the stationary underlay until the moving page covers it.
-                        ExitTransition.KeepUntilTransitionsFinished
+                    navigationSlide(end, returning = false)
                 } else {
                     EnterTransition.None togetherWith ExitTransition.None
                 }
             },
             popTransitionSpec = {
                 if (motion == NavigationMotion.Pop) {
-                    EnterTransition.None togetherWith slideOutHorizontally(
-                        MotionTokens.spec(Pace.Medium, MotionTokens.Leaving),
-                    ) { width -> end * width }
+                    navigationSlide(end, returning = true)
                 } else {
                     EnterTransition.None togetherWith ExitTransition.None
                 }
@@ -229,6 +233,8 @@ private fun NavigationEntry(
     active: Boolean,
     animate: Boolean,
     phase: NavigationBackdrop,
+    motion: NavigationMotion,
+    end: Int,
     content: @Composable () -> Unit,
 ) {
     val transition = LocalNavAnimatedContentScope.current.transition
@@ -250,7 +256,18 @@ private fun NavigationEntry(
         LocalGlassNavigationInProgress provides inProgress,
     ) {
         // The page itself is gated, not only a GlassBackground it may or may not have.
-        Box(Modifier.fillMaxSize().navigationInputGate(isTarget)) {
+        val underlay = when (motion) {
+            NavigationMotion.Push -> !active
+            NavigationMotion.Pop -> active
+            NavigationMotion.Instant -> false
+        }
+        val clip = if (underlay) {
+            val coverage = transition.animateNavigationSlideCoverage(returning = motion == NavigationMotion.Pop)
+            Modifier.clipNavigationUnderlay(coverage, end)
+        } else {
+            Modifier
+        }
+        Box(Modifier.fillMaxSize().navigationInputGate(isTarget).then(clip)) {
             if (active || animate) content()
         }
         // This guard is scoped to the retired entry. Shared dispatch skips the entire entry,
