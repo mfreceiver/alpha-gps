@@ -1,3 +1,4 @@
+import com.android.build.api.attributes.BuildTypeAttr
 import java.util.Locale
 import java.util.Base64
 import groovy.json.JsonSlurper
@@ -184,6 +185,20 @@ androidComponents {
             variant.deviceTests.values.forEach { test ->
                 test.sources.assets?.addStaticSourceDirectory(sonyImageFixtures.get().path)
             }
+        }
+    }
+}
+
+// The device tests run on an x86_64 emulator, and :heif packages that ABI only in its debug
+// variant. The KMP android target requests no build type, so variant matching fell back to the
+// release variant (arm64-v8a only) and the test APK carried no decoder the emulator could load.
+// Requesting the debug build type, as the androidTest of a debug app variant does, selects
+// :heif's debug variant, which still includes arm64-v8a. Release artifacts are not affected.
+val deviceTestClasspaths = setOf("androidDeviceTestCompileClasspath", "androidDeviceTestRuntimeClasspath")
+configurations.configureEach {
+    if (name in deviceTestClasspaths) {
+        attributes {
+            attribute(BuildTypeAttr.ATTRIBUTE, objects.named(BuildTypeAttr::class.java, "debug"))
         }
     }
 }
