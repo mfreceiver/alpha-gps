@@ -1450,6 +1450,21 @@ find app/build sharednew/build heif/build -type f \( -name 'TEST-*.xml' -o -name
 - **设备与样本**：不需要。
 - **放行**：八种错误各自使指定测试失败；G。
 
+**签收记录（2026-12-06，在提交 `20511bff` 上验收）**
+
+- 做了什么：只加测试，不改生产代码。F-T01 + F-T02 → `d25b89c3`、`179cfed0`（同一提交删待办 #90）、`27c82559`、`59b32d0b`（同一提交删 #91）；F-T03 → `69816fb5`、`19d9ecf2`、`373b17f4`、`6ba094fa`、`66b40718`、`d865c970`、`92009bd1`（同一提交删 #92）；独立复审后的修正 → `eb19dce2`、`fb431378`、`8f362b0d`、`857dbcc0`、`48a24b9d`、`20511bff`；审计报告措辞 `d5fe5b1c`。两个开发子任务（glm）在独立检出里完成，集成者逐条读测试、跑专项、抽查反向验收后合入。
+- 专项命令：`s 'LocationPacket*Test'` 与 `s 'CameraDeviceIntentDaoTest'` → 零失败（`LocationPacketBuilderGoldenTest` 2、`LocationPacketUtcWindowTest` 3、`CameraDeviceIntentDaoTest` 6）。
+- 数字对照【事实】：`git diff --stat bc68d1fc..20511bff` = 13 个测试文件 + 文档，生产代码与构建配置零改动；日常测试 1,841 → 1,868（sharednew 1,582 → 1,608，app 259 → 260）。增量逐类：sharednew +26 = `LocationPacketBuilderGoldenTest` +2、`LocationPacketUtcWindowTest` +3、`CameraTimeSyncControllerTest` +2、`CameraDeviceIntentDaoTest` +6、`DeviceInfoMigrationTest` +1、`SonyImageTransferTest` +4、`WifiFormatPolicyTest` +1、`ExifMetadataParserTest` +1、`CameraLocationLinkingTest` +2、`LocationTransmissionStateTest` +3、`PtpIpPacketCodecTest` +1；app +1 = `AppExitGateTest`。行覆盖 72.34% → 72.74%（只记录，D-009）。八个漏网 0/8 → 8/8。
+- 反向验收【事实，整套日常测试下逐条埋错】：证据目录 `~/.local/share/alphagps-evidence/B1/20511bff/`（27 条埋错，每条有补丁、日志、红轮 XML；`discoverers.tsv` 汇总；`SHA256SUMS` 共 5,753 个文件）。27 条全部是「变红 ≥ 1 → 还原后工作区干净」。
+  - 八个漏网各自变红的测试数：G2 2、G3 1、W3 1、W4 1、C1 1、L2 1、D1 1、D2 1。
+  - 方案原文指定的改法：去掉 `setDeviceEnabled` 整个幂等条件 → `repeatUserIntent` 红（同值提交后版本应 0、实 1）；`enablePlaceholder` 的版本等式改成恒真 → `staleVersion` 红（应更新 0 行、实 1 行）；认证失败归为未知 → 状态 5 得 `Unknown`；只保留状态 5（审计原始改法）→ 状态 15 得 `GattFailure`；对时包写 UTC 日期（F-T01 第一条）→ 7 个用例红，含两条对照表参考用例。
+  - 13 个单点各自的发现者数（整套测试下变红的不同测试方法）：G1 5、G4 2、G7 5、G8 5、W1 2、W2 2、W6 2、F1 2、X1 2、C2 2、L1 2、Q1 2、A2 2 —— 全部 ≥ 2。
+  - 另有一次定向留证（提交 `48a24b9d`：22 条红轮 + 还原后的绿轮 150 + 15），在 `~/.local/share/alphagps-evidence/B1/48a24b9d/`。
+- G：`scripts/check.sh` 在 `20511bff` 上末行 `check: PASS (check-selftest,ui-guards,release_assert_apk_test,release_github_test,release_local_env_test,release_url_guard_test,release_version_code_test,release_version_inject_test,gradle-tests)`，1,608 + 260 = 1,868；日志随证据保存（`check-20511bff.log`）。
+- 独立复审（gpt-6.2-sol，三轮）：第 1 轮覆盖 B1 的全部提交（复审时末端提交是 `0b6d54c5`；之后只把待办 #90 的删除挪进 `179cfed0`，文件内容不变）「修正后可签收」，必须修改 6 条，全部处理——定位样本按整包比较会把跨秒重发误计成新样本 → 改按坐标字段辨认（`eb19dce2`）；转换副本的落盘名称只在传输层观察 → 补存储入口的观察（`fb431378`）；迁移期望沿用被测实体的默认值 → 改成显式列值并读原始列（`8f362b0d`）；对时特征与传输替身共用生产常量 → 用协议字面值（`857dbcc0`、`20511bff`）；宿主时钟回拨被报成日期编码错误 → 明确报时钟前提失败（`48a24b9d`）；证据与待办归属（#90 挪回 F-T01 的最后一个提交，`179cfed0`）。第 2 轮 `92009bd1..d5fe5b1c`「修正后可签收」，必须修改 2 条，全部处理——替身也用字面值；补方案原文改法的证据（即上面的幂等条件、版本等式、认证归未知三条）。第 3 轮 `92009bd1..20511bff`「修正后可签收」，写明「没有其它必须修改项」，签收只差最终证据与还原后的 G，两者见上。
+- 范围外发现（不在本批处理）：`LocationTransmissionManager.kt:247` 的 `return sampleDelta > MAX_LOCATION_FIX_AGE_MS` 不可达（死代码候选，第 4 / 5 批清理）；`AppExitGate` 在途的退出被连接取消后、新界面出现之前，真实划卡也会被拒（注释写明是有意的，未在真机验证，关联待办 #70、#72）；W6 只覆盖单卡 101 项目录；任务书称现有 EXIF 样本是正方形，实际是 6000×4000 与 4000×3000（用例已按实际写）。
+- 仍未核实（留给后续批次）：真机行为（所有者稍后自己跑）；设备自动测试的基线失败（第 2 批 F-T05）；F-T06「后台下载保留」埋错的本轮证据（第 2 批 F-T09 补）。
+
 ### B2 系统接缝安全网
 
 分两次签收：**2a 主机部分**（F-T01 的时钟重载、F-T04 的 Robolectric 接缝、F-T09、F-T10），**2b 设备与样本部分**（F-T05、F-T08）。
