@@ -19,6 +19,7 @@ import com.saschl.cameragps.service.coordinator.PresenceStartRequests
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import timber.log.Timber
@@ -29,6 +30,17 @@ class CameraDeviceCompanionService : CompanionDeviceService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val presenceStarts = PresenceStartRequests(scope)
 
+    /**
+     * What a presence request waits for before it may start the sender: the app's preferences,
+     * loaded once per process. Tests replace it to see the request arrive at the wait.
+     */
+    internal var awaitPreferencesLoaded: suspend () -> Unit = {
+        (application as CameraGpsApplication).preferencesLoaded.join()
+    }
+
+    /** The presence request in flight for the association, or `null` when there is none. Observation only. */
+    internal fun presenceRequest(associationId: Int): Job? = presenceStarts.pending(associationId)
+
     @SuppressLint("MissingPermission")
     private fun requestLocationSenderStart(address: String?, associationId: Int? = null) {
         address ?: return
@@ -36,7 +48,7 @@ class CameraDeviceCompanionService : CompanionDeviceService() {
         val request = requests.request(address, DeviceConnectionSource.Presence, associationId) ?: return
         val key = associationId ?: request.address
         presenceStarts.appeared(key) {
-            (application as CameraGpsApplication).preferencesLoaded.join()
+            awaitPreferencesLoaded()
             if (missingPermissions() || !LocationSenderService.hasLocationPermission(this)) return@appeared
             try {
                 requests.submit(request) { approved ->

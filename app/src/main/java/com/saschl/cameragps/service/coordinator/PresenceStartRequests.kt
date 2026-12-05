@@ -29,4 +29,7 @@ internal class PresenceStartRequests(
     fun disappeared(key: Any) {
         pending.remove(key)?.cancel()
     }
+
+    /** The request in flight for [key], or `null` when there is none. Observation only. */
+    fun pending(key: Any): Job? = pending[key]
 }
