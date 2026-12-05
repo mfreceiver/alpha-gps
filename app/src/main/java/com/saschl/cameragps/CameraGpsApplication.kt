@@ -42,7 +42,17 @@ class CameraGpsApplication : Application() {
     lateinit var preferencesLoaded: Job
         private set
 
-    val services: AppServices by lazy { AppServices(this) }
+    private val servicesDelegate = lazy { AppServices(this) }
+
+    /** The app's one graph, built the first time something asks for it. */
+    val services: AppServices by servicesDelegate
+
+    /**
+     * The app's graph, but only once it has been built: `null` while nothing has asked for it yet.
+     * For tests that have to stop whatever the app started, without starting anything themselves.
+     */
+    internal fun initializedServicesOrNull(): AppServices? =
+        if (servicesDelegate.isInitialized()) servicesDelegate.value else null
 
     /**
      * The welcome decision of this process. Memory only: the request itself lives in the
