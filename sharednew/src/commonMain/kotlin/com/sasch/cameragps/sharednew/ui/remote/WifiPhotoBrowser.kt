@@ -50,12 +50,10 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.role
@@ -135,6 +133,8 @@ import com.sasch.cameragps.sharednew.remote.wifi.formatByteSize
 import com.sasch.cameragps.sharednew.remote.wifi.shouldShowBatchSummary
 import com.sasch.cameragps.sharednew.remote.wifi.thumbnailWindow
 import com.sasch.cameragps.sharednew.remote.wifi.WifiCameraCapture
+import com.sasch.cameragps.sharednew.ui.components.feedback.HapticCue
+import com.sasch.cameragps.sharednew.ui.components.feedback.LocalAlphaHaptics
 import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleButton
 import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleRole
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassCheckbox
@@ -179,11 +179,6 @@ internal fun WifiPhotoBrowser(
     downloadFormat: WifiDownloadFormatSetting = WifiDownloadFormatSetting.Default,
     gridOptions: WifiGridOptions = WifiGridOptions(),
     onGridOptionsChange: (WifiGridOptions) -> Unit,
-    /**
-     * The user's "touch feedback" switch. It only gates the long-press pulse of a range selection:
-     * selecting, dragging and the automatic scroll work either way.
-     */
-    hapticsEnabled: Boolean = true,
 ) {
     val controller = viewModel.controller
     val identifier = viewModel.identifier
@@ -239,10 +234,8 @@ internal fun WifiPhotoBrowser(
     // Long-press-and-drag range selection. The pointer handler is keyed on the day, never on the
     // selection, and reads the live day through rememberUpdatedState.
     val latestIndex by rememberUpdatedState(visibleIndex)
-    // Read when the pulse is due: a gesture that is already running follows a change of the switch.
-    val latestHapticsEnabled by rememberUpdatedState(hapticsEnabled)
     val density = LocalDensity.current
-    val haptics = LocalHapticFeedback.current
+    val haptics by rememberUpdatedState(LocalAlphaHaptics.current)
     val actionPx = with(density) { TileActionSize.toPx() }
     val drag = remember { RangeDragState() }
     var dragActive by remember { mutableStateOf(false) }
@@ -347,7 +340,7 @@ internal fun WifiPhotoBrowser(
             val anchorId = index.captures.getOrNull(anchor.captureIndex)?.id ?: return@awaitEachGesture
             val session = viewModel.beginRangeSelection(anchorId, index) ?: return@awaitEachGesture
             // The pulse follows the switch as it is now; a refused or busy start never pulses.
-            if (latestHapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+            haptics.perform(HapticCue.RemoteAction)
             drag.start(session, session.anchorIndex, pressed.position.x, pressed.position.y)
             dragActive = true
             pressed.consume()

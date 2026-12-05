@@ -70,7 +70,6 @@ fun AndroidWifiRemoteScreen(identifier: String, entryConnectAttempted: MutableSt
             )
         },
         onAcknowledgeExperimentalNotice = { PreferencesManager.acknowledgeWifiRemoteNotice(context) },
-        hapticsEnabled = PreferencesManager.isHapticsEnabled(context),
         onAppSettings = openAppSettings,
         onVpnSettings = openVpnSettings,
         onDownloadPhotos = { downloads -> controller.downloadPhotos(identifier, downloads) },

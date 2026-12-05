@@ -784,7 +784,6 @@ fun WifiRemoteScreen(viewModel: WifiRemoteViewModel, onConnect: (String) -> Unit
                       */
                      onViewerDetailsVisibleChanged: (Boolean) -> Unit = {},
                      /** Whether the user allows touch feedback; it only gates the grid's long-press pulse. */
-                     hapticsEnabled: Boolean = true,
                      /**
                       * The page's single message queue. The platform entry owns it, so its own
                       * results (a refused connection, a settings screen that cannot open) and the
@@ -1039,7 +1038,6 @@ fun WifiRemoteScreen(viewModel: WifiRemoteViewModel, onConnect: (String) -> Unit
                                 WifiPhotoBrowser(
                                     state, viewModel, onDownloadPhotos, downloadFormat, gridOptions,
                                     onGridOptionsChange = onGridOptionsChange,
-                                    hapticsEnabled = hapticsEnabled,
                                 )
                             }
                         }

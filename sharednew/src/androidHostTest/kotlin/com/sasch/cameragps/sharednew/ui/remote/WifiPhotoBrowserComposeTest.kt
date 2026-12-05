@@ -12,11 +12,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.hapticfeedback.HapticFeedback
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.InputModeManager
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsActions
@@ -62,6 +59,9 @@ import com.sasch.cameragps.sharednew.remote.wifi.WifiRemotePhase
 import com.sasch.cameragps.sharednew.remote.wifi.WifiRemoteState
 import com.sasch.cameragps.sharednew.remote.wifi.WifiSessionPurpose
 import com.sasch.cameragps.sharednew.remote.wifi.WifiTransferFailureReason
+import com.sasch.cameragps.sharednew.ui.components.feedback.AlphaHaptics
+import com.sasch.cameragps.sharednew.ui.components.feedback.HapticCue
+import com.sasch.cameragps.sharednew.ui.components.feedback.LocalAlphaHaptics
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassBackground
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassSnackbarHostState
 import com.sasch.cameragps.sharednew.ui.theme.CameraGpsTheme
@@ -107,13 +107,12 @@ class WifiPhotoBrowserComposeTest {
     private val raw = WifiCameraPhoto(1, "A.ARW", 25_000_000, "image/x-sony-arw", "", captureId = "a")
     private val liveRegion = SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite)
 
-    /** The user's touch-feedback switch as the page reads it, and the pulses the grid asked for. */
-    private var hapticsEnabled by mutableStateOf(true)
+    /** The touch-feedback switch and pulses emitted by the test provider. */
+    private var feedbackEnabled by mutableStateOf(true)
     private var pulses = 0
-    private val haptics = object : HapticFeedback {
-        override fun performHapticFeedback(hapticFeedbackType: HapticFeedbackType) {
-            pulses++
-        }
+    private val haptics = AlphaHaptics { cue ->
+        assertEquals(HapticCue.RemoteAction, cue)
+        if (feedbackEnabled) pulses++
     }
 
     private fun showBrowser(
@@ -135,7 +134,7 @@ class WifiPhotoBrowserComposeTest {
         var gridOptions by mutableStateOf(options)
         compose.setContent {
             val sessions by controller.sessions.collectAsState()
-            CompositionLocalProvider(LocalHapticFeedback provides haptics) {
+            CompositionLocalProvider(LocalAlphaHaptics provides haptics) {
                 CameraGpsTheme {
                     GlassBackground(contentIsBackdropSource = false) {
                         Column {
@@ -150,7 +149,6 @@ class WifiPhotoBrowserComposeTest {
                                 downloadFormat = format,
                                 gridOptions = gridOptions,
                                 onGridOptionsChange = { gridOptions = it },
-                                hapticsEnabled = hapticsEnabled,
                             )
                         }
                     }
@@ -486,7 +484,7 @@ class WifiPhotoBrowserComposeTest {
         // rule wait for idle: this test moves the clock itself and asks for idle between steps only.
         compose.mainClock.autoAdvance = false
         fun switch(enabled: Boolean) = compose.runOnIdle {
-            hapticsEnabled = enabled
+            feedbackEnabled = enabled
             Snapshot.sendApplyNotifications()
         }
         fun pulsesSoFar() = compose.runOnIdle { pulses }
