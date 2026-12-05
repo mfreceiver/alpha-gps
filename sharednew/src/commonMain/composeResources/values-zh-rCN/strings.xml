@@ -301,6 +301,7 @@
     <string name="whats_new_0150_startup">更新说明在冷启动后的第一个界面就显示。</string>
     <string name="whats_new_0150_info">相机信息里的「保持活跃」只保留开关和帮助入口。</string>
     <string name="whats_new_0150_viewer">单张预览：文件名后面直接显示格式标签，拍摄参数显示在顶栏下方的细条里（右端是详情按钮），下载按钮在照片下方居中，不再随照片加载而移动。</string>
+    <string name="whats_new_0162_slide">所有完整页面之间（设备清单、相机页、照片传输、遥控、设置与帮助子页）统一采用一致的侧边切换动画。</string>
     <string name="whats_new_0161_slide">从设备清单进入设置或帮助页时，下层页面的标题不再透过滑入页面重叠显示。</string>
     <string name="whats_new_0161_flight">从设备清单打开相机时，恢复标题飞入顶栏的过渡动画。</string>
     <string name="whats_new_0161_logs">运行日志保留清晰的模块名称，并补充页面转场与蓝牙断开原因详情。</string>
