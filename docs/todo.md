@@ -58,10 +58,10 @@
 - 验收：2× 中英、矮窗、键盘/读屏下能到末项，弹出菜单再关闭能回到原按钮，Viewer 的滚动/拖动不争抢。
 - 依据：CapsuleDialog、GlassBottomSheet、WifiPhotoViewer、WifiConnectionOverlay、SharedWelcomeScreen；cheatsheet §4；报告 §5.3-8、§5.9.1-7、S20b、§5.4-14b。
 
-### 74. 按角色清理重复尺寸、透明度、位移与主题别名（架构方案阶段 5）
-- 做什么：原范围不变——先分清值巧合与语义等价，再逐组件迁移；核实 8/4/10 dp、照片遮罩、一次性阈值、前景角色和位移动效。另加：`theme/Color.kt` 的八个角色保持唯一公开口径，`components/glass/` 内按 M3 命名读取的字段（`primary`、`onSurface`、`error`…）迁到语义角色（`accent`、`textPrimary`、`danger`…），M3 命名的基础字段改 internal；`Dimens.kt` 分出形状 / 尺寸 / 间距（`AlphaSpacing`）三层供新代码使用；对齐方案 §2 所列的跨页反馈不一致项；`app/.../ui/device/DeviceDetailScreen.kt` 改名 `AndroidDeviceDetailScreen.kt`；删除 `ui/settings/SettingsCard.kt` 别名与无调用的 `DeviceConnectionButton`（以编译结果为准）。不做裸 `.dp` 的全量机械替换。
-- 验收：原验收不变——亮暗与三类窗的几何/对比保持；确认等价处只有一个定义，PaletteContrastTest 与基线不放宽；不大面积按数值替换。外加：`components/glass/` 之外读不到 M3 命名的基础字段；不再有同名的两份 `DeviceDetailScreen`。
-- 依据：AlphaDimens、AlphaColors、MotionTokens、AdaptiveContent、WifiPhotoDates、WifiPhotoBrowser；报告 S11/S13、R8、§5.5-3、§5.6-3、§6.1-11；`docs/ui-architecture-plan-2026-12.md` §4、§7 阶段 5、§8。
+### 74. 对齐跨页反馈的不一致项（页面层，架构方案阶段 5 的剩余部分）
+- 做什么：令牌部分已合入——`AlphaColors` 的八个角色成为唯一公开口径，`components/glass/` 内按 M3 命名读取的字段迁到语义角色与主题内部的材质令牌，`Dimens.kt` 分成 `AlphaShapes` / `AlphaDimens` / `AlphaSpacing` 三层，`app/.../ui/device/DeviceDetailScreen.kt` 已改名 `AndroidDeviceDetailScreen.kt`，`SettingsCard.kt` 与无调用的 `DeviceConnectionButton` 已删除。剩余：评审 §2.10 的 12 组跨页反馈不一致（Wi-Fi 连接失败、蓝牙失败、权限被拒、成功反馈、进行中、危险确认、展开说明、状态文字动效、蓝牙关闭、忙碌时 Back、页内入场、`scrollEdge`）只迁了共享对话框与胶囊的图标、转圈尺寸，其余在各页面层。逐组先判断是「值巧合」还是「语义等价」，等价的才统一到同一种视觉词汇；方案核查已判第 12 组为误报、第 6 与第 10 组属于业务差异，保留。不做裸 `.dp` 的全量机械替换。
+- 验收：每组有一句结论（统一到什么，或为何保留）；亮暗与三类窗的几何和对比保持；`PaletteContrastTest` 与两个守卫基线不放宽；不大面积按数值替换。
+- 依据：`docs/ui-architecture-review-2026-12.md` §2.10 的 12 组表与问题 58；`docs/ui-architecture-plan-2026-12.md` §2.2（问题 58 的修正）、§7 阶段 5、§8。
 
 ### 75. 核对设备清单时钟、未保存设备路径与缺硬件状态
 - 做什么：验证分钟跳变、跨平台 SharedDeviceList 未保存设备调用及 CDM/蓝牙不可用分支，分别记录仍可达/已退休路径。
