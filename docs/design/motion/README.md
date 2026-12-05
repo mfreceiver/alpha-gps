@@ -31,10 +31,10 @@
 | 原位替换 | 新内容当帧出现，120 ms 内上移 4 dp 归位；旧内容当帧移除（不留退场文字，页内没有退场）；首次组合不起动画；再次变化立即到位。「替换」只有三种被认可的视觉，同类操作不得各用一种：状态句与标题文字用这一种（上移 4 dp）；槽位内容（连接步骤、下载槽）用 120 ms 交叉淡入，旧内容同样当帧消失；提示条换消息保留文字滑入 / 退场（§5） | `Modifier.motionReplacement(key)`（`AlphaMotion.kt`） |
 | 按压 | 120 ms 到 0.97、抬起 120 ms 回 1；停用态不缩放 | `Modifier.motionPress(pressed, enabled)` |
 | 指示器定位 | 选中块 / 滑块 / 胶囊高亮 200 ms 移到目标，只动图层或画布 | `rememberMotionFloat(target, Pace.Medium, label)` + `graphicsLayer` / Canvas |
-| 空间转场 | 页面推进：新页 280 ms 全宽滑入、旧页静止；弹出：离开页 200 ms 滑出；受限路由两侧瞬时（销毁旧业务树）；单目标入场：页内切换用 200 ms `Medium` / `Regular` 淡入，配合纵向 12 dp 或横向 8 dp 位移；照片飞行见 §6 | `app/.../ui/nav/AlphaNavDisplay.kt`、`MotionEnter` |
+| 空间转场 | 页面推进：新页 280 ms 全宽滑入、旧页静止；弹出：离开页 200 ms 滑出；受限路由两侧瞬时（销毁旧业务树）；单目标入场：页内切换用 200 ms `Medium` / `Regular` 淡入，配合纵向 12 dp 或横向 8 dp 位移；照片飞行见 §6 | `app/.../ui/nav/AlphaNavDisplay.kt`（边表 `AppTransitions.kt`）、`MotionEnter` |
 | 手势跟随 | 底部面板拖拽与进退场共用同一个进度，松手按剩余距离 × 200 ms | `ui/components/motion/AlphaOverlayMotion.kt` 的 `OverlayMotion` |
 | 进度与活动 | 确定进度直接画；不确定进度为单色开口弧（1200 ms / 圈），不可见或移除动画时停止订阅帧 | `ActivityIndicator`（`AlphaMotion.kt`），共享一个 `ActivityClock` |
-| 场景交接 | 同名标题或等圆角外壳跨页移动：源端点在导航回调之前采集，目标端点登记后由窗口根部的场景层绘制（前进 280 ms，返回 200 ms）；拿不到两端就地呈现（§10） | `captureTitle` / `captureShell`、`rememberSceneTitleEndpoint` + `sceneTitleEndpoint`、`sceneShellEndpoint` + `sceneShellContent`（`ui/components/motion/SceneTransition.kt`） |
+| 场景交接 | 同名标题或等圆角外壳跨页移动：源端点在导航回调之前采集，目标端点登记后由窗口根部的场景层绘制（前进 280 ms，返回 200 ms）；源端点采集失败或目标失配时走该边声明的回退，被打断或系统移除动画时立即呈现终态（§10） | `capture(spec)` / `captureTitle` / `captureShell`、`rememberSceneTitleEndpoint` + `sceneTitleEndpoint`、`sceneShellEndpoint` + `sceneShellContent`、`StateTransitionBox`（`ui/components/motion/SceneTransition.kt`、`TransitionSpec.kt`） |
 
 策略入口：`MotionPolicy(reduced, visible)`，`LocalMotionPolicy` 默认「不动画」；`ProvideAlphaMotion(visible, platformScale)` 在 Activity 根部提供，动画倍率取 Compose 的 `MotionDurationScale`（系统动画时长缩放）。需要响应「中途移除动画」的动画必须走 `animate*AsState` 路线（`rememberMotionFloat`），`Animatable.animateTo` 在开始时就固定了倍率。
 
@@ -42,16 +42,17 @@
 
 - 策略变为 false（系统移除动画，或页面不可见）时，`rememberReplacementProgress` 重算为 null，旧动画的 `LaunchedEffect` 随旧组合取消，`motionReplacement` 的位移当帧为 0；同一个内容键在策略恢复后也不补播。
 - 叠层的 `OverlayMotion.Run` 按（代次, 是否动画）重启效果，进度直接落到目标值：进入中的面板当帧全开，仍是同一个面板，焦点不变（开启它的按钮尚未获焦），也不会多出第二个面板。
-- 这些原语底层用的是 `Animatable.animateTo` / 挂起 `animate`；固定的倍率由键控重组与效果取消兜住，所以不改写成逐帧重读倍率。页面代码因此**不得**自己调用 `Animatable.animateTo` 或挂起 `animate`：新的装饰动效只用八个原语的助手（`motionReplacement` / `motionPress` / `rememberMotionFloat` / `MotionEnter` / `OverlayMotion` / `PhotoFlight` / `captureTitle` / `captureShell`）或带 `animationSpec` 的 `animate*AsState`。
+- 这些原语底层用的是 `Animatable.animateTo` / 挂起 `animate`；固定的倍率由键控重组与效果取消兜住，所以不改写成逐帧重读倍率。页面代码因此**不得**自己调用 `Animatable.animateTo` 或挂起 `animate`：新的装饰动效只用八个原语的助手（`motionReplacement` / `motionPress` / `rememberMotionFloat` / `MotionEnter` / `OverlayMotion` / `PhotoFlight` / `capture(spec)` / `captureTitle` / `captureShell`）或带 `animationSpec` 的 `animate*AsState`。
 
 ## 4. 导航与返回所有权
 
 - `AlphaNavDisplay`（app 层）替换了根栈、设置子栈、帮助子栈的 `NavDisplay`。v0.14.0 起**所有 push / pop 边都播放滑动**（推进 280 ms、弹出 200 ms，含 清单 ↔ 设置、设置 → 运行日志、清单 → 故障排查）；只有栈替换（欢迎页 → 清单、离开相机页面）、受限路由与父级正在转场是瞬时。
-- **有交接的边瞬时换页**（v0.13.0）：`AlphaNavDisplay(titleSceneKey = …)` 发现场景宿主里有与本次导航对应的待飞标题时，这一边不再全宽滑动（两侧瞬时，复用瞬时 / 代次装饰器），由场景层接手标题的移动（§10）；受限路由、栈替换、父级正在转场仍然优先瞬时。
+- **边表**：`AlphaNavDisplay(edgeSpec = …)` 接收一张 `(from, to) -> TransitionSpec` 的纯函数边表（`rootEdgeSpec` / `settingsEdgeSpec` / `helpEdgeSpec`，`app/.../ui/nav/AppTransitions.kt`；页内的设备边表在 `sharednew/.../ui/device/DeviceTransitions.kt`）。每条边声明 `Instant`、`PushSlide` / `PopSlide`、`InPlace`（页内入场）或 `Flight`（键、种类、方向与回退），导航不再自己推断哪条边飞。
+- **有交接的边瞬时换页**（v0.13.0）：边表声明了飞行、且场景宿主里有与本次导航同键同向的待飞或进行中的交接时，这一边不再全宽滑动（两侧瞬时，复用瞬时 / 代次装饰器），由场景层接手标题的移动（§10）。源采集失败的飞行边照常滑动，方向跟栈的实际增减；采集成功后目标失配或超时，由目的页根部按边表声明的 `PopSlide` / `PushSlide` 补播，不再硬切。边表声明 `Instant` 的边（带主题的排障深链、欢迎页 → 清单）、栈替换、父级正在转场仍然瞬时。
 - **「换画面」分三类**：
-  - 导航（经 `AlphaNavDisplay` 的栈）：设置子栈只有 音效 / 电池优化 / 后台与运行条件 三条边有同名标题并飞标题；帮助子栈只有 FAQ ↔ 关于飞「关于」标题（`helpAboutEdge`，两个方向同一把钥匙，`HelpNavigationEdgeTest`），FAQ → 隐私、关于 → 许可证 / 隐私、许可证 → 全文都是滑动。根栈上 帮助 FAQ → 故障排除指南（无主题）飞标题，带主题的排障深链保持瞬时；清单 ↔ 设置、设置 → 运行日志等没有同名标题的边滑动。帮助与运行日志是根栈目的地：从设置进入是根栈上的一次推进（滑动，Back 回到设置），不是设置页内的切换。
+  - 导航（经 `AlphaNavDisplay` 的栈）：设置子栈只有 音效 / 电池优化 / 后台与运行条件 三条边有同名标题并飞标题；帮助子栈只有 FAQ ↔ 关于飞「关于」标题（`helpEdgeSpec`，两个方向同一把钥匙，`HelpNavigationEdgeTest`），FAQ → 隐私、关于 → 许可证 / 隐私、许可证 → 全文都是滑动。根栈上 帮助 FAQ → 故障排除指南（无主题）飞标题，带主题的排障深链保持瞬时；清单 ↔ 设置、设置 → 运行日志等没有同名标题的边滑动。帮助与运行日志是根栈目的地：从设置进入是根栈上的一次推进（滑动，Back 回到设置），不是设置页内的切换。
   - 页内弹窗：设置里的「更新说明」是 `WhatsNewSettingsRow` 点开的 `CapsuleDialog`（页内叠层，§5），不进任何栈，返回所有权在叠层。
-  - 业务状态切换：设备清单 → 设备页及其各个连接状态、工具访问（照片传输 / 遥控拍摄 → 连接卡）、相机照片的日期列表 ↔ 网格，都是同一个根目的地内的状态变化，按路径使用页内横移、场景交接（§10 的同名标题 / 外壳接管）或瞬时切换。
+  - 业务状态切换：设备清单 → 设备页及其各个连接状态、工具访问（照片传输 / 遥控拍摄 → 连接卡）、相机照片的日期列表 ↔ 网格，都是同一个根目的地内的状态变化，按路径使用页内横移、场景交接（§10 的同名标题 / 外壳接管）或瞬时切换；由 `StateTransitionBox` 按设备边表换页（§10「宿主语义」）。
   - 设置「帮助与诊断」等六行入口因此只有三行飞标题：不给另外三行统一加 `captureTitle`，设备页返回清单的标题交接见 §10。
 - 转场期间背景相位被锁住（`BackdropClock.lockPhase()`），两页只以公共 G0 为取样源；离场页由 `Modifier.navigationInputGate(false)` 拒绝触摸、焦点与读屏，并在叠层之后再挂一个吞返回的处理器，保证一次返回只到达目标页一次。
 - **不支持预测性返回**：清单 `android:enableOnBackInvokedCallback="false"`，所有 `NavigationBackHandler` 仍只在返回完成时执行业务操作。
@@ -122,7 +123,7 @@
 
 - `scripts/ui_motion_guard.sh --strict`：受管范围内不得内联 `tween(`、`spring(`、`CubicBezierEasing(`、`keyframes(`、`snap(`、`animateContentSize`、`expandVertically`、`shrinkVertically`，也不得省略 `animationSpec` 的 `animate*AsState`；豁免 `ui/theme/MotionTokens.kt` 与 `ui/components/motion/`。自测 `scripts/ui_motion_guard_test.sh`。
 - 组合层测试一律 `mainClock.autoAdvance = false` 并用 `ProvideAlphaMotion(visible = true, platformScale = 1f)` 控制倍率；必测四点：移除动画时同帧到终态、动画中途移除动画同帧到终态、不可见时无动画、布局几何不随进度变化。「中途移除动画」用 `createComposeRule(effectContext = durationScale)` 注入的 `MotionDurationScale` 状态翻转倍率，提交后当帧断言：只改 `platformScale` 走不到这条路径，连续推进 120 / 200 ms 之后再断言「同帧」也不算；零倍率（组合前就是 0）与中途归零分别各有用例。
-- 主要测试：`MotionTokensTest`、`MotionPolicyComposeTest`（含原位替换中途归零的可观测契约，§3）、`MotionEnterComposeTest`、`MotionOverlayInterruptionTest`、`DeviceMotionComposeTest`、`MiscMotionComposeTest`、`ExternalLinkComposeTest`（外链打不开时页内提示一次）、`BrowserMotionComposeTest`、`RemoteMotionComposeTest`、`ViewerMotionComposeTest`、`PhotoFlightComposeTest`、`BackdropClockTest`、`BackdropMotionComposeTest`、`BackdropPerfPolicyTest`、`BackdropPerfMonitorComposeTest`、`BackdropWindowSamplesTest`、`PaletteContrastTest`；v0.13.0 起 `SceneTransitionComposeTest`、`SceneWiringComposeTest`、`ToolHandoffComposeTest`、`OverlayAnchorMotionComposeTest`、`DeviceReflowComposeTest`、`GlassTopBarIslandComposeTest`（顶栏形变不随背景帧率档位变化、换档不换取样源）、`DeviceDetailTopBarComposeTest`；app 单元测试 `HelpNavigationEdgeTest`（帮助子栈只有 FAQ ↔ 关于飞标题）、`LicenseTextLoadTest`（许可全文的四种读取结果）；设备端 `AlphaNavDisplayTest`（返回所有权、转场锁、离场页输入闸、有交接的边瞬时）。
+- 主要测试：`MotionTokensTest`、`MotionPolicyComposeTest`（含原位替换中途归零的可观测契约，§3）、`MotionEnterComposeTest`、`MotionOverlayInterruptionTest`、`DeviceMotionComposeTest`、`MiscMotionComposeTest`、`ExternalLinkComposeTest`（外链打不开时页内提示一次）、`BrowserMotionComposeTest`、`RemoteMotionComposeTest`、`ViewerMotionComposeTest`、`PhotoFlightComposeTest`、`BackdropClockTest`、`BackdropMotionComposeTest`、`BackdropPerfPolicyTest`、`BackdropPerfMonitorComposeTest`、`BackdropWindowSamplesTest`、`PaletteContrastTest`；v0.13.0 起 `SceneTransitionComposeTest`、`SceneWiringComposeTest`、`ToolHandoffComposeTest`、`OverlayAnchorMotionComposeTest`、`DeviceReflowComposeTest`、`GlassTopBarIslandComposeTest`（顶栏形变不随背景帧率档位变化、换档不换取样源）、`DeviceDetailTopBarComposeTest`；app 单元测试 `AppTransitionsTest`（根栈 / 设置 / 帮助三张边表：哪些边飞、飞行回退的方向、带主题深链两腿瞬时）、`HelpNavigationEdgeTest`（帮助子栈只有 FAQ ↔ 关于飞标题）、`LicenseTextLoadTest`（许可全文的四种读取结果）；设备端 `AlphaNavDisplayTest`（返回所有权、转场锁、离场页输入闸、有交接的边瞬时）。
 
 ## 9. 已知不足与需要真机确认的点
 
@@ -137,21 +138,22 @@
 ## 10. 场景级连贯动效（v0.13.0）
 
 - **宿主与绘制层**：`ui/components/motion/SceneTransition.kt`。窗口根部的 `GlassBackground` 持有唯一的 `SceneTransitionHost`（`LocalSceneTransitionHost`），在正文与叠层层之间挂一层只有绘制的场景层；嵌套的 `GlassBackground`（Wi-Fi 远程页）复用祖先宿主，自己的叠层出现时中止场景。场景不注册返回处理器、不抢焦点、不进取样源；真实业务页从提交帧起承接输入，飞行中的代理只负责画。
-- **采集与登记**：在导航回调**之前**调用 `captureTitle(key)` / `captureShell(key)`，返回时传 `returning = true`。两端用修饰符登记：标题 `Modifier.sceneTitleEndpoint(endpoint)`（`endpoint = rememberSceneTitleEndpoint(key, text)`，`endpoint?.onTextLayout` 接到同一个 `Text`；目标标题处于岛态时不参与）；外壳 `Modifier.sceneShellEndpoint(key, shape)` + 内容槽 `Modifier.sceneShellContent(key)`。源端点必须已放置且在安全区内，采集结果当场返回。等待期间保持目标画面隐藏，目标失配或超时后接上声明的回退；叠层阻断、系统移除动画或主动取消立即释放画面。禁止为动画滚动寻找原项。
+- **采集与登记**：在导航回调**之前**调用 `captureTitle(key)` / `captureShell(key)`，返回时传 `returning = true`。两端用修饰符登记：标题 `Modifier.sceneTitleEndpoint(endpoint)`（`endpoint = rememberSceneTitleEndpoint(key, text)`，`endpoint?.onTextLayout` 接到同一个 `Text`；目标标题处于岛态时不参与）；外壳 `Modifier.sceneShellEndpoint(key, shape)` + 内容槽 `Modifier.sceneShellContent(key)`。源端点必须已放置且在安全区内，采集结果当场返回，失败原因分三类：源不可用（端点缺失、锚点越出安全区）→ 调用方走该边声明的回退；叠层阻断或动效策略关闭 → 目的画面立即落位；交接被打断 → 被替换的场景立即呈现，新边走它声明的回退。等待期间保持目标画面隐藏（目的页的标题端点、连接卡正文与挂了 `sceneBodySettle` 的正文），目标失配或超时后接上声明的回退；叠层阻断、系统移除动画或主动取消立即释放画面。禁止为动画滚动寻找原项。
 - **展开（同名标题）**：用目标样式的单份字形，从源首基线直线到目标首基线、按字号比等比缩放、全程不透明、无过冲；前进 280 ms `Long` / `Regular`，返回 200 ms `Medium` / `Regular`（两个方向同用 `Regular`，返回不用 `Leaving`）。
-- **接管（外壳）**：胶囊 / 卡片的等圆角轮廓四边与圆角插值，前进 280 ms、返回 200 ms，都是 `Regular`；高比 ≤ 6、宽比 ≤ 1.6、中心跨距 ≤ 可见窗高 0.7，过限直接落位；卡内真实内容（步骤、就绪、取消）从提交帧起在目标位置实色可点。设备页 → 照片传输：等蓝牙就绪被消费且原入口可见时才采集；设备页 → 遥控拍摄：与照片传输同一路径，先连蓝牙，连接成功、入口可见时才采集。模态声明、权限、失败 / 重试、直接进入日期页、带主题深链、中途返回 → 直接落位；只有页内返回梯子真正关闭同一访问的连接卡、且卡与原按钮匹配时才画反向壳。
+- **接管（外壳）**：胶囊 / 卡片的等圆角轮廓四边与圆角插值，前进 280 ms、返回 200 ms，都是 `Regular`；高比 ≤ 6、宽比 ≤ 1.6、中心跨距 ≤ 可见窗高 0.7，过限改走该边声明的回退（目的页从下方 12 dp 淡入）；卡内真实内容（步骤、就绪、取消）从提交帧起在目标位置实色可点。设备页 → 照片传输与遥控拍摄：在蓝牙就绪、路由即将打开的同一回调里采集按钮外壳（已连接时点击即采集）；缺 Wi-Fi 权限或照片传输提示尚未确认时不采集。模态声明、失败 / 重试、直接进入日期页、带主题深链、中途返回 → 直接落位；只有页内返回梯子真正关闭同一访问的连接卡、且卡与原按钮匹配时才画反向壳。
 - **覆盖**：菜单 / 气泡 / 对话框承接触发按钮，见 §5。
 - **重排（留在同一页）**：设备页机身 + 漫光 + 角标在同一绘制层，只在展示状态或说明类别变化时补偿绘制（200 ms `Regular`，中心位移 ≤ 64 dp、等比 0.88–1.14），恢复操作胶囊只做 ≤ 24 dp 的纵向补偿；不进入测量。FAQ 答案 4 dp 落位。
-- **正文落位**：参与交接的新页正文用 `Modifier.sceneBodySettle(key, entering = true)`（+12 dp → 0，alpha 前 70% 到 1），返回 −8 dp → 0；副标题 `Modifier.sceneSubtitleSettle(key, entering)` 在飞行末段淡入。参与路径不再叠加 `HostedPageEnter`（`ToolHandoffPage`）。
+- **正文落位**：参与交接的新页正文用 `Modifier.sceneBodySettle(key, entering = true)`（+12 dp → 0，alpha 前 70% 到 1），返回 −8 dp → 0。`ToolHandoffPage` 在宿主里有匹配的等待或飞行时挂 `sceneFallbackMotion`（保持与回退），否则才做页内入场，二者不叠加。
 - **背景与预算**：视差 0；场景进行中持 `BackdropClock.lockPhase()`。每窗口至多 1 次主场景、3 个语义对象、1 份移动字形；不新增全根 `LookaheadScope`；重排只移机身。背景帧率档位和动态背景开关只影响背景绘制，场景飞行和顶栏岛式按前景动效策略运行（§11）。
-- **已接的路径**：设备清单磁贴 → 设备页：设备页从结束侧以 200 ms `Medium` / `Regular` 淡入并横移 8 dp。返回独立尝试标题飞行落回原磁贴，交接时清单当帧入场。源采集失败时清单以相同时长和曲线从起始侧淡入并横移 8 dp。相机照片的日期列表 ↔ 网格也用相同的页内入场，网格从结束侧进入，日期列表从起始侧进入。横移方向随布局方向镜像。设置总览 → 音效 / 电池优化 / 后台与运行条件子页标题；帮助 FAQ → 故障排除指南（无主题）、帮助 ↔ 关于。设备页 → 照片传输 / 遥控拍摄的连接卡。没有同名标题的边（清单 ↔ 设置、设置 → 运行日志）按 §4 滑动；带主题的排障深链保持瞬时。照片飞行沿用 `PhotoFlight`（§6），外层不再飞标题。返回设置总览 / 帮助 FAQ 时列表保持原位（不接 `sceneBodySettle`，与设备页返回一致）。
+- **已接的路径**：设备清单磁贴 → 设备页：设备页从结束侧以 200 ms `Medium` / `Regular` 淡入并横移 8 dp。返回在提交前独立采集标题飞行落回原磁贴（不依赖进入时是否采集），交接时清单当帧入场。源不可用（改名、磁贴被顶栏遮住），或采集成功后磁贴两行、滚出屏幕、等待超时，清单都以相同时长和曲线从起始侧淡入并横移 8 dp；等待期间清单保持最终布局并隐藏绘制，原因记在 `AlphaScene` 的 `phase=fallback`。返回飞行途中重开同一台相机时，设备页立即呈现。相机照片的日期列表 ↔ 网格也用相同的页内入场，网格从结束侧进入，日期列表从起始侧进入。横移方向随布局方向镜像。设置总览 → 音效 / 电池优化 / 后台与运行条件子页标题；帮助 FAQ → 故障排除指南（无主题）、帮助 ↔ 关于。设备页 → 照片传输 / 遥控拍摄的连接卡：连接卡与设备页用同一工具键交接外壳，目标失配或超时后目的页从下方 12 dp 淡入；打开外壳的飞行被关闭打断时，设备页立即呈现。没有同名标题的边（清单 ↔ 设置、设置 → 运行日志）按 §4 滑动；带主题的排障深链保持瞬时。照片飞行沿用 `PhotoFlight`（§6），外层不再飞标题。返回设置总览 / 帮助 FAQ 时列表保持原位（不接 `sceneBodySettle`，与设备页返回一致）。
 
 ### 宿主语义
 
-- 提交前调用 `capture(spec)` 或 `captureTitle` / `captureShell`。`CaptureResult.Captured(generation)` 表示宿主已采集源端点，`NotCaptured(failure, detail)` 供调用方在提交前选择该边的回退。失败原因包括源端点缺失、锚点不可用或超出安全区、叠层阻断、动效策略关闭及交接被打断。
+- 提交前调用 `capture(spec)` 或 `captureTitle` / `captureShell`。`CaptureResult.Captured(generation)` 表示宿主已采集源端点，`NotCaptured(failure, detail)` 供调用方在提交前选择该边的回退。失败原因分三类：`NoSource` / `OutOfBounds`（源端点缺失、锚点不可用或超出安全区）走该边声明的回退；`BlockedByOverlay` / `DisabledByPolicy`（叠层阻断、动效策略关闭）当帧呈现目的页；`Interrupted`（这次尝试替换了另一个场景）让被替换的场景立即呈现、新边走回退。`NoFlight` 表示规格里没有飞行，调用它会先退休宿主上残留的等待、飞行或回退。
+- 源端采集失败时，导航按边表播放声明的滑动，页内切换播放声明的入场。源端采集成功后，目的页当帧以最终布局挂载，目标失配或超时由目的页根部播放宿主发布的回退。
 - `pendingWindowMs` 按边配置，默认 200 ms，以帧时间戳量经过的毫秒数，不随动画倍率或刷新率缩放。等待期间目的页保留最终布局，匹配的标题 / 外壳与正文保持隐藏。起飞时代理接管共享元素；取消时立即显示真实内容。`cancel(key)` 只退休同键的等待、飞行或回退，省略键则清空整个宿主。
 - 目标锚点不可用、已绘制、越出安全区、与源端点不能共同绘制，或等待超时，宿主即发布 `SceneFallbackEvent`。目的页根部挂 `Modifier.sceneFallbackMotion(key, returning)`（`returning` 把保持与回退限定在该边的一条腿，留在原处的另一条腿不接手），在匹配请求等待期间挂载时先隐藏根部；事件发布时接上回退，正文落位修饰符此时直接回到终态。回退只动绘制层，以 200 ms `Medium` / `Regular` 淡入并按声明横移 8 dp、纵移 12 dp 或仅淡入；横向随布局方向镜像。`PushSlide` / `PopSlide` 在此阶段分别映射为结束侧 / 起始侧入场，`None` 和移除动画时立即显示。目的页播完消费该代事件，无目的页接手时事件过一个等待窗口清除。新采集或取消可立即退休事件。
-- 页内切换用 `StateTransitionBox(state, specOf)`。在修改状态前调用 `host.capture(specOf(old, new))`，容器当帧替换内容。飞行采集成功时容器保持匹配的目的页，目标失败时接收宿主回退；源采集失败时播放声明的页内回退。`InPlace` 执行目的页入场，`Instant` 当帧呈现。
+- 页内切换用 `StateTransitionBox(state, specOf)`。在修改状态前调用 `host.capture(specOf(old, new))`，容器当帧替换内容。飞行采集成功时容器保持匹配的目的页，目标失败时接收宿主回退；源采集失败时播放声明的页内回退，动效关闭或叠层阻断导致的未采集则当帧呈现。`InPlace` 执行目的页入场，`Instant` 当帧呈现。`state` 是页面的粗粒度分支键（显示哪条路由），每次变化都会销毁重建分支，滚动位置等需要保留的状态放在容器外。
 - `AlphaScene` 记录采集失败、取消与回退发布。日志含 `phase`、`kind`、`key`、`returning`、`generation` 和 `reason`；`phase=fallback` 另含 `motion` 和 `waitedMs`。
 
 ## 11. 顶栏岛式（v0.13.0）
