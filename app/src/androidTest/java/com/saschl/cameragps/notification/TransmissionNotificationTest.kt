@@ -49,15 +49,20 @@ class TransmissionNotificationTest {
             ),
             notifications.map { it.channelId },
         )
+        // One ready camera is "Connected to camera" with its name (no name was passed, so the
+        // generic one); two cameras keep the count line as title and text.
+        val standbyTitle = context.getString(R.string.app_standby_title)
+        val standbyText = context.getString(R.string.app_standby_content)
+        val singleTitle = context.getString(R.string.foreground_service_notification_single_title)
+        val singleText =
+            context.getString(R.string.foreground_service_notification_single_camera_name)
+        val twoCameras = context.getString(R.string.foreground_service_notification, 2)
         assertEquals(
-            listOf(
-                context.getString(R.string.app_standby_content),
-                context.getString(R.string.foreground_service_notification, 1),
-                context.getString(R.string.foreground_service_notification, 2),
-                context.getString(R.string.foreground_service_notification, 1),
-                context.getString(R.string.app_standby_content),
-                context.getString(R.string.foreground_service_notification, 1),
-            ),
+            listOf(standbyTitle, singleTitle, twoCameras, singleTitle, standbyTitle, singleTitle),
+            notifications.map { it.extras.getString(Notification.EXTRA_TITLE) },
+        )
+        assertEquals(
+            listOf(standbyText, singleText, twoCameras, singleText, standbyText, singleText),
             notifications.map { it.extras.getString(Notification.EXTRA_TEXT) },
         )
         // Count decreases are quiet; connecting another camera or reconnecting can alert again.
