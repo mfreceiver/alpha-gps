@@ -13,6 +13,7 @@ import com.sasch.cameragps.sharednew.bluetooth.transport.BleOperationToken
 import com.sasch.cameragps.sharednew.bluetooth.transport.BlePeripheralTransport
 import com.sasch.cameragps.sharednew.bluetooth.transport.BleTransportEvent
 import com.saschl.cameragps.service.transport.GattConnectionRegistry
+import com.saschl.cameragps.service.transport.retireParkedConnection
 import com.sasch.cameragps.sharednew.database.devices.CameraDevice
 import com.sasch.cameragps.sharednew.database.devices.CameraDeviceDAO
 import kotlin.coroutines.CoroutineContext
@@ -23,6 +24,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.newSingleThreadContext
@@ -42,7 +44,8 @@ import org.junit.Test
  *
  * Wires the real [GattConnectionRegistry], [ServicePresenceCoordinator] and
  * [CameraSessionOrchestrator]; only the Android Bluetooth layer is replaced by the fake
- * transport, whose `retireParkedHandle` wiring mirrors `AndroidBleTransport.retireParkedHandle`.
+ * transport, whose `retireParkedHandle` delegates to [retireParkedConnection] — the production
+ * function `AndroidBleTransport.retireParkedHandle` itself calls.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class PendingHandleRetirementTest {
@@ -69,6 +72,7 @@ class PendingHandleRetirementTest {
             // any connection-state callback yet (link still pending, never disconnected).
             fixture.connectRequested(CAMERA)
             assertEquals(BleSessionPhase.Connecting, fixture.session(CAMERA).phase)
+            val parkedHandle = fixture.gatts.getValue(CAMERA)
 
             // Camera B keeps the service alive with its own live link (connection demand).
             fixture.connectRequested(OTHER_CAMERA)
@@ -85,11 +89,26 @@ class PendingHandleRetirementTest {
             // B is untouched and the service was never asked to stop.
             assertTrue(fixture.registry.has(OTHER_CAMERA))
             assertEquals(0, fixture.shutdowns)
+            // The parked handle itself is released — exactly it, exactly once.
+            assertEquals(listOf(parkedHandle), fixture.closedHandles)
+            // The session ends through the production event: one disconnect, no status code
+            // (the camera is gone, the stack reported nothing) and the reason spelled out.
+            fixture.onOrchestratorThread {
+                val disconnects = fixture.transportEvents.filterIsInstance<BleTransportEvent.Disconnected>()
+                assertEquals(1, disconnects.size)
+                val disconnect = disconnects.single()
+                assertEquals(CAMERA, disconnect.identifier)
+                assertEquals(null, disconnect.statusCode)
+                assertFalse(disconnect.isManual)
+                assertEquals("parked handle retired after camera disappeared", disconnect.statusUnavailableReason)
+            }
 
             // A can connect again: fresh session, fresh handle.
             fixture.connectRequested(CAMERA)
             assertEquals(BleSessionPhase.Connecting, fixture.session(CAMERA).phase)
             assertTrue(fixture.registry.has(CAMERA))
+            // The fresh handle was not touched by the retirement of the old one.
+            assertEquals(listOf(parkedHandle), fixture.closedHandles)
         } finally {
             orchestratorThread.close()
         }
@@ -103,6 +122,7 @@ class PendingHandleRetirementTest {
 
             fixture.connectRequested(CAMERA)
             fixture.linkEstablished(CAMERA)
+            val parkedHandle = fixture.gatts.getValue(CAMERA)
             // On the orchestrator thread: the collector launched in the Fixture's init is
             // subscribed before this real Disconnected is emitted, so the count below is exact.
             fixture.onOrchestratorThread { fixture.linkDropped(CAMERA) }
@@ -118,6 +138,16 @@ class PendingHandleRetirementTest {
             fixture.onOrchestratorThread {
                 assertEquals(listOf(CAMERA), fixture.deviceDisconnectedEvents)
             }
+            // The handle is still released, once; and the session layer saw only the real
+            // disconnect (status 8 from the stack), no synthetic one on top.
+            assertEquals(listOf(parkedHandle), fixture.closedHandles)
+            fixture.onOrchestratorThread {
+                val disconnects = fixture.transportEvents.filterIsInstance<BleTransportEvent.Disconnected>()
+                assertEquals(1, disconnects.size)
+                assertEquals(CAMERA, disconnects.single().identifier)
+                assertEquals(8, disconnects.single().statusCode)
+                assertEquals(null, disconnects.single().statusUnavailableReason)
+            }
             // Single absent camera with its handle retired: the sweep may stop the service.
             assertEquals(1, fixture.shutdowns)
         } finally {
@@ -128,12 +158,17 @@ class PendingHandleRetirementTest {
     private class Fixture(thread: CoroutineContext) {
         val registry = GattConnectionRegistry<Any>()
         val gatts = mutableMapOf<String, Any>()
+        /** Handles the production retirement closed, in order. */
+        val closedHandles = mutableListOf<Any>()
         val channel = Channel<BleTransportEvent>(Channel.UNLIMITED)
+        /** Transport events exactly as the session layer receives them. */
+        val transportEvents = mutableListOf<BleTransportEvent>()
         var shutdowns = 0
         val deviceDisconnectedEvents = mutableListOf<String>()
 
         val transport = object : BlePeripheralTransport {
-            override val events: Flow<BleTransportEvent> = channel.receiveAsFlow()
+            override val events: Flow<BleTransportEvent> =
+                channel.receiveAsFlow().onEach { transportEvents += it }
             override fun isConnected(identifier: String) = false
             override fun hasCharacteristic(identifier: String, characteristicUuid: String) = false
             override fun supportsWriteWithResponse(identifier: String, characteristicUuid: String) = false
@@ -168,12 +203,13 @@ class PendingHandleRetirementTest {
             isHandleParked = { address -> registry.entry(address.uppercase())?.isActive == false },
             isDeviceKeepActive = { false },
             retireParkedHandle = { address ->
-                // Mirrors AndroidBleTransport.retireParkedHandle: a handle that never reported
-                // a disconnect owes the session a synthetic Disconnected.
-                val entry = registry.retireIfParked(address.uppercase())
-                if (entry != null && !entry.disconnectedReported) {
-                    channel.trySend(BleTransportEvent.Disconnected(address.uppercase(), statusCode = null))
-                }
+                // The production wiring, unmodified: the retired handle is closed and a session
+                // that never heard a disconnect is told the camera is gone.
+                registry.retireParkedConnection(
+                    address,
+                    close = { closedHandles += it },
+                    emit = { channel.trySend(it) },
+                )
             },
             onShutdownRequested = { shutdowns++ },
         )

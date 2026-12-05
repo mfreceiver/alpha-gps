@@ -224,18 +224,8 @@ class AndroidBleTransport(
      * @return true when a parked handle was retired.
      */
     @RequiresPermission(android.Manifest.permission.BLUETOOTH_CONNECT)
-    override fun retireParkedHandle(mac: String): Boolean {
-        val address = mac.uppercase()
-        return registry.retireParkedHandle(address, ::closeGatt) {
-            eventChannel.trySend(
-                BleTransportEvent.Disconnected(
-                    address,
-                    statusCode = null,
-                    statusUnavailableReason = "parked handle retired after camera disappeared",
-                ),
-            )
-        }
-    }
+    override fun retireParkedHandle(mac: String): Boolean =
+        registry.retireParkedConnection(mac, close = ::closeGatt, emit = { eventChannel.trySend(it) })
 
     /**
      * Cancels a page's connection attempt by retiring only the not-yet-ready handle of [mac]: a
