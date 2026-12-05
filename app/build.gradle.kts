@@ -7,6 +7,7 @@ plugins {
     alias(libs.plugins.jetbrains.compose)
     id("androidx.room")
     id("com.google.devtools.ksp")
+    alias(libs.plugins.kover)
 }
 
 room {

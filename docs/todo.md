@@ -14,11 +14,6 @@
 
 ## P1
 
-### 89. B0 / F-T07：正式应用 Kover 并保存第一份覆盖率基线
-- 做什么：版本目录、根与两个子模块应用 Kover，根聚合 app 与 sharednew 的报告并排除生成的资源类；默认不设门槛。
-- 验收：`./gradlew --no-daemon koverXmlReport koverHtmlReport :sharednew:testAndroidHostTest --rerun :app:testDebugUnitTest --rerun` 后报告非空且含 LocationPacketBuilder 与 LocationSenderService；基线数字记入 docs/audit-2026-12-plan.md 第 10 节。
-- 依据：docs/audit-2026-12-plan.md F-T07；docs/audit-2026-12.md T3。
-
 ## P2
 
 ### 70. 验证连接阶段的可退出性、重试和失败卡操作

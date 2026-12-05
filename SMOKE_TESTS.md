@@ -32,6 +32,7 @@
 - **是否可用虚拟设备**：不需要设备。
 - **失败证据位置**：终端输出里失败那一步的 `FAILED exit=N` 行，以及它打印的日志目录（名字以 `alphagps-check.` 开头；成功时自动删除，失败时保留）。
 - **什么时候跑**：每次改动交付前。
+- **覆盖率报告（只记录，不设门槛，`DECISIONS.md` D-009）**：需要看「哪里还没被测到」时运行 `./gradlew --no-daemon koverXmlReport koverHtmlReport :sharednew:testAndroidHostTest --rerun :app:testDebugUnitTest --rerun`，报告在 `build/reports/kover/`（`report.xml` 与 `html/index.html`，不入库）。第一份基线见 `docs/audit-2026-12-plan.md` 第 10 节。
 
 ### 自动 2　设备自动测试
 
