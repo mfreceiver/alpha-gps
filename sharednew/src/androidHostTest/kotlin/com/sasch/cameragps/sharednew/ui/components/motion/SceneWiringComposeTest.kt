@@ -125,7 +125,7 @@ class SceneWiringComposeTest {
             close(CameraKey)
         }
         assertNull(compose.runOnIdle { host.active.value })
-        // A fallback capture lingers for its wall-clock budget before expiring.
+        // The request waits for its target before publishing the fallback.
         advance(240)
         assertIdle()
         assertTitleCount(0)
@@ -136,7 +136,7 @@ class SceneWiringComposeTest {
         show { CameraPages() }
         change { destinationTitle = "Renamed" }
         clickCamera()
-        // The rename fallback keeps the pending alive for its budget; no flight may start.
+        // The renamed destination cannot share the captured glyphs.
         advance(240)
         assertIdle()
         compose.onAllNodesWithText("Renamed").assertCountEquals(1)
@@ -200,7 +200,7 @@ class SceneWiringComposeTest {
     }
 
     @Test
-    fun collapsedTargetAndFrozenFrameBudgetFallBack() {
+    fun collapsedTargetFallsBackAndFrozenBackgroundStillAllowsFlight() {
         sectionCollapsed = true
         show { SettingsPages() }
         clickSetting()
@@ -213,6 +213,8 @@ class SceneWiringComposeTest {
             backdrop.setCap(0)
         }
         clickSetting()
+        assertEquals(SettingsKey, active().key)
+        advance(288)
         assertIdle()
         assertTitleCount(1)
     }

@@ -346,7 +346,7 @@ class ToolHandoffComposeTest {
         show()
         compose.onNodeWithText("Remote shooting").performClick()
         frame()
-        assertIdle()
+        assertEquals(SceneKind.Shell, active().kind)
         back()
         commit { durationScale.scaleFactor = 0f; backdrop.setCap(20) }
         compose.onNodeWithText("Remote shooting").performClick()

@@ -1,16 +1,22 @@
 package com.sasch.cameragps.sharednew.ui.components.motion
 
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.GraphicsLayerScope
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.sasch.cameragps.sharednew.ui.theme.MotionTokens
 
@@ -65,4 +71,114 @@ internal fun MotionEnter(
             translationY = (1f - current) * shiftY.toPx()
         },
     ) { content() }
+}
+
+/**
+ * Attach to the committed destination root. Holds it if mounted during a matching request
+ * and plays a published fallback for [key]. Later captures leave the mounted root in place.
+ */
+@Composable
+fun Modifier.sceneFallbackMotion(key: Any?): Modifier {
+    val host = LocalSceneTransitionHost.current ?: return this
+    if (key == null) return this
+    val direction = LocalLayoutDirection.current
+    val animate = LocalMotionPolicy.current.animate
+    val heldGeneration = remember(host, key) {
+        host.pending.value?.takeIf { it.key == key }?.generation
+    }
+    val event = host.fallback.value?.takeIf { it.key == key }
+    val progress = key(host, event?.generation) {
+        if (event == null) null else {
+            DisposableEffect(host, event.generation) {
+                host.beginFallback(event.generation)
+                onDispose { host.consumeFallback(event.generation) }
+            }
+            if (!animate || event.motion == FallbackMotion.None) {
+                SideEffect { host.consumeFallback(event.generation) }
+                null
+            } else {
+                val target = remember { mutableFloatStateOf(0f) }
+                LaunchedEffect(Unit) { target.floatValue = 1f }
+                animateFloatAsState(
+                    target.floatValue, MotionTokens.spec(MotionTokens.Pace.Medium),
+                    label = "scene fallback", finishedListener = { host.consumeFallback(event.generation) },
+                )
+            }
+        }
+    }
+    return graphicsLayer {
+        // Layout can reject the target after this modifier composed. Start at zero on that draw.
+        val current = host.fallback.value?.takeIf { it.key == key && animate }
+        val fraction = when {
+            current == null -> 1f
+            current.generation == event?.generation -> progress?.value ?: 1f
+            else -> 0f
+        }
+        applyDestinationMotion(current?.motion ?: FallbackMotion.None, direction, fraction)
+        if (heldGeneration != null && host.pending.value?.generation == heldGeneration &&
+            host.blockedReason() == null
+        ) alpha = 0f
+    }
+}
+
+private fun GraphicsLayerScope.applyDestinationMotion(
+    motion: FallbackMotion,
+    direction: LayoutDirection,
+    progress: Float,
+) {
+    val end = if (direction == LayoutDirection.Rtl) -1 else 1
+    val remaining = 1f - progress
+    alpha = if (motion == FallbackMotion.None) 1f else progress
+    translationX = when (motion) {
+        FallbackMotion.ShiftFromEnd, FallbackMotion.PushSlide -> end * MotionTokens.AnchorShift.toPx() * remaining
+        FallbackMotion.ShiftFromStart, FallbackMotion.PopSlide -> -end * MotionTokens.AnchorShift.toPx() * remaining
+        else -> 0f
+    }
+    translationY = if (motion == FallbackMotion.ShiftFromBottom) MotionTokens.PanelShift.toPx() * remaining else 0f
+}
+
+private class CommittedState<S>(var value: S)
+
+/**
+ * Replaces the current branch in its final layout. Call [SceneTransitionHost.capture] with the same
+ * edge spec before changing [state]. A flight without a matching capture uses its local entrance.
+ * Use [TransitionRecipe.InPlace] for direct entrances and [TransitionRecipe.Instant] for a cut.
+ */
+@Composable
+fun <S> StateTransitionBox(
+    state: S,
+    specOf: (from: S, to: S) -> TransitionSpec,
+    modifier: Modifier = Modifier,
+    content: @Composable (S) -> Unit,
+) {
+    val host = LocalSceneTransitionHost.current
+    val committed = remember { CommittedState(state) }
+    val recipe = remember(state) {
+        if (committed.value == state) TransitionRecipe.Instant else specOf(committed.value, state).recipe
+    }
+    val flight = recipe as? TransitionRecipe.Flight
+    val captured = remember(state, host) {
+        host?.pending?.value?.let {
+            flight != null && it.key == flight.key && it.kind == flight.kind && it.returning == flight.returning
+        } == true
+    }
+    SideEffect { committed.value = state }
+
+    key(state) {
+        val root = if (flight != null && captured) {
+            modifier.sceneFallbackMotion(flight.key)
+        } else {
+            val motion = when (recipe) {
+                is TransitionRecipe.InPlace -> recipe.motion
+                is TransitionRecipe.Flight -> recipe.fallback
+                else -> FallbackMotion.None
+            }
+            if (motion == FallbackMotion.None) modifier else {
+                val progress = rememberEnterProgress(settled = true)
+                val direction = LocalLayoutDirection.current
+                modifier.graphicsLayer { applyDestinationMotion(motion, direction, progress.value) }
+            }
+        }
+        Box(root, propagateMinConstraints = true) { content(state) }
+    }
 }

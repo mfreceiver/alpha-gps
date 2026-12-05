@@ -83,8 +83,6 @@ import androidx.compose.ui.graphics.layer.CompositingStrategy as LayerCompositin
 
 private val sceneLog = logging("AlphaScene")
 
-enum class SceneKind { Title, Shell }
-
 class ScenePending internal constructor(
     val kind: SceneKind,
     val key: Any,
@@ -92,8 +90,13 @@ class ScenePending internal constructor(
     val returning: Boolean,
     internal val source: SceneEndpoint,
     internal val anchor: SceneAnchor,
+    internal val fallback: FallbackMotion,
+    internal val pendingWindowMs: Long,
 ) {
+    internal var firstFrameNanos: Long? = null
     internal var frameNanos: Long? = null
+    internal val waitedMs: Long
+        get() = ((frameNanos ?: 0L) - (firstFrameNanos ?: 0L)) / NanosPerMillisecond
     internal var loggedMissingSafeBounds = false
 }
 
@@ -125,6 +128,9 @@ class SceneTransitionHost internal constructor(
 ) {
     private val activeState = mutableStateOf<SceneActive?>(null)
     private val pendingState = mutableStateOf<ScenePending?>(null)
+    private val fallbackState = mutableStateOf<SceneFallbackEvent?>(null)
+    /** The current destination fallback, until consumed, expired, or interrupted. */
+    val fallback: State<SceneFallbackEvent?> get() = fallbackState
     val active: State<SceneActive?> get() = activeState
     val pending: State<ScenePending?> get() = pendingState
 
@@ -134,29 +140,55 @@ class SceneTransitionHost internal constructor(
     private var phaseLock: AutoCloseable? = null
     private var pendingJob: Job? = null
     private var flightJob: Job? = null
+    private var fallbackExpiry: Job? = null
     private var viewport by mutableStateOf<SceneViewport?>(null)
     private var insets = IntRect.Zero
 
-    fun captureTitle(key: Any, returning: Boolean = false) = capture(SceneKind.Title, key, returning)
+    /** Captures a laid-out title immediately before committing its destination. */
+    fun captureTitle(
+        key: Any,
+        returning: Boolean = false,
+        fallback: FallbackMotion = FallbackMotion.Fade,
+        pendingWindowMs: Long = DefaultPendingWindowMs,
+    ): CaptureResult = capture(SceneKind.Title, key, returning, fallback, pendingWindowMs)
 
-    fun captureShell(key: Any, returning: Boolean = false) = capture(SceneKind.Shell, key, returning)
+    /** Captures a laid-out shell immediately before committing its destination. */
+    fun captureShell(
+        key: Any,
+        returning: Boolean = false,
+        fallback: FallbackMotion = FallbackMotion.Fade,
+        pendingWindowMs: Long = DefaultPendingWindowMs,
+    ): CaptureResult = capture(SceneKind.Shell, key, returning, fallback, pendingWindowMs)
 
-    fun cancel() = cancel("explicit cancellation")
+    /** Retires matching scene work. A null key retires the entire slot. */
+    fun cancel(key: Any? = null) = cancelScene("explicit cancellation", key = key)
 
-    internal fun cancel(reason: String, phase: String = "cancel") {
-        pendingState.value?.let { log(phase, it.kind, it.key, it.returning, it.generation, reason) }
-        activeState.value?.let { log(phase, it.kind, it.key, it.returning, it.generation, reason) }
-        clear()
+    internal fun cancelScene(reason: String, phase: String = "cancel", key: Any? = null) {
+        pendingState.value?.takeIf { key == null || it.key == key }?.let {
+            log(phase, it.kind, it.key, it.returning, it.generation, reason)
+            clearPending()
+        }
+        activeState.value?.takeIf { key == null || it.key == key }?.let {
+            log(phase, it.kind, it.key, it.returning, it.generation, reason)
+            clearFlight()
+        }
+        fallbackState.value?.takeIf { key == null || it.key == key }?.let {
+            log(phase, it.kind, it.key, it.returning, it.generation, reason)
+            consumeFallback(it.generation)
+        }
     }
 
-    private fun log(phase: String, kind: SceneKind, key: Any, returning: Boolean, generation: Long, reason: String) {
-        sceneLog.i { "phase=$phase kind=$kind key=$key returning=$returning generation=$generation reason=$reason" }
+    private fun log(phase: String, kind: SceneKind, key: Any, returning: Boolean, generation: Long, reason: String, timing: String = "") {
+        sceneLog.i { "phase=$phase kind=$kind key=$key returning=$returning generation=$generation${timing} reason=$reason" }
     }
 
-    private fun clear() {
+    private fun clearPending() {
         pendingState.value = null
         pendingJob?.cancel()
         pendingJob = null
+    }
+
+    private fun clearFlight() {
         activeState.value?.shellContent = null
         activeState.value = null
         flightJob?.cancel()
@@ -165,66 +197,107 @@ class SceneTransitionHost internal constructor(
         phaseLock = null
     }
 
-    /** Read from the draw/layer callback on the real shell only. The card contents stay in place. */
+    /** Retires the fallback only if it still belongs to [generation]. */
+    fun consumeFallback(generation: Long) {
+        if (fallbackState.value?.generation != generation) return
+        fallbackState.value = null
+        fallbackExpiry?.cancel()
+        fallbackExpiry = null
+    }
+
+    /** A mounted destination owns the event through the end of its entrance. */
+    internal fun beginFallback(generation: Long) {
+        if (fallbackState.value?.generation != generation) return
+        fallbackExpiry?.cancel()
+        fallbackExpiry = null
+    }
+
+    /** Read from the draw/layer callback on the real shell only. */
     fun hidesShell(key: Any): Boolean =
         drawableScene()?.let { it.kind == SceneKind.Shell && it.key == key } == true
 
-    private fun capture(kind: SceneKind, key: Any, returning: Boolean) {
+    /** Accepts a source snapshot or reports why the caller must use its pre-commit fallback. */
+    fun capture(
+        kind: SceneKind,
+        key: Any,
+        returning: Boolean = false,
+        fallback: FallbackMotion = FallbackMotion.Fade,
+        pendingWindowMs: Long = DefaultPendingWindowMs,
+    ): CaptureResult {
         val interruption = when {
             activeState.value != null -> "interrupted by active flight"
             pendingState.value?.let { it.returning != returning } == true -> "interrupted by opposite pending direction"
             else -> null
         }
-        cancel(interruption ?: "replaced by new capture")
-        val blocked = interruption ?: blockedReason()
-        if (blocked != null) {
-            log("capture", kind, key, returning, generation + 1, blocked)
-            return
+        cancelScene(interruption ?: "replaced by new capture")
+        val attempt = ++generation
+        fun fail(failure: CaptureFailure, detail: String): CaptureResult.NotCaptured {
+            log("capture", kind, key, returning, attempt, detail)
+            return CaptureResult.NotCaptured(failure, detail)
         }
-        val source = endpoints.singleOrNull {
-            it.kind == kind && it.key == key && isInside(it.anchor)
+        if (interruption != null) return fail(CaptureFailure.Interrupted, interruption)
+        policyBlockedReason()?.let { return fail(CaptureFailure.DisabledByPolicy, it) }
+        if (overlays.any { it.blocksScene }) return fail(CaptureFailure.BlockedByOverlay, "overlay blocks scene")
+
+        val matching = endpoints.filter { it.kind == kind && it.key == key }
+        val visible = matching.filter { isInside(it.anchor) }
+        val source = visible.singleOrNull() ?: return when {
+            matching.isEmpty() -> fail(CaptureFailure.NoSource, "source endpoint unregistered")
+            matching.none { it.anchor != null } -> fail(CaptureFailure.OutOfBounds, "source anchor missing")
+            visible.isEmpty() -> fail(CaptureFailure.OutOfBounds, "source anchor outside safe bounds")
+            else -> fail(CaptureFailure.Interrupted, "multiple source endpoints inside safe bounds")
         }
-        if (source == null) {
-            val matching = endpoints.filter { it.kind == kind && it.key == key }
-            val reason = when {
-                matching.isEmpty() -> "source endpoint unregistered"
-                matching.none { isInside(it.anchor) } -> "source anchor missing or outside safe bounds"
-                else -> "multiple source endpoints inside safe bounds"
-            }
-            log("capture", kind, key, returning, generation + 1, reason)
-            return
-        }
-        val request = ScenePending(kind, key, ++generation, returning, source, checkNotNull(source.anchor))
+        val request = ScenePending(
+            kind, key, attempt, returning, source, checkNotNull(source.anchor),
+            fallback, pendingWindowMs.coerceAtLeast(0L),
+        )
         pendingState.value = request
-        // The window is a wall-clock budget instead of a fixed frame count: a heavy first
-        // frame on the destination page (bond reads, IO) must not kill the handoff before
-        // the target title has laid out. frameNanos keeps tracking the latest vsync so a
-        // late start() does not inherit a stale time base.
+        // Frame timestamps measure elapsed time independently of the animation scale and refresh rate.
+        // Keep the latest timestamp as the flight's time base if the target lays out late.
         pendingJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            val started = withFrameNanos { request.frameNanos = it; it }
-            while (pendingState.value === request) {
-                val now = withFrameNanos { request.frameNanos = it; it }
-                if (now - started >= PendingWindowNanos) break
-            }
+            do {
+                withFrameNanos {
+                    if (request.firstFrameNanos == null) request.firstFrameNanos = it
+                    request.frameNanos = it
+                }
+            } while (request.waitedMs < request.pendingWindowMs)
             if (pendingState.value === request) {
-                log("pending", kind, key, returning, request.generation, "target timed out after 200 ms")
-                pendingState.value = null
-                pendingJob = null
+                publishFallback(request, "target timed out after ${request.pendingWindowMs} ms")
             }
+        }
+        return CaptureResult.Captured(attempt)
+    }
+
+    private fun publishFallback(request: ScenePending, reason: String) {
+        val event = SceneFallbackEvent(
+            request.key, request.generation, request.kind, request.returning,
+            request.fallback, request.waitedMs, reason,
+        )
+        fallbackState.value = event
+        clearPending()
+        log("fallback", event.kind, event.key, event.returning, event.generation,
+            reason, timing = " motion=${event.motion} waitedMs=${event.waitedMs}")
+        fallbackExpiry = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            val start = withFrameNanos { it }
+            while ((withFrameNanos { it } - start) / NanosPerMillisecond < request.pendingWindowMs) {
+                // Give the destination one window to pick up the event.
+            }
+            consumeFallback(event.generation)
         }
     }
 
-    internal fun blockedReason(): String? = when {
+    private fun policyBlockedReason(): String? = when {
         !animate() -> "motion disabled or window unfocused"
         !(scale() > 0f) -> "duration scale is not positive"
-        clock?.playback?.value?.fpsCap == 0 -> "background fpsCap == 0"
-        overlays.any { it.blocksScene } -> "overlay blocks scene"
         else -> null
     }
 
+    internal fun blockedReason(): String? =
+        policyBlockedReason() ?: if (overlays.any { it.blocksScene }) "overlay blocks scene" else null
+
     internal fun addOverlay(overlay: SceneOverlay) {
         overlays.add(overlay)
-        if (overlay.blocksScene) cancel("overlay blocks scene")
+        if (overlay.blocksScene) cancelScene("overlay blocks scene")
     }
 
     internal fun removeOverlay(overlay: SceneOverlay) {
@@ -238,12 +311,12 @@ class SceneTransitionHost internal constructor(
     internal fun setInsets(insets: IntRect) {
         if (this.insets == insets) return
         this.insets = insets
-        cancel("safe drawing insets changed")
+        cancelScene("safe drawing insets changed")
     }
 
     private fun updateViewport(next: SceneViewport) {
         if (viewport == next) return
-        if (viewport != null) cancel("viewport changed")
+        if (viewport != null) cancelScene("viewport changed")
         viewport = next
     }
 
@@ -258,8 +331,8 @@ class SceneTransitionHost internal constructor(
         endpoint.presented = false
         val scene = activeState.value
         when {
-            scene?.target === endpoint -> cancel("target endpoint unregistered")
-            scene?.source === endpoint -> cancel("source endpoint unregistered")
+            scene?.target === endpoint -> cancelScene("target endpoint unregistered")
+            scene?.source === endpoint -> cancelScene("source endpoint unregistered")
         }
         // The committed navigation may remove the captured page before measuring its replacement.
         // Pending owns only the measured snapshot, so this expected removal does not lose it.
@@ -273,12 +346,12 @@ class SceneTransitionHost internal constructor(
         val scene = activeState.value
         if (scene != null && (scene.target === endpoint || scene.source === endpoint) && before != anchor) {
             val role = if (scene.source === endpoint) "source" else "target"
-            cancel("$role anchor changed", phase = "flight")
+            cancelScene("$role anchor changed", phase = "flight")
             return
         }
         val request = pendingState.value ?: return
         if (request.source === endpoint) {
-            if (request.anchor != anchor) cancel("source anchor changed", phase = "pending")
+            if (request.anchor != anchor) cancelScene("source anchor changed", phase = "pending")
             return
         }
         if (request.kind != endpoint.kind || request.key != endpoint.key) return
@@ -291,22 +364,26 @@ class SceneTransitionHost internal constructor(
             }
             return
         }
+        blockedReason()?.let {
+            cancelScene(it, phase = "pending")
+            return
+        }
         val mismatch = when {
             anchor == null -> "target anchor missing"
             endpoint.presented -> "target already presented"
-            else -> blockedReason() ?: when {
+            else -> when {
                 !isInside(anchor) -> "target anchor outside safe bounds"
                 !isInside(request.anchor) -> "source anchor outside safe bounds"
                 else -> null
             }
         }
         if (mismatch != null) {
-            cancel(mismatch, phase = "pending")
+            publishFallback(request, mismatch)
             return
         }
         val drawing = sceneDrawing(request.anchor, checkNotNull(anchor), safe.height)
         if (drawing == null) {
-            cancel("source and target cannot be drawn together", phase = "pending")
+            publishFallback(request, "source and target cannot be drawn together")
             return
         }
         start(request, endpoint, anchor, drawing)
@@ -322,9 +399,7 @@ class SceneTransitionHost internal constructor(
             request.kind, request.key, request.generation, request.returning,
             request.anchor.rect, anchor.rect, drawing.fromScale, drawing.toScale, request.source, target, drawing,
         )
-        pendingState.value = null
-        pendingJob?.cancel()
-        pendingJob = null
+        clearPending()
         phaseLock = clock?.lockPhase()
         activeState.value = scene
         val pace = if (request.returning) MotionTokens.Pace.Medium else MotionTokens.Pace.Long
@@ -338,7 +413,7 @@ class SceneTransitionHost internal constructor(
                     val durationScale = scale()
                     val blocked = blockedReason()
                     if (blocked != null) {
-                        cancel(blocked, phase = "flight")
+                        cancelScene(blocked, phase = "flight")
                         return@withFrameNanos
                     }
                     val previous = lastFrame ?: now
@@ -346,14 +421,23 @@ class SceneTransitionHost internal constructor(
                     elapsed += (now - previous) / durationScale.toDouble()
                     val time = (elapsed / (pace.ms * NanosPerMillis)).toFloat().coerceIn(0f, 1f)
                     scene.fraction.floatValue = MotionTokens.Regular.transform(time)
-                    if (time == 1f && activeState.value === scene) clear()
+                    if (time == 1f && activeState.value === scene) clearFlight()
                 }
             }
         }
     }
 
+    internal fun holdsDestination(kind: SceneKind, key: Any, returning: Boolean): Boolean =
+        pendingState.value?.let { it.kind == kind && it.key == key && it.returning == returning } == true &&
+            blockedReason() == null
+
+    internal fun holdsEndpoint(endpoint: SceneEndpoint): Boolean =
+        pendingState.value?.let {
+            it.source !== endpoint && holdsDestination(endpoint.kind, endpoint.key, it.returning)
+        } == true
+
     internal fun hidesTitle(endpoint: SceneEndpoint): Boolean =
-        drawableScene()?.let { it.source === endpoint || it.target === endpoint } == true
+        holdsEndpoint(endpoint) || drawableScene()?.let { it.source === endpoint || it.target === endpoint } == true
 
     internal fun drawableScene(): SceneActive? = activeState.value?.takeIf { blockedReason() == null }
 
@@ -391,6 +475,13 @@ class SceneTransitionHost internal constructor(
     }
 }
 
+/** Captures the declared flight before the caller commits the state change. */
+fun SceneTransitionHost.capture(spec: TransitionSpec): CaptureResult {
+    val recipe = spec.recipe as? TransitionRecipe.Flight
+        ?: return CaptureResult.NotCaptured(CaptureFailure.Interrupted, "recipe has no flight")
+    return capture(recipe.kind, recipe.key, recipe.returning, recipe.fallback, spec.pendingWindowMs)
+}
+
 private data class SceneViewport(val bounds: Rect, val rootSize: IntSize)
 
 internal class SceneOverlay(private val host: GlassOverlayHost, private val nested: Boolean) {
@@ -419,11 +510,11 @@ internal fun rememberSceneTransitionHost(): SceneTransitionHost {
             scale = { durationScale?.scaleFactor ?: 1f },
         )
     }
-    DisposableEffect(host) { onDispose { host.cancel("scene host disposed") } }
+    DisposableEffect(host) { onDispose { host.cancelScene("scene host disposed") } }
     LaunchedEffect(host) {
         snapshotFlow { host.blockedReason() }
             .distinctUntilChangedBy { it != null }
-            .collect { reason -> if (reason != null) host.cancel(reason) }
+            .collect { reason -> if (reason != null) host.cancelScene(reason) }
     }
     return host
 }
@@ -567,8 +658,10 @@ fun Modifier.sceneShellEndpoint(
         val radius = rect?.let { shape.uniformRadius(it.size, direction, density) }
         host.update(endpoint, if (rect != null && radius != null) SceneAnchor.Shell(rect, radius, primary) else null)
     }.drawWithContent {
-        if (!host.hidesShell(key)) endpoint.presented = true
-        drawContent()
+        if (!host.holdsEndpoint(endpoint)) {
+            if (!host.hidesShell(key)) endpoint.presented = true
+            drawContent()
+        }
     }
 }
 
@@ -640,6 +733,11 @@ fun Modifier.sceneBodySettle(key: Any?, entering: Boolean): Modifier {
     val host = LocalSceneTransitionHost.current ?: return this
     if (key == null) return this
     return graphicsLayer {
+        if (host.holdsDestination(SceneKind.Title, key, returning = !entering)) {
+            alpha = 0f
+            translationY = 0f
+            return@graphicsLayer
+        }
         val p = host.titleProgress(key, entering)
         val shift = if (entering) MotionTokens.PanelShift else -MotionTokens.AnchorShift
         translationY = shift.toPx() * (1f - p)
@@ -663,6 +761,7 @@ fun Modifier.sceneSubtitleSettle(key: Any?, entering: Boolean): Modifier {
 }
 
 private fun SceneTransitionHost.titleProgress(key: Any, entering: Boolean): Float {
+    if (holdsDestination(SceneKind.Title, key, returning = !entering)) return 0f
     val scene = drawableScene() ?: return 1f
     return if (scene.kind == SceneKind.Title && scene.key == key && scene.returning != entering) {
         scene.progress.value
@@ -767,9 +866,7 @@ private fun Shape.uniformRadius(
 
 private const val NanosPerMillis = 1_000_000.0
 
-/** How long a captured handoff waits for the target title to lay out. 200 ms instead of a
- *  fixed frame count so first-frame jank on the destination page cannot drop the flight. */
-private const val PendingWindowNanos = 200_000_000L
+private const val NanosPerMillisecond = 1_000_000L
 private const val BoundsTolerance = 0.5f
 private const val BodyEnterFadeEnd = 0.70f
 private const val BodyReturnStartAlpha = 0.25f

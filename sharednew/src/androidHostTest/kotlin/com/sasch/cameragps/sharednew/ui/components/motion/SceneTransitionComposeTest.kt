@@ -1,6 +1,5 @@
 package com.sasch.cameragps.sharednew.ui.components.motion
 
-import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -99,6 +98,7 @@ class SceneTransitionComposeTest {
     private var label by mutableStateOf("Camera")
     private var clipTitle by mutableStateOf(false)
     private var delayTextLayout by mutableStateOf(false)
+    private var applyFallback = false
     private var omitTarget by mutableStateOf(false)
     private var rtl by mutableStateOf(false)
     private var releaseTextLayout: (() -> Unit)? = null
@@ -106,6 +106,7 @@ class SceneTransitionComposeTest {
     private var page by mutableStateOf(0)
     private var pageText by mutableStateOf("Camera")
     private var pageTitleWidth by mutableStateOf(150.dp)
+    private var pageSourceEnabled = true
     private var pageMotionVisible by mutableStateOf(true)
     private val pageTitleBounds = mutableMapOf<Int, Rect>()
     private val titleBounds = mutableMapOf<Boolean, Rect>()
@@ -191,13 +192,16 @@ class SceneTransitionComposeTest {
     }
 
     @Test
-    fun targetThatHasAlreadyDrawnDoesNotJumpBackToTheSource() {
+    fun delayedTitleStaysHiddenUntilItsLayoutStartsTheFlight() {
         show()
         change { delayTextLayout = true }
         open()
         assertNull(compose.runOnIdle { host.active.value })
-        assertTrue(redPixels().bottom < 100f)
+        assertNotNull(compose.runOnIdle { host.pending.value })
+        assertEquals(0, redGlyphCount())
         change { checkNotNull(releaseTextLayout).invoke() }
+        assertNotNull(compose.runOnIdle { host.active.value })
+        advance(288)
         assertIdle()
         assertTrue(redPixels().bottom < 100f)
     }
@@ -253,31 +257,144 @@ class SceneTransitionComposeTest {
     }
 
     @Test
-    fun zeroFrameCapSkipsTheSceneAndTwelveAllowsOneObject() {
+    fun zeroFrameCapStillAllowsTheSceneAndDoesNotLogABlock() {
         show()
         change { backdrop.setCap(0) }
         KmLogging.setLoggers(PlatformLogger(FixedLogLevel(true)))
-        try {
-            ShadowLog.clear()
-            open()
-            val entry = ShadowLog.getLogsForTag("AlphaScene").single()
-            assertEquals(Log.INFO, entry.type)
-            assertEquals(
-                "phase=capture kind=Title key=$Key returning=false generation=1 reason=background fpsCap == 0",
-                entry.msg,
-            )
-        } finally {
-            KmLogging.setLoggers(PlatformLogger(FixedLogLevel(true)))
-        }
-        assertIdle()
-        assertLocks()
-        close()
-        change { backdrop.setCap(12) }
+        ShadowLog.clear()
         open()
         assertLocked()
+        assertTrue(ShadowLog.getLogsForTag("AlphaScene").none { "fpsCap" in it.msg })
+        val flight = active()
+        change {
+            host.cancel("another key")
+            backdrop.setCap(12)
+        }
+        assertSame(flight, active())
         advance(288)
         assertIdle()
         assertLocks(true, false)
+    }
+
+    @Test
+    fun captureReportsEverySynchronousFailure() {
+        show()
+        fun checkFailure(key: Any, expected: CaptureFailure, returning: Boolean = false) {
+            val result = compose.runOnIdle { host.captureTitle(key, returning) }
+            assertEquals(expected, (result as CaptureResult.NotCaptured).failure)
+            assertTrue(result.detail.isNotBlank())
+        }
+
+        checkFailure("missing", CaptureFailure.NoSource)
+        change { focused = false }
+        checkFailure(Key, CaptureFailure.DisabledByPolicy)
+        change { focused = true }
+        change { modal = true }
+        checkFailure(Key, CaptureFailure.BlockedByOverlay)
+        change { modal = false }
+        advance(288)
+        change { viewportHeight = 144.dp }
+        checkFailure(Key, CaptureFailure.OutOfBounds)
+        change { viewportHeight = 420.dp }
+        change { assertTrue(host.captureTitle(Key) is CaptureResult.Captured) }
+        checkFailure(Key, CaptureFailure.Interrupted, returning = true)
+        assertIdle()
+    }
+
+    @Test
+    fun customWindowPublishesTheRequestedFallbackAndExpiresUnclaimed() {
+        show()
+        change {
+            val result = host.captureTitle(Key, fallback = FallbackMotion.ShiftFromBottom, pendingWindowMs = 64)
+            assertTrue(result is CaptureResult.Captured)
+            omitTarget = true
+            target = true
+        }
+        advance(48)
+        assertNotNull(compose.runOnIdle { host.pending.value })
+        frame()
+        val event = compose.runOnIdle { checkNotNull(host.fallback.value) }
+        assertEquals(FallbackMotion.ShiftFromBottom, event.motion)
+        assertEquals(64L, event.waitedMs)
+        assertTrue("timed out" in event.reason)
+        change { host.cancel("another key") }
+        assertEquals(event, compose.runOnIdle { host.fallback.value })
+        advance(80)
+        assertNull(compose.runOnIdle { host.fallback.value })
+    }
+
+    @Test
+    fun unusableTargetPublishesTheDeclaredMotionAndKeyedCancellation() {
+        show()
+        val captured = compose.runOnIdle {
+            host.captureTitle(Key, fallback = FallbackMotion.ShiftFromStart) as CaptureResult.Captured
+        }
+        change { host.cancel("another key") }
+        assertNotNull(compose.runOnIdle { host.pending.value })
+        change {
+            label = "Renamed"
+            target = true
+        }
+        val event = compose.runOnIdle { checkNotNull(host.fallback.value) }
+        assertEquals(captured.generation, event.generation)
+        assertEquals(FallbackMotion.ShiftFromStart, event.motion)
+        assertTrue("cannot be drawn" in event.reason)
+        change { host.consumeFallback(captured.generation - 1) }
+        assertEquals(event, compose.runOnIdle { host.fallback.value })
+        change { host.cancel(Key) }
+        assertNull(compose.runOnIdle { host.fallback.value })
+    }
+
+    @Test
+    fun cancelReleasesHeldTitleAndBodyWithoutAnAnimation() {
+        show()
+        change { delayTextLayout = true }
+        open()
+        assertEquals(0, redGlyphCount())
+        assertFalse(pixels()[248, 300] == Color.Green)
+        change { host.cancel(Key) }
+        assertIdle()
+        assertTrue(redPixels().bottom < 100f)
+        assertEquals(Color.Green, pixels()[248, 300])
+    }
+
+    @Test
+    fun fallbackRootStaysHiddenOnPublicationThenAnimatesAndConsumesTheEvent() {
+        applyFallback = true
+        show()
+        change {
+            host.captureTitle(Key, fallback = FallbackMotion.Fade, pendingWindowMs = 64)
+            delayTextLayout = true
+            target = true
+        }
+        val background = pixels()[207, 307]
+        assertFalse(background == Color.Magenta)
+        advance(64)
+        assertNotNull(compose.runOnIdle { host.fallback.value })
+        assertEquals(background, pixels()[207, 307])
+        advance(112)
+        val middle = pixels()[207, 307]
+        assertFalse(middle == background || middle == Color.Magenta)
+        advance(144)
+        assertEquals(Color.Magenta, pixels()[207, 307])
+        assertNull(compose.runOnIdle { host.fallback.value })
+    }
+
+    @Test
+    fun aFreshCaptureDuringFallbackImmediatelyRestoresTheRealPage() {
+        applyFallback = true
+        show()
+        change {
+            host.captureTitle(Key)
+            label = "Renamed"
+            target = true
+        }
+        advance(80)
+        assertNotNull(compose.runOnIdle { host.fallback.value })
+        assertFalse(pixels()[248, 300] == Color.Green)
+        change { assertTrue(host.captureTitle(Key, returning = true) is CaptureResult.Captured) }
+        assertNull(compose.runOnIdle { host.fallback.value })
+        assertEquals(Color.Green, pixels()[248, 300])
     }
 
     @Test
@@ -555,7 +672,69 @@ class SceneTransitionComposeTest {
         assertRectEquals(destination, redPixels())
     }
 
-    private fun showPages() {
+    @Test
+    fun stateBoxRunsADeclaredFlightAndItsPostCommitFallback() {
+        showPages(::flightSpec)
+        change {
+            assertTrue(host.capture(flightSpec(0, 1)) is CaptureResult.Captured)
+            page = 1
+        }
+        assertEquals(SceneKey.HelpAbout, active().key)
+        advance(288)
+        assertIdle()
+
+        change { page = 0 }
+        advance(256)
+        change {
+            assertTrue(host.capture(flightSpec(0, 1)) is CaptureResult.Captured)
+            pageText = "Renamed"
+            page = 1
+        }
+        val event = compose.runOnIdle { checkNotNull(host.fallback.value) }
+        assertEquals(FallbackMotion.Fade, event.motion)
+        assertEquals(0, redGlyphCount())
+        advance(256)
+        assertNull(compose.runOnIdle { host.fallback.value })
+        assertTrue(redPixels().bottom < 100f)
+    }
+
+    @Test
+    fun stateBoxUsesTheFlightFallbackWhenCaptureFailsBeforeCommit() {
+        pageSourceEnabled = false
+        showPages(::flightSpec)
+        change {
+            val result = host.capture(flightSpec(0, 1)) as CaptureResult.NotCaptured
+            assertEquals(CaptureFailure.NoSource, result.failure)
+            page = 1
+        }
+        assertIdle()
+        assertEquals(0, redGlyphCount())
+        advance(256)
+        assertTrue(redPixels().bottom < 100f)
+        assertNull(compose.runOnIdle { host.fallback.value })
+    }
+
+    @Test
+    fun stateBoxUsesInPlaceMotionOnlyForTheDeclaredSwitch() {
+        showPages { _, to ->
+            TransitionSpec(
+                if (to == 1) TransitionRecipe.InPlace(FallbackMotion.ShiftFromBottom) else TransitionRecipe.Instant,
+            )
+        }
+        val initial = redPixels()
+        change { page = 1 }
+        assertEquals(0, redGlyphCount())
+        advance(256)
+        assertTrue(redPixels().bottom < initial.top)
+        change { page = 0 }
+        assertRectEquals(initial, redPixels())
+    }
+
+    private fun flightSpec(from: Int, to: Int): TransitionSpec = TransitionSpec(
+        TransitionRecipe.Flight(SceneKey.HelpAbout, SceneKind.Title, returning = from > to, fallback = FallbackMotion.Fade),
+    )
+
+    private fun showPages(specOf: ((Int, Int) -> TransitionSpec)? = null) {
         compose.mainClock.autoAdvance = false
         compose.setContent {
             val window = LocalWindowInfo.current
@@ -574,7 +753,11 @@ class SceneTransitionComposeTest {
                             GlassBackground(contentIsBackdropSource = false) {
                                 val sceneHost = checkNotNull(LocalSceneTransitionHost.current)
                                 SideEffect { host = sceneHost }
-                                if (page == 0) Page(page = 0) else Page(page = 1)
+                                if (specOf != null) {
+                                    StateTransitionBox(page, specOf, Modifier.fillMaxSize()) {
+                                        Page(it, SceneKey.HelpAbout)
+                                    }
+                                } else if (page == 0) Page(page = 0) else Page(page = 1)
                             }
                         }
                     }
@@ -585,11 +768,11 @@ class SceneTransitionComposeTest {
     }
 
     @Composable
-    private fun Page(page: Int) {
+    private fun Page(page: Int, sceneKey: Any = Key) {
         val settled = rememberCompositionSettled()
         val atTarget = page == 1
         val text = if (atTarget) pageText else "Camera"
-        val endpoint = rememberSceneTitleEndpoint(Key, text)
+        val endpoint = rememberSceneTitleEndpoint(sceneKey, text, enabled = atTarget || pageSourceEnabled)
         Box(Modifier.fillMaxSize()) {
             Text(
                 text = text,
@@ -641,8 +824,17 @@ class SceneTransitionComposeTest {
                                     SideEffect { nestedHost = nestedScene }
                                     if (!target || !omitTarget) androidx.compose.runtime.key(target) {
                                         if (shell) Shell() else {
-                                            Title()
-                                            Body()
+                                            if (applyFallback && target) {
+                                                Box(Modifier.fillMaxSize().sceneFallbackMotion(Key)) {
+                                                    Box(Modifier.absoluteOffset(200.dp, 300.dp).size(14.dp)
+                                                        .background(Color.Magenta))
+                                                    Title()
+                                                    Body()
+                                                }
+                                            } else {
+                                                Title()
+                                                Body()
+                                            }
                                         }
                                     }
                                     if (modal) CapsuleDialog(
@@ -792,6 +984,16 @@ class SceneTransitionComposeTest {
         }
         assertTrue("No title glyphs drawn", right >= left)
         return Rect(Offset(left.toFloat(), top.toFloat()), Offset(right.toFloat(), bottom.toFloat()))
+    }
+
+    private fun redGlyphCount(): Int {
+        val pixels = pixels()
+        return (0 until pixels.height).sumOf { y ->
+            (0 until pixels.width).count { x ->
+                val color = pixels[x, y]
+                color.red > 0.9f && color.green < 0.1f && color.blue < 0.1f
+            }
+        }
     }
 
     private fun isYellow(pixel: Color) = pixel.red > 0.9f && pixel.green > 0.9f && pixel.blue < 0.1f
