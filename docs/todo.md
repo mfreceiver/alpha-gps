@@ -14,11 +14,6 @@
 
 ## P1
 
-### 86. B0 / F-E01：统一本机检查入口
-- 做什么：新增可执行的 `scripts/check.sh`（编排自测 → `verify_ui.sh` → 六个发版离线自测 → 一次 Gradle 调用，两个测试任务各带任务选项 `--rerun`）与它的自测 `scripts/check_test.sh`；AGENTS.md 的验证命令改为引用它。
-- 验收：`bash scripts/check_test.sh && scripts/check.sh` 退出 0，末行 `check: PASS`，日志含两组本次执行的测试及数量；连跑两次都真实执行。
-- 依据：docs/audit-2026-12-plan.md F-E01；docs/audit-2026-12.md E1、T3、T4。
-
 ### 87. B0 / F-E02：把四类工作规则写进 AGENTS.md
 - 做什么：在 AGENTS.md 增加任务前声明、修 bug、熔断、检查与决定四条可执行条文；每批结束由独立会话按提交差异复审。
 - 验收：`rg -n '任务前声明|修 bug|熔断|检查与决定' AGENTS.md` 四条均可定位。
