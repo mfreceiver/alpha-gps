@@ -330,6 +330,9 @@
     <string name="whats_new_0150_startup">Release notes now appear on the first screen after a cold start.</string>
     <string name="whats_new_0150_info">“Keep active” in the camera info keeps only its switch and help button.</string>
     <string name="whats_new_0150_viewer">Photo preview: the title bar now carries a format tag after the file name, shooting data sit in a slim bar beneath it with the details button at its end, and Download is centred in one row under the photo. Nothing moves when the photo loads.</string>
+    <string name="whats_new_0161_slide">Navigating between the camera list, settings and help no longer shows the old title through the incoming page.</string>
+    <string name="whats_new_0161_flight">Opening a camera from the list flies its title into the top bar again.</string>
+    <string name="whats_new_0161_logs">Logs now keep readable component names and record page transitions and Bluetooth disconnect details.</string>
     <string name="whats_new_0160_titles">Title flights stay on even when the animated background has stepped down to save power: section titles in Settings, About and the troubleshooting guide fly from the row you tapped to the top bar, and back.</string>
     <string name="whats_new_0160_photos">Photo flights between the grid and the preview no longer break when the grid size, a saved filter or the window size changes; if the target tile moves mid-flight, the photo continues from where it is, and closing during the opening flies it straight back.</string>
     <string name="whats_new_0160_tools">Photo transfer and remote control: the connection card grows out of the button you tapped. Opening a camera page fades in with a short sideways shift instead of a full slide; going back still flies the title to its row when it can.</string>

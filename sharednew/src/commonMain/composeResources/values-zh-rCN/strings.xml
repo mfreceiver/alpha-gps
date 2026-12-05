@@ -301,6 +301,9 @@
     <string name="whats_new_0150_startup">更新说明在冷启动后的第一个界面就显示。</string>
     <string name="whats_new_0150_info">相机信息里的「保持活跃」只保留开关和帮助入口。</string>
     <string name="whats_new_0150_viewer">单张预览：文件名后面直接显示格式标签，拍摄参数显示在顶栏下方的细条里（右端是详情按钮），下载按钮在照片下方居中，不再随照片加载而移动。</string>
+    <string name="whats_new_0161_slide">从设备清单进入设置或帮助页时，下层页面的标题不再透过滑入页面重叠显示。</string>
+    <string name="whats_new_0161_flight">从设备清单打开相机时，恢复标题飞入顶栏的过渡动画。</string>
+    <string name="whats_new_0161_logs">运行日志保留清晰的模块名称，并补充页面转场与蓝牙断开原因详情。</string>
     <string name="whats_new_0160_titles">Title flights stay on even when the animated background has stepped down to save power: section titles in Settings, About and the troubleshooting guide fly from the row you tapped to the top bar, and back.</string>
     <string name="whats_new_0160_photos">Photo flights between the grid and the preview no longer break when the grid size, a saved filter or the window size changes; if the target tile moves mid-flight, the photo continues from where it is, and closing during the opening flies it straight back.</string>
     <string name="whats_new_0160_tools">Photo transfer and remote control: the connection card grows out of the button you tapped. Opening a camera page fades in with a short sideways shift instead of a full slide; going back still flies the title to its row when it can.</string>
