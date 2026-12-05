@@ -3,6 +3,7 @@ package com.saschl.cameragps.debug
 import android.content.Context
 import com.sasch.cameragps.sharednew.bluetooth.BleFailure
 import com.sasch.cameragps.sharednew.bluetooth.BleSessionPhase
+import com.sasch.cameragps.sharednew.bluetooth.session.CameraSession
 import com.sasch.cameragps.sharednew.bluetooth.session.CameraSessionOrchestrator
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -35,6 +36,12 @@ internal data class VirtualCamera(
     val lastFix: VirtualFix? = null,
 ) {
     val bonded: Boolean get() = true
+
+    fun withSession(session: CameraSession?, failure: BleFailure?) = copy(
+        phase = session?.phase,
+        locationReady = link == VirtualLink.Connected && session?.isLocationReady == true,
+        failure = failure,
+    )
 }
 
 internal class VirtualCameraController(
@@ -70,12 +77,7 @@ internal class VirtualCameraController(
         if (owner == null) flowOf<(VirtualCamera) -> VirtualCamera>({ it })
         else combine(owner.registry.sessions, owner.registry.failures) { sessions, failures ->
             { camera: VirtualCamera ->
-                val session = sessions[camera.mac]
-                camera.copy(
-                    phase = session?.phase,
-                    locationReady = session?.isLocationReady == true,
-                    failure = failures[camera.mac],
-                )
+                camera.withSession(sessions[camera.mac], failures[camera.mac])
             }
         }
     }
@@ -90,12 +92,7 @@ internal class VirtualCameraController(
 
     fun snapshot(): List<VirtualCamera> = records.value.values.map { camera ->
         val registry = orchestrator.value?.registry
-        val session = registry?.get(camera.mac)
-        camera.copy(
-            phase = session?.phase,
-            locationReady = session?.isLocationReady == true,
-            failure = registry?.failures?.value?.get(camera.mac),
-        )
+        camera.withSession(registry?.get(camera.mac), registry?.failures?.value?.get(camera.mac))
     }
 
     fun find(mac: String): VirtualCamera? = records.value[mac.uppercase()]

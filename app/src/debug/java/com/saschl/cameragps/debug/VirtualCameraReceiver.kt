@@ -70,6 +70,7 @@ class VirtualCameraReceiver : BroadcastReceiver() {
                 services.closeWifiIfStarted(target.mac)
                 services.connectionRequests.retireAssociation(target.mac, target.id)
                 controller.remove(target.mac)
+                orchestrator.onManualDisconnect(target.mac)
                 orchestrator.clearDevice(target.mac)
                 DeviceRemovalCoordinator(services.deviceDao) { address ->
                     runCatching {
