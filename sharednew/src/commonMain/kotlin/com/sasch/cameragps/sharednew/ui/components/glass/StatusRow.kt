@@ -83,8 +83,10 @@ fun StatusDot(tone: StatusTone, modifier: Modifier = Modifier) {
 
 /**
  * Headline status line: dot + title (+ optional supporting line), e.g. "● GPS 已定位 / 31.23° N …".
- * Read as one node by TalkBack. [compact] shows a single caption, with replacement motion left to
- * the caller so updates within the same status can stay instant.
+ * Read as one node by TalkBack. [compact] shows a single caption and adds no semantics of its own,
+ * so a clickable parent (a device card) still reads the caption together with its own text; the
+ * replacement motion is left to the caller so updates within the same status can stay instant.
+ * [supportingText] belongs to the headline form only.
  */
 @Composable
 fun StatusLine(
@@ -94,8 +96,10 @@ fun StatusLine(
     supportingText: String? = null,
     compact: Boolean = false,
 ) {
+    require(!compact || supportingText == null) { "a compact StatusLine has no supporting line" }
     Row(
-        modifier = modifier.semantics(mergeDescendants = true) { },
+        // A child that merges is a boundary for its parent's merge, so compact stays out of it.
+        modifier = if (compact) modifier else modifier.semantics(mergeDescendants = true) { },
         verticalAlignment = Alignment.CenterVertically,
     ) {
         StatusDot(tone)

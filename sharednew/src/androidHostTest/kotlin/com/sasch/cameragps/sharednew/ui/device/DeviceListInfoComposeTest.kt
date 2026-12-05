@@ -54,6 +54,7 @@ import java.time.ZoneId
 import kotlin.time.Clock
 import org.jetbrains.compose.resources.stringResource
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -158,7 +159,7 @@ class DeviceListInfoComposeTest {
     }
 
     @Test
-    fun compactStatusMergesItsCaptionAndDoesNotMoveWhenTheAgeChanges() {
+    fun compactStatusStaysPlainForItsParentAndDoesNotMoveWhenTheAgeChanges() {
         var sending by mutableStateOf("Sending · 1 min")
         compose.mainClock.autoAdvance = false
         compose.setContent {
@@ -175,9 +176,9 @@ class DeviceListInfoComposeTest {
         compose.mainClock.advanceTimeByFrame()
 
         compose.onAllNodesWithText("Sending · 1 min").assertCountEquals(1)
+        // No merge of its own: a clickable card around it keeps the caption in the card's node.
         val status = compose.onNodeWithTag("compact-status")
-        status.assert(hasText("Sending · 1 min"))
-        assertTrue(status.fetchSemanticsNode().config.isMergingSemanticsOfDescendants)
+        assertFalse(status.fetchSemanticsNode().config.isMergingSemanticsOfDescendants)
         val sendingLayout = textLayout("Sending · 1 min").layoutInput
         assertEquals(AlphaType.Caption.fontSize, sendingLayout.style.fontSize)
         assertEquals(LightAlphaColors.success, sendingLayout.style.color)
@@ -198,6 +199,34 @@ class DeviceListInfoComposeTest {
             compose.onNodeWithText("Sending · 2 min", useUnmergedTree = true)
                 .fetchSemanticsNode().boundsInRoot.top,
         )
+    }
+
+    @Test
+    fun theCardReadsItsCameraNameAndStatusAsOneClickableNode() {
+        showList(
+            onOpenDetails = {},
+            onOpenInfo = {},
+            items = mapOf(camera.identifier to item(transmissionActive = true)),
+        )
+        // TalkBack stops on the card once: the status is read with the name, not as a stop of its own.
+        compose.onNode(hasText("ILCE-7M4") and hasText("Sending location")).assertHasClickAction()
+    }
+
+    @Test
+    fun anUnpairedCameraExplainsItselfInTheSecondaryColour() {
+        showList(onOpenDetails = {}, onOpenInfo = {}, device = camera.copy(isPaired = false))
+        val explanation = textLayout("Not paired. Open the camera and tap Connect to pair again.").layoutInput.style
+        assertEquals(LightAlphaColors.textSecondary, explanation.color)
+    }
+
+    @Test
+    fun aCameraThatPausedLocationIsAWarningOnTheListAsOnItsPage() {
+        val paused = item(transmissionActive = false).copy(locationDisabledByCamera = true)
+        showList(onOpenDetails = {}, onOpenInfo = {}, items = mapOf(camera.identifier to paused))
+        val explanation = textLayout(
+            "Location linking is disabled by the camera. Enable Location Info. Link in the camera settings to resume.",
+        ).layoutInput.style
+        assertEquals(LightAlphaColors.warningText, explanation.color)
     }
 
     @Test

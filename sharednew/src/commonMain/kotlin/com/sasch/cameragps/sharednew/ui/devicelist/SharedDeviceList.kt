@@ -320,12 +320,14 @@ internal fun DeviceCard(
                         compact = true,
                     )
                 }
+                // A problem shows in the tile's colour; its explanation stays in a text colour, as on
+                // the device page (not paired: secondary; paused by the camera: warning).
                 if (!device.isPaired) {
                     MotionEnter(settled) {
                         Text(
                             text = stringResource(Res.string.not_paired_tap_to_pair_again),
                             style = AlphaType.Caption,
-                            color = colors.danger,
+                            color = colors.textSecondary,
                         )
                     }
                 }
@@ -335,7 +337,7 @@ internal fun DeviceCard(
                             Text(
                                 text = stringResource(Res.string.location_linking_disabled_by_camera),
                                 style = AlphaType.Caption,
-                                color = colors.danger,
+                                color = colors.warningText,
                             )
                             CapsuleButton(
                                 text = stringResource(Res.string.guide_open_button),
