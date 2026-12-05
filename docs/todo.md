@@ -10,14 +10,7 @@
 
 最后整理：2026-12-05
 
-> 前端与动效的架构背景、逐条核查和完整转场规格表见 `docs/ui-architecture-plan-2026-12.md`（§0 为所有者决定与修订，与正文冲突时以 §0 为准）。P1 的 #82 对应它的阶段 2；阶段 1a、1b 与 §0.3 的调试包 ABI、虚拟相机已合入；#67、#79、#74 分别由阶段 3、4、5 完结。下文 `app/.../ui/` 指 `app/src/main/java/com/saschl/cameragps/ui/`，`sharednew/.../ui/` 指 `sharednew/src/commonMain/kotlin/com/sasch/cameragps/sharednew/ui/`。
-
-## P1
-
-### 82. 照片飞行并入 SceneTransitionHost（架构方案阶段 2）
-- 做什么：把 `PhotoFlight.kt` 拆出纯几何 `PhotoFlightGeometry.kt`；照片作为第三类场景（`SceneKind.Photo`）由同一个 `SceneTransitionHost` 状态机驱动，画在窗口根的 `SceneTransitionLayer`；删除 `PhotoFlightState` / `PhotoFlightOverlay` / `ExpirePendingRequest` 与双重 `drawImage` + `FlightImage` 补丁；宽高比不符改走声明的回退（淡入）而不是静默丢弃；快速连点返回可反向接续；返回腿由 `Leaving` 改 `Regular`。
-- 验收：网格尺寸、已保存的筛选、页面修订号、窗口尺寸变化不再丢飞行；宽高比不符落到回退且无硬切；照片与标题 / 外壳共用同一套门控、待飞窗口与日志；`PhotoFlightComposeTest`、`BrowserMotionComposeTest`、`ViewerMotionComposeTest` 更新后全绿；arm64 真机确认照片手感（`README.md:131`）。
-- 依据：`sharednew/.../ui/components/motion/PhotoFlight.kt:116-129,161-242`、`sharednew/.../ui/remote/WifiRemoteScreen.kt:898`、`sharednew/.../ui/remote/WifiPhotoBrowser.kt:383-394`；`docs/ui-architecture-plan-2026-12.md` §3.3、§5、§6 Q8 / Q16、§7 阶段 2。
+> 前端与动效的架构背景、逐条核查和完整转场规格表见 `docs/ui-architecture-plan-2026-12.md`（§0 为所有者决定与修订，与正文冲突时以 §0 为准）。阶段 1a、1b、2 与 §0.3 的调试包 ABI、虚拟相机（含照片浏览用的虚拟照片库）已合入；#67、#79、#74 分别由阶段 3、4、5 完结。下文 `app/.../ui/` 指 `app/src/main/java/com/saschl/cameragps/ui/`，`sharednew/.../ui/` 指 `sharednew/src/commonMain/kotlin/com/sasch/cameragps/sharednew/ui/`。
 
 ## P2
 
