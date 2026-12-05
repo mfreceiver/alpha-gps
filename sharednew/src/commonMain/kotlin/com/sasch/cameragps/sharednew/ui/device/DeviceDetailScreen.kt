@@ -196,6 +196,7 @@ fun DeviceDetailContent(
             open()
         }
     })
+    val openRemote by rememberUpdatedState(onRemoteControl)
     val retainPhotoWait by rememberUpdatedState(keepPhotoWaitOnDispose)
     DisposableEffect(deviceId, viewModel) {
         onDispose { if (!retainPhotoWait()) viewModel.abandonPhotoTransfer() }
@@ -205,7 +206,7 @@ fun DeviceDetailContent(
             viewModel.photoReady.collect { event ->
                 if (event == null) return@collect
                 // A link asked for by Remote shooting opens that tool, not the browser.
-                val open = if (viewModel.toolPurpose.value == ToolPurpose.Remote) onRemoteControl else openPhotos
+                val open = if (viewModel.toolPurpose.value == ToolPurpose.Remote) openRemote else openPhotos
                 if (open != null && viewModel.consumePhotoTransferReady(event)) open()
             }
         }
@@ -334,7 +335,6 @@ internal fun DeviceTaskEntries(
     remoteHandoffKey: Any? = null,
     toolbarBottom: () -> Float = { 0f },
 ) {
-    val sceneHost = LocalSceneTransitionHost.current
     Column(Modifier.fillMaxWidth().testTag("device_task_entries"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (onPhotoTransfer != null) {
             // Both entries are in place when the parent layout commits: neither waits for an
@@ -356,10 +356,7 @@ internal fun DeviceTaskEntries(
         if (onRemoteControl != null) {
             CapsuleButton(
                 text = stringResource(Res.string.remote_entry),
-                onClick = {
-                    if (remoteHandoffKey != null) sceneHost?.captureShell(remoteHandoffKey)
-                    onRemoteControl()
-                },
+                onClick = onRemoteControl,
                 role = CapsuleRole.Secondary,
                 size = if (remoteHandoffKey == null) CapsuleSize.Medium else CapsuleSize.Large,
                 icon = painterResource(Res.drawable.camera_24px),

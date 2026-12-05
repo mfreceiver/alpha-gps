@@ -61,6 +61,7 @@ import com.sasch.cameragps.sharednew.ui.device.DeviceDetailDataSource
 import com.sasch.cameragps.sharednew.ui.device.DeviceDetailServiceActions
 import com.sasch.cameragps.sharednew.ui.device.DeviceDetailViewModel
 import com.sasch.cameragps.sharednew.ui.device.StoredDeviceName
+import com.sasch.cameragps.sharednew.ui.device.ToolPurpose
 import com.sasch.cameragps.sharednew.ui.theme.CameraGpsTheme
 import com.sasch.cameragps.sharednew.ui.theme.GlassLevel
 import com.sasch.cameragps.sharednew.ui.theme.GlassRenderMode
@@ -122,6 +123,7 @@ class ToolHandoffComposeTest {
     private var deviceOffset by mutableStateOf(0.dp)
     private var deviceWidth = 328.dp
     private var noticeAcknowledged = true
+    private var remoteBluetoothReady = true
     private var photoOpens = 0
     private var closes = 0
     private var userCancels = 0
@@ -164,6 +166,31 @@ class ToolHandoffComposeTest {
         assertIdle()
         assertEquals(cancelBounds, cancel.fetchSemanticsNode().boundsInRoot)
         assertTrue(distance(pixel(cardSample), fill) < distance(before, fill))
+    }
+
+    @Test
+    fun remoteTakesOverOnlyWhenItsBluetoothReceiptIsConsumed() {
+        remoteBluetoothReady = false
+        show()
+        tapRemote()
+        assertIdle()
+        compose.onNodeWithText("Starting camera Wi-Fi").assertDoesNotExist()
+
+        ready()
+        assertEquals(RemoteKey, active().key)
+        cancel.assertIsEnabled()
+    }
+
+    @Test
+    fun offscreenRemoteEntryOpensWithoutAFlyingShellAfterBluetoothWait() {
+        remoteBluetoothReady = false
+        show()
+        tapRemote()
+        commit { deviceOffset = 160.dp }
+
+        ready()
+        assertIdle()
+        compose.onNodeWithText("Starting camera Wi-Fi").assertExists()
     }
 
     @Test
@@ -387,7 +414,15 @@ class ToolHandoffComposeTest {
                                                     photoHandoffKey = PhotoKey,
                                                     remoteHandoffKey = RemoteKey,
                                                     onWifiRemote = { photoOpens++; page = Page.Photo },
-                                                    onRemoteControl = { page = Page.Remote },
+                                                    onRemoteControl = {
+                                                        if (remoteBluetoothReady) {
+                                                            sceneHost.captureShell(RemoteKey)
+                                                            device.abandonPhotoTransfer()
+                                                            page = Page.Remote
+                                                        } else {
+                                                            device.requestPhotoTransfer(Camera, purpose = ToolPurpose.Remote)
+                                                        }
+                                                    },
                                                 )
                                             }
                                         }
@@ -471,7 +506,15 @@ class ToolHandoffComposeTest {
         frame()
     }
 
-    private fun ready() = commit { bluetooth.complete(DeviceConnectionOutcome.Connected) }
+    private fun tapRemote() {
+        compose.onNodeWithText("Remote shooting").performClick()
+        frame()
+    }
+
+    private fun ready() = commit {
+        remoteBluetoothReady = true
+        bluetooth.complete(DeviceConnectionOutcome.Connected)
+    }
 
     private fun back() = commit { compose.activity.onBackPressedDispatcher.onBackPressed() }
 

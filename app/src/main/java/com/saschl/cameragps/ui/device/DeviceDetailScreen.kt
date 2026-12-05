@@ -122,6 +122,7 @@ fun DeviceDetailScreen(
         .collectAsState(viewModel.sessions.value[device.address.uppercase()])
     val bluetoothReady = deviceConnectionStatus(session) == DeviceConnectionStatus.Connected
     val openRemoteEntry: () -> Unit = {
+        sceneHost?.captureShell(remoteHandoffKey)
         snapToolEntry = sceneHost?.pending?.value?.key == remoteHandoffKey &&
             !context.hasAutomaticWifiEntryPermissions()
         if (snapToolEntry) sceneHost?.cancel()
@@ -235,7 +236,6 @@ fun DeviceDetailScreen(
                     val ready = deviceConnectionStatus(viewModel.sessions.value[device.address.uppercase()]) ==
                         DeviceConnectionStatus.Connected
                     if (!ready) {
-                        if (sceneHost?.pending?.value?.key == remoteHandoffKey) sceneHost.cancel()
                         // The link may have dropped between the ready event and this tap: retire the
                         // entry it left behind, or it would stay on "opening" forever.
                         viewModel.abandonPhotoTransfer()
