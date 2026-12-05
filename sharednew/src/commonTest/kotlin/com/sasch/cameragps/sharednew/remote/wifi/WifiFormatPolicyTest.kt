@@ -71,6 +71,35 @@ class WifiFormatPolicyTest {
     }
 
     @Test
+    fun jpegOnlyChoicesAskForTheFirstJpegThatCanBeDownloaded() {
+        // Three JPEGs in one capture: the first is too large to fetch, the other two can come
+        // down. The choice offered to the user names the first of those two by its handle — not
+        // the oversized one and not the last one.
+        val tooLarge = file(90, jpegMime, 600_000_000, downloadable = false)
+        val first = file(91, jpegMime, 700)
+        val last = file(92, jpegMime, 800)
+        val photos = capture("p", tooLarge, first, last)
+        val expected = listOf(WifiPhotoDownload(91))
+
+        // "Ask each time" in the viewer: the JPG choice carries the request for that JPEG.
+        val single = singleFormatChoices(photos, emptySet())
+        assertEquals(listOf(WifiFormatPolicy.JpegOnly, WifiFormatPolicy.Original), single.map { it.policy })
+        val jpg = single.first { it.policy == jpegOnly }
+        assertTrue(jpg.available)
+        assertEquals(expected, jpg.plan.downloads)
+
+        // The batch button's JPG choice, next to other captures, asks for the same object.
+        val batch = batchFormatChoices(listOf(jpgRaw, photos, rawOnly), emptySet())
+        assertEquals(
+            listOf(WifiPhotoDownload(1), WifiPhotoDownload(91)),
+            batch.single { it.policy == jpegOnly }.plan.downloads,
+        )
+
+        // And the tile quotes the size of that JPEG instead of a "too large" state.
+        assertEquals(CaptureDownloadSize(700, null), captureDownloadSize(photos, jpegOnly))
+    }
+
+    @Test
     fun originalDownloadsEveryOriginalFileOfEveryCapture() {
         val plan = planDownloads(listOf(jpgRaw, heifRaw, rawOnly), original, emptySet())
         assertEquals(listOf(1L, 2L, 8L, 9L, 5L), handles(plan), "JPG+RAW and HEIF+RAW both come down, no picker")
