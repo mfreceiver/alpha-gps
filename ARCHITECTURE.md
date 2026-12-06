@@ -26,6 +26,7 @@ app ──► sharednew ──► heif
   2. `app/service` 引用界面里的数据类型：`DeviceConnectionRequests`、`ServiceConnectionRequests`、`LocationSenderService` 从 `app/ui/` 与 `sharednew/ui/` 取连接回执、配对结果等类型。
   3. `remote/wifi` 引用界面的 `ImageBitmap`（取景帧）：commonMain 里有 8 个文件，`sharednew/src/androidMain/` 里还有 `AndroidCameraThumbnailDecoder.kt`。
 - 审计时点的完整现状图与模块职责表见 `docs/audit-2026-12.md` 第 4 节；目标分层与依赖规则表见 `docs/audit-2026-12-plan.md` 第 3 节。
+- 上述偏离由 `scripts/architecture_guard.sh` 守住（方案 F-A07；实现 `scripts/architecture_guard.py`，自测 `scripts/architecture_guard_test.sh`）。它逐词读四个生产源集（`app/src/main`、`app/src/debug`、`sharednew/src/commonMain`、`sharednew/src/androidMain`）的 package、import（含别名与星号）和代码里的全限定名（含字符串模板里的代码；注释与字符串不读），规则：R1 应用 `service` → 应用 `ui` 与公共库 `ui`；R2 公共库 `remote/wifi` → 公共库 `bluetooth`、公共库 `ui`、`androidx.compose`、应用；R3 公共库 `bluetooth` → 公共库 `remote/wifi`；R4 公共库 → 应用；R5 公共库 → `android.` / `java.` / `javax.`（`sharednew/src/androidMain/` 源集与 `*.android.kt` 文件豁免）；R6 应用 `ui` → `android.bluetooth`、`android.companion`；R7 应用 main 源集与公共库 → 只在 `app/src/debug` 声明的包。现有命中逐条登记在 `docs/architecture-guard-baseline.txt`（规则 ID | 源集 | 文件路径 | 目标完整限定符 | 次数）；第 3 点的图片 API 按具体类冻结（commonMain 8 个文件 14 处，`sharednew/src/androidMain/` 的 `AndroidCameraThumbnailDecoder.kt` 2 处），不开放整个界面框架。基线只允许下降：`--strict` 要求扫描结果与基线完全一致，`--update-baseline` 只做差集和减计数（当前树比基线多任何一处都拒绝更新），工作区的基线按（规则, 目标）合计不得高于 HEAD 里已提交的版本——手改基线放行新越界在提交前就会被拒绝，提交之后才出现的增量靠复审提交差异发现。修掉一处依赖时在同一次提交里下调或删除对应行；文件改名时手改路径。`--git-ref <提交>` 读该版本的源码复算，用于与审计原型对照。
 
 ## 3. 资源归谁管
 
