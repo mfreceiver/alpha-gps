@@ -45,6 +45,7 @@ BODY='FAKEfake0123456789FAKEfake0123456789FAKEfake0123456789FAKEfake0123456789'
 AWS_REST='AABCDEFGHIJKLMNO'
 sub() { printf '%s' "${BODY:0:$1}"; }
 T_GITHUB="ghp_$(sub 36)"
+T_GITHUB_LEGACY_INST="ghs_$(sub 36)"
 T_GITHUB_INST="ghs_1234567_${BODY:0:12}.${BODY:0:20}.${BODY:0:24}"
 T_GITHUB_FINE="github_pat_$(sub 22)_$(sub 59)"
 T_GITLAB="glpat-$(sub 20)"
@@ -54,8 +55,9 @@ T_STRIPE="sk_live_$(sub 24)"
 T_NPM="npm_$(sub 36)"
 T_SENDGRID="SG.$(sub 22).$(sub 43)"
 T_OPENAI="sk-$(sub 20)T3BlbkFJ$(sub 20)"
-T_OPENAI_PROJ="sk-proj-$(sub 48)"
-T_OPENAI_SVC="sk-svcacct-$(sub 48)"
+T_OPENAI_PROJ="sk-proj-$(sub 24)T3BlbkFJ$(sub 24)"
+T_OPENAI_SVC="sk-svcacct-$(sub 24)T3BlbkFJ$(sub 24)"
+T_OPENAI_ADMIN="sk-admin-$(sub 24)T3BlbkFJ$(sub 24)"
 FP_PRODUCT='Sandbox Fingerprint Product'
 FP_OTHER='Other Placeholder Product'
 PATH_FP=placeholder-product-x
@@ -71,8 +73,8 @@ commit() {  # commit <仓库> <说明>
 put() { local file=$1; shift; mkdir -p "$(dirname "$file")"; printf '%s' "$@" > "$file"; }
 ref() { printf '%s:%s' "$1" "$2"; }    # 源码引用文本：路径、冒号、行号
 mdref() { printf '见 `%s`。' "$1"; }   # 反引号独占的 Markdown 源码引用
-with_tool() { put "$R/docs/tool${DOT}py" '# fixture' "\n"; }
-with_ref() { put "$R/README.md" "$(mdref "$REF")" "\n"; }
+with_tool() { put "$R/docs/tool${DOT}py" '# fixture' $'\n'; }
+with_ref() { put "$R/README.md" "$(mdref "$REF")" $'\n'; }
 REF=$(ref "docs/tool${DOT}py" 3)       # 合法引用：目标受跟踪、反引号闭合、带行号
 
 # build <名称> <写入函数>：临时仓库按写入函数准备并提交；仓库路径存入 R。
@@ -119,70 +121,81 @@ negative() {
 }
 
 # ---- 夹具写入函数（在 R 指向的临时仓库里写文件；引用文本一律现拼）----
-w_plain() { put "$R/README.md" 'plain readme' "\n"; }
+w_plain() { put "$R/README.md" 'plain readme' $'\n'; }
 w_with_ref_only() { with_ref; }
 w_legal() { with_tool; with_ref; }
-w_bare() { with_tool; put "$R/README.md" "$(mdref "$REF")" "\n" "同下：${REF}。" "\n"; }
-w_missing() { put "$R/README.md" "$(mdref "docs/missing${DOT}py:3")" "\n"; }
-w_unclosed() { put "$R/README.md" '见 `'"$REF"'。' "\n"; }
-w_escaped() { put "$R/README.md" '见 \`'"$REF"'\`。' "\n"; }
-w_dbtick() { with_tool; put "$R/README.md" '见 ``'"$REF"'``。' "\n"; }
-w_oddtick() { with_tool; put "$R/README.md" '`x`'"$REF"'`。' "\n"; }
-w_scheme() { put "$R/README.md" '见 `https://docs/tool'"${DOT}py:3"'`。' "\n"; }
-w_userinfo() { put "$R/README.md" '见 `alice:pw@docs/tool'"${DOT}py:3"'`。' "\n"; }
-w_proto() { put "$R/README.md" '见 `//docs/tool'"${DOT}py:3"'`。' "\n"; }
-w_query() { put "$R/README.md" "$(mdref "$(ref "docs/tool${DOT}py" '3?x=1')")" "\n"; }
-w_parent() { put "$R/README.md" '见 `docs/../tool'"${DOT}py:3"'`。' "\n"; }
-w_abs() { put "$R/README.md" '见 `/docs/tool'"${DOT}py:3"'`。' "\n"; }
+w_bare() { with_tool; put "$R/README.md" "$(mdref "$REF")" $'\n' "同下：${REF}。" $'\n'; }
+w_missing() { put "$R/README.md" "$(mdref "docs/missing${DOT}py:3")" $'\n'; }
+w_unclosed() { put "$R/README.md" '见 `'"$REF"'。' $'\n'; }
+w_escaped() { put "$R/README.md" '见 \`'"$REF"'\`。' $'\n'; }
+w_dbtick() { with_tool; put "$R/README.md" '见 ``'"$REF"'``。' $'\n'; }
+w_oddtick() { with_tool; put "$R/README.md" '`x`'"$REF"'`。' $'\n'; }
+w_scheme() { put "$R/README.md" '见 `https://docs/tool'"${DOT}py:3"'`。' $'\n'; }
+w_userinfo() { put "$R/README.md" '见 `alice:pw@docs/tool'"${DOT}py:3"'`。' $'\n'; }
+w_proto() { put "$R/README.md" '见 `//docs/tool'"${DOT}py:3"'`。' $'\n'; }
+w_query() { put "$R/README.md" "$(mdref "$(ref "docs/tool${DOT}py" '3?x=1')")" $'\n'; }
+w_parent() { put "$R/README.md" '见 `docs/../tool'"${DOT}py:3"'`。' $'\n'; }
+w_abs() { put "$R/README.md" '见 `/docs/tool'"${DOT}py:3"'`。' $'\n'; }
 w_root() {
-  put "$R/build${DOT}gradle${DOT}kts" '// fixture' "\n"
-  put "$R/README.md" "$(mdref "build${DOT}gradle${DOT}kts:5")" "\n"
+  put "$R/build${DOT}gradle${DOT}kts" '// fixture' $'\n'
+  put "$R/README.md" "$(mdref "build${DOT}gradle${DOT}kts:5")" $'\n'
 }
-w_case() { with_tool; put "$R/README.md" "$(mdref "docs/Tool${DOT}py:3")" "\n"; }
-w_symlink() { mkdir -p "$R/docs"; ln -s target "$R/docs/link${DOT}py"; put "$R/README.md" "$(mdref "docs/link${DOT}py:3")" "\n"; }
-w_dir() { put "$R/docs/dir${DOT}py/keep.txt" 'plain' "\n"; put "$R/README.md" "$(mdref "docs/dir${DOT}py:3")" "\n"; }
-w_notmd() { with_tool; put "$R/NOTES.txt" "$(mdref "$REF")" "\n"; }
+w_case() { with_tool; put "$R/README.md" "$(mdref "docs/Tool${DOT}py:3")" $'\n'; }
+w_symlink() { mkdir -p "$R/docs"; ln -s target "$R/docs/link${DOT}py"; put "$R/README.md" "$(mdref "docs/link${DOT}py:3")" $'\n'; }
+w_dir() { put "$R/docs/dir${DOT}py/keep.txt" 'plain' $'\n'; put "$R/README.md" "$(mdref "docs/dir${DOT}py:3")" $'\n'; }
+w_notmd() { with_tool; put "$R/NOTES.txt" "$(mdref "$REF")" $'\n'; }
 w_shared() { with_tool; w_notmd; with_ref; }
-w_shared_md() { with_tool; with_ref; put "$R/docs/guide.md" "$(mdref "$REF")" "\n"; }
-w_ipv4() { put "$R/README.md" '地址 `'"$IP4"'`。' "\n"; }
-w_ipv6() { put "$R/README.md" '地址 `'"$IP6"'`。' "\n"; }
-w_sameline() { with_tool; put "$R/README.md" "$(mdref "$REF")" "与 ${HP}。" "\n"; }
-w_line2_legal() { with_tool; put "$R/README.md" '首行说明。' "\n" "$(mdref "$REF")" "\n"; }
-w_line2_url() { with_tool; put "$R/README.md" '首行说明。' "\n" '见 `https://docs/tool'"${DOT}py:3"'`。' "\n"; }
-w_line2_host_url() { with_tool; put "$R/README.md" '首行说明。' "\n" '见 `https://'"${HP}"'/docs/tool'"${DOT}py:3"'`。' "\n"; }
-w_nested_tick() { with_tool; put "$R/README.md" '见 ``prefix `'"$REF"'` suffix``。' "\n"; }
-w_even_bs() { with_tool; put "$R/README.md" '\\`'"$REF"'`' "\n"; }
-w_odd_bs_line2() { with_tool; put "$R/README.md" '首行说明。' "\n" '\`'"$REF"'`' "\n"; }
-w_fenced_md() { with_tool; put "$R/README.md" '```markdown' "\n" "$(mdref "$REF")" "\n" '```' "\n"; }
-w_blank_split() { with_tool; put "$R/README.md" '见 `'"$REF" "\n\n" 'end`' "\n"; }
+w_shared_md() { with_tool; with_ref; put "$R/docs/guide.md" "$(mdref "$REF")" $'\n'; }
+w_ipv4() { put "$R/README.md" '地址 `'"$IP4"'`。' $'\n'; }
+w_ipv6() { put "$R/README.md" '地址 `'"$IP6"'`。' $'\n'; }
+w_sameline() { with_tool; put "$R/README.md" "$(mdref "$REF")" "与 ${HP}。" $'\n'; }
+w_line2_legal() { with_tool; put "$R/README.md" '首行说明。' $'\n' "$(mdref "$REF")" $'\n'; }
+w_line2_url() { with_tool; put "$R/README.md" '首行说明。' $'\n' '见 `https://docs/tool'"${DOT}py:3"'`。' $'\n'; }
+w_line2_host_url() { with_tool; put "$R/README.md" '首行说明。' $'\n' '见 `https://'"${HP}"'/docs/tool'"${DOT}py:3"'`。' $'\n'; }
+w_nested_tick() { with_tool; put "$R/README.md" '见 ``prefix `'"$REF"'` suffix``。' $'\n'; }
+w_even_bs() { with_tool; put "$R/README.md" '\\`'"$REF"'`' $'\n'; }
+w_odd_bs_line2() { with_tool; put "$R/README.md" '首行说明。' $'\n' '\`'"$REF"'`' $'\n'; }
+w_fenced_md() { with_tool; put "$R/README.md" '```markdown' $'\n' "$(mdref "$REF")" $'\n' '```' $'\n'; }
+w_blank_split() { with_tool; put "$R/README.md" '见 `'"$REF" $'\n\n' 'end`' $'\n'; }
+w_indented_code() { with_tool; put "$R/README.md" "    $(mdref "$REF")" $'\n'; }
+w_list_fenced() { with_tool; put "$R/README.md" '- ```markdown' $'\n' "  $(mdref "$REF")" $'\n' '  ```' $'\n'; }
+w_list_fenced_tilde() { with_tool; put "$R/README.md" '- ~~~markdown' $'\n' "  $(mdref "$REF")" $'\n' '  ~~~' $'\n'; }
+w_html_comment_block() { with_tool; put "$R/README.md" '<!--' $'\n' "$(mdref "$REF")" $'\n' '-->' $'\n'; }
+w_html_comment_inline() { with_tool; put "$R/README.md" "正文 <!-- $(mdref "$REF") --> 结束。" $'\n'; }
+w_atx_after_unclosed() { with_tool; put "$R/README.md" '段落末尾未闭合 `tick' $'\n' "## $(mdref "$REF")" $'\n'; }
 w_md_symlink() { with_tool; ln -s "$(mdref "$REF")" "$R/link.md"; }
-w_sameline_url() { with_tool; put "$R/README.md" "$(mdref "$REF")" " 与 https://${REF}" "\n"; }
-w_pathfp() { put "$R/docs/${PATH_FP}.txt" 'plain' "\n"; }
-w_home() { put "$R/notes.txt" 'path=/home/'"$TAG_USER"'/x' "\n"; }
-w_fp_product() { put "$R/README.md" "product: ${FP_PRODUCT}" "\n"; }
-w_fp_other() { put "$R/README.md" "product: ${FP_OTHER}" "\n"; }
-w_pem_plain() { put "$R/old.txt" "${PEM_HEAD}${PEM_PLAIN}" "\n"; }
-w_pem_rsa() { put "$R/old.txt" "${PEM_HEAD}RSA ${PEM_PLAIN}" "\n"; }
-w_pem_ssh() { put "$R/old.txt" "${PEM_HEAD}OPENSSH ${PEM_PLAIN}" "\n"; }
-w_pem_enc() { put "$R/old.txt" "${PEM_HEAD}ENCRYPTED ${PEM_PLAIN}" "\n"; }
-w_pem_ec() { put "$R/old.txt" "${PEM_HEAD}EC ${PEM_PLAIN}" "\n"; }
-w_pem_pgp() { put "$R/old.txt" "${PEM_HEAD}PGP ${PEM_PLAIN%-----} BLOCK-----" "\n"; }
-w_pem_split() { put "$R/old.txt" "${PEM_HEAD}" "\n" "RSA ${PEM_PLAIN}" "\n"; }
-w_pubkey() { put "$R/notes.txt" "${PEM_HEAD}PUBLIC ${KEY_TAIL}" "\n" "${PEM_HEAD}CERTIFICATE-----" "\n"; }
-w_github() { put "$R/leak.txt" 'token='"$T_GITHUB" "\n"; }
-w_github_inst() { put "$R/leak.txt" 'token='"$T_GITHUB_INST" "\n"; }
-w_github_fine() { put "$R/leak.txt" 'token='"$T_GITHUB_FINE" "\n"; }
-w_gitlab() { put "$R/leak.txt" 'token='"$T_GITLAB" "\n"; }
-w_aws() { put "$R/leak.txt" 'key='"$T_AWS" "\n"; }
-w_google() { put "$R/leak.txt" 'key='"$T_GOOGLE" "\n"; }
-w_stripe() { put "$R/leak.txt" 'key='"$T_STRIPE" "\n"; }
-w_npm() { put "$R/leak.txt" 'token='"$T_NPM" "\n"; }
-w_sendgrid() { put "$R/leak.txt" 'key='"$T_SENDGRID" "\n"; }
-w_openai() { put "$R/leak.txt" 'key='"$T_OPENAI" "\n"; }
-w_openai_proj() { put "$R/leak.txt" 'key='"$T_OPENAI_PROJ" "\n"; }
-w_openai_svc() { put "$R/leak.txt" 'key='"$T_OPENAI_SVC" "\n"; }
-w_token_boundary() { put "$R/leak.txt" 'x'"$T_GITHUB" "\n"; }
-w_token_short() { put "$R/leak.txt" 'ghp_'"$(sub 10)" "\n" 'sk-proj-short' "\n" 'ghs_123_ab.cd.ef' "\n"; }
+w_sameline_url() { with_tool; put "$R/README.md" "$(mdref "$REF")" " 与 https://${REF}" $'\n'; }
+w_pathfp() { put "$R/docs/${PATH_FP}.txt" 'plain' $'\n'; }
+w_home() { put "$R/notes.txt" 'path=/home/'"$TAG_USER"'/x' $'\n'; }
+w_fp_product() { put "$R/README.md" "product: ${FP_PRODUCT}" $'\n'; }
+w_fp_other() { put "$R/README.md" "product: ${FP_OTHER}" $'\n'; }
+w_pem_plain() { put "$R/old.txt" "${PEM_HEAD}${PEM_PLAIN}" $'\n'; }
+w_pem_rsa() { put "$R/old.txt" "${PEM_HEAD}RSA ${PEM_PLAIN}" $'\n'; }
+w_pem_ssh() { put "$R/old.txt" "${PEM_HEAD}OPENSSH ${PEM_PLAIN}" $'\n'; }
+w_pem_enc() { put "$R/old.txt" "${PEM_HEAD}ENCRYPTED ${PEM_PLAIN}" $'\n'; }
+w_pem_ec() { put "$R/old.txt" "${PEM_HEAD}EC ${PEM_PLAIN}" $'\n'; }
+w_pem_pgp() { put "$R/old.txt" "${PEM_HEAD}PGP ${PEM_PLAIN%-----} BLOCK-----" $'\n'; }
+w_pem_split() { put "$R/old.txt" "${PEM_HEAD}" $'\n' "RSA ${PEM_PLAIN}" $'\n'; }
+w_pubkey() { put "$R/notes.txt" "${PEM_HEAD}PUBLIC ${KEY_TAIL}" $'\n' "${PEM_HEAD}CERTIFICATE-----" $'\n'; }
+w_github() { put "$R/leak.txt" 'token='"$T_GITHUB" $'\n'; }
+w_github_legacy_inst() { put "$R/leak.txt" 'token='"$T_GITHUB_LEGACY_INST" $'\n'; }
+w_github_inst() { put "$R/leak.txt" 'token='"$T_GITHUB_INST" $'\n'; }
+w_github_fine() { put "$R/leak.txt" 'token='"$T_GITHUB_FINE" $'\n'; }
+w_gitlab() { put "$R/leak.txt" 'token='"$T_GITLAB" $'\n'; }
+w_aws() { put "$R/leak.txt" 'key='"$T_AWS" $'\n'; }
+w_google() { put "$R/leak.txt" 'key='"$T_GOOGLE" $'\n'; }
+w_stripe() { put "$R/leak.txt" 'key='"$T_STRIPE" $'\n'; }
+w_npm() { put "$R/leak.txt" 'token='"$T_NPM" $'\n'; }
+w_sendgrid() { put "$R/leak.txt" 'key='"$T_SENDGRID" $'\n'; }
+w_openai() { put "$R/leak.txt" 'key='"$T_OPENAI" $'\n'; }
+w_openai_proj() { put "$R/leak.txt" 'key='"$T_OPENAI_PROJ" $'\n'; }
+w_openai_svc() { put "$R/leak.txt" 'key='"$T_OPENAI_SVC" $'\n'; }
+w_openai_admin() { put "$R/leak.txt" 'key='"$T_OPENAI_ADMIN" $'\n'; }
+w_openai_nonkey_long() { put "$R/notes.txt" 'id1=sk-proj-ordinary_long_hyphenated_test_identifier_over_forty_eight_chars_01' $'\n' 'id2=sk-svcacct-ordinary_long_hyphenated_test_identifier_over_forty_eight_chars_02' $'\n' 'id3=sk-admin-ordinary_long_hyphenated_test_identifier_over_forty_eight_chars_03' $'\n'; }
+w_token_boundary() { put "$R/leak.txt" 'x'"$T_GITHUB" $'\n'; }
+w_token_boundary_inst() { put "$R/leak.txt" 'x'"$T_GITHUB_INST" $'\n' 'x'"$T_GITHUB_LEGACY_INST" $'\n'; }
+w_token_boundary_openai() { put "$R/leak.txt" 'x'"$T_OPENAI_PROJ" $'\n' '-'"$T_OPENAI_ADMIN" $'\n'; }
+w_token_short() { put "$R/leak.txt" 'ghp_'"$(sub 10)" $'\n' 'sk-proj-short' $'\n' 'sk-admin-short' $'\n' 'ghs_123_ab.cd.ef' $'\n'; }
 fpfile() { rm -f -- "$FPX"; printf 'FINGERPRINT=%s\n' "$1" > "$FPX"; }   # 只含一条指纹的有效配置
 # 坏配置写入 FPX。
 cfg_empty() { : > "$FPX"; }
@@ -204,7 +217,7 @@ cfg_dangling() { ln -s "$TMP/nowhere" "$FPX"; }
 cfg_nonutf8() { printf 'FINGERPRINT=al\xffpha\n' > "$FPX"; }
 
 echo "== 场景 1: 干净仓库、未配置指纹文件、非法根对象 =="
-R=$TMP/clean; newrepo "$R"; put "$R/README.md" 'plain readme' "\n"; commit "$R" init
+R=$TMP/clean; newrepo "$R"; put "$R/README.md" 'plain readme' $'\n'; commit "$R" init
 CLEAN=$(rev "$R")
 scan "$SCAN" "$CLEAN"
 check "干净仓库通过" ok_pass
@@ -218,24 +231,24 @@ check "根对象不是完整对象 ID 时拒绝运行" refused '待推送 Git �
 echo "== 场景 2: Markdown 源码引用正例（目标受跟踪、反引号闭合、带行号）=="
 R=$TMP/md-ok; newrepo "$R"
 for suffix in kts toml txt py sh cpp cmake; do
-  put "$R/docs/tool.$suffix" '# fixture' "\n"
-  put "$R/guide-$suffix.md" "$(mdref "$(ref "docs/tool.$suffix" 4)")" "\n"
+  put "$R/docs/tool.$suffix" '# fixture' $'\n'
+  put "$R/guide-$suffix.md" "$(mdref "$(ref "docs/tool.$suffix" 4)")" $'\n'
   commit "$R" "suffix $suffix"
   scan "$SCAN" "$(rev "$R")"
   check "新增后缀 .${suffix} 按受跟踪路径与代码跨度放行" ok_pass
 done
 for legacy_suffix in kt md xml properties; do
-  put "$R/legacy-$legacy_suffix.md" "$(ref "docs/tool.$legacy_suffix" 4)" "\n"
+  put "$R/legacy-$legacy_suffix.md" "$(ref "docs/tool.$legacy_suffix" 4)" $'\n'
   commit "$R" "legacy $legacy_suffix"
   scan "$SCAN" "$(rev "$R")"
   check "历史兼容后缀 .${legacy_suffix} 照常放行" ok_pass
 done
-put "$R/docs/TOOL.PY" '# fixture' "\n"
-put "$R/guide-case.md" "$(mdref "$(ref docs/TOOL.PY 4)")" "\n"
-put "$R/build.gradle.kts" '// fixture' "\n"
-put "$R/guide-root.md" "$(mdref "$(ref ./build.gradle.kts 5)")" "\n"
-put "$R/docs/run.sh" '#!/bin/sh' "\n"; chmod +x "$R/docs/run.sh"
-put "$R/docs/nested/guide.md" "$(mdref "$(ref docs/run.sh 2)")"与"$(mdref "$REF")" "\n"
+put "$R/docs/TOOL.PY" '# fixture' $'\n'
+put "$R/guide-case.md" "$(mdref "$(ref docs/TOOL.PY 4)")" $'\n'
+put "$R/build.gradle.kts" '// fixture' $'\n'
+put "$R/guide-root.md" "$(mdref "$(ref ./build.gradle.kts 5)")" $'\n'
+put "$R/docs/run.sh" '#!/bin/sh' $'\n'; chmod +x "$R/docs/run.sh"
+put "$R/docs/nested/guide.md" "$(mdref "$(ref docs/run.sh 2)")"与"$(mdref "$REF")" $'\n'
 commit "$R" more
 scan "$SCAN" "$(rev "$R")"
 check "大小写与受跟踪路径一致的大写后缀引用放行" ok_pass
@@ -244,6 +257,8 @@ check "目标是可执行文件（100755）时放行" ok_pass
 check "子目录里的 Markdown 按仓库根相对路径引用、一行两处引用放行" ok_pass
 positive dbtick "双反引号代码跨度里的引用同样放行" w_dbtick
 positive line2ok "非首行（第二行）有效 Markdown 引用放行" w_line2_legal
+check "核对 line2ok 夹具确实包含真实 LF 换行（>= 2 行）" test "$(wc -l < "$R/README.md")" -ge 2
+positive atxafter "前段落末尾未闭合反引号后接 ATX 标题，标题内有效引用独立成跨度并放行" w_atx_after_unclosed
 positive evenbs "开反引号前偶数个反斜杠（\\\\\`）不转义，正常成跨度并放行" w_even_bs
 
 echo "== 场景 3: Markdown 源码引用反例（每例只改一个条件）=="
@@ -255,6 +270,11 @@ negative n-oddbs2 "第二行开反引号前奇数个反斜杠（\\\`）不算代
 negative n-oddtick "前面的反引号只是别的跨度的闭合串，引用不在代码跨度里，拦截" host:port blob w_oddtick
 negative n-nestedtick "外层更长反引号把内层反引号变成字面文本，不放行，拦截" host:port blob w_nested_tick
 negative n-fenced "围栏代码块里的反引号不按内联源码引用放行，拦截" host:port blob w_fenced_md
+negative n-indented "4 空格缩进代码块里的反引号不按内联源码引用放行，拦截" host:port blob w_indented_code
+negative n-listfenced "列表项内反引号围栏代码块里的反引号不按内联源码引用放行，拦截" host:port blob w_list_fenced
+negative n-listfenced-tilde "列表项内波浪线围栏代码块里的反引号不按内联源码引用放行，拦截" host:port blob w_list_fenced_tilde
+negative n-htmlblk "HTML 注释块内的反引号不按内联源码引用放行，拦截" host:port blob w_html_comment_block
+negative n-htmlinline "行内 HTML 注释内的反引号不按内联源码引用放行，拦截" host:port blob w_html_comment_inline
 negative n-blanksplit "跨空行的未闭合反引号不构成代码跨度，拦截" host:port blob w_blank_split
 negative n-line2url "第二行反引号内的带协议路径同样拦截（防偏移误加）" host:port blob w_line2_url
 negative n-line2hosturl "第二行反引号内的真实 URL 拦截且不截掉前缀" host:port blob w_line2_host_url "$HP"
@@ -282,7 +302,7 @@ scan "$SCAN" "$(rev "$R")"
 check "共用 blob：非 Markdown 路径上的引用被拦" hit host:port blob
 positive shared-md "共用 blob 只出现在两个 Markdown 路径时放行" w_shared_md
 build worktree w_with_ref_only
-put "$R/docs/tool${DOT}py" '# untracked' "\n"
+put "$R/docs/tool${DOT}py" '# untracked' $'\n'
 scan "$SCAN" "$(rev "$R")"
 check "目标只存在于工作区、不在提交树里，拦截（不看工作区）" hit host:port blob
 build oldroot w_with_ref_only
@@ -304,23 +324,23 @@ scan "$SCAN" "$(rev "$R" side)" "$NEW_ROOT"
 check "旁支与独立主线一起扫描：旁支树缺失目标时仍拦截" hit host:port blob
 
 R=$TMP/sibling-subtrees; newrepo "$R"
-put "$R/a/ref.md" "$(mdref "$REF")" "\n"
-put "$R/b/ref2.md" "$(mdref "$(ref "docs/other${DOT}py" 2)")" "\n"
+put "$R/a/ref.md" "$(mdref "$REF")" $'\n'
+put "$R/b/ref2.md" "$(mdref "$(ref "docs/other${DOT}py" 2)")" $'\n'
 with_tool
-put "$R/docs/other${DOT}py" '# other' "\n"
+put "$R/docs/other${DOT}py" '# other' $'\n'
 commit "$R" valid-root
 VALID_ROOT=$(rev "$R")
 git -C "$R" rm -q "docs/other${DOT}py"
 commit "$R" dropped-other
 DROPPED_ROOT=$(rev "$R")
 R_SIB=$TMP/sibling-both; newrepo "$R_SIB"
-put "$R_SIB/a/ref.md" "$(mdref "$REF")" "\n"
-put "$R_SIB/b/ref2.md" "$(mdref "$(ref "docs/other${DOT}py" 2)")" "\n"
-put "$R_SIB/docs/tool${DOT}py" '# tool' "\n"
-put "$R_SIB/docs/other${DOT}py" '# other' "\n"
+put "$R_SIB/a/ref.md" "$(mdref "$REF")" $'\n'
+put "$R_SIB/b/ref2.md" "$(mdref "$(ref "docs/other${DOT}py" 2)")" $'\n'
+put "$R_SIB/docs/tool${DOT}py" '# tool' $'\n'
+put "$R_SIB/docs/other${DOT}py" '# other' $'\n'
 commit "$R_SIB" base-both
 SIB_1=$(rev "$R_SIB")
-put "$R_SIB/docs/extra.txt" 'v2' "\n"
+put "$R_SIB/docs/extra.txt" 'v2' $'\n'
 commit "$R_SIB" next-both
 SIB_2=$(rev "$R_SIB")
 seed_ok=true
@@ -332,10 +352,18 @@ check "兄弟子树跨根共享且各根均有目标：多种 PYTHONHASHSEED 与
 R=$TMP/sibling-subtrees
 seed_fail=true
 for seed in 0 1 2 3 4 5 6 7 42 99; do
-  ! (cd "$R" && env -u ALPHAGPS_FINGERPRINTS_FILE PYTHONHASHSEED="$seed" python3 -B "$SCAN" "$VALID_ROOT" "$DROPPED_ROOT" >/dev/null 2>&1) || seed_fail=false
-  ! (cd "$R" && env -u ALPHAGPS_FINGERPRINTS_FILE PYTHONHASHSEED="$seed" python3 -B "$SCAN" "$DROPPED_ROOT" "$VALID_ROOT" >/dev/null 2>&1) || seed_fail=false
+  if (cd "$R" && env -u ALPHAGPS_FINGERPRINTS_FILE PYTHONHASHSEED="$seed" python3 -B "$SCAN" "$VALID_ROOT" "$DROPPED_ROOT" > "$OUT" 2>&1); then
+    seed_fail=false
+  else
+    has "host:port 命中 (blob " || seed_fail=false
+  fi
+  if (cd "$R" && env -u ALPHAGPS_FINGERPRINTS_FILE PYTHONHASHSEED="$seed" python3 -B "$SCAN" "$DROPPED_ROOT" "$VALID_ROOT" > "$OUT" 2>&1); then
+    seed_fail=false
+  else
+    has "host:port 命中 (blob " || seed_fail=false
+  fi
 done
-check "兄弟子树缺失目标于其一：多种 PYTHONHASHSEED 与逆序根均拦截" test "$seed_fail" = true
+check "兄弟子树缺失目标于其一：多种 PYTHONHASHSEED 与逆序根均按 host:port 拦截" test "$seed_fail" = true
 FPX=$TMP/fingerprints.txt
 build exact w_legal
 fpfile "docs/tool${DOT}py"
@@ -348,7 +376,7 @@ check "精确指纹出现在文件路径里，拦截" hit 配置指纹 tree
 
 echo "== 场景 5: 祖先命中、注解 tag 消息、提交信息与文件名 =="
 R=$TMP/ancestor; newrepo "$R"
-put "$R/old.txt" "${PEM_HEAD}RSA ${PEM_PLAIN}" "\n"; commit "$R" add
+put "$R/old.txt" "${PEM_HEAD}RSA ${PEM_PLAIN}" $'\n'; commit "$R" add
 rm "$R/old.txt"; commit "$R" remove
 check "准备：HEAD 的树里已经没有命中文件" test ! -e "$R/old.txt"
 scan "$SCAN" "$(rev "$R")"
@@ -361,13 +389,13 @@ scan "$SCAN" "$(rev "$R")"
 check "注解 tag 不在根对象的可达范围内时不扫描它" ok_pass
 scan "$SCAN" "$TAG_OID"
 check "注解 tag 消息里有本机路径，拦截" hit home tag
-R=$TMP/commitmsg; newrepo "$R"; put "$R/README.md" 'plain readme' "\n"
+R=$TMP/commitmsg; newrepo "$R"; put "$R/README.md" 'plain readme' $'\n'
 commit "$R" "contact: ${MAIL}"
 scan "$SCAN" "$(rev "$R")"
 check "提交信息里有私有邮箱，拦截" hit email commit
 check "提交信息命中：输出不回显邮箱" lacks "$MAIL"
 R=$TMP/filename; newrepo "$R"
-put "$R/docs/${MAIL}.txt" 'plain' "\n"; commit "$R" add
+put "$R/docs/${MAIL}.txt" 'plain' $'\n'; commit "$R" add
 scan "$SCAN" "$(rev "$R")"
 check "文件名里有私有邮箱，拦截" hit email tree
 check "文件名命中：输出不回显邮箱" lacks "$MAIL"
@@ -390,7 +418,12 @@ for i in "${!TOKEN_RULES[@]}"; do
 done
 negative tok-oa-proj "OpenAI 项目 key（sk-proj-）被拦截" openai-key blob w_openai_proj "$T_OPENAI_PROJ"
 negative tok-oa-svc "OpenAI 服务账号 key（sk-svcacct-）被拦截" openai-key blob w_openai_svc "$T_OPENAI_SVC"
+negative tok-oa-admin "OpenAI 管理 key（sk-admin-）被拦截" openai-key blob w_openai_admin "$T_OPENAI_ADMIN"
+negative tok-gh-legacy-inst "GitHub 传统安装 token（ghs_36）被拦截" github-token blob w_github_legacy_inst "$T_GITHUB_LEGACY_INST"
+positive p-openai-nonkey "普通长连字符测试标识（不含 T3BlbkFJ）不误报，放行" w_openai_nonkey_long
 positive p-token-boundary "token 前面紧贴字母数字时不匹配，放行" w_token_boundary
+positive p-token-boundary-inst "ghs_ 安装 token（新版与传统）前贴字母不匹配，放行" w_token_boundary_inst
+positive p-token-boundary-oa "OpenAI 新格式前缀紧贴字母或连字符不匹配，放行" w_token_boundary_openai
 positive p-token-short "前缀后面的长度不够时不匹配，放行" w_token_short
 
 echo "== 场景 7: 指纹文件加载（默认路径、环境变量覆盖与坏配置）=="
@@ -633,6 +666,26 @@ scan "$TMP/weak-rule.py" "$(rev "$R")"; check "变异（删掉 openai-key 规则
 build m-tok-oasvc w_openai_svc
 scan "$SCAN" "$(rev "$R")"; check "强扫描器：openai-key（sk-svcacct-）被拦截" hit openai-key blob
 scan "$TMP/weak-rule.py" "$(rev "$R")"; check "变异（删掉 openai-key 规则）：被 sk-svcacct- 反例识破" ok_pass
+
+build m-oaadmin w_openai_admin
+weak oaadmin 'rb"(?:proj|svcacct|admin)-[A-Za-z0-9_-]{20,}T3BlbkFJ[A-Za-z0-9_-]{20,})"' 'rb"(?:proj|svcacct)-[A-Za-z0-9_-]{20,}T3BlbkFJ[A-Za-z0-9_-]{20,})"'
+scan "$SCAN" "$(rev "$R")"; check "强扫描器：sk-admin- key 被拦截" hit openai-key blob
+scan "$WEAK" "$(rev "$R")"; check "变异（删掉 admin 分支）：被 sk-admin- 独立回归识破" ok_pass
+
+build m-ghleginst w_github_legacy_inst
+weak ghleginst 'rb"gh[pousr]_[A-Za-z0-9]{36}"' 'rb"gh[pour]_[A-Za-z0-9]{36}"'
+scan "$SCAN" "$(rev "$R")"; check "强扫描器：传统 ghs_ 安装 token 被拦截" hit github-token blob
+scan "$WEAK" "$(rev "$R")"; check "变异（传统 github-token 删掉 s 分支）：被 ghs_36 独立回归识破" ok_pass
+
+build m-oneline w_atx_after_unclosed
+weak oneline 'for line in data.splitlines(keepends=True):' 'for line in [data]:'
+scan "$SCAN" "$(rev "$R")"; check "强扫描器：前段未闭合反引号接 ATX 标题时标题内有效引用放行" ok_pass
+scan "$WEAK" "$(rev "$R")"; check "变异（禁用按行分段）：被前段未闭合反引号与 ATX 标题跨块隔离回归识破" hit host:port blob
+
+build m-nofence w_list_fenced_tilde
+weak nofence 'if fm := FENCE_OPEN_RE.match(tail):' 'if False and (fm := FENCE_OPEN_RE.match(tail)):'
+scan "$SCAN" "$(rev "$R")"; check "强扫描器：列表项内波浪线围栏代码块里的引用被拦截" hit host:port blob
+scan "$WEAK" "$(rev "$R")"; check "变异（禁用围栏识别）：被列表内围栏回归识破" ok_pass
 
 echo
 SCENARIOS=$(grep -c '^echo "== 场景' -- "$0")

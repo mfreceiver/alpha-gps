@@ -124,7 +124,7 @@
 | GHSA-2g6j-vhr6-6wrj | High | 一个图像项含多张编码画面，CPU 耗尽 | 可达 | 修复覆盖 `codecs/hevc_dec.cc`，本仓库唯一的解码器走这里 |
 | GHSA-7qm8-hj35-269r | High | 反复图像变换，CPU 耗尽 | 可达 | 变换在解码路径上；修复落在 `context.cc` 与 `security_limits.h` |
 | GHSA-74mj-m37q-h3q9 | High | `stsc` 查找是二次复杂度，打开文件时 CPU 拒绝服务；公告未填修复版本 | 可达 | 文件读取路径即解析 `moov` 与轨道盒子（不需调用序列解码）；修复落在 `sequences/seq_boxes.cc` |
-| GHSA-rcqc-842v-m26h | High | 网格里被跳过的图块经 item ID 0 造成解码死锁 | 不可达 | 上游公告明确要求至少两个并行图块解码线程，对应 `grid.cc` 中受 `#ifdef ENABLE_PARALLEL_TILE_DECODING` 保护的任务派发；`CMakeLists.txt` 第 37 行强制设为 `OFF` |
+| GHSA-rcqc-842v-m26h | High | 网格里被跳过的图块经 item ID 0 造成解码死锁 | 不可达 | 上游公告明确要求至少两个并行图块解码线程，对应 `grid.cc` 中受 `#if ENABLE_PARALLEL_TILE_DECODING` 保护的任务派发；`CMakeLists.txt` 第 37 行强制设为 `OFF` |
 | GHSA-35mc-3887-rr37 | High | 派生网格图块的并行解码堆 use-after-free，只影响 1.23.6 | 不可达 | 同样受 `ENABLE_PARALLEL_TILE_DECODING=OFF` 编译开关直接关闭（不同于可调的编解码线程数 `num_codec_threads`） |
 | GHSA-73j7-gvm9-x8q6 | High | 序列样本反复不产出解码结果，CPU 耗尽 | 不可达 | 需要解码序列轨道；修复落在 vvdec 插件与 `sequences/track_visual.cc` |
 | GHSA-hpg4-g2gc-pq42 | High | 混合尺寸序列帧的填充堆溢出 | 不可达 | 序列与编码器路径 |

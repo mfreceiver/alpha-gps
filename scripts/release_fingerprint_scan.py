@@ -43,7 +43,7 @@ GENERIC = {
     "sendgrid-key": re.compile(rb"SG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}"),
     "openai-key": re.compile(
         rb"sk-(?:[A-Za-z0-9]{20}T3BlbkFJ[A-Za-z0-9]{20}|"
-        rb"(?:proj|svcacct|admin)-(?:[A-Za-z0-9_-]{48,}|[A-Za-z0-9_-]{20,}T3BlbkFJ[A-Za-z0-9_-]{20,}))"
+        rb"(?:proj|svcacct|admin)-[A-Za-z0-9_-]{20,}T3BlbkFJ[A-Za-z0-9_-]{20,})"
     ),
 }
 # token 规则的起始边界：匹配的前一个字节不得是这些字符，否则只是更长标识符的一部分。
@@ -250,53 +250,165 @@ MARKDOWN_SOURCE_SUFFIXES = (
 )
 MARKDOWN_REFERENCE_SEGMENT = re.compile(rb"[a-z0-9._+-]+", re.I)
 FENCE_OPEN_RE = re.compile(rb"^ {0,3}(`{3,}|~{3,})(.*)$")
+ATX_HEADING_RE = re.compile(rb"^ {0,3}#{1,6}(?:[ \t]+|[ \t]*$)")
+SETEXT_RE = re.compile(rb"^ {0,3}(?:=+|-+)[ \t]*$")
+THEMATIC_RE = re.compile(rb"^ {0,3}(?:\*(?:[ \t]*\*){2,}|-(?:[ \t]*-){2,}|_(?:[ \t]*_){2,})[ \t]*$")
+HTML_OPEN_COMMENT_RE = re.compile(rb"^ {0,3}<!--")
+HTML_OPEN_RAW_RE = re.compile(rb"^ {0,3}<(?:pre|script|style|textarea)(?:[ \t>]|$)", re.I)
+HTML_CLOSE_RAW_RE = re.compile(rb"</(?:pre|script|style|textarea)>", re.I)
+LIST_MARKER_RE = re.compile(rb"^( {0,3})(?:[-+*]|[0-9]{1,9}[.)])(?:[ \t]+|[ \t]*$)")
+BLOCKQUOTE_RE = re.compile(rb"^ {0,3}> ?")
 ASCII_PUNCTUATION = frozenset(b"!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~")
 
 
-def markdown_code_spans(data):
-    """按 CommonMark 规则提取所有非围栏段落里的内联代码跨度内容字节区间 {(start, end)}。
+def _leading_columns(raw):
+    cols = idx = 0
+    while idx < len(raw) and raw[idx] in (32, 9):
+        cols = cols + (4 - cols % 4) if raw[idx] == 9 else cols + 1
+        idx += 1
+    return cols, idx
 
-    围栏代码块（``` / ~~~）内及空行隔开的跨段不配对；外层更长反引号串内的内层反引号作为字面文本
-    保留，不会另行成跨度；代码跨度外奇数个反斜杠转义反引号（偶数个反斜杠只转义自身）。
+
+def _strip_blockquotes(raw):
+    offset = 0
+    while m := BLOCKQUOTE_RE.match(raw, offset):
+        offset = m.end()
+    return offset
+
+
+def _advance_columns(raw, max_cols):
+    cols = idx = 0
+    while idx < len(raw) and cols < max_cols and raw[idx] in (32, 9):
+        step = (4 - cols % 4) if raw[idx] == 9 else 1
+        if cols + step > max_cols:
+            break
+        cols += step
+        idx += 1
+    return idx
+
+
+def markdown_code_spans(data):
+    """按 CommonMark 块与行内优先级提取可独立成跨度的内联代码内容区间 {(end, start)}。
+
+    围栏代码块（含引用块 / 列表项内围栏）、4 空格缩进代码块、HTML 注释块（`<!-- … -->`）
+    与原始 HTML 块（`<pre>` 等）一律不作内联解析；ATX 标题单独成块且各自闭合，不与上段未闭合
+    反引号跨块配对；行内左起扫描同时跳过 `<!-- … -->` 注释与奇偶反斜杠转义；外层更长反引号串
+    内的内层反引号作为字面文本保留。
     """
     blocks = []
     block_start = None
     pos = 0
     fence_char = None
     fence_len = 0
+    fence_max_close = 3
+    in_html_comment = False
+    in_html_raw = False
+    list_col = 0
+
+    def flush(end_pos):
+        nonlocal block_start
+        if block_start is not None:
+            blocks.append((block_start, end_pos))
+            block_start = None
+
     for line in data.splitlines(keepends=True):
         line_end = pos + len(line)
         stripped = line.rstrip(b"\r\n")
-        if fence_char is not None:
-            close_candidate = stripped.lstrip(b" ")
-            if (len(stripped) - len(close_candidate) <= 3
-                    and close_candidate.startswith(fence_char * fence_len)):
-                rest = close_candidate.lstrip(fence_char)
-                if rest == b"" or all(b in (ord(" "), ord("\t")) for b in rest):
-                    fence_char = None
-                    fence_len = 0
+        bq_off = _strip_blockquotes(stripped)
+        seg = stripped[bq_off:]
+        if in_html_comment:
+            flush(pos)
+            if b"-->" in stripped:
+                in_html_comment = False
             pos = line_end
             continue
-        fence_match = FENCE_OPEN_RE.match(stripped)
-        if fence_match:
-            marker, info = fence_match.group(1), fence_match.group(2)
+        if in_html_raw:
+            flush(pos)
+            if HTML_CLOSE_RAW_RE.search(stripped):
+                in_html_raw = False
+            pos = line_end
+            continue
+        if fence_char is not None:
+            cols, lead_idx = _leading_columns(seg)
+            rest = seg[lead_idx:]
+            if cols <= fence_max_close and rest.startswith(fence_char * fence_len):
+                after_marker = rest.lstrip(fence_char)
+                if after_marker == b"" or after_marker.strip(b" \t") == b"":
+                    fence_char = None
+                    fence_len = 0
+                    fence_max_close = 3
+            pos = line_end
+            continue
+        if not seg.strip(b" \t"):
+            flush(pos)
+            if bq_off > 0:
+                list_col = 0
+            pos = line_end
+            continue
+        cols, _ = _leading_columns(seg)
+        if cols < list_col and LIST_MARKER_RE.match(seg) is None:
+            list_col = 0
+        if block_start is None and cols >= list_col + 4:
+            pos = line_end
+            continue
+        container_indent = list_col
+        list_skip = _advance_columns(seg, list_col) if list_col else 0
+        lm = LIST_MARKER_RE.match(seg, list_skip) if cols < list_col + 4 else None
+        if lm is not None:
+            flush(pos)
+            marker_end = lm.end()
+            marker_cols = cols + (marker_end - lm.start())
+            list_col = marker_cols
+            container_indent = marker_cols
+            tail = seg[marker_end:]
+            tail_off = bq_off + marker_end
+        else:
+            tail = seg[list_skip:]
+            tail_off = bq_off + list_skip
+        tail_start = pos + tail_off
+        if not tail.strip(b" \t"):
+            flush(pos)
+            pos = line_end
+            continue
+        if cm := HTML_OPEN_COMMENT_RE.match(tail):
+            flush(pos)
+            if b"-->" not in tail[cm.end():]:
+                in_html_comment = True
+            pos = line_end
+            continue
+        if HTML_OPEN_RAW_RE.match(tail):
+            flush(pos)
+            if not HTML_CLOSE_RAW_RE.search(tail):
+                in_html_raw = True
+            pos = line_end
+            continue
+        if fm := FENCE_OPEN_RE.match(tail):
+            marker, info = fm.group(1), fm.group(2)
             if not (marker.startswith(b"`") and b"`" in info):
-                if block_start is not None:
-                    blocks.append((block_start, pos))
-                    block_start = None
+                flush(pos)
                 fence_char = marker[:1]
                 fence_len = len(marker)
+                fence_max_close = container_indent + 3
                 pos = line_end
                 continue
-        if not stripped.strip(b" \t"):
-            if block_start is not None:
-                blocks.append((block_start, pos))
-                block_start = None
-        elif block_start is None:
-            block_start = pos
+        if am := ATX_HEADING_RE.match(tail):
+            flush(pos)
+            blocks.append((tail_start + am.end(), line_end))
+            pos = line_end
+            continue
+        if THEMATIC_RE.match(tail):
+            flush(pos)
+            pos = line_end
+            continue
+        if block_start is not None and SETEXT_RE.match(tail):
+            blocks.append((block_start, line_end))
+            block_start = None
+            pos = line_end
+            continue
+        if block_start is None:
+            block_start = tail_start
         pos = line_end
-    if block_start is not None:
-        blocks.append((block_start, len(data)))
+    flush(len(data))
 
     spans = {}
     for start, end in blocks:
@@ -309,6 +421,11 @@ def markdown_code_spans(data):
                 else:
                     index += 1
                 continue
+            if byte == 60 and data.startswith(b"<!--", index):
+                close_comment = data.find(b"-->", index + 4, end)
+                if close_comment != -1:
+                    index = close_comment + 3
+                    continue
             if byte == 96:  # '`'
                 open_end = index + 1
                 while open_end < end and data[open_end] == 96:
