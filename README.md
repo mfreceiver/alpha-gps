@@ -53,12 +53,47 @@ AlphaGPS 是 [Saschl/alpha-gps](https://github.com/Saschl/alpha-gps)（GPL-3.0�
 
 ## 构建
 
+### 前置条件
+
+- **Git**：除克隆仓库外，还要能取回 HEIF 解码用的原生子模块（libheif、libde265）。
+- **可执行 Gradle wrapper 的 shell**：`./gradlew` 是 POSIX shell 脚本，Windows 在 WSL 或 Git Bash 下执行，或改用 `gradlew.bat`。
+- **JDK 21（JetBrains Runtime）**：`gradle/gradle-daemon-jvm.properties` 把 Gradle 守护进程钉在 JetBrains 21。
+  本机没有匹配的 JetBrains JDK 21 时，首次运行会经 api.foojay.io 自动下载到 Gradle 用户目录（需要联网）。
+  产物面向 **Java 17**（`app/build.gradle.kts` 的 source / target / jvmTarget 都是 17）：运行构建的 JDK 与源码目标版本是两回事，只装 JDK 17 不够。
+- **Android SDK**：安装 Command-line Tools（提供 `sdkmanager`）与 Platform-Tools（`adb`），并接受 SDK 许可。构建用到：
+  - 平台 `android-37.0` 与 `android-37.1`（app 以 37.1 为 compileSdk，heif 模块以 37 为 compileSdk）；
+  - Build Tools：仓库没有钉住版本，使用 AGP 自带的默认版本，缺失时 Gradle 自动下载；已安装的版本用 `sdkmanager --list` 核对；
+  - NDK `29.0.14206865`（app 与 heif 两个模块的 `ndkVersion`）与 CMake `3.22.1`（`heif/build.gradle.kts` 的 `externalNativeBuild.cmake.version`）；缺失时 Gradle 自动下载。
+- **SDK 路径**：二选一——设置环境变量 `ANDROID_HOME`，或在仓库根目录写不入库的 `local.properties`。
+
+  ```properties
+  sdk.dir=<你的 Android SDK 路径>
+  ```
+
+  Java Properties 不展开 `$HOME` 或环境变量，这里要写真实的绝对路径。
+
+SDK 组件可以用命令行一次装齐：
+
 ```bash
-git submodule update --init --recursive
-./gradlew :app:assembleDebug
+sdkmanager "platform-tools" "platforms;android-37.0" "platforms;android-37.1" "ndk;29.0.14206865" "cmake;3.22.1"
 ```
 
-构建与发版细节见 [AGENTS.md](AGENTS.md) 与 `scripts/release_build.sh`。发版是手动确认的步骤。
+### 构建调试包
+
+```bash
+git submodule update --init --recursive            # 首次检出、或子模块指针变化后必须执行
+git submodule status --recursive                   # 每行以空格开头表示与记录一致；- 表示未初始化，+ 表示检出的提交与记录不一致
+./gradlew --version                                # 应显示 Gradle 9.8.2，JVM 为 JetBrains 21
+./gradlew :app:assembleDebug
+find app/build/outputs/apk/debug -name '*.apk'     # app-debug.apk
+```
+
+首次构建需要联网：下载 Gradle 发行版、JetBrains Runtime 21、公开的 Maven 依赖，以及缺失的 SDK 组件。
+调试包用自动生成的 debug keystore 签名，不需要发布签名凭据。
+
+交付前在仓库根目录运行 `scripts/check.sh`（UI 守卫、发版脚本自测、单元测试与构建，末行应为 `check: PASS`）；
+涉及设备的改动按 [SMOKE_TESTS.md](SMOKE_TESTS.md) 做真机冒烟。
+构建与发版细节见 [AGENTS.md](AGENTS.md) 的「构建与发版要点」与 `scripts/release_build.sh`。发版是手动确认的步骤。
 
 ## 来源与致谢
 
