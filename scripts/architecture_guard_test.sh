@@ -656,6 +656,10 @@ R=$(r1_sample lex-one-line-no-semi)
 put "$R" "$SVC" "package com.saschl.cameragps.service import $RECEIPT"
 guard "$R"
 check "同一行不加分号的 import 被拦" rc_out 1 "R1 $SVC:1 → $RECEIPT"
+R=$(r1_sample lex-file-annotation)
+put "$R" "$SVC" '@file:JvmName("Svc")' "package com.saschl.cameragps.service import $RECEIPT" "val x = 1"
+guard "$R"
+check "文件注解之后、与 package 同一行的 import 被拦" rc_out 1 "R1 $SVC:2 → $RECEIPT"
 R=$(r1_sample lex-two-imports)
 put "$R" "$SVC" "package com.saschl.cameragps.service import $APP_UI import $RECEIPT"
 guard "$R"

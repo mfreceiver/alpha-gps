@@ -63,9 +63,9 @@ SET_INDEX = {source_set: index for index, source_set in enumerate(SOURCE_SETS)}
 # R7 收集的声明关键字：类、对象、接口、类型别名。嵌套在里面的类型只经外层名字引用，不单独收集。
 DECLARATION_KEYWORDS = ("class", "interface", "object", "typealias")
 # import 在 Kotlin 里不是硬关键字：同一行里紧跟在别的词后面时它多半是普通名字（val import = 1、a.import）。
-# 这些符号之后例外：分号、右括号、右方括号，以及 package / import 指令自己的最后一个词
-# （package p import a.b、import a.b import c.d 都能编译，分号可省）和文件注解的字符串。
-DIRECTIVE_ENDERS = (";", ")", "]", "<literal>")
+# 只有分号之后例外（package p; import a.b）；上一条 package / import 指令自己的最后一个词由调用方放行
+# （package p import a.b、import a.b import c.d 都能编译，分号可省）。编译器拒绝右括号、字符串之后同一行的 import。
+DIRECTIVE_ENDERS = (";",)
 NO_HEAD, REGISTERED, UNREGISTERED, DELETED = "no-head", "registered", "unregistered", "deleted"
 
 # 与 scripts/ui_motion_guard.sh 相同的 Kotlin 词法规则：注释、字符串（含多美元前缀）、字符字面量、反引号名单独成词。
@@ -227,7 +227,7 @@ def opens_directive(tokens, index, skip):
     """import 在这里是不是一条指令。
 
     Kotlin 里 import 不是硬关键字：同一行里前面紧挨着别的词（val import = 1、Holder(1).import）时它是普通名字。
-    另起一行，或跟在 ; ) ] 、另一条 package / import 指令、文件注解之后，并且同一行紧跟一个名字的才是指令；
+    另起一行，或跟在分号、另一条 package / import 指令（skip 里的词）之后，并且同一行紧跟一个名字的才是指令；
     另起一行却什么都没跟上的是写坏了的 import。
     """
     if index:
