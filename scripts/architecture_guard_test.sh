@@ -2960,7 +2960,7 @@ check "变异 83 被发现：notNullAfterCall 跨行 @Mark9 / lbl@ 误报第 55/
 
 check "变异 84 改动了守卫（bare_references 不区分紧贴标签@与值后注解@）" \
   mutate "$TMP/mut84" \
-  's/if member or (after == "@" and _is_tight_at(tokens, index + 1)):/if member or after == "@":/'
+  's/if member or (after == "@" and (index + 1) in label_at_indices):/if member or after == "@":/'
 BIN="$TMP/mut84/architecture_guard.sh" guard "$R"
 BIN=
 check "变异 84 被发现：debugInitAnn 漏报第 62/64 行 debugFlag" \
@@ -3073,7 +3073,11 @@ check "变异 93 被发现：同包无星号夹具退出 0 且 3 条 @DebugMark 
 
 RANN=$(new_repo b3b14-ann-callable)
 register "$RANN"
-kt "$RANN" "$DBG" "$DBGP" 'fun debugProbe(): Int = 1'
+kt "$RANN" "$DBG" "$DBGP" \
+  'fun debugProbe(): Int = 1' \
+  '@Target(AnnotationTarget.EXPRESSION)' \
+  '@Retention(AnnotationRetention.SOURCE)' \
+  'annotation class DebugMark'
 CUSE="app/src/main/java/com/saschl/cameragps/debug/UseAnnCallable.kt"
 kt "$RANN" "$CUSE" "$DBGP" \
   '@Target(AnnotationTarget.EXPRESSION)' \
@@ -3095,9 +3099,20 @@ kt "$RANN" "$CUSE" "$DBGP" \
   '  for (i in 1..2) continue' \
   '  @com.saschl.cameragps.debug.ProdMark ::debugProbe' \
   '}' \
+  'fun stacked() {' \
+  '  for (i in 1..2) return' \
+  '  @ProdMark@ProdArgMark(1) ::debugProbe' \
+  '  @com.saschl.cameragps.debug.ProdMark@ProdArgMark(1) ::debugProbe' \
+  '  @ProdMark @ProdArgMark(1) ::debugProbe' \
+  '}' \
+  'fun branch(flag: Boolean) = if (flag) null else@ProdMark ::debugProbe' \
+  'fun labeledReturn() = run debugProbe@{ return@debugProbe@ProdMark ::debugProbe }' \
   'fun bound(holder: Holder) {' \
   '  @ProdMark holder::debugProbe' \
+  '  @ProdMark@ProdArgMark(1) holder::debugProbe' \
   '  holder::debugProbe' \
+  '  @ProdMark Holder::debugProbe' \
+  '  run debugProbe@{ return@debugProbe@ProdMark holder::debugProbe }' \
   '}' \
   'fun trueLabel() {' \
   '  for (i in 1..2) break' \
@@ -3106,6 +3121,10 @@ kt "$RANN" "$CUSE" "$DBGP" \
   '    continue@debugProbe' \
   '  }' \
   '  run debugProbe@{ return@debugProbe }' \
+  '}' \
+  'fun debugStackedAnn() {' \
+  '  for (i in 1..2) return' \
+  '  @DebugMark@ProdArgMark(1) ::debugProbe' \
   '}'
 guard "$RANN" --strict
 WORK_RC=$RC
@@ -3116,16 +3135,32 @@ cat > "$TMP/cann_expected" <<EOF
 R7 $CUSE:11 → $DBGP.debugProbe
 R7 $CUSE:15 → $DBGP.debugProbe
 R7 $CUSE:19 → $DBGP.debugProbe
+R7 $CUSE:23 → $DBGP.debugProbe
+R7 $CUSE:24 → $DBGP.debugProbe
+R7 $CUSE:25 → $DBGP.debugProbe
+R7 $CUSE:27 → $DBGP.debugProbe
+R7 $CUSE:28 → $DBGP.debugProbe
+R7 $CUSE:46 → $DBGP.DebugMark
+R7 $CUSE:46 → $DBGP.debugProbe
 EOF
-check "B3-B14 同包无星号夹具中带注解 ::debugProbe 准确报 3 条且成员引用与真标签零误报（双入口均退出 1）" \
+check "B3-B14/B15 同包无星号夹具中单/多/紧贴注解 ::debugProbe 准确报 10 条且成员引用与真标签零误报（双入口均退出 1）" \
   bash -c '[ "$1" -eq 1 ] && [ "$2" -eq 1 ] && diff -u "$3" <(grep "^R7 " "$4") && diff -u "$3" <(grep "^R7 " "$5")' _ "$WORK_RC" "$REF_RC" "$TMP/cann_expected" "$TMP/out" "$TMP/cref_out"
 
-check "变异 94 改动了守卫（未跳过 :: 之前的表达式注解前缀）" \
+check "变异 94 改动了守卫（只回退一层注解前缀，未循环回溯多重注解）" \
   mutate "$TMP/mut94" \
-  's/while pos in prefix_ann_ends:/while False:/'
+  's/while pos in prefix_ann_ends:/if pos in prefix_ann_ends:/'
 BIN="$TMP/mut94/architecture_guard.sh" guard "$RANN" --strict
 BIN=
-check "变异 94 被发现：同包无星号夹具退出 0 且 3 条带注解 ::debugProbe 全部漏报" rc_is 0
+check "变异 94 被发现：有空格与紧贴双重注解 ::debugProbe 第 23/24/25/46 行全部漏报" \
+  bash -c '! grep -qF "$2:23 " "$1" && ! grep -qF "$2:24 " "$1" && ! grep -qF "$2:25 " "$1" && ! grep -qF "$2:46 → $3.debugProbe" "$1"' _ "$TMP/out" "$CUSE" "$DBGP"
+
+check "变异 95 改动了守卫（else@ / @ann@ / return@lbl@ 后紧贴 @ 被错判为标签）" \
+  mutate "$TMP/mut95" \
+  's/and at_index not in prefix_ann_ends and at_index not in jump_label_ends//; s/ and prev_tok not in KOTLIN_HARD_KEYWORDS//'
+BIN="$TMP/mut95/architecture_guard.sh" guard "$RANN" --strict
+BIN=
+check "变异 95 被发现：紧贴叠层注解、else@、return@lbl@ 及 @DebugMark@ProdArgMark 第 23/24/27/28/46 行漏报" \
+  bash -c 'for ln in 23 24 27 28; do ! grep -qF "$2:$ln " "$1" || exit 1; done; ! grep -qF "$2:46 → $3.DebugMark" "$1"' _ "$TMP/out" "$CUSE" "$DBGP"
 
 echo "architecture_guard_test: $PASSED passed, $FAILED failed"
 [ "$FAILED" -eq 0 ]

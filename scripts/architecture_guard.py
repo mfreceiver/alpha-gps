@@ -1661,7 +1661,30 @@ def bare_references(source, only, extensions):
     suspend_type_zone_at = {}
     restore_type_zone_at = {}
     prefix_ann_ends = {}
+    jump_label_ends = set()
+    label_at_indices = set()
+    classified_at = set()
     found = []
+
+    def classify_at(at_index):
+        if at_index in classified_at:
+            return
+        classified_at.add(at_index)
+        prev_tok = tokens[at_index - 1][0] if at_index > 0 else ""
+        is_jump_target = _is_tight_at(tokens, at_index) and prev_tok in ("return", "break", "continue", "this", "super", ">")
+        is_user_label = (
+            _is_tight_at(tokens, at_index) and at_index > 0
+            and at_index not in prefix_ann_ends and at_index not in jump_label_ends
+            and is_identifier(prev_tok) and prev_tok not in KOTLIN_HARD_KEYWORDS
+        )
+        if is_jump_target:
+            label_at_indices.add(at_index)
+            if at_index + 1 < total and is_identifier(tokens[at_index + 1][0]):
+                jump_label_ends.add(at_index + 2)
+        elif is_user_label:
+            label_at_indices.add(at_index)
+        else:
+            prefix_ann_ends[skip_annotation(tokens, at_index)] = at_index
 
     for index in range(start, total):
         if tokens[index][0] == "->" and arrow_kind(tokens, index) == "lambda":
@@ -2006,12 +2029,9 @@ def bare_references(source, only, extensions):
                 restore_type_zone_at[end_s] = max(restore_type_zone_at.get(end_s, -1), type_zone_end)
                 type_zone_end = -1
         if tok == "@":
-            if not (
-                _is_tight_at(tokens, index) and index > 0
-                and (tokens[index - 1][0] in ("return", "break", "continue", "this", "super", ">")
-                     or is_identifier(tokens[index - 1][0]))
-            ):
-                prefix_ann_ends[skip_annotation(tokens, index)] = index
+            classify_at(index)
+        if index + 1 < total and tokens[index + 1][0] == "@":
+            classify_at(index + 1)
         if tok == "@" and index < type_zone_end:
             pos = index + 1
             if pos < total and tokens[pos][0] == "[":
@@ -2072,7 +2092,7 @@ def bare_references(source, only, extensions):
         if index in decl_name_indices or (after == ":" and later != ":") or declared_in_for(tokens, index):
             continue
         member = before == "." and earlier != "."  # 成员访问；1..debugFlag 的区间运算符是两个点，不算
-        if member or (after == "@" and _is_tight_at(tokens, index + 1)):
+        if member or (after == "@" and (index + 1) in label_at_indices):
             continue
         if before in ("(", ",") and after == "=" and later != "=":
             continue  # 命名实参 foo(name = …)；foo(name == …) 是比较，仍算引用
