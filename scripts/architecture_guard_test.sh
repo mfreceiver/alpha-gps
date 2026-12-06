@@ -1760,13 +1760,28 @@ BIN=
 check "变异 34 被发现：无体类后面的顶层类不再按自己的名字登记" \
   out_lacks "R1 $SVC:2 → com.saschl.cameragps.ui.After.Deep"
 R=$(new_repo mut-typename)
+register "$R"
 kt "$R" "$APP_MAIN/ui/Shapes.kt" com.saschl.cameragps.ui "interface Base1" "open class Impl1 : Base1" "class After { class Deep }"
 kt "$R" "$SVC" com.saschl.cameragps.service "val g: com.saschl.cameragps.ui.After.Deep? = null"
+guard "$R" --strict
+WORK_RC=$RC
+commit "$R" "fixture mut-typename"
+REF_RC=0
+ARCHITECTURE_GUARD_ROOT="$R" "$GUARD" --git-ref HEAD --strict >"$TMP/mut35ref_out" 2>"$TMP/mut35ref_err" || REF_RC=$?
+printf 'R1 %s:2 → com.saschl.cameragps.ui.After.Deep\n' "$SVC" >"$TMP/mut35_base"
+check "Mut 35 正例在双入口均退出 1 并精确命中 After.Deep" \
+  bash -c '[ "$1" -eq 1 ] && [ "$2" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$4" && grep -q "^architecture-guard: FAIL" "$5" && diff -u "$3" <(grep "^R1 " "$4") && diff -u "$3" <(grep "^R1 " "$5")' _ "$WORK_RC" "$REF_RC" "$TMP/mut35_base" "$TMP/out" "$TMP/mut35ref_out"
 check "变异 35 改动了守卫（超类型列表不再要求逗号分隔，把后面的声明关键字当成下一项超类型）" \
   mutate "$TMP/mut35" 's/if index < total and tokens\[index\]\[0\] == ",":  # 超类型列表项必须以逗号分隔/if index < total and is_identifier(tokens[index][0]):  # 超类型列表项必须以逗号分隔/'
-BIN="$TMP/mut35/architecture_guard.sh" guard "$R"
+BIN="$TMP/mut35/architecture_guard.sh" guard "$R" --strict
 BIN=
-check "变异 35 被发现：超类型后面那条声明被吞掉" out_lacks "R1 $SVC:2 → com.saschl.cameragps.ui.After.Deep"
+printf 'R1 %s:2 → com.saschl.cameragps.ui.After\n' "$SVC" >"$TMP/mut35_expected"
+check "变异 35 被发现：双入口均有效运行且精确清单退化为 After（非崩溃空输出）" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R1 " "$3")' _ "$RC" "$TMP/mut35_expected" "$TMP/out"
+REF_MUT_RC=0
+ARCHITECTURE_GUARD_ROOT="$R" "$TMP/mut35/architecture_guard.sh" --git-ref HEAD --strict >"$TMP/mut35_mutref_out" 2>"$TMP/mut35_mutref_err" || REF_MUT_RC=$?
+check "变异 35 的 --git-ref 入口同样精确退化为 After" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R1 " "$3")' _ "$REF_MUT_RC" "$TMP/mut35_expected" "$TMP/mut35_mutref_out"
 R=$(new_repo mut-entry)
 kt "$R" "$P/Svc|Extra.kt" com.saschl.cameragps.service "val value: $LIB_UI? = null"
 check "变异 36 改动了守卫（工作区入口不再检查源码路径）" \
@@ -3370,7 +3385,7 @@ check "变异 99 被发现：第 20/21/22 行 GenericHolder<...>::debugProbe 误
 
 check "变异 100 改动了守卫（中缀左操作数仅限同逻辑行，不允许圆/方括号内换行）" \
   mutate "$TMP/mut100" \
-  's/elif not _is_non_infix_clause(tokens, index) and (in_paren_or_bracket or tokens\[prev_idx\]\[2\] == tokens\[index\]\[2\]):/elif not _is_non_infix_clause(tokens, index) and tokens[prev_idx][2] == tokens[index][2]:/'
+  's/and (in_paren_or_bracket or tokens\[prev_idx\]\[2\] == tokens\[index\]\[2\])/and tokens[prev_idx][2] == tokens[index][2]/'
 BIN="$TMP/mut100/architecture_guard.sh" guard "$RB17" --strict
 BIN=
 { grep -vE ":27 |:29 |:31 |:35 " "$TMP/b17_expected"; echo "R7 $B17USE:33 → $DBGP.debugProbe"; } | sort -t: -k2,2n > "$TMP/mut100_expected"
@@ -3382,8 +3397,8 @@ check "变异 101 改动了守卫（退回排除所有软关键字中缀）" \
   's/and index not in prefix_ann_ends):/and tok not in ("where", "by", "catch", "finally", "constructor", "init", "get", "set", "private", "protected", "internal", "public") and index not in prefix_ann_ends):/'
 BIN="$TMP/mut101/architecture_guard.sh" guard "$RB17" --strict
 BIN=
-grep -vE ":39 |:40 |:41 |:42 " "$TMP/b17_expected" > "$TMP/mut101_expected"
-check "变异 101 被发现：软关键字 get/by/private 中缀第 39–42 行全部漏报" \
+{ grep -vE ":39 |:40 |:41 |:42 " "$TMP/b17_expected"; echo "R7 $B17USE:43 → $DBGP.debugProbe"; } | sort -t: -k2,2n > "$TMP/mut101_expected"
+check "变异 101 被发现：软关键字 get/by/private 中缀第 39–42 行漏报且第 43 行误报" \
   bash -c '[ "$1" -eq 1 ] && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut101_expected" "$TMP/out"
 
 check "变异 102 改动了守卫（去掉后置 ++ / -- 左操作数识别）" \
@@ -3522,7 +3537,7 @@ check "B3-B19 同包无星号夹具准确报 2 条且 > 后 by 参数、名为 b
 
 check "变异 106 改动了守卫（把 by 放回 UNBOUND_CALLABLE_PRECEDING）" \
   mutate "$TMP/mut106" \
-  's/"do", "for", "where", "yield"/"do", "for", "by", "where", "yield"/'
+  's/"do", "for", "yield"/"do", "for", "by", "yield"/'
 BIN="$TMP/mut106/architecture_guard.sh" guard "$RB19" --strict
 BIN=
 { cat "$TMP/b19_expected"; echo "R7 $B19USE:10 → $DBGP.debugProbe"; echo "R7 $B19USE:11 → $DBGP.debugProbe"; } | sort -t: -k2,2n > "$TMP/mut106_expected"
@@ -3625,9 +3640,9 @@ BIN=
 check "变异 110 被发现：第 18 行泛型 where 属性误报且第 20 行 wherePropUnbound 漏报" \
   bash -c '[ "$1" -eq 1 ] && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut110_expected" "$TMP/out"
 
-check "变异 111 改动了守卫（退回 NOT_A_TYPE_NAME 含 by 与 skip_supertypes 二次 skip_type）" \
+check "变异 111 改动了守卫（退回类型黑名单重新包含 by）" \
   mutate "$TMP/mut111" \
-  's/"where", "as", "is"/"by", "where", "as", "is"/'
+  's/^NOT_A_TYPE_NAME = KOTLIN_HARD_KEYWORDS$/NOT_A_TYPE_NAME = KOTLIN_HARD_KEYWORDS | {"by"}/'
 BIN="$TMP/mut111/architecture_guard.sh" guard "$RB20" --strict
 BIN=
 { grep -vE ":24 |:28 " "$TMP/b20_expected"; echo "R7 $B20USE:22 → $DBGP.debugProbe"; echo "R7 $B20USE:26 → $DBGP.debugProbe"; } | sort -t: -k2,2n > "$TMP/mut111_expected"
@@ -3724,6 +3739,241 @@ BIN=
 { echo "R7 $B20SUSE:15 → $DBGP.debugProbe"; cat "$TMP/b20s_expected"; } | sort -t: -k2,2n > "$TMP/mut114_expected"
 check "变异 114 被发现：第 15 行 val suspendExtFn: suspend Recv<Int>.() -> Int 换行 by 误报" \
   bash -c '[ "$1" -eq 1 ] && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut114_expected" "$TMP/out"
+
+RB21=$(new_repo b3b21-edges)
+register "$RB21"
+kt "$RB21" "$DBG" "$DBGP" \
+  'fun debugProbe(): Int = 1'
+B21USE="app/src/main/java/com/saschl/cameragps/debug/UseB321.kt"
+kt "$RB21" "$B21USE" "$DBGP" \
+  'class Holder<T> { fun debugProbe(): Int = 2 }' \
+  'val h = Holder<Int>()' \
+  'interface I' \
+  'object O : I' \
+  'typealias Fn = () -> Int' \
+  'typealias get = () -> Int' \
+  'typealias private = () -> Int' \
+  'class set' \
+  'class HolderSet { fun debugProbe(r: set): Int = 3 }' \
+  'val hSet = HolderSet()' \
+  'class Outer<A> { inner class Inner<B> { inner class Deep<C> } }' \
+  'class HolderInner { fun debugProbe(r: Outer<Int>.Inner<String>): Int = 4 }' \
+  'class HolderDeep { fun debugProbe(r: Outer<Int>.Inner<String>.Deep<Long>): Int = 5 }' \
+  'val hInner = HolderInner()' \
+  'val hDeep = HolderDeep()' \
+  '@Target(AnnotationTarget.TYPE) annotation class Mark' \
+  'infix fun Int.get(x: I): I = x' \
+  'infix fun Int.set(x: I): I = x' \
+  'infix fun Int.catch(x: I): I = x' \
+  'infix fun Int.constructor(x: I): I = x' \
+  'infix fun Int.init(f: () -> I): I = f()' \
+  'infix fun Int.finally(f: () -> I): I = f()' \
+  'infix fun Int.foo(x: I): I = x' \
+  'operator fun (() -> Int).getValue(o: Any?, p: kotlin.reflect.KProperty<*>) = this' \
+  '@JvmName("gvSet") operator fun ((set) -> Int).getValue(o: Any?, p: kotlin.reflect.KProperty<*>): suspend set.() -> Int = { this@getValue(this) }' \
+  '@JvmName("gvInner") operator fun ((Outer<Int>.Inner<String>) -> Int).getValue(o: Any?, p: kotlin.reflect.KProperty<*>): suspend Outer<Int>.Inner<String>.() -> Int = { this@getValue(this) }' \
+  '@JvmName("gvDeep") operator fun ((Outer<Int>.Inner<String>.Deep<Long>) -> Int).getValue(o: Any?, p: kotlin.reflect.KProperty<*>): suspend Outer<Int>.Inner<String>.Deep<Long>.() -> Int = { this@getValue(this) }' \
+  'val public = 1' \
+  'val constructor = 1' \
+  'val init = 1' \
+  'class CGetParens : I by 1 get (O), Fn' \
+  '  by ::debugProbe' \
+  'class CGetParensBound : I by 1 get (O), Fn' \
+  '  by h::debugProbe' \
+  'class CSetParens : I by 1 set (O), Fn' \
+  '  by ::debugProbe' \
+  'class CCatchParens : I by 1 catch (O), Fn' \
+  '  by ::debugProbe' \
+  'class CCtorParens : I by 1 constructor (O), Fn' \
+  '  by ::debugProbe' \
+  'class CInitBrace : I by 1 init { O }, Fn' \
+  '  by ::debugProbe' \
+  'class CInitBraceBound : I by 1 init { O }, Fn' \
+  '  by h::debugProbe' \
+  'class CFinallyBrace : I by 1 finally { O }, Fn' \
+  '  by ::debugProbe' \
+  'class CPublicLeft : I by public foo O, Fn' \
+  '  by ::debugProbe' \
+  'class CCtorLeft : I by constructor foo O, Fn' \
+  '  by ::debugProbe' \
+  'class CInitLeft : I by init foo O, Fn' \
+  '  by h::debugProbe' \
+  'val outGet: get' \
+  '  by ::debugProbe' \
+  'val outGetBound: get' \
+  '  by h::debugProbe' \
+  'val outPrivateType: private' \
+  '  by ::debugProbe' \
+  'val <get> get.whereSoft: () -> Int where get : Any' \
+  '  by ::debugProbe' \
+  'val <get> get.whereSoftBound: () -> Int where get : Any' \
+  '  by h::debugProbe' \
+  'val suspendSoftRecv: suspend set.() -> Int' \
+  '  by hSet::debugProbe' \
+  'val multiSuspend: suspend Outer<Int>.Inner<String>.() -> Int' \
+  '  by hInner::debugProbe' \
+  'val deepSuspend: suspend Outer<Int>.Inner<String>.Deep<Long>.() -> Int' \
+  '  by hDeep::debugProbe' \
+  'val annParens: @Mark (() -> Int)' \
+  '  by ::debugProbe' \
+  'val annParensBound: @Mark (() -> Int)' \
+  '  by h::debugProbe' \
+  'class ClauseControls {' \
+  '  val g: Int get() = 1' \
+  '  var s: Int = 1' \
+  '    private set(v) { field = v }' \
+  '  fun t(): Int = try { 1 } catch (e: Exception) { 2 } finally { 3 }' \
+  '}'
+guard "$RB21" --strict
+WORK_RC=$RC
+commit "$RB21" "fixture b3b21-edges"
+REF_RC=0
+ARCHITECTURE_GUARD_ROOT="$RB21" "$GUARD" --git-ref HEAD --strict >"$TMP/b21ref_out" 2>"$TMP/b21ref_err" || REF_RC=$?
+cat > "$TMP/b21_expected" <<EOF
+R7 $B21USE:33 → $DBGP.debugProbe
+R7 $B21USE:37 → $DBGP.debugProbe
+R7 $B21USE:39 → $DBGP.debugProbe
+R7 $B21USE:41 → $DBGP.debugProbe
+R7 $B21USE:43 → $DBGP.debugProbe
+R7 $B21USE:47 → $DBGP.debugProbe
+R7 $B21USE:49 → $DBGP.debugProbe
+R7 $B21USE:51 → $DBGP.debugProbe
+R7 $B21USE:55 → $DBGP.debugProbe
+R7 $B21USE:59 → $DBGP.debugProbe
+R7 $B21USE:61 → $DBGP.debugProbe
+R7 $B21USE:71 → $DBGP.debugProbe
+EOF
+check "B3-B21 综合夹具准确报 12 条且括号/块软关键字中缀、可见性操作数、软关键字类型/where、多段泛型 suspend 与 @Mark (() -> Int) 成员零误报（双入口均退出 1）" \
+  bash -c '[ "$1" -eq 1 ] && [ "$2" -eq 1 ] && diff -u "$3" <(grep "^R7 " "$4") && diff -u "$3" <(grep "^R7 " "$5")' _ "$WORK_RC" "$REF_RC" "$TMP/b21_expected" "$TMP/out" "$TMP/b21ref_out"
+
+check "变异 115 改动了守卫（_is_non_infix_clause 退回排除 get/set/catch/constructor ( 与 finally/init {）" \
+  mutate "$TMP/mut115" \
+  '/def _is_non_infix_clause/,/^def /s/or _is_visibility_modifier_at(tokens, index)/or _is_visibility_modifier_at(tokens, index) or (tok in ("get", "set", "catch", "constructor") and next_tok == "(") or (tok in ("finally", "init") and next_tok == "{")/'
+BIN="$TMP/mut115/architecture_guard.sh" guard "$RB21" --strict
+BIN=
+{ grep -vE ":33 |:37 |:39 |:41 |:43 |:47 " "$TMP/b21_expected"; echo "R7 $B21USE:35 → $DBGP.debugProbe"; echo "R7 $B21USE:45 → $DBGP.debugProbe"; } | sort -t: -k2,2n > "$TMP/mut115_expected"
+check "变异 115 被发现：第 33/37/39/41/43/47 行括号与块中缀漏报且第 35/45 行成员误报" \
+  bash -c '[ "$1" -eq 1 ] && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut115_expected" "$TMP/out"
+
+check "变异 116 改动了守卫（_is_visibility_modifier_at 退回无条件把所有 VISIBILITY_MODIFIERS 当修饰符）" \
+  mutate "$TMP/mut116" \
+  '/def _is_visibility_modifier_at/,/^def /s/cur = index + 1/return True/'
+BIN="$TMP/mut116/architecture_guard.sh" guard "$RB21" --strict
+BIN=
+grep -vE ":49 " "$TMP/b21_expected" > "$TMP/mut116_expected"
+check "变异 116 被发现：第 49 行 public foo O 后的 ::debugProbe 漏报" \
+  bash -c '[ "$1" -eq 1 ] && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut116_expected" "$TMP/out"
+
+check "变异 117 改动了守卫（NOT_A_TYPE_NAME 重新禁用 get/where/private/set）" \
+  mutate "$TMP/mut117" \
+  's/^NOT_A_TYPE_NAME = KOTLIN_HARD_KEYWORDS$/NOT_A_TYPE_NAME = KOTLIN_HARD_KEYWORDS | set(VISIBILITY_MODIFIERS) | {"where", "get", "set", "init", "field", "constructor"}/'
+BIN="$TMP/mut117/architecture_guard.sh" guard "$RB21" --strict
+BIN=
+{ grep -vE ":55 |:59 |:61 " "$TMP/b21_expected"; echo "R7 $B21USE:57 → $DBGP.debugProbe"; echo "R7 $B21USE:63 → $DBGP.debugProbe"; echo "R7 $B21USE:65 → $DBGP.debugProbe"; } | sort -t: -k2,2n > "$TMP/mut117_expected"
+check "变异 117 被发现：软关键字类型、where 与 suspend 接收者全部错位（漏报 3 处、误报 3 处）" \
+  bash -c '[ "$1" -eq 1 ] && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut117_expected" "$TMP/out"
+
+check "变异 118 改动了守卫（_skip_dotted_type_name 不再继续扫描泛型后的 .Inner 段，重现多段泛型回归）" \
+  mutate "$TMP/mut118" \
+  '/_skip_dotted_type_name/,/^def /s/if index + 1 < total and tokens\[index\]\[0\] == "\." and is_type_name(tokens\[index + 1\]\[0\]):/if False:/'
+BIN="$TMP/mut118/architecture_guard.sh" guard "$RB21" --strict
+BIN=
+{ cat "$TMP/b21_expected"; echo "R7 $B21USE:67 → $DBGP.debugProbe"; echo "R7 $B21USE:69 → $DBGP.debugProbe"; } | sort -t: -k2,2n > "$TMP/mut118_expected"
+check "变异 118 被发现：第 67/69 行多段泛型 suspend 接收者成员引用误报" \
+  bash -c '[ "$1" -eq 1 ] && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut118_expected" "$TMP/out"
+
+check "变异 119 改动了守卫（skip_annotation 退回只看最外层括号后的 -> 或 ?，不识 @Mark (() -> Int)）" \
+  mutate "$TMP/mut119" \
+  '/^def skip_annotation/,/^def /s/if not _parens_hold_function_type(tokens, index, end_p):/if end_p >= total or tokens[end_p][0] not in ("->", "?"):/'
+BIN="$TMP/mut119/architecture_guard.sh" guard "$RB21" --strict
+BIN=
+{ grep -vE ":71 " "$TMP/b21_expected"; echo "R7 $B21USE:73 → $DBGP.debugProbe"; } | sort -t: -k2,2n > "$TMP/mut119_expected"
+check "变异 119 被发现：第 71 行 @Mark (() -> Int) 漏报且第 73 行成员误报" \
+  bash -c '[ "$1" -eq 1 ] && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut119_expected" "$TMP/out"
+
+RB21P=$(new_repo b3b21-priv)
+register "$RB21P"
+kt "$RB21P" "$DBG" "$DBGP" \
+  'fun debugProbe(): Int = 1'
+B21PUSE="app/src/main/java/com/saschl/cameragps/debug/UseB321Priv.kt"
+kt "$RB21P" "$B21PUSE" "$DBGP" \
+  'class Holder { fun debugProbe(): Int = 1 }' \
+  'val private = Holder()' \
+  'class Outer<A> { inner class Inner<B> }' \
+  'operator fun (() -> Int).getValue(o: Any?, p: kotlin.reflect.KProperty<*>): suspend Outer<Int>.Inner<String>.() -> Int = { this@getValue() }' \
+  'val boundPriv by private::debugProbe' \
+  'val unboundMulti: suspend Outer<Int>.Inner<String>.() -> Int' \
+  '  by ::debugProbe'
+guard "$RB21P" --strict
+WORK_RC=$RC
+commit "$RB21P" "fixture b3b21-priv"
+REF_RC=0
+ARCHITECTURE_GUARD_ROOT="$RB21P" "$GUARD" --git-ref HEAD --strict >"$TMP/b21pref_out" 2>"$TMP/b21pref_err" || REF_RC=$?
+cat > "$TMP/b21p_expected" <<EOF
+R7 $B21PUSE:8 → $DBGP.debugProbe
+EOF
+check "B3-B21 private::debugProbe 成员零误报且多段泛型 suspend 未绑定委托准确命中（双入口均退出 1）" \
+  bash -c '[ "$1" -eq 1 ] && [ "$2" -eq 1 ] && diff -u "$3" <(grep "^R7 " "$4") && diff -u "$3" <(grep "^R7 " "$5")' _ "$WORK_RC" "$REF_RC" "$TMP/b21p_expected" "$TMP/out" "$TMP/b21pref_out"
+
+check "变异 120 改动了守卫（UNBOUND_CALLABLE_PRECEDING 重新包含 VISIBILITY_MODIFIERS）" \
+  mutate "$TMP/mut120" \
+  's/UNBOUND_CALLABLE_PRECEDING = DECLARATION_KEYWORDS + MEMBER_KEYWORDS + (/UNBOUND_CALLABLE_PRECEDING = DECLARATION_KEYWORDS + MEMBER_KEYWORDS + VISIBILITY_MODIFIERS + (/'
+BIN="$TMP/mut120/architecture_guard.sh" guard "$RB21P" --strict
+BIN=
+{ echo "R7 $B21PUSE:6 → $DBGP.debugProbe"; cat "$TMP/b21p_expected"; } > "$TMP/mut120_expected"
+check "变异 120 被发现：第 6 行 private::debugProbe 误报 R7" \
+  bash -c '[ "$1" -eq 1 ] && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut120_expected" "$TMP/out"
+
+RB21Z=$(new_repo b3b21-zone)
+register "$RB21Z"
+kt "$RB21Z" "$DBG" "$DBGP" \
+  'class DebugType' \
+  'val debugProbe = 1' \
+  'const val debugFlag = 2'
+B21ZUSE="app/src/main/java/com/saschl/cameragps/debug/UseB321Zone.kt"
+kt "$RB21Z" "$B21ZUSE" "$DBGP" \
+  '@Target(AnnotationTarget.TYPE) annotation class Mark' \
+  '@Target(AnnotationTarget.TYPE) annotation class MarkArg(val x: Int)' \
+  'open class get(x: Int)' \
+  'class CtorShadowGet(debugProbe: Int) : get(debugProbe)' \
+  'fun f(DebugType: Int) {' \
+  '  require(DebugType > 0)' \
+  '  val a: @Mark (DebugType) -> Unit = {}' \
+  '  val b: @Mark ((DebugType) -> Unit) = {}' \
+  '  val c: @Mark ((DebugType) -> Unit)? = {}' \
+  '  val d: @MarkArg(debugFlag) Int = 1' \
+  '}'
+guard "$RB21Z" --strict
+WORK_RC=$RC
+commit "$RB21Z" "fixture b3b21-zone"
+REF_RC=0
+ARCHITECTURE_GUARD_ROOT="$RB21Z" "$GUARD" --git-ref HEAD --strict >"$TMP/b21zref_out" 2>"$TMP/b21zref_err" || REF_RC=$?
+cat > "$TMP/b21z_expected" <<EOF
+R7 $B21ZUSE:8 → $DBGP.DebugType
+R7 $B21ZUSE:9 → $DBGP.DebugType
+R7 $B21ZUSE:10 → $DBGP.DebugType
+R7 $B21ZUSE:11 → $DBGP.debugFlag
+EOF
+check "B3-B21 超类 get(debugProbe) 构造遮蔽零误报、同名类型区间不被值参数遮蔽且 @MarkArg(debugFlag) 保持实参识别（双入口均退出 1）" \
+  bash -c '[ "$1" -eq 1 ] && [ "$2" -eq 1 ] && diff -u "$3" <(grep "^R7 " "$4") && diff -u "$3" <(grep "^R7 " "$5")' _ "$WORK_RC" "$REF_RC" "$TMP/b21z_expected" "$TMP/out" "$TMP/b21zref_out"
+
+check "变异 121 改动了守卫（suspend_type_zone_at 无条件暂停带括号注解的类型区间，相当于撤销 ->/? 放行）" \
+  mutate "$TMP/mut121" \
+  's/if not _parens_hold_function_type(tokens, pos, end_p):/if True:/'
+BIN="$TMP/mut121/architecture_guard.sh" guard "$RB21Z" --strict
+BIN=
+{ echo "R7 $B21ZUSE:11 → $DBGP.debugFlag"; } > "$TMP/mut121_expected"
+check "变异 121 被发现：第 8/9/10 行 @Mark (DebugType) -> Unit 全部漏报（值参数遮蔽了类型）" \
+  bash -c '[ "$1" -eq 1 ] && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut121_expected" "$TMP/out"
+
+check "变异 122 改动了守卫（suspend_type_zone_at 退回只查最外层 ->/?，漏掉 @Mark ((DebugType) -> Unit)）" \
+  mutate "$TMP/mut122" \
+  's/if not _parens_hold_function_type(tokens, pos, end_p):/if end_p >= total or tokens[end_p][0] not in ("->", "?"):/'
+BIN="$TMP/mut122/architecture_guard.sh" guard "$RB21Z" --strict
+BIN=
+grep -vE ":9 " "$TMP/b21z_expected" > "$TMP/mut122_expected"
+check "变异 122 被发现：第 9 行 @Mark ((DebugType) -> Unit) 漏报" \
+  bash -c '[ "$1" -eq 1 ] && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut122_expected" "$TMP/out"
 
 echo "architecture_guard_test: $PASSED passed, $FAILED failed"
 [ "$FAILED" -eq 0 ]
