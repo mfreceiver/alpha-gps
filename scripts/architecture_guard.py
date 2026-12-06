@@ -773,7 +773,9 @@ def skip_statement(tokens, index):
     while index < total:
         if tokens[index][0] == "@":
             index = skip_annotation(tokens, index)
-        elif is_identifier(tokens[index][0]) and tokens[index][0] not in KOTLIN_HARD_KEYWORDS and index + 1 < total and tokens[index + 1][0] == "@":
+        elif (is_identifier(tokens[index][0]) and tokens[index][0] not in KOTLIN_HARD_KEYWORDS
+              and index + 1 < total and tokens[index + 1][0] == "@"
+              and _is_tight_at(tokens, index + 1)):
             index += 2
         else:
             break
@@ -1541,6 +1543,7 @@ def lambda_arrow_index(tokens, brace):
     index = brace + 1
     paren = 0
     last_ident = None
+    can_have_colon = False
     while index < total:
         tok = tokens[index][0]
         if tok == "->" and paren == 0:
@@ -1548,27 +1551,32 @@ def lambda_arrow_index(tokens, brace):
         if tok == "@":
             index = skip_annotation(tokens, index)
             continue
-        if tok == ":" and paren <= 1 and last_ident is not None and not (index + 1 < total and tokens[index + 1][0] == ":"):
+        if tok == ":" and paren <= 1 and can_have_colon and not (index + 1 < total and tokens[index + 1][0] == ":"):
             index = skip_type(tokens, index + 1)
             last_ident = None
+            can_have_colon = False
             continue
         if tok == "(":
             if paren >= 1 or last_ident is not None:
                 return None
             paren += 1
+            can_have_colon = False
         elif tok == ")":
             if paren == 0:
                 return None
             paren -= 1
             last_ident = None
+            can_have_colon = True
         elif tok == ",":
             last_ident = None
+            can_have_colon = False
         elif tok in ("{", "}", ";", "=", "[", "]", ".") or tok in LAMBDA_HEADER_BAD:
             return None
         elif is_identifier(tok):
             if last_ident is not None:
                 return None
             last_ident = tok
+            can_have_colon = True
         else:
             return None
         index += 1

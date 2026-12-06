@@ -2445,6 +2445,7 @@ BIN=
 check "变异 64 被发现：localClassCtor 构造参数默认值里 { LocalDebugClass() } 误报第 68 行" out_has "R7 $MAIN_B3B7:68 → $DBGP.LocalDebugClass"
 
 R=$(new_repo b3b8-r7-edges)
+register "$R"
 kt "$R" "$DBG" "$DBGP" \
   'val debugFlag = 99' \
   'val debugProbe = 1' \
@@ -2525,7 +2526,11 @@ kt "$R" "app/src/main/java/com/saschl/cameragps/prod/Main.kt" "com.saschl.camera
   '  return after ?: LocalBound<Nothing>()' \
   '}'
 MAIN_B3B8="app/src/main/java/com/saschl/cameragps/prod/Main.kt"
-guard "$R"
+guard "$R" --strict
+WORK_RC=$RC
+commit "$R" "fixture b3b8"
+REF_RC=0
+ARCHITECTURE_GUARD_ROOT="$R" "$GUARD" --git-ref HEAD --strict >"$TMP/ref_out" 2>"$TMP/ref_err" || REF_RC=$?
 check "B3-B8 fracAndUnary .5 + debugFlag 命中第 15 行" out_has "R7 $MAIN_B3B8:15 → $DBGP.debugFlag"
 check "B3-B8 unaryPlusInit 1 + +debugFlag 命中第 18 行" out_has "R7 $MAIN_B3B8:18 → $DBGP.debugFlag"
 check "B3-B8 HostFrac.m 命中第 23 行（frac/unary 未误报）" out_has "R7 $MAIN_B3B8:23 → $DBGP.debugFlag"
@@ -2545,8 +2550,6 @@ check "B3-B8 localBoundCheck 声明前 before 命中第 67 行" out_has "R7 $MAI
 check "B3-B8 放行：HostFrac 初始化 / defaultAnnGeneric / CompareCtor / @Tag(debugAnnArg) / return 尾 / LocalBound 泛型上界及后续零误报" \
   bash -c '! grep -qE "Main\.kt:(21|22|30|31|39|44|53|56|58|60|62|68|69|71|72) " "$1"' _ "$TMP/out"
 check "B3-B8 注解实参 @Tag(debugAnnArg) 在第 45 行自身不误报 debugAnnArg" out_lacks "R7 $MAIN_B3B8:45 → $DBGP.debugAnnArg"
-git -C "$R" add -A && git -C "$R" commit -q -m "fixture b3b8"
-ARCHITECTURE_GUARD_ROOT="$R" "$GUARD" --git-ref HEAD >"$TMP/ref_out" 2>"$TMP/ref_err" || true
 cat > "$TMP/b3b8_expected" <<EOF
 R7 $MAIN_B3B8:2 → $DBGP.*
 R7 $MAIN_B3B8:15 → $DBGP.debugFlag
@@ -2566,8 +2569,8 @@ R7 $MAIN_B3B8:61 → $DBGP.debugProbe
 R7 $MAIN_B3B8:63 → $DBGP.debugProbe
 R7 $MAIN_B3B8:67 → $DBGP.LocalBound
 EOF
-check "B3-B8 完整 R7 诊断清单与工作区/提交双入口精确一致（17 条）" \
-  bash -c 'diff -u "$1" <(grep "^R7 " "$2") && diff -u "$1" <(grep "^R7 " "$3")' _ "$TMP/b3b8_expected" "$TMP/out" "$TMP/ref_out"
+check "B3-B8 完整 R7 诊断清单与工作区/提交双入口均退出 1 且精确一致（17 条）" \
+  bash -c '[ "$1" -eq 1 ] && [ "$2" -eq 1 ] && diff -u "$3" <(grep "^R7 " "$4") && diff -u "$3" <(grep "^R7 " "$5")' _ "$WORK_RC" "$REF_RC" "$TMP/b3b8_expected" "$TMP/out" "$TMP/ref_out"
 
 check "变异 65 改动了守卫（skip_expression_term 去掉前导点小数分支）" \
   mutate "$TMP/mut65" 's/elif token == "\." and index + 1 < total and tokens\[index + 1\]\[0\]\[0\]\.isdigit():/elif False:/'
@@ -2626,6 +2629,7 @@ check "变异 71 被发现：identity2<Int, String> @Mark { debugFlag } 漏报�
   bash -c '! grep -qF "Main.kt:26 " "$1" && grep -qF "Main.kt:30 " "$1"' _ "$TMP/out"
 
 R=$(new_repo b3b9-r7-edges)
+register "$R"
 kt "$R" "$DBG" "$DBGP" \
   'val debugFlag = 99' \
   'val debugProbe = 1' \
@@ -2775,12 +2779,29 @@ kt "$R" "app/src/main/java/com/saschl/cameragps/prod/More.kt" "com.saschl.camera
   'fun castFnParam(x: Any): Int {' \
   '  val f = x as (debugProbe: Int) -> Int' \
   '  return debugProbe + if (f(0) > 0) 0 else 0' \
+  '}' \
+  'fun typedDestructuringClear() = { (debugFlag, extra): Pair<Int, Int> ->' \
+  '  1 + debugFlag + extra' \
+  '}' \
+  'fun typedDestructuringDebugType() = { (debugFlag, extra): Pair<RuntimeOverrides, Int> ->' \
+  '  kotlin.collections.listOf(debugFlag, extra).size' \
+  '}' \
+  'fun forValueThenSeparateAnn(): Int {' \
+  '  for (debugFlag in 1..2) debugFlag' \
+  '  @Mark9 { debugFlag }' \
+  '  for (debugFlag in 1..2) debugFlag' \
+  '  lbl@{ debugFlag }' \
+  '  for (debugFlag in 1..2) debugFlag @Mark9 { 1 }' \
+  '  for (debugFlag in 1..2) body@{ debugFlag }' \
+  '  return 0' \
   '}'
 MORE_B3B9="app/src/main/java/com/saschl/cameragps/prod/More.kt"
 kt "$R" "app/src/debug/java/com/saschl/cameragps/debug/DebugAnnArg.kt" "$DBGP" 'val debugAnnArg = 99'
-guard "$R"
-git -C "$R" add -A && git -C "$R" commit -q -m "fixture b3b9"
-ARCHITECTURE_GUARD_ROOT="$R" "$GUARD" --git-ref HEAD >"$TMP/ref_out" 2>"$TMP/ref_err" || true
+guard "$R" --strict
+WORK_RC=$RC
+commit "$R" "fixture b3b9"
+REF_RC=0
+ARCHITECTURE_GUARD_ROOT="$R" "$GUARD" --git-ref HEAD --strict >"$TMP/ref_out" 2>"$TMP/ref_err" || REF_RC=$?
 cat > "$TMP/b3b9_expected" <<EOF
 R7 $MORE_B3B9:2 → $DBGP.*
 R7 $MORE_B3B9:18 → $DBGP.debugFlag
@@ -2807,9 +2828,12 @@ R7 $MORE_B3B9:123 → $DBGP.RuntimeOverrides
 R7 $MORE_B3B9:125 → $DBGP.RuntimeOverrides
 R7 $MORE_B3B9:132 → $DBGP.debugError
 R7 $MORE_B3B9:142 → $DBGP.debugProbe
+R7 $MORE_B3B9:147 → $DBGP.RuntimeOverrides
+R7 $MORE_B3B9:152 → $DBGP.debugFlag
+R7 $MORE_B3B9:154 → $DBGP.debugFlag
 EOF
-check "B3-B9 完整 R7 诊断清单与工作区/提交双入口精确一致（25 条）" \
-  bash -c 'diff -u "$1" <(grep "^R7 " "$2") && diff -u "$1" <(grep "^R7 " "$3")' _ "$TMP/b3b9_expected" "$TMP/out" "$TMP/ref_out"
+check "B3-B9 完整 R7 诊断清单与工作区/提交双入口均退出 1 且精确一致（28 条）" \
+  bash -c '[ "$1" -eq 1 ] && [ "$2" -eq 1 ] && diff -u "$3" <(grep "^R7 " "$4") && diff -u "$3" <(grep "^R7 " "$5")' _ "$WORK_RC" "$REF_RC" "$TMP/b3b9_expected" "$TMP/out" "$TMP/ref_out"
 
 check "变异 72 改动了守卫（skip_expression_term 允许跨换行 @Mark / label@ 尾随 lambda 吞掉独立语句，或把跨行 @Mark 错当标签）" \
   mutate "$TMP/mut72" \
@@ -2965,6 +2989,22 @@ BIN="$TMP/mut90/architecture_guard.sh" guard "$R"
 BIN=
 check "变异 90 被发现：boundRefCall 漏报第 75 行 debugFlag" \
   bash -c '! grep -qF "More.kt:75 " "$1"' _ "$TMP/out"
+
+check "变异 91 改动了守卫（lambda_arrow_index 不允许解构右括号后接 : Type）" \
+  mutate "$TMP/mut91" \
+  '/^def lambda_arrow_index/,/^def /s/and can_have_colon and/and last_ident is not None and/'
+BIN="$TMP/mut91/architecture_guard.sh" guard "$R"
+BIN=
+check "变异 91 被发现：typedDestructuringClear 误报第 144/145 行且 typedDestructuringDebugType 额外误报第 147/148 行" \
+  bash -c 'grep -qF "More.kt:144 " "$1" && grep -qF "More.kt:145 " "$1" && grep -qF "More.kt:147 → $2.debugFlag" "$1" && grep -qF "More.kt:148 " "$1"' _ "$TMP/out" "$DBGP"
+
+check "变异 92 改动了守卫（skip_statement 未用紧贴 @ 判定标签）" \
+  mutate "$TMP/mut92" \
+  '/^def skip_statement/,/^def /s/and _is_tight_at(tokens, index + 1)):$/):/'
+BIN="$TMP/mut92/architecture_guard.sh" guard "$R"
+BIN=
+check "变异 92 被发现：forValueThenSeparateAnn 跨行 @Mark9 漏报第 152 行" \
+  bash -c '! grep -qF "More.kt:152 " "$1"' _ "$TMP/out"
 
 echo "architecture_guard_test: $PASSED passed, $FAILED failed"
 [ "$FAILED" -eq 0 ]
