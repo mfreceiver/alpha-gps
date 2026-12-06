@@ -2636,7 +2636,10 @@ kt "$R" "$DBG" "$DBGP" \
   'val debugError = 7' \
   'val localProdFlag = 99' \
   'class RuntimeOverrides' \
-  'class DebugFnType9'
+  'class DebugFnType9' \
+  '@Target(AnnotationTarget.EXPRESSION)' \
+  '@Retention(AnnotationRetention.SOURCE)' \
+  'annotation class DebugMark9'
 kt "$R" "app/src/main/java/com/saschl/cameragps/prod/More.kt" "com.saschl.cameragps.prod" \
   "import $DBGP.*" \
   '@Target(AnnotationTarget.TYPE, AnnotationTarget.VALUE_PARAMETER)' \
@@ -2794,6 +2797,24 @@ kt "$R" "app/src/main/java/com/saschl/cameragps/prod/More.kt" "com.saschl.camera
   '  for (debugFlag in 1..2) debugFlag @Mark9 { 1 }' \
   '  for (debugFlag in 1..2) body@{ debugFlag }' \
   '  return 0' \
+  '}' \
+  'fun jumpBreakContinueAnn(flag: Boolean): Int {' \
+  '  for (i in 1..2) break' \
+  '  @DebugMark9 { 1 }' \
+  '  for (i in 1..2) continue' \
+  '  @DebugMark9 { 1 }' \
+  '  DebugMark9@ for (i in 1..2) {' \
+  '    if (flag) break@DebugMark9' \
+  '    continue@DebugMark9' \
+  '  }' \
+  '  return 0' \
+  '}' \
+  'fun jumpReturnSeparateAnn() {' \
+  '  for (i in 1..2) return' \
+  '  @DebugMark9 { 1 }' \
+  '}' \
+  'fun jumpReturnLabel() {' \
+  '  run DebugMark9@{ return@DebugMark9 }' \
   '}'
 MORE_B3B9="app/src/main/java/com/saschl/cameragps/prod/More.kt"
 kt "$R" "app/src/debug/java/com/saschl/cameragps/debug/DebugAnnArg.kt" "$DBGP" 'val debugAnnArg = 99'
@@ -2831,8 +2852,11 @@ R7 $MORE_B3B9:142 → $DBGP.debugProbe
 R7 $MORE_B3B9:147 → $DBGP.RuntimeOverrides
 R7 $MORE_B3B9:152 → $DBGP.debugFlag
 R7 $MORE_B3B9:154 → $DBGP.debugFlag
+R7 $MORE_B3B9:161 → $DBGP.DebugMark9
+R7 $MORE_B3B9:163 → $DBGP.DebugMark9
+R7 $MORE_B3B9:172 → $DBGP.DebugMark9
 EOF
-check "B3-B9 完整 R7 诊断清单与工作区/提交双入口均退出 1 且精确一致（28 条）" \
+check "B3-B9 完整 R7 诊断清单与工作区/提交双入口均退出 1 且精确一致（31 条）" \
   bash -c '[ "$1" -eq 1 ] && [ "$2" -eq 1 ] && diff -u "$3" <(grep "^R7 " "$4") && diff -u "$3" <(grep "^R7 " "$5")' _ "$WORK_RC" "$REF_RC" "$TMP/b3b9_expected" "$TMP/out" "$TMP/ref_out"
 
 check "变异 72 改动了守卫（skip_expression_term 允许跨换行 @Mark / label@ 尾随 lambda 吞掉独立语句，或把跨行 @Mark 错当标签）" \
@@ -3005,6 +3029,47 @@ BIN="$TMP/mut92/architecture_guard.sh" guard "$R"
 BIN=
 check "变异 92 被发现：forValueThenSeparateAnn 跨行 @Mark9 漏报第 152 行" \
   bash -c '! grep -qF "More.kt:152 " "$1"' _ "$TMP/out"
+
+RJUMP=$(new_repo b3b13-jump-ann)
+register "$RJUMP"
+kt "$RJUMP" "$DBG" "$DBGP" \
+  '@Target(AnnotationTarget.EXPRESSION)' \
+  '@Retention(AnnotationRetention.SOURCE)' \
+  'annotation class DebugMark'
+JUSE="app/src/main/java/com/saschl/cameragps/debug/UseJumpMark.kt"
+kt "$RJUMP" "$JUSE" "$DBGP" \
+  'fun read(flag: Boolean) {' \
+  '  for (i in 1..2) break' \
+  '  @DebugMark { 1 }' \
+  '  for (i in 1..2) continue' \
+  '  @DebugMark { 1 }' \
+  '  for (i in 1..2) return' \
+  '  @DebugMark { 1 }' \
+  '  DebugMark@ for (i in 1..2) {' \
+  '    if (flag) break@DebugMark' \
+  '    continue@DebugMark' \
+  '  }' \
+  '  run DebugMark@{ return@DebugMark }' \
+  '}'
+guard "$RJUMP" --strict
+WORK_RC=$RC
+commit "$RJUMP" "fixture jump-ann"
+REF_RC=0
+ARCHITECTURE_GUARD_ROOT="$RJUMP" "$GUARD" --git-ref HEAD --strict >"$TMP/jref_out" 2>"$TMP/jref_err" || REF_RC=$?
+cat > "$TMP/jump_expected" <<EOF
+R7 $JUSE:4 → $DBGP.DebugMark
+R7 $JUSE:6 → $DBGP.DebugMark
+R7 $JUSE:8 → $DBGP.DebugMark
+EOF
+check "B3-B13 同包无星号夹具中跳转后独立 @DebugMark 准确报 3 条且真标签零误报（双入口均退出 1）" \
+  bash -c '[ "$1" -eq 1 ] && [ "$2" -eq 1 ] && diff -u "$3" <(grep "^R7 " "$4") && diff -u "$3" <(grep "^R7 " "$5")' _ "$WORK_RC" "$REF_RC" "$TMP/jump_expected" "$TMP/out" "$TMP/jref_out"
+
+check "变异 93 改动了守卫（bare_references 放开跳转关键字后 @ 的紧贴校验）" \
+  mutate "$TMP/mut93" \
+  's/if before == "@" and _is_tight_at(tokens, index - 1) and earlier in ("return", "break", "continue", "this", "super"):/if before == "@" and earlier in ("return", "break", "continue", "this", "super"):/'
+BIN="$TMP/mut93/architecture_guard.sh" guard "$RJUMP" --strict
+BIN=
+check "变异 93 被发现：同包无星号夹具退出 0 且 3 条 @DebugMark 全部漏报" rc_is 0
 
 echo "architecture_guard_test: $PASSED passed, $FAILED failed"
 [ "$FAILED" -eq 0 ]

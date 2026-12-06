@@ -527,7 +527,7 @@ def _skip_jump_expression(tokens, index, allow_trailing_brace=True, same_line_ca
     total = len(tokens)
     tok, _, jump_line = tokens[index]
     index += 1
-    if tok == "return" and index + 1 < total and tokens[index][0] == "@" and is_identifier(tokens[index + 1][0]):
+    if tok == "return" and index + 1 < total and tokens[index][0] == "@" and _is_tight_at(tokens, index) and is_identifier(tokens[index + 1][0]):
         index += 2
     same_line_ok = tok == "throw" or (index < total and tokens[index][2] == jump_line)
     if index < total and same_line_ok and tokens[index][0] not in ("}", ";", "else", ")", ",", "]"):
@@ -550,11 +550,11 @@ def skip_expression_term(tokens, index, allow_trailing_brace=False, same_line_ca
     if token == "@":
         return skip_expression_term(tokens, skip_annotation(tokens, index), allow_trailing_brace=allow_trailing_brace, same_line_callable=same_line_callable)
     if token in ("this", "super"):
-        index += 3 if index + 2 < total and tokens[index + 1][0] == "@" and is_identifier(tokens[index + 2][0]) else 1
+        index += 3 if index + 2 < total and tokens[index + 1][0] == "@" and _is_tight_at(tokens, index + 1) and is_identifier(tokens[index + 2][0]) else 1
         callable_head = True
     elif token in ("break", "continue"):
         index += 1
-        if index + 1 < total and tokens[index][0] == "@" and is_identifier(tokens[index + 1][0]):
+        if index + 1 < total and tokens[index][0] == "@" and _is_tight_at(tokens, index) and is_identifier(tokens[index + 1][0]):
             index += 2
         return index
     elif token in ("return", "throw"):
@@ -806,7 +806,7 @@ def skip_statement(tokens, index):
         return index
     if tok in ("break", "continue"):
         index += 1
-        if index + 1 < total and tokens[index][0] == "@" and is_identifier(tokens[index + 1][0]):
+        if index + 1 < total and tokens[index][0] == "@" and _is_tight_at(tokens, index) and is_identifier(tokens[index + 1][0]):
             index += 2
         return index
     if tok in ("return", "throw"):
@@ -2068,11 +2068,11 @@ def bare_references(source, only, extensions):
             continue
         if before in ("(", ",") and after == "=" and later != "=":
             continue  # 命名实参 foo(name = …)；foo(name == …) 是比较，仍算引用
-        if before == "@" and earlier in ("return", "break", "continue", "this", "super"):
+        if before == "@" and _is_tight_at(tokens, index - 1) and earlier in ("return", "break", "continue", "this", "super"):
             continue  # return@name、break@name、this@name
         if before == ":" and earlier == ":":
             bound = tokens[index - 3][0] if index >= 3 else ""
-            if index >= 5 and tokens[index - 4][0] == "@" and tokens[index - 5][0] in ("return", "break", "continue"):
+            if index >= 5 and tokens[index - 4][0] == "@" and _is_tight_at(tokens, index - 4) and tokens[index - 5][0] in ("return", "break", "continue"):
                 bound = tokens[index - 5][0]
             elif index >= 3 and (not delim_stack or delim_stack[-1] == "{") and tokens[index - 3][2] != tokens[index - 2][2]:
                 bound = ""  # 语句级换行后的 :: 为独立未绑定引用（如 return@lbl x\n::debugProbe），不绑定前一行表达式
