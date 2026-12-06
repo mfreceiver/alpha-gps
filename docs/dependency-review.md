@@ -8,7 +8,7 @@
 |---|---|---|
 | `:app` 发布运行时的 Maven 组件 | 207 个（第 2 节） | 已知漏洞 0 条（OSV-Scanner v2.7.1 与 OSV 接口各查一次，结果一致，阳性对照通过） |
 | `heif/src/main/cpp/vendor/libde265` | v1.1.3 | 上游已发布的 13 条公告全部已含修复；另有 1 条修复在上游主干、尚未发布，3 条待定（第 4.3 节） |
-| `heif/src/main/cpp/vendor/libheif` | v1.23.6 | 上游 16 条公告的修复只在 v1.23.7 里（14 High、1 Moderate、1 Low）；按本仓库的构建开关与调用面初判，6 条在解码路径上可达、1 条取决于并行解码、9 条不可达（第 4.4 节） |
+| `heif/src/main/cpp/vendor/libheif` | v1.23.6 | 上游 16 条公告的修复只在 v1.23.7 里（14 High、1 Moderate、1 Low）；按本仓库的构建开关与调用面初判，5 条在解码路径上可达、11 条不可达（含 2 条依赖已关闭的 `ENABLE_PARALLEL_TILE_DECODING`；第 4.4 节） |
 
 - 盘点日期 2026-12-06。基线提交 `6652243e665d1557268b1ee3f72c284488600443`；版本目录 `gradle/libs.versions.toml`；Gradle 9.8.2（wrapper）、AGP 9.4.1、Kotlin 2.4.21。
 - 结论：Maven 部分没有需要处理的公告。原生库部分**不能签「无已知漏洞」**：libheif 落后上游一个带安全修复的版本，是否升到 v1.23.7 待所有者决策（第 5 节）。
@@ -16,14 +16,14 @@
 
 ## 1. 覆盖范围
 
-已扫描：`:app` 的 `releaseRuntimeClasspath`。`app` 依赖 `:sharednew` 与 `:heif` 两个工程模块，它们的外部运行时依赖一并进入这条类路径；工程模块本身没有 Maven 坐标，不出现在锁文件里。
+已扫描：`:app` 的 `releaseRuntimeClasspath`。`app` 直接依赖 `:sharednew`，后者在 Android 源集上再依赖 `:heif`，两个工程模块的外部运行时依赖一并进入这条类路径；工程模块本身没有 Maven 坐标，不出现在锁文件里。
 
 未扫描：
 
 | 作用域 | 内容 | 说明 |
 |---|---|---|
 | debug 专属依赖 | `ui-tooling`、`ui-test-manifest` | 只进调试包 |
-| 单元测试 / 仪器测试类路径 | JUnit 4.13.2、Robolectric 4.14.1、androidx.test、Espresso 3.7.0 等 | 只在开发机运行 |
+| 单元测试 / 仪器测试类路径 | JUnit 4.13.2、Robolectric 4.14.1、androidx.test、Espresso 3.7.0 等 | 单元测试只在开发机运行，仪器测试只在设备或模拟器测试包中运行 |
 | 注解处理与 KSP | `androidx.room:room-compiler` 2.8.5 | 构建期，不进 APK |
 | 构建脚本类路径 | AGP 9.4.1、Kotlin Gradle 插件 2.4.21、Compose 插件、kover 0.9.11 | 风险在构建环境，不在应用 |
 | Lint | AGP 自带 | 构建期 |
@@ -37,7 +37,8 @@
 - 207 条，全部形如 `group:name:version=releaseRuntimeClasspath`；没有 `(c)` 约束行，末行是锁文件惯例的 `empty=`。66 个 group，41 个不同版本。
 - 预发布模块 3 个（各有不带后缀与带 `-android` 的两条坐标）：`androidx.compose.material3:material3` 1.5.0-alpha22、`org.jetbrains.compose.material3:material3` 1.12.0-alpha03、`org.jetbrains.compose.material:material-ripple` 1.12.0-beta01。
 - 平台条目 4 个：`androidx.compose:compose-bom` 2026.09.00、`org.jetbrains.kotlinx:kotlinx-coroutines-bom` 1.9.0、`org.jetbrains.kotlinx:kotlinx-serialization-bom` 1.12.0、`org.jetbrains.kotlin:kotlin-bom` 1.8.22（由 `com.google.android.material:material` 1.14.0 带入的纯约束平台，不改变实际解析出的 `kotlin-stdlib` 2.4.21）。
-- 解析加了 `--offline`，只用本机 Gradle 缓存。版本目录里没有动态版本或 SNAPSHOT，离线与联网解析应当一致；没有做联网对照。
+- 仅对经上述依赖解析锁定的公开 Maven 坐标统计已知漏洞（0 条）；与最终 APK 字节级封装内容、原生 C/C++ 代码及构建工具链存在界线（不涵盖它们）。
+- 解析加了 `--offline`，只用本机 Gradle 缓存。版本目录里的直接声明没有动态版本或 SNAPSHOT，但离线与联网解析是否完全一致仍取决于传递依赖约束及本地缓存元数据（本轮未做联网重解对照）。
 
 ## 3. 方法与工具状态
 
@@ -75,7 +76,7 @@
 ### 4.2 本仓库怎么用它们（可达性初判的依据）
 
 - 构建开关（`heif/src/main/cpp/CMakeLists.txt`）：只开 `WITH_LIBDE265`，解码器直接链入（`WITH_LIBDE265_PLUGIN` 关闭）。x265、x264、kvazaar、uvg266、vvdec、vvenc、OpenH264、dav1d、AOM、SVT-AV1、rav1e、JPEG、OpenJPEG、FFmpeg、OpenJPH 的编解码器全部关闭；`ENABLE_PLUGIN_LOADING` 关闭，运行时不加载外部插件；`WITH_EXAMPLES`、`BUILD_TESTING`、`WITH_GDK_PIXBUF`、`WITH_UNCOMPRESSED_CODEC`、`WITH_HEADER_COMPRESSION`、`WITH_LIBSHARPYUV`、`ENABLE_PARALLEL_TILE_DECODING` 关闭。
-- 调用面（`heif/src/main/cpp/heif_decoder.cpp`）：读文件或内存 → 取安全限额并收紧 `max_image_size_pixels` → 解码线程数设为 1、编解码器线程数设为 2 → 取主图像句柄、读宽高与元数据 → `heif_decode_image` → 必要时 `heif_image_scale_image`。只解码主图像；不调用序列（track）接口，不调用编码接口。
+- 调用面（`heif/src/main/cpp/heif_decoder.cpp`）：`decodeHeif` 先分配安全限额并收紧 `max_image_size_pixels` 与内存上限，设置解码线程数为 1、编解码器线程数为 2，再读文件或内存 → 取主图像句柄与尺寸 → `heif_decode_image` → 必要时 `heif_image_scale_image`。只解码主图像；不调用序列（track）接口，不调用编码接口。另外 `readHeifExif` 另开一个只读 `heif_context` 读取主图像 EXIF 元数据并交给上层 AndroidX `ExifInterface` 消费，与未构建的 `heifio` CLI 工具路径无关。
 - 输入来源：经相机 Wi-Fi 列出的照片文件（HEIF）。ARW 的内嵌预览不经过这两个库。
 
 ### 4.3 libde265 v1.1.3
@@ -114,29 +115,29 @@
 
 上游已发布的仓库公告 90 条：72 条的修复版本不高于 v1.23.6（本仓库已含）；16 条的修复只在 v1.23.7（**本仓库未含**）；另 2 条，一条标注不受影响，一条只影响未构建的 heifio TIFF 工具路径且未给修复版本。另有 1 条（GHSA-c6m8-778m-cf4f，限制元数据解压的累计工作量）只出现在 v1.23.7 的提交记录里、公告页尚未公开，未评估。
 
-16 条未含修复的公告（均发布于 2026-10-26）与按第 4.2 节的初判：
+16 条未含修复的公告（均发布于 2026-10-26）与按第 4.2 节的初判（5 条可达、11 条不可达）：
 
 | GHSA | 严重度 | 问题 | 初判 | 依据 |
 |---|---|---|---|---|
 | GHSA-48p4-gj45-w9v6 | High | 派生图像反复解码大图，CPU 耗尽 | 可达 | 派生图像（网格、叠加、恒等、变换）在主图像解码路径上；修复落在 `context.cc` 与 `image-items/` |
-| GHSA-rcqc-842v-m26h | High | 网格里被跳过的图块经 item ID 0 造成解码死锁 | 可达 | 修复落在 `image-items/grid.cc` |
 | GHSA-hhg3-fxg7-3gxw | High | 打开带色彩配置关联的文件时 CPU 消耗过高 | 可达 | 发生在读取文件阶段；修复落在 `context.cc` |
 | GHSA-2g6j-vhr6-6wrj | High | 一个图像项含多张编码画面，CPU 耗尽 | 可达 | 修复覆盖 `codecs/hevc_dec.cc`，本仓库唯一的解码器走这里 |
 | GHSA-7qm8-hj35-269r | High | 反复图像变换，CPU 耗尽 | 可达 | 变换在解码路径上；修复落在 `context.cc` 与 `security_limits.h` |
-| GHSA-74mj-m37q-h3q9 | High | `stsc` 查找是二次复杂度，打开文件时 CPU 拒绝服务；公告未填修复版本 | 可达 | 读取文件阶段会解析 `moov`；修复落在 `sequences/seq_boxes.cc` |
-| GHSA-35mc-3887-rr37 | High | 派生网格图块的并行解码堆 use-after-free，只影响 1.23.6 | 取决于并行解码 | 本仓库关闭 `ENABLE_PARALLEL_TILE_DECODING` 且解码线程数设为 1，触发条件大概率不成立；未用样本验证 |
+| GHSA-74mj-m37q-h3q9 | High | `stsc` 查找是二次复杂度，打开文件时 CPU 拒绝服务；公告未填修复版本 | 可达 | 文件读取路径即解析 `moov` 与轨道盒子（不需调用序列解码）；修复落在 `sequences/seq_boxes.cc` |
+| GHSA-rcqc-842v-m26h | High | 网格里被跳过的图块经 item ID 0 造成解码死锁 | 不可达 | 上游公告明确要求至少两个并行图块解码线程，对应 `grid.cc` 中受 `#ifdef ENABLE_PARALLEL_TILE_DECODING` 保护的任务派发；`CMakeLists.txt` 第 37 行强制设为 `OFF` |
+| GHSA-35mc-3887-rr37 | High | 派生网格图块的并行解码堆 use-after-free，只影响 1.23.6 | 不可达 | 同样受 `ENABLE_PARALLEL_TILE_DECODING=OFF` 编译开关直接关闭（不同于可调的编解码线程数 `num_codec_threads`） |
 | GHSA-73j7-gvm9-x8q6 | High | 序列样本反复不产出解码结果，CPU 耗尽 | 不可达 | 需要解码序列轨道；修复落在 vvdec 插件与 `sequences/track_visual.cc` |
 | GHSA-hpg4-g2gc-pq42 | High | 混合尺寸序列帧的填充堆溢出 | 不可达 | 序列与编码器路径 |
 | GHSA-9rpf-2x22-78m9 | High | 编码时缩略图句柄未初始化 | 不可达 | 编码路径（`heif_enc` 示例与辅助图像接口） |
-| GHSA-xwcv-cp39-m2w4 | High | 无法解析的 AVC SPS 在 OpenH264 中越界读 | 不可达 | 没有编译任何 AVC 解码器 |
-| GHSA-fpr5-xpfr-vcq3 | High | AV1 长 UVLC 绕过编码尺寸限制 | 不可达 | 没有编译 libaom |
-| GHSA-jx54-6rm6-2cgj | High | AV1 OBU 封装不匹配 | 不可达 | 没有编译 libaom |
-| GHSA-pfcm-ffqg-84hx | High | Exif IFD 环状指针，CPU 耗尽 | 不可达（按公告描述） | 公告范围是 heifio 工具；修复落在 `heifio/exif.cc` |
+| GHSA-xwcv-cp39-m2w4 | High | 无法解析的 AVC SPS 在 OpenH264 中越界读 | 不可达 | 没有编译任何 AVC 解码器且 `ENABLE_PLUGIN_LOADING=OFF` |
+| GHSA-fpr5-xpfr-vcq3 | High | AV1 长 UVLC 绕过编码尺寸限制 | 不可达 | 所有 AV1 解码器（libaom、dav1d 等）编译选项均关闭，且 `ENABLE_PLUGIN_LOADING=OFF` 运行时不加载外部插件 |
+| GHSA-jx54-6rm6-2cgj | High | AV1 OBU 封装不匹配 | 不可达 | 同上，所有 AV1 解码器均关闭且运行时不加载外部插件 |
+| GHSA-pfcm-ffqg-84hx | High | Exif IFD 环状指针，CPU 耗尽 | 不可达（按公告描述） | 公告范围是 `heifio` 工具（本仓库未构建）；修复落在 `heifio/exif.cc`（本仓库 EXIF 经 `readHeifExif` + AndroidX `ExifInterface` 读取） |
 | GHSA-r9cg-w542-g7hj | Low | `heif-dec` 与 `heif-info` 释放未初始化的指针 | 不可达 | 不构建示例工具 |
 | GHSA-gff5-3vgr-p8h2 | Moderate | gdk-pixbuf 加载器使用未初始化的图像指针 | 不可达 | 不构建 gdk-pixbuf 加载器 |
 
 - 初判只依据公告描述、修复提交改动的文件与本仓库的构建开关和调用面，没有用样本验证；「不可达」不等于已经证明安全，升级后不必再逐条证明。
-- 可达的 6 条都是资源耗尽或死锁（解码卡住、耗电），没有公告把它们标为 Critical，也没有代码执行类的描述。前提是攻击者能让应用去解码一个构造过的文件，本仓库的输入来自相机存储。应用层对解码有没有超时保护没有核对。
+- 可达的 5 条都是资源耗尽（解码卡住、耗电），没有公告把它们标为 Critical，也没有代码执行类的描述。前提是攻击者能让应用去解码一个构造过的文件，本仓库的输入来自相机存储。应用层对解码有没有超时保护没有核对。
 - `WITH_HEADER_COMPRESSION` 关闭，未压缩编解码器关闭，这两类相关的旧公告在本构建里没有入口。
 
 ### 4.5 第三方条目（不计入判定）
@@ -145,7 +146,7 @@ GitHub 全库检索到的其余条目有两类：第三方软件（sharp、Krita
 
 ## 5. 处理建议与升级前置（待所有者决策）
 
-1. libheif：建议升到 v1.23.7（提交 `12a259a5882dd99d45ec5fc77e296a3b620d1e2e`），消除 6 条可达的资源耗尽类问题。升级是 gitlink 变更，须所有者确认后再做（`DECISIONS.md` 追加决定，`docs/todo.md` 立项）。
+1. libheif：建议升到 v1.23.7（提交 `12a259a5882dd99d45ec5fc77e296a3b620d1e2e`），消除 5 条可达的资源耗尽类问题。升级是 gitlink 变更，须所有者确认后再做（`DECISIONS.md` 追加决定，`docs/todo.md` 立项）。
 2. libde265：保持 v1.1.3。GHSA-gcwv-rhgp-4mpm 的修复尚未发布，不跟进到主干提交；等上游发布新 tag 再评估。
 
 升级后的验证路径（真机升级前置）：
@@ -199,11 +200,11 @@ GitHub 全库检索到的其余条目有两类：第三方软件（sharp、Krita
 
 `androidx.navigation3` 与 `com.google.accompanist:accompanist-permissions` 的索引没有取到，未核对。
 
-**Material3 多平台 alpha 单独批次**：`sharednew` 直接依赖的 `org.jetbrains.compose.material3:material3` 1.12.0-alpha03 是预发布版，Jetpack 侧落在 1.5.0-alpha22。升到稳定版（多平台 1.13.0，需连带 Compose 多平台插件 1.13.0 与 Compose BOM）会改动组件默认行为与动效，受「既有 UI 与动效基线只降不升」约束，要在独立检出里完成并做真机 UI 回归，不并入依赖例行更新。
+**Material3 多平台 alpha 单独批次**：`sharednew` 直接依赖的 `org.jetbrains.compose.material3:material3` 1.12.0-alpha03 是预发布版，Jetpack 侧落在 1.5.0-alpha22。若后续升到稳定版（目前多平台已有 1.13.0，是否需连带调整 Compose 多平台插件与 Compose BOM 属于待验证的依赖假设），会改动组件默认行为与动效，受「既有 UI 与动效基线只降不升」约束，须在独立检出里先核对候选依赖图并做真机 UI 回归，不并入依赖例行更新。
 
 ## 7. 复查触发条件
 
-- `gradle/libs.versions.toml` 有版本变化或新增依赖；两个子模块的 gitlink 变化。
+- `gradle/libs.versions.toml` 或构建脚本直接依赖有版本变化或新增依赖；两个子模块的 gitlink 或原生编解码构建开关（`heif/src/main/cpp/CMakeLists.txt`）发生变化。
 - 距上次盘点超过 90 天，或发版（`scripts/release_build.sh`）前距上次盘点超过 90 天。
 - 上游发布新 tag：libde265（尤其含 GHSA-gcwv-rhgp-4mpm 修复的版本）、libheif。
 - 第 4.3 与 4.4 节的待定条目有了版本信息、修复版本或复现样本：CVE-2025-61147、CVE-2025-29482、CVE-2026-134040、CVE-2026-134042、GHSA-c6m8-778m-cf4f。
@@ -215,5 +216,5 @@ GitHub 全库检索到的其余条目有两类：第三方软件（sharp、Krita
 
 - Maven 发布运行时：已扫描，已知漏洞 0 条，阳性对照通过。
 - libde265：13 条已发布公告已含修复；1 条未发布的修复与 3 条待定（第 4.3 节），记「未决」，不签「无已知漏洞」。
-- libheif：16 条公告未含修复（6 条可达、1 条取决于并行解码、9 条不可达），待所有者决定是否升到 v1.23.7。
+- libheif：16 条公告未含修复（5 条可达、11 条不可达），待所有者决定是否升到 v1.23.7。
 - 未覆盖范围见第 1 节；升级后的真机验证未做。
