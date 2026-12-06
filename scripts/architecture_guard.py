@@ -377,38 +377,68 @@ class Declarations:
 
 
 def _parens_hold_function_type(tokens, open_p, end_p):
-    """(@Ann (...)) 中的括号是否实际是函数类型或外包函数类型的括号，而非注解构造实参。"""
+    """(@Ann (...)) 中的括号是否实际是函数类型（含内层注解/可空/suspend 包装），而非注解构造实参。"""
     total = len(tokens)
     if end_p < total and tokens[end_p][0] in ("->", "?"):
         return True
     lo, hi = open_p + 1, end_p - 1
-    while lo < hi and tokens[lo][0] == "(" and skip_balanced(tokens, lo, "(", ")") == hi:
-        lo += 1
-        hi -= 1
-    paren = bracket = brace = angle = 0
-    pos = lo
-    while pos < hi:
-        tok = tokens[pos][0]
-        if tok == "->":
-            if paren == 0 and bracket == 0 and brace == 0 and angle == 0:
-                return True
-        elif tok == "(":
-            paren += 1
-        elif tok == ")" and paren > 0:
-            paren -= 1
-        elif tok == "[":
-            bracket += 1
-        elif tok == "]" and bracket > 0:
-            bracket -= 1
-        elif tok == "{":
-            brace += 1
-        elif tok == "}" and brace > 0:
-            brace -= 1
-        elif tok == "<":
-            angle += 1
-        elif tok == ">" and angle > 0:
-            angle -= 1
-        pos += 1
+    while lo < hi:
+        while lo < hi and tokens[hi - 1][0] == "?":
+            hi -= 1
+        if lo >= hi:
+            break
+        if tokens[lo][0] == "(" and skip_balanced(tokens, lo, "(", ")") == hi:
+            lo += 1
+            hi -= 1
+            continue
+        paren = bracket = brace = angle = 0
+        pos = lo
+        while pos < hi:
+            tok = tokens[pos][0]
+            if tok == "->":
+                if paren == 0 and bracket == 0 and brace == 0 and angle == 0:
+                    return True
+            elif tok == "(":
+                paren += 1
+            elif tok == ")" and paren > 0:
+                paren -= 1
+            elif tok == "[":
+                bracket += 1
+            elif tok == "]" and bracket > 0:
+                bracket -= 1
+            elif tok == "{":
+                brace += 1
+            elif tok == "}" and brace > 0:
+                brace -= 1
+            elif tok == "<":
+                angle += 1
+            elif tok == ">" and angle > 0:
+                angle -= 1
+            pos += 1
+        if tokens[lo][0] == "suspend":
+            lo += 1
+            continue
+        if tokens[lo][0] == "@":
+            next_lo = lo + 1
+            if next_lo < hi and tokens[next_lo][0] == "[":
+                next_lo = skip_balanced(tokens, next_lo, "[", "]")
+            else:
+                if next_lo + 1 < hi and tokens[next_lo][0] in USE_SITE_TARGETS and tokens[next_lo + 1][0] == ":":
+                    next_lo += 2
+                if next_lo < hi and is_identifier(tokens[next_lo][0]):
+                    next_lo += 1
+                    while next_lo + 1 < hi and tokens[next_lo][0] == "." and is_identifier(tokens[next_lo + 1][0]):
+                        next_lo += 2
+                    if next_lo < hi and tokens[next_lo][0] == "<":
+                        next_lo = skip_balanced(tokens, next_lo, "<", ">")
+                    if next_lo < hi and tokens[next_lo][0] == "(":
+                        p_end = skip_balanced(tokens, next_lo, "(", ")")
+                        if p_end < hi:
+                            next_lo = p_end
+            if next_lo > lo:
+                lo = next_lo
+                continue
+        break
     return False
 
 
@@ -515,17 +545,17 @@ EXPRESSION_CONTINUES = EXPRESSION_OPERATORS + (".", "?", "!", "(", "[", "{", ","
 
 
 def _is_visibility_modifier_at(tokens, index):
-    """tokens[index] 是可见性关键字：仅当后续确为声明、修饰符序列或构造器时视为修饰符。"""
+    """tokens[index] 是可见性关键字：仅当在表达式外修饰声明/修饰符序列时视为修饰符；类头与类内 constructor 另由结构登记。"""
     total = len(tokens)
     if index < 0 or index >= total or tokens[index][0] not in VISIBILITY_MODIFIERS:
         return False
     cur = index + 1
     while cur < total and (
         tokens[cur][0] == "@"
-        or (tokens[cur][0] in DECLARATION_MODIFIERS and tokens[cur][0] not in VISIBILITY_MODIFIERS)
+        or (tokens[cur][0] in DECLARATION_MODIFIERS and tokens[cur][0] not in VISIBILITY_MODIFIERS and tokens[cur][0] != "fun")
     ):
         cur = skip_annotation(tokens, cur) if tokens[cur][0] == "@" else cur + 1
-    return cur < total and tokens[cur][0] in DECLARATION_KEYWORDS + MEMBER_KEYWORDS + ("constructor",)
+    return cur < total and tokens[cur][0] in DECLARATION_KEYWORDS + MEMBER_KEYWORDS
 
 
 def _is_non_infix_clause(tokens, index):
@@ -706,8 +736,10 @@ def skip_expression_term(tokens, index, allow_trailing_brace=False, same_line_ca
             index = skip_delegation(tokens, index, allow_trailing_brace=allow_trailing_brace, same_line_callable=same_line_callable)
             if index < total and tokens[index][0] == "else":
                 index = skip_delegation(tokens, index + 1, allow_trailing_brace=allow_trailing_brace, same_line_callable=same_line_callable)
+        elif token == "when":
+            index = skip_when_body(tokens, index)
         else:
-            index = skip_expression_body(tokens, index)  # when 的分支块、try 的块与 catch / finally
+            index = skip_try_body(tokens, index)
     elif token == "{":
         index = skip_balanced(tokens, index, "{", "}")
         callable_head = True
@@ -768,21 +800,32 @@ def skip_expression_term(tokens, index, allow_trailing_brace=False, same_line_ca
     return index
 
 
-def skip_expression_body(tokens, index, clause_indices=None):
-    """when / try 的花括号结构：{ … } 与其后成对的 catch (…) { … }、finally { … }，返回之后的下标。"""
+def skip_when_body(tokens, index):
+    """when 的分支花括号结构：{ … }，返回之后的下标。"""
     total = len(tokens)
     if index < total and tokens[index][0] == "(" and index + 1 < total and tokens[index + 1][0] == "{":
         index = skip_balanced(tokens, index, "(", ")")
     if index < total and tokens[index][0] == "{":
         index = skip_balanced(tokens, index, "{", "}")
-    while index + 1 < total and tokens[index][0] in ("catch", "finally"):
+    return index
+
+
+def skip_try_body(tokens, index, clause_indices=None):
+    """try 的花括号结构：{ … }、成对的 catch (…) { … } 与至多一个终结 finally { … }，返回之后的下标。"""
+    total = len(tokens)
+    if index < total and tokens[index][0] == "{":
+        index = skip_balanced(tokens, index, "{", "}")
+    while index + 1 < total and tokens[index][0] == "catch" and tokens[index + 1][0] == "(":
+        after_p = skip_balanced(tokens, index + 1, "(", ")")
+        if after_p >= total or tokens[after_p][0] != "{":
+            break
         if clause_indices is not None:
             clause_indices.add(index)
-        index += 1
-        if tokens[index][0] == "(":
-            index = skip_balanced(tokens, index, "(", ")")
-        if tokens[index][0] == "{":
-            index = skip_balanced(tokens, index, "{", "}")
+        index = skip_balanced(tokens, after_p, "{", "}")
+    if index + 1 < total and tokens[index][0] == "finally" and tokens[index + 1][0] == "{":
+        if clause_indices is not None:
+            clause_indices.add(index)
+        index = skip_balanced(tokens, index + 1, "{", "}")
     return index
 
 
@@ -1206,13 +1249,13 @@ def declare_parameters(found, tokens, start, end):
     return declared
 
 
-def has_private_modifier(tokens, index):
-    """声明关键字 tokens[index] 紧前面的修饰符与注解里有没有 private（支持无括号注解 `@Ann`、成组 `@[...]` 与 `@use:...`）。"""
+def _preceding_modifier_scan(tokens, index):
+    """声明关键字 tokens[index] 紧前面的修饰符下标列表，以及跳过全部修饰符与注解后的起始下标。"""
+    indices = []
     while index > 0:
         token = tokens[index - 1][0]
-        if token == "private":
-            return True
         if token in DECLARATION_MODIFIERS:
+            indices.append(index - 1)
             index -= 1
             continue
         cursor = index - 1
@@ -1261,7 +1304,12 @@ def has_private_modifier(tokens, index):
             index = cursor
         else:
             break
-    return False
+    return indices, index
+
+
+def has_private_modifier(tokens, index):
+    """声明关键字 tokens[index] 紧前面的修饰符与注解里有没有 private（支持无括号注解 `@Ann`、成组 `@[...]` 与 `@use:...`）。"""
+    return any(tokens[i][0] == "private" for i in _preceding_modifier_scan(tokens, index)[0])
 
 
 def parse_declarations(tokens):
@@ -1919,6 +1967,14 @@ def bare_references(source, only, extensions):
                 if ctor_pos > cur and tokens[ctor_pos - 1][0] == "constructor":
                     primary_ctor_tokens.add(ctor_pos - 1)
                     non_infix_clause_indices.add(ctor_pos - 1)
+                    k = skip_balanced(tokens, cur, "<", ">") if cur < total and tokens[cur][0] == "<" else cur
+                    while k < ctor_pos - 1:
+                        if tokens[k][0] == "@":
+                            k = skip_annotation(tokens, k)
+                        else:
+                            if tokens[k][0] in VISIBILITY_MODIFIERS:
+                                non_infix_clause_indices.add(k)
+                            k += 1
                 ctor_names = set()
                 after_ctor = ctor_pos
                 if ctor_pos < total and tokens[ctor_pos][0] == "(":
@@ -1995,10 +2051,11 @@ def bare_references(source, only, extensions):
                 if type_params:
                     expr_param_start.setdefault(tp_start, []).append((set(), type_params, rhs_end))
         elif tok == "init" and brace_depth > 0 and (not delim_stack or delim_stack[-1] == "{") and scope_stack[-1]["kind"] == "class":
-            non_infix_clause_indices.add(index)
-            ctor_names = scope_stack[-1].get("ctor_names")
-            if ctor_names and index + 1 < total and tokens[index + 1][0] == "{":
-                pending_brace_names.setdefault(index + 1, set()).update(ctor_names)
+            if index + 1 < total and tokens[index + 1][0] == "{":
+                non_infix_clause_indices.add(index)
+                ctor_names = scope_stack[-1].get("ctor_names")
+                if ctor_names:
+                    pending_brace_names.setdefault(index + 1, set()).update(ctor_names)
         elif tok in ("val", "var") and (not delim_stack or delim_stack[-1] == "{"):
             cur = index + 1
             destructuring_end = None
@@ -2023,28 +2080,71 @@ def bare_references(source, only, extensions):
                 has_init = after_sig < total and tokens[after_sig][0] in ("=", "by")
                 if after_sig < total and tokens[after_sig][0] == "by":
                     delegation_by_indices.add(after_sig)
-                if not has_init and after_sig < total:
-                    acc = after_sig
-                    while acc < total and tokens[acc][0] == "@":
-                        acc = skip_annotation(tokens, acc)
-                    if acc < total and tokens[acc][0] in VISIBILITY_MODIFIERS:
-                        non_infix_clause_indices.add(acc)
-                        acc += 1
-                    if acc < total and tokens[acc][0] in ("get", "set"):
-                        non_infix_clause_indices.add(acc)
+                prop_end = skip_delegation(tokens, after_sig + 1, allow_trailing_brace=True) if has_init else after_sig
+                acc_pos = prop_end
+                for _ in range(2):
+                    if acc_pos < total and tokens[acc_pos][0] == ";":
+                        acc_pos += 1
+                    mod_idxs = []
+                    cur_acc = acc_pos
+                    while cur_acc < total and (tokens[cur_acc][0] == "@" or tokens[cur_acc][0] in DECLARATION_MODIFIERS):
+                        if tokens[cur_acc][0] == "@":
+                            cur_acc = skip_annotation(tokens, cur_acc)
+                        else:
+                            if tokens[cur_acc][0] in VISIBILITY_MODIFIERS:
+                                mod_idxs.append(cur_acc)
+                            cur_acc += 1
+                    if cur_acc < total and tokens[cur_acc][0] == "get" and cur_acc + 2 < total and tokens[cur_acc + 1][0] == "(" and tokens[cur_acc + 2][0] == ")" and (cur_acc + 3 >= total or tokens[cur_acc + 3][0] in ("=", "{")):
+                        non_infix_clause_indices.update(mod_idxs)
+                        non_infix_clause_indices.add(cur_acc)
+                        body_pos = cur_acc + 3
+                        if body_pos < total and tokens[body_pos][0] == "{":
+                            acc_pos = skip_balanced(tokens, body_pos, "{", "}")
+                        elif body_pos < total and tokens[body_pos][0] == "=":
+                            acc_pos = skip_delegation(tokens, body_pos + 1, allow_trailing_brace=True)
+                        else:
+                            acc_pos = body_pos
+                        continue
+                    if cur_acc < total and tokens[cur_acc][0] == "set":
+                        if cur_acc + 1 < total and tokens[cur_acc + 1][0] == "(":
+                            close_s = skip_balanced(tokens, cur_acc + 1, "(", ")")
+                            if close_s < total and tokens[close_s][0] in ("=", "{"):
+                                non_infix_clause_indices.update(mod_idxs)
+                                non_infix_clause_indices.add(cur_acc)
+                                if tokens[close_s][0] == "{":
+                                    acc_pos = skip_balanced(tokens, close_s, "{", "}")
+                                else:
+                                    acc_pos = skip_delegation(tokens, close_s + 1, allow_trailing_brace=True)
+                                continue
+                            break
+                        if mod_idxs:
+                            non_infix_clause_indices.update(mod_idxs)
+                            non_infix_clause_indices.add(cur_acc)
+                            acc_pos = cur_acc + 1
+                            continue
+                    break
                 if brace_depth > 0 and scope_stack[-1]["kind"] == "class" and not v_ext and has_init:
                     ctor_names = scope_stack[-1].get("ctor_names")
                     if ctor_names:
-                        init_end = skip_delegation(tokens, after_sig + 1, allow_trailing_brace=True)
-                        expr_param_start.setdefault(after_sig + 1, []).append((set(ctor_names), set(), init_end))
+                        expr_param_start.setdefault(after_sig + 1, []).append((set(ctor_names), set(), prop_end))
                 if in_code_block() and not v_ext and v_name is not None:
                     v_pos = next((k for k in range(cur, after_name) if name(tokens[k][0]) == v_name), None)
                     if v_pos is not None:
                         decl_name_indices.add(v_pos)
-                    init_end = skip_delegation(tokens, after_sig + 1, allow_trailing_brace=True) if has_init else after_sig
-                    deferred_local_at.setdefault(min(init_end, total - 1), set()).add(v_name)
+                    deferred_local_at.setdefault(min(prop_end, total - 1), set()).add(v_name)
         elif tok == "constructor" and index not in primary_ctor_tokens and brace_depth > 0 and (not delim_stack or delim_stack[-1] == "{") and scope_stack[-1]["kind"] == "class":
             non_infix_clause_indices.add(index)
+        elif tok in VISIBILITY_MODIFIERS and brace_depth > 0 and (not delim_stack or delim_stack[-1] == "{") and scope_stack[-1]["kind"] == "class":
+            nxt = index + 1
+            while nxt < total and (
+                tokens[nxt][0] == "@"
+                or (tokens[nxt][0] in DECLARATION_MODIFIERS and tokens[nxt][0] not in VISIBILITY_MODIFIERS and tokens[nxt][0] != "fun")
+            ):
+                nxt = skip_annotation(tokens, nxt) if tokens[nxt][0] == "@" else nxt + 1
+            if nxt < total and tokens[nxt][0] == "constructor":
+                _, hdr_start = _preceding_modifier_scan(tokens, index)
+                if hdr_start <= start or tokens[hdr_start - 1][0] in ("{", "}", ";") or tokens[hdr_start - 1][2] != tokens[hdr_start][2]:
+                    non_infix_clause_indices.add(index)
             if index + 1 < total and tokens[index + 1][0] == "(":
                 close_p = skip_balanced(tokens, index + 1, "(", ")")
                 c_names = register_param_defaults(index + 1, close_p)
@@ -2116,7 +2216,9 @@ def bare_references(source, only, extensions):
                     stmt_end = skip_statement(tokens, close_p)
                     expr_for_at[close_p] = (for_names, stmt_end)
         elif tok == "try" and index + 1 < total and tokens[index + 1][0] == "{":
-            skip_expression_body(tokens, index + 1, clause_indices=non_infix_clause_indices)
+            skip_try_body(tokens, index + 1, clause_indices=non_infix_clause_indices)
+        elif tok == "where" and index + 2 < total and is_identifier(tokens[index + 1][0]) and tokens[index + 2][0] == ":":
+            non_infix_clause_indices.add(index)
         elif tok == "catch" and index in non_infix_clause_indices and index + 1 < total and tokens[index + 1][0] == "(":
             close_p = skip_balanced(tokens, index + 1, "(", ")")
             c_names = extract_param_names(tokens, index + 2, close_p - 1)
@@ -2286,6 +2388,8 @@ def bare_references(source, only, extensions):
             continue
         after = tokens[index + 1][0] if index + 1 < total else ""
         later = tokens[index + 2][0] if index + 2 < total else ""
+        if index in non_infix_clause_indices or _is_visibility_modifier_at(tokens, index):
+            continue
         if index in decl_name_indices or index in delegation_by_indices or (after == ":" and later != ":") or declared_in_for(tokens, index):
             continue
         member = before == "." and earlier != "."  # 成员访问；1..debugFlag 的区间运算符是两个点，不算
