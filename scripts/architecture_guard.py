@@ -269,8 +269,12 @@ def skip_balanced(tokens, index, opening, closing):
     """tokens[index] 是 opening；跳过配对的 opening..closing 并返回结束后的下标。"""
     depth = 0
     total = len(tokens)
+    nested_pairs = {"(": ")", "[": "]", "{": "}"}
     while index < total:
         token = tokens[index][0]
+        if opening == "<" and token in nested_pairs:
+            index = skip_balanced(tokens, index, token, nested_pairs[token])
+            continue
         if token == opening:
             depth += 1
         elif token == closing:
@@ -373,15 +377,23 @@ def skip_type(tokens, index):
         if index < total and tokens[index][0] == "(":
             index = skip_balanced(tokens, index, "(", ")")
         elif index < total and is_type_name(tokens[index][0]):
-            index += 1
-            while index + 1 < total and tokens[index][0] == "." and is_type_name(tokens[index + 1][0]):
-                index += 2
-            if index < total and tokens[index][0] == "<":
-                index = skip_balanced(tokens, index, "<", ">")
+            while True:
+                index += 1
+                while index + 1 < total and tokens[index][0] == "." and is_type_name(tokens[index + 1][0]):
+                    index += 2
+                if index < total and tokens[index][0] == "<":
+                    index = skip_balanced(tokens, index, "<", ">")
+                if index + 1 < total and tokens[index][0] == "." and is_type_name(tokens[index + 1][0]):
+                    index += 1
+                    continue
+                break
         else:
             break
         while index < total and tokens[index][0] == "?":
             index += 1
+        if index + 1 < total and tokens[index][0] == "." and tokens[index + 1][0] == "(":
+            index += 1
+            continue
         if index < total and tokens[index][0] == "->":
             index += 1
             continue
@@ -434,22 +446,23 @@ def find_type_args_end(tokens, index):
     total = len(tokens)
     if index >= total or tokens[index][0] != "<":
         return None
-    depth = paren = bracket = 0
+    depth = paren = bracket = brace = 0
     cursor = index
     while cursor < total:
         tok = tokens[cursor][0]
-        if tok == "<":
+        if tok == "<" and paren == 0 and bracket == 0 and brace == 0:
             depth += 1
-        elif tok == ">":
+        elif tok == ">" and paren == 0 and bracket == 0 and brace == 0:
             depth -= 1
             if depth == 0:
                 nxt = tokens[cursor + 1][0] if cursor + 1 < total else ""
                 nxt2 = tokens[cursor + 2][0] if cursor + 2 < total else ""
                 if nxt in ("(", "{") or (nxt == ":" and nxt2 == ":"):
                     return cursor + 1
-                probe = _skip_trailing_lambda_prefix(tokens, cursor + 1)
-                if probe > cursor + 1 and probe < total and tokens[probe][0] == "{":
-                    return cursor + 1
+                if cursor + 1 < total and tokens[cursor + 1][2] == tokens[cursor][2]:
+                    probe = _skip_trailing_lambda_prefix(tokens, cursor + 1)
+                    if probe > cursor + 1 and probe < total and tokens[probe][0] == "{":
+                        return cursor + 1
                 return None
         elif tok == "(":
             paren += 1
@@ -463,7 +476,13 @@ def find_type_args_end(tokens, index):
             if bracket == 0:
                 return None
             bracket -= 1
-        elif paren == 0 and bracket == 0 and tok in TYPE_ARG_STOPPERS:
+        elif tok == "{":
+            brace += 1
+        elif tok == "}":
+            if brace == 0:
+                return None
+            brace -= 1
+        elif paren == 0 and bracket == 0 and brace == 0 and tok in TYPE_ARG_STOPPERS:
             return None
         cursor += 1
     return None
@@ -475,7 +494,8 @@ def _skip_jump_expression(tokens, index, allow_trailing_brace=True, same_line_ca
     index += 1
     if tok == "return" and index + 1 < total and tokens[index][0] == "@" and is_identifier(tokens[index + 1][0]):
         index += 2
-    if index < total and tokens[index][2] == jump_line and tokens[index][0] not in ("}", ";", "else", ")", ",", "]"):
+    same_line_ok = tok == "throw" or (index < total and tokens[index][2] == jump_line)
+    if index < total and same_line_ok and tokens[index][0] not in ("}", ";", "else", ")", ",", "]"):
         return skip_delegation(tokens, index, allow_trailing_brace=allow_trailing_brace, same_line_callable=same_line_callable)
     return index
 
@@ -490,10 +510,12 @@ def skip_expression_term(tokens, index, allow_trailing_brace=False, same_line_ca
     if index >= total:
         return index
     token = tokens[index][0]
+    callable_head = False
     if token == "@":
         return skip_expression_term(tokens, skip_annotation(tokens, index), allow_trailing_brace=allow_trailing_brace, same_line_callable=same_line_callable)
     if token in ("this", "super"):
         index += 3 if index + 2 < total and tokens[index + 1][0] == "@" and is_identifier(tokens[index + 2][0]) else 1
+        callable_head = True
     elif token in ("break", "continue"):
         index += 1
         if index + 1 < total and tokens[index][0] == "@" and is_identifier(tokens[index + 1][0]):
@@ -513,6 +535,7 @@ def skip_expression_term(tokens, index, allow_trailing_brace=False, same_line_ca
         index += 1
     elif token in ("(", "["):
         index = skip_balanced(tokens, index, token, ")" if token == "(" else "]")
+        callable_head = True
     elif token == "<literal>":
         while index < total and tokens[index][0] == "<literal>":  # 字符串模板：字面量与 { … } 交替
             index += 1
@@ -538,6 +561,7 @@ def skip_expression_term(tokens, index, allow_trailing_brace=False, same_line_ca
     elif is_identifier(token) and token not in DECLARATION_KEYWORDS and token not in MEMBER_KEYWORDS \
             and token not in VISIBILITY_MODIFIERS:
         index += 1
+        callable_head = True
     else:
         return index
     while index < total:
@@ -546,22 +570,32 @@ def skip_expression_term(tokens, index, allow_trailing_brace=False, same_line_ca
             is_identifier(tokens[index + 1][0]) or tokens[index + 1][0][0].isdigit()
         ):
             index += 2
+            callable_head = True
         elif (token == ":" and index + 2 < total and tokens[index + 1][0] == ":"
               and is_identifier(tokens[index + 2][0])
               and (not same_line_callable or tokens[index][2] == tokens[index - 1][2])):
             index += 3
+            callable_head = False
         elif token in ("?", "!"):
             index += 1
         elif token in ("(", "["):
             index = skip_balanced(tokens, index, token, ")" if token == "(" else "]")
+            callable_head = True
         elif token == "<":
             end_gt = find_type_args_end(tokens, index)
             if end_gt is None:
                 break
             index = end_gt
-        elif token in ("{", "@") or (
-            is_identifier(token) and token not in KOTLIN_HARD_KEYWORDS
-            and index + 1 < total and tokens[index + 1][0] == "@"
+            callable_head = True
+        elif callable_head and (
+            token == "{"
+            or (
+                (token == "@" or (
+                    is_identifier(token) and token not in KOTLIN_HARD_KEYWORDS
+                    and index + 1 < total and tokens[index + 1][0] == "@"
+                ))
+                and index > 0 and tokens[index][2] == tokens[index - 1][2]
+            )
         ):
             probe = _skip_trailing_lambda_prefix(tokens, index)
             if probe >= total or tokens[probe][0] != "{":
@@ -570,6 +604,7 @@ def skip_expression_term(tokens, index, allow_trailing_brace=False, same_line_ca
             if not allow_trailing_brace and not continues_expression(tokens, after):
                 break
             index = after
+            callable_head = True
         else:
             break
     return index
@@ -849,14 +884,14 @@ def extract_param_details(tokens, start, end):
             elif tok == "}" and brace > 0:
                 brace -= 1
         elif tok == "<":
-            if not in_default and after_colon:
+            if paren == 0 and bracket == 0 and brace == 0 and not in_default and after_colon:
                 angle += 1
             elif in_default and paren == 0 and bracket == 0 and brace == 0:
                 end_gt = find_type_args_end(tokens, index)
                 if end_gt is not None:
                     index = end_gt
                     continue
-        elif tok == ">" and not in_default and angle > 0:
+        elif tok == ">" and paren == 0 and bracket == 0 and brace == 0 and not in_default and angle > 0:
             angle -= 1
         elif depth_zero and tok == ":" and not after_colon:
             after_colon = True
@@ -966,14 +1001,14 @@ def declare_parameters(found, tokens, start, end):
         elif tok == ")" and paren > 0:
             paren -= 1
         elif tok == "<":
-            if not in_default and after_colon:
+            if paren == 0 and bracket == 0 and brace == 0 and not in_default and after_colon:
                 angle += 1
             elif in_default and paren == 0 and bracket == 0 and brace == 0:
                 end_gt = find_type_args_end(tokens, index)
                 if end_gt is not None:
                     index = end_gt
                     continue
-        elif tok == ">" and not in_default and angle > 0:
+        elif tok == ">" and paren == 0 and bracket == 0 and brace == 0 and not in_default and angle > 0:
             angle -= 1
         elif tok == "[":
             bracket += 1
@@ -1512,6 +1547,7 @@ def bare_references(source, only, extensions):
     delim_stack = []
     brace_depth = 0
     type_zone_end = -1
+    typealias_eq_end = {}
     suspend_type_zone_at = {}
     restore_type_zone_at = {}
     found = []
@@ -1657,10 +1693,46 @@ def bare_references(source, only, extensions):
                 scope_stack[-1]["names"].add(local_t)
                 scope_stack[-1].setdefault("types", set()).add(local_t)
             pos = index + 2
+            type_params = set()
+            tp_start = pos
             if pos < total and tokens[pos][0] == "<":
-                pos = skip_balanced(tokens, pos, "<", ">")
+                end_tp = skip_balanced(tokens, pos, "<", ">")
+                k = pos + 1
+                tp_p = tp_b = tp_a = 0
+                at_tp_start = True
+                while k < end_tp - 1:
+                    tk = tokens[k][0]
+                    if tk == "@":
+                        k = skip_annotation(tokens, k)
+                        continue
+                    if tk == "(":
+                        tp_p += 1
+                    elif tk == ")" and tp_p > 0:
+                        tp_p -= 1
+                    elif tk == "[":
+                        tp_b += 1
+                    elif tk == "]" and tp_b > 0:
+                        tp_b -= 1
+                    elif tk == "<":
+                        tp_a += 1
+                    elif tk == ">" and tp_a > 0:
+                        tp_a -= 1
+                    elif tp_p == 0 and tp_b == 0 and tp_a == 0:
+                        if tk == ",":
+                            at_tp_start = True
+                        elif tk == ":":
+                            at_tp_start = False
+                        elif at_tp_start and tk not in ("in", "out", "reified") and is_identifier(tk):
+                            decl_name_indices.add(k)
+                            type_params.add(name(tk))
+                            at_tp_start = False
+                    k += 1
+                pos = end_tp
             if pos < total and tokens[pos][0] == "=":
-                type_zone_end = max(type_zone_end, skip_type(tokens, pos + 1))
+                rhs_end = skip_type(tokens, pos + 1)
+                typealias_eq_end[pos] = rhs_end
+                if type_params:
+                    expr_param_start.setdefault(tp_start, []).append((set(), type_params, rhs_end))
         elif tok == "init" and brace_depth > 0 and (not delim_stack or delim_stack[-1] == "{") and scope_stack[-1]["kind"] == "class":
             ctor_names = scope_stack[-1].get("ctor_names")
             if ctor_names and index + 1 < total and tokens[index + 1][0] == "{":
@@ -1781,6 +1853,11 @@ def bare_references(source, only, extensions):
         elif tok == ")":
             if delim_stack and delim_stack[-1] == "(":
                 delim_stack.pop()
+        elif tok == "[":
+            delim_stack.append("[")
+        elif tok == "]":
+            if delim_stack and delim_stack[-1] == "[":
+                delim_stack.pop()
         elif tok == "{":
             brace_depth += 1
             delim_stack.append("{")
@@ -1844,7 +1921,9 @@ def bare_references(source, only, extensions):
                     if pos < total and tokens[pos][0] == "(":
                         suspend_type_zone_at[pos] = skip_balanced(tokens, pos, "(", ")")
 
-        if tok == ":" and (index == 0 or tokens[index - 1][0] not in (":", "?")):
+        if tok == "=" and index in typealias_eq_end:
+            type_zone_end = max(type_zone_end, typealias_eq_end.pop(index))
+        elif tok == ":" and (index == 0 or tokens[index - 1][0] not in (":", "?")):
             type_zone_end = max(type_zone_end, skip_type(tokens, index + 1))
         elif tok == "is" or (tok == "as" and not (index + 1 < total and tokens[index + 1][0] == "?")):
             type_zone_end = max(type_zone_end, skip_type(tokens, index + 1))
