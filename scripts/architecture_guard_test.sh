@@ -3395,5 +3395,80 @@ grep -vE ":48 |:49 |:50 |:51 " "$TMP/b17_expected" > "$TMP/mut102_expected"
 check "变异 102 被发现：后置 ++ / -- 中缀第 48–51 行全部漏报" \
   bash -c '[ "$1" -eq 1 ] && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut102_expected" "$TMP/out"
 
+RB18=$(new_repo b3b18-edges)
+register "$RB18"
+kt "$RB18" "$DBG" "$DBGP" \
+  'fun debugProbe(): Int = 1'
+B18USE="app/src/main/java/com/saschl/cameragps/debug/UseB318.kt"
+kt "$RB18" "$B18USE" "$DBGP" \
+  '@Target(AnnotationTarget.EXPRESSION)' \
+  '@Retention(AnnotationRetention.SOURCE)' \
+  'annotation class Ann' \
+  'class Holder<T> { fun debugProbe(): Int = 2 }' \
+  'operator fun (() -> Int).getValue(owner: Any?, property: kotlin.reflect.KProperty<*>) = listOf(this())' \
+  'infix fun Int.take(fn: () -> Int): Int = fn()' \
+  'fun castThenCallable(x: Any): () -> Int {' \
+  '  val y = x as List<Int>' \
+  '  ::debugProbe' \
+  '  return { y.size }' \
+  '}' \
+  'val h = Holder<Int>()' \
+  'val delegatedList: List<Int> by h::debugProbe' \
+  'val delegatedNull: List<Int>? by h::debugProbe' \
+  'val delegatedUnbound: List<Int> by ::debugProbe' \
+  'fun testMultilinePostfix(xs: IntArray): Int {' \
+  '  var i = 0' \
+  '  val a = (i' \
+  '    ++ take ::debugProbe)' \
+  '  val b = (i' \
+  '    -- take ::debugProbe)' \
+  '  val c = xs[i' \
+  '    ++ take ::debugProbe]' \
+  '  val d = (Holder<Int>' \
+  '    ::debugProbe)' \
+  '  return a + b + c + d(h) + delegatedList.size + (delegatedNull?.size ?: 0) + delegatedUnbound.size' \
+  '}'
+guard "$RB18" --strict
+WORK_RC=$RC
+commit "$RB18" "fixture b3b18-edges"
+REF_RC=0
+ARCHITECTURE_GUARD_ROOT="$RB18" "$GUARD" --git-ref HEAD --strict >"$TMP/b18ref_out" 2>"$TMP/b18ref_err" || REF_RC=$?
+cat > "$TMP/b18_expected" <<EOF
+R7 $B18USE:10 → $DBGP.debugProbe
+R7 $B18USE:16 → $DBGP.debugProbe
+R7 $B18USE:20 → $DBGP.debugProbe
+R7 $B18USE:22 → $DBGP.debugProbe
+R7 $B18USE:24 → $DBGP.debugProbe
+EOF
+check "B3-B18 同包无星号夹具准确报 5 条且显式泛型委托与括号跨行泛型成员引用零误报（双入口均退出 1）" \
+  bash -c '[ "$1" -eq 1 ] && [ "$2" -eq 1 ] && diff -u "$3" <(grep "^R7 " "$4") && diff -u "$3" <(grep "^R7 " "$5")' _ "$WORK_RC" "$REF_RC" "$TMP/b18_expected" "$TMP/out" "$TMP/b18ref_out"
+
+check "变异 103 改动了守卫（type_arg_callable_ends 登记不核对同逻辑行或括号）" \
+  mutate "$TMP/mut103" \
+  's/and (in_paren_or_bracket or tokens\[end_gt - 1\]\[2\] == tokens\[end_gt\]\[2\])//'
+BIN="$TMP/mut103/architecture_guard.sh" guard "$RB18" --strict
+BIN=
+grep -vE ":10 " "$TMP/b18_expected" > "$TMP/mut103_expected"
+check "变异 103 被发现：第 10 行 x as List<Int> 换行后 ::debugProbe 漏报" \
+  bash -c '[ "$1" -eq 1 ] && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut103_expected" "$TMP/out"
+
+check "变异 104 改动了守卫（去掉显式泛型/可空类型委托 by 判定）" \
+  mutate "$TMP/mut104" \
+  '/or (tok == "by" and (index == type_zone_end/d'
+BIN="$TMP/mut104/architecture_guard.sh" guard "$RB18" --strict
+BIN=
+{ cat "$TMP/b18_expected"; echo "R7 $B18USE:14 → $DBGP.debugProbe"; echo "R7 $B18USE:15 → $DBGP.debugProbe"; } | sort -t: -k2,2n > "$TMP/mut104_expected"
+check "变异 104 被发现：第 14/15 行显式泛型与可空委托属性 h::debugProbe 误报 R7" \
+  bash -c '[ "$1" -eq 1 ] && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut104_expected" "$TMP/out"
+
+check "变异 105 改动了守卫（后置 ++ / -- 左操作数不允许圆/方括号内换行）" \
+  mutate "$TMP/mut105" \
+  's/and (in_paren_or_bracket or tokens\[prev_idx - 2\]\[2\] == tokens\[prev_idx - 1\]\[2\])/and tokens[prev_idx - 2][2] == tokens[prev_idx - 1][2]/'
+BIN="$TMP/mut105/architecture_guard.sh" guard "$RB18" --strict
+BIN=
+grep -vE ":20 |:22 |:24 " "$TMP/b18_expected" > "$TMP/mut105_expected"
+check "变异 105 被发现：圆/方括号内跨行后置 ++ / -- 第 20/22/24 行全部漏报" \
+  bash -c '[ "$1" -eq 1 ] && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut105_expected" "$TMP/out"
+
 echo "architecture_guard_test: $PASSED passed, $FAILED failed"
 [ "$FAILED" -eq 0 ]

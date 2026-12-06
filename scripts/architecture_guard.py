@@ -2065,6 +2065,7 @@ def bare_references(source, only, extensions):
             if index < type_zone_end:
                 restore_type_zone_at[end_s] = max(restore_type_zone_at.get(end_s, -1), type_zone_end)
                 type_zone_end = -1
+        in_paren_or_bracket = bool(delim_stack and delim_stack[-1] in ("(", "["))
         if tok == "super" and index + 1 < total and tokens[index + 1][0] == "<":
             super_type_ends.add(skip_balanced(tokens, index + 1, "<", ">"))
         if (index > start and is_identifier(tok) and tok not in KOTLIN_HARD_KEYWORDS
@@ -2072,7 +2073,6 @@ def bare_references(source, only, extensions):
             prev_idx = index - 1
             prev_tok = tokens[prev_idx][0]
             next_tok = tokens[index + 1][0] if index + 1 < total else ""
-            in_paren_or_bracket = bool(delim_stack and delim_stack[-1] in ("(", "["))
             clause_not_infix = (
                 prev_tok in VISIBILITY_MODIFIERS
                 or (tok in ("get", "set", "catch", "constructor") and next_tok == "(")
@@ -2093,7 +2093,7 @@ def bare_references(source, only, extensions):
                     or (
                         prev_tok in ("+", "-") and prev_idx >= 2
                         and tokens[prev_idx - 1][0] == prev_tok and _is_tight_op(tokens, prev_idx)
-                        and tokens[prev_idx - 2][2] == tokens[prev_idx - 1][2]
+                        and (in_paren_or_bracket or tokens[prev_idx - 2][2] == tokens[prev_idx - 1][2])
                         and (
                             tokens[prev_idx - 2][0] == "]"
                             or (tokens[prev_idx - 2][0] == ")" and _paren_prefix_token(tokens, prev_idx - 2) not in ("if", "while", "for", "when"))
@@ -2108,6 +2108,7 @@ def bare_references(source, only, extensions):
                 if (
                     prev_tok == "<literal>" or prev_tok[0].isdigit()
                     or prev_tok in ("true", "false", "null", "this", "super", "]", "}")
+                    or (tok == "by" and (index == type_zone_end or prev_tok in (">", "?")))
                     or is_postfix_op
                     or (prev_tok == ")" and _paren_prefix_token(tokens, prev_idx) not in ("if", "while", "for", "when"))
                     or (
@@ -2165,7 +2166,8 @@ def bare_references(source, only, extensions):
                 if end_gt is not None:
                     type_zone_end = max(type_zone_end, end_gt)
                     if (end_gt + 1 < total and tokens[end_gt][0] == ":" and tokens[end_gt + 1][0] == ":"
-                            and end_gt not in prefix_ann_ends):
+                            and end_gt not in prefix_ann_ends
+                            and (in_paren_or_bracket or tokens[end_gt - 1][2] == tokens[end_gt][2])):
                         type_arg_callable_ends.add(end_gt)
 
         if tok in KOTLIN_HARD_KEYWORDS:
