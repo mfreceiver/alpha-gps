@@ -14,11 +14,6 @@
 
 ## P1
 
-### 98. B3 / F-E04 + F-T12：Lint 零错误，并作为单独的验收门接入统一检查入口
-- 做什么：按方案顺序清掉 25 个 Lint 错误（app 10、sharednew 15：清理路径上的 MissingPermission、ACCESS_NETWORK_STATE 清单、两处会话流首值读取、Locale 读取、测试里的 FocusRequester），不用 baseline、不设 warningsAsErrors、不整条禁用；`abortOnError = true`；新增 `scripts/lint_gate.sh` 与它的自测，由集成者接进 `scripts/check.sh`；55 条警告只记录脱敏摘要。
-- 验收：`./gradlew --no-daemon --continue :app:lintDebug :sharednew:lint` 零错误；恢复一处已修的错误时统一检查入口必须失败；`scripts/check.sh` 末行 `check: PASS`。
-- 依据：`docs/audit-2026-12-plan.md` F-E04、F-T12、第 8 节 B3；`docs/audit-2026-12.md` T4、E1。
-
 ### 99. B3 / F-A07：本机架构守卫（依赖方向）带基线与自测
 - 做什么：新增 `scripts/architecture_guard.py`、`scripts/architecture_guard.sh`、`scripts/architecture_guard_test.sh`，六项依赖方向规则 + 只能下降的基线文件 `docs/architecture-guard-baseline.txt`；先在提交 2322d598 上复算并与方案第 10 节的原型数字对照；严格运行与自测由集成者接进 `scripts/check.sh`；`ARCHITECTURE.md` 的依赖表同步。
 - 验收：`scripts/architecture_guard.sh --strict` 末行 `architecture-guard: PASS`；在 `service` 包下临时加一行对界面包的 import 时严格模式失败，把这一行写进基线文件后被拒绝；`scripts/architecture_guard_test.sh` 通过；`scripts/check.sh` 末行 `check: PASS`。
