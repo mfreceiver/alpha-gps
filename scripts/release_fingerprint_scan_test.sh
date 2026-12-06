@@ -55,9 +55,9 @@ T_STRIPE="sk_live_$(sub 24)"
 T_NPM="npm_$(sub 36)"
 T_SENDGRID="SG.$(sub 22).$(sub 43)"
 T_OPENAI="sk-$(sub 20)T3BlbkFJ$(sub 20)"
-T_OPENAI_PROJ="sk-proj-$(sub 24)T3BlbkFJ$(sub 24)"
-T_OPENAI_SVC="sk-svcacct-$(sub 24)T3BlbkFJ$(sub 24)"
-T_OPENAI_ADMIN="sk-admin-$(sub 24)T3BlbkFJ$(sub 24)"
+T_OPENAI_PROJ="sk-proj-$(sub 20)T3BlbkFJ$(sub 20)"
+T_OPENAI_SVC="sk-svcacct-$(sub 20)T3BlbkFJ$(sub 20)"
+T_OPENAI_ADMIN="sk-admin-$(sub 20)T3BlbkFJ$(sub 20)"
 FP_PRODUCT='Sandbox Fingerprint Product'
 FP_OTHER='Other Placeholder Product'
 PATH_FP=placeholder-product-x
@@ -179,6 +179,25 @@ w_html_cdata() { with_tool; put "$R/README.md" '<![CDATA[' $'\n' "$(mdref "$REF"
 w_html_inline_attr() { with_tool; put "$R/README.md" '正文 <span title="'"$(mdref "$REF")"'">x</span> 结束。' $'\n'; }
 w_para_2dot_cont() { with_tool; put "$R/README.md" '段落未闭合 `tick' $'\n' "2. $(mdref "$REF")" $'\n'; }
 w_bq_lazy_setext_unclosed() { with_tool; put "$R/README.md" '> 段落未闭合 `tick' $'\n' '===' $'\n' "> $(mdref "$REF")" $'\n'; }
+w_link_ref_after() { with_tool; put "$R/README.md" '[demo]: https://example.com' $'\n' "$(mdref "$REF")" $'\n'; }
+w_link_text_ref() { with_tool; put "$R/README.md" "[$(printf '`%s`' "$REF")](https://example.com)" $'\n'; }
+w_html_unclosed_comment_inline() { with_tool; put "$R/README.md" "正文 <!-- 见 \`$REF\`" $'\n'; }
+w_html_short_comment() { with_tool; put "$R/README.md" "正文 <!--> 见 \`$REF\`" $'\n'; }
+w_html_short3_comment() { with_tool; put "$R/README.md" "正文 <!---> 见 \`$REF\`" $'\n'; }
+w_html_type7_blank() { with_tool; put "$R/README.md" '<custom-tag>' $'\n\n' "$(mdref "$REF")" $'\n'; }
+w_link_ref_def() { with_tool; put "$R/README.md" "[demo]: \`$REF\`" $'\n'; }
+w_link_ref_def_bq_title() { with_tool; put "$R/README.md" '> [demo]:' $'\n' '> https://example.com' $'\n' '> "'"\`$REF\`"'"' $'\n'; }
+w_inline_link_dest() { with_tool; put "$R/README.md" "[text](\`$REF\`)" $'\n'; }
+w_inline_link_title() { with_tool; put "$R/README.md" '[text](https://example.com "'"\`$REF\`"'")' $'\n'; }
+w_inline_img_dest() { with_tool; put "$R/README.md" "![alt](\`$REF\`)" $'\n'; }
+w_inline_img_title() { with_tool; put "$R/README.md" '![alt](https://example.com "'"\`$REF\`"'")' $'\n'; }
+w_thematic_star_indented() { with_tool; put "$R/README.md" '* * *' $'\n' "    $(mdref "$REF")" $'\n'; }
+w_thematic_dash_bq_indented() { with_tool; put "$R/README.md" '> - - -' $'\n' ">     $(mdref "$REF")" $'\n'; }
+w_bq_lazy_invalid_fence() { with_tool; put "$R/README.md" '> 段落 `open' $'\n' '```a`'"$REF"'`' $'\n'; }
+w_html_pre_blank() { with_tool; put "$R/README.md" '<pre>' $'\n\n' "$(mdref "$REF")" $'\n' '</pre>' $'\n'; }
+w_html_decl_lower_closed() { with_tool; put "$R/README.md" '<!doctype html>' $'\n' "$(mdref "$REF")" $'\n'; }
+w_html_decl_lower_blk() { with_tool; put "$R/README.md" '<!doctype html' $'\n' "$(mdref "$REF")" $'\n' '>' $'\n'; }
+w_html_decl_lower_inline() { with_tool; put "$R/README.md" "正文 <!doctype \`$REF\`> 结束。" $'\n'; }
 w_md_symlink() { with_tool; ln -s "$(mdref "$REF")" "$R/link.md"; }
 w_sameline_url() { with_tool; put "$R/README.md" "$(mdref "$REF")" " 与 https://${REF}" $'\n'; }
 w_pathfp() { put "$R/docs/${PATH_FP}.txt" 'plain' $'\n'; }
@@ -287,6 +306,13 @@ positive bqtabref "引用符后接 Tab 的有效行内引用放行" w_bq_tab_ref
 positive parabq "前段落未闭合反引号后新起引用块，引用块内有效引用放行" w_para_then_bq
 positive bqsetext "同容器内 Setext 下划线闭合前段未闭合反引号后，后续有效引用放行" w_bq_setext
 positive evenbs "开反引号前偶数个反斜杠（\\\\\`）不转义，正常成跨度并放行" w_even_bs
+positive linkrefafter "链接引用定义结束后同一段紧跟有效内联引用放行" w_link_ref_after
+positive linktextref "可见链接文字中的内联源码引用放行" w_link_text_ref
+positive htmlunclosedinline "段落中未闭合 <!-- 后的内联源码引用放行" w_html_unclosed_comment_inline
+positive htmlshortcomment "段落中短注释 <!--> 后的内联源码引用放行" w_html_short_comment
+positive htmlshort3comment "段落中短注释 <!---> 后的内联源码引用放行" w_html_short3_comment
+positive htmltype7blank "type 7 HTML 块遇空行闭合后正文源码引用放行" w_html_type7_blank
+positive htmldecllowerclosed "块级小写声明当行闭合后正文源码引用放行" w_html_decl_lower_closed
 
 echo "== 场景 3: Markdown 源码引用反例（每例只改一个条件）=="
 negative n-bare "同一引用在另一行不在反引号内出现，仍拦截" host:port blob w_bare
@@ -313,6 +339,18 @@ negative n-htmlcdata "CDATA 节内的反引号不按内联源码引用放行，�
 negative n-htmlattr "行内 HTML 属性里的反引号不按内联源码引用放行，拦截" host:port blob w_html_inline_attr
 negative n-para2dot "段落中以 2. 开始的续行不切断前段反引号配对，拦截" host:port blob w_para_2dot_cont
 negative n-bqlazysetext "引用块惰性续行 === 不构成 Setext 标题，前段未闭合反引号继续影响下段，拦截" host:port blob w_bq_lazy_setext_unclosed
+negative n-linkrefdef "链接引用定义目的地里的反引号不按内联引用放行，拦截" host:port blob w_link_ref_def
+negative n-linkrefdefbqtitle "引用块容器内多行链接引用定义标题里的反引号不放行，拦截" host:port blob w_link_ref_def_bq_title
+negative n-inlinelinkdest "行内链接目的地里的反引号不按内联引用放行，拦截" host:port blob w_inline_link_dest
+negative n-inlinelinktitle "行内链接标题里的反引号不按内联引用放行，拦截" host:port blob w_inline_link_title
+negative n-inlineimgdest "行内图片目的地里的反引号不按内联引用放行，拦截" host:port blob w_inline_img_dest
+negative n-inlineimgtitle "行内图片标题里的反引号不按内联引用放行，拦截" host:port blob w_inline_img_title
+negative n-thematicstar "优先级高于列表的 * * * 后接缩进代码，拦截" host:port blob w_thematic_star_indented
+negative n-thematicdashbq "引用块内 - - - 后接缩进代码，拦截" host:port blob w_thematic_dash_bq_indented
+negative n-bqlazybadfence "引用块惰性续行含反引号 info 的无效围栏保持前段语义，拦截" host:port blob w_bq_lazy_invalid_fence
+negative n-htmlpreblank "type 1 <pre> 块跨空行仍覆盖后续引用，拦截" host:port blob w_html_pre_blank
+negative n-htmldecllowblk "块级小写声明 <!doctype> 块内的引用，拦截" host:port blob w_html_decl_lower_blk
+negative n-htmldecllowinl "行内小写声明 <!doctype ...> 内的引用，拦截" host:port blob w_html_decl_lower_inline
 negative n-blanksplit "跨空行的未闭合反引号不构成代码跨度，拦截" host:port blob w_blank_split
 negative n-line2url "第二行反引号内的带协议路径同样拦截（防偏移误加）" host:port blob w_line2_url
 negative n-line2hosturl "第二行反引号内的真实 URL 拦截且不截掉前缀" host:port blob w_line2_host_url "$HP"
@@ -718,9 +756,24 @@ scan "$SCAN" "$(rev "$R")"; check "强扫描器：前段未闭合反引号接 AT
 scan "$WEAK" "$(rev "$R")"; check "变异（禁用按行分段）：被前段未闭合反引号与 ATX 标题跨块隔离回归识破" hit host:port blob
 
 build m-nofence w_list_fenced_tilde
-weak nofence 'if fm := FENCE_OPEN_RE.match(tail):' 'if False and (fm := FENCE_OPEN_RE.match(tail)):'
+weak nofence 'if fm := _match_valid_fence_open(tail):' 'if False and (fm := _match_valid_fence_open(tail)):'
 scan "$SCAN" "$(rev "$R")"; check "强扫描器：列表项内波浪线围栏代码块里的引用被拦截" hit host:port blob
 scan "$WEAK" "$(rev "$R")"; check "变异（禁用围栏识别）：被列表内围栏回归识破" ok_pass
+
+build m-norawhtml w_html_pre_blank
+weak norawhtml 'if HTML_OPEN_RAW_RE.match(tail):' 'if False and HTML_OPEN_RAW_RE.match(tail):'
+scan "$SCAN" "$(rev "$R")"; check "强扫描器：type 1 <pre> 跨空行仍覆盖引用并拦截" hit host:port blob
+scan "$WEAK" "$(rev "$R")"; check "变异（仅禁用 type 1 <pre> 原始文本块）：被跨空行 <pre> 回归识破" ok_pass
+
+build m-nolinkref w_link_ref_def
+weak nolinkref 'while (ref_def := _match_link_ref_def(buf, trim)) is not None:' 'while False and (ref_def := _match_link_ref_def(buf, trim)) is not None:'
+scan "$SCAN" "$(rev "$R")"; check "强扫描器：链接引用定义目的地里的引用被拦截" hit host:port blob
+scan "$WEAK" "$(rev "$R")"; check "变异（禁用链接引用定义识别）：被链接引用定义回归识破" ok_pass
+
+build m-nolinktail w_inline_link_dest
+weak nolinktail 'tail_end = _parse_inline_link_tail(buf, index + 1)' 'tail_end = None'
+scan "$SCAN" "$(rev "$R")"; check "强扫描器：行内链接目的地里的引用被拦截" hit host:port blob
+scan "$WEAK" "$(rev "$R")"; check "变异（禁用行内链接尾解析）：被行内链接目的地回归识破" ok_pass
 
 build m-noquote w_nested_bq_tilde
 weak noquote 'def _match_blockquote(cur):' 'def _match_blockquote(cur):
@@ -756,6 +809,14 @@ scan "$WEAK" "$(rev "$R")"; check "变异（OpenAI 标记左侧最小长度降�
 
 weak oaminright 'rb"(?:proj|svcacct|admin)-[A-Za-z0-9_-]{20,}T3BlbkFJ[A-Za-z0-9_-]{20,})"' 'rb"(?:proj|svcacct|admin)-[A-Za-z0-9_-]{20,}T3BlbkFJ[A-Za-z0-9_-]{19,})"'
 scan "$WEAK" "$(rev "$R")"; check "变异（OpenAI 标记右侧最小长度降到 19）：被 19 字符边界回归识破" hit openai-key blob
+
+build m-oa-min20 w_openai_proj
+weak oaleft21 'rb"(?:proj|svcacct|admin)-[A-Za-z0-9_-]{20,}T3BlbkFJ[A-Za-z0-9_-]{20,})"' 'rb"(?:proj|svcacct|admin)-[A-Za-z0-9_-]{21,}T3BlbkFJ[A-Za-z0-9_-]{20,})"'
+scan "$SCAN" "$(rev "$R")"; check "强扫描器：20/20 新版 OpenAI key 被拦截" hit openai-key blob
+scan "$WEAK" "$(rev "$R")"; check "变异（OpenAI 标记左侧最小长度误升到 21）：被 20/20 命中夹具识破" ok_pass
+
+weak oaright21 'rb"(?:proj|svcacct|admin)-[A-Za-z0-9_-]{20,}T3BlbkFJ[A-Za-z0-9_-]{20,})"' 'rb"(?:proj|svcacct|admin)-[A-Za-z0-9_-]{20,}T3BlbkFJ[A-Za-z0-9_-]{21,})"'
+scan "$WEAK" "$(rev "$R")"; check "变异（OpenAI 标记右侧最小长度误升到 21）：被 20/20 命中夹具识破" ok_pass
 
 echo
 SCENARIOS=$(grep -c '^echo "== 场景' -- "$0")

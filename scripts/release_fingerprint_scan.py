@@ -255,7 +255,7 @@ SETEXT_RE = re.compile(rb"^ {0,3}(?:=+|-+)[ \t]*$")
 THEMATIC_RE = re.compile(rb"^ {0,3}(?:\*(?:[ \t]*\*){2,}|-(?:[ \t]*-){2,}|_(?:[ \t]*_){2,})[ \t]*$")
 HTML_OPEN_COMMENT_RE = re.compile(rb"^ {0,3}<!--")
 HTML_OPEN_PI_RE = re.compile(rb"^ {0,3}<\?")
-HTML_OPEN_DECL_RE = re.compile(rb"^ {0,3}<![A-Z]")
+HTML_OPEN_DECL_RE = re.compile(rb"^ {0,3}<![A-Za-z]")
 HTML_OPEN_CDATA_RE = re.compile(rb"^ {0,3}<!\[CDATA\[")
 HTML_OPEN_RAW_RE = re.compile(rb"^ {0,3}<(?:pre|script|style|textarea)(?:[ \t>]|$)", re.I)
 HTML_CLOSE_RAW_RE = re.compile(rb"</(?:pre|script|style|textarea)>", re.I)
@@ -273,7 +273,7 @@ HTML_TYPE7_RE = re.compile(
     rb"</[a-zA-Z][a-zA-Z0-9-]*[ \t\r\n]*>)[ \t]*$"
 )
 INLINE_HTML_RE = re.compile(
-    rb"<!--[\s\S]*?(?:-->|$)|<\?[\s\S]*?\?>|<![A-Z][^>]*>|<!\[CDATA\[[\s\S]*?\]\]>|"
+    rb"<!-->|<!--->|<!--[\s\S]*?-->|<\?[\s\S]*?\?>|<![A-Za-z][^>]*>|<!\[CDATA\[[\s\S]*?\]\]>|"
     rb"<[a-zA-Z][a-zA-Z0-9+.-]{1,31}:[^\x00-\x20<>]*>|"
     rb"<[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*>|"
     rb"<[a-zA-Z][a-zA-Z0-9-]*" + HTML_TAG_ATTR + rb"*[ \t\r\n]*/?>|"
@@ -444,6 +444,185 @@ def _html_line_closes(kind, raw_line):
     return False
 
 
+def _match_valid_fence_open(line):
+    fm = FENCE_OPEN_RE.match(line)
+    if fm and not (fm.group(1).startswith(b"`") and b"`" in fm.group(2)):
+        return fm
+    return None
+
+
+def _skip_opt_ws_one_nl(buf, pos):
+    n = len(buf)
+    start = pos
+    while pos < n and buf[pos] in (32, 9):
+        pos += 1
+    had_nl = False
+    if pos < n and buf[pos] in (10, 13):
+        had_nl = True
+        pos += 2 if buf[pos : pos + 2] == b"\r\n" else 1
+        while pos < n and buf[pos] in (32, 9):
+            pos += 1
+    return pos, had_nl, pos > start
+
+
+def _match_line_end(buf, pos):
+    n = len(buf)
+    while pos < n and buf[pos] in (32, 9):
+        pos += 1
+    if pos == n:
+        return pos
+    if buf[pos] == 13:
+        return pos + 2 if pos + 1 < n and buf[pos + 1] == 10 else pos + 1
+    if buf[pos] == 10:
+        return pos + 1
+    return None
+
+
+def _normalize_label(raw):
+    return re.sub(rb"[ \t\r\n]+", b" ", raw.strip()).lower()
+
+
+def _parse_link_label(buf, pos):
+    n = len(buf)
+    if pos >= n or buf[pos] != 91:
+        return None
+    i = pos + 1
+    limit = min(n, pos + 1001)
+    has_non_ws = False
+    while i < limit:
+        b = buf[i]
+        if b == 92 and i + 1 < n:
+            if buf[i + 1] not in (10, 13):
+                has_non_ws = True
+            i += 2
+            continue
+        if b == 91:
+            return None
+        if b == 93:
+            if not has_non_ws:
+                return None
+            return i + 1, _normalize_label(buf[pos + 1 : i])
+        if b not in (32, 9, 10, 13):
+            has_non_ws = True
+        i += 1
+    return None
+
+
+def _parse_link_dest(buf, pos, allow_empty=False):
+    n = len(buf)
+    if pos >= n:
+        return pos if allow_empty else None
+    if buf[pos] == 60:  # '<'
+        i = pos + 1
+        while i < n:
+            b = buf[i]
+            if b == 92 and i + 1 < n and buf[i + 1] not in (10, 13):
+                i += 2
+                continue
+            if b in (60, 10, 13):
+                return None
+            if b == 62:
+                return i + 1
+            i += 1
+        return None
+    i = pos
+    parens = 0
+    while i < n:
+        b = buf[i]
+        if b <= 32 or b == 127:
+            break
+        if b == 92 and i + 1 < n and buf[i + 1] in ASCII_PUNCTUATION:
+            i += 2
+            continue
+        if b == 40:
+            parens += 1
+            if parens > 32:
+                return None
+        elif b == 41:
+            if parens == 0:
+                break
+            parens -= 1
+        i += 1
+    if parens != 0:
+        return None
+    if i == pos and not allow_empty:
+        return None
+    return i
+
+
+def _parse_link_title(buf, pos):
+    n = len(buf)
+    if pos >= n or buf[pos] not in (34, 39, 40):
+        return None
+    close_b = 41 if buf[pos] == 40 else buf[pos]
+    i = pos + 1
+    while i < n:
+        b = buf[i]
+        if b == 92 and i + 1 < n and buf[i + 1] in ASCII_PUNCTUATION:
+            i += 2
+            continue
+        if close_b == 41 and b == 40:
+            return None
+        if b == close_b:
+            return i + 1
+        i += 1
+    return None
+
+
+def _match_link_ref_def(buf, pos):
+    n = len(buf)
+    if pos >= n or (pos > 0 and buf[pos - 1] not in (10, 13)):
+        return None
+    spaces = 0
+    while spaces < 3 and pos < n and buf[pos] == 32:
+        spaces += 1
+        pos += 1
+    lbl = _parse_link_label(buf, pos)
+    if lbl is None:
+        return None
+    after_lbl, norm = lbl
+    if after_lbl >= n or buf[after_lbl] != 58:  # ':'
+        return None
+    after_ws, _, _ = _skip_opt_ws_one_nl(buf, after_lbl + 1)
+    dest_end = _parse_link_dest(buf, after_ws, allow_empty=False)
+    if dest_end is None:
+        return None
+    eol_after_dest = _match_line_end(buf, dest_end)
+    ws_end, _, had_ws = _skip_opt_ws_one_nl(buf, dest_end)
+    if had_ws and ws_end < n and buf[ws_end] in (34, 39, 40):
+        title_end = _parse_link_title(buf, ws_end)
+        if title_end is not None:
+            eol_after_title = _match_line_end(buf, title_end)
+            if eol_after_title is not None:
+                return eol_after_title, norm
+    if eol_after_dest is not None:
+        return eol_after_dest, norm
+    return None
+
+
+def _parse_inline_link_tail(buf, pos):
+    n = len(buf)
+    if pos >= n or buf[pos] != 40:  # '('
+        return None
+    cur, _, _ = _skip_opt_ws_one_nl(buf, pos + 1)
+    if cur < n and buf[cur] == 41:
+        return cur + 1
+    dest_end = _parse_link_dest(buf, cur, allow_empty=False)
+    if dest_end is None:
+        return None
+    ws_end, _, had_ws = _skip_opt_ws_one_nl(buf, dest_end)
+    if ws_end < n and buf[ws_end] == 41:
+        return ws_end + 1
+    if had_ws and ws_end < n and buf[ws_end] in (34, 39, 40):
+        title_end = _parse_link_title(buf, ws_end)
+        if title_end is None:
+            return None
+        after_title, _, _ = _skip_opt_ws_one_nl(buf, title_end)
+        if after_title < n and buf[after_title] == 41:
+            return after_title + 1
+    return None
+
+
 def markdown_code_spans(data):
     """按 CommonMark 块级容器栈与行内左起优先级提取真实内联代码跨度 {(end, start)}。
 
@@ -550,6 +729,8 @@ def markdown_code_spans(data):
                 new_containers.append({"kind": "bq", "indent": 0})
                 opened_new_container = True
                 continue
+            if scan_cur.peek_indent() < 4 and THEMATIC_RE.match(scan_cur.rest()):
+                break
             li = _match_list_marker(scan_cur, in_paragraph=(in_para and not opened_new_container))
             if li is not None:
                 new_containers.append({"kind": "list", "indent": li})
@@ -558,12 +739,12 @@ def markdown_code_spans(data):
             break
 
         if not all_matched:
-            # 没有开启新容器且正在段落中：查看剩下的 tail 是否中断段落（围栏、ATX、主题线、HTML 1-6）
+            # 没有开启新容器且正在段落中：查看剩下的 tail 是否中断段落（有效围栏、ATX、主题线、HTML 1-6）
             tail = scan_cur.rest() if opened_new_container else cur.rest()
             t_indent = scan_cur.peek_indent() if opened_new_container else cur.peek_indent()
             interrupts = opened_new_container or (
                 t_indent <= 3 and (
-                    bool(FENCE_OPEN_RE.match(tail))
+                    _match_valid_fence_open(tail) is not None
                     or bool(ATX_HEADING_RE.match(tail))
                     or bool(THEMATIC_RE.match(tail))
                     or _html_stop_condition(tail, in_paragraph=True) is not None
@@ -601,13 +782,12 @@ def markdown_code_spans(data):
             continue
 
         # 在 0..3 缩进内匹配叶块
-        if fm := FENCE_OPEN_RE.match(tail):
-            marker, info = fm.group(1), fm.group(2)
-            if not (marker.startswith(b"`") and b"`" in info):
-                close_leaf()
-                leaf = {"kind": "fence", "char": marker[:1], "len": len(marker), "owner": len(containers)}
-                pos = line_end
-                continue
+        if fm := _match_valid_fence_open(tail):
+            marker = fm.group(1)
+            close_leaf()
+            leaf = {"kind": "fence", "char": marker[:1], "len": len(marker), "owner": len(containers)}
+            pos = line_end
+            continue
 
         if ATX_HEADING_RE.match(tail):
             close_leaf()
@@ -648,7 +828,8 @@ def markdown_code_spans(data):
 
     close_leaf()
 
-    spans = {}
+    defined_labels = set()
+    paragraphs = []
     for chunks in inline_blocks:
         if len(chunks) == 1:
             s0, e0 = chunks[0]
@@ -657,8 +838,25 @@ def markdown_code_spans(data):
         else:
             buf = b"".join(data[s:e] for s, e in chunks)
             offsets = [i for s, e in chunks for i in range(s, e)]
+            s0 = 0
+        trim = 0
+        while (ref_def := _match_link_ref_def(buf, trim)) is not None:
+            trim, norm = ref_def
+            defined_labels.add(norm)
+        if trim:
+            buf = buf[trim:]
+            if offsets is None:
+                s0 += trim
+            else:
+                offsets = offsets[trim:]
+        if buf:
+            paragraphs.append((buf, s0, offsets))
+
+    spans = {}
+    for buf, s0, offsets in paragraphs:
         end = len(buf)
         index = 0
+        brackets = []
         while index < end:
             byte = buf[index]
             if byte == 92:  # '\\'
@@ -671,6 +869,38 @@ def markdown_code_spans(data):
                 if hm := INLINE_HTML_RE.match(buf, index):
                     index = hm.end()
                     continue
+            if byte == 33 and index + 1 < end and buf[index + 1] == 91:  # '!['
+                brackets.append({"is_image": True, "active": True})
+                index += 2
+                continue
+            if byte == 91:  # '['
+                brackets.append({"is_image": False, "active": True})
+                index += 1
+                continue
+            if byte == 93:  # ']'
+                if brackets:
+                    opener = brackets.pop()
+                    if opener["active"]:
+                        if index + 1 < end and buf[index + 1] == 40:  # '(...)' 行内链接/图片
+                            tail_end = _parse_inline_link_tail(buf, index + 1)
+                            if tail_end is not None:
+                                if not opener["is_image"]:
+                                    for frame in brackets:
+                                        if not frame["is_image"]:
+                                            frame["active"] = False
+                                index = tail_end
+                                continue
+                        elif index + 1 < end and buf[index + 1] == 91:  # '[...]' 完整引用链接标签
+                            ref_lbl = _parse_link_label(buf, index + 1)
+                            if ref_lbl is not None and ref_lbl[1] in defined_labels:
+                                if not opener["is_image"]:
+                                    for frame in brackets:
+                                        if not frame["is_image"]:
+                                            frame["active"] = False
+                                index = ref_lbl[0]
+                                continue
+                index += 1
+                continue
             if byte == 96:  # '`'
                 open_end = index + 1
                 while open_end < end and buf[open_end] == 96:
