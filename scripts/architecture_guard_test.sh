@@ -3146,21 +3146,133 @@ EOF
 check "B3-B14/B15 同包无星号夹具中单/多/紧贴注解 ::debugProbe 准确报 10 条且成员引用与真标签零误报（双入口均退出 1）" \
   bash -c '[ "$1" -eq 1 ] && [ "$2" -eq 1 ] && diff -u "$3" <(grep "^R7 " "$4") && diff -u "$3" <(grep "^R7 " "$5")' _ "$WORK_RC" "$REF_RC" "$TMP/cann_expected" "$TMP/out" "$TMP/cref_out"
 
+cat > "$TMP/mut94_expected" <<EOF
+R7 $CUSE:11 → $DBGP.debugProbe
+R7 $CUSE:15 → $DBGP.debugProbe
+R7 $CUSE:19 → $DBGP.debugProbe
+R7 $CUSE:27 → $DBGP.debugProbe
+R7 $CUSE:28 → $DBGP.debugProbe
+R7 $CUSE:46 → $DBGP.DebugMark
+EOF
 check "变异 94 改动了守卫（只回退一层注解前缀，未循环回溯多重注解）" \
   mutate "$TMP/mut94" \
   's/while pos in prefix_ann_ends:/if pos in prefix_ann_ends:/'
 BIN="$TMP/mut94/architecture_guard.sh" guard "$RANN" --strict
 BIN=
-check "变异 94 被发现：有空格与紧贴双重注解 ::debugProbe 第 23/24/25/46 行全部漏报" \
-  bash -c '! grep -qF "$2:23 " "$1" && ! grep -qF "$2:24 " "$1" && ! grep -qF "$2:25 " "$1" && ! grep -qF "$2:46 → $3.debugProbe" "$1"' _ "$TMP/out" "$CUSE" "$DBGP"
+check "变异 94 被发现：仅保留 6 条单注解命中，第 23/24/25/46 行多重注解 ::debugProbe 全部漏报" \
+  bash -c '[ "$1" -eq 1 ] && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut94_expected" "$TMP/out"
 
+cat > "$TMP/mut95_expected" <<EOF
+R7 $CUSE:11 → $DBGP.debugProbe
+R7 $CUSE:15 → $DBGP.debugProbe
+R7 $CUSE:19 → $DBGP.debugProbe
+R7 $CUSE:25 → $DBGP.debugProbe
+R7 $CUSE:31 → $DBGP.debugProbe
+R7 $CUSE:34 → $DBGP.debugProbe
+EOF
 check "变异 95 改动了守卫（else@ / @ann@ / return@lbl@ 后紧贴 @ 被错判为标签）" \
   mutate "$TMP/mut95" \
   's/and at_index not in prefix_ann_ends and at_index not in jump_label_ends//; s/ and prev_tok not in KOTLIN_HARD_KEYWORDS//'
 BIN="$TMP/mut95/architecture_guard.sh" guard "$RANN" --strict
 BIN=
-check "变异 95 被发现：紧贴叠层注解、else@、return@lbl@ 及 @DebugMark@ProdArgMark 第 23/24/27/28/46 行漏报" \
-  bash -c 'for ln in 23 24 27 28; do ! grep -qF "$2:$ln " "$1" || exit 1; done; ! grep -qF "$2:46 → $3.DebugMark" "$1"' _ "$TMP/out" "$CUSE" "$DBGP"
+check "变异 95 被发现：漏报第 23/24/27/28/46 行紧贴注解，并在第 31/34 行误把 holder 当作中缀调用" \
+  bash -c '[ "$1" -eq 1 ] && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut95_expected" "$TMP/out"
+
+RGEN=$(new_repo b3b16-generic-infix-ann)
+register "$RGEN"
+kt "$RGEN" "$DBG" "$DBGP" \
+  'fun debugProbe(): Int = 1' \
+  '@Target(AnnotationTarget.EXPRESSION)' \
+  '@Retention(AnnotationRetention.SOURCE)' \
+  'annotation class DebugMark'
+GUSE="app/src/main/java/com/saschl/cameragps/debug/UseGenInfix.kt"
+kt "$RGEN" "$GUSE" "$DBGP" \
+  '@Target(AnnotationTarget.EXPRESSION)' \
+  '@Retention(AnnotationRetention.SOURCE)' \
+  'annotation class ProdGenericMark<T>' \
+  '@Target(AnnotationTarget.EXPRESSION)' \
+  '@Retention(AnnotationRetention.SOURCE)' \
+  'annotation class Ann' \
+  'class Holder {' \
+  '  fun debugProbe(): Int = 2' \
+  '  operator fun compareTo(fn: () -> Int): Int = 0' \
+  '}' \
+  'open class Base {' \
+  '  open fun debugProbe(): Int = 3' \
+  '}' \
+  'class Sub : Base() {' \
+  '  inner class Inner {' \
+  '    fun callLabel(): Int = super<Base>@Sub.debugProbe()' \
+  '  }' \
+  '}' \
+  'infix fun Int.takeArg(arg: Int): Int = arg' \
+  'infix fun Int.takeArgFn(fn: () -> Int): Int = fn()' \
+  'fun testGenericAnn() = @com.saschl.cameragps.debug.ProdGenericMark<Int>@Ann ::debugProbe' \
+  'fun testGenericAnnShort() = @ProdGenericMark<Int>@Ann ::debugProbe' \
+  'fun testGreater(holder: Holder) {' \
+  '  val a = holder>@Ann ::debugProbe' \
+  '  val b = holder > ::debugProbe' \
+  '}' \
+  'fun testInfix(holder: Holder, x: Int, n: Int?): Int {' \
+  '  val a = 1 takeArg@DebugMark@Ann 2' \
+  '  val b = x takeArg@DebugMark@Ann 2' \
+  '  val c = (n ?: 1) takeArg@DebugMark@Ann 2' \
+  '  val d = n!! takeArg@DebugMark@Ann 2' \
+  '  val e = run { 1 } takeArg@DebugMark@Ann 2' \
+  '  val f = 1 takeArgFn@Ann ::debugProbe' \
+  '  val g = 1 takeArgFn ::debugProbe' \
+  '  val h = 1 takeArgFn holder::debugProbe' \
+  '  val i = 1 takeArgFn @Ann holder::debugProbe' \
+  '  val j = 1 takeArgFn DebugMark@{ return@DebugMark 2 }' \
+  '  return a + b + c + d + e + f + g + h + i + j' \
+  '}'
+guard "$RGEN" --strict
+WORK_RC=$RC
+commit "$RGEN" "fixture gen-infix-ann"
+REF_RC=0
+ARCHITECTURE_GUARD_ROOT="$RGEN" "$GUARD" --git-ref HEAD --strict >"$TMP/gref_out" 2>"$TMP/gref_err" || REF_RC=$?
+cat > "$TMP/gen_expected" <<EOF
+R7 $GUSE:22 → $DBGP.debugProbe
+R7 $GUSE:23 → $DBGP.debugProbe
+R7 $GUSE:25 → $DBGP.debugProbe
+R7 $GUSE:26 → $DBGP.debugProbe
+R7 $GUSE:29 → $DBGP.DebugMark
+R7 $GUSE:30 → $DBGP.DebugMark
+R7 $GUSE:31 → $DBGP.DebugMark
+R7 $GUSE:32 → $DBGP.DebugMark
+R7 $GUSE:33 → $DBGP.DebugMark
+R7 $GUSE:34 → $DBGP.debugProbe
+R7 $GUSE:35 → $DBGP.debugProbe
+EOF
+check "B3-B16 同包无星号夹具中泛型注解叠层、大于比较与中缀实参注解准确报 11 条且 bound/super/标签零误报（双入口均退出 1）" \
+  bash -c '[ "$1" -eq 1 ] && [ "$2" -eq 1 ] && diff -u "$3" <(grep "^R7 " "$4") && diff -u "$3" <(grep "^R7 " "$5")' _ "$WORK_RC" "$REF_RC" "$TMP/gen_expected" "$TMP/out" "$TMP/gref_out"
+
+check "变异 96 改动了守卫（classify_at 把所有 > 后紧贴 @ 都当成跳转标签）" \
+  mutate "$TMP/mut96" \
+  's/prev_tok in ("return", "break", "continue", "this", "super") or at_index in super_type_ends/prev_tok in ("return", "break", "continue", "this", "super", ">")/'
+BIN="$TMP/mut96/architecture_guard.sh" guard "$RGEN" --strict
+BIN=
+grep -vE ":22 |:23 |:25 " "$TMP/gen_expected" > "$TMP/mut96_expected"
+check "变异 96 被发现：第 22/23 行泛型注解叠层与第 25 行 holder>@Ann ::debugProbe 漏报" \
+  bash -c '[ "$1" -eq 1 ] && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut96_expected" "$TMP/out"
+
+check "变异 97 改动了守卫（把所有 > 视为 :: 接收者）" \
+  mutate "$TMP/mut97" \
+  's/or bound in (")", "\]"):/or bound in (")", "\]", ">"):/'
+BIN="$TMP/mut97/architecture_guard.sh" guard "$RGEN" --strict
+BIN=
+grep -vE ":25 |:26 " "$TMP/gen_expected" > "$TMP/mut97_expected"
+check "变异 97 被发现：第 25/26 行比较运算 > 后 ::debugProbe 漏报" \
+  bash -c '[ "$1" -eq 1 ] && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut97_expected" "$TMP/out"
+
+check "变异 98 改动了守卫（不认中缀实参位置的注解与 ::debugProbe）" \
+  mutate "$TMP/mut98" \
+  's/and not infix_arg_ann//; s/ and bound_idx not in infix_call_indices//'
+BIN="$TMP/mut98/architecture_guard.sh" guard "$RGEN" --strict
+BIN=
+grep -vE ":29 |:30 |:31 |:32 |:33 |:34 |:35 " "$TMP/gen_expected" > "$TMP/mut98_expected"
+check "变异 98 被发现：第 29–35 行中缀实参 @DebugMark 与 ::debugProbe 全部漏报" \
+  bash -c '[ "$1" -eq 1 ] && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut98_expected" "$TMP/out"
 
 echo "architecture_guard_test: $PASSED passed, $FAILED failed"
 [ "$FAILED" -eq 0 ]

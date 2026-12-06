@@ -477,6 +477,19 @@ def _skip_trailing_lambda_prefix(tokens, probe):
     return probe
 
 
+def _paren_prefix_token(tokens, close_idx):
+    """tokens[close_idx] 是 `)`：返回匹配 `(` 之前的紧邻 token（超出边界返回空串）。"""
+    depth, cursor = 1, close_idx - 1
+    while cursor >= 0 and depth > 0:
+        tok = tokens[cursor][0]
+        if tok == ")":
+            depth += 1
+        elif tok == "(":
+            depth -= 1
+        cursor -= 1
+    return tokens[cursor][0] if depth == 0 and cursor >= 0 else ""
+
+
 def find_type_args_end(tokens, index):
     """若 tokens[index] (`<`) 是表达式里的泛型实参 `f<A, B>(...)` / `f<A> { ... }` / `T<A>::m`，返回 `>` 后下标，否则 None。"""
     total = len(tokens)
@@ -1662,6 +1675,8 @@ def bare_references(source, only, extensions):
     restore_type_zone_at = {}
     prefix_ann_ends = {}
     jump_label_ends = set()
+    super_type_ends = set()
+    infix_call_indices = set()
     label_at_indices = set()
     classified_at = set()
     found = []
@@ -1671,10 +1686,19 @@ def bare_references(source, only, extensions):
             return
         classified_at.add(at_index)
         prev_tok = tokens[at_index - 1][0] if at_index > 0 else ""
-        is_jump_target = _is_tight_at(tokens, at_index) and prev_tok in ("return", "break", "continue", "this", "super", ">")
+        next_tok = tokens[at_index + 1][0] if at_index + 1 < total else ""
+        is_jump_target = _is_tight_at(tokens, at_index) and (
+            prev_tok in ("return", "break", "continue", "this", "super") or at_index in super_type_ends
+        )
+        infix_arg_ann = (
+            (at_index - 1) in infix_call_indices
+            and next_tok not in ("{", "@")
+            and next_tok not in KOTLIN_HARD_KEYWORDS
+        )
         is_user_label = (
             _is_tight_at(tokens, at_index) and at_index > 0
             and at_index not in prefix_ann_ends and at_index not in jump_label_ends
+            and not infix_arg_ann
             and is_identifier(prev_tok) and prev_tok not in KOTLIN_HARD_KEYWORDS
         )
         if is_jump_target:
@@ -2028,6 +2052,30 @@ def bare_references(source, only, extensions):
             if index < type_zone_end:
                 restore_type_zone_at[end_s] = max(restore_type_zone_at.get(end_s, -1), type_zone_end)
                 type_zone_end = -1
+        if tok == "super" and index + 1 < total and tokens[index + 1][0] == "<":
+            super_type_ends.add(skip_balanced(tokens, index + 1, "<", ">"))
+        if (index > start and is_identifier(tok) and tok not in KOTLIN_HARD_KEYWORDS
+                and tok not in INFIX_NON_OPERATORS and index not in prefix_ann_ends):
+            prev_idx = index - 1
+            prev_tok = tokens[prev_idx][0]
+            if tokens[prev_idx][2] == tokens[index][2]:
+                is_jump_lbl = (
+                    prev_idx >= 2 and tokens[prev_idx - 1][0] == "@"
+                    and _is_tight_at(tokens, prev_idx - 1)
+                    and tokens[prev_idx - 2][0] in ("return", "break", "continue")
+                )
+                if (
+                    prev_tok == "<literal>" or prev_tok[0].isdigit()
+                    or prev_tok in ("true", "false", "null", "this", "super", "]", "}")
+                    or (prev_tok == "!" and prev_idx > 0 and tokens[prev_idx - 1][0] == "!")
+                    or (prev_tok == ")" and _paren_prefix_token(tokens, prev_idx) not in ("if", "while", "for", "when"))
+                    or (
+                        is_identifier(prev_tok) and prev_tok not in KOTLIN_HARD_KEYWORDS
+                        and prev_tok not in INFIX_NON_OPERATORS and prev_idx not in infix_call_indices
+                        and not is_jump_lbl
+                    )
+                ):
+                    infix_call_indices.add(index)
         if tok == "@":
             classify_at(index)
         if index + 1 < total and tokens[index + 1][0] == "@":
@@ -2098,26 +2146,23 @@ def bare_references(source, only, extensions):
             continue  # 命名实参 foo(name = …)；foo(name == …) 是比较，仍算引用
         if before == "@" and _is_tight_at(tokens, index - 1) and earlier in ("return", "break", "continue", "this", "super"):
             continue  # return@name、break@name、this@name
+        if before == "@" and _is_tight_at(tokens, index - 1) and (index - 1) in super_type_ends:
+            continue  # super<Type>@name
         if before == ":" and earlier == ":":
             pos = index - 2
             while pos in prefix_ann_ends:
                 pos = prefix_ann_ends[pos]
-            bound = tokens[pos - 1][0] if pos > 0 else ""
+            bound_idx = pos - 1
+            bound = tokens[bound_idx][0] if bound_idx >= 0 else ""
             if pos >= 3 and tokens[pos - 2][0] == "@" and _is_tight_at(tokens, pos - 2) and tokens[pos - 3][0] in ("return", "break", "continue"):
                 bound = tokens[pos - 3][0]
-            elif pos > 0 and (not delim_stack or delim_stack[-1] == "{") and tokens[pos - 1][2] != tokens[pos][2]:
+            elif bound_idx >= 0 and (not delim_stack or delim_stack[-1] == "{") and tokens[bound_idx][2] != tokens[pos][2]:
                 bound = ""  # 语句级换行后的 :: 为独立未绑定引用（如 return@lbl x\n::debugProbe），不绑定前一行表达式
             elif bound == ")":
-                depth, cursor = 1, pos - 2
-                while cursor >= 0 and depth > 0:
-                    if tokens[cursor][0] == ")":
-                        depth += 1
-                    elif tokens[cursor][0] == "(":
-                        depth -= 1
-                    cursor -= 1
-                if depth == 0 and cursor >= 0 and tokens[cursor][0] in ("if", "while", "for", "when"):
-                    bound = tokens[cursor][0]
-            if (is_identifier(bound) and bound not in UNBOUND_CALLABLE_PRECEDING) or bound in (")", "]", ">"):
+                head = _paren_prefix_token(tokens, bound_idx)
+                if head in ("if", "while", "for", "when"):
+                    bound = head
+            if (is_identifier(bound) and bound not in UNBOUND_CALLABLE_PRECEDING and bound_idx not in infix_call_indices) or bound in (")", "]"):
                 continue  # X::name 绑定的是接收者的成员，不是顶层符号
         found.append((tokens[index][1], max(candidates[simple], key=len)))
     return found
