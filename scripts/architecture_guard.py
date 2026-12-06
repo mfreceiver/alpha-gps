@@ -132,6 +132,21 @@ def report(message):
     print(message, file=sys.stderr)
 
 
+class TokenList(list):
+    """带紧贴 `@` 位置集合的 token 列表；其余行为与普通 list 完全一致。"""
+
+    def __init__(self, iterable, tight_at=()):
+        super().__init__(iterable)
+        self.tight_at = frozenset(tight_at)
+
+
+def _is_tight_at(tokens, at_index):
+    tight_at = getattr(tokens, "tight_at", None)
+    if tight_at is not None:
+        return at_index in tight_at
+    return at_index > 0 and tokens[at_index][2] == tokens[at_index - 1][2]
+
+
 class Tokens:
     """把源码切成 (token, 物理行号, 逻辑行号)：注释丢掉，块注释内的换行不增加逻辑行号，字符串记作 <literal>。"""
 
@@ -140,6 +155,16 @@ class Tokens:
         self.index = 0
         self.line = 1
         self.logic_line = 1
+        self.emitted = 0
+        self.last_token_end = -1
+        self.tight_at = set()
+
+    def _emit(self, token, line, logic, tight=False):
+        idx = self.emitted
+        self.emitted += 1
+        if tight and token == "@":
+            self.tight_at.add(idx)
+        return token, line, logic
 
     def advance(self, end, logical=True):
         newlines = self.source.count("\n", self.index, end)
@@ -162,14 +187,17 @@ class Tokens:
         while edge := edges.search(self.source, self.index):
             self.advance(edge.end())
             if edge[0] == head:  # 转义与结束引号之外的边界只有这一种写法
-                yield "{", self.line, self.logic_line
+                self.last_token_end = -1
+                yield self._emit("{", self.line, self.logic_line)
                 yield from self.code(in_template=True)  # 模板收尾的 } 由 code() 产出来，花括号在 token 流里才是平衡的
             elif edge[0].startswith('"'):
+                self.last_token_end = -1
                 return
             elif edge[0].startswith("$"):
-                yield "{", self.line, self.logic_line
-                yield edge[0][dollars:], self.line, self.logic_line
-                yield "}", self.line, self.logic_line
+                self.last_token_end = -1
+                yield self._emit("{", self.line, self.logic_line)
+                yield self._emit(edge[0][dollars:], self.line, self.logic_line)
+                yield self._emit("}", self.line, self.logic_line)
         raise ValueError(f"第 {self.line} 行的字符串未结束")
 
     def code(self, in_template=False):
@@ -177,6 +205,7 @@ class Tokens:
         while match := TOKEN.search(self.source, self.index):
             self.advance(match.start())
             token, line, logic = match[0], self.line, self.logic_line
+            tight = match.start() == self.last_token_end
             self.advance(match.end())
             if token.startswith("//"):
                 continue
@@ -185,13 +214,16 @@ class Tokens:
                 continue
             if token[0] in '"$':  # 字符串开头可能带着若干 $（多美元字符串）；一个 $ 都没有的普通字符串按 1 个 $ 算
                 quote = '"""' if token.endswith('"""') else '"'
-                yield "<literal>", line, logic
+                yield self._emit("<literal>", line, logic)
                 yield from self.string_code(quote, max(1, len(token) - len(quote)))
-                yield "<literal>", self.line, self.logic_line
+                self.last_token_end = -1
+                yield self._emit("<literal>", self.line, self.logic_line)
                 continue
             if token.startswith("'"):
                 token = "<literal>"
-            yield token, line, logic
+                tight = False
+            self.last_token_end = self.index
+            yield self._emit(token, line, logic, tight=tight)
             if in_template:
                 if token == "{":
                     braces += 1
@@ -376,7 +408,9 @@ def skip_type(tokens, index):
             index = skip_annotation(tokens, index) if tokens[index][0] == "@" else index + 1
         if index < total and tokens[index][0] == "(":
             index = skip_balanced(tokens, index, "(", ")")
+            was_parens = True
         elif index < total and is_type_name(tokens[index][0]):
+            was_parens = False
             while True:
                 index += 1
                 while index + 1 < total and tokens[index][0] == "." and is_type_name(tokens[index + 1][0]):
@@ -391,10 +425,11 @@ def skip_type(tokens, index):
             break
         while index < total and tokens[index][0] == "?":
             index += 1
+            was_parens = False
         if index + 1 < total and tokens[index][0] == "." and tokens[index + 1][0] == "(":
             index += 1
             continue
-        if index < total and tokens[index][0] == "->":
+        if was_parens and index < total and tokens[index][0] == "->":
             index += 1
             continue
         break
@@ -435,7 +470,7 @@ def _skip_trailing_lambda_prefix(tokens, probe):
             probe = skip_annotation(tokens, probe)
         elif (is_identifier(tokens[probe][0]) and tokens[probe][0] not in KOTLIN_HARD_KEYWORDS
               and probe + 1 < total and tokens[probe + 1][0] == "@"
-              and tokens[probe][2] == tokens[probe + 1][2]):
+              and _is_tight_at(tokens, probe + 1)):
             probe += 2
         else:
             break
@@ -526,7 +561,7 @@ def skip_expression_term(tokens, index, allow_trailing_brace=False, same_line_ca
         return _skip_jump_expression(tokens, index, allow_trailing_brace=allow_trailing_brace, same_line_callable=same_line_callable)
     elif (is_identifier(token) and token not in KOTLIN_HARD_KEYWORDS
           and index + 1 < total and tokens[index + 1][0] == "@"
-          and tokens[index][2] == tokens[index + 1][2]):  # 标签：label@{ … }、label@ impl
+          and _is_tight_at(tokens, index + 1)):  # 标签：label@{ … }、label@ impl
         return skip_expression_term(tokens, index + 2, allow_trailing_brace=allow_trailing_brace, same_line_callable=same_line_callable)
     elif token == ":" and index + 2 < total and tokens[index + 1][0] == ":" and is_identifier(tokens[index + 2][0]):
         index += 3
@@ -589,6 +624,7 @@ def skip_expression_term(tokens, index, allow_trailing_brace=False, same_line_ca
             trailing_lambda_newline_ok = False
         elif token in ("?", "!"):
             index += 1
+            trailing_lambda_newline_ok = False
         elif token in ("(", "["):
             index = skip_balanced(tokens, index, token, ")" if token == "(" else "]")
             callable_head = True
@@ -606,7 +642,7 @@ def skip_expression_term(tokens, index, allow_trailing_brace=False, same_line_ca
             or (
                 is_identifier(token) and token not in KOTLIN_HARD_KEYWORDS
                 and index + 1 < total and tokens[index + 1][0] == "@"
-                and tokens[index][2] == tokens[index + 1][2]
+                and _is_tight_at(tokens, index + 1)
             )
         ) and (trailing_lambda_newline_ok or (index > 0 and tokens[index][2] == tokens[index - 1][2])):
             probe = _skip_trailing_lambda_prefix(tokens, index)
@@ -962,7 +998,7 @@ def extract_lambda_param_entries(tokens, brace, arrow):
             last_ident = None
             if paren > 0:
                 paren -= 1
-                if paren < colon_paren or paren == 0:
+                if paren < colon_paren:
                     after_colon = False
                     colon_paren = 0
         elif tok == "<" and after_colon and bracket == 0 and brace_depth == 0:
@@ -1284,7 +1320,8 @@ def under(name, prefix):
 def analyze(source_set, path, text):
     where = f"{source_set}/{path}"
     try:
-        tokens = list(Tokens(text).code())
+        lexer = Tokens(text)
+        tokens = TokenList(lexer.code(), lexer.tight_at)
     except ValueError as error:  # 词法错误要带上文件，否则无从排查
         raise ValueError(f"{where}：{error}") from None
     package = None
@@ -1495,12 +1532,55 @@ def opens_when(tokens, brace):
     return False
 
 
+LAMBDA_HEADER_BAD = KOTLIN_HARD_KEYWORDS - {"val", "var"}
+
+
+def lambda_arrow_index(tokens, brace):
+    """若 `{`（tokens[brace]）开出带显式 `->` 参数区的 lambda，返回该 `->` 下标；否则 None。"""
+    total = len(tokens)
+    index = brace + 1
+    paren = 0
+    last_ident = None
+    while index < total:
+        tok = tokens[index][0]
+        if tok == "->" and paren == 0:
+            return index
+        if tok == "@":
+            index = skip_annotation(tokens, index)
+            continue
+        if tok == ":" and paren <= 1 and last_ident is not None and not (index + 1 < total and tokens[index + 1][0] == ":"):
+            index = skip_type(tokens, index + 1)
+            last_ident = None
+            continue
+        if tok == "(":
+            if paren >= 1 or last_ident is not None:
+                return None
+            paren += 1
+        elif tok == ")":
+            if paren == 0:
+                return None
+            paren -= 1
+            last_ident = None
+        elif tok == ",":
+            last_ident = None
+        elif tok in ("{", "}", ";", "=", "[", "]", ".") or tok in LAMBDA_HEADER_BAD:
+            return None
+        elif is_identifier(tok):
+            if last_ident is not None:
+                return None
+            last_ident = tok
+        else:
+            return None
+        index += 1
+    return None
+
+
 def arrow_kind(tokens, index):
     """tokens[index] 是 ->：返回它的归属——"lambda"（之前是 lambda 的参数表）、"when"（分支条件与分支体之间）、
     "type"（函数类型的参数与返回类型之间）。
 
-    往回到没有闭合的那一层括号为止：是花括号就是代码块，再看是不是 when 的分支块；是圆括号或方括号则是写在
-    括号里的类型。尖括号不参与配对（它们也是比较运算符）。
+    往回到没有闭合的那一层括号为止：是花括号就是代码块，再看是不是 when 的分支块且箭头确实属于该 lambda 头；
+    是圆括号或方括号则是写在括号里的类型。尖括号不参与配对（它们也是比较运算符）。
     """
     depth, cursor = 0, index - 1
     while cursor >= 0:
@@ -1513,7 +1593,9 @@ def arrow_kind(tokens, index):
             depth -= 1
         elif token == "{":
             if depth == 0:
-                return "when" if opens_when(tokens, cursor) else "lambda"
+                if opens_when(tokens, cursor):
+                    return "when"
+                return "lambda" if lambda_arrow_index(tokens, cursor) == index else "type"
             depth -= 1
         cursor -= 1
     return "type"
@@ -1974,7 +2056,7 @@ def bare_references(source, only, extensions):
         if index in decl_name_indices or (after == ":" and later != ":") or declared_in_for(tokens, index):
             continue
         member = before == "." and earlier != "."  # 成员访问；1..debugFlag 的区间运算符是两个点，不算
-        if member or after == "@":
+        if member or (after == "@" and _is_tight_at(tokens, index + 1)):
             continue
         if before in ("(", ",") and after == "=" and later != "=":
             continue  # 命名实参 foo(name = …)；foo(name == …) 是比较，仍算引用
