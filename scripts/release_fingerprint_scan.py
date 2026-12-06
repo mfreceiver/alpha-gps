@@ -479,7 +479,18 @@ def _match_line_end(buf, pos):
 
 
 def _normalize_label(raw):
-    return re.sub(rb"[ \t\r\n]+", b" ", raw.strip()).lower()
+    return re.sub(r"[ \t\r\n]+", " ", raw.decode("utf-8", "surrogateescape").strip()).casefold()
+
+
+def _utf8_char_step(buf, i):
+    b = buf[i]
+    if b < 0x80 or b < 0xC2:
+        return 1
+    n = len(buf)
+    width = 2 if b < 0xE0 else (3 if b < 0xF0 else (4 if b < 0xF5 else 1))
+    if i + width <= n and all(0x80 <= buf[j] <= 0xBF for j in range(i + 1, i + width)):
+        return width
+    return 1
 
 
 def _parse_link_label(buf, pos):
@@ -487,14 +498,19 @@ def _parse_link_label(buf, pos):
     if pos >= n or buf[pos] != 91:
         return None
     i = pos + 1
-    limit = min(n, pos + 1001)
+    chars = 0
     has_non_ws = False
-    while i < limit:
+    while i < n and chars <= 999:
         b = buf[i]
         if b == 92 and i + 1 < n:
+            chars += 1
             if buf[i + 1] not in (10, 13):
                 has_non_ws = True
-            i += 2
+            step = _utf8_char_step(buf, i + 1)
+            chars += 1
+            if chars > 999:
+                return None
+            i += 1 + step
             continue
         if b == 91:
             return None
@@ -502,9 +518,13 @@ def _parse_link_label(buf, pos):
             if not has_non_ws:
                 return None
             return i + 1, _normalize_label(buf[pos + 1 : i])
+        step = _utf8_char_step(buf, i)
+        chars += 1
+        if chars > 999:
+            return None
         if b not in (32, 9, 10, 13):
             has_non_ws = True
-        i += 1
+        i += step
     return None
 
 
@@ -639,7 +659,7 @@ def markdown_code_spans(data):
     def close_leaf():
         nonlocal leaf
         if leaf is not None and leaf["kind"] == "para" and leaf["chunks"]:
-            inline_blocks.append(leaf["chunks"])
+            inline_blocks.append((True, leaf["chunks"]))
         leaf = None
 
     def close_to(depth):
@@ -794,7 +814,7 @@ def markdown_code_spans(data):
             cur.consume_columns(t_indent)
             hm = re.match(rb"^#{1,6}(?:[ \t]+|[ \t]*$)", cur.raw[cur.idx:])
             if hm:
-                inline_blocks.append([(cur.content_start() + hm.end(), line_end)])
+                inline_blocks.append((False, [(cur.content_start() + hm.end(), line_end)]))
             pos = line_end
             continue
 
@@ -830,7 +850,7 @@ def markdown_code_spans(data):
 
     defined_labels = set()
     paragraphs = []
-    for chunks in inline_blocks:
+    for allow_ref_defs, chunks in inline_blocks:
         if len(chunks) == 1:
             s0, e0 = chunks[0]
             buf = data[s0:e0]
@@ -840,9 +860,10 @@ def markdown_code_spans(data):
             offsets = [i for s, e in chunks for i in range(s, e)]
             s0 = 0
         trim = 0
-        while (ref_def := _match_link_ref_def(buf, trim)) is not None:
-            trim, norm = ref_def
-            defined_labels.add(norm)
+        if allow_ref_defs:
+            while (ref_def := _match_link_ref_def(buf, trim)) is not None:
+                trim, norm = ref_def
+                defined_labels.add(norm)
         if trim:
             buf = buf[trim:]
             if offsets is None:
@@ -870,35 +891,45 @@ def markdown_code_spans(data):
                     index = hm.end()
                     continue
             if byte == 33 and index + 1 < end and buf[index + 1] == 91:  # '!['
-                brackets.append({"is_image": True, "active": True})
+                brackets.append({"is_image": True, "active": True, "pos": index + 1})
                 index += 2
                 continue
             if byte == 91:  # '['
-                brackets.append({"is_image": False, "active": True})
+                brackets.append({"is_image": False, "active": True, "pos": index})
                 index += 1
                 continue
             if byte == 93:  # ']'
                 if brackets:
                     opener = brackets.pop()
                     if opener["active"]:
+                        matched_end = None
                         if index + 1 < end and buf[index + 1] == 40:  # '(...)' 行内链接/图片
-                            tail_end = _parse_inline_link_tail(buf, index + 1)
-                            if tail_end is not None:
-                                if not opener["is_image"]:
-                                    for frame in brackets:
-                                        if not frame["is_image"]:
-                                            frame["active"] = False
-                                index = tail_end
-                                continue
-                        elif index + 1 < end and buf[index + 1] == 91:  # '[...]' 完整引用链接标签
-                            ref_lbl = _parse_link_label(buf, index + 1)
-                            if ref_lbl is not None and ref_lbl[1] in defined_labels:
-                                if not opener["is_image"]:
-                                    for frame in brackets:
-                                        if not frame["is_image"]:
-                                            frame["active"] = False
-                                index = ref_lbl[0]
-                                continue
+                            matched_end = _parse_inline_link_tail(buf, index + 1)
+                        elif index + 1 < end and buf[index + 1] == 91:  # '[...]' 完整或折叠引用链接
+                            if index + 2 < end and buf[index + 2] == 93:  # '[]' 折叠引用
+                                self_lbl = _parse_link_label(buf, opener["pos"])
+                                if self_lbl is not None and self_lbl[0] == index + 1 and self_lbl[1] in defined_labels:
+                                    matched_end = index + 3
+                            else:
+                                ref_lbl = _parse_link_label(buf, index + 1)
+                                if ref_lbl is not None:
+                                    if ref_lbl[1] in defined_labels:
+                                        matched_end = ref_lbl[0]
+                                else:
+                                    self_lbl = _parse_link_label(buf, opener["pos"])
+                                    if self_lbl is not None and self_lbl[0] == index + 1 and self_lbl[1] in defined_labels:
+                                        matched_end = index + 1
+                        else:  # 简写引用链接
+                            self_lbl = _parse_link_label(buf, opener["pos"])
+                            if self_lbl is not None and self_lbl[0] == index + 1 and self_lbl[1] in defined_labels:
+                                matched_end = index + 1
+                        if matched_end is not None:
+                            if not opener["is_image"]:
+                                for frame in brackets:
+                                    if not frame["is_image"]:
+                                        frame["active"] = False
+                            index = matched_end
+                            continue
                 index += 1
                 continue
             if byte == 96:  # '`'

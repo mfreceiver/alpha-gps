@@ -185,6 +185,17 @@ w_html_unclosed_comment_inline() { with_tool; put "$R/README.md" "正文 <!-- �
 w_html_short_comment() { with_tool; put "$R/README.md" "正文 <!--> 见 \`$REF\`" $'\n'; }
 w_html_short3_comment() { with_tool; put "$R/README.md" "正文 <!---> 见 \`$REF\`" $'\n'; }
 w_html_type7_blank() { with_tool; put "$R/README.md" '<custom-tag>' $'\n\n' "$(mdref "$REF")" $'\n'; }
+w_html_type7_before_blank() { with_tool; put "$R/README.md" '<custom-tag>' $'\n' "$(mdref "$REF")" $'\n\n' 'end' $'\n'; }
+w_cjk_999_def() { with_tool; local lbl; lbl=$(python3 -c 'print("汉" * 999)'); put "$R/README.md" "[${lbl}]: \`$REF\`" $'\n'; }
+w_cjk_1000_notdef() { with_tool; local lbl; lbl=$(python3 -c 'print("汉" * 1000)'); put "$R/README.md" "[${lbl}]: \`$REF\`" $'\n'; }
+w_greek_casefold_fullref() { with_tool; put "$R/README.md" '[ς]: https://example.com' $'\n\n' "[outer [x][Σ]](\`$REF\`)" $'\n'; }
+w_atx_no_refdef() { with_tool; put "$R/README.md" "# [demo]: \`$REF\`" $'\n'; }
+w_atx_no_register_outer() { with_tool; put "$R/README.md" '# [atx]: https://example.com' $'\n\n' "[outer [x][atx]](\`$REF\`)" $'\n'; }
+w_setext_after_def() { with_tool; put "$R/README.md" '[s]: https://example.com' $'\n' 'Heading' $'\n' '===' $'\n' "$(mdref "$REF")" $'\n'; }
+w_nested_shortcut_link() { with_tool; put "$R/README.md" '[inner]: https://example.com' $'\n\n' "[outer [inner]](\`$REF\`)" $'\n'; }
+w_nested_collapsed_link() { with_tool; put "$R/README.md" '[inner]: https://example.com' $'\n\n' "[outer [inner][]](\`$REF\`)" $'\n'; }
+w_nested_img_active() { with_tool; put "$R/README.md" '[img]: https://example.com' $'\n\n' "[outer ![img]](\`$REF\`)" $'\n'; }
+w_fullref_undef_span() { with_tool; put "$R/README.md" '[def]: https://example.com' $'\n\n' "[x][\`$REF\`]" $'\n'; }
 w_link_ref_def() { with_tool; put "$R/README.md" "[demo]: \`$REF\`" $'\n'; }
 w_link_ref_def_bq_title() { with_tool; put "$R/README.md" '> [demo]:' $'\n' '> https://example.com' $'\n' '> "'"\`$REF\`"'"' $'\n'; }
 w_inline_link_dest() { with_tool; put "$R/README.md" "[text](\`$REF\`)" $'\n'; }
@@ -313,6 +324,13 @@ positive htmlshortcomment "段落中短注释 <!--> 后的内联源码引用放�
 positive htmlshort3comment "段落中短注释 <!---> 后的内联源码引用放行" w_html_short3_comment
 positive htmltype7blank "type 7 HTML 块遇空行闭合后正文源码引用放行" w_html_type7_blank
 positive htmldecllowerclosed "块级小写声明当行闭合后正文源码引用放行" w_html_decl_lower_closed
+positive cjk1000notdef "超过 999 个汉字的链接标签不是定义，其目的地反引号引用放行" w_cjk_1000_notdef
+positive greekfullref "Unicode 大小写折叠（Σ vs σ）匹配完整引用使外层失活，引用放行" w_greek_casefold_fullref
+positive atxnorefdef "ATX 标题中形如 [demo]: 的内容不作引用定义，保留内联代码引用放行" w_atx_no_refdef
+positive setextafterdef "Setext 标题前合法链接引用定义后有效引用放行" w_setext_after_def
+positive nestedshortcut "已定义内层简写引用 [inner] 使外层方括号失活，尾随引用放行" w_nested_shortcut_link
+positive nestedcollapsed "已定义内层折叠引用 [inner][] 使外层方括号失活，尾随引用放行" w_nested_collapsed_link
+positive fullrefundef "未定义完整引用标签内的反引号保留内联代码跨度并放行" w_fullref_undef_span
 
 echo "== 场景 3: Markdown 源码引用反例（每例只改一个条件）=="
 negative n-bare "同一引用在另一行不在反引号内出现，仍拦截" host:port blob w_bare
@@ -351,6 +369,10 @@ negative n-bqlazybadfence "引用块惰性续行含反引号 info 的无效围�
 negative n-htmlpreblank "type 1 <pre> 块跨空行仍覆盖后续引用，拦截" host:port blob w_html_pre_blank
 negative n-htmldecllowblk "块级小写声明 <!doctype> 块内的引用，拦截" host:port blob w_html_decl_lower_blk
 negative n-htmldecllowinl "行内小写声明 <!doctype ...> 内的引用，拦截" host:port blob w_html_decl_lower_inline
+negative n-htmltype7before "type 7 HTML 块遇空行闭合前的引用被拦截" host:port blob w_html_type7_before_blank
+negative n-cjk999def "恰好 999 个汉字的链接引用定义目的地里的引用被拦截" host:port blob w_cjk_999_def
+negative n-atxnoregister "ATX 标题不登记引用标签，后续外层链接保持活性并跳过目的地引用，拦截" host:port blob w_atx_no_register_outer
+negative n-nestedimgactive "内层图片引用不使外层链接失活，外层目的地引用被跳过并拦截" host:port blob w_nested_img_active
 negative n-blanksplit "跨空行的未闭合反引号不构成代码跨度，拦截" host:port blob w_blank_split
 negative n-line2url "第二行反引号内的带协议路径同样拦截（防偏移误加）" host:port blob w_line2_url
 negative n-line2hosturl "第二行反引号内的真实 URL 拦截且不截掉前缀" host:port blob w_line2_host_url "$HP"
@@ -771,7 +793,7 @@ scan "$SCAN" "$(rev "$R")"; check "强扫描器：链接引用定义目的地里
 scan "$WEAK" "$(rev "$R")"; check "变异（禁用链接引用定义识别）：被链接引用定义回归识破" ok_pass
 
 build m-nolinktail w_inline_link_dest
-weak nolinktail 'tail_end = _parse_inline_link_tail(buf, index + 1)' 'tail_end = None'
+weak nolinktail 'matched_end = _parse_inline_link_tail(buf, index + 1)' 'matched_end = None'
 scan "$SCAN" "$(rev "$R")"; check "强扫描器：行内链接目的地里的引用被拦截" hit host:port blob
 scan "$WEAK" "$(rev "$R")"; check "变异（禁用行内链接尾解析）：被行内链接目的地回归识破" ok_pass
 
@@ -786,6 +808,58 @@ weak nohtml 'def _html_stop_condition(tail, in_paragraph):' 'def _html_stop_cond
     return None'
 scan "$SCAN" "$(rev "$R")"; check "强扫描器：<div> HTML 块里的引用被拦截" hit host:port blob
 scan "$WEAK" "$(rev "$R")"; check "变异（去掉原始 HTML 块处理）：被 <div> HTML 块回归识破" ok_pass
+
+build m-notype7 w_html_type7_before_blank
+weak notype7 'if not in_paragraph and HTML_TYPE7_RE.match(tail):' 'if False and not in_paragraph and HTML_TYPE7_RE.match(tail):'
+scan "$SCAN" "$(rev "$R")"; check "强扫描器：type 7 HTML 块闭合前的引用被拦截" hit host:port blob
+scan "$WEAK" "$(rev "$R")"; check "变异（禁用 type 7 HTML 块识别）：被 type 7 空行前回归识破" ok_pass
+
+build m-nocjk999 w_cjk_999_def
+weak nocjk999 'step = _utf8_char_step(buf, i)' 'step = 1'
+scan "$SCAN" "$(rev "$R")"; check "强扫描器：999 个汉字的链接引用定义被识别并拦截" hit host:port blob
+scan "$WEAK" "$(rev "$R")"; check "变异（按字节计长 999 限长）：被 999 汉字链接标签回归识破" ok_pass
+
+build m-noatxfilter w_atx_no_refdef
+weak noatxfilter 'inline_blocks.append((False, [(cur.content_start() + hm.end(), line_end)]))' 'inline_blocks.append((True, [(cur.content_start() + hm.end(), line_end)]))'
+scan "$SCAN" "$(rev "$R")"; check "强扫描器：ATX 标题内的 [demo]: 不当作引用定义" ok_pass
+scan "$WEAK" "$(rev "$R")"; check "变异（允许 ATX 标题做引用定义预处理）：被 ATX 标题反例识破" hit host:port blob
+
+build m-noactive w_nested_shortcut_link
+weak noactive 'if opener["active"]:' 'if True:'
+scan "$SCAN" "$(rev "$R")"; check "强扫描器：内层简写引用使外层链接失活" ok_pass
+scan "$WEAK" "$(rev "$R")"; check "变异（忽略 opener[active] 失活标记）：被嵌套简写引用回归识破" hit host:port blob
+
+python3 - <<'PY' "$SCAN" "$REF" && rc_span=0 || rc_span=1
+import importlib.util, pathlib, sys
+spec = importlib.util.spec_from_file_location("scan", pathlib.Path(sys.argv[1]))
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+ref = sys.argv[2].encode()
+# 1. Unicode 大小写折叠完整引用：ς vs Σ，标签内不产代码跨度（即使含反引号）
+doc_greek = b"[\xcf\x82 `" + ref + b"`]: https://example.com\n\n[x][\xce\xa3 `" + ref + b"`]\n"
+assert mod.markdown_code_spans(doc_greek) == {}, "Unicode casefold (Σ vs ς) 应抑制完整引用标签跨度"
+# 2. 目标引用文本本身为 `R` 时，完整引用定义+单次引用标签不产任何代码跨度；对比未定义时产出精确字节跨度
+doc_def = b"[`" + ref + b"`]: https://example.com\n\n[text][`" + ref + b"`]\n"
+assert mod.markdown_code_spans(doc_def) == {}, "已定义完整引用标签 [`R`] 不应产出代码跨度"
+doc_undef = b"[other]: https://example.com\n\n[text][`" + ref + b"`]\n"
+spans_undef = mod.markdown_code_spans(doc_undef)
+expected_start = doc_undef.index(ref)
+expected_end = expected_start + len(ref)
+assert spans_undef == {expected_end: expected_start}, spans_undef
+PY
+check "逐位置跨度断言：Unicode 大小写折叠完整引用与已定义完整引用标签无代码跨度，未定义标签产出精确字节偏移" test "$rc_span" -eq 0
+
+weak nofullref 'if ref_lbl[1] in defined_labels:' 'if False:'
+python3 - <<'PY' "$WEAK" "$REF" && rc_mut_fullref=0 || rc_mut_fullref=1
+import importlib.util, pathlib, sys
+spec = importlib.util.spec_from_file_location("scan", pathlib.Path(sys.argv[1]))
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+ref = sys.argv[2].encode()
+doc_def = b"[`" + ref + b"`]: https://example.com\n\n[text][`" + ref + b"`]\n"
+sys.exit(0 if mod.markdown_code_spans(doc_def) != {} else 1)
+PY
+check "变异（禁用完整引用标签识别）：单次出现跨度断言立刻捕获多出代码跨度" test "$rc_mut_fullref" -eq 0
 
 build m-nosetext w_bq_setext
 weak nosetext 'if in_para and SETEXT_RE.match(tail):' 'if False and in_para and SETEXT_RE.match(tail):'
