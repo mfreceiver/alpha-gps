@@ -14,7 +14,7 @@ R1 | app/src/main | java/com/saschl/cameragps/service/coordinator/DeviceConnecti
 R1 | app/src/main | java/com/saschl/cameragps/service/coordinator/DeviceConnectionRequests.kt | com.saschl.cameragps.ui.pairing.PairingBondState | 1
 R1 | app/src/main | java/com/saschl/cameragps/service/coordinator/ServiceConnectionRequests.kt | com.sasch.cameragps.sharednew.ui.device.DeviceConnectionOutcome | 1
 # R2 公共库的 remote/wifi 包 → 公共库的 bluetooth、公共库的 ui 包、界面框架 androidx.compose、应用
-# 下面 androidx.compose.* 各行是冻结的图片 API 例外：目标写到具体类，不开放整个界面框架。
+# 下面 androidx.compose.* 各行是冻结的图片 API 例外：按具体 API 逐项登记，不开放整个界面框架。
 # 共 16 处 / 9 个文件（commonMain 8 个文件 14 处，androidMain 的 AndroidCameraThumbnailDecoder.kt 2 处）；新增任何 Compose 引用都是基线外。
 R2 | sharednew/src/commonMain | kotlin/com/sasch/cameragps/sharednew/remote/wifi/SonyArwPreview.kt | androidx.compose.ui.geometry.Offset | 1
 R2 | sharednew/src/commonMain | kotlin/com/sasch/cameragps/sharednew/remote/wifi/SonyArwPreview.kt | androidx.compose.ui.graphics.Canvas | 1
