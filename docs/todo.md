@@ -46,6 +46,11 @@
 - 验收：新增一条设备测试，用计数或日志证明取消发生在解码开始之后、结束之前；转换结果为取消、目标文件不存在、待提交行被移除；把原生取消回调改成永不取消时该用例变红。
 - 依据：`docs/audit-2026-12-plan.md` F-T04（取消传播与临时文件清理两个观察点）；`AndroidHeifConverter.kt`、`heif/src/main/cpp/heif_decoder.cpp`、`heif_jni.cpp`、`HeifDecoderTest.java`；第 2 批第一对的独立复审。
 
+### 100. 核对并隔离蓝牙连接优先级与剩余 `@RequiresPermission` 入口的撤权竞态
+- 做什么：检查 `AndroidBleTransport.relaxConnection`、握手完成事件与连接回调请求高优先级路径在 `BLUETOOTH_CONNECT` 被收回时未受保护调用 `requestConnectionPriority` 导致的 `SecurityException` 竞态，并核对 `LocationSenderService.getDeviceName`、`DevicePresenceObservation.kt`、`AndroidDeviceDetailScreen.kt` 三处 `@RequiresPermission` 的实际撤权容错。
+- 验收：握手临界点或连接回调抛出 `SecurityException` 后事件处理协程仍在，不崩溃，且后续清理与重连可完成；对应回归测试在未捕获异常时变红、恢复后变绿。
+- 依据：`AndroidBleTransport.kt`（`relaxConnection`）、`LocationSenderService.kt`（第 170–172、308–312、422–440、450–484 行）、`DevicePresenceObservation.kt`（第 16 行）、`AndroidDeviceDetailScreen.kt`（第 69 行）、`docs/lint-2026-12.md` §4.4；B3-A 独立复审第 6 项。
+
 ### 85. arm64 真机确认全页侧边切换、单次背景宿主与照片飞行
 - 做什么：架构方案各阶段只在模拟器（软件渲染）上验证了链路，三类只能在真机确认：① 统一后的全页侧边切换（清单 ↔ 设备页、设备页 ↔ 照片传输 / 遥控、设置总览 ↔ 子页、帮助 ↔ 关于）的帧耗时、下层裁剪与观感；② 单次背景宿主之后，各脚手架页（设置、帮助、关于、日志、设备页）的卡片与顶栏岛的 Haze 取样是否正确（窗口根是唯一取样源），转场中的非模态提示是否画在之上；③ 照片网格 ↔ 预览飞行的手感（前进 280 ms、返回 200 ms）与缩略图 → 清晰预览的叠图。
 - 验收：每项一段录屏加一句结论；`AlphaScene` 日志里没有预期之外的 `phase=fallback` / `phase=cancel`；发现的问题按项写入本文件；确认后删去 `docs/design/motion/README.md` §9 的对应条目。
