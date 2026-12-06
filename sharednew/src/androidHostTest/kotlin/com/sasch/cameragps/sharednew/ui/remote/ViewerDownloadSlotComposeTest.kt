@@ -7,6 +7,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -147,10 +148,11 @@ class ViewerDownloadSlotComposeTest {
         shownFontScale = fontScale
         compose.setContent {
             val density = LocalDensity.current
+            val stripFocus = remember { FocusRequester() }
             CompositionLocalProvider(LocalDensity provides Density(density.density, shownFontScale)) {
                 CameraGpsTheme(darkTheme = true) {
                     GlassBackground {
-                        ViewerBody(windowClass, parts(current, image), ViewerDrawerState(initiallyOpen = false), FocusRequester(), photo, slot, slot)
+                        ViewerBody(windowClass, parts(current, image), ViewerDrawerState(initiallyOpen = false), stripFocus, photo, slot, slot)
                     }
                 }
             }

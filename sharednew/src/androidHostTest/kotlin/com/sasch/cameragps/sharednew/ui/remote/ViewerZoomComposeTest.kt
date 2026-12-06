@@ -6,6 +6,7 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -76,10 +77,11 @@ class ViewerZoomComposeTest {
         val bitmap = ImageBitmap(400, 400)
         compose.setContent {
             val pager = rememberPagerState { 1 }
+            val stripFocus = remember { FocusRequester() }
             CameraGpsTheme(darkTheme = true) {
                 GlassBackground {
                     ViewerBody(
-                        WindowClass.Portrait, parts, drawer, FocusRequester(),
+                        WindowClass.Portrait, parts, drawer, stripFocus,
                         photo = { modifier ->
                             ViewerPager(pager, listOf(capture), WifiRemoteState(), { bitmap }, { false }, true, zoom, modifier.testTag("photo"))
                         },
@@ -114,10 +116,11 @@ class ViewerZoomComposeTest {
         compose.setContent {
             pager = rememberPagerState { captures.size }
             val zoom = ViewerZoomState()
+            val stripFocus = remember { FocusRequester() }
             CameraGpsTheme {
                 GlassBackground {
                     ViewerBody(
-                        WindowClass.Portrait, parts, drawer, FocusRequester(),
+                        WindowClass.Portrait, parts, drawer, stripFocus,
                         photo = { modifier ->
                             ViewerPager(pager, captures, WifiRemoteState(), { bitmap }, { false }, true, zoom, modifier.testTag("photo"))
                         },

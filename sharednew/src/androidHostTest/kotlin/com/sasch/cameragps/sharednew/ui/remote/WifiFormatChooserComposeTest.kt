@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -72,9 +73,10 @@ class WifiFormatChooserComposeTest {
         val photo: @Composable (Modifier) -> Unit = { modifier -> Box(modifier.fillMaxSize()) }
         val slot: @Composable (Modifier) -> Unit = { modifier -> Box(modifier) }
         compose.setContent {
+            val stripFocus = remember { FocusRequester() }
             CameraGpsTheme(darkTheme = true) {
                 GlassBackground {
-                    ViewerBody(WindowClass.Portrait, parts, ViewerDrawerState(initiallyOpen = false), FocusRequester(), photo, slot, slot)
+                    ViewerBody(WindowClass.Portrait, parts, ViewerDrawerState(initiallyOpen = false), stripFocus, photo, slot, slot)
                 }
             }
         }

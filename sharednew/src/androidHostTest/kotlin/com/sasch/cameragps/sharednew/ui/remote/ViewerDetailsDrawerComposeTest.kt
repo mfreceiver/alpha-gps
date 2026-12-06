@@ -9,6 +9,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
@@ -367,10 +368,11 @@ class ViewerDetailsDrawerComposeTest : WifiLoggingTest() {
             onBack = {}, onToggleSelected = {}, onDownload = {}, onCancel = {}, onOpenDetails = null,
         )
         compose.setContent {
+            val stripFocus = remember { FocusRequester() }
             CameraGpsTheme {
                 GlassBackground {
                     ViewerBody(
-                        WindowClass.Portrait, parts, drawer, FocusRequester(),
+                        WindowClass.Portrait, parts, drawer, stripFocus,
                         photo = { Box(it.fillMaxSize()) }, strip = {}, film = {},
                     )
                 }
@@ -566,9 +568,10 @@ class ViewerDetailsDrawerComposeTest : WifiLoggingTest() {
         compose.mainClock.autoAdvance = false
         compose.setContent {
             val shown = capture
+            val stripFocus = remember { FocusRequester() }
             AnimatedViewer {
                 ViewerBody(
-                    WindowClass.Portrait, if (shown != null) detailsParts(drawer, shown) else emptyParts, drawer, FocusRequester(),
+                    WindowClass.Portrait, if (shown != null) detailsParts(drawer, shown) else emptyParts, drawer, stripFocus,
                     photo = { Box(it.fillMaxSize().testTag(BEHIND_THE_SHEET)) }, strip = {}, film = {},
                 )
             }
@@ -634,11 +637,12 @@ class ViewerDetailsDrawerComposeTest : WifiLoggingTest() {
         )
         val drawer = ViewerDrawerState(initiallyOpen = true)
         compose.setContent {
+            val stripFocus = remember { FocusRequester() }
             CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 2f)) {
                 CameraGpsTheme(darkTheme = true) {
                     GlassBackground {
                         ViewerBody(
-                            WindowClass.Portrait, detailsParts(drawer, capture, MutableStateFlow(ready)), drawer, FocusRequester(),
+                            WindowClass.Portrait, detailsParts(drawer, capture, MutableStateFlow(ready)), drawer, stripFocus,
                             photo = { Box(it.fillMaxSize()) }, strip = {}, film = {},
                         )
                     }
