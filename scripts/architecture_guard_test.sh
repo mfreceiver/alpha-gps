@@ -3258,7 +3258,7 @@ check "变异 96 被发现：第 22/23 行泛型注解叠层与第 25 行 holder
 
 check "变异 97 改动了守卫（把所有 > 视为 :: 接收者）" \
   mutate "$TMP/mut97" \
-  's/or bound in (")", "\]"):/or bound in (")", "\]", ">"):/'
+  's/or bound in (")", "\]") or pos in type_arg_callable_ends:/or bound in (")", "\]", ">"):/'
 BIN="$TMP/mut97/architecture_guard.sh" guard "$RGEN" --strict
 BIN=
 grep -vE ":25 |:26 " "$TMP/gen_expected" > "$TMP/mut97_expected"
@@ -3273,6 +3273,127 @@ BIN=
 grep -vE ":29 |:30 |:31 |:32 |:33 |:34 |:35 " "$TMP/gen_expected" > "$TMP/mut98_expected"
 check "变异 98 被发现：第 29–35 行中缀实参 @DebugMark 与 ::debugProbe 全部漏报" \
   bash -c '[ "$1" -eq 1 ] && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut98_expected" "$TMP/out"
+
+RB17=$(new_repo b3b17-edges)
+register "$RB17"
+kt "$RB17" "$DBG" "$DBGP" \
+  'fun debugProbe(): Int = 1' \
+  '@Target(AnnotationTarget.EXPRESSION)' \
+  '@Retention(AnnotationRetention.SOURCE)' \
+  'annotation class DebugMark'
+B17USE="app/src/main/java/com/saschl/cameragps/debug/UseB317.kt"
+kt "$RB17" "$B17USE" "$DBGP" \
+  '@Target(AnnotationTarget.EXPRESSION, AnnotationTarget.TYPE)' \
+  '@Retention(AnnotationRetention.SOURCE)' \
+  'annotation class Ann' \
+  'class GenericHolder<T> { fun debugProbe(): Int = 2 }' \
+  'class PropBox { var p = 1; private set; val q = 1; get() = field }' \
+  'operator fun (() -> Int).unaryPlus(): () -> Int = this' \
+  'operator fun (() -> Int).unaryMinus(): () -> Int = this' \
+  'operator fun Int.plus(fn: () -> Int): Int = fn()' \
+  'operator fun Int.minus(fn: () -> Int): Int = fn()' \
+  'infix fun Int.take(arg: Int): Int = arg' \
+  'infix fun Int.takeFn(fn: () -> Int): Int = fn()' \
+  'infix fun Int.get(arg: Int): Int = arg' \
+  'infix fun Int.get(fn: () -> Int): Int = fn()' \
+  'infix fun Int.by(arg: Int): Int = arg' \
+  'infix fun Int.private(arg: Int): Int = arg' \
+  'infix fun Int.private(fn: () -> Int): Int = fn()' \
+  'class WrapBox { operator fun get(x: Int): Int = x }' \
+  'fun testGenericReceivers(h: GenericHolder<Int>): Int {' \
+  '  val f1: (GenericHolder<Int>) -> Int = GenericHolder<Int>::debugProbe' \
+  '  val f2: (GenericHolder<List<Int>>) -> Int = GenericHolder<List<Int>>::debugProbe' \
+  '  val f3: (GenericHolder<Int>) -> Int = @Ann GenericHolder<Int>::debugProbe' \
+  '  return f1(h) + f2(GenericHolder()) + f3(h)' \
+  '}' \
+  'fun testParenNewline(h: GenericHolder<Int>): Int {' \
+  '  val a = (1' \
+  '    takeFn ::debugProbe)' \
+  '  val b = (1 take 2' \
+  '    takeFn ::debugProbe)' \
+  '  val c = (1 take 2' \
+  '    take@DebugMark@Ann 3)' \
+  '  val d = (1' \
+  '    takeFn h::debugProbe)' \
+  '  val e = WrapBox()[1' \
+  '    take@DebugMark@Ann 0]' \
+  '  return a + b + c + d + e' \
+  '}' \
+  'fun testSoftKeywords(h: GenericHolder<Int>): Int {' \
+  '  val a = 1 get ::debugProbe' \
+  '  val b = 1 get@DebugMark@Ann 2' \
+  '  val c = 1 by@DebugMark@Ann 2' \
+  '  val d = 1 private@DebugMark@Ann 2' \
+  '  val e = 1 private h::debugProbe' \
+  '  return a + b + c + d + e' \
+  '}' \
+  'fun testPostfixIncDec(h: GenericHolder<Int>): Int {' \
+  '  var i = 0' \
+  '  val a = i++ takeFn ::debugProbe' \
+  '  val b = i-- takeFn ::debugProbe' \
+  '  val c = i++ take@DebugMark@Ann 2' \
+  '  val d = i ++ takeFn ::debugProbe' \
+  '  val e = 1 + +h::debugProbe' \
+  '  val f = 1 - -h::debugProbe' \
+  '  return a + b + c + d + e + f + PropBox().p + PropBox().q' \
+  '}'
+guard "$RB17" --strict
+WORK_RC=$RC
+commit "$RB17" "fixture b3b17-edges"
+REF_RC=0
+ARCHITECTURE_GUARD_ROOT="$RB17" "$GUARD" --git-ref HEAD --strict >"$TMP/b17ref_out" 2>"$TMP/b17ref_err" || REF_RC=$?
+cat > "$TMP/b17_expected" <<EOF
+R7 $B17USE:27 → $DBGP.debugProbe
+R7 $B17USE:29 → $DBGP.debugProbe
+R7 $B17USE:31 → $DBGP.DebugMark
+R7 $B17USE:35 → $DBGP.DebugMark
+R7 $B17USE:39 → $DBGP.debugProbe
+R7 $B17USE:40 → $DBGP.DebugMark
+R7 $B17USE:41 → $DBGP.DebugMark
+R7 $B17USE:42 → $DBGP.DebugMark
+R7 $B17USE:48 → $DBGP.debugProbe
+R7 $B17USE:49 → $DBGP.debugProbe
+R7 $B17USE:50 → $DBGP.DebugMark
+R7 $B17USE:51 → $DBGP.debugProbe
+EOF
+check "B3-B17 同包无星号夹具准确报 12 条且泛型接收者/成员引用/分开二元一元零误报（双入口均退出 1）" \
+  bash -c '[ "$1" -eq 1 ] && [ "$2" -eq 1 ] && diff -u "$3" <(grep "^R7 " "$4") && diff -u "$3" <(grep "^R7 " "$5")' _ "$WORK_RC" "$REF_RC" "$TMP/b17_expected" "$TMP/out" "$TMP/b17ref_out"
+
+check "变异 99 改动了守卫（去掉 :: 接收者对 type_arg_callable_ends 的放行）" \
+  mutate "$TMP/mut99" \
+  's/ or pos in type_arg_callable_ends//'
+BIN="$TMP/mut99/architecture_guard.sh" guard "$RB17" --strict
+BIN=
+{ echo "R7 $B17USE:20 → $DBGP.debugProbe"; echo "R7 $B17USE:21 → $DBGP.debugProbe"; echo "R7 $B17USE:22 → $DBGP.debugProbe"; cat "$TMP/b17_expected"; } > "$TMP/mut99_expected"
+check "变异 99 被发现：第 20/21/22 行 GenericHolder<...>::debugProbe 误报 R7" \
+  bash -c '[ "$1" -eq 1 ] && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut99_expected" "$TMP/out"
+
+check "变异 100 改动了守卫（中缀左操作数仅限同逻辑行，不允许圆/方括号内换行）" \
+  mutate "$TMP/mut100" \
+  's/if not clause_not_infix and (in_paren_or_bracket or tokens\[prev_idx\]\[2\] == tokens\[index\]\[2\]):/if not clause_not_infix and tokens[prev_idx][2] == tokens[index][2]:/'
+BIN="$TMP/mut100/architecture_guard.sh" guard "$RB17" --strict
+BIN=
+{ grep -vE ":27 |:29 |:31 |:35 " "$TMP/b17_expected"; echo "R7 $B17USE:33 → $DBGP.debugProbe"; } | sort -t: -k2,2n > "$TMP/mut100_expected"
+check "变异 100 被发现：括号与方括号内换行中缀第 27/29/31/35 行漏报且第 33 行误报" \
+  bash -c '[ "$1" -eq 1 ] && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut100_expected" "$TMP/out"
+
+check "变异 101 改动了守卫（退回用 INFIX_NON_OPERATORS 排除所有软关键字中缀）" \
+  mutate "$TMP/mut101" \
+  's/and index not in prefix_ann_ends):/and tok not in INFIX_NON_OPERATORS and index not in prefix_ann_ends):/'
+BIN="$TMP/mut101/architecture_guard.sh" guard "$RB17" --strict
+BIN=
+grep -vE ":39 |:40 |:41 |:42 " "$TMP/b17_expected" > "$TMP/mut101_expected"
+check "变异 101 被发现：软关键字 get/by/private 中缀第 39–42 行全部漏报" \
+  bash -c '[ "$1" -eq 1 ] && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut101_expected" "$TMP/out"
+
+check "变异 102 改动了守卫（去掉后置 ++ / -- 左操作数识别）" \
+  mutate "$TMP/mut102" \
+  's/prev_tok in ("+", "-") and prev_idx >= 2/False/'
+BIN="$TMP/mut102/architecture_guard.sh" guard "$RB17" --strict
+BIN=
+grep -vE ":48 |:49 |:50 |:51 " "$TMP/b17_expected" > "$TMP/mut102_expected"
+check "变异 102 被发现：后置 ++ / -- 中缀第 48–51 行全部漏报" \
+  bash -c '[ "$1" -eq 1 ] && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut102_expected" "$TMP/out"
 
 echo "architecture_guard_test: $PASSED passed, $FAILED failed"
 [ "$FAILED" -eq 0 ]

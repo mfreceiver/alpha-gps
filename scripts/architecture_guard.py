@@ -133,11 +133,12 @@ def report(message):
 
 
 class TokenList(list):
-    """带紧贴 `@` 位置集合的 token 列表；其余行为与普通 list 完全一致。"""
+    """带紧贴 `@` 与紧贴运算符位置集合的 token 列表；其余行为与普通 list 完全一致。"""
 
-    def __init__(self, iterable, tight_at=()):
+    def __init__(self, iterable, tight_at=(), tight_ops=()):
         super().__init__(iterable)
         self.tight_at = frozenset(tight_at)
+        self.tight_ops = frozenset(tight_ops)
 
 
 def _is_tight_at(tokens, at_index):
@@ -145,6 +146,13 @@ def _is_tight_at(tokens, at_index):
     if tight_at is not None:
         return at_index in tight_at
     return at_index > 0 and tokens[at_index][2] == tokens[at_index - 1][2]
+
+
+def _is_tight_op(tokens, op_index):
+    tight_ops = getattr(tokens, "tight_ops", None)
+    if tight_ops is not None:
+        return op_index in tight_ops
+    return op_index > 0 and tokens[op_index][2] == tokens[op_index - 1][2]
 
 
 class Tokens:
@@ -158,12 +166,16 @@ class Tokens:
         self.emitted = 0
         self.last_token_end = -1
         self.tight_at = set()
+        self.tight_ops = set()
 
     def _emit(self, token, line, logic, tight=False):
         idx = self.emitted
         self.emitted += 1
-        if tight and token == "@":
-            self.tight_at.add(idx)
+        if tight:
+            if token == "@":
+                self.tight_at.add(idx)
+            elif token in ("+", "-", "!"):
+                self.tight_ops.add(idx)
         return token, line, logic
 
     def advance(self, end, logical=True):
@@ -1336,7 +1348,7 @@ def analyze(source_set, path, text):
     where = f"{source_set}/{path}"
     try:
         lexer = Tokens(text)
-        tokens = TokenList(lexer.code(), lexer.tight_at)
+        tokens = TokenList(lexer.code(), lexer.tight_at, lexer.tight_ops)
     except ValueError as error:  # 词法错误要带上文件，否则无从排查
         raise ValueError(f"{where}：{error}") from None
     package = None
@@ -1676,6 +1688,7 @@ def bare_references(source, only, extensions):
     prefix_ann_ends = {}
     jump_label_ends = set()
     super_type_ends = set()
+    type_arg_callable_ends = set()
     infix_call_indices = set()
     label_at_indices = set()
     classified_at = set()
@@ -2055,23 +2068,53 @@ def bare_references(source, only, extensions):
         if tok == "super" and index + 1 < total and tokens[index + 1][0] == "<":
             super_type_ends.add(skip_balanced(tokens, index + 1, "<", ">"))
         if (index > start and is_identifier(tok) and tok not in KOTLIN_HARD_KEYWORDS
-                and tok not in INFIX_NON_OPERATORS and index not in prefix_ann_ends):
+                and index not in prefix_ann_ends):
             prev_idx = index - 1
             prev_tok = tokens[prev_idx][0]
-            if tokens[prev_idx][2] == tokens[index][2]:
+            next_tok = tokens[index + 1][0] if index + 1 < total else ""
+            in_paren_or_bracket = bool(delim_stack and delim_stack[-1] in ("(", "["))
+            clause_not_infix = (
+                prev_tok in VISIBILITY_MODIFIERS
+                or (tok in ("get", "set", "catch", "constructor") and next_tok == "(")
+                or (tok in ("finally", "init") and next_tok == "{")
+                or (tok in VISIBILITY_MODIFIERS and next_tok in (
+                    DECLARATION_KEYWORDS + MEMBER_KEYWORDS + DECLARATION_MODIFIERS + ("get", "set", "constructor")
+                ))
+                or (tok == "where" and index + 2 < total and is_identifier(next_tok) and tokens[index + 2][0] == ":")
+            )
+            if not clause_not_infix and (in_paren_or_bracket or tokens[prev_idx][2] == tokens[index][2]):
                 is_jump_lbl = (
                     prev_idx >= 2 and tokens[prev_idx - 1][0] == "@"
                     and _is_tight_at(tokens, prev_idx - 1)
                     and tokens[prev_idx - 2][0] in ("return", "break", "continue")
                 )
+                is_postfix_op = (
+                    (prev_tok == "!" and prev_idx >= 1 and tokens[prev_idx - 1][0] == "!" and _is_tight_op(tokens, prev_idx))
+                    or (
+                        prev_tok in ("+", "-") and prev_idx >= 2
+                        and tokens[prev_idx - 1][0] == prev_tok and _is_tight_op(tokens, prev_idx)
+                        and tokens[prev_idx - 2][2] == tokens[prev_idx - 1][2]
+                        and (
+                            tokens[prev_idx - 2][0] == "]"
+                            or (tokens[prev_idx - 2][0] == ")" and _paren_prefix_token(tokens, prev_idx - 2) not in ("if", "while", "for", "when"))
+                            or (
+                                is_identifier(tokens[prev_idx - 2][0])
+                                and tokens[prev_idx - 2][0] not in KOTLIN_HARD_KEYWORDS
+                                and (prev_idx - 2) not in infix_call_indices
+                            )
+                        )
+                    )
+                )
                 if (
                     prev_tok == "<literal>" or prev_tok[0].isdigit()
                     or prev_tok in ("true", "false", "null", "this", "super", "]", "}")
-                    or (prev_tok == "!" and prev_idx > 0 and tokens[prev_idx - 1][0] == "!")
+                    or is_postfix_op
                     or (prev_tok == ")" and _paren_prefix_token(tokens, prev_idx) not in ("if", "while", "for", "when"))
                     or (
                         is_identifier(prev_tok) and prev_tok not in KOTLIN_HARD_KEYWORDS
-                        and prev_tok not in INFIX_NON_OPERATORS and prev_idx not in infix_call_indices
+                        and prev_tok not in VISIBILITY_MODIFIERS
+                        and prev_tok not in ("where", "catch", "finally", "constructor", "init")
+                        and prev_idx not in infix_call_indices
                         and not is_jump_lbl
                     )
                 ):
@@ -2121,6 +2164,9 @@ def bare_references(source, only, extensions):
                 end_gt = find_type_args_end(tokens, index)
                 if end_gt is not None:
                     type_zone_end = max(type_zone_end, end_gt)
+                    if (end_gt + 1 < total and tokens[end_gt][0] == ":" and tokens[end_gt + 1][0] == ":"
+                            and end_gt not in prefix_ann_ends):
+                        type_arg_callable_ends.add(end_gt)
 
         if tok in KOTLIN_HARD_KEYWORDS:
             continue
@@ -2162,7 +2208,7 @@ def bare_references(source, only, extensions):
                 head = _paren_prefix_token(tokens, bound_idx)
                 if head in ("if", "while", "for", "when"):
                     bound = head
-            if (is_identifier(bound) and bound not in UNBOUND_CALLABLE_PRECEDING and bound_idx not in infix_call_indices) or bound in (")", "]"):
+            if (is_identifier(bound) and bound not in UNBOUND_CALLABLE_PRECEDING and bound_idx not in infix_call_indices) or bound in (")", "]") or pos in type_arg_callable_ends:
                 continue  # X::name 绑定的是接收者的成员，不是顶层符号
         found.append((tokens[index][1], max(candidates[simple], key=len)))
     return found
