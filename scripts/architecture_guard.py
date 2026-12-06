@@ -376,13 +376,17 @@ class Declarations:
         self.class_types = {}  # 类体 { 的 token 下标 → 该类直接嵌套类型简单名集合
         self.enum_entries = {}  # 枚举体 { 的 token 下标 → 该枚举的常量名集合
         self.class_own_names = {}  # 具名类型 { 的 token 下标 → 该类型自身简单名
-        self.self_call_sigs = {}  # 类型 { 的 token 下标 → 类型自身范围内可见的构造与伴生 invoke 签名
+        self.self_call_sigs = {}  # 类型 { 的 token 下标 → 类型自身范围内可见的构造、伴生 invoke 与对象 invoke 签名
+        self.self_ctor_sigs = {}  # 类体 { 的 token 下标 → 类自身范围内可见的可实例化构造器签名（用于 ::Class 引用）
         self.has_companion = set()  # 拥有 companion object 的类型 { 的 token 下标
+        self.non_type_members = {}  # 类/对象 { 下标 → 非类型成员（函数/属性/参数属性）简单名集合
+        self.nested_classifiers = {}  # 类/对象 { 下标 → 直接非 inner 嵌套 class/interface/object 简单名集合
         self.static_header_cuts = []  # [(起点下标, header_end)]：嵌套静态类型类头（含前缀注解）切断外层实例接收者
         self.static_value_names = {}  # 类体 { 的 token 下标 → companion object 值/属性/子 object 简单名集合
         self.static_fun_specs = {}  # 类体 { 的 token 下标 → companion object 可调用签名 {名: [sig, ...]}
         self.static_types = {}  # 类体 { 的 token 下标 → companion object 直接嵌套类型简单名集合
         self.static_ctor_arities = {}  # 类体 { 的 token 下标 → companion object 嵌套类构造/单例 invoke 签名
+        self.static_pure_ctor_names = {}  # 类体 { 下标 → companion object 直接嵌套类/SAM 接口名集合（不含单例对象）
         self.static_value_types = {}  # 类体 { 的 token 下标 → 可作值引用的直接嵌套类型（object / 含可见 companion 的类）
         self.nested_ctor_arities = {}  # 类体 { 的 token 下标 → {直接非 inner 嵌套类/SAM 接口: [sig, ...]}
         self.invoke_arities = {}  # 类/枚举/object 体 { 的 token 下标 → 直接 operator fun invoke 签名列表
@@ -1236,7 +1240,7 @@ def _count_comma_items(tokens, start, end):
     return count
 
 
-def _build_sig(params, type_param_count=0):
+def _build_sig(params, type_param_count=0, receiver_type=None, without_receiver_sig=None):
     name_to_idx = {}
     for idx, (p_name, _, _) in enumerate(params):
         if p_name is not None and p_name not in name_to_idx:
@@ -1249,6 +1253,8 @@ def _build_sig(params, type_param_count=0):
         "min_args": min_args,
         "max_args": None if has_vararg else len(params),
         "type_param_count": type_param_count,
+        "receiver_type": receiver_type,
+        "without_receiver_sig": without_receiver_sig,
     }
 
 
@@ -1259,30 +1265,42 @@ def _make_callable_sig(tokens, open_p, close_p, type_param_count=0):
     return _build_sig(params, type_param_count=type_param_count)
 
 
-def _make_fixed_sig(min_args, max_args, type_param_count=0, named_single=None):
+def _make_fixed_sig(min_args, max_args, type_param_count=0, named_single=None, receiver_type=None):
     """构造无命名形参的定参签名（函数类型、默认构造、或具名 SAM 参数 function）。"""
     if named_single is not None:
         return _build_sig(((named_single, False, False),), type_param_count=type_param_count)
+    without_rec = None
+    if receiver_type is not None and min_args >= 1:
+        without_rec = _make_fixed_sig(
+            min_args - 1,
+            (max_args - 1) if max_args is not None else None,
+            type_param_count=type_param_count,
+        )
     params = tuple((None, i >= min_args, False) for i in range(max_args if max_args is not None else min_args))
-    return _build_sig(params, type_param_count=type_param_count)
+    return _build_sig(params, type_param_count=type_param_count, receiver_type=receiver_type, without_receiver_sig=without_rec)
 
 
 def _parse_parens_call_args(tokens, start, end):
-    """解析调用括号内 tokens[start:end] 的有序实参名元组（位置实参为 None，命名实参为参数名）。"""
+    """解析调用括号内 tokens[start:end] 的 (命名或 None, 是否 * 展开) 元组。"""
     paren = bracket = brace = 0
     args = []
     has_item = False
     item_start = None
 
-    def _arg_label(seg_end):
-        if (item_start is not None
-                and item_start + 1 < seg_end
-                and is_identifier(tokens[item_start][0])
-                and tokens[item_start][0] not in KOTLIN_HARD_KEYWORDS
-                and tokens[item_start + 1][0] == "="
-                and (item_start + 2 >= seg_end or tokens[item_start + 2][0] != "=")):
-            return name(tokens[item_start][0])
-        return None
+    def _arg_spec(seg_end):
+        if item_start is not None and item_start < seg_end:
+            val_start = item_start
+            arg_name = None
+            if (item_start + 1 < seg_end
+                    and is_identifier(tokens[item_start][0])
+                    and tokens[item_start][0] not in KOTLIN_HARD_KEYWORDS
+                    and tokens[item_start + 1][0] == "="
+                    and (item_start + 2 >= seg_end or tokens[item_start + 2][0] != "=")):
+                arg_name = name(tokens[item_start][0])
+                val_start = item_start + 2
+            is_spread = val_start < seg_end and tokens[val_start][0] == "*"
+            return (arg_name, is_spread)
+        return (None, False)
 
     index = start
     while index < end:
@@ -1320,7 +1338,7 @@ def _parse_parens_call_args(tokens, start, end):
                     continue
             if tok == ",":
                 if has_item:
-                    args.append(_arg_label(index))
+                    args.append(_arg_spec(index))
                     has_item = False
                     item_start = None
             else:
@@ -1329,7 +1347,7 @@ def _parse_parens_call_args(tokens, start, end):
                 has_item = True
         index += 1
     if has_item:
-        args.append(_arg_label(end))
+        args.append(_arg_spec(end))
     return tuple(args)
 
 
@@ -1359,7 +1377,7 @@ def _parse_call_site(tokens, name_idx, allow_newline_parens=True):
 
 
 def _matches_sig(call_spec, sig):
-    """单个调用点特征是否满足单个可调用签名的有序实参、命名、vararg、必填形参与显式泛型约束。"""
+    """单个调用点特征是否满足单个可调用签名的有序实参、命名、展开符、vararg、必填形参与显式泛型约束。"""
     paren_args, has_lambda, type_arg_count = call_spec
     total_args = len(paren_args) + (1 if has_lambda else 0)
     if type_arg_count > 0 and type_arg_count != sig["type_param_count"]:
@@ -1371,18 +1389,22 @@ def _matches_sig(call_spec, sig):
     filled = set()
     next_pos = 0
     allow_positional = True
-    for arg_name in paren_args:
+    for arg_name, is_spread in paren_args:
         if arg_name is not None:
             slot = name_to_idx.get(arg_name)
             if slot is None or slot in filled:
                 return False
+            if is_spread and not params[slot][2]:
+                return False
             filled.add(slot)
-            if allow_positional and slot == next_pos and not params[slot][2]:
+            if allow_positional and slot == next_pos:
                 next_pos += 1
             else:
                 allow_positional = False
         else:
             if not allow_positional or next_pos >= len(params):
+                return False
+            if is_spread and not params[next_pos][2]:
                 return False
             filled.add(next_pos)
             if not params[next_pos][2]:
@@ -1391,7 +1413,7 @@ def _matches_sig(call_spec, sig):
         if not params:
             return False
         last_slot = len(params) - 1
-        if last_slot in filled and not params[last_slot][2]:
+        if last_slot in filled or params[last_slot][2]:
             return False
         filled.add(last_slot)
     for idx in range(len(params)):
@@ -1401,25 +1423,100 @@ def _matches_sig(call_spec, sig):
     return True
 
 
-def _matches_arity(call_spec, sigs):
-    """调用特征是否命中重载签名列表之一。"""
-    return call_spec is not None and any(_matches_sig(call_spec, sig) for sig in sigs)
+def _matches_arity(call_spec, sigs, active_receivers=()):
+    """调用特征是否命中重载签名列表之一（含显式声明的隐式接收者满足函数值接收者参数）。"""
+    if call_spec is None:
+        return False
+    for sig in sigs:
+        if _matches_sig(call_spec, sig):
+            return True
+        rec_type = sig.get("receiver_type")
+        if rec_type is not None and rec_type in active_receivers and sig.get("without_receiver_sig") is not None:
+            if _matches_sig(call_spec, sig["without_receiver_sig"]):
+                return True
+    return False
+
+
+def _normalize_type_key(tokens, type_start, end_pos):
+    """规范化类型令牌序列：剥离类型注解、与函数类型无关的外层分组括号并归一化 `(T)?` 为 `T?`。"""
+    cur, hi = type_start, end_pos
+    while cur < hi and tokens[cur][0] == "@":
+        cur = skip_annotation(tokens, cur)
+    if cur >= hi:
+        return None
+
+    def _has_top_arrow(lo, stop):
+        p = b = a = 0
+        pos = lo
+        while pos < stop:
+            tk = tokens[pos][0]
+            if tk == "(":
+                p += 1
+            elif tk == ")" and p > 0:
+                p -= 1
+            elif tk == "[":
+                b += 1
+            elif tk == "]" and b > 0:
+                b -= 1
+            elif tk == "<":
+                a += 1
+            elif tk == ">" and a > 0:
+                a -= 1
+            elif tk == "->" and p == 0 and b == 0 and a == 0:
+                return True
+            pos += 1
+        return False
+
+    trailing_q = 0
+    while True:
+        while cur < hi and tokens[cur][0] == "@":
+            cur = skip_annotation(tokens, cur)
+        if cur < hi and tokens[cur][0] == "(" and skip_balanced(tokens, cur, "(", ")") == hi and not _has_top_arrow(cur + 1, hi - 1):
+            cur += 1
+            hi -= 1
+            continue
+        if hi - 1 > cur and tokens[hi - 1][0] == "?" and tokens[cur][0] == "(" and skip_balanced(tokens, cur, "(", ")") == hi - 1 and not _has_top_arrow(cur + 1, hi - 2):
+            trailing_q += 1
+            cur += 1
+            hi -= 2
+            continue
+        break
+    parts = []
+    pos = cur
+    while pos < hi:
+        tk = tokens[pos][0]
+        if tk == "@":
+            pos = skip_annotation(tokens, pos)
+            continue
+        parts.append(name(tk) if is_identifier(tk) and tk not in KOTLIN_HARD_KEYWORDS else tk)
+        pos += 1
+    if not parts:
+        return None
+    while trailing_q > 0:
+        parts.append("?")
+        trailing_q -= 1
+    return tuple(parts)
 
 
 def _function_type_sig(tokens, type_start, end_pos):
-    """若属性外层类型为非空函数类型（含括号包装、可空返回值、suspend 与 Receiver.()），返回定参签名。"""
+    """若属性外层类型为非空函数类型（含括号包装、可空返回值、suspend 与可空 Receiver.()），返回定参签名。"""
     cur, hi = type_start, end_pos
     while cur < hi:
         while cur < hi and (tokens[cur][0] == "@" or (tokens[cur][0] == "suspend" and _is_suspend_type_prefix(tokens, cur))):
             cur = skip_annotation(tokens, cur) if tokens[cur][0] == "@" else cur + 1
         if cur < hi and tokens[cur][0] == "(":
             close_p = skip_balanced(tokens, cur, "(", ")")
-            if close_p < hi and tokens[close_p][0] == "?":
-                return None
             if close_p == hi:
                 cur += 1
                 hi -= 1
                 continue
+            if close_p < hi and tokens[close_p][0] == "?":
+                after_q = close_p + 1
+                while after_q < hi and tokens[after_q][0] == "?":
+                    after_q += 1
+                if after_q + 1 < hi and tokens[after_q][0] == "." and tokens[after_q + 1][0] == "(":
+                    break
+                return None
         break
     if cur >= hi:
         return None
@@ -1428,22 +1525,27 @@ def _function_type_sig(tokens, type_start, end_pos):
         if close_p < hi and tokens[close_p][0] == "->":
             argc = _count_comma_items(tokens, cur + 1, close_p - 1)
             return _make_fixed_sig(argc, argc)
-        if close_p + 1 < hi and tokens[close_p][0] == "." and tokens[close_p + 1][0] == "(":
-            rec_p = close_p + 1
+        rec_dot = close_p
+        while rec_dot < hi and tokens[rec_dot][0] == "?":
+            rec_dot += 1
+        if rec_dot + 1 < hi and tokens[rec_dot][0] == "." and tokens[rec_dot + 1][0] == "(":
+            rec_key = _normalize_type_key(tokens, cur, rec_dot)
+            rec_p = rec_dot + 1
             close_p2 = skip_balanced(tokens, rec_p, "(", ")")
             if close_p2 < hi and tokens[close_p2][0] == "->":
                 argc = 1 + _count_comma_items(tokens, rec_p + 1, close_p2 - 1)
-                return _make_fixed_sig(argc, argc)
+                return _make_fixed_sig(argc, argc, receiver_type=rec_key)
     elif is_type_name(tokens[cur][0]):
         pos = _skip_dotted_type_name(tokens, cur)
         while pos < hi and tokens[pos][0] == "?":
             pos += 1
         if pos + 1 < hi and tokens[pos][0] == "." and tokens[pos + 1][0] == "(":
+            rec_key = _normalize_type_key(tokens, cur, pos)
             rec_p = pos + 1
             close_p2 = skip_balanced(tokens, rec_p, "(", ")")
             if close_p2 < hi and tokens[close_p2][0] == "->":
                 argc = 1 + _count_comma_items(tokens, rec_p + 1, close_p2 - 1)
-                return _make_fixed_sig(argc, argc)
+                return _make_fixed_sig(argc, argc, receiver_type=rec_key)
     return None
 
 
@@ -1753,6 +1855,9 @@ def parse_declarations(tokens):
     object_parent = {}
     nested_class_parent = {}
     pending_default_ctor = {}
+    pending_self_default_ctor = {}
+    class_is_instantiable = {}
+    named_object_braces = set()
     explicit_ctors = {}
     has_explicit_ctor = set()
     primary_ctor_tokens_decl = set()
@@ -1781,6 +1886,8 @@ def parse_declarations(tokens):
                 found.class_types.setdefault(owner_brace, set()).add(declared)
                 if owner_brace in companion_owner:
                     found.static_types.setdefault(companion_owner[owner_brace], set()).add(declared)
+            else:
+                found.non_type_members.setdefault(owner_brace, set()).add(declared)
         if is_type and all(owner is not None and owner[0] is not None for owner in stack):
             found.all_types.append(nested(declared))
 
@@ -1788,6 +1895,7 @@ def parse_declarations(tokens):
         found.nested_ctor_arities.setdefault(parent_b, {}).setdefault(cls_name, []).append(sig)
         if parent_b in companion_owner:
             found.static_ctor_arities.setdefault(companion_owner[parent_b], {}).setdefault(cls_name, []).append(sig)
+            found.static_pure_ctor_names.setdefault(companion_owner[parent_b], set()).add(cls_name)
 
     def _record_nested_value_invoke(parent_b, val_name, sig):
         found.nested_value_invoke_arities.setdefault(parent_b, {}).setdefault(val_name, []).append(sig)
@@ -1832,6 +1940,7 @@ def parse_declarations(tokens):
             if index in class_body_meta:
                 declared, ctor_props, is_enum = class_body_meta.pop(index)
                 found.class_members.setdefault(index, set()).update(ctor_props)
+                found.non_type_members.setdefault(index, set()).update(ctor_props)
                 stack.append((declared, index))
                 stmt_boundary_by_depth[len(stack)] = index + 1
                 if is_enum:
@@ -1859,15 +1968,22 @@ def parse_declarations(tokens):
                 paren_floor_stack.pop()
             if stack:
                 closing = stack.pop()
-                if closing is not None and closing[0] is not None and closing[1] in pending_default_ctor:
+                if closing is not None and closing[0] is not None:
                     c_brace = closing[1]
-                    p_brace, c_name, cls_tp_count = pending_default_ctor.pop(c_brace)
-                    if c_brace in has_explicit_ctor:
-                        ctors = explicit_ctors.pop(c_brace, [])
-                    else:
-                        ctors = [_make_fixed_sig(0, 0, type_param_count=cls_tp_count)]
-                    for ctor_sig in ctors:
-                        _record_nested_ctor(p_brace, c_name, ctor_sig)
+                    if c_brace in pending_self_default_ctor:
+                        tp_cnt = pending_self_default_ctor.pop(c_brace)
+                        if c_brace not in has_explicit_ctor:
+                            def_sig = _make_fixed_sig(0, 0, type_param_count=tp_cnt)
+                            found.self_call_sigs.setdefault(c_brace, []).append(def_sig)
+                            found.self_ctor_sigs.setdefault(c_brace, []).append(def_sig)
+                    if c_brace in pending_default_ctor:
+                        p_brace, c_name, cls_tp_count = pending_default_ctor.pop(c_brace)
+                        if c_brace in has_explicit_ctor:
+                            ctors = explicit_ctors.pop(c_brace, [])
+                        else:
+                            ctors = [_make_fixed_sig(0, 0, type_param_count=cls_tp_count)]
+                        for ctor_sig in ctors:
+                            _record_nested_ctor(p_brace, c_name, ctor_sig)
             new_depth = len(stack)
             stmt_boundary_by_depth[new_depth] = max(stmt_boundary_by_depth.get(new_depth, 0), index + 1)
             index += 1
@@ -1887,7 +2003,9 @@ def parse_declarations(tokens):
                 sec_end = skip_balanced(tokens, index + 1, "(", ")")
                 tp_cnt = nested_class_parent[cls_brace][2] if cls_brace in nested_class_parent else 0
                 sig = _make_callable_sig(tokens, index + 1, sec_end, type_param_count=tp_cnt)
-                found.self_call_sigs.setdefault(cls_brace, []).append(sig)
+                if class_is_instantiable.get(cls_brace):
+                    found.self_call_sigs.setdefault(cls_brace, []).append(sig)
+                    found.self_ctor_sigs.setdefault(cls_brace, []).append(sig)
                 if not sec_priv:
                     if cls_brace in nested_class_parent:
                         p_brace, c_name, _ = nested_class_parent[cls_brace]
@@ -1941,11 +2059,18 @@ def parse_declarations(tokens):
                 found.static_header_cuts.append((mod_start, header_end))
             if parent_brace is not None and is_fun_interface:
                 _record_nested_ctor(parent_brace, declared, _make_fixed_sig(1, 1, type_param_count=cls_tp_count, named_single="function"))
+            if parent_brace is not None and not is_inner:
+                found.nested_classifiers.setdefault(parent_brace, set()).add(declared)
             if header_end < total and tokens[header_end][0] == "{":  # 只有紧跟类头的 { 才是类体
                 class_body_meta[header_end] = (declared, ctor_props, is_enum)
                 found.class_own_names[header_end] = declared
-                if can_instantiate and primary_sig is not None:
-                    found.self_call_sigs.setdefault(header_end, []).append(primary_sig)
+                class_is_instantiable[header_end] = can_instantiate
+                if can_instantiate:
+                    if primary_sig is not None:
+                        found.self_call_sigs.setdefault(header_end, []).append(primary_sig)
+                        found.self_ctor_sigs.setdefault(header_end, []).append(primary_sig)
+                    elif ctor_pos >= total or tokens[ctor_pos][0] != "(":
+                        pending_self_default_ctor[header_end] = cls_tp_count
                 if parent_brace is not None and not is_enum and not is_inner:
                     nested_class_parent[header_end] = (parent_brace, declared, cls_tp_count)
                     if can_instantiate:
@@ -1993,12 +2118,15 @@ def parse_declarations(tokens):
             if header_end < total and tokens[header_end][0] == "{":
                 class_body_meta[header_end] = (declared, set(), False)
                 found.class_own_names[header_end] = declared
+                if not companion:
+                    named_object_braces.add(header_end)
                 if parent_brace is not None:
                     if companion:
                         companion_owner[header_end] = parent_brace
                         if is_nonpublic:
                             private_companions.add(header_end)
                     else:
+                        found.nested_classifiers.setdefault(parent_brace, set()).add(declared)
                         object_parent[header_end] = (parent_brace, declared)
             else:
                 mark_decl_stmt_end(header_end)
@@ -2042,6 +2170,8 @@ def parse_declarations(tokens):
                         found.invoke_arities.setdefault(owner_b, []).append(sig)
                         if owner_b in companion_owner:
                             found.self_call_sigs.setdefault(companion_owner[owner_b], []).append(sig)
+                        elif owner_b in named_object_braces:
+                            found.self_call_sigs.setdefault(owner_b, []).append(sig)
                         if "private" not in mod_set and "protected" not in mod_set:
                             if owner_b in object_parent:
                                 p_b, o_name = object_parent[owner_b]
@@ -2094,25 +2224,45 @@ def parse_declarations(tokens):
                 if fn_prop_sig is not None:
                     found.static_fun_specs.setdefault(host_b, {}).setdefault(declared, []).append(fn_prop_sig)
                 elif cursor >= after_sig and has_init and tokens[after_sig][0] == "=":
+                    rhs_end = skip_delegation(tokens, after_sig + 1, allow_trailing_brace=True)
                     rhs = _skip_trailing_lambda_prefix(tokens, after_sig + 1)
-                    if rhs < total and tokens[rhs][0] == "{":
+                    while rhs < rhs_end and tokens[rhs][0] == "(" and skip_balanced(tokens, rhs, "(", ")") == rhs_end:
+                        rhs = _skip_trailing_lambda_prefix(tokens, rhs + 1)
+                        rhs_end -= 1
+                    if rhs < rhs_end and tokens[rhs][0] == "{":
                         arrow = lambda_arrow_index(tokens, rhs)
                         argc = _count_comma_items(tokens, rhs + 1, arrow) if arrow is not None else 0
                         found.static_fun_specs.setdefault(host_b, {}).setdefault(declared, []).append(_make_fixed_sig(argc, argc))
-                    elif rhs < total and tokens[rhs][0] == "fun":
+                    elif rhs < rhs_end and tokens[rhs][0] == "fun":
                         fp = rhs + 1
+                        while fp < rhs_end and tokens[fp][0] == "@":
+                            fp = skip_annotation(tokens, fp)
                         has_rec = False
-                        if fp < total and tokens[fp][0] != "(":
-                            fp = skip_type(tokens, fp)
-                        if fp + 1 < total and tokens[fp][0] == "." and tokens[fp + 1][0] == "(":
-                            has_rec = True
-                            fp += 1
-                        if fp < total and tokens[fp][0] == "(":
+                        rec_key = None
+                        if fp < rhs_end and tokens[fp][0] == "(":
+                            close_fp = skip_balanced(tokens, fp, "(", ")")
+                            probe_fp = close_fp
+                            while probe_fp < rhs_end and tokens[probe_fp][0] == "?":
+                                probe_fp += 1
+                            if probe_fp + 1 < rhs_end and tokens[probe_fp][0] == "." and tokens[probe_fp + 1][0] == "(":
+                                has_rec = True
+                                rec_key = _normalize_type_key(tokens, fp, probe_fp)
+                                fp = probe_fp + 1
+                        elif fp < rhs_end and is_type_name(tokens[fp][0]):
+                            rec_start = fp
+                            fp = _skip_dotted_type_name(tokens, fp)
+                            while fp < rhs_end and tokens[fp][0] == "?":
+                                fp += 1
+                            if fp + 1 < rhs_end and tokens[fp][0] == "." and tokens[fp + 1][0] == "(":
+                                has_rec = True
+                                rec_key = _normalize_type_key(tokens, rec_start, fp)
+                                fp += 1
+                        if fp < rhs_end and tokens[fp][0] == "(":
                             fp_end = skip_balanced(tokens, fp, "(", ")")
                             fn_sig = _make_callable_sig(tokens, fp, fp_end)
                             min_a = fn_sig["min_args"] + (1 if has_rec else 0)
                             max_a = (fn_sig["max_args"] + 1) if (fn_sig["max_args"] is not None and has_rec) else fn_sig["max_args"]
-                            found.static_fun_specs.setdefault(host_b, {}).setdefault(declared, []).append(_make_fixed_sig(min_a, max_a))
+                            found.static_fun_specs.setdefault(host_b, {}).setdefault(declared, []).append(_make_fixed_sig(min_a, max_a, receiver_type=rec_key))
             prop_end = skip_delegation(tokens, after_sig + 1, allow_trailing_brace=True) if has_init else after_sig
             mark_decl_stmt_end(prop_end)
             if (not stack) or (stack[-1] is not None):
@@ -2474,6 +2624,7 @@ def bare_references(source, only, extensions):
     }]
     pending_brace_names = {}
     pending_brace_kind = {}
+    pending_brace_receivers = {}
     brace_owners = {}
     enum_braces = set()
     static_boundary_braces = set()
@@ -2564,9 +2715,11 @@ def bare_references(source, only, extensions):
     INIT_CONTAINER_KINDS = ("class", "object", "enum_entry")
     ALL_CONTAINER_KINDS = ("file",) + CONTAINER_SCOPE_KINDS
 
-    def _static_classifier_shadowed(entry, simple, type_only, is_class_literal, call_spec):
+    def _static_classifier_shadowed(entry, simple, type_only, is_class_literal, is_callable_ref, call_spec):
         if type_only or is_class_literal:
             return simple in entry.get("types", ()) or simple in entry.get("static_types", ())
+        if is_callable_ref:
+            return simple in entry.get("nested_ctor_arities", ()) or simple in entry.get("static_pure_ctor_names", ())
         if call_spec is None:
             return simple in entry.get("static_value_types", ())
         if _matches_arity(call_spec, entry.get("nested_ctor_arities", {}).get(simple, ())):
@@ -2575,15 +2728,29 @@ def bare_references(source, only, extensions):
             return True
         return _matches_arity(call_spec, entry.get("nested_value_invoke_arities", {}).get(simple, ()))
 
-    def _self_owner_shadowed(entry, simple, type_only, is_class_literal, is_callable_ref, call_spec):
-        if simple != entry.get("own_name") or type_only or is_class_literal or is_callable_ref:
+    def _self_owner_shadowed(entry, simple, type_only, is_class_literal, is_callable_ref, call_spec, active_receivers):
+        if simple != entry.get("own_name") or type_only or is_class_literal:
             return False
+        if is_callable_ref:
+            return bool(entry.get("self_ctor_sigs"))
         if call_spec is None:
-            return bool(entry.get("has_companion"))
-        return _matches_arity(call_spec, entry.get("self_call_sigs", ()))
+            return bool(entry.get("has_companion")) or entry["kind"] == "object"
+        return _matches_arity(call_spec, entry.get("self_call_sigs", ()), active_receivers)
 
     def is_shadowed(simple, type_only=False, enum_value=False, call_spec=None, is_class_literal=False, is_callable_ref=False):
         key = "types" if type_only else "names"
+        active_receivers = set()
+        direct_rec_child = None
+        for entry in reversed(scope_stack):
+            in_enum_head = entry.get("in_enum_entries") and (direct_rec_child is None or direct_rec_child["kind"] != "enum_entry")
+            if entry.get("implicit_receiver") is not None:
+                active_receivers.add(entry["implicit_receiver"])
+            elif not in_enum_head and entry.get("own_name") and entry["kind"] in ("class", "interface", "object"):
+                active_receivers.add((entry["own_name"],))
+            if entry.get("cuts_outer_receiver"):
+                break
+            if entry["kind"] in ALL_CONTAINER_KINDS:
+                direct_rec_child = entry
         direct_child = None
         receiver_cut = False
         for entry in reversed(scope_stack):
@@ -2594,11 +2761,11 @@ def bare_references(source, only, extensions):
                 if not type_only and simple in entry.get("enum_entries", ()):
                     if enum_value or _matches_arity(call_spec, entry.get("enum_invoke_arities", ())):
                         return True
-                if _static_classifier_shadowed(entry, simple, type_only, is_class_literal, call_spec):
+                if _static_classifier_shadowed(entry, simple, type_only, is_class_literal, is_callable_ref, call_spec):
                     return True
             elif receiver_cut and kind in ("class", "interface"):
                 # 跨过非 inner 嵌套类/枚举/接口/object 后，外层 class/interface 的实例成员不可见
-                if _self_owner_shadowed(entry, simple, type_only, is_class_literal, is_callable_ref, call_spec):
+                if _self_owner_shadowed(entry, simple, type_only, is_class_literal, is_callable_ref, call_spec, active_receivers):
                     return True
                 if type_only and simple in entry.get("static_types", ()):
                     return True
@@ -2607,24 +2774,32 @@ def bare_references(source, only, extensions):
                         return True
                     if is_callable_ref and simple in entry.get("static_fun_specs", ()):
                         return True
-                    if _matches_arity(call_spec, entry.get("static_fun_specs", {}).get(simple, ())):
+                    if _matches_arity(call_spec, entry.get("static_fun_specs", {}).get(simple, ()), active_receivers):
                         return True
                 if not type_only and simple in entry.get("enum_entries", ()):
                     if enum_value or _matches_arity(call_spec, entry.get("enum_invoke_arities", ())):
                         return True
-                if _static_classifier_shadowed(entry, simple, type_only, is_class_literal, call_spec):
+                if _static_classifier_shadowed(entry, simple, type_only, is_class_literal, is_callable_ref, call_spec):
                     return True
             else:
-                if _self_owner_shadowed(entry, simple, type_only, is_class_literal, is_callable_ref, call_spec):
+                if _self_owner_shadowed(entry, simple, type_only, is_class_literal, is_callable_ref, call_spec, active_receivers):
                     return True
-                if simple in entry.get(key, ()) or (
+                is_nested_cls = (
+                    kind in ("class", "interface", "object")
+                    and simple in entry.get("nested_classifiers", ())
+                    and simple not in entry.get("non_type_names", ())
+                )
+                if is_nested_cls:
+                    if _static_classifier_shadowed(entry, simple, type_only, is_class_literal, is_callable_ref, call_spec):
+                        return True
+                elif simple in entry.get(key, ()) or (
                     type_only and simple in entry.get("static_types", ())
                 ):
                     return True
                 if not type_only and (
                     (call_spec is None and simple in entry.get("static_value_names", ()))
                     or (is_callable_ref and simple in entry.get("static_fun_specs", ()))
-                    or _matches_arity(call_spec, entry.get("static_fun_specs", {}).get(simple, ()))
+                    or _matches_arity(call_spec, entry.get("static_fun_specs", {}).get(simple, ()), active_receivers)
                     or _matches_arity(call_spec, entry.get("static_ctor_arities", {}).get(simple, ()))
                 ):
                     return True
@@ -2741,8 +2916,8 @@ def bare_references(source, only, extensions):
             for p_set, p_types, p_end in expr_param_start.pop(index):
                 scope_stack.append({"kind": "expr_param", "depth": brace_depth, "names": p_set, "types": p_types, "end": p_end})
         if index in expr_fun_at:
-            f_names, f_end = expr_fun_at.pop(index)
-            scope_stack.append({"kind": "expr_fun", "depth": brace_depth, "names": f_names, "end": f_end})
+            f_names, f_end, f_rec = expr_fun_at.pop(index)
+            scope_stack.append({"kind": "expr_fun", "depth": brace_depth, "names": f_names, "implicit_receiver": f_rec, "end": f_end})
         if index in expr_for_at:
             for_names, for_end = expr_for_at.pop(index)
             scope_stack.append({"kind": "expr_for", "depth": brace_depth, "names": for_names, "end": for_end})
@@ -2892,6 +3067,11 @@ def bare_references(source, only, extensions):
                 if cur < total and tokens[cur][0] == "<":
                     cur = skip_balanced(tokens, cur, "<", ">")
                 v_name, v_ext, after_name = declared_member(tokens, cur)
+                ext_rec_key = (
+                    _normalize_type_key(tokens, cur, after_name - 2)
+                    if v_ext and v_name is not None and after_name >= cur + 2 and tokens[after_name - 2][0] == "."
+                    else None
+                )
                 after_sig = _member_sig_tail(tokens, after_name)
                 has_init = after_sig < total and tokens[after_sig][0] in ("=", "by")
                 if after_sig < total and tokens[after_sig][0] == "by":
@@ -2900,6 +3080,12 @@ def bare_references(source, only, extensions):
                 prop_end = skip_delegation(tokens, after_sig + 1, allow_trailing_brace=True) if has_init else after_sig
                 if has_init:
                     mark_expr_span(after_sig + 1, prop_end)
+                    if not v_ext and after_name < after_sig and tokens[after_name][0] == ":" and tokens[after_sig][0] == "=":
+                        v_type_sig = _function_type_sig(tokens, after_name + 1, after_sig)
+                        if v_type_sig is not None and v_type_sig.get("receiver_type") is not None:
+                            rhs_b = _skip_trailing_lambda_prefix(tokens, after_sig + 1)
+                            if rhs_b < prop_end and tokens[rhs_b][0] == "{":
+                                pending_brace_receivers[rhs_b] = v_type_sig["receiver_type"]
                 mark_stmt_end(prop_end)
                 if is_property_scope:
                     accessors, _ = _scan_property_accessors(tokens, prop_end)
@@ -2912,11 +3098,13 @@ def bare_references(source, only, extensions):
                         if body_kind == "{":
                             if acc_kind == "set" and s_names:
                                 pending_brace_names.setdefault(body_pos, set()).update(s_names)
+                            if ext_rec_key is not None:
+                                pending_brace_receivers[body_pos] = ext_rec_key
                             pending_brace_kind[body_pos] = "fun"
                         elif body_kind == "=":
                             mark_expr_span(body_pos + 1, body_end)
-                            if acc_kind == "set" and s_names:
-                                expr_fun_at[body_pos] = (s_names, body_end)
+                            if (acc_kind == "set" and s_names) or ext_rec_key is not None:
+                                expr_fun_at[body_pos] = (s_names if acc_kind == "set" else set(), body_end, ext_rec_key)
                             mark_stmt_end(body_end)
                         else:
                             mark_stmt_end(body_end)
@@ -2960,7 +3148,13 @@ def bare_references(source, only, extensions):
             cur = index + 1
             if cur < total and tokens[cur][0] == "<":
                 cur = skip_balanced(tokens, cur, "<", ">")
+            fn_rec_start = cur
             fn_name, fn_ext, cur = declared_member(tokens, cur)
+            fn_rec_key = None
+            if fn_ext:
+                rec_end = (cur - 2) if (fn_name is not None and cur >= fn_rec_start + 2 and tokens[cur - 2][0] == ".") else (cur if cur < total and tokens[cur][0] == "." else None)
+                if rec_end is not None:
+                    fn_rec_key = _normalize_type_key(tokens, fn_rec_start, rec_end)
             if in_code_block() and not fn_ext and fn_name is not None:
                 container_entry()["names"].add(fn_name)
             if cur < total and tokens[cur][0] == ".":
@@ -2975,11 +3169,13 @@ def bare_references(source, only, extensions):
                 if tokens[sig_end][0] == "{":
                     if p_names:
                         pending_brace_names.setdefault(sig_end, set()).update(p_names)
+                    if fn_rec_key is not None:
+                        pending_brace_receivers[sig_end] = fn_rec_key
                     pending_brace_kind[sig_end] = "fun"
                 elif tokens[sig_end][0] == "=":
                     expr_end = skip_delegation(tokens, sig_end + 1, allow_trailing_brace=True)
                     mark_expr_span(sig_end + 1, expr_end)
-                    expr_fun_at[sig_end] = (p_names, expr_end)
+                    expr_fun_at[sig_end] = (p_names, expr_end, fn_rec_key)
                     mark_stmt_end(expr_end)
                 else:
                     mark_stmt_end(sig_end)
@@ -3048,14 +3244,19 @@ def bare_references(source, only, extensions):
                 "kind": kind,
                 "depth": brace_depth,
                 "names": block_names,
+                "implicit_receiver": pending_brace_receivers.pop(index, None),
                 "own_name": source.declarations.class_own_names.get(index),
-                "has_companion": index in source.declarations.has_companion,
                 "self_call_sigs": list(source.declarations.self_call_sigs.get(index, ())),
+                "self_ctor_sigs": list(source.declarations.self_ctor_sigs.get(index, ())),
+                "has_companion": index in source.declarations.has_companion,
+                "non_type_names": set(source.declarations.non_type_members.get(index, ())),
+                "nested_classifiers": set(source.declarations.nested_classifiers.get(index, ())),
                 "types": set(source.declarations.class_types.get(index, ())),
                 "static_value_names": set(source.declarations.static_value_names.get(index, ())),
                 "static_fun_specs": dict(source.declarations.static_fun_specs.get(index, ())),
                 "static_types": set(source.declarations.static_types.get(index, ())),
                 "static_ctor_arities": dict(source.declarations.static_ctor_arities.get(index, ())),
+                "static_pure_ctor_names": set(source.declarations.static_pure_ctor_names.get(index, ())),
                 "static_value_types": set(source.declarations.static_value_types.get(index, ())),
                 "nested_ctor_arities": dict(source.declarations.nested_ctor_arities.get(index, ())),
                 "nested_value_invoke_arities": dict(source.declarations.nested_value_invoke_arities.get(index, ())),
