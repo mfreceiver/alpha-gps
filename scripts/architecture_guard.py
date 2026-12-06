@@ -338,29 +338,34 @@ def order_files(files):
 
 
 def read_blobs(root, oids):
+    """一次 ``git cat-file --batch`` 读出全部对象。请求与应答各走一根管道，必须一边写一边读：
+    先把请求写完再去读应答，git 会停在读请求上等它的应答管道被排空，两边互相等。"""
+    requests = b"".join(oid + b"\n" for oid in oids)
+    completed = subprocess.run(["git", "-C", str(root), "cat-file", "--batch"],
+                               input=requests, capture_output=True, check=False)
+    if completed.returncode:
+        reason = completed.stderr.decode("utf-8", "replace").strip()
+        raise ValueError("git cat-file 读取失败" + (f"：{reason}" if reason else ""))
+    answers = completed.stdout
     texts = []
-    process = subprocess.Popen(["git", "-C", str(root), "cat-file", "--batch"],
-                               stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    try:
-        for oid in oids:
-            process.stdin.write(oid + b"\n")
-        process.stdin.close()
-    except BrokenPipeError:
-        pass
+    position = 0
     for oid in oids:
-        header = process.stdout.readline().split()
+        end_of_header = answers.find(b"\n", position)
+        header = [] if end_of_header < 0 else answers[position:end_of_header].split()
         if len(header) != 3 or header[0] != oid or header[1] != b"blob":
             raise ValueError(f"无法读取 git 对象 {oid.decode('utf-8', 'replace')}")
-        data = process.stdout.read(int(header[2]))
-        if len(data) != int(header[2]) or process.stdout.read(1) != b"\n":
+        size = int(header[2])
+        start = end_of_header + 1
+        data = answers[start:start + size]
+        if len(data) != size or answers[start + size:start + size + 1] != b"\n":
             raise ValueError(f"git 对象数据不完整：{oid.decode('utf-8', 'replace')}")
         try:
             texts.append(data.decode("utf-8"))
         except UnicodeDecodeError as error:
             raise ValueError(f"git 对象不是 UTF-8：{oid.decode('utf-8', 'replace')}") from error
-    process.stdout.close()
-    if process.wait():
-        raise ValueError("git cat-file 读取失败")
+        position = start + size + 1
+    if position != len(answers):
+        raise ValueError("git cat-file 返回了没有请求的数据")
     return texts
 
 
