@@ -1635,7 +1635,7 @@ def arrow_kind(tokens, index):
 
 
 UNBOUND_CALLABLE_PRECEDING = DECLARATION_KEYWORDS + MEMBER_KEYWORDS + VISIBILITY_MODIFIERS + (
-    "return", "throw", "break", "continue", "else", "in", "is", "as", "when", "if", "try", "while", "do", "for", "by", "where", "yield"
+    "return", "throw", "break", "continue", "else", "in", "is", "as", "when", "if", "try", "while", "do", "for", "where", "yield"
 )
 
 
@@ -1689,6 +1689,7 @@ def bare_references(source, only, extensions):
     jump_label_ends = set()
     super_type_ends = set()
     type_arg_callable_ends = set()
+    delegation_by_indices = set()
     infix_call_indices = set()
     label_at_indices = set()
     classified_at = set()
@@ -1772,6 +1773,27 @@ def bare_references(source, only, extensions):
             p_names.add(p_name)
         return p_names
 
+    def scan_supertype_header(colon_pos, header_end, ctor_names):
+        pos = colon_pos + 1
+        while pos < header_end:
+            if tokens[pos][0] == "(":
+                end_arg = skip_balanced(tokens, pos, "(", ")")
+                if ctor_names:
+                    expr_param_start.setdefault(pos + 1, []).append((set(ctor_names), set(), end_arg - 1))
+                pos = end_arg
+            elif tokens[pos][0] == "by":
+                delegation_by_indices.add(pos)
+                end_del = skip_delegation(tokens, pos + 1)
+                if ctor_names:
+                    expr_param_start.setdefault(pos + 1, []).append((set(ctor_names), set(), end_del))
+                pos = end_del
+            elif tokens[pos][0] == "<":
+                pos = skip_balanced(tokens, pos, "<", ">")
+            elif tokens[pos][0] == "@":
+                pos = skip_annotation(tokens, pos)
+            else:
+                pos += 1
+
     def in_code_block():
         return brace_depth > 0 and (not delim_stack or delim_stack[-1] == "{") and scope_stack[-1]["kind"] in ("block", "fun")
 
@@ -1823,23 +1845,8 @@ def bare_references(source, only, extensions):
                     ctor_names = register_param_defaults(ctor_pos, close_p)
                     after_ctor = close_p
                 header_end = skip_class_header(tokens, cur)
-                if ctor_names and after_ctor < header_end and tokens[after_ctor][0] == ":":
-                    pos = after_ctor + 1
-                    while pos < header_end:
-                        if tokens[pos][0] == "(":
-                            end_arg = skip_balanced(tokens, pos, "(", ")")
-                            expr_param_start.setdefault(pos + 1, []).append((set(ctor_names), set(), end_arg - 1))
-                            pos = end_arg
-                        elif tokens[pos][0] == "by":
-                            end_del = skip_delegation(tokens, pos + 1)
-                            expr_param_start.setdefault(pos + 1, []).append((set(ctor_names), set(), end_del))
-                            pos = end_del
-                        elif tokens[pos][0] == "<":
-                            pos = skip_balanced(tokens, pos, "<", ">")
-                        elif tokens[pos][0] == "@":
-                            pos = skip_annotation(tokens, pos)
-                        else:
-                            pos += 1
+                if after_ctor < header_end and tokens[after_ctor][0] == ":":
+                    scan_supertype_header(after_ctor, header_end, ctor_names)
                 if header_end < total and tokens[header_end][0] == "{":
                     class_braces.add(header_end)
                     if ctor_names:
@@ -1852,6 +1859,8 @@ def bare_references(source, only, extensions):
                             expr_param_start.setdefault(cur, []).append(({local_t}, {local_t}, header_end))
                         deferred_local_at.setdefault(min(header_end, total - 1), set()).add(local_t)
                         deferred_local_types_at.setdefault(min(header_end, total - 1), set()).add(local_t)
+            elif tok == "object" and index + 1 < total and tokens[index + 1][0] == ":":
+                scan_supertype_header(index + 1, skip_supertypes(tokens, index + 2), ())
         elif tok == "interface" and in_code_block() and index + 1 < total and is_identifier(tokens[index + 1][0]):
             decl_name_indices.add(index + 1)
             local_t = name(tokens[index + 1][0])
@@ -1908,19 +1917,39 @@ def bare_references(source, only, extensions):
             ctor_names = scope_stack[-1].get("ctor_names")
             if ctor_names and index + 1 < total and tokens[index + 1][0] == "{":
                 pending_brace_names.setdefault(index + 1, set()).update(ctor_names)
-        elif tok in ("val", "var") and brace_depth > 0 and (not delim_stack or delim_stack[-1] == "{") and scope_stack[-1]["kind"] == "class":
-            ctor_names = scope_stack[-1].get("ctor_names")
-            if ctor_names:
-                cur = index + 1
+        elif tok in ("val", "var") and (not delim_stack or delim_stack[-1] == "{"):
+            cur = index + 1
+            destructuring_end = None
+            if cur < total and tokens[cur][0] == "(":
+                close_p = skip_balanced(tokens, cur, "(", ")")
+                if close_p >= total or tokens[close_p][0] not in (".", "->", "?"):
+                    destructuring_end = close_p
+            if destructuring_end is not None:
+                if in_code_block():
+                    d_entries = extract_param_entries(tokens, cur + 1, destructuring_end - 1)
+                    if d_entries:
+                        decl_name_indices.update(idx for idx, _ in d_entries)
+                        init_end = skip_delegation(tokens, destructuring_end + 1, allow_trailing_brace=True) if destructuring_end < total and tokens[destructuring_end][0] == "=" else destructuring_end
+                        deferred_local_at.setdefault(min(init_end, total - 1), set()).update(ident for _, ident in d_entries)
+            else:
                 if cur < total and tokens[cur][0] == "<":
                     cur = skip_balanced(tokens, cur, "<", ">")
-                if not (cur < total and tokens[cur][0] == "("):
-                    _, v_ext, after_name = declared_member(tokens, cur)
-                    if not v_ext:
-                        after_sig = skip_type(tokens, after_name + 1) if after_name < total and tokens[after_name][0] == ":" else after_name
-                        if after_sig < total and tokens[after_sig][0] in ("=", "by"):
-                            init_end = skip_delegation(tokens, after_sig + 1, allow_trailing_brace=True)
-                            expr_param_start.setdefault(after_sig + 1, []).append((set(ctor_names), set(), init_end))
+                v_name, v_ext, after_name = declared_member(tokens, cur)
+                after_sig = skip_type(tokens, after_name + 1) if after_name < total and tokens[after_name][0] == ":" else after_name
+                has_init = after_sig < total and tokens[after_sig][0] in ("=", "by")
+                if after_sig < total and tokens[after_sig][0] == "by":
+                    delegation_by_indices.add(after_sig)
+                if brace_depth > 0 and scope_stack[-1]["kind"] == "class" and not v_ext and has_init:
+                    ctor_names = scope_stack[-1].get("ctor_names")
+                    if ctor_names:
+                        init_end = skip_delegation(tokens, after_sig + 1, allow_trailing_brace=True)
+                        expr_param_start.setdefault(after_sig + 1, []).append((set(ctor_names), set(), init_end))
+                if in_code_block() and not v_ext and v_name is not None:
+                    v_pos = next((k for k in range(cur, after_name) if name(tokens[k][0]) == v_name), None)
+                    if v_pos is not None:
+                        decl_name_indices.add(v_pos)
+                    init_end = skip_delegation(tokens, after_sig + 1, allow_trailing_brace=True) if has_init else after_sig
+                    deferred_local_at.setdefault(min(init_end, total - 1), set()).add(v_name)
         elif tok == "constructor" and index not in primary_ctor_tokens and brace_depth > 0 and (not delim_stack or delim_stack[-1] == "{") and scope_stack[-1]["kind"] == "class":
             if index + 1 < total and tokens[index + 1][0] == "(":
                 close_p = skip_balanced(tokens, index + 1, "(", ")")
@@ -1960,27 +1989,6 @@ def bare_references(source, only, extensions):
                 elif tokens[sig_end][0] == "=":
                     expr_end = skip_delegation(tokens, sig_end + 1, allow_trailing_brace=True)
                     expr_fun_at[sig_end] = (p_names, expr_end)
-        elif tok in ("val", "var") and in_code_block():
-            cur = index + 1
-            if cur < total and tokens[cur][0] == "(":
-                close_p = skip_balanced(tokens, cur, "(", ")")
-                if close_p >= total or tokens[close_p][0] not in (".", "->", "?"):
-                    d_entries = extract_param_entries(tokens, cur + 1, close_p - 1)
-                    if d_entries:
-                        decl_name_indices.update(idx for idx, _ in d_entries)
-                        init_end = skip_delegation(tokens, close_p + 1, allow_trailing_brace=True) if close_p < total and tokens[close_p][0] == "=" else close_p
-                        deferred_local_at.setdefault(min(init_end, total - 1), set()).update(ident for _, ident in d_entries)
-            else:
-                if cur < total and tokens[cur][0] == "<":
-                    cur = skip_balanced(tokens, cur, "<", ">")
-                v_name, v_ext, after_name = declared_member(tokens, cur)
-                if not v_ext and v_name is not None:
-                    v_pos = next((k for k in range(cur, after_name) if name(tokens[k][0]) == v_name), None)
-                    if v_pos is not None:
-                        decl_name_indices.add(v_pos)
-                    after_sig = skip_type(tokens, after_name + 1) if after_name < total and tokens[after_name][0] == ":" else after_name
-                    init_end = skip_delegation(tokens, after_sig + 1, allow_trailing_brace=True) if after_sig < total and tokens[after_sig][0] in ("=", "by") else after_sig
-                    deferred_local_at.setdefault(min(init_end, total - 1), set()).add(v_name)
         elif tok == "when" and index + 1 < total and tokens[index + 1][0] == "(":
             close_p = skip_balanced(tokens, index + 1, "(", ")")
             if close_p < total and tokens[close_p][0] == "{":
@@ -2082,7 +2090,9 @@ def bare_references(source, only, extensions):
                 ))
                 or (tok == "where" and index + 2 < total and is_identifier(next_tok) and tokens[index + 2][0] == ":")
             )
-            if not clause_not_infix and (in_paren_or_bracket or tokens[prev_idx][2] == tokens[index][2]):
+            if index in delegation_by_indices:
+                infix_call_indices.add(index)
+            elif not clause_not_infix and (in_paren_or_bracket or tokens[prev_idx][2] == tokens[index][2]):
                 is_jump_lbl = (
                     prev_idx >= 2 and tokens[prev_idx - 1][0] == "@"
                     and _is_tight_at(tokens, prev_idx - 1)
@@ -2108,7 +2118,6 @@ def bare_references(source, only, extensions):
                 if (
                     prev_tok == "<literal>" or prev_tok[0].isdigit()
                     or prev_tok in ("true", "false", "null", "this", "super", "]", "}")
-                    or (tok == "by" and (index == type_zone_end or prev_tok in (">", "?")))
                     or is_postfix_op
                     or (prev_tok == ")" and _paren_prefix_token(tokens, prev_idx) not in ("if", "while", "for", "when"))
                     or (

@@ -3454,11 +3454,11 @@ check "变异 103 被发现：第 10 行 x as List<Int> 换行后 ::debugProbe �
 
 check "变异 104 改动了守卫（去掉显式泛型/可空类型委托 by 判定）" \
   mutate "$TMP/mut104" \
-  '/or (tok == "by" and (index == type_zone_end/d'
+  's/if index in delegation_by_indices:/if False:/'
 BIN="$TMP/mut104/architecture_guard.sh" guard "$RB18" --strict
 BIN=
-{ cat "$TMP/b18_expected"; echo "R7 $B18USE:14 → $DBGP.debugProbe"; echo "R7 $B18USE:15 → $DBGP.debugProbe"; } | sort -t: -k2,2n > "$TMP/mut104_expected"
-check "变异 104 被发现：第 14/15 行显式泛型与可空委托属性 h::debugProbe 误报 R7" \
+{ grep -vE ":16 " "$TMP/b18_expected"; echo "R7 $B18USE:14 → $DBGP.debugProbe"; echo "R7 $B18USE:15 → $DBGP.debugProbe"; } | sort -t: -k2,2n > "$TMP/mut104_expected"
+check "变异 104 被发现：第 14/15 行显式泛型与可空委托属性 h::debugProbe 误报 R7 且第 16 行 by ::debugProbe 漏报" \
   bash -c '[ "$1" -eq 1 ] && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut104_expected" "$TMP/out"
 
 check "变异 105 改动了守卫（后置 ++ / -- 左操作数不允许圆/方括号内换行）" \
@@ -3469,6 +3469,83 @@ BIN=
 grep -vE ":20 |:22 |:24 " "$TMP/b18_expected" > "$TMP/mut105_expected"
 check "变异 105 被发现：圆/方括号内跨行后置 ++ / -- 第 20/22/24 行全部漏报" \
   bash -c '[ "$1" -eq 1 ] && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut105_expected" "$TMP/out"
+
+RB19=$(new_repo b3b19-edges)
+register "$RB19"
+kt "$RB19" "$DBG" "$DBGP" \
+  'fun debugProbe(): Int = 1'
+B19USE="app/src/main/java/com/saschl/cameragps/debug/UseB319.kt"
+kt "$RB19" "$B19USE" "$DBGP" \
+  'class Holder<T> { fun debugProbe(): Int = 2 }' \
+  'open class BaseBox(val v: Int)' \
+  'typealias BoxFn<T> = () -> T' \
+  'operator fun (() -> Int).getValue(owner: Any?, property: kotlin.reflect.KProperty<*>) = listOf(this())' \
+  'infix fun Int.take(fn: () -> Int): Int = fn()' \
+  'val h = Holder<Int>()' \
+  'fun cmpParamBy(by: Int): Boolean = 1 > by take ::debugProbe' \
+  'val by = Holder<Int>()' \
+  'fun receiverParamBy(by: Holder<Int>): () -> Int = by::debugProbe' \
+  'val topDelegateByReceiver: List<Int> by by::debugProbe' \
+  'val topNewlineTyped' \
+  '  : List<Int>' \
+  '  by h::debugProbe' \
+  'val topNewlineUntyped' \
+  '  by h::debugProbe' \
+  'val topNewlineUnbound: List<Int>' \
+  '  by ::debugProbe' \
+  'class SubDeleg : BaseBox(1), BoxFn<Int> by h::debugProbe' \
+  'class SubMultiline : BaseBox(1), BoxFn<Int>' \
+  '  by h::debugProbe {' \
+  '  val memberDeleg: List<Int>' \
+  '    by h::debugProbe' \
+  '  fun localDeleg(): Int {' \
+  '    val locTyped: List<Int>' \
+  '      by h::debugProbe' \
+  '    val locUntyped' \
+  '      by h::debugProbe' \
+  '    val obj = object : BoxFn<Int>' \
+  '      by h::debugProbe {}' \
+  '    return locTyped.size + locUntyped.size + obj()' \
+  '  }' \
+  '}'
+guard "$RB19" --strict
+WORK_RC=$RC
+commit "$RB19" "fixture b3b19-edges"
+REF_RC=0
+ARCHITECTURE_GUARD_ROOT="$RB19" "$GUARD" --git-ref HEAD --strict >"$TMP/b19ref_out" 2>"$TMP/b19ref_err" || REF_RC=$?
+cat > "$TMP/b19_expected" <<EOF
+R7 $B19USE:8 → $DBGP.debugProbe
+R7 $B19USE:18 → $DBGP.debugProbe
+EOF
+check "B3-B19 同包无星号夹具准确报 2 条且 > 后 by 参数、名为 by 的接收者与跨行属性/类头/对象委托零误报（双入口均退出 1）" \
+  bash -c '[ "$1" -eq 1 ] && [ "$2" -eq 1 ] && diff -u "$3" <(grep "^R7 " "$4") && diff -u "$3" <(grep "^R7 " "$5")' _ "$WORK_RC" "$REF_RC" "$TMP/b19_expected" "$TMP/out" "$TMP/b19ref_out"
+
+check "变异 106 改动了守卫（把 by 放回 UNBOUND_CALLABLE_PRECEDING）" \
+  mutate "$TMP/mut106" \
+  's/"do", "for", "where", "yield"/"do", "for", "by", "where", "yield"/'
+BIN="$TMP/mut106/architecture_guard.sh" guard "$RB19" --strict
+BIN=
+{ cat "$TMP/b19_expected"; echo "R7 $B19USE:10 → $DBGP.debugProbe"; echo "R7 $B19USE:11 → $DBGP.debugProbe"; } | sort -t: -k2,2n > "$TMP/mut106_expected"
+check "变异 106 被发现：第 10/11 行名为 by 的成员引用与委托接收者误报 R7" \
+  bash -c '[ "$1" -eq 1 ] && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut106_expected" "$TMP/out"
+
+check "变异 107 改动了守卫（只撤掉超类型与匿名对象委托的 delegation_by_indices 登记）" \
+  mutate "$TMP/mut107" \
+  's/delegation_by_indices.add(pos)/pass/'
+BIN="$TMP/mut107/architecture_guard.sh" guard "$RB19" --strict
+BIN=
+{ cat "$TMP/b19_expected"; echo "R7 $B19USE:19 → $DBGP.debugProbe"; echo "R7 $B19USE:21 → $DBGP.debugProbe"; echo "R7 $B19USE:30 → $DBGP.debugProbe"; } | sort -t: -k2,2n > "$TMP/mut107_expected"
+check "变异 107 被发现：第 19/21/30 行类头与匿名对象委托 h::debugProbe 误报 R7" \
+  bash -c '[ "$1" -eq 1 ] && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut107_expected" "$TMP/out"
+
+check "变异 108 改动了守卫（只撤掉 val/var 属性与局部变量委托的 delegation_by_indices 登记）" \
+  mutate "$TMP/mut108" \
+  's/delegation_by_indices.add(after_sig)/pass/'
+BIN="$TMP/mut108/architecture_guard.sh" guard "$RB19" --strict
+BIN=
+{ grep -vE ":18 " "$TMP/b19_expected"; echo "R7 $B19USE:11 → $DBGP.debugProbe"; echo "R7 $B19USE:14 → $DBGP.debugProbe"; echo "R7 $B19USE:16 → $DBGP.debugProbe"; echo "R7 $B19USE:23 → $DBGP.debugProbe"; echo "R7 $B19USE:26 → $DBGP.debugProbe"; echo "R7 $B19USE:28 → $DBGP.debugProbe"; } | sort -t: -k2,2n > "$TMP/mut108_expected"
+check "变异 108 被发现：第 11/14/16/23/26/28 行委托误报 R7 且第 18 行跨行 by ::debugProbe 漏报" \
+  bash -c '[ "$1" -eq 1 ] && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut108_expected" "$TMP/out"
 
 echo "architecture_guard_test: $PASSED passed, $FAILED failed"
 [ "$FAILED" -eq 0 ]
