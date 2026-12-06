@@ -1,19 +1,20 @@
 #!/usr/bin/env bash
 # 本机统一检查入口（docs/audit-2026-12-plan.md F-E01）。
 #
-# 从仓库根或任意目录运行：scripts/check.sh。依次运行下面五段，任一段失败立即以该段的退出码结束；
+# 从仓库根或任意目录运行：scripts/check.sh。依次运行下面六段，任一段失败立即以该段的退出码结束；
 # 全部成功时末行是 "check: PASS (…)"，括号里列出本次实际运行的阶段；失败时末行是 "check: FAIL (…)"。
 #   1. check-selftest      本入口的编排自测 scripts/check_test.sh（临时目录夹具，不跑真实检查）
 #   2. ui-guards           scripts/verify_ui.sh（两个严格守卫 + 两个守卫自测）
 #   3. architecture-guard  scripts/architecture_guard.sh --strict（依赖方向守卫：与已提交的基线比，只降不升）
-#   4. *-test              逐个运行的离线自测（发版脚本、架构守卫、设备测试前置脚本；下面显式列名）
+#   4. *-test              逐个运行的离线自测（架构守卫、Lint 验收、发版脚本、设备测试前置脚本；下面显式列名）
 #   5. gradle-tests        一次 Gradle 调用：两个测试任务各带任务选项 --rerun，其余任务可增量；
 #                          同时生成覆盖率报告（只记录，不设门槛，DECISIONS.md D-009）
+#   6. lint-gate           scripts/lint_gate.sh（:app:lintDebug 与 :sharednew:lint 零错误门禁）
 # 之后核对两件事，都只认本次运行写出的文件：两个测试任务本次确实执行（不是从缓存或上次结果恢复）
 # 且结果 XML 里有测试；覆盖率报告是本次新生成的。
 #
 # 只做本机检查：不发布、不改版本、不读取签名口令、不需要手机。
-# 未包含：Lint、设备测试、真机冒烟（见 SMOKE_TESTS.md）。
+# 未包含：设备测试、真机冒烟（见 SMOKE_TESTS.md）。
 # 退出码：某段失败 = 该段的退出码；3 = 入口配置有误（缺脚本、自测未登记）；
 #         4 = 测试证据不对（被静默跳过、没有本次的结果、没有覆盖率报告）；5 = 某段的日志没能写入。
 # 改动本脚本后运行：bash scripts/check_test.sh
@@ -28,6 +29,7 @@ cd "$REPO"
 # 逐个运行的离线自测：显式列名。目录里出现没登记的 *_test.sh 时，下面的对账会失败。
 RELEASE_SELF_TESTS=(
   architecture_guard_test.sh
+  lint_gate_test.sh
   release_assert_apk_test.sh
   release_github_test.sh
   release_local_env_test.sh
@@ -103,6 +105,7 @@ reconcile_self_tests() {
   done
   [ -f "$HERE/verify_ui.sh" ] || fail_setup "缺少 scripts/verify_ui.sh"
   [ -f "$HERE/architecture_guard.sh" ] || fail_setup "缺少 scripts/architecture_guard.sh"
+  [ -f "$HERE/lint_gate.sh" ] || fail_setup "缺少 scripts/lint_gate.sh"
   [ -f "$REPO/gradlew" ] || fail_setup "缺少 gradlew"
 }
 
@@ -225,6 +228,8 @@ FAIL_HINT='测试报告：app/build/reports/tests/testDebugUnitTest/index.html�
 clear_old_evidence
 run_step gradle-tests ./gradlew "${GRADLE_ARGS[@]}"
 verify_tests_ran "$LOG_DIR/gradle-tests.log"
+FAIL_HINT='Lint 报告：app/build/reports/lint-results-debug.xml、sharednew/build/reports/lint-results-androidMain.xml'
+run_step lint-gate bash "$HERE/lint_gate.sh"
 
 rm -rf -- "$LOG_DIR"
 printf '\ncheck: PASS (%s)\n' "$(IFS=,; echo "${STEPS_RUN[*]}")"

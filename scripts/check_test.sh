@@ -122,7 +122,7 @@ scenario() { # scenario <名称>：建立夹具目录（入口副本 + 假脚本
   cp -- "$TMP/fake-gradlew" "$SCEN/gradlew"
   local s
   for s in check_test.sh ui_style_guard_test.sh ui_motion_guard_test.sh ui_style_guard.sh ui_motion_guard.sh verify_ui.sh architecture_guard.sh \
-      architecture_guard_test.sh release_assert_apk_test.sh release_github_test.sh release_local_env_test.sh release_url_guard_test.sh \
+      architecture_guard_test.sh lint_gate.sh lint_gate_test.sh release_assert_apk_test.sh release_github_test.sh release_local_env_test.sh release_url_guard_test.sh \
       release_version_code_test.sh release_version_inject_test.sh revoke_background_location_for_device_tests_test.sh; do
     fake_script "$s" 0
   done
@@ -188,8 +188,8 @@ setup_fail() { # 退出 3，末行指明是入口配置的问题
   rc_is 3 && last_is '^check: FAIL \(setup exit=3\)$' && no_pass
 }
 
-PASS_LINE='^check: PASS \(check-selftest,ui-guards,architecture-guard,architecture_guard_test,release_assert_apk_test,release_github_test,release_local_env_test,release_url_guard_test,release_version_code_test,release_version_inject_test,revoke_background_location_for_device_tests_test,gradle-tests\)$'
-ORDER='check_test.sh verify_ui.sh architecture_guard.sh architecture_guard_test.sh release_assert_apk_test.sh release_github_test.sh release_local_env_test.sh release_url_guard_test.sh release_version_code_test.sh release_version_inject_test.sh revoke_background_location_for_device_tests_test.sh gradlew'
+PASS_LINE='^check: PASS \(check-selftest,ui-guards,architecture-guard,architecture_guard_test,lint_gate_test,release_assert_apk_test,release_github_test,release_local_env_test,release_url_guard_test,release_version_code_test,release_version_inject_test,revoke_background_location_for_device_tests_test,gradle-tests,lint-gate\)$'
+ORDER='check_test.sh verify_ui.sh architecture_guard.sh architecture_guard_test.sh lint_gate_test.sh release_assert_apk_test.sh release_github_test.sh release_local_env_test.sh release_url_guard_test.sh release_version_code_test.sh release_version_inject_test.sh revoke_background_location_for_device_tests_test.sh gradlew lint_gate.sh'
 
 # ---------- 场景：每个函数 setup 建夹具，assert 断言 ----------
 
@@ -243,7 +243,7 @@ s4() { # 发版自测退出 17
   fi
   rc_is 17 && last_is '^check: FAIL \(release_url_guard_test exit=17\)$' && no_pass \
     && out_has '^\[check\] release_url_guard_test: FAILED exit=17 \([0-9]+s\)$' \
-    && record_order_is 'check_test.sh verify_ui.sh architecture_guard.sh architecture_guard_test.sh release_assert_apk_test.sh release_github_test.sh release_local_env_test.sh release_url_guard_test.sh' \
+    && record_order_is 'check_test.sh verify_ui.sh architecture_guard.sh architecture_guard_test.sh lint_gate_test.sh release_assert_apk_test.sh release_github_test.sh release_local_env_test.sh release_url_guard_test.sh' \
     && kept_log_dir && grep -q '^fake release_url_guard_test.sh ran$' "$KEPT/release_url_guard_test.log" \
     && grep -q '^fake verify_ui.sh ran$' "$KEPT/ui-guards.log" \
     && out_has "各段输出与日志：$KEPT\$"
@@ -270,7 +270,14 @@ s5c() { # gradlew 退出 17
   if [ "$1" = setup ]; then scenario s5c; echo 17 > "$SCEN/gradlew.rc"; return; fi
   rc_is 17 && last_is '^check: FAIL \(gradle-tests exit=17\)$' && no_pass && kept_log_dir \
     && grep -q '^> Task :app:testDebugUnitTest$' "$KEPT/gradle-tests.log" \
-    && out_has 'testDebugUnitTest/index\.html'
+    && out_has 'testDebugUnitTest/index\.html' \
+    && record_lacks lint_gate.sh
+}
+s5e() { # lint_gate.sh 退出 1：原样返回，末行标明 lint-gate
+  if [ "$1" = setup ]; then scenario s5e; fake_script lint_gate.sh 1; return; fi
+  rc_is 1 && last_is '^check: FAIL \(lint-gate exit=1\)$' && no_pass \
+    && kept_log_dir && grep -q '^fake lint_gate.sh ran$' "$KEPT/lint-gate.log" \
+    && out_has 'lint-results-androidMain\.xml'
 }
 
 s6a() { [ "$1" = setup ] && { scenario s6a; touch "$SCEN/gradlew.cached-shared"; return; }; evidence_fail && out_has '没有真实执行：任务行是「> Task :sharednew:testAndroidHostTest FROM-CACHE」'; }
@@ -302,6 +309,7 @@ s9e() { # scripts 目录读不了：连入口自己都无法启动。无论以�
 }
 s9f() { [ "$1" = setup ] && { scenario s9f; rm "$SCEN/scripts/verify_ui.sh"; return; }; setup_fail && out_has '缺少 scripts/verify_ui\.sh'; }
 s9i() { [ "$1" = setup ] && { scenario s9i; rm "$SCEN/scripts/architecture_guard.sh"; return; }; setup_fail && out_has '缺少 scripts/architecture_guard\.sh'; }
+s9j() { [ "$1" = setup ] && { scenario s9j; rm "$SCEN/scripts/lint_gate.sh"; return; }; setup_fail && out_has '缺少 scripts/lint_gate\.sh'; }
 s9g() { [ "$1" = setup ] && { scenario s9g; rm "$SCEN/gradlew"; return; }; setup_fail && out_has '缺少 gradlew'; }
 s9h() { [ "$1" = setup ] && { scenario s9h; mkdir "$SCEN/scripts/dir_test.sh"; return; }; setup_fail && out_has '不是普通文件'; }
 
@@ -396,6 +404,7 @@ S5 verify_ui.sh 退出 2：原样返回	s5a
 S5 编排自测退出 9：原样返回、后续步骤不跑	s5b
 S5 gradlew 退出 17：原样返回、日志里保留任务行	s5c
 S5 架构守卫退出 1：原样返回、带 --strict 调用、后续步骤不跑	s5d
+S5 Lint 验收退出 1：原样返回，日志目录保留且含该段输出	s5e
 S6 测试任务 FROM-CACHE：退出 4	s6a
 S6 测试任务 UP-TO-DATE：退出 4	s6b
 S6 测试任务 SKIPPED：退出 4	s6c
@@ -413,6 +422,7 @@ S9 失效的符号链接：退出 3	s9d
 S9 scripts 目录读不了：非零退出且没有 PASS	s9e
 S9 缺 verify_ui.sh：退出 3	s9f
 S9 缺 architecture_guard.sh：退出 3	s9i
+S9 缺 lint_gate.sh：退出 3	s9j
 S9 缺 gradlew：退出 3	s9g
 S9 名字像自测的目录：退出 3	s9h
 S10 gradlew 成功但日志写不进去：退出 5	s10a
