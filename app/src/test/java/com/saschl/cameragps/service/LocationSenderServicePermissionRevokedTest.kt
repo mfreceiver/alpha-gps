@@ -5,9 +5,12 @@ import android.Manifest.permission.ACCESS_FINE_LOCATION
 import android.Manifest.permission.BLUETOOTH_CONNECT
 import android.Manifest.permission.BLUETOOTH_SCAN
 import android.Manifest.permission.POST_NOTIFICATIONS
+import android.app.NotificationManager
 import android.app.Service
 import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothGatt
 import android.bluetooth.BluetoothManager
+import android.bluetooth.BluetoothProfile
 import android.companion.AssociationInfo
 import android.companion.AssociatedDevice
 import android.companion.CompanionDeviceManager
@@ -21,6 +24,9 @@ import com.sasch.cameragps.sharednew.database.devices.CameraDevice
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -151,13 +157,32 @@ class LocationSenderServicePermissionRevokedTest {
     }
 
     @Test
-    fun `releasing a revoked camera keeps another camera demanded and the foreground notification alive`() {
+    fun `releasing a revoked camera keeps another camera active with its session and foreground notification`() {
         val adapter = requireNotNull(rig.app.getSystemService<BluetoothManager>()?.adapter)
+        val retainedGatt = shadowOf(adapter.getRemoteDevice(CAMERA)).bluetoothGatts.single()
+        requireNotNull(handle.getGattCallback()).onConnectionStateChange(
+            retainedGatt,
+            BluetoothGatt.GATT_SUCCESS,
+            BluetoothProfile.STATE_CONNECTED,
+        )
+        assertTrue(
+            "the retained camera never reached an active link and session",
+            rig.await {
+                services.transport.isConnected(CAMERA) &&
+                    services.orchestrator.registry.get(CAMERA) != null
+            },
+        )
+        val retainedSession = requireNotNull(services.orchestrator.registry.get(CAMERA))
+        val retainedEpoch = services.transport.linkEpoch(CAMERA)
+
         associateCamera(OTHER_CAMERA, OTHER_ASSOCIATION_ID)
         runBlocking { services.deviceDao.insertDevice(CameraDevice(mac = OTHER_CAMERA, deviceEnabled = true)) }
         assertEquals(Service.START_REDELIVER_INTENT, service.onStartCommand(connectIntent(OTHER_CAMERA), 0, LATER_START_ID))
         assertTrue("the second camera never opened a handle", rig.await { services.transport.hasConnection(OTHER_CAMERA) })
         assertEquals(2, services.transport.connectionCount())
+        assertTrue(services.transport.isConnected(CAMERA))
+        assertFalse(services.transport.isConnected(OTHER_CAMERA))
+        val otherEpochBefore = services.transport.linkEpoch(OTHER_CAMERA)
         val otherHandle: RevokedPermissionShadowBluetoothGatt =
             Shadow.extract(shadowOf(adapter.getRemoteDevice(OTHER_CAMERA)).bluetoothGatts.single())
 
@@ -167,16 +192,35 @@ class LocationSenderServicePermissionRevokedTest {
             service.onStartCommand(command(ServiceCommandRouter.ACTION_DEVICE_DISAPPEARED, OTHER_CAMERA), 0, THIRD_START_ID),
         )
 
-        assertTrue("the disappeared camera stayed connected", rig.await { !services.transport.hasConnection(OTHER_CAMERA) })
-        assertTrue("the remaining camera was dropped", services.transport.hasConnection(CAMERA))
-        assertEquals(1, services.transport.connectionCount())
+        assertTrue(
+            "the disappeared camera was not retired from transport and orchestrator",
+            rig.await {
+                !services.transport.hasConnection(OTHER_CAMERA) &&
+                    services.transport.linkEpoch(OTHER_CAMERA) == otherEpochBefore + 1L &&
+                    services.orchestrator.registry.get(OTHER_CAMERA) == null
+            },
+        )
+        rig.settle(200)
+
+        assertNull(services.orchestrator.registry.get(OTHER_CAMERA))
         assertEquals(1, otherHandle.closeAttempts)
+
+        assertTrue("the remaining camera was dropped", services.transport.isConnected(CAMERA))
+        assertFalse(services.transport.isConnected(OTHER_CAMERA))
+        assertEquals(1, services.transport.connectionCount())
+        assertEquals(retainedEpoch, services.transport.linkEpoch(CAMERA))
+        assertSame(retainedSession, services.orchestrator.registry.get(CAMERA))
         assertEquals(0, handle.closeAttempts)
+
         val serviceShadow = shadowOf(service)
-        assertEquals(false, serviceShadow.isStoppedBySelf)
-        assertEquals(false, serviceShadow.isForegroundStopped)
+        assertFalse(serviceShadow.isStoppedBySelf)
+        assertFalse(serviceShadow.isForegroundStopped)
         assertEquals(TRANSMISSION_NOTIFICATION_ID, serviceShadow.lastForegroundNotificationId)
-        assertTrue("expected an active foreground notification", rig.postedNotifications().isNotEmpty())
+        val notificationManager = requireNotNull(rig.app.getSystemService<NotificationManager>())
+        assertTrue(
+            "expected active foreground notification $TRANSMISSION_NOTIFICATION_ID",
+            notificationManager.activeNotifications.any { it.id == TRANSMISSION_NOTIFICATION_ID },
+        )
     }
 
     /** The system has taken the permission back: the app reads it as denied, and the stack refuses every call. */
