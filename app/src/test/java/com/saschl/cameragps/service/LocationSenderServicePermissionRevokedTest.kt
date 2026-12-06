@@ -1,0 +1,211 @@
+package com.saschl.cameragps.service
+
+import android.Manifest.permission.ACCESS_COARSE_LOCATION
+import android.Manifest.permission.ACCESS_FINE_LOCATION
+import android.Manifest.permission.BLUETOOTH_CONNECT
+import android.Manifest.permission.BLUETOOTH_SCAN
+import android.Manifest.permission.POST_NOTIFICATIONS
+import android.app.Service
+import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothManager
+import android.companion.AssociationInfo
+import android.companion.AssociatedDevice
+import android.companion.CompanionDeviceManager
+import android.content.Intent
+import android.net.MacAddress
+import androidx.core.content.getSystemService
+import com.saschl.cameragps.AppServices
+import com.saschl.cameragps.CameraGpsApplication
+import com.saschl.cameragps.service.transport.RevokedPermissionShadowBluetoothGatt
+import com.sasch.cameragps.sharednew.database.devices.CameraDevice
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.shadow.api.Shadow
+
+/** A real camera: without the debug prefix, every command reaches the real Bluetooth transport. */
+private const val CAMERA = "AA:BB:CC:DD:EE:21"
+private const val ASSOCIATION_ID = 21
+private const val CONNECT_START_ID = 1
+private const val LATER_START_ID = 2
+
+/**
+ * The three places that ask for a camera to be let go — a manual disconnect, a camera that
+ * disappeared, a connection attempt the user cancelled — with the real app behind them and the
+ * Bluetooth connect permission already revoked.
+ *
+ * None of the three can ask for the permission back, so none of them may treat a revoked
+ * permission as a reason to keep the camera: the handle has to be forgotten and the session the
+ * user sees has to end. A camera that is still counted after its permission is gone keeps the
+ * foreground service alive for a link it does not have.
+ *
+ * The camera is a real one ([CAMERA] has no debug prefix), so the commands travel through the
+ * service, the app's graph and the debug build's transport seam to the real
+ * [com.saschl.cameragps.service.transport.AndroidBleTransport]. What is asserted is what the user
+ * and the system see: whether the camera still counts as a connection, whether it still has a
+ * session, whether the link loss is on record, whether the service stopped itself, and how often
+ * the camera was offered to the Bluetooth stack for release.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(
+    sdk = [35],
+    application = CameraGpsApplication::class,
+    shadows = [LocationForegroundServiceTypeShadow::class, RevokedPermissionShadowBluetoothGatt::class],
+)
+class LocationSenderServicePermissionRevokedTest {
+    private lateinit var rig: HostAppRig
+    private lateinit var services: AppServices
+    private lateinit var service: LocationSenderService
+    private lateinit var handle: RevokedPermissionShadowBluetoothGatt
+
+    @Before
+    fun setUp() {
+        rig = HostAppRig(withDatabase = true)
+        services = AppServices.from(rig.app)
+        rig.grant(
+            ACCESS_FINE_LOCATION,
+            ACCESS_COARSE_LOCATION,
+            POST_NOTIFICATIONS,
+            BLUETOOTH_CONNECT,
+            BLUETOOTH_SCAN,
+        )
+        val adapter = requireNotNull(rig.app.getSystemService<BluetoothManager>()?.adapter)
+        shadowOf(adapter).setEnabled(true)
+        associateCamera()
+        RevokedPermissionShadowBluetoothGatt.refusing = false
+        runBlocking { services.deviceDao.insertDevice(CameraDevice(mac = CAMERA, deviceEnabled = true)) }
+
+        service = rig.startService(LocationSenderService::class.java, connectIntent())
+        assertEquals(Service.START_REDELIVER_INTENT, service.onStartCommand(connectIntent(), 0, CONNECT_START_ID))
+        assertTrue("the connection attempt never opened a handle", rig.await { services.transport.hasConnection(CAMERA) })
+        handle = Shadow.extract(shadowOf(adapter.getRemoteDevice(CAMERA)).bluetoothGatts.single())
+    }
+
+    @After
+    fun tearDown() {
+        RevokedPermissionShadowBluetoothGatt.refusing = false
+        rig.grant(BLUETOOTH_CONNECT)
+        rig.close()
+    }
+
+    @Test
+    fun `a manual disconnect releases the camera although the permission was revoked`() {
+        revokeConnectPermission()
+        // Turning the camera's switch off is what asks for the disconnect, and what lets it finish.
+        runBlocking { services.deviceDao.setDeviceEnabled(CAMERA, false) }
+
+        assertEquals(
+            Service.START_REDELIVER_INTENT,
+            service.onStartCommand(command(ServiceCommandRouter.ACTION_DISCONNECT_DEVICE), 0, LATER_START_ID),
+        )
+
+        assertCameraReleased()
+        assertEquals("the camera was not offered to the stack for release exactly once", 1, handle.closeAttempts)
+        assertTrue(
+            "the service stayed alive for a camera it let go",
+            rig.await { shadowOf(service).isStoppedBySelf },
+        )
+    }
+
+    @Test
+    fun `a camera that disappeared is released although the permission was revoked`() {
+        revokeConnectPermission()
+
+        assertEquals(
+            Service.START_REDELIVER_INTENT,
+            service.onStartCommand(command(ServiceCommandRouter.ACTION_DEVICE_DISAPPEARED), 0, LATER_START_ID),
+        )
+
+        assertCameraReleased()
+        assertEquals("the retired handle was not put on record as a lost link", 1L, services.transport.linkEpoch(CAMERA))
+        assertEquals("the camera was not offered to the stack for release exactly once", 1, handle.closeAttempts)
+        assertTrue(
+            "the service stayed alive for a camera that is gone",
+            rig.await { shadowOf(service).isStoppedBySelf },
+        )
+    }
+
+    @Test
+    fun `cancelling the connection attempt releases the camera although the permission was revoked`() {
+        revokeConnectPermission()
+        val visit = "device-page-visit"
+        assertTrue(services.connectionRequests.beginDeviceVisit(CAMERA, ASSOCIATION_ID, visit))
+
+        val cancelled = runBlocking { services.connectionRequests.cancelAttempt(CAMERA, ASSOCIATION_ID, visit) }
+
+        assertTrue("the cancellation was not carried out", cancelled)
+        assertCameraReleased()
+        assertEquals("the cancelled attempt is still on record as a link", 1L, services.transport.linkEpoch(CAMERA))
+        assertEquals("the camera was not offered to the stack for release exactly once", 1, handle.closeAttempts)
+    }
+
+    /** The system has taken the permission back: the app reads it as denied, and the stack refuses every call. */
+    private fun revokeConnectPermission() {
+        rig.deny(BLUETOOTH_CONNECT)
+        RevokedPermissionShadowBluetoothGatt.refusing = true
+    }
+
+    /** No handle is left for the camera, and the session the user is shown has ended. */
+    private fun assertCameraReleased() {
+        assertTrue("the camera is still counted as a connection", rig.await { !services.transport.hasConnection(CAMERA) })
+        assertEquals("a handle is still counted", 0, services.transport.connectionCount())
+        assertTrue("the camera still has a session", rig.await { services.orchestrator.registry.get(CAMERA) == null })
+    }
+
+    private fun connectIntent(): Intent = command(null)
+
+    private fun command(action: String?): Intent = Intent(rig.app, LocationSenderService::class.java).apply {
+        setAction(action)
+        putExtra("address", CAMERA)
+    }
+
+    /** Registers the camera the way the system reports it to the app: associated, and bonded. */
+    private fun associateCamera() {
+        // The compile-time stub only shows AssociationInfo's empty constructor; the full one is
+        // hidden, and asked for by its fixed parameter list.
+        val constructor = AssociationInfo::class.java.getConstructor(
+            Int::class.javaPrimitiveType,
+            Int::class.javaPrimitiveType,
+            String::class.java,
+            String::class.java,
+            MacAddress::class.java,
+            CharSequence::class.java,
+            String::class.java,
+            AssociatedDevice::class.java,
+            Boolean::class.javaPrimitiveType,
+            Boolean::class.javaPrimitiveType,
+            Boolean::class.javaPrimitiveType,
+            Boolean::class.javaPrimitiveType,
+            Long::class.javaPrimitiveType,
+            Long::class.javaPrimitiveType,
+            Int::class.javaPrimitiveType,
+        )
+        val info = constructor.newInstance(
+            ASSOCIATION_ID,
+            0,
+            rig.app.packageName,
+            null,
+            MacAddress.fromString(CAMERA),
+            "Camera",
+            null,
+            null,
+            false,
+            false,
+            false,
+            false,
+            0L,
+            -1L,
+            0,
+        )
+        shadowOf(rig.app.getSystemService<CompanionDeviceManager>()).addAssociation(info)
+        val adapter = requireNotNull(rig.app.getSystemService<BluetoothManager>()?.adapter)
+        shadowOf(adapter.getRemoteDevice(CAMERA)).setBondState(BluetoothDevice.BOND_BONDED)
+    }
+}
