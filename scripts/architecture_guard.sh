@@ -7,7 +7,7 @@
 #   R4 公共库（全部）             → 应用
 #   R5 公共库                    → android. / java. / javax.（androidMain 源集与 *.android.kt 不计）
 #   R6 应用的 ui 包               → android.bluetooth、android.companion
-#   R7 应用的 main 源集、公共库    → 只存在于 app/src/debug 源集的包
+#   R7 应用的 main 源集、公共库    → 只在 app/src/debug 源集声明的类型（类 / 对象 / 接口 / 类型别名）与包
 #
 # 只读 Kotlin：扫描 app/src/main、app/src/debug、sharednew/src/commonMain、sharednew/src/androidMain 里被 git 跟踪
 # 或新建（未被忽略）的 *.kt，读 package、import（含 as 别名、* 星号）和代码里的全限定名（含字符串模板里），

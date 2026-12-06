@@ -54,17 +54,17 @@ RULES = (
     ("R4", "公共库（全部）", "应用"),
     ("R5", "公共库", "Android 平台 API（android.、java.、javax.）；androidMain 源集与 *.android.kt 不计"),
     ("R6", "应用的 ui 包", "android.bluetooth、android.companion"),
-    ("R7", "应用的 main 源集、公共库", "只存在于 app/src/debug 源集的包"),
+    ("R7", "应用的 main 源集、公共库", "只在 app/src/debug 源集声明的类型与包"),
 )
 RULE_INDEX = {rule: index for index, (rule, _, _) in enumerate(RULES)}
 SET_INDEX = {source_set: index for index, source_set in enumerate(SOURCE_SETS)}
-
-
+# R7 收集的声明关键字：类、对象、接口、类型别名。嵌套在里面的类型只经外层名字引用，不单独收集。
+DECLARATION_KEYWORDS = ("class", "interface", "object", "typealias")
 # import 在 Kotlin 里不是硬关键字：同一行里紧跟在别的词后面时它多半是普通名字（val import = 1、a.import）。
 # 这些符号之后例外：分号、右括号、右方括号，以及 package / import 指令自己的最后一个词
 # （package p import a.b、import a.b import c.d 都能编译，分号可省）和文件注解的字符串。
 DIRECTIVE_ENDERS = (";", ")", "]", "<literal>")
-NO_HEAD, REGISTERED, UNREGISTERED, DELETED = "no-head", "registered", "unregistered", "deleted"
+
 
 # 与 scripts/ui_motion_guard.sh 相同的 Kotlin 词法规则：注释、字符串（含多美元前缀）、字符字面量、反引号名单独成词。
 TOKEN = re.compile(r'//[^\n]*|/\*|\$+"""|\$+"|"""|"|\'(?:\\u[\da-fA-F]{4}|\\[^\n]|[^\'\\\n])\'|'
@@ -240,9 +240,9 @@ def opens_directive(tokens, index, skip):
 
 
 def qualified_names(tokens, skip):
-    """产出代码里写出来的点分名字 (行号, 目标)，例如 a.b.C.member。
+    """产出代码里写出来的点分名字 (行号, 目标, 整条链)，例如 a.b.C.member。
 
-    目标截到第一个以大写字母开头的成分：它之前是包名，它是类，再往后是成员。
+    目标截到第一个以大写字母开头的成分：它之前是包名，它是类，再往后是成员。整条链留给要看成员的规则（R7）。
     """
     index = 0
     total = len(tokens)
@@ -261,18 +261,38 @@ def qualified_names(tokens, skip):
             cursor += 2
         if len(chain) > 1:
             cut = next((position for position, part in enumerate(chain) if starts_upper(part)), len(chain) - 1)
-            yield line, ".".join(chain[:cut + 1])
+            yield line, ".".join(chain[:cut + 1]), ".".join(chain)
         index = cursor
 
 
-class SourceFile:
-    __slots__ = ("source_set", "path", "package", "references", "r5_exempt")
+def declared_types(tokens):
+    """文件顶层声明的类型名（class / interface / object / typealias）。
 
-    def __init__(self, source_set, path, package, references):
+    嵌套在别的类型或函数里面的不收集：外面的代码要引用它们必须先写出外层的名字，对外层名字的引用已经能拦住。
+    """
+    names = []
+    depth = 0
+    for index, (token, _) in enumerate(tokens):
+        if token == "{":
+            depth += 1
+        elif token == "}":
+            depth = max(depth - 1, 0)
+        elif (depth == 0 and token in DECLARATION_KEYWORDS and index + 1 < len(tokens)
+              and is_identifier(tokens[index + 1][0])
+              and (token != "class" or index < 2 or tokens[index - 1][0] != ":" or tokens[index - 2][0] != ":")):
+            names.append(name(tokens[index + 1][0]))
+    return names
+
+
+class SourceFile:
+    __slots__ = ("source_set", "path", "package", "references", "declarations", "r5_exempt")
+
+    def __init__(self, source_set, path, package, references, declarations):
         self.source_set = source_set
         self.path = path
         self.package = package
         self.references = references
+        self.declarations = declarations
         self.r5_exempt = source_set == LIB_SOURCE_SETS[1] or path.endswith(".android.kt")
 
 
@@ -303,7 +323,7 @@ def analyze(source_set, path, text):
                 target, index = parse_directive(tokens, index)
                 if not QUALIFIED.fullmatch(target):
                     raise ValueError(f"第 {line} 行的 import 无法解析：{target}")
-                imports.append((line, target))
+                imports.append((line, target, target))
             else:
                 index += 1
                 continue
@@ -318,33 +338,69 @@ def analyze(source_set, path, text):
     if in_lib != (source_set in LIB_SOURCE_SETS) or not (in_lib or under(package, APP_PACKAGE)):
         expected = LIB_PACKAGE if source_set in LIB_SOURCE_SETS else APP_PACKAGE
         raise ValueError(f"{where}：package {package} 与所在模块不符（应以 {expected} 开头）")
-    return SourceFile(source_set, path, package, sorted(imports + list(qualified_names(tokens, skip))))
+    return SourceFile(source_set, path, package, sorted(imports + list(qualified_names(tokens, skip))),
+                      declared_types(tokens))
 
 
-def rule_for(source, target, debug_packages):
-    """返回第一条命中的规则 ID，没有返回 None。"""
-    name = target[:-2] if target.endswith(".*") else target
-    is_app = under(name, APP_PACKAGE)
-    app_ui = under(name, APP_PACKAGE + ".ui")
-    lib_ui = under(name, LIB_PACKAGE + ".ui")
-    if source.source_set != DEBUG_SOURCE_SET and any(under(name, package) for package in debug_packages):
-        return "R7"
+def containing_package(name, packages):
+    """name 所在的包：它的各级前缀里最长、确实有文件声明的那个；没有返回 None。"""
+    prefix = name
+    while prefix is not None:
+        if prefix in packages:
+            return prefix
+        prefix = prefix.rpartition(".")[0] if "." in prefix else None
+    return None
+
+
+def debug_reference(target, full, debug_types, packages):
+    """main 或公共库对调试专属类型的引用：返回要登记的目标，没有返回 None。
+
+    目标（import，或截到类的全限定名）落在调试专属类型之下即命中，登记的是这个类型的完整限定名；全限定名被截短时
+    （…DebugOnly.preview.Probe 截成 …DebugOnly）再看整条链。目标落在只在 debug 声明的包里也算：所在包取整条链
+    最长的、确实有文件声明的包前缀（在所有源集里找，不只看 debug 的），所以 debug 包的生产子包（com.x.feature.prod）
+    不算。
+    """
+    star = target.endswith(".*")
+    name_ = target[:-2] if star else target
+    chain = name_ if star else full
+    for declared in debug_types:
+        if under(name_, declared) or under(chain, declared):
+            return declared
+    package = containing_package(chain, packages)
+    if package is None or not packages[package]:
+        return None
+    member = chain[len(package) + 1:] if len(chain) > len(package) else ""
+    if star or not member:
+        return target if star else package
+    return package + "." + member.split(".")[0]
+
+
+def rule_for(source, target, full, debug_types, packages):
+    """返回 (第一条命中的规则 ID, 登记的目标)，没有返回 None。"""
+    name_ = target[:-2] if target.endswith(".*") else target
+    is_app = under(name_, APP_PACKAGE)
+    app_ui = under(name_, APP_PACKAGE + ".ui")
+    lib_ui = under(name_, LIB_PACKAGE + ".ui")
+    if source.source_set != DEBUG_SOURCE_SET:
+        leaked = debug_reference(target, full, debug_types, packages)
+        if leaked is not None:
+            return "R7", leaked
     if source.source_set in APP_SOURCE_SETS:
         if under(source.package, APP_PACKAGE + ".service") and (app_ui or lib_ui):
-            return "R1"
-        if under(source.package, APP_PACKAGE + ".ui") and (under(name, "android.bluetooth")
-                                                           or under(name, "android.companion")):
-            return "R6"
+            return "R1", target
+        if under(source.package, APP_PACKAGE + ".ui") and (under(name_, "android.bluetooth")
+                                                           or under(name_, "android.companion")):
+            return "R6", target
         return None
     if under(source.package, LIB_PACKAGE + ".remote.wifi"):
-        if under(name, LIB_PACKAGE + ".bluetooth") or lib_ui or under(name, COMPOSE_PACKAGE) or is_app:
-            return "R2"
-    if under(source.package, LIB_PACKAGE + ".bluetooth") and under(name, LIB_PACKAGE + ".remote.wifi"):
-        return "R3"
+        if under(name_, LIB_PACKAGE + ".bluetooth") or lib_ui or under(name_, COMPOSE_PACKAGE) or is_app:
+            return "R2", target
+    if under(source.package, LIB_PACKAGE + ".bluetooth") and under(name_, LIB_PACKAGE + ".remote.wifi"):
+        return "R3", target
     if is_app:
-        return "R4"
+        return "R4", target
     if is_platform(target):  # 公共库引用平台包；豁免的文件（androidMain / *.android.kt）在 scan 里只计数
-        return None if source.r5_exempt else "R5"
+        return "R5", target
     return None
 
 
@@ -353,20 +409,36 @@ def is_platform(target):
     return root in PLATFORM_ROOTS or target.startswith(PLATFORM_PACKAGES)
 
 
+def debug_only_symbols(analyzed):
+    """只在 debug 源集出现的类型（包名.简单名），以及各个已声明的包 → 是否只在 debug 声明。
+
+    同一个限定名或包在别的源集里也出现过就不算调试专属。
+    """
+    types, packages = {}, {}
+    for source in analyzed:
+        debug = source.source_set == DEBUG_SOURCE_SET
+        packages[source.package] = packages.get(source.package, True) and debug
+        for declared in source.declarations:
+            types.setdefault(f"{source.package}.{declared}", set()).add(debug)
+    return {symbol for symbol, owners in types.items() if owners == {True}}, packages
+
+
 def scan(files):
     """files：[(源集, 相对路径, 文本)]；返回 (命中, R5 豁免计数)。命中按规则、源集、路径、行号排序。"""
     analyzed = [analyze(source_set, path, text) for source_set, path, text in files]
-    debug_packages = {source.package for source in analyzed if source.source_set == DEBUG_SOURCE_SET}
-    debug_packages -= {source.package for source in analyzed if source.source_set != DEBUG_SOURCE_SET}
+    debug_types, packages = debug_only_symbols(analyzed)
     hits = []
     exempt = Counter()
     for source in analyzed:
-        for line, target in source.references:
-            rule = rule_for(source, target, debug_packages)
-            if rule is not None:
-                hits.append((rule, source.source_set, source.path, line, target))
-            elif source.r5_exempt and source.source_set in LIB_SOURCE_SETS and is_platform(target):
+        for line, target, full in source.references:
+            found = rule_for(source, target, full, debug_types, packages)
+            if found is None:
+                continue
+            rule, listed = found
+            if rule == "R5" and source.r5_exempt:  # 豁免的文件（androidMain / *.android.kt）只计数
                 exempt[(source.source_set, source.path)] += 1
+            else:
+                hits.append((rule, source.source_set, source.path, line, listed))
 
     def order(hit):
         return (RULE_INDEX[hit[0]], SET_INDEX[hit[1]], hit[2], hit[3], hit[4])

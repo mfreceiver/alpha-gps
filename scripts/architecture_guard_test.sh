@@ -3,7 +3,7 @@
 #   场景 1  真实仓库：当前基线下 --strict 通过
 #   场景 2  读取方式（R1 样例，一次只改一个条件）：import / as 别名 / 星号 / 代码里的全限定名 / 字符串模板里；
 #           注释、KDoc、字符串里的同名字样不误报；不在 service 包、目标不是 ui 包时不误报
-#   场景 3  七条规则各自的正例与反例（R5 两类豁免各一正例 + 一个不豁免的反例）
+#   场景 3  七条规则各自的正例与反例（R5 两类豁免各一正例 + 一个不豁免的反例；R7 按声明的类型与包）
 #   场景 4  基线：首次建立、同次数换文件、次数下降 / 增长、--update-baseline 拒绝吸收新越界、
 #           手改基线放行新越界被拒、原样迁移（改名）、删掉已提交的基线、格式错误
 #   场景 5  扫描范围：未跟踪的新文件在内；build/、测试源集、非源码文件在外
@@ -12,7 +12,9 @@
 #           包与模块不符、基线格式错误、未知参数 → rc=2
 #   场景 8  Kotlin 词法：合法的换行与注释里的 import、写坏的 import、反引号名字、多美元字符串、
 #           名字叫 import 的普通标识符（逐行对应复审报告里的样例表）
-#   场景 9  变异验证：把守卫改坏一处，对应用例的结论必须翻转
+#   场景 9  R7 按声明：只在 debug 源集声明的类型、同包里 main 另有声明、debug 包的生产子包、
+#           debug 独占包的子包、嵌套类型、类型别名、不是声明的 class / object
+#   场景 10 变异验证：把守卫改坏一处，对应用例的结论必须翻转
 set -uo pipefail
 
 HERE=$(cd "$(dirname "$(readlink -f -- "${BASH_SOURCE[0]}")")" && pwd)
@@ -310,17 +312,21 @@ kt "$R" "$PREVIEW" "$PREVIEW_PKG"
 kt "$R" "$APP_DEBUG/debug/RuntimeOverrides.kt" com.saschl.cameragps.debug "import $PREVIEW_PKG.GlassComponentsPreview"
 guard "$R"
 check "debug 源集引用调试包不算（R7 不管 app/src/debug）" rc_out 0 "$PASS"
-R=$(new_repo r7sharedpkg)
+R=$(new_repo r7pkgstar)
 kt "$R" "$PREVIEW" "$PREVIEW_PKG"
-kt "$R" "$APP_MAIN/ui/preview/SharedPreview.kt" "$PREVIEW_PKG"
+kt "$R" "$APP_MAIN/AppServices.kt" com.saschl.cameragps "import $PREVIEW_PKG.*"
+guard "$R"
+check "R7 星号导入只在 debug 声明的包被拦" rc_out 1 "R7 $APP_MAIN/AppServices.kt:2 → $PREVIEW_PKG.*"
+R=$(new_repo r7sharedpkg)
+kt "$R" "$PREVIEW" "$PREVIEW_PKG" "class GlassComponentsPreview"
+kt "$R" "$APP_MAIN/ui/preview/SharedPreview.kt" "$PREVIEW_PKG" "class SharedPreview"
+kt "$R" "$APP_MAIN/AppServices.kt" com.saschl.cameragps "import $PREVIEW_PKG.*"
+guard "$R"
+check "main 与 debug 共有的包：星号导入只按包判断，不命中" rc_out 0 "$PASS"
 kt "$R" "$APP_MAIN/AppServices.kt" com.saschl.cameragps "import $PREVIEW_PKG.GlassComponentsPreview"
 guard "$R"
-check "包在 main 源集也声明 → 不再是只在 debug → 不算" rc_out 0 "$PASS"
-R=$(new_repo r7seam)
-kt "$R" "$APP_MAIN/debug/DebugOverrides.kt" com.saschl.cameragps.debug
-kt "$R" "$APP_MAIN/AppServices.kt" com.saschl.cameragps "import com.saschl.cameragps.debug.RuntimeOverrides"
-guard "$R"
-check "接缝包在 main 也声明 → main 引用它不算（按包不按类）" rc_out 0 "$PASS"
+check "同一个包：按名字导入只在 debug 声明的类型 → 命中" \
+  rc_out 1 "R7 $APP_MAIN/AppServices.kt:2 → $PREVIEW_PKG.GlassComponentsPreview"
 echo "场景 4：基线"
 R=$(new_repo base)
 kt "$R" "$SVC" com.saschl.cameragps.service "import $LIB_UI"
@@ -565,7 +571,7 @@ check "未知参数 → 用法错误" rc_is 2
 guard "$R" --help
 check "--help → 0" rc_out 0 "R7"
 guard "$R" -h
-check "-h 打印头注释 → 0" rc_out 0 "只存在于 app/src/debug 源集的包"
+check "-h 打印头注释 → 0" rc_out 0 "声明的类型（类 / 对象 / 接口 / 类型别名）与包"
 check "-h 只打印头注释" out_lacks "set -uo pipefail"
 echo "场景 8：Kotlin 词法（逐行对应复审报告的样例表）"
 UI=com.saschl.cameragps.ui
@@ -644,7 +650,73 @@ kt "$R" "$SVC" com.saschl.cameragps.service "import $UI.\`C D\`"
 guard "$R" --strict
 check "A B 换成 C D 是另一个键，旧键不再抵账" rc_out_err 1 "architecture-guard: FAIL (基线外 1 处，过期键 1 条)" \
   "基线外新增键：R1 | app/src/main | java/com/saschl/cameragps/service/Svc.kt | $UI.\`C D\` | 当前 1，基线 0"
-echo "场景 9：变异验证（改坏守卫的一处，对应用例的结论必须翻转）"
+
+echo "场景 9：R7 按声明"
+DBG=$APP_DEBUG/debug/RuntimeOverrides.kt
+DBG_TYPE=com.saschl.cameragps.debug.RuntimeOverrides
+SEAM=$APP_MAIN/debug/Seam.kt
+R=$(new_repo r7decl)
+kt "$R" "$DBG" com.saschl.cameragps.debug "object RuntimeOverrides"
+kt "$R" "$SEAM" com.saschl.cameragps.debug "object Seam"
+kt "$R" "$APP_MAIN/AppServices.kt" com.saschl.cameragps "import $DBG_TYPE"
+guard "$R"
+check "main 引用只在 debug 源集声明的类型被拦（同包里 main 另有声明不算豁免）" \
+  rc_out 1 "R7 $APP_MAIN/AppServices.kt:2 → $DBG_TYPE"
+R=$(new_repo r7nested)
+kt "$R" "$DBG" com.saschl.cameragps.debug "class RuntimeOverrides { class Inner }"
+kt "$R" "$SEAM" com.saschl.cameragps.debug "object Seam"
+kt "$R" "$APP_MAIN/AppServices.kt" com.saschl.cameragps "import $DBG_TYPE.Inner"
+guard "$R"
+check "嵌套类型记到外层声明上" rc_out 1 "R7 $APP_MAIN/AppServices.kt:2 → $DBG_TYPE"
+R=$(new_repo r7alias)
+kt "$R" "$DBG" com.saschl.cameragps.debug "typealias RuntimeOverrides = Any"
+kt "$R" "$SEAM" com.saschl.cameragps.debug "object Seam"
+kt "$R" "$APP_MAIN/AppServices.kt" com.saschl.cameragps "import $DBG_TYPE"
+guard "$R"
+check "类型别名同样算声明" rc_out 1 "R7 $APP_MAIN/AppServices.kt:2 → $DBG_TYPE"
+R=$(new_repo r7interface)
+kt "$R" "$DBG" com.saschl.cameragps.debug "interface RuntimeOverrides"
+kt "$R" "$SEAM" com.saschl.cameragps.debug "object Seam"
+kt "$R" "$APP_MAIN/AppServices.kt" com.saschl.cameragps "val overrides: $DBG_TYPE? = null"
+guard "$R"
+check "接口同样算声明（全限定名引用）" rc_out 1 "R7 $APP_MAIN/AppServices.kt:2 → $DBG_TYPE"
+R=$(new_repo r7libdecl)
+kt "$R" "$DBG" com.saschl.cameragps.debug "object RuntimeOverrides"
+kt "$R" "$SEAM" com.saschl.cameragps.debug "object Seam"
+kt "$R" "$LIB_CM/Core.kt" com.sasch.cameragps.sharednew "val overrides = $DBG_TYPE"
+guard "$R"
+check "公共库引用 debug 专属类型同样被拦" rc_out 1 "R7 $LIB_CM/Core.kt:2 → $DBG_TYPE"
+R=$(new_repo r7local)
+kt "$R" "$DBG" com.saschl.cameragps.debug "val c = String::class" "fun make() = object : Runnable { override fun run() {} }" \
+  "fun helper() { class Local }"
+kt "$R" "$SEAM" com.saschl.cameragps.debug "object Seam"
+kt "$R" "$APP_MAIN/AppServices.kt" com.saschl.cameragps "import com.saschl.cameragps.debug.String" \
+  "import com.saschl.cameragps.debug.Runnable" "import com.saschl.cameragps.debug.Local"
+guard "$R"
+check "::class、匿名 object、函数里的局部类不是声明" rc_out 0 "$PASS"
+R=$(new_repo r7prodsub)
+kt "$R" "$APP_DEBUG/feature/DebugFeature.kt" com.saschl.cameragps.feature "object DebugFeature"
+kt "$R" "$APP_MAIN/feature/prod/Stable.kt" com.saschl.cameragps.feature.prod "object Stable"
+kt "$R" "$APP_MAIN/AppServices.kt" com.saschl.cameragps "import com.saschl.cameragps.feature.prod.Stable"
+guard "$R"
+check "debug 包的生产子包不是调试专属" rc_out 0 "$PASS"
+R=$(new_repo r7subdecl)
+kt "$R" "$APP_DEBUG/debugonly/Only.kt" com.saschl.cameragps.debugonly "object Only"
+kt "$R" "$APP_DEBUG/debugonly/preview/Probe.kt" com.saschl.cameragps.debugonly.preview "object Probe"
+kt "$R" "$APP_MAIN/AppServices.kt" com.saschl.cameragps "val probe = com.saschl.cameragps.debugonly.preview.Probe"
+guard "$R"
+check "debug 独占包的子包：按声明的类型拦下" \
+  rc_out 1 "R7 $APP_MAIN/AppServices.kt:2 → com.saschl.cameragps.debugonly.preview.Probe"
+R=$(new_repo r7subfn)
+kt "$R" "$APP_DEBUG/debugonly/Only.kt" com.saschl.cameragps.debugonly "object Only"
+kt "$R" "$APP_DEBUG/debugonly/preview/Probe.kt" com.saschl.cameragps.debugonly.preview "fun probe() {}"
+kt "$R" "$APP_MAIN/AppServices.kt" com.saschl.cameragps "val probe = com.saschl.cameragps.debugonly.preview.probe()" \
+  "import com.saschl.cameragps.debugonly.preview.probe"
+guard "$R"
+check "debug 独占包的子包：顶层函数的全限定名同样拦下（按包判断）" \
+  rc_out 1 "R7 $APP_MAIN/AppServices.kt:2 → com.saschl.cameragps.debugonly.preview.probe"
+check "debug 独占包的子包：import 与全限定名各算一处" out_has "architecture-guard: FAIL (基线外 2 处，过期键 0 条)"
+echo "场景 10：变异验证（改坏守卫的一处，对应用例的结论必须翻转）"
 R=$(r1_sample mut-fqn "val receipt: $LIB_UI? = null")
 check "变异 1 改动了守卫（不再读代码里的全限定名）" \
   mutate "$TMP/mut1" 's/sorted(imports + list(qualified_names(tokens, skip)))/sorted(imports)/'
@@ -662,8 +734,7 @@ BIN="$TMP/mut3/architecture_guard.sh" guard "$R"
 BIN=
 check "变异 3 被发现：字符串模板里的全限定名不再被拦" rc_is 0
 R=$(r1_sample mut-rule "import $LIB_UI")
-R=$(r1_sample mut-rule "import $LIB_UI")
-check "变异 4 改动了守卫（R1 不再判违规）" mutate "$TMP/mut4" 's/return "R1"/return None/'
+check "变异 4 改动了守卫（R1 不再判违规）" mutate "$TMP/mut4" 's/return "R1", target/return None/'
 BIN="$TMP/mut4/architecture_guard.sh" guard "$R"
 BIN=
 check "变异 4 被发现：service → ui 的 import 不再被拦" rc_is 0
@@ -677,7 +748,7 @@ check "变异 5 被发现：service 包之外的引用被误拦" rc_is 1
 R=$(new_repo mut-r7)
 kt "$R" "$PREVIEW" "$PREVIEW_PKG"
 kt "$R" "$APP_MAIN/AppServices.kt" com.saschl.cameragps "import $PREVIEW_PKG.GlassComponentsPreview"
-check "变异 6 改动了守卫（R7 不再判违规）" mutate "$TMP/mut6" 's/return "R7"/return None/'
+check "变异 6 改动了守卫（R7 不再判违规）" mutate "$TMP/mut6" 's/return "R7", leaked/return None/'
 BIN="$TMP/mut6/architecture_guard.sh" guard "$R"
 BIN=
 check "变异 6 被发现：引用 debug 专属包不再被拦" rc_is 0
@@ -748,6 +819,24 @@ check "变异 14 改动了守卫（反引号里的普通标识符不再规范化
 BIN="$TMP/mut14/architecture_guard.sh" guard "$R"
 BIN=
 check "变异 14 被发现：目标里的反引号没有去掉，规则匹配不上" rc_is 0
+R=$(new_repo mut-decl)
+kt "$R" "$DBG" com.saschl.cameragps.debug "object RuntimeOverrides"
+kt "$R" "$SEAM" com.saschl.cameragps.debug "object Seam"
+kt "$R" "$APP_MAIN/AppServices.kt" com.saschl.cameragps "import $DBG_TYPE"
+check "变异 15 改动了守卫（不再收集只在 debug 声明的类型）" mutate "$TMP/mut15" \
+  's/return {symbol for symbol, owners in types.items() if owners == {True}}, packages/return set(), packages/'
+BIN="$TMP/mut15/architecture_guard.sh" guard "$R"
+BIN=
+check "变异 15 被发现：引用 debug 专属类型不再被拦" rc_is 0
+R=$(new_repo mut-prodsub)
+kt "$R" "$APP_DEBUG/feature/DebugFeature.kt" com.saschl.cameragps.feature "object DebugFeature"
+kt "$R" "$APP_MAIN/feature/prod/Stable.kt" com.saschl.cameragps.feature.prod "object Stable"
+kt "$R" "$APP_MAIN/AppServices.kt" com.saschl.cameragps "import com.saschl.cameragps.feature.prod.Stable"
+check "变异 16 改动了守卫（所在包只看 debug 声明的包）" \
+  mutate "$TMP/mut16" 's/if package is None or not packages\[package\]:/if package is None:/'
+BIN="$TMP/mut16/architecture_guard.sh" guard "$R"
+BIN=
+check "变异 16 被发现：生产子包被当成调试专属" rc_is 1
 
 echo "architecture_guard_test: $PASSED passed, $FAILED failed"
 [ "$FAILED" -eq 0 ]
