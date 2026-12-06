@@ -5630,7 +5630,7 @@ check "变异 163a 被发现：枚举伴生嵌套类型 Marker 第 13 行立即�
 
 check "变异 163b 改动了守卫（撤销跨边界伴生函数签名校验，退回按简单名放行调用）" \
   mutate "$TMP/mut163b" \
-  's/if _matches_arity(call_spec, entry\.get("static_fun_specs", {})\.get(simple, ()), active_receivers, type_supers=type_supers):/if call_spec is not None and simple in entry.get("static_fun_specs", {}):/g'
+  's/if _matches_arity(call_spec, entry\.get("static_fun_specs", {})\.get(simple, ()), active_receivers, type_supers=type_supers, type_variances=type_variances, type_param_names=type_param_names):/if call_spec is not None and simple in entry.get("static_fun_specs", {}):/g'
 BIN="$TMP/mut163b/architecture_guard.sh" guard "$RB28B" --strict; BIN=
 grep -vF ":23 " "$TMP/b28b_expected" > "$TMP/mut163b_expected"
 check "变异 163b 被发现：HostCompFun.Nested.bad1()=pick() 第 23 行被不适用的 fun pick(x) 吞掉漏报" \
@@ -6151,15 +6151,15 @@ kt "$RB30C" "$B30CUSE" "$DBGP" \
   '  enum class PickEnumSec {' \
   '    A("e");' \
   '    private constructor(x: String)' \
-  '    class Inside { fun read() = PickEnumSec(1) }' \
+  '    class Inside { fun read() = PickEnumSec(argInt()) }' \
   '  }' \
   '  abstract class PickAbsSec {' \
   '    private constructor(x: String)' \
-  '    class Inside { fun read() = PickAbsSec(1) }' \
+  '    class Inside { fun read() = PickAbsSec(argInt()) }' \
   '  }' \
   '  sealed class PickSealedSec {' \
   '    private constructor(x: String)' \
-  '    class Inside { fun read() = PickSealedSec(1) }' \
+  '    class Inside { fun read() = PickSealedSec(argInt()) }' \
   '  }' \
   '}' \
   'class HostCtor {' \
@@ -6202,7 +6202,8 @@ kt "$RB30C" "$B30CUSE" "$DBGP" \
   '    }' \
   '    class Nested { fun badCall() = PickPrivCompInComp(1) }' \
   '  }' \
-  '}'
+  '}' \
+  'fun argInt(): Int = 1'
 guard "$RB30C" --strict; W30C=$RC; cp "$TMP/out" "$TMP/w30c_out"
 commit "$RB30C" "fixture b3b30-scope-ctor-ref-object"
 R30C=0; ARCHITECTURE_GUARD_ROOT="$RB30C" "$GUARD" --git-ref HEAD --strict >"$TMP/r30c_out" 2>"$TMP/r30c_err" || R30C=$?
@@ -6570,6 +6571,358 @@ BIN="$TMP/mut194/architecture_guard.sh" guard "$RB31C" --strict; BIN=
 } | sort -t: -k2,2n -s > "$TMP/mut194_expected"
 check "变异 194 被发现（blind-secondary-ref）：私有次构造 ::PickSecRef 第 19 行误报" \
   bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut194_expected" "$TMP/out"
+
+RB32A=$(new_repo b3b32-arg-compat-receiver-vararg)
+register "$RB32A"
+kt "$RB32A" "$DBG" "$DBGP" \
+  'fun PickQual(x: (String) -> String) = x("ok")' \
+  'fun PickExpr(x: Int) = x' \
+  'fun PickLit(x: Int) = x' \
+  'fun PickLitAdapt(y: Long) = 2' \
+  'fun PickVarRef(x: (String) -> String) = x("ok")' \
+  'fun PickVarLam(x: (String) -> String) = x("ok")' \
+  'fun pRetA() = 0' \
+  'fun pAliasA() = 0'
+B32AUSE="app/src/main/java/com/saschl/cameragps/debug/UseB332A.kt"
+kt "$RB32A" "$B32AUSE" "$DBGP" \
+  'object Ref { fun go(s: String) = s }' \
+  'fun goA(s: String) = s' \
+  'enum class EQual {' \
+  '  PickQual;' \
+  '  operator fun invoke(vararg x: (String) -> String) = 1' \
+  '  fun bad() = PickQual(x = Ref::go)' \
+  '  fun okArr() = PickQual(x = arrayOf(Ref::go))' \
+  '  fun okPos() = PickQual(Ref::go)' \
+  '}' \
+  'enum class EExpr {' \
+  '  PickExpr;' \
+  '  operator fun invoke(vararg x: Int) = 1' \
+  '  fun bad() = PickExpr(x = 1 + 2)' \
+  '  fun okArr() = PickExpr(x = intArrayOf(1 + 2))' \
+  '}' \
+  'enum class ELit {' \
+  '  PickLit;' \
+  '  operator fun invoke(x: String) = 1' \
+  '  fun badIntToStr() = PickLit(1)' \
+  '  fun okStr() = PickLit("ok")' \
+  '}' \
+  'enum class ELitAdapt {' \
+  '  PickLitAdapt;' \
+  '  operator fun invoke(x: Short) = 1' \
+  '  fun okShort() = PickLitAdapt(1)' \
+  '}' \
+  'enum class EVarRef {' \
+  '  PickVarRef;' \
+  '  operator fun invoke(vararg x: (String) -> String) = 1' \
+  '  fun badNamed() = PickVarRef(x = ::goA)' \
+  '  fun okPos() = PickVarRef(::goA)' \
+  '  fun okSpread() = PickVarRef(x = *arrayOf(::goA))' \
+  '}' \
+  'enum class EVarLam {' \
+  '  PickVarLam;' \
+  '  operator fun invoke(vararg x: (String) -> String) = 1' \
+  '  fun badNamed() = PickVarLam(x = { s: String -> s })' \
+  '  fun okPos() = PickVarLam({ s: String -> s })' \
+  '  fun okSpread() = PickVarLam(x = *arrayOf({ s: String -> s }))' \
+  '}' \
+  'typealias IntRecA = Int.() -> Int' \
+  'class HostRecA {' \
+  '  companion object {' \
+  '    val pRetA: Int.() -> Int = { this }' \
+  '    val pAliasA: IntRecA = { 1 }' \
+  '  }' \
+  '  class Nested {' \
+  '    fun okExpr(): Int.() -> Int = { pRetA() }' \
+  '    fun okGrouped(): Int.() -> Int = ({ pRetA() })' \
+  '    fun badNoRec(): () -> Int = { pRetA() }' \
+  '    fun Int.okAlias() = pAliasA()' \
+  '  }' \
+  '}'
+guard "$RB32A" --strict; W32A=$RC; cp "$TMP/out" "$TMP/w32a_out"
+commit "$RB32A" "fixture b3b32-arg-compat-receiver-vararg"
+R32A=0; ARCHITECTURE_GUARD_ROOT="$RB32A" "$GUARD" --git-ref HEAD --strict >"$TMP/r32a_out" 2>"$TMP/r32a_err" || R32A=$?
+cat > "$TMP/b32a_expected" <<EOF
+R7 $B32AUSE:7 → $DBGP.PickQual
+R7 $B32AUSE:14 → $DBGP.PickExpr
+R7 $B32AUSE:20 → $DBGP.PickLit
+R7 $B32AUSE:31 → $DBGP.PickVarRef
+R7 $B32AUSE:38 → $DBGP.PickVarLam
+R7 $B32AUSE:51 → $DBGP.pRetA
+EOF
+check "B3-B32 限定引用/算式标量/整数字面量拒绝、vararg引用与lambda独立覆盖及函数值接收者路径在双入口精确命中 6 条" \
+  bash -c '[ "$1" -eq 1 ] && [ "$2" -eq 1 ] && diff -u "$3" <(grep "^R7 " "$4") && diff -u "$3" <(grep "^R7 " "$5")' _ "$W32A" "$R32A" "$TMP/b32a_expected" "$TMP/w32a_out" "$TMP/r32a_out"
+
+check "变异 195a 改动了守卫（_is_bound_or_qual_callable_ref 撤销限定引用形态识别）" \
+  mutate "$TMP/mut195a" \
+  '/^    def _is_bound_or_qual_callable_ref/,/^    def /s/return pos == hi - 3/return False/'
+BIN="$TMP/mut195a/architecture_guard.sh" guard "$RB32A" --strict; BIN=
+grep -vF ":7 " "$TMP/b32a_expected" > "$TMP/mut195a_expected"
+check "变异 195a 被发现：PickQual(x = Ref::go) 第 7 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut195a_expected" "$TMP/out"
+
+check "变异 195b 改动了守卫（_eval_const_scalar_kind 撤销纯常量二目表达式求值）" \
+  mutate "$TMP/mut195b" \
+  '/^    def _eval_const_scalar_kind/,/^    def /s/if split_idx is None:/if True:/'
+BIN="$TMP/mut195b/architecture_guard.sh" guard "$RB32A" --strict; BIN=
+grep -vF ":14 " "$TMP/b32a_expected" > "$TMP/mut195b_expected"
+check "变异 195b 被发现：PickExpr(x = 1 + 2) 第 14 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut195b_expected" "$TMP/out"
+
+check "变异 195c 改动了守卫（_arg_shape_compatible 撤销非函数标量字面量类型核对）" \
+  mutate "$TMP/mut195c" \
+  '/^def _arg_shape_compatible/,/^def /s/if p_kind == "declared":/return True\n        if p_kind == "declared":/'
+BIN="$TMP/mut195c/architecture_guard.sh" guard "$RB32A" --strict; BIN=
+grep -vF ":20 " "$TMP/b32a_expected" > "$TMP/mut195c_expected"
+check "变异 195c 被发现：PickLit(1) 对 x: String 第 20 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut195c_expected" "$TMP/out"
+
+check "变异 196 改动了守卫（保留 scalar_literal 拦阻，撤销具名 vararg 对 callable_ref/lambda 的拒绝）" \
+  mutate "$TMP/mut196" \
+  '/^def _matches_sig/,/^def /s/arg_shape in ("scalar_literal", "lambda", "callable_ref"):/arg_shape == "scalar_literal":/'
+BIN="$TMP/mut196/architecture_guard.sh" guard "$RB32A" --strict; BIN=
+grep -vE ":(7|31|38) " "$TMP/b32a_expected" > "$TMP/mut196_expected"
+check "变异 196 被发现：PickQual(x=Ref::go) 第 7 行、PickVarRef(x=::goA) 第 31 行与 PickVarLam(x={...}) 第 38 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut196_expected" "$TMP/out"
+BIN="$TMP/mut196/architecture_guard.sh" guard "$RB31A" --strict; BIN=
+check "变异 196 保留 RB31A 既有具名 vararg 标量输出不变" \
+  bash -c '[ "$1" -eq 1 ] && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/b31a_expected" "$TMP/out"
+
+check "变异 197 改动了守卫（表达式函数体返回显式接收者函数值时撤销 lambda 接收者登记）" \
+  mutate "$TMP/mut197" \
+  's/_register_lambda_receiver_rhs(sig_end + 1, expr_end, ret_type_sig)/pass/'
+BIN="$TMP/mut197/architecture_guard.sh" guard "$RB32A" --strict; BIN=
+{ cat "$TMP/b32a_expected"
+  echo "R7 $B32AUSE:49 → $DBGP.pRetA"
+  echo "R7 $B32AUSE:50 → $DBGP.pRetA"
+} | sort -t: -k2,2n -s > "$TMP/mut197_expected"
+check "变异 197 被发现：fun okExpr/okGrouped 第 49/50 行误报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut197_expected" "$TMP/out"
+
+check "变异 198 改动了守卫（_function_type_sig 撤销 typealias 接收者函数类型展开）" \
+  mutate "$TMP/mut198" \
+  '/^def _function_type_sig/,/^def /s/alias_hit = _resolve_alias_target(/alias_hit = None #/'
+BIN="$TMP/mut198/architecture_guard.sh" guard "$RB32A" --strict; BIN=
+{ cat "$TMP/b32a_expected"
+  echo "R7 $B32AUSE:52 → $DBGP.pAliasA"
+} | sort -t: -k2,2n -s > "$TMP/mut198_expected"
+check "变异 198 被发现：伴生 typealias 接收者 fun Int.okAlias 第 52 行误报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut198_expected" "$TMP/out"
+
+RB32B=$(new_repo b3b32-expected-fn-cast-member-ref)
+register "$RB32B"
+kt "$RB32B" "$DBG" "$DBGP" \
+  'fun PickNamed(s: String): Any = s' \
+  'fun PickAlias(s: String): Any = s' \
+  'fun PickIf(s: String): Any = s' \
+  'fun PickCall(s: String): Any = s' \
+  'fun PickCallTop(s: String): Any = s' \
+  'fun PickCast(n: Int): String = n.toString()' \
+  'fun PickM6(s: String) = s' \
+  'fun PickM6Ret(n: Int): String = n.toString()' \
+  'fun PickCtorRet(n: Int): String = n.toString()' \
+  'fun PickBlockRet(n: Int): String = n.toString()'
+B32BUSE="app/src/main/java/com/saschl/cameragps/debug/UseB332B.kt"
+kt "$RB32B" "$B32BUSE" "$DBGP" \
+  'class Host2B {' \
+  '  class PickNamed private constructor(x: Int) {' \
+  '    class Inside { val ref: (text: String) -> Any = ::PickNamed }' \
+  '    class Ok { val ref: (value: Int) -> Any = ::PickNamed }' \
+  '  }' \
+  '  typealias BuildStr = (String) -> Any' \
+  '  typealias BuildInt = (Int) -> Any' \
+  '  class PickAlias private constructor(x: Int) {' \
+  '    class Inside { val ref: BuildStr = ::PickAlias }' \
+  '    class Ok { val ref: BuildInt = ::PickAlias }' \
+  '  }' \
+  '  class PickIf private constructor(x: Int) {' \
+  '    class Inside { fun f(choose: Boolean): Any { val r: (String) -> Any = if (choose) ::PickIf else { s: String -> s }; return r } }' \
+  '    class Ok { fun f(choose: Boolean): Any { val r: (Int) -> Any = if (choose) ::PickIf else { i: Int -> i }; return r } }' \
+  '  }' \
+  '  fun consumeStr(f: (String) -> Any) = f("ok")' \
+  '  fun consumeInt(f: (Int) -> Any) = f(1)' \
+  '  inner class PickCall private constructor(x: Int) {' \
+  '    inner class Inside { fun f() = consumeStr(::PickCall) }' \
+  '    inner class Ok { fun f() = consumeInt(::PickCall) }' \
+  '  }' \
+  '  class PickCallTop private constructor(x: Int) {' \
+  '    class Inside { fun f() = consumeStrTop(::PickCallTop) }' \
+  '    class Ok { fun f() = consumeIntTop(::PickCallTop) }' \
+  '  }' \
+  '  class PickCast private constructor(x: Int) {' \
+  '    class Ok { val ref: Any = (::PickCast) as (Int) -> String }' \
+  '  }' \
+  '  object HostObjM6 {' \
+  '    class PickM6 private constructor(a: Boolean, b: Int)' \
+  '    fun PickM6(x: Int) = x' \
+  '    class PickM6Ret private constructor(a: Boolean, b: Int)' \
+  '    fun PickM6Ret(x: Int): Int = x' \
+  '    class Nested {' \
+  '      val bad: (String) -> String = ::PickM6' \
+  '      val ok: (Int) -> Int = ::PickM6' \
+  '      val badRet: (Int) -> String = ::PickM6Ret' \
+  '      val okRet: (Int) -> Int = ::PickM6Ret' \
+  '    }' \
+  '  }' \
+  '  class PickCtorRet private constructor(n: Int) {' \
+  '    class Inside {' \
+  '      val badRet: (Int) -> String = ::PickCtorRet' \
+  '      val okAny: (Int) -> Any = ::PickCtorRet' \
+  '    }' \
+  '  }' \
+  '  class PickBlockRet private constructor(n: Int) {' \
+  '    class Inside {' \
+  '      fun badBlock(): (Int) -> String { return ::PickBlockRet }' \
+  '      fun okBlock(): (Int) -> Any { return ::PickBlockRet }' \
+  '    }' \
+  '  }' \
+  '}' \
+  'fun consumeStrTop(f: (String) -> Any) = f("ok")' \
+  'fun consumeIntTop(f: (Int) -> Any) = f(1)'
+guard "$RB32B" --strict; W32B=$RC; cp "$TMP/out" "$TMP/w32b_out"
+commit "$RB32B" "fixture b3b32-expected-fn-cast-member-ref"
+R32B=0; ARCHITECTURE_GUARD_ROOT="$RB32B" "$GUARD" --git-ref HEAD --strict >"$TMP/r32b_out" 2>"$TMP/r32b_err" || R32B=$?
+cat > "$TMP/b32b_expected" <<EOF
+R7 $B32BUSE:4 → $DBGP.PickNamed
+R7 $B32BUSE:10 → $DBGP.PickAlias
+R7 $B32BUSE:14 → $DBGP.PickIf
+R7 $B32BUSE:20 → $DBGP.PickCall
+R7 $B32BUSE:24 → $DBGP.PickCallTop
+R7 $B32BUSE:36 → $DBGP.PickM6
+R7 $B32BUSE:38 → $DBGP.PickM6Ret
+R7 $B32BUSE:44 → $DBGP.PickCtorRet
+R7 $B32BUSE:50 → $DBGP.PickBlockRet
+EOF
+check "B3-B32 函数类型命名参数/别名/if/直接调用传播、as强转豁免、成员函数引用与ctor结果/return语句回归测试在双入口精确命中 9 条" \
+  bash -c '[ "$1" -eq 1 ] && [ "$2" -eq 1 ] && diff -u "$3" <(grep "^R7 " "$4") && diff -u "$3" <(grep "^R7 " "$5")' _ "$W32B" "$R32B" "$TMP/b32b_expected" "$TMP/w32b_out" "$TMP/r32b_out"
+
+check "变异 199a 改动了守卫（_strip_fn_param_name 撤销函数类型形参名剥离）" \
+  mutate "$TMP/mut199a" \
+  '/^def _strip_fn_param_name/,/^def /s/return cur + 2/return s/'
+BIN="$TMP/mut199a/architecture_guard.sh" guard "$RB32B" --strict; BIN=
+grep -vF ":4 " "$TMP/b32b_expected" > "$TMP/mut199a_expected"
+check "变异 199a 被发现：val ref: (text: String) -> Any = ::PickNamed 第 4 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut199a_expected" "$TMP/out"
+
+check "变异 199b 改动了守卫（_function_type_expectation 撤销函数类型别名展开）" \
+  mutate "$TMP/mut199b" \
+  '/^def _function_type_expectation/,/^def /s/alias_hit = _resolve_alias_target(/alias_hit = None #/'
+BIN="$TMP/mut199b/architecture_guard.sh" guard "$RB32B" --strict; BIN=
+grep -vF ":10 " "$TMP/b32b_expected" > "$TMP/mut199b_expected"
+check "变异 199b 被发现：val ref: BuildStr = ::PickAlias 第 10 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut199b_expected" "$TMP/out"
+
+check "变异 199c 改动了守卫（_cur_expected_fn_context 退回仅紧邻赋值/return，撤销 if 区间传播）" \
+  mutate "$TMP/mut199c" \
+  '/^    def _cur_expected_fn_context/,/^    def /s/return top_exp\["expected"\]/return assign_expected_fn_at[ref_op - 1] if ref_op - 1 in assign_expected_fn_at else None/'
+BIN="$TMP/mut199c/architecture_guard.sh" guard "$RB32B" --strict; BIN=
+grep -vE ":(14|20|24|50) " "$TMP/b32b_expected" > "$TMP/mut199c_expected"
+check "变异 199c 被发现：if/直接调用/块return 第 14/20/24/50 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut199c_expected" "$TMP/out"
+
+check "变异 199d 改动了守卫（调用括号处撤销形参期望函数类型传播）" \
+  mutate "$TMP/mut199d" \
+  's/cand_sigs = _lookup_call_sigs(name(prev_tok))/cand_sigs = ()/'
+BIN="$TMP/mut199d/architecture_guard.sh" guard "$RB32B" --strict; BIN=
+grep -vE ":(20|24) " "$TMP/b32b_expected" > "$TMP/mut199d_expected"
+check "变异 199d 被发现：consumeStr(::PickCall) 与 consumeStrTop(::PickCallTop) 第 20/24 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut199d_expected" "$TMP/out"
+
+check "变异 200 改动了守卫（分类器并存时成员函数引用退回按简单名放行）" \
+  mutate "$TMP/mut200" \
+  '/^                def _classifier_body_shadowed/,/^                is_nested_cls =/s/if mb_funs and (expected_ref_fn is None/if mb_funs and (True/'
+BIN="$TMP/mut200/architecture_guard.sh" guard "$RB32B" --strict; BIN=
+grep -vE ":(36|38) " "$TMP/b32b_expected" > "$TMP/mut200_expected"
+check "变异 200 被发现：::PickM6 与 ::PickM6Ret 第 36/38 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut200_expected" "$TMP/out"
+
+check "变异 201 改动了守卫（_callable_matches_expected 撤销结果类型核对，保留实参参数校验）" \
+  mutate "$TMP/mut201" \
+  '/^def _callable_matches_expected/,/^def /s/if ret_key is not None and exp_ret is not None:/if False:/'
+BIN="$TMP/mut201/architecture_guard.sh" guard "$RB32B" --strict; BIN=
+grep -vE ":(38|44|50) " "$TMP/b32b_expected" > "$TMP/mut201_expected"
+check "变异 201 被发现：仅返回类型不匹配的 ::PickM6Ret / ::PickCtorRet / ::PickBlockRet 第 38/44/50 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut201_expected" "$TMP/out"
+BIN="$TMP/mut201/architecture_guard.sh" guard "$RB31C" --strict; BIN=
+check "变异 201 下 RB31C 的 7 条既有断言仍保持完全通过" \
+  bash -c '[ "$1" -eq 1 ] && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/b31c_expected" "$TMP/out"
+
+check "变异 202 改动了守卫（停用普通 return ::Class 期望返回类型，保留属性赋值路径）" \
+  mutate "$TMP/mut202" \
+  '/^        elif tok == "return":/,/^        elif /s/_push_expect(index + 1, ret_stmt_end, entry\.get("expected_return_fn"))/pass/'
+BIN="$TMP/mut202/architecture_guard.sh" guard "$RB32B" --strict; BIN=
+grep -vF ":50 " "$TMP/b32b_expected" > "$TMP/mut202_expected"
+check "变异 202 被发现：块体 return ::PickBlockRet 第 50 行漏报且属性赋值第 4/10/44 行不受影响" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut202_expected" "$TMP/out"
+
+RB32C=$(new_repo b3b32-generic-super-variance)
+register "$RB32C"
+kt "$RB32C" "$DBG" "$DBGP" \
+  'fun gDiff() = 0' \
+  'fun gVar() = 0' \
+  'fun gInv() = 0' \
+  'fun gList() = 0' \
+  'fun gMList() = 0'
+B32CUSE="app/src/main/java/com/saschl/cameragps/debug/UseB332C.kt"
+kt "$RB32C" "$B32CUSE" "$DBGP" \
+  'open class BaseGen<T>' \
+  'class ChildStr : BaseGen<String>()' \
+  'class BaseOut<out T>' \
+  'class BaseInv<T>' \
+  'class HostGenC {' \
+  '  companion object {' \
+  '    val gDiff: BaseGen<Int>.() -> Int = { 1 }' \
+  '    val gVar: BaseOut<Number>.() -> Int = { 1 }' \
+  '    val gInv: BaseInv<Number>.() -> Int = { 1 }' \
+  '    val gList: List<Number>.() -> Int = { 1 }' \
+  '    val gMList: MutableList<Number>.() -> Int = { 1 }' \
+  '  }' \
+  '  fun ChildStr.bad() = gDiff()' \
+  '  fun BaseOut<Int>.okOut() = gVar()' \
+  '  fun BaseInv<Int>.badInv() = gInv()' \
+  '  fun List<Int>.okList() = gList()' \
+  '  fun MutableList<Int>.okMListToList() = gList()' \
+  '  fun MutableList<Int>.badMListToMList() = gMList()' \
+  '}'
+guard "$RB32C" --strict; W32C=$RC; cp "$TMP/out" "$TMP/w32c_out"
+commit "$RB32C" "fixture b3b32-generic-super-variance"
+R32C=0; ARCHITECTURE_GUARD_ROOT="$RB32C" "$GUARD" --git-ref HEAD --strict >"$TMP/r32c_out" 2>"$TMP/r32c_err" || R32C=$?
+cat > "$TMP/b32c_expected" <<EOF
+R7 $B32CUSE:14 → $DBGP.gDiff
+R7 $B32CUSE:16 → $DBGP.gInv
+R7 $B32CUSE:19 → $DBGP.gMList
+EOF
+check "B3-B32 继承具体泛型实参、声明处 out 型变与内置泛型集合子类型型变在双入口精确命中 3 条" \
+  bash -c '[ "$1" -eq 1 ] && [ "$2" -eq 1 ] && diff -u "$3" <(grep "^R7 " "$4") && diff -u "$3" <(grep "^R7 " "$5")' _ "$W32C" "$R32C" "$TMP/b32c_expected" "$TMP/w32c_out" "$TMP/r32c_out"
+
+check "变异 203a 改动了守卫（_type_compatible 撤销超类型链具体类型实参检查）" \
+  mutate "$TMP/mut203a" \
+  '/^def _type_compatible/,/^def /s/if r_args:/if False:/'
+BIN="$TMP/mut203a/architecture_guard.sh" guard "$RB32C" --strict; BIN=
+grep -vE ":(14|16) " "$TMP/b32c_expected" > "$TMP/mut203a_expected"
+check "变异 203a 被发现：ChildStr : BaseGen<String>() 对 BaseGen<Int> 第 14 行与不变 BaseInv 第 16 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut203a_expected" "$TMP/out"
+
+check "变异 203b 改动了守卫（_type_args_compatible 撤销声明处 out 协变支持）" \
+  mutate "$TMP/mut203b" \
+  '/^def _type_args_compatible/,/^def /s/or (r_proj == "" and decl_var == "out"):/:/'
+BIN="$TMP/mut203b/architecture_guard.sh" guard "$RB32C" --strict; BIN=
+{ cat "$TMP/b32c_expected"
+  echo "R7 $B32CUSE:15 → $DBGP.gVar"
+  echo "R7 $B32CUSE:17 → $DBGP.gList"
+  echo "R7 $B32CUSE:18 → $DBGP.gList"
+} | sort -t: -k2,2n -s > "$TMP/mut203b_expected"
+check "变异 203b 被发现：BaseOut<Int>→BaseOut<Number>、List<Int>/MutableList<Int>→List<Number> 第 15/17/18 行全部误报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut203b_expected" "$TMP/out"
+
+check "变异 203c 改动了守卫（_type_compatible 撤销 MutableList→List 参数化内建协变转发）" \
+  mutate "$TMP/mut203c" \
+  '/^def _type_compatible/,/^def /s/if (r_base in _SINGLE_ARG_COLLECTION_SUPERS/if False and (r_base in _SINGLE_ARG_COLLECTION_SUPERS/'
+BIN="$TMP/mut203c/architecture_guard.sh" guard "$RB32C" --strict; BIN=
+{ cat "$TMP/b32c_expected"
+  echo "R7 $B32CUSE:18 → $DBGP.gList"
+} | sort -t: -k2,2n -s > "$TMP/mut203c_expected"
+check "变异 203c 被发现：MutableList<Int> 传给 List<Number>.() 第 18 行误报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut203c_expected" "$TMP/out"
 
 echo "architecture_guard_test: $PASSED passed, $FAILED failed"
 [ "$FAILED" -eq 0 ]
