@@ -254,193 +254,441 @@ ATX_HEADING_RE = re.compile(rb"^ {0,3}#{1,6}(?:[ \t]+|[ \t]*$)")
 SETEXT_RE = re.compile(rb"^ {0,3}(?:=+|-+)[ \t]*$")
 THEMATIC_RE = re.compile(rb"^ {0,3}(?:\*(?:[ \t]*\*){2,}|-(?:[ \t]*-){2,}|_(?:[ \t]*_){2,})[ \t]*$")
 HTML_OPEN_COMMENT_RE = re.compile(rb"^ {0,3}<!--")
+HTML_OPEN_PI_RE = re.compile(rb"^ {0,3}<\?")
+HTML_OPEN_DECL_RE = re.compile(rb"^ {0,3}<![A-Z]")
+HTML_OPEN_CDATA_RE = re.compile(rb"^ {0,3}<!\[CDATA\[")
 HTML_OPEN_RAW_RE = re.compile(rb"^ {0,3}<(?:pre|script|style|textarea)(?:[ \t>]|$)", re.I)
 HTML_CLOSE_RAW_RE = re.compile(rb"</(?:pre|script|style|textarea)>", re.I)
-LIST_MARKER_RE = re.compile(rb"^( {0,3})(?:[-+*]|[0-9]{1,9}[.)])(?:[ \t]+|[ \t]*$)")
-BLOCKQUOTE_RE = re.compile(rb"^ {0,3}> ?")
+HTML_TYPE6_RE = re.compile(
+    rb"^ {0,3}</?(?:address|article|aside|base|basefont|blockquote|body|caption|center|"
+    rb"col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|"
+    rb"form|frame|frameset|h1|h2|h3|h4|h5|h6|head|header|hr|html|iframe|legend|li|link|"
+    rb"main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|summary|"
+    rb"table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?:[ \t>]|/>|$)",
+    re.I,
+)
+HTML_TAG_ATTR = rb"(?:[ \t\r\n]+[a-zA-Z_:][a-zA-Z0-9_.:-]*(?:[ \t\r\n]*=[ \t\r\n]*(?:[^\s\"'=<>`]+|'[^']*'|\"[^\"]*\"))?)"
+HTML_TYPE7_RE = re.compile(
+    rb"^ {0,3}(?:<[a-zA-Z][a-zA-Z0-9-]*" + HTML_TAG_ATTR + rb"*[ \t\r\n]*/?>|"
+    rb"</[a-zA-Z][a-zA-Z0-9-]*[ \t\r\n]*>)[ \t]*$"
+)
+INLINE_HTML_RE = re.compile(
+    rb"<!--[\s\S]*?(?:-->|$)|<\?[\s\S]*?\?>|<![A-Z][^>]*>|<!\[CDATA\[[\s\S]*?\]\]>|"
+    rb"<[a-zA-Z][a-zA-Z0-9+.-]{1,31}:[^\x00-\x20<>]*>|"
+    rb"<[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*>|"
+    rb"<[a-zA-Z][a-zA-Z0-9-]*" + HTML_TAG_ATTR + rb"*[ \t\r\n]*/?>|"
+    rb"</[a-zA-Z][a-zA-Z0-9-]*[ \t\r\n]*>"
+)
+LIST_MARKER_RE = re.compile(rb"^( {0,3})([-+*]|([0-9]{1,9})([.)]))")
 ASCII_PUNCTUATION = frozenset(b"!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~")
 
 
-def _leading_columns(raw):
-    cols = idx = 0
-    while idx < len(raw) and raw[idx] in (32, 9):
-        cols = cols + (4 - cols % 4) if raw[idx] == 9 else cols + 1
-        idx += 1
-    return cols, idx
+class _LineCursor:
+    """带虚拟列展开的 CommonMark 单行光标：处理 Tab 停止位及 `>` / 列表标记部分吞掉的 Tab 列。"""
+
+    def __init__(self, raw, base_pos):
+        self.raw = raw
+        self.base_pos = base_pos
+        self.idx = 0
+        self.col = 0
+        self.vspaces = 0
+
+    def peek_indent(self):
+        cols = self.vspaces
+        i = self.idx
+        c = self.col + self.vspaces
+        while i < len(self.raw):
+            b = self.raw[i]
+            if b == 32:
+                cols += 1
+                c += 1
+            elif b == 9:
+                w = 4 - (c % 4)
+                cols += w
+                c += w
+            else:
+                break
+            i += 1
+        return cols
+
+    def consume_columns(self, target):
+        taken = 0
+        while taken < target:
+            if self.vspaces > 0:
+                use = min(self.vspaces, target - taken)
+                self.vspaces -= use
+                self.col += use
+                taken += use
+            elif self.idx < len(self.raw) and self.raw[self.idx] in (32, 9):
+                b = self.raw[self.idx]
+                w = 1 if b == 32 else 4 - (self.col % 4)
+                self.idx += 1
+                if taken + w <= target:
+                    self.col += w
+                    taken += w
+                else:
+                    use = target - taken
+                    self.col += use
+                    self.vspaces = w - use
+                    taken += use
+            else:
+                return False
+        return True
+
+    def consume_ws(self):
+        while self.idx < len(self.raw) and self.raw[self.idx] in (32, 9):
+            if self.raw[self.idx] == 32:
+                self.col += 1
+            else:
+                self.col += 4 - (self.col % 4)
+            self.idx += 1
+        self.vspaces = 0
+
+    def is_blank(self):
+        return self.idx >= len(self.raw) or not self.raw[self.idx:].strip(b" \t")
+
+    def rest(self):
+        return (b" " * self.vspaces) + self.raw[self.idx:]
+
+    def content_start(self):
+        # 虚拟空格仅作缩进占位，真实字节正文从 idx 开始（若整段由虚拟空格填充则指向 idx）。
+        return self.base_pos + self.idx
+
+    def save(self):
+        return (self.idx, self.col, self.vspaces)
+
+    def restore(self, state):
+        self.idx, self.col, self.vspaces = state
 
 
-def _strip_blockquotes(raw):
-    offset = 0
-    while m := BLOCKQUOTE_RE.match(raw, offset):
-        offset = m.end()
-    return offset
+def _match_blockquote(cur):
+    indent = cur.peek_indent()
+    if indent > 3:
+        return False
+    saved = cur.save()
+    cur.consume_columns(indent)
+    if cur.idx < len(cur.raw) and cur.raw[cur.idx] == 62:  # '>'
+        cur.idx += 1
+        cur.col += 1
+        if cur.idx < len(cur.raw) and cur.raw[cur.idx] in (32, 9):
+            cur.consume_columns(1)
+        return True
+    cur.restore(saved)
+    return False
 
 
-def _advance_columns(raw, max_cols):
-    cols = idx = 0
-    while idx < len(raw) and cols < max_cols and raw[idx] in (32, 9):
-        step = (4 - cols % 4) if raw[idx] == 9 else 1
-        if cols + step > max_cols:
-            break
-        cols += step
-        idx += 1
-    return idx
+def _match_list_marker(cur, in_paragraph):
+    indent = cur.peek_indent()
+    if indent > 3:
+        return None
+    saved = cur.save()
+    cur.consume_columns(indent)
+    m = re.match(rb"^([-+*]|([0-9]{1,9})([.)]))", cur.raw[cur.idx:])
+    if not m:
+        cur.restore(saved)
+        return None
+    marker_len = len(m.group(0))
+    num = m.group(2)
+    cur.idx += marker_len
+    cur.col += marker_len
+    spaces_after = cur.peek_indent()
+    is_eol = cur.is_blank()
+    if spaces_after == 0 and not is_eol:
+        cur.restore(saved)
+        return None
+    if in_paragraph and ((num is not None and int(num) != 1) or is_eol):
+        cur.restore(saved)
+        return None
+    if is_eol or spaces_after >= 5:
+        padding = 1 if spaces_after > 0 else 0
+        if padding:
+            cur.consume_columns(padding)
+        req_indent = cur.col if is_eol else (cur.col - (spaces_after - 1))
+        # 上面已把 col 移到首个空白之后，实际列表内容缩进为标记宽 + 1
+        req_indent = indent + marker_len + 1
+    else:
+        cur.consume_columns(spaces_after)
+        req_indent = indent + marker_len + spaces_after
+    return req_indent
+
+
+def _html_stop_condition(tail, in_paragraph):
+    if HTML_OPEN_COMMENT_RE.match(tail):
+        return ("comment", b"-->" in tail[4:])
+    if HTML_OPEN_PI_RE.match(tail):
+        return ("pi", b"?>" in tail[2:])
+    if HTML_OPEN_DECL_RE.match(tail):
+        return ("decl", b">" in tail[2:])
+    if HTML_OPEN_CDATA_RE.match(tail):
+        return ("cdata", b"]]>" in tail[9:])
+    if HTML_OPEN_RAW_RE.match(tail):
+        return ("raw", bool(HTML_CLOSE_RAW_RE.search(tail)))
+    if HTML_TYPE6_RE.match(tail):
+        return ("blank", False)
+    if not in_paragraph and HTML_TYPE7_RE.match(tail):
+        return ("blank", False)
+    return None
+
+
+def _html_line_closes(kind, raw_line):
+    if kind == "comment":
+        return b"-->" in raw_line
+    if kind == "pi":
+        return b"?>" in raw_line
+    if kind == "decl":
+        return b">" in raw_line
+    if kind == "cdata":
+        return b"]]>" in raw_line
+    if kind == "raw":
+        return bool(HTML_CLOSE_RAW_RE.search(raw_line))
+    return False
 
 
 def markdown_code_spans(data):
-    """按 CommonMark 块与行内优先级提取可独立成跨度的内联代码内容区间 {(end, start)}。
+    """按 CommonMark 块级容器栈与行内左起优先级提取真实内联代码跨度 {(end, start)}。
 
-    围栏代码块（含引用块 / 列表项内围栏）、4 空格缩进代码块、HTML 注释块（`<!-- … -->`）
-    与原始 HTML 块（`<pre>` 等）一律不作内联解析；ATX 标题单独成块且各自闭合，不与上段未闭合
-    反引号跨块配对；行内左起扫描同时跳过 `<!-- … -->` 注释与奇偶反斜杠转义；外层更长反引号串
-    内的内层反引号作为字面文本保留。
+    依次维护引用块 `>` 与列表容器栈（含缩进与标记后 >=5 空格缩进代码规则）、容器内/顶层围栏、
+    HTML 块类型 1–7、ATX 标题、Setext 下划线（仅同容器非惰性续行）与主题分割线；段落按去容器
+    前缀后的字节块映射回原始偏移，行内左起等优先级处理反斜杠转义、HTML 标签/注释/PI/CDATA/
+    自动链接与反引号跨度。
     """
-    blocks = []
-    block_start = None
+    inline_blocks = []  # [list[(start_byte, end_byte)]]
+    containers = []     # [{"kind": "bq"|"list", "indent": int}]
+    leaf = None         # None | {"kind": "para", "chunks": [...], "owner": int} | {"kind": "fence", ...} | {"kind": "html", ...}
     pos = 0
-    fence_char = None
-    fence_len = 0
-    fence_max_close = 3
-    in_html_comment = False
-    in_html_raw = False
-    list_col = 0
 
-    def flush(end_pos):
-        nonlocal block_start
-        if block_start is not None:
-            blocks.append((block_start, end_pos))
-            block_start = None
+    def close_leaf():
+        nonlocal leaf
+        if leaf is not None and leaf["kind"] == "para" and leaf["chunks"]:
+            inline_blocks.append(leaf["chunks"])
+        leaf = None
+
+    def close_to(depth):
+        nonlocal containers
+        if leaf is not None and leaf["owner"] > depth:
+            close_leaf()
+        containers = containers[:depth]
 
     for line in data.splitlines(keepends=True):
         line_end = pos + len(line)
         stripped = line.rstrip(b"\r\n")
-        bq_off = _strip_blockquotes(stripped)
-        seg = stripped[bq_off:]
-        if in_html_comment:
-            flush(pos)
-            if b"-->" in stripped:
-                in_html_comment = False
+        cur = _LineCursor(stripped, pos)
+
+        # 1. 匹配既有容器栈（如果正在开放围栏或类型 1-5 HTML 块内，仅匹配到其所属容器深度之外？不，
+        #    仍需匹配所有已打开容器以检查容器是否继续存在；但若内部多出 `>` 不能在围栏内新建容器）。
+        matched = 0
+        for frame in containers:
+            if frame["kind"] == "bq":
+                if not _match_blockquote(cur):
+                    break
+            else:
+                if cur.is_blank():
+                    cur.consume_ws()
+                    matched += 1
+                    continue
+                if cur.peek_indent() < frame["indent"]:
+                    break
+                cur.consume_columns(frame["indent"])
+            matched += 1
+
+        all_matched = matched == len(containers)
+
+        # 如果仍在类型 1-5 HTML 块或围栏中：容器退出则同步关闭叶块；否则在所属容器内按原始行判断是否闭合
+        if leaf is not None and leaf["kind"] == "html" and leaf["sub"] != "blank":
+            if not all_matched:
+                close_to(matched)
+            else:
+                if _html_line_closes(leaf["sub"], cur.rest()):
+                    leaf = None
+                pos = line_end
+                continue
+
+        if leaf is not None and leaf["kind"] == "fence":
+            if not all_matched:
+                close_to(matched)
+            else:
+                indent = cur.peek_indent()
+                saved = cur.save()
+                if indent <= 3:
+                    cur.consume_columns(indent)
+                    rem = cur.rest()
+                    if rem.startswith(leaf["char"] * leaf["len"]) and rem.lstrip(leaf["char"]).strip(b" \t") == b"":
+                        leaf = None
+                        pos = line_end
+                        continue
+                cur.restore(saved)
+                pos = line_end
+                continue
+
+        # 空行结束段落、type 6/7 HTML 块，并回退仅由空行切开的无关惰性状态
+        if cur.is_blank():
+            close_to(matched)
+            if leaf is not None and (leaf["kind"] == "para" or (leaf["kind"] == "html" and leaf["sub"] == "blank")):
+                close_leaf()
             pos = line_end
             continue
-        if in_html_raw:
-            flush(pos)
-            if HTML_CLOSE_RAW_RE.search(stripped):
-                in_html_raw = False
+
+        # 2. 如果不在未匹配容器的段落惰性续行上（或先试探新容器/叶块打开），关闭未匹配容器的边界按叶类型分流
+        #    检查能否在 cur 处开启新容器或中断段落的叶块：
+        if leaf is not None and leaf["kind"] == "html" and leaf["sub"] == "blank":
+            if not all_matched:
+                close_to(matched)
+            else:
+                pos = line_end
+                continue
+
+        # 先尝试容器闭合前的新容器/叶块（在 CommonMark 中，任何能打开的容器或中断段落的叶块都会结束惰性段落）
+        in_para = leaf is not None and leaf["kind"] == "para"
+        new_containers = []
+        scan_cur = _LineCursor(stripped, pos)
+        scan_cur.idx, scan_cur.col, scan_cur.vspaces = cur.save()
+        opened_new_container = False
+        while True:
+            if scan_cur.peek_indent() >= 4:
+                break
+            if _match_blockquote(scan_cur):
+                new_containers.append({"kind": "bq", "indent": 0})
+                opened_new_container = True
+                continue
+            li = _match_list_marker(scan_cur, in_paragraph=(in_para and not opened_new_container))
+            if li is not None:
+                new_containers.append({"kind": "list", "indent": li})
+                opened_new_container = True
+                continue
+            break
+
+        if not all_matched:
+            # 没有开启新容器且正在段落中：查看剩下的 tail 是否中断段落（围栏、ATX、主题线、HTML 1-6）
+            tail = scan_cur.rest() if opened_new_container else cur.rest()
+            t_indent = scan_cur.peek_indent() if opened_new_container else cur.peek_indent()
+            interrupts = opened_new_container or (
+                t_indent <= 3 and (
+                    bool(FENCE_OPEN_RE.match(tail))
+                    or bool(ATX_HEADING_RE.match(tail))
+                    or bool(THEMATIC_RE.match(tail))
+                    or _html_stop_condition(tail, in_paragraph=True) is not None
+                )
+            )
+            if in_para and not interrupts:
+                # 真正的惰性续行：保留在当前段落里（不能做 Setext 下划线、不改容器栈）
+                cur.consume_columns(min(cur.peek_indent(), 3))
+                leaf["chunks"].append((cur.content_start(), line_end))
+                pos = line_end
+                continue
+            close_to(matched)
+            in_para = leaf is not None and leaf["kind"] == "para"
+
+        if opened_new_container:
+            close_leaf()
+            in_para = False
+            containers.extend(new_containers)
+            cur = scan_cur
+
+        tail = cur.rest()
+        t_indent = cur.peek_indent()
+
+        if cur.is_blank():
+            close_leaf()
             pos = line_end
             continue
-        if fence_char is not None:
-            cols, lead_idx = _leading_columns(seg)
-            rest = seg[lead_idx:]
-            if cols <= fence_max_close and rest.startswith(fence_char * fence_len):
-                after_marker = rest.lstrip(fence_char)
-                if after_marker == b"" or after_marker.strip(b" \t") == b"":
-                    fence_char = None
-                    fence_len = 0
-                    fence_max_close = 3
+
+        # 缩进代码块（>=4 列，不中断段落）
+        if t_indent >= 4:
+            if in_para:
+                cur.consume_columns(t_indent)
+                leaf["chunks"].append((cur.content_start(), line_end))
             pos = line_end
             continue
-        if not seg.strip(b" \t"):
-            flush(pos)
-            if bq_off > 0:
-                list_col = 0
-            pos = line_end
-            continue
-        cols, _ = _leading_columns(seg)
-        if cols < list_col and LIST_MARKER_RE.match(seg) is None:
-            list_col = 0
-        if block_start is None and cols >= list_col + 4:
-            pos = line_end
-            continue
-        container_indent = list_col
-        list_skip = _advance_columns(seg, list_col) if list_col else 0
-        lm = LIST_MARKER_RE.match(seg, list_skip) if cols < list_col + 4 else None
-        if lm is not None:
-            flush(pos)
-            marker_end = lm.end()
-            marker_cols = cols + (marker_end - lm.start())
-            list_col = marker_cols
-            container_indent = marker_cols
-            tail = seg[marker_end:]
-            tail_off = bq_off + marker_end
-        else:
-            tail = seg[list_skip:]
-            tail_off = bq_off + list_skip
-        tail_start = pos + tail_off
-        if not tail.strip(b" \t"):
-            flush(pos)
-            pos = line_end
-            continue
-        if cm := HTML_OPEN_COMMENT_RE.match(tail):
-            flush(pos)
-            if b"-->" not in tail[cm.end():]:
-                in_html_comment = True
-            pos = line_end
-            continue
-        if HTML_OPEN_RAW_RE.match(tail):
-            flush(pos)
-            if not HTML_CLOSE_RAW_RE.search(tail):
-                in_html_raw = True
-            pos = line_end
-            continue
+
+        # 在 0..3 缩进内匹配叶块
         if fm := FENCE_OPEN_RE.match(tail):
             marker, info = fm.group(1), fm.group(2)
             if not (marker.startswith(b"`") and b"`" in info):
-                flush(pos)
-                fence_char = marker[:1]
-                fence_len = len(marker)
-                fence_max_close = container_indent + 3
+                close_leaf()
+                leaf = {"kind": "fence", "char": marker[:1], "len": len(marker), "owner": len(containers)}
                 pos = line_end
                 continue
-        if am := ATX_HEADING_RE.match(tail):
-            flush(pos)
-            blocks.append((tail_start + am.end(), line_end))
+
+        if ATX_HEADING_RE.match(tail):
+            close_leaf()
+            cur.consume_columns(t_indent)
+            hm = re.match(rb"^#{1,6}(?:[ \t]+|[ \t]*$)", cur.raw[cur.idx:])
+            if hm:
+                inline_blocks.append([(cur.content_start() + hm.end(), line_end)])
             pos = line_end
             continue
+
+        if in_para and SETEXT_RE.match(tail):
+            # 同容器非惰性续行 Setext 标题下划线（注意：如果同时符合 thematic break，在 CommonMark 中 Setext 优先）
+            leaf["chunks"].append((line_end, line_end))
+            close_leaf()
+            pos = line_end
+            continue
+
         if THEMATIC_RE.match(tail):
-            flush(pos)
+            close_leaf()
             pos = line_end
             continue
-        if block_start is not None and SETEXT_RE.match(tail):
-            blocks.append((block_start, line_end))
-            block_start = None
+
+        if hc := _html_stop_condition(tail, in_paragraph=in_para):
+            close_leaf()
+            sub, already_closed = hc
+            if not already_closed:
+                leaf = {"kind": "html", "sub": sub, "owner": len(containers)}
             pos = line_end
             continue
-        if block_start is None:
-            block_start = tail_start
+
+        cur.consume_columns(t_indent)
+        chunk = (cur.content_start(), line_end)
+        if not in_para:
+            leaf = {"kind": "para", "chunks": [chunk], "owner": len(containers)}
+        else:
+            leaf["chunks"].append(chunk)
         pos = line_end
-    flush(len(data))
+
+    close_leaf()
 
     spans = {}
-    for start, end in blocks:
-        index = start
+    for chunks in inline_blocks:
+        if len(chunks) == 1:
+            s0, e0 = chunks[0]
+            buf = data[s0:e0]
+            offsets = None
+        else:
+            buf = b"".join(data[s:e] for s, e in chunks)
+            offsets = [i for s, e in chunks for i in range(s, e)]
+        end = len(buf)
+        index = 0
         while index < end:
-            byte = data[index]
+            byte = buf[index]
             if byte == 92:  # '\\'
-                if index + 1 < end and data[index + 1] in ASCII_PUNCTUATION:
+                if index + 1 < end and buf[index + 1] in ASCII_PUNCTUATION:
                     index += 2
                 else:
                     index += 1
                 continue
-            if byte == 60 and data.startswith(b"<!--", index):
-                close_comment = data.find(b"-->", index + 4, end)
-                if close_comment != -1:
-                    index = close_comment + 3
+            if byte == 60:  # '<' 行内 HTML 注释 / PI / 声明 / CDATA / 自动链接 / 标签
+                if hm := INLINE_HTML_RE.match(buf, index):
+                    index = hm.end()
                     continue
             if byte == 96:  # '`'
                 open_end = index + 1
-                while open_end < end and data[open_end] == 96:
+                while open_end < end and buf[open_end] == 96:
                     open_end += 1
                 need = open_end - index
                 cursor = open_end
                 matched_end = None
                 while cursor < end:
-                    if data[cursor] == 96:
+                    if buf[cursor] == 96:
                         close_end = cursor + 1
-                        while close_end < end and data[close_end] == 96:
+                        while close_end < end and buf[close_end] == 96:
                             close_end += 1
                         if close_end - cursor == need:
                             matched_end = close_end
-                            spans[cursor] = open_end
+                            if offsets is None:
+                                spans[s0 + cursor] = s0 + open_end
+                            elif cursor > open_end:
+                                spans[offsets[cursor]] = offsets[open_end]
                             break
                         cursor = close_end
                     else:

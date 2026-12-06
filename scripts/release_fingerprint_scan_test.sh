@@ -163,6 +163,22 @@ w_list_fenced_tilde() { with_tool; put "$R/README.md" '- ~~~markdown' $'\n' "  $
 w_html_comment_block() { with_tool; put "$R/README.md" '<!--' $'\n' "$(mdref "$REF")" $'\n' '-->' $'\n'; }
 w_html_comment_inline() { with_tool; put "$R/README.md" "正文 <!-- $(mdref "$REF") --> 结束。" $'\n'; }
 w_atx_after_unclosed() { with_tool; put "$R/README.md" '段落末尾未闭合 `tick' $'\n' "## $(mdref "$REF")" $'\n'; }
+w_bq_unclosed_fence_exit() { with_tool; put "$R/README.md" '> ```markdown' $'\n' '> inside' $'\n\n' "$(mdref "$REF")" $'\n'; }
+w_bq_unclosed_html_exit() { with_tool; put "$R/README.md" '> <!--' $'\n' '> hidden' $'\n\n' "$(mdref "$REF")" $'\n'; }
+w_bq_tab_ref() { with_tool; put "$R/README.md" $'>\t'"$(mdref "$REF")" $'\n'; }
+w_para_then_bq() { with_tool; put "$R/README.md" '段落未闭合 `tick' $'\n' "> $(mdref "$REF")" $'\n'; }
+w_bq_setext() { with_tool; put "$R/README.md" '> 段落 `tick' $'\n' '> ===' $'\n' "> $(mdref "$REF")" $'\n'; }
+w_list_5spaces() { with_tool; put "$R/README.md" "-     $(mdref "$REF")" $'\n'; }
+w_nested_list_tilde() { with_tool; put "$R/README.md" '- - ~~~markdown' $'\n' "    $(mdref "$REF")" $'\n' '    ~~~' $'\n'; }
+w_list_bq_tilde() { with_tool; put "$R/README.md" '- > ~~~markdown' $'\n' "  > $(mdref "$REF")" $'\n' '  > ~~~' $'\n'; }
+w_nested_bq_tilde() { with_tool; put "$R/README.md" '> > ~~~markdown' $'\n' "> > $(mdref "$REF")" $'\n' '> > ~~~' $'\n'; }
+w_top_fence_lit_bq() { with_tool; put "$R/README.md" '~~~markdown' $'\n' '> ~~~' $'\n' "$(mdref "$REF")" $'\n' '~~~' $'\n'; }
+w_html_div() { with_tool; put "$R/README.md" '<div>' $'\n' "$(mdref "$REF")" $'\n' '</div>' $'\n'; }
+w_html_pi() { with_tool; put "$R/README.md" "<?xml $(mdref "$REF") ?>" $'\n'; }
+w_html_cdata() { with_tool; put "$R/README.md" '<![CDATA[' $'\n' "$(mdref "$REF")" $'\n' ']]>' $'\n'; }
+w_html_inline_attr() { with_tool; put "$R/README.md" '正文 <span title="'"$(mdref "$REF")"'">x</span> 结束。' $'\n'; }
+w_para_2dot_cont() { with_tool; put "$R/README.md" '段落未闭合 `tick' $'\n' "2. $(mdref "$REF")" $'\n'; }
+w_bq_lazy_setext_unclosed() { with_tool; put "$R/README.md" '> 段落未闭合 `tick' $'\n' '===' $'\n' "> $(mdref "$REF")" $'\n'; }
 w_md_symlink() { with_tool; ln -s "$(mdref "$REF")" "$R/link.md"; }
 w_sameline_url() { with_tool; put "$R/README.md" "$(mdref "$REF")" " 与 https://${REF}" $'\n'; }
 w_pathfp() { put "$R/docs/${PATH_FP}.txt" 'plain' $'\n'; }
@@ -193,9 +209,15 @@ w_openai_svc() { put "$R/leak.txt" 'key='"$T_OPENAI_SVC" $'\n'; }
 w_openai_admin() { put "$R/leak.txt" 'key='"$T_OPENAI_ADMIN" $'\n'; }
 w_openai_nonkey_long() { put "$R/notes.txt" 'id1=sk-proj-ordinary_long_hyphenated_test_identifier_over_forty_eight_chars_01' $'\n' 'id2=sk-svcacct-ordinary_long_hyphenated_test_identifier_over_forty_eight_chars_02' $'\n' 'id3=sk-admin-ordinary_long_hyphenated_test_identifier_over_forty_eight_chars_03' $'\n'; }
 w_token_boundary() { put "$R/leak.txt" 'x'"$T_GITHUB" $'\n'; }
-w_token_boundary_inst() { put "$R/leak.txt" 'x'"$T_GITHUB_INST" $'\n' 'x'"$T_GITHUB_LEGACY_INST" $'\n'; }
-w_token_boundary_openai() { put "$R/leak.txt" 'x'"$T_OPENAI_PROJ" $'\n' '-'"$T_OPENAI_ADMIN" $'\n'; }
-w_token_short() { put "$R/leak.txt" 'ghp_'"$(sub 10)" $'\n' 'sk-proj-short' $'\n' 'sk-admin-short' $'\n' 'ghs_123_ab.cd.ef' $'\n'; }
+w_token_boundary_inst() { put "$R/leak.txt" 'x'"$T_GITHUB_INST" $'\n' '_'"$T_GITHUB_INST" $'\n' 'x'"$T_GITHUB_LEGACY_INST" $'\n' '_'"$T_GITHUB_LEGACY_INST" $'\n'; }
+w_token_boundary_openai() { put "$R/leak.txt" 'x'"$T_OPENAI_PROJ" $'\n' '_'"$T_OPENAI_PROJ" $'\n' '_'"$T_OPENAI_SVC" $'\n' '-'"$T_OPENAI_ADMIN" $'\n' '_'"$T_OPENAI_ADMIN" $'\n'; }
+w_token_short() {
+  put "$R/leak.txt" 'ghp_'"$(sub 10)" $'\n' 'sk-proj-short' $'\n' 'sk-admin-short' $'\n' 'ghs_123_ab.cd.ef' $'\n' \
+    'sk-'"$(sub 19)"'T3BlbkFJ'"$(sub 20)" $'\n' 'sk-'"$(sub 20)"'T3BlbkFJ'"$(sub 19)" $'\n' \
+    'sk-proj-'"$(sub 19)"'T3BlbkFJ'"$(sub 20)" $'\n' 'sk-proj-'"$(sub 20)"'T3BlbkFJ'"$(sub 19)" $'\n' \
+    'sk-svcacct-'"$(sub 19)"'T3BlbkFJ'"$(sub 20)" $'\n' 'sk-svcacct-'"$(sub 20)"'T3BlbkFJ'"$(sub 19)" $'\n' \
+    'sk-admin-'"$(sub 19)"'T3BlbkFJ'"$(sub 20)" $'\n' 'sk-admin-'"$(sub 20)"'T3BlbkFJ'"$(sub 19)" $'\n'
+}
 fpfile() { rm -f -- "$FPX"; printf 'FINGERPRINT=%s\n' "$1" > "$FPX"; }   # 只含一条指纹的有效配置
 # 坏配置写入 FPX。
 cfg_empty() { : > "$FPX"; }
@@ -259,6 +281,11 @@ positive dbtick "双反引号代码跨度里的引用同样放行" w_dbtick
 positive line2ok "非首行（第二行）有效 Markdown 引用放行" w_line2_legal
 check "核对 line2ok 夹具确实包含真实 LF 换行（>= 2 行）" test "$(wc -l < "$R/README.md")" -ge 2
 positive atxafter "前段落末尾未闭合反引号后接 ATX 标题，标题内有效引用独立成跨度并放行" w_atx_after_unclosed
+positive bqfenceexit "引用块内未闭合围栏退出容器后，外层正文有效引用放行" w_bq_unclosed_fence_exit
+positive bqhtmlexit "引用块内未闭合 HTML 注释退出容器后，外层正文有效引用放行" w_bq_unclosed_html_exit
+positive bqtabref "引用符后接 Tab 的有效行内引用放行" w_bq_tab_ref
+positive parabq "前段落未闭合反引号后新起引用块，引用块内有效引用放行" w_para_then_bq
+positive bqsetext "同容器内 Setext 下划线闭合前段未闭合反引号后，后续有效引用放行" w_bq_setext
 positive evenbs "开反引号前偶数个反斜杠（\\\\\`）不转义，正常成跨度并放行" w_even_bs
 
 echo "== 场景 3: Markdown 源码引用反例（每例只改一个条件）=="
@@ -271,10 +298,21 @@ negative n-oddtick "前面的反引号只是别的跨度的闭合串，引用不
 negative n-nestedtick "外层更长反引号把内层反引号变成字面文本，不放行，拦截" host:port blob w_nested_tick
 negative n-fenced "围栏代码块里的反引号不按内联源码引用放行，拦截" host:port blob w_fenced_md
 negative n-indented "4 空格缩进代码块里的反引号不按内联源码引用放行，拦截" host:port blob w_indented_code
+negative n-list5sp "列表标记后 5 个空格构成缩进代码块，不按行内引用放行，拦截" host:port blob w_list_5spaces
 negative n-listfenced "列表项内反引号围栏代码块里的反引号不按内联源码引用放行，拦截" host:port blob w_list_fenced
 negative n-listfenced-tilde "列表项内波浪线围栏代码块里的反引号不按内联源码引用放行，拦截" host:port blob w_list_fenced_tilde
+negative n-nestedlist-tilde "两层列表内波浪线围栏代码块里的反引号不放行，拦截" host:port blob w_nested_list_tilde
+negative n-listbq-tilde "列表内引用块里的波浪线围栏里的反引号不放行，拦截" host:port blob w_list_bq_tilde
+negative n-nestedbq-tilde "两层引用块内波浪线围栏里的反引号不放行，拦截" host:port blob w_nested_bq_tilde
+negative n-topfence-bq "顶层围栏中字面引用符后接围栏符不提前关闭顶层围栏，拦截" host:port blob w_top_fence_lit_bq
 negative n-htmlblk "HTML 注释块内的反引号不按内联源码引用放行，拦截" host:port blob w_html_comment_block
 negative n-htmlinline "行内 HTML 注释内的反引号不按内联源码引用放行，拦截" host:port blob w_html_comment_inline
+negative n-htmldiv "<div> HTML 块内的反引号不按内联源码引用放行，拦截" host:port blob w_html_div
+negative n-htmlpi "HTML 处理指令内的反引号不按内联源码引用放行，拦截" host:port blob w_html_pi
+negative n-htmlcdata "CDATA 节内的反引号不按内联源码引用放行，拦截" host:port blob w_html_cdata
+negative n-htmlattr "行内 HTML 属性里的反引号不按内联源码引用放行，拦截" host:port blob w_html_inline_attr
+negative n-para2dot "段落中以 2. 开始的续行不切断前段反引号配对，拦截" host:port blob w_para_2dot_cont
+negative n-bqlazysetext "引用块惰性续行 === 不构成 Setext 标题，前段未闭合反引号继续影响下段，拦截" host:port blob w_bq_lazy_setext_unclosed
 negative n-blanksplit "跨空行的未闭合反引号不构成代码跨度，拦截" host:port blob w_blank_split
 negative n-line2url "第二行反引号内的带协议路径同样拦截（防偏移误加）" host:port blob w_line2_url
 negative n-line2hosturl "第二行反引号内的真实 URL 拦截且不截掉前缀" host:port blob w_line2_host_url "$HP"
@@ -350,20 +388,17 @@ for seed in 0 1 2 3 7 42; do
 done
 check "兄弟子树跨根共享且各根均有目标：多种 PYTHONHASHSEED 与逆序根均放行" test "$seed_ok" = true
 R=$TMP/sibling-subtrees
+DROPPED_BLOB=$(git -C "$R" rev-parse "$DROPPED_ROOT:b/ref2.md")
 seed_fail=true
 for seed in 0 1 2 3 4 5 6 7 42 99; do
-  if (cd "$R" && env -u ALPHAGPS_FINGERPRINTS_FILE PYTHONHASHSEED="$seed" python3 -B "$SCAN" "$VALID_ROOT" "$DROPPED_ROOT" > "$OUT" 2>&1); then
-    seed_fail=false
-  else
-    has "host:port 命中 (blob " || seed_fail=false
-  fi
-  if (cd "$R" && env -u ALPHAGPS_FINGERPRINTS_FILE PYTHONHASHSEED="$seed" python3 -B "$SCAN" "$DROPPED_ROOT" "$VALID_ROOT" > "$OUT" 2>&1); then
-    seed_fail=false
-  else
-    has "host:port 命中 (blob " || seed_fail=false
-  fi
+  (cd "$R" && env -u ALPHAGPS_FINGERPRINTS_FILE PYTHONHASHSEED="$seed" python3 -B "$SCAN" "$VALID_ROOT" "$DROPPED_ROOT" > "$OUT" 2>&1)
+  rc1=$?
+  [ "$rc1" -eq 1 ] && has "host:port 命中 (blob $DROPPED_BLOB)" || seed_fail=false
+  (cd "$R" && env -u ALPHAGPS_FINGERPRINTS_FILE PYTHONHASHSEED="$seed" python3 -B "$SCAN" "$DROPPED_ROOT" "$VALID_ROOT" > "$OUT" 2>&1)
+  rc2=$?
+  [ "$rc2" -eq 1 ] && has "host:port 命中 (blob $DROPPED_BLOB)" || seed_fail=false
 done
-check "兄弟子树缺失目标于其一：多种 PYTHONHASHSEED 与逆序根均按 host:port 拦截" test "$seed_fail" = true
+check "兄弟子树缺失目标于其一：多种 PYTHONHASHSEED 与逆序根均退出 1 并按 host:port 拦截缺失目标文档 blob" test "$seed_fail" = true
 FPX=$TMP/fingerprints.txt
 build exact w_legal
 fpfile "docs/tool${DOT}py"
@@ -686,6 +721,41 @@ build m-nofence w_list_fenced_tilde
 weak nofence 'if fm := FENCE_OPEN_RE.match(tail):' 'if False and (fm := FENCE_OPEN_RE.match(tail)):'
 scan "$SCAN" "$(rev "$R")"; check "强扫描器：列表项内波浪线围栏代码块里的引用被拦截" hit host:port blob
 scan "$WEAK" "$(rev "$R")"; check "变异（禁用围栏识别）：被列表内围栏回归识破" ok_pass
+
+build m-noquote w_nested_bq_tilde
+weak noquote 'def _match_blockquote(cur):' 'def _match_blockquote(cur):
+    return False'
+scan "$SCAN" "$(rev "$R")"; check "强扫描器：两层引用块内波浪线围栏里的引用被拦截" hit host:port blob
+scan "$WEAK" "$(rev "$R")"; check "变异（去掉引用块处理）：被两层引用块波浪线围栏回归识破" ok_pass
+
+build m-nohtml w_html_div
+weak nohtml 'def _html_stop_condition(tail, in_paragraph):' 'def _html_stop_condition(tail, in_paragraph):
+    return None'
+scan "$SCAN" "$(rev "$R")"; check "强扫描器：<div> HTML 块里的引用被拦截" hit host:port blob
+scan "$WEAK" "$(rev "$R")"; check "变异（去掉原始 HTML 块处理）：被 <div> HTML 块回归识破" ok_pass
+
+build m-nosetext w_bq_setext
+weak nosetext 'if in_para and SETEXT_RE.match(tail):' 'if False and in_para and SETEXT_RE.match(tail):'
+scan "$SCAN" "$(rev "$R")"; check "强扫描器：引用块内 Setext 闭合前段反引号后有效引用放行" ok_pass
+scan "$WEAK" "$(rev "$R")"; check "变异（去掉 Setext 分支）：被引用块 Setext 回归识破" hit host:port blob
+
+build m-no-oa-us w_token_boundary_openai
+weak nooaus '"openai-key": b"abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ_-",' '"openai-key": b"abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ-",'
+scan "$SCAN" "$(rev "$R")"; check "强扫描器：OpenAI 前导紧贴下划线时不匹配" ok_pass
+scan "$WEAK" "$(rev "$R")"; check "变异（OpenAI 前导边界去掉下划线）：被下划线粘连回归识破" hit openai-key blob
+
+build m-no-ghinst-us w_token_boundary_inst
+weak noghinstus '"github-installation-token": b"abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ_",' '"github-installation-token": b"abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ",'
+scan "$SCAN" "$(rev "$R")"; check "强扫描器：新版 GitHub 安装 token 前导紧贴下划线时不匹配" ok_pass
+scan "$WEAK" "$(rev "$R")"; check "变异（新版 GitHub 安装 token 前导边界去掉下划线）：被下划线粘连回归识破" hit github-installation-token blob
+
+build m-oa-minleft w_token_short
+weak oaminleft 'rb"(?:proj|svcacct|admin)-[A-Za-z0-9_-]{20,}T3BlbkFJ[A-Za-z0-9_-]{20,})"' 'rb"(?:proj|svcacct|admin)-[A-Za-z0-9_-]{19,}T3BlbkFJ[A-Za-z0-9_-]{20,})"'
+scan "$SCAN" "$(rev "$R")"; check "强扫描器：OpenAI 标记左侧不足 20 字符时不匹配" ok_pass
+scan "$WEAK" "$(rev "$R")"; check "变异（OpenAI 标记左侧最小长度降到 19）：被 19 字符边界回归识破" hit openai-key blob
+
+weak oaminright 'rb"(?:proj|svcacct|admin)-[A-Za-z0-9_-]{20,}T3BlbkFJ[A-Za-z0-9_-]{20,})"' 'rb"(?:proj|svcacct|admin)-[A-Za-z0-9_-]{20,}T3BlbkFJ[A-Za-z0-9_-]{19,})"'
+scan "$WEAK" "$(rev "$R")"; check "变异（OpenAI 标记右侧最小长度降到 19）：被 19 字符边界回归识破" hit openai-key blob
 
 echo
 SCENARIOS=$(grep -c '^echo "== 场景' -- "$0")
