@@ -1745,7 +1745,7 @@ kt "$R" "$APP_MAIN/ui/Names.kt" com.saschl.cameragps.ui "interface I" 'class Laz
   "class Impl : I"
 kt "$R" "$SVC" com.saschl.cameragps.service 'val x: com.saschl.cameragps.ui.Lazy.`A B`? = null'
 check "变异 33 改动了守卫（委托表达式里的尾随 lambda 被当成类体）" \
-  mutate "$TMP/mut33" 's/if not continues_expression(tokens, after):/if True:/'
+  mutate "$TMP/mut33" 's/if not allow_trailing_brace and not continues_expression(tokens, after):/if True:/'
 BIN="$TMP/mut33/architecture_guard.sh" guard "$R"
 BIN=
 check "变异 33 被发现：Lazy 的嵌套类型不再登记成 Lazy.\`A B\`" \
@@ -1971,7 +1971,7 @@ check "精确命中反引号短模板 第 30 行" out_has "R7 $SEAM:30 → $DBGP
 check "精确命中反引号多美元短模板 第 31 行" out_has "R7 $SEAM:31 → $DBGP.\`debug Flag\`"
 check "精确命中反引号花括号模板 第 32 行" out_has "R7 $SEAM:32 → $DBGP.\`debug Flag\`"
 check "变异 52 改动了守卫（else 不在 UNBOUND_CALLABLE_PRECEDING 里）" \
-  mutate "$TMP/mut52" 's/"return", "throw", "else", "in", "is", "as", "when", "if",/"return", "throw", "in", "is", "as", "when", "if",/'
+  mutate "$TMP/mut52" 's/"return", "throw", "break", "continue", "else", "in", "is", "as", "when", "if",/"return", "throw", "break", "continue", "in", "is", "as", "when", "if",/'
 BIN="$TMP/mut52/architecture_guard.sh" guard "$R"
 BIN=
 check "变异 52 被发现：else ::debugProbe 漏放导致总命中减 1" out_lacks "FAIL (基线外 15 处"
@@ -1980,6 +1980,68 @@ check "变异 53 改动了守卫（简单模板 \$ident 不再展开）" \
 BIN="$TMP/mut53/architecture_guard.sh" guard "$R"
 BIN=
 check "变异 53 被发现：短/多美元模板与反引号插值全部漏放" out_lacks "R7 $SEAM:30 → $DBGP.\`debug Flag\`"
+
+R=$(new_repo b3b4-r7-scope-edges)
+kt "$R" "$DBG" "$DBGP" \
+  "val debugFlag = 1" \
+  "fun debugProbe() = 1" \
+  "object RuntimeOverrides" \
+  "class LocalDebugClass { fun v() = 1 }"
+kt "$R" "$SEAM" "$DBGP" \
+  'fun trailInit(): Int { val debugFlag = run { debugFlag }; return debugFlag }' \
+  'fun trailDestruct(): Int { val (debugFlag, other) = run { debugFlag to 1 }; return debugFlag + other }' \
+  'fun cmpInit(limit: Int): Int { val debugFlag = limit < debugFlag; return if (debugFlag) 1 else 0 }' \
+  'fun exprLambdaParam(debugFlag: Int) = run { debugFlag }' \
+  'fun useLambda(fn: () -> Int) = fn()' \
+  'fun bareForTrailing(): Int {' \
+  '    for (debugFlag in listOf(1)) useLambda { debugFlag }' \
+  '    return debugFlag' \
+  '}' \
+  'fun <A, B> identity2(x: Int) = x' \
+  'fun defaultGeneric(debugFlag: Int, value: Int = identity2<Int, String>(debugFlag), next: Int = debugFlag) = value + next' \
+  'fun defaultCmp(debugFlag: Int, b: Boolean = debugFlag < 10, next: Int = debugFlag) = next' \
+  'open class Base(v: Int)' \
+  'class Host2(debugFlag: Int) : Base(debugFlag) {' \
+  '    val initProp = run { debugFlag }' \
+  '    val lazyProp by lazy { debugFlag }' \
+  '    init { val y = debugFlag }' \
+  '    val getter get() = debugFlag' \
+  '    val blockGetter get(): Int { return debugFlag }' \
+  '}' \
+  'class HostTypeLeak(RuntimeOverrides: Int) {' \
+  '    val prop: RuntimeOverrides? = null' \
+  '    fun fn(x: RuntimeOverrides): RuntimeOverrides = x' \
+  '}' \
+  'fun localClassSelf(): Any { class LocalDebugClass { fun newLocal() = LocalDebugClass() }; return LocalDebugClass() }' \
+  'fun whenSubject(): Int {' \
+  '    val r = when (val debugFlag = 1) { else -> debugFlag }' \
+  '    return r + debugFlag' \
+  '}' \
+  'fun loopLabels(flag: Boolean): () -> Int {' \
+  '    stop@ for (i in 1..2) {' \
+  '        if (flag) break@stop' \
+  '        ::debugProbe' \
+  '        if (flag) continue@stop' \
+  '        ::debugProbe' \
+  '    }' \
+  '    return ::debugProbe' \
+  '}'
+guard "$R"
+check "R7 作用域边界与标签跳转总次数（13 处精确命中）" rc_out 1 "FAIL (基线外 13 处，过期键 0 条)"
+check "精确命中 trailInit 尾随 lambda 右值 第 2 行" out_has "R7 $SEAM:2 → $DBGP.debugFlag"
+check "精确命中 trailDestruct 尾随 lambda 右值 第 3 行" out_has "R7 $SEAM:3 → $DBGP.debugFlag"
+check "精确命中 cmpInit 比较右值（未误把 return 吞掉）第 4 行" out_has "R7 $SEAM:4 → $DBGP.debugFlag"
+check "精确命中 bareForTrailing 退出后 第 9 行" out_has "R7 $SEAM:9 → $DBGP.debugFlag"
+check "精确命中 Host2 getter 第 19 行" out_has "R7 $SEAM:19 → $DBGP.debugFlag"
+check "精确命中 Host2 blockGetter 第 20 行" out_has "R7 $SEAM:20 → $DBGP.debugFlag"
+check "精确命中 HostTypeLeak 属性类型 第 23 行" out_has "R7 $SEAM:23 → $DBGP.RuntimeOverrides"
+check "精确命中 HostTypeLeak 函数签名两处类型 第 24 行" bash -c "[ \"\$(grep -cF \"R7 $SEAM:24 → $DBGP.RuntimeOverrides\" \"$TMP/out\")\" -eq 2 ]"
+check "精确命中 whenSubject 分支外 第 29 行（分支内与声明未误报）" out_has "R7 $SEAM:29 → $DBGP.debugFlag"
+check "精确命中 break@stop 后 ::debugProbe 第 34 行" out_has "R7 $SEAM:34 → $DBGP.debugProbe"
+check "精确命中 continue@stop 后 ::debugProbe 第 36 行" out_has "R7 $SEAM:36 → $DBGP.debugProbe"
+check "精确命中 return ::debugProbe 第 38 行" out_has "R7 $SEAM:38 → $DBGP.debugProbe"
+check "放行行数校验：exprLambdaParam/defaultGeneric/defaultCmp/init/lazy/localClassSelf 零命中" \
+  bash -c "! grep -qE \"Seam\\.kt:(5|6|8|12|13|16|17|18|26|28) \" \"$TMP/out\""
 
 R=$(new_repo b3b4-r7-decl)
 kt "$R" "$DBG" "$DBGP" \
@@ -2018,14 +2080,19 @@ BIN=
 check "变异 54 被发现：普通+扩展同名时的裸名调用漏放" rc_out 1 "FAIL (基线外 3 处，过期键 0 条)"
 
 R=$(new_repo b3b4-r7-overload)
-kt "$R" "$APP_MAIN/service/OverloadMain.kt" "$DBGP" 'fun debugOverload(x: Int) = x'
-kt "$R" "$APP_MAIN/other/UseOverload.kt" "com.saschl.cameragps.other" \
+kt "$R" "$APP_MAIN/service/OverloadMain.kt" "$DBGP" \
+  'fun debugOverload(x: Int) = x' \
+  'fun bareStringCall() = debugOverload("a")'
+kt "$R" "$APP_MAIN/other/UseOverloadNamed.kt" "com.saschl.cameragps.other" \
+  "import $DBGP.debugOverload" \
+  'fun callNamed() = debugOverload("b")'
+kt "$R" "$APP_MAIN/other/UseOverloadAlias.kt" "com.saschl.cameragps.other2" \
   "import $DBGP.debugOverload as ov" \
-  'fun call1() = ov(1)' \
-  "fun call2() = $DBGP.debugOverload(1)"
+  'fun callAlias() = ov("c")' \
+  "fun callQualified() = $DBGP.debugOverload(\"d\")"
 kt "$R" "$DBG" "$DBGP" 'fun debugOverload(x: String) = x'
 guard "$R"
-check "共有包同名重载按 FQN 合并（裸名、别名导入与全限定引用均按 ARCHITECTURE.md 口径放行）" rc_out 0 "$PASS"
+check "共有包同名重载按 FQN 合并（裸名、具名导入、别名导入与全限定引用调用 debug String 重载均按 ARCHITECTURE.md 放行）" rc_out 0 "$PASS"
 
 R=$(new_repo b3b4-header-where)
 kt "$R" "$NAMES" "$UI" \
@@ -2064,6 +2131,7 @@ guard "$R" --strict
 check "infix by 换用 Names.B → 严格模式拒绝" rc_out 1 "FAIL (基线外 1 处，过期键 1 条)"
 
 R=$(new_repo b3b4-header-callable-unbound)
+SVC_UI_KEY="R1 | app/src/main | java/com/saschl/cameragps/service/Svc.kt | $UI"
 kt "$R" "$NAMES" "$UI" \
   'fun implementation() = 1' \
   'class Names : Function0<Int> by ::implementation { class A; class B }'
@@ -2075,6 +2143,14 @@ commit "$R" callable-unbound-a
 kt "$R" "$SVC" com.saschl.cameragps.service "val x: $UI.Names.B? = null"
 guard "$R" --strict
 check "by ::implementation 换用 Names.B → 严格模式拒绝" rc_out 1 "FAIL (基线外 1 处，过期键 1 条)"
+check "by ::implementation 命中完整 Names.B" out_has "R1 $SVC:2 → $UI.Names.B"
+check "by ::implementation 指出新增键 Names.B" err_has "基线外新增键：$SVC_UI_KEY.Names.B | 当前 1，基线 0"
+check "by ::implementation 指出过期键 Names.A" err_has "过期键（已消失，删除这一行）：$SVC_UI_KEY.Names.A"
+commit "$R" callable-unbound-b
+guard "$R" --git-ref HEAD --strict
+check "by ::implementation B 版在 --git-ref HEAD --strict 同样拒绝" rc_out 1 "FAIL (基线外 1 处，过期键 1 条)"
+check "by ::implementation --git-ref HEAD 指出完整 Names.B" err_has "基线外新增键：$SVC_UI_KEY.Names.B | 当前 1，基线 0"
+check "by ::implementation --git-ref HEAD 指出过期键 Names.A" err_has "过期键（已消失，删除这一行）：$SVC_UI_KEY.Names.A"
 
 R=$(new_repo b3b4-header-callable-bound)
 kt "$R" "$NAMES" "$UI" \
@@ -2088,6 +2164,14 @@ commit "$R" callable-bound-a
 kt "$R" "$SVC" com.saschl.cameragps.service "val x: $UI.Names.B? = null"
 guard "$R" --strict
 check "by Impl::n 换用 Names.B → 严格模式拒绝" rc_out 1 "FAIL (基线外 1 处，过期键 1 条)"
+check "by Impl::n 命中完整 Names.B" out_has "R1 $SVC:2 → $UI.Names.B"
+check "by Impl::n 指出新增键 Names.B" err_has "基线外新增键：$SVC_UI_KEY.Names.B | 当前 1，基线 0"
+check "by Impl::n 指出过期键 Names.A" err_has "过期键（已消失，删除这一行）：$SVC_UI_KEY.Names.A"
+commit "$R" callable-bound-b
+guard "$R" --git-ref HEAD --strict
+check "by Impl::n B 版在 --git-ref HEAD --strict 同样拒绝" rc_out 1 "FAIL (基线外 1 处，过期键 1 条)"
+check "by Impl::n --git-ref HEAD 指出完整 Names.B" err_has "基线外新增键：$SVC_UI_KEY.Names.B | 当前 1，基线 0"
+check "by Impl::n --git-ref HEAD 指出过期键 Names.A" err_has "过期键（已消失，删除这一行）：$SVC_UI_KEY.Names.A"
 
 R=$(new_repo b3b4-write-cr)
 python3 - <<'PY' "$HERE" "$R/$BASE" && rc_write=0 || rc_write=1
@@ -2150,7 +2234,8 @@ for sub_prefix in app app/src app/src/main; do
   check "工作区把未检出子模块挂在 $sub_prefix 时拒绝" rc_err 2 "工作区的 $sub_prefix：受管源集里有子模块"
   guard "$R" --git-ref HEAD --strict
   check "--git-ref 把子模块挂在 $sub_prefix 时拒绝" rc_err 2 "HEAD 的 $sub_prefix：受管源集里有子模块"
-  git -C "$TMP/other-repo" clone -q "$TMP/other-repo" "$R/$sub_prefix"
+  check "工作区把已检出真实子模块挂在 $sub_prefix 时检出成功" \
+    bash -c "git -C \"\$1\" clone -q \"\$2\" \"\$3\" && [ -e \"\$3/.git\" ] && [ -f \"\$3/vendor.txt\" ] && [ \"\$(git -C \"\$3\" rev-parse HEAD)\" = \"\$4\" ]" _ "$TMP/other-repo" "$TMP/other-repo" "$R/$sub_prefix" "$SHA"
   guard "$R"
   check "工作区把已检出真实子模块挂在 $sub_prefix 时同样拒绝" rc_err 2 "工作区的 $sub_prefix：受管源集里有子模块"
 done
