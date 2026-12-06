@@ -1754,33 +1754,33 @@ R=$(new_repo mut-bodyless)
 kt "$R" "$APP_MAIN/ui/Shapes.kt" com.saschl.cameragps.ui "class BodyLess(val x: Int)" "class After { class Deep }"
 kt "$R" "$SVC" com.saschl.cameragps.service "val g: com.saschl.cameragps.ui.After.Deep? = null"
 check "变异 34 改动了守卫（无体类也压栈，后面的声明挂到它名下）" \
-  mutate "$TMP/mut34" 's/if index < total and tokens\[index\]\[0\] == "{":  # 只有紧跟类头的 { 才是类体/if True:  # 只有紧跟类头的 { 才是类体/'
+  mutate "$TMP/mut34" '/# 只有紧跟类头的 { 才是类体/,/mark_decl_stmt_end(header_end)/s/mark_decl_stmt_end(header_end)/stack.append((declared, header_end))/'
 BIN="$TMP/mut34/architecture_guard.sh" guard "$R"
 BIN=
 check "变异 34 被发现：无体类后面的顶层类不再按自己的名字登记" \
   out_lacks "R1 $SVC:2 → com.saschl.cameragps.ui.After.Deep"
 R=$(new_repo mut-typename)
 register "$R"
-kt "$R" "$APP_MAIN/ui/Shapes.kt" com.saschl.cameragps.ui "interface Base1" "open class Impl1 : Base1" "class After { class Deep }"
-kt "$R" "$SVC" com.saschl.cameragps.service "val g: com.saschl.cameragps.ui.After.Deep? = null"
+kt "$R" "$APP_MAIN/ui/Shapes.kt" com.saschl.cameragps.ui "interface Base1" "open class Impl1 : Base1" "fun wrap() { class Deep }" "class After { class Deep }"
+kt "$R" "$SVC" com.saschl.cameragps.service "val g: com.saschl.cameragps.ui.After.Deep? = null" "val h: com.saschl.cameragps.ui.Impl1.Deep? = null"
 guard "$R" --strict
 WORK_RC=$RC
 commit "$R" "fixture mut-typename"
 REF_RC=0
 ARCHITECTURE_GUARD_ROOT="$R" "$GUARD" --git-ref HEAD --strict >"$TMP/mut35ref_out" 2>"$TMP/mut35ref_err" || REF_RC=$?
-printf 'R1 %s:2 → com.saschl.cameragps.ui.After.Deep\n' "$SVC" >"$TMP/mut35_base"
-check "Mut 35 正例在双入口均退出 1 并精确命中 After.Deep" \
+printf 'R1 %s:2 → com.saschl.cameragps.ui.After.Deep\nR1 %s:3 → com.saschl.cameragps.ui.Impl1\n' "$SVC" "$SVC" >"$TMP/mut35_base"
+check "Mut 35 正例在双入口均退出 1 并精确命中 After.Deep 与 Impl1" \
   bash -c '[ "$1" -eq 1 ] && [ "$2" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$4" && grep -q "^architecture-guard: FAIL" "$5" && diff -u "$3" <(grep "^R1 " "$4") && diff -u "$3" <(grep "^R1 " "$5")' _ "$WORK_RC" "$REF_RC" "$TMP/mut35_base" "$TMP/out" "$TMP/mut35ref_out"
 check "变异 35 改动了守卫（超类型列表不再要求逗号分隔，把后面的声明关键字当成下一项超类型）" \
   mutate "$TMP/mut35" 's/if index < total and tokens\[index\]\[0\] == ",":  # 超类型列表项必须以逗号分隔/if index < total and is_identifier(tokens[index][0]):  # 超类型列表项必须以逗号分隔/'
 BIN="$TMP/mut35/architecture_guard.sh" guard "$R" --strict
 BIN=
-printf 'R1 %s:2 → com.saschl.cameragps.ui.After\n' "$SVC" >"$TMP/mut35_expected"
-check "变异 35 被发现：双入口均有效运行且精确清单退化为 After（非崩溃空输出）" \
+printf 'R1 %s:2 → com.saschl.cameragps.ui.After.Deep\nR1 %s:3 → com.saschl.cameragps.ui.Impl1.Deep\n' "$SVC" "$SVC" >"$TMP/mut35_expected"
+check "变异 35 被发现：双入口均有效运行且精确清单变化（wrap 内 Deep 泄漏进 Impl1.Deep，非崩溃空输出）" \
   bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R1 " "$3")' _ "$RC" "$TMP/mut35_expected" "$TMP/out"
 REF_MUT_RC=0
 ARCHITECTURE_GUARD_ROOT="$R" "$TMP/mut35/architecture_guard.sh" --git-ref HEAD --strict >"$TMP/mut35_mutref_out" 2>"$TMP/mut35_mutref_err" || REF_MUT_RC=$?
-check "变异 35 的 --git-ref 入口同样精确退化为 After" \
+check "变异 35 的 --git-ref 入口同样精确变化（Impl1 退化为 Impl1.Deep）" \
   bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R1 " "$3")' _ "$REF_MUT_RC" "$TMP/mut35_expected" "$TMP/mut35_mutref_out"
 R=$(new_repo mut-entry)
 kt "$R" "$P/Svc|Extra.kt" com.saschl.cameragps.service "val value: $LIB_UI? = null"
@@ -2436,7 +2436,7 @@ check "变异 61 被发现：HostInitTypes 里的 : RuntimeOverrides? 与 as Run
   bash -c '! grep -qF "Main.kt:32 " "$1" && ! grep -qF "Main.kt:37 " "$1"' _ "$TMP/out"
 
 check "变异 62 改动了守卫（parse_declarations 去掉圆括号内 val 绑定过滤）" \
-  mutate "$TMP/mut62" 's/if paren_depth > 0:/if False:/'
+  mutate "$TMP/mut62" 's/if paren_depth > paren_floor_stack\[-1\]:/if False:/'
 BIN="$TMP/mut62/architecture_guard.sh" guard "$R"
 BIN=
 check "变异 62 被发现：topWhen(val debugFlag) 吞掉 Caller.kt 的真实引用且 MemberWhen.m 漏报" \
@@ -4812,19 +4812,22 @@ EOF
 check "B3-B25 枚举项名 get 零误报且注解实参/构造实参分别命中，枚举项与匿名 object 成员前向遮蔽生效、对象外恢复命中（双入口均退出 1）" \
   bash -c '[ "$1" -eq 1 ] && [ "$2" -eq 1 ] && diff -u "$3" <(grep "^R7 " "$4") && diff -u "$3" <(grep "^R7 " "$5")' _ "$WORK_RC" "$REF_RC" "$TMP/b25e_expected" "$TMP/out" "$TMP/b25eref_out"
 
-check "B3-B25 匿名对象与枚举项内的局部嵌套类型不泄漏进顶层/外层 all_types" \
+check "B3-B25/B3-B26 匿名对象与枚举项内的直接 inner class 不泄漏进顶层/外层 all_types，分号后具名成员类型仍保留" \
   python3 -c '
 import sys; sys.path.insert(0, "scripts")
 import architecture_guard as ag
 src = "\n".join([
   "package com.saschl.cameragps.debug",
-  "enum class ESoft(val v: Int) {",
-  "  EntryMember(1) { fun m() { class InnerInEntry } }",
+  "class Host {",
+  "  private val o = object { inner class DebugType }",
   "}",
-  "private val objAnon = object { fun m() { class InnerInAnon } }",
+  "enum class ESoft(val v: Int) {",
+  "  EntryMember(1) { inner class DebugType };",
+  "  class Stable",
+  "}",
 ])
 decls = ag.analyze("app/src/main", "T.kt", src).declarations
-assert decls.all_types == ["ESoft"], f"unexpected all_types: {decls.all_types}"
+assert decls.all_types == ["Host", "ESoft", "ESoft.Stable"], f"unexpected all_types: {decls.all_types}"
 '
 
 check "变异 145 改动了守卫（枚举项名不写入 decl_name_indices）" \
@@ -4838,7 +4841,7 @@ check "变异 145 被发现：带注解枚举项名 get 被误扫为裸函数调
 
 check "变异 146 改动了守卫（parse_declarations 退回将枚举项与匿名对象压入 None）" \
   mutate "$TMP/mut146" \
-  's/stack.append((None, index) if index in anon_member_braces else None)/stack.append(None)/'
+  '/^def parse_declarations/,/^def /s/elif index in anon_member_braces:/elif False:/'
 BIN="$TMP/mut146/architecture_guard.sh" guard "$RB25E" --strict
 BIN=
 { cat "$TMP/b25e_expected"
@@ -4898,6 +4901,184 @@ BIN=
 } > "$TMP/mut148_expected"
 check "变异 148 被发现：匿名函数 fun(debugProbe: Int) 丢失第 8 行自身参数遮蔽" \
   bash -c '[ "$1" -eq 1 ] && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut148_expected" "$TMP/out"
+
+RB26A=$(new_repo b3b26-anon-parens-defaults)
+register "$RB26A"
+kt "$RB26A" "$DBG" "$DBGP" \
+  'val debugProbe = 0' \
+  'class DebugType'
+B26AUSE="app/src/main/java/com/saschl/cameragps/debug/UseB326Anon.kt"
+kt "$RB26A" "$B26AUSE" "$DBGP" \
+  'private fun hold(value: Any) = value' \
+  'private val oInCall = hold(object {' \
+  '  fun read() = debugProbe' \
+  '  val debugProbe = 2' \
+  '})' \
+  'private val oInParen = (object {' \
+  '  val typed: DebugType? = null' \
+  '  val debugProbe = 3' \
+  '})' \
+  'private fun takeDef(value: Any = object {' \
+  '  fun read() = debugProbe' \
+  '  val debugProbe = 4' \
+  '}) = value' \
+  'class HostDef(private val value: Any = object {' \
+  '  fun read() = debugProbe' \
+  '  val debugProbe = 5' \
+  '})' \
+  'enum class ECallAnon(val v: Any) {' \
+  '  FIRST(hold(object {' \
+  '    fun read() = debugProbe' \
+  '    val debugProbe = 6' \
+  '  }))' \
+  '}' \
+  'fun whenContrast(cond: Int) {' \
+  '  when (val debugProbe = cond) { else -> println(debugProbe) }' \
+  '  println(debugProbe)' \
+  '}' \
+  'val outsideAnon = debugProbe'
+guard "$RB26A" --strict
+WORK_RC=$RC
+commit "$RB26A" "fixture b3b26-anon-parens-defaults"
+REF_RC=0
+ARCHITECTURE_GUARD_ROOT="$RB26A" "$GUARD" --git-ref HEAD --strict >"$TMP/b26aref_out" 2>"$TMP/b26aref_err" || REF_RC=$?
+cat > "$TMP/b26a_expected" <<EOF
+R7 $B26AUSE:8 → $DBGP.DebugType
+R7 $B26AUSE:27 → $DBGP.debugProbe
+R7 $B26AUSE:29 → $DBGP.debugProbe
+EOF
+check "B3-B26 实参/括号/枚举实参/函数与主构造器默认值内匿名对象成员遮蔽生效，when(val) 对照、DebugType 与外部引用精确命中 3 条（双入口均退出 1）" \
+  bash -c '[ "$1" -eq 1 ] && [ "$2" -eq 1 ] && diff -u "$3" <(grep "^R7 " "$4") && diff -u "$3" <(grep "^R7 " "$5")' _ "$WORK_RC" "$REF_RC" "$TMP/b26a_expected" "$TMP/out" "$TMP/b26aref_out"
+
+check "变异 149 改动了守卫（val/var 退回按全局 paren_depth > 0 过滤）" \
+  mutate "$TMP/mut149" \
+  's/if paren_depth > paren_floor_stack\[-1\]:/if paren_depth > 0:/'
+BIN="$TMP/mut149/architecture_guard.sh" guard "$RB26A" --strict
+BIN=
+{ cat "$TMP/b26a_expected"
+  for ln in 4 5 9 12 13 16 17 21 22; do echo "R7 $B26AUSE:$ln → $DBGP.debugProbe"; done
+} | sort -t: -k2,2n -s > "$TMP/mut149_expected"
+check "变异 149 被发现：实参、括号、枚举实参与默认值内匿名对象成员第 4/5/9/12/13/16/17/21/22 行全部误报" \
+  bash -c '[ "$1" -eq 1 ] && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut149_expected" "$TMP/out"
+
+check "变异 150 改动了守卫（fun 与 class 重新跳过参数表与类头默认值表达式）" \
+  mutate "$TMP/mut150" \
+  '/^def parse_declarations/,/^def /s/index = cursor  # 继续扫描参数默认值与委托表达式里的匿名对象，类体 { 在 class_body_meta 到达时再压栈/index = header_end/' \
+  '/^def parse_declarations/,/^def /s/sig_pos = end/index = end; sig_pos = end/'
+BIN="$TMP/mut150/architecture_guard.sh" guard "$RB26A" --strict
+BIN=
+{ cat "$TMP/b26a_expected"
+  for ln in 12 13 16 17; do echo "R7 $B26AUSE:$ln → $DBGP.debugProbe"; done
+} | sort -t: -k2,2n -s > "$TMP/mut150_expected"
+check "变异 150 被发现：函数与主构造器默认值内匿名对象成员第 12/13/16/17 行全部误报" \
+  bash -c '[ "$1" -eq 1 ] && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut150_expected" "$TMP/out"
+
+RB26E=$(new_repo b3b26-enum-scopes)
+register "$RB26E"
+kt "$RB26E" "$DBG" "$DBGP" \
+  'val get = 0' \
+  'fun get(x: Int) = x' \
+  'const val debugProbe = 1' \
+  'val private = 2'
+B26EUSE="app/src/main/java/com/saschl/cameragps/debug/UseB326EnumScopes.kt"
+kt "$RB26E" "$B26EUSE" "$DBGP" \
+  'annotation class EAnn(val v: Int)' \
+  'enum class EValueAndHeader(val n: Int) {' \
+  '  @EAnn(debugProbe) get(1),' \
+  '  Other(get(2)),' \
+  '  WithCtor(debugProbe),' \
+  '  EntryBody(3) { fun read() = debugProbe };' \
+  '  val debugProbe = 5' \
+  '  fun entry() = get' \
+  '  fun external() = get(3)' \
+  '}' \
+  'enum class ESoftPriv {' \
+  '  private, Other;' \
+  '  fun v() = private' \
+  '}' \
+  'val outsideGet = get' \
+  'val outsideProbe = debugProbe' \
+  'val outsidePriv = private'
+guard "$RB26E" --strict
+WORK_RC=$RC
+commit "$RB26E" "fixture b3b26-enum-scopes"
+REF_RC=0
+ARCHITECTURE_GUARD_ROOT="$RB26E" "$GUARD" --git-ref HEAD --strict >"$TMP/b26eref_out" 2>"$TMP/b26eref_err" || REF_RC=$?
+cat > "$TMP/b26e_expected" <<EOF
+R7 $B26EUSE:4 → $DBGP.debugProbe
+R7 $B26EUSE:5 → $DBGP.get
+R7 $B26EUSE:6 → $DBGP.debugProbe
+R7 $B26EUSE:10 → $DBGP.get
+R7 $B26EUSE:16 → $DBGP.get
+R7 $B26EUSE:17 → $DBGP.debugProbe
+R7 $B26EUSE:18 → $DBGP.private
+EOF
+check "B3-B26 枚举常量值读取(entry/private)零误报、同名调用(Other/external)与项头注解/构造实参(未被实例成员遮蔽)精准命中 7 条（双入口均退出 1）" \
+  bash -c '[ "$1" -eq 1 ] && [ "$2" -eq 1 ] && diff -u "$3" <(grep "^R7 " "$4") && diff -u "$3" <(grep "^R7 " "$5")' _ "$WORK_RC" "$REF_RC" "$TMP/b26e_expected" "$TMP/out" "$TMP/b26eref_out"
+
+check "变异 151 改动了守卫（is_shadowed 取消枚举常量值遮蔽）" \
+  mutate "$TMP/mut151" \
+  '/^def bare_references/,/^def /s/if enum_value and not type_only and simple in entry\.get("enum_entries", ()):/if False:/g'
+BIN="$TMP/mut151/architecture_guard.sh" guard "$RB26E" --strict
+BIN=
+{ cat "$TMP/b26e_expected"
+  echo "R7 $B26EUSE:9 → $DBGP.get"
+  echo "R7 $B26EUSE:14 → $DBGP.private"
+} | sort -t: -k2,2n -s > "$TMP/mut151_expected"
+check "变异 151 被发现：枚举体内常量值读取第 9 行 entry()=get 与第 14 行 private 全部误报" \
+  bash -c '[ "$1" -eq 1 ] && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut151_expected" "$TMP/out"
+
+check "变异 152 改动了守卫（枚举常量头区不再隔离枚举实例成员遮蔽）" \
+  mutate "$TMP/mut152" \
+  '/^def bare_references/,/^def /s/if entry\.get("in_enum_entries") and (direct_child is None or direct_child\["kind"\] != "enum_entry"):/if False:/'
+BIN="$TMP/mut152/architecture_guard.sh" guard "$RB26E" --strict
+BIN=
+grep -vE ":4 |:6 " "$TMP/b26e_expected" > "$TMP/mut152_expected"
+check "变异 152 被发现：枚举项注解第 4 行与构造实参第 6 行真实 debugProbe 全部漏报" \
+  bash -c '[ "$1" -eq 1 ] && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut152_expected" "$TMP/out"
+
+RB26T=$(new_repo b3b26-alltypes-filter)
+register "$RB26T"
+kt "$RB26T" "$DBG" "$DBGP" \
+  'class DebugType'
+B26TUSE="app/src/main/java/com/saschl/cameragps/debug/UseB326AllTypes.kt"
+kt "$RB26T" "$B26TUSE" "$DBGP" \
+  'class Host {' \
+  '  private val o = object {' \
+  '    inner class DebugType' \
+  '    fun f(): DebugType? = null' \
+  '  }' \
+  '}' \
+  'enum class EWithInner {' \
+  '  FIRST {' \
+  '    inner class DebugType' \
+  '    fun f(): DebugType? = null' \
+  '  };' \
+  '  class Stable' \
+  '}' \
+  'val outside: DebugType? = null'
+guard "$RB26T" --strict
+WORK_RC=$RC
+commit "$RB26T" "fixture b3b26-alltypes-filter"
+REF_RC=0
+ARCHITECTURE_GUARD_ROOT="$RB26T" "$GUARD" --git-ref HEAD --strict >"$TMP/b26tref_out" 2>"$TMP/b26tref_err" || REF_RC=$?
+cat > "$TMP/b26t_expected" <<EOF
+R7 $B26TUSE:15 → $DBGP.DebugType
+EOF
+check "B3-B26 匿名对象与枚举项直接 inner class 局部遮蔽零误报且容器外第 15 行精确命中（双入口均退出 1）" \
+  bash -c '[ "$1" -eq 1 ] && [ "$2" -eq 1 ] && diff -u "$3" <(grep "^R7 " "$4") && diff -u "$3" <(grep "^R7 " "$5")' _ "$WORK_RC" "$REF_RC" "$TMP/b26t_expected" "$TMP/out" "$TMP/b26tref_out"
+
+check "变异 153 改动了守卫（all_types 撤掉匿名成员 owner[0] is not None 过滤，其余逻辑保持不变）" \
+  mutate "$TMP/mut153" \
+  's/if is_type and all(owner is not None and owner\[0\] is not None for owner in stack):/if is_type and all(owner is not None for owner in stack):/'
+python3 -c '
+import sys; sys.path.insert(0, "'"$TMP/mut153"'")
+import architecture_guard as ag
+src = open("'"$RB26T/$B26TUSE"'").read()
+at = ag.analyze("app/src/main", "'"$B26TUSE"'", src).declarations.all_types
+assert "Host.DebugType" in at and "EWithInner.DebugType" in at, f"expected leak in all_types, got {at}"
+'
+check "变异 153 被发现：撤掉 owner[0] is not None 立即导致 Host.DebugType 与 EWithInner.DebugType 泄漏进 all_types" [ "$?" -eq 0 ]
 
 echo "architecture_guard_test: $PASSED passed, $FAILED failed"
 [ "$FAILED" -eq 0 ]

@@ -374,6 +374,7 @@ class Declarations:
         self.top_level_types = set()  # 文件顶层声明的类型简单名（class / interface / object / typealias）
         self.class_members = {}  # 类体 { 的 token 下标 → 该类直接成员及主构造参数简单名集合
         self.class_types = {}  # 类体 { 的 token 下标 → 该类直接嵌套类型简单名集合
+        self.enum_entries = {}  # 枚举体 { 的 token 下标 → 该枚举的常量名集合
 
 
 def _parens_hold_function_type(tokens, open_p, end_p):
@@ -1466,9 +1467,10 @@ def parse_declarations(tokens):
     found = Declarations()
     stack = []  # 具名类型体压入 (简单名, 类体 { 下标)；匿名对象与枚举项压入 (None, { 下标)；其余代码块压入 None
     paren_depth = 0
+    paren_floor_stack = [0]
     stmt_boundary_by_depth = {0: 0}
     stmt_boundary_at = {}
-    enum_braces = set()
+    class_body_meta = {}
     anon_member_braces = set()
     enum_state_by_depth = {}
     index, total = 0, len(tokens)
@@ -1496,7 +1498,10 @@ def parse_declarations(tokens):
         if is_type and all(owner is not None and owner[0] is not None for owner in stack):
             found.all_types.append(nested(declared))
 
-    def _on_decl_enum_entry(_name_idx, brace_idx):
+    def _on_decl_enum_entry(name_idx, brace_idx):
+        enum_brace = enum_state["brace"]
+        found.names.add(name(tokens[name_idx][0]))
+        found.enum_entries.setdefault(enum_brace, set()).add(name(tokens[name_idx][0]))
         if brace_idx is not None:
             anon_member_braces.add(brace_idx)
 
@@ -1527,15 +1532,35 @@ def parse_declarations(tokens):
             index += 1
             continue
         if token == "{":
-            stack.append((None, index) if index in anon_member_braces else None)
-            anon_member_braces.discard(index)
-            stmt_boundary_by_depth[len(stack)] = index + 1
+            paren_floor_stack.append(paren_depth)
+            if index in class_body_meta:
+                declared, ctor_props, is_enum = class_body_meta.pop(index)
+                found.class_members.setdefault(index, set()).update(ctor_props)
+                stack.append((declared, index))
+                stmt_boundary_by_depth[len(stack)] = index + 1
+                if is_enum:
+                    enum_state_by_depth[len(stack)] = {
+                        "brace": index,
+                        "in_enum_entries": True,
+                        "expect_enum_entry": True,
+                        "enum_ann_end": -1,
+                        "paren": paren_depth,
+                    }
+            elif index in anon_member_braces:
+                anon_member_braces.discard(index)
+                stack.append((None, index))
+                stmt_boundary_by_depth[len(stack)] = index + 1
+            else:
+                stack.append(None)
+                stmt_boundary_by_depth[len(stack)] = index + 1
             index += 1
             continue
         if token == "}":
             old_depth = len(stack)
             stmt_boundary_by_depth.pop(old_depth, None)
             enum_state_by_depth.pop(old_depth, None)
+            if len(paren_floor_stack) > 1:
+                paren_floor_stack.pop()
             if stack:
                 stack.pop()
             new_depth = len(stack)
@@ -1564,21 +1589,12 @@ def parse_declarations(tokens):
             if ctor_pos < total and tokens[ctor_pos][0] == "(":
                 ctor_end = skip_balanced(tokens, ctor_pos, "(", ")")
                 ctor_props = declare_parameters(found, tokens, ctor_pos + 1, ctor_end - 1)
-            index = skip_class_header(tokens, cursor)
-            if index < total and tokens[index][0] == "{":  # 只有紧跟类头的 { 才是类体
-                found.class_members.setdefault(index, set()).update(ctor_props)
-                stack.append((declared, index))
-                stmt_boundary_by_depth[len(stack)] = index + 1
-                if is_enum:
-                    enum_state_by_depth[len(stack)] = {
-                        "in_enum_entries": True,
-                        "expect_enum_entry": True,
-                        "enum_ann_end": -1,
-                        "paren": paren_depth,
-                    }
-                index += 1
+            header_end = skip_class_header(tokens, cursor)
+            if header_end < total and tokens[header_end][0] == "{":  # 只有紧跟类头的 { 才是类体
+                class_body_meta[header_end] = (declared, ctor_props, is_enum)
             else:
-                mark_decl_stmt_end(index)
+                mark_decl_stmt_end(header_end)
+            index = cursor  # 继续扫描参数默认值与委托表达式里的匿名对象，类体 { 在 class_body_meta 到达时再压栈
         elif token == "object":
             named = index + 1 < total and is_identifier(tokens[index + 1][0])
             companion = index > 0 and tokens[index - 1][0] == "companion"
@@ -1594,13 +1610,11 @@ def parse_declarations(tokens):
                 declared, cursor = "Companion", index + 1
             record(declared, False, private_declaration, is_type=True)
             header_end = skip_class_header(tokens, cursor)
-            index = header_end
-            if index < total and tokens[index][0] == "{":
-                stack.append((declared, index))
-                stmt_boundary_by_depth[len(stack)] = index + 1
-                index += 1
+            if header_end < total and tokens[header_end][0] == "{":
+                class_body_meta[header_end] = (declared, set(), False)
             else:
-                mark_decl_stmt_end(index)
+                mark_decl_stmt_end(header_end)
+            index = cursor
         elif token == "typealias":
             if index + 1 >= total or not is_identifier(tokens[index + 1][0]):
                 index += 1
@@ -1623,19 +1637,19 @@ def parse_declarations(tokens):
             if declared is not None:
                 record(declared, extension, private_declaration)
             index = cursor
-            if index < total and tokens[index][0] == ".":
-                index += 1
-            if index < total and tokens[index][0] == "(":  # 参数表整体跳过：默认值 lambda 里的局部类留在匿名块里
-                end = skip_balanced(tokens, index, "(", ")")
-                declare_parameters(found, tokens, index + 1, end - 1)
-                index = end
-            sig_end = _member_sig_tail(tokens, index)
+            param_pos = cursor + 1 if cursor < total and tokens[cursor][0] == "." else cursor
+            sig_pos = param_pos
+            if param_pos < total and tokens[param_pos][0] == "(":
+                end = skip_balanced(tokens, param_pos, "(", ")")
+                declare_parameters(found, tokens, param_pos + 1, end - 1)
+                sig_pos = end
+            sig_end = _member_sig_tail(tokens, sig_pos)
             if sig_end < total and tokens[sig_end][0] == "=":
                 mark_decl_stmt_end(skip_delegation(tokens, sig_end + 1, allow_trailing_brace=True))
             elif sig_end >= total or tokens[sig_end][0] != "{":
                 mark_decl_stmt_end(sig_end)
         else:  # val / var
-            if paren_depth > 0:  # when (val x = ...) 等圆括号内局部绑定不计入顶层或类成员
+            if paren_depth > paren_floor_stack[-1]:  # when (val x = ...) 等外层容器内的圆括号局部绑定不计入类或文件成员
                 index += 1
                 continue
             if index + 1 < total and tokens[index + 1][0] == "(":  # 先分辨 val (a, b) = pair 与 val ((A) -> B).ext
@@ -2105,13 +2119,26 @@ def bare_references(source, only, extensions):
                     depth -= 1
                 cursor -= 1
 
-    def is_shadowed(simple, type_only=False):
-        key = "types" if type_only else "names"
-        return any(simple in entry.get(key, ()) for entry in scope_stack)
-
     CONTAINER_SCOPE_KINDS = ("class", "interface", "object", "enum_entry", "fun", "block")
     INIT_CONTAINER_KINDS = ("class", "object", "enum_entry")
     ALL_CONTAINER_KINDS = ("file",) + CONTAINER_SCOPE_KINDS
+
+    def is_shadowed(simple, type_only=False, enum_value=False):
+        key = "types" if type_only else "names"
+        direct_child = None
+        for entry in reversed(scope_stack):
+            if entry.get("in_enum_entries") and (direct_child is None or direct_child["kind"] != "enum_entry"):
+                # 枚举常量头区（@Ann(...) / Entry(...)）：自身实例成员不可见，只认枚举常量值（非调用）
+                if enum_value and not type_only and simple in entry.get("enum_entries", ()):
+                    return True
+            else:
+                if simple in entry.get(key, ()):
+                    return True
+                if enum_value and not type_only and simple in entry.get("enum_entries", ()):
+                    return True
+            if entry["kind"] in ALL_CONTAINER_KINDS:
+                direct_child = entry
+        return False
 
     def container_entry():
         for entry in reversed(scope_stack):
@@ -2521,6 +2548,7 @@ def bare_references(source, only, extensions):
                 entry["in_enum_entries"] = True
                 entry["expect_enum_entry"] = True
                 entry["enum_ann_end"] = -1
+                entry["enum_entries"] = set(source.declarations.enum_entries.get(index, ()))
             if index in ctor_params_by_brace:
                 entry["ctor_names"] = ctor_params_by_brace.pop(index)
             scope_stack.append(entry)
@@ -2663,10 +2691,17 @@ def bare_references(source, only, extensions):
             or before in ("is", "as")
             or (earlier == "as" and before == "?")
         )
-        if simple not in candidates or is_shadowed(simple, type_only=type_only):
-            continue
         after = tokens[index + 1][0] if index + 1 < total else ""
         later = tokens[index + 2][0] if index + 2 < total else ""
+        enum_value = (
+            not type_only
+            and after not in ("(", "{")
+            and not (before == ":" and earlier == ":")
+            and not (after == "<" and find_type_args_end(tokens, index + 1) is not None)
+            and index not in infix_call_indices
+        )
+        if simple not in candidates or is_shadowed(simple, type_only=type_only, enum_value=enum_value):
+            continue
         if index in non_infix_clause_indices or visibility_mod_at(index):
             continue
         if index in decl_name_indices or index in delegation_by_indices or (after == ":" and later != ":") or declared_in_for(tokens, index):
