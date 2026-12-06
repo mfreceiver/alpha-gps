@@ -7,11 +7,11 @@
 #   S2   连续运行两次：两次都要求 gradlew 产出本次结果；第二次不产出结果文件时退出 4（不能拿上一次的结果充数）
 #   S3   上一次留下的旧结果文件：入口运行前先清掉，本次没写出结果仍然失败
 #   S4   某个发版自测退出 17：入口退出 17，后面的步骤不再运行，日志目录保留且里面有该段输出
-#   S5   verify_ui.sh 退出 2 / check_test.sh 退出 9 / gradlew 退出 17：原样返回，末行标明是哪一段
+#   S5   verify_ui.sh 退出 2 / architecture_guard.sh 退出 1 / check_test.sh 退出 9 / gradlew 退出 17：原样返回，末行标明是哪一段
 #   S6   测试任务带状态后缀（FROM-CACHE、UP-TO-DATE、SKIPPED、NO-SOURCE）或任务行缺失/重复：退出 4
 #   S7   本次没有结果文件、结果里 0 个测试、结果文件读不了：退出 4
 #   S8   本次没有覆盖率报告（第一次就没生成；或第二次沿用上一次的）：退出 4
-#   S9   自测对账：多出没登记的自测、登记的自测不存在、未登记或失效的符号链接、scripts 目录读不了、缺 verify_ui.sh 或 gradlew：退出 3
+#   S9   自测对账：多出没登记的自测、登记的自测不存在、未登记或失效的符号链接、scripts 目录读不了、缺 verify_ui.sh、architecture_guard.sh 或 gradlew：退出 3
 #   S10  日志写不进去：命令成功也算失败（退出 5）；命令失败时先报命令的退出码，同时说明日志不完整
 #   变异 m1–m8：把入口副本改坏一处，对应的场景必须变成失败（证明这些场景真的在守着）
 # 运行：bash scripts/check_test.sh。设置 CHECK_TEST_KEEP=1 可保留现场（路径在输出末尾）。
@@ -121,9 +121,9 @@ scenario() { # scenario <名称>：建立夹具目录（入口副本 + 假脚本
   cp -- "$ENTRY" "$SCEN/scripts/check.sh"
   cp -- "$TMP/fake-gradlew" "$SCEN/gradlew"
   local s
-  for s in check_test.sh ui_style_guard_test.sh ui_motion_guard_test.sh ui_style_guard.sh ui_motion_guard.sh verify_ui.sh \
-      release_assert_apk_test.sh release_github_test.sh release_local_env_test.sh release_url_guard_test.sh \
-      release_version_code_test.sh release_version_inject_test.sh; do
+  for s in check_test.sh ui_style_guard_test.sh ui_motion_guard_test.sh ui_style_guard.sh ui_motion_guard.sh verify_ui.sh architecture_guard.sh \
+      architecture_guard_test.sh release_assert_apk_test.sh release_github_test.sh release_local_env_test.sh release_url_guard_test.sh \
+      release_version_code_test.sh release_version_inject_test.sh revoke_background_location_for_device_tests_test.sh; do
     fake_script "$s" 0
   done
 }
@@ -188,8 +188,8 @@ setup_fail() { # 退出 3，末行指明是入口配置的问题
   rc_is 3 && last_is '^check: FAIL \(setup exit=3\)$' && no_pass
 }
 
-PASS_LINE='^check: PASS \(check-selftest,ui-guards,release_assert_apk_test,release_github_test,release_local_env_test,release_url_guard_test,release_version_code_test,release_version_inject_test,gradle-tests\)$'
-ORDER='check_test.sh verify_ui.sh release_assert_apk_test.sh release_github_test.sh release_local_env_test.sh release_url_guard_test.sh release_version_code_test.sh release_version_inject_test.sh gradlew'
+PASS_LINE='^check: PASS \(check-selftest,ui-guards,architecture-guard,architecture_guard_test,release_assert_apk_test,release_github_test,release_local_env_test,release_url_guard_test,release_version_code_test,release_version_inject_test,revoke_background_location_for_device_tests_test,gradle-tests\)$'
+ORDER='check_test.sh verify_ui.sh architecture_guard.sh architecture_guard_test.sh release_assert_apk_test.sh release_github_test.sh release_local_env_test.sh release_url_guard_test.sh release_version_code_test.sh release_version_inject_test.sh revoke_background_location_for_device_tests_test.sh gradlew'
 
 # ---------- 场景：每个函数 setup 建夹具，assert 断言 ----------
 
@@ -243,7 +243,7 @@ s4() { # 发版自测退出 17
   fi
   rc_is 17 && last_is '^check: FAIL \(release_url_guard_test exit=17\)$' && no_pass \
     && out_has '^\[check\] release_url_guard_test: FAILED exit=17 \([0-9]+s\)$' \
-    && record_order_is 'check_test.sh verify_ui.sh release_assert_apk_test.sh release_github_test.sh release_local_env_test.sh release_url_guard_test.sh' \
+    && record_order_is 'check_test.sh verify_ui.sh architecture_guard.sh architecture_guard_test.sh release_assert_apk_test.sh release_github_test.sh release_local_env_test.sh release_url_guard_test.sh' \
     && kept_log_dir && grep -q '^fake release_url_guard_test.sh ran$' "$KEPT/release_url_guard_test.log" \
     && grep -q '^fake verify_ui.sh ran$' "$KEPT/ui-guards.log" \
     && out_has "各段输出与日志：$KEPT\$"
@@ -257,6 +257,13 @@ s5a() { # verify_ui.sh 退出 2
 s5b() { # 编排自测退出 9
   if [ "$1" = setup ]; then scenario s5b; fake_script check_test.sh 9; return; fi
   rc_is 9 && last_is '^check: FAIL \(check-selftest exit=9\)$' && no_pass && record_lacks verify_ui.sh && record_lacks gradlew
+}
+
+s5d() { # 架构守卫退出 1：原样返回，带 --strict 调用，后面的离线自测与 gradlew 都不跑
+  if [ "$1" = setup ]; then scenario s5d; fake_script architecture_guard.sh 1; return; fi
+  rc_is 1 && last_is '^check: FAIL \(architecture-guard exit=1\)$' && no_pass \
+    && record_order_is 'check_test.sh verify_ui.sh architecture_guard.sh' \
+    && grep -q '^architecture_guard.sh args: --strict$' "$SCEN/record"
 }
 
 s5c() { # gradlew 退出 17
@@ -294,6 +301,7 @@ s9e() { # scripts 目录读不了：连入口自己都无法启动。无论以�
   [ "$rc" -ne 0 ] && no_pass
 }
 s9f() { [ "$1" = setup ] && { scenario s9f; rm "$SCEN/scripts/verify_ui.sh"; return; }; setup_fail && out_has '缺少 scripts/verify_ui\.sh'; }
+s9i() { [ "$1" = setup ] && { scenario s9i; rm "$SCEN/scripts/architecture_guard.sh"; return; }; setup_fail && out_has '缺少 scripts/architecture_guard\.sh'; }
 s9g() { [ "$1" = setup ] && { scenario s9g; rm "$SCEN/gradlew"; return; }; setup_fail && out_has '缺少 gradlew'; }
 s9h() { [ "$1" = setup ] && { scenario s9h; mkdir "$SCEN/scripts/dir_test.sh"; return; }; setup_fail && out_has '不是普通文件'; }
 
@@ -387,6 +395,7 @@ S4 发版自测退出 17：退出 17、后续步骤不跑、日志目录保留�
 S5 verify_ui.sh 退出 2：原样返回	s5a
 S5 编排自测退出 9：原样返回、后续步骤不跑	s5b
 S5 gradlew 退出 17：原样返回、日志里保留任务行	s5c
+S5 架构守卫退出 1：原样返回、带 --strict 调用、后续步骤不跑	s5d
 S6 测试任务 FROM-CACHE：退出 4	s6a
 S6 测试任务 UP-TO-DATE：退出 4	s6b
 S6 测试任务 SKIPPED：退出 4	s6c
@@ -403,6 +412,7 @@ S9 多出没登记的符号链接：退出 3	s9c
 S9 失效的符号链接：退出 3	s9d
 S9 scripts 目录读不了：非零退出且没有 PASS	s9e
 S9 缺 verify_ui.sh：退出 3	s9f
+S9 缺 architecture_guard.sh：退出 3	s9i
 S9 缺 gradlew：退出 3	s9g
 S9 名字像自测的目录：退出 3	s9h
 S10 gradlew 成功但日志写不进去：退出 5	s10a

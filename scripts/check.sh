@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # 本机统一检查入口（docs/audit-2026-12-plan.md F-E01）。
 #
-# 从仓库根或任意目录运行：scripts/check.sh。依次运行下面四段，任一段失败立即以该段的退出码结束；
+# 从仓库根或任意目录运行：scripts/check.sh。依次运行下面五段，任一段失败立即以该段的退出码结束；
 # 全部成功时末行是 "check: PASS (…)"，括号里列出本次实际运行的阶段；失败时末行是 "check: FAIL (…)"。
 #   1. check-selftest      本入口的编排自测 scripts/check_test.sh（临时目录夹具，不跑真实检查）
 #   2. ui-guards           scripts/verify_ui.sh（两个严格守卫 + 两个守卫自测）
-#   3. release-*-test      发版脚本的离线自测（下面显式列名）
-#   4. gradle-tests        一次 Gradle 调用：两个测试任务各带任务选项 --rerun，其余任务可增量；
+#   3. architecture-guard  scripts/architecture_guard.sh --strict（依赖方向守卫：与已提交的基线比，只降不升）
+#   4. *-test              逐个运行的离线自测（发版脚本、架构守卫、设备测试前置脚本；下面显式列名）
+#   5. gradle-tests        一次 Gradle 调用：两个测试任务各带任务选项 --rerun，其余任务可增量；
 #                          同时生成覆盖率报告（只记录，不设门槛，DECISIONS.md D-009）
 # 之后核对两件事，都只认本次运行写出的文件：两个测试任务本次确实执行（不是从缓存或上次结果恢复）
 # 且结果 XML 里有测试；覆盖率报告是本次新生成的。
@@ -24,16 +25,18 @@ HERE=$(cd -- "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")" && pwd)
 REPO=$(cd -- "$HERE/.." && pwd)
 cd "$REPO"
 
-# 发版脚本的离线自测：显式列名，逐个运行。目录里出现没登记的 *_test.sh 时，下面的对账会失败。
+# 逐个运行的离线自测：显式列名。目录里出现没登记的 *_test.sh 时，下面的对账会失败。
 RELEASE_SELF_TESTS=(
+  architecture_guard_test.sh
   release_assert_apk_test.sh
   release_github_test.sh
   release_local_env_test.sh
   release_url_guard_test.sh
   release_version_code_test.sh
   release_version_inject_test.sh
+  revoke_background_location_for_device_tests_test.sh
 )
-# 不在本入口直接运行的自测：check_test.sh 由第 1 段运行，两个守卫自测由 verify_ui.sh 运行。
+# 不在本入口直接运行的自测：check_test.sh 由第 1 段运行，两个界面守卫自测由 verify_ui.sh 运行（第 2 段）。
 SELF_TESTS_ELSEWHERE=(
   check_test.sh
   ui_style_guard_test.sh
@@ -48,7 +51,7 @@ TEST_SPECS=(
 # 覆盖率报告（根项目聚合；生成它的两个任务写在下面的 Gradle 参数里）。
 COVERAGE_XML=build/reports/kover/report.xml
 COVERAGE_HTML=build/reports/kover/html/index.html
-# 第 4 段的 Gradle 参数：--rerun 是任务选项，只作用于紧挨在它前面的那个任务，所以每个测试任务后面各写一个；
+# 第 5 段的 Gradle 参数：--rerun 是任务选项，只作用于紧挨在它前面的那个任务，所以每个测试任务后面各写一个；
 # 写在整条命令末尾会让测试被静默跳过。编排自测会核对这些参数。
 GRADLE_ARGS=(
   --no-daemon --console=plain
@@ -99,6 +102,7 @@ reconcile_self_tests() {
     [ -f "$HERE/$g" ] || fail_setup "登记的自测不存在：scripts/$g"
   done
   [ -f "$HERE/verify_ui.sh" ] || fail_setup "缺少 scripts/verify_ui.sh"
+  [ -f "$HERE/architecture_guard.sh" ] || fail_setup "缺少 scripts/architecture_guard.sh"
   [ -f "$REPO/gradlew" ] || fail_setup "缺少 gradlew"
 }
 
@@ -213,6 +217,7 @@ LOG_DIR=$(mktemp -d "${TMPDIR:-/tmp}/alphagps-check.XXXXXX")
 
 run_step check-selftest bash "$HERE/check_test.sh"
 run_step ui-guards bash "$HERE/verify_ui.sh"
+run_step architecture-guard bash "$HERE/architecture_guard.sh" --strict
 for t in "${RELEASE_SELF_TESTS[@]}"; do
   run_step "${t%.sh}" bash "$HERE/$t"
 done
