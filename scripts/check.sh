@@ -31,6 +31,7 @@ RELEASE_SELF_TESTS=(
   architecture_guard_test.sh
   lint_gate_test.sh
   release_assert_apk_test.sh
+  release_fingerprint_scan_test.sh
   release_github_test.sh
   release_local_env_test.sh
   release_url_guard_test.sh
