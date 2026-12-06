@@ -20,13 +20,18 @@ GENERIC = {
         rb"|(?:[0-9]{1,3}\.){3}[0-9]{1,3}|localhost|\[[a-f0-9:.]+:[a-f0-9:.]+\]"
         rb"|(?<=://)[a-z0-9-]+):[0-9]{1,5}(?![a-z0-9_-]|\.[a-z0-9_-])", re.I
     ),
-    # 高确定性的私钥头，以及供应方前缀、字符集、长度都固定的 token。各规则先在全部可达
+    # 高确定性的私钥头，以及供应方前缀、字符集、结构都明确的 token。各规则先在全部可达
     # 历史上本地试扫过零误命中。不做「任意 password=」或高熵即拒绝的规则：构建配置引用
-    # 密码环境变量本来就合法，随机二进制也会命中；已知的敏感精确文本由本机名单负责。
-    # token 规则以字面前缀起始、起始边界在 generic_matches 里判断，扫描全部历史才够快。
+    # 密码环境变量本来就合法，随机二进制也会命中；已知的敏感精确文本及 GitLab 自定义前缀、
+    # 非固定结构凭据由本机名单负责。
+    # 规则按前缀与最小有效载荷/结构匹配（不设尾部分隔符上限，对更长变体保守拦截）；
+    # 以字面前缀起始、前导起始边界在 generic_matches 里判断，扫描全部历史才够快。
     # 新增规则必须同时加专用负例，并重新对全部可达历史试扫。
     "private-key": re.compile(rb"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----"),
     "github-token": re.compile(rb"gh[pousr]_[A-Za-z0-9]{36}"),
+    "github-installation-token": re.compile(
+        rb"ghs_[0-9]+_[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}"
+    ),
     "github-fine-grained-token": re.compile(
         rb"github_pat_[A-Za-z0-9]{22}_[A-Za-z0-9]{59}"
     ),
@@ -36,11 +41,15 @@ GENERIC = {
     "stripe-live-key": re.compile(rb"s[rk]_live_[0-9A-Za-z]{24}"),
     "npm-token": re.compile(rb"npm_[A-Za-z0-9]{36}"),
     "sendgrid-key": re.compile(rb"SG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}"),
-    "openai-key": re.compile(rb"sk-[A-Za-z0-9]{20}T3BlbkFJ[A-Za-z0-9]{20}"),
+    "openai-key": re.compile(
+        rb"sk-(?:[A-Za-z0-9]{20}T3BlbkFJ[A-Za-z0-9]{20}|"
+        rb"(?:proj|svcacct|admin)-(?:[A-Za-z0-9_-]{48,}|[A-Za-z0-9_-]{20,}T3BlbkFJ[A-Za-z0-9_-]{20,}))"
+    ),
 }
 # token 规则的起始边界：匹配的前一个字节不得是这些字符，否则只是更长标识符的一部分。
 TOKEN_PRECEDING = {
     "github-token": b"abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ_",
+    "github-installation-token": b"abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ_",
     "github-fine-grained-token": b"abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ_",
     "gitlab-token": b"abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ_",
     "aws-access-key-id": b"ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789",
@@ -240,38 +249,103 @@ MARKDOWN_SOURCE_SUFFIXES = (
     b".kts", b".toml", b".txt", b".py", b".sh", b".cpp", b".cmake",
 )
 MARKDOWN_REFERENCE_SEGMENT = re.compile(rb"[a-z0-9._+-]+", re.I)
-MARKDOWN_BACKTICK_RUN = re.compile(rb"`+")
+FENCE_OPEN_RE = re.compile(rb"^ {0,3}(`{3,}|~{3,})(.*)$")
+ASCII_PUNCTUATION = frozenset(b"!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~")
 
 
-def markdown_reference(data, start, end):
-    """Markdown blob 里反引号独占的源码引用：路径、冒号、行号整体包在一对反引号里。
+def markdown_code_spans(data):
+    """按 CommonMark 规则提取所有非围栏段落里的内联代码跨度内容字节区间 {(start, end)}。
 
-    只按原始字节与这次出现的偏移判断语法，返回被引用文件相对仓库根的字节路径；
-    不满足时返回 None。语法要求：引用独占一对未被转义的反引号，行号是 1 起的
-    正整数且紧跟闭合反引号；路径以 `./` 或仓库目录加斜线起始（根文件必须写显式
-    点斜线），每一段只含字母、数字、点、下划线、加号、连字符，因而不含 scheme、
-    双斜线、查询串、用户信息、父目录或绝对路径，后缀在候选集合内。
-    反引号串按长度配对：同一行里与闭合串等长的串在它之前出现奇数次，这次出现
-    才落在代码跨度内；前面那个串只是别的跨度的闭合串时不算。本文件自己的
-    说明文字不写带新后缀的「路径冒号行号」字面量：它不是 Markdown，写了就会被
-    自己的规则拦下。
-    被引用的文件是否真的受跟踪，由 tracked_file 按该 blob 所在的树另行判断；
-    出现在反引号之外、提交或 tag 信息里的同样字符不在这里放行。
+    围栏代码块（``` / ~~~）内及空行隔开的跨段不配对；外层更长反引号串内的内层反引号作为字面文本
+    保留，不会另行成跨度；代码跨度外奇数个反斜杠转义反引号（偶数个反斜杠只转义自身）。
     """
-    closing = MARKDOWN_BACKTICK_RUN.match(data, end)
-    if not closing:
+    blocks = []
+    block_start = None
+    pos = 0
+    fence_char = None
+    fence_len = 0
+    for line in data.splitlines(keepends=True):
+        line_end = pos + len(line)
+        stripped = line.rstrip(b"\r\n")
+        if fence_char is not None:
+            close_candidate = stripped.lstrip(b" ")
+            if (len(stripped) - len(close_candidate) <= 3
+                    and close_candidate.startswith(fence_char * fence_len)):
+                rest = close_candidate.lstrip(fence_char)
+                if rest == b"" or all(b in (ord(" "), ord("\t")) for b in rest):
+                    fence_char = None
+                    fence_len = 0
+            pos = line_end
+            continue
+        fence_match = FENCE_OPEN_RE.match(stripped)
+        if fence_match:
+            marker, info = fence_match.group(1), fence_match.group(2)
+            if not (marker.startswith(b"`") and b"`" in info):
+                if block_start is not None:
+                    blocks.append((block_start, pos))
+                    block_start = None
+                fence_char = marker[:1]
+                fence_len = len(marker)
+                pos = line_end
+                continue
+        if not stripped.strip(b" \t"):
+            if block_start is not None:
+                blocks.append((block_start, pos))
+                block_start = None
+        elif block_start is None:
+            block_start = pos
+        pos = line_end
+    if block_start is not None:
+        blocks.append((block_start, len(data)))
+
+    spans = {}
+    for start, end in blocks:
+        index = start
+        while index < end:
+            byte = data[index]
+            if byte == 92:  # '\\'
+                if index + 1 < end and data[index + 1] in ASCII_PUNCTUATION:
+                    index += 2
+                else:
+                    index += 1
+                continue
+            if byte == 96:  # '`'
+                open_end = index + 1
+                while open_end < end and data[open_end] == 96:
+                    open_end += 1
+                need = open_end - index
+                cursor = open_end
+                matched_end = None
+                while cursor < end:
+                    if data[cursor] == 96:
+                        close_end = cursor + 1
+                        while close_end < end and data[close_end] == 96:
+                            close_end += 1
+                        if close_end - cursor == need:
+                            matched_end = close_end
+                            spans[cursor] = open_end
+                            break
+                        cursor = close_end
+                    else:
+                        cursor += 1
+                index = matched_end if matched_end is not None else open_end
+                continue
+            index += 1
+    return spans
+
+
+def markdown_reference(data, start, end, spans):
+    """Markdown blob 里完整代码跨度独占的源码引用：返回相对仓库根的字节路径，不满足返 None。
+
+    spans 为 {跨度结束字节偏移: 跨度起始字节偏移}；先按 end 查出整段代码跨度（须完整覆盖
+    当前匹配且在闭合反引号处结束），再对整段跨度内容校验路径与行号，从而拒绝前缀夹带
+    https://、外层更长反引号裹住内层引号、围栏代码块、奇偶反斜杠转义等非独立引用。路径
+    须以 `./` 或仓库目录加斜线起始，行号为 1..99999，后缀落在 MARKDOWN_SOURCE_SUFFIXES 内。
+    """
+    span_start = spans.get(end)
+    if span_start is None or span_start > start:
         return None
-    line_start = data.rfind(b"\n", 0, start) + 1
-    openers = [
-        run for run in MARKDOWN_BACKTICK_RUN.finditer(data, line_start, start)
-        if len(run.group()) == len(closing.group())
-    ]
-    if len(openers) % 2 == 0:
-        return None
-    opening = line_start + openers[-1].start()
-    if data[opening - 1:opening] == b"\\":
-        return None
-    path, sep, line = data[opening + len(closing.group()):end].rpartition(b":")
+    path, sep, line = data[span_start:end].rpartition(b":")
     if not sep or not re.fullmatch(rb"[1-9][0-9]{0,4}", line):
         return None
     explicit = path.startswith(b"./")
@@ -387,6 +461,7 @@ def check_objects(object_ids, roots, fingerprints):
                 if any(value in lowered for value in fingerprints):
                     findings.add((oid, kind, "配置指纹"))
                 identity_end = data.find(b"\n\n") if oid in public_commits else -1
+                md_spans = None
                 for category, value, offset in generic_matches(data):
                     if category == "email" and identity_end >= 0 and published_identity(
                         data, identity_end, offset
@@ -402,7 +477,9 @@ def check_objects(object_ids, roots, fingerprints):
                         # 另一处 URL 或普通文本，按偏移绑定后随候选进入全路径检查。
                         reference = None
                         if category == "host:port":
-                            reference = markdown_reference(data, offset, offset + len(value))
+                            if md_spans is None:
+                                md_spans = markdown_code_spans(data)
+                            reference = markdown_reference(data, offset, offset + len(value), md_spans)
                         blob_candidates.setdefault(oid, set()).add(
                             (category, value, is_url, reference)
                         )
@@ -418,8 +495,8 @@ def check_objects(object_ids, roots, fingerprints):
 
     # rev-list 只为共享 blob 报告一个路径。按 tree 与目录组合走一遍，
     # 只有所有出现路径均满足例外条件时才放行该 blob。路径上的检查只看
-    # （tree, 目录前缀），走一次即可；Markdown 源码引用要在 blob 出现过的每棵
-    # 根树下解析，所以含这类引用的目录再按根树各走一次。
+    # （tree, 目录前缀），走一次即可；Markdown 源码引用须在包含该出现的每棵
+    # 根树下解析到受跟踪的普通文件，因此含引用子树在所有根树下都必须展开。
     reference_blobs = {
         oid for oid, candidates in blob_candidates.items()
         if any(reference is not None for _, _, _, reference in candidates)
@@ -429,16 +506,20 @@ def check_objects(object_ids, roots, fingerprints):
         holds = {}
 
         def holds_reference(oid):
-            # 正反结果都记下：每棵树只算一次，不随路径组合重复遍历。
+            # 不短路遍历整棵子树：任意一条分支含引用 blob 都必须标记所有兄弟分支所在的子树，
+            # 否则不同根或不同哈希种子遍历顺序下会漏进 reference_trees。
             if oid not in holds:
-                holds[oid] = False
-                holds[oid] = any(
-                    holds_reference(child) if mode == b"40000" else child in reference_blobs
-                    for mode, _, child in trees[oid]
-                )
+                has_ref = False
+                for mode, _, child in trees[oid]:
+                    if mode == b"40000":
+                        if holds_reference(child):
+                            has_ref = True
+                    elif child in reference_blobs:
+                        has_ref = True
+                holds[oid] = has_ref
             return holds[oid]
 
-        for oid in root_trees:
+        for oid in sorted(root_trees):
             holds_reference(oid)
         reference_trees = {oid for oid, value in holds.items() if value}
 
@@ -446,9 +527,7 @@ def check_objects(object_ids, roots, fingerprints):
     expanded = set()
     located = set()
     tracked = {}
-    resolved = set()
-    pending = set()
-    stack = [(oid, b"", oid) for oid in root_trees]
+    stack = [(oid, b"", oid) for oid in sorted(root_trees)]
     while stack:
         oid, prefix, root = stack.pop()
         if (oid, prefix, root) in seen:
@@ -476,21 +555,12 @@ def check_objects(object_ids, roots, fingerprints):
                         if reference is None and not allowed_blob_match(path, category, value, is_url):
                             findings.add((child, b"blob", category))
                 if child in reference_blobs:
+                    is_regular_md = mode in (b"100644", b"100755") and path.endswith(b".md")
                     for category, value, is_url, reference in blob_candidates[child]:
                         if reference is None or allowed_blob_match(path, category, value, is_url):
                             continue
-                        if not path.endswith(b".md"):
+                        if not is_regular_md or not tracked_file(trees, root, reference, tracked):
                             findings.add((child, b"blob", category))
-                        elif tracked_file(trees, root, reference, tracked):
-                            resolved.add((child, reference))
-                        else:
-                            pending.add((child, reference, category))
-    # 引用文字属于 blob 本身：它在其出现过的任一棵根树里指向受跟踪的普通文件，
-    # 就认定是源码引用。目标文件较晚才加入或后来被删的历史树，不把同一段文字
-    # 变成泄露；没有任何一棵树能解析时才按命中处理。
-    for child, reference, category in pending:
-        if (child, reference) not in resolved:
-            findings.add((child, b"blob", category))
     for oid in blob_candidates.keys() - located:
         for category, _, _, _ in blob_candidates[oid]:
             findings.add((oid, b"blob", category))
