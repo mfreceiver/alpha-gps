@@ -30,24 +30,31 @@ fail() { # fail <原因...>
 command -v python3 >/dev/null 2>&1 || fail "需要 python3 来解析 Lint 报告"
 [[ -x "$ROOT/gradlew" ]] || fail "仓库根目录下没有可执行的 gradlew"
 
-# 上一次的报告不算数：先清掉，读不到就是这一次没产出。
-rm -f -- "$ROOT/$APP_REPORT" "$ROOT/$LIBRARY_REPORT"
+# 上一次的报告不算数：清理失败或残留时立即失败，不调用 Gradle。
+for report in "$APP_REPORT" "$LIBRARY_REPORT"; do
+  if ! rm -f -- "$ROOT/$report" || [[ -e "$ROOT/$report" ]]; then
+    fail "无法清理上一次的 Lint 报告 $report"
+  fi
+done
 
-LOG=$(mktemp)
+LOG=$(mktemp) || fail "无法创建 Lint 临时日志文件"
 trap 'rm -rf -- "$LOG"' EXIT
 
 echo "+ ./gradlew ${GRADLE_ARGS[*]}"
 (cd "$ROOT" && ./gradlew "${GRADLE_ARGS[@]}") 2>&1 | tee -- "$LOG"
-GRADLE_STATUS=${PIPESTATUS[0]}
+PIPE=("${PIPESTATUS[@]}")
+GRADLE_STATUS=${PIPE[0]}
+TEE_STATUS=${PIPE[1]}
 
 # 判定全部放在这一步里：它的末行就是结论，它的退出码就是本脚本的退出码。
-python3 - "$ROOT" "$APP_REPORT" "$LIBRARY_REPORT" "$GRADLE_STATUS" "$LOG" <<'PY'
+python3 - "$ROOT" "$APP_REPORT" "$LIBRARY_REPORT" "$GRADLE_STATUS" "$TEE_STATUS" "$LOG" <<'PY'
 import os
 import sys
 import xml.etree.ElementTree as ET
 
-root, app_report, library_report, gradle_status, log = sys.argv[1:6]
+root, app_report, library_report, gradle_status, tee_status, log = sys.argv[1:7]
 gradle_status = int(gradle_status)
+tee_status = int(tee_status)
 MODULES = (("app", app_report), ("sharednew", library_report))
 
 
@@ -56,20 +63,23 @@ def relative(path):
 
 
 def read(report):
-    """返回 (计数, 错误清单, 问题)。问题非空表示这份报告缺失或读不了。"""
+    """返回 (计数, 错误清单, 问题)。问题非空表示这份报告缺失、读不了或结构不认识。"""
     path = os.path.join(root, report)
     if not os.path.isfile(path):
         return None, None, "缺少报告 " + report
     try:
         with open(path, "rb") as handle:
             document = ET.parse(handle)
-    except (OSError, ET.ParseError) as error:
+    except (OSError, ET.ParseError, LookupError, UnicodeDecodeError, ValueError) as error:
         return None, None, "报告读不了 %s: %s" % (report, error)
-    if document.getroot().tag != "issues":
-        return None, None, "报告 %s 的根元素不是 <issues>（是 <%s>）" % (report, document.getroot().tag)
+    root_el = document.getroot()
+    if root_el.tag != "issues":
+        return None, None, "报告 %s 的根元素不是 <issues>（是 <%s>）" % (report, root_el.tag)
     counts = {"error": 0, "warning": 0, "hint": 0}
     errors = []
-    for issue in document.getroot().iter("issue"):
+    for issue in root_el:
+        if issue.tag != "issue":
+            return None, None, "报告 %s 出现未知元素 <%s>" % (report, issue.tag)
         severity = issue.get("severity")
         if severity == "Warning":
             counts["warning"] += 1
@@ -118,6 +128,8 @@ for name, _ in MODULES:
         reasons.append("%s 有 %d 个 Lint 错误" % (name, counts["error"]))
 if gradle_status != 0:
     reasons.append("gradle 退出码=%d%s" % (gradle_status, gradle_reason()))
+if tee_status != 0:
+    reasons.append("日志写入失败（tee 退出码=%d）" % tee_status)
 if reasons:
     print("lint: FAIL (%s)" % "；".join(reasons))
     sys.exit(1)

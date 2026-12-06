@@ -21,9 +21,12 @@ HERE=$(cd -- "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")" && pwd)
 ENTRY=$HERE/check.sh
 [ -f "$ENTRY" ] || { echo "check_test: 找不到 scripts/check.sh" >&2; exit 2; }
 
-TMP=$(mktemp -d "${TMPDIR:-/tmp}/alphagps-check-test.XXXXXX")
+TMP=$(mktemp -d "${TMPDIR:-/tmp}/alphagps-check-test.XXXXXX") || { echo "check_test: 无法创建临时目录" >&2; exit 2; }
 KEEP=${CHECK_TEST_KEEP:-}
-cleanup() { if [ -n "$KEEP" ]; then echo "check_test: 现场保留在 $TMP"; else rm -rf -- "$TMP"; fi; }
+cleanup() {
+  [ -n "${TMP:-}" ] || return 0
+  if [ -n "$KEEP" ]; then echo "check_test: 现场保留在 $TMP"; else rm -rf -- "$TMP"; fi
+}
 trap cleanup EXIT
 
 PASS=0
