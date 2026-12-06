@@ -14,10 +14,11 @@
 #   场景 9  Fatal 与不认识的 severity → 按错误计，FAIL
 #   场景 10 报告不是 XML / 根元素不是 <issues> → FAIL
 #   场景 11 从别的工作目录、用相对路径或绝对路径调用 → 同样 PASS
-#   场景 12 脚本变异（改读 JVM 报告 / 不清理旧报告 / 不看 Gradle 退出码）→ 都被本自测检出
+#   场景 12 脚本变异（改读 JVM 报告 / 不清理旧报告 / 仅去掉残留检查 / 仅去掉符号链接检查 / 不看 Gradle 退出码）→ 都被本自测检出
 #   场景 13 清理旧报告失败（目录只读）→ 不调用 Gradle，立即 FAIL
 #   场景 14 临时日志初始化或 tee 失败 → FAIL（且同时保留 Gradle / Lint 诊断）
-#   场景 15 结构错误的 Lint XML（命名空间未知子元素 / 未知编码 / 合法空报告）
+#   场景 15 结构错误的 Lint XML（未知子元素 / <issue> 嵌套结构 / 未知编码 / 合法空报告与 <location>）
+#   场景 16 rm 返回 0 但保留旧报告或悬空符号链接 → 不调用 Gradle，立即 FAIL
 set -uo pipefail
 
 HERE=$(cd "$(dirname "$(readlink -f -- "${BASH_SOURCE[0]}")")" && pwd)
@@ -289,7 +290,7 @@ run library-error-quiet
 check "变异（读 JVM 报告）在这一场景 PASS，与真门禁相反 → 可被检出" escapes
 
 # 12b 不清理旧报告：运行前有旧的干净报告、本次没有产出（场景 6）→ 真门禁 FAIL，变异副本 PASS
-sed -e 's/! rm -f -- "\$ROOT\/\$report"/false/' -e 's/\[\[ -e "\$ROOT\/\$report" \]\]/false/' "$GATE" > "$TMP/lint_gate-keeps-stale.sh"
+sed -e 's/! rm -f -- "\$ROOT\/\$report"/false/' -e 's/\[\[ -e "\$ROOT\/\$report" || -L "\$ROOT\/\$report" \]\]/false/' "$GATE" > "$TMP/lint_gate-keeps-stale.sh"
 check "前提：变异副本与原脚本不同" bash -c '! cmp -s -- "$1" "$2"' _ "$GATE" "$TMP/lint_gate-keeps-stale.sh"
 fresh "$TMP/lint_gate-keeps-stale.sh"
 FAKE=clean "$TMP/repo/gradlew" --no-daemon --continue :app:lintDebug :sharednew:lint >/dev/null
@@ -302,6 +303,32 @@ check "前提：变异副本与原脚本不同" bash -c '! cmp -s -- "$1" "$2"' 
 fresh "$TMP/lint_gate-ignores-status.sh"
 run clean-but-failing
 check "变异（不看 Gradle 退出码）在这一场景 PASS，与真门禁相反 → 可被检出" escapes
+
+# 12d 仅去掉残留检查（rm 返回 0 但旧报告仍在）：真门禁拒绝进 Gradle；变异副本进入 Gradle 并用旧报告 PASS
+mkdir -p "$TMP/noop-rm-bin"
+printf '#!/usr/bin/env bash\nexit 0\n' > "$TMP/noop-rm-bin/rm"
+chmod +x "$TMP/noop-rm-bin/rm"
+sed 's/\[\[ -e "\$ROOT\/\$report" || -L "\$ROOT\/\$report" \]\]/false/' "$GATE" > "$TMP/lint_gate-no-residual-check.sh"
+check "前提：去掉残留检查的变异与原脚本不同" bash -c '! cmp -s -- "$1" "$2"' _ "$GATE" "$TMP/lint_gate-no-residual-check.sh"
+fresh "$TMP/lint_gate-no-residual-check.sh"
+FAKE=clean "$TMP/repo/gradlew" --no-daemon --continue :app:lintDebug :sharednew:lint >/dev/null
+rm -f -- "$TMP/repo/gradle-argv.txt"
+OUT=$(cd "$TMP" && PATH="$TMP/noop-rm-bin:$PATH" FAKE=silent bash repo/scripts/lint_gate.sh 2>&1); STATUS=$?
+LAST=${OUT##*$'\n'}
+check "变异（去掉残留检查，rm 返回 0 留旧报告）会误 PASS → 可被检出" escapes
+check "变异（去掉残留检查）调用了 Gradle" test -e "$TMP/repo/gradle-argv.txt"
+
+# 12e 仅去掉悬空符号链接检查（-L）：真门禁拒绝进 Gradle；变异副本漏过并调用 Gradle（clean 时误 PASS）
+sed 's/ || -L "\$ROOT\/\$report"//' "$GATE" > "$TMP/lint_gate-no-symlink-check.sh"
+check "前提：去掉 -L 检查的变异与原脚本不同" bash -c '! cmp -s -- "$1" "$2"' _ "$GATE" "$TMP/lint_gate-no-symlink-check.sh"
+fresh "$TMP/lint_gate-no-symlink-check.sh"
+mkdir -p "$TMP/repo/app/build/reports" "$TMP/repo/sharednew/build/reports"
+rm -f -- "$TMP/dangling-target.xml" "$TMP/repo/gradle-argv.txt"
+ln -s "$TMP/dangling-target.xml" "$TMP/repo/app/build/reports/lint-results-debug.xml"
+OUT=$(cd "$TMP" && PATH="$TMP/noop-rm-bin:$PATH" FAKE=clean bash repo/scripts/lint_gate.sh 2>&1); STATUS=$?
+LAST=${OUT##*$'\n'}
+check "变异（去掉 -L，rm 返回 0 留悬空链接）会误 PASS → 可被检出" escapes
+check "变异（去掉 -L）调用了 Gradle" test -e "$TMP/repo/gradle-argv.txt"
 
 echo "== 场景 13: 清理旧报告失败（目录只读）→ 不调用 Gradle，立即 FAIL =="
 fresh
@@ -338,7 +365,7 @@ check "仍保留 Lint 错误计数" has "$LAST" "app 有 1 个 Lint 错误"
 check "仍保留 Gradle 退出码" has "$LAST" "gradle 退出码=1"
 check "同时标出日志写入失败" has "$LAST" "日志写入失败"
 
-echo "== 场景 15: 结构错误的 Lint XML（未知子元素 / 未知编码 / 合法空报告） =="
+echo "== 场景 15: 结构错误的 Lint XML（未知子元素 / <issue> 嵌套结构 / 未知编码 / 合法空报告与 <location>） =="
 fresh
 mkdir -p "$TMP/repo/app/build/reports" "$TMP/repo/sharednew/build/reports"
 # 让 Fake 在 clean 下写出另一份合法报告后，我们在测试前不写 clean；这里用自定义假 gradlew
@@ -351,6 +378,18 @@ printf '<?xml version="1.0" encoding="UTF-8"?>\n<issues format="6" by="lint 9.4.
 case "$MODE" in
   namespaced)
     printf '<?xml version="1.0" encoding="UTF-8"?>\n<issues format="6" by="lint 9.4.1"><x:issue xmlns:x="urn:invalid-lint" severity="Error" id="MissingPermission"/></issues>\n' \
+      > "$REPO/app/build/reports/lint-results-debug.xml" ;;
+  nested-error)
+    printf '<?xml version="1.0" encoding="UTF-8"?>\n<issues format="6" by="lint 9.4.1">\n  <issue severity="Warning" id="Example">\n    <issue severity="Error" id="MissingPermission"/>\n  </issue>\n</issues>\n' \
+      > "$REPO/app/build/reports/lint-results-debug.xml" ;;
+  nested-namespaced)
+    printf '<?xml version="1.0" encoding="UTF-8"?>\n<issues format="6" by="lint 9.4.1">\n  <issue severity="Warning" id="Example">\n    <x:location xmlns:x="urn:invalid-lint" file="app/src/Foo.kt"/>\n  </issue>\n</issues>\n' \
+      > "$REPO/app/build/reports/lint-results-debug.xml" ;;
+  location-child)
+    printf '<?xml version="1.0" encoding="UTF-8"?>\n<issues format="6" by="lint 9.4.1">\n  <issue severity="Warning" id="Example">\n    <location file="app/src/Foo.kt"><extra/></location>\n  </issue>\n</issues>\n' \
+      > "$REPO/app/build/reports/lint-results-debug.xml" ;;
+  valid-location)
+    printf '<?xml version="1.0" encoding="UTF-8"?>\n<issues format="6" by="lint 9.4.1">\n  <issue severity="Warning" id="Example" message="warn">\n    <location file="app/src/Foo.kt" line="1" column="1"/>\n  </issue>\n</issues>\n' \
       > "$REPO/app/build/reports/lint-results-debug.xml" ;;
   bad-encoding)
     printf '<?xml version="1.0" encoding="no-such-encoding"?>\n<issues format="6" by="lint 9.4.1"/>\n' \
@@ -365,11 +404,43 @@ chmod +x "$TMP/repo/gradlew"
 OUT=$(cd "$TMP" && MODE=namespaced bash repo/scripts/lint_gate.sh 2>&1); STATUS=$?; LAST=${OUT##*$'\n'}
 check "含带命名空间未知子元素（Gradle=0）→ FAIL" failed
 check "指出未知元素" has "$LAST" "未知元素"
+OUT=$(cd "$TMP" && MODE=nested-error bash repo/scripts/lint_gate.sh 2>&1); STATUS=$?; LAST=${OUT##*$'\n'}
+check "<issue> 内嵌 <issue severity=\"Error\">（Gradle=0）→ FAIL" failed
+check "内嵌 Error 末行点名报告与未知结构" has "$LAST" "app/build/reports/lint-results-debug.xml 的 <issue> 内出现未知结构 <issue>"
+OUT=$(cd "$TMP" && MODE=nested-namespaced bash repo/scripts/lint_gate.sh 2>&1); STATUS=$?; LAST=${OUT##*$'\n'}
+check "<issue> 内含带命名空间元素（Gradle=0）→ FAIL" failed
+check "内含带命名空间元素末行指出未知结构" has "$LAST" "未知结构"
+OUT=$(cd "$TMP" && MODE=location-child bash repo/scripts/lint_gate.sh 2>&1); STATUS=$?; LAST=${OUT##*$'\n'}
+check "<location> 内嵌未知子元素（Gradle=0）→ FAIL" failed
+check "<location> 子元素末行指出未知结构" has "$LAST" "未知结构"
+OUT=$(cd "$TMP" && MODE=valid-location bash repo/scripts/lint_gate.sh 2>&1); STATUS=$?; LAST=${OUT##*$'\n'}
+check "合法 <issue> 含 <location>（Gradle=0）→ PASS" passed
+check "合法 <location> 正确计数警告" test "$LAST" == "lint: PASS (errors=0, warnings=app 1 / sharednew 0)"
 OUT=$(cd "$TMP" && MODE=bad-encoding bash repo/scripts/lint_gate.sh 2>&1); STATUS=$?; LAST=${OUT##*$'\n'}
 check "未知 XML 编码（Gradle=0）→ FAIL（不吐未捕获异常）" failed
 check "未知编码末行是报告读不了" has "$LAST" "报告读不了 app/build/reports/lint-results-debug.xml"
 OUT=$(cd "$TMP" && MODE=empty bash repo/scripts/lint_gate.sh 2>&1); STATUS=$?; LAST=${OUT##*$'\n'}
 check "合法空 <issues/>（Gradle=0）→ PASS" passed
+
+echo "== 场景 16: rm 返回 0 但保留旧报告或悬空符号链接 → 不调用 Gradle，立即 FAIL =="
+fresh
+FAKE=clean "$TMP/repo/gradlew" --no-daemon --continue :app:lintDebug :sharednew:lint >/dev/null
+rm -f -- "$TMP/repo/gradle-argv.txt"
+OUT=$(cd "$TMP" && PATH="$TMP/noop-rm-bin:$PATH" FAKE=silent bash repo/scripts/lint_gate.sh 2>&1); STATUS=$?
+LAST=${OUT##*$'\n'}
+check "rm 返回 0 但旧报告仍在 → FAIL" failed
+check "rm 静默保留旧报告末行点名清理失败" has "$LAST" "无法清理上一次的 Lint 报告 app/build/reports/lint-results-debug.xml"
+check "rm 静默保留旧报告后未调用 Gradle" test ! -e "$TMP/repo/gradle-argv.txt"
+
+fresh
+mkdir -p "$TMP/repo/app/build/reports" "$TMP/repo/sharednew/build/reports"
+ln -s /nonexistent/stale-lint-report.xml "$TMP/repo/app/build/reports/lint-results-debug.xml"
+rm -f -- "$TMP/repo/gradle-argv.txt"
+OUT=$(cd "$TMP" && PATH="$TMP/noop-rm-bin:$PATH" FAKE=silent bash repo/scripts/lint_gate.sh 2>&1); STATUS=$?
+LAST=${OUT##*$'\n'}
+check "残留悬空符号链接 → FAIL" failed
+check "悬空符号链接末行点名清理失败" has "$LAST" "无法清理上一次的 Lint 报告 app/build/reports/lint-results-debug.xml"
+check "悬空符号链接被拦截、未调用 Gradle" test ! -e "$TMP/repo/gradle-argv.txt"
 
 echo
 SCENARIOS=$(grep -c '^echo "== 场景' -- "$0")

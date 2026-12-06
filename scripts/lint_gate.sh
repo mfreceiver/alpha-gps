@@ -32,7 +32,7 @@ command -v python3 >/dev/null 2>&1 || fail "需要 python3 来解析 Lint 报告
 
 # 上一次的报告不算数：清理失败或残留时立即失败，不调用 Gradle。
 for report in "$APP_REPORT" "$LIBRARY_REPORT"; do
-  if ! rm -f -- "$ROOT/$report" || [[ -e "$ROOT/$report" ]]; then
+  if ! rm -f -- "$ROOT/$report" || [[ -e "$ROOT/$report" || -L "$ROOT/$report" ]]; then
     fail "无法清理上一次的 Lint 报告 $report"
   fi
 done
@@ -80,6 +80,10 @@ def read(report):
     for issue in root_el:
         if issue.tag != "issue":
             return None, None, "报告 %s 出现未知元素 <%s>" % (report, issue.tag)
+        for detail in issue:
+            if detail.tag != "location" or len(detail) > 0:
+                bad = detail.tag if detail.tag != "location" else detail[0].tag
+                return None, None, "报告 %s 的 <issue> 内出现未知结构 <%s>" % (report, bad)
         severity = issue.get("severity")
         if severity == "Warning":
             counts["warning"] += 1
