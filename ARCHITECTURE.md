@@ -21,12 +21,59 @@ app ──► sharednew ──► heif
 - 最后一条（sharednew → heif）只是 Android 上的解码接线，在 `sharednew/src/androidMain/`。
 - 界面读状态、发用户意图；服务里的协调器裁决（谁要连接、何时断开、何时退出）；接口把业务和平台隔开：sharednew 声明接口，app 实现（见第 4 节）。
 - sharednew 不引用 app；`sharednew/bluetooth/` 与 `sharednew/database/` 不引用界面。
-- 当前三处已知的偏离。这是现状，不是目标；依赖守卫排在 `docs/audit-2026-12-plan.md` 的第 3 批（F-A07），结构整改排在第 6 批（F-A08、F-A09）：
+- 当前三处已知的偏离。这是现状，不是目标；结构整改排在 `docs/audit-2026-12-plan.md` 的第 6 批（F-A08、F-A09）：
   1. `remote/wifi` 与 `bluetooth` 互相依赖：会话登记表 `CameraSessionRegistry` 保存每台设备的 Wi-Fi 状态，而 `WifiRemoteController`、`SonyWifiBootstrap` 反过来引用会话类型。
   2. `app/service` 引用界面里的数据类型：`DeviceConnectionRequests`、`ServiceConnectionRequests`、`LocationSenderService` 从 `app/ui/` 与 `sharednew/ui/` 取连接回执、配对结果等类型。
   3. `remote/wifi` 引用界面的 `ImageBitmap`（取景帧）：commonMain 里有 8 个文件，`sharednew/src/androidMain/` 里还有 `AndroidCameraThumbnailDecoder.kt`。
 - 审计时点的完整现状图与模块职责表见 `docs/audit-2026-12.md` 第 4 节；目标分层与依赖规则表见 `docs/audit-2026-12-plan.md` 第 3 节。
-- 上述偏离由 `scripts/architecture_guard.sh` 守住（方案 F-A07；实现 `scripts/architecture_guard.py`，自测 `scripts/architecture_guard_test.sh`）。它逐词读四个生产源集（`app/src/main`、`app/src/debug`、`sharednew/src/commonMain`、`sharednew/src/androidMain`）的 package、import（含别名与星号）和代码里的全限定名（含字符串模板里的代码；注释与字符串不读），规则：R1 应用 `service` → 应用 `ui` 与公共库 `ui`；R2 公共库 `remote/wifi` → 公共库 `bluetooth`、公共库 `ui`、`androidx.compose`、应用；R3 公共库 `bluetooth` → 公共库 `remote/wifi`；R4 公共库 → 应用；R5 公共库 → `android.` / `java.` / `javax.`（`sharednew/src/androidMain/` 源集与 `*.android.kt` 文件豁免）；R6 应用 `ui` → `android.bluetooth`、`android.companion`；R7 应用 main 源集与公共库 → 只在 `app/src/debug` 声明的包。现有命中逐条登记在 `docs/architecture-guard-baseline.txt`（规则 ID | 源集 | 文件路径 | 目标完整限定符 | 次数）；第 3 点的图片 API 按具体类冻结（commonMain 8 个文件 14 处，`sharednew/src/androidMain/` 的 `AndroidCameraThumbnailDecoder.kt` 2 处），不开放整个界面框架。基线只允许下降：`--strict` 要求扫描结果与基线完全一致，`--update-baseline` 只做差集和减计数（当前树比基线多任何一处都拒绝更新），工作区的基线按（规则, 目标）合计不得高于 HEAD 里已提交的版本——手改基线放行新越界在提交前就会被拒绝，提交之后才出现的增量靠复审提交差异发现。修掉一处依赖时在同一次提交里下调或删除对应行；文件改名时手改路径。`--git-ref <提交>` 读该版本的源码复算，用于与审计原型对照。
+- 上述偏离由架构守卫守住（`scripts/architecture_guard.sh`，实现 `scripts/architecture_guard.py`，自测 `scripts/architecture_guard_test.sh`）。它是源码文本的启发式检查，不解析类型；下面的边界要与规则一起读。
+
+### 2.1 架构守卫
+
+**典型失败。** 后台服务借用了页面里的连接结果类型：在 `LocationSenderService.kt` 的 import 区加一行 `import com.saschl.cameragps.ui.device.AssociatedPairingResult`，从仓库根运行 `scripts/architecture_guard.sh --strict` 会以退出码 1 失败，并指出文件、行号和目标：
+
+```text
+R1 app/src/main/java/com/saschl/cameragps/service/LocationSenderService.kt:44 → com.saschl.cameragps.ui.device.AssociatedPairingResult
+FAIL architecture_guard: 基线外新增键：R1 | app/src/main | java/com/saschl/cameragps/service/LocationSenderService.kt | com.saschl.cameragps.ui.device.AssociatedPairingResult | 当前 1，基线 0
+architecture-guard: FAIL (基线外 1 处，过期键 0 条)
+```
+
+也就是 `LocationSenderService.kt` 第 44 行引用了应用 `ui` 包的类型，触犯 R1，而基线里没有这一行。
+
+**怎么跑。** 在仓库根运行 `scripts/architecture_guard.sh --strict`；`scripts/check.sh` 自动运行同一条命令，所以交付前不必单独跑。`--git-ref <提交>` 改读该版本的源码复算（可与审计时点的实现对照）。退出码：0 通过；1 有违规或拒绝更新；2 用法、配置或扫描错误（基线不在仓库里、HEAD 里没有基线、受管源集里有 Java 源码、源码词法读不下去）。
+
+**查什么。** 四个生产源集（`app/src/main`、`app/src/debug`、`sharednew/src/commonMain`、`sharednew/src/androidMain`）里被 git 跟踪或新建且未被忽略的 Kotlin 源码：package、import（含 `as` 别名、`*` 星号导入、合法的换行与注释、反引号包住的名字）和代码里的全限定名（含字符串模板里的代码；多美元字符串按 Kotlin 的规则判断是否插值）。注释、KDoc、字符串字面文本不读。一条命中记第一条符合的规则：
+
+| 规则 | 发起方 | 禁止引用 |
+|---|---|---|
+| R1 | 应用的 `service` 包 | 应用的 `ui` 包、公共库的 `ui` 包 |
+| R2 | 公共库的 `remote/wifi` 包 | 公共库的 `bluetooth`、公共库的 `ui`、`androidx.compose`、应用 |
+| R3 | 公共库的 `bluetooth` 包 | 公共库的 `remote/wifi` |
+| R4 | 公共库（全部） | 应用 |
+| R5 | 公共库 | `android.`、`java.`、`javax.`（`sharednew/src/androidMain/` 源集与 `*.android.kt` 文件豁免，只计数） |
+| R6 | 应用的 `ui` 包 | `android.bluetooth`、`android.companion` |
+| R7 | 应用的 main 源集、公共库 | 只在 `app/src/debug` 源集声明的类型与包 |
+
+- R7 按声明判断：只收集 `app/src/debug` 里在文件顶层声明的类、对象、接口、类型别名（嵌套类型要经外层名字引用，不单独收集），以及只在 debug 声明的包。main 与 debug 共有的包里，按名字的引用仍然查，星号导入只按包判断、不命中；debug 声明的包的生产子包（debug 有 `com.x.feature`、main 有 `com.x.feature.prod`）不算调试专属，debug 独占包的子包算。
+- Java 不在范围内：四个源集里出现 `.java` 时守卫直接报错退出（它不认识 Java 的引用写法，不静默跳过）；`heif/` 模块不在四个源集里，由 Gradle 依赖与编译核对。
+
+**基线。** 现有命中逐条登记在 `docs/architecture-guard-baseline.txt`，每行「规则 ID | 源集 | 文件路径（相对源集） | 目标完整限定符 | 次数」。基线只允许下降：
+
+- 修掉一处依赖时，在同一次提交里删掉或下调对应行，或运行 `scripts/architecture_guard.sh --update-baseline`（只做差集和减计数，注释行原样保留；当前树比基线多任何一处、或基线相对 HEAD 上升时拒绝更新并且不写文件）。`--strict` 要求扫描结果与基线完全一致，已消失的行留着同样失败。
+- 基线相对 HEAD 里已提交的版本按（规则, 目标）合计不得上升：手改基线放行新越界，在提交前就会被拒绝；提交之后才出现的增量靠复审提交差异发现。
+- 初始登记用 `scripts/architecture_guard.sh --init-baseline`，只在 HEAD 从未登记过基线（或仓库还没有提交）、工作区也没有这个文件时可用；登记之后要先提交，基线才参与 `--strict` 与 `--update-baseline`。HEAD 里没有基线时这两者拒绝运行，换一条路径放基线也一样。
+- 基线只认仓库里的那一份：`ARCHITECTURE_GUARD_BASELINE` 和默认路径都按真实路径解析，跑到仓库根之外（含符号链接）直接报错；HEAD 里的基线按仓库相对路径查找，查不到就如实报告，不信工作区。
+- 工作区删掉了已提交的基线：拒绝，请用 git 还原。提交删除之后再运行 `--update-baseline` 或 `--init-baseline` 同样拒绝（删除后重建等于全量重置）；只看不比对的默认模式与不带 `--strict` 的 `--git-ref` 照常扫描。
+- 文件原样改名走可核对的窄路径：旧路径在工作区已不存在、新路径在 HEAD 里没有、旧文件在 HEAD 的（规则, 目标, 次数）集合与新文件在工作区基线的集合完全相同。此时手改基线里的路径，`--strict` 通过并逐条打印「已核对的文件改名」。其余一律算疑似挪用（旧文件还在、新路径在 HEAD 里已有、基线行的次数或目标与 HEAD 不同、跨源集），`--strict` 与 `--update-baseline` 都拒绝：新文件的越界不能拿旧文件的例外抵账。改名之后新文件里再多出一处，同样因次数增长保持红灯。核对的是基线行与路径，不比对源码内容，评审时要确认提交差异里确实是改名。
+- 图片 API 按具体 API 逐项登记：`ImageBitmap`、`Offset`、`Canvas`、`Paint` 是类型，`asImageBitmap` 是扩展函数，各按目标完整限定符登记一行，不开放整个 `androidx.compose`。
+
+**查不到什么。** 检查只针对显式写出来的源码引用；下面这些由别的手段（单元测试、真机冒烟、代码复审）验证：
+
+- 反射、依赖注入与 `ServiceLoader` 之类的运行时装配；经别的对象转发的依赖（页面经协调器拿到的东西，守卫看不到协调器背后是谁）。
+- 同包引用：同一个包里不需要 import，也不写全限定名。debug 源集的顶层函数与属性不按声明收集，只有在 debug 独占的包里才按包命中。
+- 回调时序、线程与生命周期：守卫只看引用方向，不看调用顺序。
+- 已知的词法误报：定义一个局部对象 `com` 并逐层提供属性时，`fun read() = com.saschl.cameragps.ui.Receipt` 是属性访问，守卫仍会报 R1；确属此类时登记进基线并在行尾注释说明。
+- `docs/audit-2026-12-plan.md` 第 3 节规则表里这些边现在不查：装配入口对 debug 顶层函数、属性与同包类型的依赖（R7 只查声明与包）；页面里执行删除事务、解析协议字段（R6 只查 `android.bluetooth`、`android.companion`）；`sharednew/bluetooth` 调用页面（`sharednew/bluetooth` → `sharednew/ui`）；`sharednew/database`、`sharednew/camera` 引用界面与两个传输实现（→ 应用由 R4 覆盖）；`remote/wifi` 的 Android API 与「跨传输装配仅限工厂」（R5 豁免整个 `androidMain`）；`heif` 对 app、sharednew 的方向。
 
 ## 3. 资源归谁管
 
