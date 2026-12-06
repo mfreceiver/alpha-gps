@@ -143,10 +143,10 @@ androidComponents {
 // So the grant is taken back here, before the install, while the app on the device is still the
 // old one. A device without the app, or without the grant, is left as it is.
 //
-// The script does all of it: which devices (ANDROID_SERIAL, or --serial given right after a device
-// test task on the command line), the user the tests run as, every adb call with its timeout, and
-// the result. This task only hands over what the script cannot look up itself, and fails when the
-// script fails: a grant that could not be read is never taken as absent.
+// The script does all of it: which devices (ANDROID_SERIAL; task-level --serial is rejected
+// because AGP 9.4.1 throws on it), the user the tests run as, every adb call with its timeout,
+// and the result. This task only hands over what the script cannot look up itself, and fails when
+// the script fails: a grant that could not be read is never taken as absent.
 // scripts/revoke_background_location_for_device_tests_test.sh self-tests the script offline.
 abstract class RevokeBackgroundLocationBeforeDeviceTests : DefaultTask() {
     @get:Input

@@ -130,7 +130,8 @@ class LocationSenderServiceLifecycleTest {
                         .onFailure { if (firstFailure == null) firstFailure = it }
                 }
                 cameras.clear()
-                shadowOf(Looper.getMainLooper()).idle()
+                runCatching { shadowOf(Looper.getMainLooper()).idle() }
+                    .onFailure { if (firstFailure == null) firstFailure = it }
             }
             firstFailure?.let { throw it }
         }

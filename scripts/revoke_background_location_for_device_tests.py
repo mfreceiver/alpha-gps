@@ -11,9 +11,10 @@ The Gradle task ``revokeBackgroundLocationBeforeDeviceTests`` (app/build.gradle.
 script; ``revoke_background_location_for_device_tests_test.sh`` self-tests it offline against a
 fake adb. Only the standard library is used. Everything fails closed:
 
-- The devices come from the explicit sources only: ``--serial`` given right after a device test
-  task on the Gradle command line, or ``ANDROID_SERIAL`` (comma separated). No serial means no
-  run. Two sources that disagree stop the run before anything is written.
+- The devices come from ``ANDROID_SERIAL`` (comma separated) or, when ``--reject-task-serial`` is
+  not set, ``--serial`` given right after a device test task on the Gradle command line. No serial
+  means no run. The Gradle task passes ``--reject-task-serial`` because AGP 9.4.1 crashes on task
+  ``--serial``. Two sources that disagree stop the run before anything is written.
 - No command enumerates the devices (no ``adb devices``): every adb call names its device with
   ``-s``. The shared test device is used under a rule that forbids finding out which other
   devices are there, so the state of each target is read with ``adb -s <serial> get-state``.
@@ -165,11 +166,13 @@ def target_serials(arguments, reject_task_serial=False):
     from_command_line = serials_from_task_arguments(arguments, reject_task_serial=reject_task_serial)
     from_environment = serials_from_environment()
     if not from_command_line and not from_environment:
-        raise Failure(
-            "Usage",
-            "没有指定设备：必须显式设置 ANDROID_SERIAL=<串号>，或在设备测试任务名之后传 "
-            "--serial <串号>（如 :app:connectedDebugAndroidTest --serial <串号>）",
+        hint = (
+            "没有指定设备：必须显式设置 ANDROID_SERIAL=<串号>"
+            if reject_task_serial
+            else "没有指定设备：必须显式设置 ANDROID_SERIAL=<串号>，或在设备测试任务名之后传 "
+            "--serial <串号>（如 :app:connectedDebugAndroidTest --serial <串号>）"
         )
+        raise Failure("Usage", hint)
     if from_command_line and from_environment and set(from_command_line) != set(from_environment):
         raise Failure(
             "Usage",
@@ -260,23 +263,39 @@ def read_user(adb, device):
     return int(value)
 
 
+def is_emulator(adb, device):
+    """True when system properties identify an Android emulator (rather than a physical phone)."""
+    kernel = shell(adb, device, ["getprop", "ro.kernel.qemu"], "getprop ro.kernel.qemu").strip()
+    if kernel == "1":
+        return True
+    boot = shell(adb, device, ["getprop", "ro.boot.qemu"], "getprop ro.boot.qemu").strip()
+    return boot == "1"
+
+
 def is_managed_device(adb, device):
     """True when ``adb -s <serial> emu avd id`` reports a Gradle managed device.
 
     Matches AGP's ``AdbHelper.isManagedDevice`` / ``ManagedDeviceUtilsKt.isGradleManagedDevice``:
-    ``UtpTestRunner.scheduleTests`` excludes devices whose AVD id ends with
-    ``_GradleManagedDevice``. On a physical phone ``emu`` exits non-zero, meaning it is not an
-    emulator (and therefore not a managed device).
+    ``AdbHelper.getIdForSerial`` keeps the last non-empty, non-``OK`` stdout line regardless of
+    process exit code, and ``UtpTestRunner.scheduleTests`` excludes devices whose AVD id ends with
+    ``_GradleManagedDevice``. On a physical phone ``emu`` exits non-zero with empty output; on an
+    online emulator, failing to read the AVD id raises ``QueryFailed`` rather than guessing.
     """
     completed = adb.run(["-s", device.serial, "emu", "avd", "id"], device)
-    if completed.returncode != 0:
-        return False
     device_id = None
     for line in completed.stdout.splitlines():
         stripped = line.strip()
         if stripped and stripped != "OK":
             device_id = stripped
-    return device_id is not None and device_id.endswith(MANAGED_DEVICE_SUFFIX)
+    if device_id is not None and device_id.endswith(MANAGED_DEVICE_SUFFIX):
+        return True
+    if completed.returncode != 0 or device_id is None or device_id.startswith("KO:"):
+        if is_emulator(adb, device):
+            raise query_failed(
+                f"在线模拟器 {device.serial} 无法读取 AVD 名称（emu avd id 退出码 {completed.returncode}），"
+                "无法确认是否为 Gradle 托管设备"
+            )
+    return False
 
 
 def is_installed(adb, device, user, app_id):
@@ -356,7 +375,9 @@ def parse_permission(text, app_id, user, first_read):
     if installed is None:
         raise query_failed(f"User {user}: 这一行里没有 installed=：{excerpt(user_line.group(3))}")
     if installed.group(1) == "false":
-        return "not installed", None
+        raise query_failed(
+            f"pm list packages 列出 User {user} 已安装 {app_id}，但 dumpsys package 却写 installed=false，两个查询结果矛盾"
+        )
 
     state = None
     for entries in subsections(block, RUNTIME_PERMISSIONS):

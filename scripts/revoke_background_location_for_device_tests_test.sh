@@ -103,6 +103,12 @@ CMD = CMD[1:]
 
 if CMD == ["getprop", "ro.build.version.sdk"]:
     answer(SERIAL + ".sdk", read(SERIAL + ".sdk", "35\n"))
+if CMD == ["getprop", "ro.kernel.qemu"]:
+    default_qemu = "1\n" if SERIAL.startswith(("emu", "emulator-")) else "\n"
+    answer(SERIAL + ".qemu", read(SERIAL + ".qemu", default_qemu))
+if CMD == ["getprop", "ro.boot.qemu"]:
+    default_qemu = "1\n" if SERIAL.startswith(("emu", "emulator-")) else "\n"
+    answer(SERIAL + ".boot_qemu", read(SERIAL + ".boot_qemu", default_qemu))
 if CMD == ["am", "get-current-user"]:
     answer(SERIAL + ".user", read(SERIAL + ".user", "0\n"))
 if CMD[:4] == ["pm", "list", "packages", "--user"] and len(CMD) in (5, 6):
@@ -375,11 +381,32 @@ check "托管设备没有任何 shell 调用" [ "$(calls -s emu-managed shell)" 
 check "托管设备没有被写" untouched emu-managed
 check "只对真实模拟器执行一次 pm revoke" [ "$(calls shell pm revoke)" -eq 1 ]
 new_state
+online emu-managed; online emu-1
+granted emu-managed true true; granted emu-1 true true
+printf 'Pixel_35_GradleManagedDevice\nOK\n' > "$STATE/emu-managed.emuid.out"
+printf '1' > "$STATE/emu-managed.emuid.exit"
+run ANDROID_SERIAL=emu-managed,emu-1 --
+check "托管 AVD 名且 emu avd id 退出 1 时仍识别为托管设备并跳过：PASS" passed_with "device 1: skipped: Gradle managed device, device 2: revoked"
+check "托管设备没有任何 shell 调用（退出码不掩盖托管名）" [ "$(calls -s emu-managed shell)" -eq 0 ]
+check "托管设备没有被写" untouched emu-managed
+check "普通模拟器仍执行一次 pm revoke" [ "$(calls -s emu-1 shell pm revoke)" -eq 1 ]
+new_state
+online emu-broken
+granted emu-broken true true
+: > "$STATE/emu-broken.emuid.out"
+printf '1' > "$STATE/emu-broken.emuid.exit"
+run ANDROID_SERIAL=emu-broken --
+check "在线模拟器读不到 AVD 名称（emu avd id 退出 1 且无输出）：FAIL (QueryFailed" fails_with "QueryFailed"
+check "…：不输出成功字样" no_pass
+check "…：零次 pm revoke" no_revoke
+check "…：设备没有被写" untouched emu-broken
+new_state
 online phone-1
 granted phone-1 true true
+: > "$STATE/phone-1.emuid.out"
 printf '1' > "$STATE/phone-1.emuid.exit"
 run ANDROID_SERIAL=phone-1 --
-check "真机 emu avd id 退出 1（非模拟器）仍正常收权：PASS" passed_with "device 1: revoked"
+check "真机 emu avd id 空输出且退出 1（非模拟器）仍正常收权：PASS" passed_with "device 1: revoked"
 check "真机恰好一次 pm revoke" [ "$(calls -s phone-1 shell pm revoke)" -eq 1 ]
 new_state
 online emu-1
@@ -686,7 +713,8 @@ check "…：不输出成功字样" no_pass
 fresh_granted
 sed -i '/^    User 0:/s/installed=true/installed=false/' "$STATE/emu-1.dumpsys"
 run ANDROID_SERIAL=emu-1 --
-check "User 0: 里 installed=false：PASS (device 1: not installed)" passed_with "device 1: not installed"
+check "包清单已含目标包但 dumpsys User 0 写 installed=false（两查询矛盾）：FAIL (QueryFailed" fails_with "QueryFailed"
+check "…：不输出成功字样" no_pass
 check "…：零次 pm revoke" no_revoke
 new_state                                   # 包头缩进两格是 2026-12-06 在真实设备的 dumpsys 输出里量到的
 online emu-1
