@@ -14,22 +14,25 @@
 # 不读注释与字符串。这四个源集里出现 *.java 时直接报错（守卫不认识 Java，不静默跳过）。
 # 基线 docs/architecture-guard-baseline.txt，每行「规则 ID | 源集 | 文件路径 | 目标完整限定符 | 次数」：
 #   - 出现新键或次数增长 → 失败；基线里的键只允许删除或下调次数。
-#   - 基线相对 HEAD 里已提交的版本按（规则, 目标）合计只能下降：手改基线放行新越界会被拒绝。
+#   - 基线相对 HEAD 里已提交的版本按（规则, 目标）合计只能下降：手改基线放行新越界会被拒绝；旧文件的键换到
+#     新文件（疑似挪用）同样拒绝，只有核对得上的原样改名才放行并逐条打印。
+#   - 基线只认仓库里的那一份；HEAD 里没有基线（含登记过又被提交删除）时 --strict 与 --update-baseline 拒绝，初始登记走 --init-baseline。
 # 选项：
 #   --strict           另要求基线与当前扫描一致（已修好的键要同步删除或下调）
-#   --update-baseline  只做差集和减计数（注释行原样保留）；有新键或次数增长时拒绝并且不写文件；
-#                      基线文件不存在时才允许首次建立现状
-#   --git-ref <提交>    读那个提交里的源码（不检出），用于复核历史版本；不能与 --update-baseline 同用
+#   --update-baseline  只做差集和减计数（注释行原样保留）；有新键、次数增长或疑似挪用时拒绝并且不写文件
+#   --init-baseline    初始登记：把当前全部命中写成基线；只在 HEAD 里没有（也从未有过）基线、工作区也没有这个文件时可用
+#   --git-ref <提交>    读那个提交里的源码（不检出），用于复核历史版本；不能与 --update-baseline、--init-baseline 同用
 # 环境变量：ARCHITECTURE_GUARD_ROOT（仓库根，默认脚本上级目录；自测用）、
-#           ARCHITECTURE_GUARD_BASELINE（基线路径，默认 <根>/docs/architecture-guard-baseline.txt）。
-# 退出码：0 通过；1 违规（基线外、严格模式下的过期键、基线相对 HEAD 只增不减、拒绝更新）；2 用法 / 配置 / 扫描错误（含受管源集里有 Java 源码）。
+#           ARCHITECTURE_GUARD_BASELINE（基线路径，默认 <根>/docs/architecture-guard-baseline.txt；必须在仓库根之内）。
+# 退出码：0 通过；1 违规（基线外、严格模式下的过期键、基线相对 HEAD 只增不减、疑似挪用、拒绝更新）；
+#         2 用法 / 配置 / 扫描错误（含基线不在仓库里、HEAD 里没有基线、受管源集里有 Java 源码）。
 set -uo pipefail
 
 HERE=$(cd "$(dirname "$(readlink -f -- "${BASH_SOURCE[0]}")")" && pwd)
 
 for arg in "$@"; do
   case $arg in
-    -h|--help) sed -n '2,25p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,28p' "$0"; exit 0 ;;
   esac
 done
 if ! command -v python3 >/dev/null 2>&1; then

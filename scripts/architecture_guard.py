@@ -6,16 +6,18 @@
 字符串不读。每条命中一行：
 
     <规则 ID> <源集>/<文件路径>:<行号> → <目标完整限定符>
+
 命中与基线 docs/architecture-guard-baseline.txt 做多重集合逐键比对，键 =
 规则 ID | 源集 | 文件路径 | 目标完整限定符 | 次数。出现新键或次数增长即失败；--strict 另要求基线里
 没有已消失或计数下降的键；--update-baseline 只做差集和减计数。基线相对 HEAD 里已提交的版本按
-（规则, 目标）合计只降不升：手改基线放行新越界会在提交前被拒绝；提交之后才出现的增量只能靠复审
-提交差异发现。
+（规则, 目标）合计只降不升：手改基线放行新越界会在提交前被拒绝；旧文件的键换到新文件（疑似挪用）同样拒绝，
+只有核对得上的文件改名才放行；提交之后才出现的增量只能靠复审提交差异发现。
+
+基线只认仓库里的那一份：路径解析后跑出仓库的报错；HEAD 里没有基线（登记过又被提交删除的也算）时 --strict 与
+--update-baseline 拒绝，初始登记走 --init-baseline；只看不比对的模式（默认、不带 --strict 的 --git-ref）照常扫描。
 
 守卫是源码层面的约束，不解析类型：同包内的引用、经别的对象转发的依赖、反射与回调时序都不在范围内。
 """
-
-
 import argparse
 from collections import Counter
 import os
@@ -64,7 +66,7 @@ DECLARATION_KEYWORDS = ("class", "interface", "object", "typealias")
 # 这些符号之后例外：分号、右括号、右方括号，以及 package / import 指令自己的最后一个词
 # （package p import a.b、import a.b import c.d 都能编译，分号可省）和文件注解的字符串。
 DIRECTIVE_ENDERS = (";", ")", "]", "<literal>")
-
+NO_HEAD, REGISTERED, UNREGISTERED, DELETED = "no-head", "registered", "unregistered", "deleted"
 
 # 与 scripts/ui_motion_guard.sh 相同的 Kotlin 词法规则：注释、字符串（含多美元前缀）、字符字面量、反引号名单独成词。
 TOKEN = re.compile(r'//[^\n]*|/\*|\$+"""|\$+"|"""|"|\'(?:\\u[\da-fA-F]{4}|\\[^\n]|[^\'\\\n])\'|'
@@ -613,33 +615,107 @@ def totals(entries):
     return result
 
 
-def committed_baseline(root, baseline):
-    """HEAD 里的基线；返回 (条目或 None, 不做核对的原因)。"""
+def baseline_relative(root, baseline):
+    """基线只认仓库里的那一份：返回它（按真实路径解析后）相对仓库根的路径，跑出仓库的报错。"""
+    try:
+        return baseline.resolve().relative_to(root).as_posix()
+    except ValueError:
+        raise ValueError(f"基线必须放在仓库里（{root} 之内），现在指向仓库之外：{baseline}") from None
+
+
+def committed_baseline(root, relative):
+    """HEAD 里的基线：返回 (状态, 条目或 None, 说明)。
+
+    状态：registered（HEAD 里有）；unregistered（仓库有提交，但这个路径从未登记过）；deleted（登记过，后来被删除，
+    提交删除之后不能再重建）；no-head（仓库还没有提交）。查找用仓库相对路径，查不到就如实报告，不信工作区。
+    """
     if subprocess.run(["git", "-C", str(root), "rev-parse", "--verify", "-q", "HEAD"],
                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode:
-        return None, "仓库还没有提交"
-    try:
-        relative = baseline.resolve().relative_to(root.resolve()).as_posix()
-    except ValueError:
-        return None, "基线不在仓库里"
+        return NO_HEAD, None, "仓库还没有提交"
     shown = subprocess.run(["git", "-C", str(root), "show", f"HEAD:{relative}"], stdin=subprocess.DEVNULL,
                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-    if shown.returncode:
-        return None, f"HEAD 里还没有 {relative}"
-    return read_baseline(shown.stdout.decode("utf-8", "replace"), "HEAD 里的基线"), None
+    if shown.returncode == 0:
+        return REGISTERED, read_baseline(shown.stdout.decode("utf-8", "replace"), "HEAD 里的基线"), None
+    touched = git(root, "rev-list", "--count", "HEAD", "--", relative).decode("utf-8", "replace").strip()
+    if touched != "0":
+        return DELETED, None, f"{relative} 在历史里登记过，后来被删除"
+    return UNREGISTERED, None, f"HEAD 里还没有 {relative}"
 
 
 def effective_baseline(work, head):
-    """工作区基线压到不超过 HEAD 的合计：多出来的部分视为不在基线里。"""
+    """工作区基线压到不超过 HEAD 的合计：多出来的部分视为不在基线里。
+
+    HEAD 里已有的键先拿配额，余下的才分给新键：新键在文件里排在前面时，诊断指向的仍是真正新增的那一行。
+    """
     room = totals(head)
     result = {}
-    for key, count in work.items():
+
+    def take(key, count, limit):
         pair = (key[0], key[3])
-        keep = min(count, room.get(pair, 0))
+        keep = min(count, limit, room.get(pair, 0))
         room[pair] = room.get(pair, 0) - keep
         if keep > 0:
             result[key] = keep
+
+    for key in head:  # 第一遍：HEAD 里有的键，至多保留 HEAD 里的次数
+        if key in work:
+            take(key, work[key], head[key])
+    for key, count in work.items():  # 第二遍：新键分剩下的配额
+        if key not in head:
+            take(key, count, count)
     return result
+
+
+def file_sets(entries):
+    """{(源集, 路径): {(规则, 目标, 次数)}}"""
+    result = {}
+    for (rule, source_set, path, target), count in entries.items():
+        result.setdefault((source_set, path), set()).add((rule, target, count))
+    return result
+
+
+def baseline_moves(root, work, head):
+    """工作区基线相对 HEAD 的文件级变化：返回 (已核对的改名 [(旧键, 新键)], 疑似挪用 [(旧键, 新键)])。
+
+    同一条（规则, 目标）下旧文件键消失、新文件键出现时，只有「可核对的改名」才放行：旧路径在工作区已不存在、
+    新路径在 HEAD 里不存在、旧文件在 HEAD 的（规则, 目标, 次数）集合与新文件在工作区的集合完全相同。
+    其余一律算挪用：新文件的越界不能拿旧文件的例外抵账。
+    """
+    old_files, new_files = file_sets(head), file_sets(work)
+    gone = {path: keys for path, keys in old_files.items() if path not in new_files}
+    fresh = {path: keys for path, keys in new_files.items() if path not in old_files}
+    head_paths = {}
+
+    def in_head(source_set, path):
+        if source_set not in head_paths:
+            listed = git(root, "ls-tree", "-r", "-z", "HEAD", "--", source_set)
+            head_paths[source_set] = {os.fsdecode(record.split(b"\t", 1)[1])[len(source_set) + 1:]
+                                      for record in listed.split(b"\0") if record}
+        return path in head_paths[source_set]
+
+    pairs = {}
+    for new in sorted(fresh):
+        for old in sorted(gone):
+            if old in pairs or old[0] != new[0] or old_files[old] != new_files[new]:
+                continue
+            if os.path.lexists(root / old[0] / old[1]) or in_head(new[0], new[1]):
+                continue
+            pairs[old] = new
+            break
+    verified, suspected = [], []
+    for old_key in sorted(head, key=key_order):  # 逐条打印迁移了什么：旧文件的每一行各自对应到新文件
+        new_file = pairs.get((old_key[1], old_key[2]))
+        if new_file is not None:
+            verified.append((old_key, (old_key[0], new_file[0], new_file[1], old_key[3])))
+    for new_key in sorted(work, key=key_order):
+        if new_key in head or (new_key[1], new_key[2]) in pairs.values():
+            continue
+        for old_key in sorted(head, key=key_order):
+            if (old_key not in work and (old_key[0], old_key[3]) == (new_key[0], new_key[3])
+                    and (old_key[1], old_key[2]) not in pairs):
+                suspected.append((old_key, new_key))
+                break
+    return verified, suspected
 
 
 def compare(current, baseline, listed, strict):
@@ -670,7 +746,7 @@ def migration_hint(current, effective, listed):
     """新键与已消失的旧键在（规则, 目标, 次数）上正好对上：多半是文件改名，或者把违规原样挪到了别的文件。
 
     守卫分不清这两种情况（基线按文件记，棘轮只看合计），所以点名列出，要求确认是原样迁移后手改基线里的路径，
-    这一行在复审时单独过目。
+    这一行在复审时单独过目；改了路径之后由「可核对的改名」再核对一次。
     """
     fresh, gone = {}, {}
     for key, count in current.items():
@@ -684,7 +760,7 @@ def migration_hint(current, effective, listed):
         for old in gone[signature]:
             for new in fresh[signature]:
                 report(f"note {NAME}: 疑似文件改名或原样迁移（规则、目标与次数都相同）：{old[1]}/{old[2]} → "
-                       f"{new[1]}/{new[2]}；确认后手改基线里的路径，这一行单独评审")
+                       f"{new[1]}/{new[2]}；确认后手改基线里的路径（次数先保持不变），这一行单独评审")
 
 
 def rewrite(text, current):
@@ -741,6 +817,7 @@ def summarize(hits, scanned, exempt, ref):
 def run(args, root, baseline_path):
     if not root.is_dir():
         raise ValueError(f"仓库根不存在或不是目录：{root}")
+    relative = baseline_relative(root, baseline_path)  # 先定路径再扫描：基线放在仓库外的，扫得再干净也不算
     files = load_ref(root, args.git_ref) if args.git_ref else load_working_tree(root)
     if not files:
         raise ValueError("扫描了 0 个文件（四个源集里没有可扫描的 *.kt），不能当作通过")
@@ -749,30 +826,59 @@ def run(args, root, baseline_path):
         print(f"{rule} {source_set}/{path}:{line} → {target}")
     summarize(hits, len(files), exempt, args.git_ref)
     current = Counter((rule, source_set, path, target) for rule, source_set, path, _, target in hits)
-    exists = baseline_path.exists()
+    exists = os.path.lexists(baseline_path)
     work = read_baseline(read_source(baseline_path, baseline_path), str(baseline_path)) if exists else {}
-    head, reason = committed_baseline(root, baseline_path)
-    if not exists and head is not None:
+    state, head, reason = committed_baseline(root, relative)
+    if args.init_baseline:
+        if exists:
+            raise ValueError(f"基线文件已存在：{baseline_path}；--init-baseline 只在没有基线时可用，"
+                             f"要下调或删除条目请用 --update-baseline")
+        if state == REGISTERED:
+            raise ValueError(f"基线文件不存在但 HEAD 里有：{baseline_path}。请用 git 还原；删除后重建等于全量重置")
+        if state == DELETED:
+            raise ValueError(f"HEAD 里没有基线，而 {reason}：提交删除之后不能重建或重新登记，"
+                             f"请用 git 还原到最后一次登记的版本")
+        write_baseline(baseline_path, bootstrap_text(current))
+        print(f"{LABEL}: 基线已首次建立（{len(current)} 条 / 共 {sum(current.values())} 处）；提交之后才参与 --strict")
+        return 0
+    if state == REGISTERED and not exists:
         raise ValueError(f"基线文件不存在但 HEAD 里有：{baseline_path}。请用 git 还原；删除后重建等于全量重置")
-    if work and head is None:
-        report(f"note {NAME}: 不与 HEAD 比对基线（{reason}）")
+    if state == DELETED and (args.strict or args.update_baseline):  # 只看不比对的模式（含不带 --strict 的 --git-ref）照常扫描
+        raise ValueError(f"HEAD 里没有基线，而 {reason}：提交删除之后不能重建或重新登记，"
+                         f"请用 git 还原到最后一次登记的版本")
+    if not exists and args.update_baseline:
+        raise ValueError(f"基线文件不存在，{reason}：初始登记请用 --init-baseline")
+    if exists and state != REGISTERED and (args.strict or args.update_baseline):
+        raise ValueError(f"基线还没有提交到 HEAD（{reason}）：{baseline_path} 先提交，再运行 --strict 或 --update-baseline")
     grown = False
-    if head is not None:
+    renamed, suspected = [], []  # renamed：核对得上的文件改名 [(旧键, 新键)]；suspected：疑似挪用 [(旧键, 新键)]
+    if head is None:
+        if work or state == DELETED:
+            report(f"note {NAME}: 不与 HEAD 比对基线（{reason}）")
+    else:
         work_totals, head_totals = totals(work), totals(head)
         for pair in sorted(work_totals, key=lambda pair: (RULE_INDEX[pair[0]], pair[1])):
             if work_totals[pair] > head_totals.get(pair, 0):
                 grown = True
                 report(f"FAIL {NAME}: 基线只能下降：{pair[0]} | {pair[1]} | 工作区合计 {work_totals[pair]} > "
                        f"HEAD {head_totals.get(pair, 0)}（新越界不能靠改基线放行）")
+        renamed, suspected = baseline_moves(root, work, head)
+    for old, new in suspected:
+        report(f"FAIL {NAME}: 疑似挪用：{old[0]} | {old[1]}/{old[2]} → {new[1]}/{new[2]} | {new[3]}：旧键消失的同时出现了"
+               "同规则同目标的新键，新文件的越界不能拿旧文件的例外抵账。确认是原样改名（旧文件已不存在、新文件在 "
+               "HEAD 里没有、规则 / 目标 / 次数与 HEAD 完全相同）后再手改路径；否则删掉新行，保持红灯")
+    for old, new in renamed:
+        report(f"note {NAME}: 已核对的文件改名：{old[1]}/{old[2]} → {new[1]}/{new[2]}"
+               f"（{old[0]} | {old[3]} | {work[new]}，规则、目标与次数和 HEAD 相同）")
     if args.update_baseline:
         if grown:
             report(f"{NAME}: 基线相对 HEAD 有新增或上升，拒绝更新")
             print(f"{LABEL}: FAIL (拒绝更新基线：基线相对 HEAD 有新增或上升)")
             return 1
-        if not exists:  # 走到这里说明 HEAD 里也没有基线（见上），整份现状作为起点
-            write_baseline(baseline_path, bootstrap_text(current))
-            print(f"{LABEL}: 基线已首次建立（{len(current)} 条 / 共 {sum(current.values())} 处）")
-            return 0
+        if suspected:
+            report(f"{NAME}: 拒绝更新基线：疑似挪用 {len(suspected)} 条")
+            print(f"{LABEL}: FAIL (拒绝更新基线：疑似挪用 {len(suspected)} 条)")
+            return 1
         outside, _ = compare(current, work, {}, False)
         if outside:
             report(f"{NAME}: 存在基线外的键或次数增长，拒绝更新基线")
@@ -788,10 +894,11 @@ def run(args, root, baseline_path):
         return 0
     effective = effective_baseline(work, head) if head is not None else work
     outside, stale = compare(current, effective, work, args.strict)
-    if outside or grown or (stale and args.strict):
+    if outside or grown or suspected or (stale and args.strict):
         if stale:
             migration_hint(current, effective, listed=work)
-        print(f"{LABEL}: FAIL (基线外 {outside} 处，过期键 {stale} 条)")
+        verdict = f"基线外 {outside} 处，过期键 {stale} 条"
+        print(f"{LABEL}: FAIL ({f'疑似挪用 {len(suspected)} 条；' if suspected else ''}{verdict})")
         return 1
     print(f"{LABEL}: PASS ({len(hits)} 处 / {len({(hit[1], hit[2]) for hit in hits})} 文件，基线外 0 处)")
     return 0
@@ -803,18 +910,24 @@ def main(argv=None):
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="规则（一条命中只记第一条符合的规则）：\n"
                + "\n".join(f"  {rule} {source} → 禁止 {forbidden}" for rule, source, forbidden in RULES)
-               + "\n退出码：0 通过；1 违规（基线外、严格模式下的过期键、基线相对 HEAD 只增不减、拒绝更新）；"
+               + "\n退出码：0 通过；1 违规（基线外、严格模式下的过期键、基线相对 HEAD 只增不减、疑似挪用、拒绝更新）；"
                  "2 用法 / 配置 / 扫描错误。")
     parser.add_argument("--strict", action="store_true",
-                        help="另要求基线与当前扫描一致：已修好的键要同步删除或下调")
+                        help="另要求基线与当前扫描一致：已修好的键要同步删除或下调；基线必须已提交到 HEAD")
     parser.add_argument("--update-baseline", action="store_true",
-                        help="只做差集和减计数；有新键或次数增长时拒绝并且不写文件；基线不存在时才允许首次建立")
+                        help="只做差集和减计数（注释行原样保留）；有新键、次数增长或疑似挪用时拒绝并且不写文件；"
+                             "基线必须已提交到 HEAD")
+    parser.add_argument("--init-baseline", action="store_true",
+                        help="初始登记：把当前全部命中写成基线；只在 HEAD 里没有（也从未有过）基线、工作区也没有"
+                             "这个文件时可用，登记之后先提交再运行 --strict")
     parser.add_argument("--git-ref", metavar="提交", help="读这个提交里的源码而不是工作区（不检出），用于复核历史版本")
     args = parser.parse_args(argv)
     if args.git_ref is not None and args.git_ref.startswith("-"):
         parser.error("--git-ref 的值不能以 - 开头")
-    if args.git_ref is not None and args.update_baseline:
-        parser.error("--git-ref 不能与 --update-baseline 同用（历史版本的命中不属于当前基线）")
+    if args.git_ref is not None and (args.update_baseline or args.init_baseline):
+        parser.error("--git-ref 不能与 --update-baseline、--init-baseline 同用（历史版本的命中不属于当前基线）")
+    if args.init_baseline and (args.strict or args.update_baseline):
+        parser.error("--init-baseline 不能与 --strict、--update-baseline 同用（登记的是当前全部命中，没有可比对的基线）")
     try:
         root = Path(os.environ.get("ARCHITECTURE_GUARD_ROOT") or Path(__file__).resolve().parent.parent).resolve()
         baseline = Path(os.environ.get("ARCHITECTURE_GUARD_BASELINE") or root / DEFAULT_BASELINE)

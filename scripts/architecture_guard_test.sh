@@ -2,10 +2,10 @@
 # architecture_guard.sh 自测：纯离线，在临时目录搭最小仓库骨架（git init，不联网），不读写真实基线。
 #   场景 1  真实仓库：当前基线下 --strict 通过
 #   场景 2  读取方式（R1 样例，一次只改一个条件）：import / as 别名 / 星号 / 代码里的全限定名 / 字符串模板里；
-#           注释、KDoc、字符串里的同名字样不误报；不在 service 包、目标不是 ui 包时不误报
-#   场景 3  七条规则各自的正例与反例（R5 两类豁免各一正例 + 一个不豁免的反例；R7 按声明的类型与包）
-#   场景 4  基线：首次建立、同次数换文件、次数下降 / 增长、--update-baseline 拒绝吸收新越界、
-#           手改基线放行新越界被拒、原样迁移（改名）、删掉已提交的基线、格式错误
+#           注释、KDoc、字符串里的同名字样不误报；不在 service 包、目标不是 ui 包时不误报；Java 源码直接报错
+#   场景 3  七条规则各自的正例与反例（R5 两类豁免各一正例 + 一个不豁免的反例）
+#   场景 4  基线的日常流程：初始登记、同次数换文件、次数下降 / 增长、--update-baseline 拒绝吸收新越界、
+#           原样改名、删掉已提交的基线、格式错误
 #   场景 5  扫描范围：未跟踪的新文件在内；build/、测试源集、非源码文件在外
 #   场景 6  --git-ref 读的是那个提交的版本
 #   场景 7  扫描必须真实发生：根无效、缺源集目录、0 个文件、不是 git 仓库、词法错误、缺 package、
@@ -14,7 +14,9 @@
 #           名字叫 import 的普通标识符（逐行对应复审报告里的样例表）
 #   场景 9  R7 按声明：只在 debug 源集声明的类型、同包里 main 另有声明、debug 包的生产子包、
 #           debug 独占包的子包、嵌套类型、类型别名、不是声明的 class / object
-#   场景 10 变异验证：把守卫改坏一处，对应用例的结论必须翻转
+#   场景 10 基线只认仓库里的那一份：路径在仓库外、换到另一个未登记的路径、符号链接、提交删除之后拒绝；
+#           同目标换文件（挪用）拒绝，核对得上的原样改名放行
+#   场景 11 变异验证：把守卫改坏一处，对应用例的结论必须翻转
 set -uo pipefail
 
 HERE=$(cd "$(dirname "$(readlink -f -- "${BASH_SOURCE[0]}")")" && pwd)
@@ -27,6 +29,9 @@ PASSED=0
 FAILED=0
 RC=0
 BIN=
+BASELINE=
+GUARD_CWD=
+GUARD_TIMEOUT=
 
 APP_MAIN=app/src/main/java/com/saschl/cameragps
 APP_DEBUG=app/src/debug/java/com/saschl/cameragps
@@ -41,6 +46,7 @@ OTHER=app/src/main/java/com/saschl/cameragps/service/Other.kt
 NEW=app/src/main/java/com/saschl/cameragps/service/New.kt
 RENAMED=app/src/main/java/com/saschl/cameragps/service/Renamed.kt
 SVC_KEY="R1 | app/src/main | java/com/saschl/cameragps/service/Svc.kt | $LIB_UI"
+NEW_KEY="R1 | app/src/main | java/com/saschl/cameragps/service/New.kt | $LIB_UI"
 PASS="architecture-guard: PASS ("
 
 check() {
@@ -56,20 +62,39 @@ check() {
     sed 's/^/       err: /' "$TMP/err" | head -4
   fi
 }
-guard() { # guard <仓库根> [参数…]：退出码 → RC，stdout → $TMP/out，stderr → $TMP/err
+run_guard() { # run_guard <仓库根> [参数…]：按 BASELINE / GUARD_TIMEOUT 的设置运行一次守卫
   local root=$1
   shift
-  ARCHITECTURE_GUARD_ROOT=$root "${BIN:-$GUARD}" "$@" >"$TMP/out" 2>"$TMP/err" </dev/null
+  local -a command=()
+  if [ -n "$GUARD_TIMEOUT" ] && command -v timeout >/dev/null 2>&1; then
+    command=(timeout "$GUARD_TIMEOUT")  # 守卫与 git 互相等待时按时限失败，而不是挂住整套自测
+  fi
+  command+=("${BIN:-$GUARD}")
+  ARCHITECTURE_GUARD_ROOT=$root ARCHITECTURE_GUARD_BASELINE="$BASELINE" \
+    "${command[@]}" "$@" >"$TMP/out" 2>"$TMP/err" </dev/null
+}
+guard() { # guard <仓库根> [参数…]：退出码 → RC，stdout → $TMP/out，stderr → $TMP/err；GUARD_CWD 指定运行目录
+  local root=$1
+  shift
+  if [ -n "$GUARD_CWD" ]; then
+    (cd "$GUARD_CWD" && run_guard "$root" "$@")
+  else
+    run_guard "$root" "$@"
+  fi
   RC=$?
 }
 rc_is() { [ "$RC" -eq "$1" ]; }
 out_has() { grep -qF -- "$1" "$TMP/out"; }
 out_lacks() { ! grep -qF -- "$1" "$TMP/out"; }
 err_has() { grep -qF -- "$1" "$TMP/err"; }
+err_lacks() { ! grep -qF -- "$1" "$TMP/err"; }
 rc_out() { rc_is "$1" && out_has "$2"; }
 rc_err() { rc_is "$1" && err_has "$2"; }
-rc_out_err() { rc_is "$1" && out_has "$2" && { [ $# -lt 3 ] || err_has "$3"; }; }
+rc_out_err() { rc_is "$1" && out_has "$2" && err_has "$3"; }
 rc_err_lacks() { rc_is "$1" && ! grep -qF -- "$2" "$TMP/err"; }
+mutation_caught_without() { # 退出码不再是 $1，或者 stderr 里没有 $2：两者任一即说明变异被守住它的用例发现
+  [ "$RC" -ne "$1" ] || ! grep -qF -- "$2" "$TMP/err"
+}
 kt() { # kt <根> <路径> <package> [正文行…]：写一个带 package 声明的源码文件
   local r=$1 f=$2 pkg=$3
   shift 3
@@ -86,7 +111,11 @@ commit() { # commit <根> [说明]
   git -C "$1" add -A >/dev/null 2>&1
   git -C "$1" -c commit.gpgsign=false -c user.email=t@t -c user.name=t commit -q --no-verify -m "${2:-init}"
 }
-new_repo() { # new_repo <名字>：四个源集各一个干净文件 + 空基线；输出仓库根
+register() { # register <根>：初始登记基线并提交，之后 HEAD 里才有基线可比对
+  guard "$1" --init-baseline
+  commit "$1" baseline
+}
+new_repo() { # new_repo <名字>：四个源集各一个干净文件 + 空 docs 目录；输出仓库根
   local r
   r=$(mktemp -d "$TMP/$1.XXXXXX")
   kt "$r" "$APP_MAIN/AppServices.kt" com.saschl.cameragps
@@ -123,6 +152,7 @@ mutate() { # mutate <目录> <sed 表达式>…：复制守卫并改坏一处；
   sed -i "${expressions[@]}" "$dir/architecture_guard.py"
   ! cmp -s "$dir/architecture_guard.py" "$HERE/architecture_guard.py"
 }
+
 echo "场景 1：真实仓库"
 guard "$REPO" --strict
 check "真实仓库 --strict 通过" rc_out 0 "$PASS"
@@ -147,15 +177,6 @@ check "字符串模板里的全限定名被拦" rc_out 1 "R1 $SVC:2 → $LIB_UI"
 R=$(r1_sample member "val kind = $LIB_UI.Accepted.name")
 guard "$R"
 check "成员链截到类名" rc_out 1 "R1 $SVC:2 → $LIB_UI"
-for set in app/src/main app/src/debug sharednew/src/commonMain sharednew/src/androidMain; do
-  R=$(new_repo "java-${set//\//-}")
-  put "$R" "$set/com/example/Svc.java" 'package com.example;' "import $LIB_UI;"
-  guard "$R"
-  check "$set 里出现 Java 源码 → 扫描错误并指出文件" \
-    rc_err 2 "$set/com/example/Svc.java：受管源集里有 Java 源码，守卫还不认识它"
-done
-check "报错里说明了出路（扩展守卫，或者不在这个源集放 Java）" \
-  err_has "要么先把守卫扩展到 Java，要么不要在这个源集放 Java"
 R=$(r1_sample quiet "// import $LIB_UI" "/* import $LIB_UI */" "/** KDoc：见 [$LIB_UI] */" \
   "val text = \"$LIB_UI\"" 'val doc = """' "    import $LIB_UI" '"""')
 guard "$R"
@@ -179,6 +200,15 @@ kt "$R" "$APP_DEBUG/service/DebugSvc.kt" com.saschl.cameragps.service "import $L
 guard "$R"
 check "app/src/debug 源集里的 service 包同样受管" \
   rc_out 1 "R1 app/src/debug/java/com/saschl/cameragps/service/DebugSvc.kt:2 → $LIB_UI"
+for set in app/src/main app/src/debug sharednew/src/commonMain sharednew/src/androidMain; do
+  R=$(new_repo "java-${set//\//-}")
+  put "$R" "$set/com/example/Svc.java" 'package com.example;' "import $LIB_UI;"
+  guard "$R"
+  check "$set 里出现 Java 源码 → 扫描错误并指出文件" \
+    rc_err 2 "$set/com/example/Svc.java：受管源集里有 Java 源码，守卫还不认识它"
+done
+check "报错里说明了出路（扩展守卫，或者不在这个源集放 Java）" \
+  err_has "要么先把守卫扩展到 Java，要么不要在这个源集放 Java"
 
 echo "场景 3：七条规则的正例与反例"
 WIFI=$LIB_CM/remote/wifi/Wifi.kt
@@ -327,17 +357,29 @@ kt "$R" "$APP_MAIN/AppServices.kt" com.saschl.cameragps "import $PREVIEW_PKG.Gla
 guard "$R"
 check "同一个包：按名字导入只在 debug 声明的类型 → 命中" \
   rc_out 1 "R7 $APP_MAIN/AppServices.kt:2 → $PREVIEW_PKG.GlassComponentsPreview"
-echo "场景 4：基线"
+
+echo "场景 4：基线的日常流程"
 R=$(new_repo base)
 kt "$R" "$SVC" com.saschl.cameragps.service "import $LIB_UI"
 guard "$R"
 check "没有基线：越界即失败" rc_out 1 "architecture-guard: FAIL (基线外 1 处，过期键 0 条)"
 guard "$R" --update-baseline
-check "--update-baseline 首次建立基线" rc_out 0 "architecture-guard: 基线已首次建立（1 条 / 共 1 处）"
+check "--update-baseline 不再建立基线（初始登记走 --init-baseline）" rc_err 2 "初始登记请用 --init-baseline"
+check "被拒绝时没有写出基线文件" [ ! -e "$R/$BASE" ]
+guard "$R" --init-baseline
+check "--init-baseline 首次建立基线" rc_out 0 "architecture-guard: 基线已首次建立（1 条 / 共 1 处）"
 check "首次建立的基线含这一个键" grep -qxF -- "$SVC_KEY | 1" "$R/$BASE"
 guard "$R" --strict
-check "基线覆盖后 --strict 通过" rc_out 0 "architecture-guard: PASS (1 处 / 1 文件，基线外 0 处)"
+check "登记后未提交：--strict 拒绝（HEAD 里还没有基线）" rc_err 2 "基线还没有提交到 HEAD（仓库还没有提交）"
+guard "$R" --update-baseline
+check "登记后未提交：--update-baseline 拒绝" rc_err 2 "基线还没有提交到 HEAD（仓库还没有提交）"
+guard "$R"
+check "登记后未提交：默认模式按这份基线比对，只提示不棘轮" rc_out_err 0 "$PASS" "不与 HEAD 比对基线（仓库还没有提交）"
+guard "$R" --init-baseline
+check "--init-baseline 不覆盖已有的基线文件" rc_err 2 "基线文件已存在"
 commit "$R" base
+guard "$R" --strict
+check "基线提交之后 --strict 通过" rc_out 0 "architecture-guard: PASS (1 处 / 1 文件，基线外 0 处)"
 cp "$R/$BASE" "$TMP/base-saved"
 kt "$R" "$SVC" com.saschl.cameragps.service
 kt "$R" "$OTHER" com.saschl.cameragps.service "import $LIB_UI"
@@ -352,7 +394,7 @@ check "同次数换到另一个文件被点名为疑似迁移（单独评审）"
   err_has "note architecture_guard: 疑似文件改名或原样迁移（规则、目标与次数都相同）：$SVC → $OTHER"
 guard "$R" --update-baseline
 check "--update-baseline 不把新文件吸收进基线" \
-  rc_out_err 1 "architecture-guard: FAIL (基线外 1 处；拒绝更新基线)" "拒绝更新基线"
+  rc_out_err 1 "architecture-guard: FAIL (基线外 1 处；拒绝更新基线)" "architecture_guard: 存在基线外的键或次数增长，拒绝更新基线"
 check "被拒绝时基线文件不变" cmp -s "$R/$BASE" "$TMP/base-saved"
 rm "$R/$OTHER"
 kt "$R" "$SVC" com.saschl.cameragps.service "import $LIB_UI"
@@ -361,7 +403,7 @@ check "还原后 --strict 通过" rc_out 0 "$PASS"
 
 R=$(new_repo decrease)
 kt "$R" "$SVC" com.saschl.cameragps.service "import $LIB_UI" "val receipt: $LIB_UI? = null"
-guard "$R" --update-baseline
+guard "$R" --init-baseline
 check "首次建立记录同一个键的两处" rc_out 0 "architecture-guard: 基线已首次建立（1 条 / 共 2 处）"
 commit "$R" decrease
 kt "$R" "$SVC" com.saschl.cameragps.service "import $LIB_UI"
@@ -383,27 +425,26 @@ check "没有可下调的键时提示无需更新" rc_out 0 "architecture-guard:
 
 R=$(new_repo increase)
 kt "$R" "$SVC" com.saschl.cameragps.service "import $LIB_UI"
-guard "$R" --update-baseline
-commit "$R" increase
+register "$R"
 cp "$R/$BASE" "$TMP/increase-saved"
 kt "$R" "$SVC" com.saschl.cameragps.service "import $LIB_UI" "val receipt: $LIB_UI? = null"
 guard "$R"
 check "次数增长即失败" rc_out_err 1 "architecture-guard: FAIL (基线外 1 处，过期键 0 条)" \
   "基线外次数增长：$SVC_KEY | 当前 2，基线 1"
 guard "$R" --update-baseline
-check "--update-baseline 拒绝吸收次数增长" rc_out_err 1 "architecture-guard: FAIL (基线外 1 处；拒绝更新基线)"
+check "--update-baseline 拒绝吸收次数增长" \
+  rc_out_err 1 "architecture-guard: FAIL (基线外 1 处；拒绝更新基线)" "architecture_guard: 存在基线外的键或次数增长，拒绝更新基线"
 check "基线未被改写" cmp -s "$R/$BASE" "$TMP/increase-saved"
 
 R=$(new_repo handedit)
 kt "$R" "$SVC" com.saschl.cameragps.service "import $LIB_UI"
-guard "$R" --update-baseline
-commit "$R" handedit
+register "$R"
 cp "$R/$BASE" "$TMP/handedit-saved"
 kt "$R" "$NEW" com.saschl.cameragps.service "val receipt: $LIB_UI? = null"
 guard "$R" --update-baseline
-check "新增越界后 --update-baseline 被拒" rc_out_err 1 "architecture-guard: FAIL (基线外 1 处；拒绝更新基线)"
+check "新增越界后 --update-baseline 被拒" \
+  rc_out_err 1 "architecture-guard: FAIL (基线外 1 处；拒绝更新基线)" "architecture_guard: 存在基线外的键或次数增长，拒绝更新基线"
 check "新增越界后基线文件不变" cmp -s "$R/$BASE" "$TMP/handedit-saved"
-NEW_KEY="R1 | app/src/main | java/com/saschl/cameragps/service/New.kt | $LIB_UI"
 printf '%s | 1\n' "$NEW_KEY" >>"$R/$BASE"
 cp "$R/$BASE" "$TMP/handedit-edited"
 guard "$R" --strict
@@ -414,10 +455,12 @@ guard "$R"
 check "手改基线放行新越界：默认模式也拒绝" rc_err 1 "基线只能下降"
 guard "$R" --update-baseline
 check "手改基线放行新越界：--update-baseline 拒绝" \
-  rc_out_err 1 "architecture-guard: FAIL (拒绝更新基线：基线相对 HEAD 有新增或上升)" "基线相对 HEAD 有新增或上升，拒绝更新"
+  rc_out_err 1 "architecture-guard: FAIL (拒绝更新基线：基线相对 HEAD 有新增或上升)" "architecture_guard: 基线相对 HEAD 有新增或上升，拒绝更新"
 check "手改后的基线没有被静默重写" cmp -s "$R/$BASE" "$TMP/handedit-edited"
-sed -i '/New\.kt/d' "$R/$BASE"
-rm "$R/$NEW"
+
+R=$(new_repo rename)
+kt "$R" "$SVC" com.saschl.cameragps.service "import $LIB_UI"
+register "$R"
 mv "$R/$SVC" "$R/$RENAMED"
 guard "$R" --strict
 check "文件改名后旧键过期、新键出现 → 严格模式失败" rc_out_err 1 "architecture-guard: FAIL (基线外 1 处，过期键 1 条)" \
@@ -425,22 +468,32 @@ check "文件改名后旧键过期、新键出现 → 严格模式失败" rc_out
 check "改名被点名为疑似迁移" \
   err_has "note architecture_guard: 疑似文件改名或原样迁移（规则、目标与次数都相同）：$SVC → $RENAMED"
 sed -i 's#service/Svc\.kt#service/Renamed.kt#' "$R/$BASE"
+cp "$R/$BASE" "$TMP/rename-edited"
 guard "$R" --strict
-check "原样迁移（改路径、合计不变）后 --strict 通过" rc_out 0 "$PASS"
-mv "$R/$RENAMED" "$R/$SVC"
-sed -i 's#service/Renamed\.kt#service/Svc.kt#' "$R/$BASE"
+check "原样改名（手改路径、合计不变）后 --strict 通过" rc_out 0 "$PASS"
+check "逐条打印核对得上的改名" err_has \
+  "note architecture_guard: 已核对的文件改名：app/src/main/java/com/saschl/cameragps/service/Svc.kt → app/src/main/java/com/saschl/cameragps/service/Renamed.kt（R1 | $LIB_UI | 1，规则、目标与次数和 HEAD 相同）"
+guard "$R" --update-baseline
+check "改名之后 --update-baseline 无需更新" rc_out 0 "architecture-guard: 基线无需更新（1 条 / 共 1 处）"
+check "改名后的基线没有被改写" cmp -s "$R/$BASE" "$TMP/rename-edited"
 rm "$R/$BASE"
 guard "$R"
 check "工作区删掉已提交的基线 → 扫描错误" rc_err 2 "基线文件不存在但 HEAD 里有"
+guard "$R" --update-baseline
+check "删掉之后 --update-baseline 拒绝，不重建" rc_err 2 "基线文件不存在但 HEAD 里有"
+guard "$R" --init-baseline
+check "删掉之后 --init-baseline 拒绝，不重建" rc_err 2 "基线文件不存在但 HEAD 里有"
+check "基线文件仍然不存在" [ ! -e "$R/$BASE" ]
 
 R=$(new_repo format)
 kt "$R" "$SVC" com.saschl.cameragps.service "import $LIB_UI"
-guard "$R" --update-baseline
+guard "$R" --init-baseline
 GOOD=$(tail -1 "$R/$BASE")
 bad_lines=(
   "R9 | app/src/main | $P/Svc.kt | com.example.X | 1"
   "R1 | app/src/test | $P/Svc.kt | com.example.X | 1"
   "R1 | app/src/main | app/src/main/$P/Svc.kt | com.example.X | 1"
+  "R1 | app/src/main | $P/Svc.java | com.example.X | 1"
   "R1 | app/src/main | $P/Svc.kt | com.example.X | 0"
   "R1 | app/src/main | $P/Svc.kt | com.example.X | 2 处"
   "R1 | app/src/main | $P/Svc.kt | com.example.X"
@@ -453,7 +506,7 @@ for bad in "${bad_lines[@]}"; do
   check "基线格式错误被拒绝：$bad" rc_err 2 "第 2 行"
 done
 printf '%s\n' "$GOOD" >"$R/$BASE"
-guard "$R" --strict
+guard "$R"
 check "去掉坏行后恢复通过" rc_out 0 "$PASS"
 
 echo "场景 5：扫描范围"
@@ -474,8 +527,6 @@ for set in commonTest androidHostTest androidInstrumentedTest; do
 done
 put "$R" app/src/main/res/values/strings.xml \
   '<resources><string name="x">import com.sasch.cameragps.sharednew.ui.device.DeviceConnectionReceipt</string></resources>'
-put "$R" "$P/Preview.kt.bak" "import $LIB_UI"
-put "$R" "$P/notes.txt" "import $LIB_UI"
 put "$R" app/src/main/AndroidManifest.xml '<manifest package="com.saschl.cameragps" />'
 put "$R" app/src/debug/AndroidManifest.xml '<manifest package="com.saschl.cameragps" />'
 put "$R" "$P/Preview.kt.bak" "import $LIB_UI"
@@ -502,6 +553,16 @@ guard "$R" --git-ref v1
 check "--git-ref 接受 tag" rc_out 1 "R1 $SVC:2 → $LIB_UI"
 guard "$R" --git-ref no-such-ref
 check "--git-ref 的提交不存在 → 扫描错误" rc_is 2
+guard "$R" --git-ref HEAD --update-baseline
+check "--git-ref 不能与 --update-baseline 同用" rc_err 2 "--git-ref 不能与 --update-baseline、--init-baseline 同用"
+guard "$R" --git-ref HEAD --init-baseline
+check "--git-ref 不能与 --init-baseline 同用" rc_err 2 "--git-ref 不能与 --update-baseline、--init-baseline 同用"
+guard "$R" --git-ref=-oops
+check "--git-ref 的值以 - 开头 → 用法错误并说明原因" rc_err 2 "--git-ref 的值不能以 - 开头"
+guard "$R" --git-ref --strict
+check "--git-ref 缺参数 → 用法错误" rc_err 2 "expected one argument"
+guard "$R" --init-baseline --strict
+check "--init-baseline 不能与 --strict 同用" rc_err 2 "--init-baseline 不能与 --strict、--update-baseline 同用"
 R=$(new_repo javahistory)
 kt "$R" "$SVC" com.saschl.cameragps.service "import $LIB_UI"
 commit "$R" clean
@@ -513,14 +574,16 @@ check "那个提交里没有 Java：--git-ref 照常扫描" rc_out 1 "R1 $SVC:2 
 commit "$R" java
 guard "$R" --git-ref HEAD
 check "提交里有 Java：--git-ref 同样报错并指出文件" rc_err 2 "HEAD 的 $P/Legacy.java：受管源集里有 Java 源码"
-guard "$R" --git-ref HEAD --update-baseline
-check "--git-ref 不能与 --update-baseline 同用" rc_is 2
-guard "$R" --git-ref --strict
-check "--git-ref 的值不能以 - 开头" rc_is 2
+GUARD_TIMEOUT=20
 guard "$REPO" --strict
+check "真实仓库 --strict 成功结束（与 git 互相等待或超时都会让这一条失败）" rc_out 0 "$PASS"
+check "真实仓库 --strict 有扫描计数" grep -Eq '扫描了 [1-9][0-9]* 个文件；R1 ' "$TMP/err"
 cp "$TMP/out" "$TMP/real-default.out"
 guard "$REPO" --git-ref HEAD --strict
+check "真实仓库 --git-ref HEAD --strict 成功结束" rc_out 0 "$PASS"
+check "真实仓库 --git-ref HEAD --strict 有扫描计数" grep -Eq '扫描了 [1-9][0-9]* 个文件（HEAD）；R1 ' "$TMP/err"
 check "真实仓库 --git-ref HEAD 与工作区扫描的命中一致" cmp -s "$TMP/out" "$TMP/real-default.out"
+GUARD_TIMEOUT=
 
 echo "场景 7：扫描必须真实发生"
 guard /dev/null
@@ -573,6 +636,7 @@ check "--help → 0" rc_out 0 "R7"
 guard "$R" -h
 check "-h 打印头注释 → 0" rc_out 0 "声明的类型（类 / 对象 / 接口 / 类型别名）与包"
 check "-h 只打印头注释" out_lacks "set -uo pipefail"
+
 echo "场景 8：Kotlin 词法（逐行对应复审报告的样例表）"
 UI=com.saschl.cameragps.ui
 RECEIPT=$UI.Receipt
@@ -641,9 +705,10 @@ lex_case lex-import-as-property "Holder(val import: Int).import：import 是普�
   "class Holder(val import: Int)" "val x get() = Holder(1).import"
 lex_case lex-import-as-parameter "函数里的 import 参数是普通名字" 0 out "$PASS" "fun f(import: Int) = import"
 R=$(r1_sample lex-backtick-baseline "import $UI.\`A B\`")
-guard "$R" --update-baseline
+guard "$R" --init-baseline
 check "含空格的反引号目标原样写进基线" \
   grep -qxF -- "R1 | app/src/main | java/com/saschl/cameragps/service/Svc.kt | $UI.\`A B\` | 1" "$R/$BASE"
+commit "$R" baseline
 guard "$R" --strict
 check "含空格的反引号目标在基线里往返之后 --strict 通过" rc_out 0 "$PASS"
 kt "$R" "$SVC" com.saschl.cameragps.service "import $UI.\`C D\`"
@@ -716,7 +781,145 @@ guard "$R"
 check "debug 独占包的子包：顶层函数的全限定名同样拦下（按包判断）" \
   rc_out 1 "R7 $APP_MAIN/AppServices.kt:2 → com.saschl.cameragps.debugonly.preview.probe"
 check "debug 独占包的子包：import 与全限定名各算一处" out_has "architecture-guard: FAIL (基线外 2 处，过期键 0 条)"
-echo "场景 10：变异验证（改坏守卫的一处，对应用例的结论必须翻转）"
+
+echo "场景 10：基线只认仓库里的那一份；挪用与原样改名"
+R=$(new_repo outside-path)
+kt "$R" "$SVC" com.saschl.cameragps.service "import $LIB_UI"
+register "$R"
+kt "$R" "$NEW" com.saschl.cameragps.service "val receipt: $LIB_UI? = null"
+printf '%s | 1\n%s | 1\n' "$SVC_KEY" "$NEW_KEY" >"$TMP/outside-baseline.txt"
+cp "$TMP/outside-baseline.txt" "$TMP/outside-saved"
+BASELINE="$TMP/outside-baseline.txt"
+guard "$R"
+check "基线放在仓库外 → 默认模式扫描错误" rc_err 2 "基线必须放在仓库里"
+guard "$R" --strict
+check "基线放在仓库外 → --strict 扫描错误" rc_err 2 "基线必须放在仓库里"
+guard "$R" --update-baseline
+check "基线放在仓库外 → --update-baseline 扫描错误" rc_err 2 "基线必须放在仓库里"
+check "仓库外的基线没有被改写" cmp -s "$TMP/outside-baseline.txt" "$TMP/outside-saved"
+GUARD_CWD="$R" BASELINE="../outside-baseline.txt"
+guard "$R" --strict
+GUARD_CWD= BASELINE=
+check "相对路径按真实路径解析：仓库外的 ../outside-baseline.txt 同样被拒" rc_err 2 "基线必须放在仓库里"
+for spelling in "$R/docs/./${BASE##*/}" "$R/docs/../docs/${BASE##*/}"; do
+  BASELINE="$spelling"
+  guard "$R" --strict
+  check "指向仓库内那一份的别种写法（$spelling）按同一份基线比对" \
+    rc_out_err 1 "architecture-guard: FAIL (基线外 1 处，过期键 0 条)" "基线外新增键：$NEW_KEY | 当前 1，基线 0"
+done
+GUARD_CWD="$R/docs" BASELINE="../$BASE"
+guard "$R" --strict
+GUARD_CWD= BASELINE=
+check "从子目录用相对路径指向仓库内那一份：同样按同一份基线比对" \
+  rc_out_err 1 "architecture-guard: FAIL (基线外 1 处，过期键 0 条)" "基线外新增键：$NEW_KEY | 当前 1，基线 0"
+printf '%s | 1\n%s | 1\n' "$SVC_KEY" "$NEW_KEY" >"$R/docs/other-baseline.txt"
+BASELINE="$R/docs/other-baseline.txt"
+guard "$R" --strict
+check "换到仓库里另一个未登记的路径 → --strict 拒绝" \
+  rc_err 2 "基线还没有提交到 HEAD（HEAD 里还没有 docs/other-baseline.txt）"
+guard "$R" --update-baseline
+check "换路径后 --update-baseline 拒绝" rc_err 2 "基线还没有提交到 HEAD（HEAD 里还没有 docs/other-baseline.txt）"
+guard "$R" --init-baseline
+check "换路径后 --init-baseline 拒绝（文件已存在）" rc_err 2 "基线文件已存在"
+check "换路径被拒时那份文件没有被动过" cmp -s "$R/docs/other-baseline.txt" "$TMP/outside-saved"
+guard "$R"
+check "换路径后默认模式只比对、不棘轮（所以严格模式必须拒绝）" \
+  rc_out_err 0 "$PASS" "不与 HEAD 比对基线（HEAD 里还没有 docs/other-baseline.txt）"
+mv "$R/$BASE" "$TMP/symlink-target.txt"
+ln -s "$TMP/symlink-target.txt" "$R/$BASE"
+BASELINE=
+guard "$R" --strict
+check "默认路径是指向仓库外的符号链接 → 扫描错误" rc_err 2 "基线必须放在仓库里"
+rm "$R/$BASE"
+ln -s "$R/docs/other-baseline.txt" "$R/$BASE"
+guard "$R" --strict
+check "符号链接指向仓库内另一个未登记的文件 → 按真实路径核对，拒绝" \
+  rc_err 2 "基线还没有提交到 HEAD（HEAD 里还没有 docs/other-baseline.txt）"
+rm "$R/$BASE"
+git -C "$R" checkout -q -- "$BASE"
+guard "$R" --strict
+check "还原默认路径之后恢复比对（新越界仍是红灯）" \
+  rc_out_err 1 "architecture-guard: FAIL (基线外 1 处，过期键 0 条)" "基线外新增键：$NEW_KEY | 当前 1，基线 0"
+
+R=$(new_repo deleted)
+kt "$R" "$SVC" com.saschl.cameragps.service "import $LIB_UI"
+register "$R"
+git -C "$R" rm -q -- "$BASE"
+commit "$R" remove-baseline
+guard "$R"
+check "提交删除之后：默认模式照常扫描，有命中即失败" \
+  rc_out_err 1 "R1 $SVC:2 → $LIB_UI" "不与 HEAD 比对基线（$BASE 在历史里登记过，后来被删除）"
+guard "$R" --update-baseline
+check "提交删除之后：--update-baseline 拒绝" rc_err 2 "提交删除之后不能重建或重新登记"
+guard "$R" --init-baseline
+check "提交删除之后：--init-baseline 拒绝" rc_err 2 "提交删除之后不能重建或重新登记"
+check "提交删除之后基线文件没有被重建" [ ! -e "$R/$BASE" ]
+guard "$R" --git-ref HEAD
+check "提交删除之后 --git-ref 仍可复算历史源码" \
+  rc_out_err 1 "R1 $SVC:2 → $LIB_UI" "不与 HEAD 比对基线（$BASE 在历史里登记过，后来被删除）"
+guard "$R" --git-ref HEAD --strict
+check "提交删除之后 --git-ref --strict 拒绝" rc_err 2 "提交删除之后不能重建或重新登记"
+
+R=$(new_repo misappropriate)
+kt "$R" "$SVC" com.saschl.cameragps.service "import $LIB_UI"
+register "$R"
+kt "$R" "$SVC" com.saschl.cameragps.service "val keep = 1"
+kt "$R" "$NEW" com.saschl.cameragps.service "val added: $LIB_UI? = null"
+guard "$R" --strict
+check "旧文件去掉引用、新文件写同一个目标：严格模式失败" \
+  rc_out_err 1 "architecture-guard: FAIL (基线外 1 处，过期键 1 条)" "基线外新增键：$NEW_KEY | 当前 1，基线 0"
+sed -i 's#service/Svc\.kt#service/New.kt#' "$R/$BASE"
+cp "$R/$BASE" "$TMP/moved"
+guard "$R" --strict
+check "手改基线路径之后：--strict 仍拒绝（疑似挪用）" \
+  rc_out_err 1 "architecture-guard: FAIL (疑似挪用 1 条；基线外 0 处，过期键 0 条)" \
+  "FAIL architecture_guard: 疑似挪用：R1 | $SVC → $NEW | $LIB_UI"
+check "疑似挪用时基线文件不变" cmp -s "$R/$BASE" "$TMP/moved"
+guard "$R" --update-baseline
+check "手改基线路径之后：--update-baseline 拒绝（疑似挪用）" \
+  rc_out_err 1 "architecture-guard: FAIL (拒绝更新基线：疑似挪用 1 条)" "architecture_guard: 拒绝更新基线：疑似挪用 1 条"
+check "疑似挪用时 --update-baseline 没有改写基线" cmp -s "$R/$BASE" "$TMP/moved"
+guard "$R"
+check "默认模式同样指出疑似挪用" rc_err 1 "疑似挪用"
+R=$(new_repo misappropriate-exists)
+kt "$R" "$SVC" com.saschl.cameragps.service "import $LIB_UI"
+kt "$R" "$OTHER" com.saschl.cameragps.service "val other = 1"
+register "$R"
+rm "$R/$SVC"
+kt "$R" "$OTHER" com.saschl.cameragps.service "val other = 1" "val added: $LIB_UI? = null"
+sed -i 's#service/Svc\.kt#service/Other.kt#' "$R/$BASE"
+guard "$R" --strict
+check "新路径在 HEAD 里已有 → 不算改名" rc_err 1 "疑似挪用：R1 | $SVC → $OTHER | $LIB_UI"
+R=$(new_repo misappropriate-count)
+kt "$R" "$SVC" com.saschl.cameragps.service "import $LIB_UI"
+register "$R"
+rm "$R/$SVC"
+kt "$R" "$NEW" com.saschl.cameragps.service "import $LIB_UI" "val receipt: $LIB_UI? = null"
+sed -i 's#service/Svc\.kt#service/New.kt#' "$R/$BASE"
+guard "$R" --strict
+check "原样改名之后新文件多出一处 → 仍然红灯（次数增长）" \
+  rc_out_err 1 "architecture-guard: FAIL (基线外 1 处，过期键 0 条)" "基线外次数增长：$NEW_KEY | 当前 2，基线 1"
+check "基线行与 HEAD 完全相同：改名的部分逐条打印" err_has "已核对的文件改名：$SVC → $NEW"
+R=$(new_repo misappropriate-sourceset)
+kt "$R" "$SVC" com.saschl.cameragps.service "import $LIB_UI"
+register "$R"
+rm "$R/$SVC"
+kt "$R" "$APP_DEBUG/service/DebugSvc.kt" com.saschl.cameragps.service "import $LIB_UI"
+sed -i 's#^R1 | app/src/main | java/com/saschl/cameragps/service/Svc\.kt#R1 | app/src/debug | java/com/saschl/cameragps/service/DebugSvc.kt#' "$R/$BASE"
+guard "$R" --strict
+check "跨源集 → 不算改名" rc_err 1 "疑似挪用：R1 | $SVC → app/src/debug/java/com/saschl/cameragps/service/DebugSvc.kt | $LIB_UI"
+R=$(new_repo quota)
+kt "$R" "$SVC" com.saschl.cameragps.service "import $LIB_UI"
+register "$R"
+kt "$R" "$NEW" com.saschl.cameragps.service "val receipt: $LIB_UI? = null"
+printf '%s | 1\n%s | 1\n' "$NEW_KEY" "$SVC_KEY" >"$R/$BASE"
+guard "$R" --strict
+check "新键排在基线前面也拿不到 HEAD 旧键的配额" rc_err 1 \
+  "基线外新增键（HEAD 里没有这一行，不计入）：$NEW_KEY | 当前 1，基线 0"
+check "诊断指向真正新增的键，而不是 HEAD 里已有的键" \
+  err_lacks "基线外新增键（HEAD 里没有这一行，不计入）：$SVC_KEY | 当前 1，基线 0"
+
+echo "场景 11：变异验证（改坏守卫的一处，对应用例的结论必须翻转）"
 R=$(r1_sample mut-fqn "val receipt: $LIB_UI? = null")
 check "变异 1 改动了守卫（不再读代码里的全限定名）" \
   mutate "$TMP/mut1" 's/sorted(imports + list(qualified_names(tokens, skip)))/sorted(imports)/'
@@ -754,16 +957,16 @@ BIN=
 check "变异 6 被发现：引用 debug 专属包不再被拦" rc_is 0
 R=$(new_repo mut-strict)
 kt "$R" "$SVC" com.saschl.cameragps.service "import $LIB_UI" "val receipt: $LIB_UI? = null"
-guard "$R" --update-baseline
+register "$R"
 kt "$R" "$SVC" com.saschl.cameragps.service "import $LIB_UI"
 check "变异 7 改动了守卫（严格模式不再拒绝过期键）" \
-  mutate "$TMP/mut7" 's/if outside or grown or (stale and args.strict):/if outside or grown:/'
+  mutate "$TMP/mut7" 's/if outside or grown or suspected or (stale and args.strict):/if outside or grown or suspected:/'
 BIN="$TMP/mut7/architecture_guard.sh" guard "$R" --strict
 BIN=
 check "变异 7 被发现：过期键在严格模式下不再导致失败" rc_is 0
 R=$(new_repo mut-label)
 kt "$R" "$SVC" com.saschl.cameragps.service "import $LIB_UI" "val receipt: $LIB_UI? = null"
-guard "$R" --update-baseline
+register "$R"
 kt "$R" "$SVC" com.saschl.cameragps.service "import $LIB_UI"
 check "变异 7b 改动了守卫（过期键在严格模式下只打印 note）" \
   mutate "$TMP/mut7b" "s/'FAIL' if strict else 'note'/'note'/"
@@ -772,7 +975,7 @@ BIN=
 check "变异 7b 被发现：过期键不再以 FAIL 报出" rc_err_lacks 1 "FAIL architecture_guard: 过期键"
 R=$(new_repo mut-absorb)
 kt "$R" "$SVC" com.saschl.cameragps.service "import $LIB_UI"
-guard "$R" --update-baseline
+register "$R"
 kt "$R" "$NEW" com.saschl.cameragps.service "val receipt: $LIB_UI? = null"
 check "变异 8 改动了守卫（--update-baseline 不再拒绝新越界）" mutate "$TMP/mut8" 's/if outside:/if False:/'
 BIN="$TMP/mut8/architecture_guard.sh" guard "$R" --update-baseline
@@ -780,13 +983,12 @@ BIN=
 check "变异 8 被发现：新越界被吸收进基线" rc_is 0
 R=$(new_repo mut-ratchet)
 kt "$R" "$SVC" com.saschl.cameragps.service "import $LIB_UI"
-guard "$R" --update-baseline
-commit "$R" mut-ratchet
+register "$R"
 kt "$R" "$NEW" com.saschl.cameragps.service "val receipt: $LIB_UI? = null"
-printf 'R1 | app/src/main | java/com/saschl/cameragps/service/New.kt | %s | 1\n' "$LIB_UI" >>"$R/$BASE"
+printf '%s | 1\n' "$NEW_KEY" >>"$R/$BASE"
 check "变异 9 改动了守卫（不再与 HEAD 里已提交的基线比对）" \
   mutate "$TMP/mut9" 's/if work_totals\[pair\] > head_totals.get(pair, 0):/if False:/' \
-  's/keep = min(count, room.get(pair, 0))/keep = count/'
+  's/keep = min(count, limit, room.get(pair, 0))/keep = count/'
 BIN="$TMP/mut9/architecture_guard.sh" guard "$R" --strict
 BIN=
 check "变异 9 被发现：手改基线放行的新越界通过了 --strict" rc_is 0
@@ -837,6 +1039,93 @@ check "变异 16 改动了守卫（所在包只看 debug 声明的包）" \
 BIN="$TMP/mut16/architecture_guard.sh" guard "$R"
 BIN=
 check "变异 16 被发现：生产子包被当成调试专属" rc_is 1
+R=$(new_repo mut-outside-path)
+kt "$R" "$SVC" com.saschl.cameragps.service "import $LIB_UI"
+register "$R"
+printf '%s | 1\n' "$SVC_KEY" >"$TMP/mut-outside-baseline.txt"
+BASELINE="$TMP/mut-outside-baseline.txt"
+check "变异 17 改动了守卫（基线路径不再限制在仓库里）" mutate "$TMP/mut17" \
+  's/        raise ValueError(f"基线必须放在仓库里（{root} 之内），现在指向仓库之外：{baseline}") from None/        return baseline.resolve().as_posix()/'
+BIN="$TMP/mut17/architecture_guard.sh" guard "$R" --strict
+BIN= BASELINE=
+check "变异 17 被发现：仓库外的基线不再被「基线必须放在仓库里」拒绝" mutation_caught_without 2 "基线必须放在仓库里"
+R=$(new_repo mut-unregistered)
+kt "$R" "$SVC" com.saschl.cameragps.service "import $LIB_UI"
+register "$R"
+kt "$R" "$NEW" com.saschl.cameragps.service "val receipt: $LIB_UI? = null"
+printf '%s | 1\n%s | 1\n' "$SVC_KEY" "$NEW_KEY" >"$R/docs/other-baseline.txt"
+BASELINE="$R/docs/other-baseline.txt"
+check "变异 18 改动了守卫（HEAD 里没有的基线也参与 --strict）" \
+  mutate "$TMP/mut18" 's/if exists and state != REGISTERED and (args.strict or args.update_baseline):/if False:/'
+BIN="$TMP/mut18/architecture_guard.sh" guard "$R" --strict
+BIN= BASELINE=
+check "变异 18 被发现：换路径的基线放行了新越界" rc_is 0
+R=$(new_repo mut-misappropriate)
+kt "$R" "$SVC" com.saschl.cameragps.service "import $LIB_UI"
+register "$R"
+kt "$R" "$SVC" com.saschl.cameragps.service "val keep = 1"
+kt "$R" "$NEW" com.saschl.cameragps.service "val added: $LIB_UI? = null"
+sed -i 's#service/Svc\.kt#service/New.kt#' "$R/$BASE"
+check "变异 19 改动了守卫（不再识别疑似挪用）" mutate "$TMP/mut19" 's/suspected.append((old_key, new_key))/pass/'
+BIN="$TMP/mut19/architecture_guard.sh" guard "$R" --strict
+BIN=
+check "变异 19 被发现：挪用旧例外放行了新越界" rc_is 0
+R=$(new_repo mut-deleted)
+kt "$R" "$SVC" com.saschl.cameragps.service "import $LIB_UI"
+register "$R"
+git -C "$R" rm -q -- "$BASE"
+commit "$R" remove-baseline
+check "变异 20 改动了守卫（提交删除基线之后不再拒绝）" \
+  mutate "$TMP/mut20" 's/if state == DELETED and (args.strict or args.update_baseline):/if False:/'
+BIN="$TMP/mut20/architecture_guard.sh" guard "$R" --strict
+BIN=
+check "变异 20 被发现：删掉基线之后严格模式按没有基线继续比对" rc_is 1
+BIN="$TMP/mut20/architecture_guard.sh" guard "$R" --update-baseline
+BIN=
+check "变异 20 被发现：删掉基线之后 --update-baseline 不再指向「提交删除」" \
+  mutation_caught_without 2 "提交删除之后不能重建或重新登记"
+check "变异 20 没有借 --update-baseline 重建基线" [ ! -e "$R/$BASE" ]
+R=$(new_repo mut-quota)
+kt "$R" "$SVC" com.saschl.cameragps.service "import $LIB_UI"
+register "$R"
+kt "$R" "$NEW" com.saschl.cameragps.service "val receipt: $LIB_UI? = null"
+printf '%s | 1\n%s | 1\n' "$NEW_KEY" "$SVC_KEY" >"$R/$BASE"
+check "变异 21 改动了守卫（HEAD 已有的键不再先拿配额）" \
+  mutate "$TMP/mut21" 's/for key in head:  # 第一遍/for key in []:  # 第一遍/'
+BIN="$TMP/mut21/architecture_guard.sh" guard "$R" --strict
+BIN=
+check "变异 21 被发现：诊断指向了 HEAD 里已有的键" \
+  err_has "基线外新增键（HEAD 里没有这一行，不计入）：$SVC_KEY | 当前 1，基线 0"
+R=$(new_repo mut-head)
+kt "$R" "$SVC" com.saschl.cameragps.service "import $LIB_UI"
+register "$R"
+kt "$R" "$NEW" com.saschl.cameragps.service "val receipt: $LIB_UI? = null"
+printf '%s | 1\n%s | 1\n' "$SVC_KEY" "$NEW_KEY" >"$R/docs/other-baseline.txt"
+BASELINE="$R/docs/other-baseline.txt"
+check "变异 22 改动了守卫（HEAD 里查不到基线时当作已登记）" mutate "$TMP/mut22" 's/    if shown.returncode == 0:/    if True:/'
+BIN="$TMP/mut22/architecture_guard.sh" guard "$R" --strict
+BIN= BASELINE=
+check "变异 22 被发现：未登记的基线被当成 HEAD 里已有的空基线" rc_is 1
+R=$(new_repo mut-exists)
+kt "$R" "$SVC" com.saschl.cameragps.service "import $LIB_UI"
+kt "$R" "$OTHER" com.saschl.cameragps.service "val other = 1"
+register "$R"
+rm "$R/$SVC"
+kt "$R" "$OTHER" com.saschl.cameragps.service "val other = 1" "val added: $LIB_UI? = null"
+sed -i 's#service/Svc\.kt#service/Other.kt#' "$R/$BASE"
+check "变异 23 改动了守卫（改名核对不再要求新路径不在 HEAD 里）" mutate "$TMP/mut23" \
+  's/os.path.lexists(root \/ old\[0\] \/ old\[1\]) or in_head(new\[0\], new\[1\]):/os.path.lexists(root \/ old[0] \/ old[1]):/'
+BIN="$TMP/mut23/architecture_guard.sh" guard "$R" --strict
+BIN=
+check "变异 23 被发现：HEAD 里已有的文件被当成改名后的新文件" rc_is 0
+R=$(new_repo mut-star)
+kt "$R" "$PREVIEW" "$PREVIEW_PKG"
+kt "$R" "$APP_MAIN/AppServices.kt" com.saschl.cameragps "import $PREVIEW_PKG.*"
+check "变异 24 改动了守卫（所在包不看名字本身，只看上级包）" \
+  mutate "$TMP/mut24" 's/^    prefix = name$/    prefix = name.rpartition(".")[0]/'
+BIN="$TMP/mut24/architecture_guard.sh" guard "$R"
+BIN=
+check "变异 24 被发现：星号导入的调试专属包不再命中" rc_is 0
 
 echo "architecture_guard_test: $PASSED passed, $FAILED failed"
 [ "$FAILED" -eq 0 ]
