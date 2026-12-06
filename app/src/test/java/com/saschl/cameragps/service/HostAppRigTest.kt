@@ -1,16 +1,28 @@
 package com.saschl.cameragps.service
 
+import android.app.Service
+import android.content.Intent
+import android.os.IBinder
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import androidx.test.core.app.ApplicationProvider
 import com.saschl.cameragps.AppServices
 import com.saschl.cameragps.CameraGpsApplication
+import com.saschl.cameragps.debug.DebugHooks
+import com.saschl.cameragps.debug.RuntimeOverrides
 import com.sasch.cameragps.sharednew.database.LogDatabase
 import com.sasch.cameragps.sharednew.database.getDatabaseBuilder
+import com.sasch.cameragps.sharednew.remote.wifi.VirtualPhotoLibrary
+import com.sasch.cameragps.sharednew.remote.wifi.WifiCameraPhoto
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
@@ -20,6 +32,10 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * What [HostAppRig] leaves behind when a test ends: nothing of its own. Whatever the app's
@@ -40,16 +56,17 @@ class HostAppRigTest {
     @Test
     fun `closing the rig puts the shared database back and closes the one it handed out`() {
         forEverySharedDatabaseBefore { before ->
-            val rig = HostAppRig(withDatabase = true)
-            val handedOut = checkNotNull(rig.database())
-            assertNotSame("the rig handed out the database it found in place", before, handedOut)
+            withClosedRig { rig ->
+                val handedOut = checkNotNull(rig.database())
+                assertNotSame("the rig handed out the database it found in place", before, handedOut)
 
-            rig.close()
+                rig.close()
 
-            assertSame(label(before), before, sharedDatabase())
-            assertTrue(label(before) + "the database the rig handed out still answers", closed(handedOut))
-            if (before != null) {
-                assertFalse(label(before) + "the database found in place was closed", closed(before))
+                assertSame(label(before), before, sharedDatabase())
+                assertTrue(label(before) + "the database the rig handed out still answers", closed(handedOut))
+                if (before != null) {
+                    assertFalse(label(before) + "the database found in place was closed", closed(before))
+                }
             }
         }
     }
@@ -57,19 +74,20 @@ class HostAppRigTest {
     @Test
     fun `a database a rebuilt process opened is closed when the rig closes`() {
         forEverySharedDatabaseBefore { before ->
-            val rig = HostAppRig(withDatabase = true)
-            val firstProcess = checkNotNull(rig.database())
-            rig.endProcess()
-            assertNull("the accessor still knows a database after the process ended", sharedDatabase())
-            assertTrue("the first process's database still answers", closed(firstProcess))
+            withClosedRig { rig ->
+                val firstProcess = checkNotNull(rig.database())
+                rig.endProcess()
+                assertNull("the accessor still knows a database after the process ended", sharedDatabase())
+                assertTrue("the first process's database still answers", closed(firstProcess))
 
-            val rebuilt = LogDatabase.getRoomDatabase(getDatabaseBuilder(rig.app))
-            assertSame("the rebuilt process's database is not the one the app shares", rebuilt, rig.database())
+                val rebuilt = LogDatabase.getRoomDatabase(getDatabaseBuilder(rig.app))
+                assertSame("the rebuilt process's database is not the one the app shares", rebuilt, rig.database())
 
-            rig.close()
+                rig.close()
 
-            assertSame(label(before), before, sharedDatabase())
-            assertTrue(label(before) + "the rebuilt process's database still answers", closed(rebuilt))
+                assertSame(label(before), before, sharedDatabase())
+                assertTrue(label(before) + "the rebuilt process's database still answers", closed(rebuilt))
+            }
         }
     }
 
@@ -96,19 +114,316 @@ class HostAppRigTest {
 
     @Test
     fun `the graphs the test built and the app's own are stopped when the rig closes`() {
-        val rig = HostAppRig(withDatabase = true)
-        val handedOut = checkNotNull(rig.database())
-        val ownGraph = rig.ownGraph(AppServices(rig.app))
-        val appGraph = rig.app.services
-        val ownWork = ownGraph.scope.launch { awaitCancellation() }
-        val appWork = appGraph.scope.launch { awaitCancellation() }
-        assertNotSame("the test's graph is the app's own", ownGraph, appGraph)
+        withClosedRig { rig ->
+            val handedOut = checkNotNull(rig.database())
+            val ownGraph = rig.ownGraph(AppServices(rig.app))
+            val appGraph = rig.app.services
+            val ownWork = ownGraph.scope.launch { awaitCancellation() }
+            val appWork = appGraph.scope.launch { awaitCancellation() }
+            assertNotSame("the test's graph is the app's own", ownGraph, appGraph)
 
-        rig.close()
+            rig.close()
 
-        assertTrue("the test's own graph still has work going on", ownWork.isCompleted)
-        assertTrue("the app's own graph still has work going on", appWork.isCompleted)
-        assertTrue("the database the rig handed out still answers", closed(handedOut))
+            assertTrue("the test's own graph still has work going on", ownWork.isCompleted)
+            assertTrue("the app's own graph still has work going on", appWork.isCompleted)
+            assertTrue("the database the rig handed out still answers", closed(handedOut))
+        }
+    }
+
+    @Test
+    fun `closing waits for a graph's cancellation cleanup before closing the database`() {
+        withClosedRig(cancelTimeoutMs = 2_000) { rig ->
+            val handedOut = checkNotNull(rig.database())
+            val ownGraph = rig.ownGraph(AppServices(rig.app))
+            val running = CountDownLatch(1)
+            val cleanupEntered = CountDownLatch(1)
+            val querySucceededInsideCleanup = AtomicBoolean(false)
+            val cleanupFinished = CompletableDeferred<Unit>()
+            val work = ownGraph.scope.launch(Dispatchers.Default) {
+                try {
+                    running.countDown()
+                    awaitCancellation()
+                } finally {
+                    withContext(NonCancellable) {
+                        cleanupEntered.countDown()
+                        // Hold cleanup open briefly so an unwaited close() would close the DB underneath it.
+                        Thread.sleep(60)
+                        handedOut.cameraDeviceDao().findDevice(ADDRESS)
+                        querySucceededInsideCleanup.set(true)
+                        cleanupFinished.complete(Unit)
+                    }
+                }
+            }
+            assertTrue("the coroutine never started before close", running.await(1, TimeUnit.SECONDS))
+
+            rig.close()
+
+            assertTrue("the graph's cleanup never started", cleanupEntered.await(1, TimeUnit.SECONDS))
+            assertTrue("the graph's cleanup did not finish before close returned", cleanupFinished.isCompleted)
+            assertTrue("the graph had not stopped before close returned", work.isCompleted)
+            assertTrue("the database was closed before the graph's cancellation cleanup finished", querySucceededInsideCleanup.get())
+            assertTrue("the database remained open after the graph stopped", closed(handedOut))
+        }
+    }
+
+    @Test
+    fun `endProcess waits for a graph's cancellation cleanup before closing the database`() {
+        withClosedRig(cancelTimeoutMs = 2_000) { rig ->
+            val firstProcess = checkNotNull(rig.database())
+            val ownGraph = rig.ownGraph(AppServices(rig.app))
+            val running = CountDownLatch(1)
+            val querySucceededInsideCleanup = AtomicBoolean(false)
+            val cleanupFinished = CompletableDeferred<Unit>()
+            val work = ownGraph.scope.launch(Dispatchers.Default) {
+                try {
+                    running.countDown()
+                    awaitCancellation()
+                } finally {
+                    withContext(NonCancellable) {
+                        Thread.sleep(60)
+                        firstProcess.cameraDeviceDao().findDevice(ADDRESS)
+                        querySucceededInsideCleanup.set(true)
+                        cleanupFinished.complete(Unit)
+                    }
+                }
+            }
+            assertTrue("the coroutine never started before endProcess", running.await(1, TimeUnit.SECONDS))
+
+            rig.endProcess(ownGraph)
+
+            assertTrue("the ending graph's cleanup did not finish before endProcess returned", cleanupFinished.isCompleted)
+            assertTrue("the ending graph had not stopped before endProcess returned", work.isCompleted)
+            assertTrue("the database was closed before the ending graph finished stopping", querySucceededInsideCleanup.get())
+            assertTrue("the database remained open after endProcess", closed(firstProcess))
+            assertNull("the database slot was not cleared by endProcess", rig.database())
+        }
+    }
+
+    @Test
+    fun `a graph that hangs past the deadline fails endProcess without closing or clearing the database`() {
+        forEverySharedDatabaseBefore { before ->
+            val releaseHang = CountDownLatch(1)
+            val rig = HostAppRig(withDatabase = true, cancelTimeoutMs = 80)
+            try {
+                val firstProcess = checkNotNull(rig.database())
+                val ownGraph = rig.ownGraph(AppServices(rig.app))
+                val running = CountDownLatch(1)
+                val enteredCleanup = CountDownLatch(1)
+                ownGraph.scope.launch(Dispatchers.Default) {
+                    try {
+                        running.countDown()
+                        awaitCancellation()
+                    } finally {
+                        withContext(NonCancellable) {
+                            enteredCleanup.countDown()
+                            releaseHang.await(5, TimeUnit.SECONDS)
+                        }
+                    }
+                }
+                assertTrue("the coroutine never started before endProcess", running.await(1, TimeUnit.SECONDS))
+
+                val outcome = runCatching { rig.endProcess(ownGraph) }
+
+                assertTrue("the hanging cleanup never started", enteredCleanup.await(1, TimeUnit.SECONDS))
+                assertTrue("endProcess did not fail when the graph timed out", outcome.exceptionOrNull() is IllegalStateException)
+                assertFalse("endProcess closed the database even though the graph had not stopped", closed(firstProcess))
+                assertSame("endProcess cleared the database slot to simulate rebuild despite timeout", firstProcess, rig.database())
+            } finally {
+                releaseHang.countDown()
+                rig.close()
+            }
+            assertSame(label(before), before, sharedDatabase())
+        }
+    }
+
+    @Test
+    fun `a graph that hangs past the deadline fails close while still closing the database and restoring the shared slot`() {
+        forEverySharedDatabaseBefore { before ->
+            val releaseHang = CountDownLatch(1)
+            val rig = HostAppRig(withDatabase = true, cancelTimeoutMs = 80)
+            lateinit var handedOut: LogDatabase
+            try {
+                handedOut = checkNotNull(rig.database())
+                val ownGraph = rig.ownGraph(AppServices(rig.app))
+                val running = CountDownLatch(1)
+                ownGraph.scope.launch(Dispatchers.Default) {
+                    try {
+                        running.countDown()
+                        awaitCancellation()
+                    } finally {
+                        withContext(NonCancellable) {
+                            releaseHang.await(5, TimeUnit.SECONDS)
+                        }
+                    }
+                }
+                assertTrue("the coroutine never started before close", running.await(1, TimeUnit.SECONDS))
+
+                val outcome = runCatching { rig.close() }
+
+                assertTrue("close did not fail when the graph timed out", outcome.exceptionOrNull() is IllegalStateException)
+                assertTrue("the database was left open when close timed out", closed(handedOut))
+                assertSame(label(before), before, sharedDatabase())
+            } finally {
+                releaseHang.countDown()
+                rig.close()
+            }
+            assertSame(label(before), before, sharedDatabase())
+        }
+    }
+
+    @Test
+    fun `a resource cleanup failure still stops the rest, clears virtual overrides, restores the shared slot, and stays visible`() {
+        forEverySharedDatabaseBefore { before ->
+            HealthyTestService.destroyed.set(0)
+            FailingDestroyService.destroyed.set(0)
+            val rig = HostAppRig(withDatabase = true)
+            val handedOut = checkNotNull(rig.database())
+            val overrides = DebugHooks.overrides as RuntimeOverrides
+            val cameras = ArrayList<String>()
+            var cleanedByTest = false
+            try {
+                val ownGraph = rig.ownGraph(AppServices(rig.app))
+                val work = ownGraph.scope.launch { awaitCancellation() }
+                // Register a virtual camera and photo library on the singleton before starting the failing service.
+                rig.app.services
+                val mac = overrides.controller.add("Sony Alpha Test").mac
+                overrides.setPhotoLibrary(
+                    mac,
+                    object : VirtualPhotoLibrary {
+                        override val cameraName = "Sony Alpha Test"
+                        override val photos = emptyList<WifiCameraPhoto>()
+                        override val phaseDelayMs = 0L
+                        override suspend fun image(handle: Long, preview: Boolean): ImageBitmap? = null
+                    },
+                )
+                cameras += mac
+                rig.startService(HealthyTestService::class.java, null)
+                rig.startService(FailingDestroyService::class.java, null)
+
+                val outcome = runCatching {
+                    LocationSenderServiceLifecycleTest.closeRigAndClearOverrides(rig, cameras, overrides)
+                }
+                cleanedByTest = true
+
+                assertTrue("the service destroy failure was swallowed", outcome.exceptionOrNull() is IllegalStateException)
+                assertEquals(1, FailingDestroyService.destroyed.get())
+                assertEquals("the earlier service was skipped after the later one threw", 1, HealthyTestService.destroyed.get())
+                assertTrue("the graph was not stopped after service destroy failed", work.isCompleted)
+                assertTrue("the database was not closed after service destroy failed", closed(handedOut))
+                assertSame(label(before), before, sharedDatabase())
+                assertNull("the virtual camera override was left behind", overrides.controller.find(mac))
+                assertNull("the virtual photo library override was left behind", overrides.virtualPhotos(mac))
+                assertTrue(cameras.isEmpty())
+            } finally {
+                if (!cleanedByTest) {
+                    runCatching { LocationSenderServiceLifecycleTest.closeRigAndClearOverrides(rig, cameras, overrides) }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `a failing database close still closes the remaining database, restores the shared slot, and retries on a second close`() {
+        forEverySharedDatabaseBefore { before ->
+            var failNextClose = false
+            var failedDb: LogDatabase? = null
+            val rig = HostAppRig(
+                withDatabase = true,
+                closeDatabase = { db ->
+                    if (failNextClose && failedDb == null) {
+                        failedDb = db
+                        throw IllegalStateException("injected database close failure")
+                    }
+                    db.close()
+                },
+            )
+            var closeSucceeded = false
+            try {
+                val firstProcess = checkNotNull(rig.database())
+                failNextClose = true
+                val endOutcome = runCatching { rig.endProcess() }
+                assertTrue("endProcess swallowed the database close failure", endOutcome.exceptionOrNull() is IllegalStateException)
+                assertSame(firstProcess, failedDb)
+                assertFalse("firstProcess closed unexpectedly", closed(firstProcess))
+                assertNull("endProcess failed to clear the accessor slot", rig.database())
+
+                val rebuilt = LogDatabase.getRoomDatabase(getDatabaseBuilder(rig.app))
+                failedDb = null
+                val closeOutcome = runCatching { rig.close() }
+                val deferredDb = checkNotNull(failedDb)
+                val otherDb = if (deferredDb === firstProcess) rebuilt else firstProcess
+                assertTrue("close swallowed the database close failure", closeOutcome.exceptionOrNull() is IllegalStateException)
+                assertTrue("the remaining database was skipped after the first failed to close", closed(otherDb))
+                assertFalse("the failing database closed unexpectedly", closed(deferredDb))
+                assertSame(label(before), before, sharedDatabase())
+
+                failNextClose = false
+                rig.close()
+                closeSucceeded = true
+                assertTrue("retrying close did not close the database whose earlier close threw", closed(deferredDb))
+                assertSame(label(before), before, sharedDatabase())
+            } finally {
+                failNextClose = false
+                if (!closeSucceeded) runCatching { rig.close() }
+            }
+        }
+    }
+
+    @Test
+    fun `closing after endProcess without reopening lets a fresh rig start cleanly`() {
+        forEverySharedDatabaseBefore { before ->
+            withClosedRig { rig ->
+                val firstProcess = checkNotNull(rig.database())
+                rig.endProcess()
+                assertNull(rig.database())
+                assertTrue(closed(firstProcess))
+
+                rig.close()
+                assertSame(label(before), before, sharedDatabase())
+            }
+
+            withClosedRig { next ->
+                val fresh = checkNotNull(next.database())
+                assertNotSame(before, fresh)
+                next.close()
+                assertSame(label(before), before, sharedDatabase())
+            }
+        }
+    }
+
+    private fun withClosedRig(
+        cancelTimeoutMs: Long = 2_000,
+        block: (HostAppRig) -> Unit,
+    ) {
+        val rig = HostAppRig(withDatabase = true, cancelTimeoutMs = cancelTimeoutMs)
+        try {
+            block(rig)
+        } finally {
+            rig.close()
+        }
+    }
+
+    private class HealthyTestService : Service() {
+        override fun onBind(intent: Intent?): IBinder? = null
+        override fun onDestroy() {
+            destroyed.incrementAndGet()
+        }
+
+        companion object {
+            val destroyed = AtomicInteger(0)
+        }
+    }
+
+    private class FailingDestroyService : Service() {
+        override fun onBind(intent: Intent?): IBinder? = null
+        override fun onDestroy() {
+            destroyed.incrementAndGet()
+            throw IllegalStateException("injected service destroy failure")
+        }
+
+        companion object {
+            val destroyed = AtomicInteger(0)
+        }
     }
 
     /**

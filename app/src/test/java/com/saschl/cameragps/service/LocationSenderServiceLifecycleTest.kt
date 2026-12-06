@@ -106,14 +106,34 @@ class LocationSenderServiceLifecycleTest {
 
     @After
     fun tearDown() {
-        rig.close()
-        // The virtual cameras and the libraries installed for them belong to the debug package's
-        // singleton, not to this test's app: they are taken back out here.
-        val overrides = DebugHooks.overrides as RuntimeOverrides
-        cameras.forEach { overrides.setPhotoLibrary(it, null) }
-        cameras.forEach { overrides.controller.remove(it) }
-        cameras.clear()
-        shadowOf(Looper.getMainLooper()).idle()
+        closeRigAndClearOverrides(rig, cameras, DebugHooks.overrides as RuntimeOverrides)
+    }
+
+    internal companion object {
+        internal fun closeRigAndClearOverrides(
+            rig: HostAppRig,
+            cameras: MutableList<String>,
+            overrides: RuntimeOverrides,
+        ) {
+            var firstFailure: Throwable? = null
+            try {
+                rig.close()
+            } catch (t: Throwable) {
+                firstFailure = t
+            } finally {
+                // The virtual cameras and the libraries installed for them belong to the debug package's
+                // singleton, not to this test's app: they are taken back out here even if rig.close() throws.
+                cameras.forEach { camera ->
+                    runCatching { overrides.setPhotoLibrary(camera, null) }
+                        .onFailure { if (firstFailure == null) firstFailure = it }
+                    runCatching { overrides.controller.remove(camera) }
+                        .onFailure { if (firstFailure == null) firstFailure = it }
+                }
+                cameras.clear()
+                shadowOf(Looper.getMainLooper()).idle()
+            }
+            firstFailure?.let { throw it }
+        }
     }
 
     @Test

@@ -53,7 +53,11 @@ import java.util.IdentityHashMap
  *
  * What the app writes into the run log through Timber is collected in [logs].
  */
-internal class HostAppRig(private val withDatabase: Boolean = false) {
+internal class HostAppRig(
+    private val withDatabase: Boolean = false,
+    private val cancelTimeoutMs: Long = 2_000,
+    private val closeDatabase: (LogDatabase) -> Unit = LogDatabase::close,
+) {
     val app: CameraGpsApplication = ApplicationProvider.getApplicationContext()
 
     private val main = shadowOf(Looper.getMainLooper())
@@ -76,6 +80,9 @@ internal class HostAppRig(private val withDatabase: Boolean = false) {
     private val ownedGraphs = ArrayList<AppServices>()
 
     private val started = ArrayList<ServiceController<*>>()
+
+    /** Services among [started] whose [ServiceController.destroy] completed. */
+    private val destroyedServices = Collections.newSetFromMap(IdentityHashMap<ServiceController<*>, Boolean>())
 
     init {
         Timber.plant(tree)
@@ -124,9 +131,16 @@ internal class HostAppRig(private val withDatabase: Boolean = false) {
     fun endProcess(vararg endingGraphs: AppServices) {
         check(withDatabase) { "only a rig created with `withDatabase` has a process database to end" }
         cancelAndWait(endingGraphs.toList())
-        remember(database())
-        trackedDatabases.forEach(::closeOnce)
-        databaseField.set(null, null)
+        var firstFailure: Throwable? = null
+        try {
+            runCatching { remember(database()) }.onFailure { firstFailure = it }
+            trackedDatabases.toList().forEach { instance ->
+                runCatching { closeOnce(instance) }.onFailure { if (firstFailure == null) firstFailure = it }
+            }
+        } finally {
+            databaseField.set(null, null)
+        }
+        firstFailure?.let { throw it }
     }
 
     /** Everything the app has posted to the notification manager so far. */
@@ -174,7 +188,14 @@ internal class HostAppRig(private val withDatabase: Boolean = false) {
             runCatching(block).onFailure { if (firstFailure == null) firstFailure = it }
         }
         try {
-            step { started.asReversed().forEach { it.destroy() } }
+            started.asReversed().forEach { controller ->
+                if (controller !in destroyedServices) {
+                    step {
+                        controller.destroy()
+                        destroyedServices += controller
+                    }
+                }
+            }
             step {
                 val graphs = buildList {
                     addAll(ownedGraphs)
@@ -184,9 +205,9 @@ internal class HostAppRig(private val withDatabase: Boolean = false) {
             }
             step { LocationSenderService.isRunning = false }
             if (withDatabase) {
-                step {
-                    remember(database())
-                    trackedDatabases.forEach(::closeOnce)
+                step { remember(database()) }
+                trackedDatabases.toList().forEach { instance ->
+                    step { closeOnce(instance) }
                 }
             }
         } finally {
@@ -208,7 +229,10 @@ internal class HostAppRig(private val withDatabase: Boolean = false) {
         scopes.forEach { it.cancel() }
         main.idle()
         if (jobs.isNotEmpty()) {
-            await(timeoutMs = 2_000) { jobs.all { it.isCompleted } }
+            val stopped = await(timeoutMs = cancelTimeoutMs) { jobs.all { it.isCompleted } }
+            check(stopped) {
+                "AppServices scopes did not finish cancelling within $cancelTimeoutMs ms"
+            }
         }
         main.idle()
     }
@@ -220,8 +244,9 @@ internal class HostAppRig(private val withDatabase: Boolean = false) {
 
     /** Closes an instance the rig is responsible for, once, leaving the one it found in place. */
     private fun closeOnce(instance: LogDatabase) {
-        if (instance === previousDatabase) return
-        if (closedDatabases.add(instance)) instance.close()
+        if (instance === previousDatabase || instance in closedDatabases) return
+        closeDatabase(instance)
+        closedDatabases += instance
     }
 }
 
