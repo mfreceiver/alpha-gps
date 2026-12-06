@@ -1,11 +1,18 @@
 package com.saschl.cameragps.service.transport
 
-import android.Manifest
-import androidx.annotation.RequiresPermission
 import com.sasch.cameragps.sharednew.bluetooth.BleFailureReason
 import com.sasch.cameragps.sharednew.bluetooth.transport.BlePeripheralTransport
 
-/** BLE operations and connection handle lifecycle used by the app. */
+/**
+ * BLE operations and connection handle lifecycle used by the app.
+ *
+ * Releasing a handle never requires a permission from the caller. [disconnectAll],
+ * [disconnectDevice], [retireParkedHandle] and [retireConnectingHandle] run for a camera the user
+ * is leaving, a camera that is gone or a service that is stopping, and the system can take the
+ * connect permission back at any moment, before or during them. Each one takes the handle out of
+ * the transport's registry before asking the stack to release it, so a refusal is logged and never
+ * leaves the app counting a connection it no longer has.
+ */
 interface CameraBleTransport : BlePeripheralTransport {
     fun connectWithResult(mac: String): ConnectStartResult
 
@@ -15,11 +22,10 @@ interface CameraBleTransport : BlePeripheralTransport {
     /** Identifies the current handle generation for this device. */
     fun linkEpoch(mac: String): Long
 
-    @RequiresPermission(Manifest.permission.BLUETOOTH_CONNECT)
+    /** Forgets every handle and releases it; a refused release is logged, not kept. */
     fun disconnectAll()
 
     /** Retire the device handle and report a manual disconnect. */
-    @RequiresPermission(Manifest.permission.BLUETOOTH_CONNECT)
     fun disconnectDevice(mac: String): Boolean
 
     /** Report a manual disconnect while keeping the handle parked. */
@@ -28,11 +34,9 @@ interface CameraBleTransport : BlePeripheralTransport {
     fun isHandleParked(mac: String): Boolean
 
     /** Retire an inactive handle, reporting a disconnect if one was never reported. */
-    @RequiresPermission(Manifest.permission.BLUETOOTH_CONNECT)
     fun retireParkedHandle(mac: String): Boolean
 
     /** Retire the handle only if it still exists and [isReady] returns false. */
-    @RequiresPermission(Manifest.permission.BLUETOOTH_CONNECT)
     fun retireConnectingHandle(mac: String, isReady: (String) -> Boolean): Boolean
 
     /** Counts active, connecting and parked handles. */

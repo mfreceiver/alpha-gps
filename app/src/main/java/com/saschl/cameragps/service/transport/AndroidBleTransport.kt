@@ -14,7 +14,6 @@ import android.content.Context
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
-import androidx.annotation.RequiresPermission
 import com.saschl.cameragps.service.transport.GattConnectionRegistry.StartResult
 import com.sasch.cameragps.sharednew.bluetooth.SonyBluetoothConstants
 import com.sasch.cameragps.sharednew.bluetooth.transport.BleOperation
@@ -153,7 +152,6 @@ class AndroidBleTransport(
 
     override fun linkEpoch(mac: String): Long = registry.linkEpoch(mac.uppercase())
 
-    @RequiresPermission(android.Manifest.permission.BLUETOOTH_CONNECT)
     override fun disconnectAll() {
         registry.retireAll().forEach { closeGatt(it.gatt) }
     }
@@ -167,7 +165,6 @@ class AndroidBleTransport(
      *
      * @return true when a connection existed.
      */
-    @RequiresPermission(android.Manifest.permission.BLUETOOTH_CONNECT)
     override fun disconnectDevice(mac: String): Boolean {
         val address = mac.uppercase()
         val connection = registry.retire(address) ?: return false
@@ -223,7 +220,6 @@ class AndroidBleTransport(
      *
      * @return true when a parked handle was retired.
      */
-    @RequiresPermission(android.Manifest.permission.BLUETOOTH_CONNECT)
     override fun retireParkedHandle(mac: String): Boolean =
         registry.retireParkedConnection(mac, close = ::closeGatt, emit = { eventChannel.trySend(it) })
 
@@ -234,7 +230,6 @@ class AndroidBleTransport(
      *
      * @return true when a not-ready handle was retired.
      */
-    @RequiresPermission(android.Manifest.permission.BLUETOOTH_CONNECT)
     override fun retireConnectingHandle(mac: String, isReady: (String) -> Boolean): Boolean {
         val address = mac.uppercase()
         return registry.retireConnecting(
@@ -370,15 +365,30 @@ class AndroidBleTransport(
         closeGatt(connection.gatt)
     }
 
-    @SuppressLint("MissingPermission")
+    /**
+     * Releases a handle the registry has already given up: disconnect, then close, each asked for
+     * on its own so a refused first step never keeps the second from being asked for. No permission
+     * check stands in front of the calls on purpose: the system can take the connect permission back
+     * between any check and the call, and a [SecurityException] from either call only means the
+     * stack refused a handle this app has stopped counting. Each call deals with that where it is
+     * made, logs it and moves on; a stack that fails for some other reason gets the same answer,
+     * because the handle's owner has already been told that it is gone.
+     */
     private fun closeGatt(gatt: BluetoothGatt) {
-        runCatching {
-            try {
-                gatt.disconnect()
-            } finally {
-                gatt.close()
-            }
-        }.onFailure { Timber.w(it) }
+        try {
+            gatt.disconnect()
+        } catch (e: SecurityException) {
+            Timber.w(e, "Bluetooth permission lost before the GATT could be disconnected")
+        } catch (e: RuntimeException) {
+            Timber.w(e, "Bluetooth stack failed before the GATT could be disconnected")
+        }
+        try {
+            gatt.close()
+        } catch (e: SecurityException) {
+            Timber.w(e, "Bluetooth permission lost before the GATT could be closed")
+        } catch (e: RuntimeException) {
+            Timber.w(e, "Bluetooth stack failed before the GATT could be closed")
+        }
     }
 
     // Android supplies the GATT and matching attribute but no request ID. The response slot accepts
