@@ -40,9 +40,9 @@ architecture-guard: FAIL (基线外 1 处，过期键 0 条)
 
 也就是 `LocationSenderService.kt` 第 44 行引用了应用 `ui` 包的类型，触犯 R1，而基线里没有这一行。
 
-**怎么跑。** 在仓库根运行 `scripts/architecture_guard.sh --strict`；`scripts/check.sh` 自动运行同一条命令，所以交付前不必单独跑。`--git-ref <提交>` 改读该版本的源码复算（可与审计时点的实现对照）。退出码：0 通过；1 有违规或拒绝更新；2 用法、配置或扫描错误（基线不在仓库里、HEAD 里没有基线、受管源集里有 Java 源码、源码词法读不下去）。
+**怎么跑。** 在仓库根运行 `scripts/architecture_guard.sh --strict`；`scripts/check.sh` 自动运行同一条命令，所以交付前不必单独跑。`--git-ref <提交>` 改读该版本的源码复算（可与审计时点的实现对照）。退出码：0 通过；1 有违规或拒绝更新；2 用法、配置或扫描错误（基线不在固定位置、HEAD 里没有基线、受管源集里有 Java 源码、符号链接或子模块、源码不是 UTF-8、源码路径写不进基线、源码词法读不下去）。
 
-**查什么。** 四个生产源集（`app/src/main`、`app/src/debug`、`sharednew/src/commonMain`、`sharednew/src/androidMain`）里被 git 跟踪或新建且未被忽略的 Kotlin 源码：package、import（含 `as` 别名、`*` 星号导入、合法的换行与注释、反引号包住的名字）和代码里的全限定名（含字符串模板里的代码；多美元字符串按 Kotlin 的规则判断是否插值）。注释、KDoc、字符串字面文本不读。一条命中记第一条符合的规则：
+**查什么。** 四个生产源集（`app/src/main`、`app/src/debug`、`sharednew/src/commonMain`、`sharednew/src/androidMain`）里被 git 跟踪或新建且未被忽略的 Kotlin 源码：package、import（含 `as` 别名、`*` 星号导入、合法的换行与注释、反引号包住的名字）和代码里的全限定名（含字符串模板里的代码；多美元字符串按 Kotlin 的规则判断是否插值）。声明按类头结构解析（嵌套类型、`companion object`、顶层函数与属性），R7 另读星号导入与同包作用域里的裸名引用。注释、KDoc、字符串字面文本不读。工作区与 `--git-ref` 走同一个读取入口：严格 UTF-8（允许开头的 BOM），CR、CRLF 规范成 LF，行号与编辑器一致。一条命中记第一条符合的规则：
 
 | 规则 | 发起方 | 禁止引用 |
 |---|---|---|
@@ -52,28 +52,35 @@ architecture-guard: FAIL (基线外 1 处，过期键 0 条)
 | R4 | 公共库（全部） | 应用 |
 | R5 | 公共库 | `android.`、`java.`、`javax.`（`sharednew/src/androidMain/` 源集与 `*.android.kt` 文件豁免，只计数） |
 | R6 | 应用的 `ui` 包 | `android.bluetooth`、`android.companion` |
-| R7 | 应用的 main 源集、公共库 | 只在 `app/src/debug` 源集声明的类型与包 |
+| R7 | 应用的 main 源集、公共库 | 只在 `app/src/debug` 源集声明的类型、顶层函数与属性，以及只在 debug 声明的包 |
 
-- R7 按声明判断：只收集 `app/src/debug` 里在文件顶层声明的类、对象、接口、类型别名（嵌套类型要经外层名字引用，不单独收集），以及只在 debug 声明的包。main 与 debug 共有的包里，按名字的引用仍然查，星号导入只按包判断、不命中；debug 声明的包的生产子包（debug 有 `com.x.feature`、main 有 `com.x.feature.prod`）不算调试专属，debug 独占包的子包算。
-- Java 不在范围内：四个源集里出现 `.java` 时守卫直接报错退出（它不认识 Java 的引用写法，不静默跳过）；`heif/` 模块不在四个源集里，由 Gradle 依赖与编译核对。
+- R7 按声明判断：收集 `app/src/debug` 里非 `private` 的顶层声明——类、对象、接口、类型别名、函数、属性（含扩展函数与扩展属性），以及只在 debug 声明的包。嵌套类型经外层名字引用、按 `Outer.Nested` 登记，`companion object` 里的记到 `Outer.Companion`。引用分四条路查，每处只记一次：
+  - 显式导入（具名、`as` 别名、`import pkg.Sym.Nested`）命中任意调试专属声明，含函数与属性；import 行已计数，正文里同一目标的别名调用不重复计。
+  - 代码里的全限定名，包括全小写的链（`com.x.debug.debugProbe()` 记到 `debugProbe`，`com.x.debug.latencyPresets.size` 记到 `latencyPresets`）。
+  - 星号导入与同包作用域里对调试专属类型、函数、属性的裸名引用（含 `::sym` 与字符串模板里的代码）。参数名、命名实参、`for` 循环变量、lambda 参数与同文件里的同名声明都不算引用。
+  - 扩展成员只经显式导入拦：`obj.debugOnlyExtension()` 不解析接收者类型，不按 `.member` 猜。
 
-**基线。** 现有命中逐条登记在 `docs/architecture-guard-baseline.txt`，每行「规则 ID | 源集 | 文件路径（相对源集） | 目标完整限定符 | 次数」。基线只允许下降：
+  debug 声明的包的生产子包（debug 有 `com.x.feature`、main 有 `com.x.feature.prod`）不算调试专属，debug 独占包的子包算。
+- Java 不在范围内：四个源集里出现 `.java` 时守卫直接报错退出（它不认识 Java 的引用写法，不静默跳过）；`heif/` 模块不在四个源集里，由 Gradle 依赖与编译核对。四个源集及其上级目录、目录下的任何一级里出现符号链接或子模块（gitlink）时同样直接报错退出——守卫既不跟随也不跳过，因为 kotlinc 会编译它们；请换成源集里的普通文件，或把它们移出四个受管源集。`build/` 目录下的内容照旧不扫描。
+
+**基线。** 现有命中逐条登记在 `docs/architecture-guard-baseline.txt`，每行「规则 ID | 源集 | 文件路径（相对源集） | 目标完整限定符 | 次数」。基线只按 `\n` 拆行，每一行都必须能原样读回同一组键：写不进基线的源码路径（含 `|`、反斜杠、控制字符、Unicode 行分隔符、首尾空白）在扫描入口就拒绝并退出 2，不留坏基线；写基线之前再断言新内容能原样读回同一组键，否则不写。基线只允许下降：
 
 - 修掉一处依赖时，在同一次提交里删掉或下调对应行，或运行 `scripts/architecture_guard.sh --update-baseline`（只做差集和减计数，注释行原样保留；当前树比基线多任何一处、有疑似挪用，或工作区基线按单键超过 HEAD 额度时拒绝更新并且不写文件）。`--strict` 要求扫描结果与基线完全一致，已消失的行留着同样失败。
 - 基线相对 HEAD 里已提交的版本**按单键锁定额度**：手改基线放行新越界、删减旧文件把额度拆给新文件，或删掉一个键把次数加到另一个已有键，在提交前就会被拒绝（仅下文可核对的整文件改名允许转移额度）；提交之后才出现的增量靠复审提交差异发现。
 - 初始登记用 `scripts/architecture_guard.sh --init-baseline`，只在 HEAD 从未登记过基线（或仓库还没有提交）、工作区也没有这个文件时可用；登记之后要先提交，基线才参与 `--strict` 与 `--update-baseline`。HEAD 里没有基线或工作区缺基线文件时，`--strict`（含 `--git-ref ... --strict`）与 `--update-baseline` 一律报扫描错误退出 2。
-- 基线固定只认仓库根下的 `docs/architecture-guard-baseline.txt`：按真实路径解析后跑出仓库、为符号链接，或用 `ARCHITECTURE_GUARD_BASELINE` 换到仓库内其他路径（含已提交的替代文件），全部直接报错退出 2；HEAD 里的基线也按这条固定路径查找，不信工作区或替代文件。
+- 基线固定只认仓库根下的 `docs/architecture-guard-baseline.txt`：按真实路径解析后跑出仓库、路径上任一级是符号链接（含用 `.`、`..` 穿过符号链接的拼写；`docs/./…`、`docs/../docs/…` 这类拼写等价的写法照常接受），或用 `ARCHITECTURE_GUARD_BASELINE` 换到仓库内其他路径（含已提交的替代文件），全部直接报错退出 2；HEAD 里的基线也按这条固定路径查找并核对条目模式——`docs` 必须是普通目录、基线必须是普通文件，符号链接、子模块等直接退出 2，且不改写工作区，不信工作区或替代文件。
 - 工作区删掉了已提交的基线：拒绝，请用 git 还原。提交删除之后再运行 `--strict`（含 `--git-ref ... --strict`）、`--update-baseline` 或 `--init-baseline` 同样拒绝（删除后重建等于全量重置）；只看不比对的默认模式与不带 `--strict` 的 `--git-ref` 照常扫描。
 - 文件原样改名走可核对的窄路径：旧路径在工作区已不存在、新路径在 HEAD 里没有、旧文件在 HEAD 的（规则, 目标, 次数）集合与新文件在工作区基线的集合完全相同。此时手改基线里的路径，单键额度随整文件迁移，`--strict` 通过并逐条打印「已核对的文件改名」。其余一律算疑似挪用或单键超额（旧文件还在、只挪走部分次数、删旧键给已有键加次数、新路径在 HEAD 里已有、跨源集），`--strict` 与 `--update-baseline` 都拒绝且不改写基线：新文件的越界不能拿旧文件的例外抵账。改名之后新文件里再多出一处，同样因次数增长保持红灯。核对的是基线行与路径，不比对源码内容，评审时要确认提交差异里确实是改名。
-- 图片 API 与嵌套具名类型：`ImageBitmap`、`Offset`、`Canvas`、`Paint` 是类型，`asImageBitmap` 是扩展函数，各按目标完整限定符登记一行，不开放整个 `androidx.compose`。对于同次扫描里已声明的嵌套具名类型（如 `Outer.\`Nested Name\``），代码全限定引用按最长匹配的具名类型登记（enum 常量如 `WifiRemotePhase.Idle` 仍记到枚举类型本身；R7 仍记到顶层调试类型）。包含无法写进 `|` 分隔基线字符（如反引号含 `|`）的命中会直接报扫描错误退出 2 并拒绝写基线。
+- 图片 API 与嵌套具名类型：`ImageBitmap`、`Offset`、`Canvas`、`Paint` 是类型，`asImageBitmap` 是扩展函数，各按目标完整限定符登记一行，不开放整个 `androidx.compose`。对于同次扫描里已声明的嵌套具名类型（如 `Outer.\`Nested Name\``），代码全限定引用按最长匹配的具名类型登记（enum 常量如 `WifiRemotePhase.Idle` 仍记到枚举类型本身；R7 仍记到顶层调试声明）。嵌套类型按类头结构解析：构造器默认值里的 lambda、`by` 委托表达式（含 `by run { … } { … }`、`by object : I { … }`）和无体类之后的代码都不是类体，里面的类型不挂到外层名字下；换名之后的嵌套类型按新键登记，`--strict` 报新增键与过期键。包含无法写进 `|` 分隔基线字符（如反引号含 `|`）的命中会直接报扫描错误退出 2 并拒绝写基线。
 
 **查不到什么。** 检查只针对显式写出来的源码引用；下面这些由别的手段（单元测试、真机冒烟、代码复审）验证：
 
-- 反射、依赖注入与 `ServiceLoader` 之类的运行时装配；经别的对象转发的依赖（页面经协调器拿到的东西，守卫看不到协调器背后是谁）。
-- 同包引用：同一个包里不需要 import，也不写全限定名。debug 源集的顶层函数与属性不按声明收集，只有在 debug 独占的包里才按包命中。
+- 反射（含 `Class.forName("…")` 这类字符串）、依赖注入与 `ServiceLoader` 之类的运行时装配；经别的对象转发的依赖（页面经协调器拿到的东西，守卫看不到协调器背后是谁）。
+- 同包与星号导入作用域里，接收者类型没有写出来的扩展成员调用（`obj.canDisconnect()`）：守卫不解析类型，只有显式 `import` 才命中。
+- 局部同名遮蔽：同一个文件里只要有同名声明（局部变量、参数、循环变量、lambda 参数、成员、嵌套类型），这个名字的裸名引用一律不算，以免误报；要拦这种调用就写成显式导入或全限定名。
 - 回调时序、线程与生命周期：守卫只看引用方向，不看调用顺序。
 - 已知的词法误报：定义一个局部对象 `com` 并逐层提供属性时，`fun read() = com.saschl.cameragps.ui.Receipt` 是属性访问，守卫仍会报 R1；处置方式是避免构造与受管包名同形的局部属性链（改名或拆开即可消除命中），确实无法避免时需专门调整守卫规则并提交复审——**不能通过手加基线行或行尾注释绕过**（相对 HEAD 新增的键会被严格模式拒绝，且基线行只允许整行 `#` 注释，次数后加 `#` 会解析失败）。
-- `docs/audit-2026-12-plan.md` 第 3 节规则表里这些边现在不查：装配入口对 debug 顶层函数、属性、共有包里的星号导入与顶层函数导入，以及同包类型的依赖（R7 只查调试声明与独占包）；页面里执行删除事务、解析协议字段（R6 只查 `android.bluetooth`、`android.companion`）；`sharednew/bluetooth` 调用页面（`sharednew/bluetooth` → `sharednew/ui`）；`sharednew/database`、`sharednew/camera` 引用界面与两个传输实现（→ 应用由 R4 覆盖）；`remote/wifi` 的 Android API 与「跨传输装配仅限工厂」（R5 豁免整个 `androidMain`）；`heif` 对 app、sharednew 的方向。
+- `docs/audit-2026-12-plan.md` 第 3 节规则表里这些边现在不查：页面里执行删除事务、解析协议字段（R6 只查 `android.bluetooth`、`android.companion`）；`sharednew/bluetooth` 调用页面（`sharednew/bluetooth` → `sharednew/ui`）；`sharednew/database`、`sharednew/camera` 引用界面与两个传输实现（→ 应用由 R4 覆盖）；`remote/wifi` 的 Android API 与「跨传输装配仅限工厂」（R5 豁免整个 `androidMain`）；`heif` 对 app、sharednew 的方向。R7 的限制只有上面三条：反射字符串、接收者类型未写明的扩展成员调用、同文件同名遮蔽；受管源集里有符号链接或子模块时守卫拒绝运行（见上），不跳过它们。
 
 ## 3. 资源归谁管
 
