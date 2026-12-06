@@ -10,7 +10,9 @@
 #   场景 6  --git-ref 读的是那个提交的版本
 #   场景 7  扫描必须真实发生：根无效、缺源集目录、0 个文件、不是 git 仓库、词法错误、缺 package、
 #           包与模块不符、基线格式错误、未知参数 → rc=2
-#   场景 8  变异验证：把守卫改坏一处，对应用例的结论必须翻转
+#   场景 8  Kotlin 词法：合法的换行与注释里的 import、写坏的 import、反引号名字、多美元字符串、
+#           名字叫 import 的普通标识符（逐行对应复审报告里的样例表）
+#   场景 9  变异验证：把守卫改坏一处，对应用例的结论必须翻转
 set -uo pipefail
 
 HERE=$(cd "$(dirname "$(readlink -f -- "${BASH_SOURCE[0]}")")" && pwd)
@@ -100,6 +102,13 @@ r1_sample() { # r1_sample <名字> [正文行…]：service 包里一个文件�
   kt "$r" "$SVC" com.saschl.cameragps.service "$@"
   echo "$r"
 }
+lex_case() { # lex_case <名字> <说明> <退出码> <out|err> <片段> [正文行…]：一段词法样例放进 service 包，跑一次守卫
+  local name=$1 what=$2 code=$3 where=$4 fragment=$5
+  shift 5
+  R=$(r1_sample "$name" "$@")
+  guard "$R"
+  check "$what" "rc_$where" "$code" "$fragment"
+}
 mutate() { # mutate <目录> <sed 表达式>…：复制守卫并改坏一处；锚点没命中（文件没变）时返回失败
   local dir=$1
   shift
@@ -112,7 +121,6 @@ mutate() { # mutate <目录> <sed 表达式>…：复制守卫并改坏一处；
   sed -i "${expressions[@]}" "$dir/architecture_guard.py"
   ! cmp -s "$dir/architecture_guard.py" "$HERE/architecture_guard.py"
 }
-
 echo "场景 1：真实仓库"
 guard "$REPO" --strict
 check "真实仓库 --strict 通过" rc_out 0 "$PASS"
@@ -137,12 +145,15 @@ check "字符串模板里的全限定名被拦" rc_out 1 "R1 $SVC:2 → $LIB_UI"
 R=$(r1_sample member "val kind = $LIB_UI.Accepted.name")
 guard "$R"
 check "成员链截到类名" rc_out 1 "R1 $SVC:2 → $LIB_UI"
-R=$(r1_sample javafile)
-put "$R" "app/src/main/java/com/saschl/cameragps/service/Legacy.java" \
-  'package com.saschl.cameragps.service;' "import $LIB_UI;"
-guard "$R"
-check "Java 源码（以 ; 结尾的 import）同样受管" \
-  rc_out 1 "R1 app/src/main/java/com/saschl/cameragps/service/Legacy.java:2 → $LIB_UI"
+for set in app/src/main app/src/debug sharednew/src/commonMain sharednew/src/androidMain; do
+  R=$(new_repo "java-${set//\//-}")
+  put "$R" "$set/com/example/Svc.java" 'package com.example;' "import $LIB_UI;"
+  guard "$R"
+  check "$set 里出现 Java 源码 → 扫描错误并指出文件" \
+    rc_err 2 "$set/com/example/Svc.java：受管源集里有 Java 源码，守卫还不认识它"
+done
+check "报错里说明了出路（扩展守卫，或者不在这个源集放 Java）" \
+  err_has "要么先把守卫扩展到 Java，要么不要在这个源集放 Java"
 R=$(r1_sample quiet "// import $LIB_UI" "/* import $LIB_UI */" "/** KDoc：见 [$LIB_UI] */" \
   "val text = \"$LIB_UI\"" 'val doc = """' "    import $LIB_UI" '"""')
 guard "$R"
@@ -310,7 +321,6 @@ kt "$R" "$APP_MAIN/debug/DebugOverrides.kt" com.saschl.cameragps.debug
 kt "$R" "$APP_MAIN/AppServices.kt" com.saschl.cameragps "import com.saschl.cameragps.debug.RuntimeOverrides"
 guard "$R"
 check "接缝包在 main 也声明 → main 引用它不算（按包不按类）" rc_out 0 "$PASS"
-
 echo "场景 4：基线"
 R=$(new_repo base)
 kt "$R" "$SVC" com.saschl.cameragps.service "import $LIB_UI"
@@ -460,8 +470,12 @@ put "$R" app/src/main/res/values/strings.xml \
   '<resources><string name="x">import com.sasch.cameragps.sharednew.ui.device.DeviceConnectionReceipt</string></resources>'
 put "$R" "$P/Preview.kt.bak" "import $LIB_UI"
 put "$R" "$P/notes.txt" "import $LIB_UI"
+put "$R" app/src/main/AndroidManifest.xml '<manifest package="com.saschl.cameragps" />'
+put "$R" app/src/debug/AndroidManifest.xml '<manifest package="com.saschl.cameragps" />'
+put "$R" "$P/Preview.kt.bak" "import $LIB_UI"
+put "$R" "$P/notes.txt" "import $LIB_UI"
 guard "$R"
-check "build/、测试源集、非源码文件不在扫描内" rc_out_err 0 "$PASS" "扫描了 4 个文件"
+check "build/、测试源集、非源码文件（含清单）不在扫描内" rc_out_err 0 "$PASS" "扫描了 4 个文件"
 kt "$R" "$P/Second.kt" com.saschl.cameragps.service
 guard "$R"
 check "扫描数量随源码文件变化（4 → 5）" err_has "扫描了 5 个文件"
@@ -482,6 +496,17 @@ guard "$R" --git-ref v1
 check "--git-ref 接受 tag" rc_out 1 "R1 $SVC:2 → $LIB_UI"
 guard "$R" --git-ref no-such-ref
 check "--git-ref 的提交不存在 → 扫描错误" rc_is 2
+R=$(new_repo javahistory)
+kt "$R" "$SVC" com.saschl.cameragps.service "import $LIB_UI"
+commit "$R" clean
+put "$R" "$P/Legacy.java" 'package com.saschl.cameragps.service;'
+guard "$R"
+check "工作区里有 Java：扫描错误" rc_err 2 "$P/Legacy.java：受管源集里有 Java 源码"
+guard "$R" --git-ref HEAD
+check "那个提交里没有 Java：--git-ref 照常扫描" rc_out 1 "R1 $SVC:2 → $LIB_UI"
+commit "$R" java
+guard "$R" --git-ref HEAD
+check "提交里有 Java：--git-ref 同样报错并指出文件" rc_err 2 "HEAD 的 $P/Legacy.java：受管源集里有 Java 源码"
 guard "$R" --git-ref HEAD --update-baseline
 check "--git-ref 不能与 --update-baseline 同用" rc_is 2
 guard "$R" --git-ref --strict
@@ -541,8 +566,85 @@ guard "$R" --help
 check "--help → 0" rc_out 0 "R7"
 guard "$R" -h
 check "-h 打印头注释 → 0" rc_out 0 "只存在于 app/src/debug 源集的包"
-
-echo "场景 8：变异验证（改坏守卫的一处，对应用例的结论必须翻转）"
+check "-h 只打印头注释" out_lacks "set -uo pipefail"
+echo "场景 8：Kotlin 词法（逐行对应复审报告的样例表）"
+UI=com.saschl.cameragps.ui
+RECEIPT=$UI.Receipt
+lex_case lex-keyword-eol "关键字后换行：Kotlin 拒绝，守卫报扫描错误" 2 err "import 无法解析" "import" "$RECEIPT"
+lex_case lex-dot-eol "点后换行：Kotlin 拒绝，守卫报扫描错误" 2 err "import 无法解析" "import com.saschl.cameragps." "ui.Receipt"
+lex_case lex-before-dot "点前换行：合法的 import，照常拦下并给出完整目标" 1 out "R1 $SVC:2 → $RECEIPT" \
+  "import com.saschl.cameragps" ".ui.Receipt"
+lex_case lex-comment "点之间夹注释：合法的 import，照常拦下并给出完整目标" 1 out "R1 $SVC:2 → $RECEIPT" \
+  "import com.saschl.cameragps./* 注释 */ui.Receipt"
+lex_case lex-before-as "as 前换行：合法的 import，照常拦下" 1 out "R1 $SVC:2 → $RECEIPT" "import $RECEIPT" "as ReceiptAlias"
+lex_case lex-after-as "as 后换行：Kotlin 拒绝，守卫报扫描错误" 2 err "import 无法解析" "import $RECEIPT as" "ReceiptAlias"
+R=$(r1_sample lex-one-line)
+put "$R" "$SVC" "package com.saschl.cameragps.service; import $RECEIPT; val x = 0"
+guard "$R"
+check "同一行里的 package、import、声明：import 所在行是第 1 行" rc_out 1 "R1 $SVC:1 → $RECEIPT"
+R=$(r1_sample lex-one-line-no-semi)
+put "$R" "$SVC" "package com.saschl.cameragps.service import $RECEIPT"
+guard "$R"
+check "同一行不加分号的 import 被拦" rc_out 1 "R1 $SVC:1 → $RECEIPT"
+R=$(r1_sample lex-two-imports)
+put "$R" "$SVC" "package com.saschl.cameragps.service import $APP_UI import $RECEIPT"
+guard "$R"
+check "同一行两个 import 都被拦" rc_out 1 "R1 $SVC:1 → $APP_UI"
+check "同一行两个 import 各算一处" out_has "architecture-guard: FAIL (基线外 2 处，过期键 0 条)"
+lex_case lex-backtick-segments "逐段反引号的普通标识符规范化成限定名" 1 out "R1 $SVC:2 → $RECEIPT" \
+  "import com.saschl.cameragps.\`ui\`.\`Receipt\` as ReceiptAlias"
+lex_case lex-alias "as 别名不进目标" 1 out "R1 $SVC:2 → $RECEIPT" "import $RECEIPT as R"
+lex_case lex-star "星号导入的目标记作 a.b.*" 1 out "R1 $SVC:2 → $UI.*" "import $UI.*"
+lex_case lex-annotation "注解里的全限定名" 1 out "R1 $SVC:2 → $UI.Mark" "@$UI.Mark class A"
+lex_case lex-generic "泛型里的全限定名" 1 out "R1 $SVC:2 → $RECEIPT" "val x: List<$RECEIPT?>? = null"
+lex_case lex-nested-template "嵌套模板只报一处（内层）" 1 out "R1 $SVC:2 → $RECEIPT" \
+  'val x = "x ${ "y ${'"$RECEIPT"'::class.simpleName}" }"'
+check "嵌套模板只有一处命中" out_has "architecture-guard: FAIL (基线外 1 处，过期键 0 条)"
+lex_case lex-kdoc "KDoc 里的引用不误报" 0 out "architecture-guard: PASS (0 处 / 0 文件，基线外 0 处)" "/** [$RECEIPT] */ val x = 0"
+lex_case lex-char "字符字面量里的引号与花括号不开启字符串" 0 out "$PASS" "val c = '\"'; val b = '}'"
+lex_case lex-char-then-template "字符字面量之后同一行的字符串模板照常读取" 1 out "R1 $SVC:2 → $RECEIPT" \
+  "val c = '\"'; val b = '}'; val x = \"\${$RECEIPT}\""
+lex_case lex-char-escape "转义的字符字面量不开启字符串" 0 out "$PASS" "val c = '\\u0027'; val b = '\\u007D'"
+lex_case lex-char-escape-then-template "转义的字符字面量之后同一行的字符串模板照常读取" 1 out "R1 $SVC:2 → $RECEIPT" \
+  "val c = '\\u0027'; val b = '\\u007D'; val x = \"\${$RECEIPT}\""
+lex_case lex-escaped-interpolation "转义的 \${ 是字面文本" 0 out "$PASS" 'val x = "quoted \" \${'"$RECEIPT"'}"'
+lex_case lex-template-char "模板里的字符字面量不截断模板" 1 out "R1 $SVC:2 → $RECEIPT" \
+  "val x = \"\${ if ('}' == '\\u007D') $RECEIPT::class else Unit::class }\""
+lex_case lex-multidollar-one "多美元字符串里的单美元 \${…} 是字面文本" 0 out "$PASS" 'val x = $$"""文字 ${'"$RECEIPT"'}"""'
+lex_case lex-multidollar-two "多美元字符串里的双美元 \$\${…} 才是插值" 1 out "R1 $SVC:2 → $RECEIPT" \
+  'val x = $$"""$${'"$RECEIPT"'::class}"""'
+lex_case lex-three-dollars-one "三个 $ 开头的字符串里两个 $ 接 { 仍是字面文本" 0 out "$PASS" \
+  'val x = $$$"""$${'"$RECEIPT"'}"""'
+lex_case lex-three-dollars-two "三个 $ 开头的字符串里三个 $ 接 { 才是插值" 1 out "R1 $SVC:2 → $RECEIPT" \
+  'val x = $$$"""$$${'"$RECEIPT"'}"""'
+lex_case lex-plain-two-dollars "普通字符串同样按多美元规则：两个 $ 开头时单美元是字面文本" 0 out "$PASS" \
+  'val x = $$"${'"$RECEIPT"'}"'
+lex_case lex-plain-two-dollars-two "普通字符串两个 $ 开头、两个 $ 接 { 是插值" 1 out "R1 $SVC:2 → $RECEIPT" \
+  'val x = $$"$${'"$RECEIPT"'}"'
+lex_case lex-backtick-space-import "含空格的反引号标识符：import 的目标是完整限定名" 1 out "R1 $SVC:2 → $UI.\`A B\`" \
+  "import $UI.\`A B\`"
+lex_case lex-backtick-space-fqn "含空格的反引号标识符：全限定名的目标是完整限定名" 1 out "R1 $SVC:2 → $UI.\`A B\`" \
+  "val x: $UI.\`A B\`? = null"
+lex_case lex-backtick-alias "含空格的反引号别名不进目标（允许边不误报）" 0 out "$PASS" \
+  "import com.saschl.cameragps.Safe as \`A B\`"
+lex_case lex-backtick-pipe "反引号里的 | 无法在基线里往返：import 按无法解析处理" 2 err "import 无法解析" "import $UI.\`x|y\`"
+lex_case lex-backtick-quote "反引号名字里的引号不开启字符串" 1 out "R1 $SVC:2 → $RECEIPT" \
+  "val s = \`a\"\` + \"\${$RECEIPT}\""
+lex_case lex-import-as-name "val import = 1：import 是普通名字" 0 out "$PASS" "val import = 1"
+lex_case lex-import-as-property "Holder(val import: Int).import：import 是普通名字" 0 out "$PASS" \
+  "class Holder(val import: Int)" "val x get() = Holder(1).import"
+lex_case lex-import-as-parameter "函数里的 import 参数是普通名字" 0 out "$PASS" "fun f(import: Int) = import"
+R=$(r1_sample lex-backtick-baseline "import $UI.\`A B\`")
+guard "$R" --update-baseline
+check "含空格的反引号目标原样写进基线" \
+  grep -qxF -- "R1 | app/src/main | java/com/saschl/cameragps/service/Svc.kt | $UI.\`A B\` | 1" "$R/$BASE"
+guard "$R" --strict
+check "含空格的反引号目标在基线里往返之后 --strict 通过" rc_out 0 "$PASS"
+kt "$R" "$SVC" com.saschl.cameragps.service "import $UI.\`C D\`"
+guard "$R" --strict
+check "A B 换成 C D 是另一个键，旧键不再抵账" rc_out_err 1 "architecture-guard: FAIL (基线外 1 处，过期键 1 条)" \
+  "基线外新增键：R1 | app/src/main | java/com/saschl/cameragps/service/Svc.kt | $UI.\`C D\` | 当前 1，基线 0"
+echo "场景 9：变异验证（改坏守卫的一处，对应用例的结论必须翻转）"
 R=$(r1_sample mut-fqn "val receipt: $LIB_UI? = null")
 check "变异 1 改动了守卫（不再读代码里的全限定名）" \
   mutate "$TMP/mut1" 's/sorted(imports + list(qualified_names(tokens, skip)))/sorted(imports)/'
@@ -559,6 +661,7 @@ check "变异 3 改动了守卫（不读字符串模板里的代码）" mutate "
 BIN="$TMP/mut3/architecture_guard.sh" guard "$R"
 BIN=
 check "变异 3 被发现：字符串模板里的全限定名不再被拦" rc_is 0
+R=$(r1_sample mut-rule "import $LIB_UI")
 R=$(r1_sample mut-rule "import $LIB_UI")
 check "变异 4 改动了守卫（R1 不再判违规）" mutate "$TMP/mut4" 's/return "R1"/return None/'
 BIN="$TMP/mut4/architecture_guard.sh" guard "$R"
@@ -616,6 +719,35 @@ check "变异 9 改动了守卫（不再与 HEAD 里已提交的基线比对）"
 BIN="$TMP/mut9/architecture_guard.sh" guard "$R" --strict
 BIN=
 check "变异 9 被发现：手改基线放行的新越界通过了 --strict" rc_is 0
+R=$(new_repo mut-java)
+put "$R" "$APP_MAIN/service/Legacy.java" 'package com.saschl.cameragps.service;' "import $LIB_UI;"
+check "变异 10 改动了守卫（受管源集里的 Java 被静默跳过）" mutate "$TMP/mut10" 's/if path.endswith(FOREIGN_SUFFIXES):/if False:/'
+BIN="$TMP/mut10/architecture_guard.sh" guard "$R"
+BIN=
+check "变异 10 被发现：Java 源码不再报错" rc_is 0
+R=$(r1_sample mut-multidollar 'val x = $$"""文字 ${'"$LIB_UI"'}"""')
+check "变异 11 改动了守卫（不按多美元前缀判断插值）" mutate "$TMP/mut11" 's/max(1, len(token) - len(quote))/1/'
+BIN="$TMP/mut11/architecture_guard.sh" guard "$R"
+BIN=
+check "变异 11 被发现：字面文本被当成插值" rc_is 1
+R=$(r1_sample mut-import-name "class Holder(val import: Int)" "val x get() = Holder(1).import")
+check "变异 12 改动了守卫（不再区分指令与普通名字 import）" mutate "$TMP/mut12" \
+  's/if previous not in DIRECTIVE_ENDERS and index - 1 not in skip and previous_line == tokens\[index\]\[1\]:/if False:/'
+BIN="$TMP/mut12/architecture_guard.sh" guard "$R"
+BIN=
+check "变异 12 被发现：普通名字 import 被当成写坏的指令" rc_is 2
+R=$(r1_sample mut-eol "import com.saschl.cameragps" ".ui.Receipt")
+check "变异 13 改动了守卫（点前换行的合法 import 被当成写坏了）" \
+  mutate "$TMP/mut13" 's/parts.append(take_name(dot_line))/parts.append(take_name(line))/'
+BIN="$TMP/mut13/architecture_guard.sh" guard "$R"
+BIN=
+check "变异 13 被发现：合法的换行 import 报扫描错误" rc_is 2
+R=$(r1_sample mut-backtick 'import com.saschl.cameragps.`ui`.Receipt')
+check "变异 14 改动了守卫（反引号里的普通标识符不再规范化）" \
+  mutate "$TMP/mut14" 's/return inner if IDENTIFIER.fullmatch(inner) else token/return token/'
+BIN="$TMP/mut14/architecture_guard.sh" guard "$R"
+BIN=
+check "变异 14 被发现：目标里的反引号没有去掉，规则匹配不上" rc_is 0
 
 echo "architecture_guard_test: $PASSED passed, $FAILED failed"
 [ "$FAILED" -eq 0 ]

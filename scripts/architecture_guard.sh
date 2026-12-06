@@ -9,8 +9,9 @@
 #   R6 应用的 ui 包               → android.bluetooth、android.companion
 #   R7 应用的 main 源集、公共库    → 只存在于 app/src/debug 源集的包
 #
-# 扫描 app/src/main、app/src/debug、sharednew/src/commonMain、sharednew/src/androidMain 里被 git 跟踪或新建（未被
-# 忽略）的 *.kt / *.java：读 package、import（含 as 别名、* 星号）和代码里的全限定名（含字符串模板里），不读注释与字符串。
+# 只读 Kotlin：扫描 app/src/main、app/src/debug、sharednew/src/commonMain、sharednew/src/androidMain 里被 git 跟踪
+# 或新建（未被忽略）的 *.kt，读 package、import（含 as 别名、* 星号）和代码里的全限定名（含字符串模板里），
+# 不读注释与字符串。这四个源集里出现 *.java 时直接报错（守卫不认识 Java，不静默跳过）。
 # 基线 docs/architecture-guard-baseline.txt，每行「规则 ID | 源集 | 文件路径 | 目标完整限定符 | 次数」：
 #   - 出现新键或次数增长 → 失败；基线里的键只允许删除或下调次数。
 #   - 基线相对 HEAD 里已提交的版本按（规则, 目标）合计只能下降：手改基线放行新越界会被拒绝。
@@ -21,14 +22,14 @@
 #   --git-ref <提交>    读那个提交里的源码（不检出），用于复核历史版本；不能与 --update-baseline 同用
 # 环境变量：ARCHITECTURE_GUARD_ROOT（仓库根，默认脚本上级目录；自测用）、
 #           ARCHITECTURE_GUARD_BASELINE（基线路径，默认 <根>/docs/architecture-guard-baseline.txt）。
-# 退出码：0 通过；1 违规（基线外、严格模式下的过期键、基线相对 HEAD 只增不减、拒绝更新）；2 用法 / 配置 / 扫描错误。
+# 退出码：0 通过；1 违规（基线外、严格模式下的过期键、基线相对 HEAD 只增不减、拒绝更新）；2 用法 / 配置 / 扫描错误（含受管源集里有 Java 源码）。
 set -uo pipefail
 
 HERE=$(cd "$(dirname "$(readlink -f -- "${BASH_SOURCE[0]}")")" && pwd)
 
 for arg in "$@"; do
   case $arg in
-    -h|--help) sed -n '2,28p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,25p' "$0"; exit 0 ;;
   esac
 done
 if ! command -v python3 >/dev/null 2>&1; then

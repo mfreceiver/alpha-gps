@@ -1,11 +1,11 @@
 """架构守卫（docs/audit-2026-12-plan.md F-A07）：按源集、Kotlin package 与引用目标检查依赖方向。
 
 只读四个生产源集（app/src/main、app/src/debug、sharednew/src/commonMain、sharednew/src/androidMain）里
-被 git 跟踪或新建且未被忽略的 *.kt / *.java。逐词读取 package、import（含 as 别名与 * 星号导入）和
-代码里的全限定名（含字符串模板里的代码）；注释、KDoc、字符串不读。每条命中一行：
+被 git 跟踪或新建且未被忽略的 *.kt；这四个源集里出现 *.java 时直接报错（守卫不认识 Java，不静默跳过）。
+逐词读取 package、import（含 as 别名与 * 星号导入）和代码里的全限定名（含字符串模板里的代码）；注释、KDoc、
+字符串不读。每条命中一行：
 
     <规则 ID> <源集>/<文件路径>:<行号> → <目标完整限定符>
-
 命中与基线 docs/architecture-guard-baseline.txt 做多重集合逐键比对，键 =
 规则 ID | 源集 | 文件路径 | 目标完整限定符 | 次数。出现新键或次数增长即失败；--strict 另要求基线里
 没有已消失或计数下降的键；--update-baseline 只做差集和减计数。基线相对 HEAD 里已提交的版本按
@@ -14,6 +14,8 @@
 
 守卫是源码层面的约束，不解析类型：同包内的引用、经别的对象转发的依赖、反射与回调时序都不在范围内。
 """
+
+
 import argparse
 from collections import Counter
 import os
@@ -34,7 +36,8 @@ LIB_PACKAGE = "com.sasch.cameragps.sharednew"  # 公共库的包不在应用包�
 COMPOSE_PACKAGE = "androidx.compose"
 PLATFORM_PACKAGES = ("android.", "java.", "javax.")
 PLATFORM_ROOTS = tuple(package[:-1] for package in PLATFORM_PACKAGES)  # 星号导入 android.* 的目标只剩包名
-SOURCE_SUFFIXES = (".kt", ".java")
+SOURCE_SUFFIXES = (".kt",)  # 守卫只认识 Kotlin
+FOREIGN_SUFFIXES = (".java",)  # 受管源集里出现 Java 源码时直接报错，不静默跳过
 # 路径里出现这些目录名的不扫：构建产物目录。第三方代码目前不在四个源集里，出现时在这里显式登记。
 EXCLUDED_DIRS = ("build",)
 DEFAULT_BASELINE = "docs/architecture-guard-baseline.txt"
@@ -56,14 +59,36 @@ RULES = (
 RULE_INDEX = {rule: index for index, (rule, _, _) in enumerate(RULES)}
 SET_INDEX = {source_set: index for index, source_set in enumerate(SOURCE_SETS)}
 
-# 与 scripts/ui_motion_guard.sh 相同的 Kotlin 词法规则：注释、字符串、字符字面量、反引号名单独成词。
-TOKEN = re.compile(r'//[^\n]*|/\*|"""|"|\'(?:\\u[\da-fA-F]{4}|\\[^\n]|[^\'\\\n])\'|'
+
+# import 在 Kotlin 里不是硬关键字：同一行里紧跟在别的词后面时它多半是普通名字（val import = 1、a.import）。
+# 这些符号之后例外：分号、右括号、右方括号，以及 package / import 指令自己的最后一个词
+# （package p import a.b、import a.b import c.d 都能编译，分号可省）和文件注解的字符串。
+DIRECTIVE_ENDERS = (";", ")", "]", "<literal>")
+NO_HEAD, REGISTERED, UNREGISTERED, DELETED = "no-head", "registered", "unregistered", "deleted"
+
+# 与 scripts/ui_motion_guard.sh 相同的 Kotlin 词法规则：注释、字符串（含多美元前缀）、字符字面量、反引号名单独成词。
+TOKEN = re.compile(r'//[^\n]*|/\*|\$+"""|\$+"|"""|"|\'(?:\\u[\da-fA-F]{4}|\\[^\n]|[^\'\\\n])\'|'
                    r'`[^`\n]+`|\w+|->|\S')
 COMMENT_EDGE = re.compile(r"/\*|\*/")
-STRING_EDGES = {'"': re.compile(r'\\[\s\S]|"|\$\{'), '"""': re.compile(r'"{3,}|\$\{')}
 IDENTIFIER = re.compile(r"[^\W\d]\w*")
-QUALIFIED = re.compile(r"[^\W\d]\w*(?:\.[^\W\d]\w*)*(?:\.\*)?")
+# 限定符的每一段是普通标识符，或反引号包住的名字（里面可以有空格；不能有 | 和换行，基线一行才能按 | 拆回键）。
+SEGMENT = r"(?:`[^`|\n]+`|[^\W\d]\w*)"
+QUALIFIED = re.compile(SEGMENT + r"(?:\." + SEGMENT + r")*(?:\.\*)?")
 COUNT = re.compile(r"[1-9]\d*")
+STRING_EDGE_CACHE = {}
+
+
+def string_edges(quote, dollars):
+    """字符串内部只认三种边界：转义、结束引号、插值头。
+
+    插值头是 dollars 个 $ 紧跟 {：字符串开头有 N 个 $ 时（Kotlin 多美元字符串），一段连续的 $ 里只有最后 N 个
+    接着 { 才开始插值，所以正则不加前后顾，最左匹配自然落在最后 N 个上。
+    """
+    key = (quote, dollars)
+    if key not in STRING_EDGE_CACHE:
+        closing = '"{3,}' if quote == '"""' else '"'
+        STRING_EDGE_CACHE[key] = re.compile(r"\\[\s\S]|" + closing + "|" + r"\$" * dollars + r"\{")
+    return STRING_EDGE_CACHE[key]
 
 
 def report(message):
@@ -93,15 +118,16 @@ class Tokens:
                 return
         raise ValueError(f"第 {self.line} 行的块注释未结束")
 
-    def string_code(self, quote):
-        edges = STRING_EDGES[quote]
+    def string_code(self, quote, dollars):
+        edges, head = string_edges(quote, dollars), "$" * dollars + "{"
         while edge := edges.search(self.source, self.index):
             self.advance(edge.end())
-            if edge[0].startswith('"'):
-                return
-            if edge[0] == "${":
+            if edge[0] == head:  # 转义与结束引号之外的边界只有这一种写法
                 yield "{", self.line
                 yield from self.code(in_template=True)
+                yield "}", self.line  # 模板收尾的 } 也产出来，花括号在 token 流里才是平衡的
+            elif edge[0].startswith('"'):
+                return
         raise ValueError(f"第 {self.line} 行的字符串未结束")
 
     def code(self, in_template=False):
@@ -115,9 +141,10 @@ class Tokens:
             if token == "/*":
                 self.skip_comment()
                 continue
-            if token in STRING_EDGES:
+            if token[0] in '"$':  # 字符串开头可能带着若干 $（多美元字符串）；一个 $ 都没有的普通字符串按 1 个 $ 算
+                quote = '"""' if token.endswith('"""') else '"'
                 yield "<literal>", line
-                yield from self.string_code(token)
+                yield from self.string_code(quote, max(1, len(token) - len(quote)))
                 yield "<literal>", self.line
                 continue
             if token.startswith("'"):
@@ -134,52 +161,82 @@ class Tokens:
             raise ValueError(f"第 {self.line} 行的字符串模板未结束")
 
 
-def word(token):
-    """反引号包住的名字去掉反引号，其它原样。"""
-    if len(token) > 2 and token.startswith("`") and token.endswith("`"):
-        return token[1:-1]
+def backticked(token):
+    return len(token) > 2 and token.startswith("`") and token.endswith("`")
+
+
+def name(token):
+    """名字的规范写法：反引号包住的普通标识符去掉反引号；带空格等字符的保留反引号（基线按这个写法登记，能原样解析回来）。"""
+    if backticked(token):
+        inner = token[1:-1]
+        return inner if IDENTIFIER.fullmatch(inner) else token
     return token
 
 
 def is_identifier(token):
-    return IDENTIFIER.fullmatch(word(token)) is not None
+    return backticked(token) or IDENTIFIER.fullmatch(token) is not None
+
+
+def starts_upper(part):
+    content = part[1:-1] if backticked(part) else part
+    return bool(content) and content[0].isupper()
 
 
 def parse_directive(tokens, start):
-    """tokens[start] 是 package 或 import；返回 (限定符, 结束下标)。import 的 as 别名不进目标。"""
-    keyword = tokens[start][0]
-    line = tokens[start][1]
+    """tokens[start] 是 package 或 import；返回 (限定符, 结束下标)。import 的 as 别名不进目标。
+
+    与 Kotlin 的规则一致：关键字之后、点号之后、as 之后不能换行，其余位置可以换行，注释可以夹在任何位置。
+    """
+    keyword, line = tokens[start]
     index = start + 1
 
-    def current():
+    def head():
         return tokens[index] if index < len(tokens) else ("<end>", -1)
 
-    def take_name():
+    def take_name(after):
+        """取一个名字；它必须与上一个符号（after 是那个符号的行号）在同一行。"""
         nonlocal index
-        token, token_line = current()
-        if token_line != line or not is_identifier(token):
+        token, token_line = head()
+        if token_line != after or not is_identifier(token):
             raise ValueError(f"第 {line} 行的 {keyword} 无法解析")
         index += 1
-        return word(token)
+        return name(token)
 
-    parts = [take_name()]
+    parts = [take_name(line)]
     star = False
-    while current()[0] == "." and current()[1] == line and not star:
+    while head()[0] == "." and not star:
+        dot_line = head()[1]
         index += 1
-        if keyword == "import" and current()[0] == "*" and current()[1] == line:
+        if keyword == "import" and head()[0] == "*" and head()[1] == dot_line:
             parts.append("*")
             star = True
             index += 1
         else:
-            parts.append(take_name())
-    if keyword == "import" and current()[0] == "as" and current()[1] == line:
+            parts.append(take_name(dot_line))
+    token, token_line = head()
+    if keyword == "import" and token == "as":
         if star:
             raise ValueError(f"第 {line} 行的 import 无法解析")
         index += 1
-        take_name()
-    if current()[0] == ";" and current()[1] == line:
-        index += 1
+        take_name(token_line)
     return ".".join(parts), index
+
+
+def opens_directive(tokens, index, skip):
+    """import 在这里是不是一条指令。
+
+    Kotlin 里 import 不是硬关键字：同一行里前面紧挨着别的词（val import = 1、Holder(1).import）时它是普通名字。
+    另起一行，或跟在 ; ) ] 、另一条 package / import 指令、文件注解之后，并且同一行紧跟一个名字的才是指令；
+    另起一行却什么都没跟上的是写坏了的 import。
+    """
+    if index:
+        previous, previous_line = tokens[index - 1]
+        if previous not in DIRECTIVE_ENDERS and index - 1 not in skip and previous_line == tokens[index][1]:
+            return False
+    token, line = tokens[index + 1] if index + 1 < len(tokens) else ("<end>", -1)
+    if line != tokens[index][1]:
+        raise ValueError(f"第 {tokens[index][1]} 行的 import 无法解析")
+    return is_identifier(token)
 
 
 def qualified_names(tokens, skip):
@@ -196,14 +253,14 @@ def qualified_names(tokens, skip):
         if member:
             index += 1
             continue
-        chain = [word(token)]
+        chain = [name(token)]
         cursor = index + 1
         while (cursor + 1 < total and tokens[cursor][0] == "." and is_identifier(tokens[cursor + 1][0])
                and cursor not in skip and cursor + 1 not in skip):
-            chain.append(word(tokens[cursor + 1][0]))
+            chain.append(name(tokens[cursor + 1][0]))
             cursor += 2
         if len(chain) > 1:
-            cut = next((position for position, part in enumerate(chain) if part[0].isupper()), len(chain) - 1)
+            cut = next((position for position, part in enumerate(chain) if starts_upper(part)), len(chain) - 1)
             yield line, ".".join(chain[:cut + 1])
         index = cursor
 
@@ -237,18 +294,21 @@ def analyze(source_set, path, text):
     while index < len(tokens):
         token, line = tokens[index]
         start = index
-        if token == "package":
-            if package is not None:
-                raise ValueError(f"{where}：第 {line} 行出现第二个 package")
-            package, index = parse_directive(tokens, index)
-        elif token == "import":
-            target, index = parse_directive(tokens, index)
-            if not QUALIFIED.fullmatch(target):
-                raise ValueError(f"{where}：第 {line} 行的 import 无法解析：{target}")
-            imports.append((line, target))
-        else:
-            index += 1
-            continue
+        try:
+            if token == "package":
+                if package is not None:
+                    raise ValueError(f"第 {line} 行出现第二个 package")
+                package, index = parse_directive(tokens, index)
+            elif token == "import" and opens_directive(tokens, index, skip):
+                target, index = parse_directive(tokens, index)
+                if not QUALIFIED.fullmatch(target):
+                    raise ValueError(f"第 {line} 行的 import 无法解析：{target}")
+                imports.append((line, target))
+            else:
+                index += 1
+                continue
+        except ValueError as error:
+            raise ValueError(f"{where}：{error}") from None
         skip.update(range(start, index))
     if package is None:
         raise ValueError(f"{where}：没有 package 声明，无法按包归类")
@@ -324,13 +384,18 @@ def git(root, *args):
 
 
 def locate(path):
-    """仓库相对路径 → (源集, 相对源集的路径)；不在扫描范围内的返回 None。"""
+    """仓库相对路径 → (源集, 相对源集的路径)；不在四个源集里或落在排除目录里的返回 None。"""
     parts = path.split("/")
     if len(parts) < 4 or "/".join(parts[:3]) not in SOURCE_SETS:
         return None
-    if not path.endswith(SOURCE_SUFFIXES) or any(part in EXCLUDED_DIRS for part in parts):
+    if any(part in EXCLUDED_DIRS for part in parts):
         return None
     return "/".join(parts[:3]), "/".join(parts[3:])
+
+
+def reject_java(where):
+    raise ValueError(f"{where}：受管源集里有 Java 源码，守卫还不认识它；要么先把守卫扩展到 Java，"
+                     "要么不要在这个源集放 Java")
 
 
 def order_files(files):
@@ -379,8 +444,13 @@ def load_ref(root, ref):
         meta, _, raw_path = record.partition(b"\t")
         mode, _, oid = meta.split()
         located = locate(os.fsdecode(raw_path))
-        if located is not None and mode in (b"100644", b"100755"):  # 跳过符号链接与子模块
-            blobs.append((oid, located))
+        if located is None or mode not in (b"100644", b"100755"):  # 跳过符号链接与子模块
+            continue
+        if raw_path.endswith(b".java"):
+            reject_java(f"{ref} 的 {os.fsdecode(raw_path)}")
+        if not raw_path.endswith(b".kt"):
+            continue
+        blobs.append((oid, located))
     files = [(source_set, path, text)
              for (_, (source_set, path)), text in zip(blobs, read_blobs(root, [oid for oid, _ in blobs]))]
     for source_set in SOURCE_SETS:
@@ -410,7 +480,11 @@ def load_working_tree(root):
         if located is None:
             continue
         file = root / path
-        if file.is_symlink() or not os.path.lexists(file):
+        if file.is_symlink() or not os.path.lexists(file):  # 跳过符号链接与已删除待提交的文件
+            continue
+        if path.endswith(FOREIGN_SUFFIXES):  # 源集根下的清单与资源文件不是源码；Java 是守卫不认识的源码，不能静默跳过
+            reject_java(path)
+        if not path.endswith(SOURCE_SUFFIXES):
             continue
         files.append((located[0], located[1], read_source(file, path)))
     return order_files(files)
@@ -430,8 +504,9 @@ def parse_row(row, number, where):
         raise ValueError(f"{where}第 {number} 行的源集无效：{source_set!r}")
     if (not path or path.startswith("/") or ".." in path.split("/") or "\\" in path
             or "/".join(path.split("/")[:3]) in SOURCE_SETS
+            or not path.endswith(SOURCE_SUFFIXES)
             or locate(source_set + "/" + path) != (source_set, path)):
-        raise ValueError(f"{where}第 {number} 行的文件路径无效（应为相对源集的源码路径）：{path!r}")
+        raise ValueError(f"{where}第 {number} 行的文件路径无效（应为相对源集的 Kotlin 源码路径）：{path!r}")
     if not QUALIFIED.fullmatch(target):
         raise ValueError(f"{where}第 {number} 行的目标无效：{target!r}")
     if not COUNT.fullmatch(count):
@@ -596,7 +671,7 @@ def run(args, root, baseline_path):
         raise ValueError(f"仓库根不存在或不是目录：{root}")
     files = load_ref(root, args.git_ref) if args.git_ref else load_working_tree(root)
     if not files:
-        raise ValueError("扫描了 0 个文件（四个源集里没有可扫描的 *.kt / *.java），不能当作通过")
+        raise ValueError("扫描了 0 个文件（四个源集里没有可扫描的 *.kt），不能当作通过")
     hits, exempt = scan(files)
     for rule, source_set, path, line, target in hits:
         print(f"{rule} {source_set}/{path}:{line} → {target}")
