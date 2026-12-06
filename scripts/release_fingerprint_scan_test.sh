@@ -1,0 +1,511 @@
+#!/usr/bin/env bash
+# release_fingerprint_scan_test.sh —— GitHub 推送前指纹扫描器（release_fingerprint_scan.py）自测。
+#
+# 纯离线：只在 mktemp 出来的临时 git 仓库上运行扫描器的副本，不访问网络，不读写本仓库的
+# 工作树，也不读取本机真实指纹文件（副本放在临时目录，默认指纹文件路径随之落在那里）。
+# 合成的敏感值全部由变量拼接而成：本文件的原始字节里没有完整的主机端口、邮箱、私钥头或
+# token 字面量，也没有带新后缀的「路径冒号行号」字面量，否则真实仓库的扫描会命中本自测。
+#
+# 每条反例相对正例只改一个条件。扫描输出只报告类别与对象 ID，每条反例同时断言输出不含
+# 合成值。最后对扫描器做定点变异（放宽后缀、跳过精确指纹、去掉路径或边界条件、删掉单条
+# 规则），确认对应的正反例能识破这些削弱。
+set -uo pipefail
+
+HERE=$(cd "$(dirname "$(readlink -f -- "${BASH_SOURCE[0]}")")" && pwd)
+SCAN_SRC=$HERE/release_fingerprint_scan.py
+TMP=$(mktemp -d)
+trap 'rm -rf -- "$TMP"' EXIT
+
+PASS=0; FAILED=0
+check() {
+  local desc=$1; shift
+  if "$@"; then PASS=$((PASS + 1)); echo "ok   - $desc"
+  else FAILED=$((FAILED + 1)); echo "FAIL - $desc"; fi
+}
+
+# 被测对象是扫描器副本：默认指纹文件随副本落在临时目录，读不到本机真实配置。
+SCAN=$TMP/tool/release_fingerprint_scan.py
+mkdir -p "${SCAN%/*}"
+cp -- "$SCAN_SRC" "$SCAN"
+OUT=$TMP/scan.out
+RC=1
+
+# ---- 合成值（片段拼接，见文件头）----
+DOT='.'
+TAG_USER=scan-fixture
+HP="storage${DOT}internal:19379"
+MAIL="release-example@teams${DOT}internal"
+IP4="10${DOT}9${DOT}8${DOT}7:8080"
+IP6_PORT=8443
+IP6="[fe80::1]:${IP6_PORT}"
+PEM_HEAD='-----BEGIN '
+KEY_TAIL='KEY-----'
+PEM_PLAIN="PRIVATE ${KEY_TAIL}"
+BODY='FAKEfake0123456789FAKEfake0123456789FAKEfake0123456789FAKEfake0123456789'
+AWS_REST='AABCDEFGHIJKLMNO'
+sub() { printf '%s' "${BODY:0:$1}"; }
+T_GITHUB="ghp_$(sub 36)"
+T_GITHUB_FINE="github_pat_$(sub 22)_$(sub 59)"
+T_GITLAB="glpat-$(sub 20)"
+T_AWS="ASIA${AWS_REST}"
+T_GOOGLE="AIza$(sub 35)"
+T_STRIPE="sk_live_$(sub 24)"
+T_NPM="npm_$(sub 36)"
+T_SENDGRID="SG.$(sub 22).$(sub 43)"
+T_OPENAI="sk-$(sub 20)T3BlbkFJ$(sub 20)"
+FP_PRODUCT='Sandbox Fingerprint Product'
+FP_OTHER='Other Placeholder Product'
+PATH_FP=placeholder-product-x
+
+# ---- 夹具与扫描助手 ----
+newrepo() { git init -q -b main "$1"; }
+rev() { git -C "$1" rev-parse "${2:-HEAD}"; }
+commit() {  # commit <仓库> <说明>
+  git -C "$1" add -A
+  git -C "$1" -c user.name=fixture -c user.email=fixture@repo -c commit.gpgsign=false \
+    -c core.hooksPath=/dev/null commit -q -m "$2"
+}
+put() { local file=$1; shift; mkdir -p "$(dirname "$file")"; printf '%s' "$@" > "$file"; }
+ref() { printf '%s:%s' "$1" "$2"; }    # 源码引用文本：路径、冒号、行号
+mdref() { printf '见 `%s`。' "$1"; }   # 反引号独占的 Markdown 源码引用
+with_tool() { put "$R/docs/tool${DOT}py" '# fixture' "\n"; }
+with_ref() { put "$R/README.md" "$(mdref "$REF")" "\n"; }
+REF=$(ref "docs/tool${DOT}py" 3)       # 合法引用：目标受跟踪、反引号闭合、带行号
+
+# build <名称> <写入函数>：临时仓库按写入函数准备并提交；仓库路径存入 R。
+build() {
+  R=$TMP/$1
+  newrepo "$R"
+  "$2"
+  commit "$R" fixture
+}
+# scan <扫描器> [--fp <指纹文件>] <根对象>...：在 R 仓库内运行，输出写入 OUT，退出码存 RC。
+scan() {
+  local scanner=$1; shift
+  local fp=()
+  if [[ ${1:-} == --fp ]]; then fp=("ALPHAGPS_FINGERPRINTS_FILE=$2"); shift 2; fi
+  : > "$OUT"
+  if ((${#fp[@]})); then
+    (cd "$R" && env "${fp[@]}" python3 -B "$scanner" "$@" > "$OUT" 2>&1)
+  else
+    (cd "$R" && env -u ALPHAGPS_FINGERPRINTS_FILE python3 -B "$scanner" "$@" > "$OUT" 2>&1)
+  fi
+  RC=$?
+}
+ok_pass() { [[ $RC -eq 0 ]] && has 'GitHub 指纹扫描通过'; }
+has() { grep -Fq -- "$1" "$OUT"; }
+lacks() { ! has "$1"; }
+hit() { [[ $RC -ne 0 ]] && has "$1 命中 ($2 "; }   # hit <类别> <对象类型>
+refused() { [[ $RC -ne 0 ]] && has "$1"; }          # 扫描拒绝运行并给出预期文字
+same_blob() { [[ $(git -C "$R" rev-parse "HEAD:$1") == "$(git -C "$R" rev-parse "HEAD:$2")" ]]; }
+# positive <名称> <说明> <写入函数>：扫描 HEAD 必须通过。
+positive() {
+  build "$1" "$3"
+  scan "$SCAN" "$(rev "$R")"
+  check "$2" ok_pass
+}
+# negative <名称> <说明> <类别> <对象类型> <写入函数> [<不得回显的合成值>...]：
+# 扫描 HEAD 必须失败并报告「<类别> 命中 (<对象类型>」，且输出不含给定的合成值。
+negative() {
+  local name=$1 desc=$2 category=$3 kind=$4 writer=$5 value
+  build "$name" "$writer"
+  scan "$SCAN" "$(rev "$R")"
+  check "$desc" hit "$category" "$kind"
+  shift 5
+  for value in "$@"; do check "$desc（输出不回显合成值）" lacks "$value"; done
+}
+
+# ---- 夹具写入函数（在 R 指向的临时仓库里写文件；引用文本一律现拼）----
+w_plain() { put "$R/README.md" 'plain readme' "\n"; }
+w_with_ref_only() { with_ref; }
+w_legal() { with_tool; with_ref; }
+w_bare() { with_tool; put "$R/README.md" "$(mdref "$REF")" "\n" "同下：${REF}。" "\n"; }
+w_missing() { put "$R/README.md" "$(mdref "docs/missing${DOT}py:3")" "\n"; }
+w_unclosed() { put "$R/README.md" '见 `'"$REF"'。' "\n"; }
+w_escaped() { put "$R/README.md" '见 \`'"$REF"'\`。' "\n"; }
+w_dbtick() { with_tool; put "$R/README.md" '见 ``'"$REF"'``。' "\n"; }
+w_oddtick() { with_tool; put "$R/README.md" '`x`'"$REF"'`。' "\n"; }
+w_scheme() { put "$R/README.md" '见 `https://docs/tool'"${DOT}py:3"'`。' "\n"; }
+w_userinfo() { put "$R/README.md" '见 `alice:pw@docs/tool'"${DOT}py:3"'`。' "\n"; }
+w_proto() { put "$R/README.md" '见 `//docs/tool'"${DOT}py:3"'`。' "\n"; }
+w_query() { put "$R/README.md" "$(mdref "$(ref "docs/tool${DOT}py" '3?x=1')")" "\n"; }
+w_parent() { put "$R/README.md" '见 `docs/../tool'"${DOT}py:3"'`。' "\n"; }
+w_abs() { put "$R/README.md" '见 `/docs/tool'"${DOT}py:3"'`。' "\n"; }
+w_root() {
+  put "$R/build${DOT}gradle${DOT}kts" '// fixture' "\n"
+  put "$R/README.md" "$(mdref "build${DOT}gradle${DOT}kts:5")" "\n"
+}
+w_case() { with_tool; put "$R/README.md" "$(mdref "docs/Tool${DOT}py:3")" "\n"; }
+w_symlink() { mkdir -p "$R/docs"; ln -s target "$R/docs/link${DOT}py"; put "$R/README.md" "$(mdref "docs/link${DOT}py:3")" "\n"; }
+w_dir() { put "$R/docs/dir${DOT}py/keep.txt" 'plain' "\n"; put "$R/README.md" "$(mdref "docs/dir${DOT}py:3")" "\n"; }
+w_notmd() { with_tool; put "$R/NOTES.txt" "$(mdref "$REF")" "\n"; }
+w_shared() { with_tool; w_notmd; with_ref; }
+w_shared_md() { with_tool; with_ref; put "$R/docs/guide.md" "$(mdref "$REF")" "\n"; }
+w_ipv4() { put "$R/README.md" '地址 `'"$IP4"'`。' "\n"; }
+w_ipv6() { put "$R/README.md" '地址 `'"$IP6"'`。' "\n"; }
+w_sameline() { with_tool; put "$R/README.md" "$(mdref "$REF")" "与 ${HP}。" "\n"; }
+w_pathfp() { put "$R/docs/${PATH_FP}.txt" 'plain' "\n"; }
+w_home() { put "$R/notes.txt" 'path=/home/'"$TAG_USER"'/x' "\n"; }
+w_fp_product() { put "$R/README.md" "product: ${FP_PRODUCT}" "\n"; }
+w_fp_other() { put "$R/README.md" "product: ${FP_OTHER}" "\n"; }
+w_pem_plain() { put "$R/old.txt" "${PEM_HEAD}${PEM_PLAIN}" "\n"; }
+w_pem_rsa() { put "$R/old.txt" "${PEM_HEAD}RSA ${PEM_PLAIN}" "\n"; }
+w_pem_ssh() { put "$R/old.txt" "${PEM_HEAD}OPENSSH ${PEM_PLAIN}" "\n"; }
+w_pem_enc() { put "$R/old.txt" "${PEM_HEAD}ENCRYPTED ${PEM_PLAIN}" "\n"; }
+w_pem_ec() { put "$R/old.txt" "${PEM_HEAD}EC ${PEM_PLAIN}" "\n"; }
+w_pem_pgp() { put "$R/old.txt" "${PEM_HEAD}PGP ${PEM_PLAIN%-----} BLOCK-----" "\n"; }
+w_pem_split() { put "$R/old.txt" "${PEM_HEAD}" "\n" "RSA ${PEM_PLAIN}" "\n"; }
+w_pubkey() { put "$R/notes.txt" "${PEM_HEAD}PUBLIC ${KEY_TAIL}" "\n" "${PEM_HEAD}CERTIFICATE-----" "\n"; }
+w_github() { put "$R/leak.txt" 'token='"$T_GITHUB" "\n"; }
+w_github_fine() { put "$R/leak.txt" 'token='"$T_GITHUB_FINE" "\n"; }
+w_gitlab() { put "$R/leak.txt" 'token='"$T_GITLAB" "\n"; }
+w_aws() { put "$R/leak.txt" 'key='"$T_AWS" "\n"; }
+w_google() { put "$R/leak.txt" 'key='"$T_GOOGLE" "\n"; }
+w_stripe() { put "$R/leak.txt" 'key='"$T_STRIPE" "\n"; }
+w_npm() { put "$R/leak.txt" 'token='"$T_NPM" "\n"; }
+w_sendgrid() { put "$R/leak.txt" 'key='"$T_SENDGRID" "\n"; }
+w_openai() { put "$R/leak.txt" 'key='"$T_OPENAI" "\n"; }
+w_token_boundary() { put "$R/leak.txt" 'x'"$T_GITHUB" "\n"; }
+w_token_short() { put "$R/leak.txt" 'ghp_'"$(sub 10)" "\n"; }
+fpfile() { rm -f -- "$FPX"; printf 'FINGERPRINT=%s\n' "$1" > "$FPX"; }   # 只含一条指纹的有效配置
+# 坏配置写入 FPX。
+cfg_empty() { : > "$FPX"; }
+cfg_comment() { printf '# 仅注释\n\n' > "$FPX"; }
+cfg_cr() { printf 'FINGERPRINT=alpha\r\n' > "$FPX"; }
+cfg_nul() { printf 'FINGERPRINT=alpha\0\n' > "$FPX"; }
+cfg_key() { printf 'FP=alpha\n' > "$FPX"; }
+cfg_trailing() { printf 'FINGERPRINT=alpha\nFINGERPRINT=beta \n' > "$FPX"; }
+cfg_leading() { printf 'FINGERPRINT= alpha\n' > "$FPX"; }
+cfg_quotes() { printf 'FINGERPRINT="alpha"\n' > "$FPX"; }
+cfg_backslash() { printf 'FINGERPRINT=al\\pha\n' > "$FPX"; }
+cfg_backtick() { printf 'FINGERPRINT=al`pha\n' > "$FPX"; }
+cfg_dollar() { printf 'FINGERPRINT=$HOME\n' > "$FPX"; }
+cfg_control() { printf 'FINGERPRINT=al\001pha\n' > "$FPX"; }
+cfg_dup() { printf 'FINGERPRINT=Alpha\nFINGERPRINT=alpha\n' > "$FPX"; }
+cfg_missing() { :; }
+cfg_dir() { mkdir -p "$FPX"; }
+cfg_dangling() { ln -s "$TMP/nowhere" "$FPX"; }
+cfg_nonutf8() { printf 'FINGERPRINT=al\xffpha\n' > "$FPX"; }
+
+echo "== 场景 1: 干净仓库、未配置指纹文件、非法根对象 =="
+R=$TMP/clean; newrepo "$R"; put "$R/README.md" 'plain readme' "\n"; commit "$R" init
+CLEAN=$(rev "$R")
+scan "$SCAN" "$CLEAN"
+check "干净仓库通过" ok_pass
+check "没有指纹文件时标明仅通用模式" has '仅通用模式'
+check "被测扫描器与仓库内的扫描器逐字节一致" cmp -s "$SCAN_SRC" "$SCAN"
+scan "$SCAN"
+check "没有根对象时拒绝运行" refused '待推送 Git 对象 ID 非法'
+scan "$SCAN" not-an-object-id
+check "根对象不是完整对象 ID 时拒绝运行" refused '待推送 Git 对象 ID 非法'
+
+echo "== 场景 2: Markdown 源码引用正例（目标受跟踪、反引号闭合、带行号）=="
+R=$TMP/md-ok; newrepo "$R"
+for suffix in kt md xml properties kts toml txt py sh cpp cmake; do
+  put "$R/docs/tool.$suffix" '# fixture' "\n"
+  put "$R/guide-$suffix.md" "$(mdref "$(ref "docs/tool.$suffix" 4)")" "\n"
+  commit "$R" "suffix $suffix"
+  scan "$SCAN" "$(rev "$R")"
+  check "docs 目录下后缀为 .${suffix} 的源码引用放行" ok_pass
+done
+put "$R/docs/TOOL.PY" '# fixture' "\n"
+put "$R/guide-case.md" "$(mdref "$(ref docs/TOOL.PY 4)")" "\n"
+put "$R/build.gradle.kts" '// fixture' "\n"
+put "$R/guide-root.md" "$(mdref "$(ref ./build.gradle.kts 5)")" "\n"
+put "$R/docs/run.sh" '#!/bin/sh' "\n"; chmod +x "$R/docs/run.sh"
+put "$R/docs/nested/guide.md" "$(mdref "$(ref docs/run.sh 2)")"与"$(mdref "$REF")" "\n"
+commit "$R" more
+scan "$SCAN" "$(rev "$R")"
+check "大小写与受跟踪路径一致的大写后缀引用放行" ok_pass
+check "根目录文件写成显式点斜线时放行" ok_pass
+check "目标是可执行文件（100755）时放行" ok_pass
+check "子目录里的 Markdown 按仓库根相对路径引用、一行两处引用放行" ok_pass
+positive dbtick "双反引号代码跨度里的引用同样放行" w_dbtick
+
+echo "== 场景 3: Markdown 源码引用反例（每例只改一个条件）=="
+negative n-bare "同一引用在另一行不在反引号内出现，仍拦截" host:port blob w_bare
+negative n-missing "目标文件不在所属提交的树里，拦截" host:port blob w_missing
+negative n-unclosed "缺闭合反引号，拦截" host:port blob w_unclosed
+negative n-escaped "反引号被反斜杠转义，不算代码引用，拦截" host:port blob w_escaped
+negative n-oddtick "前面的反引号只是别的跨度的闭合串，引用不在代码跨度里，拦截" host:port blob w_oddtick
+negative n-scheme "引用带协议，拦截" host:port blob w_scheme
+negative n-userinfo "引用带用户信息，拦截" host:port blob w_userinfo
+negative n-proto "协议相对地址（双斜线开头），拦截" host:port blob w_proto
+negative n-query "行号后面带查询串，拦截" host:port blob w_query
+negative n-parent "路径含父目录段，拦截" host:port blob w_parent
+negative n-abs "绝对路径，拦截" host:port blob w_abs
+negative n-root "根目录文件没写显式点斜线（新后缀），拦截" host:port blob w_root
+negative n-case "大小写与受跟踪路径不一致，拦截" host:port blob w_case
+negative n-symlink "目标是软链接而不是普通文件，拦截" host:port blob w_symlink
+negative n-dir "目标是目录而不是普通文件，拦截" host:port blob w_dir
+negative n-notmd "同样的引用写在非 Markdown 文件里，拦截" host:port blob w_notmd
+negative n-ipv4 "IPv4 字面量不是源码引用，拦截" host:port blob w_ipv4 "$IP4"
+negative n-ipv6 "IPv6 字面量不是源码引用，拦截" host:port blob w_ipv6 "$IP6"
+negative n-sameline "同一行有合法引用也有裸的敏感地址，地址仍拦截" host:port blob w_sameline "$HP"
+
+echo "== 场景 4: 同一 blob 多路径、多根对象、工作区与精确指纹 =="
+build shared w_shared
+check "准备：Markdown 与非 Markdown 两个路径确实共用同一个 blob" same_blob README.md NOTES.txt
+scan "$SCAN" "$(rev "$R")"
+check "共用 blob：非 Markdown 路径上的引用被拦" hit host:port blob
+positive shared-md "共用 blob 只出现在两个 Markdown 路径时放行" w_shared_md
+build worktree w_with_ref_only
+put "$R/docs/tool${DOT}py" '# untracked' "\n"
+scan "$SCAN" "$(rev "$R")"
+check "目标只存在于工作区、不在提交树里，拦截（不看工作区）" hit host:port blob
+build oldroot w_with_ref_only
+OLD_ROOT=$(rev "$R")
+with_tool; commit "$R" add-tool
+NEW_ROOT=$(rev "$R")
+scan "$SCAN" "$OLD_ROOT"
+check "多根对象：只扫旧根（它的树里还没有目标文件）时引用被拦" hit host:port blob
+scan "$SCAN" "$NEW_ROOT"
+check "多根对象：新提交的树里有目标文件，只扫新根时放行" ok_pass
+scan "$SCAN" "$OLD_ROOT" "$NEW_ROOT"
+check "多根对象：新旧根一起扫描，按能解析的那棵树放行" ok_pass
+git -C "$R" branch side "$OLD_ROOT"
+scan "$SCAN" "$(rev "$R" side)"
+check "旁支自有历史里没有目标文件：单独扫描旁支时被拦" hit host:port blob
+scan "$SCAN" "$(rev "$R" side)" "$NEW_ROOT"
+check "旁支与主线一起扫描：同一段引用文字在主线树里能解析，放行" ok_pass
+FPX=$TMP/fingerprints.txt
+build exact w_legal
+fpfile "docs/tool${DOT}py"
+scan "$SCAN" --fp "$FPX" "$(rev "$R")"
+check "精确指纹恰好是合法源码引用的路径：通用规则放行，精确指纹仍拦截" hit 配置指纹 blob
+build pathfp w_pathfp
+fpfile "$PATH_FP"
+scan "$SCAN" --fp "$FPX" "$(rev "$R")"
+check "精确指纹出现在文件路径里，拦截" hit 配置指纹 tree
+
+echo "== 场景 5: 祖先命中、注解 tag 消息、提交信息与文件名 =="
+R=$TMP/ancestor; newrepo "$R"
+put "$R/old.txt" "${PEM_HEAD}RSA ${PEM_PLAIN}" "\n"; commit "$R" add
+rm "$R/old.txt"; commit "$R" remove
+check "准备：HEAD 的树里已经没有命中文件" test ! -e "$R/old.txt"
+scan "$SCAN" "$(rev "$R")"
+check "祖先提交里有私钥头、HEAD 已删除，仍然拦截" hit private-key blob
+check "祖先命中：输出不回显私钥头" lacks "${PEM_HEAD}RSA ${PEM_PLAIN}"
+build tagmsg w_plain
+git -C "$R" -c user.name=fixture -c user.email=fixture@repo tag -a -m "artifact=/home/${TAG_USER}/config" v9 HEAD
+TAG_OID=$(rev "$R" v9)
+scan "$SCAN" "$(rev "$R")"
+check "注解 tag 不在根对象的可达范围内时不扫描它" ok_pass
+scan "$SCAN" "$TAG_OID"
+check "注解 tag 消息里有本机路径，拦截" hit home tag
+R=$TMP/commitmsg; newrepo "$R"; put "$R/README.md" 'plain readme' "\n"
+commit "$R" "contact: ${MAIL}"
+scan "$SCAN" "$(rev "$R")"
+check "提交信息里有私有邮箱，拦截" hit email commit
+check "提交信息命中：输出不回显邮箱" lacks "$MAIL"
+R=$TMP/filename; newrepo "$R"
+put "$R/docs/${MAIL}.txt" 'plain' "\n"; commit "$R" add
+scan "$SCAN" "$(rev "$R")"
+check "文件名里有私有邮箱，拦截" hit email tree
+check "文件名命中：输出不回显邮箱" lacks "$MAIL"
+negative n-home "文件内容里有本机路径（不是占位符），拦截" home blob w_home "/home/${TAG_USER}"
+
+echo "== 场景 6: 私钥头与固定格式 token（拼接的假值，输出不回显）=="
+negative n-pem-plain "私钥头（无算法前缀），拦截" private-key blob w_pem_plain "${PEM_HEAD}${PEM_PLAIN}"
+negative n-pem-rsa "RSA 私钥头，拦截" private-key blob w_pem_rsa "${PEM_HEAD}RSA ${PEM_PLAIN}"
+negative n-pem-ssh "OpenSSH 私钥头，拦截" private-key blob w_pem_ssh "${PEM_HEAD}OPENSSH ${PEM_PLAIN}"
+negative n-pem-enc "加密私钥头，拦截" private-key blob w_pem_enc "${PEM_HEAD}ENCRYPTED ${PEM_PLAIN}"
+negative n-pem-ec "EC 私钥头，拦截" private-key blob w_pem_ec "${PEM_HEAD}EC ${PEM_PLAIN}"
+negative n-pem-pgp "PGP 私钥块头，拦截" private-key blob w_pem_pgp "${PEM_HEAD}PGP ${PEM_PLAIN%-----} BLOCK-----"
+positive p-pem-split "私钥头拆在两行，不构成完整私钥头，放行" w_pem_split
+positive p-pubkey "公钥头与证书头不是私钥头，放行" w_pubkey
+TOKEN_RULES=(github-token github-fine-grained-token gitlab-token aws-access-key-id google-api-key stripe-live-key npm-token sendgrid-key openai-key)
+TOKEN_VALUES=("$T_GITHUB" "$T_GITHUB_FINE" "$T_GITLAB" "$T_AWS" "$T_GOOGLE" "$T_STRIPE" "$T_NPM" "$T_SENDGRID" "$T_OPENAI")
+TOKEN_WRITERS=(w_github w_github_fine w_gitlab w_aws w_google w_stripe w_npm w_sendgrid w_openai)
+for i in "${!TOKEN_RULES[@]}"; do
+  negative "tok-$i" "固定前缀与长度的 token（${TOKEN_RULES[$i]}）被拦截" "${TOKEN_RULES[$i]}" blob "${TOKEN_WRITERS[$i]}" "${TOKEN_VALUES[$i]}"
+done
+positive p-token-boundary "token 前面紧贴字母数字时不匹配，放行" w_token_boundary
+positive p-token-short "前缀后面的长度不够时不匹配，放行" w_token_short
+
+echo "== 场景 7: 指纹文件加载（默认路径、环境变量覆盖与坏配置）=="
+DEFAULT_FP=${SCAN%/*}/release.fingerprints
+printf 'FINGERPRINT=%s\n' "$FP_PRODUCT" > "$DEFAULT_FP"
+build fp-clean w_plain
+scan "$SCAN" "$(rev "$R")"
+check "有指纹文件而仓库干净时通过" ok_pass
+check "默认路径有指纹文件：覆盖范围行标明已加载" has '通用模式 + 本机配置指纹'
+build fp-hit w_fp_product
+scan "$SCAN" "$(rev "$R")"
+check "默认路径的指纹在历史对象里命中，拦截" hit 配置指纹 blob
+check "指纹命中：输出不回显指纹值" lacks "$FP_PRODUCT"
+fpfile "$FP_PRODUCT"
+scan "$SCAN" --fp "$FPX" "$(rev "$R")"
+check "环境变量指定同一份指纹：同样拦截" hit 配置指纹 blob
+fpfile "$FP_OTHER"
+scan "$SCAN" --fp "$FPX" "$(rev "$R")"
+check "环境变量指定其它文件时不加载默认路径的指纹" ok_pass
+build fp-other w_fp_other
+scan "$SCAN" --fp "$FPX" "$(rev "$R")"
+check "环境变量指定文件里的指纹命中，拦截" hit 配置指纹 blob
+rm -- "$DEFAULT_FP"
+# bad_config <名称> <说明> <预期文字> <写入函数>：坏配置写入 FPX，扫描干净仓库必须拒绝运行。
+bad_config() {
+  local name=$1 desc=$2 expected=$3 writer=$4
+  rm -rf -- "$FPX"
+  "$writer"
+  R=$TMP/clean
+  scan "$SCAN" --fp "$FPX" "$CLEAN"
+  check "$desc" refused "$expected"
+}
+bad_config c-empty "空文件：拒绝运行" '指纹配置没有有效值' cfg_empty
+bad_config c-comment "只有空行和注释：拒绝运行" '指纹配置没有有效值' cfg_comment
+bad_config c-cr "含 CR：拒绝运行" '指纹配置含 CR 或 NUL' cfg_cr
+bad_config c-nul "含 NUL：拒绝运行" '指纹配置含 CR 或 NUL' cfg_nul
+bad_config c-key "键名不是 FINGERPRINT：报出第 1 行" '指纹配置第 1 行格式非法或值重复' cfg_key
+bad_config c-trailing "值尾有空格：报出第 2 行" '指纹配置第 2 行格式非法或值重复' cfg_trailing
+bad_config c-leading "值首有空格：报出第 1 行" '指纹配置第 1 行格式非法或值重复' cfg_leading
+bad_config c-quotes "值带引号：报出第 1 行" '指纹配置第 1 行格式非法或值重复' cfg_quotes
+bad_config c-backslash "值带反斜杠：报出第 1 行" '指纹配置第 1 行格式非法或值重复' cfg_backslash
+bad_config c-backtick "值带反引号：报出第 1 行" '指纹配置第 1 行格式非法或值重复' cfg_backtick
+bad_config c-dollar "值带美元符：报出第 1 行" '指纹配置第 1 行格式非法或值重复' cfg_dollar
+bad_config c-control "值含控制字符：报出第 1 行" '指纹配置第 1 行格式非法或值重复' cfg_control
+bad_config c-dup "大小写不同的重复值：报出第 2 行" '指纹配置第 2 行格式非法或值重复' cfg_dup
+bad_config c-missing "环境变量指向不存在的文件：拒绝运行" '指纹配置不存在' cfg_missing
+bad_config c-dir "环境变量指向目录：拒绝运行" '指纹配置须为普通文件' cfg_dir
+bad_config c-dangling "环境变量指向悬空软链接：拒绝运行" '指纹配置不存在' cfg_dangling
+bad_config c-nonutf8 "不是 UTF-8：拒绝运行" '指纹配置须使用 UTF-8' cfg_nonutf8
+R=$TMP/clean
+scan "$SCAN" --fp "" "$CLEAN"
+check "环境变量为空字符串：拒绝运行" refused 'ALPHAGPS_FINGERPRINTS_FILE 为空'
+ln -s "$TMP/nowhere" "$DEFAULT_FP"
+scan "$SCAN" "$CLEAN"
+check "默认路径是悬空软链接：拒绝运行" refused '指纹配置不存在'
+rm -- "$DEFAULT_FP"
+printf 'FINGERPRINT=%s\n' "$FP_PRODUCT" > "$TMP/real-fingerprints"
+rm -f -- "$FPX"
+ln -s "$TMP/real-fingerprints" "$FPX"
+build fp-link w_fp_product
+scan "$SCAN" --fp "$FPX" "$(rev "$R")"
+check "环境变量指向普通文件的软链接：按目标内容加载并拦截" hit 配置指纹 blob
+if [[ $(id -u) -ne 0 ]]; then
+  printf 'FINGERPRINT=%s\n' "$FP_PRODUCT" > "$FPX"; chmod 000 "$FPX"
+  R=$TMP/clean
+  scan "$SCAN" --fp "$FPX" "$CLEAN"
+  check "指纹文件不可读：拒绝运行" refused '指纹配置不可读'
+  chmod 600 "$FPX"; rm -f -- "$FPX"
+fi
+
+echo "== 场景 8: 浅克隆 =="
+build deep w_plain
+git clone -q --depth 1 "file://$R" "$TMP/shallow"
+R=$TMP/shallow
+scan "$SCAN" "$(rev "$R")"
+check "浅克隆无法覆盖全部可达历史：拒绝运行" refused '浅克隆无法扫描全部可达历史'
+
+echo "== 场景 9: 扫描器变异验证（对应的正反例必须识破削弱）=="
+# mutate <副本> <旧串> <新串>：旧串在扫描器里必须恰好出现一次。
+mutate() {
+  python3 -B - "$SCAN" "$1" "$2" "$3" <<'PY'
+import sys
+src, dst, old, new = sys.argv[1:5]
+text = open(src, encoding="utf-8").read()
+if text.count(old) != 1:
+    sys.exit(f"变异点出现 {text.count(old)} 次，应恰好 1 次：{old!r}")
+open(dst, "w", encoding="utf-8").write(text.replace(old, new))
+PY
+}
+# drop_rule <副本> <类别>：删掉 GENERIC 里该类别的一条规则。
+drop_rule() {
+  python3 -B - "$SCAN" "$1" "$2" <<'PY'
+import sys
+src, dst, category = sys.argv[1:4]
+text = open(src, encoding="utf-8").read()
+start = text.index(f'    "{category}": re.compile(')
+depth = 0
+position = start
+while True:
+    char = text[position]
+    if char == "(":
+        depth += 1
+    elif char == ")":
+        depth -= 1
+        if depth == 0:
+            break
+    position += 1
+end = text.index("\n", position)
+open(dst, "w", encoding="utf-8").write(text[:start] + text[end + 1:])
+PY
+}
+# weak <编号> <旧串> <新串>：生成变异副本，路径存入 WEAK。
+weak() {
+  WEAK=$TMP/weak-$1/release_fingerprint_scan.py
+  mkdir -p "${WEAK%/*}"
+  mutate "$WEAK" "$2" "$3"
+}
+build m-missing w_missing
+M_ROOT=$(rev "$R")
+weak suffix 'b".kt", b".md", b".xml", b".properties")' 'b".kt", b".md", b".xml", b".properties", b".py")'
+check "准备：变异副本已生成（新后缀进裸后缀表）" test -s "$WEAK"
+scan "$SCAN" "$M_ROOT"; check "强扫描器：目标不在树里的 .py 引用被拦" hit host:port blob
+scan "$WEAK" "$M_ROOT"; check "变异（新后缀进裸后缀表）：该反例识破削弱" ok_pass
+weak untracked '    return cache[key]' '    return True or cache[key]'
+check "准备：变异副本已生成（不再核对树内文件）" test -s "$WEAK"
+scan "$WEAK" "$M_ROOT"; check "变异（不核对树内文件）：该反例识破削弱" ok_pass
+build m-oddtick w_oddtick
+M_ROOT=$(rev "$R")
+weak parity 'if len(openers) % 2 == 0:' 'if False:'
+check "准备：变异副本已生成（反引号串不按长度配对）" test -s "$WEAK"
+scan "$SCAN" "$M_ROOT"; check "强扫描器：不在代码跨度里的引用被拦" hit host:port blob
+scan "$WEAK" "$M_ROOT"; check "变异（反引号串不按长度配对）：该反例识破削弱" ok_pass
+build m-shared w_shared
+M_ROOT=$(rev "$R")
+weak anypath 'if not path.endswith(b".md"):' 'if False:'
+check "准备：变异副本已生成（任意路径都按 Markdown 处理）" test -s "$WEAK"
+scan "$SCAN" "$M_ROOT"; check "强扫描器：共用 blob 在非 Markdown 路径被拦" hit host:port blob
+scan "$WEAK" "$M_ROOT"; check "变异（任意路径都按 Markdown 处理）：该反例识破削弱" ok_pass
+build m-exact w_legal
+M_ROOT=$(rev "$R")
+fpfile "docs/tool${DOT}py:3"   # 指纹带行号：只出现在对象内容里，不会同时落在文件路径上
+weak exact 'if any(value in lowered for value in fingerprints):
+                    findings.add((oid, kind, "配置指纹"))' 'if False and any(value in lowered for value in fingerprints):
+                    findings.add((oid, kind, "配置指纹"))'
+check "准备：变异副本已生成（跳过对象内容的精确指纹）" test -s "$WEAK"
+scan "$SCAN" --fp "$FPX" "$M_ROOT"; check "强扫描器：精确指纹命中合法源码引用（对象内容）被拦" hit 配置指纹 blob
+scan "$WEAK" --fp "$FPX" "$M_ROOT"; check "变异（跳过对象内容的精确指纹）：该反例识破削弱" ok_pass
+build m-pathfp w_pathfp
+M_ROOT=$(rev "$R")
+fpfile "$PATH_FP"
+weak pathtext 'findings.add((oid, b"tree", "配置指纹"))' 'pass'
+check "准备：变异副本已生成（跳过文件路径的精确指纹）" test -s "$WEAK"
+scan "$SCAN" --fp "$FPX" "$M_ROOT"; check "强扫描器：文件路径里的精确指纹被拦" hit 配置指纹 tree
+scan "$WEAK" --fp "$FPX" "$M_ROOT"; check "变异（跳过文件路径的精确指纹）：该反例识破削弱" ok_pass
+weak nopending 'if (child, reference) not in resolved:' 'if False and (child, reference) not in resolved:'
+check "准备：变异副本已生成（未解析的引用不再结算）" test -s "$WEAK"
+build m-missing2 w_missing
+M_ROOT=$(rev "$R")
+scan "$SCAN" "$M_ROOT"; check "强扫描器：目标不在树里的引用被拦" hit host:port blob
+scan "$WEAK" "$M_ROOT"; check "变异（未解析的引用不再结算）：该反例识破削弱" ok_pass
+weak noresolve 'resolved.add((child, reference))' 'pass'
+check "准备：变异副本已生成（已解析的引用不作数）" test -s "$WEAK"
+build m-oldroot w_with_ref_only
+OLD_ROOT=$(rev "$R")
+with_tool; commit "$R" add-tool
+M_ROOT=$(rev "$R")
+scan "$SCAN" "$M_ROOT"; check "强扫描器：目标文件在后续提交的树里，引用放行" ok_pass
+scan "$WEAK" "$M_ROOT"; check "变异（已解析的引用不作数）：该正例识破削弱" hit host:port blob
+build m-boundary w_token_boundary
+M_ROOT=$(rev "$R")
+weak boundary 'if category in TOKEN_PRECEDING and match.start() and data[match.start() - 1:match.start()] in TOKEN_PRECEDING[category]:' 'if False and category in TOKEN_PRECEDING:'
+check "准备：变异副本已生成（去掉 token 的起始边界）" test -s "$WEAK"
+scan "$SCAN" "$M_ROOT"; check "强扫描器：token 前面紧贴字母数字时不匹配" ok_pass
+scan "$WEAK" "$M_ROOT"; check "变异（去掉 token 的起始边界）：该正例识破削弱" hit github-token blob
+for i in "${!TOKEN_RULES[@]}"; do
+  build "m-tok-$i" "${TOKEN_WRITERS[$i]}"
+  M_ROOT=$(rev "$R")
+  drop_rule "$TMP/weak-rule.py" "${TOKEN_RULES[$i]}"
+  check "准备：变异副本已生成（删掉 ${TOKEN_RULES[$i]} 规则）" test -s "$TMP/weak-rule.py"
+  scan "$SCAN" "$M_ROOT"; check "强扫描器：${TOKEN_RULES[$i]} 被拦截" hit "${TOKEN_RULES[$i]}" blob
+  scan "$TMP/weak-rule.py" "$M_ROOT"; check "变异（删掉 ${TOKEN_RULES[$i]} 规则）：该反例识破削弱" ok_pass
+done
+
+echo
+SCENARIOS=$(grep -c '^echo "== 场景' -- "$0")
+TOTAL=$((PASS + FAILED))
+echo "结果: ${SCENARIOS} 场景 / ${TOTAL} 断言: PASS=$PASS FAIL=$FAILED"
+[[ "$FAILED" -eq 0 ]]

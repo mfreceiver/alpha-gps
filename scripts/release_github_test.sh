@@ -35,6 +35,8 @@
 #   场景 21 错误日志不回显 URL 内嵌令牌（假 token）+ 变异
 #   场景 22 `bash -x` / SHELLOPTS=xtrace 下 stderr 不含假口令/假 token（各层防护独立有效）+ 变异
 #   场景 23 GitHub 推送前指纹扫描：历史、注解 tag、分支、路径例外及配置不可用
+#   场景 24 指纹扫描失败：不推送、不创建也不改动远端已有的 tag / 分支 / release（私钥头规则）；
+#           Markdown 源码引用（新后缀）照常发布，同一行出现敏感地址仍拦截
 set -uo pipefail
 
 HERE=$(cd "$(dirname "$(readlink -f -- "${BASH_SOURCE[0]}")")" && pwd)
@@ -1150,6 +1152,51 @@ ALPHAGPS_FINGERPRINTS_FILE="$TMP/nonexistent-fingerprints" fp_blocked fp_config 
 printf 'INVALID_KEY=%s\n' "$FP_PRODUCT" > "$TMP/fp-malformed"
 ALPHAGPS_FINGERPRINTS_FILE="$TMP/fp-malformed" fp_blocked fp_config '指纹配置第 1 行格式非法'
 check "格式错误日志也不包含本机配置的值" bash -c '! grep -Fq -- "$1" "$2"' _ "$FP_PRODUCT" "$TMP/fp_config.log"
+
+echo "== 场景 24: 指纹扫描失败 → 不推送、不创建也不改动远端；Markdown 源码引用照常发布 =="
+# 私钥头与内部地址都用片段拼装：本自测文件自身必须能被指纹扫描放行。
+FP_PEM_HEAD='-----BEGIN '; FP_PEM_TAIL=' PRIVATE KEY-----'
+make_sb fp_remote; fake_reset
+printf '%sRSA%s\n' "$FP_PEM_HEAD" "$FP_PEM_TAIL" > "$TMP/fp_remote/dropped-key.txt"
+git -C "$TMP/fp_remote" add -- dropped-key.txt
+retag "$TMP/fp_remote"
+# 远端已存在：旧 tag、一条分支与一条 release 记录；扫描失败后必须原样保留。
+"$REAL_GIT" -C "$TMP/fp_remote" push -q "$TMP/fp_remote-github.git" \
+  v0.1.1:refs/tags/v0.1.1 'HEAD~1:refs/heads/main'
+printf '{"primary": null, "gh": {"id": 7, "tag": "v0.1.1", "assets": []}}\n' > "$FAKE_DIR/state.json"
+FP_REFS=$(git -C "$TMP/fp_remote-github.git" for-each-ref --format='%(refname) %(objectname)')
+FP_STATE=$(sha256sum "$FAKE_DIR/state.json")
+NOPRIMARY=1 rb "$TMP/fp_remote" "$TMP/fp_remote.log" --publish-github-only; RC=$?
+check "fp_remote：高确定性私钥头规则命中 blob，扫描未通过" \
+  bash -c 'grep -q "private-key 命中 (blob" "$1" && grep -q "GitHub 指纹扫描未通过" "$1"' _ "$TMP/fp_remote.log"
+check "fp_remote：扫描失败 → 退出码 40" test "$RC" -eq 40
+check "fp_remote：零 HTTP 请求（未创建 release、未上传）" test ! -s "$FAKE_LOG"
+check "fp_remote：零 GitHub 传输（没有 ls-remote / push）" no_gh_transport
+check "fp_remote：远端已有的 tag 与分支原样保留，没有新增 ref" \
+  bash -c 'test -n "$1" && test "$1" = "$2"' _ "$FP_REFS" \
+  "$(git -C "$TMP/fp_remote-github.git" for-each-ref --format='%(refname) %(objectname)')"
+check "fp_remote：远端 release 状态文件未被改写" test "$FP_STATE" = "$(sha256sum "$FAKE_DIR/state.json")"
+check "fp_remote：日志不回显命中的私钥头" \
+  bash -c '! grep -Fqi -- "$1" "$2"' _ "${FP_PEM_HEAD}RSA${FP_PEM_TAIL}" "$TMP/fp_remote.log"
+
+# Markdown 里反引号包裹、指向本提交树内受跟踪文件的源码引用（新后缀）不算指纹；同一行出现敏感地址仍拦截。
+FP_MD_DOT='.'; FP_MD_ZONE=internal
+FP_MD_ENDPOINT="https://storage${FP_MD_DOT}${FP_MD_ZONE}:19379"
+make_sb fp_markdown; fake_reset
+mkdir -p "$TMP/fp_markdown/docs"
+printf 'def tool():\n    pass\n' > "$TMP/fp_markdown/docs/tool.py"
+printf '说明见 `docs/tool%s%s`。\n' "$FP_MD_DOT" 'py:1' > "$TMP/fp_markdown/README.md"
+git -C "$TMP/fp_markdown" add -- README.md docs/tool.py
+retag "$TMP/fp_markdown"
+FP_MD_OID=$(git -C "$TMP/fp_markdown" rev-parse "refs/tags/$TAGV")
+NOPRIMARY=1 rb "$TMP/fp_markdown" "$TMP/fp_markdown.log" --publish-github-only; RC=$?
+check "fp_markdown：指向受跟踪文件的 Markdown 源码引用（.py）放行，照常发布" \
+  test "$RC" -eq 0 -a "$(git -C "$TMP/fp_markdown-github.git" rev-parse --verify "refs/tags/$TAGV")" == "$FP_MD_OID"
+printf '说明见 `docs/tool%s%s`，备选地址 %s。\n' "$FP_MD_DOT" 'py:1' "$FP_MD_ENDPOINT" > "$TMP/fp_markdown/README.md"
+retag "$TMP/fp_markdown"
+git -C "$TMP/fp_markdown-github.git" update-ref -d "refs/tags/$TAGV"
+fake_reset
+fp_blocked fp_markdown 'host:port 命中 (blob'
 
 echo
 SCENARIOS=$(grep -c '^echo "== 场景' -- "$0")
