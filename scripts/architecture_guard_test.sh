@@ -115,7 +115,7 @@ register() { # register <根>：初始登记基线并提交，之后 HEAD 里才
   guard "$1" --init-baseline
   commit "$1" baseline
 }
-new_repo() { # new_repo <名字>：四个源集各一个干净文件 + 空 docs 目录；输出仓库根
+new_repo() { # new_repo <名字>：四个源集各一个干净文件 + 只有一个占位文件的 docs 目录；输出仓库根
   local r
   r=$(mktemp -d "$TMP/$1.XXXXXX")
   kt "$r" "$APP_MAIN/AppServices.kt" com.saschl.cameragps
@@ -123,6 +123,7 @@ new_repo() { # new_repo <名字>：四个源集各一个干净文件 + 空 docs 
   kt "$r" "$LIB_CM/Core.kt" com.sasch.cameragps.sharednew
   kt "$r" "$LIB_AM/Platform.android.kt" com.sasch.cameragps.sharednew
   mkdir -p "$r/docs"
+  printf 'placeholder\n' >"$r/docs/keep.txt"  # 删掉基线之后 docs 目录还在：拒绝重建只能来自守卫的判断，不是写不进文件
   git -C "$r" init -q
   echo "$r"
 }
@@ -1102,6 +1103,12 @@ BIN=
 check "变异 20 被发现：删掉基线之后 --update-baseline 不再指向「提交删除」" \
   mutation_caught_without 2 "提交删除之后不能重建或重新登记"
 check "变异 20 没有借 --update-baseline 重建基线" [ ! -e "$R/$BASE" ]
+check "变异 28 改动了守卫（--init-baseline 在提交删除之后不再拒绝）" \
+  mutate "$TMP/mut28" 's/^        if state == DELETED:$/        if False:/'
+BIN="$TMP/mut28/architecture_guard.sh" guard "$R" --init-baseline
+BIN=
+check "变异 28 被发现：提交删除之后 --init-baseline 重新登记了现状" rc_is 0
+check "变异 28 被发现：基线文件被重建出来（夹具的 docs 目录还在，所以不是写不进文件）" [ -e "$R/$BASE" ]
 R=$(new_repo mut-quota)
 kt "$R" "$SVC" com.saschl.cameragps.service "import $LIB_UI"
 register "$R"
