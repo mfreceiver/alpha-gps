@@ -109,8 +109,13 @@ fun DeviceDetailContent(
     onOpenAppSettings: (() -> Boolean)? = null,
     canCapturePhotoHandoff: () -> Boolean = { true },
 ) {
-    val session by remember(deviceId, viewModel) { viewModel.observeSession(deviceId) }
-        .collectAsState(viewModel.sessions.value[deviceId.uppercase()])
+    // The session map is collected as one observable value and indexed for this camera in the
+    // frame it is rendered: a page opened for a camera that already transmits starts on
+    // "connected", and switching cameras never shows the previous camera's link in between.
+    val sessions = viewModel.sessions.collectAsState()
+    val session by remember(viewModel, deviceId) {
+        derivedStateOf(structuralEqualityPolicy()) { sessions.value[deviceId.uppercase()] }
+    }
     val status = deviceConnectionStatus(session)
     val connection by viewModel.connection.collectAsState()
     val photoTransfer by viewModel.photoTransfer.collectAsState()

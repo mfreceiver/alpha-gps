@@ -16,12 +16,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
@@ -96,9 +98,13 @@ fun AndroidDeviceDetailScreen(
     val listedName = remember(device.address, device.id) { initialName ?: device.name }
     val resolvedName = viewModel.uiState.collectAsState().value.deviceName.ifEmpty { listedName }
     // Remote shooting needs the camera's Bluetooth link first: without it the Wi-Fi report would
-    // be about the phone, not about why the camera cannot be reached.
-    val session by remember(device.address, viewModel) { viewModel.observeSession(device.address) }
-        .collectAsState(viewModel.sessions.value[device.address.uppercase()])
+    // be about the phone, not about why the camera cannot be reached. The session map is collected
+    // as one observable value and indexed for this camera in the frame it is rendered, so the
+    // chooser never reads another camera's link while a new session arrives.
+    val sessions = viewModel.sessions.collectAsState()
+    val session by remember(viewModel, device.address) {
+        derivedStateOf(structuralEqualityPolicy()) { sessions.value[device.address.uppercase()] }
+    }
     val bluetoothReady = deviceConnectionStatus(session) == DeviceConnectionStatus.Connected
     val openRemoteEntry: () -> Unit = {
         viewModel.abandonPhotoTransfer()
