@@ -38,13 +38,14 @@ DEVICE_TEST_TASKS = frozenset(
 )
 SUMMARY = "background location before the device tests"
 RUNTIME_PERMISSIONS = "runtime permissions:"
-REQUESTED_PERMISSIONS = "requested permissions:"
 # "Packages:" lists every package with two spaces of indent; a report written without that
 # section puts the header in column 0. Both are read, and only a header naming the app counts.
 PACKAGE_HEADER = re.compile(r"^ *Package \[([^\]]+)\] ")
 USER_HEADER = re.compile(r"^( +)User (\d+):(.*)$")
 INSTALLED_FLAG = re.compile(r"\binstalled=(true|false)\b")
 PERMISSION_STATE = re.compile(r"^\s*" + re.escape(PERMISSION) + r": granted=(true|false)\b")
+PACKAGE_LIST_ENTRY = re.compile(r"^package:\S+$")
+MANAGED_DEVICE_SUFFIX = "_GradleManagedDevice"
 
 
 class Failure(Exception):
@@ -99,7 +100,7 @@ def checked_serial(value, source):
     return value
 
 
-def serials_from_task_arguments(arguments):
+def serials_from_task_arguments(arguments, reject_task_serial=False):
     """The ``--serial`` values given right after a device test task on the Gradle command line.
 
     Gradle hands the task names and the task options over in command-line order; an option
@@ -119,6 +120,12 @@ def serials_from_task_arguments(arguments):
                 value = arguments[index + 1]
                 index += 1  # the value is not a task name
             if after_device_test:
+                if reject_task_serial:
+                    raise Failure(
+                        "Usage",
+                        "当前 AGP 版本不支持在设备测试任务后使用 --serial（会在筛选设备时失败）；"
+                        "请改用环境变量 ANDROID_SERIAL=<串号>",
+                    )
                 serials.append(checked_serial(value, "--serial"))
             else:
                 raise Failure(
@@ -128,6 +135,12 @@ def serials_from_task_arguments(arguments):
                 )
         elif argument.startswith("--serial="):
             if after_device_test:
+                if reject_task_serial:
+                    raise Failure(
+                        "Usage",
+                        "当前 AGP 版本不支持在设备测试任务后使用 --serial（会在筛选设备时失败）；"
+                        "请改用环境变量 ANDROID_SERIAL=<串号>",
+                    )
                 serials.append(checked_serial(argument[len("--serial="):], "--serial"))
             else:
                 raise Failure("Usage", "--serial=… 没有紧跟设备测试任务名，无法确定它是哪台设备的")
@@ -137,17 +150,19 @@ def serials_from_task_arguments(arguments):
 
 def serials_from_environment():
     raw = os.environ.get("ANDROID_SERIAL")
-    if raw is None or not raw.strip():
+    if raw is None or raw == "":
         return []
-    items = [item.strip() for item in raw.split(",")]
+    # AGP splits ANDROID_SERIAL on ',' without trimming each item, so whitespace inside any item
+    # fails to match a real device serial there; reject it here before touching any device.
+    items = raw.split(",")
     if "" in items:
         raise Failure("Usage", f"ANDROID_SERIAL 含空项：{raw!r}（多个串号用英文逗号分隔，不能有空项）")
     return [checked_serial(item, "ANDROID_SERIAL") for item in items]
 
 
-def target_serials(arguments):
+def target_serials(arguments, reject_task_serial=False):
     """The devices to work on, or a Usage failure. Nothing is run before this returns."""
-    from_command_line = serials_from_task_arguments(arguments)
+    from_command_line = serials_from_task_arguments(arguments, reject_task_serial=reject_task_serial)
     from_environment = serials_from_environment()
     if not from_command_line and not from_environment:
         raise Failure(
@@ -245,18 +260,46 @@ def read_user(adb, device):
     return int(value)
 
 
+def is_managed_device(adb, device):
+    """True when ``adb -s <serial> emu avd id`` reports a Gradle managed device.
+
+    Matches AGP's ``AdbHelper.isManagedDevice`` / ``ManagedDeviceUtilsKt.isGradleManagedDevice``:
+    ``UtpTestRunner.scheduleTests`` excludes devices whose AVD id ends with
+    ``_GradleManagedDevice``. On a physical phone ``emu`` exits non-zero, meaning it is not an
+    emulator (and therefore not a managed device).
+    """
+    completed = adb.run(["-s", device.serial, "emu", "avd", "id"], device)
+    if completed.returncode != 0:
+        return False
+    device_id = None
+    for line in completed.stdout.splitlines():
+        stripped = line.strip()
+        if stripped and stripped != "OK":
+            device_id = stripped
+    return device_id is not None and device_id.endswith(MANAGED_DEVICE_SUFFIX)
+
+
 def is_installed(adb, device, user, app_id):
     output = shell(
         adb, device, ["pm", "list", "packages", "--user", str(user), app_id], "pm list packages"
     )
-    if f"package:{app_id}" in output.splitlines():
+    filtered_lines = [line for line in output.splitlines() if line.strip()]
+    for line in filtered_lines:
+        if not PACKAGE_LIST_ENTRY.fullmatch(line):
+            raise query_failed(f"pm list packages 过滤查询输出异常：{excerpt(output)}")
+    if f"package:{app_id}" in filtered_lines:
         return True
-    # Not in the filtered list: the unfiltered list must show that pm answers at all.
+    # Not in the filtered list: the unfiltered list must be valid and must not contradict it.
     every = shell(
         adb, device, ["pm", "list", "packages", "--user", str(user)], "pm list packages（全部）"
     )
-    if not any(line.startswith("package:") for line in every.splitlines()):
-        raise query_failed("pm list packages 没有列出任何包，无法确认应用没有安装")
+    every_lines = [line for line in every.splitlines() if line.strip()]
+    if not every_lines or any(not PACKAGE_LIST_ENTRY.fullmatch(line) for line in every_lines):
+        raise query_failed("pm list packages 没有列出有效包记录，无法确认应用没有安装")
+    if f"package:{app_id}" in every_lines:
+        raise query_failed(
+            f"pm list packages 过滤查询未列出 {app_id}，但完整列表包含该包，两个查询结果矛盾"
+        )
     return False
 
 
@@ -308,8 +351,6 @@ def parse_permission(text, app_id, user, first_read):
             block_end = offset
             break
     block = body[user_header + 1:block_end]
-    # A block that runs up to the last line of the output may have been cut off.
-    ended_by_a_following_line = header + 1 + block_end < len(lines)
 
     installed = INSTALLED_FLAG.search(user_line.group(3))
     if installed is None:
@@ -328,27 +369,8 @@ def parse_permission(text, app_id, user, first_read):
     if state == "false":
         return "denied", None
 
-    if first_read:
-        # An app that was installed but never asked for the permission may list no state for it
-        # under the user. That is taken as not granted only when the report is otherwise complete.
-        # This shape has only been seen in the fake adb; a real-device sample is still needed.
-        requested = any(
-            entry.strip() == PERMISSION
-            for entries in subsections(body, REQUESTED_PERMISSIONS)
-            for entry in entries
-        )
-        granted_anywhere = any(
-            found.group(1) == "true"
-            for found in (PERMISSION_STATE.match(line) for line in body)
-            if found
-        )
-        if requested and ended_by_a_following_line and not granted_anywhere:
-            return "denied", (
-                f"User {user}: 的 {RUNTIME_PERMISSIONS[:-1]} 里没有 {PERMISSION} 这一行，"
-                "按未授予处理；这一种输出只对假 adb 验证过，还没有真机样本"
-            )
     raise query_failed(
-        f"User {user}: 的 {RUNTIME_PERMISSIONS[:-1]} 里读不到 {PERMISSION}: granted=…"
+        f"User {user}: 的 {RUNTIME_PERMISSIONS[:-1]} 里读不到显式的 {PERMISSION}: granted=…"
         + ("" if first_read else "（收权后的复查必须读到显式的 granted=false）")
     )
 
@@ -373,6 +395,12 @@ def revoke(adb, device, user, app_id):
 
 def read_device(adb, device, options, report):
     """Reads one device and returns (user, "skipped" | "not installed" | "denied" | "granted")."""
+    if is_managed_device(adb, device):
+        report.outcomes[device.number] = "skipped: Gradle managed device"
+        report.note(
+            f"device {device.number}: Gradle 托管设备（connected runner 会排除），保持原授权不变"
+        )
+        return None, "skipped"
     sdk = read_sdk(adb, device)
     if sdk < options.min_sdk:
         # AGP runs no tests on a device below minSdk, so there is nothing to take away.
@@ -413,7 +441,9 @@ class Report:
 def run(options, report):
     report.targets = [
         Device(number, serial)
-        for number, serial in enumerate(target_serials(options.gradle_arg), 1)
+        for number, serial in enumerate(
+            target_serials(options.gradle_arg, reject_task_serial=options.reject_task_serial), 1
+        )
     ]
     adb = Adb(options.adb, options.timeout_seconds)
 
@@ -492,6 +522,11 @@ def parse_arguments(argv):
         type=positive_float,
         default=60.0,
         help="limit for each adb call (default 60)",
+    )
+    parser.add_argument(
+        "--reject-task-serial",
+        action="store_true",
+        help="fail before touching devices when --serial follows a device test task",
     )
     return parser.parse_args(argv)
 

@@ -8,11 +8,11 @@
 #   场景 1  设备状态逐台用 adb -s <串号> get-state 读取，从不枚举设备（emu-1 在线、emu-2 离线）→ 只动 emu-1
 #   场景 2  ANDROID_SERIAL=emu-1,emu-2 → 分别收到 -s emu-1 与 -s emu-2
 #   场景 3  重复 --serial 通过；ANDROID_SERIAL=emu-1 + --serial emu-2 冲突 → 非零、零次 pm revoke
-#   场景 4  没参与运行的设备不受影响；不指定设备 → 非零；API 29 → 跳过；目标离线 / 不在线
+#   场景 4  没参与运行的设备不受影响；不指定设备 → 非零；API 29 与托管设备 → 跳过；目标离线 / 不在线
 #   场景 5  五种结果：Denied / Revoked / NotInstalled / QueryFailed / RevokeFailed
 #   场景 6  真超时：假 adb 挂起（stdout 保持打开）+ --timeout-seconds 1 → 非零、4 秒内返回
 #   场景 7  多用户：am get-current-user = 10 时只对 User 10 读、写、验
-#   场景 8  --serial 的归属（只认紧跟设备测试任务名）与 ANDROID_SERIAL 的格式
+#   场景 8  --serial 的归属、--reject-task-serial（Gradle 入口拦截）与 ANDROID_SERIAL 的格式
 #   场景 9  dumpsys 输出里包不存在 / 没有 User 块 / 输出截断 / 缺行 → QueryFailed
 set -uo pipefail
 
@@ -94,6 +94,8 @@ if CMD == ["get-state"]:
 if DEVICES.get(SERIAL) != "device":
     sys.stderr.write("fake adb: not an online device: %r (known: %s)\n" % (ARGS, sorted(DEVICES)))
     sys.exit(1)
+if CMD == ["emu", "avd", "id"]:
+    answer(SERIAL + ".emuid", read(SERIAL + ".emuid", f"{SERIAL}\nOK\n"))
 if not CMD or CMD[0] != "shell":
     sys.stderr.write("fake adb: unexpected command %r\n" % (ARGS,))
     sys.exit(2)
@@ -105,9 +107,12 @@ if CMD == ["am", "get-current-user"]:
     answer(SERIAL + ".user", read(SERIAL + ".user", "0\n"))
 if CMD[:4] == ["pm", "list", "packages", "--user"] and len(CMD) in (5, 6):
     packages = read(SERIAL + ".packages", "package:android\n")
+    key = SERIAL + ".list"
     if len(CMD) == 6:  # pm list packages <过滤串> 只留含该串的行
         packages = "".join(line + "\n" for line in packages.splitlines() if CMD[5] in line)
-    answer(SERIAL + ".list", packages)
+        if os.path.exists(os.path.join(STATE, SERIAL + ".list.filtered.out")):
+            key = SERIAL + ".list.filtered"
+    answer(key, packages)
 if CMD[:2] == ["dumpsys", "package"] and len(CMD) == 3:
     text = read(SERIAL + ".dumpsys", "")
     if os.path.exists(os.path.join(STATE, SERIAL + ".revoked")):
@@ -198,7 +203,7 @@ run() { # run [VAR=value ...] -- [脚本参数 ...]：跑一次被测脚本；RC
   local assignments=() started=$SECONDS
   while [ $# -gt 0 ] && [ "$1" != "--" ]; do assignments+=("$1"); shift; done
   shift
-  env "${assignments[@]}" python3 "$SCRIPT" --adb "$FAKE_ADB" --application-id "$APP_ID" --min-sdk 31 "$@" > "$OUT" 2> "$ERR"
+  env "${assignments[@]}" timeout 10 python3 "$SCRIPT" --adb "$FAKE_ADB" --application-id "$APP_ID" --min-sdk 31 "$@" > "$OUT" 2> "$ERR"
   RC=$?
   ELAPSED=$((SECONDS - started))
 }
@@ -254,7 +259,7 @@ passed_with() { [ $RC -eq 0 ] && [[ "$(last_line)" == *"PASS ($1)" ]]; }  # 成�
 fails_with() { [ $RC -ne 0 ] && [[ "$(last_line)" == *"FAIL ($1"* ]]; }  # 失败，末行带这一类原因
 refused() { [ $RC -ne 0 ] && no_pass && no_calls; }                       # 写之前拒绝：没有发起任何 adb 调用
 refused_before_write() { [ $RC -ne 0 ] && no_pass && no_revoke; }          # 失败，且没有写过任何设备
-timed_out() { [ $RC -ne 0 ] && mentions "超时" && [ $ELAPSED -lt 4 ]; }
+timed_out() { [ $RC -ne 0 ] && [ $RC -ne 124 ] && mentions "超时" && [ $ELAPSED -lt 4 ]; }
 
 # --- 场景 -------------------------------------------------------------------------------------
 
@@ -282,9 +287,15 @@ check "没有 -s \"emu-1,emu-2\"" off_device "emu-1,emu-2"
 check "每一条 adb 调用都以 -s <串号> 开头" explicit_only
 new_state
 online emu-1; online emu-2
-granted emu-1 true true; granted emu-2 false false
+granted emu-1 true true; granted emu-2 true true
 run ANDROID_SERIAL="emu-1, emu-2" --
-check "逗号后的空白被去掉：同样两台都有结果" passed_with "device 1: revoked, device 2: denied"
+check "含空白的逗号项（emu-1, emu-2，AGP 不修剪直接失配）：FAIL (Usage" fails_with "Usage"
+check "…：没有任何 adb 调用，两台初始已授予都不动" no_calls
+check "…：emu-1 没有被写" untouched emu-1
+check "…：emu-2 没有被写" untouched emu-2
+run ANDROID_SERIAL=" emu-1" --
+check "前导空白的串号（ emu-1）：拒绝且没有任何 adb 调用" refused
+check "…：emu-1 没有被写" untouched emu-1
 new_state
 online emu-1; online emu-2
 granted emu-1 true true; granted emu-2 true true
@@ -354,6 +365,22 @@ check "记一行「API 低于 minSdk，保持原授权不变」" mentions "API 2
 check "跳过的那台没有 pm 调用" [ "$(calls -s emu-old shell pm)" -eq 0 ]
 check "跳过的那台没有被写" untouched emu-old
 check "pm revoke 只发生在 emu-1 上" [ "$(calls -s emu-1 shell pm revoke)" -eq 1 ]
+new_state
+online emu-managed; online emu-1
+granted emu-managed true true; granted emu-1 true true
+printf 'Pixel_35_GradleManagedDevice\nOK\n' > "$STATE/emu-managed.emuid"
+run ANDROID_SERIAL=emu-managed,emu-1 --
+check "Gradle 托管设备跳过，真实模拟器正常收权：PASS" passed_with "device 1: skipped: Gradle managed device, device 2: revoked"
+check "托管设备没有任何 shell 调用" [ "$(calls -s emu-managed shell)" -eq 0 ]
+check "托管设备没有被写" untouched emu-managed
+check "只对真实模拟器执行一次 pm revoke" [ "$(calls shell pm revoke)" -eq 1 ]
+new_state
+online phone-1
+granted phone-1 true true
+printf '1' > "$STATE/phone-1.emuid.exit"
+run ANDROID_SERIAL=phone-1 --
+check "真机 emu avd id 退出 1（非模拟器）仍正常收权：PASS" passed_with "device 1: revoked"
+check "真机恰好一次 pm revoke" [ "$(calls -s phone-1 shell pm revoke)" -eq 1 ]
 new_state
 online emu-1
 printf 'emu-2\toffline\n' >> "$STATE/devices.out"
@@ -434,6 +461,23 @@ run ANDROID_SERIAL=emu-1 --
 check "QueryFailed（pm list packages 的完整列表里没有任何 package: 行）：FAIL (QueryFailed" fails_with "QueryFailed"
 check "…：零次写" refused_before_write
 fresh_granted
+: > "$STATE/emu-1.list.filtered.out"
+run ANDROID_SERIAL=emu-1 --
+check "QueryFailed（过滤列表为空，但完整列表明确含目标包）：FAIL (QueryFailed" fails_with "QueryFailed"
+check "…：不输出成功字样" no_pass
+check "…：零次写（不误判为未安装）" refused_before_write
+check "…：错误信息点明两个查询矛盾" mentions "矛盾"
+fresh_granted
+printf 'package:\n' > "$STATE/emu-1.packages"
+run ANDROID_SERIAL=emu-1 --
+check "QueryFailed（完整列表只有空包名 package:）：FAIL (QueryFailed" fails_with "QueryFailed"
+check "…：零次写" refused_before_write
+fresh_granted
+printf 'Error: unexpected stdout\n' > "$STATE/emu-1.list.out"
+run ANDROID_SERIAL=emu-1 --
+check "QueryFailed（过滤列表输出非 package: 行但退出 0）：FAIL (QueryFailed" fails_with "QueryFailed"
+check "…：零次写" refused_before_write
+fresh_granted
 printf '1' > "$STATE/emu-1.revoke.exit"; printf 'Operation not allowed: java.lang.SecurityException\n' > "$STATE/emu-1.revoke.err"
 run ANDROID_SERIAL=emu-1 --
 check "RevokeFailed（pm revoke 退出码 1）：FAIL (RevokeFailed" fails_with "RevokeFailed"
@@ -466,6 +510,11 @@ printf '10' > "$STATE/emu-1.dumpsys.hang"
 run ANDROID_SERIAL=emu-1 -- --timeout-seconds 1
 check "dumpsys 挂起：非零、输出含超时原因、4 秒内返回" timed_out
 check "…：零次 pm revoke（挂起发生在只读阶段，写还没有开始）" no_revoke
+fresh_granted
+printf '10' > "$STATE/emu-1.emuid.hang"
+run ANDROID_SERIAL=emu-1 -- --timeout-seconds 1
+check "emu avd id 挂起：非零、输出含超时原因、4 秒内返回" timed_out
+check "…：零次 pm revoke" no_revoke
 fresh_granted
 printf '10' > "$STATE/emu-1.revoke.hang"
 run ANDROID_SERIAL=emu-1 -- --timeout-seconds 1
@@ -545,6 +594,16 @@ run -- --gradle-arg=:app:connectedDebugAndroidTest --gradle-arg=--serial --gradl
 check "--serial 的值位置是另一个选项：FAIL (Usage" fails_with "Usage"
 run -- --gradle-arg=--serial --gradle-arg=emu-1 --gradle-arg=:app:connectedDebugAndroidTest
 check "--serial 在任何任务名之前：FAIL (Usage" fails_with "Usage"
+fresh_granted
+run -- --reject-task-serial --gradle-arg=:app:connectedDebugAndroidTest --gradle-arg=--serial --gradle-arg=emu-1
+check "Gradle 入口拦截任务级 --serial <串号>：FAIL (Usage" fails_with "Usage"
+check "…：没有任何 adb 调用" no_calls
+check "…：没有被写" untouched emu-1
+fresh_granted
+run ANDROID_SERIAL=emu-1 -- --reject-task-serial --gradle-arg=:app:connectedDebugAndroidTest --gradle-arg=--serial=emu-1
+check "Gradle 入口同时设了 ANDROID_SERIAL 也拦截任务级 --serial=：FAIL (Usage" fails_with "Usage"
+check "…：没有任何 adb 调用" no_calls
+check "…：没有被写" untouched emu-1
 
 echo "== 场景 9: dumpsys 输出里包不存在 / 没有 User 块 / 输出截断 / 缺行 =="
 fresh_granted
@@ -600,8 +659,8 @@ check "…：失败点在复查（pm revoke 已经发生过一次）" [ "$(calls
 fresh_granted
 sed -i '/ACCESS_BACKGROUND_LOCATION: granted=/d' "$STATE/emu-1.dumpsys"    # 顶层与用户块都没有这一行
 run ANDROID_SERIAL=emu-1 --
-check "从未请求过权限的形状（两层都没有该权限行、该权限没有任何 granted=true）：按未授予处理" passed_with "device 1: denied"
-check "…：注明只对假 adb 验证过" mentions "只对假 adb 验证过"
+check "已授予样本删掉权限状态行（两层都没有 granted=）：FAIL (QueryFailed" fails_with "QueryFailed"
+check "…：不输出成功字样" no_pass
 check "…：零次 pm revoke" no_revoke
 fresh_granted
 sed -i '/ACCESS_BACKGROUND_LOCATION/d' "$STATE/emu-1.dumpsys"                   # requested permissions 里也没有它

@@ -178,6 +178,7 @@ abstract class RevokeBackgroundLocationBeforeDeviceTests : DefaultTask() {
                 applicationId.get(),
                 "--min-sdk",
                 minSdk.get().toString(),
+                "--reject-task-serial",
             ) + commandLineArguments.get().map { "--gradle-arg=$it" }
         val process =
             try {
