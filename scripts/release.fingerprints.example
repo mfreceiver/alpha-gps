@@ -1,8 +1,31 @@
-# 复制为 scripts/release.fingerprints（已被 .gitignore 忽略），再用本机实际值替换以下假值。
-# ALPHAGPS_FINGERPRINTS_FILE 优先，可指定其它文件。相对路径从仓库根目录解析。
-# UTF-8，每行一个 FINGERPRINT=值。可留空行，可用 # 开头写整行注释。
-# 值按字面子串匹配（ASCII 不区分大小写），可含内部空格，不加引号，不做 shell 展开。
-# 建议分别填写裸主机名、主机与端口组合、产品名、私有邮箱及本机路径。
+# 本机指纹名单示例。复制为 scripts/release.fingerprints（.gitignore 已忽略该路径），再把下面的假值换成本机实际值。
+#
+# 创建（umask 077 让文件只对本人可读；已经存在时不要覆盖）：
+#   test -e scripts/release.fingerprints || (umask 077 && cp scripts/release.fingerprints.example scripts/release.fingerprints)
+# 确认 Git 不会收进提交（必须输出 .gitignore 的匹配行；没有输出就停下，不要继续发版）：
+#   git check-ignore -v scripts/release.fingerprints
+# 只读自检（不联网、不写任何文件；在仓库根目录运行）：
+#   python3 scripts/release_fingerprint_scan.py "$(git rev-parse HEAD)"
+#   第一行必须是「>>> GitHub 指纹扫描：通用模式 + 本机配置指纹」。
+#   显示「仅通用模式（未配置本机指纹文件）」说明名单没有被读取：这时即使通过，也不代表私有标识不存在。
+#   出现「FAIL … 命中 (对象类别 对象 ID)」行表示待推历史里有命中，输出只报类别与对象 ID，不回显名单的值。
+#
+# ALPHAGPS_FINGERPRINTS_FILE 优先于默认路径，可指向其它文件；设置了就必须非空，文件必须存在。
+# 两种写法都按当前工作目录解析相对路径：发版脚本先切到仓库根目录再调用扫描，手动自检也请在仓库根目录执行。
+#
+# 格式：UTF-8、LF 换行（不能有 CR、NUL）。每行一个 FINGERPRINT=值；空行可用；# 开头的整行是注释。
+# 值按字面子串匹配（ASCII 不区分大小写），可含内部空格；不加引号，不做 shell 或环境变量展开。
+# 值不能为空、首尾不能有空白、只能含可打印字符，且不能含单引号、双引号、反引号、$ 与反斜杠。
+# 忽略大小写后重复的值、没有任何有效值的文件、目录、指向不存在文件的软链接都会被拒绝，GitHub 发布步骤随即中止。
+#
+# 建议分别填写：主发布仓库的裸主机名、主机与端口组合、产品名、私有邮箱、本机绝对路径的独有前缀。
+# 填写注意：
+#   - 值要足够长、足够独特。太短的词（例如只有三个字母的产品名）会命中无关内容，发版反而永远不通过。
+#   - 通用规则已经拦住任意 /home/<用户名>/ 形式的路径、任意「邮箱@域名」与「主机 端口」组合（示例域名除外）；
+#     名单用来补充通用规则认不出的内容（裸主机名、产品名、私有路径前缀），不必重复它们。
+#   - 换主机、换端口或换账号后同步更新，再跑一次自检。
+#   - 名单只留在本机：不要提交，不要贴进 Issue、日志或聊天记录。
+#   - 下面四行是占位假值（.invalid 保留域名与通用产品名），可以直接加载，但拦不住任何真实内容。
 FINGERPRINT=forge-placeholder.invalid
 FINGERPRINT=forge-placeholder.invalid:12345
 FINGERPRINT=Placeholder Product

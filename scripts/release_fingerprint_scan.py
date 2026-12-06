@@ -20,6 +20,35 @@ GENERIC = {
         rb"|(?:[0-9]{1,3}\.){3}[0-9]{1,3}|localhost|\[[a-f0-9:.]+:[a-f0-9:.]+\]"
         rb"|(?<=://)[a-z0-9-]+):[0-9]{1,5}(?![a-z0-9_-]|\.[a-z0-9_-])", re.I
     ),
+    # 高确定性的私钥头，以及供应方前缀、字符集、长度都固定的 token。各规则先在全部可达
+    # 历史上本地试扫过零误命中。不做「任意 password=」或高熵即拒绝的规则：构建配置引用
+    # 密码环境变量本来就合法，随机二进制也会命中；已知的敏感精确文本由本机名单负责。
+    # token 规则以字面前缀起始、起始边界在 generic_matches 里判断，扫描全部历史才够快。
+    # 新增规则必须同时加专用负例，并重新对全部可达历史试扫。
+    "private-key": re.compile(rb"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----"),
+    "github-token": re.compile(rb"gh[pousr]_[A-Za-z0-9]{36}"),
+    "github-fine-grained-token": re.compile(
+        rb"github_pat_[A-Za-z0-9]{22}_[A-Za-z0-9]{59}"
+    ),
+    "gitlab-token": re.compile(rb"glpat-[A-Za-z0-9_-]{20}"),
+    "aws-access-key-id": re.compile(rb"A[KS]IA[0-9A-Z]{16}(?![A-Z0-9])"),
+    "google-api-key": re.compile(rb"AIza[0-9A-Za-z_-]{35}"),
+    "stripe-live-key": re.compile(rb"s[rk]_live_[0-9A-Za-z]{24}"),
+    "npm-token": re.compile(rb"npm_[A-Za-z0-9]{36}"),
+    "sendgrid-key": re.compile(rb"SG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}"),
+    "openai-key": re.compile(rb"sk-[A-Za-z0-9]{20}T3BlbkFJ[A-Za-z0-9]{20}"),
+}
+# token 规则的起始边界：匹配的前一个字节不得是这些字符，否则只是更长标识符的一部分。
+TOKEN_PRECEDING = {
+    "github-token": b"abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ_",
+    "github-fine-grained-token": b"abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ_",
+    "gitlab-token": b"abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ_",
+    "aws-access-key-id": b"ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789",
+    "google-api-key": b"abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ_-",
+    "stripe-live-key": b"abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+    "npm-token": b"abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ_",
+    "sendgrid-key": b"abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+    "openai-key": b"abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ_-",
 }
 GIT_ENV = {
     **os.environ,
@@ -174,6 +203,8 @@ def tree_entries(data, hash_width):
 def generic_matches(data):
     for category, pattern in GENERIC.items():
         for match in pattern.finditer(data):
+            if category in TOKEN_PRECEDING and match.start() and data[match.start() - 1:match.start()] in TOKEN_PRECEDING[category]:
+                continue
             value = match[0].lower()
             if category == "email":
                 local, domain = value.rsplit(b"@", 1)
@@ -198,6 +229,77 @@ def source_location_reference(value, is_url):
         not is_url
         and value.rsplit(b":", 1)[0].endswith((b".kt", b".md", b".xml", b".properties"))
     )
+
+
+# Markdown 独立源码引用允许的文件后缀：上面的历史后缀，加本次需要的有限集合。
+# 不向 source_location_reference 的裸后缀表追加；新后缀只走下面的严格语法加树内解析。
+MARKDOWN_SOURCE_SUFFIXES = (
+    b".kt", b".md", b".xml", b".properties",
+    b".kts", b".toml", b".txt", b".py", b".sh", b".cpp", b".cmake",
+)
+MARKDOWN_REFERENCE_SEGMENT = re.compile(rb"[a-z0-9._+-]+", re.I)
+MARKDOWN_BACKTICK_RUN = re.compile(rb"`+")
+
+
+def markdown_reference(data, start, end):
+    """Markdown blob 里反引号独占的源码引用：路径、冒号、行号整体包在一对反引号里。
+
+    只按原始字节与这次出现的偏移判断语法，返回被引用文件相对仓库根的字节路径；
+    不满足时返回 None。语法要求：引用独占一对未被转义的反引号，行号是 1 起的
+    正整数且紧跟闭合反引号；路径以 `./` 或仓库目录加斜线起始（根文件必须写显式
+    点斜线），每一段只含字母、数字、点、下划线、加号、连字符，因而不含 scheme、
+    双斜线、查询串、用户信息、父目录或绝对路径，后缀在候选集合内。
+    反引号串按长度配对：同一行里与闭合串等长的串在它之前出现奇数次，这次出现
+    才落在代码跨度内；前面那个串只是别的跨度的闭合串时不算。本文件自己的
+    说明文字不写带新后缀的「路径冒号行号」字面量：它不是 Markdown，写了就会被
+    自己的规则拦下。
+    被引用的文件是否真的受跟踪，由 tracked_file 按该 blob 所在的树另行判断；
+    出现在反引号之外、提交或 tag 信息里的同样字符不在这里放行。
+    """
+    closing = MARKDOWN_BACKTICK_RUN.match(data, end)
+    if not closing:
+        return None
+    line_start = data.rfind(b"\n", 0, start) + 1
+    openers = [
+        run for run in MARKDOWN_BACKTICK_RUN.finditer(data, line_start, start)
+        if len(run.group()) == len(closing.group())
+    ]
+    if len(openers) % 2 == 0:
+        return None
+    opening = line_start + openers[-1].start()
+    if data[opening - 1:opening] == b"\\":
+        return None
+    path, sep, line = data[opening + len(closing.group()):end].rpartition(b":")
+    if not sep or not re.fullmatch(rb"[1-9][0-9]{0,4}", line):
+        return None
+    explicit = path.startswith(b"./")
+    if explicit:
+        path = path[2:]
+    parts = path.split(b"/")
+    if (
+        any(part in (b"", b".", b"..") or not MARKDOWN_REFERENCE_SEGMENT.fullmatch(part) for part in parts)
+        or len(parts) < (1 if explicit else 2)
+        or not path.lower().endswith(MARKDOWN_SOURCE_SUFFIXES)
+    ):
+        return None
+    return path
+
+
+def tracked_file(trees, root, path, cache):
+    """path 是否是 root 这棵树里受跟踪的普通文件。只读已扫描到的树对象，不看工作区。"""
+    key = (root, path)
+    if key not in cache:
+        entries = trees.get(root, ())
+        for part in path.split(b"/")[:-1]:
+            child = next(
+                (child for mode, name, child in entries if mode == b"40000" and name == part), None
+            )
+            entries = trees.get(child, ()) if child else ()
+        leaf = path.rsplit(b"/", 1)[-1]
+        cache[key] = any(
+            mode in (b"100644", b"100755") and name == leaf for mode, name, _ in entries
+        )
+    return cache[key]
 
 
 PRIVATE_NETWORK_HOST = re.compile(
@@ -294,7 +396,14 @@ def check_objects(object_ids, roots, fingerprints):
                     if category == "host:port" and source_location_reference(value, is_url):
                         continue
                     if kind == b"blob":
-                        blob_candidates.setdefault(oid, set()).add((category, value, is_url))
+                        # 每次出现单独携带上下文：同一值的 Markdown 引用不能抵消
+                        # 另一处 URL 或普通文本，按偏移绑定后随候选进入全路径检查。
+                        reference = None
+                        if category == "host:port":
+                            reference = markdown_reference(data, offset, offset + len(value))
+                        blob_candidates.setdefault(oid, set()).add(
+                            (category, value, is_url, reference)
+                        )
                     else:
                         findings.add((oid, kind, category))
         except BaseException:
@@ -306,33 +415,84 @@ def check_objects(object_ids, roots, fingerprints):
             raise ScanError("Git 对象读取失败")
 
     # rev-list 只为共享 blob 报告一个路径。按 tree 与目录组合走一遍，
-    # 只有所有出现路径均满足例外条件时才放行该 blob。
+    # 只有所有出现路径均满足例外条件时才放行该 blob。路径上的检查只看
+    # （tree, 目录前缀），走一次即可；Markdown 源码引用要在 blob 出现过的每棵
+    # 根树下解析，所以含这类引用的目录再按根树各走一次。
+    reference_blobs = {
+        oid for oid, candidates in blob_candidates.items()
+        if any(reference is not None for _, _, _, reference in candidates)
+    }
+    reference_trees = set()
+    if reference_blobs:
+        holds = {}
+
+        def holds_reference(oid):
+            # 正反结果都记下：每棵树只算一次，不随路径组合重复遍历。
+            if oid not in holds:
+                holds[oid] = False
+                holds[oid] = any(
+                    holds_reference(child) if mode == b"40000" else child in reference_blobs
+                    for mode, _, child in trees[oid]
+                )
+            return holds[oid]
+
+        for oid in root_trees:
+            holds_reference(oid)
+        reference_trees = {oid for oid, value in holds.items() if value}
+
     seen = set()
+    expanded = set()
     located = set()
-    stack = [(oid, b"") for oid in root_trees]
+    tracked = {}
+    resolved = set()
+    pending = set()
+    stack = [(oid, b"", oid) for oid in root_trees]
     while stack:
-        oid, prefix = stack.pop()
-        if (oid, prefix) in seen:
+        oid, prefix, root = stack.pop()
+        if (oid, prefix, root) in seen:
             continue
-        seen.add((oid, prefix))
+        seen.add((oid, prefix, root))
+        first = (oid, prefix) not in expanded
+        if not first and oid not in reference_trees:
+            continue
+        expanded.add((oid, prefix))
         for mode, name, child in trees[oid]:
             path = prefix + name
-            lowered = path.lower() if fingerprints else b""
-            if any(value in lowered for value in fingerprints):
-                findings.add((oid, b"tree", "配置指纹"))
-            for category, _, _ in generic_matches(path):
-                findings.add((oid, b"tree", category))
+            if first:
+                lowered = path.lower() if fingerprints else b""
+                if any(value in lowered for value in fingerprints):
+                    findings.add((oid, b"tree", "配置指纹"))
+                for category, _, _ in generic_matches(path):
+                    findings.add((oid, b"tree", category))
             if mode == b"40000":
-                stack.append((child, path + b"/"))
+                if first or child in reference_trees:
+                    stack.append((child, path + b"/", root))
             elif child in blob_candidates and mode != b"160000":
-                located.add(child)
-                for category, value, is_url in blob_candidates[child]:
-                    if not allowed_blob_match(path, category, value, is_url):
-                        findings.add((child, b"blob", category))
+                if first:
+                    located.add(child)
+                    for category, value, is_url, reference in blob_candidates[child]:
+                        if reference is None and not allowed_blob_match(path, category, value, is_url):
+                            findings.add((child, b"blob", category))
+                if child in reference_blobs:
+                    for category, value, is_url, reference in blob_candidates[child]:
+                        if reference is None or allowed_blob_match(path, category, value, is_url):
+                            continue
+                        if not path.endswith(b".md"):
+                            findings.add((child, b"blob", category))
+                        elif tracked_file(trees, root, reference, tracked):
+                            resolved.add((child, reference))
+                        else:
+                            pending.add((child, reference, category))
+    # 引用文字属于 blob 本身：它在其出现过的任一棵根树里指向受跟踪的普通文件，
+    # 就认定是源码引用。目标文件较晚才加入或后来被删的历史树，不把同一段文字
+    # 变成泄露；没有任何一棵树能解析时才按命中处理。
+    for child, reference, category in pending:
+        if (child, reference) not in resolved:
+            findings.add((child, b"blob", category))
     for oid in blob_candidates.keys() - located:
-        for category, _, _ in blob_candidates[oid]:
+        for category, _, _, _ in blob_candidates[oid]:
             findings.add((oid, b"blob", category))
-    if {oid for oid, _ in seen} != trees.keys():
+    if {oid for oid, _, _ in seen} != trees.keys():
         raise ScanError("可达 Git tree 路径枚举不完整")
     return findings
 
