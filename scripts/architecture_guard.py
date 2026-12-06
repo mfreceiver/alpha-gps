@@ -323,7 +323,9 @@ class Declarations:
         self.all_types = []  # 具名类型的完整路径 Outer.Nested；函数体、匿名块、枚举项里的局部类不算
         self.names = set()  # 文件里声明过的全部简单名（向后兼容保留）
         self.top_level_names = set()  # 文件顶层声明的非扩展简单名（不含局部与类成员）
+        self.top_level_types = set()  # 文件顶层声明的类型简单名（class / interface / object / typealias）
         self.class_members = {}  # 类体 { 的 token 下标 → 该类直接成员及主构造参数简单名集合
+        self.class_types = {}  # 类体 { 的 token 下标 → 该类直接嵌套类型简单名集合
 
 
 def skip_annotation(tokens, index):
@@ -430,7 +432,9 @@ def find_type_args_end(tokens, index):
             if depth == 0:
                 nxt = tokens[cursor + 1][0] if cursor + 1 < total else ""
                 nxt2 = tokens[cursor + 2][0] if cursor + 2 < total else ""
-                return cursor + 1 if (nxt in ("(", "{") or (nxt == ":" and nxt2 == ":")) else None
+                if nxt in ("(", "{") or (nxt == ":" and nxt2 == ":") or (is_identifier(nxt) and nxt2 == "@"):
+                    return cursor + 1
+                return None
         elif tok == "(":
             paren += 1
         elif tok == ")":
@@ -461,12 +465,21 @@ def skip_expression_term(tokens, index, allow_trailing_brace=False):
     token = tokens[index][0]
     if token == "@":
         return skip_expression_term(tokens, skip_annotation(tokens, index), allow_trailing_brace=allow_trailing_brace)
-    if is_identifier(token) and index + 1 < total and tokens[index + 1][0] == "@":  # 标签：label@{ … }、label@ impl
+    if token in ("this", "super"):
+        index += 3 if index + 2 < total and tokens[index + 1][0] == "@" and is_identifier(tokens[index + 2][0]) else 1
+    elif token in ("break", "continue"):
+        index += 1
+        if index + 1 < total and tokens[index][0] == "@" and is_identifier(tokens[index + 1][0]):
+            index += 2
+        return index
+    elif is_identifier(token) and token not in KOTLIN_HARD_KEYWORDS and index + 1 < total and tokens[index + 1][0] == "@":  # 标签：label@{ … }、label@ impl
         return skip_expression_term(tokens, index + 2, allow_trailing_brace=allow_trailing_brace)
-    if token == ":" and index + 2 < total and tokens[index + 1][0] == ":" and is_identifier(tokens[index + 2][0]):
+    elif token == ":" and index + 2 < total and tokens[index + 1][0] == ":" and is_identifier(tokens[index + 2][0]):
         index += 3
-    elif token in ("-", "!"):
+    elif token in ("+", "-", "!"):
         return skip_expression_term(tokens, index + 1, allow_trailing_brace=allow_trailing_brace)
+    elif token[0].isdigit():
+        index += 1
     elif token in ("(", "["):
         index = skip_balanced(tokens, index, token, ")" if token == "(" else "]")
     elif token == "<literal>":
@@ -498,7 +511,9 @@ def skip_expression_term(tokens, index, allow_trailing_brace=False):
         return index
     while index < total:
         token = tokens[index][0]
-        if token == "." and index + 1 < total and is_identifier(tokens[index + 1][0]):
+        if token == "." and index + 1 < total and (
+            is_identifier(tokens[index + 1][0]) or tokens[index + 1][0][0].isdigit()
+        ):
             index += 2
         elif token == ":" and index + 2 < total and tokens[index + 1][0] == ":" and is_identifier(tokens[index + 2][0]):
             index += 3
@@ -537,23 +552,47 @@ def skip_expression_body(tokens, index):
     return index
 
 
+def _consume_binary_operator(tokens, index):
+    """若 tokens[index] 是二目运算符（含 ==/!=/<=/>=/&&/||/!in/!is/../..< 等多 token 形式），返回 (类型运算符否, 后继下标)。"""
+    total = len(tokens)
+    tok = tokens[index][0]
+    nxt = tokens[index + 1][0] if index + 1 < total else ""
+    nxt2 = tokens[index + 2][0] if index + 2 < total else ""
+    if tok in ("as", "is"):
+        return True, index + (2 if tok == "as" and nxt == "?" else 1)
+    if tok == "in":
+        return False, index + 1
+    if tok == "!" and nxt in ("in", "is"):
+        return nxt == "is", index + 2
+    three = tok + nxt + nxt2
+    if three in ("===", "!==", "..<"):
+        return False, index + 3
+    two = tok + nxt
+    if two in ("==", "!=", "<=", ">=", "&&", "||", "?:", ".."):
+        return False, index + 2
+    if tok in EXPRESSION_OPERATORS:
+        return False, index + 1
+    return None
+
+
 def skip_delegation(tokens, index, allow_trailing_brace=False):
     """tokens[index] 是委托或初始化表达式的第一 token：读到表达式结束，返回之后的下标。
 
-    一个操作数连同后缀由 skip_expression_term 读；之后只要还是二目运算符（Elvis、as / is、算术与比较）或
+    一个操作数连同后缀由 skip_expression_term 读；之后只要还是二目运算符（Elvis、as / is、算术、逻辑与比较）或
     同逻辑行中缀调用（a choose b），就接着读下一个操作数。停在 , where、下一条声明与读不出操作数的地方。
     """
     total = len(tokens)
     index = skip_expression_term(tokens, index, allow_trailing_brace=allow_trailing_brace)
     while index < total:
         tok = tokens[index][0]
-        if tok in EXPRESSION_OPERATORS:
-            index += 1
-            if tok in ("as", "is"):
-                index = skip_type(tokens, index)
+        op = _consume_binary_operator(tokens, index)
+        if op is not None:
+            is_type_op, after_op = op
+            if is_type_op:
+                index = skip_type(tokens, after_op)
             else:
-                after = skip_expression_term(tokens, index, allow_trailing_brace=allow_trailing_brace)
-                if after == index:
+                after = skip_expression_term(tokens, after_op, allow_trailing_brace=allow_trailing_brace)
+                if after == after_op:
                     break
                 index = after
         elif (is_identifier(tok) and tok not in INFIX_NON_OPERATORS
@@ -611,7 +650,7 @@ def skip_statement(tokens, index):
     while index < total:
         if tokens[index][0] == "@":
             index = skip_annotation(tokens, index)
-        elif is_identifier(tokens[index][0]) and index + 1 < total and tokens[index + 1][0] == "@":
+        elif is_identifier(tokens[index][0]) and tokens[index][0] not in KOTLIN_HARD_KEYWORDS and index + 1 < total and tokens[index + 1][0] == "@":
             index += 2
         else:
             break
@@ -639,6 +678,11 @@ def skip_statement(tokens, index):
         index = skip_statement(tokens, index)
         if index < total and tokens[index][0] == "else":
             index = skip_statement(tokens, index + 1)
+        return index
+    if tok in ("break", "continue"):
+        index += 1
+        if index + 1 < total and tokens[index][0] == "@" and is_identifier(tokens[index + 1][0]):
+            index += 2
         return index
     if tok in ("return", "throw"):
         jump_line = tokens[index][2]
@@ -975,6 +1019,7 @@ def parse_declarations(tokens):
     """
     found = Declarations()
     stack = []  # 具名类型体压入 (简单名, 类体 { 下标)；函数体、lambda、init 块、枚举项、匿名对象压入 None
+    paren_depth = 0
     index, total = 0, len(tokens)
 
     def nested(declared):
@@ -985,15 +1030,28 @@ def parse_declarations(tokens):
         if not stack:
             if not extension:
                 found.top_level_names.add(declared)
+            if is_type:
+                found.top_level_types.add(declared)
             if not private_declaration:
                 found.top_level.append((declared, extension))
         elif stack[-1] is not None and not extension:
             found.class_members.setdefault(stack[-1][1], set()).add(declared)
+            if is_type:
+                found.class_types.setdefault(stack[-1][1], set()).add(declared)
         if is_type and all(owner is not None for owner in stack):
             found.all_types.append(nested(declared))
 
     while index < total:
         token = tokens[index][0]
+        if token == "(":
+            paren_depth += 1
+            index += 1
+            continue
+        if token == ")":
+            if paren_depth > 0:
+                paren_depth -= 1
+            index += 1
+            continue
         if token == "{":
             stack.append(None)
             index += 1
@@ -1017,8 +1075,12 @@ def parse_declarations(tokens):
             declared = name(tokens[index + 1][0])
             record(declared, False, private_declaration, is_type=True)
             cursor = index + 2
+            ctor_pos = skip_ctor_prefix(tokens, cursor)
+            ctor_props = set()
+            if ctor_pos < total and tokens[ctor_pos][0] == "(":
+                ctor_end = skip_balanced(tokens, ctor_pos, "(", ")")
+                ctor_props = declare_parameters(found, tokens, ctor_pos + 1, ctor_end - 1)
             index = skip_class_header(tokens, cursor)
-            ctor_props = declare_parameters(found, tokens, cursor, index)  # class Foo(val x: Int) 的 x
             if index < total and tokens[index][0] == "{":  # 只有紧跟类头的 { 才是类体
                 found.class_members.setdefault(index, set()).update(ctor_props)
                 stack.append((declared, index))
@@ -1035,10 +1097,8 @@ def parse_declarations(tokens):
                 declared, cursor = "Companion", index + 1
             record(declared, False, private_declaration, is_type=True)
             header_end = skip_class_header(tokens, cursor)
-            ctor_props = declare_parameters(found, tokens, cursor, header_end)
             index = header_end
             if index < total and tokens[index][0] == "{":
-                found.class_members.setdefault(index, set()).update(ctor_props)
                 stack.append((declared, index))
                 index += 1
         elif token == "typealias":
@@ -1063,6 +1123,9 @@ def parse_declarations(tokens):
                 declare_parameters(found, tokens, index + 1, end - 1)
                 index = end
         else:  # val / var
+            if paren_depth > 0:  # when (val x = ...) 等圆括号内局部绑定不计入顶层或类成员
+                index += 1
+                continue
             if index + 1 < total and tokens[index + 1][0] == "(":  # 先分辨 val (a, b) = pair 与 val ((A) -> B).ext
                 end = skip_balanced(tokens, index + 1, "(", ")")
                 if end >= total or tokens[end][0] not in (".", "->", "?"):
@@ -1376,7 +1439,12 @@ def bare_references(source, only, extensions):
     total = len(tokens)
     start = max(source.header_end, 2)
 
-    scope_stack = [{"kind": "file", "depth": 0, "names": set(source.declarations.top_level_names)}]
+    scope_stack = [{
+        "kind": "file",
+        "depth": 0,
+        "names": set(source.declarations.top_level_names),
+        "types": set(source.declarations.top_level_types),
+    }]
     pending_brace_names = {}
     pending_brace_kind = {}
     class_braces = set()
@@ -1386,10 +1454,12 @@ def bare_references(source, only, extensions):
     expr_fun_at = {}
     expr_for_at = {}
     deferred_local_at = {}
+    deferred_local_types_at = {}
     decl_name_indices = set()
     primary_ctor_tokens = set()
     delim_stack = []
     brace_depth = 0
+    type_zone_end = -1
     found = []
 
     for index in range(start, total):
@@ -1412,8 +1482,9 @@ def bare_references(source, only, extensions):
                     depth -= 1
                 cursor -= 1
 
-    def is_shadowed(simple):
-        return any(simple in entry["names"] for entry in scope_stack)
+    def is_shadowed(simple, type_only=False):
+        key = "types" if type_only else "names"
+        return any(simple in entry.get(key, ()) for entry in scope_stack)
 
     def looks_like_decl_start(idx):
         tok = tokens[idx][0]
@@ -1435,7 +1506,7 @@ def bare_references(source, only, extensions):
             if default_span is not None and prior:
                 d_start, d_end = default_span
                 if d_start < d_end:
-                    expr_param_start.setdefault(d_start, []).append((set(prior), d_end))
+                    expr_param_start.setdefault(d_start, []).append((set(prior), set(), d_end))
             prior.add(p_name)
             p_names.add(p_name)
         return p_names
@@ -1462,9 +1533,11 @@ def bare_references(source, only, extensions):
 
         if index in deferred_local_at and scope_stack:
             scope_stack[-1]["names"].update(deferred_local_at.pop(index))
+        if index in deferred_local_types_at and scope_stack:
+            scope_stack[-1].setdefault("types", set()).update(deferred_local_types_at.pop(index))
         if index in expr_param_start:
-            for p_set, p_end in expr_param_start.pop(index):
-                scope_stack.append({"kind": "expr_param", "depth": brace_depth, "names": p_set, "end": p_end})
+            for p_set, p_types, p_end in expr_param_start.pop(index):
+                scope_stack.append({"kind": "expr_param", "depth": brace_depth, "names": p_set, "types": p_types, "end": p_end})
         if index in expr_fun_at:
             f_names, f_end = expr_fun_at.pop(index)
             scope_stack.append({"kind": "expr_fun", "depth": brace_depth, "names": f_names, "end": f_end})
@@ -1494,11 +1567,11 @@ def bare_references(source, only, extensions):
                     while pos < header_end:
                         if tokens[pos][0] == "(":
                             end_arg = skip_balanced(tokens, pos, "(", ")")
-                            expr_param_start.setdefault(pos + 1, []).append((set(ctor_names), end_arg - 1))
+                            expr_param_start.setdefault(pos + 1, []).append((set(ctor_names), set(), end_arg - 1))
                             pos = end_arg
                         elif tokens[pos][0] == "by":
                             end_del = skip_delegation(tokens, pos + 1)
-                            expr_param_start.setdefault(pos + 1, []).append((set(ctor_names), end_del))
+                            expr_param_start.setdefault(pos + 1, []).append((set(ctor_names), set(), end_del))
                             pos = end_del
                         elif tokens[pos][0] == "<":
                             pos = skip_balanced(tokens, pos, "<", ">")
@@ -1513,10 +1586,16 @@ def bare_references(source, only, extensions):
                 if named:
                     decl_name_indices.add(index + 1)
                     if in_code_block():
-                        deferred_local_at.setdefault(min(header_end, total - 1), set()).add(name(tokens[index + 1][0]))
+                        local_t = name(tokens[index + 1][0])
+                        if ctor_pos < header_end:
+                            expr_param_start.setdefault(ctor_pos, []).append(({local_t}, {local_t}, header_end))
+                        deferred_local_at.setdefault(min(header_end, total - 1), set()).add(local_t)
+                        deferred_local_types_at.setdefault(min(header_end, total - 1), set()).add(local_t)
         elif tok in ("interface", "typealias") and in_code_block() and index + 1 < total and is_identifier(tokens[index + 1][0]):
             decl_name_indices.add(index + 1)
-            scope_stack[-1]["names"].add(name(tokens[index + 1][0]))
+            local_t = name(tokens[index + 1][0])
+            scope_stack[-1]["names"].add(local_t)
+            scope_stack[-1].setdefault("types", set()).add(local_t)
         elif tok == "init" and brace_depth > 0 and (not delim_stack or delim_stack[-1] == "{") and scope_stack[-1]["kind"] == "class":
             ctor_names = scope_stack[-1].get("ctor_names")
             if ctor_names and index + 1 < total and tokens[index + 1][0] == "{":
@@ -1533,7 +1612,7 @@ def bare_references(source, only, extensions):
                         after_sig = skip_type(tokens, after_name + 1) if after_name < total and tokens[after_name][0] == ":" else after_name
                         if after_sig < total and tokens[after_sig][0] in ("=", "by"):
                             init_end = skip_delegation(tokens, after_sig + 1, allow_trailing_brace=True)
-                            expr_param_start.setdefault(after_sig + 1, []).append((set(ctor_names), init_end))
+                            expr_param_start.setdefault(after_sig + 1, []).append((set(ctor_names), set(), init_end))
         elif tok == "constructor" and index not in primary_ctor_tokens and brace_depth > 0 and (not delim_stack or delim_stack[-1] == "{") and scope_stack[-1]["kind"] == "class":
             if index + 1 < total and tokens[index + 1][0] == "(":
                 close_p = skip_balanced(tokens, index + 1, "(", ")")
@@ -1543,7 +1622,7 @@ def bare_references(source, only, extensions):
                     call_p = cur + 2
                     if call_p < total and tokens[call_p][0] == "(" and c_names:
                         end_call = skip_balanced(tokens, call_p, "(", ")")
-                        expr_param_start.setdefault(call_p + 1, []).append((set(c_names), end_call - 1))
+                        expr_param_start.setdefault(call_p + 1, []).append((set(c_names), set(), end_call - 1))
                         cur = end_call
                 if cur < total and tokens[cur][0] == "{":
                     pending_brace_names.setdefault(cur, set()).update(c_names)
@@ -1643,7 +1722,12 @@ def bare_references(source, only, extensions):
             block_names = set(pending_brace_names.pop(index, ()))
             block_names.update(source.declarations.class_members.get(index, ()))
             kind = "class" if index in class_braces else pending_brace_kind.pop(index, "block")
-            entry = {"kind": kind, "depth": brace_depth, "names": block_names}
+            entry = {
+                "kind": kind,
+                "depth": brace_depth,
+                "names": block_names,
+                "types": set(source.declarations.class_types.get(index, ())),
+            }
             if index in ctor_params_by_brace:
                 entry["ctor_names"] = ctor_params_by_brace.pop(index)
             scope_stack.append(entry)
@@ -1661,13 +1745,32 @@ def bare_references(source, only, extensions):
                 delim_stack.pop()
             continue
 
+        if tok == ":" and (index == 0 or tokens[index - 1][0] not in (":", "?")):
+            type_zone_end = max(type_zone_end, skip_type(tokens, index + 1))
+        elif tok == "is" or (tok == "as" and not (index + 1 < total and tokens[index + 1][0] == "?")):
+            type_zone_end = max(type_zone_end, skip_type(tokens, index + 1))
+        elif tok == "as" and index + 1 < total and tokens[index + 1][0] == "?":
+            type_zone_end = max(type_zone_end, skip_type(tokens, index + 2))
+        elif tok == "<" and index > 0:
+            prev_tok = tokens[index - 1][0]
+            if (is_identifier(prev_tok) and prev_tok not in ("if", "while", "when", "return", "throw", "in", "is", "as")) or prev_tok in (")", "]"):
+                end_gt = find_type_args_end(tokens, index)
+                if end_gt is not None:
+                    type_zone_end = max(type_zone_end, end_gt)
+
         if tok in KOTLIN_HARD_KEYWORDS:
             continue
         simple = name(tok)
-        if simple not in candidates or is_shadowed(simple):
-            continue
         before = tokens[index - 1][0]
         earlier = tokens[index - 2][0]
+        type_only = (
+            index < type_zone_end
+            or (before == ":" and earlier not in (":", "?"))
+            or before in ("is", "as")
+            or (earlier == "as" and before == "?")
+        )
+        if simple not in candidates or is_shadowed(simple, type_only=type_only):
+            continue
         after = tokens[index + 1][0] if index + 1 < total else ""
         later = tokens[index + 2][0] if index + 2 < total else ""
         if index in decl_name_indices or (after == ":" and later != ":") or declared_in_for(tokens, index):

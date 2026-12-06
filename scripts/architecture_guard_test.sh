@@ -2292,5 +2292,153 @@ check "app/src/test 单元测试引用调试符号在工作区不误报" rc_out 
 guard "$R" --git-ref HEAD --strict
 check "app/src/test 单元测试引用调试符号在 --git-ref 不误报" rc_out 0 "$PASS"
 
+R=$(new_repo b3b7-r7-six-edges)
+kt "$R" "$DBG" "$DBGP" \
+  'val debugFlag = 99' \
+  'val debugProbe = 1' \
+  'class RuntimeOverrides' \
+  'class LocalDebugClass(val block: () -> Any = {})'
+kt "$R" "app/src/main/java/com/example/dbg/Main.kt" "$DBGP" \
+  'val limit = 1' \
+  'val flag = true' \
+  'fun <A, B> identity2(block: () -> B): B = block()' \
+  'class Host3(debugFlag: Int) {' \
+  '  val plus = 1 + debugFlag' \
+  '  val cmp = debugFlag >= debugFlag' \
+  '  val b = flag && debugFlag > 0' \
+  '  val eq = debugFlag == debugFlag' \
+  '  fun m() = debugFlag' \
+  '}' \
+  'fun initArithmetic() {' \
+  '  val debugFlag = 1 + debugFlag' \
+  '}' \
+  'fun initCompare() {' \
+  '  val debugFlag = limit <= debugFlag' \
+  '}' \
+  'fun initGenericLabeled() {' \
+  '  val debugFlag = identity2<Int, String> label@{ debugFlag }' \
+  '}' \
+  'fun defaultLabeledGeneric(' \
+  '  debugFlag: Int,' \
+  '  value: Int = identity2<Int, String> label@{ debugFlag },' \
+  '  next: Int = debugFlag' \
+  ') = value + next' \
+  'class HostProp(private val debugFlag: Int) {' \
+  '  val getter get() = debugFlag' \
+  '  fun memberFn() = debugFlag' \
+  '}' \
+  'class HostInitTypes(RuntimeOverrides: Int) {' \
+  '  val p = run {' \
+  '    val item: RuntimeOverrides? = null' \
+  '    item' \
+  '  }' \
+  '  val asVal = run {' \
+  '    val x: Any = RuntimeOverrides' \
+  '    x as RuntimeOverrides' \
+  '  }' \
+  '  init {' \
+  '    val item: RuntimeOverrides? = null' \
+  '    val valueUse = RuntimeOverrides' \
+  '  }' \
+  '}' \
+  'val topWhen = when (val debugFlag = 1) {' \
+  '  else -> debugFlag' \
+  '}' \
+  'class MemberWhen {' \
+  '  val p = when (val debugFlag = 1) {' \
+  '    else -> debugFlag' \
+  '  }' \
+  '  fun m() = debugFlag' \
+  '}' \
+  'fun bracelessLoops(flag: Boolean) {' \
+  '  stop@ for (debugProbe in 1..2) if (flag) break@stop' \
+  '  ::debugProbe' \
+  '  top@ for (debugProbe in 1..2) if (flag) continue@top' \
+  '  ::debugProbe' \
+  '  for (debugProbe in 1..2) break' \
+  '  val b = ::debugProbe' \
+  '  for (debugProbe in 1..2) continue' \
+  '  val c = ::debugProbe' \
+  '}' \
+  'open class ParentRef { fun debugProbe() = 1 }' \
+  'class ChildRef : ParentRef() {' \
+  '  fun inherited() = this@ChildRef::debugProbe' \
+  '}' \
+  'fun localClassCtor(): Any {' \
+  '  class LocalDebugClass(val block: () -> Any = { LocalDebugClass() }) {' \
+  '    fun self() = LocalDebugClass()' \
+  '  }' \
+  '  return LocalDebugClass()' \
+  '}'
+kt "$R" "app/src/main/java/com/example/dbg/Caller.kt" "$DBGP" \
+  'fun useCrossFileWhen() = debugFlag'
+MAIN_B3B7="app/src/main/java/com/example/dbg/Main.kt"
+CALLER_B3B7="app/src/main/java/com/example/dbg/Caller.kt"
+guard "$R"
+check "B3-B7 总命中为 13 处 / 2 文件" err_has "R7 13 处 / 2 文件"
+check "B3-B7 Host3.m 命中第 10 行（主构造参数不遮蔽成员方法）" out_has "R7 $MAIN_B3B7:10 → $DBGP.debugFlag"
+check "B3-B7 initArithmetic 1 + debugFlag 命中第 13 行" out_has "R7 $MAIN_B3B7:13 → $DBGP.debugFlag"
+check "B3-B7 initCompare limit <= debugFlag 命中第 16 行" out_has "R7 $MAIN_B3B7:16 → $DBGP.debugFlag"
+check "B3-B7 initGenericLabeled identity2<Int, String> label@{} 命中第 19 行" out_has "R7 $MAIN_B3B7:19 → $DBGP.debugFlag"
+check "B3-B7 HostInitTypes run 块类型标注 RuntimeOverrides? 命中第 32 行" out_has "R7 $MAIN_B3B7:32 → $DBGP.RuntimeOverrides"
+check "B3-B7 HostInitTypes as RuntimeOverrides 命中第 37 行" out_has "R7 $MAIN_B3B7:37 → $DBGP.RuntimeOverrides"
+check "B3-B7 HostInitTypes init 块类型标注 RuntimeOverrides? 命中第 40 行" out_has "R7 $MAIN_B3B7:40 → $DBGP.RuntimeOverrides"
+check "B3-B7 MemberWhen.m 命中第 51 行（when 主体绑定未漏出类体）" out_has "R7 $MAIN_B3B7:51 → $DBGP.debugFlag"
+check "B3-B7 break@stop 后 ::debugProbe 命中第 55 行" out_has "R7 $MAIN_B3B7:55 → $DBGP.debugProbe"
+check "B3-B7 continue@top 后 ::debugProbe 命中第 57 行" out_has "R7 $MAIN_B3B7:57 → $DBGP.debugProbe"
+check "B3-B7 无花括号 for break 后 ::debugProbe 命中第 59 行" out_has "R7 $MAIN_B3B7:59 → $DBGP.debugProbe"
+check "B3-B7 无花括号 for continue 后 ::debugProbe 命中第 61 行" out_has "R7 $MAIN_B3B7:61 → $DBGP.debugProbe"
+check "B3-B7 顶层 when(val debugFlag) 不遮蔽同包另一文件的 debugFlag" out_has "R7 $CALLER_B3B7:2 → $DBGP.debugFlag"
+check "B3-B7 放行：Host3 成员初始化 / defaultLabeledGeneric / HostProp / 值位 RuntimeOverrides / when 内 / this@ChildRef::debugProbe / LocalDebugClass 零误报" \
+  bash -c '! grep -qE "Main\.kt:(6|7|8|9|23|24|27|28|36|41|45|49|54|56|58|60|65|68|69|71) " "$1"' _ "$TMP/out"
+
+check "变异 58 改动了守卫（skip_expression_term 跳过数字字面量，_consume_binary_operator 去掉多字符比较符）" \
+  mutate "$TMP/mut58" \
+  's/elif token\[0\]\.isdigit():/elif False:/' \
+  's/if two in ("==", "!=", "<=", ">=", "&&", "||", "?:", ".."):/if False:/'
+BIN="$TMP/mut58/architecture_guard.sh" guard "$R"
+BIN=
+check "变异 58 被发现：1 + debugFlag 与 limit <= debugFlag 在局部声明后漏报且 Host3.cmp 误报" \
+  bash -c '! grep -qF "Main.kt:13 " "$1" && ! grep -qF "Main.kt:16 " "$1" && grep -qF "Main.kt:7 " "$1"' _ "$TMP/out"
+
+check "变异 59 改动了守卫（find_type_args_end 去掉 label@ 后续检查）" \
+  mutate "$TMP/mut59" 's/or (is_identifier(nxt) and nxt2 == "@"):/:/'
+BIN="$TMP/mut59/architecture_guard.sh" guard "$R"
+BIN=
+check "变异 59 被发现：identity2<Int, String> label@{ debugFlag } 漏报" out_lacks "R7 $MAIN_B3B7:19 → $DBGP.debugFlag"
+
+check "变异 60 改动了守卫（parse_declarations 主构造参数切片未剥除左右括号）" \
+  mutate "$TMP/mut60" 's/ctor_props = declare_parameters(found, tokens, ctor_pos + 1, ctor_end - 1)/ctor_props = declare_parameters(found, tokens, ctor_pos, ctor_end)/'
+BIN="$TMP/mut60/architecture_guard.sh" guard "$R"
+BIN=
+check "变异 60 被发现：HostProp(private val debugFlag) 成员 getter 误报" out_has "R7 $MAIN_B3B7:27 → $DBGP.debugFlag"
+
+check "变异 61 改动了守卫（is_shadowed 不再区分类型位置）" \
+  mutate "$TMP/mut61" 's/key = "types" if type_only else "names"/key = "names"/'
+BIN="$TMP/mut61/architecture_guard.sh" guard "$R"
+BIN=
+check "变异 61 被发现：HostInitTypes 里的 : RuntimeOverrides? 与 as RuntimeOverrides 被参数名遮蔽漏报" \
+  bash -c '! grep -qF "Main.kt:32 " "$1" && ! grep -qF "Main.kt:37 " "$1"' _ "$TMP/out"
+
+check "变异 62 改动了守卫（parse_declarations 去掉圆括号内 val 绑定过滤）" \
+  mutate "$TMP/mut62" 's/if paren_depth > 0:/if False:/'
+BIN="$TMP/mut62/architecture_guard.sh" guard "$R"
+BIN=
+check "变异 62 被发现：topWhen(val debugFlag) 吞掉 Caller.kt 的真实引用且 MemberWhen.m 漏报" \
+  bash -c '! grep -qF "Caller.kt:2 " "$1" && ! grep -qF "Main.kt:51 " "$1"' _ "$TMP/out"
+
+check "变异 63 改动了守卫（skip_statement 把 break@/continue@ 当成语句标签跳过）" \
+  mutate "$TMP/mut63" 's/ and tokens\[index\]\[0\] not in KOTLIN_HARD_KEYWORDS//'
+BIN="$TMP/mut63/architecture_guard.sh" guard "$R"
+BIN=
+check "变异 63 被发现：无花括号 for break@stop / continue@top 吞掉外层 ::debugProbe 第 55/57 行" \
+  bash -c '! grep -qF "Main.kt:55 " "$1" && ! grep -qF "Main.kt:57 " "$1"' _ "$TMP/out"
+
+check "变异 64 改动了守卫（局部类头不压入 expr_param 作用域）" \
+  mutate "$TMP/mut64" 's/if ctor_pos < header_end:/if False:/'
+BIN="$TMP/mut64/architecture_guard.sh" guard "$R"
+BIN=
+check "变异 64 被发现：localClassCtor 构造参数默认值里 { LocalDebugClass() } 误报第 68 行" out_has "R7 $MAIN_B3B7:68 → $DBGP.LocalDebugClass"
+
 echo "architecture_guard_test: $PASSED passed, $FAILED failed"
 [ "$FAILED" -eq 0 ]
