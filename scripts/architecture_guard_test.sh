@@ -5076,7 +5076,7 @@ check "B3-B26 枚举常量值读取(entry/private/BareRef)零误报、同名调�
 
 check "变异 151a 改动了守卫（仅取消枚举项头分支的常量值遮蔽，保持项体分支不变）" \
   mutate "$TMP/mut151a" \
-  '/if entry\.get("in_enum_entries")/,/elif receiver_cut/s/if enum_value or _matches_arity(call_args, entry\.get("enum_invoke_arities", ())):/if _matches_arity(call_args, entry.get("enum_invoke_arities", ())):/'
+  '/if entry\.get("in_enum_entries")/,/elif receiver_cut/s/if enum_value or _matches_arity(call_spec, entry\.get("enum_invoke_arities", ())):/if _matches_arity(call_spec, entry.get("enum_invoke_arities", ())):/'
 BIN="$TMP/mut151a/architecture_guard.sh" guard "$RB26E" --strict
 BIN=
 { cat "$TMP/b26e_expected"
@@ -5091,7 +5091,7 @@ check "变异 151a 的 --git-ref 入口同样精确新增第 18 行" \
 
 check "变异 151b 改动了守卫（仅取消枚举体分支的常量值遮蔽，保持项头分支不变）" \
   mutate "$TMP/mut151b" \
-  '/^    def is_shadowed/,/^    def container_entry/{/^            else:/,/if entry\.get("cuts_outer_receiver")/s/if enum_value or _matches_arity(call_args, entry\.get("enum_invoke_arities", ())):/if _matches_arity(call_args, entry.get("enum_invoke_arities", ())):/;}'
+  '/^    def is_shadowed/,/^    def container_entry/{/^            else:/,/if entry\.get("cuts_outer_receiver")/s/if enum_value or _matches_arity(call_spec, entry\.get("enum_invoke_arities", ())):/if _matches_arity(call_spec, entry.get("enum_invoke_arities", ())):/;}'
 BIN="$TMP/mut151b/architecture_guard.sh" guard "$RB26E" --strict
 BIN=
 { cat "$TMP/b26e_expected"
@@ -5251,7 +5251,7 @@ check "B3-B27 项头嵌套类型/构造实参、尾随lambda标签注解、无�
 
 check "变异 154 改动了守卫（枚举常量头区取消嵌套类型与匹配构造检查）" \
   mutate "$TMP/mut154" \
-  '/if entry\.get("in_enum_entries")/,/elif receiver_cut/s/if _static_classifier_shadowed(entry, simple, type_only, is_class_literal, call_args):/if False:/'
+  '/if entry\.get("in_enum_entries")/,/elif receiver_cut/s/if _static_classifier_shadowed(entry, simple, type_only, is_class_literal, call_spec):/if False:/'
 BIN="$TMP/mut154/architecture_guard.sh" guard "$RB27H" --strict
 BIN=
 { cat "$TMP/b27h_expected"
@@ -5266,9 +5266,9 @@ BIN=
 check "变异 154 被发现：枚举项头嵌套类型转换/匹配构造/对象/伴生/::class/注解 第 5/6/7/11/12/13/14 行全部误报（其余保持）" \
   bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut154_expected" "$TMP/out"
 
-check "变异 155 改动了守卫（_call_arg_count 撤销标签与注解尾随 lambda 前缀跳过）" \
+check "变异 155 改动了守卫（_parse_call_site 撤销标签与注解尾随 lambda 前缀跳过）" \
   mutate "$TMP/mut155" \
-  '/^def _call_arg_count/,/^def /s/probe = _skip_trailing_lambda_prefix(tokens, cur)/probe = cur/'
+  '/^def _parse_call_site/,/^def /s/probe = _skip_trailing_lambda_prefix(tokens, cur)/probe = cur/'
 BIN="$TMP/mut155/architecture_guard.sh" guard "$RB27H" --strict
 BIN=
 grep -vE ":(23|24|29) " "$TMP/b27h_expected" > "$TMP/mut155_expected"
@@ -5344,22 +5344,330 @@ printf 'R7 %s:4 → %s.Pick\nR7 %s:6 → %s.Pick\n' "$B27IUSE" "$DBGP" "$B27IUSE
 check "B3-B27 相邻对照 3：无 operator invoke 时 Pick() 解析到 debug 并命中第 4/6 行（双入口退出 1）" \
   bash -c '[ "$1" -eq 1 ] && [ "$2" -eq 1 ] && diff -u "$3" <(grep "^R7 " "$4") && diff -u "$3" <(grep "^R7 " "$5")' _ "$I3_W" "$I3_R" "$TMP/i3_expected" "$TMP/i3_w" "$TMP/i3_r"
 
-check "变异 158a 改动了守卫（撤销枚举体 enum_invoke_arities 调用遮蔽）" \
+check "变异 158a 改动了守卫（仅撤销普通枚举体分支 enum_invoke_arities 调用遮蔽）" \
   mutate "$TMP/mut158a" \
-  's/if enum_value or _matches_arity(call_args, entry\.get("enum_invoke_arities", ())):/if enum_value:/g'
+  '/^    def is_shadowed/,/^    def container_entry/{/^            else:/,/if entry\.get("cuts_outer_receiver")/s/if enum_value or _matches_arity(call_spec, entry\.get("enum_invoke_arities", ())):/if enum_value:/;}'
 BIN="$TMP/mut158a/architecture_guard.sh" guard "$RB27I1" --strict
 BIN=
 printf 'R7 %s:5 → %s.Pick\nR7 %s:7 → %s.Pick\n' "$B27IUSE" "$DBGP" "$B27IUSE" "$DBGP" >"$TMP/mut158a_expected"
 check "变异 158a 被发现：匹配 operator invoke 的 Pick() 第 5 行立即误报" \
   bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut158a_expected" "$TMP/out"
 
-check "变异 158b 改动了守卫（enum_invoke_arities 存在时忽略形参实参数匹配）" \
+check "变异 158b 改动了守卫（enum_invoke_arities 存在时忽略签名约束）" \
   mutate "$TMP/mut158b" \
-  's/_matches_arity(call_args, entry\.get("enum_invoke_arities", ()))/(call_args is not None and bool(entry.get("enum_invoke_arities")))/g'
+  's/_matches_arity(call_spec, entry\.get("enum_invoke_arities", ()))/(call_spec is not None and bool(entry.get("enum_invoke_arities")))/g'
 BIN="$TMP/mut158b/architecture_guard.sh" guard "$RB27I2" --strict
 BIN=
 check "变异 158b 被发现：缺参调用 Pick() 第 5 行被不适用的 invoke(a: Int) 吞掉漏报（只剩第 7 行）" \
   bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/i1_expected" "$TMP/out"
+
+RB28A=$(new_repo b3b28-callable-sigs)
+register "$RB28A"
+kt "$RB28A" "$DBG" "$DBGP" \
+  'fun Pick() = 5' \
+  'fun Pick(real: Int) = real' \
+  'fun VarKey() = 5' \
+  'fun Box(real: Int) = real' \
+  'fun <T> Box() = 1' \
+  'fun <T> Tgt() = 1' \
+  'fun Sam() = 1' \
+  'fun VArg(x: Int) = x' \
+  'fun Outside() = 0'
+B28AUSE="app/src/main/java/com/saschl/cameragps/debug/UseB328Callables.kt"
+kt "$RB28A" "$B28AUSE" "$DBGP" \
+  'enum class EFnReq {' \
+  '  Pick;' \
+  '  operator fun invoke(f: () -> Int) = f()' \
+  '  fun bad() = Pick()' \
+  '  fun good() = Pick { 1 }' \
+  '}' \
+  'enum class ECtorFnReq(val n: Any) {' \
+  '  A(Pick()),' \
+  '  B(Pick { 1 });' \
+  '  class Pick(val f: () -> Int)' \
+  '}' \
+  'enum class EVarKey {' \
+  '  VarKey;' \
+  '  operator fun invoke(vararg: Int) = vararg' \
+  '  fun bad() = VarKey()' \
+  '  fun good() = VarKey(1)' \
+  '}' \
+  'enum class ENamed {' \
+  '  Pick;' \
+  '  operator fun invoke(other: Int = 1) = other' \
+  '  fun bad() = Pick(real = 1)' \
+  '  fun good() = Pick(other = 1)' \
+  '}' \
+  'enum class ETyArgs {' \
+  '  Tgt;' \
+  '  operator fun invoke() = 1' \
+  '  fun bad() = Tgt<String>()' \
+  '}' \
+  'enum class ECtorMeta(val n: Any) {' \
+  '  A(Box(real = 1)),' \
+  '  B(Box(other = 1)),' \
+  '  C(Box<String>()),' \
+  '  D(GenBox<String>());' \
+  '  class Box(val other: Int = 1)' \
+  '  class GenBox<T>' \
+  '}' \
+  'enum class ENewline {' \
+  '  Pick;' \
+  '  fun read() {' \
+  '    val r = Pick' \
+  '    (1)' \
+  '  }' \
+  '}' \
+  'enum class EWrapNL(val n: Int) {' \
+  '  Pick(0),' \
+  '  A(Pick' \
+  '  (1));' \
+  '  operator fun invoke(x: Int) = x' \
+  '}' \
+  'enum class ESam(val n: Any) {' \
+  '  A(Sam { 1 }),' \
+  '  B(Sam());' \
+  '  fun interface Sam { fun read(): Int }' \
+  '}' \
+  'enum class EVArgMax {' \
+  '  VArg;' \
+  '  operator fun invoke(vararg n: Int) = n.size' \
+  '  fun read() = VArg(1, 2, 3)' \
+  '}' \
+  'enum class EHeadInv(val n: Int) {' \
+  '  Pick(1),' \
+  '  A(Pick());' \
+  '  operator fun invoke() = n' \
+  '}' \
+  'val outside28a = Outside()'
+guard "$RB28A" --strict; W28A=$RC; cp "$TMP/out" "$TMP/w28a_out"
+commit "$RB28A" "fixture b3b28-callable-sigs"
+R28A=0; ARCHITECTURE_GUARD_ROOT="$RB28A" "$GUARD" --git-ref HEAD --strict >"$TMP/r28a_out" 2>"$TMP/r28a_err" || R28A=$?
+cat > "$TMP/b28a_expected" <<EOF
+R7 $B28AUSE:5 → $DBGP.Pick
+R7 $B28AUSE:9 → $DBGP.Pick
+R7 $B28AUSE:16 → $DBGP.VarKey
+R7 $B28AUSE:22 → $DBGP.Pick
+R7 $B28AUSE:28 → $DBGP.Tgt
+R7 $B28AUSE:31 → $DBGP.Box
+R7 $B28AUSE:33 → $DBGP.Box
+R7 $B28AUSE:53 → $DBGP.Sam
+R7 $B28AUSE:66 → $DBGP.Outside
+EOF
+check "B3-B28 可调用签名/命名实参/显式泛型/换行括号/SAM/vararg上限/项头invoke均在双入口精确命中 9 条" \
+  bash -c '[ "$1" -eq 1 ] && [ "$2" -eq 1 ] && diff -u "$3" <(grep "^R7 " "$4") && diff -u "$3" <(grep "^R7 " "$5")' _ "$W28A" "$R28A" "$TMP/b28a_expected" "$TMP/w28a_out" "$TMP/r28a_out"
+
+check "变异 159a 改动了守卫（_extract_param_specs 在冒号后仍因括号清空 last_ident）" \
+  mutate "$TMP/mut159a" \
+  '/^def _extract_param_specs/,/^def /s/if depth_zero and not after_colon:/if depth_zero and not in_default:/'
+BIN="$TMP/mut159a/architecture_guard.sh" guard "$RB28A" --strict; BIN=
+{ grep -vE ":(5|9) " "$TMP/b28a_expected"
+  echo "R7 $B28AUSE:6 → $DBGP.Pick"
+  echo "R7 $B28AUSE:10 → $DBGP.Pick"
+} | sort -t: -k2,2n -s > "$TMP/mut159a_expected"
+check "变异 159a 被发现：f: () -> Int 被当 0 参，bad() 第 5/9 行漏报且 Pick { 1 } 第 6/10 行误报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut159a_expected" "$TMP/out"
+
+check "变异 159b 改动了守卫（_extract_param_specs 把冒号前的 vararg 形参名当修饰符）" \
+  mutate "$TMP/mut159b" \
+  '/^def _extract_param_specs/,/^def /s/and index + 1 < end and tokens\[index + 1\]\[0\] not in (":", ",", "=")):/):/'
+BIN="$TMP/mut159b/architecture_guard.sh" guard "$RB28A" --strict; BIN=
+{ grep -vF ":16 " "$TMP/b28a_expected"
+  echo "R7 $B28AUSE:17 → $DBGP.VarKey"
+} | sort -t: -k2,2n -s > "$TMP/mut159b_expected"
+check "变异 159b 被发现：vararg: Int 被跳过导致 VarKey() 第 16 行漏报且 VarKey(1) 第 17 行误报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut159b_expected" "$TMP/out"
+
+check "变异 159c 改动了守卫（_make_callable_sig 强制 has_vararg = False）" \
+  mutate "$TMP/mut159c" \
+  '/^def _make_callable_sig/,/^def /s/has_vararg = any(is_var for _, _, is_var in params)/has_vararg = False/'
+BIN="$TMP/mut159c/architecture_guard.sh" guard "$RB28A" --strict; BIN=
+{ cat "$TMP/b28a_expected"
+  echo "R7 $B28AUSE:59 → $DBGP.VArg"
+} | sort -t: -k2,2n -s > "$TMP/mut159c_expected"
+check "变异 159c 被发现：vararg 上限失效导致 VArg(1, 2, 3) 第 59 行误报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut159c_expected" "$TMP/out"
+
+check "变异 160 改动了守卫（仅撤销枚举项头分支的 enum_invoke_arities 调用遮蔽）" \
+  mutate "$TMP/mut160" \
+  '/if entry\.get("in_enum_entries")/,/elif receiver_cut/s/if enum_value or _matches_arity(call_spec, entry\.get("enum_invoke_arities", ())):/if enum_value:/'
+BIN="$TMP/mut160/architecture_guard.sh" guard "$RB28A" --strict; BIN=
+{ cat "$TMP/b28a_expected"
+  echo "R7 $B28AUSE:47 → $DBGP.Pick"
+  echo "R7 $B28AUSE:63 → $DBGP.Pick"
+} | sort -t: -k2,2n -s > "$TMP/mut160_expected"
+check "变异 160 被发现：项头 EWrapNL 第 47 行与 A(Pick()) 第 63 行误报（成员体与常量值分支保留）" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut160_expected" "$TMP/out"
+
+check "变异 161a 改动了守卫（_matches_sig 撤销命名实参校验）" \
+  mutate "$TMP/mut161a" \
+  '/^def _matches_sig/,/^def /s/if named_args:/if False:/'
+BIN="$TMP/mut161a/architecture_guard.sh" guard "$RB28A" --strict; BIN=
+grep -vE ":(22|31) " "$TMP/b28a_expected" > "$TMP/mut161a_expected"
+check "变异 161a 被发现：Pick(real = 1) 与 Box(real = 1) 第 22/31 行全部漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut161a_expected" "$TMP/out"
+
+check "变异 161b 改动了守卫（_matches_sig 撤销显式泛型实参个数校验）" \
+  mutate "$TMP/mut161b" \
+  '/^def _matches_sig/,/^def /s/if type_arg_count > 0 and type_arg_count != sig\["type_param_count"\]:/if False:/'
+BIN="$TMP/mut161b/architecture_guard.sh" guard "$RB28A" --strict; BIN=
+grep -vE ":(28|33) " "$TMP/b28a_expected" > "$TMP/mut161b_expected"
+check "变异 161b 被发现：Tgt<String>() 与 Box<String>() 第 28/33 行全部漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut161b_expected" "$TMP/out"
+
+check "变异 166a 改动了守卫（_parse_call_site 在语句级也把换行括号并入调用）" \
+  mutate "$TMP/mut166a" \
+  '/^def _parse_call_site/,/^def /s/ and (allow_newline_parens or tokens\[cur\]\[2\] == tokens\[cur - 1\]\[2\])//'
+BIN="$TMP/mut166a/architecture_guard.sh" guard "$RB28A" --strict; BIN=
+{ cat "$TMP/b28a_expected"
+  echo "R7 $B28AUSE:41 → $DBGP.Pick"
+} | sort -t: -k2,2n -s > "$TMP/mut166a_expected"
+check "变异 166a 被发现：语句级换行后的 (1) 并入 Pick 导致第 41 行误报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut166a_expected" "$TMP/out"
+
+check "变异 166b 改动了守卫（取消 fun interface SAM 构造签名登记）" \
+  mutate "$TMP/mut166b" \
+  's/if parent_brace is not None and is_fun_interface:/if False:/'
+BIN="$TMP/mut166b/architecture_guard.sh" guard "$RB28A" --strict; BIN=
+{ cat "$TMP/b28a_expected"
+  echo "R7 $B28AUSE:52 → $DBGP.Sam"
+} | sort -t: -k2,2n -s > "$TMP/mut166b_expected"
+check "变异 166b 被发现：枚举项头 Sam { 1 } 第 52 行立即误报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut166b_expected" "$TMP/out"
+
+RB28B=$(new_repo b3b28-static-companion-ann-literal)
+register "$RB28B"
+kt "$RB28B" "$DBG" "$DBGP" \
+  'val probe = 0' \
+  'class Marker' \
+  'fun pick() = 1' \
+  'fun v() = 1' \
+  'fun Pick() = 1' \
+  'annotation class Mark' \
+  'annotation class Other' \
+  'class Missing'
+B28BUSE="app/src/main/java/com/saschl/cameragps/debug/UseB328Static.kt"
+kt "$RB28B" "$B28BUSE" "$DBGP" \
+  'open class BaseInt(val n: Int)' \
+  'class HostHdr {' \
+  '  val probe = 1' \
+  '  class Sub(val n: Int = probe)' \
+  '  object ObjSub : BaseInt(probe)' \
+  '}' \
+  'object ObjHdr {' \
+  '  val probe = 1' \
+  '  class Sub(val n: Int = probe)' \
+  '}' \
+  'enum class ECompType(val n: Any?) {' \
+  '  A(null as Marker?);' \
+  '  companion object { class Marker }' \
+  '}' \
+  'class HostCompFun {' \
+  '  companion object {' \
+  '    fun pick(x: Int) = x' \
+  '    fun match(x: Int = 0) = x' \
+  '    val v = 2' \
+  '  }' \
+  '  class Nested {' \
+  '    fun bad1() = pick()' \
+  '    fun bad2() = v()' \
+  '    fun ok1() = match()' \
+  '    fun ok2() = v' \
+  '  }' \
+  '}' \
+  'class HostPrivComp {' \
+  '  class Pick private constructor() { companion object { private operator fun invoke() = 2 } }' \
+  '  class PubPick private constructor() { companion object { operator fun invoke() = 2 } }' \
+  '  class Nested {' \
+  '    fun bad() = Pick()' \
+  '    fun ok() = PubPick()' \
+  '  }' \
+  '}' \
+  'enum class ETargetAnnGroup {' \
+  '  Mark, Other;' \
+  '  @field:[Mark Other]' \
+  '  val read = 1' \
+  '}' \
+  'enum class ELiteral {' \
+  '  Pick;' \
+  '  fun read() = Pick::class' \
+  '  fun bad() = Missing::class' \
+  '}'
+guard "$RB28B" --strict; W28B=$RC; cp "$TMP/out" "$TMP/w28b_out"
+commit "$RB28B" "fixture b3b28-static-companion-ann-literal"
+R28B=0; ARCHITECTURE_GUARD_ROOT="$RB28B" "$GUARD" --git-ref HEAD --strict >"$TMP/r28b_out" 2>"$TMP/r28b_err" || R28B=$?
+cat > "$TMP/b28b_expected" <<EOF
+R7 $B28BUSE:5 → $DBGP.probe
+R7 $B28BUSE:6 → $DBGP.probe
+R7 $B28BUSE:23 → $DBGP.pick
+R7 $B28BUSE:24 → $DBGP.v
+R7 $B28BUSE:33 → $DBGP.Pick
+R7 $B28BUSE:39 → $DBGP.Mark
+R7 $B28BUSE:39 → $DBGP.Other
+R7 $B28BUSE:45 → $DBGP.Missing
+EOF
+check "B3-B28 类头静态边界、伴生可见性/arity、@field:[...] 注解组与枚举 ::class 在双入口精确命中 8 条" \
+  bash -c '[ "$1" -eq 1 ] && [ "$2" -eq 1 ] && diff -u "$3" <(grep "^R7 " "$4") && diff -u "$3" <(grep "^R7 " "$5")' _ "$W28B" "$R28B" "$TMP/b28b_expected" "$TMP/w28b_out" "$TMP/r28b_out"
+
+check "变异 162 改动了守卫（撤销非 inner 类头期间的外层接收者隔离 header_cut_at）" \
+  mutate "$TMP/mut162" \
+  's/if is_static_nested and cur < header_end:/if False:/'
+BIN="$TMP/mut162/architecture_guard.sh" guard "$RB28B" --strict; BIN=
+grep -vE ":(5|6) " "$TMP/b28b_expected" > "$TMP/mut162_expected"
+check "变异 162 被发现：HostHdr.Sub 默认值与 ObjSub 超类实参第 5/6 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut162_expected" "$TMP/out"
+
+check "变异 163a 改动了守卫（_static_classifier_shadowed 撤销伴生嵌套 static_types 查询）" \
+  mutate "$TMP/mut163a" \
+  's/return simple in entry\.get("types", ()) or simple in entry\.get("static_types", ())/return simple in entry.get("types", ())/'
+BIN="$TMP/mut163a/architecture_guard.sh" guard "$RB28B" --strict; BIN=
+{ cat "$TMP/b28b_expected"
+  echo "R7 $B28BUSE:13 → $DBGP.Marker"
+} | sort -t: -k2,2n -s > "$TMP/mut163a_expected"
+check "变异 163a 被发现：枚举伴生嵌套类型 Marker 第 13 行立即误报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut163a_expected" "$TMP/out"
+
+check "变异 163b 改动了守卫（撤销跨边界伴生函数签名校验，退回按简单名放行调用）" \
+  mutate "$TMP/mut163b" \
+  's/if _matches_arity(call_spec, entry\.get("static_fun_specs", {})\.get(simple, ())):/if call_spec is not None and simple in entry.get("static_fun_specs", {}):/g'
+BIN="$TMP/mut163b/architecture_guard.sh" guard "$RB28B" --strict; BIN=
+grep -vF ":23 " "$TMP/b28b_expected" > "$TMP/mut163b_expected"
+check "变异 163b 被发现：HostCompFun.Nested.bad1()=pick() 第 23 行被不适用的 fun pick(x) 吞掉漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut163b_expected" "$TMP/out"
+
+check "变异 163c 改动了守卫（嵌套伴生 operator invoke 向外传播时撤销 private/protected 隔离）" \
+  mutate "$TMP/mut163c" \
+  's/if "private" not in mod_set and "protected" not in mod_set:/if True:/'
+BIN="$TMP/mut163c/architecture_guard.sh" guard "$RB28B" --strict; BIN=
+grep -vF ":33 " "$TMP/b28b_expected" > "$TMP/mut163c_expected"
+check "变异 163c 被发现：同级 HostPrivComp.Nested.bad() 第 33 行被私有 invoke 吞掉漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut163c_expected" "$TMP/out"
+
+check "变异 164 改动了守卫（注解 @ 判断 [ 之前未先跳过 USE_SITE_TARGETS）" \
+  mutate "$TMP/mut164" \
+  '/^        if tok == "@" and index not in label_at_indices:/,/if pos < total and tokens\[pos\]\[0\] == "\[":/s/if pos + 1 < total and tokens\[pos\]\[0\] in USE_SITE_TARGETS and tokens\[pos + 1\]\[0\] == ":":/if False:/'
+BIN="$TMP/mut164/architecture_guard.sh" guard "$RB28B" --strict; BIN=
+cat > "$TMP/mut164_expected" <<EOF
+R7 $B28BUSE:5 → $DBGP.probe
+R7 $B28BUSE:6 → $DBGP.probe
+R7 $B28BUSE:23 → $DBGP.pick
+R7 $B28BUSE:24 → $DBGP.v
+R7 $B28BUSE:33 → $DBGP.Pick
+R7 $B28BUSE:39 → $DBGP.Other
+R7 $B28BUSE:45 → $DBGP.Missing
+EOF
+check "变异 164 被发现：@field:[Mark Other] 第 39 行丢失 Mark" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut164_expected" "$TMP/out"
+
+check "变异 165 改动了守卫（can_be_direct_ref 重新排除 ::class 接收者）" \
+  mutate "$TMP/mut165" \
+  's/can_be_direct_ref = not type_only and index not in infix_call_indices and not is_callable_ref/can_be_direct_ref = not type_only and not is_class_literal and index not in infix_call_indices and not is_callable_ref/'
+BIN="$TMP/mut165/architecture_guard.sh" guard "$RB28B" --strict; BIN=
+{ cat "$TMP/b28b_expected"
+  echo "R7 $B28BUSE:44 → $DBGP.Pick"
+} | sort -t: -k2,2n -s > "$TMP/mut165_expected"
+check "变异 165 被发现：枚举常量 Pick::class 第 44 行立即误报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut165_expected" "$TMP/out"
 
 echo "architecture_guard_test: $PASSED passed, $FAILED failed"
 [ "$FAILED" -eq 0 ]
