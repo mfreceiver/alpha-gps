@@ -5,7 +5,9 @@ import android.app.Application
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothGatt
+import android.bluetooth.BluetoothGattCallback
 import android.bluetooth.BluetoothManager
+import android.bluetooth.BluetoothProfile
 import androidx.test.core.app.ApplicationProvider
 import com.sasch.cameragps.sharednew.bluetooth.transport.BleTransportEvent
 import kotlinx.coroutines.flow.take
@@ -224,6 +226,37 @@ class AndroidBleTransportPermissionRevokedTest {
         assertNull(nextEvents(1))
     }
 
+    @Test
+    fun `a late callback on a handle whose release was refused cannot affect the fresh handle`() {
+        val camera = bondedCamera(CAMERA)
+        assertEquals(ConnectStartResult.Started, transport.connectWithResult(CAMERA))
+        val retired = gattsOf(camera).single()
+        val retiredCallback = callbackOf(retired)
+
+        appLosesThePermission()
+        assertTrue(transport.retireConnectingHandle(CAMERA) { false })
+        nextEvents(1)
+        assertEquals(1, shadowOf(retired).closeAttempts)
+
+        stackAnswersTheAppAgain()
+        assertEquals(ConnectStartResult.Started, transport.connectWithResult(CAMERA))
+        val fresh = gattsOf(camera).last()
+        assertFalse(retired === fresh)
+        callbackOf(fresh).onConnectionStateChange(fresh, BluetoothGatt.GATT_SUCCESS, BluetoothProfile.STATE_CONNECTED)
+        assertEquals(CAMERA, (nextEvent() as BleTransportEvent.Connected).identifier)
+        val activeEpoch = transport.linkEpoch(CAMERA)
+
+        // The retired handle was refused release by the stack and still delivers a late callback.
+        retiredCallback.onConnectionStateChange(retired, BluetoothGatt.GATT_SUCCESS, BluetoothProfile.STATE_DISCONNECTED)
+
+        assertTrue(transport.hasConnection(CAMERA))
+        assertEquals(1, transport.connectedCount())
+        assertEquals(1, transport.connectionCount())
+        assertEquals(activeEpoch, transport.linkEpoch(CAMERA))
+        assertEquals(0, shadowOf(fresh).closeAttempts)
+        assertNull(nextEvents(1))
+    }
+
     /** The app lost the permission before the cleanup was asked for: no check can pass any more. */
     private fun appLosesThePermission() {
         shadowOf(context).denyPermissions(Manifest.permission.BLUETOOTH_CONNECT)
@@ -249,6 +282,9 @@ class AndroidBleTransportPermissionRevokedTest {
     /** Every GATT handle the transport opened on [camera], oldest first. */
     private fun gattsOf(camera: BluetoothDevice): List<BluetoothGatt> =
         shadowOf(camera).getBluetoothGatts().toList()
+
+    private fun callbackOf(gatt: BluetoothGatt): BluetoothGattCallback =
+        requireNotNull(shadowOf(gatt).getGattCallback())
 
     private fun shadowOf(gatt: BluetoothGatt): RevokedPermissionShadowBluetoothGatt =
         Shadow.extract(gatt)

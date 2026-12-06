@@ -8,9 +8,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -42,7 +40,7 @@ class DeviceInfoReadTimeComposeTest {
     @get:Rule
     val compose = createAndroidComposeRule<ComponentActivity>()
 
-    private var language by mutableStateOf("en-US")
+    private var configurationLocales by mutableStateOf(LocaleList.forLanguageTags("en-US"))
     private lateinit var previousZone: TimeZone
     private var previousHourFormat: String? = null
     private lateinit var previousLocales: LocaleList
@@ -76,6 +74,30 @@ class DeviceInfoReadTimeComposeTest {
     }
 
     @Test
+    fun theMonthFollowsConfigurationEvenWhenProcessDefaultStaysEnglish() {
+        LocaleList.setDefault(LocaleList.forLanguageTags("en-US"))
+        configurationLocales = LocaleList.forLanguageTags("en-US")
+        setObservableContent()
+        assertTime("Dec 6, 08:05")
+
+        // Only the screen configuration changes; the process default stays en-US. Reading only
+        // Locale.current / process defaults would stay on Dec 6, 08:05 and fail this check.
+        compose.runOnIdle { configurationLocales = LocaleList.forLanguageTags("zh-CN") }
+        assertTime("12月6日 08:05")
+
+        compose.runOnIdle { configurationLocales = LocaleList.forLanguageTags("de-DE") }
+        assertTime("6. Dez., 08:05")
+    }
+
+    @Test
+    fun emptyConfigurationLocalesFallsBackToProcessDefault() {
+        LocaleList.setDefault(LocaleList.forLanguageTags("de-DE"))
+        configurationLocales = LocaleList.getEmptyLocaleList()
+        setObservableContent()
+        assertTime("6. Dez., 08:05")
+    }
+
+    @Test
     fun theOwnersTwelveHourChoiceIsKept() {
         useHourFormat("12")
         openTheScreenIn("en-US")
@@ -91,18 +113,17 @@ class DeviceInfoReadTimeComposeTest {
 
     private fun openTheScreenIn(tag: String) {
         applyLanguage(tag)
+        setObservableContent()
+    }
+
+    private fun setObservableContent() {
         compose.setContent {
-            // The app language arrives as the first locale of the configuration the screen is
-            // composed with; a new language composes the screen afresh.
+            // Update LocalConfiguration in the same composition (no key() teardown) so the
+            // composable under test must actually observe LocalConfiguration.current.
             val base = LocalConfiguration.current
-            val shownIn = language
-            key(shownIn) {
-                val configuration = remember {
-                    Configuration(base).apply { setLocales(LocaleList.forLanguageTags(shownIn)) }
-                }
-                CompositionLocalProvider(LocalConfiguration provides configuration) {
-                    Text(formatDeviceInfoReadTime(READ_AT))
-                }
+            val configuration = Configuration(base).apply { setLocales(configurationLocales) }
+            CompositionLocalProvider(LocalConfiguration provides configuration) {
+                Text(formatDeviceInfoReadTime(READ_AT))
             }
         }
     }
@@ -111,15 +132,10 @@ class DeviceInfoReadTimeComposeTest {
         compose.runOnIdle { applyLanguage(tag) }
     }
 
-    /**
-     * Applying an app language reaches the process the same way on every supported release: the
-     * screen is composed again with a configuration that starts with that language, and the process
-     * default locale list starts with it too (AppCompatDelegate below API 33, the framework's
-     * configuration change handling from API 33 on).
-     */
     private fun applyLanguage(tag: String) {
-        LocaleList.setDefault(LocaleList.forLanguageTags(tag))
-        language = tag
+        val locales = LocaleList.forLanguageTags(tag)
+        LocaleList.setDefault(locales)
+        configurationLocales = locales
     }
 
     private fun assertTime(expected: String) {
