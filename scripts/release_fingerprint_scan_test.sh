@@ -45,6 +45,7 @@ BODY='FAKEfake0123456789FAKEfake0123456789FAKEfake0123456789FAKEfake0123456789'
 AWS_REST='AABCDEFGHIJKLMNO'
 sub() { printf '%s' "${BODY:0:$1}"; }
 T_GITHUB="ghp_$(sub 36)"
+T_GITHUB_INST="ghs_1234567_${BODY:0:12}.${BODY:0:20}.${BODY:0:24}"
 T_GITHUB_FINE="github_pat_$(sub 22)_$(sub 59)"
 T_GITLAB="glpat-$(sub 20)"
 T_AWS="ASIA${AWS_REST}"
@@ -53,6 +54,8 @@ T_STRIPE="sk_live_$(sub 24)"
 T_NPM="npm_$(sub 36)"
 T_SENDGRID="SG.$(sub 22).$(sub 43)"
 T_OPENAI="sk-$(sub 20)T3BlbkFJ$(sub 20)"
+T_OPENAI_PROJ="sk-proj-$(sub 48)"
+T_OPENAI_SVC="sk-svcacct-$(sub 48)"
 FP_PRODUCT='Sandbox Fingerprint Product'
 FP_OTHER='Other Placeholder Product'
 PATH_FP=placeholder-product-x
@@ -144,6 +147,16 @@ w_shared_md() { with_tool; with_ref; put "$R/docs/guide.md" "$(mdref "$REF")" "\
 w_ipv4() { put "$R/README.md" '地址 `'"$IP4"'`。' "\n"; }
 w_ipv6() { put "$R/README.md" '地址 `'"$IP6"'`。' "\n"; }
 w_sameline() { with_tool; put "$R/README.md" "$(mdref "$REF")" "与 ${HP}。" "\n"; }
+w_line2_legal() { with_tool; put "$R/README.md" '首行说明。' "\n" "$(mdref "$REF")" "\n"; }
+w_line2_url() { with_tool; put "$R/README.md" '首行说明。' "\n" '见 `https://docs/tool'"${DOT}py:3"'`。' "\n"; }
+w_line2_host_url() { with_tool; put "$R/README.md" '首行说明。' "\n" '见 `https://'"${HP}"'/docs/tool'"${DOT}py:3"'`。' "\n"; }
+w_nested_tick() { with_tool; put "$R/README.md" '见 ``prefix `'"$REF"'` suffix``。' "\n"; }
+w_even_bs() { with_tool; put "$R/README.md" '\\`'"$REF"'`' "\n"; }
+w_odd_bs_line2() { with_tool; put "$R/README.md" '首行说明。' "\n" '\`'"$REF"'`' "\n"; }
+w_fenced_md() { with_tool; put "$R/README.md" '```markdown' "\n" "$(mdref "$REF")" "\n" '```' "\n"; }
+w_blank_split() { with_tool; put "$R/README.md" '见 `'"$REF" "\n\n" 'end`' "\n"; }
+w_md_symlink() { with_tool; ln -s "$(mdref "$REF")" "$R/link.md"; }
+w_sameline_url() { with_tool; put "$R/README.md" "$(mdref "$REF")" " 与 https://${REF}" "\n"; }
 w_pathfp() { put "$R/docs/${PATH_FP}.txt" 'plain' "\n"; }
 w_home() { put "$R/notes.txt" 'path=/home/'"$TAG_USER"'/x' "\n"; }
 w_fp_product() { put "$R/README.md" "product: ${FP_PRODUCT}" "\n"; }
@@ -157,6 +170,7 @@ w_pem_pgp() { put "$R/old.txt" "${PEM_HEAD}PGP ${PEM_PLAIN%-----} BLOCK-----" "\
 w_pem_split() { put "$R/old.txt" "${PEM_HEAD}" "\n" "RSA ${PEM_PLAIN}" "\n"; }
 w_pubkey() { put "$R/notes.txt" "${PEM_HEAD}PUBLIC ${KEY_TAIL}" "\n" "${PEM_HEAD}CERTIFICATE-----" "\n"; }
 w_github() { put "$R/leak.txt" 'token='"$T_GITHUB" "\n"; }
+w_github_inst() { put "$R/leak.txt" 'token='"$T_GITHUB_INST" "\n"; }
 w_github_fine() { put "$R/leak.txt" 'token='"$T_GITHUB_FINE" "\n"; }
 w_gitlab() { put "$R/leak.txt" 'token='"$T_GITLAB" "\n"; }
 w_aws() { put "$R/leak.txt" 'key='"$T_AWS" "\n"; }
@@ -165,8 +179,10 @@ w_stripe() { put "$R/leak.txt" 'key='"$T_STRIPE" "\n"; }
 w_npm() { put "$R/leak.txt" 'token='"$T_NPM" "\n"; }
 w_sendgrid() { put "$R/leak.txt" 'key='"$T_SENDGRID" "\n"; }
 w_openai() { put "$R/leak.txt" 'key='"$T_OPENAI" "\n"; }
+w_openai_proj() { put "$R/leak.txt" 'key='"$T_OPENAI_PROJ" "\n"; }
+w_openai_svc() { put "$R/leak.txt" 'key='"$T_OPENAI_SVC" "\n"; }
 w_token_boundary() { put "$R/leak.txt" 'x'"$T_GITHUB" "\n"; }
-w_token_short() { put "$R/leak.txt" 'ghp_'"$(sub 10)" "\n"; }
+w_token_short() { put "$R/leak.txt" 'ghp_'"$(sub 10)" "\n" 'sk-proj-short' "\n" 'ghs_123_ab.cd.ef' "\n"; }
 fpfile() { rm -f -- "$FPX"; printf 'FINGERPRINT=%s\n' "$1" > "$FPX"; }   # 只含一条指纹的有效配置
 # 坏配置写入 FPX。
 cfg_empty() { : > "$FPX"; }
@@ -201,12 +217,18 @@ check "根对象不是完整对象 ID 时拒绝运行" refused '待推送 Git �
 
 echo "== 场景 2: Markdown 源码引用正例（目标受跟踪、反引号闭合、带行号）=="
 R=$TMP/md-ok; newrepo "$R"
-for suffix in kt md xml properties kts toml txt py sh cpp cmake; do
+for suffix in kts toml txt py sh cpp cmake; do
   put "$R/docs/tool.$suffix" '# fixture' "\n"
   put "$R/guide-$suffix.md" "$(mdref "$(ref "docs/tool.$suffix" 4)")" "\n"
   commit "$R" "suffix $suffix"
   scan "$SCAN" "$(rev "$R")"
-  check "docs 目录下后缀为 .${suffix} 的源码引用放行" ok_pass
+  check "新增后缀 .${suffix} 按受跟踪路径与代码跨度放行" ok_pass
+done
+for legacy_suffix in kt md xml properties; do
+  put "$R/legacy-$legacy_suffix.md" "$(ref "docs/tool.$legacy_suffix" 4)" "\n"
+  commit "$R" "legacy $legacy_suffix"
+  scan "$SCAN" "$(rev "$R")"
+  check "历史兼容后缀 .${legacy_suffix} 照常放行" ok_pass
 done
 put "$R/docs/TOOL.PY" '# fixture' "\n"
 put "$R/guide-case.md" "$(mdref "$(ref docs/TOOL.PY 4)")" "\n"
@@ -221,13 +243,23 @@ check "根目录文件写成显式点斜线时放行" ok_pass
 check "目标是可执行文件（100755）时放行" ok_pass
 check "子目录里的 Markdown 按仓库根相对路径引用、一行两处引用放行" ok_pass
 positive dbtick "双反引号代码跨度里的引用同样放行" w_dbtick
+positive line2ok "非首行（第二行）有效 Markdown 引用放行" w_line2_legal
+positive evenbs "开反引号前偶数个反斜杠（\\\\\`）不转义，正常成跨度并放行" w_even_bs
 
 echo "== 场景 3: Markdown 源码引用反例（每例只改一个条件）=="
 negative n-bare "同一引用在另一行不在反引号内出现，仍拦截" host:port blob w_bare
 negative n-missing "目标文件不在所属提交的树里，拦截" host:port blob w_missing
 negative n-unclosed "缺闭合反引号，拦截" host:port blob w_unclosed
 negative n-escaped "反引号被反斜杠转义，不算代码引用，拦截" host:port blob w_escaped
+negative n-oddbs2 "第二行开反引号前奇数个反斜杠（\\\`）不算代码引用，拦截" host:port blob w_odd_bs_line2
 negative n-oddtick "前面的反引号只是别的跨度的闭合串，引用不在代码跨度里，拦截" host:port blob w_oddtick
+negative n-nestedtick "外层更长反引号把内层反引号变成字面文本，不放行，拦截" host:port blob w_nested_tick
+negative n-fenced "围栏代码块里的反引号不按内联源码引用放行，拦截" host:port blob w_fenced_md
+negative n-blanksplit "跨空行的未闭合反引号不构成代码跨度，拦截" host:port blob w_blank_split
+negative n-line2url "第二行反引号内的带协议路径同样拦截（防偏移误加）" host:port blob w_line2_url
+negative n-line2hosturl "第二行反引号内的真实 URL 拦截且不截掉前缀" host:port blob w_line2_host_url "$HP"
+negative n-samelineurl "同一行含合法反引号引用与同值 URL，URL 仍拦截" host:port blob w_sameline_url
+negative n-mdsymlink "Markdown 路径本身是符号链接而非普通文件，拦截" host:port blob w_md_symlink
 negative n-scheme "引用带协议，拦截" host:port blob w_scheme
 negative n-userinfo "引用带用户信息，拦截" host:port blob w_userinfo
 negative n-proto "协议相对地址（双斜线开头），拦截" host:port blob w_proto
@@ -243,7 +275,7 @@ negative n-ipv4 "IPv4 字面量不是源码引用，拦截" host:port blob w_ipv
 negative n-ipv6 "IPv6 字面量不是源码引用，拦截" host:port blob w_ipv6 "$IP6"
 negative n-sameline "同一行有合法引用也有裸的敏感地址，地址仍拦截" host:port blob w_sameline "$HP"
 
-echo "== 场景 4: 同一 blob 多路径、多根对象、工作区与精确指纹 =="
+echo "== 场景 4: 同一 blob 多路径、多根对象、兄弟子树、工作区与精确指纹 =="
 build shared w_shared
 check "准备：Markdown 与非 Markdown 两个路径确实共用同一个 blob" same_blob README.md NOTES.txt
 scan "$SCAN" "$(rev "$R")"
@@ -255,19 +287,55 @@ scan "$SCAN" "$(rev "$R")"
 check "目标只存在于工作区、不在提交树里，拦截（不看工作区）" hit host:port blob
 build oldroot w_with_ref_only
 OLD_ROOT=$(rev "$R")
-with_tool; commit "$R" add-tool
+git -C "$R" checkout -q --orphan main2
+git -C "$R" rm -rfq .
+with_tool; with_ref; commit "$R" independent-valid
 NEW_ROOT=$(rev "$R")
 scan "$SCAN" "$OLD_ROOT"
 check "多根对象：只扫旧根（它的树里还没有目标文件）时引用被拦" hit host:port blob
 scan "$SCAN" "$NEW_ROOT"
-check "多根对象：新提交的树里有目标文件，只扫新根时放行" ok_pass
+check "多根对象：独立新根的每棵可达树都有目标文件，只扫新根时放行" ok_pass
 scan "$SCAN" "$OLD_ROOT" "$NEW_ROOT"
-check "多根对象：新旧根一起扫描，按能解析的那棵树放行" ok_pass
+check "多根对象：新旧根一起扫描，旧根缺失目标时仍拦截（不能跨根洗白）" hit host:port blob
 git -C "$R" branch side "$OLD_ROOT"
 scan "$SCAN" "$(rev "$R" side)"
 check "旁支自有历史里没有目标文件：单独扫描旁支时被拦" hit host:port blob
 scan "$SCAN" "$(rev "$R" side)" "$NEW_ROOT"
-check "旁支与主线一起扫描：同一段引用文字在主线树里能解析，放行" ok_pass
+check "旁支与独立主线一起扫描：旁支树缺失目标时仍拦截" hit host:port blob
+
+R=$TMP/sibling-subtrees; newrepo "$R"
+put "$R/a/ref.md" "$(mdref "$REF")" "\n"
+put "$R/b/ref2.md" "$(mdref "$(ref "docs/other${DOT}py" 2)")" "\n"
+with_tool
+put "$R/docs/other${DOT}py" '# other' "\n"
+commit "$R" valid-root
+VALID_ROOT=$(rev "$R")
+git -C "$R" rm -q "docs/other${DOT}py"
+commit "$R" dropped-other
+DROPPED_ROOT=$(rev "$R")
+R_SIB=$TMP/sibling-both; newrepo "$R_SIB"
+put "$R_SIB/a/ref.md" "$(mdref "$REF")" "\n"
+put "$R_SIB/b/ref2.md" "$(mdref "$(ref "docs/other${DOT}py" 2)")" "\n"
+put "$R_SIB/docs/tool${DOT}py" '# tool' "\n"
+put "$R_SIB/docs/other${DOT}py" '# other' "\n"
+commit "$R_SIB" base-both
+SIB_1=$(rev "$R_SIB")
+put "$R_SIB/docs/extra.txt" 'v2' "\n"
+commit "$R_SIB" next-both
+SIB_2=$(rev "$R_SIB")
+seed_ok=true
+for seed in 0 1 2 3 7 42; do
+  (cd "$R_SIB" && env -u ALPHAGPS_FINGERPRINTS_FILE PYTHONHASHSEED="$seed" python3 -B "$SCAN" "$SIB_1" "$SIB_2" >/dev/null 2>&1) || seed_ok=false
+  (cd "$R_SIB" && env -u ALPHAGPS_FINGERPRINTS_FILE PYTHONHASHSEED="$seed" python3 -B "$SCAN" "$SIB_2" "$SIB_1" >/dev/null 2>&1) || seed_ok=false
+done
+check "兄弟子树跨根共享且各根均有目标：多种 PYTHONHASHSEED 与逆序根均放行" test "$seed_ok" = true
+R=$TMP/sibling-subtrees
+seed_fail=true
+for seed in 0 1 2 3 4 5 6 7 42 99; do
+  ! (cd "$R" && env -u ALPHAGPS_FINGERPRINTS_FILE PYTHONHASHSEED="$seed" python3 -B "$SCAN" "$VALID_ROOT" "$DROPPED_ROOT" >/dev/null 2>&1) || seed_fail=false
+  ! (cd "$R" && env -u ALPHAGPS_FINGERPRINTS_FILE PYTHONHASHSEED="$seed" python3 -B "$SCAN" "$DROPPED_ROOT" "$VALID_ROOT" >/dev/null 2>&1) || seed_fail=false
+done
+check "兄弟子树缺失目标于其一：多种 PYTHONHASHSEED 与逆序根均拦截" test "$seed_fail" = true
 FPX=$TMP/fingerprints.txt
 build exact w_legal
 fpfile "docs/tool${DOT}py"
@@ -314,12 +382,14 @@ negative n-pem-ec "EC 私钥头，拦截" private-key blob w_pem_ec "${PEM_HEAD}
 negative n-pem-pgp "PGP 私钥块头，拦截" private-key blob w_pem_pgp "${PEM_HEAD}PGP ${PEM_PLAIN%-----} BLOCK-----"
 positive p-pem-split "私钥头拆在两行，不构成完整私钥头，放行" w_pem_split
 positive p-pubkey "公钥头与证书头不是私钥头，放行" w_pubkey
-TOKEN_RULES=(github-token github-fine-grained-token gitlab-token aws-access-key-id google-api-key stripe-live-key npm-token sendgrid-key openai-key)
-TOKEN_VALUES=("$T_GITHUB" "$T_GITHUB_FINE" "$T_GITLAB" "$T_AWS" "$T_GOOGLE" "$T_STRIPE" "$T_NPM" "$T_SENDGRID" "$T_OPENAI")
-TOKEN_WRITERS=(w_github w_github_fine w_gitlab w_aws w_google w_stripe w_npm w_sendgrid w_openai)
+TOKEN_RULES=(github-token github-installation-token github-fine-grained-token gitlab-token aws-access-key-id google-api-key stripe-live-key npm-token sendgrid-key openai-key)
+TOKEN_VALUES=("$T_GITHUB" "$T_GITHUB_INST" "$T_GITHUB_FINE" "$T_GITLAB" "$T_AWS" "$T_GOOGLE" "$T_STRIPE" "$T_NPM" "$T_SENDGRID" "$T_OPENAI")
+TOKEN_WRITERS=(w_github w_github_inst w_github_fine w_gitlab w_aws w_google w_stripe w_npm w_sendgrid w_openai)
 for i in "${!TOKEN_RULES[@]}"; do
-  negative "tok-$i" "固定前缀与长度的 token（${TOKEN_RULES[$i]}）被拦截" "${TOKEN_RULES[$i]}" blob "${TOKEN_WRITERS[$i]}" "${TOKEN_VALUES[$i]}"
+  negative "tok-$i" "固定前缀与结构的 token（${TOKEN_RULES[$i]}）被拦截" "${TOKEN_RULES[$i]}" blob "${TOKEN_WRITERS[$i]}" "${TOKEN_VALUES[$i]}"
 done
+negative tok-oa-proj "OpenAI 项目 key（sk-proj-）被拦截" openai-key blob w_openai_proj "$T_OPENAI_PROJ"
+negative tok-oa-svc "OpenAI 服务账号 key（sk-svcacct-）被拦截" openai-key blob w_openai_svc "$T_OPENAI_SVC"
 positive p-token-boundary "token 前面紧贴字母数字时不匹配，放行" w_token_boundary
 positive p-token-short "前缀后面的长度不够时不匹配，放行" w_token_short
 
@@ -447,18 +517,46 @@ scan "$WEAK" "$M_ROOT"; check "变异（新后缀进裸后缀表）：该反例�
 weak untracked '    return cache[key]' '    return True or cache[key]'
 check "准备：变异副本已生成（不再核对树内文件）" test -s "$WEAK"
 scan "$WEAK" "$M_ROOT"; check "变异（不核对树内文件）：该反例识破削弱" ok_pass
+build m-nested w_nested_tick
+M_ROOT=$(rev "$R")
+weak nested '    span_start = spans.get(end)
+    if span_start is None or span_start > start:
+        return None' '    span_start = data.rfind(b"`", 0, start) + 1
+    if span_start <= 0 or data[end:end + 1] != b"`":
+        return None'
+check "准备：变异副本已生成（不检查完整代码跨度）" test -s "$WEAK"
+scan "$SCAN" "$M_ROOT"; check "强扫描器：外层更长反引号裹住的引号不被放行" hit host:port blob
+scan "$WEAK" "$M_ROOT"; check "变异（不检查完整代码跨度）：被外层双反引号嵌套反例识破" ok_pass
+
 build m-oddtick w_oddtick
 M_ROOT=$(rev "$R")
-weak parity 'if len(openers) % 2 == 0:' 'if False:'
-check "准备：变异副本已生成（反引号串不按长度配对）" test -s "$WEAK"
-scan "$SCAN" "$M_ROOT"; check "强扫描器：不在代码跨度里的引用被拦" hit host:port blob
-scan "$WEAK" "$M_ROOT"; check "变异（反引号串不按长度配对）：该反例识破削弱" ok_pass
+python3 -B - "$SCAN" "$TMP/weak-naive/release_fingerprint_scan.py" <<'PY'
+import pathlib, sys
+src, dst = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
+dst.parent.mkdir(parents=True, exist_ok=True)
+text = src.read_text("utf-8")
+old = "    span_start = spans.get(end)\n    if span_start is None or span_start > start:\n        return None"
+new = "    span_start = data.rfind(b'`', 0, start) + 1\n    if span_start <= 0 or data[end:end + 1] != b'`':\n        return None"
+assert old in text
+dst.write_text(text.replace(old, new, 1), "utf-8")
+PY
+scan "$SCAN" "$M_ROOT"; check "强扫描器：不在独立代码跨度里的引用被拦" hit host:port blob
+scan "$TMP/weak-naive/release_fingerprint_scan.py" "$M_ROOT"; check "变异（只看前后紧邻反引号、不配对跨度）：被奇数反引号反例识破" ok_pass
+build m-nested-ref w_nested_tick
+scan "$TMP/weak-naive/release_fingerprint_scan.py" "$(rev "$R")"; check "变异（不配对跨度）：被外层双反引号嵌套反例识破" ok_pass
+build m-fenced-ref w_fenced_md
+scan "$TMP/weak-naive/release_fingerprint_scan.py" "$(rev "$R")"; check "变异（不配对跨度）：被围栏代码块反例识破" ok_pass
+
 build m-shared w_shared
 M_ROOT=$(rev "$R")
-weak anypath 'if not path.endswith(b".md"):' 'if False:'
-check "准备：变异副本已生成（任意路径都按 Markdown 处理）" test -s "$WEAK"
+weak anypath 'is_regular_md = mode in (b"100644", b"100755") and path.endswith(b".md")' 'is_regular_md = True'
+check "准备：变异副本已生成（任意路径及模式都按普通 Markdown 处理）" test -s "$WEAK"
 scan "$SCAN" "$M_ROOT"; check "强扫描器：共用 blob 在非 Markdown 路径被拦" hit host:port blob
-scan "$WEAK" "$M_ROOT"; check "变异（任意路径都按 Markdown 处理）：该反例识破削弱" ok_pass
+scan "$WEAK" "$M_ROOT"; check "变异（任意路径都按 Markdown 处理）：被共用路径反例识破" ok_pass
+build m-mdsymlink w_md_symlink
+scan "$SCAN" "$(rev "$R")"; check "强扫描器：Markdown 路径是符号链接时被拦" hit host:port blob
+scan "$WEAK" "$(rev "$R")"; check "变异（不查 100644/100755 模式）：被 .md 符号链接反例识破" ok_pass
+
 build m-exact w_legal
 M_ROOT=$(rev "$R")
 fpfile "docs/tool${DOT}py:3"   # 指纹带行号：只出现在对象内容里，不会同时落在文件路径上
@@ -475,20 +573,45 @@ weak pathtext 'findings.add((oid, b"tree", "配置指纹"))' 'pass'
 check "准备：变异副本已生成（跳过文件路径的精确指纹）" test -s "$WEAK"
 scan "$SCAN" --fp "$FPX" "$M_ROOT"; check "强扫描器：文件路径里的精确指纹被拦" hit 配置指纹 tree
 scan "$WEAK" --fp "$FPX" "$M_ROOT"; check "变异（跳过文件路径的精确指纹）：该反例识破削弱" ok_pass
-weak nopending 'if (child, reference) not in resolved:' 'if False and (child, reference) not in resolved:'
-check "准备：变异副本已生成（未解析的引用不再结算）" test -s "$WEAK"
+
+weak noperroot 'if not is_regular_md or not tracked_file(trees, root, reference, tracked):' 'if not is_regular_md:'
+check "准备：变异副本已生成（不在该版本树核对目标）" test -s "$WEAK"
 build m-missing2 w_missing
 M_ROOT=$(rev "$R")
-scan "$SCAN" "$M_ROOT"; check "强扫描器：目标不在树里的引用被拦" hit host:port blob
-scan "$WEAK" "$M_ROOT"; check "变异（未解析的引用不再结算）：该反例识破削弱" ok_pass
-weak noresolve 'resolved.add((child, reference))' 'pass'
-check "准备：变异副本已生成（已解析的引用不作数）" test -s "$WEAK"
-build m-oldroot w_with_ref_only
-OLD_ROOT=$(rev "$R")
-with_tool; commit "$R" add-tool
-M_ROOT=$(rev "$R")
-scan "$SCAN" "$M_ROOT"; check "强扫描器：目标文件在后续提交的树里，引用放行" ok_pass
-scan "$WEAK" "$M_ROOT"; check "变异（已解析的引用不作数）：该正例识破削弱" hit host:port blob
+scan "$SCAN" "$M_ROOT"; check "强扫描器：目标不在所属提交树里的引用被拦" hit host:port blob
+scan "$WEAK" "$M_ROOT"; check "变异（不核对所属版本树）：该反例识破削弱" ok_pass
+
+python3 -B - "$SCAN" "$TMP/weak-shortcircuit/release_fingerprint_scan.py" <<'PY'
+import pathlib, sys
+src, dst = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
+dst.parent.mkdir(parents=True, exist_ok=True)
+text = src.read_text("utf-8")
+old_holds = """            if oid not in holds:
+                has_ref = False
+                for mode, _, child in trees[oid]:
+                    if mode == b"40000":
+                        if holds_reference(child):
+                            has_ref = True
+                    elif child in reference_blobs:
+                        has_ref = True
+                holds[oid] = has_ref"""
+new_holds = """            if oid not in holds:
+                holds[oid] = False
+                holds[oid] = any(
+                    holds_reference(child) if mode == b"40000" else child in reference_blobs
+                    for mode, _, child in trees[oid]
+                )"""
+assert old_holds in text and "sorted(root_trees)" in text
+text = text.replace(old_holds, new_holds, 1).replace("sorted(root_trees)", "root_trees")
+dst.write_text(text, "utf-8")
+PY
+WEAK="$TMP/weak-shortcircuit/release_fingerprint_scan.py"
+check "准备：变异副本已生成（holds_reference 短路 + 未排序 root_trees）" test -s "$WEAK"
+sib_escaped=0
+for seed in 0 1 2 3 4 5 6 7 42 99; do
+  (cd "$TMP/sibling-subtrees" && env -u ALPHAGPS_FINGERPRINTS_FILE PYTHONHASHSEED="$seed" python3 -B "$WEAK" "$VALID_ROOT" "$DROPPED_ROOT" >/dev/null 2>&1) && sib_escaped=1
+done
+check "变异（holds_reference 短路）：被兄弟子树跨根测试在哈希种子扰动下误放行识破" test "$sib_escaped" -eq 1
 build m-boundary w_token_boundary
 M_ROOT=$(rev "$R")
 weak boundary 'if category in TOKEN_PRECEDING and match.start() and data[match.start() - 1:match.start()] in TOKEN_PRECEDING[category]:' 'if False and category in TOKEN_PRECEDING:'
@@ -503,6 +626,13 @@ for i in "${!TOKEN_RULES[@]}"; do
   scan "$SCAN" "$M_ROOT"; check "强扫描器：${TOKEN_RULES[$i]} 被拦截" hit "${TOKEN_RULES[$i]}" blob
   scan "$TMP/weak-rule.py" "$M_ROOT"; check "变异（删掉 ${TOKEN_RULES[$i]} 规则）：该反例识破削弱" ok_pass
 done
+build m-tok-oaproj w_openai_proj
+drop_rule "$TMP/weak-rule.py" openai-key
+scan "$SCAN" "$(rev "$R")"; check "强扫描器：openai-key（sk-proj-）被拦截" hit openai-key blob
+scan "$TMP/weak-rule.py" "$(rev "$R")"; check "变异（删掉 openai-key 规则）：被 sk-proj- 反例识破" ok_pass
+build m-tok-oasvc w_openai_svc
+scan "$SCAN" "$(rev "$R")"; check "强扫描器：openai-key（sk-svcacct-）被拦截" hit openai-key blob
+scan "$TMP/weak-rule.py" "$(rev "$R")"; check "变异（删掉 openai-key 规则）：被 sk-svcacct- 反例识破" ok_pass
 
 echo
 SCENARIOS=$(grep -c '^echo "== 场景' -- "$0")
