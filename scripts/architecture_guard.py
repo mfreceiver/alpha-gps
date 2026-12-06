@@ -375,10 +375,14 @@ class Declarations:
         self.class_members = {}  # 类体 { 的 token 下标 → 该类直接成员及主构造参数简单名集合
         self.class_types = {}  # 类体 { 的 token 下标 → 该类直接嵌套类型简单名集合
         self.enum_entries = {}  # 枚举体 { 的 token 下标 → 该枚举的常量名集合
+        self.class_own_names = {}  # 具名类型 { 的 token 下标 → 该类型自身简单名
+        self.self_call_sigs = {}  # 类型 { 的 token 下标 → 类型自身范围内可见的构造与伴生 invoke 签名
+        self.has_companion = set()  # 拥有 companion object 的类型 { 的 token 下标
+        self.static_header_cuts = []  # [(起点下标, header_end)]：嵌套静态类型类头（含前缀注解）切断外层实例接收者
         self.static_value_names = {}  # 类体 { 的 token 下标 → companion object 值/属性/子 object 简单名集合
         self.static_fun_specs = {}  # 类体 { 的 token 下标 → companion object 可调用签名 {名: [sig, ...]}
         self.static_types = {}  # 类体 { 的 token 下标 → companion object 直接嵌套类型简单名集合
-        self.static_ctor_arities = {}  # 类体 { 的 token 下标 → companion object 嵌套类构造签名 {名: [sig, ...]}
+        self.static_ctor_arities = {}  # 类体 { 的 token 下标 → companion object 嵌套类构造/单例 invoke 签名
         self.static_value_types = {}  # 类体 { 的 token 下标 → 可作值引用的直接嵌套类型（object / 含可见 companion 的类）
         self.nested_ctor_arities = {}  # 类体 { 的 token 下标 → {直接非 inner 嵌套类/SAM 接口: [sig, ...]}
         self.invoke_arities = {}  # 类/枚举/object 体 { 的 token 下标 → 直接 operator fun invoke 签名列表
@@ -1189,14 +1193,13 @@ def extract_param_details(tokens, start, end):
     return [(idx, ident, default_span) for idx, ident, default_span, _ in _extract_param_specs(tokens, start, end)]
 
 
-def _count_type_args_in_angles(tokens, open_lt, close_gt):
-    """统计 <...> 类型实参或形参表的顶层项数。"""
+def _count_comma_items(tokens, start, end):
+    """统计 tokens[start:end] 内顶层（括号/方括号/花括号/角括号平衡且跳过注解）逗号分隔项数。"""
     paren = bracket = brace = angle = 0
     count = 0
     has_item = False
-    index = open_lt + 1
-    limit = close_gt - 1
-    while index < limit:
+    index = start
+    while index < end:
         tok = tokens[index][0]
         if tok == "@" and paren == 0 and bracket == 0 and brace == 0 and angle == 0:
             index = skip_annotation(tokens, index)
@@ -1233,41 +1236,54 @@ def _count_type_args_in_angles(tokens, open_lt, close_gt):
     return count
 
 
-def _make_callable_sig(tokens, open_p, close_p, type_param_count=0):
-    """从形参括号对构造可调用签名字典（位置、命名、vararg 与泛型参数数）。"""
-    specs = _extract_param_specs(tokens, open_p + 1, close_p - 1)
-    params = tuple((p_name, default_span is not None, is_vararg) for _, p_name, default_span, is_vararg in specs)
+def _build_sig(params, type_param_count=0):
+    name_to_idx = {}
+    for idx, (p_name, _, _) in enumerate(params):
+        if p_name is not None and p_name not in name_to_idx:
+            name_to_idx[p_name] = idx
     min_args = sum(1 for _, has_def, is_var in params if not has_def and not is_var)
     has_vararg = any(is_var for _, _, is_var in params)
     return {
         "params": params,
-        "param_names": frozenset(p_name for p_name, _, _ in params),
+        "name_to_idx": name_to_idx,
         "min_args": min_args,
         "max_args": None if has_vararg else len(params),
         "type_param_count": type_param_count,
     }
 
 
-def _make_fixed_sig(min_args, max_args, type_param_count=0):
-    """构造无命名形参的定参/区间签名（用于默认构造、SAM 接口与函数类型属性）。"""
-    return {
-        "params": tuple((None, i >= min_args, False) for i in range(max_args if max_args is not None else min_args)),
-        "param_names": frozenset(),
-        "min_args": min_args,
-        "max_args": max_args,
-        "type_param_count": type_param_count,
-    }
+def _make_callable_sig(tokens, open_p, close_p, type_param_count=0):
+    """从形参括号对构造可调用签名字典（有序形参、命名索引、vararg 与泛型参数数）。"""
+    specs = _extract_param_specs(tokens, open_p + 1, close_p - 1)
+    params = tuple((p_name, default_span is not None, is_vararg) for _, p_name, default_span, is_vararg in specs)
+    return _build_sig(params, type_param_count=type_param_count)
+
+
+def _make_fixed_sig(min_args, max_args, type_param_count=0, named_single=None):
+    """构造无命名形参的定参签名（函数类型、默认构造、或具名 SAM 参数 function）。"""
+    if named_single is not None:
+        return _build_sig(((named_single, False, False),), type_param_count=type_param_count)
+    params = tuple((None, i >= min_args, False) for i in range(max_args if max_args is not None else min_args))
+    return _build_sig(params, type_param_count=type_param_count)
 
 
 def _parse_parens_call_args(tokens, start, end):
-    """解析调用括号内 tokens[start:end] 的 (实参数, 前导位置实参数, 命名实参名集合)。"""
+    """解析调用括号内 tokens[start:end] 的有序实参名元组（位置实参为 None，命名实参为参数名）。"""
     paren = bracket = brace = 0
-    count = 0
-    positional_count = 0
-    named_args = set()
-    seen_named = False
+    args = []
     has_item = False
     item_start = None
+
+    def _arg_label(seg_end):
+        if (item_start is not None
+                and item_start + 1 < seg_end
+                and is_identifier(tokens[item_start][0])
+                and tokens[item_start][0] not in KOTLIN_HARD_KEYWORDS
+                and tokens[item_start + 1][0] == "="
+                and (item_start + 2 >= seg_end or tokens[item_start + 2][0] != "=")):
+            return name(tokens[item_start][0])
+        return None
+
     index = start
     while index < end:
         tok = tokens[index][0]
@@ -1304,20 +1320,7 @@ def _parse_parens_call_args(tokens, start, end):
                     continue
             if tok == ",":
                 if has_item:
-                    is_named = (
-                        item_start is not None
-                        and item_start + 1 < index
-                        and is_identifier(tokens[item_start][0])
-                        and tokens[item_start][0] not in KOTLIN_HARD_KEYWORDS
-                        and tokens[item_start + 1][0] == "="
-                        and (item_start + 2 >= index or tokens[item_start + 2][0] != "=")
-                    )
-                    if is_named:
-                        named_args.add(name(tokens[item_start][0]))
-                        seen_named = True
-                    elif not seen_named:
-                        positional_count += 1
-                    count += 1
+                    args.append(_arg_label(index))
                     has_item = False
                     item_start = None
             else:
@@ -1326,20 +1329,8 @@ def _parse_parens_call_args(tokens, start, end):
                 has_item = True
         index += 1
     if has_item:
-        is_named = (
-            item_start is not None
-            and item_start + 1 < end
-            and is_identifier(tokens[item_start][0])
-            and tokens[item_start][0] not in KOTLIN_HARD_KEYWORDS
-            and tokens[item_start + 1][0] == "="
-            and (item_start + 2 >= end or tokens[item_start + 2][0] != "=")
-        )
-        if is_named:
-            named_args.add(name(tokens[item_start][0]))
-        elif not seen_named:
-            positional_count += 1
-        count += 1
-    return count, positional_count, frozenset(named_args)
+        args.append(_arg_label(end))
+    return tuple(args)
 
 
 def _parse_call_site(tokens, name_idx, allow_newline_parens=True):
@@ -1351,44 +1342,62 @@ def _parse_call_site(tokens, name_idx, allow_newline_parens=True):
         gt_end = find_type_args_end(tokens, cur)
         if gt_end is None:
             return None
-        type_arg_count = _count_type_args_in_angles(tokens, cur, gt_end)
+        type_arg_count = _count_comma_items(tokens, cur + 1, gt_end - 1)
         cur = gt_end
-    count = 0
-    positional_count = 0
-    named_args = frozenset()
+    paren_args = ()
     has_parens = False
     if cur < total and tokens[cur][0] == "(" and (allow_newline_parens or tokens[cur][2] == tokens[cur - 1][2]):
         has_parens = True
         close_p = skip_balanced(tokens, cur, "(", ")")
-        count, positional_count, named_args = _parse_parens_call_args(tokens, cur + 1, close_p - 1)
+        paren_args = _parse_parens_call_args(tokens, cur + 1, close_p - 1)
         cur = close_p
     probe = _skip_trailing_lambda_prefix(tokens, cur)
     has_lambda = probe < total and tokens[probe][0] == "{"
     if not has_parens and not has_lambda:
         return None
-    if has_lambda:
-        count += 1
-        if not named_args:
-            positional_count += 1
-    return count, positional_count, named_args, has_lambda, type_arg_count
+    return paren_args, has_lambda, type_arg_count
 
 
 def _matches_sig(call_spec, sig):
-    """单个调用点特征是否满足单个可调用签名的实参、命名、vararg 与显式泛型约束。"""
-    total_args, positional_count, named_args, has_lambda, type_arg_count = call_spec
+    """单个调用点特征是否满足单个可调用签名的有序实参、命名、vararg、必填形参与显式泛型约束。"""
+    paren_args, has_lambda, type_arg_count = call_spec
+    total_args = len(paren_args) + (1 if has_lambda else 0)
     if type_arg_count > 0 and type_arg_count != sig["type_param_count"]:
         return False
-    if total_args < sig["min_args"] or (sig["max_args"] is not None and total_args > sig["max_args"]):
+    if sig["max_args"] is not None and total_args > sig["max_args"]:
         return False
-    if named_args:
-        if not named_args.issubset(sig["param_names"]):
-            return False
-        params = sig["params"]
-        covered_end = len(params) - 1 if (has_lambda and params) else len(params)
-        for idx in range(positional_count, covered_end):
-            p_name, has_def, is_var = params[idx]
-            if not has_def and not is_var and p_name not in named_args:
+    params = sig["params"]
+    name_to_idx = sig["name_to_idx"]
+    filled = set()
+    next_pos = 0
+    allow_positional = True
+    for arg_name in paren_args:
+        if arg_name is not None:
+            slot = name_to_idx.get(arg_name)
+            if slot is None or slot in filled:
                 return False
+            filled.add(slot)
+            if allow_positional and slot == next_pos and not params[slot][2]:
+                next_pos += 1
+            else:
+                allow_positional = False
+        else:
+            if not allow_positional or next_pos >= len(params):
+                return False
+            filled.add(next_pos)
+            if not params[next_pos][2]:
+                next_pos += 1
+    if has_lambda:
+        if not params:
+            return False
+        last_slot = len(params) - 1
+        if last_slot in filled and not params[last_slot][2]:
+            return False
+        filled.add(last_slot)
+    for idx in range(len(params)):
+        _, has_def, is_var = params[idx]
+        if not has_def and not is_var and idx not in filled:
+            return False
     return True
 
 
@@ -1398,18 +1407,43 @@ def _matches_arity(call_spec, sigs):
 
 
 def _function_type_sig(tokens, type_start, end_pos):
-    """若非空属性类型为顶层函数类型 (A, B) -> C，返回对应定参签名；否则返回 None。"""
-    if end_pos <= type_start or tokens[end_pos - 1][0] == "?":
+    """若属性外层类型为非空函数类型（含括号包装、可空返回值、suspend 与 Receiver.()），返回定参签名。"""
+    cur, hi = type_start, end_pos
+    while cur < hi:
+        while cur < hi and (tokens[cur][0] == "@" or (tokens[cur][0] == "suspend" and _is_suspend_type_prefix(tokens, cur))):
+            cur = skip_annotation(tokens, cur) if tokens[cur][0] == "@" else cur + 1
+        if cur < hi and tokens[cur][0] == "(":
+            close_p = skip_balanced(tokens, cur, "(", ")")
+            if close_p < hi and tokens[close_p][0] == "?":
+                return None
+            if close_p == hi:
+                cur += 1
+                hi -= 1
+                continue
+        break
+    if cur >= hi:
         return None
-    cur = type_start
-    while cur < end_pos and (tokens[cur][0] == "@" or (tokens[cur][0] == "suspend" and _is_suspend_type_prefix(tokens, cur))):
-        cur = skip_annotation(tokens, cur) if tokens[cur][0] == "@" else cur + 1
-    if cur >= end_pos or tokens[cur][0] != "(":
-        return None
-    close_p = skip_balanced(tokens, cur, "(", ")")
-    if close_p < end_pos and tokens[close_p][0] == "->":
-        argc, _, _ = _parse_parens_call_args(tokens, cur + 1, close_p - 1)
-        return _make_fixed_sig(argc, argc)
+    if tokens[cur][0] == "(":
+        close_p = skip_balanced(tokens, cur, "(", ")")
+        if close_p < hi and tokens[close_p][0] == "->":
+            argc = _count_comma_items(tokens, cur + 1, close_p - 1)
+            return _make_fixed_sig(argc, argc)
+        if close_p + 1 < hi and tokens[close_p][0] == "." and tokens[close_p + 1][0] == "(":
+            rec_p = close_p + 1
+            close_p2 = skip_balanced(tokens, rec_p, "(", ")")
+            if close_p2 < hi and tokens[close_p2][0] == "->":
+                argc = 1 + _count_comma_items(tokens, rec_p + 1, close_p2 - 1)
+                return _make_fixed_sig(argc, argc)
+    elif is_type_name(tokens[cur][0]):
+        pos = _skip_dotted_type_name(tokens, cur)
+        while pos < hi and tokens[pos][0] == "?":
+            pos += 1
+        if pos + 1 < hi and tokens[pos][0] == "." and tokens[pos + 1][0] == "(":
+            rec_p = pos + 1
+            close_p2 = skip_balanced(tokens, rec_p, "(", ")")
+            if close_p2 < hi and tokens[close_p2][0] == "->":
+                argc = 1 + _count_comma_items(tokens, rec_p + 1, close_p2 - 1)
+                return _make_fixed_sig(argc, argc)
     return None
 
 
@@ -1755,6 +1789,11 @@ def parse_declarations(tokens):
         if parent_b in companion_owner:
             found.static_ctor_arities.setdefault(companion_owner[parent_b], {}).setdefault(cls_name, []).append(sig)
 
+    def _record_nested_value_invoke(parent_b, val_name, sig):
+        found.nested_value_invoke_arities.setdefault(parent_b, {}).setdefault(val_name, []).append(sig)
+        if parent_b in companion_owner:
+            found.static_ctor_arities.setdefault(companion_owner[parent_b], {}).setdefault(val_name, []).append(sig)
+
     def _on_decl_enum_entry(name_idx, brace_idx):
         enum_brace = enum_state["brace"]
         found.names.add(name(tokens[name_idx][0]))
@@ -1844,23 +1883,26 @@ def parse_declarations(tokens):
             sec_priv = any(tokens[m][0] in ("private", "protected") for m in c_mods)
             cls_brace = stack[-1][1]
             has_explicit_ctor.add(cls_brace)
-            if not sec_priv and index + 1 < total and tokens[index + 1][0] == "(":
+            if index + 1 < total and tokens[index + 1][0] == "(":
                 sec_end = skip_balanced(tokens, index + 1, "(", ")")
-                if cls_brace in nested_class_parent:
-                    p_brace, c_name, cls_tp_count = nested_class_parent[cls_brace]
-                    sig = _make_callable_sig(tokens, index + 1, sec_end, type_param_count=cls_tp_count)
-                    if cls_brace not in pending_default_ctor:
-                        _record_nested_ctor(p_brace, c_name, sig)
+                tp_cnt = nested_class_parent[cls_brace][2] if cls_brace in nested_class_parent else 0
+                sig = _make_callable_sig(tokens, index + 1, sec_end, type_param_count=tp_cnt)
+                found.self_call_sigs.setdefault(cls_brace, []).append(sig)
+                if not sec_priv:
+                    if cls_brace in nested_class_parent:
+                        p_brace, c_name, _ = nested_class_parent[cls_brace]
+                        if cls_brace not in pending_default_ctor:
+                            _record_nested_ctor(p_brace, c_name, sig)
+                        else:
+                            explicit_ctors.setdefault(cls_brace, []).append(sig)
                     else:
                         explicit_ctors.setdefault(cls_brace, []).append(sig)
-                else:
-                    explicit_ctors.setdefault(cls_brace, []).append(_make_callable_sig(tokens, index + 1, sec_end))
             index += 1
             continue
         if token not in DECLARATION_KEYWORDS and token not in MEMBER_KEYWORDS:
             index += 1
             continue
-        decl_mods, _ = _preceding_modifier_scan(tokens, index, min_index=stmt_boundary_by_depth.get(len(stack), 0))
+        decl_mods, mod_start = _preceding_modifier_scan(tokens, index, min_index=stmt_boundary_by_depth.get(len(stack), 0))
         mod_set = {tokens[m][0] for m in decl_mods}
         private_declaration = "private" in mod_set
         if token in ("class", "interface"):
@@ -1873,7 +1915,7 @@ def parse_declarations(tokens):
             declared = name(tokens[index + 1][0])
             record(declared, False, private_declaration, is_type=True)
             cursor = index + 2
-            cls_tp_count = _count_type_args_in_angles(tokens, cursor, skip_balanced(tokens, cursor, "<", ">")) if cursor < total and tokens[cursor][0] == "<" else 0
+            cls_tp_count = _count_comma_items(tokens, cursor + 1, skip_balanced(tokens, cursor, "<", ">") - 1) if cursor < total and tokens[cursor][0] == "<" else 0
             ctor_pos = skip_ctor_prefix(tokens, cursor)
             ctor_props = set()
             ctor_priv = False
@@ -1891,26 +1933,30 @@ def parse_declarations(tokens):
             if ctor_pos < total and tokens[ctor_pos][0] == "(":
                 ctor_end = skip_balanced(tokens, ctor_pos, "(", ")")
                 ctor_props = declare_parameters(found, tokens, ctor_pos + 1, ctor_end - 1)
-                if not ctor_priv:
-                    primary_sig = _make_callable_sig(tokens, ctor_pos, ctor_end, type_param_count=cls_tp_count)
+                primary_sig = _make_callable_sig(tokens, ctor_pos, ctor_end, type_param_count=cls_tp_count)
             header_end = skip_class_header(tokens, cursor)
             parent_brace = stack[-1][1] if stack and stack[-1] is not None and stack[-1][0] is not None else None
             can_instantiate = token == "class" and not is_enum and not is_inner and "abstract" not in mod_set and "sealed" not in mod_set
+            if stack and stack[-1] is not None and not is_inner and mod_start < header_end:
+                found.static_header_cuts.append((mod_start, header_end))
             if parent_brace is not None and is_fun_interface:
-                _record_nested_ctor(parent_brace, declared, _make_fixed_sig(1, 1, type_param_count=cls_tp_count))
+                _record_nested_ctor(parent_brace, declared, _make_fixed_sig(1, 1, type_param_count=cls_tp_count, named_single="function"))
             if header_end < total and tokens[header_end][0] == "{":  # 只有紧跟类头的 { 才是类体
                 class_body_meta[header_end] = (declared, ctor_props, is_enum)
+                found.class_own_names[header_end] = declared
+                if can_instantiate and primary_sig is not None:
+                    found.self_call_sigs.setdefault(header_end, []).append(primary_sig)
                 if parent_brace is not None and not is_enum and not is_inner:
                     nested_class_parent[header_end] = (parent_brace, declared, cls_tp_count)
                     if can_instantiate:
-                        if primary_sig is not None:
+                        if primary_sig is not None and not ctor_priv:
                             _record_nested_ctor(parent_brace, declared, primary_sig)
                         elif ctor_pos >= total or tokens[ctor_pos][0] != "(":
                             pending_default_ctor[header_end] = (parent_brace, declared, cls_tp_count)
             else:
                 mark_decl_stmt_end(header_end)
                 if parent_brace is not None and can_instantiate:
-                    if primary_sig is not None:
+                    if primary_sig is not None and not ctor_priv:
                         _record_nested_ctor(parent_brace, declared, primary_sig)
                     elif ctor_pos >= total or tokens[ctor_pos][0] != "(":
                         _record_nested_ctor(parent_brace, declared, _make_fixed_sig(0, 0, type_param_count=cls_tp_count))
@@ -1932,6 +1978,8 @@ def parse_declarations(tokens):
             parent_brace = stack[-1][1] if stack and stack[-1] is not None and stack[-1][0] is not None else None
             is_nonpublic = "private" in mod_set or "protected" in mod_set
             if parent_brace is not None:
+                if companion:
+                    found.has_companion.add(parent_brace)
                 if companion and not is_nonpublic and parent_brace in nested_class_parent:
                     gp_brace, owner_name, _ = nested_class_parent[parent_brace]
                     found.static_value_types.setdefault(gp_brace, set()).add(owner_name)
@@ -1940,8 +1988,11 @@ def parse_declarations(tokens):
                     if parent_brace in companion_owner:
                         found.static_value_names.setdefault(companion_owner[parent_brace], set()).add(declared)
             header_end = skip_class_header(tokens, cursor)
+            if stack and stack[-1] is not None and mod_start < header_end:
+                found.static_header_cuts.append((mod_start, header_end))
             if header_end < total and tokens[header_end][0] == "{":
                 class_body_meta[header_end] = (declared, set(), False)
+                found.class_own_names[header_end] = declared
                 if parent_brace is not None:
                     if companion:
                         companion_owner[header_end] = parent_brace
@@ -1971,7 +2022,7 @@ def parse_declarations(tokens):
             fn_tp_count = 0
             if cursor < total and tokens[cursor][0] == "<":
                 end_tp = skip_balanced(tokens, cursor, "<", ">")
-                fn_tp_count = _count_type_args_in_angles(tokens, cursor, end_tp)
+                fn_tp_count = _count_comma_items(tokens, cursor + 1, end_tp - 1)
                 cursor = end_tp
             declared, extension, cursor = declared_member(tokens, cursor)
             if declared is not None:
@@ -1989,15 +2040,17 @@ def parse_declarations(tokens):
                         found.static_fun_specs.setdefault(companion_owner[owner_b], {}).setdefault(declared, []).append(sig)
                     if "operator" in mod_set and declared == "invoke":
                         found.invoke_arities.setdefault(owner_b, []).append(sig)
+                        if owner_b in companion_owner:
+                            found.self_call_sigs.setdefault(companion_owner[owner_b], []).append(sig)
                         if "private" not in mod_set and "protected" not in mod_set:
                             if owner_b in object_parent:
                                 p_b, o_name = object_parent[owner_b]
-                                found.nested_value_invoke_arities.setdefault(p_b, {}).setdefault(o_name, []).append(sig)
+                                _record_nested_value_invoke(p_b, o_name, sig)
                             if owner_b in companion_owner and owner_b not in private_companions:
                                 host_b = companion_owner[owner_b]
                                 if host_b in nested_class_parent:
                                     gp_b, cls_name, _ = nested_class_parent[host_b]
-                                    found.nested_value_invoke_arities.setdefault(gp_b, {}).setdefault(cls_name, []).append(sig)
+                                    _record_nested_value_invoke(gp_b, cls_name, sig)
                 sig_pos = end
             sig_end = _member_sig_tail(tokens, sig_pos)
             if sig_end < total and tokens[sig_end][0] == "=":
@@ -2043,12 +2096,23 @@ def parse_declarations(tokens):
                 elif cursor >= after_sig and has_init and tokens[after_sig][0] == "=":
                     rhs = _skip_trailing_lambda_prefix(tokens, after_sig + 1)
                     if rhs < total and tokens[rhs][0] == "{":
-                        found.static_fun_specs.setdefault(host_b, {}).setdefault(declared, []).append(_make_fixed_sig(0, 1))
-                    elif rhs + 1 < total and tokens[rhs][0] == "fun" and tokens[rhs + 1][0] == "(":
-                        fp_end = skip_balanced(tokens, rhs + 1, "(", ")")
-                        found.static_fun_specs.setdefault(host_b, {}).setdefault(declared, []).append(
-                            _make_callable_sig(tokens, rhs + 1, fp_end)
-                        )
+                        arrow = lambda_arrow_index(tokens, rhs)
+                        argc = _count_comma_items(tokens, rhs + 1, arrow) if arrow is not None else 0
+                        found.static_fun_specs.setdefault(host_b, {}).setdefault(declared, []).append(_make_fixed_sig(argc, argc))
+                    elif rhs < total and tokens[rhs][0] == "fun":
+                        fp = rhs + 1
+                        has_rec = False
+                        if fp < total and tokens[fp][0] != "(":
+                            fp = skip_type(tokens, fp)
+                        if fp + 1 < total and tokens[fp][0] == "." and tokens[fp + 1][0] == "(":
+                            has_rec = True
+                            fp += 1
+                        if fp < total and tokens[fp][0] == "(":
+                            fp_end = skip_balanced(tokens, fp, "(", ")")
+                            fn_sig = _make_callable_sig(tokens, fp, fp_end)
+                            min_a = fn_sig["min_args"] + (1 if has_rec else 0)
+                            max_a = (fn_sig["max_args"] + 1) if (fn_sig["max_args"] is not None and has_rec) else fn_sig["max_args"]
+                            found.static_fun_specs.setdefault(host_b, {}).setdefault(declared, []).append(_make_fixed_sig(min_a, max_a))
             prop_end = skip_delegation(tokens, after_sig + 1, allow_trailing_brace=True) if has_init else after_sig
             mark_decl_stmt_end(prop_end)
             if (not stack) or (stack[-1] is not None):
@@ -2417,6 +2481,8 @@ def bare_references(source, only, extensions):
     lambda_params_at_arrow = {}
     expr_param_start = {}
     header_cut_at = {}
+    for cut_start, cut_end in source.declarations.static_header_cuts:
+        header_cut_at.setdefault(cut_start, []).append(cut_end)
     expr_fun_at = {}
     expr_for_at = {}
     deferred_local_at = {}
@@ -2509,6 +2575,13 @@ def bare_references(source, only, extensions):
             return True
         return _matches_arity(call_spec, entry.get("nested_value_invoke_arities", {}).get(simple, ()))
 
+    def _self_owner_shadowed(entry, simple, type_only, is_class_literal, is_callable_ref, call_spec):
+        if simple != entry.get("own_name") or type_only or is_class_literal or is_callable_ref:
+            return False
+        if call_spec is None:
+            return bool(entry.get("has_companion"))
+        return _matches_arity(call_spec, entry.get("self_call_sigs", ()))
+
     def is_shadowed(simple, type_only=False, enum_value=False, call_spec=None, is_class_literal=False, is_callable_ref=False):
         key = "types" if type_only else "names"
         direct_child = None
@@ -2525,6 +2598,8 @@ def bare_references(source, only, extensions):
                     return True
             elif receiver_cut and kind in ("class", "interface"):
                 # 跨过非 inner 嵌套类/枚举/接口/object 后，外层 class/interface 的实例成员不可见
+                if _self_owner_shadowed(entry, simple, type_only, is_class_literal, is_callable_ref, call_spec):
+                    return True
                 if type_only and simple in entry.get("static_types", ()):
                     return True
                 if not type_only:
@@ -2540,6 +2615,8 @@ def bare_references(source, only, extensions):
                 if _static_classifier_shadowed(entry, simple, type_only, is_class_literal, call_spec):
                     return True
             else:
+                if _self_owner_shadowed(entry, simple, type_only, is_class_literal, is_callable_ref, call_spec):
+                    return True
                 if simple in entry.get(key, ()) or (
                     type_only and simple in entry.get("static_types", ())
                 ):
@@ -2548,6 +2625,7 @@ def bare_references(source, only, extensions):
                     (call_spec is None and simple in entry.get("static_value_names", ()))
                     or (is_callable_ref and simple in entry.get("static_fun_specs", ()))
                     or _matches_arity(call_spec, entry.get("static_fun_specs", {}).get(simple, ()))
+                    or _matches_arity(call_spec, entry.get("static_ctor_arities", {}).get(simple, ()))
                 ):
                     return True
                 if not type_only and simple in entry.get("enum_entries", ()):
@@ -2714,8 +2792,6 @@ def bare_references(source, only, extensions):
                 mods, _ = _preceding_modifier_scan(tokens, index, min_index=current_stmt_boundary())
                 is_inner_cls = tok == "class" and any(tokens[m][0] == "inner" for m in mods)
                 is_static_nested = cur_container["kind"] in ("class", "interface", "object", "enum_entry") and not is_inner_cls
-                if is_static_nested and cur < header_end:
-                    header_cut_at.setdefault(cur, []).append(header_end)
                 if after_ctor < header_end and tokens[after_ctor][0] == ":":
                     scan_supertype_header(after_ctor, ctor_names if tok == "class" else ())
                 if header_end < total and tokens[header_end][0] == "{":
@@ -2972,6 +3048,9 @@ def bare_references(source, only, extensions):
                 "kind": kind,
                 "depth": brace_depth,
                 "names": block_names,
+                "own_name": source.declarations.class_own_names.get(index),
+                "has_companion": index in source.declarations.has_companion,
+                "self_call_sigs": list(source.declarations.self_call_sigs.get(index, ())),
                 "types": set(source.declarations.class_types.get(index, ())),
                 "static_value_names": set(source.declarations.static_value_names.get(index, ())),
                 "static_fun_specs": dict(source.declarations.static_fun_specs.get(index, ())),
