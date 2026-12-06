@@ -392,17 +392,44 @@ def skip_annotation(tokens, index):
     if index < total and tokens[index][0] == "<":
         index = skip_balanced(tokens, index, "<", ">")
     if index < total and tokens[index][0] == "(":
-        index = skip_balanced(tokens, index, "(", ")")
+        end_p = skip_balanced(tokens, index, "(", ")")
+        if end_p >= total or tokens[end_p][0] not in ("->", "?"):
+            index = end_p
     return index
 
 
 # 类型位置上不会出现的硬关键字与修饰符（is_identifier 只看拼写，class、fun 这些关键字也算标识符）。
 NOT_A_TYPE_NAME = DECLARATION_KEYWORDS + MEMBER_KEYWORDS + VISIBILITY_MODIFIERS + (
-    "by", "where", "as", "is", "in", "constructor", "get", "set", "field", "init")
+    "where", "as", "is", "in", "constructor", "get", "set", "field", "init")
 
 
 def is_type_name(token):
     return is_identifier(token) and token not in NOT_A_TYPE_NAME
+
+
+def _is_suspend_type_prefix(tokens, index):
+    """tokens[index] 是 `suspend`：仅当后面确实起始函数类型（`(...)`、`@Ann ...` 或 `Receiver.(`）时视为修饰符。"""
+    total = len(tokens)
+    nxt = index + 1
+    if nxt >= total:
+        return False
+    if tokens[nxt][0] in ("@", "("):
+        return True
+    if not is_type_name(tokens[nxt][0]):
+        return False
+    probe = nxt + 1
+    while True:
+        while probe + 1 < total and tokens[probe][0] == "." and is_type_name(tokens[probe + 1][0]):
+            probe += 2
+        if probe < total and tokens[probe][0] == "<":
+            probe = skip_balanced(tokens, probe, "<", ">")
+        if probe + 1 < total and tokens[probe][0] == "." and is_type_name(tokens[probe + 1][0]):
+            probe += 1
+            continue
+        break
+    while probe < total and tokens[probe][0] == "?":
+        probe += 1
+    return probe + 1 < total and tokens[probe][0] == "." and tokens[probe + 1][0] == "("
 
 
 def skip_type(tokens, index):
@@ -414,8 +441,7 @@ def skip_type(tokens, index):
     total = len(tokens)
     while index < total:
         while index < total and (tokens[index][0] == "@" or (
-            tokens[index][0] == "suspend" and index + 1 < total
-            and (tokens[index + 1][0] in ("@", "(") or is_type_name(tokens[index + 1][0]))
+            tokens[index][0] == "suspend" and _is_suspend_type_prefix(tokens, index)
         )):
             index = skip_annotation(tokens, index) if tokens[index][0] == "@" else index + 1
         if index < total and tokens[index][0] == "(":
@@ -450,12 +476,28 @@ def skip_type(tokens, index):
 
 # 表达式里一个操作数之后还能接的二目运算与关键字运算（Elvis 的 ? 归在后缀里，剩下冒号；as / is / in 后面是类型或操作数）。
 EXPRESSION_OPERATORS = (":", "+", "-", "*", "/", "%", "&", "|", "=", "<", ">", "as", "is", "in")
-INFIX_NON_OPERATORS = DECLARATION_KEYWORDS + MEMBER_KEYWORDS + VISIBILITY_MODIFIERS + (
-    "where", "by", "else", "catch", "finally", "constructor", "init", "get", "set", "in", "is", "as"
-)
 # 尾随 lambda 的 { … } 之后还能接的 token。类体 { … } 之后只会是文件尾、下一条声明或外层的右花括号，
 # 所以块后面是这些 token 就说明它是表达式里的 lambda，而不是类体。
 EXPRESSION_CONTINUES = EXPRESSION_OPERATORS + (".", "?", "!", "(", "[", "{", ",", "where")
+
+
+def _is_non_infix_clause(tokens, index):
+    """tokens[index] 是标识符：它在当前位置是否属于声明/访问器/子句关键词（非中缀函数调用）。"""
+    tok = tokens[index][0]
+    if tok in KOTLIN_HARD_KEYWORDS:
+        return True
+    total = len(tokens)
+    prev_tok = tokens[index - 1][0] if index > 0 else ""
+    next_tok = tokens[index + 1][0] if index + 1 < total else ""
+    return (
+        prev_tok in VISIBILITY_MODIFIERS
+        or (tok in ("get", "set", "catch", "constructor") and next_tok == "(")
+        or (tok in ("finally", "init") and next_tok == "{")
+        or (tok in VISIBILITY_MODIFIERS and next_tok in (
+            DECLARATION_KEYWORDS + MEMBER_KEYWORDS + DECLARATION_MODIFIERS + ("get", "set", "constructor")
+        ))
+        or (tok == "where" and index + 2 < total and is_identifier(next_tok) and tokens[index + 2][0] == ":")
+    )
 
 
 def continues_expression(tokens, index):
@@ -464,7 +506,7 @@ def continues_expression(tokens, index):
     token = tokens[index][0]
     if token in EXPRESSION_CONTINUES:
         return True
-    return (is_identifier(token) and token not in INFIX_NON_OPERATORS
+    return (is_identifier(token) and not _is_non_infix_clause(tokens, index)
             and index > 0 and tokens[index][2] == tokens[index - 1][2])
 
 
@@ -743,7 +785,7 @@ def skip_delegation(tokens, index, allow_trailing_brace=False, same_line_callabl
                 if after == after_op:
                     break
                 index = after
-        elif (is_identifier(tok) and tok not in INFIX_NON_OPERATORS
+        elif (is_identifier(tok) and not _is_non_infix_clause(tokens, index)
               and index > 0 and tokens[index][2] == tokens[index - 1][2]):
             after = skip_expression_term(tokens, index + 1, allow_trailing_brace=allow_trailing_brace, same_line_callable=same_line_callable)
             if after == index + 1:
@@ -754,21 +796,23 @@ def skip_delegation(tokens, index, allow_trailing_brace=False, same_line_callabl
     return index
 
 
-def skip_supertypes(tokens, index):
+def skip_supertypes(tokens, index, on_ctor_args=None, on_delegation=None):
     """tokens[index] 是超类型列表的第一项（冒号之后）：跳到列表结束，返回之后的下标。"""
     total = len(tokens)
     while index < total:
-        while index < total and tokens[index][0] == "@":
-            index = skip_annotation(tokens, index)
-        if index < total and tokens[index][0] == "(":  # 函数类型超类型：(Int) -> Unit
-            index = skip_balanced(tokens, index, "(", ")")
         index = skip_type(tokens, index)
         if index < total and tokens[index][0] == "(":  # 超类构造参数
-            index = skip_balanced(tokens, index, "(", ")")
-        index = skip_type(tokens, index)
+            end_arg = skip_balanced(tokens, index, "(", ")")
+            if on_ctor_args is not None:
+                on_ctor_args(index + 1, end_arg - 1)
+            index = end_arg
         if index < total and tokens[index][0] == "by":
-            index = skip_delegation(tokens, index + 1)
-        if index < total and tokens[index][0] == ",":
+            by_pos = index
+            end_del = skip_delegation(tokens, index + 1)
+            if on_delegation is not None:
+                on_delegation(by_pos, end_del)
+            index = end_del
+        if index < total and tokens[index][0] == ",":  # 超类型列表项必须以逗号分隔
             index += 1
             continue
         break
@@ -879,8 +923,8 @@ def declared_member(tokens, index):
     括起来：((A) -> B).name 或 (A) -> B.name。点分之后最后一个名字是声明的成员，前面都是接收者。
     """
     total = len(tokens)
-    while index < total and (tokens[index][0] == "@" or tokens[index][0] == "suspend"):
-        index = skip_annotation(tokens, index) if tokens[index][0] == "@" else index + 1
+    while index < total and tokens[index][0] == "@":
+        index = skip_annotation(tokens, index)
     if index >= total:
         return None, False, index
     declared, extension = None, False
@@ -890,7 +934,7 @@ def declared_member(tokens, index):
             index += 1
         if index < total and tokens[index][0] == "->":
             index += 1
-            while index < total and (tokens[index][0] == "@" or tokens[index][0] == "suspend"):
+            while index < total and (tokens[index][0] == "@" or (tokens[index][0] == "suspend" and _is_suspend_type_prefix(tokens, index))):
                 index = skip_annotation(tokens, index) if tokens[index][0] == "@" else index + 1
             if index < total and tokens[index][0] == "(":
                 index = skip_balanced(tokens, index, "(", ")")
@@ -1773,26 +1817,17 @@ def bare_references(source, only, extensions):
             p_names.add(p_name)
         return p_names
 
-    def scan_supertype_header(colon_pos, header_end, ctor_names):
-        pos = colon_pos + 1
-        while pos < header_end:
-            if tokens[pos][0] == "(":
-                end_arg = skip_balanced(tokens, pos, "(", ")")
-                if ctor_names:
-                    expr_param_start.setdefault(pos + 1, []).append((set(ctor_names), set(), end_arg - 1))
-                pos = end_arg
-            elif tokens[pos][0] == "by":
-                delegation_by_indices.add(pos)
-                end_del = skip_delegation(tokens, pos + 1)
-                if ctor_names:
-                    expr_param_start.setdefault(pos + 1, []).append((set(ctor_names), set(), end_del))
-                pos = end_del
-            elif tokens[pos][0] == "<":
-                pos = skip_balanced(tokens, pos, "<", ">")
-            elif tokens[pos][0] == "@":
-                pos = skip_annotation(tokens, pos)
-            else:
-                pos += 1
+    def scan_supertype_header(colon_pos, ctor_names):
+        def record_ctor_arg(start_pos, end_pos):
+            if ctor_names:
+                expr_param_start.setdefault(start_pos, []).append((set(ctor_names), set(), end_pos))
+
+        def record_delegation(by_pos, end_del):
+            delegation_by_indices.add(by_pos)
+            if ctor_names:
+                expr_param_start.setdefault(by_pos + 1, []).append((set(ctor_names), set(), end_del))
+
+        return skip_supertypes(tokens, colon_pos + 1, record_ctor_arg, record_delegation)
 
     def in_code_block():
         return brace_depth > 0 and (not delim_stack or delim_stack[-1] == "{") and scope_stack[-1]["kind"] in ("block", "fun")
@@ -1846,7 +1881,7 @@ def bare_references(source, only, extensions):
                     after_ctor = close_p
                 header_end = skip_class_header(tokens, cur)
                 if after_ctor < header_end and tokens[after_ctor][0] == ":":
-                    scan_supertype_header(after_ctor, header_end, ctor_names)
+                    scan_supertype_header(after_ctor, ctor_names)
                 if header_end < total and tokens[header_end][0] == "{":
                     class_braces.add(header_end)
                     if ctor_names:
@@ -1860,7 +1895,7 @@ def bare_references(source, only, extensions):
                         deferred_local_at.setdefault(min(header_end, total - 1), set()).add(local_t)
                         deferred_local_types_at.setdefault(min(header_end, total - 1), set()).add(local_t)
             elif tok == "object" and index + 1 < total and tokens[index + 1][0] == ":":
-                scan_supertype_header(index + 1, skip_supertypes(tokens, index + 2), ())
+                scan_supertype_header(index + 1, ())
         elif tok == "interface" and in_code_block() and index + 1 < total and is_identifier(tokens[index + 1][0]):
             decl_name_indices.add(index + 1)
             local_t = name(tokens[index + 1][0])
@@ -1936,6 +1971,8 @@ def bare_references(source, only, extensions):
                     cur = skip_balanced(tokens, cur, "<", ">")
                 v_name, v_ext, after_name = declared_member(tokens, cur)
                 after_sig = skip_type(tokens, after_name + 1) if after_name < total and tokens[after_name][0] == ":" else after_name
+                if after_sig < total and tokens[after_sig][0] == "where":
+                    after_sig = skip_where(tokens, after_sig)
                 has_init = after_sig < total and tokens[after_sig][0] in ("=", "by")
                 if after_sig < total and tokens[after_sig][0] == "by":
                     delegation_by_indices.add(after_sig)
@@ -2080,19 +2117,9 @@ def bare_references(source, only, extensions):
                 and index not in prefix_ann_ends):
             prev_idx = index - 1
             prev_tok = tokens[prev_idx][0]
-            next_tok = tokens[index + 1][0] if index + 1 < total else ""
-            clause_not_infix = (
-                prev_tok in VISIBILITY_MODIFIERS
-                or (tok in ("get", "set", "catch", "constructor") and next_tok == "(")
-                or (tok in ("finally", "init") and next_tok == "{")
-                or (tok in VISIBILITY_MODIFIERS and next_tok in (
-                    DECLARATION_KEYWORDS + MEMBER_KEYWORDS + DECLARATION_MODIFIERS + ("get", "set", "constructor")
-                ))
-                or (tok == "where" and index + 2 < total and is_identifier(next_tok) and tokens[index + 2][0] == ":")
-            )
             if index in delegation_by_indices:
                 infix_call_indices.add(index)
-            elif not clause_not_infix and (in_paren_or_bracket or tokens[prev_idx][2] == tokens[index][2]):
+            elif not _is_non_infix_clause(tokens, index) and (in_paren_or_bracket or tokens[prev_idx][2] == tokens[index][2]):
                 is_jump_lbl = (
                     prev_idx >= 2 and tokens[prev_idx - 1][0] == "@"
                     and _is_tight_at(tokens, prev_idx - 1)
@@ -2158,7 +2185,9 @@ def bare_references(source, only, extensions):
                     if pos < total and tokens[pos][0] == "<":
                         pos = skip_balanced(tokens, pos, "<", ">")
                     if pos < total and tokens[pos][0] == "(":
-                        suspend_type_zone_at[pos] = skip_balanced(tokens, pos, "(", ")")
+                        end_p = skip_balanced(tokens, pos, "(", ")")
+                        if end_p >= total or tokens[end_p][0] not in ("->", "?"):
+                            suspend_type_zone_at[pos] = end_p
 
         if tok == "=" and index in typealias_eq_end:
             type_zone_end = max(type_zone_end, typealias_eq_end.pop(index))
@@ -2194,7 +2223,7 @@ def bare_references(source, only, extensions):
             continue
         after = tokens[index + 1][0] if index + 1 < total else ""
         later = tokens[index + 2][0] if index + 2 < total else ""
-        if index in decl_name_indices or (after == ":" and later != ":") or declared_in_for(tokens, index):
+        if index in decl_name_indices or index in delegation_by_indices or (after == ":" and later != ":") or declared_in_for(tokens, index):
             continue
         member = before == "." and earlier != "."  # 成员访问；1..debugFlag 的区间运算符是两个点，不算
         if member or (after == "@" and (index + 1) in label_at_indices):

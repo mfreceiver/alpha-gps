@@ -1762,8 +1762,8 @@ check "变异 34 被发现：无体类后面的顶层类不再按自己的名字
 R=$(new_repo mut-typename)
 kt "$R" "$APP_MAIN/ui/Shapes.kt" com.saschl.cameragps.ui "interface Base1" "open class Impl1 : Base1" "class After { class Deep }"
 kt "$R" "$SVC" com.saschl.cameragps.service "val g: com.saschl.cameragps.ui.After.Deep? = null"
-check "变异 35 改动了守卫（超类型后面的声明关键字也当成类型名）" \
-  mutate "$TMP/mut35" 's/^NOT_A_TYPE_NAME = DECLARATION_KEYWORDS + MEMBER_KEYWORDS + VISIBILITY_MODIFIERS + (/NOT_A_TYPE_NAME = (/'
+check "变异 35 改动了守卫（超类型列表不再要求逗号分隔，把后面的声明关键字当成下一项超类型）" \
+  mutate "$TMP/mut35" 's/if index < total and tokens\[index\]\[0\] == ",":  # 超类型列表项必须以逗号分隔/if index < total and is_identifier(tokens[index][0]):  # 超类型列表项必须以逗号分隔/'
 BIN="$TMP/mut35/architecture_guard.sh" guard "$R"
 BIN=
 check "变异 35 被发现：超类型后面那条声明被吞掉" out_lacks "R1 $SVC:2 → com.saschl.cameragps.ui.After.Deep"
@@ -3370,16 +3370,16 @@ check "变异 99 被发现：第 20/21/22 行 GenericHolder<...>::debugProbe 误
 
 check "变异 100 改动了守卫（中缀左操作数仅限同逻辑行，不允许圆/方括号内换行）" \
   mutate "$TMP/mut100" \
-  's/if not clause_not_infix and (in_paren_or_bracket or tokens\[prev_idx\]\[2\] == tokens\[index\]\[2\]):/if not clause_not_infix and tokens[prev_idx][2] == tokens[index][2]:/'
+  's/elif not _is_non_infix_clause(tokens, index) and (in_paren_or_bracket or tokens\[prev_idx\]\[2\] == tokens\[index\]\[2\]):/elif not _is_non_infix_clause(tokens, index) and tokens[prev_idx][2] == tokens[index][2]:/'
 BIN="$TMP/mut100/architecture_guard.sh" guard "$RB17" --strict
 BIN=
 { grep -vE ":27 |:29 |:31 |:35 " "$TMP/b17_expected"; echo "R7 $B17USE:33 → $DBGP.debugProbe"; } | sort -t: -k2,2n > "$TMP/mut100_expected"
 check "变异 100 被发现：括号与方括号内换行中缀第 27/29/31/35 行漏报且第 33 行误报" \
   bash -c '[ "$1" -eq 1 ] && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut100_expected" "$TMP/out"
 
-check "变异 101 改动了守卫（退回用 INFIX_NON_OPERATORS 排除所有软关键字中缀）" \
+check "变异 101 改动了守卫（退回排除所有软关键字中缀）" \
   mutate "$TMP/mut101" \
-  's/and index not in prefix_ann_ends):/and tok not in INFIX_NON_OPERATORS and index not in prefix_ann_ends):/'
+  's/and index not in prefix_ann_ends):/and tok not in ("where", "by", "catch", "finally", "constructor", "init", "get", "set", "private", "protected", "internal", "public") and index not in prefix_ann_ends):/'
 BIN="$TMP/mut101/architecture_guard.sh" guard "$RB17" --strict
 BIN=
 grep -vE ":39 |:40 |:41 |:42 " "$TMP/b17_expected" > "$TMP/mut101_expected"
@@ -3531,7 +3531,7 @@ check "变异 106 被发现：第 10/11 行名为 by 的成员引用与委托接
 
 check "变异 107 改动了守卫（只撤掉超类型与匿名对象委托的 delegation_by_indices 登记）" \
   mutate "$TMP/mut107" \
-  's/delegation_by_indices.add(pos)/pass/'
+  's/delegation_by_indices.add(by_pos)/pass/'
 BIN="$TMP/mut107/architecture_guard.sh" guard "$RB19" --strict
 BIN=
 { cat "$TMP/b19_expected"; echo "R7 $B19USE:19 → $DBGP.debugProbe"; echo "R7 $B19USE:21 → $DBGP.debugProbe"; echo "R7 $B19USE:30 → $DBGP.debugProbe"; } | sort -t: -k2,2n > "$TMP/mut107_expected"
@@ -3546,6 +3546,184 @@ BIN=
 { grep -vE ":18 " "$TMP/b19_expected"; echo "R7 $B19USE:11 → $DBGP.debugProbe"; echo "R7 $B19USE:14 → $DBGP.debugProbe"; echo "R7 $B19USE:16 → $DBGP.debugProbe"; echo "R7 $B19USE:23 → $DBGP.debugProbe"; echo "R7 $B19USE:26 → $DBGP.debugProbe"; echo "R7 $B19USE:28 → $DBGP.debugProbe"; } | sort -t: -k2,2n > "$TMP/mut108_expected"
 check "变异 108 被发现：第 11/14/16/23/26/28 行委托误报 R7 且第 18 行跨行 by ::debugProbe 漏报" \
   bash -c '[ "$1" -eq 1 ] && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut108_expected" "$TMP/out"
+
+RB20=$(new_repo b3b20-edges)
+register "$RB20"
+kt "$RB20" "$DBG" "$DBGP" \
+  'fun debugProbe(): Int = 1'
+B20USE="app/src/main/java/com/saschl/cameragps/debug/UseB320.kt"
+kt "$RB20" "$B20USE" "$DBGP" \
+  'class Holder<T> { fun debugProbe(): Int = 2 }' \
+  'val h = Holder<Int>()' \
+  'interface I' \
+  'object O : I' \
+  'typealias by = () -> Int' \
+  'typealias Fn<T> = () -> T' \
+  'class suspend' \
+  'infix fun Int.by(x: I): I = x' \
+  'infix fun Int.get(x: I): I = x' \
+  'operator fun (() -> Int).getValue(owner: Any?, prop: kotlin.reflect.KProperty<*>) = this' \
+  'class CSuperInfix1 : I by 1 by O, Fn<Int> by h::debugProbe' \
+  'class CSuperInfix2 : I by 1 get O, Fn<Int>' \
+  '  by ::debugProbe' \
+  'class CSuperInfix3 : I by 1 by O, Fn<Int>' \
+  '  by ::debugProbe' \
+  'val <T> T.whereProp: () -> Int where T : Any' \
+  '  by h::debugProbe' \
+  'val <T> T.wherePropUnbound where T : Any' \
+  '  by ::debugProbe' \
+  'val propTypeBy: by' \
+  '  by h::debugProbe' \
+  'val propTypeByUnbound: by' \
+  '  by ::debugProbe' \
+  'class SuperTypeBy : by' \
+  '  by h::debugProbe' \
+  'class SuperTypeByUnbound : by' \
+  '  by ::debugProbe' \
+  'class SuspendMemberOwner {' \
+  '  val suspend' \
+  '    by h::debugProbe' \
+  '}' \
+  'val suspend.ext' \
+  '  by h::debugProbe' \
+  'fun suspendLocal(): Int {' \
+  '  val suspend' \
+  '    by ::debugProbe' \
+  '  return suspend()' \
+  '}'
+guard "$RB20" --strict
+WORK_RC=$RC
+commit "$RB20" "fixture b3b20-edges"
+REF_RC=0
+ARCHITECTURE_GUARD_ROOT="$RB20" "$GUARD" --git-ref HEAD --strict >"$TMP/b20ref_out" 2>"$TMP/b20ref_err" || REF_RC=$?
+cat > "$TMP/b20_expected" <<EOF
+R7 $B20USE:14 → $DBGP.debugProbe
+R7 $B20USE:16 → $DBGP.debugProbe
+R7 $B20USE:20 → $DBGP.debugProbe
+R7 $B20USE:24 → $DBGP.debugProbe
+R7 $B20USE:28 → $DBGP.debugProbe
+R7 $B20USE:37 → $DBGP.debugProbe
+EOF
+check "B3-B20 同包无星号夹具准确报 6 条且类委托软关键字中缀、where/by/suspend 属性与超类型零误报（双入口均退出 1）" \
+  bash -c '[ "$1" -eq 1 ] && [ "$2" -eq 1 ] && diff -u "$3" <(grep "^R7 " "$4") && diff -u "$3" <(grep "^R7 " "$5")' _ "$WORK_RC" "$REF_RC" "$TMP/b20_expected" "$TMP/out" "$TMP/b20ref_out"
+
+check "变异 109 改动了守卫（skip_delegation 不认软关键字中缀 by/get）" \
+  mutate "$TMP/mut109" \
+  '/^def skip_delegation/,/^def /s/not _is_non_infix_clause(tokens, index)/tok not in ("by", "get") and not _is_non_infix_clause(tokens, index)/'
+BIN="$TMP/mut109/architecture_guard.sh" guard "$RB20" --strict
+BIN=
+{ grep -vE ":14 |:16 " "$TMP/b20_expected"; echo "R7 $B20USE:12 → $DBGP.debugProbe"; } | sort -t: -k2,2n > "$TMP/mut109_expected"
+check "变异 109 被发现：第 12 行误报且第 14/16 行后项类委托 ::debugProbe 漏报" \
+  bash -c '[ "$1" -eq 1 ] && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut109_expected" "$TMP/out"
+
+check "变异 110 改动了守卫（val/var 分支跳过 where 约束处理）" \
+  mutate "$TMP/mut110" \
+  '/if after_sig < total and tokens\[after_sig\]\[0\] == "where":/,+1d'
+BIN="$TMP/mut110/architecture_guard.sh" guard "$RB20" --strict
+BIN=
+{ grep -vE ":20 " "$TMP/b20_expected"; echo "R7 $B20USE:18 → $DBGP.debugProbe"; } | sort -t: -k2,2n > "$TMP/mut110_expected"
+check "变异 110 被发现：第 18 行泛型 where 属性误报且第 20 行 wherePropUnbound 漏报" \
+  bash -c '[ "$1" -eq 1 ] && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut110_expected" "$TMP/out"
+
+check "变异 111 改动了守卫（退回 NOT_A_TYPE_NAME 含 by 与 skip_supertypes 二次 skip_type）" \
+  mutate "$TMP/mut111" \
+  's/"where", "as", "is"/"by", "where", "as", "is"/'
+BIN="$TMP/mut111/architecture_guard.sh" guard "$RB20" --strict
+BIN=
+{ grep -vE ":24 |:28 " "$TMP/b20_expected"; echo "R7 $B20USE:22 → $DBGP.debugProbe"; echo "R7 $B20USE:26 → $DBGP.debugProbe"; } | sort -t: -k2,2n > "$TMP/mut111_expected"
+check "变异 111 被发现：第 22/26 行名为 by 的类型与超类型误报且第 24/28 行 ::debugProbe 漏报" \
+  bash -c '[ "$1" -eq 1 ] && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut111_expected" "$TMP/out"
+
+check "变异 112 改动了守卫（declared_member 无条件跳过开头 suspend）" \
+  mutate "$TMP/mut112" \
+  '/^def declared_member/,/^    if index >= total:/s/while index < total and tokens\[index\]\[0\] == "@":/while index < total and (tokens[index][0] == "@" or tokens[index][0] == "suspend"):/'
+BIN="$TMP/mut112/architecture_guard.sh" guard "$RB20" --strict
+BIN=
+{ grep -vE ":37 " "$TMP/b20_expected"; echo "R7 $B20USE:31 → $DBGP.debugProbe"; echo "R7 $B20USE:34 → $DBGP.debugProbe"; } | sort -t: -k2,2n > "$TMP/mut112_expected"
+check "变异 112 被发现：第 31/34 行 val suspend 与 suspend.ext 误报且第 37 行 ::debugProbe 漏报" \
+  bash -c '[ "$1" -eq 1 ] && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut112_expected" "$TMP/out"
+
+RB20B=$(new_repo b3b20-by-sym)
+register "$RB20B"
+kt "$RB20B" "$DBG" "$DBGP" \
+  'fun debugProbe(): Int = 1' \
+  'fun by(): Int = 1'
+B20BUSE="app/src/main/java/com/saschl/cameragps/debug/UseB320BySym.kt"
+kt "$RB20B" "$B20BUSE" "$DBGP" \
+  'class Holder<T> { fun debugProbe(): Int = 2 }' \
+  'val h = Holder<Int>()' \
+  'typealias BoxFn<T> = () -> T' \
+  'open class BaseBox(val v: Int)' \
+  'operator fun (() -> Int).getValue(owner: Any?, p: kotlin.reflect.KProperty<*>) = listOf(this())' \
+  'val outProp: List<Int>' \
+  '  by h::debugProbe' \
+  'class SubDeleg : BaseBox(1), BoxFn<Int>' \
+  '  by h::debugProbe' \
+  'val unboundProp: List<Int>' \
+  '  by ::debugProbe' \
+  'val real = by()'
+guard "$RB20B" --strict
+WORK_RC=$RC
+commit "$RB20B" "fixture b3b20-by-sym"
+REF_RC=0
+ARCHITECTURE_GUARD_ROOT="$RB20B" "$GUARD" --git-ref HEAD --strict >"$TMP/b20bref_out" 2>"$TMP/b20bref_err" || REF_RC=$?
+cat > "$TMP/b20b_expected" <<EOF
+R7 $B20BUSE:12 → $DBGP.debugProbe
+R7 $B20BUSE:13 → $DBGP.by
+EOF
+check "B3-B20 同名调试符号 by 时，委托关键字零误报且真实 by() 与 ::debugProbe 准确命中（双入口均退出 1）" \
+  bash -c '[ "$1" -eq 1 ] && [ "$2" -eq 1 ] && diff -u "$3" <(grep "^R7 " "$4") && diff -u "$3" <(grep "^R7 " "$5")' _ "$WORK_RC" "$REF_RC" "$TMP/b20b_expected" "$TMP/out" "$TMP/b20bref_out"
+
+check "变异 113 改动了守卫（裸名跳过未排除已登记的 delegation_by_indices）" \
+  mutate "$TMP/mut113" \
+  's/or index in delegation_by_indices //'
+BIN="$TMP/mut113/architecture_guard.sh" guard "$RB20B" --strict
+BIN=
+{ echo "R7 $B20BUSE:8 → $DBGP.by"; echo "R7 $B20BUSE:10 → $DBGP.by"; echo "R7 $B20BUSE:12 → $DBGP.by"; cat "$TMP/b20b_expected"; } | sort -t: -k2,2n > "$TMP/mut113_expected"
+check "变异 113 被发现：第 8/10/12 行委托关键字 by 全部误报调试符号 by" \
+  bash -c '[ "$1" -eq 1 ] && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut113_expected" "$TMP/out"
+
+RB20S=$(new_repo b3b20-suspend-type)
+register "$RB20S"
+kt "$RB20S" "$DBG" "$DBGP" \
+  'fun debugProbe(): Int = 1'
+B20SUSE="app/src/main/java/com/saschl/cameragps/debug/UseB320SuspendType.kt"
+kt "$RB20S" "$B20SUSE" "$DBGP" \
+  'class Holder<T> { fun debugProbe(): Int = 2 }' \
+  'class Recv<T>' \
+  'class HolderRecv { fun debugProbe(r: Recv<Int>): Int = 3 }' \
+  'val h = Holder<Int>()' \
+  'val hr = HolderRecv()' \
+  '@Target(AnnotationTarget.TYPE) annotation class TypeMark' \
+  'operator fun (() -> Int).getValue(owner: Any?, p: kotlin.reflect.KProperty<*>): suspend () -> Int = { this() }' \
+  'operator fun ((Recv<Int>) -> Int).getValue(owner: Any?, p: kotlin.reflect.KProperty<*>): suspend Recv<Int>.() -> Int = { this@getValue(this) }' \
+  'val suspend' \
+  '  by h::debugProbe' \
+  'val suspendFn: suspend () -> Int' \
+  '  by h::debugProbe' \
+  'val suspendExtFn: suspend Recv<Int>.() -> Int' \
+  '  by hr::debugProbe' \
+  'val suspendAnnFn: suspend @TypeMark () -> Int' \
+  '  by ::debugProbe'
+guard "$RB20S" --strict
+WORK_RC=$RC
+commit "$RB20S" "fixture b3b20-suspend-type"
+REF_RC=0
+ARCHITECTURE_GUARD_ROOT="$RB20S" "$GUARD" --git-ref HEAD --strict >"$TMP/b20sref_out" 2>"$TMP/b20sref_err" || REF_RC=$?
+cat > "$TMP/b20s_expected" <<EOF
+R7 $B20SUSE:17 → $DBGP.debugProbe
+EOF
+check "B3-B20 合法 suspend 函数类型与顶层 val suspend 换行委托零误报成员引用且 ::debugProbe 准确命中（双入口均退出 1）" \
+  bash -c '[ "$1" -eq 1 ] && [ "$2" -eq 1 ] && diff -u "$3" <(grep "^R7 " "$4") && diff -u "$3" <(grep "^R7 " "$5")' _ "$WORK_RC" "$REF_RC" "$TMP/b20s_expected" "$TMP/out" "$TMP/b20sref_out"
+
+check "变异 114 改动了守卫（_is_suspend_type_prefix 不再识别 Receiver.( 前缀）" \
+  mutate "$TMP/mut114" \
+  '/def _is_suspend_type_prefix/,/^def /s/return probe + 1 < total and tokens\[probe\]\[0\] == "\." and tokens\[probe + 1\]\[0\] == "("/return False/'
+BIN="$TMP/mut114/architecture_guard.sh" guard "$RB20S" --strict
+BIN=
+{ echo "R7 $B20SUSE:15 → $DBGP.debugProbe"; cat "$TMP/b20s_expected"; } | sort -t: -k2,2n > "$TMP/mut114_expected"
+check "变异 114 被发现：第 15 行 val suspendExtFn: suspend Recv<Int>.() -> Int 换行 by 误报" \
+  bash -c '[ "$1" -eq 1 ] && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut114_expected" "$TMP/out"
 
 echo "architecture_guard_test: $PASSED passed, $FAILED failed"
 [ "$FAILED" -eq 0 ]
