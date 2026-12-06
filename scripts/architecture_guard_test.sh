@@ -1910,72 +1910,107 @@ BIN=
 check "变异 51 被发现：1..debugFlag 的 debugFlag 被当成了成员" rc_out 0 "$PASS"
 echo "场景 18：F-A07 复审回归与对应变异"
 R=$(new_repo b3b4-r7-bare)
-kt "$R" "$DBG" "$DBGP" "val debugFlag = 1" "fun debugProbe() = 1" "object RuntimeOverrides"
+kt "$R" "$DBG" "$DBGP" \
+  "val debugFlag = 1" \
+  "fun debugProbe() = 1" \
+  "object RuntimeOverrides" \
+  "class LocalDebugClass { fun v() = 1 }" \
+  'val `debug Flag` = 1' \
+  'val `this` = 2'
 kt "$R" "$SEAM" "$DBGP" \
   'fun unrelated(debugProbe: Int) = debugProbe' \
   'fun bad() = debugProbe()' \
   'fun pick(flag: Boolean) = if (flag) ::debugProbe else ::debugProbe' \
-  'val typedLambda: Any = { value: RuntimeOverrides -> value }' \
-  'fun scoped(pair: Pair<Int, Int>): Int {' \
-  '    val (debugFlag, other) = pair' \
-  '    return debugFlag + other' \
+  'fun retLabel(): () -> Int = run outer@{ return@outer ::debugProbe }' \
+  'class LocalHolder { fun debugProbe() = 1 }; fun boundRef() = LocalHolder()::debugProbe' \
+  'val typedLambda: Any = { RuntimeOverrides: Int, other: RuntimeOverrides -> other }' \
+  'fun selfInit(): Int { val debugFlag = debugFlag; return debugFlag }' \
+  'fun selfDestruct(pair: Pair<Int, Int>): Int { val (debugFlag, other) = debugFlag to 1; return debugFlag + other }' \
+  'fun innerScope(): Int { run { val debugFlag = 1; debugFlag }; return debugFlag }' \
+  'fun defaultParam(debugFlag: Int, value: Int = debugFlag) = value' \
+  'fun identity(fn: () -> Int) = fn()' \
+  'fun parenLambda(): Int = identity({ val debugFlag = 1; debugFlag })' \
+  'fun <T> cleanWhere(debugFlag: T): T where T : CharSequence { return debugFlag }' \
+  'class Host(debugFlag: Int, value: Int = debugFlag) {' \
+  '    val x = debugFlag' \
+  '    init { val y = debugFlag }' \
+  '    fun leak() = debugFlag' \
   '}' \
-  'fun innerScope(): Int {' \
-  '    run { val debugFlag = 1; debugFlag }' \
+  'fun localClassShadow(): Int { class LocalDebugClass { fun v() = 1 }; return LocalDebugClass().v() }' \
+  'fun use(v: Int) = v' \
+  'fun bareForMultiline(cond: Boolean): Int {' \
+  '    for (debugFlag in listOf(1))' \
+  '        if (cond)' \
+  '            use(debugFlag)' \
   '    return debugFlag' \
   '}' \
   'val shortTpl = "$debugFlag"' \
   'val multiTpl = $$"$$debugFlag"' \
-  'val safeTpl = "\$debugFlag"' \
-  'val safeMulti = $$"$debugFlag"' \
+  'val btShort = "$`debug Flag`"' \
+  'val btMulti = $$"$$`debug Flag`"' \
+  'val btBraced = "${`debug Flag`}"' \
+  'class SelfMsg { val m = "$this" }' \
+  'val safeTpl = "\$`debug Flag`"' \
+  'val safeMulti = $$"$`debug Flag`"' \
   'val plainStr = "debugFlag"'
 guard "$R"
-check "R7 裸名：跨函数/作用域不误遮蔽、if/else ::debugProbe、lambda 类型标注、解构局部不误报、短/多美元插值命中、转义/纯字符串不误报" \
-  rc_out 1 "FAIL (基线外 7 处，过期键 0 条)"
-out_has "R7 $SEAM:3 → $DBGP.debugProbe"
-out_has "R7 $SEAM:4 → $DBGP.debugProbe"
-out_has "R7 $SEAM:5 → $DBGP.RuntimeOverrides"
-out_has "R7 $SEAM:12 → $DBGP.debugFlag"
-out_has "R7 $SEAM:14 → $DBGP.debugFlag"
-out_has "R7 $SEAM:15 → $DBGP.debugFlag"
-check "精确命中 bad/pick/lambda/innerScope 尾行与两条模板插值" [ "$?" -eq 0 ]
+check "R7 裸名与作用域总次数（15 处真实命中，其余局部/默认/构造/括号/where/转义/this 全部放行）" \
+  rc_out 1 "FAIL (基线外 15 处，过期键 0 条)"
+check "精确命中 bad() 第 3 行 debugProbe" out_has "R7 $SEAM:3 → $DBGP.debugProbe"
+check "精确命中 if/else ::debugProbe 第 4 行（2 处）" bash -c "[ \"\$(grep -cF \"R7 $SEAM:4 → $DBGP.debugProbe\" \"$TMP/out\")\" -eq 2 ]"
+check "精确命中 return@outer ::debugProbe 第 5 行" out_has "R7 $SEAM:5 → $DBGP.debugProbe"
+check "精确命中 lambda 第二参数类型 RuntimeOverrides 第 7 行" out_has "R7 $SEAM:7 → $DBGP.RuntimeOverrides"
+check "精确命中 selfInit 初始化式右值 第 8 行" out_has "R7 $SEAM:8 → $DBGP.debugFlag"
+check "精确命中 selfDestruct 右值 第 9 行" out_has "R7 $SEAM:9 → $DBGP.debugFlag"
+check "精确命中 innerScope 外层 return 第 10 行" out_has "R7 $SEAM:10 → $DBGP.debugFlag"
+check "精确命中 Host.leak 非属性构造参数漏用 第 18 行" out_has "R7 $SEAM:18 → $DBGP.debugFlag"
+check "精确命中多行无花括号 for 退出后 return 第 26 行" out_has "R7 $SEAM:26 → $DBGP.debugFlag"
+check "精确命中短模板 第 28 行" out_has "R7 $SEAM:28 → $DBGP.debugFlag"
+check "精确命中多美元短模板 第 29 行" out_has "R7 $SEAM:29 → $DBGP.debugFlag"
+check "精确命中反引号短模板 第 30 行" out_has "R7 $SEAM:30 → $DBGP.\`debug Flag\`"
+check "精确命中反引号多美元短模板 第 31 行" out_has "R7 $SEAM:31 → $DBGP.\`debug Flag\`"
+check "精确命中反引号花括号模板 第 32 行" out_has "R7 $SEAM:32 → $DBGP.\`debug Flag\`"
 check "变异 52 改动了守卫（else 不在 UNBOUND_CALLABLE_PRECEDING 里）" \
   mutate "$TMP/mut52" 's/"return", "throw", "else", "in", "is", "as", "when", "if",/"return", "throw", "in", "is", "as", "when", "if",/'
 BIN="$TMP/mut52/architecture_guard.sh" guard "$R"
 BIN=
-check "变异 52 被发现：else ::debugProbe 的第二处漏放" rc_out 1 "FAIL (基线外 6 处，过期键 0 条)"
+check "变异 52 被发现：else ::debugProbe 漏放导致总命中减 1" out_lacks "FAIL (基线外 15 处"
 check "变异 53 改动了守卫（简单模板 \$ident 不再展开）" \
   mutate "$TMP/mut53" 's/elif edge\[0\]\.startswith("\$"):/elif False:/'
 BIN="$TMP/mut53/architecture_guard.sh" guard "$R"
 BIN=
-check "变异 53 被发现：\"\$debugFlag\" 与 \$\$\"\$\$debugFlag\" 模板插值漏放" rc_out 1 "FAIL (基线外 5 处，过期键 0 条)"
+check "变异 53 被发现：短/多美元模板与反引号插值全部漏放" out_lacks "R7 $SEAM:30 → $DBGP.\`debug Flag\`"
 
 R=$(new_repo b3b4-r7-decl)
 kt "$R" "$DBG" "$DBGP" \
-  'annotation class Ann' \
+  '@Target(AnnotationTarget.TYPE) annotation class Ann' \
   'annotation class Mark' \
   'fun @Ann String.debugThing() = 1' \
   'val @Ann String.debugVal get() = 1' \
   'val ((Int) -> Int).debugFn get() = 1' \
   'fun debugMixed() = 1' \
   'fun String.debugMixed() = 1' \
-  'private @Mark class PrivateDebug' \
-  '@get:Mark private val hiddenDebug = 1'
+  'private @[Mark] class Hidden' \
+  'private @get:[Mark] val secret = 1'
+kt "$R" "$APP_MAIN/other/ProdHidden.kt" "com.saschl.cameragps.other" \
+  'class Hidden' \
+  'val secret = 1'
 kt "$R" "$SEAM" "com.saschl.cameragps.other" \
+  "import $DBGP.*" \
   "import $DBGP.debugThing" \
   "import $DBGP.debugVal as dv" \
   "import $DBGP.debugFn" \
-  "import $DBGP.PrivateDebug" \
-  "import $DBGP.hiddenDebug"
+  'val h: Hidden? = null' \
+  'val s = secret'
 kt "$R" "$APP_MAIN/service/MixedCall.kt" "$DBGP" 'fun callMixed() = debugMixed()'
 guard "$R"
-check "带注解/函数接收者扩展仅在显式导入拦截，普通+扩展同名在裸名命中，private @Mark/@get:Mark 不收集" \
+check "带 @Target(TYPE) 注解与函数接收者扩展仅在显式导入拦截，普通+扩展同名在裸名命中，private @[]/@get:[] 不误报同包外同名" \
   rc_out 1 "FAIL (基线外 4 处，过期键 0 条)"
-out_has "R7 $SEAM:2 → $DBGP.debugThing"
-out_has "R7 $SEAM:3 → $DBGP.debugVal"
-out_has "R7 $SEAM:4 → $DBGP.debugFn"
-out_has "R7 $APP_MAIN/service/MixedCall.kt:2 → $DBGP.debugMixed"
-check "四处命中全部来自三条显式扩展导入与一条同名裸名调用" [ "$?" -eq 0 ]
+check "精确命中 debugThing 第 3 行" out_has "R7 $SEAM:3 → $DBGP.debugThing"
+check "精确命中 debugVal as dv 第 4 行" out_has "R7 $SEAM:4 → $DBGP.debugVal"
+check "精确命中 debugFn 第 5 行" out_has "R7 $SEAM:5 → $DBGP.debugFn"
+check "精确命中同名混合裸名调用 debugMixed" out_has "R7 $APP_MAIN/service/MixedCall.kt:2 → $DBGP.debugMixed"
+check "private @[Mark] class Hidden 与 @get:[Mark] secret 未误报" bash -c "! grep -qE \"Hidden|secret\" \"$TMP/out\""
 check "变异 54 改动了守卫（同名声明里只要有一个是扩展就把全部当扩展）" \
   mutate "$TMP/mut54" 's/if all(extension for _, extension in owners):/if any(extension for _, extension in owners):/'
 BIN="$TMP/mut54/architecture_guard.sh" guard "$R"
@@ -1983,10 +2018,14 @@ BIN=
 check "变异 54 被发现：普通+扩展同名时的裸名调用漏放" rc_out 1 "FAIL (基线外 3 处，过期键 0 条)"
 
 R=$(new_repo b3b4-r7-overload)
-kt "$R" "$APP_MAIN/service/OverloadMain.kt" "$DBGP" 'fun debugOverload(x: Int) = x' 'fun useOverload() = debugOverload(1)'
+kt "$R" "$APP_MAIN/service/OverloadMain.kt" "$DBGP" 'fun debugOverload(x: Int) = x'
+kt "$R" "$APP_MAIN/other/UseOverload.kt" "com.saschl.cameragps.other" \
+  "import $DBGP.debugOverload as ov" \
+  'fun call1() = ov(1)' \
+  "fun call2() = $DBGP.debugOverload(1)"
 kt "$R" "$DBG" "$DBGP" 'fun debugOverload(x: String) = x'
 guard "$R"
-check "共有包同名重载按 FQN 合并（main 另有声明时允许，见 ARCHITECTURE.md）" rc_out 0 "$PASS"
+check "共有包同名重载按 FQN 合并（裸名、别名导入与全限定引用均按 ARCHITECTURE.md 口径放行）" rc_out 0 "$PASS"
 
 R=$(new_repo b3b4-header-where)
 kt "$R" "$NAMES" "$UI" \
@@ -1995,8 +2034,7 @@ kt "$R" "$NAMES" "$UI" \
 kt "$R" "$SVC" com.saschl.cameragps.service "val x: $UI.Names.A? = null"
 guard "$R" --init-baseline
 check "where 带类型注解不吞掉嵌套类型" rc_out 0 "基线已首次建立"
-grep -qF "R1 | app/src/main | java/com/saschl/cameragps/service/Svc.kt | $UI.Names.A | 1" "$R/$BASE"
-check "where 基线登记完整外层.内层键 Names.A" [ "$?" -eq 0 ]
+check "where 基线登记完整外层.内层键 Names.A" grep -qF "R1 | app/src/main | java/com/saschl/cameragps/service/Svc.kt | $UI.Names.A | 1" "$R/$BASE"
 commit "$R" where-a
 kt "$R" "$SVC" com.saschl.cameragps.service "val x: $UI.Names.B? = null"
 guard "$R" --strict
@@ -2019,12 +2057,37 @@ kt "$R" "$NAMES" "$UI" \
 kt "$R" "$SVC" com.saschl.cameragps.service "val x: $UI.Names.A? = null"
 guard "$R" --init-baseline
 check "by 委托含中缀表达式不吞掉嵌套类型" rc_out 0 "基线已首次建立"
-grep -qF "R1 | app/src/main | java/com/saschl/cameragps/service/Svc.kt | $UI.Names.A | 1" "$R/$BASE"
-check "infix by 基线登记完整 Names.A" [ "$?" -eq 0 ]
+check "infix by 基线登记完整 Names.A" grep -qF "R1 | app/src/main | java/com/saschl/cameragps/service/Svc.kt | $UI.Names.A | 1" "$R/$BASE"
 commit "$R" infix-a
 kt "$R" "$SVC" com.saschl.cameragps.service "val x: $UI.Names.B? = null"
 guard "$R" --strict
 check "infix by 换用 Names.B → 严格模式拒绝" rc_out 1 "FAIL (基线外 1 处，过期键 1 条)"
+
+R=$(new_repo b3b4-header-callable-unbound)
+kt "$R" "$NAMES" "$UI" \
+  'fun implementation() = 1' \
+  'class Names : Function0<Int> by ::implementation { class A; class B }'
+kt "$R" "$SVC" com.saschl.cameragps.service "val x: $UI.Names.A? = null"
+guard "$R" --init-baseline
+check "未绑定 callable reference 委托 ::implementation 不吞掉嵌套类型" rc_out 0 "基线已首次建立"
+check "by ::implementation 基线登记完整 Names.A" grep -qF "R1 | app/src/main | java/com/saschl/cameragps/service/Svc.kt | $UI.Names.A | 1" "$R/$BASE"
+commit "$R" callable-unbound-a
+kt "$R" "$SVC" com.saschl.cameragps.service "val x: $UI.Names.B? = null"
+guard "$R" --strict
+check "by ::implementation 换用 Names.B → 严格模式拒绝" rc_out 1 "FAIL (基线外 1 处，过期键 1 条)"
+
+R=$(new_repo b3b4-header-callable-bound)
+kt "$R" "$NAMES" "$UI" \
+  'object Impl { fun n() = 1 }' \
+  'class Names : Function0<Int> by Impl::n { class A; class B }'
+kt "$R" "$SVC" com.saschl.cameragps.service "val x: $UI.Names.A? = null"
+guard "$R" --init-baseline
+check "绑定 callable reference 委托 Impl::n 不吞掉嵌套类型" rc_out 0 "基线已首次建立"
+check "by Impl::n 基线登记完整 Names.A" grep -qF "R1 | app/src/main | java/com/saschl/cameragps/service/Svc.kt | $UI.Names.A | 1" "$R/$BASE"
+commit "$R" callable-bound-a
+kt "$R" "$SVC" com.saschl.cameragps.service "val x: $UI.Names.B? = null"
+guard "$R" --strict
+check "by Impl::n 换用 Names.B → 严格模式拒绝" rc_out 1 "FAIL (基线外 1 处，过期键 1 条)"
 
 R=$(new_repo b3b4-write-cr)
 python3 - <<'PY' "$HERE" "$R/$BASE" && rc_write=0 || rc_write=1
@@ -2034,12 +2097,46 @@ ag = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(ag)
 target = pathlib.Path(sys.argv[2])
 try:
-    ag.write_baseline(target, "# injected\rR1 | app/src/main | java/x/Svc.kt | a.b.C | 1\n", {("R1", "app/src/main", "java/x/Svc.kt", "a.b.C"): 1})
+    ag.write_baseline(target, "# injected\rR1 | app/src/main | java/x/Svc.kt | a.b.C | 1\n", {})
+except ValueError:
+    pass
+else:
+    sys.exit(1)
+try:
+    ag.write_baseline(target, "\ufeff# bom\n", {})
 except ValueError:
     sys.exit(0)
 sys.exit(1)
 PY
-check "直接调用 write_baseline 传入注释里的 CR 时报错且不写盘" bash -c "[ $rc_write -eq 0 ] && [ ! -e \"$R/$BASE\" ]"
+check "直接调用 write_baseline 传入空期望与注释 CR / BOM 时拒绝且不生成文件" bash -c "[ $rc_write -eq 0 ] && [ ! -e \"$R/$BASE\" ]"
+printf '# keep me intact\n' >"$R/$BASE"
+cp "$R/$BASE" "$TMP/keep-base.saved"
+python3 - <<'PY' "$HERE" "$R/$BASE" && rc_keep=0 || rc_keep=1
+import importlib.util, pathlib, sys
+spec = importlib.util.spec_from_file_location("ag", pathlib.Path(sys.argv[1]) / "architecture_guard.py")
+ag = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(ag)
+try:
+    ag.write_baseline(pathlib.Path(sys.argv[2]), "# injected\rR1 | app/src/main | java/x/Svc.kt | a.b.C | 1\n", {})
+except ValueError:
+    sys.exit(0)
+sys.exit(1)
+PY
+check "直接调用 write_baseline 拒绝 CR 时原有基线字节不变" bash -c "[ $rc_keep -eq 0 ] && cmp -s \"$R/$BASE\" \"$TMP/keep-base.saved\""
+check "变异 57 改动了守卫（write_baseline 去掉 CR 与写盘往返检查）" \
+  mutate "$TMP/mut57" 's/if "\\r" in text or text.startswith("\\ufeff"):/if False:/' \
+  's/if read_baseline(decode_utf8_source(raw, "待写入的基线"), "待写入的基线") != dict(expected):/if False:/'
+python3 - <<'PY' "$TMP/mut57" "$TMP/mut57-base.txt" && rc_mut57=0 || rc_mut57=1
+import importlib.util, pathlib, sys
+spec = importlib.util.spec_from_file_location("ag", pathlib.Path(sys.argv[1]) / "architecture_guard.py")
+ag = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(ag)
+p = pathlib.Path(sys.argv[2])
+ag.write_baseline(p, "# injected\rR1 | app/src/main | java/x/Svc.kt | a.b.C | 1\n", {})
+read_back = ag.read_baseline(ag.decode_utf8_source(p.read_bytes(), "probe"), "probe")
+sys.exit(0 if len(read_back) == 1 else 1)
+PY
+check "变异 57 被发现：传入空期望的 CR 注入落盘并读回 1 条多出键" [ "$rc_mut57" -eq 0 ]
 
 for sub_prefix in app app/src app/src/main; do
   R=$(new_repo "b3b4-submod-$(printf '%s' "$sub_prefix" | tr / -)")
@@ -2050,9 +2147,12 @@ for sub_prefix in app app/src app/src/main; do
   git -C "$R" update-index --add --cacheinfo "160000,$SHA,$sub_prefix"
   git -C "$R" -c commit.gpgsign=false -c user.email=t@t -c user.name=t commit -q --no-verify -m "submod-$sub_prefix"
   guard "$R"
-  check "工作区把子模块挂在 $sub_prefix 时拒绝" rc_err 2 "工作区的 $sub_prefix：受管源集里有子模块"
+  check "工作区把未检出子模块挂在 $sub_prefix 时拒绝" rc_err 2 "工作区的 $sub_prefix：受管源集里有子模块"
   guard "$R" --git-ref HEAD --strict
   check "--git-ref 把子模块挂在 $sub_prefix 时拒绝" rc_err 2 "HEAD 的 $sub_prefix：受管源集里有子模块"
+  git -C "$TMP/other-repo" clone -q "$TMP/other-repo" "$R/$sub_prefix"
+  guard "$R"
+  check "工作区把已检出真实子模块挂在 $sub_prefix 时同样拒绝" rc_err 2 "工作区的 $sub_prefix：受管源集里有子模块"
 done
 R=$(new_repo mut56-prefix)
 commit "$R" clean
