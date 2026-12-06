@@ -20,6 +20,7 @@ import androidx.core.content.getSystemService
 import com.saschl.cameragps.AppServices
 import com.saschl.cameragps.CameraGpsApplication
 import com.saschl.cameragps.service.transport.RevokedPermissionShadowBluetoothGatt
+import com.sasch.cameragps.sharednew.bluetooth.BleSessionPhase
 import com.sasch.cameragps.sharednew.database.devices.CameraDevice
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -169,16 +170,24 @@ class LocationSenderServicePermissionRevokedTest {
             "the retained camera never reached an active link and session",
             rig.await {
                 services.transport.isConnected(CAMERA) &&
-                    services.orchestrator.registry.get(CAMERA) != null
+                    (services.orchestrator.registry.get(CAMERA)?.connectionGeneration ?: 0L) > 0L
             },
         )
         val retainedSession = requireNotNull(services.orchestrator.registry.get(CAMERA))
+        assertTrue(retainedSession.connectionGeneration > 0L)
         val retainedEpoch = services.transport.linkEpoch(CAMERA)
 
         associateCamera(OTHER_CAMERA, OTHER_ASSOCIATION_ID)
         runBlocking { services.deviceDao.insertDevice(CameraDevice(mac = OTHER_CAMERA, deviceEnabled = true)) }
         assertEquals(Service.START_REDELIVER_INTENT, service.onStartCommand(connectIntent(OTHER_CAMERA), 0, LATER_START_ID))
-        assertTrue("the second camera never opened a handle", rig.await { services.transport.hasConnection(OTHER_CAMERA) })
+        assertTrue(
+            "the second camera never opened a handle and connecting session",
+            rig.await {
+                services.transport.hasConnection(OTHER_CAMERA) &&
+                    services.orchestrator.registry.get(OTHER_CAMERA)?.phase == BleSessionPhase.Connecting
+            },
+        )
+        assertEquals(0L, services.orchestrator.registry.get(OTHER_CAMERA)?.connectionGeneration)
         assertEquals(2, services.transport.connectionCount())
         assertTrue(services.transport.isConnected(CAMERA))
         assertFalse(services.transport.isConnected(OTHER_CAMERA))
