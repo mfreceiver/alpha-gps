@@ -375,6 +375,12 @@ class Declarations:
         self.class_members = {}  # 类体 { 的 token 下标 → 该类直接成员及主构造参数简单名集合
         self.class_types = {}  # 类体 { 的 token 下标 → 该类直接嵌套类型简单名集合
         self.enum_entries = {}  # 枚举体 { 的 token 下标 → 该枚举的常量名集合
+        self.static_names = {}  # 类体 { 的 token 下标 → companion object 直接成员简单名集合
+        self.static_types = {}  # 类体 { 的 token 下标 → companion object 直接嵌套类型简单名集合
+        self.static_value_types = {}  # 类体 { 的 token 下标 → 可作值引用的直接嵌套类型（object / 含 companion 的类）
+        self.nested_ctor_arities = {}  # 类体 { 的 token 下标 → {直接非 inner 嵌套类: [(最小实参数, 最大实参数或 None)]}
+        self.invoke_arities = {}  # 类/枚举/object 体 { 的 token 下标 → 直接 operator fun invoke 形参范围列表
+        self.nested_value_invoke_arities = {}  # 类体 { 的 token 下标 → {嵌套值类型: [(最小实参数, 最大实参数或 None)]}
 
 
 def _parens_hold_function_type(tokens, open_p, end_p):
@@ -1108,11 +1114,11 @@ def declared_member(tokens, index):
     return name(declared), extension, index
 
 
-def extract_param_details(tokens, start, end):
-    """参数表 tokens[start:end] 中的 (token 下标, 简单名, 默认值区间或 None) 列表。"""
+def _extract_param_specs(tokens, start, end):
+    """参数表 tokens[start:end] 中的 (token 下标, 简单名, 默认值区间或 None, 是否 vararg) 列表。"""
     details = []
     paren = bracket = brace = angle = 0
-    after_colon = in_default = False
+    after_colon = in_default = is_vararg = False
     last_ident = None
     default_start = None
     index = start
@@ -1156,11 +1162,14 @@ def extract_param_details(tokens, start, end):
             default_start = index + 1
         elif depth_zero and tok == ",":
             if last_ident is not None:
-                details.append((last_ident[0], last_ident[1], (default_start, index) if in_default else None))
+                details.append((last_ident[0], last_ident[1], (default_start, index) if in_default else None, is_vararg))
             last_ident = None
             default_start = None
             after_colon = False
             in_default = False
+            is_vararg = False
+        elif depth_zero and not after_colon and tok == "vararg":
+            is_vararg = True
         elif (depth_zero and not after_colon and is_identifier(tok)
               and ((index + 1 < end and tokens[index + 1][0] in (":", ",", "="))
                    or index + 1 == end
@@ -1168,8 +1177,95 @@ def extract_param_details(tokens, start, end):
             last_ident = (index, name(tok))
         index += 1
     if last_ident is not None:
-        details.append((last_ident[0], last_ident[1], (default_start, end) if in_default else None))
+        details.append((last_ident[0], last_ident[1], (default_start, end) if in_default else None, is_vararg))
     return details
+
+
+def extract_param_details(tokens, start, end):
+    """参数表 tokens[start:end] 中的 (token 下标, 简单名, 默认值区间或 None) 列表。"""
+    return [(idx, ident, default_span) for idx, ident, default_span, _ in _extract_param_specs(tokens, start, end)]
+
+
+def _param_arity_range(tokens, open_p, close_p):
+    """形参括号对 tokens[open_p:close_p] 对应的可调用实参个数范围 (最小, 最大或 None)。"""
+    specs = _extract_param_specs(tokens, open_p + 1, close_p - 1)
+    min_args = sum(1 for _, _, default_span, is_vararg in specs if default_span is None and not is_vararg)
+    has_vararg = any(is_vararg for _, _, _, is_vararg in specs)
+    return min_args, (None if has_vararg else len(specs))
+
+
+def _count_parens_args(tokens, start, end):
+    """统计调用括号内 tokens[start:end] 的顶层实参个数（忽略尾逗号）。"""
+    paren = bracket = brace = 0
+    count = 0
+    has_item = False
+    index = start
+    while index < end:
+        tok = tokens[index][0]
+        if tok == "(":
+            paren += 1
+            has_item = True
+        elif tok == ")" and paren > 0:
+            paren -= 1
+        elif tok == "[":
+            bracket += 1
+            has_item = True
+        elif tok == "]" and bracket > 0:
+            bracket -= 1
+        elif tok == "{":
+            brace += 1
+            has_item = True
+        elif tok == "}" and brace > 0:
+            brace -= 1
+        elif paren == 0 and bracket == 0 and brace == 0:
+            if tok == "<":
+                end_gt = find_type_args_end(tokens, index)
+                if end_gt is not None:
+                    index = end_gt
+                    continue
+            if tok == ",":
+                if has_item:
+                    count += 1
+                    has_item = False
+            else:
+                has_item = True
+        index += 1
+    if has_item:
+        count += 1
+    return count
+
+
+def _call_arg_count(tokens, name_idx):
+    """若 tokens[name_idx] 后跟调用实参（(...) 与/或尾随 lambda），返回实参个数；否则返回 None。"""
+    total = len(tokens)
+    cur = name_idx + 1
+    if cur < total and tokens[cur][0] == "<":
+        gt_end = find_type_args_end(tokens, cur)
+        if gt_end is None:
+            return None
+        cur = gt_end
+    count = 0
+    has_parens = False
+    if cur < total and tokens[cur][0] == "(":
+        has_parens = True
+        close_p = skip_balanced(tokens, cur, "(", ")")
+        count += _count_parens_args(tokens, cur + 1, close_p - 1)
+        cur = close_p
+    probe = _skip_trailing_lambda_prefix(tokens, cur)
+    has_lambda = probe < total and tokens[probe][0] == "{"
+    if not has_parens and not has_lambda:
+        return None
+    if has_lambda:
+        count += 1
+    return count
+
+
+def _matches_arity(arg_count, arities):
+    """调用实参个数是否命中重载签名范围列表之一。"""
+    return arg_count is not None and any(
+        min_a <= arg_count and (max_a is None or arg_count <= max_a)
+        for min_a, max_a in arities
+    )
 
 
 def extract_param_entries(tokens, start, end):
@@ -1473,6 +1569,13 @@ def parse_declarations(tokens):
     class_body_meta = {}
     anon_member_braces = set()
     enum_state_by_depth = {}
+    companion_owner = {}
+    object_parent = {}
+    nested_class_parent = {}
+    pending_default_ctor = {}
+    explicit_ctors = {}
+    has_explicit_ctor = set()
+    primary_ctor_tokens_decl = set()
     index, total = 0, len(tokens)
 
     def mark_decl_stmt_end(pos):
@@ -1492,9 +1595,15 @@ def parse_declarations(tokens):
             if not private_declaration:
                 found.top_level.append((declared, extension))
         elif stack[-1] is not None and not extension:
-            found.class_members.setdefault(stack[-1][1], set()).add(declared)
+            owner_brace = stack[-1][1]
+            found.class_members.setdefault(owner_brace, set()).add(declared)
             if is_type:
-                found.class_types.setdefault(stack[-1][1], set()).add(declared)
+                found.class_types.setdefault(owner_brace, set()).add(declared)
+            if owner_brace in companion_owner:
+                host_brace = companion_owner[owner_brace]
+                found.static_names.setdefault(host_brace, set()).add(declared)
+                if is_type:
+                    found.static_types.setdefault(host_brace, set()).add(declared)
         if is_type and all(owner is not None and owner[0] is not None for owner in stack):
             found.all_types.append(nested(declared))
 
@@ -1562,7 +1671,16 @@ def parse_declarations(tokens):
             if len(paren_floor_stack) > 1:
                 paren_floor_stack.pop()
             if stack:
-                stack.pop()
+                closing = stack.pop()
+                if closing is not None and closing[0] is not None and closing[1] in pending_default_ctor:
+                    c_brace = closing[1]
+                    p_brace, c_name = pending_default_ctor.pop(c_brace)
+                    if c_brace in has_explicit_ctor:
+                        ctors = explicit_ctors.pop(c_brace, [])
+                    else:
+                        ctors = [(0, 0)]
+                    if ctors:
+                        found.nested_ctor_arities.setdefault(p_brace, {}).setdefault(c_name, []).extend(ctors)
             new_depth = len(stack)
             stmt_boundary_by_depth[new_depth] = max(stmt_boundary_by_depth.get(new_depth, 0), index + 1)
             index += 1
@@ -1570,34 +1688,81 @@ def parse_declarations(tokens):
         if token == "class" and index > 0 and tokens[index - 1][0] == ":":
             index += 1  # Foo::class 的 class 不是声明
             continue
+        if (token == "constructor" and index not in primary_ctor_tokens_decl
+                and paren_depth == paren_floor_stack[-1]
+                and stack and stack[-1] is not None and stack[-1][0] is not None
+                and _starts_declaration_at(tokens, index, min_index=stmt_boundary_by_depth.get(len(stack), 0))):
+            c_mods, _ = _preceding_modifier_scan(tokens, index, min_index=stmt_boundary_by_depth.get(len(stack), 0))
+            sec_priv = any(tokens[m][0] in ("private", "protected") for m in c_mods)
+            cls_brace = stack[-1][1]
+            has_explicit_ctor.add(cls_brace)
+            if not sec_priv and index + 1 < total and tokens[index + 1][0] == "(":
+                sec_end = skip_balanced(tokens, index + 1, "(", ")")
+                arity = _param_arity_range(tokens, index + 1, sec_end)
+                if cls_brace in nested_class_parent and cls_brace not in pending_default_ctor:
+                    p_brace, c_name = nested_class_parent[cls_brace]
+                    found.nested_ctor_arities.setdefault(p_brace, {}).setdefault(c_name, []).append(arity)
+                else:
+                    explicit_ctors.setdefault(cls_brace, []).append(arity)
+            index += 1
+            continue
         if token not in DECLARATION_KEYWORDS and token not in MEMBER_KEYWORDS:
             index += 1
             continue
-        private_declaration = has_private_modifier(tokens, index, min_index=stmt_boundary_by_depth.get(len(stack), 0))
+        decl_mods, _ = _preceding_modifier_scan(tokens, index, min_index=stmt_boundary_by_depth.get(len(stack), 0))
+        mod_set = {tokens[m][0] for m in decl_mods}
+        private_declaration = "private" in mod_set
         if token in ("class", "interface"):
             if index + 1 >= total or not is_identifier(tokens[index + 1][0]):
                 index += 1
                 continue
-            is_enum = token == "class" and any(
-                tokens[m][0] == "enum" for m in _preceding_modifier_scan(tokens, index, min_index=stmt_boundary_by_depth.get(len(stack), 0))[0]
-            )
+            is_enum = token == "class" and "enum" in mod_set
+            is_inner = token == "class" and "inner" in mod_set
             declared = name(tokens[index + 1][0])
             record(declared, False, private_declaration, is_type=True)
             cursor = index + 2
             ctor_pos = skip_ctor_prefix(tokens, cursor)
             ctor_props = set()
+            ctor_priv = False
+            primary_arity = None
+            if ctor_pos > cursor and tokens[ctor_pos - 1][0] == "constructor":
+                primary_ctor_tokens_decl.add(ctor_pos - 1)
+                k = skip_balanced(tokens, cursor, "<", ">") if cursor < total and tokens[cursor][0] == "<" else cursor
+                while k < ctor_pos - 1:
+                    if tokens[k][0] == "@":
+                        k = skip_annotation(tokens, k)
+                        continue
+                    if tokens[k][0] in ("private", "protected"):
+                        ctor_priv = True
+                    k += 1
             if ctor_pos < total and tokens[ctor_pos][0] == "(":
                 ctor_end = skip_balanced(tokens, ctor_pos, "(", ")")
                 ctor_props = declare_parameters(found, tokens, ctor_pos + 1, ctor_end - 1)
+                if not ctor_priv:
+                    primary_arity = _param_arity_range(tokens, ctor_pos, ctor_end)
             header_end = skip_class_header(tokens, cursor)
+            parent_brace = stack[-1][1] if stack and stack[-1] is not None and stack[-1][0] is not None else None
+            can_instantiate = token == "class" and not is_enum and not is_inner and "abstract" not in mod_set and "sealed" not in mod_set
             if header_end < total and tokens[header_end][0] == "{":  # 只有紧跟类头的 { 才是类体
                 class_body_meta[header_end] = (declared, ctor_props, is_enum)
+                if parent_brace is not None and not is_enum and not is_inner:
+                    nested_class_parent[header_end] = (parent_brace, declared)
+                    if can_instantiate:
+                        if primary_arity is not None:
+                            found.nested_ctor_arities.setdefault(parent_brace, {}).setdefault(declared, []).append(primary_arity)
+                        elif ctor_pos >= total or tokens[ctor_pos][0] != "(":
+                            pending_default_ctor[header_end] = (parent_brace, declared)
             else:
                 mark_decl_stmt_end(header_end)
+                if parent_brace is not None and can_instantiate:
+                    if primary_arity is not None:
+                        found.nested_ctor_arities.setdefault(parent_brace, {}).setdefault(declared, []).append(primary_arity)
+                    elif ctor_pos >= total or tokens[ctor_pos][0] != "(":
+                        found.nested_ctor_arities.setdefault(parent_brace, {}).setdefault(declared, []).append((0, 0))
             index = cursor  # 继续扫描参数默认值与委托表达式里的匿名对象，类体 { 在 class_body_meta 到达时再压栈
         elif token == "object":
             named = index + 1 < total and is_identifier(tokens[index + 1][0])
-            companion = index > 0 and tokens[index - 1][0] == "companion"
+            companion = "companion" in mod_set or (index > 0 and tokens[index - 1][0] == "companion")
             if not named and not companion:
                 obj_end = skip_supertypes(tokens, index + 2) if index + 1 < total and tokens[index + 1][0] == ":" else index + 1
                 if obj_end < total and tokens[obj_end][0] == "{":
@@ -1609,9 +1774,21 @@ def parse_declarations(tokens):
             else:
                 declared, cursor = "Companion", index + 1
             record(declared, False, private_declaration, is_type=True)
+            parent_brace = stack[-1][1] if stack and stack[-1] is not None and stack[-1][0] is not None else None
+            if parent_brace is not None:
+                if companion and parent_brace in nested_class_parent:
+                    gp_brace, owner_name = nested_class_parent[parent_brace]
+                    found.static_value_types.setdefault(gp_brace, set()).add(owner_name)
+                elif not companion:
+                    found.static_value_types.setdefault(parent_brace, set()).add(declared)
             header_end = skip_class_header(tokens, cursor)
             if header_end < total and tokens[header_end][0] == "{":
                 class_body_meta[header_end] = (declared, set(), False)
+                if parent_brace is not None:
+                    if companion:
+                        companion_owner[header_end] = parent_brace
+                    else:
+                        object_parent[header_end] = (parent_brace, declared)
             else:
                 mark_decl_stmt_end(header_end)
             index = cursor
@@ -1642,6 +1819,19 @@ def parse_declarations(tokens):
             if param_pos < total and tokens[param_pos][0] == "(":
                 end = skip_balanced(tokens, param_pos, "(", ")")
                 declare_parameters(found, tokens, param_pos + 1, end - 1)
+                if ("operator" in mod_set and declared == "invoke" and not extension
+                        and stack and stack[-1] is not None and stack[-1][0] is not None):
+                    arity = _param_arity_range(tokens, param_pos, end)
+                    owner_b = stack[-1][1]
+                    found.invoke_arities.setdefault(owner_b, []).append(arity)
+                    if owner_b in object_parent:
+                        p_b, o_name = object_parent[owner_b]
+                        found.nested_value_invoke_arities.setdefault(p_b, {}).setdefault(o_name, []).append(arity)
+                    if owner_b in companion_owner:
+                        host_b = companion_owner[owner_b]
+                        if host_b in nested_class_parent:
+                            gp_b, cls_name = nested_class_parent[host_b]
+                            found.nested_value_invoke_arities.setdefault(gp_b, {}).setdefault(cls_name, []).append(arity)
                 sig_pos = end
             sig_end = _member_sig_tail(tokens, sig_pos)
             if sig_end < total and tokens[sig_end][0] == "=":
@@ -2040,6 +2230,7 @@ def bare_references(source, only, extensions):
     pending_brace_kind = {}
     brace_owners = {}
     enum_braces = set()
+    static_boundary_braces = set()
     ctor_params_by_brace = {}
     lambda_params_at_arrow = {}
     expr_param_start = {}
@@ -2057,6 +2248,7 @@ def bare_references(source, only, extensions):
     expr_span_at = {}
     type_zone_end = -1
     typealias_eq_end = {}
+    ann_type_end_at = {}
     suspend_type_zone_at = {}
     restore_type_zone_at = {}
     prefix_ann_ends = {}
@@ -2123,20 +2315,53 @@ def bare_references(source, only, extensions):
     INIT_CONTAINER_KINDS = ("class", "object", "enum_entry")
     ALL_CONTAINER_KINDS = ("file",) + CONTAINER_SCOPE_KINDS
 
-    def is_shadowed(simple, type_only=False, enum_value=False):
+    def _static_classifier_shadowed(entry, simple, type_only, is_class_literal, call_args):
+        if type_only or is_class_literal:
+            return simple in entry.get("types", ())
+        if call_args is None:
+            return simple in entry.get("static_value_types", ())
+        if _matches_arity(call_args, entry.get("nested_ctor_arities", {}).get(simple, ())):
+            return True
+        return _matches_arity(call_args, entry.get("nested_value_invoke_arities", {}).get(simple, ()))
+
+    def is_shadowed(simple, type_only=False, enum_value=False, call_args=None, is_class_literal=False):
         key = "types" if type_only else "names"
         direct_child = None
+        receiver_cut = False
         for entry in reversed(scope_stack):
+            kind = entry["kind"]
             if entry.get("in_enum_entries") and (direct_child is None or direct_child["kind"] != "enum_entry"):
-                # 枚举常量头区（@Ann(...) / Entry(...)）：自身实例成员不可见，只认枚举常量值（非调用）
-                if enum_value and not type_only and simple in entry.get("enum_entries", ()):
+                # 枚举常量头区（@Ann(...) / Entry(...)）：自身实例成员不可见；
+                # 仅可见枚举常量值、匹配的 enum operator invoke，以及嵌套类型（含匹配构造/伴生对象值）
+                if not type_only and simple in entry.get("enum_entries", ()):
+                    if enum_value or _matches_arity(call_args, entry.get("enum_invoke_arities", ())):
+                        return True
+                if _static_classifier_shadowed(entry, simple, type_only, is_class_literal, call_args):
+                    return True
+            elif receiver_cut and kind in ("class", "interface"):
+                # 跨过非 inner 嵌套类/枚举/接口/object 后，外层 class/interface 的实例成员不可见
+                if (type_only and simple in entry.get("static_types", ())) or (
+                    not type_only and simple in entry.get("static_names", ())
+                ):
+                    return True
+                if not type_only and simple in entry.get("enum_entries", ()):
+                    if enum_value or _matches_arity(call_args, entry.get("enum_invoke_arities", ())):
+                        return True
+                if _static_classifier_shadowed(entry, simple, type_only, is_class_literal, call_args):
                     return True
             else:
-                if simple in entry.get(key, ()):
+                if simple in entry.get(key, ()) or (
+                    not type_only and simple in entry.get("static_names", ())
+                ) or (
+                    type_only and simple in entry.get("static_types", ())
+                ):
                     return True
-                if enum_value and not type_only and simple in entry.get("enum_entries", ()):
-                    return True
-            if entry["kind"] in ALL_CONTAINER_KINDS:
+                if not type_only and simple in entry.get("enum_entries", ()):
+                    if enum_value or _matches_arity(call_args, entry.get("enum_invoke_arities", ())):
+                        return True
+            if entry.get("cuts_outer_receiver"):
+                receiver_cut = True
+            if kind in ALL_CONTAINER_KINDS:
                 direct_child = entry
         return False
 
@@ -2290,8 +2515,11 @@ def bare_references(source, only, extensions):
                     scan_supertype_header(after_ctor, ctor_names if tok == "class" else ())
                 if header_end < total and tokens[header_end][0] == "{":
                     brace_owners[header_end] = tok
+                    mods, _ = _preceding_modifier_scan(tokens, index, min_index=current_stmt_boundary())
+                    is_inner_cls = tok == "class" and any(tokens[m][0] == "inner" for m in mods)
+                    if cur_container["kind"] in ("class", "interface", "object", "enum_entry") and not is_inner_cls:
+                        static_boundary_braces.add(header_end)
                     if tok == "class":
-                        mods, _ = _preceding_modifier_scan(tokens, index, min_index=current_stmt_boundary())
                         if any(tokens[m][0] == "enum" for m in mods):
                             enum_braces.add(header_end)
                         if ctor_names:
@@ -2542,13 +2770,22 @@ def bare_references(source, only, extensions):
                 "depth": brace_depth,
                 "names": block_names,
                 "types": set(source.declarations.class_types.get(index, ())),
+                "static_names": set(source.declarations.static_names.get(index, ())),
+                "static_types": set(source.declarations.static_types.get(index, ())),
+                "static_value_types": set(source.declarations.static_value_types.get(index, ())),
+                "nested_ctor_arities": dict(source.declarations.nested_ctor_arities.get(index, ())),
+                "nested_value_invoke_arities": dict(source.declarations.nested_value_invoke_arities.get(index, ())),
             }
+            if index in static_boundary_braces:
+                static_boundary_braces.discard(index)
+                entry["cuts_outer_receiver"] = True
             if index in enum_braces:
                 enum_braces.discard(index)
                 entry["in_enum_entries"] = True
                 entry["expect_enum_entry"] = True
                 entry["enum_ann_end"] = -1
                 entry["enum_entries"] = set(source.declarations.enum_entries.get(index, ()))
+                entry["enum_invoke_arities"] = list(source.declarations.invoke_arities.get(index, ()))
             if index in ctor_params_by_brace:
                 entry["ctor_names"] = ctor_params_by_brace.pop(index)
             scope_stack.append(entry)
@@ -2573,6 +2810,8 @@ def bare_references(source, only, extensions):
 
         if index in restore_type_zone_at:
             type_zone_end = max(type_zone_end, restore_type_zone_at.pop(index))
+        if index in ann_type_end_at:
+            type_zone_end = max(type_zone_end, ann_type_end_at.pop(index))
         if index in suspend_type_zone_at:
             end_s = suspend_type_zone_at.pop(index)
             if index < type_zone_end:
@@ -2632,20 +2871,37 @@ def bare_references(source, only, extensions):
             classify_at(index)
         if index + 1 < total and tokens[index + 1][0] == "@":
             classify_at(index + 1)
-        if tok == "@" and index < type_zone_end:
+        if tok == "@" and index not in label_at_indices:
+            was_in_type_zone = index < type_zone_end
             pos = index + 1
             if pos < total and tokens[pos][0] == "[":
                 end_b = skip_balanced(tokens, pos, "[", "]")
                 k = pos + 1
+                at_item_start = True
                 while k < end_b - 1:
-                    if tokens[k][0] == "<":
+                    tk = tokens[k][0]
+                    if tk == "<":
                         k = skip_balanced(tokens, k, "<", ">")
+                        at_item_start = False
                         continue
-                    if tokens[k][0] == "(":
+                    if tk == "(":
                         end_p = skip_balanced(tokens, k, "(", ")")
-                        suspend_type_zone_at[k] = end_p
+                        if was_in_type_zone:
+                            suspend_type_zone_at[k] = end_p
                         k = end_p
+                        at_item_start = True
                         continue
+                    if at_item_start:
+                        if k + 1 < end_b - 1 and tk in USE_SITE_TARGETS and tokens[k + 1][0] == ":":
+                            k += 2
+                        if k < end_b - 1 and is_identifier(tokens[k][0]):
+                            name_start = k
+                            k += 1
+                            while k + 1 < end_b - 1 and tokens[k][0] == "." and is_identifier(tokens[k + 1][0]):
+                                k += 2
+                            ann_type_end_at[name_start] = max(ann_type_end_at.get(name_start, -1), k)
+                            at_item_start = k < end_b - 1 and tokens[k][0] not in ("<", "(")
+                            continue
                     k += 1
             else:
                 if pos + 1 < total and tokens[pos][0] in USE_SITE_TARGETS and tokens[pos + 1][0] == ":":
@@ -2654,9 +2910,10 @@ def bare_references(source, only, extensions):
                     pos += 1
                     while pos + 1 < total and tokens[pos][0] == "." and is_identifier(tokens[pos + 1][0]):
                         pos += 2
+                    type_zone_end = max(type_zone_end, pos)
                     if pos < total and tokens[pos][0] == "<":
                         pos = skip_balanced(tokens, pos, "<", ">")
-                    if pos < total and tokens[pos][0] == "(":
+                    if was_in_type_zone and pos < total and tokens[pos][0] == "(":
                         end_p = skip_balanced(tokens, pos, "(", ")")
                         if not _parens_hold_function_type(tokens, pos, end_p):
                             suspend_type_zone_at[pos] = end_p
@@ -2693,14 +2950,23 @@ def bare_references(source, only, extensions):
         )
         after = tokens[index + 1][0] if index + 1 < total else ""
         later = tokens[index + 2][0] if index + 2 < total else ""
-        enum_value = (
+        is_class_literal = (
             not type_only
-            and after not in ("(", "{")
+            and after == ":" and later == ":"
             and not (before == ":" and earlier == ":")
-            and not (after == "<" and find_type_args_end(tokens, index + 1) is not None)
-            and index not in infix_call_indices
+            and index + 3 < total and tokens[index + 3][0] == "class"
         )
-        if simple not in candidates or is_shadowed(simple, type_only=type_only, enum_value=enum_value):
+        can_be_direct_ref = not type_only and not is_class_literal and index not in infix_call_indices and not (before == ":" and earlier == ":")
+        call_args = _call_arg_count(tokens, index) if can_be_direct_ref else None
+        after_gt = find_type_args_end(tokens, index + 1) if after == "<" else None
+        enum_value = (
+            can_be_direct_ref
+            and call_args is None
+            and after_gt is None
+        )
+        if simple not in candidates or is_shadowed(
+            simple, type_only=type_only, enum_value=enum_value, call_args=call_args, is_class_literal=is_class_literal
+        ):
             continue
         if index in non_infix_clause_indices or visibility_mod_at(index):
             continue
