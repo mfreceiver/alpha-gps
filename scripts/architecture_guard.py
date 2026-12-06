@@ -766,6 +766,27 @@ def skip_expression_term(tokens, index, allow_trailing_brace=False, same_line_ca
     elif token == "{":
         index = skip_balanced(tokens, index, "{", "}")
         callable_head = True
+    elif token == "fun" and not (index + 1 < total and tokens[index + 1][0] == "interface"):
+        cur = index + 1
+        if cur < total and tokens[cur][0] == "<":
+            cur = skip_balanced(tokens, cur, "<", ">")
+        _, _, cur = declared_member(tokens, cur)
+        if cur < total and tokens[cur][0] == ".":
+            cur += 1
+        if cur < total and tokens[cur][0] == "(":
+            cur = skip_balanced(tokens, cur, "(", ")")
+        sig_end = _member_sig_tail(tokens, cur)
+        if sig_end < total and tokens[sig_end][0] == "{":
+            index = skip_balanced(tokens, sig_end, "{", "}")
+            callable_head = True
+        elif sig_end < total and tokens[sig_end][0] == "=":
+            return skip_delegation(tokens, sig_end + 1, allow_trailing_brace=True, same_line_callable=same_line_callable)
+        else:
+            index = sig_end
+            callable_head = True
+    elif token in ("true", "false", "null"):
+        index += 1
+        callable_head = True
     elif is_identifier(token) and token not in KOTLIN_HARD_KEYWORDS:
         index += 1
         callable_head = True
@@ -1038,10 +1059,14 @@ def declared_member(tokens, index):
         return None, False, index
     declared, extension = None, False
     if tokens[index][0] == "(":
-        index = skip_balanced(tokens, index, "(", ")")  # 函数类型的接收者：括号、可空标、-> 返回类型
-        while index < total and tokens[index][0] == "?":
-            index += 1
-        if index < total and tokens[index][0] == "->":
+        end_p = skip_balanced(tokens, index, "(", ")")
+        probe = end_p
+        while probe < total and tokens[probe][0] == "?":
+            probe += 1
+        if probe >= total or tokens[probe][0] not in ("->", "."):
+            return None, False, index  # 匿名函数 fun(x: Int) 自己的参数表，不是函数类型接收者
+        index = probe
+        if tokens[index][0] == "->":
             index += 1
             while index < total and (tokens[index][0] == "@" or (tokens[index][0] == "suspend" and _is_suspend_type_prefix(tokens, index))):
                 index = skip_annotation(tokens, index) if tokens[index][0] == "@" else index + 1
@@ -1337,6 +1362,96 @@ def has_private_modifier(tokens, index, min_index=0):
     return any(tokens[i][0] == "private" for i in _preceding_modifier_scan(tokens, index, min_index=min_index)[0])
 
 
+def _member_sig_tail(tokens, index):
+    """fun / val / var 参数或成员名之后可选的 `: Type` 与 `where` 约束，返回之后的下标。"""
+    total = len(tokens)
+    if index < total and tokens[index][0] == ":":
+        index = skip_type(tokens, index + 1)
+    if index < total and tokens[index][0] == "where":
+        index = skip_where(tokens, index)
+    return index
+
+
+def _scan_property_accessors(tokens, acc_pos):
+    """从属性末尾 acc_pos 起识别至多两个访问器，返回 ([(kind, acc_idx, mod_idxs, s_entries, body_kind, body_pos, body_end)], end_pos)。"""
+    total = len(tokens)
+    found = []
+    for _ in range(2):
+        if acc_pos < total and tokens[acc_pos][0] == ";":
+            acc_pos += 1
+        mod_idxs = []
+        cur_acc = acc_pos
+        while cur_acc < total and (tokens[cur_acc][0] == "@" or tokens[cur_acc][0] in DECLARATION_MODIFIERS):
+            if tokens[cur_acc][0] == "@":
+                cur_acc = skip_annotation(tokens, cur_acc)
+            else:
+                if tokens[cur_acc][0] in VISIBILITY_MODIFIERS:
+                    mod_idxs.append(cur_acc)
+                cur_acc += 1
+        if cur_acc < total and tokens[cur_acc][0] == "get":
+            if cur_acc + 1 < total and tokens[cur_acc + 1][0] == "(":
+                if cur_acc + 2 < total and tokens[cur_acc + 2][0] == ")":
+                    body_pos = cur_acc + 3
+                    if body_pos < total and tokens[body_pos][0] == ":":
+                        body_pos = skip_type(tokens, body_pos + 1)
+                    if body_pos < total and tokens[body_pos][0] == "{":
+                        acc_pos = skip_balanced(tokens, body_pos, "{", "}")
+                        found.append(("get", cur_acc, mod_idxs, (), "{", body_pos, acc_pos))
+                    elif body_pos < total and tokens[body_pos][0] == "=":
+                        acc_pos = skip_delegation(tokens, body_pos + 1, allow_trailing_brace=True)
+                        found.append(("get", cur_acc, mod_idxs, (), "=", body_pos, acc_pos))
+                    else:
+                        acc_pos = body_pos
+                        found.append(("get", cur_acc, mod_idxs, (), None, body_pos, acc_pos))
+                    continue
+                break
+            acc_pos = cur_acc + 1
+            found.append(("get", cur_acc, mod_idxs, (), None, acc_pos, acc_pos))
+            continue
+        if cur_acc < total and tokens[cur_acc][0] == "set":
+            if cur_acc + 1 < total and tokens[cur_acc + 1][0] == "(":
+                close_s = skip_balanced(tokens, cur_acc + 1, "(", ")")
+                s_entries = extract_param_entries(tokens, cur_acc + 2, close_s - 1)
+                if close_s < total and tokens[close_s][0] == "{":
+                    acc_pos = skip_balanced(tokens, close_s, "{", "}")
+                    found.append(("set", cur_acc, mod_idxs, s_entries, "{", close_s, acc_pos))
+                elif close_s < total and tokens[close_s][0] == "=":
+                    acc_pos = skip_delegation(tokens, close_s + 1, allow_trailing_brace=True)
+                    found.append(("set", cur_acc, mod_idxs, s_entries, "=", close_s, acc_pos))
+                else:
+                    acc_pos = close_s
+                    found.append(("set", cur_acc, mod_idxs, s_entries, None, close_s, acc_pos))
+                continue
+            acc_pos = cur_acc + 1
+            found.append(("set", cur_acc, mod_idxs, (), None, acc_pos, acc_pos))
+            continue
+        break
+    return found, acc_pos
+
+
+def _step_enum_entries(tokens, index, state, on_entry):
+    """推进枚举体常量头状态：遇到 `;` 退出，`,` 重置下一项预期，项名后若有 `{` 回调 on_entry(name_idx, brace_idx_or_none)。"""
+    tok = tokens[index][0]
+    if tok == ";":
+        state["in_enum_entries"] = False
+        state["expect_enum_entry"] = False
+        return "semi"
+    if tok == ",":
+        state["expect_enum_entry"] = True
+        return "comma"
+    if state.get("expect_enum_entry") and index >= state.get("enum_ann_end", -1):
+        if tok == "@":
+            state["enum_ann_end"] = skip_annotation(tokens, index)
+        elif is_identifier(tok) and tok not in KOTLIN_HARD_KEYWORDS:
+            state["expect_enum_entry"] = False
+            entry_cur = index + 1
+            if entry_cur < len(tokens) and tokens[entry_cur][0] == "(":
+                entry_cur = skip_balanced(tokens, entry_cur, "(", ")")
+            brace_idx = entry_cur if entry_cur < len(tokens) and tokens[entry_cur][0] == "{" else None
+            on_entry(index, brace_idx)
+    return None
+
+
 def parse_declarations(tokens):
     """按结构读取声明：类头整体读过之后，紧跟的 { 才是类体。
 
@@ -1349,25 +1464,21 @@ def parse_declarations(tokens):
     - 文件里出现过的全部声明名都记下来：裸名引用遇到同名声明（成员、局部变量）时不算对调试符号的引用。
     """
     found = Declarations()
-    stack = []  # 具名类型体压入 (简单名, 类体 { 下标)；函数体、lambda、init 块、枚举项、匿名对象压入 None
+    stack = []  # 具名类型体压入 (简单名, 类体 { 下标)；匿名对象与枚举项压入 (None, { 下标)；其余代码块压入 None
     paren_depth = 0
     stmt_boundary_by_depth = {0: 0}
     stmt_boundary_at = {}
+    enum_braces = set()
+    anon_member_braces = set()
+    enum_state_by_depth = {}
     index, total = 0, len(tokens)
 
     def mark_decl_stmt_end(pos):
         key = (pos, len(stack))
         stmt_boundary_at[key] = max(stmt_boundary_at.get(key, 0), pos)
 
-    def _member_sig_end(cursor):
-        if cursor < total and tokens[cursor][0] == ":":
-            cursor = skip_type(tokens, cursor + 1)
-        if cursor < total and tokens[cursor][0] == "where":
-            cursor = skip_where(tokens, cursor)
-        return cursor
-
     def nested(declared):
-        return ".".join([*[owner[0] for owner in stack if owner is not None], declared])
+        return ".".join([*[owner[0] for owner in stack if owner is not None and owner[0] is not None], declared])
 
     def record(declared, extension, private_declaration, is_type=False):
         found.names.add(declared)
@@ -1382,8 +1493,12 @@ def parse_declarations(tokens):
             found.class_members.setdefault(stack[-1][1], set()).add(declared)
             if is_type:
                 found.class_types.setdefault(stack[-1][1], set()).add(declared)
-        if is_type and all(owner is not None for owner in stack):
+        if is_type and all(owner is not None and owner[0] is not None for owner in stack):
             found.all_types.append(nested(declared))
+
+    def _on_decl_enum_entry(_name_idx, brace_idx):
+        if brace_idx is not None:
+            anon_member_braces.add(brace_idx)
 
     while index < total:
         d_key = (index, len(stack))
@@ -1391,6 +1506,12 @@ def parse_declarations(tokens):
             depth_now = len(stack)
             stmt_boundary_by_depth[depth_now] = max(stmt_boundary_by_depth.get(depth_now, 0), stmt_boundary_at.pop(d_key))
         token = tokens[index][0]
+        enum_state = enum_state_by_depth.get(len(stack))
+        if enum_state and enum_state["in_enum_entries"] and paren_depth == enum_state["paren"]:
+            step_kind = _step_enum_entries(tokens, index, enum_state, _on_decl_enum_entry)
+            if step_kind in ("semi", "comma"):
+                depth_now = len(stack)
+                stmt_boundary_by_depth[depth_now] = max(stmt_boundary_by_depth.get(depth_now, 0), index + 1)
         if token == "(":
             paren_depth += 1
             index += 1
@@ -1406,13 +1527,15 @@ def parse_declarations(tokens):
             index += 1
             continue
         if token == "{":
-            stack.append(None)
+            stack.append((None, index) if index in anon_member_braces else None)
+            anon_member_braces.discard(index)
             stmt_boundary_by_depth[len(stack)] = index + 1
             index += 1
             continue
         if token == "}":
             old_depth = len(stack)
             stmt_boundary_by_depth.pop(old_depth, None)
+            enum_state_by_depth.pop(old_depth, None)
             if stack:
                 stack.pop()
             new_depth = len(stack)
@@ -1430,6 +1553,9 @@ def parse_declarations(tokens):
             if index + 1 >= total or not is_identifier(tokens[index + 1][0]):
                 index += 1
                 continue
+            is_enum = token == "class" and any(
+                tokens[m][0] == "enum" for m in _preceding_modifier_scan(tokens, index, min_index=stmt_boundary_by_depth.get(len(stack), 0))[0]
+            )
             declared = name(tokens[index + 1][0])
             record(declared, False, private_declaration, is_type=True)
             cursor = index + 2
@@ -1443,6 +1569,13 @@ def parse_declarations(tokens):
                 found.class_members.setdefault(index, set()).update(ctor_props)
                 stack.append((declared, index))
                 stmt_boundary_by_depth[len(stack)] = index + 1
+                if is_enum:
+                    enum_state_by_depth[len(stack)] = {
+                        "in_enum_entries": True,
+                        "expect_enum_entry": True,
+                        "enum_ann_end": -1,
+                        "paren": paren_depth,
+                    }
                 index += 1
             else:
                 mark_decl_stmt_end(index)
@@ -1450,7 +1583,10 @@ def parse_declarations(tokens):
             named = index + 1 < total and is_identifier(tokens[index + 1][0])
             companion = index > 0 and tokens[index - 1][0] == "companion"
             if not named and not companion:
-                index += 1  # 匿名对象表达式 object : Runnable { … }：花括号是匿名块
+                obj_end = skip_supertypes(tokens, index + 2) if index + 1 < total and tokens[index + 1][0] == ":" else index + 1
+                if obj_end < total and tokens[obj_end][0] == "{":
+                    anon_member_braces.add(obj_end)
+                index += 1  # 匿名对象表达式 object : Runnable { … }：花括号作为匿名成员容器压入 (None, {)
                 continue
             if named:
                 declared, cursor = name(tokens[index + 1][0]), index + 2
@@ -1487,11 +1623,13 @@ def parse_declarations(tokens):
             if declared is not None:
                 record(declared, extension, private_declaration)
             index = cursor
+            if index < total and tokens[index][0] == ".":
+                index += 1
             if index < total and tokens[index][0] == "(":  # 参数表整体跳过：默认值 lambda 里的局部类留在匿名块里
                 end = skip_balanced(tokens, index, "(", ")")
                 declare_parameters(found, tokens, index + 1, end - 1)
                 index = end
-            sig_end = _member_sig_end(index)
+            sig_end = _member_sig_tail(tokens, index)
             if sig_end < total and tokens[sig_end][0] == "=":
                 mark_decl_stmt_end(skip_delegation(tokens, sig_end + 1, allow_trailing_brace=True))
             elif sig_end >= total or tokens[sig_end][0] != "{":
@@ -1523,11 +1661,15 @@ def parse_declarations(tokens):
             declared, extension, cursor = declared_member(tokens, cursor)
             if declared is not None:
                 record(declared, extension, private_declaration)
-            after_sig = _member_sig_end(cursor)
-            if after_sig < total and tokens[after_sig][0] in ("=", "by"):
-                mark_decl_stmt_end(skip_delegation(tokens, after_sig + 1, allow_trailing_brace=True))
-            else:
-                mark_decl_stmt_end(after_sig)
+            after_sig = _member_sig_tail(tokens, cursor)
+            has_init = after_sig < total and tokens[after_sig][0] in ("=", "by")
+            prop_end = skip_delegation(tokens, after_sig + 1, allow_trailing_brace=True) if has_init else after_sig
+            mark_decl_stmt_end(prop_end)
+            if (not stack) or (stack[-1] is not None):
+                accessors, _ = _scan_property_accessors(tokens, prop_end)
+                for _, _, _, _, body_kind, _, body_end in accessors:
+                    if body_kind != "{":
+                        mark_decl_stmt_end(body_end)
             index = cursor
     return found
 
@@ -2084,23 +2226,14 @@ def bare_references(source, only, extensions):
             and (not delim_stack or delim_stack[-1] == "{")
         )
         if in_enum_entries_head:
-            if tok == ";":
-                cur_container["in_enum_entries"] = False
-                cur_container["expect_enum_entry"] = False
+            def _on_ref_enum_entry(name_idx, brace_idx):
+                decl_name_indices.add(name_idx)
+                if brace_idx is not None:
+                    brace_owners[brace_idx] = "enum_entry"
+
+            step_kind = _step_enum_entries(tokens, index, cur_container, _on_ref_enum_entry)
+            if step_kind in ("semi", "comma"):
                 stmt_boundary_by_depth[brace_depth] = max(current_stmt_boundary(), index + 1)
-            elif tok == ",":
-                cur_container["expect_enum_entry"] = True
-                stmt_boundary_by_depth[brace_depth] = max(current_stmt_boundary(), index + 1)
-            elif cur_container.get("expect_enum_entry") and index >= cur_container.get("enum_ann_end", -1):
-                if tok == "@":
-                    cur_container["enum_ann_end"] = skip_annotation(tokens, index)
-                elif is_identifier(tok) and tok not in KOTLIN_HARD_KEYWORDS:
-                    cur_container["expect_enum_entry"] = False
-                    entry_cur = index + 1
-                    if entry_cur < total and tokens[entry_cur][0] == "(":
-                        entry_cur = skip_balanced(tokens, entry_cur, "(", ")")
-                    if entry_cur < total and tokens[entry_cur][0] == "{":
-                        brace_owners[entry_cur] = "enum_entry"
 
         if tok in ("class", "interface", "object") and not (tok == "class" and index > 0 and tokens[index - 1][0] == ":"):
             named = index + 1 < total and is_identifier(tokens[index + 1][0])
@@ -2198,10 +2331,10 @@ def bare_references(source, only, extensions):
                 mark_stmt_end(rhs_end)
                 if type_params:
                     expr_param_start.setdefault(tp_start, []).append((set(), type_params, rhs_end))
-        elif tok == "init" and brace_depth > 0 and (not delim_stack or delim_stack[-1] == "{") and container_entry()["kind"] in INIT_CONTAINER_KINDS and not in_active_expr():
+        elif tok == "init" and brace_depth > 0 and (not delim_stack or delim_stack[-1] == "{") and cur_container["kind"] in INIT_CONTAINER_KINDS and not in_enum_entries_head and not in_active_expr():
             if index + 1 < total and tokens[index + 1][0] == "{" and _starts_declaration_at(tokens, index, min_index=current_stmt_boundary()):
                 non_infix_clause_indices.add(index)
-                ctor_names = container_entry().get("ctor_names")
+                ctor_names = cur_container.get("ctor_names")
                 if ctor_names:
                     pending_brace_names.setdefault(index + 1, set()).update(ctor_names)
         elif tok in ("val", "var") and (not delim_stack or delim_stack[-1] == "{"):
@@ -2225,9 +2358,7 @@ def bare_references(source, only, extensions):
                 if cur < total and tokens[cur][0] == "<":
                     cur = skip_balanced(tokens, cur, "<", ">")
                 v_name, v_ext, after_name = declared_member(tokens, cur)
-                after_sig = skip_type(tokens, after_name + 1) if after_name < total and tokens[after_name][0] == ":" else after_name
-                if after_sig < total and tokens[after_sig][0] == "where":
-                    after_sig = skip_where(tokens, after_sig)
+                after_sig = _member_sig_tail(tokens, after_name)
                 has_init = after_sig < total and tokens[after_sig][0] in ("=", "by")
                 if after_sig < total and tokens[after_sig][0] == "by":
                     delegation_by_indices.add(after_sig)
@@ -2236,74 +2367,25 @@ def bare_references(source, only, extensions):
                 if has_init:
                     mark_expr_span(after_sig + 1, prop_end)
                 mark_stmt_end(prop_end)
-                acc_pos = prop_end
                 if is_property_scope:
-                    for _ in range(2):
-                        if acc_pos < total and tokens[acc_pos][0] == ";":
-                            acc_pos += 1
-                        mod_idxs = []
-                        cur_acc = acc_pos
-                        while cur_acc < total and (tokens[cur_acc][0] == "@" or tokens[cur_acc][0] in DECLARATION_MODIFIERS):
-                            if tokens[cur_acc][0] == "@":
-                                cur_acc = skip_annotation(tokens, cur_acc)
-                            else:
-                                if tokens[cur_acc][0] in VISIBILITY_MODIFIERS:
-                                    mod_idxs.append(cur_acc)
-                                cur_acc += 1
-                        if cur_acc < total and tokens[cur_acc][0] == "get":
-                            if cur_acc + 1 < total and tokens[cur_acc + 1][0] == "(":
-                                if cur_acc + 2 < total and tokens[cur_acc + 2][0] == ")":
-                                    body_pos = cur_acc + 3
-                                    if body_pos < total and tokens[body_pos][0] == ":":
-                                        body_pos = skip_type(tokens, body_pos + 1)
-                                    non_infix_clause_indices.update(mod_idxs)
-                                    non_infix_clause_indices.add(cur_acc)
-                                    if body_pos < total and tokens[body_pos][0] == "{":
-                                        pending_brace_kind[body_pos] = "fun"
-                                        acc_pos = skip_balanced(tokens, body_pos, "{", "}")
-                                    elif body_pos < total and tokens[body_pos][0] == "=":
-                                        acc_pos = skip_delegation(tokens, body_pos + 1, allow_trailing_brace=True)
-                                        mark_expr_span(body_pos + 1, acc_pos)
-                                        mark_stmt_end(acc_pos)
-                                    else:
-                                        acc_pos = body_pos
-                                        mark_stmt_end(acc_pos)
-                                    continue
-                                break
-                            non_infix_clause_indices.update(mod_idxs)
-                            non_infix_clause_indices.add(cur_acc)
-                            acc_pos = cur_acc + 1
-                            mark_stmt_end(acc_pos)
-                            continue
-                        if cur_acc < total and tokens[cur_acc][0] == "set":
-                            if cur_acc + 1 < total and tokens[cur_acc + 1][0] == "(":
-                                close_s = skip_balanced(tokens, cur_acc + 1, "(", ")")
-                                non_infix_clause_indices.update(mod_idxs)
-                                non_infix_clause_indices.add(cur_acc)
-                                s_entries = extract_param_entries(tokens, cur_acc + 2, close_s - 1)
-                                decl_name_indices.update(p_i for p_i, _ in s_entries)
-                                s_names = {p_n for _, p_n in s_entries}
-                                if close_s < total and tokens[close_s][0] == "{":
-                                    if s_names:
-                                        pending_brace_names.setdefault(close_s, set()).update(s_names)
-                                    pending_brace_kind[close_s] = "fun"
-                                    acc_pos = skip_balanced(tokens, close_s, "{", "}")
-                                elif close_s < total and tokens[close_s][0] == "=":
-                                    acc_pos = skip_delegation(tokens, close_s + 1, allow_trailing_brace=True)
-                                    mark_expr_span(close_s + 1, acc_pos)
-                                    if s_names:
-                                        expr_fun_at[close_s] = (s_names, acc_pos)
-                                    mark_stmt_end(acc_pos)
-                                else:
-                                    acc_pos = close_s
-                                    mark_stmt_end(acc_pos)
-                                continue
-                            non_infix_clause_indices.update(mod_idxs)
-                            non_infix_clause_indices.add(cur_acc)
-                            acc_pos = cur_acc + 1
-                            mark_stmt_end(acc_pos)
-                            continue
-                        break
+                    accessors, _ = _scan_property_accessors(tokens, prop_end)
+                    for acc_kind, cur_acc, mod_idxs, s_entries, body_kind, body_pos, body_end in accessors:
+                        non_infix_clause_indices.update(mod_idxs)
+                        non_infix_clause_indices.add(cur_acc)
+                        if acc_kind == "set":
+                            decl_name_indices.update(p_i for p_i, _ in s_entries)
+                        s_names = {p_n for _, p_n in s_entries}
+                        if body_kind == "{":
+                            if acc_kind == "set" and s_names:
+                                pending_brace_names.setdefault(body_pos, set()).update(s_names)
+                            pending_brace_kind[body_pos] = "fun"
+                        elif body_kind == "=":
+                            mark_expr_span(body_pos + 1, body_end)
+                            if acc_kind == "set" and s_names:
+                                expr_fun_at[body_pos] = (s_names, body_end)
+                            mark_stmt_end(body_end)
+                        else:
+                            mark_stmt_end(body_end)
                 prop_owner = container_entry()
                 if brace_depth > 0 and prop_owner["kind"] == "class" and not v_ext and has_init:
                     ctor_names = prop_owner.get("ctor_names")
@@ -2314,7 +2396,7 @@ def bare_references(source, only, extensions):
                     if v_pos is not None:
                         decl_name_indices.add(v_pos)
                     deferred_local_at.setdefault(min(prop_end, total - 1), set()).add(v_name)
-        elif tok == "constructor" and index not in primary_ctor_tokens and brace_depth > 0 and (not delim_stack or delim_stack[-1] == "{") and container_entry()["kind"] == "class" and not in_active_expr() and _starts_declaration_at(tokens, index, min_index=current_stmt_boundary()):
+        elif tok == "constructor" and index not in primary_ctor_tokens and brace_depth > 0 and (not delim_stack or delim_stack[-1] == "{") and cur_container["kind"] == "class" and not in_enum_entries_head and not in_active_expr() and _starts_declaration_at(tokens, index, min_index=current_stmt_boundary()):
             non_infix_clause_indices.add(index)
             if index + 1 < total and tokens[index + 1][0] == "(":
                 close_p = skip_balanced(tokens, index + 1, "(", ")")
@@ -2347,16 +2429,14 @@ def bare_references(source, only, extensions):
             fn_name, fn_ext, cur = declared_member(tokens, cur)
             if in_code_block() and not fn_ext and fn_name is not None:
                 container_entry()["names"].add(fn_name)
+            if cur < total and tokens[cur][0] == ".":
+                cur += 1
             p_names = set()
             if cur < total and tokens[cur][0] == "(":
                 close_p = skip_balanced(tokens, cur, "(", ")")
                 p_names = register_param_defaults(cur, close_p)
                 cur = close_p
-            sig_end = cur
-            if sig_end < total and tokens[sig_end][0] == ":":
-                sig_end = skip_type(tokens, sig_end + 1)
-            if sig_end < total and tokens[sig_end][0] == "where":
-                sig_end = skip_where(tokens, sig_end)
+            sig_end = _member_sig_tail(tokens, cur)
             if sig_end < total:
                 if tokens[sig_end][0] == "{":
                     if p_names:

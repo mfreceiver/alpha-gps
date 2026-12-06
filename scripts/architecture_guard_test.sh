@@ -3631,9 +3631,9 @@ BIN=
 check "变异 109 被发现：第 12 行误报且第 14/16 行后项类委托 ::debugProbe 漏报" \
   bash -c '[ "$1" -eq 1 ] && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut109_expected" "$TMP/out"
 
-check "变异 110 改动了守卫（val/var 分支跳过 where 约束处理）" \
+check "变异 110 改动了守卫（_member_sig_tail 跳过 where 约束处理）" \
   mutate "$TMP/mut110" \
-  '/if after_sig < total and tokens\[after_sig\]\[0\] == "where":/,+1d'
+  '/^def _member_sig_tail/,/^def /s/if index < total and tokens\[index\]\[0\] == "where":/if False:/'
 BIN="$TMP/mut110/architecture_guard.sh" guard "$RB20" --strict
 BIN=
 { grep -vE ":20 " "$TMP/b20_expected"; echo "R7 $B20USE:18 → $DBGP.debugProbe"; } | sort -t: -k2,2n > "$TMP/mut110_expected"
@@ -4225,7 +4225,7 @@ check "变异 127 被发现：ClauseOwner 与 PureClauseNoCalls 的真实子句�
 
 check "变异 128 改动了守卫（撤销 val/var 访问器子句登记，带初始化式的 setter 与 getter 重现误报）" \
   mutate "$TMP/mut128" \
-  '/for _ in range(2):/,/if brace_depth > 0 and scope_stack\[-1\]\["kind"\] == "class"/s/non_infix_clause_indices\.add(cur_acc)/pass/g'
+  '/if is_property_scope:/,/prop_owner = container_entry()/s/non_infix_clause_indices\.add(cur_acc)/pass/g'
 BIN="$TMP/mut128/architecture_guard.sh" guard "$RB22C" --strict
 BIN=
 { cat "$TMP/b22c_expected"; echo "R7 $B22CUSE:3 → $DBGP.get"; echo "R7 $B22CUSE:5 → $DBGP.set"; echo "R7 $B22CUSE:7 → $DBGP.set"; echo "R7 $B22CUSE:14 → $DBGP.get"; echo "R7 $B22CUSE:16 → $DBGP.set"; echo "R7 $B22CUSE:18 → $DBGP.set"; } | sort -t: -k2,2n -s > "$TMP/mut128_expected"
@@ -4341,8 +4341,7 @@ check "变异 135 改动了守卫（撤销 getter 显式返回、无修饰符默
   mutate "$TMP/mut135" \
   's/if body_pos < total and tokens\[body_pos\]\[0\] == ":":/if False:/' \
   's/s_names = {p_n for _, p_n in s_entries}/s_names = set()/' \
-  '/cur_acc < total and tokens\[cur_acc\]\[0\] == "set":/,/prop_owner = container_entry()/s/non_infix_clause_indices.add(cur_acc)/non_infix_clause_indices.update([cur_acc] if mod_idxs else [])/' \
-  '/cur_acc < total and tokens\[cur_acc\]\[0\] == "get":/,/if cur_acc < total and tokens\[cur_acc\]\[0\] == "set":/s/non_infix_clause_indices.add(cur_acc)/non_infix_clause_indices.update([cur_acc] if mod_idxs else [])/'
+  '/if is_property_scope:/,/prop_owner = container_entry()/s/non_infix_clause_indices.add(cur_acc)/non_infix_clause_indices.update([cur_acc] if (body_kind is not None or mod_idxs) else [])/'
 BIN="$TMP/mut135/architecture_guard.sh" guard "$RB23" --strict
 BIN=
 { cat "$TMP/b23_expected"; echo "R7 $B23USE:31 → $DBGP.get"; echo "R7 $B23USE:33 → $DBGP.set"; echo "R7 $B23USE:35 → $DBGP.set"; echo "R7 $B23USE:37 → $DBGP.get"; echo "R7 $B23USE:39 → $DBGP.debugProbe"; } | sort -t: -k2,2n -s > "$TMP/mut135_expected"
@@ -4615,7 +4614,7 @@ check "变异 139 被发现：匿名 object 的 init 与访问器全部误报" \
 check "变异 140 改动了守卫（撤销 interface 与 enum_entry 容器标记）" \
   mutate "$TMP/mut140" \
   's/if tok in ("class", "interface", "object")/if tok in ("class", "object")/' \
-  's/brace_owners\[entry_cur\] = "enum_entry"/pass/'
+  's/brace_owners\[brace_idx\] = "enum_entry"/pass/'
 BIN="$TMP/mut140/architecture_guard.sh" guard "$RB24C" --strict
 BIN=
 { cat "$TMP/b24c_expected"
@@ -4664,7 +4663,7 @@ check "B3-B24 表达式 setter 参数作用域：set(private) = private 与 set(
 
 check "变异 141 改动了守卫（撤销表达式 setter 参数登记，保留其余全部逻辑）" \
   mutate "$TMP/mut141" \
-  '/cur_acc < total and tokens\[cur_acc\]\[0\] == "set":/,/prop_owner = container_entry()/s/expr_fun_at\[close_s\] = (s_names, acc_pos)/pass/'
+  '/if is_property_scope:/,/prop_owner = container_entry()/s/expr_fun_at\[body_pos\] = (s_names, body_end)/pass/'
 BIN="$TMP/mut141/architecture_guard.sh" guard "$RB24S" --strict
 BIN=
 { cat "$TMP/b24s_expected"
@@ -4684,6 +4683,221 @@ BIN=
 } | sort -t: -k2,2n -s > "$TMP/mut142_expected"
 check "变异 142 被发现：set(private) = private 第 4 行提前丢参数遮蔽" \
   bash -c '[ "$1" -eq 1 ] && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut142_expected" "$TMP/out"
+
+RB25L=$(new_repo b3b25-literals)
+register "$RB25L"
+kt "$RB25L" "$DBG" "$DBGP" \
+  'val private = 1' \
+  'fun constructor(): Boolean = true' \
+  'fun init(f: () -> Boolean): Boolean = f()' \
+  'val debugProbe = 2' \
+  'infix fun Boolean.consume(x: Int) {}' \
+  'val hiddenDbg = true to private' \
+  'fun exposedFromLit() = 3'
+B25LUSE="app/src/main/java/com/saschl/cameragps/debug/UseB325Literals.kt"
+kt "$RB25L" "$B25LUSE" "$DBGP" \
+  'class CLiteralExpr {' \
+  '  val a = true && if (true)' \
+  '    constructor()' \
+  '  else false' \
+  '  val b = false || if (true)' \
+  '    init { true }' \
+  '  else false' \
+  '  val c = null ?: if (true)' \
+  '    constructor()' \
+  '  else false' \
+  '  var s = 0' \
+  '    set(debugProbe) = true consume debugProbe' \
+  '  val leak = debugProbe' \
+  '  val out = exposedFromLit()' \
+  '}'
+guard "$RB25L" --strict
+WORK_RC=$RC
+commit "$RB25L" "fixture b3b25-literals"
+REF_RC=0
+ARCHITECTURE_GUARD_ROOT="$RB25L" "$GUARD" --git-ref HEAD --strict >"$TMP/b25lref_out" 2>"$TMP/b25lref_err" || REF_RC=$?
+cat > "$TMP/b25l_expected" <<EOF
+R7 $B25LUSE:4 → $DBGP.constructor
+R7 $B25LUSE:7 → $DBGP.init
+R7 $B25LUSE:10 → $DBGP.constructor
+R7 $B25LUSE:14 → $DBGP.debugProbe
+R7 $B25LUSE:15 → $DBGP.exposedFromLit
+EOF
+check "B3-B25 字面量 true/false/null 活跃表达式与 debug 边界精确命中 5 条，setter 内 debugProbe 零误报（双入口均退出 1）" \
+  bash -c '[ "$1" -eq 1 ] && [ "$2" -eq 1 ] && diff -u "$3" <(grep "^R7 " "$4") && diff -u "$3" <(grep "^R7 " "$5")' _ "$WORK_RC" "$REF_RC" "$TMP/b25l_expected" "$TMP/out" "$TMP/b25lref_out"
+
+check "变异 143 改动了守卫（skip_expression_term 撤销 true/false/null 操作数放行）" \
+  mutate "$TMP/mut143" \
+  '/^def skip_expression_term/,/^def /s/elif token in ("true", "false", "null"):/elif False:/'
+BIN="$TMP/mut143/architecture_guard.sh" guard "$RB25L" --strict
+BIN=
+{ echo "R7 $B25LUSE:13 → $DBGP.debugProbe"
+  echo "R7 $B25LUSE:14 → $DBGP.debugProbe"
+} > "$TMP/mut143_expected"
+check "变异 143 被发现：true/false/null 截断表达式导致第 4/7/10 行与 exposedFromLit 漏报且 setter 内第 13 行误报" \
+  bash -c '[ "$1" -eq 1 ] && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut143_expected" "$TMP/out"
+
+RB25D=$(new_repo b3b25-debug-acc)
+register "$RB25D"
+kt "$RB25D" "$DBG" "$DBGP" \
+  'val private = 1' \
+  'infix fun Int.choose(other: Int): Int = other' \
+  'infix fun Int.chooseUnit(other: Int): Unit {}' \
+  'val srcGet: Int' \
+  '  get() = 1 choose' \
+  '    private' \
+  'fun exposedAfterGetter() = 2' \
+  'var srcSet: Int = 0' \
+  '  set(v) = 1 chooseUnit' \
+  '    private' \
+  'fun exposedAfterSetter() = 3' \
+  'var srcPriv: Int = 0' \
+  '  get() = 1' \
+  'private fun hiddenAfterGetter() = 4'
+B25DUSE="app/src/main/java/com/saschl/cameragps/debug/UseB325DebugAcc.kt"
+kt "$RB25D" "$B25DUSE" "$DBGP" \
+  'val a = exposedAfterGetter()' \
+  'val b = exposedAfterSetter()'
+guard "$RB25D" --strict
+WORK_RC=$RC
+commit "$RB25D" "fixture b3b25-debug-acc"
+REF_RC=0
+ARCHITECTURE_GUARD_ROOT="$RB25D" "$GUARD" --git-ref HEAD --strict >"$TMP/b25dref_out" 2>"$TMP/b25dref_err" || REF_RC=$?
+cat > "$TMP/b25d_expected" <<EOF
+R7 $B25DUSE:2 → $DBGP.exposedAfterGetter
+R7 $B25DUSE:3 → $DBGP.exposedAfterSetter
+EOF
+check "B3-B25 debug 源表达访问器含跨行 infix private 时，后续公开函数准确命中且真实 private 函数维持隐藏（双入口均退出 1）" \
+  bash -c '[ "$1" -eq 1 ] && [ "$2" -eq 1 ] && diff -u "$3" <(grep "^R7 " "$4") && diff -u "$3" <(grep "^R7 " "$5")' _ "$WORK_RC" "$REF_RC" "$TMP/b25d_expected" "$TMP/out" "$TMP/b25dref_out"
+
+check "变异 144 改动了守卫（parse_declarations 撤销属性访问器边界登记）" \
+  mutate "$TMP/mut144" \
+  '/^def parse_declarations/,/^def /s/accessors, _ = _scan_property_accessors(tokens, prop_end)/accessors = ()/'
+BIN="$TMP/mut144/architecture_guard.sh" guard "$RB25D" --strict
+BIN=
+check "变异 144 被发现：debug 访问器漏声明边界导致 exposedAfterGetter 与 exposedAfterSetter 全部漏报" rc_out 0 "$PASS"
+
+RB25E=$(new_repo b3b25-enum-anon-members)
+register "$RB25E"
+kt "$RB25E" "$DBG" "$DBGP" \
+  'fun get(x: Int) = x' \
+  'val debugProbe = 0' \
+  'const val debugAnnArg = 1'
+B25EUSE="app/src/main/java/com/saschl/cameragps/debug/UseB325EnumAnon.kt"
+kt "$RB25E" "$B25EUSE" "$DBGP" \
+  '@Target(AnnotationTarget.FIELD) annotation class Ann(val n: Int = 0)' \
+  'enum class ESoft(val v: Int) {' \
+  '  @Ann(debugAnnArg) get(1) { val x: Int get() = 1 },' \
+  '  Other(get(2)),' \
+  '  EntryMember(3) {' \
+  '    val debugProbe = 1' \
+  '    val x = debugProbe' \
+  '  }' \
+  '}' \
+  'private val objAnon = object {' \
+  '  fun y() = debugProbe' \
+  '  val debugProbe = 2' \
+  '}' \
+  'val outside = debugProbe'
+guard "$RB25E" --strict
+WORK_RC=$RC
+commit "$RB25E" "fixture b3b25-enum-anon-members"
+REF_RC=0
+ARCHITECTURE_GUARD_ROOT="$RB25E" "$GUARD" --git-ref HEAD --strict >"$TMP/b25eref_out" 2>"$TMP/b25eref_err" || REF_RC=$?
+cat > "$TMP/b25e_expected" <<EOF
+R7 $B25EUSE:4 → $DBGP.debugAnnArg
+R7 $B25EUSE:5 → $DBGP.get
+R7 $B25EUSE:15 → $DBGP.debugProbe
+EOF
+check "B3-B25 枚举项名 get 零误报且注解实参/构造实参分别命中，枚举项与匿名 object 成员前向遮蔽生效、对象外恢复命中（双入口均退出 1）" \
+  bash -c '[ "$1" -eq 1 ] && [ "$2" -eq 1 ] && diff -u "$3" <(grep "^R7 " "$4") && diff -u "$3" <(grep "^R7 " "$5")' _ "$WORK_RC" "$REF_RC" "$TMP/b25e_expected" "$TMP/out" "$TMP/b25eref_out"
+
+check "B3-B25 匿名对象与枚举项内的局部嵌套类型不泄漏进顶层/外层 all_types" \
+  python3 -c '
+import sys; sys.path.insert(0, "scripts")
+import architecture_guard as ag
+src = "\n".join([
+  "package com.saschl.cameragps.debug",
+  "enum class ESoft(val v: Int) {",
+  "  EntryMember(1) { fun m() { class InnerInEntry } }",
+  "}",
+  "private val objAnon = object { fun m() { class InnerInAnon } }",
+])
+decls = ag.analyze("app/src/main", "T.kt", src).declarations
+assert decls.all_types == ["ESoft"], f"unexpected all_types: {decls.all_types}"
+'
+
+check "变异 145 改动了守卫（枚举项名不写入 decl_name_indices）" \
+  mutate "$TMP/mut145" \
+  '/_on_ref_enum_entry/,/step_kind = _step_enum_entries/s/decl_name_indices\.add(name_idx)/pass/'
+BIN="$TMP/mut145/architecture_guard.sh" guard "$RB25E" --strict
+BIN=
+{ cat "$TMP/b25e_expected"; echo "R7 $B25EUSE:4 → $DBGP.get"; } | sort -t: -k2,2n -s > "$TMP/mut145_expected"
+check "变异 145 被发现：带注解枚举项名 get 被误扫为裸函数调用" \
+  bash -c '[ "$1" -eq 1 ] && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut145_expected" "$TMP/out"
+
+check "变异 146 改动了守卫（parse_declarations 退回将枚举项与匿名对象压入 None）" \
+  mutate "$TMP/mut146" \
+  's/stack.append((None, index) if index in anon_member_braces else None)/stack.append(None)/'
+BIN="$TMP/mut146/architecture_guard.sh" guard "$RB25E" --strict
+BIN=
+{ cat "$TMP/b25e_expected"
+  echo "R7 $B25EUSE:7 → $DBGP.debugProbe"
+  echo "R7 $B25EUSE:8 → $DBGP.debugProbe"
+  echo "R7 $B25EUSE:12 → $DBGP.debugProbe"
+  echo "R7 $B25EUSE:13 → $DBGP.debugProbe"
+} | sort -t: -k2,2n -s > "$TMP/mut146_expected"
+check "变异 146 被发现：枚举项与匿名对象成员未装入作用域导致声明、前向引用及成员引用全部误报" \
+  bash -c '[ "$1" -eq 1 ] && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut146_expected" "$TMP/out"
+
+RB25F=$(new_repo b3b25-anon-fun-setter)
+register "$RB25F"
+kt "$RB25F" "$DBG" "$DBGP" \
+  'val debugProbe = 0'
+B25FUSE="app/src/main/java/com/saschl/cameragps/debug/UseB325AnonFunSetter.kt"
+kt "$RB25F" "$B25FUSE" "$DBGP" \
+  'infix fun Int.applyIt(fn: (Int) -> Unit) = fn(this)' \
+  'class CAnonFunSetter {' \
+  '  var v1 = 0' \
+  '    set(debugProbe) = fun() { println(debugProbe) }.invoke()' \
+  '  var v2 = 0' \
+  '    set(debugProbe) = 1 applyIt fun(n: Int) { println(n + debugProbe) }' \
+  '  val fSelf = fun(debugProbe: Int) { println(debugProbe) }' \
+  '  val after = debugProbe' \
+  '}'
+guard "$RB25F" --strict
+WORK_RC=$RC
+commit "$RB25F" "fixture b3b25-anon-fun-setter"
+REF_RC=0
+ARCHITECTURE_GUARD_ROOT="$RB25F" "$GUARD" --git-ref HEAD --strict >"$TMP/b25fref_out" 2>"$TMP/b25fref_err" || REF_RC=$?
+cat > "$TMP/b25f_expected" <<EOF
+R7 $B25FUSE:9 → $DBGP.debugProbe
+EOF
+check "B3-B25 表达式 setter 匿名函数体与中缀匿名函数参数均保持遮蔽且不外溢至第 9 行（双入口均退出 1）" \
+  bash -c '[ "$1" -eq 1 ] && [ "$2" -eq 1 ] && diff -u "$3" <(grep "^R7 " "$4") && diff -u "$3" <(grep "^R7 " "$5")' _ "$WORK_RC" "$REF_RC" "$TMP/b25f_expected" "$TMP/out" "$TMP/b25fref_out"
+
+check "变异 147 改动了守卫（skip_expression_term 撤销匿名函数 fun 消费）" \
+  mutate "$TMP/mut147" \
+  '/^def skip_expression_term/,/^def /s/elif token == "fun" and not (index + 1 < total and tokens\[index + 1\]\[0\] == "interface"):/elif False:/'
+BIN="$TMP/mut147/architecture_guard.sh" guard "$RB25F" --strict
+BIN=
+{ echo "R7 $B25FUSE:5 → $DBGP.debugProbe"
+  echo "R7 $B25FUSE:7 → $DBGP.debugProbe"
+  cat "$TMP/b25f_expected"
+} > "$TMP/mut147_expected"
+check "变异 147 被发现：直接与中缀匿名函数形式 setter 提前丢失第 5/7 行参数作用域" \
+  bash -c '[ "$1" -eq 1 ] && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut147_expected" "$TMP/out"
+
+check "变异 148 改动了守卫（declared_member 撤销匿名函数参数表预判，错把 fun(debugProbe: Int) 当接收者）" \
+  mutate "$TMP/mut148" \
+  '/^def declared_member/,/^def /s/if probe >= total or tokens\[probe\]\[0\] not in ("->", "\."):/if False:/'
+BIN="$TMP/mut148/architecture_guard.sh" guard "$RB25F" --strict
+BIN=
+{ echo "R7 $B25FUSE:8 → $DBGP.debugProbe"
+  cat "$TMP/b25f_expected"
+} > "$TMP/mut148_expected"
+check "变异 148 被发现：匿名函数 fun(debugProbe: Int) 丢失第 8 行自身参数遮蔽" \
+  bash -c '[ "$1" -eq 1 ] && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut148_expected" "$TMP/out"
 
 echo "architecture_guard_test: $PASSED passed, $FAILED failed"
 [ "$FAILED" -eq 0 ]
