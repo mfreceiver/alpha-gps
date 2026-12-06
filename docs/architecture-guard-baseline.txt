@@ -1,0 +1,70 @@
+# architecture_guard.sh 基线：规则 ID | 源集 | 文件路径（相对源集） | 目标完整限定符 | 次数。
+# 只允许下降：修好一处就下调或删掉对应行；新越界不得加行（脚本按（规则, 目标）合计与 HEAD 里已提交的基线比对）。
+# --strict 要求基线与当前扫描一致；--update-baseline 只做差集和减计数，注释行原样保留。
+# 路径相对源集。文件改名时手改路径，（规则, 目标）合计不得上升。
+# R4（公共库 → 应用）、R5（公共库 → Android 平台 API）、R7（引用只在 app/src/debug 声明的包）现为 0 处，没有条目：一出现即基线外。
+# R5 的豁免（sharednew/src/androidMain 源集、*.android.kt 文件）是规则的一部分，不进基线。
+# R1 应用的 service 包 → 应用的 ui 包、公共库的 ui 包
+R1 | app/src/main | java/com/saschl/cameragps/service/LocationSenderService.kt | com.sasch.cameragps.sharednew.ui.device.DeviceConnectionOutcome | 1
+R1 | app/src/main | java/com/saschl/cameragps/service/coordinator/DeviceConnectionRequests.kt | com.sasch.cameragps.sharednew.ui.device.DeviceConnectionAcceptance | 1
+R1 | app/src/main | java/com/saschl/cameragps/service/coordinator/DeviceConnectionRequests.kt | com.sasch.cameragps.sharednew.ui.device.DeviceConnectionOutcome | 1
+R1 | app/src/main | java/com/saschl/cameragps/service/coordinator/DeviceConnectionRequests.kt | com.sasch.cameragps.sharednew.ui.device.DeviceConnectionReceipt | 1
+R1 | app/src/main | java/com/saschl/cameragps/service/coordinator/DeviceConnectionRequests.kt | com.sasch.cameragps.sharednew.ui.device.DeviceConnectionRejection | 1
+R1 | app/src/main | java/com/saschl/cameragps/service/coordinator/DeviceConnectionRequests.kt | com.saschl.cameragps.ui.device.AssociatedPairingResult | 1
+R1 | app/src/main | java/com/saschl/cameragps/service/coordinator/DeviceConnectionRequests.kt | com.saschl.cameragps.ui.pairing.PairingBondState | 1
+R1 | app/src/main | java/com/saschl/cameragps/service/coordinator/ServiceConnectionRequests.kt | com.sasch.cameragps.sharednew.ui.device.DeviceConnectionOutcome | 1
+# R2 公共库的 remote/wifi 包 → 公共库的 bluetooth、公共库的 ui 包、界面框架 androidx.compose、应用
+# 下面 androidx.compose.* 各行是冻结的图片 API 例外：目标写到具体类，不开放整个界面框架。
+# 共 16 处 / 9 个文件（commonMain 8 个文件 14 处，androidMain 的 AndroidCameraThumbnailDecoder.kt 2 处）；新增任何 Compose 引用都是基线外。
+R2 | sharednew/src/commonMain | kotlin/com/sasch/cameragps/sharednew/remote/wifi/SonyArwPreview.kt | androidx.compose.ui.geometry.Offset | 1
+R2 | sharednew/src/commonMain | kotlin/com/sasch/cameragps/sharednew/remote/wifi/SonyArwPreview.kt | androidx.compose.ui.graphics.Canvas | 1
+R2 | sharednew/src/commonMain | kotlin/com/sasch/cameragps/sharednew/remote/wifi/SonyArwPreview.kt | androidx.compose.ui.graphics.ImageBitmap | 1
+R2 | sharednew/src/commonMain | kotlin/com/sasch/cameragps/sharednew/remote/wifi/SonyArwPreview.kt | androidx.compose.ui.graphics.Paint | 1
+R2 | sharednew/src/commonMain | kotlin/com/sasch/cameragps/sharednew/remote/wifi/SonyImageTransfer.kt | androidx.compose.ui.graphics.ImageBitmap | 1
+R2 | sharednew/src/commonMain | kotlin/com/sasch/cameragps/sharednew/remote/wifi/SonyJpeg.kt | androidx.compose.ui.geometry.Offset | 1
+R2 | sharednew/src/commonMain | kotlin/com/sasch/cameragps/sharednew/remote/wifi/SonyJpeg.kt | androidx.compose.ui.graphics.Canvas | 1
+R2 | sharednew/src/commonMain | kotlin/com/sasch/cameragps/sharednew/remote/wifi/SonyJpeg.kt | androidx.compose.ui.graphics.ImageBitmap | 1
+R2 | sharednew/src/commonMain | kotlin/com/sasch/cameragps/sharednew/remote/wifi/SonyJpeg.kt | androidx.compose.ui.graphics.Paint | 1
+R2 | sharednew/src/commonMain | kotlin/com/sasch/cameragps/sharednew/remote/wifi/SonyLiveViewStream.kt | androidx.compose.ui.graphics.ImageBitmap | 1
+R2 | sharednew/src/commonMain | kotlin/com/sasch/cameragps/sharednew/remote/wifi/SonyWifiBootstrap.kt | com.sasch.cameragps.sharednew.bluetooth.SonyBluetoothConstants | 1
+R2 | sharednew/src/commonMain | kotlin/com/sasch/cameragps/sharednew/remote/wifi/SonyWifiBootstrap.kt | com.sasch.cameragps.sharednew.bluetooth.transport.BleOperation | 1
+R2 | sharednew/src/commonMain | kotlin/com/sasch/cameragps/sharednew/remote/wifi/SonyWifiBootstrap.kt | com.sasch.cameragps.sharednew.bluetooth.transport.BleOperationResult | 1
+R2 | sharednew/src/commonMain | kotlin/com/sasch/cameragps/sharednew/remote/wifi/SonyWifiSession.kt | androidx.compose.ui.graphics.ImageBitmap | 1
+R2 | sharednew/src/commonMain | kotlin/com/sasch/cameragps/sharednew/remote/wifi/VirtualPhotoLibrary.kt | androidx.compose.ui.graphics.ImageBitmap | 1
+R2 | sharednew/src/commonMain | kotlin/com/sasch/cameragps/sharednew/remote/wifi/WifiPreparationSummary.kt | com.sasch.cameragps.sharednew.bluetooth.transport.BleOperationResult | 1
+R2 | sharednew/src/commonMain | kotlin/com/sasch/cameragps/sharednew/remote/wifi/WifiPreparationSummary.kt | com.sasch.cameragps.sharednew.bluetooth.transport.summaryLabel | 1
+R2 | sharednew/src/commonMain | kotlin/com/sasch/cameragps/sharednew/remote/wifi/WifiRemoteController.kt | androidx.compose.ui.graphics.ImageBitmap | 1
+R2 | sharednew/src/commonMain | kotlin/com/sasch/cameragps/sharednew/remote/wifi/WifiRemoteController.kt | com.sasch.cameragps.sharednew.bluetooth.BleSessionPhase | 1
+R2 | sharednew/src/commonMain | kotlin/com/sasch/cameragps/sharednew/remote/wifi/WifiRemoteController.kt | com.sasch.cameragps.sharednew.bluetooth.session.CameraSessionRegistry | 1
+R2 | sharednew/src/commonMain | kotlin/com/sasch/cameragps/sharednew/remote/wifi/WifiRemoteState.kt | androidx.compose.ui.graphics.ImageBitmap | 1
+R2 | sharednew/src/androidMain | kotlin/com/sasch/cameragps/sharednew/remote/wifi/AndroidCameraThumbnailDecoder.kt | androidx.compose.ui.graphics.ImageBitmap | 1
+R2 | sharednew/src/androidMain | kotlin/com/sasch/cameragps/sharednew/remote/wifi/AndroidCameraThumbnailDecoder.kt | androidx.compose.ui.graphics.asImageBitmap | 1
+R2 | sharednew/src/androidMain | kotlin/com/sasch/cameragps/sharednew/remote/wifi/AndroidWifiRemote.kt | com.sasch.cameragps.sharednew.bluetooth.session.CameraSessionOrchestrator | 1
+# R3 公共库的 bluetooth 包 → 公共库的 remote/wifi
+# CameraSessionOrchestrator.kt 的 WifiRemotePhase 计 2：两处都是代码里的全限定名（没有 import），只数 import 的原型看不到。
+R3 | sharednew/src/commonMain | kotlin/com/sasch/cameragps/sharednew/bluetooth/session/CameraSessionOrchestrator.kt | com.sasch.cameragps.sharednew.remote.wifi.CameraWifiCredentials | 1
+R3 | sharednew/src/commonMain | kotlin/com/sasch/cameragps/sharednew/bluetooth/session/CameraSessionOrchestrator.kt | com.sasch.cameragps.sharednew.remote.wifi.SonyWifiBootstrap | 1
+R3 | sharednew/src/commonMain | kotlin/com/sasch/cameragps/sharednew/bluetooth/session/CameraSessionOrchestrator.kt | com.sasch.cameragps.sharednew.remote.wifi.WifiPreparationSummary | 1
+R3 | sharednew/src/commonMain | kotlin/com/sasch/cameragps/sharednew/bluetooth/session/CameraSessionOrchestrator.kt | com.sasch.cameragps.sharednew.remote.wifi.WifiPrepareEnd | 1
+R3 | sharednew/src/commonMain | kotlin/com/sasch/cameragps/sharednew/bluetooth/session/CameraSessionOrchestrator.kt | com.sasch.cameragps.sharednew.remote.wifi.WifiPrepareStage | 1
+R3 | sharednew/src/commonMain | kotlin/com/sasch/cameragps/sharednew/bluetooth/session/CameraSessionOrchestrator.kt | com.sasch.cameragps.sharednew.remote.wifi.WifiRemoteConnectException | 1
+R3 | sharednew/src/commonMain | kotlin/com/sasch/cameragps/sharednew/bluetooth/session/CameraSessionOrchestrator.kt | com.sasch.cameragps.sharednew.remote.wifi.WifiRemoteFailure | 1
+R3 | sharednew/src/commonMain | kotlin/com/sasch/cameragps/sharednew/bluetooth/session/CameraSessionOrchestrator.kt | com.sasch.cameragps.sharednew.remote.wifi.WifiRemotePhase | 2
+R3 | sharednew/src/commonMain | kotlin/com/sasch/cameragps/sharednew/bluetooth/session/CameraSessionRegistry.kt | com.sasch.cameragps.sharednew.remote.wifi.WifiRemotePhase | 1
+R3 | sharednew/src/commonMain | kotlin/com/sasch/cameragps/sharednew/bluetooth/session/CameraSessionRegistry.kt | com.sasch.cameragps.sharednew.remote.wifi.WifiRemoteState | 1
+R3 | sharednew/src/commonMain | kotlin/com/sasch/cameragps/sharednew/bluetooth/session/CameraSessionRegistry.kt | com.sasch.cameragps.sharednew.remote.wifi.WifiShutdownStatus | 1
+R3 | sharednew/src/commonMain | kotlin/com/sasch/cameragps/sharednew/bluetooth/session/QueuedBleGattPort.kt | com.sasch.cameragps.sharednew.remote.wifi.WifiBootstrapBlePort | 1
+# R6 应用的 ui 包 → android.bluetooth、android.companion
+R6 | app/src/main | java/com/saschl/cameragps/ui/AssociatedDevicesList.kt | android.companion.CompanionDeviceManager | 1
+R6 | app/src/main | java/com/saschl/cameragps/ui/device/AndroidDeviceDetailScreen.kt | android.bluetooth.BluetoothAdapter | 1
+R6 | app/src/main | java/com/saschl/cameragps/ui/device/AndroidDeviceDetailScreen.kt | android.bluetooth.BluetoothDevice | 1
+R6 | app/src/main | java/com/saschl/cameragps/ui/device/AndroidDeviceDetailScreen.kt | android.companion.CompanionDeviceManager | 1
+R6 | app/src/main | java/com/saschl/cameragps/ui/device/CameraDeviceManager.kt | android.bluetooth.BluetoothAdapter | 1
+R6 | app/src/main | java/com/saschl/cameragps/ui/device/CameraDeviceManager.kt | android.bluetooth.BluetoothManager | 1
+R6 | app/src/main | java/com/saschl/cameragps/ui/device/CameraDeviceManager.kt | android.companion.CompanionDeviceManager | 1
+R6 | app/src/main | java/com/saschl/cameragps/ui/device/DeviceDetailViewModelFactory.kt | android.companion.CompanionDeviceManager | 1
+R6 | app/src/main | java/com/saschl/cameragps/ui/device/DevicesScreen.kt | android.companion.CompanionDeviceManager | 1
+R6 | app/src/main | java/com/saschl/cameragps/ui/device/ScanForDevicesMenu.kt | android.bluetooth.BluetoothManager | 1
+R6 | app/src/main | java/com/saschl/cameragps/ui/device/ScanForDevicesMenu.kt | android.companion.CompanionDeviceManager | 1
+R6 | app/src/main | java/com/saschl/cameragps/ui/pairing/PairingManager.kt | android.bluetooth.BluetoothDevice | 1
+R6 | app/src/main | java/com/saschl/cameragps/ui/pairing/PairingManager.kt | android.bluetooth.BluetoothManager | 1
