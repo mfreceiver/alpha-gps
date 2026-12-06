@@ -14,6 +14,9 @@ fake adb. Only the standard library is used. Everything fails closed:
 - The devices come from the explicit sources only: ``--serial`` given right after a device test
   task on the Gradle command line, or ``ANDROID_SERIAL`` (comma separated). No serial means no
   run. Two sources that disagree stop the run before anything is written.
+- No command enumerates the devices (no ``adb devices``): every adb call names its device with
+  ``-s``. The shared test device is used under a rule that forbids finding out which other
+  devices are there, so the state of each target is read with ``adb -s <serial> get-state``.
 - Every read, write and re-read goes to the user ``am get-current-user`` reports, which is the
   user the test runner uses.
 - Every adb call must exit 0 and must end within ``--timeout-seconds``.
@@ -36,7 +39,9 @@ DEVICE_TEST_TASKS = frozenset(
 SUMMARY = "background location before the device tests"
 RUNTIME_PERMISSIONS = "runtime permissions:"
 REQUESTED_PERMISSIONS = "requested permissions:"
-PACKAGE_HEADER = re.compile(r"^Package \[([^\]]+)\]")
+# "Packages:" lists every package with two spaces of indent; a report written without that
+# section puts the header in column 0. Both are read, and only a header naming the app counts.
+PACKAGE_HEADER = re.compile(r"^ *Package \[([^\]]+)\] ")
 USER_HEADER = re.compile(r"^( +)User (\d+):(.*)$")
 INSTALLED_FLAG = re.compile(r"\binstalled=(true|false)\b")
 PERMISSION_STATE = re.compile(r"^\s*" + re.escape(PERMISSION) + r": granted=(true|false)\b")
@@ -205,19 +210,21 @@ def shell(adb, device, arguments, what, kind="QueryFailed"):
     return completed.stdout
 
 
-def device_states(adb):
-    """``adb devices`` as {serial: state}; the columns are separated by tabs, or by spaces."""
-    completed = adb.run(["devices"])
+def read_state(adb, device):
+    """``adb -s <serial> get-state`` names the device, so no other device is found out about.
+
+    adb exits with 1 for a serial it does not know; otherwise it prints the state, and only
+    ``device`` means the serial can be read from.
+    """
+    completed = adb.run(["-s", device.serial, "get-state"], device)
     if completed.returncode != 0:
         detail = excerpt((completed.stderr + completed.stdout).strip()) or "没有任何输出"
-        raise query_failed(f"adb devices 退出码 {completed.returncode}：{detail}")
-    states = {}
-    for line in completed.stdout.splitlines():
-        # "serial<TAB>state"; the title line and the daemon notices have another number of columns.
-        fields = re.split(r"\s+", line.strip())
-        if len(fields) == 2:
-            states[fields[0]] = fields[1]
-    return states
+        raise query_failed(
+            f"adb -s {device.serial} get-state 退出码 {completed.returncode}：{detail}"
+        )
+    state = completed.stdout.strip()
+    if state != "device":
+        raise query_failed(f"设备 {device.serial} 的状态是 {state or '空'}，不是 device")
 
 
 def read_sdk(adb, device):
@@ -257,9 +264,9 @@ def parse_permission(text, app_id, user, first_read):
     """Reads the state of PERMISSION for ``user`` out of ``dumpsys package <app_id>`` output.
 
     Returns the state (``granted``, ``denied`` or ``not installed``) and a note or None. The
-    state comes from the ``User <user>:`` block of ``Package [<app_id>]`` only: the report also
-    lists the permission above the user blocks and under the other users, and neither says
-    anything about the user the tests run as.
+    state comes from the ``User <user>:`` block of ``Package [<app_id>]`` only. Where the report
+    lists the permission above the user blocks (newer systems do not) or under another user,
+    that line says nothing about the user the tests run as.
     """
     if not text.strip():
         raise query_failed("dumpsys package 没有输出")
@@ -412,13 +419,11 @@ def run(options, report):
 
     # Everything is read for every device before anything is written anywhere, so a failure in
     # this part leaves every device as it is.
-    states = device_states(adb)
     for device in report.targets:
-        state = states.get(device.serial)
-        if state is None:
-            raise query_failed(f"设备 {device.serial} 不在 adb devices 的列表里")
-        if state != "device":
-            raise query_failed(f"设备 {device.serial} 的状态是 {state}，不是 device")
+        try:
+            read_state(adb, device)
+        except Failure as failure:
+            raise Failure(failure.kind, failure.reason, device) from failure
     to_revoke = []
     for device in report.targets:
         try:

@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # revoke_background_location_for_device_tests.py 自测：纯离线，不运行真实 adb，不碰模拟器 / 真机，不用网络。
-# 假 adb 是一个 python3 脚本：命令行与真 adb 相同，状态来自 FAKE_ADB_STATE_DIR（devices.out 是 adb devices 的输出；
-# <串号>.sdk / .user / .packages / .dumpsys 是每台设备的应答；<键>.out / .exit / .err / .hang 覆盖任意一条应答，
-# .hang 是 stdout 保持打开的秒数），每次调用追加进 calls.jsonl，pm revoke 成功后写 <串号>.revoked。
+# 假 adb 是一个 python3 脚本：命令行与真 adb 相同，状态来自 FAKE_ADB_STATE_DIR（devices.out 是已知的设备及其状态，
+# 只有带 -s <串号> 的命令能查到；<串号>.sdk / .user / .packages / .dumpsys 是每台设备的应答；
+# <键>.out / .exit / .err / .hang 覆盖任意一条应答，.hang 是 stdout 保持打开的秒数），每次调用追加进 calls.jsonl，
+# pm revoke 成功后写 <串号>.revoked。假 adb 不认识不带 -s 的命令（包括 adb devices）。
 # 每个场景除了看输出，还数调用日志做反向证伪：没参与的设备零调用、失败时零次 pm revoke、被写过的设备留有标记。
-#   场景 1  adb devices 的输出用制表符分隔（emu-1<TAB>device、emu-2<TAB>offline）→ 串号精确是 emu-1
+#   场景 1  设备状态逐台用 adb -s <串号> get-state 读取，从不枚举设备（emu-1 在线、emu-2 离线）→ 只动 emu-1
 #   场景 2  ANDROID_SERIAL=emu-1,emu-2 → 分别收到 -s emu-1 与 -s emu-2
 #   场景 3  重复 --serial 通过；ANDROID_SERIAL=emu-1 + --serial emu-2 冲突 → 非零、零次 pm revoke
-#   场景 4  没参与运行的设备不受影响；不指定设备 → 非零；API 29 → 跳过；目标离线 / 不在列表
+#   场景 4  没参与运行的设备不受影响；不指定设备 → 非零；API 29 → 跳过；目标离线 / 不在线
 #   场景 5  五种结果：Denied / Revoked / NotInstalled / QueryFailed / RevokeFailed
 #   场景 6  真超时：假 adb 挂起（stdout 保持打开）+ --timeout-seconds 1 → 非零、4 秒内返回
 #   场景 7  多用户：am get-current-user = 10 时只对 User 10 读、写、验
@@ -74,18 +75,23 @@ def answer(key, text):
 with open(os.path.join(STATE, "calls.jsonl"), "a", encoding="utf-8") as log:
     log.write(json.dumps({"args": ARGS}) + "\n")
 
-if ARGS == ["devices"]:
-    answer("devices", "List of devices attached\n\n")
+if ARGS[:1] != ["-s"] or len(ARGS) < 3:
+    # 不指名设备的命令（adb devices、-e、-d …）一律不认识：被测脚本不该发这种命令。
+    sys.stderr.write("fake adb: unexpected command without -s <serial>: %r\n" % (ARGS,))
+    sys.exit(2)
 
-SERIAL, CMD = None, ARGS
-if len(ARGS) >= 2 and ARGS[0] == "-s":
-    SERIAL, CMD = ARGS[1], ARGS[2:]
+SERIAL, CMD = ARGS[1], ARGS[2:]
 DEVICES = {}
 for line in read("devices.out", "List of devices attached\n\n").splitlines():
     fields = line.split()
     if len(fields) == 2:
         DEVICES[fields[0]] = fields[1]
-if SERIAL is None or DEVICES.get(SERIAL) != "device":
+if CMD == ["get-state"]:
+    if SERIAL not in DEVICES:
+        sys.stderr.write("adb: device '%s' not found\n" % SERIAL)
+        sys.exit(1)
+    answer(SERIAL + ".getstate", DEVICES[SERIAL] + "\n")
+if DEVICES.get(SERIAL) != "device":
     sys.stderr.write("fake adb: not an online device: %r (known: %s)\n" % (ARGS, sorted(DEVICES)))
     sys.exit(1)
 if not CMD or CMD[0] != "shell":
@@ -140,11 +146,13 @@ online() { # online <串号> [API]：登记一台在线设备（API 默认 35）
 granted() { # granted <串号> <顶层> <User 0> [User 10]：dumpsys package 输出，三个层级的 granted 各给一个值
   local serial=$1 top=$2 user0=$3 user10=${4:-}
   {
+    # 形状取自真实设备的 dumpsys package 输出：Packages: 之下的包头缩进两格，权限只在各个 User 块里；
+    # 顶层那一段 runtime permissions 新系统已经没有，保留它是为了测「只看用户块」。
     cat <<EOF
-Package [$APP_ID] (1a2b3c4d):
-    userId=10234
-    pkg=Package{1a2b3c4d $APP_ID}
-    versionCode=100 minSdk=31 targetSdk=37
+  Package [$APP_ID] (2b0bae0):
+    appId=10296
+    pkg=Package{52b604 $APP_ID}
+    versionCode=45 minSdk=31 targetSdk=37
     requested permissions:
       android.permission.ACCESS_COARSE_LOCATION
       android.permission.ACCESS_FINE_LOCATION
@@ -154,8 +162,8 @@ Package [$APP_ID] (1a2b3c4d):
     runtime permissions:
       android.permission.ACCESS_COARSE_LOCATION: granted=true, flags=[GRANTED_BY_DEFAULT]
       $PERMISSION: granted=$top, flags=[ USER_SET|USER_FIXED]
-    User 0: ceDataInode=1234 installed=true hidden=false suspended=false stopped=true notLaunched=false enabled=0 instant=false
-      gids=[3002, 3003]
+    User 0: ceDataInode=360782 deDataInode=98672 installed=true hidden=false suspended=false stopped=true notLaunched=true enabled=0 instant=false virtual=false
+      gids=[3003]
       runtime permissions:
         android.permission.ACCESS_COARSE_LOCATION: granted=true, flags=[ USER_SET|USER_FIXED]
         android.permission.ACCESS_FINE_LOCATION: granted=true, flags=[ USER_SENSITIVE_WHEN_GRANTED]
@@ -208,16 +216,15 @@ print(count)
 PY
 }
 
-bad_serials() { # -s 的值带空白（把 "串号<TAB>状态" 整行当成了串号）的调用次数
+explicit_only() { # 每一条 adb 调用都以「-s <串号>」开头：从不枚举设备，从不发不指名设备的命令
   python3 - "$STATE/calls.jsonl" <<'PY'
 import json, os, sys
-count = 0
+ok = True
 if os.path.exists(sys.argv[1]):
     for line in open(sys.argv[1], encoding="utf-8"):
         args = json.loads(line)["args"]
-        count += sum(1 for i in range(len(args) - 1)
-                     if args[i] == "-s" and args[i + 1].split() != [args[i + 1]])
-print(count)
+        ok &= len(args) >= 3 and args[0] == "-s" and args[1].split() == [args[1]]
+sys.exit(0 if ok else 1)
 PY
 }
 
@@ -238,7 +245,6 @@ PY
 last_line() { tail -n 1 "$OUT"; }
 on_device() { [ "$(calls -s "$1")" -gt 0 ]; }
 off_device() { [ "$(calls -s "$1")" -eq 0 ]; }
-no_s_calls() { [ "$(calls -s)" -eq 0 ]; }
 no_calls() { [ ! -e "$STATE/calls.jsonl" ]; }
 no_revoke() { [ "$(calls shell pm revoke)" -eq 0 ]; }
 no_pass() { ! grep -q 'before the device tests: PASS' "$OUT"; }
@@ -252,14 +258,15 @@ timed_out() { [ $RC -ne 0 ] && mentions "超时" && [ $ELAPSED -lt 4 ]; }
 
 # --- 场景 -------------------------------------------------------------------------------------
 
-echo "== 场景 1: adb devices 的输出用制表符分隔（emu-1<TAB>device、emu-2<TAB>offline） =="
+echo "== 场景 1: 设备状态逐台用 adb -s <串号> get-state 读取，从不枚举设备（emu-1 在线、emu-2 离线） =="
 new_state
 printf 'List of devices attached\nemu-1\tdevice\nemu-2\toffline\n\n' > "$STATE/devices.out"
 granted emu-1 true true
 run ANDROID_SERIAL=emu-1 --
 check "目标串号精确是 emu-1：PASS (device 1: revoked)" passed_with "device 1: revoked"
 check "emu-1 收到过 -s emu-1" on_device emu-1
-check "没有以 \"emu-1<TAB>device\" 这样的值调用过（bad_serials = 0）" [ "$(bad_serials)" -eq 0 ]
+check "emu-1 的在线状态是用 -s emu-1 get-state 读的，只读一次" [ "$(calls -s emu-1 get-state)" -eq 1 ]
+check "每一条 adb 调用都以 -s <串号> 开头（没有 adb devices 这类不指名设备的调用）" explicit_only
 check "离线的 emu-2 不是目标：零调用" off_device emu-2
 check "离线的 emu-2 没有被写" untouched emu-2
 
@@ -272,7 +279,7 @@ check "两台各有结果：PASS (device 1: revoked, device 2: denied)" passed_w
 check "emu-1 收到 -s emu-1" on_device emu-1
 check "emu-2 收到 -s emu-2" on_device emu-2
 check "没有 -s \"emu-1,emu-2\"" off_device "emu-1,emu-2"
-check "没有带空白的串号（bad_serials = 0）" [ "$(bad_serials)" -eq 0 ]
+check "每一条 adb 调用都以 -s <串号> 开头" explicit_only
 new_state
 online emu-1; online emu-2
 granted emu-1 true true; granted emu-2 false false
@@ -353,11 +360,12 @@ printf 'emu-2\toffline\n' >> "$STATE/devices.out"
 granted emu-1 true true; granted emu-2 true true
 run ANDROID_SERIAL=emu-2 --
 check "目标是离线设备：FAIL (QueryFailed" fails_with "QueryFailed"
-check "目标是离线设备：没有任何带 -s 的调用" no_s_calls
+check "目标是离线设备：只读过它的 get-state，没有任何 shell 调用" [ "$(calls -s emu-2 shell)" -eq 0 ]
 check "目标是离线设备：零次 pm revoke" no_revoke
 run ANDROID_SERIAL=emu-9 --
-check "目标不在 adb devices 列表里：FAIL (QueryFailed" fails_with "QueryFailed"
-check "目标不在列表里：没有任何带 -s 的调用" no_s_calls
+check "目标不在线（get-state 退出码 1，device not found）：FAIL (QueryFailed" fails_with "QueryFailed"
+check "目标不在线：没有任何 shell 调用" [ "$(calls -s emu-9 shell)" -eq 0 ]
+check "目标不在线：每一条 adb 调用都以 -s <串号> 开头" explicit_only
 new_state
 online emu-1; online emu-2
 granted emu-1 true true; granted emu-2 true true
@@ -401,10 +409,10 @@ run ANDROID_SERIAL=emu-1 --
 check "QueryFailed（dumpsys 没有输出）：FAIL (QueryFailed" fails_with "QueryFailed"
 check "…：零次 pm revoke" no_revoke
 fresh_granted
-printf '1' > "$STATE/devices.exit"; printf 'error: cannot connect to daemon\n' > "$STATE/devices.err"
+printf '1' > "$STATE/emu-1.getstate.exit"; printf 'error: cannot connect to daemon\n' > "$STATE/emu-1.getstate.err"
 run ANDROID_SERIAL=emu-1 --
-check "QueryFailed（adb devices 退出码 1）：FAIL (QueryFailed" fails_with "QueryFailed"
-check "…：没有任何带 -s 的调用" no_s_calls
+check "QueryFailed（get-state 退出码 1）：FAIL (QueryFailed" fails_with "QueryFailed"
+check "…：没有任何 shell 调用" [ "$(calls shell)" -eq 0 ]
 fresh_granted
 printf '' > "$STATE/emu-1.sdk"
 run ANDROID_SERIAL=emu-1 --
@@ -448,9 +456,9 @@ check "QueryFailed（adb 路径不存在）：FAIL (QueryFailed" fails_with "Que
 
 echo "== 场景 6: 真超时：假 adb 挂起（stdout 保持打开）+ --timeout-seconds 1 =="
 fresh_granted
-printf '10' > "$STATE/devices.hang"
+printf '10' > "$STATE/emu-1.getstate.hang"
 run ANDROID_SERIAL=emu-1 -- --timeout-seconds 1
-check "adb devices 挂起：非零、输出含超时原因、1 秒上限在 4 秒内返回" timed_out
+check "get-state 挂起：非零、输出含超时原因、1 秒上限在 4 秒内返回" timed_out
 check "…：不输出成功字样" no_pass
 check "…：没有被写" untouched emu-1
 fresh_granted
@@ -621,6 +629,18 @@ sed -i '/^    User 0:/s/installed=true/installed=false/' "$STATE/emu-1.dumpsys"
 run ANDROID_SERIAL=emu-1 --
 check "User 0: 里 installed=false：PASS (device 1: not installed)" passed_with "device 1: not installed"
 check "…：零次 pm revoke" no_revoke
+new_state                                   # 包头缩进两格是 2026-12-06 在真实设备的 dumpsys 输出里量到的
+online emu-1
+granted emu-1 true true
+sed -i 's/^  Package /Package /' "$STATE/emu-1.dumpsys"        # 没有 Packages: 段的写法：包头在第一列
+run ANDROID_SERIAL=emu-1 --
+check "包头在第一列（没有 Packages: 段的写法）：同样读得到：PASS (device 1: revoked)" passed_with "device 1: revoked"
+fresh_granted
+{ printf 'Packages:\n  Package [com.other.app] (0f0f0f0f):\n    appId=1\n    requested permissions:\n      android.permission.INTERNET\n'
+  cat "$STATE/emu-1.dumpsys"; } > "$STATE/emu-1.listed"
+mv "$STATE/emu-1.listed" "$STATE/emu-1.dumpsys"
+run ANDROID_SERIAL=emu-1 --
+check "列表里前面还有别的包（另一个 Package […] 段）：只认应用自己那一段：PASS (device 1: revoked)" passed_with "device 1: revoked"
 
 echo
 SCENARIOS=$(grep -c '^echo "== 场景' -- "$0")
