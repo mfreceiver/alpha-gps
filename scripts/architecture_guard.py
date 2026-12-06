@@ -434,7 +434,8 @@ def _skip_trailing_lambda_prefix(tokens, probe):
         if tokens[probe][0] == "@":
             probe = skip_annotation(tokens, probe)
         elif (is_identifier(tokens[probe][0]) and tokens[probe][0] not in KOTLIN_HARD_KEYWORDS
-              and probe + 1 < total and tokens[probe + 1][0] == "@"):
+              and probe + 1 < total and tokens[probe + 1][0] == "@"
+              and tokens[probe][2] == tokens[probe + 1][2]):
             probe += 2
         else:
             break
@@ -459,10 +460,9 @@ def find_type_args_end(tokens, index):
                 nxt2 = tokens[cursor + 2][0] if cursor + 2 < total else ""
                 if nxt in ("(", "{") or (nxt == ":" and nxt2 == ":"):
                     return cursor + 1
-                if cursor + 1 < total and tokens[cursor + 1][2] == tokens[cursor][2]:
-                    probe = _skip_trailing_lambda_prefix(tokens, cursor + 1)
-                    if probe > cursor + 1 and probe < total and tokens[probe][0] == "{":
-                        return cursor + 1
+                probe = _skip_trailing_lambda_prefix(tokens, cursor + 1)
+                if probe > cursor + 1 and probe < total and tokens[probe][0] == "{":
+                    return cursor + 1
                 return None
         elif tok == "(":
             paren += 1
@@ -511,6 +511,7 @@ def skip_expression_term(tokens, index, allow_trailing_brace=False, same_line_ca
         return index
     token = tokens[index][0]
     callable_head = False
+    trailing_lambda_newline_ok = False
     if token == "@":
         return skip_expression_term(tokens, skip_annotation(tokens, index), allow_trailing_brace=allow_trailing_brace, same_line_callable=same_line_callable)
     if token in ("this", "super"):
@@ -523,16 +524,21 @@ def skip_expression_term(tokens, index, allow_trailing_brace=False, same_line_ca
         return index
     elif token in ("return", "throw"):
         return _skip_jump_expression(tokens, index, allow_trailing_brace=allow_trailing_brace, same_line_callable=same_line_callable)
-    elif is_identifier(token) and token not in KOTLIN_HARD_KEYWORDS and index + 1 < total and tokens[index + 1][0] == "@":  # 标签：label@{ … }、label@ impl
+    elif (is_identifier(token) and token not in KOTLIN_HARD_KEYWORDS
+          and index + 1 < total and tokens[index + 1][0] == "@"
+          and tokens[index][2] == tokens[index + 1][2]):  # 标签：label@{ … }、label@ impl
         return skip_expression_term(tokens, index + 2, allow_trailing_brace=allow_trailing_brace, same_line_callable=same_line_callable)
     elif token == ":" and index + 2 < total and tokens[index + 1][0] == ":" and is_identifier(tokens[index + 2][0]):
         index += 3
+        callable_head = True
     elif token in ("+", "-", "!"):
         return skip_expression_term(tokens, index + 1, allow_trailing_brace=allow_trailing_brace, same_line_callable=same_line_callable)
     elif token == "." and index + 1 < total and tokens[index + 1][0][0].isdigit():
         index += 2
+        callable_head = True
     elif token[0].isdigit():
         index += 1
+        callable_head = True
     elif token in ("(", "["):
         index = skip_balanced(tokens, index, token, ")" if token == "(" else "]")
         callable_head = True
@@ -541,11 +547,13 @@ def skip_expression_term(tokens, index, allow_trailing_brace=False, same_line_ca
             index += 1
             if index < total and tokens[index][0] == "{":
                 index = skip_balanced(tokens, index, "{", "}")
+        callable_head = True
     elif token == "object":
         index += 2 if index + 1 < total and tokens[index + 1][0] == ":" else 1
         index = skip_supertypes(tokens, index)  # 匿名对象：object : 超类型列表
         if index < total and tokens[index][0] == "{":
             index = skip_balanced(tokens, index, "{", "}")
+        callable_head = True
     elif token in ("if", "when", "try"):
         index += 1
         if index < total and tokens[index][0] == "(" and token != "try":
@@ -558,6 +566,7 @@ def skip_expression_term(tokens, index, allow_trailing_brace=False, same_line_ca
             index = skip_expression_body(tokens, index)  # when 的分支块、try 的块与 catch / finally
     elif token == "{":
         index = skip_balanced(tokens, index, "{", "}")
+        callable_head = True
     elif is_identifier(token) and token not in DECLARATION_KEYWORDS and token not in MEMBER_KEYWORDS \
             and token not in VISIBILITY_MODIFIERS:
         index += 1
@@ -571,32 +580,35 @@ def skip_expression_term(tokens, index, allow_trailing_brace=False, same_line_ca
         ):
             index += 2
             callable_head = True
+            trailing_lambda_newline_ok = False
         elif (token == ":" and index + 2 < total and tokens[index + 1][0] == ":"
               and is_identifier(tokens[index + 2][0])
               and (not same_line_callable or tokens[index][2] == tokens[index - 1][2])):
             index += 3
-            callable_head = False
+            callable_head = True
+            trailing_lambda_newline_ok = False
         elif token in ("?", "!"):
             index += 1
         elif token in ("(", "["):
             index = skip_balanced(tokens, index, token, ")" if token == "(" else "]")
             callable_head = True
+            trailing_lambda_newline_ok = token == "("
         elif token == "<":
             end_gt = find_type_args_end(tokens, index)
             if end_gt is None:
                 break
             index = end_gt
             callable_head = True
+            trailing_lambda_newline_ok = True
         elif callable_head and (
             token == "{"
+            or token == "@"
             or (
-                (token == "@" or (
-                    is_identifier(token) and token not in KOTLIN_HARD_KEYWORDS
-                    and index + 1 < total and tokens[index + 1][0] == "@"
-                ))
-                and index > 0 and tokens[index][2] == tokens[index - 1][2]
+                is_identifier(token) and token not in KOTLIN_HARD_KEYWORDS
+                and index + 1 < total and tokens[index + 1][0] == "@"
+                and tokens[index][2] == tokens[index + 1][2]
             )
-        ):
+        ) and (trailing_lambda_newline_ok or (index > 0 and tokens[index][2] == tokens[index - 1][2])):
             probe = _skip_trailing_lambda_prefix(tokens, index)
             if probe >= total or tokens[probe][0] != "{":
                 break
@@ -605,6 +617,7 @@ def skip_expression_term(tokens, index, allow_trailing_brace=False, same_line_ca
                 break
             index = after
             callable_head = True
+            trailing_lambda_newline_ok = False
         else:
             break
     return index
@@ -930,13 +943,13 @@ def extract_param_names(tokens, start, end):
 def extract_lambda_param_entries(tokens, brace, arrow):
     """lambda 参数区 tokens[brace+1:arrow] 中的 (token 下标, 简单名) 列表（含解构），忽略 `: Type` 里的类型名。"""
     entries = []
-    paren = angle = bracket = 0
+    paren = angle = bracket = brace_depth = colon_paren = 0
     after_colon = False
     last_ident = None
     index = brace + 1
     while index < arrow:
         tok = tokens[index][0]
-        if angle == 0 and bracket == 0 and tok == "@":
+        if tok == "@":
             index = skip_annotation(tokens, index)
             continue
         if tok == "(":
@@ -944,32 +957,39 @@ def extract_lambda_param_entries(tokens, brace, arrow):
             if paren <= 1 and not after_colon:
                 last_ident = None
         elif tok == ")":
-            if angle == 0 and bracket == 0 and not after_colon and last_ident is not None:
+            if angle == 0 and bracket == 0 and brace_depth == 0 and not after_colon and last_ident is not None:
                 entries.append(last_ident)
             last_ident = None
             if paren > 0:
                 paren -= 1
-                if paren == 0:
+                if paren < colon_paren or paren == 0:
                     after_colon = False
-        elif tok == "<" and after_colon:
+                    colon_paren = 0
+        elif tok == "<" and after_colon and bracket == 0 and brace_depth == 0:
             angle += 1
-        elif tok == ">" and angle > 0:
+        elif tok == ">" and angle > 0 and bracket == 0 and brace_depth == 0:
             angle -= 1
         elif tok == "[":
             bracket += 1
         elif tok == "]" and bracket > 0:
             bracket -= 1
-        elif angle == 0 and bracket == 0 and tok == ":" and not after_colon:
+        elif tok == "{":
+            brace_depth += 1
+        elif tok == "}" and brace_depth > 0:
+            brace_depth -= 1
+        elif angle == 0 and bracket == 0 and brace_depth == 0 and tok == ":" and not after_colon:
             if last_ident is not None:
                 entries.append(last_ident)
                 last_ident = None
             after_colon = True
-        elif angle == 0 and bracket == 0 and tok == ",":
+            colon_paren = paren
+        elif angle == 0 and bracket == 0 and brace_depth == 0 and (not after_colon or paren <= colon_paren) and tok == ",":
             if not after_colon and last_ident is not None:
                 entries.append(last_ident)
             last_ident = None
             after_colon = False
-        elif (angle == 0 and bracket == 0 and paren <= 1 and not after_colon
+            colon_paren = 0
+        elif (angle == 0 and bracket == 0 and brace_depth == 0 and paren <= 1 and not after_colon
               and is_identifier(tok) and tok not in ("val", "var")):
             last_ident = (index, name(tok))
         index += 1

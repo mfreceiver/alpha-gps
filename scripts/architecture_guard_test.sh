@@ -2624,12 +2624,41 @@ kt "$R" "app/src/main/java/com/saschl/cameragps/prod/More.kt" "com.saschl.camera
   'fun <T> prodListOf9(): List<T> = kotlin.collections.emptyList()' \
   'private const val localProdFlag = 2' \
   'private val RuntimeOverrides = 1' \
+  'fun genericNewlineLambdas(): Int {' \
+  '  val debugFlag = id9<Int, Int>' \
+  '    @Mark9 { debugFlag }' \
+  '  val debugProbe = id9<Int, Int>' \
+  '    lbl@{ debugProbe }' \
+  '  return debugFlag + debugProbe' \
+  '}' \
   'fun newlineStandaloneLambdas(): Int {' \
-  '  val debugFlag = id9<Int, Int> { 1 }' \
+  '  val value9 = 1' \
+  '  val debugFlag = value9' \
   '  @Mark9 { debugFlag }' \
-  '  val debugProbe = id9<Int, Int> { 1 }' \
+  '  val debugProbe = (1)' \
   '  lbl@{ debugProbe }' \
   '  return debugFlag + debugProbe' \
+  '}' \
+  'operator fun Int.invoke(block: () -> Int): Int = block()' \
+  'operator fun Double.invoke(block: () -> Int): Int = block()' \
+  'fun takesLambda9(block: () -> Int): Int = block()' \
+  'operator fun kotlin.reflect.KFunction1<() -> Int, Int>.invoke(block: () -> Int): Int = block()' \
+  'interface Inv9 { operator fun invoke(block: () -> Int): Int }' \
+  'fun litInvoke(): Int {' \
+  '  val debugFlag = 1 { debugFlag }' \
+  '  return debugFlag' \
+  '}' \
+  'fun fracInvoke(): Int {' \
+  '  val debugFlag = .5 { debugFlag }' \
+  '  return debugFlag' \
+  '}' \
+  'fun refInvoke(): Int {' \
+  '  val debugFlag = ::takesLambda9 { debugFlag }' \
+  '  return debugFlag' \
+  '}' \
+  'fun objInvoke(): Int {' \
+  '  val debugFlag = object : Inv9 { override fun invoke(block: () -> Int) = block() } { debugFlag }' \
+  '  return debugFlag' \
   '}' \
   'class NestedAnnProp(' \
   '  val items: List<@BoolTag9(1 < 2) String>,' \
@@ -2638,11 +2667,22 @@ kt "$R" "app/src/main/java/com/saschl/cameragps/prod/More.kt" "com.saschl.camera
   ') {' \
   '  fun useBoth() = debugAnnArg + debugError' \
   '}' \
+  'class FunParamAngle9(' \
+  '  tagged: (List<@BoolTag9(1 < 2) String>) -> Unit,' \
+  '  debugProbe: Int,' \
+  '  x: Int = debugProbe' \
+  ') {' \
+  '  val y = debugProbe' \
+  '}' \
+  'fun lambdaParamAngle9(): (List<String>, Int) -> Int =' \
+  '  { items: List<@BoolTag9(1 < 2) String>, debugProbe -> 0 + debugProbe }' \
   'fun genericAnnDefault(' \
   '  debugProbe: Int,' \
   '  value: Int = id9<@BoolTag9(2 > 1) Int, String> @Mark9 { debugProbe },' \
+  '  valueNl: Int = id9<@BoolTag9(2 > 1) Int, String>' \
+  '    @Mark9 { debugProbe },' \
   '  next: Int = debugProbe' \
-  ') = value + next' \
+  ') = value + valueNl + next' \
   'class TypeZoneAngle {' \
   '  val tagged: List<@BoolTag9(1 < 2) RuntimeOverrides> = kotlin.collections.emptyList()' \
   '  val safe = prodListOf9<Int>()' \
@@ -2670,32 +2710,40 @@ kt "$R" "app/src/main/java/com/saschl/cameragps/prod/More.kt" "com.saschl.camera
 MORE_B3B9="app/src/main/java/com/saschl/cameragps/prod/More.kt"
 kt "$R" "app/src/debug/java/com/saschl/cameragps/debug/DebugAnnArg.kt" "$DBGP" 'val debugAnnArg = 99'
 guard "$R"
-check "B3-B9 TypeZoneAngle.tagged 命中第 36 行 RuntimeOverrides" out_has "R7 $MORE_B3B9:36 → $DBGP.RuntimeOverrides"
-check "B3-B9 groupedAnn 的 @[Tag9(localProdFlag) Truth9(localProdFlag > 0)] RuntimeOverrides? 只命中第 40 行 RuntimeOverrides（0 次误报 localProdFlag）" \
-  bash -c 'grep -qF "R7 $2:40 → $3.RuntimeOverrides" "$1" && ! grep -qF "More.kt:40 → $3.localProdFlag" "$1"' _ "$TMP/out" "$MORE_B3B9" "$DBGP"
-check "B3-B9 ReceiverFn9 String.(RuntimeOverrides) -> RuntimeOverrides 第 42 行命中两处" \
-  bash -c '[ "$(grep -cF "R7 $2:42 → $3.RuntimeOverrides" "$1")" -eq 2 ]' _ "$TMP/out" "$MORE_B3B9" "$DBGP"
-check "B3-B9 NestedGeneric9 Outer9<String>.Inner9<RuntimeOverrides> 命中第 44 行" \
-  out_has "R7 $MORE_B3B9:44 → $DBGP.RuntimeOverrides"
-check "B3-B9 throwMultiline 跨行 throw 命中第 51 行 debugError" out_has "R7 $MORE_B3B9:51 → $DBGP.debugError"
-check "B3-B9 放行：跨行独立 @Mark9/lbl@ / NestedAnnProp / genericAnnDefault / TypeZoneAngle.safe+readProd / Wrapped9 / bracketCallable / throwLoop 零误报" \
-  bash -c '! grep -qE "More\.kt:(18|20|21|28|32|33|37|38|41|47|48|52|56) " "$1"' _ "$TMP/out"
+check "B3-B9 genericNewlineLambdas 跨行泛型尾随 @Mark9 与 lbl@ 命中第 18/20 行" \
+  bash -c '[ "$(grep -cF "More.kt:18 " "$1")" -eq 1 ] && grep -qF "R7 $2:18 → $3.debugFlag" "$1" && [ "$(grep -cF "More.kt:20 " "$1")" -eq 1 ] && grep -qF "R7 $2:20 → $3.debugProbe" "$1"' _ "$TMP/out" "$MORE_B3B9" "$DBGP"
+check "B3-B9 callable 接收者 1 / .5 / ::fn / object 尾随 lambda 精确命中第 37/41/45/49 行 debugFlag" \
+  bash -c 'for ln in 37 41 45 49; do [ "$(grep -cF "More.kt:$ln " "$1")" -eq 1 ] && grep -qF "R7 $2:$ln → $3.debugFlag" "$1" || exit 1; done' _ "$TMP/out" "$MORE_B3B9" "$DBGP"
+check "B3-B9 TypeZoneAngle.tagged 精确命中第 76 行一处 RuntimeOverrides" \
+  bash -c '[ "$(grep -cF "More.kt:76 " "$1")" -eq 1 ] && grep -qF "R7 $2:76 → $3.RuntimeOverrides" "$1"' _ "$TMP/out" "$MORE_B3B9" "$DBGP"
+check "B3-B9 groupedAnn 的 @[Tag9(localProdFlag) Truth9(localProdFlag > 0)] RuntimeOverrides? 第 80 行总命中恰好 1 处 RuntimeOverrides" \
+  bash -c '[ "$(grep -cF "More.kt:80 " "$1")" -eq 1 ] && grep -qF "R7 $2:80 → $3.RuntimeOverrides" "$1"' _ "$TMP/out" "$MORE_B3B9" "$DBGP"
+check "B3-B9 ReceiverFn9 String.(RuntimeOverrides) -> RuntimeOverrides 第 82 行总命中恰好 2 处 RuntimeOverrides" \
+  bash -c '[ "$(grep -cF "More.kt:82 " "$1")" -eq 2 ] && [ "$(grep -cF "R7 $2:82 → $3.RuntimeOverrides" "$1")" -eq 2 ]' _ "$TMP/out" "$MORE_B3B9" "$DBGP"
+check "B3-B9 NestedGeneric9 Outer9<String>.Inner9<RuntimeOverrides> 精确命中第 84 行一处" \
+  bash -c '[ "$(grep -cF "More.kt:84 " "$1")" -eq 1 ] && grep -qF "R7 $2:84 → $3.RuntimeOverrides" "$1"' _ "$TMP/out" "$MORE_B3B9" "$DBGP"
+check "B3-B9 throwMultiline 跨行 throw 精确命中第 91 行一处 debugError" \
+  bash -c '[ "$(grep -cF "More.kt:91 " "$1")" -eq 1 ] && grep -qF "R7 $2:91 → $3.debugError" "$1"' _ "$TMP/out" "$MORE_B3B9" "$DBGP"
+check "B3-B9 放行：跨行独立 @Mark9/lbl@ / 尾随 invoke return / NestedAnnProp / FunParamAngle9 / lambdaParamAngle9 / genericAnnDefault / TypeZoneAngle / Wrapped9 / bracketCallable / throwLoop 零误报" \
+  bash -c '! grep -qE "More\.kt:(21|26|28|29|38|42|46|50|57|62|64|67|70|72|73|77|78|81|87|88|92|96|97) " "$1"' _ "$TMP/out"
 
-check "变异 72 改动了守卫（skip_expression_term 允许跨换行 @Mark / label@ 尾随 lambda 吞掉独立语句）" \
-  mutate "$TMP/mut72" 's/and index > 0 and tokens\[index\]\[2\] == tokens\[index - 1\]\[2\]//'
+check "变异 72 改动了守卫（skip_expression_term 允许跨换行 @Mark / label@ 尾随 lambda 吞掉独立语句，或把跨行 @Mark 错当标签）" \
+  mutate "$TMP/mut72" \
+  's/and (trailing_lambda_newline_ok or (index > 0 and tokens\[index\]\[2\] == tokens\[index - 1\]\[2\])):/:/' \
+  's/and tokens\[index\]\[2\] == tokens\[index + 1\]\[2\]):  # 标签/and True):  # 标签/'
 BIN="$TMP/mut72/architecture_guard.sh" guard "$R"
 BIN=
-check "变异 72 被发现：newlineStandaloneLambdas 跨行 @Mark9 / lbl@ 误报第 18/20 行" \
-  bash -c 'grep -qF "More.kt:18 " "$1" && grep -qF "More.kt:20 " "$1"' _ "$TMP/out"
+check "变异 72 被发现：newlineStandaloneLambdas 跨行 @Mark9 / lbl@ 误报第 26/28 行" \
+  bash -c 'grep -qF "More.kt:26 " "$1" && grep -qF "More.kt:28 " "$1"' _ "$TMP/out"
 
 check "变异 73 改动了守卫（declare_parameters 不跳过 @param 注解且泛型角括号未排除注解内比较）" \
   mutate "$TMP/mut73" \
-  's/if depth_zero and not in_default and tok == "@":/if False:/' \
-  's/if paren == 0 and bracket == 0 and brace == 0 and not in_default and after_colon:/if not in_default and after_colon:/'
+  '/^def declare_parameters/,/^def /s/if depth_zero and not in_default and tok == "@":/if False:/' \
+  '/^def declare_parameters/,/^def /s/if paren == 0 and bracket == 0 and brace == 0 and not in_default and after_colon:/if not in_default and after_colon:/'
 BIN="$TMP/mut73/architecture_guard.sh" guard "$R"
 BIN=
-check "变异 73 被发现：NestedAnnProp.useBoth 误报 debugAnnArg 与 debugError 第 28 行" \
-  bash -c 'grep -qF "More.kt:28 → $2.debugAnnArg" "$1" && grep -qF "More.kt:28 → $2.debugError" "$1"' _ "$TMP/out" "$DBGP"
+check "变异 73 被发现：NestedAnnProp.useBoth 误报 debugAnnArg 与 debugError 第 57 行" \
+  bash -c 'grep -qF "More.kt:57 → $2.debugAnnArg" "$1" && grep -qF "More.kt:57 → $2.debugError" "$1"' _ "$TMP/out" "$DBGP"
 
 check "变异 74 改动了守卫（find_type_args_end 计入注解圆括号里的 > 且 skip_balanced 计入注解内 <）" \
   mutate "$TMP/mut74" \
@@ -2704,8 +2752,8 @@ check "变异 74 改动了守卫（find_type_args_end 计入注解圆括号里�
   's/if opening == "<" and token in nested_pairs:/if False:/'
 BIN="$TMP/mut74/architecture_guard.sh" guard "$R"
 BIN=
-check "变异 74 被发现：genericAnnDefault 误报第 32 行且 TypeZoneAngle.readProd 误报第 38 行" \
-  bash -c 'grep -qF "More.kt:32 " "$1" && grep -qF "More.kt:38 " "$1"' _ "$TMP/out"
+check "变异 74 被发现：genericAnnDefault 误报第 73 行且 TypeZoneAngle.readProd 误报第 78 行" \
+  bash -c 'grep -qF "More.kt:73 " "$1" && grep -qF "More.kt:78 " "$1"' _ "$TMP/out"
 
 check "变异 75 改动了守卫（bare_references 去掉成组 @[...] 注解参数暂停与 typealias 泛型/点分扩展作用域）" \
   mutate "$TMP/mut75" \
@@ -2714,22 +2762,61 @@ check "变异 75 改动了守卫（bare_references 去掉成组 @[...] 注解参
   's/if type_params:/if False:/'
 BIN="$TMP/mut75/architecture_guard.sh" guard "$R"
 BIN=
-check "变异 75 被发现：groupedAnn 额外误报两处 localProdFlag 第 40 行、Wrapped9 误报第 41 行且 ReceiverFn9 漏报第 42 行" \
-  bash -c '[ "$(grep -cF "More.kt:40 → $2.localProdFlag" "$1")" -eq 2 ] && grep -qF "More.kt:41 " "$1" && ! grep -qF "More.kt:42 " "$1"' _ "$TMP/out" "$DBGP"
+check "变异 75 被发现：groupedAnn 额外误报两处 localProdFlag 第 80 行、Wrapped9 误报第 81 行且 ReceiverFn9 漏报第 82 行" \
+  bash -c '[ "$(grep -cF "More.kt:80 → $2.localProdFlag" "$1")" -eq 2 ] && grep -qF "More.kt:81 " "$1" && ! grep -qF "More.kt:82 " "$1"' _ "$TMP/out" "$DBGP"
 
 check "变异 76 改动了守卫（delim_stack 不追踪方括号）" \
   mutate "$TMP/mut76" 's/elif tok == "\[":/elif False:/'
 BIN="$TMP/mut76/architecture_guard.sh" guard "$R"
 BIN=
-check "变异 76 被发现：bracketCallable 方括号内跨行 receiver\n::debugProbe 误报第 48 行" \
-  out_has "R7 $MORE_B3B9:48 → $DBGP.debugProbe"
+check "变异 76 被发现：bracketCallable 方括号内跨行 receiver\n::debugProbe 误报第 88 行" \
+  out_has "R7 $MORE_B3B9:88 → $DBGP.debugProbe"
 
 check "变异 77 改动了守卫（_skip_jump_expression 对 throw 也限制同逻辑行）" \
   mutate "$TMP/mut77" 's/same_line_ok = tok == "throw" or (index < total and tokens\[index\]\[2\] == jump_line)/same_line_ok = index < total and tokens[index][2] == jump_line/'
 BIN="$TMP/mut77/architecture_guard.sh" guard "$R"
 BIN=
-check "变异 77 被发现：throwMultiline 漏报第 51 行且 throwLoop 循环变量误报第 56 行" \
-  bash -c '! grep -qF "More.kt:51 " "$1" && grep -qF "More.kt:56 " "$1"' _ "$TMP/out"
+check "变异 77 被发现：throwMultiline 漏报第 91 行且 throwLoop 循环变量误报第 96 行" \
+  bash -c '! grep -qF "More.kt:91 " "$1" && grep -qF "More.kt:96 " "$1"' _ "$TMP/out"
+
+check "变异 78 改动了守卫（裸标识符后跨行 @Mark 仍被当成 label@ 前缀）" \
+  mutate "$TMP/mut78" 's/and tokens\[index\]\[2\] == tokens\[index + 1\]\[2\]):  # 标签/and True):  # 标签/'
+BIN="$TMP/mut78/architecture_guard.sh" guard "$R"
+BIN=
+check "变异 78 被发现：val debugFlag = value9 后跨行 @Mark9 误报第 26 行" \
+  out_has "More.kt:26 "
+
+check "变异 79 改动了守卫（find_type_args_end 拒绝跨行泛型尾随 lambda）" \
+  mutate "$TMP/mut79" 's/probe = _skip_trailing_lambda_prefix(tokens, cursor + 1)/if tokens[cursor + 1][2] != tokens[cursor][2]: return None\n                probe = _skip_trailing_lambda_prefix(tokens, cursor + 1)/'
+BIN="$TMP/mut79/architecture_guard.sh" guard "$R"
+BIN=
+check "变异 79 被发现：genericNewlineLambdas 漏报第 18/20 行且 genericAnnDefault 跨行默认值误报第 72 行" \
+  bash -c '! grep -qF "More.kt:18 " "$1" && ! grep -qF "More.kt:20 " "$1" && grep -qF "More.kt:72 → $2.debugProbe" "$1"' _ "$TMP/out" "$DBGP"
+
+check "变异 80 改动了守卫（skip_expression_term 漏掉 :: / .5 / 整数 / object 的 callable_head）" \
+  mutate "$TMP/mut80" \
+  '/^def skip_expression_term/,/^    while index < total:/s/callable_head = True/callable_head = False/'
+BIN="$TMP/mut80/architecture_guard.sh" guard "$R"
+BIN=
+check "变异 80 被发现：1 / .5 / ::takesLambda9 / object 尾随 lambda 漏报第 37/41/45/49 行" \
+  bash -c 'for ln in 37 41 45 49; do ! grep -qF "More.kt:$ln " "$1" || exit 1; done' _ "$TMP/out"
+
+check "变异 81 改动了守卫（仅 extract_param_details 去掉嵌套比较排除）" \
+  mutate "$TMP/mut81" \
+  '/^def extract_param_details/,/^def /s/if paren == 0 and bracket == 0 and brace == 0 and not in_default and after_colon:/if not in_default and after_colon:/'
+BIN="$TMP/mut81/architecture_guard.sh" guard "$R"
+BIN=
+check "变异 81 被发现：FunParamAngle9 默认值与成员初始化式误报第 62/64 行" \
+  bash -c 'grep -qF "More.kt:62 " "$1" && grep -qF "More.kt:64 " "$1"' _ "$TMP/out"
+
+check "变异 82 改动了守卫（extract_lambda_param_entries 在注解实参里的 < 增加泛型深度）" \
+  mutate "$TMP/mut82" \
+  '/^def extract_lambda_param_entries/,/^def /s/if tok == "@":/if angle == 0 and bracket == 0 and tok == "@":/' \
+  '/^def extract_lambda_param_entries/,/^def /s/elif tok == "<" and after_colon and bracket == 0 and brace_depth == 0:/elif tok == "<" and after_colon:/'
+BIN="$TMP/mut82/architecture_guard.sh" guard "$R"
+BIN=
+check "变异 82 被发现：lambdaParamAngle9 参数声明与体误报第 67 行" \
+  bash -c '[ "$(grep -cF "More.kt:67 → $2.debugProbe" "$1")" -eq 2 ]' _ "$TMP/out" "$DBGP"
 
 echo "architecture_guard_test: $PASSED passed, $FAILED failed"
 [ "$FAILED" -eq 0 ]
