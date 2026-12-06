@@ -107,15 +107,16 @@ STRING_EDGE_CACHE = {}
 def string_edges(quote, dollars):
     """字符串内部界定：普通字符串识别转义、结束引号与插值头；三引号原始字符串不识别反斜杠转义。
 
-    插值头是 dollars 个 $ 紧跟 {：字符串开头有 N 个 $ 时（Kotlin 多美元字符串），一段连续的 $ 里只有最后 N 个
-    接着 { 才开始插值，所以正则不加前后顾，最左匹配自然落在最后 N 个上。
+    插值头支持 `dollars` 个 $ 紧跟 `{`（`${expr}`）或紧跟标识符（`$name` / `$$name`）；
+    连续 $ 里只有最后 `dollars` 个参与插值，所以正则不加前后顾，最左匹配自然落在最后 N 个上。
     """
     key = (quote, dollars)
     if key not in STRING_EDGE_CACHE:
+        interp = r"\$" * dollars + r"(?:\{|[^\W\d]\w*)"
         if quote == '"""':
-            STRING_EDGE_CACHE[key] = re.compile(r'"{3,}|' + r"\$" * dollars + r"\{")
+            STRING_EDGE_CACHE[key] = re.compile(r'"{3,}|' + interp)
         else:
-            STRING_EDGE_CACHE[key] = re.compile(r'\\[\s\S]|"|' + r"\$" * dollars + r"\{")
+            STRING_EDGE_CACHE[key] = re.compile(r'\\[\s\S]|"|' + interp)
     return STRING_EDGE_CACHE[key]
 
 
@@ -159,6 +160,10 @@ class Tokens:
                 yield from self.code(in_template=True)  # 模板收尾的 } 由 code() 产出来，花括号在 token 流里才是平衡的
             elif edge[0].startswith('"'):
                 return
+            elif edge[0].startswith("$"):
+                yield "{", self.line, self.logic_line
+                yield edge[0][dollars:], self.line, self.logic_line
+                yield "}", self.line, self.logic_line
         raise ValueError(f"第 {self.line} 行的字符串未结束")
 
     def code(self, in_template=False):
@@ -310,7 +315,9 @@ class Declarations:
     def __init__(self):
         self.top_level = []  # 顶层非 private 的声明 [(简单名, 是否扩展成员)]：类型、函数、属性
         self.all_types = []  # 具名类型的完整路径 Outer.Nested；函数体、匿名块、枚举项里的局部类不算
-        self.names = set()  # 文件里声明过的全部简单名（类型、成员、局部变量、解构分量）
+        self.names = set()  # 文件里声明过的全部简单名（向后兼容保留）
+        self.top_level_names = set()  # 文件顶层声明的非扩展简单名（不含局部与类成员）
+        self.class_members = {}  # 类体 { 的 token 下标 → 该类直接成员及主构造参数简单名集合
 
 
 def skip_annotation(tokens, index):
@@ -343,37 +350,55 @@ def is_type_name(token):
 
 
 def skip_type(tokens, index):
-    """跳过一个类型写法（点分名、泛型参数、可空标、函数类型的 -> 与 suspend），停在类型之后的下标。
+    """跳过一个类型写法（前导注解、点分名、泛型参数、可空标、函数类型的 -> 与 suspend），停在类型之后的下标。
 
-    名字只读一个（连同它的点分限定与泛型实参）：后面再跟标识符就是另一条声明，不再属于这个类型。
+    只在类型起始与 `->` 之后跳过前导注解；遇到完整类型名之后如果不再是 `.`/`<`/`?`/`->`，
+    立即停止，避免吞掉下一条声明上的 `@Ann`。
     """
     total = len(tokens)
     while index < total:
-        token = tokens[index][0]
-        if token == "suspend" and index + 1 < total and (is_type_name(tokens[index + 1][0]) or tokens[index + 1][0] == "("):
+        while index < total and (tokens[index][0] == "@" or (
+            tokens[index][0] == "suspend" and index + 1 < total
+            and (tokens[index + 1][0] in ("@", "(") or is_type_name(tokens[index + 1][0]))
+        )):
+            index = skip_annotation(tokens, index) if tokens[index][0] == "@" else index + 1
+        if index < total and tokens[index][0] == "(":
+            index = skip_balanced(tokens, index, "(", ")")
+        elif index < total and is_type_name(tokens[index][0]):
             index += 1
-        elif token in ("?", "->"):
-            index += 1
-        elif is_type_name(token):
-            index += 1
-            while (index + 1 < total and tokens[index][0] == "." and is_type_name(tokens[index + 1][0])):
+            while index + 1 < total and tokens[index][0] == "." and is_type_name(tokens[index + 1][0]):
                 index += 2
             if index < total and tokens[index][0] == "<":
                 index = skip_balanced(tokens, index, "<", ">")
         else:
             break
+        while index < total and tokens[index][0] == "?":
+            index += 1
+        if index < total and tokens[index][0] == "->":
+            index += 1
+            continue
+        break
     return index
 
 
 # 表达式里一个操作数之后还能接的二目运算与关键字运算（Elvis 的 ? 归在后缀里，剩下冒号；as / is / in 后面是类型或操作数）。
 EXPRESSION_OPERATORS = (":", "+", "-", "*", "/", "%", "&", "|", "=", "<", ">", "as", "is", "in")
+INFIX_NON_OPERATORS = DECLARATION_KEYWORDS + MEMBER_KEYWORDS + VISIBILITY_MODIFIERS + (
+    "where", "by", "else", "catch", "finally", "constructor", "init", "get", "set", "in", "is", "as"
+)
 # 尾随 lambda 的 { … } 之后还能接的 token。类体 { … } 之后只会是文件尾、下一条声明或外层的右花括号，
 # 所以块后面是这些 token 就说明它是表达式里的 lambda，而不是类体。
 EXPRESSION_CONTINUES = EXPRESSION_OPERATORS + (".", "?", "!", "(", "[", "{", ",", "where")
 
 
 def continues_expression(tokens, index):
-    return index < len(tokens) and tokens[index][0] in EXPRESSION_CONTINUES
+    if index >= len(tokens):
+        return False
+    token = tokens[index][0]
+    if token in EXPRESSION_CONTINUES:
+        return True
+    return (is_identifier(token) and token not in INFIX_NON_OPERATORS
+            and index > 0 and tokens[index][2] == tokens[index - 1][2])
 
 
 def skip_expression_term(tokens, index):
@@ -457,21 +482,30 @@ def skip_expression_body(tokens, index):
 def skip_delegation(tokens, index):
     """tokens[index] 是委托表达式（by 之后）的第一个 token：读到表达式结束，返回之后的下标。
 
-    一个操作数连同后缀由 skip_expression_term 读；之后只要还是运算符（Elvis、as / is、算术与比较）就接着读下一个
-    操作数。停在 , where、下一条声明与读不出操作数的地方。表达式里的花括号（lazy { … }、匿名对象的类体、字符串模板）
-    都属于表达式；类体的 { 由 skip_expression_term 留在原位，交给 parse_declarations 压栈。
+    一个操作数连同后缀由 skip_expression_term 读；之后只要还是二目运算符（Elvis、as / is、算术与比较）或
+    同逻辑行中缀调用（a choose b），就接着读下一个操作数。停在 , where、下一条声明与读不出操作数的地方。
     """
     total = len(tokens)
     index = skip_expression_term(tokens, index)
-    while index < total and tokens[index][0] in EXPRESSION_OPERATORS:
-        index += 1
-        if tokens[index - 1][0] in ("as", "is"):
-            index = skip_type(tokens, index)
-        else:
-            after = skip_expression_term(tokens, index)
-            if after == index:
+    while index < total:
+        tok = tokens[index][0]
+        if tok in EXPRESSION_OPERATORS:
+            index += 1
+            if tok in ("as", "is"):
+                index = skip_type(tokens, index)
+            else:
+                after = skip_expression_term(tokens, index)
+                if after == index:
+                    break
+                index = after
+        elif (is_identifier(tok) and tok not in INFIX_NON_OPERATORS
+              and index > 0 and tokens[index][2] == tokens[index - 1][2]):
+            after = skip_expression_term(tokens, index + 1)
+            if after == index + 1:
                 break
             index = after
+        else:
+            break
     return index
 
 
@@ -542,10 +576,12 @@ def skip_class_header(tokens, index):
 def declared_member(tokens, index):
     """fun [<泛型>] / val / var 之后的声明名：返回 (名字或 None, 是否扩展成员, 之后的下标)。
 
-    接收者可以带泛型与可空标：Receiver<T>?.name；函数类型的接收者整体括起来：(A) -> B.name。点分之后最后一个
-    名字是声明的成员，前面都是接收者。没有名字的匿名函数（fun () -> Unit）返回 None。
+    接收者前面可以带注解或 suspend，可以带泛型与可空标：@Ann Receiver<T>?.name；函数类型的接收者整体
+    括起来：((A) -> B).name 或 (A) -> B.name。点分之后最后一个名字是声明的成员，前面都是接收者。
     """
     total = len(tokens)
+    while index < total and (tokens[index][0] == "@" or tokens[index][0] == "suspend"):
+        index = skip_annotation(tokens, index) if tokens[index][0] == "@" else index + 1
     if index >= total:
         return None, False, index
     declared, extension = None, False
@@ -555,6 +591,8 @@ def declared_member(tokens, index):
             index += 1
         if index < total and tokens[index][0] == "->":
             index += 1
+            while index < total and (tokens[index][0] == "@" or tokens[index][0] == "suspend"):
+                index = skip_annotation(tokens, index) if tokens[index][0] == "@" else index + 1
             if index < total and tokens[index][0] == "(":
                 index = skip_balanced(tokens, index, "(", ")")
             elif index < total and is_identifier(tokens[index][0]):
@@ -563,6 +601,8 @@ def declared_member(tokens, index):
                 index = skip_balanced(tokens, index, "<", ">")
             while index < total and tokens[index][0] in ("?", "->"):
                 index += 1
+                while index < total and tokens[index][0] == "@":
+                    index = skip_annotation(tokens, index)
                 if index < total and tokens[index][0] == "(":
                     index = skip_balanced(tokens, index, "(", ")")
                 elif index < total and is_identifier(tokens[index][0]):
@@ -590,15 +630,156 @@ def declared_member(tokens, index):
     return name(declared), extension, index
 
 
+def extract_param_entries(tokens, start, end):
+    """参数表 tokens[start:end] 中的 (token 下标, 简单名) 列表；忽略类型标注与默认值。"""
+    entries = []
+    paren = bracket = brace = angle = 0
+    after_colon = in_default = False
+    last_ident = None
+    index = start
+    while index < end:
+        tok = tokens[index][0]
+        depth_zero = paren == 0 and bracket == 0 and brace == 0 and angle == 0
+        if depth_zero and tok == "@":
+            index = skip_annotation(tokens, index)
+            continue
+        if tok in ("(", "[", "{"):
+            if tok == "(":
+                paren += 1
+            elif tok == "[":
+                bracket += 1
+            else:
+                brace += 1
+            if depth_zero:
+                last_ident = None
+        elif tok in (")", "]", "}"):
+            if tok == ")" and paren > 0:
+                paren -= 1
+            elif tok == "]" and bracket > 0:
+                bracket -= 1
+            elif tok == "}" and brace > 0:
+                brace -= 1
+        elif tok == "<" and not in_default and after_colon:
+            angle += 1
+        elif tok == ">" and not in_default and angle > 0:
+            angle -= 1
+        elif depth_zero and tok == ":" and not after_colon:
+            if last_ident is not None:
+                entries.append(last_ident)
+                last_ident = None
+            after_colon = True
+        elif depth_zero and tok == "=":
+            if not after_colon and last_ident is not None:
+                entries.append(last_ident)
+                last_ident = None
+            after_colon = True
+            in_default = True
+        elif depth_zero and tok == ",":
+            if not after_colon and last_ident is not None:
+                entries.append(last_ident)
+            last_ident = None
+            after_colon = False
+            in_default = False
+        elif (depth_zero and not after_colon and is_identifier(tok)
+              and tok not in DECLARATION_MODIFIERS and tok not in ("val", "var", "vararg", "crossinline", "noinline")):
+            last_ident = (index, name(tok))
+        index += 1
+    if not after_colon and last_ident is not None:
+        entries.append(last_ident)
+    return entries
+
+
+def extract_param_names(tokens, start, end):
+    """参数表 tokens[start:end] 中的参数简单名；`:` 之后的类型标注与 `=` 之后的默认值均不收作声明。"""
+    return {ident for _, ident in extract_param_entries(tokens, start, end)}
+
+
+def extract_lambda_params(tokens, brace, arrow):
+    """lambda 参数区 tokens[brace+1:arrow] 中的参数简单名（含解构），忽略 `: Type` 里的类型名。"""
+    names = set()
+    paren = angle = bracket = 0
+    after_colon = False
+    last_ident = None
+    index = brace + 1
+    while index < arrow:
+        tok = tokens[index][0]
+        if angle == 0 and bracket == 0 and tok == "@":
+            index = skip_annotation(tokens, index)
+            continue
+        if tok == "(":
+            paren += 1
+            if paren <= 1 and not after_colon:
+                last_ident = None
+        elif tok == ")":
+            if angle == 0 and bracket == 0 and not after_colon and last_ident is not None:
+                names.add(last_ident)
+            last_ident = None
+            if paren > 0:
+                paren -= 1
+                if paren == 0:
+                    after_colon = False
+        elif tok == "<" and after_colon:
+            angle += 1
+        elif tok == ">" and angle > 0:
+            angle -= 1
+        elif tok == "[":
+            bracket += 1
+        elif tok == "]" and bracket > 0:
+            bracket -= 1
+        elif angle == 0 and bracket == 0 and tok == ":" and not after_colon:
+            if last_ident is not None:
+                names.add(last_ident)
+                last_ident = None
+            after_colon = True
+        elif angle == 0 and bracket == 0 and tok == ",":
+            if not after_colon and last_ident is not None:
+                names.add(last_ident)
+            last_ident = None
+            after_colon = False
+        elif (angle == 0 and bracket == 0 and paren <= 1 and not after_colon
+              and is_identifier(tok) and tok not in ("val", "var")):
+            last_ident = name(tok)
+        index += 1
+    if not after_colon and last_ident is not None:
+        names.add(last_ident)
+    return names
+
+
 def declare_parameters(found, tokens, start, end):
-    """参数表 tokens[start:end]（主构造器、函数）里用 val / var 声明的属性名，连同默认值 lambda 里的局部声明，记成本文件的名字。"""
-    for position in range(start, min(end, len(tokens) - 1)):
-        if tokens[position][0] in ("val", "var") and is_identifier(tokens[position + 1][0]):
-            found.names.add(name(tokens[position + 1][0]))
+    """主构造器里用 val / var 声明的属性名（`:` 之后的类型标注除外），返回这些属性名集合。"""
+    declared = set()
+    index = start
+    limit = min(end, len(tokens) - 1)
+    paren = angle = bracket = brace = 0
+    while index < limit:
+        tok = tokens[index][0]
+        if tok == "(":
+            paren += 1
+        elif tok == ")" and paren > 0:
+            paren -= 1
+        elif tok == "<":
+            angle += 1
+        elif tok == ">" and angle > 0:
+            angle -= 1
+        elif tok == "[":
+            bracket += 1
+        elif tok == "]" and bracket > 0:
+            bracket -= 1
+        elif tok == "{":
+            brace += 1
+        elif tok == "}" and brace > 0:
+            brace -= 1
+        elif paren == 0 and angle == 0 and bracket == 0 and brace == 0 and tok in ("val", "var"):
+            if is_identifier(tokens[index + 1][0]):
+                ident = name(tokens[index + 1][0])
+                found.names.add(ident)
+                declared.add(ident)
+        index += 1
+    return declared
 
 
 def has_private_modifier(tokens, index):
-    """声明关键字 tokens[index] 紧前面的修饰符与注解里有没有 private（它们与关键字之间没有别的 token）。"""
+    """声明关键字 tokens[index] 紧前面的修饰符与注解里有没有 private（支持无括号注解 `@Ann` 与 `@use:Ann(...)`）。"""
     while index > 0:
         token = tokens[index - 1][0]
         if token == "private":
@@ -606,27 +787,35 @@ def has_private_modifier(tokens, index):
         if token in DECLARATION_MODIFIERS:
             index -= 1
             continue
-        closer = {")": "(", "]": "[", ">": "<"}.get(token)
-        if closer is None:  # 不是修饰符，也不是注解的收尾：前面那条声明的尾巴（private set 的 set）不属于这一条
-            break
-        cursor, depth = index - 2, 1  # 注解实参 / @[...] / 注解泛型：整体往回跳
-        while cursor >= 0:
-            if tokens[cursor][0] == token:
-                depth += 1
-            elif tokens[cursor][0] == closer:
-                depth -= 1
-                if depth == 0:
-                    break
+        cursor = index - 1
+        if token in (")", "]"):
+            closer = "(" if token == ")" else "["
             cursor -= 1
-        if cursor < 1:
+            depth = 1
+            while cursor >= 0 and depth > 0:
+                if tokens[cursor][0] == token:
+                    depth += 1
+                elif tokens[cursor][0] == closer:
+                    depth -= 1
+                cursor -= 1
+        if cursor >= 0 and tokens[cursor][0] == ">":
+            cursor -= 1
+            depth = 1
+            while cursor >= 0 and depth > 0:
+                if tokens[cursor][0] == ">":
+                    depth += 1
+                elif tokens[cursor][0] == "<":
+                    depth -= 1
+                cursor -= 1
+        if cursor < 0 or not is_identifier(tokens[cursor][0]):
             break
         cursor -= 1
-        while cursor > 1 and tokens[cursor][0] == "." and is_identifier(tokens[cursor - 1][0]):
+        while cursor >= 1 and tokens[cursor][0] == "." and is_identifier(tokens[cursor - 1][0]):
             cursor -= 2
-        if tokens[cursor][0] == "@":  # @[...]
+        if cursor >= 2 and tokens[cursor][0] == ":" and tokens[cursor - 1][0] in USE_SITE_TARGETS and tokens[cursor - 2][0] == "@":
+            index = cursor - 2
+        elif cursor >= 0 and tokens[cursor][0] == "@":
             index = cursor
-        elif is_identifier(tokens[cursor][0]) and tokens[cursor - 1][0] == "@":  # @Ann(...)
-            index = cursor - 1
         else:
             break
     return False
@@ -644,16 +833,21 @@ def parse_declarations(tokens):
     - 文件里出现过的全部声明名都记下来：裸名引用遇到同名声明（成员、局部变量）时不算对调试符号的引用。
     """
     found = Declarations()
-    stack = []  # 具名类型体压入它的简单名；函数体、lambda、init 块、枚举项、匿名对象压入 None
+    stack = []  # 具名类型体压入 (简单名, 类体 { 下标)；函数体、lambda、init 块、枚举项、匿名对象压入 None
     index, total = 0, len(tokens)
 
     def nested(declared):
-        return ".".join([*[owner for owner in stack if owner is not None], declared])
+        return ".".join([*[owner[0] for owner in stack if owner is not None], declared])
 
     def record(declared, extension, private_declaration, is_type=False):
         found.names.add(declared)
-        if not stack and not private_declaration:
-            found.top_level.append((declared, extension))
+        if not stack:
+            if not extension:
+                found.top_level_names.add(declared)
+            if not private_declaration:
+                found.top_level.append((declared, extension))
+        elif stack[-1] is not None and not extension:
+            found.class_members.setdefault(stack[-1][1], set()).add(declared)
         if is_type and all(owner is not None for owner in stack):
             found.all_types.append(nested(declared))
 
@@ -683,9 +877,10 @@ def parse_declarations(tokens):
             record(declared, False, private_declaration, is_type=True)
             cursor = index + 2
             index = skip_class_header(tokens, cursor)
-            declare_parameters(found, tokens, cursor, index)  # class Foo(val x: Int) 的 x
+            ctor_props = declare_parameters(found, tokens, cursor, index)  # class Foo(val x: Int) 的 x
             if index < total and tokens[index][0] == "{":  # 只有紧跟类头的 { 才是类体
-                stack.append(declared)
+                found.class_members.setdefault(index, set()).update(ctor_props)
+                stack.append((declared, index))
                 index += 1
         elif token == "object":
             named = index + 1 < total and is_identifier(tokens[index + 1][0])
@@ -699,10 +894,11 @@ def parse_declarations(tokens):
                 declared, cursor = "Companion", index + 1
             record(declared, False, private_declaration, is_type=True)
             header_end = skip_class_header(tokens, cursor)
-            declare_parameters(found, tokens, cursor, header_end)
+            ctor_props = declare_parameters(found, tokens, cursor, header_end)
             index = header_end
             if index < total and tokens[index][0] == "{":
-                stack.append(declared)
+                found.class_members.setdefault(index, set()).update(ctor_props)
+                stack.append((declared, index))
                 index += 1
         elif token == "typealias":
             if index + 1 >= total or not is_identifier(tokens[index + 1][0]):
@@ -726,15 +922,19 @@ def parse_declarations(tokens):
                 declare_parameters(found, tokens, index + 1, end - 1)
                 index = end
         else:  # val / var
-            if index + 1 < total and tokens[index + 1][0] == "(":  # 解构声明 val (a, b) = pair
+            if index + 1 < total and tokens[index + 1][0] == "(":  # 先分辨 val (a, b) = pair 与 val ((A) -> B).ext
                 end = skip_balanced(tokens, index + 1, "(", ")")
-                for position in range(index + 2, end - 1):
-                    part = tokens[position][0]
-                    if (is_identifier(part) and (position == index + 2 or tokens[position - 1][0] == ",")
-                            and tokens[position + 1][0] in (",", ")", ":")):
-                        found.names.add(name(part))
-                index = end
-                continue
+                if end >= total or tokens[end][0] not in (".", "->", "?"):
+                    for position in range(index + 2, end - 1):
+                        part = tokens[position][0]
+                        if (is_identifier(part) and (position == index + 2 or tokens[position - 1][0] == ",")
+                                and tokens[position + 1][0] in (",", ")", ":")):
+                            part_name = name(part)
+                            found.names.add(part_name)
+                            if not stack:
+                                found.top_level_names.add(part_name)
+                    index = end
+                    continue
             cursor = index + 1
             if cursor < total and tokens[cursor][0] == "<":  # val <T> List<T>.second: T
                 cursor = skip_balanced(tokens, cursor, "<", ">")
@@ -939,7 +1139,7 @@ def debug_only_symbols(analyzed):
     for symbol, owners in symbols.items():
         if all(debug for debug, _ in owners):
             only[symbol] = symbol.rpartition(".")[2]
-            if any(extension for _, extension in owners):
+            if all(extension for _, extension in owners):
                 extensions.add(symbol)
     return only, extensions, packages
 
@@ -1008,26 +1208,23 @@ def arrow_kind(tokens, index):
     return "type"
 
 
+UNBOUND_CALLABLE_PRECEDING = DECLARATION_KEYWORDS + MEMBER_KEYWORDS + VISIBILITY_MODIFIERS + (
+    "return", "throw", "else", "in", "is", "as", "when", "if", "try", "while", "do", "for", "by", "where", "yield"
+)
+
+
 def bare_references(source, only, extensions):
     """星号导入或同包作用域里对调试专属符号的裸名引用：[(行号, 完整限定名)]。
 
-    只看非扩展的符号：扩展成员（顶层扩展函数 / 属性）靠裸写的成员访问分不出接收者类型，只经显式导入拦截。
-    候选是「符号所在包 = 本文件的 package 或某个星号导入的包」且简单名没被本文件的显式导入（含 as 别名）或任何
-    同名声明遮蔽的符号。裸名要处在引用位置：
-    - 前面不是 .（成员访问，全限定链由 qualified_names 另算）；
-    - 后面不是 -> （函数类型的返回类型一侧；lambda 参数与 when 的分支条件另有判断），不是 for (name in …) 的
-      循环变量，不是 foo(name = …) 的命名实参；
-    - 声明位置上的名字在整个文件里都遮蔽同名裸名，不只遮蔽声明那一处：后面紧跟单个冒号的参数名 / 声明名
-      （Foo::class 是引用，不算声明）、lambda 参数表里的名字（含解构）、for 的循环变量；when { cond -> … } 里
-      -> 之前是分支条件，是引用，不算参数；
-    - name @ 是标签，return / break / continue / this / super 之后的 @name 是带标签的跳转，注解 @Name 是引用；
-    - X::name、str::name 是绑定到接收者的成员引用，::name 是可传递的引用，算。
-    字符串模板 ${ … } 里的代码也在 token 流里。
+    按词法作用域遮蔽同名裸名：文件顶层声明在整个文件作用域生效；类成员在对应类体 `{ … }` 内生效；
+    函数参数、lambda 参数、for 循环变量、catch 参数与局部声明只在各自块或表达式函数体作用域内生效，
+    不跨函数或块遮蔽别的顶层函数中的裸名引用。lambda 参数的 `: Type`、for 变量 `: Type`、顶层 callable
+    reference（含 `else ::fn` 等关键字之后）与字符串模板（`$name` / `${name}` / 多美元插值）均不误漏。
     """
     scope = {source.package} | set(source.star_imports)
     candidates = {}
     for symbol, simple in only.items():
-        if symbol in extensions or simple in source.explicit_names or simple in source.names:
+        if symbol in extensions or simple in source.explicit_names:
             continue
         if symbol.rpartition(".")[0] in scope:
             candidates.setdefault(simple, []).append(symbol)
@@ -1036,42 +1233,184 @@ def bare_references(source, only, extensions):
     tokens = source.tokens
     total = len(tokens)
     start = max(source.header_end, 2)
-    shadowed = set()
-    for index in range(start, total - 1):  # 第一遍：声明位置上的名字
-        simple = name(tokens[index][0])
-        if simple not in candidates:
-            continue
-        after = tokens[index + 1][0]
-        later = tokens[index + 2][0] if index + 2 < total else ""
-        if (after == ":" and later != ":") or declared_in_for(tokens, index):
-            shadowed.add(simple)
-    for index in range(start, total):  # lambda 参数表 { a, b -> … }、{ (a, b) -> … }：逐个 -> 找到它所在的花括号
+
+    lambda_params_by_brace = {}
+    for index in range(start, total):
         if tokens[index][0] == "->" and arrow_kind(tokens, index) == "lambda":
             cursor = index - 1
-            while cursor >= start and tokens[cursor][0] != "{":
-                if name(tokens[cursor][0]) in candidates:
-                    shadowed.add(name(tokens[cursor][0]))
+            depth = 0
+            while cursor >= start:
+                tok = tokens[cursor][0]
+                if tok in (")", "]", "}"):
+                    depth += 1
+                elif tok in ("(", "["):
+                    depth -= 1
+                elif tok == "{":
+                    if depth == 0:
+                        lambda_params_by_brace.setdefault(cursor, set()).update(
+                            extract_lambda_params(tokens, cursor, index)
+                        )
+                        break
+                    depth -= 1
                 cursor -= 1
+
+    scope_stack = [{"kind": "file", "depth": 0, "names": set(source.declarations.top_level_names)}]
+    pending_brace_names = {}
+    expr_fun_at = {}
+    expr_for_at = {}
+    deferred_local_at = {}
+    decl_name_indices = set()
+    brace_depth = 0
+    paren_depth = 0
     found = []
-    for index in range(start, total):  # 第二遍：引用位置上的名字
-        simple = name(tokens[index][0])
-        if simple not in candidates or simple in shadowed:
+
+    def is_shadowed(simple):
+        return any(simple in entry["names"] for entry in scope_stack)
+
+    def looks_like_decl_start(idx):
+        tok = tokens[idx][0]
+        if tok in DECLARATION_KEYWORDS or tok in MEMBER_KEYWORDS or tok in DECLARATION_MODIFIERS:
+            return True
+        if tok == "@":
+            cur = idx
+            while cur < total and (tokens[cur][0] == "@" or tokens[cur][0] in DECLARATION_MODIFIERS):
+                cur = skip_annotation(tokens, cur) if tokens[cur][0] == "@" else cur + 1
+            return cur < total and (tokens[cur][0] in DECLARATION_KEYWORDS or tokens[cur][0] in MEMBER_KEYWORDS)
+        return False
+
+    for index in range(start, total):
+        tok = tokens[index][0]
+        logic = tokens[index][2]
+        if paren_depth == 0:
+            while len(scope_stack) > 1 and scope_stack[-1]["kind"] == "expr_for" and scope_stack[-1]["depth"] == brace_depth:
+                if tok in ("}", ";") or logic != scope_stack[-1]["line"]:
+                    scope_stack.pop()
+                else:
+                    break
+            while len(scope_stack) > 1 and scope_stack[-1]["kind"] == "expr_fun" and scope_stack[-1]["depth"] == brace_depth:
+                if tok in ("}", ";") or looks_like_decl_start(index):
+                    scope_stack.pop()
+                else:
+                    break
+
+        if index in deferred_local_at and scope_stack:
+            scope_stack[-1]["names"].update(deferred_local_at.pop(index))
+        if index in expr_fun_at:
+            scope_stack.append({"kind": "expr_fun", "depth": brace_depth, "names": expr_fun_at.pop(index)})
+        if index in expr_for_at:
+            for_names, for_line = expr_for_at.pop(index)
+            scope_stack.append({"kind": "expr_for", "depth": brace_depth, "names": for_names, "line": for_line})
+
+        if tok == "fun" and not (index + 1 < total and tokens[index + 1][0] == "interface"):
+            cur = index + 1
+            if cur < total and tokens[cur][0] == "<":
+                cur = skip_balanced(tokens, cur, "<", ">")
+            fn_name, fn_ext, cur = declared_member(tokens, cur)
+            if brace_depth > 0 and paren_depth == 0 and not fn_ext and fn_name is not None and scope_stack[-1]["kind"] == "block":
+                scope_stack[-1]["names"].add(fn_name)
+            if cur < total and tokens[cur][0] == "(":
+                close_p = skip_balanced(tokens, cur, "(", ")")
+                p_names = extract_param_names(tokens, cur + 1, close_p - 1)
+                sig_end = close_p
+                if sig_end < total and tokens[sig_end][0] == ":":
+                    sig_end = skip_type(tokens, sig_end + 1)
+                if p_names and sig_end < total:
+                    if tokens[sig_end][0] == "{":
+                        pending_brace_names.setdefault(sig_end, set()).update(p_names)
+                    elif tokens[sig_end][0] == "=":
+                        expr_fun_at[sig_end] = p_names
+        elif tok in ("val", "var") and brace_depth > 0 and paren_depth == 0 and scope_stack[-1]["kind"] == "block":
+            cur = index + 1
+            if cur < total and tokens[cur][0] == "(":
+                close_p = skip_balanced(tokens, cur, "(", ")")
+                if close_p >= total or tokens[close_p][0] not in (".", "->", "?"):
+                    d_entries = extract_param_entries(tokens, cur + 1, close_p - 1)
+                    if d_entries:
+                        decl_name_indices.update(idx for idx, _ in d_entries)
+                        deferred_local_at.setdefault(close_p, set()).update(ident for _, ident in d_entries)
+            else:
+                if cur < total and tokens[cur][0] == "<":
+                    cur = skip_balanced(tokens, cur, "<", ">")
+                v_name, v_ext, after_name = declared_member(tokens, cur)
+                if not v_ext and v_name is not None:
+                    v_pos = next((k for k in range(cur, after_name) if name(tokens[k][0]) == v_name), None)
+                    if v_pos is not None:
+                        decl_name_indices.add(v_pos)
+                    after_sig = skip_type(tokens, after_name + 1) if after_name < total and tokens[after_name][0] == ":" else after_name
+                    deferred_local_at.setdefault(min(after_sig, total - 1), set()).add(v_name)
+        elif tok == "for" and index + 1 < total and tokens[index + 1][0] == "(":
+            close_p = skip_balanced(tokens, index + 1, "(", ")")
+            in_pos = index + 2
+            p_dep = 0
+            while in_pos < close_p - 1:
+                if tokens[in_pos][0] == "(":
+                    p_dep += 1
+                elif tokens[in_pos][0] == ")" and p_dep > 0:
+                    p_dep -= 1
+                elif tokens[in_pos][0] == "in" and p_dep == 0:
+                    break
+                in_pos += 1
+            for_names = extract_lambda_params(tokens, index + 1, in_pos)
+            if for_names and close_p < total:
+                if tokens[close_p][0] == "{":
+                    pending_brace_names.setdefault(close_p, set()).update(for_names)
+                else:
+                    expr_for_at[close_p] = (for_names, tokens[close_p][2])
+        elif tok == "catch" and index + 1 < total and tokens[index + 1][0] == "(":
+            close_p = skip_balanced(tokens, index + 1, "(", ")")
+            c_names = extract_param_names(tokens, index + 2, close_p - 1)
+            if c_names and close_p < total and tokens[close_p][0] == "{":
+                pending_brace_names.setdefault(close_p, set()).update(c_names)
+
+        if tok == "(":
+            paren_depth += 1
+        elif tok == ")" and paren_depth > 0:
+            paren_depth -= 1
+        elif tok == "{":
+            brace_depth += 1
+            block_names = set(pending_brace_names.pop(index, ()))
+            block_names.update(source.declarations.class_members.get(index, ()))
+            block_names.update(lambda_params_by_brace.get(index, ()))
+            scope_stack.append({"kind": "block", "depth": brace_depth, "names": block_names})
+            continue
+        elif tok == "}":
+            while len(scope_stack) > 1 and scope_stack[-1]["depth"] >= brace_depth and scope_stack[-1]["kind"] in ("expr_fun", "expr_for"):
+                scope_stack.pop()
+            if len(scope_stack) > 1 and scope_stack[-1]["kind"] == "block" and scope_stack[-1]["depth"] == brace_depth:
+                scope_stack.pop()
+            if brace_depth > 0:
+                brace_depth -= 1
+            continue
+
+        simple = name(tok)
+        if simple not in candidates or is_shadowed(simple):
             continue
         before = tokens[index - 1][0]
         earlier = tokens[index - 2][0]
         after = tokens[index + 1][0] if index + 1 < total else ""
-        member = before == "." and earlier != "."  # 成员访问；1..debugFlag 的区间运算符是两个点，不算
-        if (member or after == "@" or declared_in_for(tokens, index)
-                or (after == "->" and arrow_kind(tokens, index + 1) != "when")):
-            continue
         later = tokens[index + 2][0] if index + 2 < total else ""
+        if index in decl_name_indices or (after == ":" and later != ":") or declared_in_for(tokens, index):
+            continue
+        member = before == "." and earlier != "."  # 成员访问；1..debugFlag 的区间运算符是两个点，不算
+        if member or after == "@":
+            continue
         if before in ("(", ",") and after == "=" and later != "=":
             continue  # 命名实参 foo(name = …)；foo(name == …) 是比较，仍算引用
         if before == "@" and earlier in ("return", "break", "continue", "this", "super"):
             continue  # return@name、break@name、this@name
         if before == ":" and earlier == ":":
             bound = tokens[index - 3][0] if index >= 3 else ""
-            if is_identifier(bound) and bound != "return" or bound in (")", "]", ">"):
+            if bound == ")":
+                depth, cursor = 1, index - 4
+                while cursor >= 0 and depth > 0:
+                    if tokens[cursor][0] == ")":
+                        depth += 1
+                    elif tokens[cursor][0] == "(":
+                        depth -= 1
+                    cursor -= 1
+                if depth == 0 and cursor >= 0 and tokens[cursor][0] in ("if", "while", "for", "when"):
+                    bound = tokens[cursor][0]
+            if (is_identifier(bound) and bound not in UNBOUND_CALLABLE_PRECEDING) or bound in (")", "]", ">"):
                 continue  # X::name 绑定的是接收者的成员，不是顶层符号
         found.append((tokens[index][1], max(candidates[simple], key=len)))
     return found
@@ -1245,16 +1584,19 @@ def load_working_tree(root):
     for prefix in SOURCE_SET_PREFIXES:  # 源集路径的每一级都不能是符号链接：跟过去扫的是别处的源码
         if os.path.islink(root / prefix):
             reject_source_entry(f"工作区的 {prefix}", "符号链接")
-    for source_set in SOURCE_SETS:
-        if not (root / source_set).is_dir():
-            raise ValueError(f"扫描目录缺失：{root / source_set}")
-    for record in git(root, "ls-files", "-z", "--cached", "--stage", "--", *SOURCE_SETS).split(b"\0"):
+    for record in git(root, "ls-files", "-z", "--cached", "--stage", "--", *SOURCE_SET_PREFIXES).split(b"\0"):
         if not record:
             continue
         meta, _, raw_path = record.partition(b"\t")
         mode, path = meta.split()[0], os.fsdecode(raw_path)
-        if mode not in FILE_MODES and locate(path) is not None:  # 按索引里的条目模式判断：没检出内容的子模块同样算
+        if path in SOURCE_SET_PREFIXES:
+            if mode != TREE_MODE:
+                reject_source_entry(f"工作区的 {path}", entry_kind(mode))
+        elif mode not in FILE_MODES and locate(path) is not None:  # 按索引里的条目模式判断：没检出内容的子模块同样算
             reject_source_entry(f"工作区的 {path}", entry_kind(mode))
+    for source_set in SOURCE_SETS:
+        if not (root / source_set).is_dir():
+            raise ValueError(f"扫描目录缺失：{root / source_set}")
     listed = git(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", *SOURCE_SETS)
     files = []
     checked = set()
@@ -1354,20 +1696,44 @@ def totals(entries):
     return result
 
 
+def has_symlink_component(baseline):
+    """在折叠 `..` 之前逐分量检查原始基线路径是否经过符号链接。"""
+    raw = os.fspath(baseline)
+    parts = Path(raw).parts
+    if os.path.isabs(raw):
+        cur = Path(parts[0])
+        rest = parts[1:]
+    else:
+        cur = Path.cwd()
+        rest = parts
+    for part in rest:
+        if part in ("", "."):
+            continue
+        if os.path.islink(cur):
+            return cur
+        if part == "..":
+            cur = cur.parent
+        else:
+            cur = cur / part
+            if os.path.islink(cur):
+                return cur
+    return None
+
+
 def baseline_relative(root, baseline):
-    """固定只认仓库里 DEFAULT_BASELINE 那一份：跑出仓库、符号链接（含指向同一文件的父目录别名）或换到别的相对
-    路径一律报错；docs/./x、docs/../docs/x 这类词法上等价的写法算同一份。"""
+    """固定只认仓库里 DEFAULT_BASELINE 那一份：跑出仓库、符号链接（含折叠 `..` 前经过的别名与仓外别名）
+    或换到别的相对路径一律报错；docs/./x、docs/../docs/x 这类经过真实目录等价拼写算同一份。"""
     resolved = baseline.resolve()
     try:
         resolved.relative_to(root)
     except ValueError:
         raise ValueError(f"基线必须放在仓库里（{root} 之内），现在指向仓库之外：{baseline}") from None
+    if has_symlink_component(baseline) is not None or os.path.islink(baseline):
+        raise ValueError(f"基线路径上有符号链接：{baseline}；基线必须固定使用 {DEFAULT_BASELINE} 的普通文件")
     spelled = Path(os.path.abspath(os.fspath(baseline)))  # 去掉 . 与 ..，但不碰符号链接
     inside = spelled == root or root in spelled.parents
-    # 写法落在仓库里就按写出来的路径算（docs/./x 与 docs/../docs/x 是同一份）；写法落在仓库外（经符号链接的
-    # 前缀进来）就按实际位置算——仓外的别名下一步过不了，仓库本身带符号链接前缀时不受影响
     relative = (spelled.relative_to(root) if inside else resolved.relative_to(root)).as_posix()
-    if os.path.islink(baseline) or relative != DEFAULT_BASELINE:
+    if relative != DEFAULT_BASELINE:
         raise ValueError(f"基线必须固定使用 {DEFAULT_BASELINE}（当前指向 {relative}）")
     if inside:
         for prefix in path_prefixes(relative):
@@ -1557,12 +1923,15 @@ def bootstrap_text(current):
 
 
 def write_baseline(path, text, expected):
-    """写基线之前先证明这份文本能原样读回同一组键：读不回就中止，不留下坏基线。"""
-    if read_baseline(text, "待写入的基线") != dict(expected):
+    """写基线之前先拒绝非规范化文本，并按与磁盘读取相同的字节解码与解析流程断言能原样读回同一组键。"""
+    if "\r" in text or text.startswith("\ufeff"):
+        raise ValueError("待写入的基线不能包含 CR 或 BOM，已中止写入")
+    raw = text.encode("utf-8")
+    if read_baseline(decode_utf8_source(raw, "待写入的基线"), "待写入的基线") != dict(expected):
         raise ValueError("待写入的基线无法原样读回同一组键（规则 | 源集 | 路径 | 目标 | 次数），已中止写入")
     temporary = path.parent / f".{path.name}.{os.getpid()}.tmp"  # 先写同目录的临时文件再替换，写失败不损坏旧基线
     try:
-        temporary.write_bytes(text.encode("utf-8"))
+        temporary.write_bytes(raw)
         os.replace(temporary, path)
     except OSError as error:
         temporary.unlink(missing_ok=True)

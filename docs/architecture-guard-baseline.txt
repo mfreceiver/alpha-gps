@@ -1,8 +1,8 @@
 # architecture_guard.sh 基线：规则 ID | 源集 | 文件路径（相对源集） | 目标完整限定符 | 次数。
 # 只允许下降：修好一处就下调或删掉对应行；新越界不得加行（按单键对比 HEAD 里已提交的基线，仅可核对的文件改名转移额度）。
 # --strict 要求基线与当前扫描一致；--update-baseline 只做差集和减计数，注释行原样保留。
-# 路径相对源集。文件改名时手改路径：额度按单键（规则、源集、路径、目标、次数五个字段）锁定，只有核对得上的整文件改名才随文件转移。
-# R4（公共库 → 应用）、R5（公共库 → Android 平台 API）、R7（生产与测试源集引用 app/src/debug 独有包或非私有顶层符号）现为 0 处，没有条目：一出现即基线外。
+# 路径相对源集。文件改名时手改路径：前四个字段（规则、源集、路径、目标）确定单键，第五个字段次数为逐键额度，只有核对得上的整文件改名才随文件转移。
+# R4（公共库 → 应用）、R5（公共库 → Android 平台 API）、R7（应用 main 源集及公共库受管源集引用只在 app/src/debug 声明的包或非私有顶层符号；测试源集不扫）现为 0 处，没有条目：一出现即基线外。
 # R5 的豁免（sharednew/src/androidMain 源集、*.android.kt 文件）是规则的一部分，不进基线。
 # R1 应用的 service 包 → 应用的 ui 包、公共库的 ui 包
 R1 | app/src/main | java/com/saschl/cameragps/service/LocationSenderService.kt | com.sasch.cameragps.sharednew.ui.device.DeviceConnectionOutcome | 1

@@ -57,7 +57,7 @@ architecture-guard: FAIL (基线外 1 处，过期键 0 条)
 - R7 按声明判断：收集 `app/src/debug` 里非 `private` 的顶层声明——类、对象、接口、类型别名、函数、属性（含扩展函数与扩展属性），以及只在 debug 声明的包。嵌套类型经外层名字引用、按 `Outer.Nested` 登记，`companion object` 里的记到 `Outer.Companion`。引用分四条路查，每处只记一次：
   - 显式导入（具名、`as` 别名、`import pkg.Sym.Nested`）命中任意调试专属声明，含函数与属性；import 行已计数，正文里同一目标的别名调用不重复计。
   - 代码里的全限定名，包括全小写的链（`com.x.debug.debugProbe()` 记到 `debugProbe`，`com.x.debug.latencyPresets.size` 记到 `latencyPresets`）。
-  - 星号导入与同包作用域里对调试专属类型、函数、属性的裸名引用（含 `::sym` 与字符串模板里的代码）。参数名、命名实参、`for` 循环变量、lambda 参数与同文件里的同名声明都不算引用。
+  - 星号导入与同包作用域里对调试专属类型、函数、属性的裸名引用（含 `::sym`、`$sym` 与多美元插值）。参数名、命名实参、`for` 循环变量、lambda 参数仅在各自作用域内遮蔽（含文件顶层与对应类体成员），不跨顶层函数或独立代码块遮蔽别的裸名引用。
   - 扩展成员只经显式导入拦：`obj.debugOnlyExtension()` 不解析接收者类型，不按 `.member` 猜。
 
   debug 声明的包的生产子包（debug 有 `com.x.feature`、main 有 `com.x.feature.prod`）不算调试专属，debug 独占包的子包算。
@@ -77,10 +77,10 @@ architecture-guard: FAIL (基线外 1 处，过期键 0 条)
 
 - 反射（含 `Class.forName("…")` 这类字符串）、依赖注入与 `ServiceLoader` 之类的运行时装配；经别的对象转发的依赖（页面经协调器拿到的东西，守卫看不到协调器背后是谁）。
 - 同包与星号导入作用域里，接收者类型没有写出来的扩展成员调用（`obj.canDisconnect()`）：守卫不解析类型，只有显式 `import` 才命中。
-- 局部同名遮蔽：同一个文件里只要有同名声明（局部变量、参数、循环变量、lambda 参数、成员、嵌套类型），这个名字的裸名引用一律不算，以免误报；要拦这种调用就写成显式导入或全限定名。
+- 作用域局部遮蔽与按限定名归并重载：同一词法作用域内的同名声明（顶层声明、对应类体成员、函数/lambda 参数、循环/局部变量）会遮蔽该作用域的裸名引用，但不跨顶层函数或独立块遮蔽；另外 R7 按完整限定名归并来源，若生产源集与 `debug` 在同包声明了同名但参数签名不同的重载，守卫不做静态类型推断，视作共有符号放行（显式 `import` 仍按符号拦截）。
 - 回调时序、线程与生命周期：守卫只看引用方向，不看调用顺序。
 - 已知的词法误报：定义一个局部对象 `com` 并逐层提供属性时，`fun read() = com.saschl.cameragps.ui.Receipt` 是属性访问，守卫仍会报 R1；处置方式是避免构造与受管包名同形的局部属性链（改名或拆开即可消除命中），确实无法避免时需专门调整守卫规则并提交复审——**不能通过手加基线行或行尾注释绕过**（相对 HEAD 新增的键会被严格模式拒绝，且基线行只允许整行 `#` 注释，次数后加 `#` 会解析失败）。
-- `docs/audit-2026-12-plan.md` 第 3 节规则表里这些边现在不查：页面里执行删除事务、解析协议字段（R6 只查 `android.bluetooth`、`android.companion`）；`sharednew/bluetooth` 调用页面（`sharednew/bluetooth` → `sharednew/ui`）；`sharednew/database`、`sharednew/camera` 引用界面与两个传输实现（→ 应用由 R4 覆盖）；`remote/wifi` 的 Android API 与「跨传输装配仅限工厂」（R5 豁免整个 `androidMain`）；`heif` 对 app、sharednew 的方向。R7 的限制只有上面三条：反射字符串、接收者类型未写明的扩展成员调用、同文件同名遮蔽；受管源集里有符号链接或子模块时守卫拒绝运行（见上），不跳过它们。
+- `docs/audit-2026-12-plan.md` 第 3 节规则表里这些边现在不查：页面里执行删除事务、解析协议字段（R6 只查 `android.bluetooth`、`android.companion`）；`sharednew/bluetooth` 调用页面（`sharednew/bluetooth` → `sharednew/ui`）；`sharednew/database`、`sharednew/camera` 引用界面与两个传输实现（→ 应用由 R4 覆盖）；`remote/wifi` 的 Android API 与「跨传输装配仅限工厂」（R5 豁免整个 `androidMain`）；`heif` 对 app、sharednew 的方向。R7 的已知限制如上：反射字符串、接收者类型未写明的扩展成员调用、同作用域遮蔽与同名跨源集重载归并；受管源集里有符号链接或子模块时守卫拒绝运行（见上），不跳过它们。
 
 ## 3. 资源归谁管
 

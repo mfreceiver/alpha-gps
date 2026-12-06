@@ -24,6 +24,7 @@
 #   场景 15 受管源集里的符号链接与子模块一律拒绝（工作区与 --git-ref 两个入口）
 #   场景 16 HEAD 基线按完整前缀树校验条目模式，基线路径逐级查符号链接
 #   场景 17 变异验证：把守卫改坏一处，对应用例的结论必须翻转
+#   场景 18 F-A07 复审回归：作用域遮蔽/插值/未绑定引用、带注解扩展声明、where/infix 类头、write_baseline CR、源集前缀子模块、基线别名与测试源集
 set -uo pipefail
 
 HERE=$(cd "$(dirname "$(readlink -f -- "${BASH_SOURCE[0]}")")" && pwd)
@@ -1078,10 +1079,15 @@ guard "$R"
 check "同包另有同名局部变量 → 裸名指向它，不命中" rc_out 0 "$PASS"
 kt "$R" "$SEAM" "$DBGP" "fun read(): Int {" \
   "    for (debugFlag in listOf(1)) { if (debugFlag > 0) { debugProbe() } }" \
-  "    return listOf(1).map { latencyPresets -> latencyPresets }.firstOrNull() ?: debugFlag" "}"
+  "    return listOf(1).map { latencyPresets -> latencyPresets }.firstOrNull() ?: 0" "}"
 guard "$R"
 check "循环变量、lambda 参数遮蔽同名裸名；没被遮蔽的 debugProbe 仍命中" rc_out 1 "R7 $SEAM:3 → $DBGP.debugProbe"
 check "被遮蔽的两个名字都不算" rc_out 1 "FAIL (基线外 1 处，过期键 0 条)"
+kt "$R" "$SEAM" "$DBGP" "fun read(): Int {" \
+  "    for (debugFlag in listOf(1)) { if (debugFlag > 0) { Unit } }" \
+  "    return debugFlag" "}"
+guard "$R"
+check "for 循环变量退出循环体后不再遮蔽外层裸名" rc_out 1 "R7 $SEAM:4 → $DBGP.debugFlag"
 kt "$R" "$SEAM" "$DBGP" "fun read(debugFlag: Int) = debugFlag"
 guard "$R"
 check "参数名与它的使用不算引用" rc_out 0 "$PASS"
@@ -1168,7 +1174,7 @@ check "第 2、3、4、5 行各一处" [ "$?" -eq 0 ]
 kt "$R" "$SEAM" "$DBGP" "val destructured = map { (debugFlag, other) -> debugFlag }" "val nested = run { x -> run { debugFlag -> debugFlag } }" \
   "val inParens = foo({ debugFlag -> debugFlag })" "val lambda = listOf(1).map { debugFlag -> debugFlag }"
 guard "$R"
-check "lambda 参数表里的名字（含解构、嵌套、写在括号里的 lambda）在整个文件里遮蔽裸名 → 不命中" rc_out 0 "$PASS"
+check "lambda 参数表里的名字（含解构、嵌套、写在括号里的 lambda）仅在其作用域内遮蔽裸名 → 不命中" rc_out 0 "$PASS"
 guard "$REPO" --strict
 check "真实仓库全量：R7 = 0 处 / 0 文件" rc_err 0 "R7 0 处 / 0 文件"
 echo "场景 12：类头按结构解析（构造器默认值、委托表达式、无体类、companion；第 4 轮结构化收敛）"
@@ -1585,7 +1591,7 @@ printf '%s | 1\n%s | 1\n' "$SVC_KEY" "$NEW_KEY" >"$R/docs/other-baseline.txt"
 BASELINE="$R/docs/other-baseline.txt"
 check "变异 18 改动了守卫（未提交的替代基线也参与 --strict）" \
   mutate "$TMP/mut18" \
-  's/    if os.path.islink(baseline) or relative != DEFAULT_BASELINE:/    if False:/' \
+  's/    if relative != DEFAULT_BASELINE:/    if False:/' \
   's/if exists and state != REGISTERED and (args.strict or args.update_baseline):/if False:/'
 BIN="$TMP/mut18/architecture_guard.sh" guard "$R" --strict
 BIN= BASELINE=
@@ -1645,7 +1651,7 @@ git -C "$R" add docs/other-baseline.txt
 commit "$R" commit-alt
 BASELINE="$R/docs/other-baseline.txt"
 check "变异 22 改动了守卫（不再把基线固定到默认路径）" \
-  mutate "$TMP/mut22" 's/    if os.path.islink(baseline) or relative != DEFAULT_BASELINE:/    if False:/'
+  mutate "$TMP/mut22" 's/    if relative != DEFAULT_BASELINE:/    if False:/'
 BIN="$TMP/mut22/architecture_guard.sh" guard "$R" --strict
 BIN= BASELINE=
 check "变异 22 被发现：已提交的替代路径通过或降为业务红灯而不是配置拒绝" rc_is 1
@@ -1771,7 +1777,8 @@ check "变异 36 仍被挡住：写基线之前的往返断言拒绝，不留坏
 check "变异 36 仍被挡住：基线文件不存在" [ ! -e "$R/$BASE" ]
 check "变异 37 改动了守卫（入口检查与写前往返断言一起去掉）" \
   mutate "$TMP/mut37" 's/check_source_path(located\[0\], located\[1\], path)/pass/' \
-  's/if read_baseline(text, "待写入的基线") != dict(expected):/if False:/'
+  's/if "\\r" in text or text.startswith("\\ufeff"):/if False:/' \
+  's/if read_baseline(decode_utf8_source(raw, "待写入的基线"), "待写入的基线") != dict(expected):/if False:/'
 BIN="$TMP/mut37/architecture_guard.sh" guard "$R" --init-baseline
 BIN=
 check "变异 37 被发现：路径含 | 的源码写出了坏基线" rc_is 0
@@ -1854,7 +1861,9 @@ register "$R"
 ln -s . "$R/docs/inner"
 printf '# another file\n' >"$R/architecture-guard-baseline.txt"  # 那条拼写实际读到的是仓库根下的另一份文件
 check "变异 47 改动了守卫（不再比较基线路径的拼写与实际位置）" \
-  mutate "$TMP/mut47" 's/if spelled != resolved:/if False:/'
+  mutate "$TMP/mut47" \
+  's/if has_symlink_component(baseline) is not None or os.path.islink(baseline):/if os.path.islink(baseline):/' \
+  's/if spelled != resolved:/if False:/'
 BASELINE="$R/docs/inner/../${BASE#docs/}" BIN="$TMP/mut47/architecture_guard.sh" guard "$R" --strict
 BIN=
 BASELINE=
@@ -1899,5 +1908,204 @@ check "变异 51 改动了守卫（区间运算符被当成成员访问）" \
 BIN="$TMP/mut51/architecture_guard.sh" guard "$R"
 BIN=
 check "变异 51 被发现：1..debugFlag 的 debugFlag 被当成了成员" rc_out 0 "$PASS"
+echo "场景 18：F-A07 复审回归与对应变异"
+R=$(new_repo b3b4-r7-bare)
+kt "$R" "$DBG" "$DBGP" "val debugFlag = 1" "fun debugProbe() = 1" "object RuntimeOverrides"
+kt "$R" "$SEAM" "$DBGP" \
+  'fun unrelated(debugProbe: Int) = debugProbe' \
+  'fun bad() = debugProbe()' \
+  'fun pick(flag: Boolean) = if (flag) ::debugProbe else ::debugProbe' \
+  'val typedLambda: Any = { value: RuntimeOverrides -> value }' \
+  'fun scoped(pair: Pair<Int, Int>): Int {' \
+  '    val (debugFlag, other) = pair' \
+  '    return debugFlag + other' \
+  '}' \
+  'fun innerScope(): Int {' \
+  '    run { val debugFlag = 1; debugFlag }' \
+  '    return debugFlag' \
+  '}' \
+  'val shortTpl = "$debugFlag"' \
+  'val multiTpl = $$"$$debugFlag"' \
+  'val safeTpl = "\$debugFlag"' \
+  'val safeMulti = $$"$debugFlag"' \
+  'val plainStr = "debugFlag"'
+guard "$R"
+check "R7 裸名：跨函数/作用域不误遮蔽、if/else ::debugProbe、lambda 类型标注、解构局部不误报、短/多美元插值命中、转义/纯字符串不误报" \
+  rc_out 1 "FAIL (基线外 7 处，过期键 0 条)"
+out_has "R7 $SEAM:3 → $DBGP.debugProbe"
+out_has "R7 $SEAM:4 → $DBGP.debugProbe"
+out_has "R7 $SEAM:5 → $DBGP.RuntimeOverrides"
+out_has "R7 $SEAM:12 → $DBGP.debugFlag"
+out_has "R7 $SEAM:14 → $DBGP.debugFlag"
+out_has "R7 $SEAM:15 → $DBGP.debugFlag"
+check "精确命中 bad/pick/lambda/innerScope 尾行与两条模板插值" [ "$?" -eq 0 ]
+check "变异 52 改动了守卫（else 不在 UNBOUND_CALLABLE_PRECEDING 里）" \
+  mutate "$TMP/mut52" 's/"return", "throw", "else", "in", "is", "as", "when", "if",/"return", "throw", "in", "is", "as", "when", "if",/'
+BIN="$TMP/mut52/architecture_guard.sh" guard "$R"
+BIN=
+check "变异 52 被发现：else ::debugProbe 的第二处漏放" rc_out 1 "FAIL (基线外 6 处，过期键 0 条)"
+check "变异 53 改动了守卫（简单模板 \$ident 不再展开）" \
+  mutate "$TMP/mut53" 's/elif edge\[0\]\.startswith("\$"):/elif False:/'
+BIN="$TMP/mut53/architecture_guard.sh" guard "$R"
+BIN=
+check "变异 53 被发现：\"\$debugFlag\" 与 \$\$\"\$\$debugFlag\" 模板插值漏放" rc_out 1 "FAIL (基线外 5 处，过期键 0 条)"
+
+R=$(new_repo b3b4-r7-decl)
+kt "$R" "$DBG" "$DBGP" \
+  'annotation class Ann' \
+  'annotation class Mark' \
+  'fun @Ann String.debugThing() = 1' \
+  'val @Ann String.debugVal get() = 1' \
+  'val ((Int) -> Int).debugFn get() = 1' \
+  'fun debugMixed() = 1' \
+  'fun String.debugMixed() = 1' \
+  'private @Mark class PrivateDebug' \
+  '@get:Mark private val hiddenDebug = 1'
+kt "$R" "$SEAM" "com.saschl.cameragps.other" \
+  "import $DBGP.debugThing" \
+  "import $DBGP.debugVal as dv" \
+  "import $DBGP.debugFn" \
+  "import $DBGP.PrivateDebug" \
+  "import $DBGP.hiddenDebug"
+kt "$R" "$APP_MAIN/service/MixedCall.kt" "$DBGP" 'fun callMixed() = debugMixed()'
+guard "$R"
+check "带注解/函数接收者扩展仅在显式导入拦截，普通+扩展同名在裸名命中，private @Mark/@get:Mark 不收集" \
+  rc_out 1 "FAIL (基线外 4 处，过期键 0 条)"
+out_has "R7 $SEAM:2 → $DBGP.debugThing"
+out_has "R7 $SEAM:3 → $DBGP.debugVal"
+out_has "R7 $SEAM:4 → $DBGP.debugFn"
+out_has "R7 $APP_MAIN/service/MixedCall.kt:2 → $DBGP.debugMixed"
+check "四处命中全部来自三条显式扩展导入与一条同名裸名调用" [ "$?" -eq 0 ]
+check "变异 54 改动了守卫（同名声明里只要有一个是扩展就把全部当扩展）" \
+  mutate "$TMP/mut54" 's/if all(extension for _, extension in owners):/if any(extension for _, extension in owners):/'
+BIN="$TMP/mut54/architecture_guard.sh" guard "$R"
+BIN=
+check "变异 54 被发现：普通+扩展同名时的裸名调用漏放" rc_out 1 "FAIL (基线外 3 处，过期键 0 条)"
+
+R=$(new_repo b3b4-r7-overload)
+kt "$R" "$APP_MAIN/service/OverloadMain.kt" "$DBGP" 'fun debugOverload(x: Int) = x' 'fun useOverload() = debugOverload(1)'
+kt "$R" "$DBG" "$DBGP" 'fun debugOverload(x: String) = x'
+guard "$R"
+check "共有包同名重载按 FQN 合并（main 另有声明时允许，见 ARCHITECTURE.md）" rc_out 0 "$PASS"
+
+R=$(new_repo b3b4-header-where)
+kt "$R" "$NAMES" "$UI" \
+  '@Target(AnnotationTarget.TYPE) annotation class Ann' \
+  'class Names<T> where T : @Ann Any { class A; class B }'
+kt "$R" "$SVC" com.saschl.cameragps.service "val x: $UI.Names.A? = null"
+guard "$R" --init-baseline
+check "where 带类型注解不吞掉嵌套类型" rc_out 0 "基线已首次建立"
+grep -qF "R1 | app/src/main | java/com/saschl/cameragps/service/Svc.kt | $UI.Names.A | 1" "$R/$BASE"
+check "where 基线登记完整外层.内层键 Names.A" [ "$?" -eq 0 ]
+commit "$R" where-a
+kt "$R" "$SVC" com.saschl.cameragps.service "val x: $UI.Names.B? = null"
+guard "$R" --strict
+check "where 换用 Names.B → 严格模式拒绝" rc_out 1 "FAIL (基线外 1 处，过期键 1 条)"
+R=$(new_repo mut55-header-where)
+kt "$R" "$NAMES" "$UI" \
+  '@Target(AnnotationTarget.TYPE) annotation class Ann' \
+  'class Names<T> where T : @Ann Any { class A; class B }'
+kt "$R" "$SVC" com.saschl.cameragps.service "val x: $UI.Names.A? = null"
+check "变异 55 改动了守卫（skip_type 不再跳过注解）" \
+  mutate "$TMP/mut55" 's/^        while index < total and (tokens\[index\]\[0\] == "@" or ($/        while index < total and (False or (/'
+BIN="$TMP/mut55/architecture_guard.sh" guard "$R" --init-baseline
+BIN=
+check "变异 55 被发现：@Ann 让 where 吞掉类头，Names.A 被截断成 A" bash -c "! grep -qF \"Names.A\" \"$R/$BASE\""
+
+R=$(new_repo b3b4-header-infix)
+kt "$R" "$NAMES" "$UI" \
+  'interface I' 'object Impl : I' 'infix fun I.choose(other: I) = other' \
+  'class Names : I by Impl choose Impl { class A; class B }'
+kt "$R" "$SVC" com.saschl.cameragps.service "val x: $UI.Names.A? = null"
+guard "$R" --init-baseline
+check "by 委托含中缀表达式不吞掉嵌套类型" rc_out 0 "基线已首次建立"
+grep -qF "R1 | app/src/main | java/com/saschl/cameragps/service/Svc.kt | $UI.Names.A | 1" "$R/$BASE"
+check "infix by 基线登记完整 Names.A" [ "$?" -eq 0 ]
+commit "$R" infix-a
+kt "$R" "$SVC" com.saschl.cameragps.service "val x: $UI.Names.B? = null"
+guard "$R" --strict
+check "infix by 换用 Names.B → 严格模式拒绝" rc_out 1 "FAIL (基线外 1 处，过期键 1 条)"
+
+R=$(new_repo b3b4-write-cr)
+python3 - <<'PY' "$HERE" "$R/$BASE" && rc_write=0 || rc_write=1
+import importlib.util, pathlib, sys
+spec = importlib.util.spec_from_file_location("ag", pathlib.Path(sys.argv[1]) / "architecture_guard.py")
+ag = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(ag)
+target = pathlib.Path(sys.argv[2])
+try:
+    ag.write_baseline(target, "# injected\rR1 | app/src/main | java/x/Svc.kt | a.b.C | 1\n", {("R1", "app/src/main", "java/x/Svc.kt", "a.b.C"): 1})
+except ValueError:
+    sys.exit(0)
+sys.exit(1)
+PY
+check "直接调用 write_baseline 传入注释里的 CR 时报错且不写盘" bash -c "[ $rc_write -eq 0 ] && [ ! -e \"$R/$BASE\" ]"
+
+for sub_prefix in app app/src app/src/main; do
+  R=$(new_repo "b3b4-submod-$(printf '%s' "$sub_prefix" | tr / -)")
+  commit "$R" clean
+  git -C "$R" rm -rq --cached "$sub_prefix" >/dev/null 2>&1 || true
+  rm -rf "$R/$sub_prefix"
+  SHA=$(git -C "$TMP/other-repo" rev-parse HEAD)
+  git -C "$R" update-index --add --cacheinfo "160000,$SHA,$sub_prefix"
+  git -C "$R" -c commit.gpgsign=false -c user.email=t@t -c user.name=t commit -q --no-verify -m "submod-$sub_prefix"
+  guard "$R"
+  check "工作区把子模块挂在 $sub_prefix 时拒绝" rc_err 2 "工作区的 $sub_prefix：受管源集里有子模块"
+  guard "$R" --git-ref HEAD --strict
+  check "--git-ref 把子模块挂在 $sub_prefix 时拒绝" rc_err 2 "HEAD 的 $sub_prefix：受管源集里有子模块"
+done
+R=$(new_repo mut56-prefix)
+commit "$R" clean
+git -C "$R" rm -rq --cached app >/dev/null 2>&1 || true
+rm -rf "$R/app"
+SHA=$(git -C "$TMP/other-repo" rev-parse HEAD)
+git -C "$R" update-index --add --cacheinfo "160000,$SHA,app"
+check "变异 56 改动了守卫（工作区不再检查 SOURCE_SET_PREFIXES）" \
+  mutate "$TMP/mut56" 's/^        if path in SOURCE_SET_PREFIXES:$/        if False:/'
+BIN="$TMP/mut56/architecture_guard.sh" guard "$R"
+BIN=
+check "变异 56 被发现：工作区 app 挂载子模块时退化成缺源集而不是点名 gitlink" err_lacks "工作区的 app：受管源集里有子模块"
+
+R=$(r1_sample b3b4-symalias "val clean = 1")
+register "$R"
+mkdir -p "$R/flat"
+ln -s flat "$R/alias"
+ln -s "$R" "$TMP/outside_alias"
+BASELINE="$R/alias/../$BASE" guard "$R" --strict
+check "alias/../$BASE（折叠前经过符号链接）在 --strict 被拒" rc_err 2 "基线路径上有符号链接"
+BASELINE="$R/alias/../$BASE" guard "$R" --update-baseline
+check "alias/../$BASE 在 --update-baseline 被拒" rc_err 2 "基线路径上有符号链接"
+BASELINE="$TMP/outside_alias/$BASE" guard "$R" --strict
+check "仓外别名指向仓库的基线路径在 --strict 被拒" rc_err 2 "基线路径上有符号链接"
+BASELINE="alias/../$BASE" GUARD_CWD="$R" guard "$R" --strict
+GUARD_CWD=
+check "相对路径 alias/../$BASE 在 --strict 被拒" rc_err 2 "基线路径上有符号链接"
+rm -f "$R/$BASE"
+commit "$R" drop-base-temp
+R=$(r1_sample b3b4-symalias-init "val clean = 1")
+mkdir -p "$R/flat"
+ln -s flat "$R/alias"
+BASELINE="$R/alias/../$BASE" guard "$R" --init-baseline
+check "alias/../$BASE 在 --init-baseline 被拒" rc_err 2 "基线路径上有符号链接"
+check "alias/../$BASE 被拒时未写出基线" [ ! -e "$R/$BASE" ]
+R=$(r1_sample b3b4-realdotdot "val clean = 1")
+register "$R"
+BASELINE="$R/docs/../$BASE" guard "$R" --strict
+check "真实目录拼写 docs/../$BASE 仍可通过 --strict" rc_out 0 "$PASS"
+BASELINE="../$BASE" GUARD_CWD="$R/docs" guard "$R" --strict
+GUARD_CWD=
+check "子目录里相对路径 ../$BASE 仍可通过 --strict" rc_out 0 "$PASS"
+
+R=$(new_repo b3b4-unit-test)
+kt "$R" "$DBG" "$DBGP" 'class DebugOnlyHelper'
+kt "$R" "app/src/test/java/com/saschl/cameragps/TestDebug.kt" "$DBGP" \
+  "import $DBGP.DebugOnlyHelper" \
+  'class TestDebug { val h: DebugOnlyHelper? = null }'
+register "$R"
+guard "$R" --strict
+check "app/src/test 单元测试引用调试符号在工作区不误报" rc_out 0 "$PASS"
+guard "$R" --git-ref HEAD --strict
+check "app/src/test 单元测试引用调试符号在 --git-ref 不误报" rc_out 0 "$PASS"
+
 echo "architecture_guard_test: $PASSED passed, $FAILED failed"
 [ "$FAILED" -eq 0 ]
