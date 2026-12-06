@@ -3071,5 +3071,61 @@ BIN="$TMP/mut93/architecture_guard.sh" guard "$RJUMP" --strict
 BIN=
 check "变异 93 被发现：同包无星号夹具退出 0 且 3 条 @DebugMark 全部漏报" rc_is 0
 
+RANN=$(new_repo b3b14-ann-callable)
+register "$RANN"
+kt "$RANN" "$DBG" "$DBGP" 'fun debugProbe(): Int = 1'
+CUSE="app/src/main/java/com/saschl/cameragps/debug/UseAnnCallable.kt"
+kt "$RANN" "$CUSE" "$DBGP" \
+  '@Target(AnnotationTarget.EXPRESSION)' \
+  '@Retention(AnnotationRetention.SOURCE)' \
+  'annotation class ProdMark(val value: Int = 0)' \
+  '@Target(AnnotationTarget.EXPRESSION)' \
+  '@Retention(AnnotationRetention.SOURCE)' \
+  'annotation class ProdArgMark(val v: Int)' \
+  'class Holder { fun debugProbe(): Int = 2 }' \
+  'fun readReturn() {' \
+  '  for (i in 1..2) return' \
+  '  @ProdMark ::debugProbe' \
+  '}' \
+  'fun readBreak() {' \
+  '  for (i in 1..2) break' \
+  '  @ProdArgMark(1)::debugProbe' \
+  '}' \
+  'fun readContinue() {' \
+  '  for (i in 1..2) continue' \
+  '  @com.saschl.cameragps.debug.ProdMark ::debugProbe' \
+  '}' \
+  'fun bound(holder: Holder) {' \
+  '  @ProdMark holder::debugProbe' \
+  '  holder::debugProbe' \
+  '}' \
+  'fun trueLabel() {' \
+  '  for (i in 1..2) break' \
+  '  debugProbe@ for (j in 1..2) {' \
+  '    if (j == 1) break@debugProbe' \
+  '    continue@debugProbe' \
+  '  }' \
+  '  run debugProbe@{ return@debugProbe }' \
+  '}'
+guard "$RANN" --strict
+WORK_RC=$RC
+commit "$RANN" "fixture ann-callable"
+REF_RC=0
+ARCHITECTURE_GUARD_ROOT="$RANN" "$GUARD" --git-ref HEAD --strict >"$TMP/cref_out" 2>"$TMP/cref_err" || REF_RC=$?
+cat > "$TMP/cann_expected" <<EOF
+R7 $CUSE:11 → $DBGP.debugProbe
+R7 $CUSE:15 → $DBGP.debugProbe
+R7 $CUSE:19 → $DBGP.debugProbe
+EOF
+check "B3-B14 同包无星号夹具中带注解 ::debugProbe 准确报 3 条且成员引用与真标签零误报（双入口均退出 1）" \
+  bash -c '[ "$1" -eq 1 ] && [ "$2" -eq 1 ] && diff -u "$3" <(grep "^R7 " "$4") && diff -u "$3" <(grep "^R7 " "$5")' _ "$WORK_RC" "$REF_RC" "$TMP/cann_expected" "$TMP/out" "$TMP/cref_out"
+
+check "变异 94 改动了守卫（未跳过 :: 之前的表达式注解前缀）" \
+  mutate "$TMP/mut94" \
+  's/while pos in prefix_ann_ends:/while False:/'
+BIN="$TMP/mut94/architecture_guard.sh" guard "$RANN" --strict
+BIN=
+check "变异 94 被发现：同包无星号夹具退出 0 且 3 条带注解 ::debugProbe 全部漏报" rc_is 0
+
 echo "architecture_guard_test: $PASSED passed, $FAILED failed"
 [ "$FAILED" -eq 0 ]

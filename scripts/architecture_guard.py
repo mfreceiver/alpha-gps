@@ -1660,6 +1660,7 @@ def bare_references(source, only, extensions):
     typealias_eq_end = {}
     suspend_type_zone_at = {}
     restore_type_zone_at = {}
+    prefix_ann_ends = {}
     found = []
 
     for index in range(start, total):
@@ -2004,6 +2005,13 @@ def bare_references(source, only, extensions):
             if index < type_zone_end:
                 restore_type_zone_at[end_s] = max(restore_type_zone_at.get(end_s, -1), type_zone_end)
                 type_zone_end = -1
+        if tok == "@":
+            if not (
+                _is_tight_at(tokens, index) and index > 0
+                and (tokens[index - 1][0] in ("return", "break", "continue", "this", "super", ">")
+                     or is_identifier(tokens[index - 1][0]))
+            ):
+                prefix_ann_ends[skip_annotation(tokens, index)] = index
         if tok == "@" and index < type_zone_end:
             pos = index + 1
             if pos < total and tokens[pos][0] == "[":
@@ -2071,13 +2079,16 @@ def bare_references(source, only, extensions):
         if before == "@" and _is_tight_at(tokens, index - 1) and earlier in ("return", "break", "continue", "this", "super"):
             continue  # return@name、break@name、this@name
         if before == ":" and earlier == ":":
-            bound = tokens[index - 3][0] if index >= 3 else ""
-            if index >= 5 and tokens[index - 4][0] == "@" and _is_tight_at(tokens, index - 4) and tokens[index - 5][0] in ("return", "break", "continue"):
-                bound = tokens[index - 5][0]
-            elif index >= 3 and (not delim_stack or delim_stack[-1] == "{") and tokens[index - 3][2] != tokens[index - 2][2]:
+            pos = index - 2
+            while pos in prefix_ann_ends:
+                pos = prefix_ann_ends[pos]
+            bound = tokens[pos - 1][0] if pos > 0 else ""
+            if pos >= 3 and tokens[pos - 2][0] == "@" and _is_tight_at(tokens, pos - 2) and tokens[pos - 3][0] in ("return", "break", "continue"):
+                bound = tokens[pos - 3][0]
+            elif pos > 0 and (not delim_stack or delim_stack[-1] == "{") and tokens[pos - 1][2] != tokens[pos][2]:
                 bound = ""  # 语句级换行后的 :: 为独立未绑定引用（如 return@lbl x\n::debugProbe），不绑定前一行表达式
             elif bound == ")":
-                depth, cursor = 1, index - 4
+                depth, cursor = 1, pos - 2
                 while cursor >= 0 and depth > 0:
                     if tokens[cursor][0] == ")":
                         depth += 1
