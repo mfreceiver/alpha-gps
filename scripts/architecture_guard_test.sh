@@ -4062,9 +4062,10 @@ grep -vE ":17 |:18 " "$TMP/b22_expected" > "$TMP/mut123b_expected"
 check "变异 123b 被发现：第 17/18 行 try finally {} 之后的 finally/catch ::debugProbe 漏报" \
   bash -c '[ "$1" -eq 1 ] && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut123b_expected" "$TMP/out"
 
-check "变异 124 改动了守卫（_is_visibility_modifier_at 重新包含 constructor）" \
+check "变异 124 改动了守卫（_is_visibility_modifier_at 无条件重新包含 constructor）" \
   mutate "$TMP/mut124" \
-  '/def _is_visibility_modifier_at/,/^def /s/DECLARATION_KEYWORDS + MEMBER_KEYWORDS$/DECLARATION_KEYWORDS + MEMBER_KEYWORDS + ("constructor",)/'
+  '/_is_visibility_modifier_at/,/^def _is_non_infix_clause/s/return _starts_declaration_at.*/return cur < total and tokens[cur][0] in DECLARATION_KEYWORDS + MEMBER_KEYWORDS + ("constructor",)/' \
+  '/_is_visibility_modifier_at/,/^def _is_non_infix_clause/s/if cur >= total or tokens\[cur\]\[0\] not in DECLARATION_KEYWORDS + MEMBER_KEYWORDS:/if False:/'
 BIN="$TMP/mut124/architecture_guard.sh" guard "$RB22" --strict
 BIN=
 { grep -vE ":20 |:24 " "$TMP/b22_expected"; echo "R7 $B22USE:22 → $DBGP.debugProbe"; echo "R7 $B22USE:26 → $DBGP.debugProbe"; } | sort -t: -k2,2n > "$TMP/mut124_expected"
@@ -4109,7 +4110,7 @@ check "B3-B22 @Mark (suspend (() -> Int)) 委托在双入口准确命中第 7 �
 check "变异 126 改动了守卫（_parens_hold_function_type 不剥内层 suspend 与可空 ?）" \
   mutate "$TMP/mut126" \
   '/_parens_hold_function_type/,/^def skip_annotation/s/if tokens\[lo\]\[0\] == "suspend":/if False:/' \
-  '/_parens_hold_function_type/,/^def skip_annotation/s/while lo < hi and tokens\[hi - 1\]\[0\] == "?":/while False:/'
+  '/_parens_hold_function_type/,/^def skip_annotation/s/if tokens\[hi - 1\]\[0\] == "?":/if False:/'
 BIN="$TMP/mut126/architecture_guard.sh" guard "$RB22S" --strict
 BIN=
 { echo "R7 $B22SUSE:9 → $DBGP.debugProbe"; } > "$TMP/mut126_expected"
@@ -4207,7 +4208,7 @@ check "B3-B22 存在同名调试符号时，真实访问器/init/主次构造器
 
 check "变异 127 改动了守卫（最终裸名过滤去掉 non_infix_clause_indices 与 _is_visibility_modifier_at）" \
   mutate "$TMP/mut127" \
-  's/if index in non_infix_clause_indices or _is_visibility_modifier_at(tokens, index):/if False:/'
+  's/if index in non_infix_clause_indices or _is_visibility_modifier_at(tokens, index, min_index=start):/if False:/'
 BIN="$TMP/mut127/architecture_guard.sh" guard "$RB22C" --strict
 BIN=
 { cat "$TMP/b22c_expected"
@@ -4230,6 +4231,202 @@ BIN=
 { cat "$TMP/b22c_expected"; echo "R7 $B22CUSE:3 → $DBGP.get"; echo "R7 $B22CUSE:5 → $DBGP.set"; echo "R7 $B22CUSE:7 → $DBGP.set"; echo "R7 $B22CUSE:14 → $DBGP.get"; echo "R7 $B22CUSE:16 → $DBGP.set"; echo "R7 $B22CUSE:18 → $DBGP.set"; } | sort -t: -k2,2n -s > "$TMP/mut128_expected"
 check "变异 128 被发现：第 3/5/7/14/16/18 行真实 get 与 set 访问器（含带初始化式 setter）全部误报" \
   bash -c '[ "$1" -eq 1 ] && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut128_expected" "$TMP/out"
+
+RB23=$(new_repo b3b23-edges)
+register "$RB23"
+kt "$RB23" "$DBG" "$DBGP" \
+  'val debugProbe = 123' \
+  'val private = 1' \
+  'fun constructor(): Int = 1' \
+  'fun init(body: () -> Int): Int = body()' \
+  'fun get(x: () -> Unit) = x()' \
+  'fun set(x: Int, body: () -> Unit) = body()'
+B23USE="app/src/main/java/com/saschl/cameragps/debug/UseB323.kt"
+kt "$RB23" "$B23USE" "$DBGP" \
+  '@Target(AnnotationTarget.FUNCTION) annotation class Mark' \
+  '@Target(AnnotationTarget.PROPERTY_GETTER) annotation class G' \
+  '@Target(AnnotationTarget.PROPERTY_SETTER) annotation class S' \
+  'open class Base(x: Int)' \
+  'class CSecondary : Base {' \
+  '  constructor(debugProbe: Int) : super(debugProbe) { require(debugProbe > 0) }' \
+  '  constructor(debugProbe: Int, y: Int = debugProbe) : this(debugProbe)' \
+  '}' \
+  'class CInits {' \
+  '  val first = constructor()' \
+  '  val second = init { 1 }' \
+  '}' \
+  'val v = private' \
+  'fun fNext(): Int = 1' \
+  'val vAnn = private' \
+  '@Mark' \
+  'fun fNextAnn(): Int = 1' \
+  'val vLine = 1' \
+  'private' \
+  'fun fRealMod(): Int = 1' \
+  'fun fLocalCalls(): Int {' \
+  '  val n = 1' \
+  '  get() {}' \
+  '  var v = 1' \
+  '  set(2) {}' \
+  '  return n + v' \
+  '}' \
+  'class CAccessors {' \
+  '  val n: Int' \
+  '    get(): Int = 1' \
+  '  var bSet: Int = 1' \
+  '    set' \
+  '  var aSet: Int = 1' \
+  '    @S set' \
+  '  var aGet: Int = 1' \
+  '    @G get' \
+  '  var privSet: Int = 1' \
+  '    private set(debugProbe) { field = debugProbe }' \
+  '}'
+guard "$RB23" --strict
+WORK_RC=$RC
+commit "$RB23" "fixture b3b23-edges"
+REF_RC=0
+ARCHITECTURE_GUARD_ROOT="$RB23" "$GUARD" --git-ref HEAD --strict >"$TMP/b23ref_out" 2>"$TMP/b23ref_err" || REF_RC=$?
+cat > "$TMP/b23_expected" <<EOF
+R7 $B23USE:11 → $DBGP.constructor
+R7 $B23USE:12 → $DBGP.init
+R7 $B23USE:14 → $DBGP.private
+R7 $B23USE:16 → $DBGP.private
+R7 $B23USE:24 → $DBGP.get
+R7 $B23USE:26 → $DBGP.set
+EOF
+check "B3-B23 综合夹具准确报 6 条（类初始化式调用、跨行前表达式 private、局部 get/set 调用），次构造器与访问器作用域/默认值/显式返回与默认访问器零误报（双入口均退出 1）" \
+  bash -c '[ "$1" -eq 1 ] && [ "$2" -eq 1 ] && diff -u "$3" <(grep "^R7 " "$4") && diff -u "$3" <(grep "^R7 " "$5")' _ "$WORK_RC" "$REF_RC" "$TMP/b23_expected" "$TMP/out" "$TMP/b23ref_out"
+
+check "变异 130 改动了守卫（撤销次构造器参数登记：默认值、super 委托与构造体作用域）" \
+  mutate "$TMP/mut130" \
+  '/^        elif tok == "constructor" and index not in primary_ctor_tokens/,/^        elif tok in VISIBILITY_MODIFIERS/s/c_names = register_param_defaults(index + 1, close_p)/c_names = set()/'
+BIN="$TMP/mut130/architecture_guard.sh" guard "$RB23" --strict
+BIN=
+{ cat "$TMP/b23_expected"; echo "R7 $B23USE:7 → $DBGP.debugProbe"; echo "R7 $B23USE:7 → $DBGP.debugProbe"; echo "R7 $B23USE:8 → $DBGP.debugProbe"; echo "R7 $B23USE:8 → $DBGP.debugProbe"; } | sort -t: -k2,2n -s > "$TMP/mut130_expected"
+check "变异 130 被发现：第 7/8 行次构造器 super/this 委托、构造体与默认值参数 debugProbe 全部误报" \
+  bash -c '[ "$1" -eq 1 ] && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut130_expected" "$TMP/out"
+
+check "变异 131 改动了守卫（类内 init 与 constructor 不再校验成员起点边界 _starts_declaration_at）" \
+  mutate "$TMP/mut131" \
+  's/and _starts_declaration_at(tokens, index, min_index=start)//g'
+BIN="$TMP/mut131/architecture_guard.sh" guard "$RB23" --strict
+BIN=
+grep -vE ":11 |:12 " "$TMP/b23_expected" > "$TMP/mut131_expected"
+check "变异 131 被发现：第 11/12 行类内初始化式 constructor() 与 init { 1 } 全部漏报" \
+  bash -c '[ "$1" -eq 1 ] && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut131_expected" "$TMP/out"
+
+check "变异 132 改动了守卫（_is_visibility_modifier_at 不再核对 _starts_declaration_at）" \
+  mutate "$TMP/mut132" \
+  '/_is_visibility_modifier_at/,/^def _is_non_infix_clause/s/return _starts_declaration_at(tokens, index, allow_param=(tokens\[cur\]\[0\] in MEMBER_KEYWORDS), min_index=min_index)/return True/'
+BIN="$TMP/mut132/architecture_guard.sh" guard "$RB23" --strict
+BIN=
+grep -vE ":14 |:16 " "$TMP/b23_expected" > "$TMP/mut132_expected"
+check "变异 132 被发现：第 14/16 行 val v = private 后接 fun / @Mark fun 漏报" \
+  bash -c '[ "$1" -eq 1 ] && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut132_expected" "$TMP/out"
+
+check "变异 133 改动了守卫（访问器登记退化为不限属性作用域）" \
+  mutate "$TMP/mut133" \
+  's/if is_property_scope:/if True:/'
+BIN="$TMP/mut133/architecture_guard.sh" guard "$RB23" --strict
+BIN=
+grep -vE ":24 |:26 " "$TMP/b23_expected" > "$TMP/mut133_expected"
+check "变异 133 被发现：局部 val/var 后的 get() {} 与 set(2) {} 调用全部漏报" \
+  bash -c '[ "$1" -eq 1 ] && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut133_expected" "$TMP/out"
+
+check "变异 135 改动了守卫（撤销 getter 显式返回、无修饰符默认 get/set 与 setter 参数作用域）" \
+  mutate "$TMP/mut135" \
+  's/if body_pos < total and tokens\[body_pos\]\[0\] == ":":/if False:/' \
+  's/s_names = {p_n for _, p_n in s_entries}/s_names = set()/' \
+  '/cur_acc < total and tokens\[cur_acc\]\[0\] == "set":/,/if brace_depth > 0 and scope_stack/s/non_infix_clause_indices.add(cur_acc)/non_infix_clause_indices.update([cur_acc] if mod_idxs else [])/' \
+  '/cur_acc < total and tokens\[cur_acc\]\[0\] == "get":/,/if cur_acc < total and tokens\[cur_acc\]\[0\] == "set":/s/non_infix_clause_indices.add(cur_acc)/non_infix_clause_indices.update([cur_acc] if mod_idxs else [])/'
+BIN="$TMP/mut135/architecture_guard.sh" guard "$RB23" --strict
+BIN=
+{ cat "$TMP/b23_expected"; echo "R7 $B23USE:31 → $DBGP.get"; echo "R7 $B23USE:33 → $DBGP.set"; echo "R7 $B23USE:35 → $DBGP.set"; echo "R7 $B23USE:37 → $DBGP.get"; echo "R7 $B23USE:39 → $DBGP.debugProbe"; } | sort -t: -k2,2n -s > "$TMP/mut135_expected"
+check "变异 135 被发现：第 31/33/35/37/39 行显式返回/默认 set/注解 set/注解 get/setter 参数 全部误报" \
+  bash -c '[ "$1" -eq 1 ] && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut135_expected" "$TMP/out"
+
+RB23I=$(new_repo b3b23-infix-ctor)
+register "$RB23I"
+kt "$RB23I" "$DBG" "$DBGP" \
+  'fun debugProbe(): Int = 1'
+B23IUSE="app/src/main/java/com/saschl/cameragps/debug/UseB323Infix.kt"
+kt "$RB23I" "$B23IUSE" "$DBGP" \
+  'class CInfixCtorInProp {' \
+  '  infix fun Int.constructor(f: () -> Int): Int = f()' \
+  '  val n = 1 constructor ::debugProbe' \
+  '}'
+guard "$RB23I" --strict
+WORK_RC=$RC
+commit "$RB23I" "fixture b3b23-infix-ctor"
+REF_RC=0
+ARCHITECTURE_GUARD_ROOT="$RB23I" "$GUARD" --git-ref HEAD --strict >"$TMP/b23iref_out" 2>"$TMP/b23iref_err" || REF_RC=$?
+cat > "$TMP/b23i_expected" <<EOF
+R7 $B23IUSE:4 → $DBGP.debugProbe
+EOF
+check "B3-B23 类属性初始化式里 1 constructor ::debugProbe 右操作数准确命中第 4 行（双入口均退出 1）" \
+  bash -c '[ "$1" -eq 1 ] && [ "$2" -eq 1 ] && diff -u "$3" <(grep "^R7 " "$4") && diff -u "$3" <(grep "^R7 " "$5")' _ "$WORK_RC" "$REF_RC" "$TMP/b23i_expected" "$TMP/out" "$TMP/b23iref_out"
+
+BIN="$TMP/mut131/architecture_guard.sh" guard "$RB23I" --strict
+BIN=
+check "变异 131 同时导致类内 1 constructor ::debugProbe 右操作数漏报" rc_out 0 "$PASS"
+
+RB23Z=$(new_repo b3b23-zone-nullable)
+register "$RB23Z"
+kt "$RB23Z" "$DBG" "$DBGP" \
+  'class DebugType' \
+  'const val debugFlag = 2'
+B23ZUSE="app/src/main/java/com/saschl/cameragps/debug/UseB323Zone.kt"
+kt "$RB23Z" "$B23ZUSE" "$DBGP" \
+  '@Target(AnnotationTarget.TYPE) annotation class Mark' \
+  '@Target(AnnotationTarget.TYPE) annotation class Num(val v: Int)' \
+  'fun f(DebugType: Int) {' \
+  '  require(DebugType > 0)' \
+  '  val v: @Mark ((DebugType)?) = TODO()' \
+  '  val w: @Num((debugFlag)) ((DebugType) -> Unit) = {}' \
+  '}'
+guard "$RB23Z" --strict
+WORK_RC=$RC
+commit "$RB23Z" "fixture b3b23-zone-nullable"
+REF_RC=0
+ARCHITECTURE_GUARD_ROOT="$RB23Z" "$GUARD" --git-ref HEAD --strict >"$TMP/b23zref_out" 2>"$TMP/b23zref_err" || REF_RC=$?
+cat > "$TMP/b23z_expected" <<EOF
+R7 $B23ZUSE:6 → $DBGP.DebugType
+R7 $B23ZUSE:7 → $DBGP.DebugType
+R7 $B23ZUSE:7 → $DBGP.debugFlag
+EOF
+check "B3-B23 @Mark ((DebugType)?) 保留类型证据命中第 6 行且 @Num((debugFlag)) 保持真实实参双命中（双入口均退出 1）" \
+  bash -c '[ "$1" -eq 1 ] && [ "$2" -eq 1 ] && diff -u "$3" <(grep "^R7 " "$4") && diff -u "$3" <(grep "^R7 " "$5")' _ "$WORK_RC" "$REF_RC" "$TMP/b23z_expected" "$TMP/out" "$TMP/b23zref_out"
+
+check "变异 134 改动了守卫（_parens_hold_function_type 去掉内层 ? 类型识别，退回仅按 -> 判断）" \
+  mutate "$TMP/mut134" \
+  '/_parens_hold_function_type/,/^def skip_annotation/s/if tokens\[hi - 1\]\[0\] == "?":/if False:/'
+BIN="$TMP/mut134/architecture_guard.sh" guard "$RB23Z" --strict
+BIN=
+grep -vE ":6 " "$TMP/b23z_expected" > "$TMP/mut134_expected"
+check "变异 134 被发现：第 6 行 @Mark ((DebugType)?) 漏报" \
+  bash -c '[ "$1" -eq 1 ] && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut134_expected" "$TMP/out"
+
+RB23E=$(new_repo b3b23-catch-eof)
+register "$RB23E"
+kt "$RB23E" "$DBG" "$DBGP" 'val unusedDebugSym = 1'
+B23EUSE="app/src/main/java/com/saschl/cameragps/debug/MainCatchEof.kt"
+kt "$RB23E" "$B23EUSE" "$DBGP" \
+  'val incomplete = try { 1 } catch (e: Exception) { 2 } catch (3)'
+guard "$RB23E" --strict
+WORK_RC=$RC
+commit "$RB23E" "fixture b3b23-catch-eof"
+REF_RC=0
+ARCHITECTURE_GUARD_ROOT="$RB23E" "$GUARD" --git-ref HEAD --strict >"$TMP/b23eref_out" 2>"$TMP/b23eref_err" || REF_RC=$?
+check "B3-B23 文件末尾未闭合 catch (3) 独立健壮性用例在双入口均正常通过（退出 0）" \
+  bash -c '[ "$1" -eq 0 ] && [ "$2" -eq 0 ]' _ "$WORK_RC" "$REF_RC"
+
+check "变异 129 改动了守卫（仅撤销 catch 循环里的 after_p >= total 越界检查，保留其余全部条件）" \
+  mutate "$TMP/mut129" \
+  '/^def skip_try_body/,/^def /s/if after_p >= total or tokens\[after_p\]\[0\] != "{":/if tokens[after_p][0] != "{":/'
+BIN="$TMP/mut129/architecture_guard.sh" guard "$RB23E" --strict
+BIN=
+check "变异 129 被发现：catch 循环末尾 catch (3) 单独触发 IndexError 退出 2" rc_err 2 "IndexError: list index out of range"
 
 echo "architecture_guard_test: $PASSED passed, $FAILED failed"
 [ "$FAILED" -eq 0 ]

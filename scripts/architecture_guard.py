@@ -383,10 +383,8 @@ def _parens_hold_function_type(tokens, open_p, end_p):
         return True
     lo, hi = open_p + 1, end_p - 1
     while lo < hi:
-        while lo < hi and tokens[hi - 1][0] == "?":
-            hi -= 1
-        if lo >= hi:
-            break
+        if tokens[hi - 1][0] == "?":
+            return True
         if tokens[lo][0] == "(" and skip_balanced(tokens, lo, "(", ")") == hi:
             lo += 1
             hi -= 1
@@ -544,8 +542,28 @@ EXPRESSION_OPERATORS = (":", "+", "-", "*", "/", "%", "&", "|", "=", "<", ">", "
 EXPRESSION_CONTINUES = EXPRESSION_OPERATORS + (".", "?", "!", "(", "[", "{", ",", "where")
 
 
-def _is_visibility_modifier_at(tokens, index):
-    """tokens[index] 是可见性关键字：仅当在表达式外修饰声明/修饰符序列时视为修饰符；类头与类内 constructor 另由结构登记。"""
+_CONTINUATION_BEFORE_DECL = frozenset((
+    "=", "by", ":", ".", "::", "->", ",", "(", "[", "+", "-", "*", "/", "%", "&", "|", "<", ">",
+    "as", "is", "in", "return", "throw", "else", "!", "?", "?:", "..", "..<",
+    "==", "!=", "===", "!==", "<=", ">=", "&&", "||",
+))
+
+
+def _starts_declaration_at(tokens, index, allow_param=False, min_index=0):
+    """tokens[index]（连同前面的修饰符与注解）是否处在声明或类成员起点，而非接在 `=` 或上一条表达式后面。"""
+    _, hdr_start = _preceding_modifier_scan(tokens, index)
+    if hdr_start <= min_index:
+        return True
+    prev_tok = tokens[hdr_start - 1][0]
+    if prev_tok in ("{", "}", ";"):
+        return True
+    if allow_param and prev_tok in ("(", ","):
+        return True
+    return tokens[hdr_start][2] != tokens[hdr_start - 1][2] and prev_tok not in _CONTINUATION_BEFORE_DECL
+
+
+def _is_visibility_modifier_at(tokens, index, min_index=0):
+    """tokens[index] 是可见性关键字：仅当在声明边界修饰声明/修饰符序列时视为修饰符；类头与类内 constructor 另由结构登记。"""
     total = len(tokens)
     if index < 0 or index >= total or tokens[index][0] not in VISIBILITY_MODIFIERS:
         return False
@@ -555,7 +573,9 @@ def _is_visibility_modifier_at(tokens, index):
         or (tokens[cur][0] in DECLARATION_MODIFIERS and tokens[cur][0] not in VISIBILITY_MODIFIERS and tokens[cur][0] != "fun")
     ):
         cur = skip_annotation(tokens, cur) if tokens[cur][0] == "@" else cur + 1
-    return cur < total and tokens[cur][0] in DECLARATION_KEYWORDS + MEMBER_KEYWORDS
+    if cur >= total or tokens[cur][0] not in DECLARATION_KEYWORDS + MEMBER_KEYWORDS:
+        return False
+    return _starts_declaration_at(tokens, index, allow_param=(tokens[cur][0] in MEMBER_KEYWORDS), min_index=min_index)
 
 
 def _is_non_infix_clause(tokens, index):
@@ -1806,6 +1826,7 @@ def bare_references(source, only, extensions):
     pending_brace_names = {}
     pending_brace_kind = {}
     class_braces = set()
+    object_braces = set()
     ctor_params_by_brace = {}
     lambda_params_at_arrow = {}
     expr_param_start = {}
@@ -1996,8 +2017,10 @@ def bare_references(source, only, extensions):
                             expr_param_start.setdefault(cur, []).append(({local_t}, {local_t}, header_end))
                         deferred_local_at.setdefault(min(header_end, total - 1), set()).add(local_t)
                         deferred_local_types_at.setdefault(min(header_end, total - 1), set()).add(local_t)
-            elif tok == "object" and index + 1 < total and tokens[index + 1][0] == ":":
-                scan_supertype_header(index + 1, ())
+            elif tok == "object":
+                obj_end = scan_supertype_header(index + 1, ()) if index + 1 < total and tokens[index + 1][0] == ":" else index + 1
+                if obj_end < total and tokens[obj_end][0] == "{":
+                    object_braces.add(obj_end)
         elif tok == "interface" and in_code_block() and index + 1 < total and is_identifier(tokens[index + 1][0]):
             decl_name_indices.add(index + 1)
             local_t = name(tokens[index + 1][0])
@@ -2051,7 +2074,7 @@ def bare_references(source, only, extensions):
                 if type_params:
                     expr_param_start.setdefault(tp_start, []).append((set(), type_params, rhs_end))
         elif tok == "init" and brace_depth > 0 and (not delim_stack or delim_stack[-1] == "{") and scope_stack[-1]["kind"] == "class":
-            if index + 1 < total and tokens[index + 1][0] == "{":
+            if index + 1 < total and tokens[index + 1][0] == "{" and _starts_declaration_at(tokens, index, min_index=start):
                 non_infix_clause_indices.add(index)
                 ctor_names = scope_stack[-1].get("ctor_names")
                 if ctor_names:
@@ -2080,49 +2103,68 @@ def bare_references(source, only, extensions):
                 has_init = after_sig < total and tokens[after_sig][0] in ("=", "by")
                 if after_sig < total and tokens[after_sig][0] == "by":
                     delegation_by_indices.add(after_sig)
+                is_property_scope = (not in_code_block()) or bool(scope_stack[-1].get("is_object"))
                 prop_end = skip_delegation(tokens, after_sig + 1, allow_trailing_brace=True) if has_init else after_sig
                 acc_pos = prop_end
-                for _ in range(2):
-                    if acc_pos < total and tokens[acc_pos][0] == ";":
-                        acc_pos += 1
-                    mod_idxs = []
-                    cur_acc = acc_pos
-                    while cur_acc < total and (tokens[cur_acc][0] == "@" or tokens[cur_acc][0] in DECLARATION_MODIFIERS):
-                        if tokens[cur_acc][0] == "@":
-                            cur_acc = skip_annotation(tokens, cur_acc)
-                        else:
-                            if tokens[cur_acc][0] in VISIBILITY_MODIFIERS:
-                                mod_idxs.append(cur_acc)
-                            cur_acc += 1
-                    if cur_acc < total and tokens[cur_acc][0] == "get" and cur_acc + 2 < total and tokens[cur_acc + 1][0] == "(" and tokens[cur_acc + 2][0] == ")" and (cur_acc + 3 >= total or tokens[cur_acc + 3][0] in ("=", "{")):
-                        non_infix_clause_indices.update(mod_idxs)
-                        non_infix_clause_indices.add(cur_acc)
-                        body_pos = cur_acc + 3
-                        if body_pos < total and tokens[body_pos][0] == "{":
-                            acc_pos = skip_balanced(tokens, body_pos, "{", "}")
-                        elif body_pos < total and tokens[body_pos][0] == "=":
-                            acc_pos = skip_delegation(tokens, body_pos + 1, allow_trailing_brace=True)
-                        else:
-                            acc_pos = body_pos
-                        continue
-                    if cur_acc < total and tokens[cur_acc][0] == "set":
-                        if cur_acc + 1 < total and tokens[cur_acc + 1][0] == "(":
-                            close_s = skip_balanced(tokens, cur_acc + 1, "(", ")")
-                            if close_s < total and tokens[close_s][0] in ("=", "{"):
-                                non_infix_clause_indices.update(mod_idxs)
-                                non_infix_clause_indices.add(cur_acc)
-                                if tokens[close_s][0] == "{":
-                                    acc_pos = skip_balanced(tokens, close_s, "{", "}")
-                                else:
-                                    acc_pos = skip_delegation(tokens, close_s + 1, allow_trailing_brace=True)
-                                continue
-                            break
-                        if mod_idxs:
+                if is_property_scope:
+                    for _ in range(2):
+                        if acc_pos < total and tokens[acc_pos][0] == ";":
+                            acc_pos += 1
+                        mod_idxs = []
+                        cur_acc = acc_pos
+                        while cur_acc < total and (tokens[cur_acc][0] == "@" or tokens[cur_acc][0] in DECLARATION_MODIFIERS):
+                            if tokens[cur_acc][0] == "@":
+                                cur_acc = skip_annotation(tokens, cur_acc)
+                            else:
+                                if tokens[cur_acc][0] in VISIBILITY_MODIFIERS:
+                                    mod_idxs.append(cur_acc)
+                                cur_acc += 1
+                        if cur_acc < total and tokens[cur_acc][0] == "get":
+                            if cur_acc + 1 < total and tokens[cur_acc + 1][0] == "(":
+                                if cur_acc + 2 < total and tokens[cur_acc + 2][0] == ")":
+                                    body_pos = cur_acc + 3
+                                    if body_pos < total and tokens[body_pos][0] == ":":
+                                        body_pos = skip_type(tokens, body_pos + 1)
+                                    if body_pos >= total or tokens[body_pos][0] in ("=", "{"):
+                                        non_infix_clause_indices.update(mod_idxs)
+                                        non_infix_clause_indices.add(cur_acc)
+                                        if body_pos < total and tokens[body_pos][0] == "{":
+                                            acc_pos = skip_balanced(tokens, body_pos, "{", "}")
+                                        elif body_pos < total and tokens[body_pos][0] == "=":
+                                            acc_pos = skip_delegation(tokens, body_pos + 1, allow_trailing_brace=True)
+                                        else:
+                                            acc_pos = body_pos
+                                        continue
+                                break
                             non_infix_clause_indices.update(mod_idxs)
                             non_infix_clause_indices.add(cur_acc)
                             acc_pos = cur_acc + 1
                             continue
-                    break
+                        if cur_acc < total and tokens[cur_acc][0] == "set":
+                            if cur_acc + 1 < total and tokens[cur_acc + 1][0] == "(":
+                                close_s = skip_balanced(tokens, cur_acc + 1, "(", ")")
+                                if close_s < total and tokens[close_s][0] in ("=", "{"):
+                                    non_infix_clause_indices.update(mod_idxs)
+                                    non_infix_clause_indices.add(cur_acc)
+                                    s_entries = extract_param_entries(tokens, cur_acc + 2, close_s - 1)
+                                    decl_name_indices.update(p_i for p_i, _ in s_entries)
+                                    s_names = {p_n for _, p_n in s_entries}
+                                    if tokens[close_s][0] == "{":
+                                        if s_names:
+                                            pending_brace_names.setdefault(close_s, set()).update(s_names)
+                                        pending_brace_kind[close_s] = "fun"
+                                        acc_pos = skip_balanced(tokens, close_s, "{", "}")
+                                    else:
+                                        acc_pos = skip_delegation(tokens, close_s + 1, allow_trailing_brace=True)
+                                        if s_names:
+                                            expr_fun_at[close_s] = (s_names, acc_pos)
+                                    continue
+                                break
+                            non_infix_clause_indices.update(mod_idxs)
+                            non_infix_clause_indices.add(cur_acc)
+                            acc_pos = cur_acc + 1
+                            continue
+                        break
                 if brace_depth > 0 and scope_stack[-1]["kind"] == "class" and not v_ext and has_init:
                     ctor_names = scope_stack[-1].get("ctor_names")
                     if ctor_names:
@@ -2132,19 +2174,8 @@ def bare_references(source, only, extensions):
                     if v_pos is not None:
                         decl_name_indices.add(v_pos)
                     deferred_local_at.setdefault(min(prop_end, total - 1), set()).add(v_name)
-        elif tok == "constructor" and index not in primary_ctor_tokens and brace_depth > 0 and (not delim_stack or delim_stack[-1] == "{") and scope_stack[-1]["kind"] == "class":
+        elif tok == "constructor" and index not in primary_ctor_tokens and brace_depth > 0 and (not delim_stack or delim_stack[-1] == "{") and scope_stack[-1]["kind"] == "class" and _starts_declaration_at(tokens, index, min_index=start):
             non_infix_clause_indices.add(index)
-        elif tok in VISIBILITY_MODIFIERS and brace_depth > 0 and (not delim_stack or delim_stack[-1] == "{") and scope_stack[-1]["kind"] == "class":
-            nxt = index + 1
-            while nxt < total and (
-                tokens[nxt][0] == "@"
-                or (tokens[nxt][0] in DECLARATION_MODIFIERS and tokens[nxt][0] not in VISIBILITY_MODIFIERS and tokens[nxt][0] != "fun")
-            ):
-                nxt = skip_annotation(tokens, nxt) if tokens[nxt][0] == "@" else nxt + 1
-            if nxt < total and tokens[nxt][0] == "constructor":
-                _, hdr_start = _preceding_modifier_scan(tokens, index)
-                if hdr_start <= start or tokens[hdr_start - 1][0] in ("{", "}", ";") or tokens[hdr_start - 1][2] != tokens[hdr_start][2]:
-                    non_infix_clause_indices.add(index)
             if index + 1 < total and tokens[index + 1][0] == "(":
                 close_p = skip_balanced(tokens, index + 1, "(", ")")
                 c_names = register_param_defaults(index + 1, close_p)
@@ -2158,6 +2189,15 @@ def bare_references(source, only, extensions):
                 if cur < total and tokens[cur][0] == "{":
                     pending_brace_names.setdefault(cur, set()).update(c_names)
                     pending_brace_kind[cur] = "fun"
+        elif tok in VISIBILITY_MODIFIERS and brace_depth > 0 and (not delim_stack or delim_stack[-1] == "{") and scope_stack[-1]["kind"] == "class":
+            nxt = index + 1
+            while nxt < total and (
+                tokens[nxt][0] == "@"
+                or (tokens[nxt][0] in DECLARATION_MODIFIERS and tokens[nxt][0] not in VISIBILITY_MODIFIERS and tokens[nxt][0] != "fun")
+            ):
+                nxt = skip_annotation(tokens, nxt) if tokens[nxt][0] == "@" else nxt + 1
+            if nxt < total and tokens[nxt][0] == "constructor" and _starts_declaration_at(tokens, index, min_index=start):
+                non_infix_clause_indices.add(index)
         elif tok == "fun" and not (index + 1 < total and tokens[index + 1][0] == "interface"):
             cur = index + 1
             if cur < total and tokens[cur][0] == "<":
@@ -2247,6 +2287,9 @@ def bare_references(source, only, extensions):
                 "names": block_names,
                 "types": set(source.declarations.class_types.get(index, ())),
             }
+            if index in object_braces:
+                object_braces.discard(index)
+                entry["is_object"] = True
             if index in ctor_params_by_brace:
                 entry["ctor_names"] = ctor_params_by_brace.pop(index)
             scope_stack.append(entry)
@@ -2388,7 +2431,7 @@ def bare_references(source, only, extensions):
             continue
         after = tokens[index + 1][0] if index + 1 < total else ""
         later = tokens[index + 2][0] if index + 2 < total else ""
-        if index in non_infix_clause_indices or _is_visibility_modifier_at(tokens, index):
+        if index in non_infix_clause_indices or _is_visibility_modifier_at(tokens, index, min_index=start):
             continue
         if index in decl_name_indices or index in delegation_by_indices or (after == ":" and later != ":") or declared_in_for(tokens, index):
             continue
