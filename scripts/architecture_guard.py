@@ -45,7 +45,7 @@ EXCLUDED_DIRS = ("build",)
 DEFAULT_BASELINE = "docs/architecture-guard-baseline.txt"
 BASELINE_HEADER = (
     "# architecture_guard.sh 基线：规则 ID | 源集 | 文件路径（相对源集） | 目标完整限定符 | 次数。",
-    "# 只允许下降：修好一处就下调或删掉对应行；新越界不得加行（脚本按（规则, 目标）合计与 HEAD 里已提交的基线比对）。",
+    "# 只允许下降：修好一处就下调或删掉对应行；新越界不得加行（按单键对比 HEAD 基线，仅可核对的文件改名转移额度）。",
     "# --strict 要求基线与当前扫描一致；--update-baseline 只做差集和减计数，注释行原样保留。",
 )
 # 一条命中只记第一个符合的规则，顺序：R7 → R1 → R2 → R3 → R4 → R5 → R6。
@@ -81,15 +81,17 @@ STRING_EDGE_CACHE = {}
 
 
 def string_edges(quote, dollars):
-    """字符串内部只认三种边界：转义、结束引号、插值头。
+    """字符串内部界定：普通字符串识别转义、结束引号与插值头；三引号原始字符串不识别反斜杠转义。
 
     插值头是 dollars 个 $ 紧跟 {：字符串开头有 N 个 $ 时（Kotlin 多美元字符串），一段连续的 $ 里只有最后 N 个
     接着 { 才开始插值，所以正则不加前后顾，最左匹配自然落在最后 N 个上。
     """
     key = (quote, dollars)
     if key not in STRING_EDGE_CACHE:
-        closing = '"{3,}' if quote == '"""' else '"'
-        STRING_EDGE_CACHE[key] = re.compile(r"\\[\s\S]|" + closing + "|" + r"\$" * dollars + r"\{")
+        if quote == '"""':
+            STRING_EDGE_CACHE[key] = re.compile(r'"{3,}|' + r"\$" * dollars + r"\{")
+        else:
+            STRING_EDGE_CACHE[key] = re.compile(r'\\[\s\S]|"|' + r"\$" * dollars + r"\{")
     return STRING_EDGE_CACHE[key]
 
 
@@ -100,15 +102,19 @@ def report(message):
 
 
 class Tokens:
-    """把源码切成 (token, 行号)：注释丢掉，字符串与字符字面量记作 <literal>，模板里的代码照常产出。"""
+    """把源码切成 (token, 物理行号, 逻辑行号)：注释丢掉，块注释内的换行不增加逻辑行号，字符串记作 <literal>。"""
 
     def __init__(self, source):
         self.source = source
         self.index = 0
         self.line = 1
+        self.logic_line = 1
 
-    def advance(self, end):
-        self.line += self.source.count("\n", self.index, end)
+    def advance(self, end, logical=True):
+        newlines = self.source.count("\n", self.index, end)
+        self.line += newlines
+        if logical:
+            self.logic_line += newlines
         self.index = end
 
     def skip_comment(self):
@@ -116,7 +122,7 @@ class Tokens:
         for edge in COMMENT_EDGE.finditer(self.source, self.index):
             depth += 1 if edge[0] == "/*" else -1
             if depth == 0:
-                self.advance(edge.end())
+                self.advance(edge.end(), logical=False)
                 return
         raise ValueError(f"第 {self.line} 行的块注释未结束")
 
@@ -125,7 +131,7 @@ class Tokens:
         while edge := edges.search(self.source, self.index):
             self.advance(edge.end())
             if edge[0] == head:  # 转义与结束引号之外的边界只有这一种写法
-                yield "{", self.line
+                yield "{", self.line, self.logic_line
                 yield from self.code(in_template=True)  # 模板收尾的 } 由 code() 产出来，花括号在 token 流里才是平衡的
             elif edge[0].startswith('"'):
                 return
@@ -135,7 +141,7 @@ class Tokens:
         braces = 0
         while match := TOKEN.search(self.source, self.index):
             self.advance(match.start())
-            token, line = match[0], self.line
+            token, line, logic = match[0], self.line, self.logic_line
             self.advance(match.end())
             if token.startswith("//"):
                 continue
@@ -144,13 +150,13 @@ class Tokens:
                 continue
             if token[0] in '"$':  # 字符串开头可能带着若干 $（多美元字符串）；一个 $ 都没有的普通字符串按 1 个 $ 算
                 quote = '"""' if token.endswith('"""') else '"'
-                yield "<literal>", line
+                yield "<literal>", line, logic
                 yield from self.string_code(quote, max(1, len(token) - len(quote)))
-                yield "<literal>", self.line
+                yield "<literal>", self.line, self.logic_line
                 continue
             if token.startswith("'"):
                 token = "<literal>"
-            yield token, line
+            yield token, line, logic
             if in_template:
                 if token == "{":
                     braces += 1
@@ -186,69 +192,69 @@ def starts_upper(part):
 def parse_directive(tokens, start):
     """tokens[start] 是 package 或 import；返回 (限定符, 结束下标)。import 的 as 别名不进目标。
 
-    与 Kotlin 的规则一致：关键字之后、点号之后、as 之后不能换行，其余位置可以换行，注释可以夹在任何位置。
+    与 Kotlin 规则一致：按逻辑行判断换行（块注释内部换行不切断指令）；关键字之后、点号之后、as 之后
+    不能有语法换行，点号之前与 as 之前可以换行，诊断报告物理行号。
     """
-    keyword, line = tokens[start]
+    keyword, line, logic = tokens[start]
     index = start + 1
 
     def head():
-        return tokens[index] if index < len(tokens) else ("<end>", -1)
+        return tokens[index] if index < len(tokens) else ("<end>", -1, -1)
 
-    def take_name(after):
-        """取一个名字；它必须与上一个符号（after 是那个符号的行号）在同一行。"""
+    def take_name(after_logic):
+        """取一个名字；它必须与上一个符号（after_logic 是逻辑行号）在同一语法行。"""
         nonlocal index
-        token, token_line = head()
-        if token_line != after or not is_identifier(token):
+        token, _, token_logic = head()
+        if token_logic != after_logic or not is_identifier(token):
             raise ValueError(f"第 {line} 行的 {keyword} 无法解析")
         index += 1
         return name(token)
 
-    parts = [take_name(line)]
+    parts = [take_name(logic)]
     star = False
     while head()[0] == "." and not star:
-        dot_line = head()[1]
+        dot_logic = head()[2]
         index += 1
-        if keyword == "import" and head()[0] == "*" and head()[1] == dot_line:
+        if keyword == "import" and head()[0] == "*" and head()[2] == dot_logic:
             parts.append("*")
             star = True
             index += 1
         else:
-            parts.append(take_name(dot_line))
-    token, token_line = head()
+            parts.append(take_name(dot_logic))
+    token, _, token_logic = head()
     if keyword == "import" and token == "as":
         if star:
             raise ValueError(f"第 {line} 行的 import 无法解析")
         index += 1
-        take_name(token_line)
+        take_name(token_logic)
     return ".".join(parts), index
 
 
-def opens_directive(tokens, index, skip):
-    """import 在这里是不是一条指令。
-
-    Kotlin 里 import 不是硬关键字：同一行里前面紧挨着别的词（val import = 1、Holder(1).import）时它是普通名字。
-    另起一行，或跟在分号、另一条 package / import 指令（skip 里的词）之后，并且同一行紧跟一个名字的才是指令；
-    另起一行却什么都没跟上的是写坏了的 import。
-    """
-    if index:
-        previous, previous_line = tokens[index - 1]
-        if previous not in DIRECTIVE_ENDERS and index - 1 not in skip and previous_line == tokens[index][1]:
-            return False
-    token, line = tokens[index + 1] if index + 1 < len(tokens) else ("<end>", -1)
-    if line != tokens[index][1]:
-        raise ValueError(f"第 {tokens[index][1]} 行的 import 无法解析")
-    return is_identifier(token)
+def skip_balanced(tokens, index, opening, closing):
+    """tokens[index] 是 opening；跳过配对的 opening..closing 并返回结束后的下标。"""
+    depth = 0
+    total = len(tokens)
+    while index < total:
+        token = tokens[index][0]
+        if token == opening:
+            depth += 1
+        elif token == closing:
+            depth -= 1
+            if depth == 0:
+                return index + 1
+        index += 1
+    return index
 
 
 def qualified_names(tokens, skip):
     """产出代码里写出来的点分名字 (行号, 目标, 整条链)，例如 a.b.C.member。
 
-    目标截到第一个以大写字母开头的成分：它之前是包名，它是类，再往后是成员。整条链留给要看成员的规则（R7）。
+    目标默认截到第一个以大写字母开头的成分；整条链留给后续按已声明类型与 R7 解析。
     """
     index = 0
     total = len(tokens)
     while index < total:
-        token, line = tokens[index]
+        token, line, _ = tokens[index]
         member = (index in skip or not is_identifier(token)
                   or (index >= 2 and tokens[index - 1][0] == "." and is_identifier(tokens[index - 2][0])))
         if member:
@@ -267,33 +273,57 @@ def qualified_names(tokens, skip):
 
 
 def declared_types(tokens):
-    """文件顶层声明的类型名（class / interface / object / typealias）。
-
-    嵌套在别的类型或函数里面的不收集：外面的代码要引用它们必须先写出外层的名字，对外层名字的引用已经能拦住。
-    """
-    names = []
-    depth = 0
-    for index, (token, _) in enumerate(tokens):
-        if token == "{":
+    """收集顶层声明类型（R7）与包含嵌套具名类型的全部声明路径（用于精确分辨嵌套类型与枚举常量）。"""
+    top_level, all_types = [], []
+    depth = paren = 0
+    stack = []
+    pending_type = None
+    total = len(tokens)
+    for index, (token, _, _) in enumerate(tokens):
+        if token == "(":
+            paren += 1
+        elif token == ")":
+            paren = max(paren - 1, 0)
+        elif token == "{":
             depth += 1
+            if paren == 0 and pending_type is not None:
+                stack.append((depth, pending_type))
+            else:
+                stack.append((depth, None))
+            pending_type = None
         elif token == "}":
+            if stack and stack[-1][0] == depth:
+                stack.pop()
             depth = max(depth - 1, 0)
-        elif (depth == 0 and token in DECLARATION_KEYWORDS and index + 1 < len(tokens)
-              and is_identifier(tokens[index + 1][0])
-              and (token != "class" or index < 2 or tokens[index - 1][0] != ":" or tokens[index - 2][0] != ":")):
-            names.append(name(tokens[index + 1][0]))
-    return names
+            pending_type = None
+        elif paren == 0 and token in DECLARATION_KEYWORDS:
+            pending_type = None
+            in_type_scope = all(owner is not None for _, owner in stack)
+            is_kclass = token == "class" and index >= 2 and tokens[index - 1][0] == ":" and tokens[index - 2][0] == ":"
+            if in_type_scope and not is_kclass and index + 1 < total and is_identifier(tokens[index + 1][0]):
+                declared = name(tokens[index + 1][0])
+                prefix = [owner for _, owner in stack]
+                qualified = ".".join([*prefix, declared])
+                all_types.append(qualified)
+                if not prefix:
+                    top_level.append(declared)
+                if token != "typealias":
+                    pending_type = declared
+        elif paren == 0 and token in ("fun", "val", "var", "=", ";"):
+            pending_type = None
+    return top_level, all_types
 
 
 class SourceFile:
-    __slots__ = ("source_set", "path", "package", "references", "declarations", "r5_exempt")
+    __slots__ = ("source_set", "path", "package", "references", "declarations", "all_types", "r5_exempt")
 
-    def __init__(self, source_set, path, package, references, declarations):
+    def __init__(self, source_set, path, package, references, declarations, all_types):
         self.source_set = source_set
         self.path = path
         self.package = package
         self.references = references
         self.declarations = declarations
+        self.all_types = all_types
         self.r5_exempt = source_set == LIB_SOURCE_SETS[1] or path.endswith(".android.kt")
 
 
@@ -312,22 +342,39 @@ def analyze(source_set, path, text):
     imports = []
     skip = set()
     index = 0
-    while index < len(tokens):
-        token, line = tokens[index]
+    total = len(tokens)
+    while index < total:  # 只在文件头（文件注解 / package / import）解析指令，正文里的软关键字 import 不再误判
+        token, line, _ = tokens[index]
         start = index
         try:
+            if token == ";":
+                index += 1
+                continue
+            if token == "@" and index + 2 < total and tokens[index + 1][0] == "file" and tokens[index + 2][0] == ":":
+                index += 3
+                if index < total and tokens[index][0] == "[":
+                    index = skip_balanced(tokens, index, "[", "]")
+                else:
+                    if index < total and is_identifier(tokens[index][0]):
+                        index += 1
+                    while index + 1 < total and tokens[index][0] == "." and is_identifier(tokens[index + 1][0]):
+                        index += 2
+                    if index < total and tokens[index][0] == "<":
+                        index = skip_balanced(tokens, index, "<", ">")
+                    if index < total and tokens[index][0] == "(":
+                        index = skip_balanced(tokens, index, "(", ")")
+                continue
             if token == "package":
                 if package is not None:
                     raise ValueError(f"第 {line} 行出现第二个 package")
                 package, index = parse_directive(tokens, index)
-            elif token == "import" and opens_directive(tokens, index, skip):
+            elif token == "import":
                 target, index = parse_directive(tokens, index)
                 if not QUALIFIED.fullmatch(target):
                     raise ValueError(f"第 {line} 行的 import 无法解析：{target}")
                 imports.append((line, target, target))
             else:
-                index += 1
-                continue
+                break
         except ValueError as error:
             raise ValueError(f"{where}：{error}") from None
         skip.update(range(start, index))
@@ -339,8 +386,9 @@ def analyze(source_set, path, text):
     if in_lib != (source_set in LIB_SOURCE_SETS) or not (in_lib or under(package, APP_PACKAGE)):
         expected = LIB_PACKAGE if source_set in LIB_SOURCE_SETS else APP_PACKAGE
         raise ValueError(f"{where}：package {package} 与所在模块不符（应以 {expected} 开头）")
+    top_level, all_types = declared_types(tokens)
     return SourceFile(source_set, path, package, sorted(imports + list(qualified_names(tokens, skip))),
-                      declared_types(tokens))
+                      top_level, all_types)
 
 
 def containing_package(name, packages):
@@ -376,9 +424,25 @@ def debug_reference(target, full, debug_types, packages):
     return package + "." + member.split(".")[0]
 
 
-def rule_for(source, target, full, debug_types, packages):
+def resolve_target(target, full, all_types):
+    """把代码里的点分链解析到已声明的具名类型（含嵌套类型）；enum 常量等非类型后缀不扩出，未收录的沿用 target。"""
+    if full == target:
+        return target
+    prefix = full
+    while prefix:
+        if prefix in all_types:
+            return prefix
+        dot = prefix.rfind(".")
+        if dot < 0:
+            break
+        prefix = prefix[:dot]
+    return target
+
+
+def rule_for(source, target, full, debug_types, packages, all_types):
     """返回 (第一条命中的规则 ID, 登记的目标)，没有返回 None。"""
-    name_ = target[:-2] if target.endswith(".*") else target
+    resolved = resolve_target(target, full, all_types)
+    name_ = resolved[:-2] if resolved.endswith(".*") else resolved
     is_app = under(name_, APP_PACKAGE)
     app_ui = under(name_, APP_PACKAGE + ".ui")
     lib_ui = under(name_, LIB_PACKAGE + ".ui")
@@ -388,20 +452,20 @@ def rule_for(source, target, full, debug_types, packages):
             return "R7", leaked
     if source.source_set in APP_SOURCE_SETS:
         if under(source.package, APP_PACKAGE + ".service") and (app_ui or lib_ui):
-            return "R1", target
+            return "R1", resolved
         if under(source.package, APP_PACKAGE + ".ui") and (under(name_, "android.bluetooth")
                                                            or under(name_, "android.companion")):
-            return "R6", target
+            return "R6", resolved
         return None
     if under(source.package, LIB_PACKAGE + ".remote.wifi"):
         if under(name_, LIB_PACKAGE + ".bluetooth") or lib_ui or under(name_, COMPOSE_PACKAGE) or is_app:
-            return "R2", target
+            return "R2", resolved
     if under(source.package, LIB_PACKAGE + ".bluetooth") and under(name_, LIB_PACKAGE + ".remote.wifi"):
-        return "R3", target
+        return "R3", resolved
     if is_app:
-        return "R4", target
-    if is_platform(target):  # 公共库引用平台包；豁免的文件（androidMain / *.android.kt）在 scan 里只计数
-        return "R5", target
+        return "R4", resolved
+    if is_platform(resolved):  # 公共库引用平台包；豁免的文件（androidMain / *.android.kt）在 scan 里只计数
+        return "R5", resolved
     return None
 
 
@@ -428,14 +492,17 @@ def scan(files):
     """files：[(源集, 相对路径, 文本)]；返回 (命中, R5 豁免计数)。命中按规则、源集、路径、行号排序。"""
     analyzed = [analyze(source_set, path, text) for source_set, path, text in files]
     debug_types, packages = debug_only_symbols(analyzed)
+    all_types = {f"{source.package}.{decl}" for source in analyzed for decl in source.all_types}
     hits = []
     exempt = Counter()
     for source in analyzed:
         for line, target, full in source.references:
-            found = rule_for(source, target, full, debug_types, packages)
+            found = rule_for(source, target, full, debug_types, packages, all_types)
             if found is None:
                 continue
             rule, listed = found
+            if not QUALIFIED.fullmatch(listed):
+                raise ValueError(f"{source.source_set}/{source.path}:{line}：目标包含无法写进基线的字符：{listed}")
             if rule == "R5" and source.r5_exempt:  # 豁免的文件（androidMain / *.android.kt）只计数
                 exempt[(source.source_set, source.path)] += 1
             else:
@@ -615,11 +682,14 @@ def totals(entries):
 
 
 def baseline_relative(root, baseline):
-    """基线只认仓库里的那一份：返回它（按真实路径解析后）相对仓库根的路径，跑出仓库的报错。"""
+    """固定只认仓库里 DEFAULT_BASELINE 那一份：跑出仓库、符号链接或换到别的相对路径一律报错。"""
     try:
-        return baseline.resolve().relative_to(root).as_posix()
+        relative = baseline.resolve().relative_to(root).as_posix()
     except ValueError:
         raise ValueError(f"基线必须放在仓库里（{root} 之内），现在指向仓库之外：{baseline}") from None
+    if os.path.islink(baseline) or relative != DEFAULT_BASELINE:
+        raise ValueError(f"基线必须固定使用 {DEFAULT_BASELINE}（当前指向 {relative}）")
+    return relative
 
 
 def committed_baseline(root, relative):
@@ -641,27 +711,13 @@ def committed_baseline(root, relative):
     return UNREGISTERED, None, f"HEAD 里还没有 {relative}"
 
 
-def effective_baseline(work, head):
-    """工作区基线压到不超过 HEAD 的合计：多出来的部分视为不在基线里。
-
-    HEAD 里已有的键先拿配额，余下的才分给新键：新键在文件里排在前面时，诊断指向的仍是真正新增的那一行。
-    """
-    room = totals(head)
+def effective_baseline(work, quota):
+    """按单键额度把工作区基线压到不超过 HEAD 允许的上限（仅核对过的文件改名转移过额度）。"""
     result = {}
-
-    def take(key, count, limit):
-        pair = (key[0], key[3])
-        keep = min(count, limit, room.get(pair, 0))
-        room[pair] = room.get(pair, 0) - keep
+    for key, count in work.items():
+        keep = min(count, quota.get(key, 0))
         if keep > 0:
             result[key] = keep
-
-    for key in head:  # 第一遍：HEAD 里有的键，至多保留 HEAD 里的次数
-        if key in work:
-            take(key, work[key], head[key])
-    for key, count in work.items():  # 第二遍：新键分剩下的配额
-        if key not in head:
-            take(key, count, count)
     return result
 
 
@@ -845,12 +901,13 @@ def run(args, root, baseline_path):
     if state == DELETED and (args.strict or args.update_baseline):  # 只看不比对的模式（含不带 --strict 的 --git-ref）照常扫描
         raise ValueError(f"HEAD 里没有基线，而 {reason}：提交删除之后不能重建或重新登记，"
                          f"请用 git 还原到最后一次登记的版本")
-    if not exists and args.update_baseline:
+    if not exists and (args.strict or args.update_baseline):
         raise ValueError(f"基线文件不存在，{reason}：初始登记请用 --init-baseline")
     if exists and state != REGISTERED and (args.strict or args.update_baseline):
         raise ValueError(f"基线还没有提交到 HEAD（{reason}）：{baseline_path} 先提交，再运行 --strict 或 --update-baseline")
     grown = False
     renamed, suspected = [], []  # renamed：核对得上的文件改名 [(旧键, 新键)]；suspected：疑似挪用 [(旧键, 新键)]
+    quota = dict(head) if head is not None else dict(work)
     if head is None:
         if work or state == DELETED:
             report(f"note {NAME}: 不与 HEAD 比对基线（{reason}）")
@@ -862,6 +919,14 @@ def run(args, root, baseline_path):
                 report(f"FAIL {NAME}: 基线只能下降：{pair[0]} | {pair[1]} | 工作区合计 {work_totals[pair]} > "
                        f"HEAD {head_totals.get(pair, 0)}（新越界不能靠改基线放行）")
         renamed, suspected = baseline_moves(root, work, head)
+        for old_key, new_key in renamed:
+            quota[new_key] = quota.pop(old_key)
+        for key in sorted(work, key=key_order):
+            allowed = quota.get(key, 0)
+            if work[key] > allowed:
+                grown = True
+                report(f"FAIL {NAME}: 基线只能下降：{' | '.join(key)} | 工作区 {work[key]} > HEAD {allowed}"
+                       "（单键额度不能从别的键或未核对的迁移挪用）")
     for old, new in suspected:
         report(f"FAIL {NAME}: 疑似挪用：{old[0]} | {old[1]}/{old[2]} → {new[1]}/{new[2]} | {new[3]}：旧键消失的同时出现了"
                "同规则同目标的新键，新文件的越界不能拿旧文件的例外抵账。确认是原样改名（旧文件已不存在、新文件在 "
@@ -869,7 +934,9 @@ def run(args, root, baseline_path):
     for old, new in renamed:
         report(f"note {NAME}: 已核对的文件改名：{old[1]}/{old[2]} → {new[1]}/{new[2]}"
                f"（{old[0]} | {old[3]} | {work[new]}，规则、目标与次数和 HEAD 相同）")
+    effective = effective_baseline(work, quota) if head is not None else work
     if args.update_baseline:
+        outside, _ = compare(current, effective, work, False)
         if grown:
             report(f"{NAME}: 基线相对 HEAD 有新增或上升，拒绝更新")
             print(f"{LABEL}: FAIL (拒绝更新基线：基线相对 HEAD 有新增或上升)")
@@ -878,7 +945,6 @@ def run(args, root, baseline_path):
             report(f"{NAME}: 拒绝更新基线：疑似挪用 {len(suspected)} 条")
             print(f"{LABEL}: FAIL (拒绝更新基线：疑似挪用 {len(suspected)} 条)")
             return 1
-        outside, _ = compare(current, work, {}, False)
         if outside:
             report(f"{NAME}: 存在基线外的键或次数增长，拒绝更新基线")
             print(f"{LABEL}: FAIL (基线外 {outside} 处；拒绝更新基线)")
@@ -891,7 +957,6 @@ def run(args, root, baseline_path):
         else:
             print(f"{LABEL}: 基线无需更新（{len(work)} 条 / 共 {sum(work.values())} 处）")
         return 0
-    effective = effective_baseline(work, head) if head is not None else work
     outside, stale = compare(current, effective, work, args.strict)
     if outside or grown or suspected or (stale and args.strict):
         if stale:

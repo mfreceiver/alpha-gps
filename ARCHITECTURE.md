@@ -59,21 +59,21 @@ architecture-guard: FAIL (基线外 1 处，过期键 0 条)
 
 **基线。** 现有命中逐条登记在 `docs/architecture-guard-baseline.txt`，每行「规则 ID | 源集 | 文件路径（相对源集） | 目标完整限定符 | 次数」。基线只允许下降：
 
-- 修掉一处依赖时，在同一次提交里删掉或下调对应行，或运行 `scripts/architecture_guard.sh --update-baseline`（只做差集和减计数，注释行原样保留；当前树比基线多任何一处、或基线相对 HEAD 上升时拒绝更新并且不写文件）。`--strict` 要求扫描结果与基线完全一致，已消失的行留着同样失败。
-- 基线相对 HEAD 里已提交的版本按（规则, 目标）合计不得上升：手改基线放行新越界，在提交前就会被拒绝；提交之后才出现的增量靠复审提交差异发现。
-- 初始登记用 `scripts/architecture_guard.sh --init-baseline`，只在 HEAD 从未登记过基线（或仓库还没有提交）、工作区也没有这个文件时可用；登记之后要先提交，基线才参与 `--strict` 与 `--update-baseline`。HEAD 里没有基线时这两者拒绝运行，换一条路径放基线也一样。
-- 基线只认仓库里的那一份：`ARCHITECTURE_GUARD_BASELINE` 和默认路径都按真实路径解析，跑到仓库根之外（含符号链接）直接报错；HEAD 里的基线按仓库相对路径查找，查不到就如实报告，不信工作区。
-- 工作区删掉了已提交的基线：拒绝，请用 git 还原。提交删除之后再运行 `--update-baseline` 或 `--init-baseline` 同样拒绝（删除后重建等于全量重置）；只看不比对的默认模式与不带 `--strict` 的 `--git-ref` 照常扫描。
-- 文件原样改名走可核对的窄路径：旧路径在工作区已不存在、新路径在 HEAD 里没有、旧文件在 HEAD 的（规则, 目标, 次数）集合与新文件在工作区基线的集合完全相同。此时手改基线里的路径，`--strict` 通过并逐条打印「已核对的文件改名」。其余一律算疑似挪用（旧文件还在、新路径在 HEAD 里已有、基线行的次数或目标与 HEAD 不同、跨源集），`--strict` 与 `--update-baseline` 都拒绝：新文件的越界不能拿旧文件的例外抵账。改名之后新文件里再多出一处，同样因次数增长保持红灯。核对的是基线行与路径，不比对源码内容，评审时要确认提交差异里确实是改名。
-- 图片 API 按具体 API 逐项登记：`ImageBitmap`、`Offset`、`Canvas`、`Paint` 是类型，`asImageBitmap` 是扩展函数，各按目标完整限定符登记一行，不开放整个 `androidx.compose`。
+- 修掉一处依赖时，在同一次提交里删掉或下调对应行，或运行 `scripts/architecture_guard.sh --update-baseline`（只做差集和减计数，注释行原样保留；当前树比基线多任何一处、有疑似挪用，或工作区基线按单键超过 HEAD 额度时拒绝更新并且不写文件）。`--strict` 要求扫描结果与基线完全一致，已消失的行留着同样失败。
+- 基线相对 HEAD 里已提交的版本**按单键锁定额度**：手改基线放行新越界、删减旧文件把额度拆给新文件，或删掉一个键把次数加到另一个已有键，在提交前就会被拒绝（仅下文可核对的整文件改名允许转移额度）；提交之后才出现的增量靠复审提交差异发现。
+- 初始登记用 `scripts/architecture_guard.sh --init-baseline`，只在 HEAD 从未登记过基线（或仓库还没有提交）、工作区也没有这个文件时可用；登记之后要先提交，基线才参与 `--strict` 与 `--update-baseline`。HEAD 里没有基线或工作区缺基线文件时，`--strict`（含 `--git-ref ... --strict`）与 `--update-baseline` 一律报扫描错误退出 2。
+- 基线固定只认仓库根下的 `docs/architecture-guard-baseline.txt`：按真实路径解析后跑出仓库、为符号链接，或用 `ARCHITECTURE_GUARD_BASELINE` 换到仓库内其他路径（含已提交的替代文件），全部直接报错退出 2；HEAD 里的基线也按这条固定路径查找，不信工作区或替代文件。
+- 工作区删掉了已提交的基线：拒绝，请用 git 还原。提交删除之后再运行 `--strict`（含 `--git-ref ... --strict`）、`--update-baseline` 或 `--init-baseline` 同样拒绝（删除后重建等于全量重置）；只看不比对的默认模式与不带 `--strict` 的 `--git-ref` 照常扫描。
+- 文件原样改名走可核对的窄路径：旧路径在工作区已不存在、新路径在 HEAD 里没有、旧文件在 HEAD 的（规则, 目标, 次数）集合与新文件在工作区基线的集合完全相同。此时手改基线里的路径，单键额度随整文件迁移，`--strict` 通过并逐条打印「已核对的文件改名」。其余一律算疑似挪用或单键超额（旧文件还在、只挪走部分次数、删旧键给已有键加次数、新路径在 HEAD 里已有、跨源集），`--strict` 与 `--update-baseline` 都拒绝且不改写基线：新文件的越界不能拿旧文件的例外抵账。改名之后新文件里再多出一处，同样因次数增长保持红灯。核对的是基线行与路径，不比对源码内容，评审时要确认提交差异里确实是改名。
+- 图片 API 与嵌套具名类型：`ImageBitmap`、`Offset`、`Canvas`、`Paint` 是类型，`asImageBitmap` 是扩展函数，各按目标完整限定符登记一行，不开放整个 `androidx.compose`。对于同次扫描里已声明的嵌套具名类型（如 `Outer.\`Nested Name\``），代码全限定引用按最长匹配的具名类型登记（enum 常量如 `WifiRemotePhase.Idle` 仍记到枚举类型本身；R7 仍记到顶层调试类型）。包含无法写进 `|` 分隔基线字符（如反引号含 `|`）的命中会直接报扫描错误退出 2 并拒绝写基线。
 
 **查不到什么。** 检查只针对显式写出来的源码引用；下面这些由别的手段（单元测试、真机冒烟、代码复审）验证：
 
 - 反射、依赖注入与 `ServiceLoader` 之类的运行时装配；经别的对象转发的依赖（页面经协调器拿到的东西，守卫看不到协调器背后是谁）。
 - 同包引用：同一个包里不需要 import，也不写全限定名。debug 源集的顶层函数与属性不按声明收集，只有在 debug 独占的包里才按包命中。
 - 回调时序、线程与生命周期：守卫只看引用方向，不看调用顺序。
-- 已知的词法误报：定义一个局部对象 `com` 并逐层提供属性时，`fun read() = com.saschl.cameragps.ui.Receipt` 是属性访问，守卫仍会报 R1；确属此类时登记进基线并在行尾注释说明。
-- `docs/audit-2026-12-plan.md` 第 3 节规则表里这些边现在不查：装配入口对 debug 顶层函数、属性与同包类型的依赖（R7 只查声明与包）；页面里执行删除事务、解析协议字段（R6 只查 `android.bluetooth`、`android.companion`）；`sharednew/bluetooth` 调用页面（`sharednew/bluetooth` → `sharednew/ui`）；`sharednew/database`、`sharednew/camera` 引用界面与两个传输实现（→ 应用由 R4 覆盖）；`remote/wifi` 的 Android API 与「跨传输装配仅限工厂」（R5 豁免整个 `androidMain`）；`heif` 对 app、sharednew 的方向。
+- 已知的词法误报：定义一个局部对象 `com` 并逐层提供属性时，`fun read() = com.saschl.cameragps.ui.Receipt` 是属性访问，守卫仍会报 R1；处置方式是避免构造与受管包名同形的局部属性链（改名或拆开即可消除命中），确实无法避免时需专门调整守卫规则并提交复审——**不能通过手加基线行或行尾注释绕过**（相对 HEAD 新增的键会被严格模式拒绝，且基线行只允许整行 `#` 注释，次数后加 `#` 会解析失败）。
+- `docs/audit-2026-12-plan.md` 第 3 节规则表里这些边现在不查：装配入口对 debug 顶层函数、属性、共有包里的星号导入与顶层函数导入，以及同包类型的依赖（R7 只查调试声明与独占包）；页面里执行删除事务、解析协议字段（R6 只查 `android.bluetooth`、`android.companion`）；`sharednew/bluetooth` 调用页面（`sharednew/bluetooth` → `sharednew/ui`）；`sharednew/database`、`sharednew/camera` 引用界面与两个传输实现（→ 应用由 R4 覆盖）；`remote/wifi` 的 Android API 与「跨传输装配仅限工厂」（R5 豁免整个 `androidMain`）；`heif` 对 app、sharednew 的方向。
 
 ## 3. 资源归谁管
 
