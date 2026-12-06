@@ -196,6 +196,7 @@ w_nbsp_same_match() { with_tool; put "$R/README.md" $'[\xc2\xa0inner\xc2\xa0]: h
 w_nbsp_mismatch() { with_tool; put "$R/README.md" '[inner]: https://example.com' $'\n\n' $'[outer [\xc2\xa0inner\xc2\xa0]]'"(\`$REF\`)" $'\n'; }
 w_ascii_space_match() { with_tool; put "$R/README.md" '[inner]: https://example.com' $'\n\n' "[outer [ inner ]](\`$REF\`)" $'\n'; }
 w_inline_tail_fail_shortcut() { with_tool; put "$R/README.md" '[inner]: https://example.com' $'\n\n' "[outer [inner](bad text)](\`$REF\`)" $'\n'; }
+w_valid_inline_wins() { with_tool; put "$R/README.md" '[inner]: /reference' $'\n\n' "[inner](\`$REF\`)" $'\n'; }
 w_fullref_undef_blocks_shortcut() { with_tool; put "$R/README.md" '[inner]: https://example.com' $'\n\n' "[outer [inner][undefined]](\`$REF\`)" $'\n'; }
 w_nested_shortcut_link() { with_tool; put "$R/README.md" '[inner]: https://example.com' $'\n\n' "[outer [inner]](\`$REF\`)" $'\n'; }
 w_nested_collapsed_link() { with_tool; put "$R/README.md" '[inner]: https://example.com' $'\n\n' "[outer [inner][]](\`$REF\`)" $'\n'; }
@@ -368,6 +369,7 @@ negative n-bqlazysetext "引用块惰性续行 === 不构成 Setext 标题，前
 negative n-linkrefdef "链接引用定义目的地里的反引号不按内联引用放行，拦截" host:port blob w_link_ref_def
 negative n-linkrefdefbqtitle "引用块容器内多行链接引用定义标题里的反引号不放行，拦截" host:port blob w_link_ref_def_bq_title
 negative n-inlinelinkdest "行内链接目的地里的反引号不按内联引用放行，拦截" host:port blob w_inline_link_dest
+negative n-validinlinewins "存在同名简写定义时有效行内链接仍优先并拦截目的地引用" host:port blob w_valid_inline_wins
 negative n-inlinelinktitle "行内链接标题里的反引号不按内联引用放行，拦截" host:port blob w_inline_link_title
 negative n-inlineimgdest "行内图片目的地里的反引号不按内联引用放行，拦截" host:port blob w_inline_img_dest
 negative n-inlineimgtitle "行内图片标题里的反引号不按内联引用放行，拦截" host:port blob w_inline_img_title
@@ -885,6 +887,11 @@ build m-notailfallback w_inline_tail_fail_shortcut
 weak notailfallback 'if matched_end is None and try_shortcut:' 'if False:'
 scan "$SCAN" "$(rev "$R")"; check "强扫描器：行内尾解析失败后回退到简写引用使外层失活" ok_pass
 scan "$WEAK" "$(rev "$R")"; check "变异（去掉简写引用及行内尾回退）：被行内尾失败回退回归识破" hit host:port blob
+
+build m-validtailprio w_valid_inline_wins
+weak validtailprio 'matched_end = _parse_inline_link_tail(buf, index + 1)' 'matched_end = None'
+scan "$SCAN" "$(rev "$R")"; check "强扫描器：存在同名简写定义时有效行内尾部仍优先并拦截" hit host:port blob
+scan "$WEAK" "$(rev "$R")"; check "变异（放弃有效行内尾部检测）：被同名简写与有效尾部竞争回归识破" ok_pass
 
 build m-nosetextdef w_setext_after_def
 weak nosetextdef 'leaf["chunks"].append((line_end, line_end))
