@@ -2401,8 +2401,8 @@ BIN=
 check "变异 58 被发现：1 + debugFlag 与 limit <= debugFlag 在局部声明后漏报且 Host3.cmp 误报" \
   bash -c '! grep -qF "Main.kt:13 " "$1" && ! grep -qF "Main.kt:16 " "$1" && grep -qF "Main.kt:7 " "$1"' _ "$TMP/out"
 
-check "变异 59 改动了守卫（find_type_args_end 去掉 label@ 后续检查）" \
-  mutate "$TMP/mut59" 's/or (is_identifier(nxt) and nxt2 == "@"):/:/'
+check "变异 59 改动了守卫（find_type_args_end 去掉后续标签与注解尾随 lambda 检查）" \
+  mutate "$TMP/mut59" 's/if probe > cursor + 1 and probe < total and tokens\[probe\]\[0\] == "{":/if False:/'
 BIN="$TMP/mut59/architecture_guard.sh" guard "$R"
 BIN=
 check "变异 59 被发现：identity2<Int, String> label@{ debugFlag } 漏报" out_lacks "R7 $MAIN_B3B7:19 → $DBGP.debugFlag"
@@ -2427,18 +2427,172 @@ BIN=
 check "变异 62 被发现：topWhen(val debugFlag) 吞掉 Caller.kt 的真实引用且 MemberWhen.m 漏报" \
   bash -c '! grep -qF "Caller.kt:2 " "$1" && ! grep -qF "Main.kt:51 " "$1"' _ "$TMP/out"
 
-check "变异 63 改动了守卫（skip_statement 把 break@/continue@ 当成语句标签跳过）" \
-  mutate "$TMP/mut63" 's/ and tokens\[index\]\[0\] not in KOTLIN_HARD_KEYWORDS//'
+check "变异 63 改动了守卫（skip_statement 与 skip_expression_term 退回旧无花括号跳转行为）" \
+  mutate "$TMP/mut63" \
+  's/if tok in ("break", "continue"):/if False:/' \
+  's/elif token in ("break", "continue"):/elif False:/' \
+  's/ and tokens\[index\]\[0\] not in KOTLIN_HARD_KEYWORDS//' \
+  's/ and (not same_line_callable or tokens\[index\]\[2\] == tokens\[index - 1\]\[2\])//'
 BIN="$TMP/mut63/architecture_guard.sh" guard "$R"
 BIN=
 check "变异 63 被发现：无花括号 for break@stop / continue@top 吞掉外层 ::debugProbe 第 55/57 行" \
   bash -c '! grep -qF "Main.kt:55 " "$1" && ! grep -qF "Main.kt:57 " "$1"' _ "$TMP/out"
 
 check "变异 64 改动了守卫（局部类头不压入 expr_param 作用域）" \
-  mutate "$TMP/mut64" 's/if ctor_pos < header_end:/if False:/'
+  mutate "$TMP/mut64" 's/if cur < header_end:/if False:/'
 BIN="$TMP/mut64/architecture_guard.sh" guard "$R"
 BIN=
 check "变异 64 被发现：localClassCtor 构造参数默认值里 { LocalDebugClass() } 误报第 68 行" out_has "R7 $MAIN_B3B7:68 → $DBGP.LocalDebugClass"
+
+R=$(new_repo b3b8-r7-edges)
+kt "$R" "$DBG" "$DBGP" \
+  'val debugFlag = 99' \
+  'val debugProbe = 1' \
+  'val debugAnnArg = 99' \
+  'class RuntimeOverrides' \
+  'class LocalBound<T : LocalBound<T>>'
+kt "$R" "app/src/main/java/com/example/dbg/Main.kt" "$DBGP" \
+  'annotation class Tag(val value: Int)' \
+  'annotation class Mark' \
+  'fun <A, B> identity2(block: () -> B): B = block()' \
+  'fun <T> listOf(): List<T> = emptyList()' \
+  'private const val debugAnnArg = 2' \
+  'private val RuntimeOverrides = 1' \
+  'fun fracAndUnary() {' \
+  '  val debugFlag = .5 + debugFlag' \
+  '}' \
+  'fun unaryPlusInit() {' \
+  '  val debugFlag = 1 + +debugFlag' \
+  '}' \
+  'class HostFrac(debugFlag: Int) {' \
+  '  val frac = .5 + debugFlag' \
+  '  val unary = 1 + +debugFlag' \
+  '  fun m() = debugFlag' \
+  '}' \
+  'fun annTrailingInit() {' \
+  '  val debugFlag = identity2<Int, String> @Mark { debugFlag }' \
+  '}' \
+  'fun defaultAnnGeneric(' \
+  '  debugFlag: Int,' \
+  '  value: Int = identity2<Int, String> @Mark { debugFlag },' \
+  '  next: Int = debugFlag' \
+  ') = value + next' \
+  'class CompareCtor(' \
+  '  private val debugFlag: Int,' \
+  '  comparison: Boolean = 1 < 2,' \
+  '  val generic: Map<String, List<Int>> = emptyMap(),' \
+  '  private val debugProbe: Int' \
+  ') {' \
+  '  fun useBoth() = debugFlag + debugProbe' \
+  '}' \
+  'class NonPropCompare(debugFlag: Int, comparison: Boolean = 1 < 2, debugProbe: Int) {' \
+  '  fun useBoth() = debugFlag + debugProbe' \
+  '}' \
+  'val typedAnnOk: @Tag(debugAnnArg) String = ""' \
+  'val typedAnnDebug: @Tag(debugAnnArg) RuntimeOverrides? = null' \
+  'typealias AliasDirect = RuntimeOverrides' \
+  'typealias AliasGeneric = List<RuntimeOverrides>' \
+  'class ExprGenericTypes(RuntimeOverrides: Int) {' \
+  '  val items = listOf<RuntimeOverrides>()' \
+  '}' \
+  'fun jumpReturnInExpr(flag: Boolean): Int {' \
+  '  val debugFlag = if (flag) return@jumpReturnInExpr debugFlag else 0' \
+  '  return debugFlag' \
+  '}' \
+  'fun bracelessStandalone() {' \
+  '  for (debugProbe in 1..2) return@bracelessStandalone debugProbe' \
+  '  ::debugProbe' \
+  '  for (debugProbe in 1..2) break' \
+  '  ::debugProbe' \
+  '  for (debugProbe in 1..2) continue' \
+  '  ::debugProbe' \
+  '  for (debugProbe in 1..2) break' \
+  '  -debugProbe' \
+  '}' \
+  'fun localBoundCheck(): Any {' \
+  '  val before = LocalBound<Nothing>()' \
+  '  class LocalBound<T : LocalBound<T>>(val block: () -> Any = { LocalBound<Nothing>() }) {' \
+  '    fun self() = LocalBound<Nothing>()' \
+  '  }' \
+  '  val after: LocalBound<Nothing>? = null' \
+  '  return LocalBound<Nothing>()' \
+  '}'
+MAIN_B3B8="app/src/main/java/com/example/dbg/Main.kt"
+guard "$R"
+check "B3-B8 fracAndUnary .5 + debugFlag 命中第 9 行" out_has "R7 $MAIN_B3B8:9 → $DBGP.debugFlag"
+check "B3-B8 unaryPlusInit 1 + +debugFlag 命中第 12 行" out_has "R7 $MAIN_B3B8:12 → $DBGP.debugFlag"
+check "B3-B8 HostFrac.m 命中第 17 行（frac/unary 未误报）" out_has "R7 $MAIN_B3B8:17 → $DBGP.debugFlag"
+check "B3-B8 annTrailingInit @Mark { debugFlag } 命中第 20 行" out_has "R7 $MAIN_B3B8:20 → $DBGP.debugFlag"
+check "B3-B8 NonPropCompare.useBoth 命中 debugFlag 与 debugProbe 第 36 行" out_has "R7 $MAIN_B3B8:36 → $DBGP.debugProbe"
+check "B3-B8 typedAnnDebug 的注解后类型 RuntimeOverrides? 命中第 39 行" out_has "R7 $MAIN_B3B8:39 → $DBGP.RuntimeOverrides"
+check "B3-B8 typealias 直接右值 AliasDirect 命中第 40 行" out_has "R7 $MAIN_B3B8:40 → $DBGP.RuntimeOverrides"
+check "B3-B8 typealias 泛型右值 AliasGeneric 命中第 41 行" out_has "R7 $MAIN_B3B8:41 → $DBGP.RuntimeOverrides"
+check "B3-B8 listOf<RuntimeOverrides>() 命中第 43 行" out_has "R7 $MAIN_B3B8:43 → $DBGP.RuntimeOverrides"
+check "B3-B8 jumpReturnInExpr 命中 return@jumpReturnInExpr debugFlag 第 46 行" out_has "R7 $MAIN_B3B8:46 → $DBGP.debugFlag"
+check "B3-B8 无花括号 for return@bracelessStandalone 后独立 ::debugProbe 命中第 51 行" out_has "R7 $MAIN_B3B8:51 → $DBGP.debugProbe"
+check "B3-B8 无花括号 for break 后独立 ::debugProbe 命中第 53 行" out_has "R7 $MAIN_B3B8:53 → $DBGP.debugProbe"
+check "B3-B8 无花括号 for continue 后独立 ::debugProbe 命中第 55 行" out_has "R7 $MAIN_B3B8:55 → $DBGP.debugProbe"
+check "B3-B8 无花括号 for break 后 -debugProbe 命中第 57 行" out_has "R7 $MAIN_B3B8:57 → $DBGP.debugProbe"
+check "B3-B8 localBoundCheck 声明前 before 命中第 60 行" out_has "R7 $MAIN_B3B8:60 → $DBGP.LocalBound"
+check "B3-B8 放行：HostFrac 初始化 / defaultAnnGeneric / CompareCtor / @Tag(debugAnnArg) / return 尾 / LocalBound 泛型上界及后续零误报" \
+  bash -c '! grep -qE "Main\.kt:(15|16|24|25|33|38|47|50|52|54|56|61|62|64|65) " "$1"' _ "$TMP/out"
+check "B3-B8 注解实参 @Tag(debugAnnArg) 在第 39 行自身不误报 debugAnnArg" out_lacks "R7 $MAIN_B3B8:39 → $DBGP.debugAnnArg"
+
+check "变异 65 改动了守卫（skip_expression_term 去掉前导点小数分支）" \
+  mutate "$TMP/mut65" 's/elif token == "\." and index + 1 < total and tokens\[index + 1\]\[0\]\[0\]\.isdigit():/elif False:/'
+BIN="$TMP/mut65/architecture_guard.sh" guard "$R"
+BIN=
+check "变异 65 被发现：.5 + debugFlag 漏报第 9 行且 HostFrac.frac 误报第 15 行" \
+  bash -c '! grep -qF "Main.kt:9 " "$1" && grep -qF "Main.kt:15 " "$1"' _ "$TMP/out"
+
+check "变异 66 改动了守卫（skip_expression_term 去掉一元 +）" \
+  mutate "$TMP/mut66" 's/elif token in ("+", "-", "!"):/elif token in ("-", "!"):/'
+BIN="$TMP/mut66/architecture_guard.sh" guard "$R"
+BIN=
+check "变异 66 被发现：1 + +debugFlag 漏报第 12 行且 HostFrac.unary 误报第 16 行" \
+  bash -c '! grep -qF "Main.kt:12 " "$1" && grep -qF "Main.kt:16 " "$1"' _ "$TMP/out"
+
+check "变异 67 改动了守卫（declare_parameters 无条件把 < 计作角括号深度）" \
+  mutate "$TMP/mut67" 's/if not in_default and after_colon:/if True:/'
+BIN="$TMP/mut67/architecture_guard.sh" guard "$R"
+BIN=
+check "变异 67 被发现：CompareCtor 比较默认值 1 < 2 吞掉第二个构造属性，useBoth 误报第 33 行" \
+  out_has "R7 $MAIN_B3B8:33 → $DBGP.debugProbe"
+
+check "变异 68 改动了守卫（去掉表达式泛型与 typealias 类型区间及注解参数暂停）" \
+  mutate "$TMP/mut68" \
+  's/and index < type_zone_end:/and False:/' \
+  's/type_zone_end = max(type_zone_end, end_gt)/type_zone_end = type_zone_end/' \
+  's/type_zone_end = max(type_zone_end, skip_type(tokens, pos + 1))/type_zone_end = type_zone_end/'
+BIN="$TMP/mut68/architecture_guard.sh" guard "$R"
+BIN=
+check "变异 68 被发现：@Tag(debugAnnArg) 误报第 38 行且 listOf<RuntimeOverrides>() 与 typealias AliasGeneric 漏报第 41/43 行" \
+  bash -c 'grep -qF "Main.kt:38 " "$1" && ! grep -qF "Main.kt:41 " "$1" && ! grep -qF "Main.kt:43 " "$1"' _ "$TMP/out"
+
+check "变异 69 改动了守卫（skip_expression_term 去掉 jump 表达式与跨行 :: 约束）" \
+  mutate "$TMP/mut69" \
+  's/elif token in ("return", "throw"):/elif False:/' \
+  's/and (not same_line_callable or tokens\[index\]\[2\] == tokens\[index - 1\]\[2\])):/):/'
+BIN="$TMP/mut69/architecture_guard.sh" guard "$R"
+BIN=
+check "变异 69 被发现：return@jumpReturnInExpr debugFlag 漏报第 46 行且 return@bracelessStandalone 后 ::debugProbe 漏报第 51 行" \
+  bash -c '! grep -qF "Main.kt:46 " "$1" && ! grep -qF "Main.kt:51 " "$1"' _ "$TMP/out"
+
+check "变异 70 改动了守卫（局部变量/类头前缘回退 ctor_pos 且去掉声明后局部类型登记）" \
+  mutate "$TMP/mut70" \
+  's/expr_param_start\.setdefault(cur, \[\])/expr_param_start.setdefault(ctor_pos, [])/' \
+  's/deferred_local_types_at\.setdefault(min(header_end, total - 1), set())\.add(local_t)/pass/'
+BIN="$TMP/mut70/architecture_guard.sh" guard "$R"
+BIN=
+check "变异 70 被发现：LocalBound 泛型上界与声明后类型标注分别误报第 61/64 行" \
+  bash -c 'grep -qF "Main.kt:61 " "$1" && grep -qF "Main.kt:64 " "$1"' _ "$TMP/out"
+
+check "变异 71 改动了守卫（find_type_args_end 不再识别泛型后紧跟 @Mark 注解的尾随 lambda）" \
+  mutate "$TMP/mut71" 's/if tokens\[probe\]\[0\] == "@":/if False:/'
+BIN="$TMP/mut71/architecture_guard.sh" guard "$R"
+BIN=
+check "变异 71 被发现：identity2<Int, String> @Mark { debugFlag } 漏报第 20 行且 defaultAnnGeneric.value 误报第 24 行" \
+  bash -c '! grep -qF "Main.kt:20 " "$1" && grep -qF "Main.kt:24 " "$1"' _ "$TMP/out"
 
 echo "architecture_guard_test: $PASSED passed, $FAILED failed"
 [ "$FAILED" -eq 0 ]
