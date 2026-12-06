@@ -479,7 +479,7 @@ def _match_line_end(buf, pos):
 
 
 def _normalize_label(raw):
-    return re.sub(r"[ \t\r\n]+", " ", raw.decode("utf-8", "surrogateescape").strip()).casefold()
+    return re.sub(r"[ \t\r\n]+", " ", raw.decode("utf-8", "surrogateescape").strip(" \t\r\n")).casefold()
 
 
 def _utf8_char_step(buf, i):
@@ -903,6 +903,7 @@ def markdown_code_spans(data):
                     opener = brackets.pop()
                     if opener["active"]:
                         matched_end = None
+                        try_shortcut = True
                         if index + 1 < end and buf[index + 1] == 40:  # '(...)' 行内链接/图片
                             matched_end = _parse_inline_link_tail(buf, index + 1)
                         elif index + 1 < end and buf[index + 1] == 91:  # '[...]' 完整或折叠引用链接
@@ -910,16 +911,14 @@ def markdown_code_spans(data):
                                 self_lbl = _parse_link_label(buf, opener["pos"])
                                 if self_lbl is not None and self_lbl[0] == index + 1 and self_lbl[1] in defined_labels:
                                     matched_end = index + 3
+                                try_shortcut = False
                             else:
                                 ref_lbl = _parse_link_label(buf, index + 1)
                                 if ref_lbl is not None:
+                                    try_shortcut = False
                                     if ref_lbl[1] in defined_labels:
                                         matched_end = ref_lbl[0]
-                                else:
-                                    self_lbl = _parse_link_label(buf, opener["pos"])
-                                    if self_lbl is not None and self_lbl[0] == index + 1 and self_lbl[1] in defined_labels:
-                                        matched_end = index + 1
-                        else:  # 简写引用链接
+                        if matched_end is None and try_shortcut:  # 简写引用（含行内尾解析失败后的回退；语法有效但未定义第二标签阻止回退）
                             self_lbl = _parse_link_label(buf, opener["pos"])
                             if self_lbl is not None and self_lbl[0] == index + 1 and self_lbl[1] in defined_labels:
                                 matched_end = index + 1

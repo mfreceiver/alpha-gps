@@ -191,7 +191,12 @@ w_cjk_1000_notdef() { with_tool; local lbl; lbl=$(python3 -c 'print("汉" * 1000
 w_greek_casefold_fullref() { with_tool; put "$R/README.md" '[ς]: https://example.com' $'\n\n' "[outer [x][Σ]](\`$REF\`)" $'\n'; }
 w_atx_no_refdef() { with_tool; put "$R/README.md" "# [demo]: \`$REF\`" $'\n'; }
 w_atx_no_register_outer() { with_tool; put "$R/README.md" '# [atx]: https://example.com' $'\n\n' "[outer [x][atx]](\`$REF\`)" $'\n'; }
-w_setext_after_def() { with_tool; put "$R/README.md" '[s]: https://example.com' $'\n' 'Heading' $'\n' '===' $'\n' "$(mdref "$REF")" $'\n'; }
+w_setext_after_def() { with_tool; put "$R/README.md" '[s]: https://example.com' $'\n' 'Heading' $'\n' '===' $'\n' "[outer [s]](\`$REF\`)" $'\n'; }
+w_nbsp_same_match() { with_tool; put "$R/README.md" $'[\xc2\xa0inner\xc2\xa0]: https://example.com' $'\n\n' $'[outer [\xc2\xa0inner\xc2\xa0]]'"(\`$REF\`)" $'\n'; }
+w_nbsp_mismatch() { with_tool; put "$R/README.md" '[inner]: https://example.com' $'\n\n' $'[outer [\xc2\xa0inner\xc2\xa0]]'"(\`$REF\`)" $'\n'; }
+w_ascii_space_match() { with_tool; put "$R/README.md" '[inner]: https://example.com' $'\n\n' "[outer [ inner ]](\`$REF\`)" $'\n'; }
+w_inline_tail_fail_shortcut() { with_tool; put "$R/README.md" '[inner]: https://example.com' $'\n\n' "[outer [inner](bad text)](\`$REF\`)" $'\n'; }
+w_fullref_undef_blocks_shortcut() { with_tool; put "$R/README.md" '[inner]: https://example.com' $'\n\n' "[outer [inner][undefined]](\`$REF\`)" $'\n'; }
 w_nested_shortcut_link() { with_tool; put "$R/README.md" '[inner]: https://example.com' $'\n\n' "[outer [inner]](\`$REF\`)" $'\n'; }
 w_nested_collapsed_link() { with_tool; put "$R/README.md" '[inner]: https://example.com' $'\n\n' "[outer [inner][]](\`$REF\`)" $'\n'; }
 w_nested_img_active() { with_tool; put "$R/README.md" '[img]: https://example.com' $'\n\n' "[outer ![img]](\`$REF\`)" $'\n'; }
@@ -328,6 +333,9 @@ positive cjk1000notdef "超过 999 个汉字的链接标签不是定义，其目
 positive greekfullref "Unicode 大小写折叠（Σ vs σ）匹配完整引用使外层失活，引用放行" w_greek_casefold_fullref
 positive atxnorefdef "ATX 标题中形如 [demo]: 的内容不作引用定义，保留内联代码引用放行" w_atx_no_refdef
 positive setextafterdef "Setext 标题前合法链接引用定义后有效引用放行" w_setext_after_def
+positive nbspmatch "两端同样含 U+00A0 的标签互相匹配使外层失活，引用放行" w_nbsp_same_match
+positive asciispacematch "标签首尾 ASCII 空格归一化匹配使外层失活，引用放行" w_ascii_space_match
+positive tailfailshortcut "行内链接尾解析失败后回退到已定义简写引用使外层失活，引用放行" w_inline_tail_fail_shortcut
 positive nestedshortcut "已定义内层简写引用 [inner] 使外层方括号失活，尾随引用放行" w_nested_shortcut_link
 positive nestedcollapsed "已定义内层折叠引用 [inner][] 使外层方括号失活，尾随引用放行" w_nested_collapsed_link
 positive fullrefundef "未定义完整引用标签内的反引号保留内联代码跨度并放行" w_fullref_undef_span
@@ -373,6 +381,8 @@ negative n-htmltype7before "type 7 HTML 块遇空行闭合前的引用被拦截"
 negative n-cjk999def "恰好 999 个汉字的链接引用定义目的地里的引用被拦截" host:port blob w_cjk_999_def
 negative n-atxnoregister "ATX 标题不登记引用标签，后续外层链接保持活性并跳过目的地引用，拦截" host:port blob w_atx_no_register_outer
 negative n-nestedimgactive "内层图片引用不使外层链接失活，外层目的地引用被跳过并拦截" host:port blob w_nested_img_active
+negative n-nbspmismatch "标签首尾 U+00A0 不被 CommonMark strip() 剥除，外层保持活性并拦截" host:port blob w_nbsp_mismatch
+negative n-undefblocks "语法有效但未定义的完整引用标签阻止回退简写引用，外层保持活性并拦截" host:port blob w_fullref_undef_blocks_shortcut
 negative n-blanksplit "跨空行的未闭合反引号不构成代码跨度，拦截" host:port blob w_blank_split
 negative n-line2url "第二行反引号内的带协议路径同样拦截（防偏移误加）" host:port blob w_line2_url
 negative n-line2hosturl "第二行反引号内的真实 URL 拦截且不截掉前缀" host:port blob w_line2_host_url "$HP"
@@ -838,7 +848,12 @@ ref = sys.argv[2].encode()
 # 1. Unicode 大小写折叠完整引用：ς vs Σ，标签内不产代码跨度（即使含反引号）
 doc_greek = b"[\xcf\x82 `" + ref + b"`]: https://example.com\n\n[x][\xce\xa3 `" + ref + b"`]\n"
 assert mod.markdown_code_spans(doc_greek) == {}, "Unicode casefold (Σ vs ς) 应抑制完整引用标签跨度"
-# 2. 目标引用文本本身为 `R` 时，完整引用定义+单次引用标签不产任何代码跨度；对比未定义时产出精确字节跨度
+# 2. U+00A0 不换行空格不可剥除：定义无 NBSP 时，含 NBSP 的标签不得当作完整引用标签，必须产出精确字节跨度
+doc_nbsp = b"[tag `" + ref + b"`]: https://example.com\n\n[x][\xc2\xa0tag `" + ref + b"`]\n"
+spans_nbsp = mod.markdown_code_spans(doc_nbsp)
+nbsp_s = doc_nbsp.index(ref, doc_nbsp.index(b"[x]"))
+assert spans_nbsp == {nbsp_s + len(ref): nbsp_s}, spans_nbsp
+# 3. 目标引用文本本身为 `R` 时，完整引用定义+单次引用标签不产任何代码跨度；对比未定义时产出精确字节跨度
 doc_def = b"[`" + ref + b"`]: https://example.com\n\n[text][`" + ref + b"`]\n"
 assert mod.markdown_code_spans(doc_def) == {}, "已定义完整引用标签 [`R`] 不应产出代码跨度"
 doc_undef = b"[other]: https://example.com\n\n[text][`" + ref + b"`]\n"
@@ -860,6 +875,23 @@ doc_def = b"[`" + ref + b"`]: https://example.com\n\n[text][`" + ref + b"`]\n"
 sys.exit(0 if mod.markdown_code_spans(doc_def) != {} else 1)
 PY
 check "变异（禁用完整引用标签识别）：单次出现跨度断言立刻捕获多出代码跨度" test "$rc_mut_fullref" -eq 0
+
+build m-nonbsp w_nbsp_mismatch
+weak nonbsp '.strip(" \t\r\n")' '.strip()'
+scan "$SCAN" "$(rev "$R")"; check "强扫描器：首尾含 U+00A0 的标签不匹配普通标签，外层链接保持活性并拦截" hit host:port blob
+scan "$WEAK" "$(rev "$R")"; check "变异（strip() 无参数剥除 NBSP）：被 U+00A0 边界回归识破" ok_pass
+
+build m-notailfallback w_inline_tail_fail_shortcut
+weak notailfallback 'if matched_end is None and try_shortcut:' 'if False:'
+scan "$SCAN" "$(rev "$R")"; check "强扫描器：行内尾解析失败后回退到简写引用使外层失活" ok_pass
+scan "$WEAK" "$(rev "$R")"; check "变异（去掉简写引用及行内尾回退）：被行内尾失败回退回归识破" hit host:port blob
+
+build m-nosetextdef w_setext_after_def
+weak nosetextdef 'leaf["chunks"].append((line_end, line_end))
+            close_leaf()' 'inline_blocks.append((False, leaf["chunks"]))
+            leaf = None'
+scan "$SCAN" "$(rev "$R")"; check "强扫描器：Setext 标题前合法定义对后续简写引用有效" ok_pass
+scan "$WEAK" "$(rev "$R")"; check "变异（禁止 Setext 块收集引用定义）：被 Setext 标签依赖回归识破" hit host:port blob
 
 build m-nosetext w_bq_setext
 weak nosetext 'if in_para and SETEXT_RE.match(tail):' 'if False and in_para and SETEXT_RE.match(tail):'
