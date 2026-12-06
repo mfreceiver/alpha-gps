@@ -61,7 +61,8 @@ GIT_ENV = {
 # 提交正文、其他对象和配置里的精确指纹仍照常扫描。
 PUBLISHED_V070 = b"8b6989594cd7c713e80bf43cd6b56cd447d277e1"
 # v0.7.0 中已核对的上游公开联系地址、旧 Sentry DSN、语言语法、
-# 相机端口测试和二进制误命中，以及 v0.8.1 新增的相机 loopback 端口测试字面量。
+# 相机端口测试和二进制误命中，v0.8.1 新增的相机 loopback 端口测试字面量，
+# 以及 0842c54f 历史版本中 architecture_guard_test.sh 含 Legacy.java 第 2 行的测试输出断言（55eb1a10）。
 # 仅对应类别和不可变 blob，精确指纹优先。
 HISTORICAL_BLOBS = {
     "email": frozenset(b"""
@@ -109,6 +110,7 @@ HISTORICAL_BLOBS = {
     "host:port": frozenset(b"""
         202b7f1ae1e4c5c6ce0b152ea1741254b4d5e482
         21932a62b96d3c2ac90e287f5b9c009ae06e8782
+        55eb1a102b742570ded4ee93aafcb38900e4a55c
         82b6ffafff1f39ce6ef0a87ea6667d08607b2008
         90360fac8b3389ee777d0d301ead098b3b301d78
         9739a16c125ddecf388193286f344d826257e79b
