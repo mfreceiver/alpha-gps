@@ -733,6 +733,19 @@ kt "$R" "$SEAM" com.saschl.cameragps.debug "object Seam"
 kt "$R" "$APP_MAIN/AppServices.kt" com.saschl.cameragps "import $DBG_TYPE.Inner"
 guard "$R"
 check "嵌套类型记到外层声明上" rc_out 1 "R7 $APP_MAIN/AppServices.kt:2 → $DBG_TYPE"
+R=$(new_repo r7aftertemplate)
+kt "$R" "$DBG" com.saschl.cameragps.debug 'val tag = "${1 + 1}"' 'val raw = $$"""$${1}"""' "object RuntimeOverrides"
+kt "$R" "$SEAM" com.saschl.cameragps.debug "object Seam"
+kt "$R" "$APP_MAIN/AppServices.kt" com.saschl.cameragps "import $DBG_TYPE"
+guard "$R"
+check "字符串模板（含多美元插值）之后的顶层声明照常收集" rc_out 1 "R7 $APP_MAIN/AppServices.kt:2 → $DBG_TYPE"
+R=$(new_repo r7nestedtemplate)
+kt "$R" "$DBG" com.saschl.cameragps.debug 'class Holder { val tag = "${1 + 1}"; class Nested }' \
+  'val text = "$ tag"'
+kt "$R" "$SEAM" com.saschl.cameragps.debug "object Seam"
+kt "$R" "$APP_MAIN/AppServices.kt" com.saschl.cameragps "import com.saschl.cameragps.debug.Nested"
+guard "$R"
+check "类体里的字符串模板不改变嵌套深度：模板之后的嵌套类型不算顶层声明" rc_out 0 "$PASS"
 R=$(new_repo r7alias)
 kt "$R" "$DBG" com.saschl.cameragps.debug "typealias RuntimeOverrides = Any"
 kt "$R" "$SEAM" com.saschl.cameragps.debug "object Seam"
@@ -1126,6 +1139,32 @@ check "变异 24 改动了守卫（所在包不看名字本身，只看上级包
 BIN="$TMP/mut24/architecture_guard.sh" guard "$R"
 BIN=
 check "变异 24 被发现：星号导入的调试专属包不再命中" rc_is 0
+R=$(new_repo mut-brace)
+kt "$R" "$DBG" com.saschl.cameragps.debug 'val tag = "${1 + 1}"' "object RuntimeOverrides"
+kt "$R" "$SEAM" com.saschl.cameragps.debug "object Seam"
+kt "$R" "$APP_MAIN/AppServices.kt" com.saschl.cameragps "import $DBG_TYPE"
+check "变异 25 改动了守卫（模板收尾的 } 不再产出）" \
+  mutate "$TMP/mut25" 's/^            yield token, line$/            if not (in_template and token == "}" and braces == 0):\n                yield token, line/'
+BIN="$TMP/mut25/architecture_guard.sh" guard "$R"
+BIN=
+check "变异 25 被发现：字符串模板之后声明的类型没被收集" rc_is 0
+R=$(r1_sample mut-newline-import "import" "com.saschl.cameragps.ui.Receipt")
+check "变异 26 改动了守卫（import 之后另起一行不再报错）" \
+  mutate "$TMP/mut26" 's/^        raise ValueError(f"第 {tokens\[index\]\[1\]} 行的 import 无法解析")$/        return False/'
+BIN="$TMP/mut26/architecture_guard.sh" guard "$R"
+BIN=
+check "变异 26 被发现：关键字后换行的写坏 import 不再报扫描错误" mutation_caught_without 2 "import 无法解析"
+R=$(new_repo mut-classref)
+kt "$R" "$DBG" com.saschl.cameragps.debug "val c = String::class" "val d = 1"
+kt "$R" "$SEAM" com.saschl.cameragps.debug "object Seam"
+kt "$R" "$APP_MAIN/AppServices.kt" com.saschl.cameragps "import com.saschl.cameragps.debug.val"
+guard "$R"
+check "::class 后面跟着名字时也不算声明" rc_out 0 "$PASS"
+check "变异 27 改动了守卫（::class 里的 class 也当成声明关键字）" \
+  mutate "$TMP/mut27" 's/and (token != "class" or index < 2 or tokens\[index - 1\]\[0\] != ":" or tokens\[index - 2\]\[0\] != ":"))/and True)/'
+BIN="$TMP/mut27/architecture_guard.sh" guard "$R"
+BIN=
+check "变异 27 被发现：::class 被当成了一个叫 val 的声明" rc_is 1
 
 echo "architecture_guard_test: $PASSED passed, $FAILED failed"
 [ "$FAILED" -eq 0 ]

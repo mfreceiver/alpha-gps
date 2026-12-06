@@ -126,8 +126,7 @@ class Tokens:
             self.advance(edge.end())
             if edge[0] == head:  # 转义与结束引号之外的边界只有这一种写法
                 yield "{", self.line
-                yield from self.code(in_template=True)
-                yield "}", self.line  # 模板收尾的 } 也产出来，花括号在 token 流里才是平衡的
+                yield from self.code(in_template=True)  # 模板收尾的 } 由 code() 产出来，花括号在 token 流里才是平衡的
             elif edge[0].startswith('"'):
                 return
         raise ValueError(f"第 {self.line} 行的字符串未结束")
