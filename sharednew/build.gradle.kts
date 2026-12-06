@@ -240,6 +240,11 @@ kotlin {
         }
         minSdk = 31
 
+        lint {
+            // An error fails the build; scripts/lint_gate.sh also counts what the reports hold.
+            abortOnError = true
+        }
+
         withHostTestBuilder {
         }.configure {
             // Robolectric Compose UI tests (glass overlay focus) need the merged test manifest

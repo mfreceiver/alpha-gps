@@ -123,6 +123,11 @@ android {
     buildFeatures {
         compose = true
     }
+
+    lint {
+        // An error fails the build; scripts/lint_gate.sh also counts what the reports hold.
+        abortOnError = true
+    }
 }
 
 androidComponents {
