@@ -1475,6 +1475,23 @@ find app/build sharednew/build heif/build -type f \( -name 'TEST-*.xml' -o -name
 - **设备与样本**：2b 需要一台设备（模拟器或手机）；冒烟第 3–8 项与协议片段、ARW 样本分别按 5.2 的授权进行，未授权的逐项记「待验」。
 - **放行**：2a——主机接缝用例通过；2b——本轮三份设备报告非空、零失败，样本的授权状态逐项注明。B3 只等 2a。
 
+**签收记录（2026-12-06，在提交 `9ba7c3f9` 上验收，含 2a 主机部分与 2b 设备自动测试部分）**
+
+- **做了什么**（B2 与先并入的 B3-B 第 1 轮在 `20511bff..9ba7c3f9` 同支推进，下仅列 B2 项）：
+  - F-T01 内部时钟重载与整包边界：`54415098`、`659b425b`、`f752133f`。
+  - F-T09 替身收拢与过大套件拆分：`3d589c2e`、`f76cd67f`、`629d2069`、`8632b577`、`5dc4b1a8`、`96345a4d`、`7fa5a675`、`73363e56`、`3f4cfce7`、`b3938299`。
+  - F-T10 弱断言与自算期望补充：`6237f4a0`、`6fc94c17`、`c4540662`、`7c11b8fd`、`ac4375cb`、`65d475f3`、`c9eee81a`、`98fd3a00`。
+  - F-T04 Android 接缝与设备接线：Robolectric 主机接缝与夹具 `ffd64e98`、`cbcfca11`、`201c5103`、`051cb71e`、`7a221ded`、`5f0dc5f1`、`a6cb6682`、`0b9c5a70`、`3ea70978`、`bd8d8f0c`、`5bfd6750`、`6f12464b`、`586b3850`、`796dff6d`、`88c2891d`、`7c847aa6`；设备接线（MediaStore、HEIF 解码与取消入口、parked handle 委托、虚拟照片库下载）`14ae6386`、`f2ffddb5`、`a864bc41`、`1b8c4e8d`、`26d056bf`、`db60a79a`、`f16aac78`、`039efc7d`、`17f94f35`、`58345ae0`（并补记待办 #96、#97 留给后续细化）。
+  - F-T05 设备测试基线清零与前置收权：`7a5296f5`、`90649dcf`、`f4663e77`、`07f447ec`、`274e7cb5`、`c42713c4`、`33c309a6`、`ed7e2626`、`ae505309`、`4880ac11`、`ad00ee4e`、`3fb81835`、`cf1daae7`、`2ebf2b11`、`9ba7c3f9`；同提交从 `docs/todo.md` 移出 #93。
+- **专项命令与数字对照【事实】**：
+  - 主机日常（`9ba7c3f9`，`TMPDIR=/tmp scripts/check.sh`）：`sharednew:testAndroidHostTest` 1,608 → 1,633，`app:testDebugUnitTest` 260 → 299（含 `LocationSenderServiceLifecycleTest`、`CameraDeviceCompanionServiceTest`、`PairingManagerTest`、`HostAppRigTest` 等 Robolectric 接缝与夹具用例），合计 1,868 → 1,932；行覆盖 72.74% → 75.80%（20,947 / 27,636 行；只记录，D-009）；收权脚本离线自测 9 场景 / 191 断言全过。
+  - 设备自动测试（共用模拟器，Android 15 / API 35 / x86_64，`9ba7c3f9`，四条命令全部 0 失败）：`:app:connectedDebugAndroidTest` 67 项 0 败（117 s）；`:sharednew:connectedAndroidDeviceTest`（不带样本）1,069 项 0 败（68 s）；`:heif:connectedDebugAndroidTest` 4 项 0 败（13 s）；`:sharednew:connectedAndroidDeviceTest -PsonyImageFixtures=…` 1,071 项 0 败（74 s，含 `SonyCameraImageFixtureTest` 2 个用例）。基线 7 + 2 个失败的分类结论逐条记入 `SMOKE_TESTS.md` 自动 2。
+- **反向验收**：
+  - 主机接缝与收权脚本：收权脚本 M1–M7 各自使 2–7 条自测断言失败；`HostAppRig` H1–H4 各自使 1–4 条 `HostAppRigTest` 用例失败；配对与前后台生命周期的埋错均在对应独立复审内留证。
+  - 设备仪器断言（`9ba7c3f9`）：将 `LocationPermissionBoxTest` 的 `PERMISSION_DENIED` 改为 `PERMISSION_GRANTED` 后 `:app:connectedDebugAndroidTest` 退出码 1、XML 含该用例失败；还原后重跑通过。
+- **独立复审**：各小批均由 `gpt-6.2-sol` 独立复审（`B2-pair1-sol`、`B2-pairing-sol`、`B2-pairing2-sol`、`B2-E-sol`、`B2-F-sol`、`B2-CE-sol`、`B2-C2F-sol`、`B2-close2-sol`、`B2-close3-sol`、`B2-close4-sol`、`B2-close5-sol`；第 3 轮后按 D-021 请 `gemini-4-neon` 分析并记录于 `B2-close2-neon.md`），最终收尾增量在 `9ba7c3f9` 上由 `B2-close5-sol` 给出「可签收，必须修改 0 项」。
+- **F-T08 授权与仍未核实（留给后续）**：依 D-011 与 D-020，真实相机协议片段「待真机验证」（未在没有真机时伪造入库），ARW 原始样本「待提供」；既有实拍照片样本 `SonyCameraImageFixtureTest` 2 例已在设备测试通过。真机冒烟第 3–8 项由所有者择机执行（第 6、7 项仍是 B6 硬门槛）；待办 #96（HEIF 解码中途取消设备验证）与 #97（四角可辨方向样本）保留在 `docs/todo.md`。
+
 ### B3 检查闭环
 
 - **进入条件**：B2 的 2a 已签收；5.1 第 6、7 项已决定（未决定按默认）。

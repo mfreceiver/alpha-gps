@@ -38,7 +38,7 @@
 
 - **业务承诺**：需要真实 Android 系统的测试（界面仪器测试、原生解码）在设备上实际安装并运行过。
 - **前置**：一台已解锁的设备或模拟器。调试包同时含 arm64-v8a 与 x86_64 两种 ABI，arm64 手机和 x86_64 模拟器都能装。**共用模拟器按它所属项目的使用纪律执行**（纪律原文在那个项目的本机资料里，不入库）：先向它的管理脚本查状态，确认空闲再用；所有 adb 设备命令都显式写 `-s <串号>`，不用 `-e`、`-d`，也不用不带设备参数的命令；不执行 `adb kill-server`、`adb disconnect`；Gradle 设备测试一律带 `ANDROID_SERIAL=<串号>`；本机同一时刻只跑一个模拟器；是自己启动的，用完就关，是别人启动的，用完不去关；局域网里的其它设备一律不碰。**设备上如果装有同包名的旧版本（正式包或以前的调试包），Gradle 的设备测试会用本次调试包覆盖它，并在测试结束后卸载，旧版本里的数据会随之丢失**；需要保留时先问所有者（2026-12-05 第一次实跑时就覆盖并卸载了共用模拟器上原有的安装）。开始前用 `adb -s <串号> shell getprop ro.build.version.sdk` 与 `adb -s <串号> shell getprop ro.product.cpu.abi` 记录 API 级别与 ABI。
-- **操作**（`<串号>` 换成那台共用模拟器的串号）：
+- **操作**（`<串号>` 换成那台共用模拟器的串号；AGP 9.4.1 的任务级 `--serial` 会在 `DeviceProviderInstrumentTestTask.getFilteredDevices` 对不可变集合调用 `remove` 抛 `UnsupportedOperationException`，前置收权任务已明确拒绝它，选设备一律通过 `ANDROID_SERIAL`）：
 
 ```bash
 ANDROID_SERIAL=<串号> ./gradlew --no-daemon --rerun-tasks :app:connectedDebugAndroidTest
@@ -51,12 +51,17 @@ test -f sharednew/src/cameraImageTest/fixtures/sony/manifest.json \
 
 - **可观察结果**：每个模块都有本轮的非空报告，记录提交号、命令、API 级别、ABI、测试总数 / 跳过 / 失败、耗时，以及原图样本是否到位。带样本的那次运行，报告里必须有 `SonyCameraImageFixtureTest` 的用例，才说明样本真的被执行了；样本不在本机时那一条记 `未运行（实拍样本未跑）`。报告位置用下面这条命令找：
   `find app/build sharednew/build heif/build -type f \( -name 'TEST-*.xml' -o -name index.html \) -path '*connected*'`
-- **基线与判定**（2026-12-05 第一次在共用模拟器上实跑，Android 15 / API 35 / x86_64，提交 `d320f8b4`，应用代码与审计时相同）：
-  - `app`：66 个测试，7 个失败——`AdaptiveLayoutTest.longCameraNameWrapsWithLargeText`、`DeviceReviewFeedbackTest.emptyListExpandsPreviouslyScrolledToolbar`、`WifiSettingsFeedbackTest.vpnSettingsFailureIsReportedByBothPurposes`、`TransmissionNotificationTest.blockedDisconnectAlertsStillUpdateCountsAndRestoreWaiting`、`AlphaNavDisplayTest.pendingFlightSnapsAndHoldsTheCommittedDestinationUntilFallback`、`AlphaNavDisplayTest.matchedTitleSnapsTheStackAndOwnsTheLockUntilItLands`、`LocationPermissionBoxTest.foregroundGrantRequiresSeparateBackgroundAccess`。
-  - `sharednew`（不带样本）：全部通过（那次的结果被后一次运行覆盖，没有留下计数）。
-  - `heif`：4 个测试全部通过（原生解码库在 x86_64 模拟器上可用）。
-  - `sharednew`（带样本）：1,024 个测试，2 个失败，都是 `SonyCameraImageFixtureTest`——这台模拟器上找不到 `libalpha_heif.so`（`sharednew` 的设备测试包里没有带 x86_64 的原生库，原因待查）。
-  - 这 7 + 2 个失败在改进工作开始之前就存在。它们逐条分类（模拟器环境相关 / 测试自身的问题 / 真缺陷）并处理之前，**自动 2 不能记为通过**；分类处理排在《改进方案》第 2 批（F-T05）。
+- **基线与判定**：
+  - **2026-12-05 首次基线**（共用模拟器，Android 15 / API 35 / x86_64，提交 `d320f8b4`，应用代码与审计时相同）：`app` 66 个测试 7 个失败；`sharednew` 不带样本全过（被后一次覆盖未留计数）；`heif` 4 个全过；`sharednew` 带样本 1,024 个 2 个失败（`SonyCameraImageFixtureTest` 找不到 `libalpha_heif.so`）。
+  - **7 + 2 个失败的逐条分类与处置**（F-T05）：
+    1. `AdaptiveLayoutTest.longCameraNameWrapsWithLargeText`：测试自身问题（断言早于两行省略设计，`f4663e77` 改为核对两行与省略号）。
+    2. `DeviceReviewFeedbackTest.emptyListExpandsPreviouslyScrolledToolbar`：模拟器密度与测试自身问题（像素阈值未随密度换算，`07f447ec` 改用 dp）。
+    3. `WifiSettingsFeedbackTest.vpnSettingsFailureIsReportedByBothPurposes`：测试自身问题（同一 Activity 二次装配，`274e7cb5` 拆成各自成例）。
+    4. `TransmissionNotificationTest.blockedDisconnectAlertsStillUpdateCountsAndRestoreWaiting`：测试自身问题（期望表早于单机通知设计，`c42713c4` 按单机与双机核对）。
+    5. `AlphaNavDisplayTest.pendingFlightSnapsAndHoldsTheCommittedDestinationUntilFallback`、`matchedTitleSnapsTheStackAndOwnsTheLockUntilItLands`：测试自身问题（夹具文本无字号、返回滑动晚一帧挂载，`33c309a6`、`ed7e2626` 补字号并等待挂载）。
+    6. `LocationPermissionBoxTest.foregroundGrantRequiresSeparateBackgroundAccess`：模拟器环境前置问题（复用覆盖安装保留了先前授予的后台定位权限，测试内自我收权会触发 AOSP `killUid`；由 `app:revokeBackgroundLocationBeforeDeviceTests` 在设备测试前通过 `scripts/revoke_background_location_for_device_tests.py` 显式收回授权，`ae505309`、`4880ac11`、`ad00ee4e`、`cf1daae7`、`2ebf2b11`、`9ba7c3f9`）。
+    7. `sharednew` `SonyCameraImageFixtureTest`（2 个失败）：构建配置问题（KMP 编译未请求构建类型，原生解码库落入仅含 arm64 的变体；`7a5296f5`、`90649dcf` 修正）。
+  - **2026-12-06 第 2 批清零实跑**（共用模拟器，Android 15 / API 35 / x86_64，提交 `9ba7c3f9`）：四条命令全部退出 0、0 失败——`:app:connectedDebugAndroidTest` 67 项 0 败（117 s）、`:sharednew:connectedAndroidDeviceTest`（不带样本）1,069 项 0 败（68 s）、`:heif:connectedDebugAndroidTest` 4 项 0 败（13 s）、`:sharednew:connectedAndroidDeviceTest -PsonyImageFixtures=…` 1,071 项 0 败（74 s，含 `SonyCameraImageFixtureTest` 2 个用例）。反向验证：将 `LocationPermissionBoxTest` 的 `PERMISSION_DENIED` 改为 `PERMISSION_GRANTED` 后 `:app:connectedDebugAndroidTest` 返回非零且 XML 报告含该失败用例；还原后重跑通过。自动 2 现已通过（待办 #93 关闭）。
 - **是否可用虚拟设备**：可以。模拟器没有蓝牙和相机，只能覆盖不依赖它们的部分；共用模拟器的使用已获所有者同意（`DECISIONS.md` D-010），并按它所属项目的纪律使用（见前置）。
 - **失败证据位置**：上面找到的 XML 与 HTML 报告；本机保留失败用例和脱敏后的 logcat 片段，不上传整份设备日志。
 - **什么时候跑**：见「怎么用」。
