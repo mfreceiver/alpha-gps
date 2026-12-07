@@ -46,31 +46,24 @@ int main(int argc, char** argv) {
         rejects([&] { alpha::decodeHeif(nullptr, bytes.data(), 20, 0, memory, neverCancel); });
         rejects([&] { alpha::decodeHeif(file.c_str(), nullptr, 0, 0, 1, neverCancel); });
         rejects([&] { alpha::decodeHeif(file.c_str(), nullptr, 0, 0, memory, [] { return true; }); });
-        // A 2x2 grid: libheif asks before each tile and finishes the tile it has begun before stopping.
+        // A 2x2 grid: libheif asks before decoding, before each tile and once afterwards, and finishes the
+        // tile it has begun before it stops.
         const std::string grid = std::string(argv[1]) + "/red-422-grid.hif";
         int asks = 0;
-        std::vector<int> finished;
         std::string failure;
-        const auto record = [&](int decoded, int total) {
-            require(total == 4, "Wrong tile total");
-            finished.push_back(decoded);
-        };
         try {
-            alpha::decodeHeif(grid.c_str(), nullptr, 0, 0, memory, [&] { return ++asks == 3; }, record);
+            alpha::decodeHeif(grid.c_str(), nullptr, 0, 0, memory, [&] { return ++asks == 3; });
         } catch (const std::exception& error) { failure = error.what(); }
-        require(asks == 3 && (finished == std::vector<int>{1, 2}) && failure == "HEIF decode error 12/0",
-                "Cancellation must stop a grid after the tile it had begun");
+        require(asks == 3 && failure == "HEIF decode error 12/0", "Cancellation must stop a grid after the tile it had begun");
         asks = 0;
-        finished.clear();
-        verifyRed(alpha::decodeHeif(grid.c_str(), nullptr, 0, 0, memory, [&] { ++asks; return false; }, record), 256, 128);
-        require(asks == 6 && (finished == std::vector<int>{1, 2, 3, 4}), "Wrong checks or progress for a whole grid");
+        verifyRed(alpha::decodeHeif(grid.c_str(), nullptr, 0, 0, memory, [&] { ++asks; return false; }), 256, 128);
+        require(asks == 6, "A whole grid must ask about cancellation six times");
         asks = 0;
-        finished.clear();
-        verifyRed(alpha::decodeHeif(file.c_str(), nullptr, 0, 0, memory, [&] { ++asks; return false; }, record), 128, 64);
-        require(asks == 2 && finished.empty(), "Single images must not report grid progress");
+        verifyRed(alpha::decodeHeif(file.c_str(), nullptr, 0, 0, memory, [&] { ++asks; return false; }), 128, 64);
+        require(asks == 2, "A single image must ask about cancellation twice");
         std::cout
                 << "10-bit 4:2:2 file/memory decode, thumbnails, previews, colours, rotation, malformed input, limits, "
-                   "cancellation, grid progress passed\n";
+                   "cancellation, grid cancellation passed\n";
         return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

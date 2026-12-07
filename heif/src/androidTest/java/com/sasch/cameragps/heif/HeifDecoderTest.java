@@ -12,9 +12,6 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.IOException;
-import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.List;
 import org.junit.Test;
 import static org.junit.Assert.*;
 
@@ -80,24 +77,23 @@ public class HeifDecoderTest {
         assertThrows(IOException.class, () -> HeifDecoder.decodeThumbnail(new byte[]{1, 2, 3}, BUDGET));
     }
 
-    @Test public void cancellationStopsAGridAfterTheTileItBegan() throws Exception {
+    @Test public void aGridAsksAboutCancellationSixTimesAndStopsOnTheThirdYes() throws Exception {
         Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
         File source = File.createTempFile("heif-test-", ".hif", context.getCacheDir());
         try {
             try (FileOutputStream stream = new FileOutputStream(source)) {
                 stream.write(fixture("red-422-grid.hif"));
             }
-            List<String> finished = new ArrayList<>();
-            HeifDecoder.TileProgressListener progress = (decoded, total) -> finished.add(decoded + "/" + total);
-            // Cancel as soon as the first of the four tiles is decoded: the decoder asks before each tile.
-            IOException cancelled = assertThrows(IOException.class, () -> HeifDecoder.decodeFileObservingProgress(
-                source.getAbsolutePath(), BUDGET, () -> finished.size() == 1, progress));
+            // The decoder asks before it decodes, before each of the four tiles and once afterwards.
+            int[] asks = {0};
+            IOException cancelled = assertThrows(IOException.class, () -> HeifDecoder.decodeFile(
+                source.getAbsolutePath(), BUDGET, () -> ++asks[0] == 3));
             assertEquals("HEIF decode error 12/0", cancelled.getMessage());
-            assertEquals(Arrays.asList("1/4", "2/4"), finished);
-            finished.clear();
-            Bitmap whole = HeifDecoder.decodeFileObservingProgress(source.getAbsolutePath(), BUDGET, () -> false, progress);
+            assertEquals(3, asks[0]);
+            asks[0] = 0;
+            Bitmap whole = HeifDecoder.decodeFile(source.getAbsolutePath(), BUDGET, () -> { ++asks[0]; return false; });
             try { verifyRed(whole, 256, 128); } finally { whole.recycle(); }
-            assertEquals(Arrays.asList("1/4", "2/4", "3/4", "4/4"), finished);
+            assertEquals(6, asks[0]);
         } finally { source.delete(); }
     }
 

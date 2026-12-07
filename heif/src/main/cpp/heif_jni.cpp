@@ -101,37 +101,6 @@ private:
     jmethodID method_ = nullptr;
 };
 
-// A test's listener for the decoder's tile progress.
-class Progress {
-public:
-    Progress(JNIEnv* env, jobject listener) : listener_(listener ? env->NewGlobalRef(listener) : nullptr) {
-        if (!listener_) return;
-        env->GetJavaVM(&vm_);
-        const auto type = env->GetObjectClass(listener_);
-        if (type) {
-            method_ = env->GetMethodID(type, "onTilesDecoded", "(II)V");
-            env->DeleteLocalRef(type);
-        }
-    }
-    ~Progress() {
-        JNIEnv* env = nullptr;
-        if (listener_ && vm_->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) == JNI_OK) {
-            env->DeleteGlobalRef(listener_);
-        }
-    }
-    void operator()(int decoded, int total) const {
-        // Decoding is configured serially, so this is the calling thread; others are not attached.
-        JNIEnv* env = nullptr;
-        if (!method_ || vm_->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK) return;
-        env->CallVoidMethod(listener_, method_, decoded, total);
-        if (env->ExceptionCheck()) env->ExceptionClear();
-    }
-private:
-    JavaVM* vm_ = nullptr;
-    jobject listener_;
-    jmethodID method_ = nullptr;
-};
-
     jobject bitmapFromImage(JNIEnv *env, jclass decoder, heif_image *image) {
         const int width = heif_image_get_primary_width(image);
         const int height = heif_image_get_primary_height(image);
@@ -181,41 +150,25 @@ private:
                 });
         return bitmapFromImage(env, decoder, image.get());
     }
-
-    jobject decodeFile(JNIEnv* env, jclass decoder, jstring path, jlong memoryBudget, jobject callback,
-                       jobject progress) {
-        return protect(env, [&]() -> jobject {
-            // Guard the signed Java value before converting to the decoder's uint64_t.
-            if (memoryBudget <= 0) throw std::invalid_argument("Invalid HEIF input");
-            UtfChars filename(env, path);
-            if (env->ExceptionCheck()) return nullptr;
-            if (!filename.get() || !*filename.get()) throw std::invalid_argument("Invalid HEIF path");
-            Cancellation cancelled(env, callback);
-            if (env->ExceptionCheck()) return nullptr;
-            Progress report(env, progress);
-            const alpha::TileProgress tiles = progress ? alpha::TileProgress{[&](int decoded, int total) {
-                report(decoded, total);
-            }} : nullptr;
-            const auto image = alpha::decodeHeif(filename.get(), nullptr, 0, 0, memoryBudget,
-                    [&] {
-                        return cancelled();
-                    }, tiles);
-            return bitmapFromImage(env, decoder, image.get());
-        });
-    }
 }
 
 extern "C" JNIEXPORT jobject JNICALL
 Java_com_sasch_cameragps_heif_HeifDecoder_decodeFile(JNIEnv* env, jclass decoder, jstring path,
                                                   jlong memoryBudget, jobject callback) {
-    return decodeFile(env, decoder, path, memoryBudget, callback, nullptr);
-}
-
-extern "C" JNIEXPORT jobject JNICALL
-Java_com_sasch_cameragps_heif_HeifDecoder_decodeFileObservingProgress(JNIEnv* env, jclass decoder, jstring path,
-                                                                      jlong memoryBudget, jobject callback,
-                                                                      jobject progress) {
-    return decodeFile(env, decoder, path, memoryBudget, callback, progress);
+    return protect(env, [&]() -> jobject {
+        // Guard the signed Java value before converting to the decoder's uint64_t.
+        if (memoryBudget <= 0) throw std::invalid_argument("Invalid HEIF input");
+        UtfChars filename(env, path);
+        if (env->ExceptionCheck()) return nullptr;
+        if (!filename.get() || !*filename.get()) throw std::invalid_argument("Invalid HEIF path");
+        Cancellation cancelled(env, callback);
+        if (env->ExceptionCheck()) return nullptr;
+        const auto image = alpha::decodeHeif(filename.get(), nullptr, 0, 0, memoryBudget,
+                [&] {
+                    return cancelled();
+                });
+        return bitmapFromImage(env, decoder, image.get());
+    });
 }
 
 extern "C" JNIEXPORT jobject JNICALL

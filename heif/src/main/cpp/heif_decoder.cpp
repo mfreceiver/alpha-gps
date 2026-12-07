@@ -19,8 +19,7 @@ void initialize() {
 }
 
 Image decodeHeif(const char* path, const uint8_t* bytes, size_t length, int maxDimension,
-                 uint64_t memoryBudget, const std::function<bool()>& cancelled,
-                 const TileProgress& onTilesDecoded) {
+                 uint64_t memoryBudget, const std::function<bool()>& cancelled) {
     initialize();
     if (memoryBudget < 1024 * 1024 || (maxDimension != 0 && maxDimension != 640 && maxDimension != 2048)) {
         throw std::runtime_error("Invalid HEIF decode limits");
@@ -53,24 +52,8 @@ Image decodeHeif(const char* path, const uint8_t* bytes, size_t length, int maxD
     options->convert_hdr_to_8bit = 1;
     options->autocorrect_broken_input = 1; // Sony HIF NCLX/VUI range mismatch.
     options->num_codec_threads = 2;
-    // libheif hands the same user pointer to the cancellation and the progress callbacks.
-    struct Watch {
-        const std::function<bool()>* cancelled;
-        const TileProgress* tiles;
-        int tileTotal = 0;
-    } watch{&cancelled, &onTilesDecoded};
-    options->progress_user_data = &watch;
-    options->cancel_decoding = [](void* user) { return (*static_cast<Watch*>(user)->cancelled)() ? 1 : 0; };
-    if (onTilesDecoded) {
-        // Only grid images report progress: once when decoding starts and once per finished tile.
-        options->start_progress = [](heif_progress_step, int total, void* user) {
-            static_cast<Watch*>(user)->tileTotal = total;
-        };
-        options->on_progress = [](heif_progress_step, int decoded, void* user) {
-            const auto& state = *static_cast<Watch*>(user);
-            if (decoded > 0) (*state.tiles)(decoded, state.tileTotal);
-        };
-    }
+    options->progress_user_data = const_cast<std::function<bool()>*>(&cancelled);
+    options->cancel_decoding = [](void* user) { return (*static_cast<std::function<bool()>*>(user))() ? 1 : 0; };
     // Default output NCLX is sRGB; HEIF crop/rotation/mirroring are applied by libheif.
     heif_image* rawImage = nullptr;
     const auto error = heif_decode_image(handle.get(), &rawImage, heif_colorspace_RGB,
