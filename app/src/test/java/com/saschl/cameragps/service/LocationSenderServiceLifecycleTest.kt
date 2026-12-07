@@ -7,9 +7,13 @@ import android.Manifest.permission.BLUETOOTH_SCAN
 import android.Manifest.permission.POST_NOTIFICATIONS
 import android.app.Notification
 import android.app.Service
+import android.companion.AssociationInfo
+import android.companion.AssociatedDevice
+import android.companion.CompanionDeviceManager
 import android.content.Intent
 import android.location.Location
 import android.location.LocationManager
+import android.net.MacAddress
 import android.os.Looper
 import android.os.SystemClock
 import androidx.core.content.getSystemService
@@ -19,6 +23,7 @@ import com.saschl.cameragps.debug.DebugHooks
 import com.saschl.cameragps.debug.GeneratedPhotoLibrary
 import com.saschl.cameragps.debug.PhotoLibrarySize
 import com.saschl.cameragps.debug.RuntimeOverrides
+import com.saschl.cameragps.debug.VirtualCameraTransport
 import com.saschl.cameragps.debug.VirtualFix
 import com.saschl.cameragps.service.coordinator.DeviceConnectionSource
 import com.sasch.cameragps.sharednew.bluetooth.BleFailureReason
@@ -45,6 +50,8 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
 
 /** The id the transmission notification is shown under, from the standby notification on. */
 private const val TRANSMISSION_NOTIFICATION_ID = 404
@@ -391,6 +398,54 @@ class LocationSenderServiceLifecycleTest {
         }
     }
 
+    @Test
+    @Config(shadows = [LocationForegroundServiceTypeShadow::class, RefusedPriorityShadowVirtualCameraTransport::class])
+    fun `a refused connection priority request after the handshake leaves the service able to let its camera go`() {
+        val camera = virtualCamera(photoLibrary = false)
+        associateCamera(camera)
+        val service = startConnectedService(camera)
+
+        // The session is untouched by the refusal: the camera still receives what the phone finds.
+        deliverFix(latitude = 52.52, longitude = 13.40)
+        assertTrue("the camera never received the phone's location", cameraReceived(camera, latitude = 52.52, longitude = 13.40))
+        assertEquals(BleSessionPhase.Transmitting, session(camera)?.phase)
+
+        // The camera goes out of reach while its link is still up. That alone is no reason to end:
+        // the camera may come back on its own.
+        assertEquals(
+            Service.START_REDELIVER_INTENT,
+            service.onStartCommand(
+                Intent(rig.app, LocationSenderService::class.java)
+                    .setAction(ServiceCommandRouter.ACTION_DEVICE_DISAPPEARED)
+                    .putExtra("address", camera),
+                0,
+                2,
+            ),
+        )
+        assertTrue(
+            "the camera's going away was never handled",
+            rig.await {
+                rig.logs().any {
+                    it == "processed start command 2 with intent action ${ServiceCommandRouter.ACTION_DEVICE_DISAPPEARED} and address $camera"
+                }
+            },
+        )
+        assertFalse("the service ended while the link was still up", shadowOf(service).isStoppedBySelf)
+        assertTrue(services.transport.isConnected(camera))
+
+        // Only then does the link drop. Its loss is still acted on: the gone camera is let go, and
+        // with no camera left the service ends.
+        assertTrue("the camera's link was not dropped", (DebugHooks.overrides as RuntimeOverrides).controller.drop(camera))
+
+        assertTrue("the service stayed alive for a camera that is gone", rig.await { shadowOf(service).isStoppedBySelf })
+        assertTrue("the gone camera still has a session", rig.await { session(camera) == null })
+        assertTrue("the gone camera is still counted as a connection", rig.await { !services.transport.hasConnection(camera) })
+        assertTrue(rig.logs().contains("No connected or saved cameras remain after presence loss; stopping service"))
+        assertTrue("the refused request was not put on record", rig.logs().any {
+            it.startsWith("Bluetooth permission lost before the connection priority could be relaxed for ")
+        })
+    }
+
     /** The debug build's virtual camera with photos to browse, connected through the real service. */
     private fun startConnectedService(camera: String): LocationSenderService {
         val service = rig.startService(LocationSenderService::class.java, connectIntent(camera))
@@ -455,7 +510,63 @@ class LocationSenderServiceLifecycleTest {
     private fun connectIntent(camera: String): Intent =
         Intent(rig.app, LocationSenderService::class.java).putExtra("address", camera)
 
+    /** Registers the camera the way the system reports it to the app, so that its going away is news. */
+    private fun associateCamera(address: String, associationId: Int = 31) {
+        // The compile-time stub only shows AssociationInfo's empty constructor; the full one is
+        // hidden, and asked for by its fixed parameter list.
+        val constructor = AssociationInfo::class.java.getConstructor(
+            Int::class.javaPrimitiveType,
+            Int::class.javaPrimitiveType,
+            String::class.java,
+            String::class.java,
+            MacAddress::class.java,
+            CharSequence::class.java,
+            String::class.java,
+            AssociatedDevice::class.java,
+            Boolean::class.javaPrimitiveType,
+            Boolean::class.javaPrimitiveType,
+            Boolean::class.javaPrimitiveType,
+            Boolean::class.javaPrimitiveType,
+            Long::class.javaPrimitiveType,
+            Long::class.javaPrimitiveType,
+            Int::class.javaPrimitiveType,
+        )
+        val info = constructor.newInstance(
+            associationId,
+            0,
+            rig.app.packageName,
+            null,
+            MacAddress.fromString(address),
+            "Camera",
+            null,
+            null,
+            false,
+            false,
+            false,
+            false,
+            0L,
+            -1L,
+            0,
+        )
+        shadowOf(rig.app.getSystemService<CompanionDeviceManager>()).addAssociation(info)
+    }
+
     private fun session(camera: String) = services.orchestrator.registry.get(camera)
 
     private fun wifiState(camera: String): WifiRemoteState? = session(camera)?.wifiRemote
+}
+
+/**
+ * The debug build's transport seam, refusing — the way the Bluetooth stack does once the connect
+ * permission has been taken back — the request that lets the camera drop to its long interval
+ * once the handshake is done. The refusal reaches the service on the thread that handles its events.
+ *
+ * Only that one call is refused; the camera itself goes on working.
+ */
+@Implements(VirtualCameraTransport::class)
+class RefusedPriorityShadowVirtualCameraTransport {
+    @Implementation
+    fun relaxConnection(mac: String) {
+        throw SecurityException("Need android.permission.BLUETOOTH_CONNECT to call requestConnectionPriority")
+    }
 }

@@ -307,8 +307,17 @@ class LocationSenderService : LifecycleService() {
 
             is OrchestratorEvent.HandshakeCompleted -> {
                 // Setup is done — the periodic location writes don't need the
-                // short connection interval requested at connect
-                transport.relaxConnection(event.identifier)
+                // short connection interval requested at connect.
+                // The connect permission can be taken back before this call. That would end the
+                // process outright if it escaped here: an exception from this collector is
+                // uncaught, and every later event — the camera's disconnect included — would go
+                // unhandled. The link keeps the interval the camera has; the next setup operation
+                // the stack refuses is what ends the session.
+                try {
+                    transport.relaxConnection(event.identifier)
+                } catch (e: SecurityException) {
+                    Timber.w(e, "Bluetooth permission lost before the connection priority could be relaxed for %s", event.identifier)
+                }
             }
 
             is OrchestratorEvent.PairingFailed -> {
