@@ -11726,15 +11726,15 @@ check "变异 267a2 被发现：无类型相互递归失控触发 RecursionError
 
 check "变异 267b1 改动了守卫（_matches_sig 撤销高阶逆变与声明上界联合求解）" \
   mutate "$TMP/mut267b1" \
-  '/def _matches_sig/,/def _matches_arity/s/ok_tp, _ = _solve_tp_subst_checked(sig, m_cov, m_contra, cs_fn, cfn)/ok_tp = True/'
+  '/def _matches_sig/,/def _matches_arity/s/ok_tp, _ = _solve_tp_subst_checked(sig, m_cov, m_contra, cs_fn, cfn, match_kw=mk)/ok_tp = True/'
 BIN="$TMP/mut267b1/architecture_guard.sh" guard "$RB47A" --strict; BIN=
 grep -vF ":16 " "$TMP/b47a_expected" > "$TMP/mut267b1_expected"
 check "变异 267b1 被发现：Double <: T <: Int 无解重载未剔除导致第 16 行漏报" \
   bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut267b1_expected" "$TMP/out"
 
-check "变异 267b2 改动了守卫（_pick_most_specific_sig 撤销求解后签名参与特化排序）" \
+check "变异 267b2 改动了守卫（_pick_most_specific_sig 撤销原始签名上界比较）" \
   mutate "$TMP/mut267b2" \
-  '/def _pick_most_specific_sig/,/def _matches_sig/s/ok_tp, w_rmap = _solve_tp_subst_checked(s, w_cov, w_contra, cs_fn, cfn)/ok_tp, w_rmap = False, {}/'
+  '/def _raw_param_compat/,/def _le_map/s/return bool(bs_a) and any(cfn(ba, tb) for ba in bs_a)/return False/'
 BIN="$TMP/mut267b2/architecture_guard.sh" guard "$RB47A" --strict; BIN=
 grep -vF ":14 " "$TMP/b47a_expected" > "$TMP/mut267b2_expected"
 check "变异 267b2 被发现：高阶逆变与协同约束重载排序失败导致第 14 行漏报" \
@@ -11772,13 +11772,21 @@ grep -vE ":(19|20|21|22|23) " "$TMP/b47a_expected" > "$TMP/mut267c_comp_expected
 check "变异 267c_comp 被发现：显式伴生接收者调用第 19-23 行漏报" \
   bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut267c_comp_expected" "$TMP/out"
 
-check "变异 267d1 改动了守卫（_resolve_decl_types 成员值与形参解析撤销星号导入传入）" \
-  mutate "$TMP/mut267d1" \
-  '/def _resolve_decl_types/,/def _make_br_ctx/{/for owner_b, v_name/,/found\.value_member_has_rec/s/star_imports=star_imports/star_imports=()/; /sig\["param_types"\] = tuple(/,/fn_exps = \[\]/s/star_imports=star_imports/star_imports=()/;}'
-BIN="$TMP/mut267d1/architecture_guard.sh" guard "$RB47A" --strict; BIN=
-grep -vE ":(27|29|31) " "$TMP/b47a_expected" > "$TMP/mut267d1_expected"
-check "变异 267d1 被发现：声明阶段星号导入标注与形参第 27/29/31 行漏报" \
-  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut267d1_expected" "$TMP/out"
+check "变异 267d1_val 改动了守卫（_resolve_decl_types 成员值解析撤销星号导入传入）" \
+  mutate "$TMP/mut267d1_val" \
+  '/def _resolve_decl_types/,/def _make_br_ctx/{/for owner_b, v_name/,/found\.value_member_has_rec/s/star_imports=star_imports,/star_imports=(),/;}'
+BIN="$TMP/mut267d1_val/architecture_guard.sh" guard "$RB47A" --strict; BIN=
+grep -vE ":(27|31) " "$TMP/b47a_expected" > "$TMP/mut267d1_val_expected"
+check "变异 267d1_val 被发现：声明阶段星号导入成员值标注第 27/31 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut267d1_val_expected" "$TMP/out"
+
+check "变异 267d1_param 改动了守卫（_resolve_decl_types 形参解析撤销星号导入传入）" \
+  mutate "$TMP/mut267d1_param" \
+  '/def _resolve_decl_types/,/def _make_br_ctx/{/sig\["param_types"\] = tuple(/,/fn_exps = \[\]/s/star_imports=star_imports,/star_imports=(),/;}'
+BIN="$TMP/mut267d1_param/architecture_guard.sh" guard "$RB47A" --strict; BIN=
+grep -vF ":29 " "$TMP/b47a_expected" > "$TMP/mut267d1_param_expected"
+check "变异 267d1_param 被发现：声明阶段星号导入形参第 29 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut267d1_param_expected" "$TMP/out"
 
 check "变异 267e1 改动了守卫（_infer_ctor_or_object_rhs_key 将嵌套构造递归深度退回 9）" \
   mutate "$TMP/mut267e1" \
@@ -11798,7 +11806,7 @@ check "变异 267e2 被发现：省略泛型实参的 Alias47/Flip47 构造第 3
 
 check "变异 267e3 改动了守卫（_build_project_types 撤销具名嵌套类构造器导出）" \
   mutate "$TMP/mut267e3" \
-  '/^def _build_project_types/,/_refresh_re_pass_dicts/s/for parent_b, cmap in d\.nested_ctor_arities\.items():/for parent_b, cmap in ((-1, d.nested_ctor_arities[-1]),) if -1 in d.nested_ctor_arities else ():/'
+  '/def _refresh_re_pass_dicts/,/for hc, cs_list/s/for parent_b, cmap in d\.nested_ctor_arities\.items():/for parent_b, cmap in ((-1, d.nested_ctor_arities[-1]),) if -1 in d.nested_ctor_arities else ():/'
 BIN="$TMP/mut267e3/architecture_guard.sh" guard "$RB47A" --strict; BIN=
 grep -vE ":(37|38|39) " "$TMP/b47a_expected" > "$TMP/mut267e3_expected"
 check "变异 267e3 被发现：跨文件具名嵌套类构造第 37-39 行漏报" \
@@ -11827,6 +11835,342 @@ BIN="$TMP/mut267f3/architecture_guard.sh" guard "$RB47A" --strict; BIN=
 grep -vF ":43 " "$TMP/b47a_expected" > "$TMP/mut267f3_expected"
 check "变异 267f3 被发现：fun interface Callable47 SAM invoke 第 43 行漏报" \
   bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut267f3_expected" "$TMP/out"
+
+# ── B3-B48 专项：特化顺序 / 循环不崩 / 同文件私有宿主 / 星号上界 / 默认导入 / 交集见证 / SAM与泛型界 / 直接后缀链 / star_imports 覆盖 ──
+RB48A=$(new_repo b3b48-a)
+register "$RB48A"
+kt "$RB48A" "$DBG" "$DBGP" \
+  'fun specPlain48(x: String) = 2' \
+  'fun specBound48(x: String) = 2' \
+  'fun specHigher48(x: String) = 2' \
+  'fun privObj48(x: Int) = 2' \
+  'fun privHost48(x: Int) = 2' \
+  'fun privCompNested48(x: Int) = 2' \
+  'fun ctorTop48(x: Int) = 2' \
+  'fun ctorNest48(x: Int) = 2' \
+  'fun ctorImm48(x: Int) = 2' \
+  'fun funBound48(x: Int) = 2' \
+  'fun starPairCall48(x: Int) = 2' \
+  'fun isectVar48(x: String) = 2' \
+  'fun isectRef48(x: String) = 2' \
+  'fun isectUnary48(x: String) = 2' \
+  'fun samOverride48(x: Int) = 2' \
+  'fun clsOverride48(x: Int) = 2' \
+  'fun genParamInv48(x: Int) = 2' \
+  'fun genParamMem48(x: Int) = 2' \
+  'fun chainAlias48(x: Int) = 2' \
+  'fun chainStatic48(x: Int) = 2' \
+  'fun chainInline48(x: Int) = 2' \
+  'fun chainParen48(x: Int) = 2' \
+  'fun chainDirectArg48(x: Int) = 2' \
+  'fun chainParenArg48(x: Int) = 2' \
+  'fun chainStmt48(x: String) = 2' \
+  'fun starExtRec48(x: Int) = 2' \
+  'fun starCompVal48(x: Int) = 2' \
+  'fun starClsSuper48(x: Int) = 2' \
+  'fun starClsBound48(x: Int) = 2'
+kt "$RB48A" "app/src/main/java/com/saschl/cameragps/bounds48/Bounds48.kt" "com.saschl.cameragps.bounds48" \
+  'interface Bound48; class IsBound48 : Bound48; class Other48' \
+  'typealias CsBound48 = CharSequence' \
+  'open class StarBase48 { fun backing() = "s" }'
+kt "$RB48A" "app/src/main/java/com/saschl/cameragps/library/LibB348.kt" "com.saschl.cameragps.library" \
+  'import com.saschl.cameragps.bounds48.*' \
+  'class WrongCtor48 { operator fun invoke(x: String): Int = 2 }' \
+  'class TierHold48 { fun call(a: (String) -> Int, b: String) = 1 }' \
+  'class Holder48<T : Bound48>(val v: T) { operator fun invoke(x: String): String = "s"; companion object { operator fun invoke(x: Any): WrongCtor48 = WrongCtor48() } }' \
+  'object Outer48 { class Holder<T : Bound48>(val v: T) { operator fun invoke(x: String): String = "s"; companion object { operator fun invoke(x: Any): WrongCtor48 = WrongCtor48() } } }' \
+  'fun <T : Bound48> wrapBound48(x: T): String = "s"; fun wrapBound48(x: Any): Int = 2' \
+  'class Leaf48 { fun backing() = "s" }; class Box48<T>(val x: T)' \
+  'fun <T> passThrough48(x: T): T = x' \
+  'object Factory48 { fun <T> pass(x: T): T = x }'
+kt "$RB48A" "app/src/main/java/com/saschl/cameragps/alia48/Alia48.kt" "com.saschl.cameragps.alia48" \
+  'import com.saschl.cameragps.library.*' \
+  'typealias Chosen48<T> = Box48<T>' \
+  'typealias StarStrFn48 = () -> String' \
+  'class Pair<A, B>(val a: A, val b: B)'
+kt "$RB48A" "app/src/main/java/com/saschl/cameragps/librec48/Rec48.kt" "com.saschl.cameragps.librec48" \
+  'class LeafRec48' \
+  'typealias LeafRecFn48 = LeafRec48.() -> String'
+B48AUSE="app/src/main/java/com/saschl/cameragps/debug/UseB348A.kt"
+kt "$RB48A" "$B48AUSE" "$DBGP" \
+  'import com.saschl.cameragps.bounds48.*' \
+  'import com.saschl.cameragps.library.*' \
+  'import com.saschl.cameragps.alia48.*' \
+  'import com.saschl.cameragps.librec48.*' \
+  'class Wrong48; interface I48; interface J48; class Both48 : I48, J48; private val leaf48 = Leaf48()' \
+  'class TierD48 { fun call(a: (String) -> Int, b: Int) = 1; val call: ((Int) -> Int, String) -> Int = { _, _ -> 2 } }; class Tier48 { fun call(a: (String) -> Int, b: () -> Int) = 1; val call: ((Int) -> Int, () -> String) -> Int = { _, _ -> 2 } }' \
+  'private fun <T> sPlain48(x: T): (String) -> Int = { 1 }; private fun sPlain48(x: Number): Wrong48 = Wrong48()' \
+  'fun useSpecPlain48(n48: Int): Any { val specPlain48 = sPlain48(n48); return specPlain48("a") }' \
+  'private fun <T : Number> sBound48(x: T): (String) -> Int = { 1 }; private fun sBound48(x: Number): Wrong48 = Wrong48()' \
+  'fun useSpecBound48(n48: Int): Any { val specBound48 = sBound48(n48); return specBound48("a") }' \
+  'private fun fnInt48(x: Int) = 1; private fun <T : Number> sHi48(f: (T) -> Int, b: T): (String) -> Int = { 1 }; private fun sHi48(f: (Int) -> Int, b: Number): Wrong48 = Wrong48()' \
+  'fun useSpecHi48(n48: Int): Any { val specHigher48 = sHi48(::fnInt48, n48); return specHigher48("a") }' \
+  'private object PrivObj48 { fun backing() = "s" }; private fun lblPrivObj48() = PrivObj48.backing(); private fun privObj48(x: String) = 1' \
+  'fun usePrivObj48(t: Tier48) = t.call(::privObj48, ::lblPrivObj48)' \
+  'private class PrivHost48 { companion object { fun backing() = "s" } }; private fun lblPrivHost48() = PrivHost48.backing(); private fun privHost48(x: String) = 1' \
+  'fun usePrivHost48(t: Tier48) = t.call(::privHost48, ::lblPrivHost48)' \
+  'class OuterPrivC48 { private companion object { fun backing() = "s" }; class Nested { fun label() = OuterPrivC48.Companion.backing() } }; private fun lblCompNest48() = OuterPrivC48.Nested().label(); private fun privCompNested48(x: String) = 1' \
+  'fun usePrivCompNest48(t: Tier48) = t.call(::privCompNested48, ::lblCompNest48)' \
+  'private fun ctorTop48(x: String) = 1; fun useCtorTop48(): Int { val h = Holder48(Other48()); return ctorTop48(h("s")) }' \
+  'private fun ctorNest48(x: String) = 1; fun useCtorNest48(): Int { val h = Outer48.Holder(Other48()); return ctorNest48(h("s")) }' \
+  'private fun ctorImm48(x: String) = 1; fun useCtorImm48() = ctorImm48(Outer48.Holder(Other48())("s"))' \
+  'private fun funBound48(x: String) = 1; fun useFunBound48() = funBound48(wrapBound48(Other48()))' \
+  'private val starPair48: Pair<Int, Int> = Pair(1, 2); private fun actPair48(x: kotlin.Pair<Int, Int>): Int = 1; private fun actPair48(x: com.saschl.cameragps.alia48.Pair<Int, Int>): String = "s"; private fun lblPair48() = actPair48(starPair48); private fun starPairCall48(x: String) = 1' \
+  'fun useStarPair48(t: Tier48) = t.call(::starPairCall48, ::lblPair48)' \
+  'private fun <T : I48> selI48(f: (T) -> Int, b: T): Wrong48 = Wrong48(); private fun selI48(f: Any, b: I48): (String) -> Int = { 1 }; private fun giveJ48(): (J48) -> Int = { 1 }; private fun takeJ48(t: J48) = 1' \
+  'fun useIsectVar48(both: Both48): Any { val isectVar48 = selI48(giveJ48(), both); return isectVar48("a") }' \
+  'fun useIsectRef48(both: Both48): Any { val isectRef48 = selI48(::takeJ48, both); return isectRef48("a") }' \
+  'private fun <T : I48> selUnary48(f: (T) -> Int): Wrong48 = Wrong48(); private fun selUnary48(f: Any): (String) -> Int = { 1 }' \
+  'fun useIsectUnary48(): Any { val isectUnary48 = selUnary48(giveJ48()); return isectUnary48("a") }' \
+  'interface InvA48 { operator fun invoke(): Any }; fun interface InvB48 : InvA48 { override operator fun invoke(): String }; private val invB48 = InvB48 { "s" }; private fun lblSamOv48() = invB48(); private fun samOverride48(x: String) = 1' \
+  'fun useSamOv48(t: Tier48) = t.call(::samOverride48, ::lblSamOv48)' \
+  'open class ClsA48 { open operator fun invoke(): Any = 1 }; class ClsB48 : ClsA48() { override operator fun invoke() = "s" }; private val clsB48 = ClsB48(); private fun lblClsOv48() = clsB48(); private fun clsOverride48(x: String) = 1' \
+  'fun useClsOv48(t: Tier48) = t.call(::clsOverride48, ::lblClsOv48)' \
+  'private fun <T : InvB48> runInvB48(b: T) = b(); private fun lblGenInv48() = runInvB48(invB48); private fun genParamInv48(x: String) = 1' \
+  'fun useGenInv48(t: Tier48) = t.call(::genParamInv48, ::lblGenInv48)' \
+  'interface HasB48 { fun backing(): String }; private val hasB48 = object : HasB48 { override fun backing() = "s" }; private fun <T : HasB48> runHasB48(b: T) = b.backing(); private fun lblGenMem48() = runHasB48(hasB48); private fun genParamMem48(x: String) = 1' \
+  'fun useGenMem48(t: Tier48) = t.call(::genParamMem48, ::lblGenMem48)' \
+  'private fun lblChAlias48() = passThrough48<Chosen48<Leaf48>>(Box48(leaf48)).x.backing(); private fun chainAlias48(x: String) = 1' \
+  'fun useChAlias48(t: Tier48) = t.call(::chainAlias48, ::lblChAlias48)' \
+  'private fun lblChStatic48() = Factory48.pass<Chosen48<Leaf48>>(Box48(leaf48)).x.backing(); private fun chainStatic48(x: String) = 1' \
+  'fun useChStatic48(t: Tier48) = t.call(::chainStatic48, ::lblChStatic48)' \
+  'private fun lblChInline48() = passThrough48<Leaf48>(leaf48).backing(); private fun chainInline48(x: String) = 1' \
+  'fun useChInline48(t: Tier48) = t.call(::chainInline48, ::lblChInline48)' \
+  'private fun lblChParen48() = (passThrough48<Chosen48<Leaf48>>(Box48(leaf48)).x).backing(); private fun chainParen48(x: String) = 1' \
+  'fun useChParen48(t: Tier48) = t.call(::chainParen48, ::lblChParen48)' \
+  'private fun chainDirectArg48(x: String) = 1' \
+  'fun useChDirect48(t: TierD48) = t.call(::chainDirectArg48, passThrough48<Chosen48<Leaf48>>(Box48(leaf48)).x.backing())' \
+  'private fun chainParenArg48(x: String) = 1' \
+  'fun useChParenDirect48(t: TierD48) = t.call(::chainParenArg48, (passThrough48<Chosen48<Leaf48>>(Box48(leaf48)).x).backing())' \
+  'private fun chainStmt48(x: Int) = 1' \
+  'fun useChStmt48(h: TierHold48): Int { val dummy = 1; return dummy + passThrough48<Chosen48<TierHold48>>(Box48(h)).x.call(::chainStmt48, "s") }' \
+  'fun LeafRec48.fn48() = 1; class HolderRec48 { val fn48: LeafRecFn48 = { "s" }; private fun starExtRec48(x: String) = 1; fun use(lr: LeafRec48, t: TierD48) = t.call(::starExtRec48, lr.fn48()) }' \
+  'class CompStarHolder48 { companion object { val backing: StarStrFn48 = { "s" } } }; private fun lblStarCompVal48() = CompStarHolder48.backing(); private fun starCompVal48(x: String) = 1' \
+  'fun useStarCompVal48(t: Tier48) = t.call(::starCompVal48, ::lblStarCompVal48)' \
+  'class SubStarSuper48 : StarBase48(); private lateinit var subStar48: SubStarSuper48; private fun lblStarClsSuper48() = subStar48.backing(); private fun starClsSuper48(x: String) = 1' \
+  'fun useStarClsSuper48(t: Tier48) = t.call(::starClsSuper48, ::lblStarClsSuper48)' \
+  'class GenStarCsCtor48<T : CsBound48>(val v: T) { operator fun invoke(x: String): String = "s"; companion object { operator fun invoke(x: Any): WrongCtor48 = WrongCtor48() } }; private fun starClsBound48(x: String) = 1' \
+  'fun useStarClsBound48() = starClsBound48(GenStarCsCtor48(42)("s"))'
+guard "$RB48A" --strict; W48A=$RC; cp "$TMP/out" "$TMP/w48a_out"
+commit "$RB48A" "fixture b3b48-a"
+{ echo "R7 $B48AUSE:9 → $DBGP.specPlain48"
+  echo "R7 $B48AUSE:11 → $DBGP.specBound48"
+  echo "R7 $B48AUSE:13 → $DBGP.specHigher48"
+  echo "R7 $B48AUSE:15 → $DBGP.privObj48"
+  echo "R7 $B48AUSE:17 → $DBGP.privHost48"
+  echo "R7 $B48AUSE:19 → $DBGP.privCompNested48"
+  echo "R7 $B48AUSE:20 → $DBGP.ctorTop48"
+  echo "R7 $B48AUSE:21 → $DBGP.ctorNest48"
+  echo "R7 $B48AUSE:22 → $DBGP.ctorImm48"
+  echo "R7 $B48AUSE:23 → $DBGP.funBound48"
+  echo "R7 $B48AUSE:25 → $DBGP.starPairCall48"
+  echo "R7 $B48AUSE:27 → $DBGP.isectVar48"
+  echo "R7 $B48AUSE:28 → $DBGP.isectRef48"
+  echo "R7 $B48AUSE:30 → $DBGP.isectUnary48"
+  echo "R7 $B48AUSE:32 → $DBGP.samOverride48"
+  echo "R7 $B48AUSE:34 → $DBGP.clsOverride48"
+  echo "R7 $B48AUSE:36 → $DBGP.genParamInv48"
+  echo "R7 $B48AUSE:38 → $DBGP.genParamMem48"
+  echo "R7 $B48AUSE:40 → $DBGP.chainAlias48"
+  echo "R7 $B48AUSE:42 → $DBGP.chainStatic48"
+  echo "R7 $B48AUSE:44 → $DBGP.chainInline48"
+  echo "R7 $B48AUSE:46 → $DBGP.chainParen48"
+  echo "R7 $B48AUSE:48 → $DBGP.chainDirectArg48"
+  echo "R7 $B48AUSE:50 → $DBGP.chainParenArg48"
+  echo "R7 $B48AUSE:52 → $DBGP.chainStmt48"
+  echo "R7 $B48AUSE:53 → $DBGP.starExtRec48"
+  echo "R7 $B48AUSE:55 → $DBGP.starCompVal48"
+  echo "R7 $B48AUSE:57 → $DBGP.starClsSuper48"
+  echo "R7 $B48AUSE:59 → $DBGP.starClsBound48"
+} > "$TMP/b48a_expected"
+guard "$RB48A" --strict --git-ref HEAD; R48A=$RC; cp "$TMP/out" "$TMP/r48a_out"
+check "B3-B48A 特化顺序/同文件私有宿主/星号上界/Pair遮蔽/交集见证/SAM与泛型界/后缀链/star_imports 精确命中 29 条" \
+  bash -c '[ "$1" -eq 1 ] && [ "$2" -eq 1 ] && diff -u "$3" <(grep "^R7 " "$4") && diff -u "$3" <(grep "^R7 " "$5")' \
+  _ "$W48A" "$R48A" "$TMP/b48a_expected" "$TMP/w48a_out" "$TMP/r48a_out"
+
+RB48CYC=$(new_repo b3b48-cycles)
+register "$RB48CYC"
+kt "$RB48CYC" "app/src/main/java/com/saschl/cameragps/debug/Cyc48.kt" "$DBGP" \
+  'class Box48<T>(val x: T); fun <T> wrap48(x: T): Box48<T> = Box48(x)' \
+  'fun selfQual48() = wrap48(com.saschl.cameragps.debug.selfQual48())' \
+  'val cycVal48 = wrap48(cycVal48)' \
+  'class MemH48 { val x = { loopMem48() } }; private val mh48 = MemH48(); fun loopMem48() = wrap48(mh48.x())'
+guard "$RB48CYC" --strict; W48CYC=$RC
+commit "$RB48CYC" "fixture b3b48-cycles"
+guard "$RB48CYC" --strict --git-ref HEAD; R48CYC=$RC
+check "B3-B48 自环包名限定/直环属性/成员可调用环不崩且 0 命中" \
+  bash -c '[ "$1" -eq 0 ] && [ "$2" -eq 0 ]' _ "$W48CYC" "$R48CYC"
+
+RB48AC=$(new_repo b3b48-controls)
+register "$RB48AC"
+kt "$RB48AC" "$DBG" "$DBGP" \
+  'fun okSpec48(x: Int) = 2' \
+  'fun okBound48(x: Int) = 2' \
+  'fun okHigher48(x: Int) = 2' \
+  'fun okPrivOut48(x: Int) = 2' \
+  'fun okCtorBound48(x: Int) = 2' \
+  'fun okFunBound48(x: Int) = 2' \
+  'fun okTarget48(x: Int) = 2' \
+  'fun okAnnTarget48(x: Int) = 2' \
+  'fun okIsect48(x: Int) = 2'
+kt "$RB48AC" "app/src/main/java/com/saschl/cameragps/bounds48/Bounds48C.kt" "com.saschl.cameragps.bounds48" \
+  'interface Bound48; class IsBound48 : Bound48'
+kt "$RB48AC" "app/src/main/java/com/saschl/cameragps/library/LibB348C.kt" "com.saschl.cameragps.library" \
+  'import com.saschl.cameragps.bounds48.*' \
+  'class WrongCtor48 { operator fun invoke(x: String): Int = 2 }' \
+  'class Holder48<T : Bound48>(val v: T) { operator fun invoke(x: String): String = "s"; companion object { operator fun invoke(x: Any): WrongCtor48 = WrongCtor48() } }' \
+  'object Outer48 { class Holder<T : Bound48>(val v: T) { operator fun invoke(x: String): String = "s"; companion object { operator fun invoke(x: Any): WrongCtor48 = WrongCtor48() } } }' \
+  'fun <T : Bound48> wrapBound48(x: T): String = "s"; fun wrapBound48(x: Any): Int = 2'
+kt "$RB48AC" "app/src/main/java/com/saschl/cameragps/alia48/Alia48C.kt" "com.saschl.cameragps.alia48" \
+  'class Target { fun tgtBack48() = "s" }; class AnnotationTarget { fun annBack48() = "s" }'
+B48ACUSE="app/src/main/java/com/saschl/cameragps/debug/UseB348AC.kt"
+kt "$RB48AC" "$B48ACUSE" "$DBGP" \
+  'import com.saschl.cameragps.bounds48.*' \
+  'import com.saschl.cameragps.library.*' \
+  'import com.saschl.cameragps.alia48.*' \
+  'class Wrong48; interface I48; interface J48; class Both48 : I48, J48' \
+  'class Tier48 { fun call(a: (String) -> Int, b: () -> Int) = 1; val call: ((Int) -> Int, () -> String) -> Int = { _, _ -> 2 } }' \
+  'private fun <T> sOk48(x: T): Wrong48 = Wrong48(); private fun sOk48(x: Int): (String) -> Int = { 1 }' \
+  'fun useOkSpec48(): Any { val okSpec48 = sOk48(1); return okSpec48("a") }' \
+  'private fun <T : Number> bOk48(x: T): Wrong48 = Wrong48(); private fun bOk48(x: Int): (String) -> Int = { 1 }' \
+  'fun useOkBound48(): Any { val okBound48 = bOk48(1); return okBound48("a") }' \
+  'private fun fnInt48(x: Int) = 1; private fun <T : Number> hOk48(f: (T) -> Int, b: T): Wrong48 = Wrong48(); private fun hOk48(f: (Int) -> Int, b: Int): (String) -> Int = { 1 }' \
+  'fun useOkHi48(): Any { val okHigher48 = hOk48(::fnInt48, 1); return okHigher48("a") }' \
+  'class OuterPrivOut48 { private companion object { fun backing() = "s" }; class Nested }; private fun backing() = 1; private fun lblPrivOut48() = backing(); private fun okPrivOut48(x: String) = 1' \
+  'fun useOkPrivOut48(t: Tier48) = t.call(::okPrivOut48, ::lblPrivOut48)' \
+  'private fun okCtorBound48(x: String) = 1; fun useOkCtor48() = okCtorBound48(Outer48.Holder(IsBound48())("s")) + okCtorBound48(Holder48(IsBound48())("s"))' \
+  'private fun okFunBound48(x: String) = 1; fun useOkFun48() = okFunBound48(wrapBound48(IsBound48()))' \
+  'fun Any.tgtBack48() = 1; private lateinit var starTgt48: Target; private fun lblTgt48() = starTgt48.tgtBack48(); private fun okTarget48(x: String) = 1' \
+  'fun useOkTgt48(t: Tier48) = t.call(::okTarget48, ::lblTgt48)' \
+  'fun Any.annBack48() = 1; private lateinit var starAnnT48: AnnotationTarget; private fun lblAnn48() = starAnnT48.annBack48(); private fun okAnnTarget48(x: String) = 1' \
+  'fun useOkAnn48(t: Tier48) = t.call(::okAnnTarget48, ::lblAnn48)' \
+  'private fun <T : I48> selOk48(f: (T) -> Int, b: T): (String) -> Int = { 1 }; private fun selOk48(f: Any, b: I48): Wrong48 = Wrong48(); private fun giveJ48(): (J48) -> Int = { 1 }; private fun takeJ48(t: J48) = 1' \
+  'fun useOkIsect48(both: Both48): Any { val okIsect48 = selOk48(giveJ48(), both); return okIsect48("a") }'
+guard "$RB48AC" --strict; W48AC=$RC
+commit "$RB48AC" "fixture b3b48-controls"
+guard "$RB48AC" --strict --git-ref HEAD; R48AC=$RC
+check "B3-B48 正向对照全部放行（特化顺序/private companion边界/星号Bound/默认导入/交集逆变，0 命中）" \
+  bash -c '[ "$1" -eq 0 ] && [ "$2" -eq 0 ]' _ "$W48AC" "$R48AC"
+
+check "变异 267d1_extrec 改动了守卫（_resolve_decl_types 成员函数属性带接收者解析撤销星号导入传入）" \
+  mutate "$TMP/mut267d1_extrec" \
+  '/def _resolve_decl_types/,/def _make_br_ctx/{/for owner_b, v_name/,/if v_has_rec:/s/with_rec_flag=True, star_imports=star_imports,/with_rec_flag=True, star_imports=(),/;}'
+BIN="$TMP/mut267d1_extrec/architecture_guard.sh" guard "$RB48A" --strict; BIN=
+grep -vF ":53 " "$TMP/b48a_expected" > "$TMP/mut267d1_extrec_expected"
+check "变异 267d1_extrec 被发现：星号导入带接收者函数 typealias 第 53 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut267d1_extrec_expected" "$TMP/out"
+
+check "变异 268a1 改动了守卫（_pick_most_specific_sig 颠倒原签名与实例化比较顺序）" \
+  mutate "$TMP/mut268a1" \
+  '/def _strictly_better/,/pa = _penalty/s/orig_pts_map, _raw_param_compat/inst_pts_map, cfn/'
+BIN="$TMP/mut268a1/architecture_guard.sh" guard "$RB48A" --strict; BIN=
+grep -vE ":(9|11|13) " "$TMP/b48a_expected" > "$TMP/mut268a1_expected"
+check "变异 268a1 被发现：泛型与非泛型重载特化第 9/11/13 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut268a1_expected" "$TMP/out"
+
+check "变异 268b1 改动了守卫（_rec_dep 恢复过滤不同槽位的自循环依赖记录）" \
+  mutate "$TMP/mut268b1" \
+  '/def _rec_dep/,/def _br_is_top_or_comp/s/if slot_deps is not None and active_slot is not None and dep_slot is not None:/if slot_deps is not None and active_slot is not None and dep_slot is not None and dep_slot != active_slot:/'
+BIN="$TMP/mut268b1/architecture_guard.sh" guard "$RB48CYC" --strict; BIN=
+check "变异 268b1 被发现：自循环无类型调用触发 RecursionError（rc=2）" \
+  rc_err 2 "RecursionError"
+
+check "变异 268c1 改动了守卫（_local_static_receiver_hidden 放过同文件私有 object 拦截）" \
+  mutate "$TMP/mut268c1" \
+  '/def _local_static_receiver_hidden/,/def _resolve_member_prop_key/s/if qb in decls\.private_class_canons and "\." in qb:/if qb in decls.private_class_canons:/'
+BIN="$TMP/mut268c1/architecture_guard.sh" guard "$RB48A" --strict; BIN=
+grep -vE ":(15|17) " "$TMP/b48a_expected" > "$TMP/mut268c1_expected"
+check "变异 268c1 被发现：同文件顶层 private object/class 第 15/17 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut268c1_expected" "$TMP/out"
+
+check "变异 268c2 改动了守卫（_local_static_receiver_hidden 放过外层 private companion 权限校验）" \
+  mutate "$TMP/mut268c2" \
+  '/def _local_static_receiver_hidden/,/def _resolve_member_prop_key/s/and decls\.companion_owner\.get(l_canon) not in all_braces:/:/'
+BIN="$TMP/mut268c2/architecture_guard.sh" guard "$RB48A" --strict; BIN=
+grep -vF ":19 " "$TMP/b48a_expected" > "$TMP/mut268c2_expected"
+check "变异 268c2 被发现：嵌套类访问外层 private companion 第 19 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut268c2_expected" "$TMP/out"
+
+check "变异 268d1 改动了守卫（_refresh_re_pass_dicts 撤销每轮清空并重建 type_param_bounds）" \
+  mutate "$TMP/mut268d1" \
+  '/def _refresh_re_pass_dicts/,/for hc, cs_list/s/type_param_bounds\[f"{pkg}\.{k}"\] = tuple/if False: type_param_bounds[f"{pkg}.{k}"] = tuple/'
+BIN="$TMP/mut268d1/architecture_guard.sh" guard "$RB48A" --strict; BIN=
+grep -vE ":(20|21|22) " "$TMP/b48a_expected" > "$TMP/mut268d1_expected"
+check "变异 268d1 被发现：星号导入上界构造器回退第 20-22 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut268d1_expected" "$TMP/out"
+
+check "变异 268e1 改动了守卫（_resolve_parts_key 撤销 Kotlin 默认导入短名优先于星号导入）" \
+  mutate "$TMP/mut268e1" \
+  '/def _resolve_parts_key/,/def _resolve_alias_target/s/and not (len(dot_parts) == 1 and rel in _KOTLIN_BUILTIN_SHORT_NAMES)//'
+BIN="$TMP/mut268e1/architecture_guard.sh" guard "$RB48AC" --strict; BIN=
+printf 'R7 %s:18 → %s.okTarget48\nR7 %s:20 → %s.okAnnTarget48\n' \
+  "$B48ACUSE" "$DBGP" "$B48ACUSE" "$DBGP" > "$TMP/mut268e1_expected"
+check "变异 268e1 被发现：星号导入误遮蔽 Target/AnnotationTarget 第 18/20 行误报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut268e1_expected" "$TMP/out"
+
+check "变异 268f1 改动了守卫（_mvar_unifiable_with 撤销高阶逆变接口交集公共子类型见证）" \
+  mutate "$TMP/mut268f1" \
+  '/def _mvar_unifiable_with/,/def _slot_accepts_lambda/s/return _find_common_subtype_witness(bounds_t, eff_t, mv_null, comp_kw) is not None/return False/'
+BIN="$TMP/mut268f1/architecture_guard.sh" guard "$RB48A" --strict; BIN=
+grep -vE ":(27|28|30) " "$TMP/b48a_expected" > "$TMP/mut268f1_expected"
+check "变异 268f1 被发现：高阶逆变与接口交集见证第 27/28/30 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut268f1_expected" "$TMP/out"
+
+check "变异 268g1 改动了守卫（_collect_declared_invoke_sigs 撤销按覆盖最小类过滤超类 invoke）" \
+  mutate "$TMP/mut268g1" \
+  '/def _collect_declared_invoke_sigs/,/def _type_args_compatible/s/min_sigs = \[isig for c, isig in grp if c in min_c\]/min_sigs = [isig for c, isig in grp]/'
+BIN="$TMP/mut268g1/architecture_guard.sh" guard "$RB48A" --strict; BIN=
+grep -vE ":(32|34|36) " "$TMP/b48a_expected" > "$TMP/mut268g1_expected"
+check "变异 268g1 被发现：子类覆盖 operator fun invoke 第 32/34/36 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut268g1_expected" "$TMP/out"
+
+check "变异 268g2 改动了守卫（_mvar_bound_candidates 撤销受限泛型形参上界解引用）" \
+  mutate "$TMP/mut268g2" \
+  '/def _mvar_bound_candidates/,/def _resolve_chained_receiver_key/s/if eff_k is None or eff_k\[0\] != "mvar":/if True:/'
+BIN="$TMP/mut268g2/architecture_guard.sh" guard "$RB48A" --strict; BIN=
+grep -vE ":(36|38) " "$TMP/b48a_expected" > "$TMP/mut268g2_expected"
+check "变异 268g2 被发现：受限泛型形参 T:HasB 调用 invoke/成员 第 36/38 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut268g2_expected" "$TMP/out"
+
+check "变异 268h1 改动了守卫（_resolve_chained_receiver_key 撤销函数返回值接 .prop.method() 链式解析）" \
+  mutate "$TMP/mut268h1" \
+  '/def _resolve_chained_receiver_key/,/def _find_chain_expr_start/s/base_k = call_ret_fn(lo, cur_hi)/base_k = None/'
+BIN="$TMP/mut268h1/architecture_guard.sh" guard "$RB48A" --strict; BIN=
+grep -vE ":(40|42|44|46|48|50|52) " "$TMP/b48a_expected" > "$TMP/mut268h1_expected"
+check "变异 268h1 被发现：调用返回后接 .prop.method() 与直接实参第 40/42/44/46/48/50/52 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut268h1_expected" "$TMP/out"
+
+check "变异 268h2 改动了守卫（_find_chain_expr_start 撤销逆向识别语句中直接调用后缀链起点）" \
+  mutate "$TMP/mut268h2" \
+  '/def _lookup_callee_sigs_at/,/r_pos = hi - 1/s/lo = expr_lo if expr_lo is not None else _find_chain_expr_start(/lo = expr_lo if expr_lo is not None else start; _unused = (/'
+BIN="$TMP/mut268h2/architecture_guard.sh" guard "$RB48A" --strict; BIN=
+grep -vF ":52 " "$TMP/b48a_expected" > "$TMP/mut268h2_expected"
+check "变异 268h2 被发现：语句中后缀链直接调用第 52 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut268h2_expected" "$TMP/out"
+
+check "变异 268i1 改动了守卫（_resolve_decl_types 伴生属性撤销星号导入）" \
+  mutate "$TMP/mut268i1" \
+  '/def _resolve_decl_types/,/def _make_br_ctx/{/for host_b, declared, t_s, t_e, t_cn in pending_companion_val_types:/,/for owner_b, v_name, t_s, t_e, v_cn/s/star_imports=star_imports,/star_imports=(),/;}'
+BIN="$TMP/mut268i1/architecture_guard.sh" guard "$RB48A" --strict; BIN=
+grep -vF ":55 " "$TMP/b48a_expected" > "$TMP/mut268i1_expected"
+check "变异 268i1 被发现：伴生对象属性星号导入第 55 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut268i1_expected" "$TMP/out"
+
+check "变异 268i2 改动了守卫（_resolve_decl_types 类泛型上界撤销星号导入）" \
+  mutate "$TMP/mut268i2" \
+  '/def _resolve_decl_types/,/def _make_br_ctx/{/elif len(b_list) == 1:/,/else:/s/star_imports=star_imports,/star_imports=(),/;}'
+BIN="$TMP/mut268i2/architecture_guard.sh" guard "$RB48A" --strict; BIN=
+grep -vE ":(20|21|22|59) " "$TMP/b48a_expected" > "$TMP/mut268i2_expected"
+check "变异 268i2 被发现：类泛型上界星号导入第 20-22/59 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut268i2_expected" "$TMP/out"
+
+check "变异 268i3 改动了守卫（_resolve_decl_types 类继承父类撤销星号导入）" \
+  mutate "$TMP/mut268i3" \
+  '/def _resolve_decl_types/,/def _make_br_ctx/{/for cls_canon, s_list in raw_supers\.items():/,/for sig in pending_sigs:/s/star_imports=star_imports,/star_imports=(),/;}'
+BIN="$TMP/mut268i3/architecture_guard.sh" guard "$RB48A" --strict; BIN=
+grep -vF ":57 " "$TMP/b48a_expected" > "$TMP/mut268i3_expected"
+check "变异 268i3 被发现：类继承父类星号导入第 57 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut268i3_expected" "$TMP/out"
 
 echo "architecture_guard_test: $PASSED passed, $FAILED failed"
 [ "$FAILED" -eq 0 ]
