@@ -8,16 +8,16 @@
 > 5. 按优先级排序（P1 > P2 > P3），同级按紧迫程度。每次编辑后检查是否有已过期条目。
 > 6. 流程与背景说明不放这里（放 README 或 docs/ 下对应文档）；这里只放“还没做的事”。
 
-最后整理：2026-12-06
+最后整理：2026-12-08
 
 > 前端与动效的架构背景、逐条核查和完整转场规格表见 `docs/ui-architecture-plan-2026-12.md`（§0 为所有者决定与修订，与正文冲突时以 §0 为准）。阶段 1a、1b、2、3、4、5 与调试基建（调试包 x86_64、虚拟相机与虚拟照片库）已合入，落地状态见方案 §0.4，跨页反馈的逐组结论见方案 §0.5；剩余 #85（真机确认）。下文 `app/.../ui/` 指 `app/src/main/java/com/saschl/cameragps/ui/`，`sharednew/.../ui/` 指 `sharednew/src/commonMain/kotlin/com/sasch/cameragps/sharednew/ui/`。
 
 ## P1
 
-### 99. B3 / F-A07：本机架构守卫（依赖方向）带基线与自测
-- 做什么：新增 `scripts/architecture_guard.py`、`scripts/architecture_guard.sh`、`scripts/architecture_guard_test.sh`，六项依赖方向规则 + 只能下降的基线文件 `docs/architecture-guard-baseline.txt`；先在提交 2322d598 上复算并与方案第 10 节的原型数字对照；严格运行与自测由集成者接进 `scripts/check.sh`；`ARCHITECTURE.md` 的依赖表同步。
-- 验收：`scripts/architecture_guard.sh --strict` 末行 `architecture-guard: PASS`；在 `service` 包下临时加一行对界面包的 import 时严格模式失败，把这一行写进基线文件后被拒绝；`scripts/architecture_guard_test.sh` 通过；`scripts/check.sh` 末行 `check: PASS`。
-- 依据：`docs/audit-2026-12-plan.md` F-A07、第 8 节 B3；`docs/audit-2026-12.md` S6。
+### 99. B3 / F-A07：依赖方向守卫按 D-025（候选）收口，先等所有者结论
+- 做什么：原验收四条在 `781b4d8d` 已满足；没有签收的是复审中扩张出来的「任意 Kotlin 调用绑定到哪个声明」契约。旧路线停止，在途补丁存档。所有者对 D-025 下结论后按三步做：把主代码的 `DebugOverrides.kt`（含 `DebugHooks`、`VirtualAssociation`）迁到应用根包；加「调试与生产声明包互斥」检查，并把正式变体编译显式写进统一入口；守卫缩回词法规则加逐键基线，旧自测逐项归类。
+- 验收：冻结清单逐行相符；迁移后 `scripts/architecture_guard.sh --strict` 对工作树与 `--git-ref HEAD` 都通过，临时把一个冲突包复制进调试源集后两个入口都失败；`scripts/check.sh` 的任务图里有 `:app:compileReleaseKotlin` 的实际执行行；两棵历史树（`2322d598`、`781b4d8d`）的逐键诊断与现有的 58 处 / 57 键一致；规定的反向埋错逐项变红；旧的 1,761 项自测按「同一语义继续 / 由布局或编译器接手 / 归档待所有者」三类清点，合计等于 1,761；`scripts/check.sh` 末行 `check: PASS`。
+- 依据：`DECISIONS.md` D-024、D-025（候选）；`docs/audit-2026-12-plan.md` F-A07、第 8 节 B3；`docs/audit-2026-12.md` S6。
 
 ## P2
 
