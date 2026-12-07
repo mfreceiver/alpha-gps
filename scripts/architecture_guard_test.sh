@@ -13602,5 +13602,210 @@ grep -vE ":(51|52|53|54|60|61|62|63) " "$TMP/b55a_expected" > "$TMP/mut275f1_exp
 check "变异 275f1 被发现：伴生对象继承扩展在宿主与静态嵌套第 51-54/60-63 行漏报" \
   bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut275f1_expected" "$TMP/out"
 
+# B3-B56（F-A07 第 53 轮）：无类体伴生对象继承、跨文件同包相对嵌套宿主/实参、同祖先按派发接收者与层级保留泛型实例化、命名伴生继承链路
+RB56A=$(new_repo b3b56-a)
+register "$RB56A"
+kt "$RB56A" "$DBG" "$DBGP" \
+  'fun bodylessEx56(x: Int) = x' 'fun bodylessSu56(x: Int) = x' 'fun bodylessWEx56(x: Int) = x' 'fun bodylessWSu56(x: Int) = x' \
+  'fun nHostEx56(x: Int) = x' 'fun nHostSu56(x: Int) = x' 'fun nHostWEx56(x: Int) = x' 'fun nHostWSu56(x: Int) = x' \
+  'fun nArgEx56(x: Int) = x' 'fun nArgSu56(x: Int) = x' 'fun nArgWEx56(x: Int) = x' 'fun nArgWSu56(x: Int) = x' \
+  'fun swEx56(x: Int) = x' 'fun swSu56(x: Int) = x' 'fun swWEx56(x: Int) = x' 'fun swWSu56(x: Int) = x' \
+  'fun factEx56(x: Int) = x' 'fun factSu56(x: Int) = x' 'fun factWEx56(x: Int) = x' 'fun factWSu56(x: Int) = x'
+kt "$RB56A" "$APP_MAIN/java/com/saschl/cameragps/debug/Parents56.kt" "$DBGP" \
+  'open class ProviderGen56<T> { operator fun A56.invoke(n: T): Int = 1 }' \
+  'open class ProviderVal56<T>(private val value: T) { operator fun A56.invoke(n: Number): T = value }' \
+  'open class ProviderFact56 { operator fun A56.invoke(n: Int): Int = n }' \
+  'open class ParentFactory56 { companion object Factory : ProviderFact56() {} }' \
+  'class Types56 { class Arg }' \
+  'class Container56 { open class Parent { companion object { operator fun A56.invoke(n: Int): Int = 1; operator fun A56.invoke(n: Types56.Arg): Int = 1 } } }'
+B56AUSE=$APP_MAIN/debug/UseB356.kt
+kt "$RB56A" "$B56AUSE" "$DBGP" \
+  'private fun pass56(f: (Int) -> Int, x: Int) = f(x); private fun pass56(f: (String) -> Int, x: String) = f(x)' \
+  'private fun bodylessEx56(x: String) = 1; private fun bodylessSu56(x: String) = 1; private fun bodylessWEx56(x: String) = 1; private fun bodylessWSu56(x: String) = 1' \
+  'private fun nHostEx56(x: String) = 1; private fun nHostSu56(x: String) = 1; private fun nHostWEx56(x: String) = 1; private fun nHostWSu56(x: String) = 1' \
+  'private fun nArgEx56(x: String) = 1; private fun nArgSu56(x: String) = 1; private fun nArgWEx56(x: String) = 1; private fun nArgWSu56(x: String) = 1' \
+  'private fun swEx56(x: String) = 1; private fun swSu56(x: String) = 1; private fun swWEx56(x: String) = 1; private fun swWSu56(x: String) = 1' \
+  'private fun factEx56(x: String) = 1; private fun factSu56(x: String) = 1; private fun factWEx56(x: String) = 1; private fun factWSu56(x: String) = 1' \
+  'class A56' \
+  'operator fun A56.invoke(n: Any): String = ""' \
+  'class HostBodyless56 { companion object : ProviderGen56<String>()' \
+  '  class Static { inner class Deep {' \
+  '    private fun wEx(a: A56, n: String) = a.invoke(n)' \
+  '    private fun wSu(a: A56, n: String) = a(n)' \
+  '    fun use(a: A56, n: String) {' \
+  '      pass56(::bodylessEx56, a.invoke(n))' \
+  '      pass56(::bodylessSu56, a(n))' \
+  '      pass56(::bodylessWEx56, wEx(a, n))' \
+  '      pass56(::bodylessWSu56, wSu(a, n))' \
+  '    }' \
+  '  } }' \
+  '}' \
+  'class ChildNested56 : Container56.Parent() { class Static {' \
+  '  private fun wEx(a: A56) = a.invoke(1)' \
+  '  private fun wSu(a: A56) = a(1)' \
+  '  private fun wArgEx(a: A56, n: Types56.Arg) = a.invoke(n)' \
+  '  private fun wArgSu(a: A56, n: Types56.Arg) = a(n)' \
+  '  fun use(a: A56, n: Types56.Arg) {' \
+  '    pass56(::nHostEx56, a.invoke(1))' \
+  '    pass56(::nHostSu56, a(1))' \
+  '    pass56(::nHostWEx56, wEx(a))' \
+  '    pass56(::nHostWSu56, wSu(a))' \
+  '    pass56(::nArgEx56, a.invoke(n))' \
+  '    pass56(::nArgSu56, a(n))' \
+  '    pass56(::nArgWEx56, wArgEx(a, n))' \
+  '    pass56(::nArgWSu56, wArgSu(a, n))' \
+  '  }' \
+  '} }' \
+  'object OuterSwap56 : ProviderVal56<String>("") { class Inner : ProviderVal56<Int>(1) {' \
+  '  private fun wEx(a: A56) = a.invoke(1)' \
+  '  private fun wSu(a: A56) = a(1)' \
+  '  fun use(a: A56) {' \
+  '    pass56(::swEx56, a.invoke(1))' \
+  '    pass56(::swSu56, a(1))' \
+  '    pass56(::swWEx56, wEx(a))' \
+  '    pass56(::swWSu56, wSu(a))' \
+  '  }' \
+  '} }' \
+  'class ChildFactory56 : ParentFactory56() {' \
+  '  private fun wEx(a: A56) = a.invoke(1)' \
+  '  private fun wSu(a: A56) = a(1)' \
+  '  fun use(a: A56) {' \
+  '    pass56(::factEx56, a.invoke(1))' \
+  '    pass56(::factSu56, a(1))' \
+  '    pass56(::factWEx56, wEx(a))' \
+  '    pass56(::factWSu56, wSu(a))' \
+  '  }' \
+  '}'
+guard "$RB56A" --strict; W56A=$RC; cp "$TMP/out" "$TMP/w56a_out"
+commit "$RB56A" "fixture b3b56-a"
+{ echo "R7 $B56AUSE:15 → $DBGP.bodylessEx56"
+  echo "R7 $B56AUSE:16 → $DBGP.bodylessSu56"
+  echo "R7 $B56AUSE:17 → $DBGP.bodylessWEx56"
+  echo "R7 $B56AUSE:18 → $DBGP.bodylessWSu56"
+  echo "R7 $B56AUSE:28 → $DBGP.nHostEx56"
+  echo "R7 $B56AUSE:29 → $DBGP.nHostSu56"
+  echo "R7 $B56AUSE:30 → $DBGP.nHostWEx56"
+  echo "R7 $B56AUSE:31 → $DBGP.nHostWSu56"
+  echo "R7 $B56AUSE:32 → $DBGP.nArgEx56"
+  echo "R7 $B56AUSE:33 → $DBGP.nArgSu56"
+  echo "R7 $B56AUSE:34 → $DBGP.nArgWEx56"
+  echo "R7 $B56AUSE:35 → $DBGP.nArgWSu56"
+  echo "R7 $B56AUSE:42 → $DBGP.swEx56"
+  echo "R7 $B56AUSE:43 → $DBGP.swSu56"
+  echo "R7 $B56AUSE:44 → $DBGP.swWEx56"
+  echo "R7 $B56AUSE:45 → $DBGP.swWSu56"
+  echo "R7 $B56AUSE:52 → $DBGP.factEx56"
+  echo "R7 $B56AUSE:53 → $DBGP.factSu56"
+  echo "R7 $B56AUSE:54 → $DBGP.factWEx56"
+  echo "R7 $B56AUSE:55 → $DBGP.factWSu56"
+} > "$TMP/b56a_expected"
+guard "$RB56A" --strict --git-ref HEAD; R56A=$RC
+check "B3-B56 新回归正例工作树与 --git-ref 命中集合完全一致" \
+  bash -c '[ "$1" -eq 1 ] && [ "$2" -eq 1 ] && diff -u "$3" <(grep "^R7 " "$4") && diff -u "$3" <(grep "^R7 " "$5")' \
+  _ "$W56A" "$R56A" "$TMP/b56a_expected" "$TMP/w56a_out" "$TMP/out"
+
+RB56AC=$(new_repo b3b56-controls)
+register "$RB56AC"
+kt "$RB56AC" "$DBG" "$DBGP" \
+  'fun safePrivCompEx56(x: Int) = x' 'fun safePrivCompSu56(x: Int) = x' \
+  'fun safeAliasNestedEx56(x: Int) = x' 'fun safeAliasNestedSu56(x: Int) = x' 'fun safeAliasNestedWEx56(x: Int) = x' 'fun safeAliasNestedWSu56(x: Int) = x' \
+  'fun safeObjGenEx56(x: Int) = x' 'fun safeObjGenSu56(x: Int) = x' 'fun safeObjGenWEx56(x: Int) = x' 'fun safeObjGenWSu56(x: Int) = x' \
+  'fun safeClsGenEx56(x: Int) = x' 'fun safeClsGenSu56(x: Int) = x' 'fun safeClsGenWEx56(x: Int) = x' 'fun safeClsGenWSu56(x: Int) = x'
+kt "$RB56AC" "$APP_MAIN/java/com/saschl/cameragps/other56/Types56.kt" "com.saschl.cameragps.other56" \
+  'class Types56 { class Arg }'
+kt "$RB56AC" "$APP_MAIN/java/com/saschl/cameragps/debug/Parents56C.kt" "$DBGP" \
+  'import com.saschl.cameragps.other56.Types56 as OtherTypes56' \
+  'open class ProviderGen56C<T> { operator fun A56C.invoke(n: T): Int = 1 }' \
+  'open class ProviderVal56C<T>(private val value: T) { operator fun A56C.invoke(n: Number): T = value }' \
+  'open class SubSpecInt56C : ProviderVal56C<Int>(1) { operator fun A56C.invoke(n: Int): Int = n }' \
+  'class Types56C { class Arg }' \
+  'open class ParentAliasNested56C { companion object { operator fun A56C.invoke(n: Types56C.Arg): Int = 1; operator fun A56C.invoke(n: OtherTypes56.Arg): String = "" } }' \
+  'open class HostPrivBodyless56C { private companion object : ProviderGen56C<String>() }'
+B56ACUSE=$APP_MAIN/debug/ControlsB356.kt
+kt "$RB56AC" "$B56ACUSE" "$DBGP" \
+  'import com.saschl.cameragps.other56.Types56 as OtherTypes56' \
+  'private fun pass56(f: (Int) -> Int, x: Int) = f(x); private fun pass56(f: (String) -> Int, x: String) = f(x)' \
+  'private fun safePrivCompEx56(x: String) = 1; private fun safePrivCompSu56(x: String) = 1' \
+  'private fun safeAliasNestedEx56(x: String) = 1; private fun safeAliasNestedSu56(x: String) = 1; private fun safeAliasNestedWEx56(x: String) = 1; private fun safeAliasNestedWSu56(x: String) = 1' \
+  'private fun safeObjGenEx56(x: String) = 1; private fun safeObjGenSu56(x: String) = 1; private fun safeObjGenWEx56(x: String) = 1; private fun safeObjGenWSu56(x: String) = 1' \
+  'private fun safeClsGenEx56(x: String) = 1; private fun safeClsGenSu56(x: String) = 1; private fun safeClsGenWEx56(x: String) = 1; private fun safeClsGenWSu56(x: String) = 1' \
+  'class A56C' \
+  'operator fun A56C.invoke(n: Any): String = ""' \
+  'class ChildPrivBodyless56C : HostPrivBodyless56C() {' \
+  '  fun use(a: A56C, n: String) {' \
+  '    pass56(::safePrivCompEx56, a.invoke(n))' \
+  '    pass56(::safePrivCompSu56, a(n))' \
+  '  }' \
+  '}' \
+  'class ChildAliasNested56C : ParentAliasNested56C() {' \
+  '  private fun wEx(a: A56C, n: OtherTypes56.Arg) = a.invoke(n)' \
+  '  private fun wSu(a: A56C, n: OtherTypes56.Arg) = a(n)' \
+  '  fun use(a: A56C, n: OtherTypes56.Arg) {' \
+  '    pass56(::safeAliasNestedEx56, a.invoke(n))' \
+  '    pass56(::safeAliasNestedSu56, a(n))' \
+  '    pass56(::safeAliasNestedWEx56, wEx(a, n))' \
+  '    pass56(::safeAliasNestedWSu56, wSu(a, n))' \
+  '  }' \
+  '}' \
+  'object OuterObjGen56C : SubSpecInt56C() { class Inner : ProviderVal56C<String>("") {' \
+  '  private fun wEx(a: A56C) = a.invoke(1)' \
+  '  private fun wSu(a: A56C) = a(1)' \
+  '  fun use(a: A56C) {' \
+  '    pass56(::safeObjGenEx56, a.invoke(1))' \
+  '    pass56(::safeObjGenSu56, a(1))' \
+  '    pass56(::safeObjGenWEx56, wEx(a))' \
+  '    pass56(::safeObjGenWSu56, wSu(a))' \
+  '  }' \
+  '} }' \
+  'open class OuterClsGen56C : SubSpecInt56C() { inner class Inner : ProviderVal56C<String>("") {' \
+  '  private fun wEx(a: A56C) = a.invoke(1)' \
+  '  private fun wSu(a: A56C) = a(1)' \
+  '  fun use(a: A56C) {' \
+  '    pass56(::safeClsGenEx56, a.invoke(1))' \
+  '    pass56(::safeClsGenSu56, a(1))' \
+  '    pass56(::safeClsGenWEx56, wEx(a))' \
+  '    pass56(::safeClsGenWSu56, wSu(a))' \
+  '  }' \
+  '} }'
+guard "$RB56AC" --strict; W56AC=$RC
+commit "$RB56AC" "fixture b3b56-controls"
+guard "$RB56AC" --strict --git-ref HEAD; R56AC=$RC
+check "B3-B56 对照全部放行（无类体私有伴生不泄露/异包别名嵌套参数/具名单例与普通外类泛型祖先按内层 String，0 命中）" \
+  bash -c '[ "$1" -eq 0 ] && [ "$2" -eq 0 ]' _ "$W56AC" "$R56AC"
+
+check "变异 276a1 改动了守卫（DeclarationScanner 跳过无类体伴生对象的宿主与规范名登记）" \
+  mutate "$TMP/mut276a1" \
+  '/has_obj_body = header_end < total/,/index = cursor/s/if parent_brace is not None and companion:/if has_obj_body and parent_brace is not None and companion:/'
+BIN="$TMP/mut276a1/architecture_guard.sh" guard "$RB56A" --strict; BIN=
+grep -vE ":(15|16|17|18) " "$TMP/b56a_expected" > "$TMP/mut276a1_expected"
+check "变异 276a1 被发现：无类体泛型伴生对象第 15-18 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut276a1_expected" "$TMP/out"
+
+check "变异 276b1 改动了守卫（_resolve_parts_key 撤销跨文件同包多段嵌套名拼接）" \
+  mutate "$TMP/mut276b1" \
+  '/if alias_expanded:/,/for spkg in sorted(star_imports):/s/if package_parts:/if len(dot_parts) == 1 and package_parts:/'
+BIN="$TMP/mut276b1/architecture_guard.sh" guard "$RB56A" --strict; BIN=
+grep -vE ":(28|29|30|31|32|33|34|35) " "$TMP/b56a_expected" > "$TMP/mut276b1_expected"
+check "变异 276b1 被发现：跨文件同包嵌套宿主与嵌套实参第 28-35 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut276b1_expected" "$TMP/out"
+
+check "变异 276c1 改动了守卫（_active_ext_invoke_sigs 撤销跨文件泛型实例按接收者与层级分层）" \
+  mutate "$TMP/mut276c1" \
+  '/def _active_ext_invoke_sigs/,/def _classify_type_key_binding/{/for tier_i, _eb_iv, dr_iv in inst_tier_entries:/,/for anc_c in sorted(cand_canons):/s/ext_tier=tier_i,/ext_tier=1,/;}'
+BIN="$TMP/mut276c1/architecture_guard.sh" guard "$RB56AC" --strict; BIN=
+{ printf 'R7 %s:31 → %s.safeObjGenSu56\nR7 %s:41 → %s.safeClsGenSu56\n' \
+    "$B56ACUSE" "$DBGP" "$B56ACUSE" "$DBGP"
+} > "$TMP/mut276c1_ctrl_expected"
+check "变异 276c1 对照被发现：外层单例与普通外类泛型祖先并桶第 31/41 行隐式 invoke 误报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut276c1_ctrl_expected" "$TMP/out"
+
+check "变异 276d1 改动了守卫（_active_ext_invoke_sigs 撤销跨文件伴生加入可见超类扩展查找）" \
+  mutate "$TMP/mut276d1" \
+  '/def _active_ext_invoke_sigs/,/def _classify_type_key_binding/{/cand_canons\.setdefault(comp_c, set())/,/if mem_ext_map:/s/if comp_c not in local_fqn_canons:/if False:/;}'
+BIN="$TMP/mut276d1/architecture_guard.sh" guard "$RB56A" --strict; BIN=
+grep -vF ":53 " "$TMP/b56a_expected" > "$TMP/mut276d1_expected"
+check "变异 276d1 被发现：跨文件命名伴生继承扩展第 53 行隐式 invoke 漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut276d1_expected" "$TMP/out"
+
 echo "architecture_guard_test: $PASSED passed, $FAILED failed"
 [ "$FAILED" -eq 0 ]
