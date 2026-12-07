@@ -8328,7 +8328,7 @@ check "B3-B36 invoke可见性/SAM不可调/扩展与伴生invoke/作用域塔/::
 
 check "变异 232a 改动了守卫（_classify_type_key_binding 放开跨类 private invoke 可见性）" \
   mutate "$TMP/mut232a" \
-  's/if b_idx in active_cls_braces:/if True:/'
+  '/def _classify_type_key_binding/,/def _is_scope_fun_name/s/if b_idx in all_braces:/if True:/'
 BIN="$TMP/mut232a/architecture_guard.sh" guard "$RB36B" --strict; BIN=
 grep -vF ":26 " "$TMP/b36b_expected" > "$TMP/mut232a_expected"
 check "变异 232a 被发现：跨类不可见 private operator fun invoke 第 26 行漏报" \
@@ -8568,7 +8568,7 @@ check "B3-B37 局部构造/点调用期望/vararg数组与展开/IIFE公共类�
 
 check "变异 235a 改动了守卫（_lookup_callee_sigs_at 本文件成员调用撤销 _subst_sig 泛型替换）" \
   mutate "$TMP/mut235a" \
-  '/def _lookup_callee_sigs_at/,/def _unwrap_paren_callee/s/m_sigs\.append(_subst_sig(ms, c_pnames, inst_args))/m_sigs.append(ms)/'
+  '/if b_idx is not None:/,/elif project_types:/s/sub_ms = _subst_sig(ms, c_pnames, inst_args)/sub_ms = ms/'
 BIN="$TMP/mut235a/architecture_guard.sh" guard "$RB37A" --strict; BIN=
 grep -vF ":26 " "$TMP/b37a_expected" > "$TMP/mut235a_expected"
 check "变异 235a 被发现：Holder37(1).callT(::pick37) 第 26 行漏报" \
@@ -8633,9 +8633,9 @@ grep -vE ":(32|33) " "$TMP/b37a_expected" > "$TMP/mut239b_expected"
 check "变异 239b 被发现：vIntArr 变量具名/展开传入 vararg 第 32/33 行漏报" \
   bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut239b_expected" "$TMP/out"
 
-check "变异 240a 改动了守卫（_lub_shapes 撤销有符号数值公共超类型 Number）" \
+check "变异 240a 改动了守卫（_BUILTIN_SUPERTYPES 撤销 Double->Number 公共超类型）" \
   mutate "$TMP/mut240a" \
-  's/if all(k\[0\] == "ext" and len(k\[1\]) == 1 and k\[1\]\[0\] in _SIGNED_NUMBER_TYPES/if False and all(k[0] == "ext" and len(k[1]) == 1 and k[1][0] in _SIGNED_NUMBER_TYPES/'
+  '/^_BUILTIN_SUPERTYPES = {/,/^}/s/"Double": frozenset({"Number",/"Double": frozenset({/'
 BIN="$TMP/mut240a/architecture_guard.sh" guard "$RB37A" --strict; BIN=
 { cat "$TMP/b37a_expected"
   echo "R7 $B37AUSE:38 → $DBGP.pickNum37"
@@ -8648,9 +8648,10 @@ check "变异 240b 改动了守卫（_lub_shapes 撤销声明类型公共祖先�
   's/if common_super_fn is not None and len(non_nothing) > 1:/if False:/'
 BIN="$TMP/mut240b/architecture_guard.sh" guard "$RB37A" --strict; BIN=
 { cat "$TMP/b37a_expected"
+  echo "R7 $B37AUSE:38 → $DBGP.pickNum37"
   echo "R7 $B37AUSE:40 → $DBGP.pickDecl37"
 } | sort -t: -k2,2n -s > "$TMP/mut240b_expected"
-check "变异 240b 被发现：LubLeft37 与 LubRight37 公共祖先 LubParent37 第 40 行误报" \
+check "变异 240b 被发现：Int 与 Double 及 LubParent37 公共超类型第 38/40 行误报" \
   bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut240b_expected" "$TMP/out"
 
 RB37B=$(new_repo b3b37-ext-prot-ctor-bound)
@@ -8857,6 +8858,417 @@ BIN="$TMP/mut242b/architecture_guard.sh" guard "$RB37C" --strict; BIN=
 grep -vF ":12 " "$TMP/b37c_expected" > "$TMP/mut242b_expected"
 check "变异 242b 被发现：java.io.File 不满足 Comparable<Int> 第 12 行漏报" \
   bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut242b_expected" "$TMP/out"
+
+RB38A=$(new_repo b3b38-ext-ctor-mvar-bounds)
+register "$RB38A"
+kt "$RB38A" "$DBG" "$DBGP" \
+  'fun locC38(x: String) = 2' \
+  'fun locOutC38(x: String) = 2' \
+  'fun compExt38(x: String) = 2' \
+  'fun extChild38(x: String) = 2' \
+  'fun pIn38(x: String) = 2' \
+  'fun pOut38(x: String) = 2' \
+  'fun sameImp38(x: String) = 2' \
+  'fun dbgSplit38(x: String) = 2' \
+  'fun ctorComp38(x: String) = 2' \
+  'fun repOk38(x: Any) = 2' \
+  'fun repBad38(x: Any) = 2' \
+  'fun ctorMulti38(x: String) = 2' \
+  'fun ctorFld38(x: Any) = 2' \
+  'fun genM38(x: Any) = 2' \
+  'fun genDepU38(x: Any) = 2' \
+  'fun whereBad38(x: String) = 2' \
+  'fun whereOk38(x: String) = 2' \
+  'fun depBad38(a: Int, b: String) = 2'
+B38ADBGSPLIT="app/src/debug/java/com/saschl/cameragps/debug/ZDebug38.kt"
+kt "$RB38A" "$B38ADBGSPLIT" "$DBGP" \
+  'fun dbgSplit38(x: Int) = 2'
+B38ATYPES="app/src/main/java/com/saschl/cameragps/debug/TypesB338A.kt"
+kt "$RB38A" "$B38ATYPES" "$DBGP" \
+  'class C38A' \
+  'open class Base38A {' \
+  '  protected operator fun C38A.invoke(x: String) = 1' \
+  '  protected operator fun invoke(x: String) = 1' \
+  '}'
+B38ASAME="app/src/main/java/com/saschl/cameragps/debug/UseB338ASameImp.kt"
+kt "$RB38A" "$B38ASAME" "$DBGP" \
+  'import com.saschl.cameragps.debug.invoke' \
+  'class SameImpC38' \
+  'operator fun SameImpC38.invoke(x: String) = 1' \
+  'class UseB338ASameImp {' \
+  '  val sameImp38: SameImpC38 = SameImpC38()' \
+  '  fun uSameImp() = sameImp38("x")' \
+  '}'
+B38AUSE="app/src/main/java/com/saschl/cameragps/debug/UseB338A.kt"
+kt "$RB38A" "$B38AUSE" "$DBGP" \
+  'class LocC38' \
+  'class LocOutC38' \
+  'class CompC38' \
+  'class SplitC38' \
+  'operator fun SplitC38.invoke(x: String) = 1' \
+  'class CtorCompBox38 { operator fun invoke(x: Int) = 1; companion object { operator fun invoke(x: Int) = CtorCompBox38() } }' \
+  'interface IfA38' \
+  'class SubB38 : IfA38' \
+  'class SubC38 : IfA38' \
+  'class GenPairBox38<T>(val a: T, val b: T) { operator fun invoke(x: T) = 1 }' \
+  'class GenSingleBox38<T>(val a: T) { operator fun invoke(x: T) = 1 }' \
+  'class GenOuterBox38<U> { operator fun <T : Number> invoke(x: T) = 1 }' \
+  'class GenOuterDepBox38<U> { operator fun <T : U> invoke(x: T) = 1 }' \
+  'interface Mark38' \
+  'class WhereBox38 { operator fun <T : CharSequence> invoke(x: T) where T : Mark38 = 1 }' \
+  'class WhereOk38 { operator fun <T> invoke(x: T) where T : CharSequence = 1 }' \
+  'class DepBox38 { operator fun <T : Number, U : T> invoke(a: T, b: U) = 1 }' \
+  'class CompHost38 {' \
+  '  companion object { operator fun CompC38.invoke(x: String) = 1 }' \
+  '  val compExt38: CompC38 = CompC38()' \
+  '  fun ok() = compExt38("x")' \
+  '}' \
+  'class CtorFieldHost38(c: SubC38) {' \
+  '  val ctorFld38 = GenSingleBox38(c)' \
+  '  fun bad(b: SubB38) = ctorFld38(b)' \
+  '}' \
+  'class Child38 : Base38A() {' \
+  '  val extChild38: C38A = C38A()' \
+  '  val pIn38: Child38 = this' \
+  '  val pOut38: Base38A = Base38A()' \
+  '  fun ok1() = extChild38("x")' \
+  '  fun ok2() = pIn38("x")' \
+  '  fun bad1() = pOut38("x")' \
+  '}' \
+  'class UseB338A {' \
+  '  val locC38: LocC38 = LocC38()' \
+  '  val locOutC38: LocOutC38 = LocOutC38()' \
+  '  val dbgSplit38: SplitC38 = SplitC38()' \
+  '  val ctorComp38 = CtorCompBox38()' \
+  '  val ctorMulti38 = GenPairBox38(1, "s")' \
+  '  val genM38: GenOuterBox38<Int> = GenOuterBox38()' \
+  '  val genDepU38: GenOuterDepBox38<Number> = GenOuterDepBox38()' \
+  '  val whereBad38 = WhereBox38()' \
+  '  val whereOk38 = WhereOk38()' \
+  '  val depBad38 = DepBox38()' \
+  '  fun uLocOk(): Int {' \
+  '    operator fun LocC38.invoke(x: String) = 1' \
+  '    operator fun LocOutC38.invoke(x: String) = 1' \
+  '    return locC38("x")' \
+  '  }' \
+  '  fun uLocOut() = locOutC38("x")' \
+  '  fun uDbgSplit() = dbgSplit38("x")' \
+  '  fun uCtorComp() = ctorComp38("x")' \
+  '  fun uRepOk(c: SubC38, b: SubB38): Int { val repOk38 = GenPairBox38(c, b); return repOk38(b) }' \
+  '  fun uRepBad(c: SubC38, b: SubB38): Int { val repBad38 = GenPairBox38(c, c); return repBad38(b) }' \
+  '  fun uCtorMulti() = ctorMulti38("t")' \
+  '  fun uGenMOk() = genM38(3)' \
+  '  fun uGenMBad() = genM38("x")' \
+  '  fun uGenDepUOk() = genDepU38(3)' \
+  '  fun uGenDepUBad() = genDepU38("x")' \
+  '  fun uWhereBad() = whereBad38("x")' \
+  '  fun uWhereOk() = whereOk38("x")' \
+  '  fun uDepBad() = depBad38(1, "str")' \
+  '}'
+guard "$RB38A" --strict; W38A=$RC; cp "$TMP/out" "$TMP/w38a_out"
+commit "$RB38A" "fixture b3b38-ext-ctor-mvar-bounds"
+R38A=0; ARCHITECTURE_GUARD_ROOT="$RB38A" "$GUARD" --git-ref HEAD --strict >"$TMP/r38a_out" 2>"$TMP/r38a_err" || R38A=$?
+cat > "$TMP/b38a_expected" <<EOF
+R7 $B38AUSE:26 → $DBGP.ctorFld38
+R7 $B38AUSE:34 → $DBGP.pOut38
+R7 $B38AUSE:52 → $DBGP.locOutC38
+R7 $B38AUSE:53 → $DBGP.dbgSplit38
+R7 $B38AUSE:54 → $DBGP.ctorComp38
+R7 $B38AUSE:56 → $DBGP.repBad38
+R7 $B38AUSE:57 → $DBGP.ctorMulti38
+R7 $B38AUSE:59 → $DBGP.genM38
+R7 $B38AUSE:61 → $DBGP.genDepU38
+R7 $B38AUSE:62 → $DBGP.whereBad38
+R7 $B38AUSE:64 → $DBGP.depBad38
+EOF
+check "B3-B38 局部与伴生及跨文件扩展invoke/同名显式导入/debug重载合并/伴生并存构造/重复与多态构造/泛型类内mvar上界合取与依赖精确命中 11 条且不退化退出2" \
+  bash -c '[ "$1" -eq 1 ] && [ "$2" -eq 1 ] && diff -u "$3" <(grep "^R7 " "$4") && diff -u "$3" <(grep "^R7 " "$5")' _ "$W38A" "$R38A" "$TMP/b38a_expected" "$TMP/w38a_out" "$TMP/r38a_out"
+
+check "变异 243a 改动了守卫（_active_ext_invoke_sigs 撤销局部扩展 invoke 读取）" \
+  mutate "$TMP/mut243a" \
+  '/def _active_ext_invoke_sigs/,/def _classify_type_key_binding/s/for esig in entry\.get("local_ext_invoke_sigs", ()):/for esig in ():/'
+BIN="$TMP/mut243a/architecture_guard.sh" guard "$RB38A" --strict; BIN=
+{ cat "$TMP/b38a_expected"
+  echo "R7 $B38AUSE:50 → $DBGP.locC38"
+} | sort -t: -k2,2n -s > "$TMP/mut243a_expected"
+check "变异 243a 被发现：局部 operator fun LocC38.invoke 第 50 行误报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut243a_expected" "$TMP/out"
+
+check "变异 243b 改动了守卫（_active_ext_invoke_sigs 撤销伴生扩展 invoke 查找）" \
+  mutate "$TMP/mut243b" \
+  '/def _active_ext_invoke_sigs/,/def _classify_type_key_binding/s/comp_host_b is not None and/False and/'
+BIN="$TMP/mut243b/architecture_guard.sh" guard "$RB38A" --strict; BIN=
+{ cat "$TMP/b38a_expected"
+  echo "R7 $B38AUSE:22 → $DBGP.compExt38"
+} | sort -t: -k2,2n -s > "$TMP/mut243b_expected"
+check "变异 243b 被发现：伴生扩展 CompC38.invoke 第 22 行误报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut243b_expected" "$TMP/out"
+
+check "变异 243c 改动了守卫（_active_ext_invoke_sigs 撤销跨文件成员扩展 invoke 查找）" \
+  mutate "$TMP/mut243c" \
+  '/def _active_ext_invoke_sigs/,/def _classify_type_key_binding/s/mem_ext_map = project_types\.get("member_ext_invoke_sigs", ())/mem_ext_map = ()/'
+BIN="$TMP/mut243c/architecture_guard.sh" guard "$RB38A" --strict; BIN=
+{ cat "$TMP/b38a_expected"
+  echo "R7 $B38AUSE:32 → $DBGP.extChild38"
+} | sort -t: -k2,2n -s > "$TMP/mut243c_expected"
+check "变异 243c 被发现：跨文件父类 protected 扩展 C38A.invoke 第 32 行误报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut243c_expected" "$TMP/out"
+
+check "变异 243d 改动了守卫（_active_ext_invoke_sigs 撤销同文件显式 import invoke 标记）" \
+  mutate "$TMP/mut243d" \
+  '/def _active_ext_invoke_sigs/,/def _classify_type_key_binding/s/_from_pkg_ext=("explicit" if source\.package in inv_pkgs else True)/_from_pkg_ext=True/'
+BIN="$TMP/mut243d/architecture_guard.sh" guard "$RB38A" --strict; BIN=
+{ cat "$TMP/b38a_expected"
+  echo "R7 $B38ASAME:7 → $DBGP.sameImp38"
+} > "$TMP/mut243d_expected"
+check "变异 243d 被发现：同文件显式 import invoke 第 7 行误报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut243d_expected" "$TMP/out"
+
+check "变异 243e 改动了守卫（_build_project_types 撤销跨文件 debug_fun_sigs 合并）" \
+  mutate "$TMP/mut243e" \
+  's/debug_fun_sigs\.setdefault(f"{pkg}\.{fname}", \[\])\.extend(/debug_fun_sigs[f"{pkg}.{fname}"] = list(/g'
+BIN="$TMP/mut243e/architecture_guard.sh" guard "$RB38A" --strict; BIN=
+grep -vF ":53 " "$TMP/b38a_expected" > "$TMP/mut243e_expected"
+check "变异 243e 被发现：跨文件合并 debug 重载丢失导致第 53 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut243e_expected" "$TMP/out"
+
+check "变异 243f 改动了守卫（_classify_type_key_binding 撤销跨文件 protected_invoke_sigs 读取）" \
+  mutate "$TMP/mut243f" \
+  '/elif project_types:/,/c_pnames = m_pnames\.get/s/if prot_allowed and cname in project_types\.get("protected_invoke_sigs", ()):/if False:/'
+BIN="$TMP/mut243f/architecture_guard.sh" guard "$RB38A" --strict; BIN=
+{ cat "$TMP/b38a_expected"
+  echo "R7 $B38AUSE:33 → $DBGP.pIn38"
+} | sort -t: -k2,2n -s > "$TMP/mut243f_expected"
+check "变异 243f 被发现：跨文件 protected invoke 在子类第 33 行误报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut243f_expected" "$TMP/out"
+
+check "变异 244a 改动了守卫（_infer_ctor_or_object_rhs_key 遇到伴生 invoke 未试构造即放弃）" \
+  mutate "$TMP/mut244a" \
+  's/has_comp_inv = cb in companion_invoke_canons/if cb in companion_invoke_canons: return None\n    has_comp_inv = False/'
+BIN="$TMP/mut244a/architecture_guard.sh" guard "$RB38A" --strict; BIN=
+grep -vF ":54 " "$TMP/b38a_expected" > "$TMP/mut244a_expected"
+check "变异 244a 被发现：无参构造与伴生 invoke 并存第 54 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut244a_expected" "$TMP/out"
+
+check "变异 244b 改动了守卫（_extract_tp_arg_bindings 仅保留首个类型变量约束）" \
+  mutate "$TMP/mut244b" \
+  '/def _extract_tp_arg_bindings/,/def _compute_common_super_key/s/out_map\.setdefault(tp_n, \[\])\.append(bound_k)/out_map.setdefault(tp_n, bound_k if False else [bound_k])/'
+BIN="$TMP/mut244b/architecture_guard.sh" guard "$RB38A" --strict; BIN=
+{ cat "$TMP/b38a_expected"
+  echo "R7 $B38AUSE:55 → $DBGP.repOk38"
+} | sort -t: -k2,2n -s > "$TMP/mut244b_expected"
+check "变异 244b 被发现：Box(c, b) 仅按首参绑定导致第 55 行误报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut244b_expected" "$TMP/out"
+
+check "变异 244c 改动了守卫（_resolve_decl_types 撤销成员初始化构造参数类型查询）" \
+  mutate "$TMP/mut244c" \
+  's/lookup_var_type_fn=_member_init_lookup,/lookup_var_type_fn=None,/'
+BIN="$TMP/mut244c/architecture_guard.sh" guard "$RB38A" --strict; BIN=
+grep -vF ":26 " "$TMP/b38a_expected" > "$TMP/mut244c_expected"
+check "变异 244c 被发现：主构造参数初始化成员 val ctorFld38 第 26 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut244c_expected" "$TMP/out"
+
+check "变异 245 改动了守卫（_subst_type_key 撤销 mvar 泛型类上界实参替换）" \
+  mutate "$TMP/mut245" \
+  '/def _subst_type_key/,/def _reach_declared_supers/s/tuple(_subst_type_key(bk, sub_inner) for bk in bounds_tuple)/(("ext", ("Any",), True),)/'
+BIN="$TMP/mut245/architecture_guard.sh" guard "$RB38A" --strict; BIN=
+grep -vE ":(59|61) " "$TMP/b38a_expected" > "$TMP/mut245_expected"
+check "变异 245 被发现：GenOuterBox38 与 GenOuterDepBox38 mvar 泛型上界实参替换失效第 59/61 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut245_expected" "$TMP/out"
+
+check "变异 246a 改动了守卫（_collect_where_bounds 仅保留单一上界）" \
+  mutate "$TMP/mut246a" \
+  '/def _collect_where_bounds/,/def _resolve_mvar_env/s/tp_bounds\[idx_tp\]\.append((s_i + 2, e_i))/if not tp_bounds[idx_tp]: tp_bounds[idx_tp].append((s_i + 2, e_i))/'
+BIN="$TMP/mut246a/architecture_guard.sh" guard "$RB38A" --strict; BIN=
+grep -vF ":62 " "$TMP/b38a_expected" > "$TMP/mut246a_expected"
+check "变异 246a 被发现：<T : CharSequence> where T : Mark38 丢弃第二上界第 62 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut246a_expected" "$TMP/out"
+
+check "变异 246b 改动了守卫（_resolve_mvar_env 撤销依赖类型参数上界解析）" \
+  mutate "$TMP/mut246b" \
+  '/def _resolve_mvar_env/,/def parse_declarations/s/_type_env=mvar_env,/_type_env=None,/'
+BIN="$TMP/mut246b/architecture_guard.sh" guard "$RB38A" --strict; BIN=
+grep -vF ":64 " "$TMP/b38a_expected" > "$TMP/mut246b_expected"
+check "变异 246b 被发现：<T : Number, U : T> 依赖上界失效第 64 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut246b_expected" "$TMP/out"
+
+RB38B=$(new_repo b3b38-dot-vararg-ext-iife)
+register "$RB38B"
+kt "$RB38B" "$DBG" "$DBGP" \
+  'fun dotPick38(x: Int) = 2' \
+  'fun vBoxed38(vararg v: Int) = 2' \
+  'fun vPrim38(vararg v: Number) = 2' \
+  'fun extRdr38() = 2' \
+  'fun extComp38() = 2' \
+  'fun extSerStr38() = 2' \
+  'fun takeSerNum38(x: Any) = 2' \
+  'fun takeA38(x: Any) = 2' \
+  'fun takeZ38(x: Any) = 2' \
+  'fun takeRdr38(x: Any) = 2' \
+  'fun takeFileRdrBad38(x: Any) = 2' \
+  'fun takeStar38(x: Any) = 2' \
+  'fun takeIntBad38(x: Any) = 2'
+B38BTYPES="app/src/main/java/com/saschl/cameragps/debug/TypesB338B.kt"
+kt "$RB38B" "$B38BTYPES" "$DBGP" \
+  'class CrossC38B<T>(val value: T) { fun caller(f: (T) -> Int) = f(value) }'
+B38BUSE="app/src/main/java/com/saschl/cameragps/debug/UseB338B.kt"
+kt "$RB38B" "$B38BUSE" "$DBGP" \
+  'private fun dotPick38(x: String) = 1' \
+  'class ValDotBox38<T>(v: T) { val caller: ((T) -> Int) -> Int = { it(v) } }' \
+  'class BangC38 {' \
+  '  private fun caller(f: (String) -> Int) = 1' \
+  '  val caller: ((Int) -> Int) -> Int = { it(2) }' \
+  '}' \
+  'class MyReader38 : java.io.StringReader("t")' \
+  'class MyFile38 : java.io.File("t")' \
+  'interface IntA38' \
+  'interface IntZ38' \
+  'class ILeft38 : IntA38, IntZ38' \
+  'class IRight38 : IntZ38, IntA38' \
+  'interface GBox38<T>' \
+  'class GLeft38 : GBox38<Int>' \
+  'class GRight38 : GBox38<String>' \
+  'class UseB338B {' \
+  '  companion object {' \
+  '    val extRdr38: java.io.Reader.() -> Int = { 1 }' \
+  '    val extComp38: Comparable<java.io.File>.() -> Int = { 1 }' \
+  '    val extSerStr38: java.io.Serializable.() -> Int = { 1 }' \
+  '  }' \
+  '  fun vBoxed38(vararg v: Number) = 1' \
+  '  fun vPrim38(vararg v: Int) = 1' \
+  '  fun takeSerNum38(x: java.io.Serializable) = 1' \
+  '  fun takeA38(x: IntA38) = 1' \
+  '  fun takeZ38(x: IntZ38) = 1' \
+  '  fun takeRdr38(x: java.io.Reader) = 1' \
+  '  fun takeFileRdrBad38(x: java.io.FileReader) = 1' \
+  '  fun takeStar38(x: GBox38<*>) = 1' \
+  '  fun takeIntBad38(x: GBox38<Int>) = 1' \
+  '  fun crossDotBad(c: CrossC38B<Int>) = c.caller(::dotPick38)' \
+  '  fun valDotBad(c: ValDotBox38<Int>) = c.caller(::dotPick38)' \
+  '  fun bangBad(c: BangC38?) = c!!.caller(::dotPick38)' \
+  '  fun privOvlBad() = BangC38().caller(::dotPick38)' \
+  '  fun vp1(v: IntArray) = vBoxed38(*v)' \
+  '  fun vp2(v: IntArray) = vBoxed38(v = v)' \
+  '  fun vp3(v: IntArray) = vBoxed38(v = *v)' \
+  '  fun vb1(v: Array<Int>) = vPrim38(*v)' \
+  '  fun vb2(v: Array<Int>) = vPrim38(v = v)' \
+  '  fun vbOk(v: Array<out Int>) = vBoxed38(*v)' \
+  '  fun MyReader38.okReader() = extRdr38()' \
+  '  fun MyFile38.okComp() = extComp38()' \
+  '  fun String.okSerStr() = extSerStr38()' \
+  '  fun okSerNum(b: Boolean, i: Int, d: Double) = takeSerNum38((body@{ if (b) return@body i; d })())' \
+  '  fun okIA(b: Boolean, l: ILeft38, r: IRight38) = takeA38((body@{ if (b) return@body l; r })())' \
+  '  fun okIZ(b: Boolean, l: ILeft38, r: IRight38) = takeZ38((body@{ if (b) return@body l; r })())' \
+  '  fun okExtRdr(b: Boolean, l: java.io.FileReader, r: java.io.StringReader) = takeRdr38((body@{ if (b) return@body l; r })())' \
+  '  fun badExtRdr(b: Boolean, l: java.io.FileReader, r: java.io.StringReader) = takeFileRdrBad38((body@{ if (b) return@body l; r })())' \
+  '  fun okGStar(b: Boolean, l: GLeft38, r: GRight38) = takeStar38((body@{ if (b) return@body l; r })())' \
+  '  fun badGInt(b: Boolean, l: GLeft38, r: GRight38) = takeIntBad38((body@{ if (b) return@body l; r })())' \
+  '}'
+guard "$RB38B" --strict; W38B=$RC; cp "$TMP/out" "$TMP/w38b_out"
+commit "$RB38B" "fixture b3b38-dot-vararg-ext-iife"
+R38B=0; ARCHITECTURE_GUARD_ROOT="$RB38B" "$GUARD" --git-ref HEAD --strict >"$TMP/r38b_out" 2>"$TMP/r38b_err" || R38B=$?
+cat > "$TMP/b38b_expected" <<EOF
+R7 $B38BUSE:32 → $DBGP.dotPick38
+R7 $B38BUSE:33 → $DBGP.dotPick38
+R7 $B38BUSE:34 → $DBGP.dotPick38
+R7 $B38BUSE:35 → $DBGP.dotPick38
+R7 $B38BUSE:36 → $DBGP.vBoxed38
+R7 $B38BUSE:37 → $DBGP.vBoxed38
+R7 $B38BUSE:38 → $DBGP.vBoxed38
+R7 $B38BUSE:39 → $DBGP.vPrim38
+R7 $B38BUSE:40 → $DBGP.vPrim38
+R7 $B38BUSE:49 → $DBGP.takeFileRdrBad38
+R7 $B38BUSE:51 → $DBGP.takeIntBad38
+EOF
+check "B3-B38 跨文件与值成员泛型dot/!!/private重载/原始vs装箱vararg/声明子类外部超图/String与Number实现Serializable/多接口交集与泛型LUB精确命中 11 条" \
+  bash -c '[ "$1" -eq 1 ] && [ "$2" -eq 1 ] && diff -u "$3" <(grep "^R7 " "$4") && diff -u "$3" <(grep "^R7 " "$5")' _ "$W38B" "$R38B" "$TMP/b38b_expected" "$TMP/w38b_out" "$TMP/r38b_out"
+
+check "B3-B38 IIFE 多最小公共接口判定不随 PYTHONHASHSEED(0/1) 漂移" \
+  bash -c '
+    RC0=0; PYTHONHASHSEED=0 ARCHITECTURE_GUARD_ROOT="$1" "$2" --strict >"$3/s0" 2>"$3/s0e" || RC0=$?
+    RC1=0; PYTHONHASHSEED=1 ARCHITECTURE_GUARD_ROOT="$1" "$2" --strict >"$3/s1" 2>"$3/s1e" || RC1=$?
+    [ "$RC0" -eq 1 ] && [ "$RC1" -eq 1 ] && diff -u "$4" <(grep "^R7 " "$3/s0") && diff -u "$4" <(grep "^R7 " "$3/s1")
+  ' _ "$RB38B" "$GUARD" "$TMP" "$TMP/b38b_expected"
+
+check "变异 247a 改动了守卫（_lookup_callee_sigs_at 撤销跨文件成员调用 _subst_sig 泛型替换）" \
+  mutate "$TMP/mut247a" \
+  '/elif project_types:/,/scope_ext_cands =/s/sub_ms = _subst_sig(ms, c_pnames, inst_args)/sub_ms = ms/'
+BIN="$TMP/mut247a/architecture_guard.sh" guard "$RB38B" --strict; BIN=
+grep -vF ":32 " "$TMP/b38b_expected" > "$TMP/mut247a_expected"
+check "变异 247a 被发现：跨文件 CrossC38B<Int>.caller(::dotPick38) 第 32 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut247a_expected" "$TMP/out"
+
+check "变异 247b 改动了守卫（_lookup_callee_sigs_at 撤销本文件成员函数值 _subst_sig 泛型替换）" \
+  mutate "$TMP/mut247b" \
+  '/if b_idx is not None:/,/elif project_types:/s/sub_vs = _subst_sig(vs, c_pnames, inst_args)/sub_vs = vs/'
+BIN="$TMP/mut247b/architecture_guard.sh" guard "$RB38B" --strict; BIN=
+grep -vF ":33 " "$TMP/b38b_expected" > "$TMP/mut247b_expected"
+check "变异 247b 被发现：ValDotBox38<Int>.caller(::dotPick38) 第 33 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut247b_expected" "$TMP/out"
+
+check "变异 247c 改动了守卫（_lookup_callee_sigs_at 撤销接收者尾部 !! 剥离）" \
+  mutate "$TMP/mut247c" \
+  's/if hi - 2 >= lo and tokens\[hi - 1\]\[0\] == "!" and tokens\[hi - 2\]\[0\] == "!":/if False:/'
+BIN="$TMP/mut247c/architecture_guard.sh" guard "$RB38B" --strict; BIN=
+grep -vF ":34 " "$TMP/b38b_expected" > "$TMP/mut247c_expected"
+check "变异 247c 被发现：c!!.caller(::dotPick38) 第 34 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut247c_expected" "$TMP/out"
+
+check "变异 247d 改动了守卫（_lookup_callee_sigs_at 放开跨类 private 成员重载）" \
+  mutate "$TMP/mut247d" \
+  '/def _lookup_callee_sigs_at/,/def _unwrap_paren_callee/s/if ms\.get("_is_private") and not in_owner:/if False:/'
+BIN="$TMP/mut247d/architecture_guard.sh" guard "$RB38B" --strict; BIN=
+grep -vE ":(34|35) " "$TMP/b38b_expected" > "$TMP/mut247d_expected"
+check "变异 247d 被发现：private fun caller 遮蔽导致第 34/35 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut247d_expected" "$TMP/out"
+
+check "变异 248a 改动了守卫（_vararg_array_compatible 混同原始数组与 Number 装箱 vararg）" \
+  mutate "$TMP/mut248a" \
+  '/def _vararg_array_compatible/,/def _matches_sig/s/return p_type is None or (p_type\[0\] == "ext" and p_type\[1\] == (elem_name,) and not p_type\[2\])/return p_type is None or cfn(("ext", (elem_name,), False), p_type)/'
+BIN="$TMP/mut248a/architecture_guard.sh" guard "$RB38B" --strict; BIN=
+grep -vE ":(36|37|38) " "$TMP/b38b_expected" > "$TMP/mut248a_expected"
+check "变异 248a 被发现：IntArray 传入 vararg Number 第 36/37/38 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut248a_expected" "$TMP/out"
+
+check "变异 248b 改动了守卫（_vararg_array_compatible 放行 Array<Int> 传入原始 vararg Int）" \
+  mutate "$TMP/mut248b" \
+  '/def _vararg_array_compatible/,/def _matches_sig/s/if p_type\[0\] == "ext" and p_type\[1\] and len(p_type\[1\]) == 1 and p_type\[1\]\[0\] in _PRIMITIVE_SCALAR_TYPES and not p_type\[2\]:/if False:/'
+BIN="$TMP/mut248b/architecture_guard.sh" guard "$RB38B" --strict; BIN=
+grep -vE ":(39|40) " "$TMP/b38b_expected" > "$TMP/mut248b_expected"
+check "变异 248b 被发现：Array<Int> 传入 vararg Int 第 39/40 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut248b_expected" "$TMP/out"
+
+check "变异 249a 改动了守卫（_type_compatible 撤销声明子类进入已知外部超类型图续查）" \
+  mutate "$TMP/mut249a" \
+  's/ext_sub = _external_is_subtype(eh, r_base)/ext_sub = None/'
+BIN="$TMP/mut249a/architecture_guard.sh" guard "$RB38B" --strict; BIN=
+{ cat "$TMP/b38b_expected"
+  echo "R7 $B38BUSE:42 → $DBGP.extRdr38"
+  echo "R7 $B38BUSE:43 → $DBGP.extComp38"
+} | sort -t: -k2,2n -s > "$TMP/mut249a_expected"
+check "变异 249a 被发现：MyReader38->Reader 与 MyFile38->Comparable<File> 第 42/43 行误报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut249a_expected" "$TMP/out"
+
+check "变异 249b 改动了守卫（_BUILTIN_SUPERTYPES 撤销 String->java.io.Serializable）" \
+  mutate "$TMP/mut249b" \
+  '/^_BUILTIN_SUPERTYPES = {/,/^}/s/"String": frozenset({"CharSequence", "Comparable", "java\.io\.Serializable", "Any"})/"String": frozenset({"CharSequence", "Comparable", "Any"})/'
+BIN="$TMP/mut249b/architecture_guard.sh" guard "$RB38B" --strict; BIN=
+{ cat "$TMP/b38b_expected"
+  echo "R7 $B38BUSE:44 → $DBGP.extSerStr38"
+} | sort -t: -k2,2n -s > "$TMP/mut249b_expected"
+check "变异 249b 被发现：String 实现 java.io.Serializable 第 44 行误报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut249b_expected" "$TMP/out"
+
+check "变异 250 改动了守卫（_compute_common_super_key 退化为只取单一最小超类型）" \
+  mutate "$TMP/mut250" \
+  '/def _compute_common_super_key/,/def _infer_ctor_or_object_rhs_key/s/return ("intersection", tuple(result_keys), has_null)/return (result_keys[0][0], result_keys[0][1], has_null)/'
+BIN="$TMP/mut250/architecture_guard.sh" guard "$RB38B" --strict; BIN=
+{ cat "$TMP/b38b_expected"
+  echo "R7 $B38BUSE:45 → $DBGP.takeSerNum38"
+  echo "R7 $B38BUSE:47 → $DBGP.takeZ38"
+} | sort -t: -k2,2n -s > "$TMP/mut250_expected"
+check "变异 250 被发现：多最小公共接口交集退化导致第 45/47 行误报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut250_expected" "$TMP/out"
 
 echo "architecture_guard_test: $PASSED passed, $FAILED failed"
 [ "$FAILED" -eq 0 ]
