@@ -5630,7 +5630,7 @@ check "变异 163a 被发现：枚举伴生嵌套类型 Marker 第 13 行立即�
 
 check "变异 163b 改动了守卫（撤销跨边界伴生函数签名校验，退回按简单名放行调用）" \
   mutate "$TMP/mut163b" \
-  's/if _matches_arity(call_spec, entry\.get("static_fun_specs", {})\.get(simple, ()), active_receivers, type_supers=type_supers, type_variances=type_variances, type_param_names=type_param_names, type_param_bounds=type_param_bounds):/if call_spec is not None and simple in entry.get("static_fun_specs", {}):/g'
+  's/if _matches_arity(call_spec, entry\.get("static_fun_specs", {})\.get(simple, ()), active_receivers, \*\*match_kw):/if call_spec is not None and simple in entry.get("static_fun_specs", {}):/g'
 BIN="$TMP/mut163b/architecture_guard.sh" guard "$RB28B" --strict; BIN=
 grep -vF ":23 " "$TMP/b28b_expected" > "$TMP/mut163b_expected"
 check "变异 163b 被发现：HostCompFun.Nested.bad1()=pick() 第 23 行被不适用的 fun pick(x) 吞掉漏报" \
@@ -6478,7 +6478,8 @@ kt "$RB31C" "$DBG" "$DBGP" \
   'fun PickSecRef(x: Int): Any = x' \
   'fun SibPick(x: String) = x' \
   'fun BodylessObj() = 0' \
-  'fun PickOverload(a: Int) = a'
+  'fun PickOverload(a: Int) = a' \
+  'fun PickCtorFun(a: Int) = a'
 B31CUSE="app/src/main/java/com/saschl/cameragps/debug/UseB331CtorRefObj.kt"
 kt "$RB31C" "$B31CUSE" "$DBGP" \
   'class HostRefCtor {' \
@@ -6522,6 +6523,9 @@ kt "$RB31C" "$B31CUSE" "$DBGP" \
   '    fun badArity() = PickOverload(1)' \
   '    fun okFun() = PickOverload()' \
   '  }' \
+  '  class PickCtorFun(x: Int)' \
+  '  fun PickCtorFun() = 1' \
+  '  fun okCtorFun() = PickCtorFun(1)' \
   '}'
 guard "$RB31C" --strict; W31C=$RC; cp "$TMP/out" "$TMP/w31c_out"
 commit "$RB31C" "fixture b3b31-ctor-ref-expect-object-overload"
@@ -6558,8 +6562,10 @@ check "变异 193 改动了守卫（嵌套分类器与同名普通成员并存�
   mutate "$TMP/mut193" \
   's/and simple in entry\.get("nested_classifiers", ())/and simple in entry.get("nested_classifiers", ()) and simple not in entry.get("non_type_names", ())/'
 BIN="$TMP/mut193/architecture_guard.sh" guard "$RB31C" --strict; BIN=
-grep -vF ":40 " "$TMP/b31c_expected" > "$TMP/mut193_expected"
-check "变异 193 被发现：同名 fun PickOverload() 吞掉 PickOverload(1) 第 40 行漏报" \
+{ cat "$TMP/b31c_expected"
+  echo "R7 $B31CUSE:45 → $DBGP.PickCtorFun"
+} | sort -t: -k2,2n -s > "$TMP/mut193_expected"
+check "变异 193 被发现：同名 fun PickCtorFun() 吞掉 PickCtorFun(1) 合法构造导致第 45 行误报" \
   bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut193_expected" "$TMP/out"
 
 check "变异 194 改动了守卫（次级构造器撤回 self_ctor_sigs 登记，保留 self_call_sigs）" \
@@ -6821,7 +6827,7 @@ check "变异 199c 被发现：if/直接调用/块return 第 14/20/24/50 行漏�
 
 check "变异 199d 改动了守卫（调用括号处撤销形参期望函数类型传播）" \
   mutate "$TMP/mut199d" \
-  's/cand_sigs = _lookup_call_sigs(name(prev_tok))/cand_sigs = ()/'
+  's/cand_sigs = _lookup_call_sigs(name(prev_tok), call_spec=call_spec_here, active_receivers=act_recs)/cand_sigs = ()/'
 BIN="$TMP/mut199d/architecture_guard.sh" guard "$RB32B" --strict; BIN=
 grep -vE ":(20|24) " "$TMP/b32b_expected" > "$TMP/mut199d_expected"
 check "变异 199d 被发现：consumeStr(::PickCall) 与 consumeStrTop(::PickCallTop) 第 20/24 行漏报" \
@@ -7195,7 +7201,7 @@ kt "$RB33C" "$B33CUSE" "$DBGP" \
   '  }' \
   '  fun BaseOut33<*>.okStarOut() = gStar33()' \
   '  fun BaseInv33<*>.badStarInv() = gStarInv33()' \
-  '  fun Map.Entry<Int, String>.okEntry() = gEntryOk33()' \
+  '  fun kotlin.collections.Map.Entry<Int, String>.okEntry() = gEntryOk33()' \
   '  fun Map.Entry<String, String>.badEntry() = gEntryBad33()' \
   '  fun Map<String, Int>.badKeyAny() = gMapKeyAny33()' \
   '  fun Map<Int, Int>.badKeyNum() = gMapKeyNum33()' \
@@ -7216,7 +7222,7 @@ check "B3-B33 星投影协变上界、Map.Entry规范化与类型身份及Map键
 
 check "变异 210a 改动了守卫（_type_args_compatible 对协变星投影直接失败）" \
   mutate "$TMP/mut210a" \
-  '/^def _type_args_compatible/,/^def /s/if not _type_compatible(upper_b, r_key, type_supers=type_supers, type_variances=type_variances, type_param_names=type_param_names, type_param_bounds=type_param_bounds):/if True:/'
+  '/^def _type_args_compatible/,/^def /s/if not _type_compatible(upper_b, r_key, \*\*comp_kw):/if True:/'
 BIN="$TMP/mut210a/architecture_guard.sh" guard "$RB33C" --strict; BIN=
 { cat "$TMP/b33c_expected"
   echo "R7 $B33CUSE:15 → $DBGP.gStar33"
@@ -7233,14 +7239,6 @@ BIN="$TMP/mut210b/architecture_guard.sh" guard "$RB33C" --strict; BIN=
 } | sort -t: -k2,2n -s > "$TMP/mut210b_expected"
 check "变异 210b 被发现：Map.Entry<Int, String>.okEntry 第 17 行误报" \
   bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut210b_expected" "$TMP/out"
-
-check "变异 210c 改动了守卫（撤销 Map.Entry 在 _NON_FUNCTION_BUILTIN_TYPES 中的已知接口身份）" \
-  mutate "$TMP/mut210c" \
-  '/^_NON_FUNCTION_BUILTIN_TYPES =/,/^})/s/"Map\.Entry", //'
-BIN="$TMP/mut210c/architecture_guard.sh" guard "$RB33C" --strict; BIN=
-grep -vF ":18 " "$TMP/b33c_expected" > "$TMP/mut210c_expected"
-check "变异 210c 被发现：宿主隐式类误充 Map.Entry 导致不兼容第 18 行漏报" \
-  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut210c_expected" "$TMP/out"
 
 check "变异 210d 改动了守卫（_type_compatible 撤销实际 Any 不兼容精确子类型拒绝）" \
   mutate "$TMP/mut210d" \
@@ -7504,6 +7502,7 @@ kt "$RB34C" "$DBG" "$DBGP" \
   'fun gWhere34() = 0' \
   'fun gIn34() = 0' \
   'fun pickEntry34() = 0' \
+  'fun pickEntryOk34() = 0' \
   'fun gIter34() = 0' \
   'fun gComp34() = 0'
 B34CUSE1="app/src/main/java/com/saschl/cameragps/debug/UseB334C.kt"
@@ -7582,7 +7581,7 @@ check "变异 217a 被发现：BaseBound34<*> 与 BaseWhere34<*> 第 18/19 行�
 
 check "变异 217b 改动了守卫（_type_args_compatible 对逆变星投影拒绝 Nothing 下界）" \
   mutate "$TMP/mut217b" \
-  '/^def _type_args_compatible/,/^def /{/elif r_proj == "in"/,/else:/s/if not _type_compatible(r_key, ("ext", ("Nothing",), False), type_supers=type_supers, type_variances=type_variances, type_param_names=type_param_names, type_param_bounds=type_param_bounds):/if True:/}'
+  '/^def _type_args_compatible/,/^def /{/elif r_proj == "in"/,/else:/s/if not _type_compatible(r_key, ("ext", ("Nothing",), False), \*\*comp_kw):/if True:/}'
 BIN="$TMP/mut217b/architecture_guard.sh" guard "$RB34C" --strict; BIN=
 { cat "$TMP/b34c_expected"
   echo "R7 $B34CUSE1:20 → $DBGP.gIn34"
@@ -7594,8 +7593,10 @@ check "变异 218 改动了守卫（_resolve_parts_key 撤销显式导入及别�
   mutate "$TMP/mut218" \
   '/^def _resolve_parts_key/,/^def /s/if imported_aliases and dot_parts\[0\] in imported_aliases:/if False:/'
 BIN="$TMP/mut218/architecture_guard.sh" guard "$RB34C" --strict; BIN=
-grep -vE ":(21|22) " "$TMP/b34c_expected" > "$TMP/mut218_expected"
-check "变异 218 被发现：导入 Entry 与别名 Slot34 第 21/22 行漏报" \
+{ cat "$TMP/b34c_expected"
+  echo "R7 $B34CUSE1:23 → $DBGP.pickEntryOk34"
+} | LC_ALL=C sort -t: -k1,1 -k2,2n -s > "$TMP/mut218_expected"
+check "变异 218 被发现：导入别名 Slot34 未展开导致 okAlias 第 23 行误报" \
   bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut218_expected" "$TMP/out"
 
 check "变异 219a 改动了守卫（_SINGLE_ARG_COLLECTION_SUPERS 移除 ListIterator -> Iterator）" \
@@ -7608,6 +7609,14 @@ BIN="$TMP/mut219a/architecture_guard.sh" guard "$RB34C" --strict; BIN=
 check "变异 219a 被发现：ListIterator<Int> 对 Iterator<Number> 第 24 行误报" \
   bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut219a_expected" "$TMP/out"
 
+check "变异 210c 改动了守卫（撤销 Iterator 在 _NON_FUNCTION_BUILTIN_TYPES 中的已知接口身份）" \
+  mutate "$TMP/mut210c" \
+  '/^_NON_FUNCTION_BUILTIN_TYPES =/,/^})/s/"Iterator", //'
+BIN="$TMP/mut210c/architecture_guard.sh" guard "$RB34C" --strict; BIN=
+grep -vF ":25 " "$TMP/b34c_expected" > "$TMP/mut210c_expected"
+check "变异 210c 被发现：宿主隐式类误充 Iterator 导致第 25 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut210c_expected" "$TMP/out"
+
 check "变异 219b 改动了守卫（_type_compatible 撤销 Comparable<T> 泛型超类型匹配）" \
   mutate "$TMP/mut219b" \
   '/^def _type_compatible/,/^def /s/if r_base == "Comparable" and r_args/if False and r_base == "Comparable" and r_args/'
@@ -7617,6 +7626,470 @@ BIN="$TMP/mut219b/architecture_guard.sh" guard "$RB34C" --strict; BIN=
 } | LC_ALL=C sort -t: -k1,1 -k2,2n -s > "$TMP/mut219b_expected"
 check "变异 219b 被发现：String 对 Comparable<String> 第 26 行误报" \
   bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut219b_expected" "$TMP/out"
+
+RB35A=$(new_repo b3b35-shift-iife-callable-fallback)
+register "$RB35A"
+kt "$RB35A" "$DBG" "$DBGP" \
+  'fun PickUByte35(x: UInt) = x' \
+  'fun PickUInt35(x: ULong) = x' \
+  'fun PickULong35(x: UInt) = x' \
+  'fun PickByte35(x: Int) = x' \
+  'fun PickLong35(x: Int) = x' \
+  'fun PickWideU35(x: ULong) = x' \
+  'fun PickWideS35(x: Long) = x' \
+  'fun PickWideProp35() = "s"' \
+  'fun wideU35(): String = "s"' \
+  'fun wideS35(): String = "s"' \
+  'fun PickBlockIife35(x: Int) = x' \
+  'fun PickTypedByte35(x: Byte) = x' \
+  'fun PickNewlineIife35(x: Int) = x' \
+  'fun PickInvokeIife35(x: Int) = x' \
+  'fun PickStrFn35(x: Int): Any = x' \
+  'fun PickIntFn35(x: String): Any = x' \
+  'fun cZeroFb35(f: (Int) -> Int) = 0' \
+  'fun cNullFb35(f: (Int) -> Int) = 0' \
+  'fun mNoInvFb35(f: (Int) -> Int) = 0' \
+  'fun cMemFunFb35(f: (Int) -> Int) = 0' \
+  'fun mInv35(f: (Int) -> Int) = 0'
+B35AUSE="app/src/main/java/com/saschl/cameragps/debug/UseB335A.kt"
+kt "$RB35A" "$B35AUSE" "$DBGP" \
+  'class MarkerNoInv35' \
+  'class MarkerInv35 {' \
+  '  operator fun invoke(f: (String) -> Any) = 0' \
+  '}' \
+  'fun okIntFn35(x: Int): Int = x' \
+  'val topC35: ((Int) -> Any) -> Any = { f -> f(1) }' \
+  'fun verifyCall35(block: (((Int) -> Any) -> Any) -> Any): Any = block { it(1) }' \
+  'class Host35A(val mNoInvFb35: MarkerNoInv35, val mInv35: MarkerInv35) {' \
+  '  companion object {' \
+  '    val wideU35 = 4294967296u' \
+  '    val wideS35 = 2147483648' \
+  '    val compInf35 = { f: (Int) -> Any -> f(1) }' \
+  '  }' \
+  '  val cMem35: ((Int) -> Any) -> Any = { f -> f(1) }' \
+  '  fun PickUByte35(x: UByte) = x' \
+  '  fun PickUInt35(x: UInt) = x' \
+  '  fun PickULong35(x: ULong) = x' \
+  '  fun PickByte35(x: Byte) = x' \
+  '  fun PickLong35(x: Long) = x' \
+  '  fun PickWideU35(x: UInt) = x' \
+  '  fun PickWideS35(x: Int) = x' \
+  '  fun PickBlockIife35(x: String) = x' \
+  '  fun PickTypedByte35(x: Int) = x' \
+  '  fun PickNewlineIife35(x: String) = x' \
+  '  fun PickInvokeIife35(x: Byte) = x' \
+  '  fun PickStrFn35(x: String): Any = x' \
+  '  fun PickIntFn35(x: Int): Any = x' \
+  '  fun cMemFunFb35() = 1' \
+  '  fun verifyDef35(' \
+  '    c: ((Int) -> Any) -> Any,' \
+  '    ok: Any = c(::PickIntFn35),' \
+  '    bad: Any = c(::PickStrFn35)' \
+  '  ) = Pair(ok, bad)' \
+  '  fun shifts() {' \
+  '    PickUByte35(1u shl 2)' \
+  '    PickUInt35(1u shl 2)' \
+  '    PickULong35(1u shl 2)' \
+  '    PickULong35(1uL shl 2)' \
+  '    PickUInt35(1uL shl 2)' \
+  '    PickByte35(1 shl 2)' \
+  '    PickLong35(1 shl 2)' \
+  '  }' \
+  '  fun wideIifes() {' \
+  '    PickWideU35({ 4294967296u }())' \
+  '    PickWideS35({ 2147483648 }())' \
+  '    PickWideS35({ -2147483649 }())' \
+  '    val okU: () -> ULong = ::wideU35' \
+  '    val okS: () -> Long = ::wideS35' \
+  '    val badU: () -> UInt = ::wideU35' \
+  '    val badS: () -> Int = ::wideS35' \
+  '    PickBlockIife35(fun(): Int { return 1 }())' \
+  '    PickTypedByte35((fun(): Byte = 1)())' \
+  '    PickNewlineIife35(({' \
+  '      val a = 1' \
+  '      a' \
+  '    })())' \
+  '    PickInvokeIife35(({ 1 }).invoke())' \
+  '  }' \
+  '  fun callables() {' \
+  '    val cInf = { f: (Int) -> Any -> f(1) }' \
+  '    val bad1 = cInf(::PickStrFn35)' \
+  '    val ok1 = cInf(::PickIntFn35)' \
+  '    val bad2 = compInf35(::PickStrFn35)' \
+  '    val bad3 = verifyCall35({ f -> f(::PickStrFn35) })' \
+  '    val bad4 = verifyCall35 { it(::PickStrFn35) }' \
+  '    val bad5 = cMem35(::PickStrFn35)' \
+  '    val bad6 = topC35(::PickStrFn35)' \
+  '    val bad7 = (cMem35)((((::PickStrFn35))))' \
+  '    val ok8 = mInv35(::PickStrFn35)' \
+  '    val cZeroFb35: () -> Int = { 1 }' \
+  '    val cNullFb35: (((String) -> Any) -> Any)? = null' \
+  '    cZeroFb35(::okIntFn35)' \
+  '    cNullFb35(::okIntFn35)' \
+  '    mNoInvFb35(::okIntFn35)' \
+  '    cMemFunFb35(::okIntFn35)' \
+  '  }' \
+  '}'
+guard "$RB35A" --strict; W35A=$RC; cp "$TMP/out" "$TMP/w35a_out"
+commit "$RB35A" "fixture b3b35-shift-iife-callable-fallback"
+R35A=0; ARCHITECTURE_GUARD_ROOT="$RB35A" "$GUARD" --git-ref HEAD --strict >"$TMP/r35a_out" 2>"$TMP/r35a_err" || R35A=$?
+cat > "$TMP/b35a_expected" <<EOF
+R7 $B35AUSE:33 → $DBGP.PickStrFn35
+R7 $B35AUSE:36 → $DBGP.PickUByte35
+R7 $B35AUSE:40 → $DBGP.PickUInt35
+R7 $B35AUSE:41 → $DBGP.PickByte35
+R7 $B35AUSE:45 → $DBGP.PickWideU35
+R7 $B35AUSE:46 → $DBGP.PickWideS35
+R7 $B35AUSE:47 → $DBGP.PickWideS35
+R7 $B35AUSE:50 → $DBGP.wideU35
+R7 $B35AUSE:51 → $DBGP.wideS35
+R7 $B35AUSE:52 → $DBGP.PickBlockIife35
+R7 $B35AUSE:53 → $DBGP.PickTypedByte35
+R7 $B35AUSE:54 → $DBGP.PickNewlineIife35
+R7 $B35AUSE:58 → $DBGP.PickInvokeIife35
+R7 $B35AUSE:62 → $DBGP.PickStrFn35
+R7 $B35AUSE:64 → $DBGP.PickStrFn35
+R7 $B35AUSE:65 → $DBGP.PickStrFn35
+R7 $B35AUSE:66 → $DBGP.PickStrFn35
+R7 $B35AUSE:67 → $DBGP.PickStrFn35
+R7 $B35AUSE:68 → $DBGP.PickStrFn35
+R7 $B35AUSE:69 → $DBGP.PickStrFn35
+R7 $B35AUSE:73 → $DBGP.cZeroFb35
+R7 $B35AUSE:74 → $DBGP.cNullFb35
+R7 $B35AUSE:75 → $DBGP.mNoInvFb35
+R7 $B35AUSE:76 → $DBGP.cMemFunFb35
+EOF
+check "B3-B35 移位定型/越界IIFE与伴生宽整数/多形态IIFE/全作用域函数值传播与外层回退在双入口精确命中 24 条" \
+  bash -c '[ "$1" -eq 1 ] && [ "$2" -eq 1 ] && diff -u "$3" <(grep "^R7 " "$4") && diff -u "$3" <(grep "^R7 " "$5")' _ "$W35A" "$R35A" "$TMP/b35a_expected" "$TMP/w35a_out" "$TMP/r35a_out"
+
+check "变异 220a 改动了守卫（移位运算符撤销无符号 ComputedUnsigned 归类）" \
+  mutate "$TMP/mut220a" \
+  's/if lk == "UIntLiteral":/if False:/'
+BIN="$TMP/mut220a/architecture_guard.sh" guard "$RB35A" --strict; BIN=
+grep -vF ":36 " "$TMP/b35a_expected" > "$TMP/mut220a_expected"
+check "变异 220a 被发现：PickUByte35(1u shl 2) 第 36 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut220a_expected" "$TMP/out"
+
+check "变异 220b 改动了守卫（_default_scalar_type_name 撤销超出 32 位整数字面量自动扩宽）" \
+  mutate "$TMP/mut220b" \
+  '/^def _default_scalar_type_name/,/^_INT_LITERAL_BOUNDS/s/return "Int" if lo_i <= val <= hi_i else "Long"/return "Int"/; /^def _default_scalar_type_name/,/^_INT_LITERAL_BOUNDS/s/return "UInt" if lo_u <= val <= hi_u else "ULong"/return "UInt"/'
+BIN="$TMP/mut220b/architecture_guard.sh" guard "$RB35A" --strict; BIN=
+grep -vE ":(45|46|47|50|51) " "$TMP/b35a_expected" > "$TMP/mut220b_base"
+{ cat "$TMP/mut220b_base"
+  echo "R7 $B35AUSE:48 → $DBGP.wideU35"
+  echo "R7 $B35AUSE:49 → $DBGP.wideS35"
+} | sort -t: -k2,2n -s > "$TMP/mut220b_expected"
+check "变异 220b 被发现：宽整数 IIFE 第 45-47 行漏报且 ::wideU35/::wideS35 第 48-51 行高低位互换" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut220b_expected" "$TMP/out"
+
+check "变异 221a1 改动了守卫（_classify_arg_shape 撤销匿名 fun 块体 IIFE 下探）" \
+  mutate "$TMP/mut221a1" \
+  's/if hi <= lo or tokens\[hi - 1\]\[0\] != ")":/if True:/'
+BIN="$TMP/mut221a1/architecture_guard.sh" guard "$RB35A" --strict; BIN=
+grep -vF ":52 " "$TMP/b35a_expected" > "$TMP/mut221a1_expected"
+check "变异 221a1 被发现：fun(): Int { return 1 }() 第 52 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut221a1_expected" "$TMP/out"
+
+check "变异 221a2 改动了守卫（_scalar_from_type_span 撤销匿名 fun 显式标量返回类型识别）" \
+  mutate "$TMP/mut221a2" \
+  's/sc = _scalar_from_type_span(ret_span)/sc = None/'
+BIN="$TMP/mut221a2/architecture_guard.sh" guard "$RB35A" --strict; BIN=
+grep -vE ":(52|53) " "$TMP/b35a_expected" > "$TMP/mut221a2_expected"
+check "变异 221a2 被发现：显式返回 fun(): Int/Byte IIFE 第 52/53 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut221a2_expected" "$TMP/out"
+
+check "变异 221a3 改动了守卫（_classify_lambda_iife_body 撤销多行局部 val 跟踪）" \
+  mutate "$TMP/mut221a3" \
+  's/if cur + 1 == stmt_e and is_identifier(tokens\[cur\]\[0\]) and tokens\[cur\]\[0\] not in KOTLIN_HARD_KEYWORDS and name(tokens\[cur\]\[0\]) in locals_map:/if False:/'
+BIN="$TMP/mut221a3/architecture_guard.sh" guard "$RB35A" --strict; BIN=
+grep -vF ":54 " "$TMP/b35a_expected" > "$TMP/mut221a3_expected"
+check "变异 221a3 被发现：多行局部 val IIFE 第 54 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut221a3_expected" "$TMP/out"
+
+check "变异 221a4 改动了守卫（_classify_arg_shape 撤销尾随 .invoke() 剥离）" \
+  mutate "$TMP/mut221a4" \
+  '/^    def _classify_arg_shape/,/^    lit_info/s/tokens\[brace_end + 2\]\[0\] == "\." and name(tokens\[brace_end + 3\]\[0\]) == "invoke"/False/; /^    def _classify_arg_shape/,/^    lit_info/s/tokens\[c_hi - 2\]\[0\] == "\." and name(tokens\[c_hi - 1\]\[0\]) == "invoke"/False/'
+BIN="$TMP/mut221a4/architecture_guard.sh" guard "$RB35A" --strict; BIN=
+grep -vF ":58 " "$TMP/b35a_expected" > "$TMP/mut221a4_expected"
+check "变异 221a4 被发现：({ 1 }).invoke() 第 58 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut221a4_expected" "$TMP/out"
+
+check "变异 221b 改动了守卫（_inferred_callable_fn_key 撤销无显式标注 lambda 类型推导）" \
+  mutate "$TMP/mut221b" \
+  '/^def _inferred_callable_fn_key/,/^def /s/return ("fn", (p_keys, None), False)/return None/'
+BIN="$TMP/mut221b/architecture_guard.sh" guard "$RB35A" --strict; BIN=
+grep -vE ":(62|64) " "$TMP/b35a_expected" > "$TMP/mut221b_expected"
+check "变异 221b 被发现：推断局部/伴生 lambda cInf 与 compInf35 第 62/64 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut221b_expected" "$TMP/out"
+
+check "变异 221c1 改动了守卫（_unwrap_paren_callee 撤销括住 callee 解包）" \
+  mutate "$TMP/mut221c1" \
+  '/^    def _unwrap_paren_callee/,/^    def _effective_matched_sigs/s/if inner_l == inner_r and is_identifier(tokens\[inner_l\]\[0\]):/if False:/'
+BIN="$TMP/mut221c1/architecture_guard.sh" guard "$RB35A" --strict; BIN=
+grep -vF ":69 " "$TMP/b35a_expected" > "$TMP/mut221c1_expected"
+check "变异 221c1 被发现：(cMem35)(::PickStrFn35) 第 69 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut221c1_expected" "$TMP/out"
+
+check "变异 221c2 改动了守卫（撤销 lambda_value_sigs_at_arrow 形参期望传播）" \
+  mutate "$TMP/mut221c2" \
+  's/if index in lambda_value_sigs_at_arrow and scope_stack:/if False and index in lambda_value_sigs_at_arrow:/'
+BIN="$TMP/mut221c2/architecture_guard.sh" guard "$RB35A" --strict; BIN=
+grep -vF ":65 " "$TMP/b35a_expected" > "$TMP/mut221c2_expected"
+check "变异 221c2 被发现：lambda 显式参数调用第 65 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut221c2_expected" "$TMP/out"
+
+check "变异 221c3 改动了守卫（撤销 lambda 隐式 it 函数类型期望绑定）" \
+  mutate "$TMP/mut221c3" \
+  's/if not is_transparent_brace and kind == "block" and not opens_when(tokens, index) and lambda_exp is not None:/if False:/'
+BIN="$TMP/mut221c3/architecture_guard.sh" guard "$RB35A" --strict; BIN=
+grep -vF ":66 " "$TMP/b35a_expected" > "$TMP/mut221c3_expected"
+check "变异 221c3 被发现：lambda 隐式 it 调用第 66 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut221c3_expected" "$TMP/out"
+
+check "变异 221c4 改动了守卫（expr_param_start 撤销默认实参类型收集）" \
+  mutate "$TMP/mut221c4" \
+  's/"local_value_sigs": p_vsigs, "noncallable_names": p_noncall/"local_value_sigs": {}, "noncallable_names": set()/'
+BIN="$TMP/mut221c4/architecture_guard.sh" guard "$RB35A" --strict; BIN=
+grep -vF ":33 " "$TMP/b35a_expected" > "$TMP/mut221c4_expected"
+check "变异 221c4 被发现：默认形参内函数值调用第 33 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut221c4_expected" "$TMP/out"
+
+check "变异 222a1 改动了守卫（is_shadowed 撤销 noncallable_names 适用性检查）" \
+  mutate "$TMP/mut222a1" \
+  '/elif (not type_only and not is_class_literal and call_spec is not None/,/return True/s/or simple in entry\.get("noncallable_names", ())//'
+BIN="$TMP/mut222a1/architecture_guard.sh" guard "$RB35A" --strict; BIN=
+grep -vF ":74 " "$TMP/b35a_expected" > "$TMP/mut222a1_expected"
+check "变异 222a1 被发现：可空函数类型 cNullFb35 第 74 行外层回退漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut222a1_expected" "$TMP/out"
+
+check "变异 222a2 改动了守卫（is_shadowed 撤销 local_value_sigs 适用性检查）" \
+  mutate "$TMP/mut222a2" \
+  '/elif (not type_only and not is_class_literal and call_spec is not None/,/return True/s/or simple in entry\.get("local_value_sigs", ())//'
+BIN="$TMP/mut222a2/architecture_guard.sh" guard "$RB35A" --strict; BIN=
+grep -vF ":73 " "$TMP/b35a_expected" > "$TMP/mut222a2_expected"
+check "变异 222a2 被发现：零参局部函数值 cZeroFb35 第 73 行外层回退漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut222a2_expected" "$TMP/out"
+
+check "变异 222a3 改动了守卫（is_shadowed 撤销 value_member_names 适用性检查）" \
+  mutate "$TMP/mut222a3" \
+  '/elif (not type_only and not is_class_literal and call_spec is not None/,/return True/s/or simple in entry\.get("value_member_names", ())//'
+BIN="$TMP/mut222a3/architecture_guard.sh" guard "$RB35A" --strict; BIN=
+grep -vF ":75 " "$TMP/b35a_expected" > "$TMP/mut222a3_expected"
+check "变异 222a3 被发现：无可调用成员属性 mNoInvFb35 第 75 行外层回退漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut222a3_expected" "$TMP/out"
+
+check "变异 222a4 改动了守卫（is_shadowed 撤销 member_fun_specs 适用性检查）" \
+  mutate "$TMP/mut222a4" \
+  '/elif (not type_only and not is_class_literal and call_spec is not None/,/return True/s/or simple in entry\.get("member_fun_specs", ())//'
+BIN="$TMP/mut222a4/architecture_guard.sh" guard "$RB35A" --strict; BIN=
+grep -vE ":(36|40|41|45|46|47|52|53|54|58|76) " "$TMP/b35a_expected" > "$TMP/mut222a4_expected"
+check "变异 222a4 被发现：零参及成员重载 11 处外层回退漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut222a4_expected" "$TMP/out"
+
+check "变异 222b 改动了守卫（_classify_type_key_binding 撤销 invoke_sigs 阻塞外层 mInv35）" \
+  mutate "$TMP/mut222b" \
+  's/elif project_types and cname in project_types\.get("invoke_sigs", ()):/elif False:/; s/if b_idx is not None and b_idx in source\.declarations\.invoke_arities:/if False:/'
+BIN="$TMP/mut222b/architecture_guard.sh" guard "$RB35A" --strict; BIN=
+{ cat "$TMP/b35a_expected"
+  echo "R7 $B35AUSE:70 → $DBGP.mInv35"
+} | sort -t: -k2,2n -s > "$TMP/mut222b_expected"
+check "变异 222b 被发现：可调用 MarkerInv35 实例第 70 行被误漏回退并触发 mInv35 误报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut222b_expected" "$TMP/out"
+
+RB35B=$(new_repo b3b35-typealias-fntype-compval-ref)
+register "$RB35B"
+kt "$RB35B" "$DBG" "$DBGP" \
+  'fun PickNestedOk35(f: (Int) -> Int): Any = f(1)' \
+  'fun PickNestedBad35(f: () -> Int): Any = f()' \
+  'fun PickNestedRetBad35(f: () -> String): Any = 1' \
+  'fun PickAliasRec35() = 0' \
+  'fun PickNullParamOk35(f: () -> Int): Any = 1' \
+  'fun PickNullParamBad35(f: (() -> Int)?): Any = 1' \
+  'fun PickRetFnOk35(): Int? = 1' \
+  'fun PickRetFnBad35(): () -> Int = { 1 }' \
+  'fun PickSuspOk35(f: () -> Int): Any = 1' \
+  'fun PickSuspBad35(f: suspend () -> Int): Any = 1' \
+  'fun PickPlainOk35(f: suspend () -> Int): Any = 1' \
+  'fun PickPlainBad35(f: () -> Int): Any = 1' \
+  'fun PickCompVal35() = "s"' \
+  'fun PickNullVal35() = "s"'
+B35BUSE="app/src/main/java/com/saschl/cameragps/debug/UseB335B.kt"
+kt "$RB35B" "$B35BUSE" "$DBGP" \
+  'typealias AliasA35<T> = () -> T' \
+  'typealias AliasB35<U> = (AliasA35<U>) -> Any' \
+  'typealias RecList35<T> = List<T>' \
+  'class Host35B {' \
+  '  companion object {' \
+  '    val PickAliasRec35: RecList35<Number>.() -> Int = { 1 }' \
+  '    val PickCompVal35: Int = 1' \
+  '    val PickNullVal35 = null' \
+  '  }' \
+  '  fun PickNestedOk35(f: () -> Int): Any = f()' \
+  '  fun PickNestedBad35(f: (Int) -> Int): Any = f(1)' \
+  '  fun PickNullParamOk35(f: (() -> Int)?): Any = 1' \
+  '  fun PickNullParamBad35(f: () -> Int): Any = 1' \
+  '  fun PickRetFnOk35(): () -> Int = { 1 }' \
+  '  fun PickRetFnBad35(): Int? = 1' \
+  '  fun PickSuspOk35(f: suspend () -> Int): Any = 1' \
+  '  fun PickSuspBad35(f: () -> Int): Any = 1' \
+  '  fun PickPlainOk35(f: () -> Int): Any = 1' \
+  '  fun PickPlainBad35(f: suspend () -> Int): Any = 1' \
+  '  val okNestedB: AliasB35<Int> = ::PickNestedOk35' \
+  '  val badNestedB: AliasB35<Int> = ::PickNestedBad35' \
+  '  fun RecList35<Int>.okRec() = PickAliasRec35()' \
+  '  fun RecList35<String>.badRec() = PickAliasRec35()' \
+  '  val okNullP: ((() -> Int)?) -> Any = ::PickNullParamOk35' \
+  '  val badNullP: ((() -> Int)?) -> Any = ::PickNullParamBad35' \
+  '  val okRetFn: () -> (() -> Int) = ::PickRetFnOk35' \
+  '  val badRetFn: () -> (() -> Int) = ::PickRetFnBad35' \
+  '  val okSusp: (suspend () -> Int) -> Any = ::PickSuspOk35' \
+  '  val badSusp: (suspend () -> Int) -> Any = ::PickSuspBad35' \
+  '  val okPlain: (() -> Int) -> Any = ::PickPlainOk35' \
+  '  val badPlain: (() -> Int) -> Any = ::PickPlainBad35' \
+  '  val badCompRef: () -> String = ::PickCompVal35' \
+  '  val okCompRef: () -> Int = ::PickCompVal35' \
+  '  val badNullRef: () -> String = ::PickNullVal35' \
+  '  val okNullRef: () -> String? = ::PickNullVal35' \
+  '  fun PickNestedRetBad35(f: () -> Int): Any = 1' \
+  '  val badNestedRet: AliasB35<String> = ::PickNestedRetBad35' \
+  '}'
+guard "$RB35B" --strict; W35B=$RC; cp "$TMP/out" "$TMP/w35b_out"
+commit "$RB35B" "fixture b3b35-typealias-fntype-compval-ref"
+R35B=0; ARCHITECTURE_GUARD_ROOT="$RB35B" "$GUARD" --git-ref HEAD --strict >"$TMP/r35b_out" 2>"$TMP/r35b_err" || R35B=$?
+cat > "$TMP/b35b_expected" <<EOF
+R7 $B35BUSE:22 → $DBGP.PickNestedBad35
+R7 $B35BUSE:24 → $DBGP.PickAliasRec35
+R7 $B35BUSE:26 → $DBGP.PickNullParamBad35
+R7 $B35BUSE:28 → $DBGP.PickRetFnBad35
+R7 $B35BUSE:30 → $DBGP.PickSuspBad35
+R7 $B35BUSE:32 → $DBGP.PickPlainBad35
+R7 $B35BUSE:33 → $DBGP.PickCompVal35
+R7 $B35BUSE:35 → $DBGP.PickNullVal35
+R7 $B35BUSE:38 → $DBGP.PickNestedRetBad35
+EOF
+check "B3-B35 嵌套泛型别名与接收者/函数类型空性与suspend区分/伴生属性及null引用在双入口精确命中 9 条" \
+  bash -c '[ "$1" -eq 1 ] && [ "$2" -eq 1 ] && diff -u "$3" <(grep "^R7 " "$4") && diff -u "$3" <(grep "^R7 " "$5")' _ "$W35B" "$R35B" "$TMP/b35b_expected" "$TMP/w35b_out" "$TMP/r35b_out"
+
+check "变异 223a 改动了守卫（_resolve_parts_key 撤销泛型接收者别名二次展开）" \
+  mutate "$TMP/mut223a" \
+  '/^def _resolve_parts_key/,/^def _resolve_type_key/s/if (tokens is not None and alias_defs and resolved in alias_defs/if False and (tokens is not None and alias_defs and resolved in alias_defs/'
+BIN="$TMP/mut223a/architecture_guard.sh" guard "$RB35B" --strict; BIN=
+grep -vE ":(22|38) " "$TMP/b35b_expected" > "$TMP/mut223a_base"
+{ cat "$TMP/mut223a_base"
+  echo "R7 $B35BUSE:23 → $DBGP.PickAliasRec35"
+} | sort -t: -k2,2n -s > "$TMP/mut223a_expected"
+check "变异 223a 被发现：RecList35<Int>.okRec() 第 23 行误报且嵌套泛型别名第 22/38 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut223a_expected" "$TMP/out"
+
+check "变异 223b 改动了守卫（_function_type_expectation 撤销别名类型实参替换环境）" \
+  mutate "$TMP/mut223b" \
+  '/^def _function_type_expectation/,/^def /s/_type_env=new_env or None/_type_env=None/'
+BIN="$TMP/mut223b/architecture_guard.sh" guard "$RB35B" --strict; BIN=
+grep -vF ":38 " "$TMP/b35b_expected" > "$TMP/mut223b_expected"
+check "变异 223b 被发现：AliasB35<String> 返回类型实参未替换导致 第 38 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut223b_expected" "$TMP/out"
+
+check "变异 224 改动了守卫（_type_compatible 混同普通与 suspend 函数类型）" \
+  mutate "$TMP/mut224" \
+  '/^def _type_compatible/,/^def /s/if a_kind != r_kind:/if False:/'
+BIN="$TMP/mut224/architecture_guard.sh" guard "$RB35B" --strict; BIN=
+grep -vE ":(30|32) " "$TMP/b35b_expected" > "$TMP/mut224_expected"
+check "变异 224 被发现：PickSuspBad35 与 PickPlainBad35 第 30/32 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut224_expected" "$TMP/out"
+
+check "变异 225 改动了守卫（_static_value_ref_shadowed 撤销伴生属性类型核对）" \
+  mutate "$TMP/mut225" \
+  '/^    def _static_value_ref_shadowed/,/^    def /s/st_ret = entry\.get("static_value_types_map", {})\.get(simple)/return True; st_ret = None/'
+BIN="$TMP/mut225/architecture_guard.sh" guard "$RB35B" --strict; BIN=
+grep -vE ":(33|35) " "$TMP/b35b_expected" > "$TMP/mut225_expected"
+check "变异 225 被发现：::PickCompVal35 与 ::PickNullVal35 第 33/35 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut225_expected" "$TMP/out"
+
+RB35C=$(new_repo b3b35-starbound-crossfile-mutiter)
+register "$RB35C"
+kt "$RB35C" "$DBG" "$DBGP" \
+  'fun gDepOk35() = 0' \
+  'fun gDepBad35() = 0' \
+  'fun gBoundedIn35() = 0' \
+  'fun gCrossSlot35() = 0' \
+  'fun gCrossStd35() = 0' \
+  'fun gCrossCov35() = 0' \
+  'fun gMutIter35() = 0' \
+  'fun gIter35() = 0' \
+  'fun gMutListIter35() = 0'
+B35COTHER="app/src/main/java/com/saschl/cameragps/other/Other35.kt"
+kt "$RB35C" "$B35COTHER" "com.saschl.cameragps.other" \
+  'class Entry<out A, out B>'
+B35CUSE="app/src/main/java/com/saschl/cameragps/debug/UseB335C.kt"
+kt "$RB35C" "$B35CUSE" "$DBGP" \
+  'import com.saschl.cameragps.other.Entry' \
+  'import com.saschl.cameragps.other.Entry as Slot35' \
+  'class Dep35<A, out B : A>' \
+  'class Bounded35<T : Number>' \
+  'class Host35C {' \
+  '  companion object {' \
+  '    val gDepOk35: Dep35<Number, Number>.() -> Int = { 1 }' \
+  '    val gDepBad35: Dep35<Number, Int>.() -> Int = { 1 }' \
+  '    val gBoundedIn35: Bounded35<out Number>.() -> Int = { 1 }' \
+  '    val gCrossSlot35: Entry<Int, String>.() -> Int = { 1 }' \
+  '    val gCrossStd35: Map.Entry<Int, String>.() -> Int = { 1 }' \
+  '    val gMutIter35: MutableIterator<Number>.() -> Int = { 1 }' \
+  '    val gIter35: Iterator<Number>.() -> Int = { 1 }' \
+  '    val gMutListIter35: MutableListIterator<Number>.() -> Int = { 1 }' \
+  '    val gCrossCov35: Entry<Number, CharSequence>.() -> Int = { 1 }' \
+  '  }' \
+  '  fun Dep35<Number, *>.okDep() = gDepOk35()' \
+  '  fun Dep35<Number, *>.badDep() = gDepBad35()' \
+  '  fun Bounded35<in Int>.okBoundedIn() = gBoundedIn35()' \
+  '  fun Slot35<Int, String>.okSlot() = gCrossSlot35()' \
+  '  fun Slot35<String, String>.badSlot() = gCrossSlot35()' \
+  '  fun Slot35<Int, String>.badStd() = gCrossStd35()' \
+  '  fun MutableIterator<Int>.okMutIter() = gMutIter35()' \
+  '  fun MutableIterator<Int>.okIter() = gIter35()' \
+  '  fun MutableListIterator<Int>.okListToMut() = gMutIter35()' \
+  '  fun MutableListIterator<Int>.badListToMutList() = gMutListIter35()' \
+  '  fun Slot35<Int, String>.okCovSlot() = gCrossCov35()' \
+  '}'
+guard "$RB35C" --strict; W35C=$RC; cp "$TMP/out" "$TMP/w35c_out"
+commit "$RB35C" "fixture b3b35-starbound-crossfile-mutiter"
+R35C=0; ARCHITECTURE_GUARD_ROOT="$RB35C" "$GUARD" --git-ref HEAD --strict >"$TMP/r35c_out" 2>"$TMP/r35c_err" || R35C=$?
+cat > "$TMP/b35c_expected" <<EOF
+R7 $B35CUSE:19 → $DBGP.gDepBad35
+R7 $B35CUSE:22 → $DBGP.gCrossSlot35
+R7 $B35CUSE:23 → $DBGP.gCrossStd35
+R7 $B35CUSE:27 → $DBGP.gMutListIter35
+EOF
+check "B3-B35 依赖泛型星投影上界/in投影上界/跨文件别名身份与泛型实参及MutableIterator协变体系在双入口精确命中 4 条" \
+  bash -c '[ "$1" -eq 1 ] && [ "$2" -eq 1 ] && diff -u "$3" <(grep "^R7 " "$4") && diff -u "$3" <(grep "^R7 " "$5")' _ "$W35C" "$R35C" "$TMP/b35c_expected" "$TMP/w35c_out" "$TMP/r35c_out"
+
+check "变异 226 改动了守卫（_type_args_compatible 撤销依赖上界 a_subst 实例化）" \
+  mutate "$TMP/mut226" \
+  '/^def _type_args_compatible/,/^def /s/if a_subst:/if False:/'
+BIN="$TMP/mut226/architecture_guard.sh" guard "$RB35C" --strict; BIN=
+grep -vF ":19 " "$TMP/b35c_expected" > "$TMP/mut226_expected"
+check "变异 226 被发现：Dep35<Number, *> 未实例化 B:A 导致 gDepBad35 第 19 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut226_expected" "$TMP/out"
+
+check "变异 227 改动了守卫（scan 撤销跨文件 project_types 注入）" \
+  mutate "$TMP/mut227" \
+  's/source\.declarations\._project_types = project_types/pass/'
+BIN="$TMP/mut227/architecture_guard.sh" guard "$RB35C" --strict; BIN=
+{ cat "$TMP/b35c_expected"
+  echo "R7 $B35CUSE:28 → $DBGP.gCrossCov35"
+} | sort -t: -k2,2n -s > "$TMP/mut227_expected"
+check "变异 227 被发现：跨文件导入别名 Entry<out A, out B> 型变信息丢失导致第 28 行误报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut227_expected" "$TMP/out"
+
+check "变异 228 改动了守卫（_BUILTIN_TYPE_VARIANCES 把 MutableIterator 错改为不变，与撤销 MutableListIterator→MutableIterator）" \
+  mutate "$TMP/mut228" \
+  '/^_BUILTIN_TYPE_VARIANCES =/,/^}/s/"MutableIterator": ("out",)/"MutableIterator": ("",)/'
+BIN="$TMP/mut228/architecture_guard.sh" guard "$RB35C" --strict; BIN=
+{ cat "$TMP/b35c_expected"
+  echo "R7 $B35CUSE:24 → $DBGP.gMutIter35"
+  echo "R7 $B35CUSE:26 → $DBGP.gMutIter35"
+} | sort -t: -k2,2n -s > "$TMP/mut228_expected"
+check "变异 228 被发现：MutableIterator 与 MutableListIterator 传 MutableIterator 第 24/26 行误报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut228_expected" "$TMP/out"
 
 echo "architecture_guard_test: $PASSED passed, $FAILED failed"
 [ "$FAILED" -eq 0 ]
