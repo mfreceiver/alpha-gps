@@ -9655,7 +9655,7 @@ check "变异 257 被发现：ContraG<IifeBC39> 与 ContraG<IifeCC39> 第 22/23 
 
 check "变异 258a 改动了守卫（crossfile-value-nosubst：跨文件成员函数值撤销实参替换）" \
   mutate "$TMP/mut258a" \
-  '/def _lookup_callee_sigs_at/,/scope_ext_cands = _lookup_call_sigs/{/elif project_types:/,/scope_ext_cands = _lookup_call_sigs/s/sub_vs = _subst_sig(vs, c_pnames, inst_args)/sub_vs = vs/;}'
+  '/def _lookup_callee_sigs_at/,/scope_ext_cands = _lookup_call_sigs/{/vm_t = project_types\.get("value_member_types", {})\.get(cname/,/scope_ext_cands = _lookup_call_sigs/s/sub_vs = _subst_sig(vs, c_pnames, inst_args)/sub_vs = vs/;}'
 BIN="$TMP/mut258a/architecture_guard.sh" guard "$RB39B" --strict; BIN=
 grep -vF ":31 " "$TMP/b39b_expected" > "$TMP/mut258a_expected"
 check "变异 258a 被发现：CrossGenCallee39<Int>.call(::cgValPick39) 第 31 行漏报" \
@@ -9699,7 +9699,7 @@ kt "$RB40A" "$DBG" "$DBGP" \
   'fun lubPick40(x: Any) = 2' \
   'fun pickCrossNoBody40(x: String) = 2' \
   'fun pickLocNoBody40(x: String) = 2' \
-  'fun witExpFail40(x: Any) = 2'
+  'fun <T> witExpFail40(x: T) = 2'
 kt "$RB40A" "app/src/main/java/com/saschl/cameragps/debug/TypesB340A.kt" "$DBGP" \
   'class Wrong40' \
   'class NamedRec40' \
@@ -9908,7 +9908,7 @@ check "变异 260g 被发现：WitBox40()(WitOkChild40) 第 13 行误报" out_ha
 
 check "变异 260h 改动了守卫（_parse_call_site 撤销方法调用显式类型实参解析）" \
   mutate "$TMP/mut260h" \
-  '/def _parse_call_site/,/^_NON_FUNCTION_BUILTIN_TYPES/s/if resolve_type_fn is not None:/if False:/g'
+  '/def _parse_call_site/,/^_NON_FUNCTION_BUILTIN_TYPES/s/if resolve_type_fn is not None:/if False:/'
 BIN="$TMP/mut260h/architecture_guard.sh" guard "$RB40A" --strict; BIN=
 grep -vF ":27 " "$TMP/b40a_expected" > "$TMP/mut260h_expected"
 check "变异 260h 被发现：WitBox40()<WitExpOkChild40>(x) 显式约束校验失效第 27 行漏报" \
@@ -9939,6 +9939,175 @@ BIN="$TMP/mut260k/architecture_guard.sh" guard "$RB40AC" --strict; BIN=
 } > "$TMP/mut260k_expected"
 check "变异 260k 被发现：跨文件与同文件无体父类构造属性 第 23/25 行误报" \
   bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut260k_expected" "$TMP/out"
+
+RB41A=$(new_repo b3b41-a)
+register "$RB41A"
+kt "$RB41A" "$DBG" "$DBGP" \
+  'fun facLit41(x: String) = 2' \
+  'fun facImp41(x: String) = 2' \
+  'fun ctorSelfBad41(x: String) = 2' \
+  'fun ctorNestedBad41(x: String) = 2' \
+  'fun twoWit41(a: Any, b: Any) = 2' \
+  'fun tpPick41(x: Int) = 2' \
+  'fun bpPick41(x: Int) = 2' \
+  'fun bmPick41(x: Int) = 2' \
+  'fun irPick41(x: Int) = 2' \
+  'fun spPick41(x: Int) = 2' \
+  'fun scPick41(x: Int) = 2'
+B41AUSE="app/src/main/java/com/saschl/cameragps/debug/UseB341A.kt"
+kt "$RB41A" "$B41AUSE" "$DBGP" \
+  'class Wrong41' \
+  'class FacLit41 private constructor() { companion object { operator fun invoke(x: Long): (String) -> Int = { 1 }; operator fun invoke(x: Int): Wrong41 = Wrong41() } }' \
+  'fun useFacLit41(): Int { val facLit41 = FacLit41(1); return facLit41("x") }' \
+  'class FacImp41 private constructor() { companion object { operator fun <T> invoke(x: T): (T) -> Int = { 1 } } }' \
+  'fun useFacImp41(): Int { val facImp41 = FacImp41(1); return facImp41("x") }' \
+  'interface Wit41<T>; open class WitBadBase41 : Wit41<String>; class WitBadChild41 : WitBadBase41()' \
+  'class CtorSelfBad41<T : Wit41<T>>(x: T) { operator fun invoke(x: String) = 1; companion object { operator fun invoke(x: Any): Unit = Unit } }' \
+  'fun useCtorSelfBad41(x: WitBadChild41): Int { val ctorSelfBad41 = CtorSelfBad41(x); return ctorSelfBad41("x") }' \
+  'class CtorNestedBad41<T : Number, U : List<T>>(a: T, b: U) { operator fun invoke(x: String) = 1; companion object { operator fun invoke(a: Int, b: List<String>): Unit = Unit } }' \
+  'fun useCtorNestedBad41(x: List<String>): Int { val ctorNestedBad41 = CtorNestedBad41(1, x); return ctorNestedBad41("x") }' \
+  'open class WitA41 : Wit41<WitA41>; class WitA241 : WitA41(); class WitB41 : Wit41<WitB41>' \
+  'class TwoWitBox41 { operator fun <T : Wit41<T>> invoke(a: T, b: T) = 1 }' \
+  'fun useTwoWit41(a: WitA241, b: WitB41): Int { val twoWit41 = TwoWitBox41(); return twoWit41(a, b) }' \
+  'class TierCallee41A { fun call(a: (String) -> Int, b: () -> Int) = 1; val call: ((Int) -> Int, () -> String) -> Int = { _, _ -> 1 } }' \
+  'private fun tpPick41(x: String) = 1; private val labelProp41: String = "s"' \
+  'fun usePropMiss41(c: TierCallee41A) = c.call(::tpPick41, ::labelProp41)' \
+  'class LblProp41(val lbl41: String); private fun bpPick41(x: String) = 1' \
+  'fun useBoundPropMiss41(c: TierCallee41A, l: LblProp41) = c.call(::bpPick41, l::lbl41)' \
+  'class LblFun41 { fun lblFun41(): String = "s" }; private fun bmPick41(x: String) = 1' \
+  'fun useBoundFunMiss41(c: TierCallee41A, l: LblFun41) = c.call(::bmPick41, l::lblFun41)' \
+  'private fun infRet41() = "s"; private fun irPick41(x: String) = 1' \
+  'fun useInfRetMiss41(c: TierCallee41A) = c.call(::irPick41, ::infRet41)' \
+  'class TierCalleeSusp41A { fun call(a: (String) -> Int, b: () -> String) = 1; val call: ((Int) -> Int, suspend () -> String) -> Int = { _, _ -> 1 } }' \
+  'private suspend fun suspLbl41(): String = "s"; private fun spPick41(x: String) = 1' \
+  'fun useSuspPlainMiss41(c: TierCalleeSusp41A) = c.call(::spPick41, ::suspLbl41)' \
+  'class TierCalleeConv41 { fun call(a: (Int) -> Int, b: suspend () -> String) = 1; val call: ((String) -> Int, () -> String) -> Int = { _, _ -> 1 } }' \
+  'private fun plainLbl41(): String = "s"; private fun scPick41(x: String) = 1' \
+  'fun useSuspConv41(c: TierCalleeConv41) = c.call(::scPick41, ::plainLbl41)'
+guard "$RB41A" --strict; W41A=$RC; cp "$TMP/out" "$TMP/w41a_out"
+commit "$RB41A" "fixture b3b41-a"
+{ echo "R7 $B41AUSE:4 → $DBGP.facLit41"
+  echo "R7 $B41AUSE:6 → $DBGP.facImp41"
+  echo "R7 $B41AUSE:9 → $DBGP.ctorSelfBad41"
+  echo "R7 $B41AUSE:11 → $DBGP.ctorNestedBad41"
+  echo "R7 $B41AUSE:14 → $DBGP.twoWit41"
+  echo "R7 $B41AUSE:17 → $DBGP.tpPick41"
+  echo "R7 $B41AUSE:19 → $DBGP.bpPick41"
+  echo "R7 $B41AUSE:21 → $DBGP.bmPick41"
+  echo "R7 $B41AUSE:23 → $DBGP.irPick41"
+  echo "R7 $B41AUSE:26 → $DBGP.spPick41"
+  echo "R7 $B41AUSE:29 → $DBGP.scPick41"
+} > "$TMP/b41a_expected"
+guard "$RB41A" --strict --git-ref HEAD
+R41A=$RC; cp "$TMP/out" "$TMP/r41a_out"
+check "B3-B41A 工厂字面量与推断返回/双实参见证/属性与绑定引用及表达式与suspend引用精确命中 11 条" \
+  bash -c '[ "$1" -eq 1 ] && [ "$2" -eq 1 ] && diff -u "$3" <(grep "^R7 " "$4") && diff -u "$3" <(grep "^R7 " "$5")' \
+  _ "$W41A" "$R41A" "$TMP/b41a_expected" "$TMP/w41a_out" "$TMP/r41a_out"
+
+RB41AC=$(new_repo b3b41-controls)
+register "$RB41AC"
+kt "$RB41AC" "$DBG" "$DBGP" \
+  'fun facLitOk41(x: String) = 2' \
+  'fun facImpOk41(x: Int) = 2' \
+  'fun ctorSelfOk41(x: String) = 2' \
+  'fun ctorNestedOk41(x: String) = 2' \
+  'fun twoWitOk41(a: Any, b: Any) = 2' \
+  'fun tpPick41(x: Int) = 2' \
+  'fun spPick41(x: Int) = 2'
+B41ACUSE="app/src/main/java/com/saschl/cameragps/debug/UseB341AC.kt"
+kt "$RB41AC" "$B41ACUSE" "$DBGP" \
+  'class Wrong41' \
+  'class FacLit41 private constructor() { companion object { operator fun invoke(x: Long): (String) -> Int = { 1 }; operator fun invoke(x: Int): Wrong41 = Wrong41() } }' \
+  'fun useFacLitOk41(): Int { val facLitOk41 = FacLit41(1L); return facLitOk41("x") }' \
+  'class FacImp41 private constructor() { companion object { operator fun <T> invoke(x: T): (T) -> Int = { 1 } } }' \
+  'fun useFacImpOk41(): Int { val facImpOk41 = FacImp41(1); return facImpOk41(2) }' \
+  'interface Wit41<T>; open class WitOkBase41 : Wit41<WitOkBase41>; class WitOkChild41 : WitOkBase41()' \
+  'class CtorSelfOk41<T : Wit41<T>>(x: T) { operator fun invoke(x: String) = 1; companion object { operator fun invoke(x: Any): Unit = Unit } }' \
+  'fun useCtorSelfOk41(x: WitOkChild41): Int { val ctorSelfOk41 = CtorSelfOk41(x); return ctorSelfOk41("x") }' \
+  'class CtorNestedOk41<T, U : List<T>>(a: T, b: U) { operator fun invoke(x: String) = 1; companion object { operator fun invoke(a: Int, b: List<String>): Unit = Unit } }' \
+  'fun useCtorNestedOk41(x: List<String>): Int { val ctorNestedOk41 = CtorNestedOk41(1, x); return ctorNestedOk41("x") }' \
+  'class TwoWitBox41 { operator fun <T : Wit41<T>> invoke(a: T, b: T) = 1 }' \
+  'fun useTwoWitOk41(a: WitOkChild41, b: WitOkBase41): Int { val twoWitOk41 = TwoWitBox41(); return twoWitOk41(a, b) }' \
+  'class TierCallee41C { fun call(a: (Int) -> Int, b: () -> Int) = 1; val call: ((String) -> Int, () -> String) -> Int = { _, _ -> 1 } }' \
+  'private fun tpPick41(x: String) = 1; private val labelProp41: String = "s"' \
+  'fun usePropOk41(c: TierCallee41C) = c.call(::tpPick41, ::labelProp41)' \
+  'class TierCalleeSusp41C { fun call(a: (Int) -> Int, b: () -> String) = 1; val call: ((String) -> Int, suspend () -> String) -> Int = { _, _ -> 1 } }' \
+  'private suspend fun suspLbl41(): String = "s"; private fun spPick41(x: String) = 1' \
+  'fun useSuspPlainOk41(c: TierCalleeSusp41C) = c.call(::spPick41, ::suspLbl41)'
+guard "$RB41AC" --strict; W41AC=$RC
+commit "$RB41AC" "fixture b3b41-controls"
+guard "$RB41AC" --strict --git-ref HEAD; R41AC=$RC
+check "B3-B41 正向对照全部放行（0 命中）" bash -c '[ "$1" -eq 0 ] && [ "$2" -eq 0 ]' _ "$W41AC" "$R41AC"
+
+check "变异 261a 改动了守卫（_scalar_literal_target_rank 撤销数值字面量特化次序）" \
+  mutate "$TMP/mut261a" \
+  '/def _scalar_literal_target_rank/,/def _subst_mvar_map/s/dn = _default_scalar_type_name(lit_kind)/return None/'
+BIN="$TMP/mut261a/architecture_guard.sh" guard "$RB41A" --strict; BIN=
+grep -vF ":4 " "$TMP/b41a_expected" > "$TMP/mut261a_expected"
+check "变异 261a 被发现：FacLit41(1) 整数重载漏判第 4 行" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut261a_expected" "$TMP/out"
+
+check "变异 261b 改动了守卫（_infer_ctor_or_object_rhs_key 撤销伴生工厂隐式推断实参代入返回类型）" \
+  mutate "$TMP/mut261b" \
+  '/_infer_ctor_or_object_rhs_key/,/^def _extract_type_param_decls/s/if win_inf:/if False:/'
+BIN="$TMP/mut261b/architecture_guard.sh" guard "$RB41A" --strict; BIN=
+grep -vF ":6 " "$TMP/b41a_expected" > "$TMP/mut261b_expected"
+check "变异 261b 被发现：FacImp41(1) 返回 (T)->Int 未绑定 Int 第 6 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut261b_expected" "$TMP/out"
+
+check "变异 261c 改动了守卫（_infer_ctor_or_object_rhs_key 撤销构造器自引用类上界见证提升）" \
+  mutate "$TMP/mut261c" \
+  '/_infer_ctor_or_object_rhs_key/,/^def _extract_type_param_decls/s/if not ctor_compat(resolved_tp\[tp\], req_b) and _key_has_type_name(tb, tp):/if False:/'
+BIN="$TMP/mut261c/architecture_guard.sh" guard "$RB41AC" --strict; BIN=
+check "变异 261c 被发现：CtorSelfOk41(WitOkChild41) 第 9 行误报" out_has "R7 $B41ACUSE:9 → $DBGP.ctorSelfOk41"
+
+check "变异 261d 改动了守卫（_infer_ctor_or_object_rhs_key 撤销构造器嵌套依赖上界外层放宽）" \
+  mutate "$TMP/mut261d" \
+  '/_infer_ctor_or_object_rhs_key/,/^def _extract_type_param_decls/s/_extract_tp_arg_bindings(tb, u_cand, tp_set - {tp}, extra_deps)/pass/'
+BIN="$TMP/mut261d/architecture_guard.sh" guard "$RB41AC" --strict; BIN=
+check "变异 261d 被发现：CtorNestedOk41(1, List<String>) 第 11 行误报" out_has "R7 $B41ACUSE:11 → $DBGP.ctorNestedOk41"
+
+check "变异 261e 改动了守卫（_matches_sig 撤销同一自引用泛型形参多实参共用见证检验）" \
+  mutate "$TMP/mut261e" \
+  '/def _matches_sig/,/def _matches_arity/s/if mvar_bound_args and not exp_targs:/if False:/'
+BIN="$TMP/mut261e/architecture_guard.sh" guard "$RB41A" --strict; BIN=
+grep -vF ":14 " "$TMP/b41a_expected" > "$TMP/mut261e_expected"
+check "变异 261e 被发现：TwoWitBox41(WitA241, WitB41) 第 14 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut261e_expected" "$TMP/out"
+
+check "变异 261f 改动了守卫（_lookup_callable_ref_cands 撤销未绑定属性引用返回类型采集）" \
+  mutate "$TMP/mut261f" \
+  '/def _lookup_callable_ref_cands/,/def _unwrap_paren_callee/{s/if rname in entry\.get("value_member_names", ()):/if False:/;s/if rname in source\.declarations\.value_member_names\.get(-1, ()):/if False:/}'
+BIN="$TMP/mut261f/architecture_guard.sh" guard "$RB41A" --strict; BIN=
+grep -vF ":17 " "$TMP/b41a_expected" > "$TMP/mut261f_expected"
+check "变异 261f 被发现：TierPropertyMiss ::labelProp41 第 17 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut261f_expected" "$TMP/out"
+
+check "变异 261g 改动了守卫（_lookup_callable_ref_cands 撤销接收者绑定成员引用分支）" \
+  mutate "$TMP/mut261g" \
+  '/def _lookup_callable_ref_cands/,/def _unwrap_paren_callee/s/if (ref_hi - 3 > ref_lo and tokens\[ref_hi - 3\]\[0\] == ":"/if (False and tokens[ref_hi - 3][0] == ":"/'
+BIN="$TMP/mut261g/architecture_guard.sh" guard "$RB41A" --strict; BIN=
+grep -vE ":(19|21) " "$TMP/b41a_expected" > "$TMP/mut261g_expected"
+check "变异 261g 被发现：l::lbl41 与 l::lblFun41 第 19/21 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut261g_expected" "$TMP/out"
+
+check "变异 261h 改动了守卫（parse_declarations 撤销表达式体函数标量返回类型推导）" \
+  mutate "$TMP/mut261h" \
+  '/def parse_declarations/,/def debug_only_symbols/s/elif sig_tail_end < total and tokens\[sig_tail_end\]\[0\] == "="/elif False and tokens[sig_tail_end][0] == "="/'
+BIN="$TMP/mut261h/architecture_guard.sh" guard "$RB41A" --strict; BIN=
+grep -vF ":23 " "$TMP/b41a_expected" > "$TMP/mut261h_expected"
+check "变异 261h 被发现：private fun infRet41() = \"s\" 第 23 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut261h_expected" "$TMP/out"
+
+check "变异 261i 改动了守卫（_arg_shape_compatible 放行 suspend 引用进入普通函数槽位）" \
+  mutate "$TMP/mut261i" \
+  '/def _arg_shape_compatible/,/def _vararg_array_compatible/s/if c\[1\]\.get("_is_suspend") and param_type\[0\] == "fn":/if False:/'
+BIN="$TMP/mut261i/architecture_guard.sh" guard "$RB41A" --strict; BIN=
+grep -vF ":26 " "$TMP/b41a_expected" > "$TMP/mut261i_expected"
+check "变异 261i 被发现（正例）：suspend ::suspLbl41 进入 ()->String 第 26 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut261i_expected" "$TMP/out"
+BIN="$TMP/mut261i/architecture_guard.sh" guard "$RB41AC" --strict; BIN=
+check "变异 261i 被发现（对照）：TierSuspendToPlainReference 第 19 行误报" out_has "R7 $B41ACUSE:19 → $DBGP.spPick41"
 
 echo "architecture_guard_test: $PASSED passed, $FAILED failed"
 [ "$FAILED" -eq 0 ]
