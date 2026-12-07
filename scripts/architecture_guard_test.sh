@@ -8566,9 +8566,9 @@ EOF
 check "B3-B37 局部构造/点调用期望/vararg数组与展开/IIFE公共类型与局部var在双入口精确命中 12 条且对照全放行" \
   bash -c '[ "$1" -eq 1 ] && [ "$2" -eq 1 ] && diff -u "$3" <(grep "^R7 " "$4") && diff -u "$3" <(grep "^R7 " "$5")' _ "$W37A" "$R37A" "$TMP/b37a_expected" "$TMP/w37a_out" "$TMP/r37a_out"
 
-check "变异 235a 改动了守卫（_lookup_callee_sigs_at 本文件成员调用撤销 _subst_sig 泛型替换）" \
+check "变异 235a 改动了守卫（_lookup_declared_member_sigs 本文件成员调用撤销 _subst_sig 泛型替换）" \
   mutate "$TMP/mut235a" \
-  '/if b_idx is not None:/,/elif project_types:/s/sub_ms = _subst_sig(ms, c_pnames, inst_args)/sub_ms = ms/'
+  '/def _lookup_declared_member_sigs/,/^def _type_args_compatible/{/if b_idx is not None:/,/elif project_types:/s/sub_ms = _subst_sig_with_map(ms, subst) if subst else ms/sub_ms = ms/;}'
 BIN="$TMP/mut235a/architecture_guard.sh" guard "$RB37A" --strict; BIN=
 grep -vF ":26 " "$TMP/b37a_expected" > "$TMP/mut235a_expected"
 check "变异 235a 被发现：Holder37(1).callT(::pick37) 第 26 行漏报" \
@@ -8606,9 +8606,9 @@ grep -vE ":(30|31) " "$TMP/b37a_expected" > "$TMP/mut238b_expected"
 check "变异 238b 被发现：\"abc\".extF37 与 s.extAnn37 第 30/31 行漏报" \
   bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut238b_expected" "$TMP/out"
 
-check "变异 238c 改动了守卫（_lookup_callee_sigs_at 撤销成员函数值属性查找）" \
+check "变异 238c 改动了守卫（_lookup_declared_member_sigs 撤销成员函数值属性查找）" \
   mutate "$TMP/mut238c" \
-  '/def _lookup_callee_sigs_at/,/def _unwrap_paren_callee/s/vm_t = source\.declarations\.value_member_types\.get(b_idx, {})\.get(c_name)/vm_t = None/'
+  '/def _lookup_declared_member_sigs/,/^def _type_args_compatible/s/vm_t = decls\.value_member_types\.get(b_idx, {})\.get(member_name)/vm_t = None/'
 BIN="$TMP/mut238c/architecture_guard.sh" guard "$RB37A" --strict; BIN=
 grep -vF ":25 " "$TMP/b37a_expected" > "$TMP/mut238c_expected"
 check "变异 238c 被发现：h.call(::pick37) 第 25 行漏报" \
@@ -9190,17 +9190,17 @@ check "B3-B38 IIFE 多最小公共接口判定不随 PYTHONHASHSEED(0/1) 漂移"
     [ "$RC0" -eq 1 ] && [ "$RC1" -eq 1 ] && diff -u "$4" <(grep "^R7 " "$3/s0") && diff -u "$4" <(grep "^R7 " "$3/s1")
   ' _ "$RB38B" "$GUARD" "$TMP" "$TMP/b38b_expected"
 
-check "变异 247a 改动了守卫（_lookup_callee_sigs_at 撤销跨文件成员调用 _subst_sig 泛型替换）" \
+check "变异 247a 改动了守卫（_lookup_declared_member_sigs 撤销跨文件成员调用 _subst_sig 泛型替换）" \
   mutate "$TMP/mut247a" \
-  '/elif project_types:/,/scope_ext_cands =/s/sub_ms = _subst_sig(ms, c_pnames, inst_args)/sub_ms = ms/'
+  '/def _lookup_declared_member_sigs/,/^def _type_args_compatible/{/elif project_types:/,/return fun_sigs/s/sub_ms = _subst_sig_with_map(ms, subst) if subst else ms/sub_ms = ms/;}'
 BIN="$TMP/mut247a/architecture_guard.sh" guard "$RB38B" --strict; BIN=
 grep -vF ":32 " "$TMP/b38b_expected" > "$TMP/mut247a_expected"
 check "变异 247a 被发现：跨文件 CrossC38B<Int>.caller(::dotPick38) 第 32 行漏报" \
   bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut247a_expected" "$TMP/out"
 
-check "变异 247b 改动了守卫（_lookup_callee_sigs_at 撤销本文件成员函数值 _subst_sig 泛型替换）" \
+check "变异 247b 改动了守卫（_lookup_declared_member_sigs 撤销本文件成员函数值 _subst_sig 泛型替换）" \
   mutate "$TMP/mut247b" \
-  '/if b_idx is not None:/,/elif project_types:/s/sub_vs = _subst_sig(vs, c_pnames, inst_args)/sub_vs = vs/'
+  '/def _lookup_declared_member_sigs/,/^def _type_args_compatible/{/if b_idx is not None:/,/elif project_types:/s/sub_vs = _subst_sig_with_map(vs, subst) if subst else vs/sub_vs = vs/;}'
 BIN="$TMP/mut247b/architecture_guard.sh" guard "$RB38B" --strict; BIN=
 grep -vF ":33 " "$TMP/b38b_expected" > "$TMP/mut247b_expected"
 check "变异 247b 被发现：ValDotBox38<Int>.caller(::dotPick38) 第 33 行漏报" \
@@ -9214,9 +9214,9 @@ grep -vF ":34 " "$TMP/b38b_expected" > "$TMP/mut247c_expected"
 check "变异 247c 被发现：c!!.caller(::dotPick38) 第 34 行漏报" \
   bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut247c_expected" "$TMP/out"
 
-check "变异 247d 改动了守卫（_lookup_callee_sigs_at 放开跨类 private 成员重载）" \
+check "变异 247d 改动了守卫（_lookup_declared_member_sigs 放开跨类 private 成员重载）" \
   mutate "$TMP/mut247d" \
-  '/def _lookup_callee_sigs_at/,/def _unwrap_paren_callee/s/if ms\.get("_is_private") and not in_owner:/if False:/'
+  '/def _lookup_declared_member_sigs/,/^def _type_args_compatible/s/if ms\.get("_is_private") and not in_owner:/if False:/'
 BIN="$TMP/mut247d/architecture_guard.sh" guard "$RB38B" --strict; BIN=
 grep -vE ":(34|35) " "$TMP/b38b_expected" > "$TMP/mut247d_expected"
 check "变异 247d 被发现：private fun caller 遮蔽导致第 34/35 行漏报" \
@@ -9629,9 +9629,9 @@ grep -vF ":25 " "$TMP/b39b_expected" > "$TMP/mut255a_expected"
 check "变异 255a 被发现：val call 混入 fun call 导致第 25 行漏报" \
   bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut255a_expected" "$TMP/out"
 
-check "变异 255b 改动了守卫（_lookup_callee_sigs_at 撤销跨文件 protected 函数值过滤）" \
+check "变异 255b 改动了守卫（_lookup_declared_member_sigs 撤销跨文件 protected 函数值过滤）" \
   mutate "$TMP/mut255b" \
-  '/def _lookup_callee_sigs_at/,/def _unwrap_paren_callee/s/if prot_ok or c_name not in project_types\.get("protected_value_members", {})\.get(cname, ()):/if True:/'
+  '/def _lookup_declared_member_sigs/,/^def _type_args_compatible/s/if prot_ok or member_name not in project_types\.get("protected_value_members", {})\.get(cname, ()):/if True:/'
 BIN="$TMP/mut255b/architecture_guard.sh" guard "$RB39B" --strict; BIN=
 grep -vF ":29 " "$TMP/b39b_expected" > "$TMP/mut255b_expected"
 check "变异 255b 被发现：跨文件 protected val call 未拦截导致第 29 行漏报" \
@@ -9655,7 +9655,7 @@ check "变异 257 被发现：ContraG<IifeBC39> 与 ContraG<IifeCC39> 第 22/23 
 
 check "变异 258a 改动了守卫（crossfile-value-nosubst：跨文件成员函数值撤销实参替换）" \
   mutate "$TMP/mut258a" \
-  '/def _lookup_callee_sigs_at/,/scope_ext_cands = _lookup_call_sigs/{/vm_t = project_types\.get("value_member_types", {})\.get(cname/,/scope_ext_cands = _lookup_call_sigs/s/sub_vs = _subst_sig(vs, c_pnames, inst_args)/sub_vs = vs/;}'
+  '/def _lookup_declared_member_sigs/,/^def _type_args_compatible/{/vm_t = project_types\.get("value_member_types", {})\.get(cname/,/return fun_sigs/s/sub_vs = _subst_sig_with_map(vs, subst) if subst else vs/sub_vs = vs/;}'
 BIN="$TMP/mut258a/architecture_guard.sh" guard "$RB39B" --strict; BIN=
 grep -vF ":31 " "$TMP/b39b_expected" > "$TMP/mut258a_expected"
 check "变异 258a 被发现：CrossGenCallee39<Int>.call(::cgValPick39) 第 31 行漏报" \
@@ -10806,7 +10806,7 @@ check "变异 263l 被发现：异形成员与 0 参扩展并存第 42 行漏报
 
 check "变异 263m1 改动了守卫（base_pt 撤销跨文件顶层函数签名收集）" \
   mutate "$TMP/mut263m1" \
-  '/^    base_pt = {/,/^    }/s/"prod_top_fun_sigs": base_prod_top_funs,/"prod_top_fun_sigs": {},/'
+  '/^    base_pt = {/,/^    }/s/"prod_top_fun_sigs": prod_top_fun_sigs,/"prod_top_fun_sigs": {},/'
 BIN="$TMP/mut263m1/architecture_guard.sh" guard "$RB43A" --strict; BIN=
 grep -vF ":44 " "$TMP/b43a_expected" > "$TMP/mut263m1_expected"
 check "变异 263m1 被发现：跨文件表达式调用返回第 44 行漏报" \
@@ -10973,7 +10973,7 @@ check "变异 263f2 被发现：= kotlin.Unit 第 28 行漏报" \
 
 check "变异 263m3 改动了守卫（_build_project_types 将多轮收敛降为单遍解析）" \
   mutate "$TMP/mut263m3" \
-  '/^def _build_project_types/,/^def scan/s/for _re_pass in range(16):/for _re_pass in range(1):/'
+  '/^def _build_project_types/,/^def scan/s/while True:/for _re_once in range(1):/'
 BIN="$TMP/mut263m3/architecture_guard.sh" guard "$RB44A" --strict; BIN=
 grep -vE ":(30|32) " "$TMP/b44a_expected" > "$TMP/mut263m3_expected"
 check "变异 263m3 被发现：单遍解析丢失两跳与四跳链第 30/32 行" \
@@ -11009,7 +11009,7 @@ check "变异 264b2 被发现：topFactoryLam44 与 BoxLamAlias44 第 13/26 行�
 
 check "变异 264c 改动了守卫（_SINGLE_ARG_COLLECTION_SUPERS 撤销 ArrayDeque 的 Queue/Deque 继承）" \
   mutate "$TMP/mut264c" \
-  '/"java.util.ArrayDeque": frozenset(/s/"java.util.Deque", "java.util.Queue", "Deque", "Queue", //'
+  '/^_SINGLE_ARG_COLLECTION_SUPERS =/,/^}/s/"java.util.Deque", "java.util.Queue", "Deque", "Queue", //'
 BIN="$TMP/mut264c/architecture_guard.sh" guard "$RB44AC" --strict; BIN=
 printf 'R7 %s:8 → %s.dequeQueueOk44\n' "$B44ACUSE" "$DBGP" > "$TMP/mut264c_ctrl_expected"
 check "变异 264c 被发现：ArrayDeque<Int> 匹配 Queue 撤销后第 8 行误报" \
@@ -11041,7 +11041,7 @@ check "变异 264f 被发现：LblNull44?::nullExt44 第 19 行漏报" \
 
 check "变异 264g 改动了守卫（parse_declarations 撤销 start_index 跳过 import .* 文件头边界）" \
   mutate "$TMP/mut264g" \
-  '/def parse_declarations/,/def current_container_names/{s/stmt_boundary_by_depth = {0: start_index}/stmt_boundary_by_depth = {0: 0}/;s/index, total = start_index, len(tokens)/index, total = 0, len(tokens)/}'
+  '/def parse_declarations/,/def current_container_names/s/stmt_boundary_by_depth = {0: start_index}/stmt_boundary_by_depth = {0: 0}/'
 BIN="$TMP/mut264g/architecture_guard.sh" guard "$RB44A" --strict; BIN=
 grep -vF ":20 " "$TMP/b44a_expected" > "$TMP/mut264g_expected"
 check "变异 264g 被发现：import .* 紧跟 private fun 第 20 行漏报" \
@@ -11065,7 +11065,7 @@ check "变异 264i 被发现：_prod_top_fun_cands 优先级撤销后 Box { impA
 
 check "变异 264j 改动了守卫（_br_cands 允许点号限定调用混入未限定顶层同名候选）" \
   mutate "$TMP/mut264j" \
-  '/def _br_cands/,/def _br_lookup_call_ret/s/if c_idx == bl:/if True:/'
+  '/def _br_cands/,/return _resolve_call_expr_ret_key/s/if c_idx == bl:/if True:/'
 BIN="$TMP/mut264j/architecture_guard.sh" guard "$RB44AC" --strict; BIN=
 printf 'R7 %s:12 → %s.refQualMemOk44\n' "$B44ACUSE" "$DBGP" > "$TMP/mut264j_ctrl_expected"
 check "变异 264j 被发现：HolderQ44.qualBack44() 回退顶层同名第 12 行误报" \
@@ -11073,7 +11073,7 @@ check "变异 264j 被发现：HolderQ44.qualBack44() 回退顶层同名第 12 �
 
 check "变异 264k 改动了守卫（_build_project_types 将收敛上限降为 2 遍，截断四文件调用链）" \
   mutate "$TMP/mut264k" \
-  '/^def _build_project_types/,/^def scan/s/for _re_pass in range(16):/for _re_pass in range(2):/'
+  '/^def _build_project_types/,/^def scan/s/while True:/for _re_two in range(2):/'
 BIN="$TMP/mut264k/architecture_guard.sh" guard "$RB44A" --strict; BIN=
 grep -vF ":30 " "$TMP/b44a_expected" > "$TMP/mut264k_expected"
 check "变异 264k 被发现：四文件链第 30 行漏报而两文件链第 32 行保留" \
@@ -11094,6 +11094,203 @@ BIN="$TMP/mut264l2/architecture_guard.sh" guard "$RB44A" --strict; BIN=
 grep -vF ":35 " "$TMP/b44a_expected" > "$TMP/mut264l2_expected"
 check "变异 264l2 被发现：默认参数数量 1 vs 2 第 35 行漏报" \
   bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut264l2_expected" "$TMP/out"
+
+check "单测 B3-B45 _subst_mvar_ref 与 _subst_type_key 对 captured_out/captured_in 自引用替换为无异常准确结果" \
+  env PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$HERE" python3 -c '
+import architecture_guard as ag
+t_ref = ("captured_out", ("declared", ("Node", (("", ("mvar_ref", "T", False)),)), False), False)
+s1 = ag._subst_mvar_ref(t_ref, "T", ("declared", "Leaf", False))
+assert s1 == ("captured_out", ("declared", ("Node", (("", ("declared", "Leaf", False)),)), False), False), s1
+t_sub = ("captured_out", ("declared", ("Node", (("", ("ext", ("U",), False)),)), False), False)
+s2 = ag._subst_type_key(t_sub, {"U": ("", ("ext", ("Int",), True))})
+assert s2 == ("captured_out", ("declared", ("Node", (("", ("ext", ("Int",), True)),)), False), False), s2
+s3 = ag._subst_type_key(("captured_in", ("ext", ("U",), False), False), {"U": ("", ("ext", ("Int",), True))})
+assert s3 == ("captured_in", ("ext", ("Int",), True), True), s3
+'
+
+RB45A=$(new_repo b3b45-a)
+register "$RB45A"
+kt "$RB45A" "$DBG" "$DBGP" \
+  'fun srcSelfHit45(x: String) = 2' \
+  'fun outNullWriteHit45(x: String) = 2' \
+  'fun outNullReadHit45(x: String) = 2' \
+  'fun inNullHit45(x: String) = 2' \
+  'fun keepCapHit45(x: String) = 2' \
+  'fun aliasLocalFunHit45(x: String) = 2' \
+  'fun aliasLocalValHit45(x: String) = 2' \
+  'fun foreignObjHit45(x: String) = 2' \
+  'fun foreignCompHit45(x: String) = 2' \
+  'fun memberPkgHit45(x: String) = 2' \
+  'fun memberDirectHit45(x: String) = 2' \
+  'fun chain17Hit45(x: String) = 2'
+kt "$RB45A" "app/src/main/java/com/saschl/cameragps/library/LibB345A.kt" "com.saschl.cameragps.library" \
+  'fun impAlias45(): String = "lib"' \
+  'fun backing45(): String = "lib"' \
+  'object ForeignObj45 { fun hold45(): String = "lib" }' \
+  'class ForeignComp45 { companion object { fun compHold45(): String = "lib" } }'
+for step_i in $(seq 1 17); do
+  nxt_s='"s"'
+  if [ "$step_i" -lt 17 ]; then
+    nxt_s=$(printf 'step%02d_45()' $((step_i + 1)))
+  fi
+  kt "$RB45A" "$(printf 'app/src/main/java/com/saschl/cameragps/debug/Step%02dB45.kt' "$step_i")" "$DBGP" \
+    "$(printf 'fun step%02d_45() = %s' "$step_i" "$nxt_s")"
+done
+kt "$RB45A" "app/src/main/java/com/saschl/cameragps/debug/CycleB45.kt" "$DBGP" \
+  'fun cycA45(): Int = cycB45()' \
+  'fun cycB45(): Int = cycA45()'
+B45AUSE="app/src/main/java/com/saschl/cameragps/debug/UseB345A.kt"
+kt "$RB45A" "$B45AUSE" "$DBGP" \
+  'import com.saschl.cameragps.library.impAlias45 as hidden45' \
+  'import com.saschl.cameragps.library.ForeignObj45' \
+  'import com.saschl.cameragps.library.ForeignComp45' \
+  'class TierS45 { fun call(a: (Int) -> Int, b: () -> String) = 1; val call: ((String) -> Int, () -> Int) -> Int = { _, _ -> 2 } }' \
+  'class TierI45 { fun call(a: (Int) -> Int, b: () -> Int) = 1; val call: ((String) -> Int, () -> String) -> Int = { _, _ -> 2 } }' \
+  'class TierV45 { fun call(a: (Int) -> Int, v: String) = 1; val call: ((String) -> Int, Int) -> Int = { _, _ -> 2 } }' \
+  'interface Self45<T : Self45<T>>; interface Source45<T : Self45<T>> { fun get(i: Int): T }; class Sub45 : Self45<Sub45>' \
+  'private fun srcSelfHit45(x: Int) = 1' \
+  'class TierSelf45 { fun call(a: (String) -> Int, b: (Source45<out Sub45>, Int) -> Self45<out Sub45>) = 1; val call: ((Int) -> Int, (Source45<out Sub45>, Int) -> String) -> Int = { _, _ -> 2 } }' \
+  'fun useSelf45(c: TierSelf45) = c.call(::srcSelfHit45, Source45<out Sub45>::get)' \
+  'private fun outNullWriteHit45(x: Int) = 1; private fun outNullReadHit45(x: Int) = 1' \
+  'private fun <T> mkSink45(xs: MutableList<T>): (T) -> Int = { 1 }; private fun <T> peekOut45(xs: MutableList<T>): T = xs[0]' \
+  'class TierNullS45 { fun call(a: (Int) -> Int, b: (Nothing?) -> Int) = 1; val call: ((String) -> Int, (Nothing) -> Int) -> Int = { _, _ -> 2 } }' \
+  'class TierNullR45 { fun call(a: (Int) -> Int, x: Int) = 1; val call: ((String) -> Int, Int?) -> Int = { _, _ -> 2 } }' \
+  'fun useOutNullWrite45(c: TierNullS45, xs: MutableList<out Int?>) = c.call(::outNullWriteHit45, mkSink45(xs))' \
+  'fun useOutNullRead45(c: TierNullR45, xs: MutableList<out Int?>) = c.call(::outNullReadHit45, peekOut45(xs))' \
+  'private fun inNullHit45(x: Int) = 1' \
+  'class TierNullIn45 { fun call(a: (String) -> Int, b: (Nothing?) -> Int) = 1; val call: ((Int) -> Int, () -> String) -> Int = { _, _ -> 2 } }' \
+  'fun useInNull45(c: TierNullIn45, xs: MutableList<in Int?>) = c.call(::inNullHit45, mkSink45(xs))' \
+  'private fun keepCapHit45(x: Int) = 1; private fun <T> keep45(f: (T) -> Int): (T) -> Int = f' \
+  'class TierKeep45 { fun call(a: (Int) -> Int, b: () -> String) = 1; val call: ((String) -> Int, (Nothing) -> Int) -> Int = { _, _ -> 2 } }' \
+  'fun useKeep45(c: TierKeep45, xs: MutableList<out Int>) = c.call(::keepCapHit45, keep45(mkSink45(xs)))' \
+  'private fun aliasLocalFunHit45(x: Int) = 1' \
+  'fun useAliasLocalFun45(c: TierV45): Int {' \
+  '    fun hidden45(): Int = 1' \
+  '    return c.call(::aliasLocalFunHit45, hidden45())' \
+  '}' \
+  'private fun aliasLocalValHit45(x: Int) = 1; fun useAliasLocalVal45(c: TierV45): Int { val hidden45: () -> Int = { 1 }; return c.call(::aliasLocalValHit45, hidden45()) }' \
+  'private fun foreignObjHit45(x: Int) = 1; private fun lblForeignObj45() = ForeignObj45.hold45(); fun useForeignObj45(c: TierI45) = c.call(::foreignObjHit45, ::lblForeignObj45)' \
+  'private fun foreignCompHit45(x: Int) = 1; private fun lblForeignComp45() = ForeignComp45.compHold45(); fun useForeignComp45(c: TierI45) = c.call(::foreignCompHit45, ::lblForeignComp45)' \
+  'private fun memberPkgHit45(x: Int) = 1; private fun memberDirectHit45(x: Int) = 1' \
+  'class Leaf45 { fun backing45(): Int = 1 }; class Inner45(val library: Leaf45); class Mid45(val cameragps: Inner45); class Root45(val saschl: Mid45)' \
+  'private val com = Root45(Mid45(Inner45(Leaf45())))' \
+  'private fun lblMemberPkg45() = com.saschl.cameragps.library.backing45()' \
+  'fun useMemberPkg45(c: TierS45) = c.call(::memberPkgHit45, ::lblMemberPkg45)' \
+  'fun useMemberDirect45(c: TierV45) = c.call(::memberDirectHit45, com.saschl.cameragps.library.backing45())' \
+  'private fun chain17Hit45(x: Int) = 1; private fun lbl17_45() = step01_45(); fun use17_45(c: TierI45) = c.call(::chain17Hit45, ::lbl17_45)'
+guard "$RB45A" --strict; W45A=$RC; cp "$TMP/out" "$TMP/w45a_out"
+commit "$RB45A" "fixture b3b45-a"
+{ echo "R7 $B45AUSE:11 → $DBGP.srcSelfHit45"
+  echo "R7 $B45AUSE:16 → $DBGP.outNullWriteHit45"
+  echo "R7 $B45AUSE:17 → $DBGP.outNullReadHit45"
+  echo "R7 $B45AUSE:20 → $DBGP.inNullHit45"
+  echo "R7 $B45AUSE:23 → $DBGP.keepCapHit45"
+  echo "R7 $B45AUSE:27 → $DBGP.aliasLocalFunHit45"
+  echo "R7 $B45AUSE:29 → $DBGP.aliasLocalValHit45"
+  echo "R7 $B45AUSE:30 → $DBGP.foreignObjHit45"
+  echo "R7 $B45AUSE:31 → $DBGP.foreignCompHit45"
+  echo "R7 $B45AUSE:36 → $DBGP.memberPkgHit45"
+  echo "R7 $B45AUSE:37 → $DBGP.memberDirectHit45"
+  echo "R7 $B45AUSE:38 → $DBGP.chain17Hit45"
+} > "$TMP/b45a_expected"
+guard "$RB45A" --strict --git-ref HEAD
+R45A=$RC; cp "$TMP/out" "$TMP/r45a_out"
+check "B3-B45A 自引用捕获/捕获可空性/泛型透传/局部遮蔽别名/跨文件静态与成员路径/17 文件链精确命中 12 条" \
+  bash -c '[ "$1" -eq 1 ] && [ "$2" -eq 1 ] && diff -u "$3" <(grep "^R7 " "$4") && diff -u "$3" <(grep "^R7 " "$5")' \
+  _ "$W45A" "$R45A" "$TMP/b45a_expected" "$TMP/w45a_out" "$TMP/r45a_out"
+
+RB45AC=$(new_repo b3b45-controls)
+register "$RB45AC"
+kt "$RB45AC" "$DBG" "$DBGP" \
+  'fun inNonNullCtrlHit45(x: String) = 2' \
+  'fun inAnyCtrlHit45(x: String) = 2' \
+  'fun aliasTopCtrlHit45(x: String) = 2' \
+  'fun lubDequeOk45(x: String) = 2' \
+  'fun shadowUnkOk45(x: String) = 2'
+kt "$RB45AC" "app/src/main/java/com/saschl/cameragps/library/LibB345AC.kt" "com.saschl.cameragps.library" \
+  'fun impAlias45(): String = "lib"' \
+  'fun shadowBack45(): String = "lib"'
+kt "$RB45AC" "app/src/main/java/com/saschl/cameragps/debug/SiblingB45AC.kt" "$DBGP" \
+  'fun topHidden45(): Int = 1'
+B45ACUSE="app/src/main/java/com/saschl/cameragps/debug/UseB345AC.kt"
+kt "$RB45AC" "$B45ACUSE" "$DBGP" \
+  'import com.saschl.cameragps.library.impAlias45 as topHidden45' \
+  'class Wrong45' \
+  'class TierIC45 { fun call(a: (Int) -> Int, b: () -> String) = 1; val call: ((String) -> Int, () -> Int) -> Int = { _, _ -> 2 } }' \
+  'private fun <T> mkSinkC45(xs: MutableList<T>): (T) -> Int = { 1 }; private fun <T> peekInC45(xs: MutableList<T>): T = xs[0]' \
+  'private fun inNonNullCtrlHit45(x: Int) = 1' \
+  'class TierInNonNullC45 { fun call(a: (String) -> Int, b: (Nothing?) -> Int) = 1; val call: ((Int) -> Int, (Nothing) -> Int) -> Int = { _, _ -> 2 } }' \
+  'fun useInNonNullCtrl45(c: TierInNonNullC45, xs: MutableList<in Int>) = c.call(::inNonNullCtrlHit45, mkSinkC45(xs))' \
+  'private fun inAnyCtrlHit45(x: Int) = 1' \
+  'class TierInAnyC45 { fun call(a: (String) -> Int, x: Any) = 1; val call: ((Int) -> Int, Any?) -> Int = { _, _ -> 2 } }' \
+  'fun useInAnyCtrl45(c: TierInAnyC45, xs: MutableList<in Int>) = c.call(::inAnyCtrlHit45, peekInC45(xs))' \
+  'private fun aliasTopCtrlHit45(x: Int) = 1; fun useAliasTopCtrl45(c: TierIC45) = c.call(::aliasTopCtrlHit45, ::topHidden45)' \
+  'class BoxLubOk45 private constructor() { companion object { operator fun <T> invoke(a: java.util.Queue<T>): (String) -> Int = { 1 }; operator fun <T> invoke(a: Collection<T>): Wrong45 = Wrong45() } }' \
+  'fun useLubDequeOk45(flag: Boolean, a: java.util.ArrayDeque<Int>, b: java.util.LinkedList<Int>): Int { val lubDequeOk45 = BoxLubOk45(if (flag) a else b); return lubDequeOk45("x") }' \
+  'interface LeafS45 { fun shadowBack45(): Int }; interface InnerS45 { val library: LeafS45 }; interface MidS45 { val cameragps: InnerS45 }; interface RootS45 { val saschl: MidS45 }' \
+  'private fun shadowUnkOk45(x: Int) = 1; private val unkSrc45: Any = Any(); private fun fake45(): Any = unkSrc45' \
+  'class TierShad45 { fun call(a: (Int) -> Int, v: Int) = 1; val call: ((String) -> Int, String) -> Int = { _, _ -> 2 } }' \
+  'fun useShadowUnkOk45(c: TierShad45, r: RootS45): Int { val com = fake45(); return if (com is RootS45) c.call(::shadowUnkOk45, com.saschl.cameragps.library.shadowBack45()) else 0 }'
+guard "$RB45AC" --strict; W45AC=$RC
+commit "$RB45AC" "fixture b3b45-controls"
+guard "$RB45AC" --strict --git-ref HEAD; R45AC=$RC
+check "B3-B45 正向对照全部放行（0 命中）" bash -c '[ "$1" -eq 0 ] && [ "$2" -eq 0 ]' _ "$W45AC" "$R45AC"
+
+check "变异 264c2 改动了守卫（_BUILTIN_SUPERTYPES 撤销 ArrayDeque 的 Deque/Queue 边）" \
+  mutate "$TMP/mut264c2" \
+  '/^_BUILTIN_SUPERTYPES =/,/^}/s/"java.util.ArrayDeque": frozenset({"java.util.AbstractCollection", "java.util.Deque", "java.util.Queue", "Deque", "Queue",/"java.util.ArrayDeque": frozenset({"java.util.AbstractCollection",/'
+BIN="$TMP/mut264c2/architecture_guard.sh" guard "$RB45AC" --strict; BIN=
+printf 'R7 %s:14 → %s.lubDequeOk45\n' "$B45ACUSE" "$DBGP" > "$TMP/mut264c2_ctrl_expected"
+check "变异 264c2 被发现：ArrayDeque+LinkedList LUB 失配第 14 行误报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut264c2_ctrl_expected" "$TMP/out"
+
+check "变异 264j2 改动了守卫（_cands_fn 撤销带包名点号调用的词法根变量拦截）" \
+  mutate "$TMP/mut264j2" \
+  '/def _cands_fn/,/def _lookup_callable_ref_cands/s/if tokens\[bl\]\[0\] == "this" or (is_identifier(tokens\[bl\]\[0\]) and _has_lexical_value(name(tokens\[bl\]\[0\]))):/if False:/'
+BIN="$TMP/mut264j2/architecture_guard.sh" guard "$RB45AC" --strict; BIN=
+printf 'R7 %s:18 → %s.shadowUnkOk45\n' "$B45ACUSE" "$DBGP" > "$TMP/mut264j2_ctrl_expected"
+check "变异 264j2 被发现：_cands_fn 回退包全限定同名导致第 18 行误报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut264j2_ctrl_expected" "$TMP/out"
+
+check "变异 265a 改动了守卫（_cap_leaf 对 captured_out 撤销外层 NonNull）" \
+  mutate "$TMP/mut265a" \
+  '/def _cap_leaf/,/return base_b/s/return _wrap_captured_key(f"captured_{cap_proj}", base_b, False)/return ("captured_out", base_b, base_b[2]) if cap_proj == "out" else ("captured_in", base_b, False)/'
+BIN="$TMP/mut265a/architecture_guard.sh" guard "$RB45A" --strict; BIN=
+grep -vE ":(16|20) " "$TMP/b45a_expected" > "$TMP/mut265a_expected"
+check "变异 265a 被发现：OutNullableNull 与 InNullableNull 第 16/20 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut265a_expected" "$TMP/out"
+
+check "变异 265b 改动了守卫（_type_compatible 撤销 fn 参数 contravariant mvar 统一）" \
+  mutate "$TMP/mut265b" \
+  '/if a_kind in ("fn", "suspend_fn")/,/return _type_compatible(a_ret/s/if (rp is not None and rp\[0\] == "mvar")/if False/'
+BIN="$TMP/mut265b/architecture_guard.sh" guard "$RB45A" --strict; BIN=
+grep -vF ":23 " "$TMP/b45a_expected" > "$TMP/mut265b_expected"
+check "变异 265b 被发现：keep45(mkSink45(xs)) 第 23 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut265b_expected" "$TMP/out"
+
+check "变异 265c 改动了守卫（_cands_fn 撤销局部定义优于显式别名导入）" \
+  mutate "$TMP/mut265c" \
+  '/def _cands_fn/,/def _lookup_callable_ref_cands/s/if inner_c and _effective_matched_sigs(inner_c, cs, act_r):/if False:/'
+BIN="$TMP/mut265c/architecture_guard.sh" guard "$RB45A" --strict; BIN=
+grep -vE ":(27|29) " "$TMP/b45a_expected" > "$TMP/mut265c_expected"
+check "变异 265c 被发现：局部 fun 与局部 val 遮蔽别名第 27/29 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut265c_expected" "$TMP/out"
+
+check "变异 265d 改动了守卫（_build_project_types 撤销 base_pt 的 static_fun_sigs）" \
+  mutate "$TMP/mut265d" \
+  '/base_pt = {/,/}/s/"static_fun_sigs": static_fun_sigs,/"static_fun_sigs": {},/'
+BIN="$TMP/mut265d/architecture_guard.sh" guard "$RB45A" --strict; BIN=
+grep -vF ":31 " "$TMP/b45a_expected" > "$TMP/mut265d_expected"
+check "变异 265d 被发现：ForeignComp45.compHold45() 第 31 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut265d_expected" "$TMP/out"
+
+check "变异 265e 改动了守卫（_build_project_types 撤销 17 步收敛，改回 16 步上限）" \
+  mutate "$TMP/mut265e" \
+  '/^def _build_project_types/,/^def scan/s/while True:/for _re_cap16 in range(16):/'
+BIN="$TMP/mut265e/architecture_guard.sh" guard "$RB45A" --strict; BIN=
+grep -vF ":38 " "$TMP/b45a_expected" > "$TMP/mut265e_expected"
+check "变异 265e 被发现：17 文件链第 38 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut265e_expected" "$TMP/out"
 
 echo "architecture_guard_test: $PASSED passed, $FAILED failed"
 [ "$FAILED" -eq 0 ]
