@@ -187,15 +187,21 @@ class AndroidHeifConverterDeviceTest {
             try {
                 destination.write(heif)
                 conversion.complete(runCatching { destination.prepare() })
+            } catch (failure: Throwable) {
+                // The write ended the transfer: the one waiting for the conversion's ending is told at once.
+                conversion.complete(Result.failure(failure))
+                throw failure
             } finally {
                 destination.abort()
             }
         }
 
-        assertFailsWith<CancellationException> { transfer.await() }
+        // The conversion's own ending is looked at first: it says why, where the job only says that it was
+        // cancelled; a write that failed before any conversion is told by its own cause here as well.
         val ending = conversion.await().exceptionOrNull()
-        Log.i(TAG, "conversion ended as $ending")
         assertTrue(ending is CancellationException, "The conversion itself must end as cancelled; it ended as $ending")
+        assertFailsWith<CancellationException> { transfer.await() }
+        Log.i(TAG, "conversion ended as $ending")
         assertTrue(
             questions.size in 3..5,
             "The decoder must have been asked after it began and must have stopped before it was done: it was " +

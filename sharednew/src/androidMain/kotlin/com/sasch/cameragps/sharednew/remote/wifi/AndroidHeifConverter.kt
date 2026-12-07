@@ -38,17 +38,18 @@ internal suspend fun convertAndroidHeifToJpeg(source: File, target: File, onCanc
                     job?.isActive == false
                 }
             }
-        try {
-            currentCoroutineContext().ensureActive()
-            stage = "encoding JPEG"
-            target.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.JPEG, 95, it)) }
-            currentCoroutineContext().ensureActive()
-            stage = "copying EXIF"
-            copyPhotoExif(source, target, bitmap.width, bitmap.height)
-        } finally {
-            bitmap.recycle()
-        }
-    } catch (cancelled: CancellationException) {
+
+            try {
+                currentCoroutineContext().ensureActive()
+                stage = "encoding JPEG"
+                target.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.JPEG, 95, it)) }
+                currentCoroutineContext().ensureActive()
+                stage = "copying EXIF"
+                copyPhotoExif(source, target, bitmap.width, bitmap.height)
+            } finally {
+                bitmap.recycle()
+            }
+        } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (failure: Exception) {
         // A decode the cancellation predicate stopped is reported as a decoding error; the caller asked for it.
