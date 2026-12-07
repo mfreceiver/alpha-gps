@@ -1,7 +1,9 @@
 package com.saschl.cameragps.ui.device
 
 import com.sasch.cameragps.sharednew.database.devices.CameraDevice
+import com.sasch.cameragps.sharednew.ui.device.DeviceConnectionAction
 import com.sasch.cameragps.sharednew.ui.device.DeviceConnectionOutcome
+import com.sasch.cameragps.sharednew.ui.device.DeviceConnectionReceipt
 import com.saschl.cameragps.service.coordinator.DeviceConnectionRequests
 import com.saschl.cameragps.service.coordinator.DeviceConnectionSource
 import com.saschl.cameragps.ui.pairing.PairingBondState
@@ -58,5 +60,37 @@ class DeviceDetailServiceActionsTest {
         assertEquals(1, starts)
         assertTrue(actions.cancelAttempt(address, 1729, "visit"))
         assertEquals(DeviceConnectionOutcome.Cancelled, joined.awaitTerminal().outcome)
+    }
+
+    @Test
+    fun aRefusedPresenceObservationStillDeliversTheConnectRequest() = runTest {
+        // The Bluetooth permission is revoked between the bond read (canObserve) and the
+        // observation start: the refusal is logged and the connect request still reaches the
+        // service, where the next permission-gated step reports the loss.
+        val address = "02:00:00:00:17:30"
+        val dao = FakeCameraDeviceDao()
+        dao.insertDevice(CameraDevice(address))
+        val requests = DeviceConnectionRequests(
+            dao, { mapOf(address to 31) }, { PairingBondState.Bonded }, { true },
+        )
+        var observations = 0
+        var starts = 0
+        val actions = AndroidDeviceDetailServiceActions(
+            requests, bluetoothReady = { false },
+            observePresence = { _, _ ->
+                observations++
+                throw SecurityException("Need android.permission.BLUETOOTH_CONNECT")
+            },
+            scope = this, hasLocationPermission = { true },
+            startForegroundService = { starts++; true },
+            startDisconnectService = { error("Unexpected disconnect") },
+            shutdownService = { error("Unexpected shutdown") },
+        )
+
+        val receipt = actions.requestConnection(address, DeviceConnectionAction.Connect, 31, "connect")
+
+        assertEquals(1, observations)
+        assertEquals(1, starts)
+        assertTrue(receipt is DeviceConnectionReceipt.Accepted)
     }
 }
