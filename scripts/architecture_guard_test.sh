@@ -9062,7 +9062,7 @@ check "变异 244b 被发现：Box(c, b) 仅按首参绑定导致第 55 行误�
 
 check "变异 244c 改动了守卫（_resolve_decl_types 撤销成员初始化构造参数类型查询）" \
   mutate "$TMP/mut244c" \
-  's/lookup_var_type_fn=_member_init_lookup,/lookup_var_type_fn=None,/'
+  '/def _br_var_lookup/,/def _br_is_owner/s/psig = class_primary_sigs.get(eff_host_b)/psig = None/'
 BIN="$TMP/mut244c/architecture_guard.sh" guard "$RB38A" --strict; BIN=
 grep -vF ":26 " "$TMP/b38a_expected" > "$TMP/mut244c_expected"
 check "变异 244c 被发现：主构造参数初始化成员 val ctorFld38 第 26 行漏报" \
@@ -10049,7 +10049,7 @@ check "变异 261a 被发现：FacLit41(1) 整数重载漏判第 4 行" \
 
 check "变异 261b 改动了守卫（_infer_ctor_or_object_rhs_key 撤销伴生工厂隐式推断实参代入返回类型）" \
   mutate "$TMP/mut261b" \
-  '/_infer_ctor_or_object_rhs_key/,/^def _extract_type_param_decls/s/if win_inf:/if False:/'
+  '/_infer_ctor_or_object_rhs_key/,/^def _extract_type_param_decls/s/if win_inf or win_contra:/if False:/'
 BIN="$TMP/mut261b/architecture_guard.sh" guard "$RB41A" --strict; BIN=
 grep -vF ":6 " "$TMP/b41a_expected" > "$TMP/mut261b_expected"
 check "变异 261b 被发现：FacImp41(1) 返回 (T)->Int 未绑定 Int 第 6 行漏报" \
@@ -10440,7 +10440,7 @@ check "变异 262l 被发现：类成员隐式 ::mprop 第 66 行漏报" \
 
 check "变异 262m 改动了守卫（_br_var_lookup 撤销函数形参用于表达式体返回类型推导）" \
   mutate "$TMP/mut262m" \
-  '/def _br_var_lookup/,/def _br_is_owner/s/if ident in sig_param_types:/if False:/'
+  '/def _br_var_lookup/,/def _br_is_owner/s/if sig_param_types and ident in sig_param_types:/if False:/'
 BIN="$TMP/mut262m/architecture_guard.sh" guard "$RB42A" --strict; BIN=
 grep -vE ":(17|51|52) " "$TMP/b42a_expected" > "$TMP/mut262m_expected"
 check "变异 262m 被发现：形参表达式返回 第 17/51/52 行漏报" \
@@ -11007,9 +11007,9 @@ grep -vE ":(13|26) " "$TMP/b44a_expected" > "$TMP/mut264b2_expected"
 check "变异 264b2 被发现：topFactoryLam44 与 BoxLamAlias44 第 13/26 行漏报" \
   bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut264b2_expected" "$TMP/out"
 
-check "变异 264c 改动了守卫（_SINGLE_ARG_COLLECTION_SUPERS 撤销 ArrayDeque 的 Queue/Deque 继承）" \
+check "变异 264c 改动了守卫（_SINGLE_ARG_COLLECTION_SUPERS 仅撤销 ArrayDeque 的 Queue/Deque 继承）" \
   mutate "$TMP/mut264c" \
-  '/^_SINGLE_ARG_COLLECTION_SUPERS =/,/^}/s/"java.util.Deque", "java.util.Queue", "Deque", "Queue", //'
+  '/^_SINGLE_ARG_COLLECTION_SUPERS =/,/^}/s/\("java\.util\.ArrayDeque": frozenset({\)"java\.util\.Deque", "java\.util\.Queue", "Deque", "Queue", /\1/'
 BIN="$TMP/mut264c/architecture_guard.sh" guard "$RB44AC" --strict; BIN=
 printf 'R7 %s:8 → %s.dequeQueueOk44\n' "$B44ACUSE" "$DBGP" > "$TMP/mut264c_ctrl_expected"
 check "变异 264c 被发现：ArrayDeque<Int> 匹配 Queue 撤销后第 8 行误报" \
@@ -11252,13 +11252,21 @@ printf 'R7 %s:18 → %s.shadowUnkOk45\n' "$B45ACUSE" "$DBGP" > "$TMP/mut264j2_ct
 check "变异 264j2 被发现：_cands_fn 回退包全限定同名导致第 18 行误报" \
   bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut264j2_ctrl_expected" "$TMP/out"
 
-check "变异 265a 改动了守卫（_cap_leaf 对 captured_out 撤销外层 NonNull）" \
-  mutate "$TMP/mut265a" \
-  '/def _cap_leaf/,/return base_b/s/return _wrap_captured_key(f"captured_{cap_proj}", base_b, False)/return ("captured_out", base_b, base_b[2]) if cap_proj == "out" else ("captured_in", base_b, False)/'
-BIN="$TMP/mut265a/architecture_guard.sh" guard "$RB45A" --strict; BIN=
-grep -vE ":(16|20) " "$TMP/b45a_expected" > "$TMP/mut265a_expected"
-check "变异 265a 被发现：OutNullableNull 与 InNullableNull 第 16/20 行漏报" \
-  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut265a_expected" "$TMP/out"
+check "变异 265a1 改动了守卫（_cap_leaf 对 captured_out 撤销外层 NonNull）" \
+  mutate "$TMP/mut265a1" \
+  '/def _cap_leaf/,/return base_b/s/return _wrap_captured_key(f"captured_{cap_proj}", base_b, False)/return ("captured_out", base_b, base_b[2]) if cap_proj == "out" else _wrap_captured_key(f"captured_{cap_proj}", base_b, False)/'
+BIN="$TMP/mut265a1/architecture_guard.sh" guard "$RB45A" --strict; BIN=
+grep -vE ":16 " "$TMP/b45a_expected" > "$TMP/mut265a1_expected"
+check "变异 265a1 被发现：OutNullableNull 第 16 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut265a1_expected" "$TMP/out"
+
+check "变异 265a2 改动了守卫（_cap_leaf 对 captured_in 撤销外层 NonNull）" \
+  mutate "$TMP/mut265a2" \
+  '/def _cap_leaf/,/return base_b/s/return _wrap_captured_key(f"captured_{cap_proj}", base_b, False)/return ("captured_in", base_b, False) if cap_proj == "in" else _wrap_captured_key(f"captured_{cap_proj}", base_b, False)/'
+BIN="$TMP/mut265a2/architecture_guard.sh" guard "$RB45A" --strict; BIN=
+grep -vE ":20 " "$TMP/b45a_expected" > "$TMP/mut265a2_expected"
+check "变异 265a2 被发现：InNullableNull 第 20 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut265a2_expected" "$TMP/out"
 
 check "变异 265b 改动了守卫（_type_compatible 撤销 fn 参数 contravariant mvar 统一）" \
   mutate "$TMP/mut265b" \
@@ -11291,6 +11299,229 @@ BIN="$TMP/mut265e/architecture_guard.sh" guard "$RB45A" --strict; BIN=
 grep -vF ":38 " "$TMP/b45a_expected" > "$TMP/mut265e_expected"
 check "变异 265e 被发现：17 文件链第 38 行漏报" \
   bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut265e_expected" "$TMP/out"
+
+echo "变异 265e 被发现（留位结束），继续 B3-B46 复审回归" >/dev/null
+RB46A=$(new_repo b3b46-a)
+register "$RB46A"
+kt "$RB46A" "$DBG" "$DBGP" \
+  'fun contraNumAny46(x: String) = 2' \
+  'fun contraNumNull46(x: Int?) = 2' \
+  'fun contraIntNum46(x: Double) = 2' \
+  'fun contraCharAny46(x: Int) = 2' \
+  'fun compPropRef46(x: Int) = 2' \
+  'fun compMixDir46(x: Int) = 2' \
+  'fun objLam46(x: Int) = 2' \
+  'fun compFac46(x: Int) = 2' \
+  'fun memFbVal46(x: Int) = 2' \
+  'fun chain49_46(x: Int) = 2' \
+  'fun ctorNes46(x: Int) = 2'
+kt "$RB46A" "app/src/main/java/com/saschl/cameragps/library/LibB346A.kt" "com.saschl.cameragps.library" \
+  'class HolderComp46 { companion object { val backing: () -> String = { "s" } } }' \
+  'class HolderMixed46 { companion object { fun backing(x: Int) = 1; val backing: () -> String = { "s" } } }' \
+  'object ObjLam46 { val backing = { "s" } }' \
+  'class CompFac46 { companion object { private fun make(): () -> String = { "s" }; val backing = make() } }'
+for _s in $(seq -w 1 48); do
+  _nx=$(printf "%02d" $((10#$_s + 1)))
+  kt "$RB46A" "app/src/main/java/com/saschl/cameragps/library/Chain46_${_s}.kt" "com.saschl.cameragps.library" \
+    "fun step${_s}_46() = step${_nx}_46()"
+done
+kt "$RB46A" "app/src/main/java/com/saschl/cameragps/library/Chain46_49.kt" "com.saschl.cameragps.library" \
+  'fun step49_46() = "s"'
+B46AUSE="app/src/main/java/com/saschl/cameragps/debug/UseB346A.kt"
+kt "$RB46A" "$B46AUSE" "$DBGP" \
+  'import com.saschl.cameragps.library.*' \
+  'private fun <T : Number> keepNum46(f: (T) -> Int): (T) -> Int = f; private fun supAny46(): (Any) -> Int = { 1 }' \
+  'fun useContraNumAny46(): Int { val contraNumAny46 = keepNum46(supAny46()); return contraNumAny46("s") }' \
+  'private fun supAnyNull46(): (Any?) -> Int = { 1 }' \
+  'fun useContraNumNull46(): Int { val contraNumNull46 = keepNum46(supAnyNull46()); return contraNumNull46(null) }' \
+  'private fun <T : Int> keepInt46(f: (T) -> Int): (T) -> Int = f; private fun supNum46(): (Number) -> Int = { 1 }' \
+  'fun useContraIntNum46(): Int { val contraIntNum46 = keepInt46(supNum46()); return contraIntNum46(1.5) }' \
+  'private fun <T : CharSequence> keepChar46(f: (T) -> Int): (T) -> Int = f' \
+  'fun useContraCharAny46(): Int { val contraCharAny46 = keepChar46(supAny46()); return contraCharAny46(1) }' \
+  'class Tier46 { fun call(a: (String) -> Int, b: () -> Int) = 1; val call: ((Int) -> Int, () -> String) -> Int = { _, _ -> 2 } }' \
+  'class TierD46 { fun call(a: (String) -> Int, b: Int) = 1; val call: ((Int) -> Int, String) -> Int = { _, _ -> 2 } }' \
+  'private fun compPropRef46(x: String) = 1; private fun lblComp46() = HolderComp46.backing(); fun useComp46(t: Tier46) = t.call(::compPropRef46, ::lblComp46)' \
+  'private fun compMixDir46(x: String) = 1; fun useCompMix46(t: TierD46) = t.call(::compMixDir46, HolderMixed46.backing())' \
+  'private fun objLam46(x: String) = 1; private fun lblObjLam46() = ObjLam46.backing(); fun useObjLam46(t: Tier46) = t.call(::objLam46, ::lblObjLam46)' \
+  'private fun compFac46(x: String) = 1; private fun lblCompFac46() = CompFac46.backing(); fun useCompFac46(t: Tier46) = t.call(::compFac46, ::lblCompFac46)' \
+  'class LeafMem46 { fun backing(x: String) = 1; val backing: (Int) -> String = { "s" } }; private val rootMem46 = LeafMem46()' \
+  'private fun memFbVal46(x: String) = 1; private fun lblMemFb46() = rootMem46.backing(1); fun useMemFb46(t: Tier46) = t.call(::memFbVal46, ::lblMemFb46)' \
+  'private fun chain49_46(x: String) = 1; private fun lblChain49_46() = step01_46(); fun useChain49_46(t: Tier46) = t.call(::chain49_46, ::lblChain49_46)' \
+  'class LeafNes46 { fun backing() = "s" }; class MidNes46<T>(val m: T); class InnerNes46<T>(val i: T); class RootNes46<T>(val r: T)' \
+  'private val nes46 = RootNes46(InnerNes46(MidNes46(LeafNes46())))' \
+  'private fun ctorNes46(x: String) = 1; private fun lblNes46() = nes46.r.i.m.backing(); fun useNes46(t: Tier46) = t.call(::ctorNes46, ::lblNes46)'
+guard "$RB46A" --strict; W46A=$RC; cp "$TMP/out" "$TMP/w46a_out"
+commit "$RB46A" "fixture b3b46-a"
+{ echo "R7 $B46AUSE:4 → $DBGP.contraNumAny46"
+  echo "R7 $B46AUSE:6 → $DBGP.contraNumNull46"
+  echo "R7 $B46AUSE:8 → $DBGP.contraIntNum46"
+  echo "R7 $B46AUSE:10 → $DBGP.contraCharAny46"
+  echo "R7 $B46AUSE:13 → $DBGP.compPropRef46"
+  echo "R7 $B46AUSE:14 → $DBGP.compMixDir46"
+  echo "R7 $B46AUSE:15 → $DBGP.objLam46"
+  echo "R7 $B46AUSE:16 → $DBGP.compFac46"
+  echo "R7 $B46AUSE:18 → $DBGP.memFbVal46"
+  echo "R7 $B46AUSE:19 → $DBGP.chain49_46"
+  echo "R7 $B46AUSE:22 → $DBGP.ctorNes46"
+} > "$TMP/b46a_expected"
+guard "$RB46A" --strict --git-ref HEAD; R46A=$RC; cp "$TMP/out" "$TMP/r46a_out"
+check "B3-B46A 逆变上界/伴生去重/无标注属性/成员适用回退/49文件链/嵌套泛型构造精确命中 11 条" \
+  bash -c '[ "$1" -eq 1 ] && [ "$2" -eq 1 ] && diff -u "$3" <(grep "^R7 " "$4") && diff -u "$3" <(grep "^R7 " "$5")' \
+  _ "$W46A" "$R46A" "$TMP/b46a_expected" "$TMP/w46a_out" "$TMP/r46a_out"
+
+RB46AC=$(new_repo b3b46-controls)
+register "$RB46AC"
+kt "$RB46AC" "$DBG" "$DBGP" \
+  'fun linkedQueueOk46(x: String) = 2' \
+  'fun contraNumOk46(x: Int) = 2' \
+  'fun ownValAliasOk46(x: Int) = 2' \
+  'fun ovrPropOk46(x: Int) = 2' \
+  'fun starRootOk46(x: Int) = 2' \
+  'fun starRootDirOk46(x: Int) = 2' \
+  'fun aliasSafeOk46(x: Int) = 2'
+kt "$RB46AC" "app/src/main/java/com/saschl/cameragps/library/Safe46.kt" "com.saschl.cameragps.library" \
+  'val safe46: () -> Int = { 1 }; fun backingOk46() = "s"'
+kt "$RB46AC" "app/src/main/java/com/saschl/cameragps/library/Ovr46.kt" "com.saschl.cameragps.library" \
+  'interface BaseLeaf46 { fun backing(x: Int = 0): String }; class LeafOvr46 : BaseLeaf46 { override fun backing(x: Int) = "b"; fun backing() = 1 }' \
+  'interface AlphaMid46 { val library: BaseLeaf46 }; class ZetaMid46(override val library: LeafOvr46) : AlphaMid46' \
+  'class InnerOvr46(val cameragps: ZetaMid46); class RootOvr46(val saschl: InnerOvr46)'
+kt "$RB46AC" "app/src/main/java/com/saschl/cameragps/librarystar/StarRoot46.kt" "com.saschl.cameragps.librarystar" \
+  'class LeafStar46 { fun backingStar() = 1 }; class MidStar46<T>(val librarystar: T)' \
+  'class InnerStar46<T>(val cameragps: MidStar46<T>); class RootStar46<T>(val saschl: InnerStar46<T>)' \
+  'val com = RootStar46(InnerStar46(MidStar46(LeafStar46())))'
+kt "$RB46AC" "app/src/main/java/com/saschl/cameragps/librarystar/BackingStar46.kt" "com.saschl.cameragps.librarystar" \
+  'fun backingStar() = "s"'
+kt "$RB46AC" "app/src/main/java/com/saschl/cameragps/debug/Other46.kt" "$DBGP" \
+  'import com.saschl.cameragps.library.safe46 as loop46' \
+  'class Hold46<T>(val x: T); fun <T> hold46(x: T): Hold46<T> = Hold46(x); fun other46() = hold46(loop46())' \
+  'private fun lblSafe46() = loop46(); fun safeStr46() = lblSafe46()'
+kt "$RB46AC" "app/src/main/java/com/saschl/cameragps/debug/Owner46.kt" "$DBGP" \
+  'import com.saschl.cameragps.library.backingOk46 as hidden46' \
+  'class Owner46 { private val hidden46: () -> Int = { 1 }; fun label() = hidden46() }'
+B46ACUSE="app/src/main/java/com/saschl/cameragps/debug/UseB346AC.kt"
+kt "$RB46AC" "$B46ACUSE" "$DBGP" \
+  'import com.saschl.cameragps.library.InnerOvr46; import com.saschl.cameragps.library.LeafOvr46' \
+  'import com.saschl.cameragps.library.RootOvr46; import com.saschl.cameragps.library.ZetaMid46' \
+  'import com.saschl.cameragps.librarystar.*' \
+  'fun loop46() = "s"' \
+  'class Wrong46; class BoxQ46 private constructor() { companion object { operator fun <T> invoke(a: java.util.Queue<T>): (String) -> Int = { 1 }; operator fun <T> invoke(a: Collection<T>): Wrong46 = Wrong46() } }' \
+  'fun useLinkedQueueOk46(a: java.util.LinkedList<Int>): Int { val linkedQueueOk46 = BoxQ46(a); return linkedQueueOk46("x") }' \
+  'private fun <T : Number> keepNumOk46(f: (T) -> Int): (T) -> Int = f; private fun supAnyOk46(): (Any) -> Int = { 1 }' \
+  'fun useContraNumOk46(): Int { val contraNumOk46 = keepNumOk46(supAnyOk46()); return contraNumOk46(1) }' \
+  'class TierC46 { fun call(a: (String) -> Int, b: () -> Int) = 1; val call: ((Int) -> Int, () -> String) -> Int = { _, _ -> 2 } }' \
+  'class TierDC46 { fun call(a: (String) -> Int, b: Int) = 1; val call: ((Int) -> Int, String) -> Int = { _, _ -> 2 } }' \
+  'private fun ownValAliasOk46(x: String) = 1; fun useOwnValAliasOk46(t: TierC46, o: Owner46) = t.call(::ownValAliasOk46, o::label)' \
+  'private val rootOvr46 = RootOvr46(InnerOvr46(ZetaMid46(LeafOvr46()))); private fun ovrPropOk46(x: String) = 1' \
+  'private fun lblOvr46() = rootOvr46.saschl.cameragps.library.backing(); fun useOvrOk46(t: TierC46) = t.call(::ovrPropOk46, ::lblOvr46)' \
+  'private fun starRootOk46(x: String) = 1; private fun lblStarRoot46() = com.saschl.cameragps.librarystar.backingStar(); fun useStarOk46(t: TierC46) = t.call(::starRootOk46, ::lblStarRoot46)' \
+  'private fun starRootDirOk46(x: String) = 1; fun useStarDirOk46(t: TierDC46) = t.call(::starRootDirOk46, com.saschl.cameragps.librarystar.backingStar())' \
+  'private fun aliasSafeOk46(x: String) = 1; class TierH46 { fun call(a: (Int) -> Int, b: Hold46<String>) = 1; val call: ((String) -> Int, Hold46<Int>) -> Int = { _, _ -> 2 } }; fun useAliasSafeOk46(t: TierH46) = t.call(::aliasSafeOk46, other46())'
+guard "$RB46AC" --strict; W46AC=$RC
+commit "$RB46AC" "fixture b3b46-controls"
+guard "$RB46AC" --strict --git-ref HEAD; R46AC=$RC
+check "B3-B46 正向对照全部放行（含导入别名防递归与 LinkedList/Queue，0 命中）" \
+  bash -c '[ "$1" -eq 0 ] && [ "$2" -eq 0 ]' _ "$W46AC" "$R46AC"
+
+RB46CYC=$(new_repo b3b46-cyclic)
+register "$RB46CYC"
+kt "$RB46CYC" "$DBG" "$DBGP" 'fun cycOk46() = 2'
+kt "$RB46CYC" "app/src/main/java/com/saschl/cameragps/debug/CycA46.kt" "$DBGP" \
+  'class HoldCyc46<T>(val x: T); fun <T> holdCyc46(x: T): HoldCyc46<T> = HoldCyc46(x); fun loopCyc46() = otherCyc46()'
+kt "$RB46CYC" "app/src/main/java/com/saschl/cameragps/debug/CycB46.kt" "$DBGP" \
+  'fun otherCyc46() = holdCyc46(loopCyc46())'
+guard "$RB46CYC" --strict; W46CYC=$RC
+commit "$RB46CYC" "fixture b3b46-cyclic"
+guard "$RB46CYC" --strict --git-ref HEAD; R46CYC=$RC
+check "无类型跨文件相互递归收敛且不报 RecursionError（退出码非 2）" \
+  bash -c '[ "$1" -eq 0 ] && [ "$2" -eq 0 ]' _ "$W46CYC" "$R46CYC"
+
+check "变异 264c3 改动了守卫（_SINGLE_ARG_COLLECTION_SUPERS 仅撤销 LinkedList 的 Queue/Deque 边）" \
+  mutate "$TMP/mut264c3" \
+  '/^_SINGLE_ARG_COLLECTION_SUPERS =/,/^}/s/\("java\.util\.LinkedList": frozenset({"MutableList", "List", \)"java\.util\.Deque", "java\.util\.Queue", "Deque", "Queue", /\1/'
+BIN="$TMP/mut264c3/architecture_guard.sh" guard "$RB46AC" --strict; BIN=
+printf 'R7 %s:7 → %s.linkedQueueOk46\n' "$B46ACUSE" "$DBGP" > "$TMP/mut264c3_expected"
+check "变异 264c3 被发现：LinkedList<Int> 匹配 Queue 撤销后第 7 行误报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut264c3_expected" "$TMP/out"
+
+check "变异 266a 改动了守卫（_build_project_types 撤销返回类型深度增长冻结门卫）" \
+  mutate "$TMP/mut266a" \
+  '/^def _build_project_types/,/^def scan/s/if slot_d_grows\.get(sk, 0) >= 6 or slot_changes\.get(sk, 0) >= 24:/if False:/'
+BIN="$TMP/mut266a/architecture_guard.sh" guard "$RB46CYC" --strict; BIN=
+check "变异 266a 被发现：无类型递归触发 RecursionError（rc=2）" \
+  rc_err 2 "RecursionError"
+
+check "变异 266a2 改动了守卫（_br_cands 撤销显式导入可调用属性值解析）" \
+  mutate "$TMP/mut266a2" \
+  '/def _br_cands/,/def _br_static_obj_sigs/s/imp_v = _val_sigs_for(pt_vals\.get(imp_fqn))/imp_v = ()/'
+BIN="$TMP/mut266a2/architecture_guard.sh" guard "$RB46AC" --strict; BIN=
+printf 'R7 %s:17 → %s.aliasSafeOk46\n' "$B46ACUSE" "$DBGP" > "$TMP/mut266a2_expected"
+check "变异 266a2 被发现：safe46 as loop46 回退同包 fun 导致第 17 行误报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut266a2_expected" "$TMP/out"
+
+check "变异 266d2 改动了守卫（_resolve_decl_types 撤销无箭头 lambda 属性返回值推导）" \
+  mutate "$TMP/mut266d2" \
+  '/def _resolve_decl_types/,/found\.companion_owner =/s/inf_k = (inf_k\[0\], (inf_k\[1\]\[0\], val_parsed\[0\]\[3\]\[3\]), inf_k\[2\])/pass/'
+BIN="$TMP/mut266d2/architecture_guard.sh" guard "$RB46A" --strict; BIN=
+grep -vF ":15 " "$TMP/b46a_expected" > "$TMP/mut266d2_expected"
+check "变异 266d2 被发现：无标注 ObjLam46.backing 第 15 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut266d2_expected" "$TMP/out"
+
+check "变异 266b 改动了守卫（_extract_generic_bindings 撤销函数实参位置逆变开关）" \
+  mutate "$TMP/mut266b" \
+  '/def _extract_generic_bindings/,/def _extract_mvar_bindings/s/contra_map=contra_map, is_contra=not is_contra,/contra_map=contra_map, is_contra=is_contra,/'
+BIN="$TMP/mut266b/architecture_guard.sh" guard "$RB46A" --strict; BIN=
+grep -vE ":(4|6|8|10) " "$TMP/b46a_expected" > "$TMP/mut266b_expected"
+check "变异 266b 被发现：四组高阶逆变上界约束第 4/6/8/10 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut266b_expected" "$TMP/out"
+
+check "变异 266c 改动了守卫（_lookup_callee_sigs_at 撤销限定路径 _from_val_prop 占位过滤）" \
+  mutate "$TMP/mut266c" \
+  '/if qual_canon is not None:/,/if c_name == "invoke":/s/q_funs\.extend(s for s in sf_list if not s\.get("_from_val_prop"))/q_funs.extend(sf_list)/'
+BIN="$TMP/mut266c/architecture_guard.sh" guard "$RB46A" --strict; BIN=
+grep -vF ":14 " "$TMP/b46a_expected" > "$TMP/mut266c_expected"
+check "变异 266c 被发现：伴生属性占位重复竞争导致第 14 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut266c_expected" "$TMP/out"
+
+check "变异 266d 改动了守卫（_infer_ctor_or_object_rhs_key 撤销多层嵌套泛型构造实参递归）" \
+  mutate "$TMP/mut266d" \
+  '/def _infer_ctor_or_object_rhs_key/,/^def _extract_type_param_decls/s/) if _depth < 8 else None/) if _depth < 0 else None/'
+BIN="$TMP/mut266d/architecture_guard.sh" guard "$RB46A" --strict; BIN=
+grep -vF ":22 " "$TMP/b46a_expected" > "$TMP/mut266d_expected"
+check "变异 266d 被发现：四层嵌套泛型构造 RootNes46 第 22 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut266d_expected" "$TMP/out"
+
+check "变异 266e 改动了守卫（_br_cands 撤销所属类可调用属性与成员适用回退）" \
+  mutate "$TMP/mut266e" \
+  '/def _br_cands/,/return _resolve_call_expr_ret_key(/s/return _br_pick_first_tier((bf, bv))/return tuple(bf) if bf else tuple(bv)/'
+BIN="$TMP/mut266e/architecture_guard.sh" guard "$RB46A" --strict; BIN=
+grep -vF ":18 " "$TMP/b46a_expected" > "$TMP/mut266e_expected"
+check "变异 266e 被发现：LeafMem46 不适用函数未回退可调用属性第 18 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut266e_expected" "$TMP/out"
+
+check "变异 266e2 改动了守卫（_br_cands 撤销所属类可调用属性列于显式导入别名之前）" \
+  mutate "$TMP/mut266e2" \
+  '/def _br_cands/,/def _br_static_obj_sigs/s/if m_vals:/if False:/'
+BIN="$TMP/mut266e2/architecture_guard.sh" guard "$RB46AC" --strict; BIN=
+printf 'R7 %s:12 → %s.ownValAliasOk46\n' "$B46ACUSE" "$DBGP" > "$TMP/mut266e2_expected"
+check "变异 266e2 被发现：Owner46 private val 丢失遮蔽显式别名第 12 行误报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut266e2_expected" "$TMP/out"
+
+check "变异 266f 改动了守卫（_resolve_member_prop_key 撤销子类覆盖属性最具体筛选）" \
+  mutate "$TMP/mut266f" \
+  '/def _resolve_member_prop_key/,/def _walk_member_prop_chain/s/min_c = _minimal_declaring_classes(/min_c = {c for c, _ in prop_hits[:1]} or _minimal_declaring_classes(/'
+BIN="$TMP/mut266f/architecture_guard.sh" guard "$RB46AC" --strict; BIN=
+printf 'R7 %s:14 → %s.ovrPropOk46\n' "$B46ACUSE" "$DBGP" > "$TMP/mut266f_expected"
+check "变异 266f 被发现：ZetaMid.library 退回 AlphaMid.library 第 14 行误报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut266f_expected" "$TMP/out"
+
+check "变异 266g 改动了守卫（_lookup_project_top_value 撤销星号导入顶层值解析）" \
+  mutate "$TMP/mut266g" \
+  '/def _lookup_project_top_value/,/def _subst_mvar_map/s/for spkg in sorted(star_imports or ()):/for spkg in ():/'
+BIN="$TMP/mut266g/architecture_guard.sh" guard "$RB46AC" --strict; BIN=
+printf 'R7 %s:15 → %s.starRootOk46\nR7 %s:16 → %s.starRootDirOk46\n' \
+  "$B46ACUSE" "$DBGP" "$B46ACUSE" "$DBGP" > "$TMP/mut266g_expected"
+check "变异 266g 被发现：星号导入值接收者 com 回退包全限定第 15/16 行误报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut266g_expected" "$TMP/out"
 
 echo "architecture_guard_test: $PASSED passed, $FAILED failed"
 [ "$FAILED" -eq 0 ]
