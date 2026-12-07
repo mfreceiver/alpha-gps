@@ -12575,5 +12575,191 @@ printf 'R7 %s:13 → %s.contraOk50\nR7 %s:14 → %s.negOk50\n' \
 check "变异 270d1 对照被发现：声明/使用逆变第 13/14 行误报" \
   bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut270d1_ctrl_expected" "$TMP/out"
 
+RB51A=$(new_repo b3b51-a)
+register "$RB51A"
+kt "$RB51A" "$DBG" "$DBGP" \
+  'fun direct51(x: Int) = x' \
+  'fun labelled51(x: Int) = x' \
+  'fun typed51(x: Int) = x' \
+  'fun extMemInt51(x: Int) = x' \
+  'fun extInvSame51(x: Int) = x' \
+  'fun extInvFallback51(x: Int) = x' \
+  'fun extNonOpSame51(x: Int) = x' \
+  'fun extCrossOp51(x: Int) = x' \
+  'fun extCrossNonOp51(x: Int) = x' \
+  'fun extFnFallback51(x: Int) = x' \
+  'fun ovBoundSug51(x: Int) = x' \
+  'fun ovBoundExp51(x: Int) = x' \
+  'fun ovBoundRead51(x: Int) = x' \
+  'fun ovBoundOp51(x: Int) = x' \
+  'fun defMixIm51(x: Int) = x' \
+  'fun defMixEx51(x: Int) = x' \
+  'fun defMixRd51(x: Int) = x' \
+  'fun defZeroIm51(x: Int) = x' \
+  'fun defZeroEx51(x: Int) = x' \
+  'fun defZeroRd51(x: Int) = x'
+kt "$RB51A" "$APP_MAIN/debug/TargetsB351.kt" "$DBGP" \
+  'class CrossExt51; class CrossNonOp51' \
+  'operator fun CrossExt51.invoke(x: Int): Int = 7' \
+  'fun CrossNonOp51.invoke(x: Int): Int = 7'
+B51AUSE=$APP_MAIN/debug/UseB351.kt
+kt "$RB51A" "$B51AUSE" "$DBGP" \
+  'private fun pass51(f: (Int) -> Int, x: Int) = f(x); private fun pass51(f: (String) -> Int, x: String) = f(x)' \
+  'private fun direct51(x: String) = 1; private fun labelled51(x: String) = 1; private fun typed51(x: String) = 1; private fun extMemInt51(x: String) = 1' \
+  'class Direct51 { fun read(): Int = 7 }; class Labelled51 { fun read(): Int = 7 }; class Typed51 { fun read(): Int = 7 }' \
+  'private operator fun Direct51.invoke() = (((this))).read()' \
+  'private operator fun Labelled51.invoke() = (((this@invoke))).read()' \
+  'private operator fun Typed51.invoke(): Int = (((this))).read()' \
+  'fun useDirect51(a: Direct51) = pass51(::direct51, a())' \
+  'fun useLabelled51(a: Labelled51) = pass51(::labelled51, a())' \
+  'fun useTyped51(a: Typed51) = pass51(::typed51, a())' \
+  'class IntLeaf51 { fun read(): Int = 7 }; class TextHost51 { fun read(): String = ""; operator fun IntLeaf51.invoke() = (((this))).read(); fun positive(a: IntLeaf51) = pass51(::extMemInt51, a()) }' \
+  'private fun extInvSame51(x: String) = 1; private fun extInvFallback51(x: String) = 1; private fun extNonOpSame51(x: String) = 1; private fun extCrossOp51(x: String) = 1; private fun extCrossNonOp51(x: String) = 1; private fun extFnFallback51(x: String) = 1' \
+  'class Empty51; class Plain51 { fun invoke(x: Int): String = ""; fun invoke(x: Number): Int = 9 }; class NonOp51' \
+  'private operator fun Empty51.invoke(x: Int): Int = 7; private operator fun Plain51.invoke(x: String): Int = 7; private fun NonOp51.invoke(x: Int): Int = 1' \
+  'typealias F0_51 = () -> String; private operator fun F0_51.invoke(x: Int): Int = 1' \
+  'fun useExtInvSame51(e: Empty51) = pass51(::extInvSame51, e.invoke(1))' \
+  'fun useExtInvFallback51(p: Plain51) = pass51(::extInvFallback51, p.invoke("x"))' \
+  'fun useExtNonOpSame51(n: NonOp51) = pass51(::extNonOpSame51, n.invoke(1))' \
+  'fun useExtCrossOp51(c: CrossExt51) = pass51(::extCrossOp51, c.invoke(1))' \
+  'fun useExtCrossNonOp51(c: CrossNonOp51) = pass51(::extCrossNonOp51, c.invoke(1))' \
+  'fun useExtFnFallback51(f: F0_51) = pass51(::extFnFallback51, f.invoke(1))' \
+  'private fun ovBoundSug51(x: String) = 1; private fun ovBoundExp51(x: String) = 1; private fun ovBoundRead51(x: String) = 1; private fun ovBoundOp51(x: String) = 1' \
+  'interface L51 { fun l(): Int }; interface R51; class Both51 : L51, R51 { override fun l() = 9 }' \
+  'interface Parent51 { operator fun <A> invoke(x: A): Any where A : L51, A : R51; fun <A> read(x: A): Any where A : L51, A : R51 }' \
+  'class Child51 : Parent51 { override fun <B> invoke(x: B): Int where B : R51, B : L51 = x.l(); override fun <B> read(x: B): Int where B : R51, B : L51 = x.l() }' \
+  'class ChildOp51 : Parent51 { override operator fun <B> invoke(x: B): Int where B : R51, B : L51 = x.l(); override fun <B> read(x: B): Int where B : R51, B : L51 = x.l() }' \
+  'fun useOvBoundSug51(c: Child51, x: Both51) = pass51(::ovBoundSug51, c(x))' \
+  'fun useOvBoundExp51(c: Child51, x: Both51) = pass51(::ovBoundExp51, c.invoke(x))' \
+  'fun useOvBoundRead51(c: Child51, x: Both51) = pass51(::ovBoundRead51, c.read(x))' \
+  'fun useOvBoundOp51(c: ChildOp51, x: Both51) = pass51(::ovBoundOp51, c(x))' \
+  'private fun defMixIm51(x: String) = 1; private fun defMixEx51(x: String) = 1; private fun defMixRd51(x: String) = 1; private fun defZeroIm51(x: String) = 1; private fun defZeroEx51(x: String) = 1; private fun defZeroRd51(x: String) = 1' \
+  'interface PMix51 { operator fun invoke(a: Number = 1, b: String): Any; fun read(a: Number = 1, b: String): Any }' \
+  'class CMix51 : PMix51 { override fun invoke(a: Number, b: String): Int = 7; override fun read(a: Number, b: String): Int = 7 }' \
+  'interface PZero51 { operator fun invoke(x: Number = 1): Any; fun zeroRead(x: Number = 1): Any }' \
+  'class CZero51 : PZero51 { override fun invoke(x: Number): Int = 7; override fun zeroRead(x: Number): Int = 7 }' \
+  'fun useDefMixIm51(c: CMix51) = pass51(::defMixIm51, c(b = ""))' \
+  'fun useDefMixEx51(c: CMix51) = pass51(::defMixEx51, c.invoke(b = ""))' \
+  'fun useDefMixRd51(c: CMix51) = pass51(::defMixRd51, c.read(b = ""))' \
+  'fun useDefZeroIm51(c: CZero51) = pass51(::defZeroIm51, c())' \
+  'fun useDefZeroEx51(c: CZero51) = pass51(::defZeroEx51, c.invoke())' \
+  'fun useDefZeroRd51(c: CZero51) = pass51(::defZeroRd51, c.zeroRead())'
+guard "$RB51A" --strict; W51A=$RC; cp "$TMP/out" "$TMP/w51a_out"
+commit "$RB51A" "fixture b3b51-a"
+{ echo "R7 $B51AUSE:8 → $DBGP.direct51"
+  echo "R7 $B51AUSE:9 → $DBGP.labelled51"
+  echo "R7 $B51AUSE:10 → $DBGP.typed51"
+  echo "R7 $B51AUSE:11 → $DBGP.extMemInt51"
+  echo "R7 $B51AUSE:16 → $DBGP.extInvSame51"
+  echo "R7 $B51AUSE:17 → $DBGP.extInvFallback51"
+  echo "R7 $B51AUSE:18 → $DBGP.extNonOpSame51"
+  echo "R7 $B51AUSE:19 → $DBGP.extCrossOp51"
+  echo "R7 $B51AUSE:20 → $DBGP.extCrossNonOp51"
+  echo "R7 $B51AUSE:21 → $DBGP.extFnFallback51"
+  echo "R7 $B51AUSE:27 → $DBGP.ovBoundSug51"
+  echo "R7 $B51AUSE:28 → $DBGP.ovBoundExp51"
+  echo "R7 $B51AUSE:29 → $DBGP.ovBoundRead51"
+  echo "R7 $B51AUSE:30 → $DBGP.ovBoundOp51"
+  echo "R7 $B51AUSE:36 → $DBGP.defMixIm51"
+  echo "R7 $B51AUSE:37 → $DBGP.defMixEx51"
+  echo "R7 $B51AUSE:38 → $DBGP.defMixRd51"
+  echo "R7 $B51AUSE:39 → $DBGP.defZeroIm51"
+  echo "R7 $B51AUSE:40 → $DBGP.defZeroEx51"
+  echo "R7 $B51AUSE:41 → $DBGP.defZeroRd51"
+} > "$TMP/b51a_expected"
+guard "$RB51A" --strict --git-ref HEAD; R51A=$RC
+check "B3-B51 新回归正例工作树与 --git-ref 命中集合完全一致" \
+  bash -c '[ "$1" -eq 1 ] && [ "$2" -eq 1 ] && diff -u "$3" <(grep "^R7 " "$4") && diff -u "$3" <(grep "^R7 " "$5")' \
+  _ "$W51A" "$R51A" "$TMP/b51a_expected" "$TMP/w51a_out" "$TMP/out"
+
+RB51AC=$(new_repo b3b51-controls)
+register "$RB51AC"
+kt "$RB51AC" "$DBG" "$DBGP" \
+  'fun safeMemText51(x: Int) = x' \
+  'fun safeNonOp51(x: Int) = x' \
+  'fun safeFnExp51(x: Int) = x' \
+  'fun safeFnImp51(x: Int) = x' \
+  'fun safeBoundDiff51(x: Int) = x' \
+  'fun safeDefLong51(x: Int) = x'
+B51ACUSE=$APP_MAIN/debug/ControlsB351.kt
+kt "$RB51AC" "$B51ACUSE" "$DBGP" \
+  'private fun pass51(f: (Int) -> Int, x: Int) = f(x); private fun pass51(f: (String) -> Int, x: String) = f(x)' \
+  'private fun safeMemText51(x: String) = 1; private fun safeNonOp51(x: String) = 1; private fun safeFnExp51(x: String) = 1; private fun safeFnImp51(x: String) = 1; private fun safeBoundDiff51(x: String) = 1; private fun safeDefLong51(x: String) = 1' \
+  'class TextLeaf51C { fun read(): String = "" }; class IntHost51C { fun read(): Int = 9; operator fun TextLeaf51C.invoke() = (((this))).read(); fun safe(a: TextLeaf51C) = pass51(::safeMemText51, a()) }' \
+  'class Text51C; private fun Text51C.invoke(x: Int): String = ""; fun useSafeNonOp51(t: Text51C) = pass51(::safeNonOp51, t.invoke(1))' \
+  'typealias F51C = (Number) -> String; private operator fun F51C.invoke(x: Int): Int = 1; private fun idF51C(f: F51C): F51C = f' \
+  'fun useSafeFnExp51(f: F51C, n: Int) = pass51(::safeFnExp51, f.invoke(n))' \
+  'fun useSafeFnImp51(f: F51C, n: Int) = pass51(::safeFnImp51, idF51C(f)(n))' \
+  'interface L51C { fun l(): Int }; interface R51C; interface S51C; class BothS51C : L51C, S51C { override fun l() = 9 }' \
+  'interface P51C { operator fun <A> invoke(x: A): Any where A : L51C, A : R51C }; class C51C : P51C { override fun <B> invoke(x: B): Int where B : R51C, B : L51C = x.l(); operator fun <B> invoke(x: B): String where B : L51C, B : S51C = "" }' \
+  'fun useSafeBoundDiff51(c: C51C, x: BothS51C) = pass51(::safeBoundDiff51, c(x))' \
+  'interface PDef51C { operator fun invoke(a: Number = 1, b: String): Any }; class CDef51C : PDef51C { override fun invoke(a: Number, b: String): Int = 7; fun invoke(a: Long): String = "" }' \
+  'fun useSafeDefLong51(c: CDef51C) = pass51(::safeDefLong51, c.invoke(1L))'
+guard "$RB51AC" --strict; W51AC=$RC
+commit "$RB51AC" "fixture b3b51-controls"
+guard "$RB51AC" --strict --git-ref HEAD; R51AC=$RC
+check "B3-B51 对照全部放行（扩展成员宿主歧义对照/非operator扩展/函数成员优先/多上界不同组/Long实重载，0 命中）" \
+  bash -c '[ "$1" -eq 0 ] && [ "$2" -eq 0 ]' _ "$W51AC" "$R51AC"
+
+check "变异 271a1 改动了守卫（_br_this_receiver_key 忽略扩展接收者）" \
+  mutate "$TMP/mut271a1" \
+  '/def _br_this_receiver_key/,/def _br_is_top_or_comp/{/if label is None:/{n;s/if sig_rec_type is not None:/if False and sig_rec_type is not None:/;};}'
+BIN="$TMP/mut271a1/architecture_guard.sh" guard "$RB51A" --strict; BIN=
+grep -vE ":(8|11) " "$TMP/b51a_expected" > "$TMP/mut271a1_expected"
+check "变异 271a1 被发现：扩展声明无标签括号 this 第 8/11 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut271a1_expected" "$TMP/out"
+BIN="$TMP/mut271a1/architecture_guard.sh" guard "$RB51AC" --strict; BIN=
+printf 'R7 %s:4 → %s.safeMemText51\n' "$B51ACUSE" "$DBGP" > "$TMP/mut271a1_ctrl_expected"
+check "变异 271a1 对照被发现：扩展误解析分派宿主 IntHost51C 第 4 行误报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut271a1_ctrl_expected" "$TMP/out"
+
+check "变异 271a2 改动了守卫（_br_this_receiver_key 撤销函数名标签 this@invoke 查找）" \
+  mutate "$TMP/mut271a2" \
+  '/def _br_this_receiver_key/,/def _br_is_top_or_comp/s/if sig_rec_type is not None and sig_fun_label == label:/if False:/'
+BIN="$TMP/mut271a2/architecture_guard.sh" guard "$RB51A" --strict; BIN=
+grep -vF ":9 " "$TMP/b51a_expected" > "$TMP/mut271a2_expected"
+check "变异 271a2 被发现：括号 this@invoke 第 9 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut271a2_expected" "$TMP/out"
+
+check "变异 271b1 改动了守卫（_lookup_callee_sigs_at 撤销显式成员调用的通用扩展查找）" \
+  mutate "$TMP/mut271b1" \
+  '/def _lookup_callee_sigs_at/,/def _unwrap_paren_callee/s/fun_m_ext, fun_p_ext = _active_ext_fun_sigs(eff_key, c_name)/fun_m_ext, fun_p_ext = (), ()/'
+BIN="$TMP/mut271b1/architecture_guard.sh" guard "$RB51A" --strict; BIN=
+grep -vE ":(16|17|18|19|20) " "$TMP/b51a_expected" > "$TMP/mut271b1_expected"
+check "变异 271b1 被发现：同/跨文件 operator 与非 operator 显式 .invoke 扩展第 16-20 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut271b1_expected" "$TMP/out"
+
+check "变异 271b2 改动了守卫（_lookup_callee_sigs_at 混同函数类型成员 invoke 与扩展层）" \
+  mutate "$TMP/mut271b2" \
+  '/def _lookup_callee_sigs_at/,/def _unwrap_paren_callee/s/return _pick_first_tier((fn_mem_sigs, (), fn_m_ext, fn_p_ext))/return [*fn_mem_sigs, *fn_m_ext, *fn_p_ext]/'
+BIN="$TMP/mut271b2/architecture_guard.sh" guard "$RB51AC" --strict; BIN=
+printf 'R7 %s:7 → %s.safeFnExp51\n' "$B51ACUSE" "$DBGP" > "$TMP/mut271b2_ctrl_expected"
+check "变异 271b2 对照被发现：显式 f.invoke(n) 被 F51C.invoke 抢占导致第 7 行误报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut271b2_ctrl_expected" "$TMP/out"
+
+check "变异 271b3 改动了守卫（_resolve_call_expr_ret_key 取消显式/隐式调用非扩展优先于扩展）" \
+  mutate "$TMP/mut271b3" \
+  '/def _resolve_call_expr_ret_key/,/def _parse_parens_call_args/s/if any(not s\.get("_is_ext_invoke") for s in matched):/if False:/'
+BIN="$TMP/mut271b3/architecture_guard.sh" guard "$RB51AC" --strict; BIN=
+printf 'R7 %s:8 → %s.safeFnImp51\n' "$B51ACUSE" "$DBGP" > "$TMP/mut271b3_ctrl_expected"
+check "变异 271b3 对照被发现：隐式 f(n) 被 F51C.invoke 抢占导致第 8 行误报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut271b3_ctrl_expected" "$TMP/out"
+
+check "变异 271c1 改动了守卫（_sig_override_group_key 撤销泛型多上界书写顺序归一化）" \
+  mutate "$TMP/mut271c1" \
+  '/def _sig_override_group_key/,/def _merge_override_defaults/s/norm_bounds\.append(tuple(sorted({_norm_tp_key(bk) for bk in mv\[1\]\[1\] if bk is not None}, key=repr)))/norm_bounds.append(tuple(_norm_tp_key(bk) for bk in mv[1][1] if bk is not None))/'
+BIN="$TMP/mut271c1/architecture_guard.sh" guard "$RB51A" --strict; BIN=
+grep -vE ":(27|28|29|30) " "$TMP/b51a_expected" > "$TMP/mut271c1_expected"
+check "变异 271c1 被发现：换序多上界泛型覆盖第 27-30 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut271c1_expected" "$TMP/out"
+
+check "变异 271d1 改动了守卫（_merge_override_defaults 撤销父声明默认参数继承）" \
+  mutate "$TMP/mut271d1" \
+  '/def _merge_override_defaults/,/def _lookup_declared_member_sigs/s/if not def_bits or not any(def_bits):/if True:/'
+BIN="$TMP/mut271d1/architecture_guard.sh" guard "$RB51A" --strict; BIN=
+grep -vE ":(36|37|38|39|40|41) " "$TMP/b51a_expected" > "$TMP/mut271d1_expected"
+check "变异 271d1 被发现：覆盖方法继承默认实参第 36-41 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut271d1_expected" "$TMP/out"
+
 echo "architecture_guard_test: $PASSED passed, $FAILED failed"
 [ "$FAILED" -eq 0 ]
