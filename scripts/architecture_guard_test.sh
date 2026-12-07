@@ -27,6 +27,9 @@
 #   场景 18 F-A07 复审回归：作用域遮蔽/插值/未绑定引用、带注解扩展声明、where/infix 类头、write_baseline CR、源集前缀子模块、基线别名与测试源集
 set -uo pipefail
 
+# 自测里直接 import 守卫模块；不让 Python 往 scripts/__pycache__/ 写字节码，跑完工作区保持干净。
+export PYTHONDONTWRITEBYTECODE=1
+
 HERE=$(cd "$(dirname "$(readlink -f -- "${BASH_SOURCE[0]}")")" && pwd)
 GUARD="$HERE/architecture_guard.sh"
 REPO=$(cd "$HERE/.." && pwd)
