@@ -12,6 +12,9 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.IOException;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
 import org.junit.Test;
 import static org.junit.Assert.*;
 
@@ -75,6 +78,27 @@ public class HeifDecoderTest {
         try { verifyRed(bitmap, 64, 128); } finally { bitmap.recycle(); }
         assertArrayEquals(original, encoded);
         assertThrows(IOException.class, () -> HeifDecoder.decodeThumbnail(new byte[]{1, 2, 3}, BUDGET));
+    }
+
+    @Test public void cancellationStopsAGridAfterTheTileItBegan() throws Exception {
+        Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        File source = File.createTempFile("heif-test-", ".hif", context.getCacheDir());
+        try {
+            try (FileOutputStream stream = new FileOutputStream(source)) {
+                stream.write(fixture("red-422-grid.hif"));
+            }
+            List<String> finished = new ArrayList<>();
+            HeifDecoder.TileProgressListener progress = (decoded, total) -> finished.add(decoded + "/" + total);
+            // Cancel as soon as the first of the four tiles is decoded: the decoder asks before each tile.
+            IOException cancelled = assertThrows(IOException.class, () -> HeifDecoder.decodeFileObservingProgress(
+                source.getAbsolutePath(), BUDGET, () -> finished.size() == 1, progress));
+            assertEquals("HEIF decode error 12/0", cancelled.getMessage());
+            assertEquals(Arrays.asList("1/4", "2/4"), finished);
+            finished.clear();
+            Bitmap whole = HeifDecoder.decodeFileObservingProgress(source.getAbsolutePath(), BUDGET, () -> false, progress);
+            try { verifyRed(whole, 256, 128); } finally { whole.recycle(); }
+            assertEquals(Arrays.asList("1/4", "2/4", "3/4", "4/4"), finished);
+        } finally { source.delete(); }
     }
 
     @Test
