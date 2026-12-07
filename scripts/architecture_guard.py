@@ -396,6 +396,7 @@ class Declarations:
         self.member_fun_specs = {}  # 类/对象 { 下标 → 直接非扩展 fun 签名 {名: [sig, ...]}
         self.value_member_names = {}  # 类/对象 { 下标 → 直接 val/var/主构造属性 简单名集合
         self.value_member_types = {}  # 类/对象/-1 下标 → {简单名: 解析后的成员值类型键}
+        self.value_member_has_rec = {}  # 类/对象/-1 下标 → 外层函数带接收者的成员值简单名集合
         self.nested_classifiers = {}  # 类/对象 { 下标 → 直接非 inner 嵌套 class/interface/object 简单名集合
         self.nested_ctor_meta = {}  # 类/对象 { 下标 → {嵌套构造类名: (规范名, 是否有超类型)}
         self.static_ctor_meta = {}  # 类体 { 下标 → {伴生嵌套构造类名: (规范名, 是否有超类型)}
@@ -407,9 +408,13 @@ class Declarations:
         self.static_ctor_arities = {}  # 类体 { 的 token 下标 → companion object 嵌套类构造/单例 invoke 签名
         self.static_pure_ctor_names = {}  # 类体 { 下标 → companion object 直接嵌套类/SAM 接口名集合（不含单例对象）
         self.static_value_types = {}  # 类体 { 的 token 下标 → 可作值引用的直接嵌套类型（object / 含可见 companion 的类）
-        self.nested_ctor_arities = {}  # 类体 { 的 token 下标 → {直接非 inner 嵌套类/SAM 接口: [sig, ...]}
-        self.invoke_arities = {}  # 类/枚举/object 体 { 的 token 下标 → 直接 operator fun invoke 签名列表
+        self.nested_ctor_arities = {}  # 类体/-1 { 的 token 下标 → {直接非 inner 嵌套类/SAM 接口: [sig, ...]}
+        self.invoke_arities = {}  # 类/枚举/object 体 { 的 token 下标 → 公开 operator fun invoke 签名列表
+        self.private_invoke_arities = {}  # 类/枚举/object 体 { 的 token 下标 → private/protected operator fun invoke 签名列表
+        self.ext_invoke_sigs = []  # [(所属类体/-1 下标, 是否非公开, sig), ...]：扩展 operator fun T.invoke
+        self.object_names = set()  # 文件内 object 规范名集合（用于 val c = Impl 推断）
         self.nested_value_invoke_arities = {}  # 类体 { 的 token 下标 → {嵌套值类型: [sig, ...]}
+        self._re_resolve = None  # scan 建好 project_types 后原地重解析全部 raw 声明类型的钩子
 
 
 def _parens_hold_function_type(tokens, open_p, end_p):
@@ -1453,8 +1458,8 @@ _FLOAT_EXP_TAIL_RE = re.compile(r"^\d[\d_]*([fFdD]?)$")
 _FLOAT_DOT_TAIL_RE = re.compile(r"^\d[\d_]*(?:[eE]\d[\d_]*)?([fFdD]?)$")
 
 
-def _parse_parens_call_args(tokens, start, end):
-    """解析调用括号内 tokens[start:end] 的 (命名或 None, 是否 * 展开, 实参形态, 字面量细类) 元组。"""
+def _parse_parens_call_args(tokens, start, end, resolve_type_fn=None, lookup_var_type_fn=None):
+    """解析调用括号内 tokens[start:end] 的 (命名或 None, 是否 * 展开, 实参形态, 细类或解析键) 元组。"""
     paren = bracket = brace = 0
     args = []
     has_item = False
@@ -1520,13 +1525,21 @@ def _parse_parens_call_args(tokens, start, end):
                 return "Float", None
         return "IntLiteral", _parse_int_val(lower)
 
+    def _lookup_scalar_ident(ident):
+        if lookup_var_type_fn is None:
+            return None
+        tk = lookup_var_type_fn(ident)
+        if tk is not None and not tk[2] and tk[0] == "ext" and tk[1] and len(tk[1]) == 1 and tk[1][0] in _FIXED_SCALAR_TYPE_NAMES:
+            return tk[1][0]
+        return None
+
     def _eval_const_scalar_kind(lo, hi):
         while lo < hi and tokens[lo][0] == "(" and skip_balanced(tokens, lo, "(", ")") == hi:
             lo += 1
             hi -= 1
         if lo >= hi:
             return None
-        # 纯字面量（含符号前缀、科学计数法、前导点浮点、小数与字符串模板）
+        # 纯字面量 / 已知标量变量（含符号前缀、科学计数法、前导点浮点、小数与字符串模板）
         lit_pos = lo
         sign_ops = []
         while lit_pos < hi and tokens[lit_pos][0] in ("+", "-", "!"):
@@ -1547,6 +1560,15 @@ def _parse_parens_call_args(tokens, start, end):
                     if neg and k in ("UIntLiteral", "ULong"):
                         return None
                     return (k, (-val if neg and val is not None else val))
+            if is_identifier(tk) and tk not in KOTLIN_HARD_KEYWORDS:
+                sc_ident = _lookup_scalar_ident(name(tk))
+                if sc_ident is not None:
+                    if not sign_ops:
+                        return (sc_ident, None)
+                    if all(op in ("+", "-") for op in sign_ops) and sc_ident in _NUMERIC_LITERAL_RANKS and sc_ident not in _UNSIGNED_SCALAR_KINDS:
+                        return ("Int" if sc_ident in ("Byte", "Short") else sc_ident, None)
+                    if all(op == "!" for op in sign_ops) and sc_ident == "Boolean":
+                        return ("Boolean", None)
         if all(op in ("+", "-") for op in sign_ops):
             # 1.5 / 1.5e2 / 1e-2 / .5 / .5e-2
             if lit_pos + 3 == hi and tokens[lit_pos][0] and tokens[lit_pos][0][0].isdigit() and tokens[lit_pos + 1][0] == "." and _FLOAT_DOT_TAIL_RE.match(tokens[lit_pos + 2][0]):
@@ -1616,9 +1638,9 @@ def _parse_parens_call_args(tokens, start, end):
                 if lk in ("Float", "Double") or rk not in ("IntLiteral", "ComputedSigned", "Int"):
                     return None
                 if lk == "UIntLiteral":
-                    return ("ComputedUnsigned", None)
+                    return ("ULong" if _default_scalar_type_name(lhs) == "ULong" else "ComputedUnsigned", None)
                 if lk == "IntLiteral":
-                    return ("ComputedSigned", None)
+                    return ("Long" if _default_scalar_type_name(lhs) == "Long" else "ComputedSigned", None)
                 return (lk, None)
             if split_op in ("and", "or", "xor"):
                 if lk in ("Float", "Double") or rk in ("Float", "Double"):
@@ -1645,10 +1667,55 @@ def _parse_parens_call_args(tokens, start, end):
                 return "scalar_literal", (def_name, None)
         return res_shape, res_lit
 
+    def _shape_to_type_key(res_shape, res_lit):
+        if res_shape == "type_key":
+            return res_lit
+        if res_shape == "scalar_literal" and res_lit is not None:
+            cat, _ = res_lit
+            if cat == "Null":
+                return ("ext", ("Nothing",), True)
+            def_name = _default_scalar_type_name(res_lit) or (cat if cat in _FIXED_SCALAR_TYPE_NAMES else None)
+            if def_name is not None:
+                return ("ext", (def_name,), False)
+        return None
+
+    def _lub_shapes(shape_list):
+        if not shape_list:
+            return "other", None
+        if len(shape_list) == 1:
+            return _finalize_iife_result(*shape_list[0])
+        if any(sh not in ("scalar_literal", "type_key") or lk is None for sh, lk in shape_list):
+            return "other", None
+        # 整数未定型字面量（在 Long/ULong 范围兼容分支中向目标宽化）
+        keys = [_shape_to_type_key(sh, lk) for sh, lk in shape_list]
+        if any(k is None for k in keys):
+            return "other", None
+        non_nothing = [k for k in keys if not (k[0] == "ext" and k[1] == ("Nothing",))]
+        has_null = any(k[2] for k in keys)
+        if not non_nothing:
+            return "type_key", ("ext", ("Nothing",), has_null)
+        # 若其中既有未定型 IntLiteral（处于 Int 范围内）又有 Long，则同 1 else 2L 按 Long 推断
+        if all(k[0] == "ext" and len(k[1]) == 1 and k[1][0] in ("Int", "Long") for k in non_nothing) and any(
+            k[1][0] == "Long" for k in non_nothing
+        ) and all(
+            (sh == "scalar_literal" and lk[0] == "IntLiteral") or (k[1][0] == "Long")
+            for (sh, lk), k in zip(shape_list, keys) if not (k[0] == "ext" and k[1] == ("Nothing",))
+        ):
+            return "type_key", ("ext", ("Long",), has_null)
+        base0 = (non_nothing[0][0], non_nothing[0][1], False)
+        if all((k[0], k[1], False) == base0 for k in non_nothing[1:]):
+            return "type_key", (base0[0], base0[1], has_null)
+        return "type_key", ("ext", ("Any",), has_null)
+
     def _scalar_from_type_span(ret_span):
         if ret_span is None:
             return None
         r_lo, r_hi = ret_span
+        if resolve_type_fn is not None:
+            t_key = resolve_type_fn(r_lo, r_hi)
+            if t_key is not None:
+                return "type_key", t_key
+            return None
         while r_lo < r_hi and tokens[r_lo][0] == "@":
             r_lo = skip_annotation(tokens, r_lo)
         while r_lo < r_hi and tokens[r_lo][0] == "(" and skip_balanced(tokens, r_lo, "(", ")") == r_hi:
@@ -1660,58 +1727,183 @@ def _parse_parens_call_args(tokens, start, end):
             return "scalar_literal", (tokens[r_lo][0], None)
         return None
 
-    def _classify_lambda_iife_body(brace_pos, brace_end):
+    def _split_if_expr(lo, hi):
+        if lo + 2 >= hi or tokens[lo][0] != "if" or tokens[lo + 1][0] != "(":
+            return None
+        cond_end = skip_balanced(tokens, lo + 1, "(", ")")
+        if cond_end >= hi:
+            return None
+        p = b = br = 0
+        else_pos = None
+        for idx in range(cond_end, hi):
+            tk = tokens[idx][0]
+            if tk == "(":
+                p += 1
+            elif tk == ")" and p > 0:
+                p -= 1
+            elif tk == "[":
+                b += 1
+            elif tk == "]" and b > 0:
+                b -= 1
+            elif tk == "{":
+                br += 1
+            elif tk == "}" and br > 0:
+                br -= 1
+            elif p == 0 and b == 0 and br == 0 and tk == "else" and idx > cond_end:
+                else_pos = idx
+                break
+        if else_pos is None or else_pos + 1 >= hi:
+            return cond_end, else_pos, None
+        return cond_end, else_pos, (else_pos + 1, hi)
+
+    def _classify_expr_or_block_shape(s_pos, e_pos, locals_map=None):
+        while s_pos < e_pos and tokens[s_pos][0] == "(" and skip_balanced(tokens, s_pos, "(", ")") == e_pos:
+            s_pos += 1
+            e_pos -= 1
+        if s_pos >= e_pos:
+            return "other", None
+        if tokens[s_pos][0] == "{" and skip_balanced(tokens, s_pos, "{", "}") == e_pos:
+            return _classify_lambda_iife_body(s_pos, e_pos, outer_locals=locals_map)
+        if s_pos + 1 == e_pos and is_identifier(tokens[s_pos][0]) and tokens[s_pos][0] not in KOTLIN_HARD_KEYWORDS:
+            ident = name(tokens[s_pos][0])
+            if locals_map is not None and ident in locals_map:
+                return locals_map[ident]
+            if lookup_var_type_fn is not None:
+                v_tk = lookup_var_type_fn(ident)
+                if v_tk is not None:
+                    return "type_key", v_tk
+        return _classify_arg_shape(s_pos, e_pos, outer_locals=locals_map)
+
+    def _collect_early_returns(b_lo, b_hi, target_label, locals_map, out_returns):
+        cur = b_lo
+        diverged = False
+        last_shape = None
+        while cur < b_hi:
+            while cur < b_hi and tokens[cur][0] == ";":
+                cur += 1
+            if cur >= b_hi:
+                break
+            if tokens[cur][0] in ("val", "var"):
+                vp = cur + 1
+                if vp < b_hi and tokens[vp][0] == "<":
+                    vp = skip_balanced(tokens, vp, "<", ">")
+                if vp < b_hi and is_identifier(tokens[vp][0]) and tokens[vp][0] not in KOTLIN_HARD_KEYWORDS:
+                    v_name = name(tokens[vp][0])
+                    p_after = vp + 1
+                    v_span = None
+                    if p_after < b_hi and tokens[p_after][0] == ":":
+                        t_end = min(b_hi, skip_type(tokens, p_after + 1))
+                        v_span = (p_after + 1, t_end)
+                        p_after = t_end
+                    if p_after < b_hi and tokens[p_after][0] == "=":
+                        rhs_s = p_after + 1
+                        rhs_e = min(b_hi, skip_delegation(tokens, rhs_s, allow_trailing_brace=True))
+                        if rhs_e > rhs_s:
+                            v_shape = _scalar_from_type_span(v_span) if v_span is not None else None
+                            if v_shape is None and v_span is None:
+                                v_shape = _finalize_iife_result(*_classify_expr_or_block_shape(rhs_s, rhs_e, locals_map))
+                            locals_map[v_name] = v_shape if v_shape is not None else ("other", None)
+                            last_shape = ("other", None)
+                            diverged = False
+                            cur = rhs_e
+                            continue
+                return False, None
+            if tokens[cur][0] == "return":
+                ret_e = min(b_hi, skip_delegation(tokens, cur, allow_trailing_brace=True))
+                matches_ret = False
+                expr_s = cur + 1
+                if cur + 2 < ret_e and tokens[cur + 1][0] == "@" and tokens[cur + 2][0] == target_label:
+                    matches_ret = True
+                    expr_s = cur + 3
+                elif target_label == "<fun>" and not (cur + 1 < ret_e and tokens[cur + 1][0] == "@"):
+                    matches_ret = True
+                if matches_ret:
+                    if expr_s >= ret_e:
+                        out_returns.append(("type_key", ("ext", ("Unit",), False)))
+                    else:
+                        out_returns.append(_classify_expr_or_block_shape(expr_s, ret_e, locals_map))
+                    diverged = True
+                    cur = ret_e
+                    continue
+            if tokens[cur][0] == "throw":
+                ret_e = min(b_hi, skip_delegation(tokens, cur, allow_trailing_brace=True))
+                diverged = True
+                last_shape = ("type_key", ("ext", ("Nothing",), False))
+                cur = ret_e
+                continue
+            stmt_e = min(b_hi, skip_delegation(tokens, cur, allow_trailing_brace=True))
+            if stmt_e <= cur:
+                return False, None
+            if tokens[cur][0] == "if" and cur + 1 < stmt_e and tokens[cur + 1][0] == "(":
+                if_split = _split_if_expr(cur, stmt_e)
+                if if_split is not None:
+                    cond_end, else_pos, else_span = if_split
+                    then_s = cond_end
+                    then_e = else_pos if else_pos is not None else stmt_e
+                    t_sub = []
+                    t_div = False
+                    if then_s < then_e and tokens[then_s][0] == "{" and skip_balanced(tokens, then_s, "{", "}") == then_e:
+                        t_div, t_last = _collect_early_returns(then_s + 1, then_e - 1, target_label, dict(locals_map), t_sub)
+                    else:
+                        t_div, t_last = _collect_early_returns(then_s, then_e, target_label, dict(locals_map), t_sub)
+                    out_returns.extend(t_sub)
+                    if else_span is not None:
+                        e_sub = []
+                        es, ee = else_span
+                        if es < ee and tokens[es][0] == "{" and skip_balanced(tokens, es, "{", "}") == ee:
+                            e_div, e_last = _collect_early_returns(es + 1, ee - 1, target_label, dict(locals_map), e_sub)
+                        else:
+                            e_div, e_last = _collect_early_returns(es, ee, target_label, dict(locals_map), e_sub)
+                        out_returns.extend(e_sub)
+                        if t_div and e_div:
+                            diverged = True
+                            cur = stmt_e
+                            continue
+                        last_candidates = []
+                        if not t_div and t_last is not None:
+                            last_candidates.append(t_last)
+                        if not e_div and e_last is not None:
+                            last_candidates.append(e_last)
+                        last_shape = _lub_shapes(last_candidates) if last_candidates else ("other", None)
+                        diverged = False
+                        cur = stmt_e
+                        continue
+                    diverged = False
+                    last_shape = ("other", None)
+                    cur = stmt_e
+                    continue
+            last_shape = _finalize_iife_result(*_classify_expr_or_block_shape(cur, stmt_e, locals_map))
+            diverged = False
+            cur = stmt_e
+        return diverged, last_shape
+
+    def _classify_lambda_iife_body(brace_pos, brace_end, target_label=None, outer_locals=None):
         if brace_end - brace_pos <= 2:
             return "other", None
+        locals_map = dict(outer_locals) if outer_locals else {}
         arrow = lambda_arrow_index(tokens, brace_pos)
+        if arrow is not None:
+            lp_s, lp_e = brace_pos + 1, arrow
+            if lp_s < lp_e and tokens[lp_s][0] == "(" and skip_balanced(tokens, lp_s, "(", ")") == lp_e:
+                lp_s += 1
+                lp_e -= 1
+            p_spans = []
+            p_specs = _extract_param_specs(tokens, lp_s, lp_e, out_type_spans=p_spans)
+            for (_, p_n, _, _), p_sp in zip(p_specs, p_spans):
+                if p_n:
+                    p_sh = _scalar_from_type_span(p_sp) if p_sp is not None else None
+                    locals_map[p_n] = p_sh if p_sh is not None else ("other", None)
         body_lo = (arrow + 1) if arrow is not None else (brace_pos + 1)
         body_hi = brace_end - 1
         if body_lo >= body_hi:
             return "other", None
-        cur = body_lo
-        locals_map = {}
-        last_shape = None
-        while cur < body_hi:
-            while cur < body_hi and tokens[cur][0] == ";":
-                cur += 1
-            if cur >= body_hi:
-                break
-            if tokens[cur][0] in ("val", "var"):
-                is_val = tokens[cur][0] == "val"
-                vp = cur + 1
-                if vp < body_hi and tokens[vp][0] == "<":
-                    vp = skip_balanced(tokens, vp, "<", ">")
-                if vp < body_hi and is_identifier(tokens[vp][0]) and tokens[vp][0] not in KOTLIN_HARD_KEYWORDS:
-                    v_name = name(tokens[vp][0])
-                    p_after = vp + 1
-                    v_span = None
-                    if p_after < body_hi and tokens[p_after][0] == ":":
-                        t_end = min(body_hi, skip_type(tokens, p_after + 1))
-                        v_span = (p_after + 1, t_end)
-                        p_after = t_end
-                    if p_after < body_hi and tokens[p_after][0] == "=":
-                        rhs_s = p_after + 1
-                        rhs_e = min(body_hi, skip_delegation(tokens, rhs_s, allow_trailing_brace=True))
-                        if rhs_e > rhs_s:
-                            v_shape = _scalar_from_type_span(v_span) if v_span is not None else None
-                            if v_shape is None and v_span is None:
-                                if rhs_s + 1 == rhs_e and is_identifier(tokens[rhs_s][0]) and name(tokens[rhs_s][0]) in locals_map:
-                                    v_shape = locals_map[name(tokens[rhs_s][0])]
-                                else:
-                                    v_shape = _finalize_iife_result(*_classify_arg_shape(rhs_s, rhs_e))
-                            locals_map[v_name] = v_shape if (is_val and v_shape is not None) else ("other", None)
-                            last_shape = ("other", None)
-                            cur = rhs_e
-                            continue
-                return "other", None
-            stmt_e = min(body_hi, skip_delegation(tokens, cur, allow_trailing_brace=True))
-            if stmt_e <= cur:
-                return "other", None
-            if cur + 1 == stmt_e and is_identifier(tokens[cur][0]) and tokens[cur][0] not in KOTLIN_HARD_KEYWORDS and name(tokens[cur][0]) in locals_map:
-                last_shape = locals_map[name(tokens[cur][0])]
-            else:
-                last_shape = _finalize_iife_result(*_classify_arg_shape(cur, stmt_e))
-            cur = stmt_e
+        early_returns = []
+        diverged, last_shape = _collect_early_returns(body_lo, body_hi, target_label, locals_map, early_returns)
+        if early_returns:
+            all_paths = list(early_returns)
+            if not diverged and last_shape is not None:
+                all_paths.append(last_shape)
+            return _lub_shapes(all_paths)
         return last_shape if last_shape is not None else ("other", None)
 
     def _matching_open_paren(open_lo, close_end):
@@ -1726,7 +1918,23 @@ def _parse_parens_call_args(tokens, start, end):
                     return pos
         return None
 
-    def _classify_arg_shape(val_start, seg_end):
+    def _lambda_arrow_info(brace_pos):
+        arrow = lambda_arrow_index(tokens, brace_pos)
+        if arrow is None:
+            return None
+        lp_s, lp_e = brace_pos + 1, arrow
+        if lp_s < lp_e and tokens[lp_s][0] == "(" and skip_balanced(tokens, lp_s, "(", ")") == lp_e:
+            lp_s += 1
+            lp_e -= 1
+        p_spans = []
+        p_specs = _extract_param_specs(tokens, lp_s, lp_e, out_type_spans=p_spans)
+        p_keys = tuple(
+            resolve_type_fn(sp[0], sp[1]) if (sp is not None and resolve_type_fn is not None) else None
+            for sp in p_spans
+        )
+        return (len(p_specs), p_keys)
+
+    def _classify_arg_shape(val_start, seg_end, outer_locals=None):
         lo, hi = val_start, seg_end
         while lo < hi and tokens[lo][0] == "(" and skip_balanced(tokens, lo, "(", ")") == hi:
             lo += 1
@@ -1737,15 +1945,25 @@ def _parse_parens_call_args(tokens, start, end):
         if (lo + 1 < hi and first == ":" and tokens[lo + 1][0] == ":") or _is_bound_or_qual_callable_ref(lo, hi):
             return "callable_ref", None
         if first == "{" or (lo + 2 < hi and is_identifier(first) and tokens[lo + 1][0] == "@" and tokens[lo + 2][0] == "{"):
+            lbl_n = name(first) if first != "{" else None
             brace_pos = lo if first == "{" else lo + 2
             brace_end = skip_balanced(tokens, brace_pos, "{", "}")
             if brace_end == hi:
-                return "lambda", None
+                return "lambda", _lambda_arrow_info(brace_pos)
             if brace_end < hi and tokens[brace_end][0] == "(" and skip_balanced(tokens, brace_end, "(", ")") == hi:
-                return _classify_lambda_iife_body(brace_pos, brace_end)
+                return _classify_lambda_iife_body(brace_pos, brace_end, target_label=lbl_n, outer_locals=outer_locals)
             if brace_end + 2 < hi and tokens[brace_end][0] == "." and name(tokens[brace_end + 1][0]) == "invoke" and tokens[brace_end + 2][0] == "(" and skip_balanced(tokens, brace_end + 2, "(", ")") == hi:
-                return _classify_lambda_iife_body(brace_pos, brace_end)
+                return _classify_lambda_iife_body(brace_pos, brace_end, target_label=lbl_n, outer_locals=outer_locals)
             return "other", None
+        if first == "if":
+            if_split = _split_if_expr(lo, hi)
+            if if_split is not None and if_split[2] is not None:
+                cond_end, else_pos, (es, ee) = if_split
+                ts, te = cond_end, else_pos
+                return _lub_shapes([
+                    _classify_expr_or_block_shape(ts, te, outer_locals),
+                    _classify_expr_or_block_shape(es, ee, outer_locals),
+                ])
         if first == "fun":
             fn_p = lo + 1
             while fn_p < hi and tokens[fn_p][0] != "{":
@@ -1768,9 +1986,10 @@ def _parse_parens_call_args(tokens, start, end):
                 if c_lo < c_hi:
                     c_first = tokens[c_lo][0]
                     if c_first == "{" or (c_lo + 2 < c_hi and is_identifier(c_first) and tokens[c_lo + 1][0] == "@" and tokens[c_lo + 2][0] == "{"):
+                        lbl_n = name(c_first) if c_first != "{" else None
                         brace_pos = c_lo if c_first == "{" else c_lo + 2
                         if skip_balanced(tokens, brace_pos, "{", "}") == c_hi:
-                            return _classify_lambda_iife_body(brace_pos, c_hi)
+                            return _classify_lambda_iife_body(brace_pos, c_hi, target_label=lbl_n, outer_locals=outer_locals)
                     elif c_first == "fun":
                         fn_p = c_lo + 1
                         while fn_p < c_hi and tokens[fn_p][0] == "@":
@@ -1797,12 +2016,15 @@ def _parse_parens_call_args(tokens, start, end):
                             fn_p = ret_end
                         if fn_p + 1 < c_hi and tokens[fn_p][0] == "=":
                             if ret_span is None:
-                                return _finalize_iife_result(*_classify_arg_shape(fn_p + 1, c_hi))
+                                return _finalize_iife_result(*_classify_arg_shape(fn_p + 1, c_hi, outer_locals=outer_locals))
                             sc = _scalar_from_type_span(ret_span)
                             return sc if sc is not None else ("other", None)
                         if fn_p < c_hi and tokens[fn_p][0] == "{":
-                            sc = _scalar_from_type_span(ret_span)
-                            return sc if sc is not None else ("other", None)
+                            if ret_span is not None:
+                                sc = _scalar_from_type_span(ret_span)
+                                return sc if sc is not None else ("other", None)
+                            if skip_balanced(tokens, fn_p, "{", "}") == c_hi:
+                                return _classify_lambda_iife_body(fn_p, c_hi, target_label="<fun>", outer_locals=outer_locals)
         lit_info = _eval_const_scalar_kind(lo, hi)
         if lit_info is not None:
             return "scalar_literal", lit_info
@@ -1874,18 +2096,35 @@ def _parse_parens_call_args(tokens, start, end):
     return tuple(args)
 
 
-def _parse_call_site(tokens, name_idx, allow_newline_parens=True, explicit_parens=None, explicit_brace=None):
+def _parse_call_site(tokens, name_idx, allow_newline_parens=True, explicit_parens=None, explicit_brace=None, resolve_type_fn=None, lookup_var_type_fn=None):
     """若 tokens[name_idx] 后跟调用实参（(...) 与/或尾随 lambda），返回调用特征元组；否则返回 None。"""
     total = len(tokens)
     type_arg_count = 0
     paren_args = ()
     has_parens = False
+
+    def _trailing_lambda_info(b_idx):
+        arrow = lambda_arrow_index(tokens, b_idx)
+        if arrow is None:
+            return True
+        lp_s, lp_e = b_idx + 1, arrow
+        if lp_s < lp_e and tokens[lp_s][0] == "(" and skip_balanced(tokens, lp_s, "(", ")") == lp_e:
+            lp_s += 1
+            lp_e -= 1
+        p_spans = []
+        p_specs = _extract_param_specs(tokens, lp_s, lp_e, out_type_spans=p_spans)
+        p_keys = tuple(
+            resolve_type_fn(sp[0], sp[1]) if (sp is not None and resolve_type_fn is not None) else None
+            for sp in p_spans
+        )
+        return ("arrow", len(p_specs), p_keys)
+
     if explicit_parens is not None or explicit_brace is not None:
         if explicit_parens is not None:
             has_parens = True
             paren_open, paren_close = explicit_parens
-            paren_args = _parse_parens_call_args(tokens, paren_open + 1, paren_close - 1)
-        has_lambda = explicit_brace is not None
+            paren_args = _parse_parens_call_args(tokens, paren_open + 1, paren_close - 1, resolve_type_fn=resolve_type_fn, lookup_var_type_fn=lookup_var_type_fn)
+        has_lambda = _trailing_lambda_info(explicit_brace) if explicit_brace is not None else False
         if not has_parens and not has_lambda:
             return None
         return paren_args, has_lambda, type_arg_count
@@ -1899,10 +2138,10 @@ def _parse_call_site(tokens, name_idx, allow_newline_parens=True, explicit_paren
     if cur < total and tokens[cur][0] == "(" and (allow_newline_parens or tokens[cur][2] == tokens[cur - 1][2]):
         has_parens = True
         close_p = skip_balanced(tokens, cur, "(", ")")
-        paren_args = _parse_parens_call_args(tokens, cur + 1, close_p - 1)
+        paren_args = _parse_parens_call_args(tokens, cur + 1, close_p - 1, resolve_type_fn=resolve_type_fn, lookup_var_type_fn=lookup_var_type_fn)
         cur = close_p
     probe = _skip_trailing_lambda_prefix(tokens, cur)
-    has_lambda = probe < total and tokens[probe][0] == "{"
+    has_lambda = _trailing_lambda_info(probe) if (probe < total and tokens[probe][0] == "{") else False
     if not has_parens and not has_lambda:
         return None
     return paren_args, has_lambda, type_arg_count
@@ -1970,14 +2209,81 @@ _STDLIB_NESTED_TYPE_MAP = {
     ("kotlin", "collections", "Map", "Entry"): "Map.Entry",
     ("kotlin", "collections", "MutableMap", "MutableEntry"): "MutableMap.MutableEntry",
 }
+_EXTERNAL_SUPERTYPES = {
+    "java.io.FileInputStream": ("java.io.InputStream",),
+    "java.io.ByteArrayInputStream": ("java.io.InputStream",),
+    "java.io.FilterInputStream": ("java.io.InputStream",),
+    "java.io.BufferedInputStream": ("java.io.FilterInputStream", "java.io.InputStream"),
+    "java.io.DataInputStream": ("java.io.FilterInputStream", "java.io.InputStream", "java.io.DataInput"),
+    "java.io.InputStream": ("java.io.Closeable", "java.lang.AutoCloseable", "Any"),
+    "java.io.FileOutputStream": ("java.io.OutputStream",),
+    "java.io.ByteArrayOutputStream": ("java.io.OutputStream",),
+    "java.io.FilterOutputStream": ("java.io.OutputStream",),
+    "java.io.BufferedOutputStream": ("java.io.FilterOutputStream", "java.io.OutputStream"),
+    "java.io.DataOutputStream": ("java.io.FilterOutputStream", "java.io.OutputStream", "java.io.DataOutput"),
+    "java.io.OutputStream": ("java.io.Closeable", "java.lang.AutoCloseable", "java.io.Flushable", "Any"),
+    "java.io.Closeable": ("java.lang.AutoCloseable", "Any"),
+    "java.lang.AutoCloseable": ("Any",),
+    "java.io.File": ("java.io.Serializable", "Comparable", "Any"),
+    "java.io.IOException": ("java.lang.Exception",),
+    "java.lang.RuntimeException": ("java.lang.Exception",),
+    "java.lang.Exception": ("java.lang.Throwable",),
+    "java.lang.Error": ("java.lang.Throwable",),
+    "java.lang.Throwable": ("java.io.Serializable", "Any"),
+    "java.io.Serializable": ("Any",),
+    "kotlin.coroutines.AbstractCoroutineContextElement": ("kotlin.coroutines.CoroutineContext.Element",),
+    "kotlin.coroutines.CoroutineContext.Element": ("kotlin.coroutines.CoroutineContext",),
+    "kotlin.coroutines.EmptyCoroutineContext": ("kotlin.coroutines.CoroutineContext",),
+    "kotlin.coroutines.CoroutineContext": ("Any",),
+}
+_EXTERNAL_CLOSED_TYPES = frozenset(_EXTERNAL_SUPERTYPES) | frozenset({
+    "java.io.Flushable", "java.io.DataInput", "java.io.DataOutput",
+})
+
+
+def _external_is_subtype(a_base, r_base):
+    if a_base not in _EXTERNAL_CLOSED_TYPES and r_base not in _EXTERNAL_CLOSED_TYPES:
+        return None
+    if a_base in _EXTERNAL_SUPERTYPES:
+        seen = set()
+        stack = [a_base]
+        while stack:
+            cur = stack.pop()
+            if cur in seen:
+                continue
+            seen.add(cur)
+            if cur == r_base:
+                return True
+            stack.extend(_EXTERNAL_SUPERTYPES.get(cur, ()))
+        return False
+    # r_base 是已知外部基类（如 FileInputStream），但 a_base 未声明继承它
+    if a_base in _EXTERNAL_CLOSED_TYPES:
+        return False
+    return None
 _SCALAR_CHECKED_PARAM_TYPES = _NON_FUNCTION_BUILTIN_TYPES | frozenset({"Comparable", "CharSequence"})
 
 
-def _slot_accepts_lambda(param_type):
+def _slot_accepts_lambda(param_type, lambda_info=None, has_rec=False, compat_fn=None):
     if param_type is None:
         return True
     kind, val, _ = param_type
-    return not (kind == "ext" and val and val[0] in _NON_FUNCTION_BUILTIN_TYPES)
+    if kind == "ext" and val and val[0] in _NON_FUNCTION_BUILTIN_TYPES:
+        return False
+    if lambda_info is not None and kind in ("fn", "suspend_fn") and isinstance(val, tuple) and len(val) == 2 and isinstance(val[0], tuple):
+        p_keys = val[0]
+        if len(lambda_info) == 2:
+            arrow_arity, arrow_ptypes = lambda_info
+        else:
+            arrow_arity, arrow_ptypes = lambda_info[1], lambda_info[2]
+        eff_params = p_keys[1:] if (has_rec and len(p_keys) >= 1) else p_keys
+        if len(eff_params) != arrow_arity:
+            return False
+        for ap, ep in zip(arrow_ptypes, eff_params):
+            if ap is not None and ep is not None:
+                c_fn = compat_fn or _type_compatible
+                if not (c_fn(ap, ep) and c_fn(ep, ap)):
+                    return False
+    return True
 
 
 def _ext_split(val):
@@ -1992,11 +2298,15 @@ def _declared_split(val):
     return val, ()
 
 
-def _arg_shape_compatible(arg_shape, param_type, lit_kind=None):
+def _arg_shape_compatible(arg_shape, param_type, lit_kind=None, compat_fn=None, param_has_rec=False):
     if param_type is None:
         return True
     if arg_shape == "lambda":
-        return _slot_accepts_lambda(param_type)
+        return _slot_accepts_lambda(param_type, lambda_info=lit_kind, has_rec=param_has_rec, compat_fn=compat_fn)
+    if arg_shape == "type_key":
+        if lit_kind is None:
+            return True
+        return compat_fn(lit_kind, param_type) if compat_fn is not None else _type_compatible(lit_kind, param_type)
     if arg_shape == "scalar_literal":
         if param_type[0] in ("fn", "suspend_fn"):
             return False
@@ -2011,7 +2321,7 @@ def _arg_shape_compatible(arg_shape, param_type, lit_kind=None):
         if p_kind == "ext" and p_val:
             p_base, p_args = _ext_split(p_val)
             if p_base == "Comparable" and len(p_args) == 1 and p_args[0][0] != "*":
-                return _arg_shape_compatible("scalar_literal", p_args[0][1], lit_kind)
+                return _arg_shape_compatible("scalar_literal", p_args[0][1], lit_kind, compat_fn=compat_fn)
             if p_base in _SCALAR_CHECKED_PARAM_TYPES or p_base == "Any":
                 if p_base not in _SCALAR_TARGET_BY_LITERAL.get(lit_cat, ()):
                     return False
@@ -2023,7 +2333,31 @@ def _arg_shape_compatible(arg_shape, param_type, lit_kind=None):
     return True
 
 
-def _matches_sig(call_spec, sig):
+_PRIMITIVE_ARRAY_ELEM = {
+    "BooleanArray": "Boolean", "ByteArray": "Byte", "ShortArray": "Short", "IntArray": "Int",
+    "LongArray": "Long", "FloatArray": "Float", "DoubleArray": "Double", "CharArray": "Char",
+    "UByteArray": "UByte", "UShortArray": "UShort", "UIntArray": "UInt", "ULongArray": "ULong",
+}
+
+
+def _named_vararg_array_compatible(lit_kind, p_type, compat_fn=None):
+    if lit_kind is None:
+        return True
+    if lit_kind[2]:
+        return False
+    if lit_kind[0] == "ext" and lit_kind[1]:
+        ab, aa = _ext_split(lit_kind[1])
+        cfn = compat_fn if compat_fn is not None else _type_compatible
+        if ab in _PRIMITIVE_ARRAY_ELEM:
+            return p_type is None or cfn(("ext", (_PRIMITIVE_ARRAY_ELEM[ab],), False), p_type)
+        if ab == "Array" and len(aa) == 1:
+            if aa[0][0] == "*" or aa[0][1] is None:
+                return False
+            return p_type is None or cfn(aa[0][1], p_type)
+    return False
+
+
+def _matches_sig(call_spec, sig, compat_fn=None):
     """单个调用点特征是否满足单个可调用签名的有序实参、命名、展开符、已知实参兼容性、vararg、必填形参与显式泛型约束。"""
     paren_args, has_lambda, type_arg_count = call_spec
     total_args = len(paren_args) + (1 if has_lambda else 0)
@@ -2033,6 +2367,7 @@ def _matches_sig(call_spec, sig):
         return False
     params = sig["params"]
     param_types = sig.get("param_types", ())
+    param_has_rec = sig.get("param_fn_has_rec", ())
     name_to_idx = sig["name_to_idx"]
     filled = set()
     next_pos = 0
@@ -2045,10 +2380,14 @@ def _matches_sig(call_spec, sig):
             if slot is not None:
                 if is_spread and not params[slot][2]:
                     return False
-                if params[slot][2] and not is_spread and arg_shape in ("scalar_literal", "lambda", "callable_ref"):
-                    return False
                 p_type = param_types[slot] if slot < len(param_types) else None
-                if not params[slot][2] and not _arg_shape_compatible(arg_shape, p_type, lit_kind):
+                if params[slot][2] and not is_spread:
+                    if arg_shape in ("scalar_literal", "lambda", "callable_ref"):
+                        return False
+                    if arg_shape == "type_key" and not _named_vararg_array_compatible(lit_kind, p_type, compat_fn=compat_fn):
+                        return False
+                p_rec = param_has_rec[slot] if slot < len(param_has_rec) else False
+                if not params[slot][2] and not _arg_shape_compatible(arg_shape, p_type, lit_kind, compat_fn=compat_fn, param_has_rec=p_rec):
                     return False
             filled.add(slot)
             if allow_positional and slot == next_pos:
@@ -2061,7 +2400,8 @@ def _matches_sig(call_spec, sig):
             if is_spread and not params[next_pos][2]:
                 return False
             p_type = param_types[next_pos] if next_pos < len(param_types) else None
-            if not _arg_shape_compatible(arg_shape, p_type, lit_kind):
+            p_rec = param_has_rec[next_pos] if next_pos < len(param_has_rec) else False
+            if not _arg_shape_compatible(arg_shape, p_type, lit_kind, compat_fn=compat_fn, param_has_rec=p_rec):
                 return False
             filled.add(next_pos)
             if not params[next_pos][2]:
@@ -2073,7 +2413,9 @@ def _matches_sig(call_spec, sig):
         if last_slot in filled or params[last_slot][2]:
             return False
         last_type = param_types[last_slot] if last_slot < len(param_types) else None
-        if not _slot_accepts_lambda(last_type):
+        last_rec = param_has_rec[last_slot] if last_slot < len(param_has_rec) else False
+        lambda_info = has_lambda if isinstance(has_lambda, tuple) else None
+        if not _slot_accepts_lambda(last_type, lambda_info=lambda_info, has_rec=last_rec, compat_fn=compat_fn):
             return False
         filled.add(last_slot)
     for idx in range(len(params)):
@@ -2087,13 +2429,19 @@ def _matches_arity(call_spec, sigs, active_receivers=(), type_supers=None, type_
     """调用特征是否命中重载签名列表之一（含显式声明的隐式接收者满足函数值接收者参数）。"""
     if call_spec is None:
         return False
+    comp_kw = dict(
+        type_supers=type_supers, type_variances=type_variances,
+        type_param_names=type_param_names, type_param_bounds=type_param_bounds,
+        project_types=project_types,
+    )
+    c_fn = lambda a, r: _type_compatible(a, r, **comp_kw)
     for sig in sigs:
-        if _matches_sig(call_spec, sig):
+        if _matches_sig(call_spec, sig, compat_fn=c_fn):
             return True
         rec_type = sig.get("receiver_type")
         if rec_type is not None and sig.get("without_receiver_sig") is not None:
-            if any(_type_compatible(act_rec, rec_type, type_supers=type_supers, type_variances=type_variances, type_param_names=type_param_names, type_param_bounds=type_param_bounds, project_types=project_types) for act_rec in active_receivers):
-                if _matches_sig(call_spec, sig["without_receiver_sig"]):
+            if any(c_fn(act_rec, rec_type) for act_rec in active_receivers):
+                if _matches_sig(call_spec, sig["without_receiver_sig"], compat_fn=c_fn):
                     return True
     return False
 
@@ -2383,10 +2731,22 @@ def _resolve_parts_key(parts, container_names=(), all_types_set=(), package_part
         if len(dot_parts) > 1 or (project_types and package_parts):
             fqn = ".".join(dot_parts) if len(dot_parts) > 1 else f"{'.'.join(package_parts)}.{rel}"
             if project_types and fqn in project_types.get("all_declared", ()):
-                proj_aliases = project_types.get("resolved_aliases", {})
-                if not resolved_args and fqn in proj_aliases and proj_aliases[fqn] is not None:
-                    pa = proj_aliases[fqn]
-                    return (pa[0], pa[1], nullable or pa[2])
+                proj_alias_defs = project_types.get("alias_defs", {})
+                if (fqn in proj_alias_defs and fqn not in _visited_aliases):
+                    pa_tokens, ta_s, ta_e, ta_cnames, ta_params, ta_all_ts, ta_pkg_p, ta_imp_al, ta_res_al = proj_alias_defs[fqn]
+                    if len(resolved_args) == len(ta_params):
+                        new_env = {}
+                        for tp_name, (a_proj, a_key) in zip(ta_params, resolved_args):
+                            if tp_name and a_proj == "" and a_key is not None:
+                                new_env[tp_name] = a_key
+                        res = _resolve_type_key(
+                            pa_tokens, ta_s, ta_e, ta_cnames, ta_all_ts, ta_pkg_p, ta_res_al,
+                            imported_aliases=ta_imp_al, _type_env=new_env or None,
+                            alias_defs=None, _visited_aliases=(*_visited_aliases, fqn),
+                            project_types=project_types,
+                        )
+                        if res is not None:
+                            return (res[0], res[1], nullable or res[2])
                 if resolved_args:
                     return ("declared", (fqn, resolved_args), nullable)
                 return ("declared", fqn, nullable)
@@ -2540,6 +2900,8 @@ def _type_compatible(actual_key, required_key, type_supers=None, allow_unit=Fals
         return True
     if a_null and not r_null:
         return False
+    if a_kind == "ext" and a_val == ("Nothing",):
+        return True
     if r_kind == "ext" and r_val == ("Any",):
         return True
     if a_kind == r_kind and a_val == r_val:
@@ -2609,9 +2971,11 @@ def _type_compatible(actual_key, required_key, type_supers=None, allow_unit=Fals
             return False
         if a_base in _FINAL_BUILTIN_CLASS_TYPES and r_base in _BUILTIN_SUPERTYPES:
             return False
+        ext_sub = _external_is_subtype(a_base, r_base)
+        if ext_sub is not None:
+            return ext_sub
         if ("." in a_base or "." in r_base) and (
             a_base in _NON_FUNCTION_BUILTIN_TYPES or r_base in _NON_FUNCTION_BUILTIN_TYPES
-            or ("." in a_base and "." in r_base)
         ):
             return False
         return True
@@ -2680,8 +3044,8 @@ def _strip_fn_param_name(tokens, s, e):
     return s
 
 
-def _resolve_alias_target(tokens, cur, hi, container_names=(), all_types_set=(), package_parts=(), alias_defs=None, allow_nullable=True):
-    if not alias_defs or cur >= hi or not is_type_name(tokens[cur][0]):
+def _resolve_alias_target(tokens, cur, hi, container_names=(), all_types_set=(), package_parts=(), alias_defs=None, allow_nullable=True, imported_aliases=None, typealiases=None, project_types=None):
+    if cur >= hi or not is_type_name(tokens[cur][0]):
         return None
     pos = _skip_dotted_type_name(tokens, cur)
     end_probe = pos
@@ -2701,20 +3065,40 @@ def _resolve_alias_target(tokens, cur, hi, container_names=(), all_types_set=(),
     else:
         arg_slices = ()
     dot_parts = tuple(name(tokens[k][0]) for k in range(cur, head_end, 2))
+    raw_dot_parts = dot_parts
     if package_parts and len(dot_parts) > len(package_parts) and dot_parts[:len(package_parts)] == package_parts:
         dot_parts = dot_parts[len(package_parts):]
     rel = ".".join(dot_parts)
-    for k in range(len(container_names), -1, -1):
-        cand = ".".join((*container_names[:k], rel)) if k > 0 else rel
-        if cand in alias_defs:
-            ta_s, ta_e, ta_cnames, ta_params = alias_defs[cand]
+    if alias_defs:
+        for k in range(len(container_names), -1, -1):
+            cand = ".".join((*container_names[:k], rel)) if k > 0 else rel
+            if cand in alias_defs:
+                ta_s, ta_e, ta_cnames, ta_params = alias_defs[cand]
+                if len(arg_slices) == len(ta_params):
+                    return cand, tokens, ta_s, ta_e, ta_cnames, ta_params, arg_slices, all_types_set, package_parts, imported_aliases, typealiases
+    if project_types and project_types.get("alias_defs"):
+        p_defs = project_types["alias_defs"]
+        fqn = None
+        if imported_aliases and raw_dot_parts[0] in imported_aliases:
+            fqn = ".".join((*imported_aliases[raw_dot_parts[0]], *raw_dot_parts[1:]))
+        elif len(raw_dot_parts) > 1:
+            fqn = ".".join(raw_dot_parts)
+        elif package_parts:
+            fqn = f"{'.'.join(package_parts)}.{rel}"
+        if fqn and fqn in p_defs and rel not in all_types_set:
+            pa_toks, ta_s, ta_e, ta_cnames, ta_params, ta_all_ts, ta_pkg_p, ta_imp_al, ta_res_al = p_defs[fqn]
             if len(arg_slices) == len(ta_params):
-                return cand, (ta_s, ta_e, ta_cnames, ta_params, arg_slices)
+                return fqn, pa_toks, ta_s, ta_e, ta_cnames, ta_params, arg_slices, ta_all_ts, ta_pkg_p, ta_imp_al, ta_res_al
     return None
 
 
-def _function_type_expectation(tokens, type_start, end_pos, container_names=(), all_types_set=(), package_parts=(), typealiases=None, alias_defs=None, _visited_aliases=(), _type_env=None, imported_aliases=None, project_types=None):
-    """提取期望函数/KFunctionN 类型的 (形参类型键元组, 返回类型键)；支持命名参数与泛型 typealias 展开。"""
+def _function_type_expectation(tokens, type_start, end_pos, container_names=(), all_types_set=(), package_parts=(), typealiases=None, alias_defs=None, _visited_aliases=(), _type_env=None, imported_aliases=None, project_types=None, with_rec_flag=False):
+    """提取期望函数/KFunctionN 类型的 (形参类型键元组, 返回类型键)；支持命名参数与同文件/跨文件泛型 typealias 展开。"""
+    def _ret(res, has_rec=False):
+        if with_rec_flag:
+            return (res, has_rec) if res is not None else (None, False)
+        return res
+
     cur, hi = type_start, end_pos
     while cur < hi:
         while cur < hi and (tokens[cur][0] == "@" or (tokens[cur][0] == "suspend" and _is_suspend_type_prefix(tokens, cur))):
@@ -2731,7 +3115,7 @@ def _function_type_expectation(tokens, type_start, end_pos, container_names=(), 
                 continue
         break
     if cur >= hi:
-        return None
+        return _ret(None)
     res_p = lambda s, e: _resolve_type_key(
         tokens, s, e, container_names, all_types_set, package_parts, typealiases,
         imported_aliases=imported_aliases, _type_env=_type_env, alias_defs=alias_defs, project_types=project_types,
@@ -2740,7 +3124,7 @@ def _function_type_expectation(tokens, type_start, end_pos, container_names=(), 
         close_p = skip_balanced(tokens, cur, "(", ")")
         if close_p < hi and tokens[close_p][0] == "->":
             param_slices = _split_comma_slices(tokens, cur + 1, close_p - 1, in_type=True)
-            return tuple(res_p(_strip_fn_param_name(tokens, s, e), e) for s, e in param_slices), res_p(close_p + 1, hi)
+            return _ret((tuple(res_p(_strip_fn_param_name(tokens, s, e), e) for s, e in param_slices), res_p(close_p + 1, hi)), False)
         rec_dot = close_p
         while rec_dot < hi and tokens[rec_dot][0] == "?":
             rec_dot += 1
@@ -2749,7 +3133,7 @@ def _function_type_expectation(tokens, type_start, end_pos, container_names=(), 
             close_p2 = skip_balanced(tokens, rec_p, "(", ")")
             if close_p2 < hi and tokens[close_p2][0] == "->":
                 param_slices = _split_comma_slices(tokens, rec_p + 1, close_p2 - 1, in_type=True)
-                return (res_p(cur, rec_dot), *(res_p(_strip_fn_param_name(tokens, s, e), e) for s, e in param_slices)), res_p(close_p2 + 1, hi)
+                return _ret(((res_p(cur, rec_dot), *(res_p(_strip_fn_param_name(tokens, s, e), e) for s, e in param_slices)), res_p(close_p2 + 1, hi)), True)
     elif is_type_name(tokens[cur][0]):
         pos = _skip_dotted_type_name(tokens, cur)
         while pos < hi and tokens[pos][0] == "?":
@@ -2759,7 +3143,7 @@ def _function_type_expectation(tokens, type_start, end_pos, container_names=(), 
             close_p2 = skip_balanced(tokens, rec_p, "(", ")")
             if close_p2 < hi and tokens[close_p2][0] == "->":
                 param_slices = _split_comma_slices(tokens, rec_p + 1, close_p2 - 1, in_type=True)
-                return (res_p(cur, pos), *(res_p(_strip_fn_param_name(tokens, s, e), e) for s, e in param_slices)), res_p(close_p2 + 1, hi)
+                return _ret(((res_p(cur, pos), *(res_p(_strip_fn_param_name(tokens, s, e), e) for s, e in param_slices)), res_p(close_p2 + 1, hi)), True)
         base_end = cur
         while base_end + 1 < pos and tokens[base_end][0] != "<":
             base_end += 1
@@ -2770,20 +3154,25 @@ def _function_type_expectation(tokens, type_start, end_pos, container_names=(), 
                 gt_end = skip_balanced(tokens, lt_pos, "<", ">")
                 targs = _split_comma_slices(tokens, lt_pos + 1, gt_end - 1, in_type=True)
                 if targs:
-                    return tuple(res_p(s, e) for s, e in targs[:-1]), res_p(targs[-1][0], targs[-1][1])
-        alias_hit = _resolve_alias_target(tokens, cur, hi, container_names, all_types_set, package_parts, alias_defs, allow_nullable=True)
+                    return _ret((tuple(res_p(s, e) for s, e in targs[:-1]), res_p(targs[-1][0], targs[-1][1])), False)
+        alias_hit = _resolve_alias_target(
+            tokens, cur, hi, container_names, all_types_set, package_parts, alias_defs,
+            allow_nullable=True, imported_aliases=imported_aliases, typealiases=typealiases, project_types=project_types,
+        )
         if alias_hit is not None and alias_hit[0] not in _visited_aliases:
-            cand, (ta_s, ta_e, ta_cnames, ta_params, arg_slices) = alias_hit
+            cand, ta_toks, ta_s, ta_e, ta_cnames, ta_params, arg_slices, ta_all_ts, ta_pkg_p, ta_imp_al, ta_res_al = alias_hit
             new_env = dict(_type_env) if _type_env else {}
             for tp_name, (a_s, a_e) in zip(ta_params, arg_slices):
                 if tp_name:
                     new_env[tp_name] = res_p(a_s, a_e)
             return _function_type_expectation(
-                tokens, ta_s, ta_e, ta_cnames, all_types_set, package_parts,
-                typealiases, alias_defs=alias_defs, _visited_aliases=(*_visited_aliases, cand),
-                _type_env=new_env or None, imported_aliases=imported_aliases, project_types=project_types,
+                ta_toks, ta_s, ta_e, ta_cnames, ta_all_ts, ta_pkg_p,
+                ta_res_al, alias_defs=alias_defs if ta_toks is tokens else None,
+                _visited_aliases=(*_visited_aliases, cand),
+                _type_env=new_env or None, imported_aliases=ta_imp_al, project_types=project_types,
+                with_rec_flag=with_rec_flag,
             )
-    return None
+    return _ret(None)
 
 
 def _key_to_fn_expectation(key):
@@ -2792,49 +3181,62 @@ def _key_to_fn_expectation(key):
     return None
 
 
-def _attach_sig_expectations(sig, exp_fn):
+def _attach_sig_expectations(sig, exp_fn, has_rec_list=None):
     if sig is None or exp_fn is None:
         return sig
     exp_params = exp_fn[0]
     sig["param_fn_expectations"] = tuple(_key_to_fn_expectation(k) for k in exp_params)
+    if has_rec_list is not None:
+        sig["param_fn_has_rec"] = tuple(has_rec_list)
     if not sig.get("param_types") and len(exp_params) == len(sig["params"]):
         sig["param_types"] = tuple(exp_params)
     without_sig = sig.get("without_receiver_sig")
     if without_sig is not None and len(exp_params) >= 1:
         without_sig["param_fn_expectations"] = tuple(_key_to_fn_expectation(k) for k in exp_params[1:])
+        if has_rec_list is not None and len(has_rec_list) >= 1:
+            without_sig["param_fn_has_rec"] = tuple(has_rec_list[1:])
         if not without_sig.get("param_types") and len(exp_params) - 1 == len(without_sig["params"]):
             without_sig["param_types"] = tuple(exp_params[1:])
     return sig
 
 
-def _sig_from_fn_key(type_key, exp_fn=None):
+def _sig_from_fn_key(type_key, has_receiver=False):
     if type_key is None or type_key[2] or type_key[0] not in ("fn", "suspend_fn"):
         return None
     if not (isinstance(type_key[1], tuple) and len(type_key[1]) == 2 and isinstance(type_key[1][0], tuple)):
         return None
     p_keys = type_key[1][0]
     argc = len(p_keys)
-    sig = _make_fixed_sig(argc, argc)
+    rec_key = p_keys[0] if (has_receiver and argc >= 1) else None
+    sig = _make_fixed_sig(argc, argc, receiver_type=rec_key)
     sig["param_types"] = p_keys
     sig["param_fn_expectations"] = tuple(_key_to_fn_expectation(k) for k in p_keys)
+    ws = sig.get("without_receiver_sig")
+    if ws is not None and argc >= 1:
+        ws["param_types"] = p_keys[1:]
+        ws["param_fn_expectations"] = tuple(_key_to_fn_expectation(k) for k in p_keys[1:])
     return sig
 
 
-def _inferred_callable_fn_key(tokens, rhs_start, rhs_end, container_names=(), all_types_set=(), package_parts=(), typealiases=None, alias_defs=None, imported_aliases=None, project_types=None):
+def _inferred_callable_fn_key(tokens, rhs_start, rhs_end, container_names=(), all_types_set=(), package_parts=(), typealiases=None, alias_defs=None, imported_aliases=None, project_types=None, with_rec_flag=False):
     """从无显式类型标注的 lambda / 匿名函数初始化式推导函数类型键 ('fn', (param_keys, ret_key), False)。"""
+    def _ret(res, has_rec=False):
+        return (res, has_rec) if with_rec_flag else res
+
     lo = _skip_trailing_lambda_prefix(tokens, rhs_start)
     hi = rhs_end
     while lo < hi and tokens[lo][0] == "(" and skip_balanced(tokens, lo, "(", ")") == hi:
         lo = _skip_trailing_lambda_prefix(tokens, lo + 1)
         hi -= 1
     if lo >= hi:
-        return None
+        return _ret(None)
     spans = None
     has_untyped_param = False
+    rec_sp = None
     if tokens[lo][0] == "{" and skip_balanced(tokens, lo, "{", "}") == hi:
         arrow = lambda_arrow_index(tokens, lo)
         if arrow is None:
-            return ("fn", ((), None), False)
+            return _ret(("fn", ((), None), False), False)
         p_s, p_e = lo + 1, arrow
         if p_s < p_e and tokens[p_s][0] == "(" and skip_balanced(tokens, p_s, "(", ")") == p_e:
             p_s += 1
@@ -2847,7 +3249,6 @@ def _inferred_callable_fn_key(tokens, rhs_start, rhs_end, container_names=(), al
         fp = lo + 1
         while fp < hi and tokens[fp][0] == "@":
             fp = skip_annotation(tokens, fp)
-        rec_sp = None
         if fp < hi and tokens[fp][0] == "(":
             c_fp = skip_balanced(tokens, fp, "(", ")")
             probe = c_fp
@@ -2871,7 +3272,7 @@ def _inferred_callable_fn_key(tokens, rhs_start, rhs_end, container_names=(), al
                 spans.append(rec_sp)
             _extract_param_specs(tokens, fp + 1, fp_end - 1, out_type_spans=spans)
     if spans is None or has_untyped_param:
-        return None
+        return _ret(None)
     p_keys = tuple(
         _resolve_type_key(
             tokens, sp[0], sp[1], container_names, all_types_set, package_parts,
@@ -2879,7 +3280,7 @@ def _inferred_callable_fn_key(tokens, rhs_start, rhs_end, container_names=(), al
         ) if sp is not None else None
         for sp in spans
     )
-    return ("fn", (p_keys, None), False)
+    return _ret(("fn", (p_keys, None), False), rec_sp is not None)
 
 
 def _callable_matches_expected(sig, ret_key, strict_builtin_ret, expected_fn, type_supers=None, type_variances=None, type_param_names=None, type_param_bounds=None, project_types=None):
@@ -2892,7 +3293,7 @@ def _callable_matches_expected(sig, ret_key, strict_builtin_ret, expected_fn, ty
     )
     for exp_params, exp_ret in cands:
         if ret_key is not None and exp_ret is not None:
-            if not _type_compatible(ret_key, exp_ret, allow_unit=True, **comp_kw):
+            if not _type_compatible(ret_key, exp_ret, allow_unit=not sig.get("property_reference"), **comp_kw):
                 continue
             if strict_builtin_ret and exp_ret[0] == "ext" and exp_ret[1] not in (("Any",), ("Unit",)):
                 r_base = exp_ret[1][0]
@@ -3042,7 +3443,8 @@ def _function_type_sig(tokens, type_start, end_pos, container_names=(), pending_
             rec_key = (
                 _resolve_type_key(
                     tokens, cur, rec_dot, container_names, all_types_set, package_parts,
-                    typealiases, imported_aliases=imported_aliases, _type_env=_type_env, project_types=project_types,
+                    typealiases, imported_aliases=imported_aliases, _type_env=_type_env,
+                    alias_defs=alias_defs, project_types=project_types,
                 )
                 if (_type_env or pending_sigs is None)
                 else (cur, rec_dot, container_names)
@@ -3060,7 +3462,8 @@ def _function_type_sig(tokens, type_start, end_pos, container_names=(), pending_
             rec_key = (
                 _resolve_type_key(
                     tokens, cur, pos, container_names, all_types_set, package_parts,
-                    typealiases, imported_aliases=imported_aliases, _type_env=_type_env, project_types=project_types,
+                    typealiases, imported_aliases=imported_aliases, _type_env=_type_env,
+                    alias_defs=alias_defs, project_types=project_types,
                 )
                 if (_type_env or pending_sigs is None)
                 else (cur, pos, container_names)
@@ -3070,9 +3473,12 @@ def _function_type_sig(tokens, type_start, end_pos, container_names=(), pending_
             if close_p2 < hi and tokens[close_p2][0] == "->":
                 argc = 1 + _count_comma_items(tokens, rec_p + 1, close_p2 - 1)
                 return _make_fixed_sig(argc, argc, receiver_type=rec_key, pending_sigs=pending_sigs)
-        alias_hit = _resolve_alias_target(tokens, cur, hi, container_names, all_types_set, package_parts, alias_defs, allow_nullable=False)
+        alias_hit = _resolve_alias_target(
+            tokens, cur, hi, container_names, all_types_set, package_parts, alias_defs,
+            allow_nullable=False, imported_aliases=imported_aliases, typealiases=typealiases, project_types=project_types,
+        )
         if alias_hit is not None and alias_hit[0] not in _visited_aliases:
-            cand, (ta_s, ta_e, ta_cnames, ta_params, arg_slices) = alias_hit
+            cand, ta_toks, ta_s, ta_e, ta_cnames, ta_params, arg_slices, ta_all_ts, ta_pkg_p, ta_imp_al, ta_res_al = alias_hit
             new_env = dict(_type_env) if _type_env else {}
             for tp_name, (a_s, a_e) in zip(ta_params, arg_slices):
                 if tp_name:
@@ -3081,10 +3487,11 @@ def _function_type_sig(tokens, type_start, end_pos, container_names=(), pending_
                         typealiases, imported_aliases=imported_aliases, _type_env=_type_env, project_types=project_types,
                     )
             return _function_type_sig(
-                tokens, ta_s, ta_e, container_names=ta_cnames, pending_sigs=pending_sigs,
-                all_types_set=all_types_set, package_parts=package_parts, typealiases=typealiases,
-                alias_defs=alias_defs, _visited_aliases=(*_visited_aliases, cand),
-                _type_env=new_env or None, imported_aliases=imported_aliases, project_types=project_types,
+                ta_toks, ta_s, ta_e, container_names=ta_cnames, pending_sigs=pending_sigs,
+                all_types_set=ta_all_ts, package_parts=ta_pkg_p, typealiases=ta_res_al,
+                alias_defs=alias_defs if ta_toks is tokens else None,
+                _visited_aliases=(*_visited_aliases, cand),
+                _type_env=new_env or None, imported_aliases=ta_imp_al, project_types=project_types,
             )
     return None
 
@@ -3431,6 +3838,10 @@ def parse_declarations(tokens, package="", imported_aliases=None):
     pending_companion_val_types = []  # [(host_b, declared, type_start, type_end, container_names), ...]
     pending_value_member_types = []  # [(owner_b, declared, type_start, type_end, container_names), ...]
     pending_inferred_callable_vals = []  # [(is_companion, owner_b, declared, rhs_s, rhs_e, c_names), ...]
+    sam_brace_to_sig = {}  # fun interface { 下标 -> SAM constructor sig
+    sam_abstract_method = {}  # fun interface { 下标 -> abstract method sig
+    companion_fn_prop_sigs = {}  # (host_b, declared) -> static_fun_specs 里占位 sig
+    inferred_fn_prop_sigs = {}  # (host_b, declared) -> static_fun_specs 里已创建占位 sig
     index, total = 0, len(tokens)
 
     def _extract_type_param_decls(lt_pos):
@@ -3733,9 +4144,11 @@ def parse_declarations(tokens, package="", imported_aliases=None):
                 found.static_header_cuts.append((mod_start, header_end))
             if parent_brace is not None and is_fun_interface:
                 if cls_canon is not None:
-                    found.invokable_types.add(cls_canon)
                     found.functional_interfaces.add(cls_canon)
-                _record_nested_ctor(parent_brace, declared, _make_fixed_sig(1, 1, type_param_count=cls_tp_count, named_single="function"), cls_canon=cls_canon, has_sup=has_supers)
+                sam_sig = _make_fixed_sig(1, 1, type_param_count=cls_tp_count, named_single="function")
+                _record_nested_ctor(parent_brace, declared, sam_sig, cls_canon=cls_canon, has_sup=has_supers)
+                if header_end < total and tokens[header_end][0] == "{":
+                    sam_brace_to_sig[header_end] = sam_sig
             if parent_brace is not None:
                 found.nested_classifiers.setdefault(parent_brace, set()).add(declared)
             if header_end < total and tokens[header_end][0] == "{":  # 只有紧跟类头的 { 才是类体
@@ -3797,6 +4210,8 @@ def parse_declarations(tokens, package="", imported_aliases=None):
                     if parent_brace in companion_owner:
                         found.static_value_names.setdefault(companion_owner[parent_brace], set()).add(declared)
             obj_canon = nested(declared) if all(o is not None and o[0] is not None for o in stack) else None
+            if not companion and obj_canon is not None:
+                found.object_names.add(obj_canon)
             c_names = current_container_names()
             header_end = skip_class_header(tokens, cursor)
             has_supers = cursor < header_end and tokens[cursor][0] == ":"
@@ -3851,6 +4266,7 @@ def parse_declarations(tokens, package="", imported_aliases=None):
                 end_tp = skip_balanced(tokens, cursor, "<", ">")
                 fn_tp_count = _count_comma_items(tokens, cursor + 1, end_tp - 1)
                 cursor = end_tp
+            fn_rec_start = cursor
             declared, extension, cursor = declared_member(tokens, cursor)
             if declared is not None:
                 record(declared, extension, private_declaration)
@@ -3860,8 +4276,21 @@ def parse_declarations(tokens, package="", imported_aliases=None):
             if param_pos < total and tokens[param_pos][0] == "(":
                 end = skip_balanced(tokens, param_pos, "(", ")")
                 declare_parameters(found, tokens, param_pos + 1, end - 1)
+                c_names = current_container_names()
+                if extension and declared == "invoke" and "operator" in mod_set:
+                    rec_end = (cursor - 2) if (cursor >= fn_rec_start + 2 and tokens[cursor - 2][0] == ".") else (cursor if cursor < total and tokens[cursor][0] == "." else None)
+                    if rec_end is not None and fn_rec_start < rec_end:
+                        ext_sig = _make_callable_sig(tokens, param_pos, end, type_param_count=fn_tp_count, container_names=c_names, pending_sigs=pending_sigs)
+                        ext_sig["_raw_receiver_type"] = (fn_rec_start, rec_end, c_names)
+                        if end < total and tokens[end][0] == ":":
+                            ret_end = skip_type(tokens, end + 1)
+                            if end + 1 < ret_end:
+                                ext_sig["_raw_return_type"] = (end + 1, ret_end, c_names)
+                        if ext_sig not in pending_sigs:
+                            pending_sigs.append(ext_sig)
+                        ext_owner = stack[-1][1] if (stack and stack[-1] is not None and stack[-1][0] is not None) else -1
+                        found.ext_invoke_sigs.append((ext_owner, "private" in mod_set or "protected" in mod_set, ext_sig))
                 if not extension and declared is not None:
-                    c_names = current_container_names()
                     sig = _make_callable_sig(tokens, param_pos, end, type_param_count=fn_tp_count, container_names=c_names, pending_sigs=pending_sigs)
                     if end < total and tokens[end][0] == ":":
                         ret_end = skip_type(tokens, end + 1)
@@ -3874,16 +4303,24 @@ def parse_declarations(tokens, package="", imported_aliases=None):
                         found.member_fun_specs.setdefault(owner_b, {}).setdefault(declared, []).append(sig)
                         if owner_b in companion_owner:
                             found.static_fun_specs.setdefault(companion_owner[owner_b], {}).setdefault(declared, []).append(sig)
+                        sig_tail_probe = _member_sig_tail(tokens, end)
+                        if (owner_b in sam_brace_to_sig and "private" not in mod_set
+                                and owner_b not in sam_abstract_method
+                                and (sig_tail_probe >= total or tokens[sig_tail_probe][0] not in ("{", "="))):
+                            sam_abstract_method[owner_b] = sig
                         if "operator" in mod_set and declared == "invoke":
-                            found.invoke_arities.setdefault(owner_b, []).append(sig)
-                            owner_canon = found.class_canonical_names.get(owner_b)
-                            if owner_canon:
-                                found.invokable_types.add(owner_canon)
+                            is_inv_nonpublic = "private" in mod_set or "protected" in mod_set
                             if owner_b in companion_owner:
                                 found.self_call_sigs.setdefault(companion_owner[owner_b], []).append(sig)
                             elif owner_b in named_object_braces:
                                 found.self_call_sigs.setdefault(owner_b, []).append(sig)
-                            if "private" not in mod_set and "protected" not in mod_set:
+                            if is_inv_nonpublic:
+                                found.private_invoke_arities.setdefault(owner_b, []).append(sig)
+                            else:
+                                found.invoke_arities.setdefault(owner_b, []).append(sig)
+                                owner_canon = found.class_canonical_names.get(owner_b)
+                                if owner_canon:
+                                    found.invokable_types.add(owner_canon)
                                 if owner_b in object_parent:
                                     p_b, o_name = object_parent[owner_b]
                                     _record_nested_value_invoke(p_b, o_name, sig)
@@ -3981,7 +4418,9 @@ def parse_declarations(tokens, package="", imported_aliases=None):
                     if rhs < rhs_end and tokens[rhs][0] == "{":
                         arrow = lambda_arrow_index(tokens, rhs)
                         argc = _count_comma_items(tokens, rhs + 1, arrow) if arrow is not None else 0
-                        found.static_fun_specs.setdefault(host_b, {}).setdefault(declared, []).append(_make_fixed_sig(argc, argc))
+                        s_val = dict(_make_fixed_sig(argc, argc), _from_val_prop=True)
+                        found.static_fun_specs.setdefault(host_b, {}).setdefault(declared, []).append(s_val)
+                        inferred_fn_prop_sigs.setdefault((host_b, declared), []).append(s_val)
                     elif rhs < rhs_end and tokens[rhs][0] == "fun":
                         fp = rhs + 1
                         while fp < rhs_end and tokens[fp][0] == "@":
@@ -4011,7 +4450,9 @@ def parse_declarations(tokens, package="", imported_aliases=None):
                             fn_sig = _make_callable_sig(tokens, fp, fp_end)
                             min_a = fn_sig["min_args"] + (1 if has_rec else 0)
                             max_a = (fn_sig["max_args"] + 1) if (fn_sig["max_args"] is not None and has_rec) else fn_sig["max_args"]
-                            found.static_fun_specs.setdefault(host_b, {}).setdefault(declared, []).append(_make_fixed_sig(min_a, max_a, receiver_type=rec_key, pending_sigs=pending_sigs))
+                            s_val = dict(_make_fixed_sig(min_a, max_a, receiver_type=rec_key, pending_sigs=pending_sigs), _from_val_prop=True)
+                            found.static_fun_specs.setdefault(host_b, {}).setdefault(declared, []).append(s_val)
+                            inferred_fn_prop_sigs.setdefault((host_b, declared), []).append(s_val)
             mark_decl_stmt_end(prop_end)
             if (not stack) or (stack[-1] is not None):
                 accessors, _ = _scan_property_accessors(tokens, prop_end)
@@ -4022,103 +4463,164 @@ def parse_declarations(tokens, package="", imported_aliases=None):
     found.all_types_set = set(found.all_types)
     pkg_parts = tuple(package.split(".")) if package else ()
     imp_aliases = found.imported_aliases
-    resolved_aliases = {}
-    for _ in range(min(4, max(1, len(raw_typealiases)))):
-        for ta_name, (ta_s, ta_e, ta_cnames, ta_params) in raw_typealiases.items():
-            if not ta_params:
-                resolved_aliases[ta_name] = _resolve_type_key(
-                    tokens, ta_s, ta_e, ta_cnames, found.all_types_set, pkg_parts, resolved_aliases,
-                    imported_aliases=imp_aliases, alias_defs=raw_typealiases,
-                )
-    found.resolved_aliases = resolved_aliases
     found.alias_defs = dict(raw_typealiases)
-    for host_b, declared, t_s, t_e, t_cn in pending_companion_fn_props:
-        fn_prop_sig = _function_type_sig(
-            tokens, t_s, t_e, container_names=t_cn, pending_sigs=pending_sigs,
-            all_types_set=found.all_types_set, package_parts=pkg_parts,
-            typealiases=resolved_aliases, alias_defs=raw_typealiases, imported_aliases=imp_aliases,
-        )
-        if fn_prop_sig is not None:
-            fn_prop_exp = _function_type_expectation(
-                tokens, t_s, t_e, t_cn, found.all_types_set, pkg_parts,
-                resolved_aliases, alias_defs=raw_typealiases, imported_aliases=imp_aliases,
+
+    def _resolve_decl_types(project_types=None):
+        resolved_aliases = {}
+        for _ in range(min(4, max(1, len(raw_typealiases)))):
+            for ta_name, (ta_s, ta_e, ta_cnames, ta_params) in raw_typealiases.items():
+                if not ta_params:
+                    resolved_aliases[ta_name] = _resolve_type_key(
+                        tokens, ta_s, ta_e, ta_cnames, found.all_types_set, pkg_parts, resolved_aliases,
+                        imported_aliases=imp_aliases, alias_defs=raw_typealiases, project_types=project_types,
+                    )
+        found.resolved_aliases = resolved_aliases
+        for host_b, declared, t_s, t_e, t_cn in pending_companion_fn_props:
+            fn_prop_sig = _function_type_sig(
+                tokens, t_s, t_e, container_names=t_cn, pending_sigs=None,
+                all_types_set=found.all_types_set, package_parts=pkg_parts,
+                typealiases=resolved_aliases, alias_defs=raw_typealiases, imported_aliases=imp_aliases,
+                project_types=project_types,
             )
-            _attach_sig_expectations(fn_prop_sig, fn_prop_exp)
-            found.static_fun_specs.setdefault(host_b, {}).setdefault(declared, []).append(fn_prop_sig)
-    for host_b, declared, t_s, t_e, t_cn in pending_companion_val_types:
-        found.static_value_types_map.setdefault(host_b, {})[declared] = _resolve_type_key(
-            tokens, t_s, t_e, t_cn, found.all_types_set, pkg_parts, resolved_aliases,
-            imported_aliases=imp_aliases, alias_defs=raw_typealiases,
-        )
-    for owner_b, v_name, t_s, t_e, v_cn in pending_value_member_types:
-        found.value_member_types.setdefault(owner_b, {})[v_name] = _resolve_type_key(
-            tokens, t_s, t_e, v_cn, found.all_types_set, pkg_parts, resolved_aliases,
-            imported_aliases=imp_aliases, alias_defs=raw_typealiases,
-        )
-    for is_comp, o_b, v_name, r_s, r_e, v_cn in pending_inferred_callable_vals:
-        inf_k = _inferred_callable_fn_key(
-            tokens, r_s, r_e, v_cn, found.all_types_set, pkg_parts,
-            resolved_aliases, alias_defs=raw_typealiases, imported_aliases=imp_aliases,
-        )
-        if inf_k is not None:
-            if is_comp:
-                found.static_value_types_map.setdefault(o_b, {})[v_name] = inf_k
-                inf_sig = _sig_from_fn_key(inf_k)
-                existing = found.static_fun_specs.get(o_b, {}).get(v_name)
-                if inf_sig is not None and existing:
-                    for ex_sig in existing:
-                        if not ex_sig.get("param_types") and len(inf_sig["params"]) == len(ex_sig["params"]):
-                            ex_sig["param_types"] = inf_sig["param_types"]
-                            ex_sig["param_fn_expectations"] = inf_sig["param_fn_expectations"]
-            else:
-                found.value_member_types.setdefault(o_b, {})[v_name] = inf_k
-    for cls_canon, (b_slices, b_cn) in raw_type_bounds.items():
-        found.type_param_bounds[cls_canon] = tuple(
-            _resolve_type_key(
-                tokens, bs[0], bs[1], b_cn, found.all_types_set, pkg_parts, resolved_aliases,
-                imported_aliases=imp_aliases, alias_defs=raw_typealiases,
-            ) if bs is not None else ("ext", ("Any",), True)
-            for bs in b_slices
-        )
-    for cls_canon, s_list in raw_supers.items():
-        found.type_supers[cls_canon] = [
-            _resolve_type_key(
-                tokens, s_i, e_i, c_n, found.all_types_set, pkg_parts, resolved_aliases,
-                imported_aliases=imp_aliases, alias_defs=raw_typealiases,
-            )
-            for s_i, e_i, c_n in s_list
-        ]
-    for sig in pending_sigs:
-        raw_rec = sig.pop("_raw_receiver_type", None)
-        if raw_rec is not None:
-            r_s, r_e, r_cn = raw_rec
-            sig["receiver_type"] = _resolve_type_key(
-                tokens, r_s, r_e, r_cn, found.all_types_set, pkg_parts, resolved_aliases,
-                imported_aliases=imp_aliases, alias_defs=raw_typealiases,
-            )
-        raw_ret = sig.pop("_raw_return_type", None)
-        if raw_ret is not None:
-            rt_s, rt_e, rt_cn = raw_ret
-            sig["return_type"] = _resolve_type_key(
-                tokens, rt_s, rt_e, rt_cn, found.all_types_set, pkg_parts, resolved_aliases,
-                imported_aliases=imp_aliases, alias_defs=raw_typealiases,
-            )
-        raw_pts = sig.pop("_raw_param_types", None)
-        if raw_pts is not None:
-            sig["param_types"] = tuple(
-                _resolve_type_key(
-                    tokens, item[0][0], item[0][1], item[1], found.all_types_set, pkg_parts, resolved_aliases,
-                    imported_aliases=imp_aliases, alias_defs=raw_typealiases,
-                ) if item is not None else None
-                for item in raw_pts
-            )
-            sig["param_fn_expectations"] = tuple(
-                _function_type_expectation(
-                    tokens, item[0][0], item[0][1], item[1], found.all_types_set, pkg_parts,
+            if fn_prop_sig is not None:
+                fn_prop_exp = _function_type_expectation(
+                    tokens, t_s, t_e, t_cn, found.all_types_set, pkg_parts,
                     resolved_aliases, alias_defs=raw_typealiases, imported_aliases=imp_aliases,
-                ) if item is not None else None
-                for item in raw_pts
+                    project_types=project_types,
+                )
+                _attach_sig_expectations(fn_prop_sig, fn_prop_exp)
+                fn_prop_sig["_from_val_prop"] = True
+                if (host_b, declared) in companion_fn_prop_sigs:
+                    companion_fn_prop_sigs[(host_b, declared)].update(fn_prop_sig)
+                else:
+                    companion_fn_prop_sigs[(host_b, declared)] = fn_prop_sig
+                    found.static_fun_specs.setdefault(host_b, {}).setdefault(declared, []).append(fn_prop_sig)
+        for host_b, declared, t_s, t_e, t_cn in pending_companion_val_types:
+            found.static_value_types_map.setdefault(host_b, {})[declared] = _resolve_type_key(
+                tokens, t_s, t_e, t_cn, found.all_types_set, pkg_parts, resolved_aliases,
+                imported_aliases=imp_aliases, alias_defs=raw_typealiases, project_types=project_types,
             )
+        for owner_b, v_name, t_s, t_e, v_cn in pending_value_member_types:
+            found.value_member_types.setdefault(owner_b, {})[v_name] = _resolve_type_key(
+                tokens, t_s, t_e, v_cn, found.all_types_set, pkg_parts, resolved_aliases,
+                imported_aliases=imp_aliases, alias_defs=raw_typealiases, project_types=project_types,
+            )
+            _, v_has_rec = _function_type_expectation(
+                tokens, t_s, t_e, v_cn, found.all_types_set, pkg_parts,
+                resolved_aliases, alias_defs=raw_typealiases, imported_aliases=imp_aliases,
+                project_types=project_types, with_rec_flag=True,
+            )
+            if v_has_rec:
+                found.value_member_has_rec.setdefault(owner_b, set()).add(v_name)
+        for is_comp, o_b, v_name, r_s, r_e, v_cn in pending_inferred_callable_vals:
+            inf_k, inf_has_rec = _inferred_callable_fn_key(
+                tokens, r_s, r_e, v_cn, found.all_types_set, pkg_parts,
+                resolved_aliases, alias_defs=raw_typealiases, imported_aliases=imp_aliases,
+                project_types=project_types, with_rec_flag=True,
+            )
+            if inf_k is None:
+                # 若无函数值初始化式，再检查是否为已知单例 object（如 val c = Impl）
+                rl, rh = r_s, r_e
+                while rl < rh and tokens[rl][0] == "(" and skip_balanced(tokens, rl, "(", ")") == rh:
+                    rl += 1
+                    rh -= 1
+                if rl < rh and is_type_name(tokens[rl][0]) and _skip_dotted_type_name(tokens, rl) == rh:
+                    cand_k = _resolve_type_key(
+                        tokens, rl, rh, v_cn, found.all_types_set, pkg_parts, resolved_aliases,
+                        imported_aliases=imp_aliases, alias_defs=raw_typealiases, project_types=project_types,
+                    )
+                    if cand_k is not None and cand_k[0] == "declared":
+                        cb, _ = _declared_split(cand_k[1])
+                        fqn_cb = f"{package}.{cb}" if package and cb in found.object_names else cb
+                        if cb in found.object_names or (project_types and fqn_cb in project_types.get("object_names", ())):
+                            inf_k = cand_k
+            if inf_k is not None:
+                if is_comp:
+                    found.static_value_types_map.setdefault(o_b, {})[v_name] = inf_k
+                    inf_sig = _sig_from_fn_key(inf_k, has_receiver=inf_has_rec)
+                    existing = found.static_fun_specs.get(o_b, {}).get(v_name)
+                    if inf_sig is not None and existing:
+                        inf_ws = inf_sig.get("without_receiver_sig")
+                        for ex_sig in existing:
+                            if not ex_sig.get("param_types") and len(inf_sig["params"]) == len(ex_sig["params"]):
+                                ex_sig["param_types"] = inf_sig["param_types"]
+                                ex_sig["param_fn_expectations"] = inf_sig["param_fn_expectations"]
+                            ex_ws = ex_sig.get("without_receiver_sig")
+                            if inf_ws is not None and ex_ws is not None and not ex_ws.get("param_types") and len(inf_ws["params"]) == len(ex_ws["params"]):
+                                ex_ws["param_types"] = inf_ws["param_types"]
+                                ex_ws["param_fn_expectations"] = inf_ws["param_fn_expectations"]
+                else:
+                    found.value_member_types.setdefault(o_b, {})[v_name] = inf_k
+                    if inf_has_rec:
+                        found.value_member_has_rec.setdefault(o_b, set()).add(v_name)
+        for cls_canon, (b_slices, b_cn) in raw_type_bounds.items():
+            found.type_param_bounds[cls_canon] = tuple(
+                _resolve_type_key(
+                    tokens, bs[0], bs[1], b_cn, found.all_types_set, pkg_parts, resolved_aliases,
+                    imported_aliases=imp_aliases, alias_defs=raw_typealiases, project_types=project_types,
+                ) if bs is not None else ("ext", ("Any",), True)
+                for bs in b_slices
+            )
+        for cls_canon, s_list in raw_supers.items():
+            found.type_supers[cls_canon] = [
+                _resolve_type_key(
+                    tokens, s_i, e_i, c_n, found.all_types_set, pkg_parts, resolved_aliases,
+                    imported_aliases=imp_aliases, alias_defs=raw_typealiases, project_types=project_types,
+                )
+                for s_i, e_i, c_n in s_list
+            ]
+        for sig in pending_sigs:
+            raw_rec = sig.get("_raw_receiver_type")
+            if raw_rec is not None:
+                r_s, r_e, r_cn = raw_rec
+                sig["receiver_type"] = _resolve_type_key(
+                    tokens, r_s, r_e, r_cn, found.all_types_set, pkg_parts, resolved_aliases,
+                    imported_aliases=imp_aliases, alias_defs=raw_typealiases, project_types=project_types,
+                )
+            raw_ret = sig.get("_raw_return_type")
+            if raw_ret is not None:
+                rt_s, rt_e, rt_cn = raw_ret
+                sig["return_type"] = _resolve_type_key(
+                    tokens, rt_s, rt_e, rt_cn, found.all_types_set, pkg_parts, resolved_aliases,
+                    imported_aliases=imp_aliases, alias_defs=raw_typealiases, project_types=project_types,
+                )
+            raw_pts = sig.get("_raw_param_types")
+            if raw_pts is not None:
+                sig["param_types"] = tuple(
+                    _resolve_type_key(
+                        tokens, item[0][0], item[0][1], item[1], found.all_types_set, pkg_parts, resolved_aliases,
+                        imported_aliases=imp_aliases, alias_defs=raw_typealiases, project_types=project_types,
+                    ) if item is not None else None
+                    for item in raw_pts
+                )
+                fn_exps = []
+                fn_recs = []
+                for item in raw_pts:
+                    if item is not None:
+                        ef, hrec = _function_type_expectation(
+                            tokens, item[0][0], item[0][1], item[1], found.all_types_set, pkg_parts,
+                            resolved_aliases, alias_defs=raw_typealiases, imported_aliases=imp_aliases,
+                            project_types=project_types, with_rec_flag=True,
+                        )
+                        fn_exps.append(ef)
+                        fn_recs.append(hrec)
+                    else:
+                        fn_exps.append(None)
+                        fn_recs.append(False)
+                sig["param_fn_expectations"] = tuple(fn_exps)
+                sig["param_fn_has_rec"] = tuple(fn_recs)
+        for owner_b, sam_sig in sam_brace_to_sig.items():
+            m_sig = sam_abstract_method.get(owner_b)
+            if m_sig is not None:
+                m_pts = tuple(m_sig.get("param_types", ()) or (None,) * len(m_sig["params"]))
+                m_ret = m_sig.get("return_type")
+                sam_exp = (m_pts, m_ret)
+                sam_fn_k = ("fn", sam_exp, False)
+                sam_sig["param_types"] = (sam_fn_k,)
+                sam_sig["param_fn_expectations"] = (sam_exp,)
+
+    _resolve_decl_types(None)
+    found._re_resolve = _resolve_decl_types
     return found
 
 
@@ -4479,6 +4981,7 @@ def bare_references(source, only, extensions, project_types=None):
         "member_fun_specs": dict(source.declarations.member_fun_specs.get(-1, ())),
         "value_member_names": set(source.declarations.value_member_names.get(-1, ())),
         "value_member_types": dict(source.declarations.value_member_types.get(-1, ())),
+        "value_member_has_rec": set(source.declarations.value_member_has_rec.get(-1, ())),
         "nested_classifiers": set(source.declarations.nested_classifiers.get(-1, ())),
         "nested_ctor_meta": dict(source.declarations.nested_ctor_meta.get(-1, ())),
         "nested_ctor_arities": dict(source.declarations.nested_ctor_arities.get(-1, ())),
@@ -4487,10 +4990,12 @@ def bare_references(source, only, extensions, project_types=None):
     }]
     pending_brace_names = {}
     pending_brace_value_sigs = {}
+    pending_brace_value_types = {}
     pending_brace_noncallable = {}
     pending_brace_lambda_exp = {}
     lambda_arrow_of_brace = {}
     lambda_value_sigs_at_arrow = {}
+    lambda_value_types_at_arrow = {}
     lambda_noncallable_at_arrow = {}
     pending_brace_kind = {}
     pending_brace_receivers = {}
@@ -4533,6 +5038,7 @@ def bare_references(source, only, extensions, project_types=None):
     grouping_paren_ends = set()
     deferred_local_at = {}
     deferred_value_sigs_at = {}
+    deferred_value_types_at = {}
     deferred_noncallable_at = {}
     deferred_local_types_at = {}
     decl_name_indices = set()
@@ -4625,49 +5131,146 @@ def bare_references(source, only, extensions, project_types=None):
             imported_aliases=imported_aliases, alias_defs=alias_defs, project_types=project_types,
         )
 
-    def _classify_type_key_binding(t_key):
+    def _lookup_var_type(ident, with_rec_flag=False):
+        def _ret_var(v_t, has_r=False):
+            return (v_t, has_r) if with_rec_flag else v_t
+
+        rec_cut = False
+        for entry in reversed(scope_stack):
+            knd = entry["kind"]
+            if knd in ("fun", "block", "expr_param", "expr_fun", "expr_for"):
+                vt_map = entry.get("local_value_types_map")
+                if vt_map and ident in vt_map:
+                    l_sigs = entry.get("local_value_sigs", {}).get(ident, ())
+                    l_rec = any(s.get("receiver_type") is not None for s in l_sigs)
+                    return _ret_var(vt_map[ident], l_rec)
+                if ident in entry.get("names", ()) or ident in entry.get("noncallable_names", ()):
+                    return _ret_var(None, False)
+            if knd in ("class", "interface", "object", "enum_entry"):
+                if not (rec_cut and knd in ("class", "interface")) and not entry.get("in_enum_entries"):
+                    if ident in entry.get("value_member_names", ()):
+                        return _ret_var(
+                            entry.get("value_member_types", {}).get(ident),
+                            ident in entry.get("value_member_has_rec", ()),
+                        )
+                if ident in entry.get("static_value_names", ()):
+                    st_funs = entry.get("static_fun_specs", {}).get(ident, ())
+                    st_rec = any(s.get("receiver_type") is not None for s in st_funs)
+                    return _ret_var(entry.get("static_value_types_map", {}).get(ident), st_rec)
+            if knd == "file":
+                if ident in entry.get("value_member_names", ()):
+                    return _ret_var(
+                        entry.get("value_member_types", {}).get(ident),
+                        ident in entry.get("value_member_has_rec", ()),
+                    )
+            if entry.get("cuts_outer_receiver"):
+                rec_cut = True
+        return _ret_var(None, False)
+
+    def _subst_sig(sig, tp_names, inst_args):
+        if not tp_names or not inst_args:
+            return sig
+        subst = {
+            tp: ak
+            for tp, ak in zip(tp_names, inst_args)
+            if tp
+        }
+        if not subst:
+            return sig
+        out = dict(sig)
+        if "param_types" in out:
+            out["param_types"] = tuple(_subst_type_key(pt, subst) for pt in out["param_types"])
+        if "return_type" in out:
+            out["return_type"] = _subst_type_key(out["return_type"], subst)
+        if "receiver_type" in out:
+            out["receiver_type"] = _subst_type_key(out["receiver_type"], subst)
+        if "param_fn_expectations" in out:
+            out["param_fn_expectations"] = tuple(
+                (
+                    tuple(_subst_type_key(pk, subst) for pk in exp[0]),
+                    _subst_type_key(exp[1], subst),
+                ) if exp is not None else None
+                for exp in out["param_fn_expectations"]
+            )
+        if out.get("without_receiver_sig") is not None:
+            out["without_receiver_sig"] = _subst_sig(out["without_receiver_sig"], tp_names, inst_args)
+        return out
+
+    def _active_ext_invoke_sigs(t_key):
+        active_cls_braces = {
+            e.get("brace_index") for e in scope_stack
+            if e.get("brace_index") is not None
+        }
+        cands = []
+        for owner_b, is_priv, esig in source.declarations.ext_invoke_sigs:
+            if is_priv and owner_b != -1 and owner_b not in active_cls_braces:
+                continue
+            rec_t = esig.get("receiver_type")
+            if rec_t is not None and _type_compatible(t_key, rec_t, **match_kw):
+                ws = esig.get("without_receiver_sig")
+                cands.append(ws if ws is not None else esig)
+        if project_types:
+            for esig in project_types.get("ext_invoke_sigs", ()):
+                rec_t = esig.get("receiver_type")
+                if rec_t is not None and _type_compatible(t_key, rec_t, **match_kw):
+                    ws = esig.get("without_receiver_sig")
+                    cands.append(ws if ws is not None else esig)
+        return cands
+
+    def _classify_type_key_binding(t_key, has_receiver=False):
         if t_key is None:
             return None, False
+        ext_invs = _active_ext_invoke_sigs(t_key)
+        if ext_invs:
+            return ext_invs, False
         if t_key[2]:
             return None, True
-        fn_sig = _sig_from_fn_key(t_key)
+        fn_sig = _sig_from_fn_key(t_key, has_receiver=has_receiver)
         if fn_sig is not None:
             return [fn_sig], False
         if t_key[0] == "ext" and t_key[1]:
-            t_base, _ = _ext_split(t_key[1])
+            t_base, t_args = _ext_split(t_key[1])
             if t_base in _NON_FUNCTION_BUILTIN_TYPES or t_base == "Any":
                 return None, True
             if project_types and t_base in project_types.get("all_declared", ()):
-                inv = project_types.get("invoke_sigs", {}).get(t_base)
-                if inv:
-                    return list(inv), False
-                if (t_base not in project_types.get("functional_interfaces", ())
-                        and not project_types.get("has_unknown_supers", {}).get(t_base)):
-                    return None, True
-        elif t_key[0] == "declared":
-            d_base, _ = _declared_split(t_key[1])
+                t_key = ("declared", (t_base, t_args) if t_args else t_base, t_key[2])
+        if t_key[0] == "declared":
+            d_base, d_args = _declared_split(t_key[1])
+            m_supers = {**(type_supers or {}), **((project_types or {}).get("type_supers") or {})}
+            m_pnames = {**(type_param_names or {}), **((project_types or {}).get("type_param_names") or {})}
             dec_reach, ext_hits = _reach_declared_supers(
-                d_base, (),
-                type_supers=(project_types.get("type_supers") if project_types else None) or type_supers,
-                type_param_names=(project_types.get("type_param_names") if project_types else None) or type_param_names,
+                d_base, d_args,
+                type_supers=m_supers,
+                type_param_names=m_pnames,
             )
+            active_cls_braces = {
+                e.get("brace_index") for e in scope_stack
+                if e.get("brace_index") is not None
+            }
             inv_list = []
-            for cname in dec_reach:
+            for cname, inst_set in dec_reach.items():
+                inst_args = next(iter(inst_set), ()) if inst_set else ()
                 b_idx = local_canon_by_name.get(cname)
-                if b_idx is not None and b_idx in source.declarations.invoke_arities:
-                    inv_list.extend(source.declarations.invoke_arities[b_idx])
+                raw_invs = []
+                if b_idx is not None:
+                    raw_invs.extend(source.declarations.invoke_arities.get(b_idx, ()))
+                    if b_idx in active_cls_braces:
+                        raw_invs.extend(source.declarations.private_invoke_arities.get(b_idx, ()))
                 elif project_types and cname in project_types.get("invoke_sigs", ()):
-                    inv_list.extend(project_types["invoke_sigs"][cname])
+                    raw_invs.extend(project_types["invoke_sigs"][cname])
+                c_pnames = m_pnames.get(cname, ())
+                for isig in raw_invs:
+                    inv_list.append(_subst_sig(isig, c_pnames, inst_args))
             if inv_list:
                 return inv_list, False
-            is_known_local = d_base in all_types_set and d_base not in source.declarations.functional_interfaces
-            is_known_proj = bool(project_types and d_base in project_types.get("all_declared", ())
-                                 and d_base not in project_types.get("functional_interfaces", ()))
-            if (is_known_local or is_known_proj) and not ext_hits:
+            is_known_local = d_base in all_types_set
+            is_known_proj = bool(project_types and d_base in project_types.get("all_declared", ()))
+            has_unk_proj = bool(project_types and project_types.get("has_unknown_supers", {}).get(d_base))
+            if (is_known_local or (is_known_proj and not has_unk_proj)) and not ext_hits:
                 return None, True
         return None, False
 
-    def _classify_value_binding(t_start, t_end, rhs_start=None, rhs_end=None):
+    def _classify_value_binding(t_start, t_end, rhs_start=None, rhs_end=None, out_type_key=None):
         if t_start is not None and t_end is not None and t_start < t_end:
             c_names = cur_container_names()
             val_sig = _function_type_sig(
@@ -4675,26 +5278,51 @@ def bare_references(source, only, extensions, project_types=None):
                 package_parts=pkg_parts, typealiases=resolved_aliases, alias_defs=alias_defs,
                 imported_aliases=imported_aliases, project_types=project_types,
             )
+            t_key = _resolve_in_scope(t_start, t_end)
+            if out_type_key is not None:
+                out_type_key[0] = t_key
             if val_sig is not None:
-                val_exp = _function_type_expectation(
+                val_exp, val_has_rec = _function_type_expectation(
                     tokens, t_start, t_end, c_names, all_types_set, pkg_parts,
                     resolved_aliases, alias_defs=alias_defs, imported_aliases=imported_aliases,
-                    project_types=project_types,
+                    project_types=project_types, with_rec_flag=True,
                 )
                 _attach_sig_expectations(val_sig, val_exp)
                 return [val_sig], False
-            t_key = _resolve_in_scope(t_start, t_end)
             return _classify_type_key_binding(t_key)
         if rhs_start is not None and rhs_end is not None and rhs_start < rhs_end:
-            parsed_rhs = _parse_parens_call_args(tokens, rhs_start, rhs_end)
-            if len(parsed_rhs) == 1 and parsed_rhs[0][2] == "scalar_literal":
+            parsed_rhs = _parse_parens_call_args(
+                tokens, rhs_start, rhs_end,
+                resolve_type_fn=_resolve_in_scope, lookup_var_type_fn=_lookup_var_type,
+            )
+            if len(parsed_rhs) == 1 and parsed_rhs[0][2] in ("scalar_literal", "type_key") and parsed_rhs[0][3] is not None:
+                r_sh, r_lk = parsed_rhs[0][2], parsed_rhs[0][3]
+                if r_sh == "type_key":
+                    if out_type_key is not None:
+                        out_type_key[0] = r_lk
+                    return _classify_type_key_binding(r_lk)
+                if r_lk[0] == "Null":
+                    t_k = ("ext", ("Nothing",), True)
+                else:
+                    l_n = _default_scalar_type_name(r_lk)
+                    t_k = ("ext", (l_n,), False) if l_n else None
+                if out_type_key is not None and t_k is not None:
+                    out_type_key[0] = t_k
                 return None, True
-            inf_key = _inferred_callable_fn_key(
+            inf_key, inf_has_rec = _inferred_callable_fn_key(
                 tokens, rhs_start, rhs_end, cur_container_names(), all_types_set, pkg_parts,
                 resolved_aliases, alias_defs=alias_defs, imported_aliases=imported_aliases,
-                project_types=project_types,
+                project_types=project_types, with_rec_flag=True,
             )
             if inf_key is not None:
+                if out_type_key is not None:
+                    out_type_key[0] = inf_key
+                ext_invs = _active_ext_invoke_sigs(inf_key)
+                if ext_invs:
+                    return ext_invs, False
+                inf_sig = _sig_from_fn_key(inf_key, has_receiver=inf_has_rec)
+                if inf_sig is not None:
+                    return [inf_sig], False
                 return _classify_type_key_binding(inf_key)
         return None, False
 
@@ -4789,7 +5417,9 @@ def bare_references(source, only, extensions, project_types=None):
                     if callee_name in entry.get("value_member_names", ()):
                         m_type = entry.get("value_member_types", {}).get(callee_name)
                         if m_type is not None:
-                            m_vsigs, m_noncall = _classify_type_key_binding(m_type)
+                            m_vsigs, m_noncall = _classify_type_key_binding(
+                                m_type, has_receiver=(callee_name in entry.get("value_member_has_rec", ())),
+                            )
                             if m_vsigs:
                                 saw_m_sig = True
                                 if call_spec is None or _matches_arity(call_spec, m_vsigs, active_receivers, **match_kw):
@@ -4821,12 +5451,80 @@ def bare_references(source, only, extensions, project_types=None):
                         return top_f
                 f_type = entry.get("value_member_types", {}).get(callee_name)
                 if f_type is not None:
-                    f_vsigs, _ = _classify_type_key_binding(f_type)
+                    f_vsigs, _ = _classify_type_key_binding(
+                        f_type, has_receiver=(callee_name in entry.get("value_member_has_rec", ())),
+                    )
                     if f_vsigs and (call_spec is None or _matches_arity(call_spec, f_vsigs, active_receivers, **match_kw)):
                         return f_vsigs
+                n_c_top = entry.get("nested_ctor_arities", {}).get(callee_name)
+                if n_c_top:
+                    if call_spec is None or _matches_arity(call_spec, n_c_top, **match_kw):
+                        return n_c_top
+                if project_types:
+                    # 跨文件显式导入/同包的顶层类构造或 SAM 接口
+                    ctor_fqn = None
+                    if callee_name in imported_aliases:
+                        ctor_fqn = ".".join(imported_aliases[callee_name])
+                    elif source.package:
+                        ctor_fqn = f"{source.package}.{callee_name}"
+                    if ctor_fqn and ctor_fqn in project_types.get("ctor_sigs", ()):
+                        p_c = project_types["ctor_sigs"][ctor_fqn]
+                        if call_spec is None or _matches_arity(call_spec, p_c, **match_kw):
+                            return p_c
             if entry.get("cuts_outer_receiver"):
                 rec_cut = True
         return top_fun_sigs.get(callee_name, ())
+
+    def _lookup_callee_sigs_at(callee_idx, call_spec_here, act_recs):
+        c_name = name(tokens[callee_idx][0])
+        before_c = tokens[callee_idx - 1][0] if callee_idx > start else ""
+        if before_c != "." or (callee_idx >= start + 2 and tokens[callee_idx - 2][0] == "this"):
+            return _lookup_call_sigs(c_name, call_spec=call_spec_here, active_receivers=act_recs)
+        dot_i = callee_idx - 1
+        is_safe = dot_i - 1 >= start and tokens[dot_i - 1][0] == "?"
+        recv_end = dot_i - 1 if is_safe else dot_i
+        if recv_end <= start:
+            return ()
+        recv_pos = _unwrap_paren_callee(recv_end - 1)
+        if not (recv_pos >= start and is_identifier(tokens[recv_pos][0]) and tokens[recv_pos][0] not in KOTLIN_HARD_KEYWORDS):
+            return ()
+        r_before = tokens[recv_pos - 1][0] if recv_pos > start else ""
+        if r_before == "." and not (recv_pos >= start + 2 and tokens[recv_pos - 2][0] == "this"):
+            return ()
+        recv_ident = name(tokens[recv_pos][0])
+        r_key, r_has_rec = _lookup_var_type(recv_ident, with_rec_flag=True)
+        if c_name == "invoke":
+            if r_key is not None:
+                eff_key = (r_key[0], r_key[1], False) if is_safe else r_key
+                k_sigs, _ = _classify_type_key_binding(eff_key, has_receiver=r_has_rec)
+                if k_sigs:
+                    return k_sigs
+            return _lookup_call_sigs(recv_ident, call_spec=call_spec_here, active_receivers=act_recs)
+        if r_key is not None:
+            eff_key = (r_key[0], r_key[1], False) if is_safe else r_key
+            if eff_key[0] == "ext" and eff_key[1] and project_types:
+                eb, ea = _ext_split(eff_key[1])
+                if eb in project_types.get("all_declared", ()):
+                    eff_key = ("declared", (eb, ea) if ea else eb, eff_key[2])
+            if eff_key[0] == "declared":
+                d_base, d_args = _declared_split(eff_key[1])
+                m_supers = {**(type_supers or {}), **((project_types or {}).get("type_supers") or {})}
+                m_pnames = {**(type_param_names or {}), **((project_types or {}).get("type_param_names") or {})}
+                dec_reach, _ = _reach_declared_supers(d_base, d_args, type_supers=m_supers, type_param_names=m_pnames)
+                m_sigs = []
+                for cname, inst_set in dec_reach.items():
+                    inst_args = next(iter(inst_set), ()) if inst_set else ()
+                    c_pnames = m_pnames.get(cname, ())
+                    b_idx = local_canon_by_name.get(cname)
+                    if b_idx is not None:
+                        for ms in source.declarations.member_fun_specs.get(b_idx, {}).get(c_name, ()):
+                            m_sigs.append(_subst_sig(ms, c_pnames, inst_args))
+                    elif project_types and cname in project_types.get("member_fun_sigs", ()):
+                        for ms in project_types["member_fun_sigs"][cname].get(c_name, ()):
+                            m_sigs.append(_subst_sig(ms, c_pnames, inst_args))
+                if m_sigs:
+                    return m_sigs
+        return ()
 
     def _unwrap_paren_callee(pos):
         cur_i = pos
@@ -4850,14 +5548,20 @@ def bare_references(source, only, extensions, project_types=None):
         out = []
         if call_spec_here is None:
             return out
+        comp_kw_m = dict(
+            type_supers=type_supers, type_variances=type_variances,
+            type_param_names=type_param_names, type_param_bounds=type_param_bounds,
+            project_types=project_types,
+        )
+        c_fn_m = lambda a, r: _type_compatible(a, r, **comp_kw_m)
         for s in cand_sigs:
-            if _matches_sig(call_spec_here, s):
+            if _matches_sig(call_spec_here, s, compat_fn=c_fn_m):
                 out.append(s)
             else:
                 ws = s.get("without_receiver_sig")
                 rec_t = s.get("receiver_type")
-                if ws is not None and rec_t is not None and any(_type_compatible(ar, rec_t, **match_kw) for ar in act_recs):
-                    if _matches_sig(call_spec_here, ws):
+                if ws is not None and rec_t is not None and any(c_fn_m(ar, rec_t) for ar in act_recs):
+                    if _matches_sig(call_spec_here, ws, compat_fn=c_fn_m):
                         out.append(ws)
         return out
 
@@ -4872,10 +5576,26 @@ def bare_references(source, only, extensions, project_types=None):
             exp_i = fn_exps[slot_m] if slot_m < len(fn_exps) else None
             if exp_i is None:
                 return None
-            exps.append(exp_i)
+            fn_recs = ms.get("param_fn_has_rec", ())
+            has_rec_i = fn_recs[slot_m] if slot_m < len(fn_recs) else False
+            exps.append((exp_i, has_rec_i))
         if not exps:
             return None
-        return exps[0] if len(exps) == 1 else exps
+        return exps[0][0] if len(exps) == 1 and not exps[0][1] else exps
+
+    def _unpack_lambda_expectations(exp_val):
+        if exp_val is None:
+            return [], []
+        items = exp_val if isinstance(exp_val, list) else [exp_val]
+        out_exps, out_recs = [], []
+        for it in items:
+            if isinstance(it, tuple) and len(it) == 2 and isinstance(it[1], bool):
+                out_exps.append(it[0])
+                out_recs.append(it[1])
+            else:
+                out_exps.append(it)
+                out_recs.append(False)
+        return out_exps, out_recs
 
     def cur_container_names():
         for entry in reversed(scope_stack):
@@ -4895,7 +5615,7 @@ def bare_references(source, only, extensions, project_types=None):
             return True
         st_ret = entry.get("static_value_types_map", {}).get(simple)
         return _callable_matches_expected(
-            _make_fixed_sig(0, 0), st_ret, False, expected_ref_fn, **match_kw
+            dict(_make_fixed_sig(0, 0), property_reference=True), st_ret, False, expected_ref_fn, **match_kw
         )
 
     def _static_value_shadows_call(entry, simple, call_spec, active_receivers):
@@ -4911,7 +5631,9 @@ def bare_references(source, only, extensions, project_types=None):
         val_ret = entry.get("value_member_types", {}).get(simple)
         if val_ret is None:
             return True
-        v_sigs, v_noncall = _classify_type_key_binding(val_ret)
+        v_sigs, v_noncall = _classify_type_key_binding(
+            val_ret, has_receiver=(simple in entry.get("value_member_has_rec", ())),
+        )
         if v_sigs:
             return _matches_arity(call_spec, v_sigs, active_receivers, **match_kw)
         return not v_noncall
@@ -5004,7 +5726,7 @@ def bare_references(source, only, extensions, project_types=None):
                     if call_spec is not None and _static_value_shadows_call(entry, simple, call_spec, active_receivers):
                         return True
                     if is_callable_ref:
-                        st_funs = entry.get("static_fun_specs", {}).get(simple, ())
+                        st_funs = [s for s in entry.get("static_fun_specs", {}).get(simple, ()) if not s.get("_from_val_prop")]
                         if st_funs and (expected_ref_fn is None or any(
                             _fun_matches_expected(s, expected_ref_fn, **match_kw)
                             for s in st_funs
@@ -5033,7 +5755,7 @@ def bare_references(source, only, extensions, project_types=None):
                             return True
                         val_ret = entry.get("value_member_types", {}).get(simple)
                         if _callable_matches_expected(
-                            _make_fixed_sig(0, 0), val_ret, False, expected_ref_fn, **match_kw,
+                            dict(_make_fixed_sig(0, 0), property_reference=True), val_ret, False, expected_ref_fn, **match_kw,
                         ):
                             return True
                     return False
@@ -5082,7 +5804,15 @@ def bare_references(source, only, extensions, project_types=None):
                             return True
                         if _matches_arity(call_spec, entry.get("member_fun_specs", {}).get(simple, ()), active_receivers, **match_kw):
                             return True
-                        if simple in entry.get("value_member_names", ()) and _member_value_shadows_call(entry, simple, call_spec, active_receivers):
+                        same_pkg_dbg = f"{source.package}.{simple}" if source.package else simple
+                        dbg_same_funs = (project_types.get("debug_fun_sigs", {}).get(same_pkg_dbg, ())
+                                         if (project_types and same_pkg_dbg in candidates.get(simple, ()))
+                                         else ())
+                        if dbg_same_funs and _matches_arity(call_spec, dbg_same_funs, active_receivers, **match_kw):
+                            pass
+                        elif simple in entry.get("value_member_names", ()) and _member_value_shadows_call(entry, simple, call_spec, active_receivers):
+                            return True
+                        if _matches_arity(call_spec, entry.get("nested_ctor_arities", {}).get(simple, ()), **match_kw):
                             return True
                     elif (type_only or is_class_literal or (call_spec is None and not is_callable_ref)) and simple in entry.get(key, ()):
                         return True
@@ -5106,12 +5836,13 @@ def bare_references(source, only, extensions, project_types=None):
                     return True
                 if not type_only:
                     st_funs_outer = entry.get("static_fun_specs", {}).get(simple, ())
+                    st_real_funs_outer = [s for s in st_funs_outer if not s.get("_from_val_prop")] if is_callable_ref else st_funs_outer
                     if (
                         (call_spec is None and _static_value_ref_shadowed(entry, simple, expected_ref_fn if is_callable_ref else None))
                         or (call_spec is not None and _static_value_shadows_call(entry, simple, call_spec, active_receivers))
-                        or (is_callable_ref and st_funs_outer and (expected_ref_fn is None or any(
+                        or (is_callable_ref and st_real_funs_outer and (expected_ref_fn is None or any(
                             _fun_matches_expected(s, expected_ref_fn, **match_kw)
-                            for s in st_funs_outer
+                            for s in st_real_funs_outer
                         )))
                         or _matches_arity(call_spec, st_funs_outer, active_receivers, **match_kw)
                         or _matches_arity(call_spec, entry.get("static_ctor_arities", {}).get(simple, ()), **match_kw)
@@ -5166,11 +5897,12 @@ def bare_references(source, only, extensions, project_types=None):
             or (tk == "where" and idx + 2 < total and is_identifier(nxt_tk) and tokens[idx + 2][0] == ":")
         )
 
-    def register_param_defaults(open_p, close_p, out_value_sigs=None, out_noncallable=None):
-        type_spans = [] if (out_value_sigs is not None or out_noncallable is not None) else None
+    def register_param_defaults(open_p, close_p, out_value_sigs=None, out_noncallable=None, out_value_types=None):
+        type_spans = [] if (out_value_sigs is not None or out_noncallable is not None or out_value_types is not None) else None
         specs = _extract_param_specs(tokens, open_p + 1, close_p - 1, out_type_spans=type_spans)
         prior = set()
         prior_sigs = {}
+        prior_vtypes = {}
         prior_noncall = set()
         p_names = set()
         for idx_s, (p_idx, p_name, default_span, _) in enumerate(specs):
@@ -5182,13 +5914,19 @@ def bare_references(source, only, extensions, project_types=None):
                         set(prior), set(), d_end,
                         {k_s: list(v_s) for k_s, v_s in prior_sigs.items()},
                         set(prior_noncall),
+                        dict(prior_vtypes),
                     ))
             prior.add(p_name)
             p_names.add(p_name)
             if type_spans is not None:
                 sp = type_spans[idx_s]
                 if sp is not None:
-                    v_sigs, v_noncall = _classify_value_binding(sp[0], sp[1])
+                    out_tk = [None]
+                    v_sigs, v_noncall = _classify_value_binding(sp[0], sp[1], out_type_key=out_tk)
+                    if out_tk[0] is not None:
+                        prior_vtypes[p_name] = out_tk[0]
+                        if out_value_types is not None:
+                            out_value_types[p_name] = out_tk[0]
                     if v_sigs:
                         prior_sigs.setdefault(p_name, []).extend(v_sigs)
                         if out_value_sigs is not None:
@@ -5248,6 +5986,8 @@ def bare_references(source, only, extensions, project_types=None):
             v_dest = scope_stack[-1].setdefault("local_value_sigs", {})
             for v_k, v_sigs in deferred_value_sigs_at.pop(index).items():
                 v_dest.setdefault(v_k, []).extend(v_sigs)
+        if index in deferred_value_types_at and scope_stack:
+            scope_stack[-1].setdefault("local_value_types_map", {}).update(deferred_value_types_at.pop(index))
         if index in deferred_noncallable_at and scope_stack:
             scope_stack[-1].setdefault("noncallable_names", set()).update(deferred_noncallable_at.pop(index))
         if index in deferred_local_types_at and scope_stack:
@@ -5268,19 +6008,22 @@ def bare_references(source, only, extensions, project_types=None):
             for item in expr_param_start.pop(index):
                 if len(item) == 3:
                     p_set, p_types, p_end = item
-                    p_vsigs, p_noncall = {}, set()
-                else:
+                    p_vsigs, p_noncall, p_vtypes = {}, set(), {}
+                elif len(item) == 5:
                     p_set, p_types, p_end, p_vsigs, p_noncall = item
+                    p_vtypes = {}
+                else:
+                    p_set, p_types, p_end, p_vsigs, p_noncall, p_vtypes = item
                 scope_stack.append({
                     "kind": "expr_param", "depth": brace_depth, "names": p_set, "types": p_types,
-                    "local_value_sigs": p_vsigs, "noncallable_names": p_noncall, "end": p_end,
+                    "local_value_sigs": p_vsigs, "noncallable_names": p_noncall, "local_value_types_map": p_vtypes, "end": p_end,
                 })
         if index in expr_fun_at:
-            f_names, f_end, f_rec, f_val_sigs, f_noncall = expr_fun_at.pop(index)
+            f_names, f_end, f_rec, f_val_sigs, f_noncall, f_val_types = expr_fun_at.pop(index)
             scope_stack.append({
                 "kind": "expr_fun", "depth": brace_depth, "names": f_names,
                 "implicit_receiver": f_rec, "local_value_sigs": f_val_sigs,
-                "noncallable_names": f_noncall, "end": f_end,
+                "noncallable_names": f_noncall, "local_value_types_map": f_val_types, "end": f_end,
             })
         if index in expr_for_at:
             for_names, for_end = expr_for_at.pop(index)
@@ -5291,6 +6034,8 @@ def bare_references(source, only, extensions, project_types=None):
             lv_dest = scope_stack[-1].setdefault("local_value_sigs", {})
             for lv_k, lv_sigs in lambda_value_sigs_at_arrow.pop(index).items():
                 lv_dest.setdefault(lv_k, []).extend(lv_sigs)
+        if index in lambda_value_types_at_arrow and scope_stack:
+            scope_stack[-1].setdefault("local_value_types_map", {}).update(lambda_value_types_at_arrow.pop(index))
         if index in lambda_noncallable_at_arrow and scope_stack:
             scope_stack[-1].setdefault("noncallable_names", set()).update(lambda_noncallable_at_arrow.pop(index))
 
@@ -5502,7 +6247,7 @@ def bare_references(source, only, extensions, project_types=None):
                                     assign_expected_fn_at[body_pos] = prop_exp_fn
                                 _register_lambda_receiver_rhs(body_pos + 1, body_end, prop_type_sig)
                             if (acc_kind == "set" and s_names) or ext_rec_key is not None:
-                                expr_fun_at[body_pos] = (s_names if acc_kind == "set" else set(), body_end, ext_rec_key, {}, set())
+                                expr_fun_at[body_pos] = (s_names if acc_kind == "set" else set(), body_end, ext_rec_key, {}, set(), {})
                             mark_stmt_end(body_end)
                         else:
                             mark_stmt_end(body_end)
@@ -5518,12 +6263,15 @@ def bare_references(source, only, extensions, project_types=None):
                     defer_at = min(prop_end, total - 1)
                     deferred_local_at.setdefault(defer_at, set()).add(v_name)
                     has_explicit_type = after_name < after_sig and tokens[after_name][0] == ":"
+                    out_vk = [None]
                     val_sigs, is_noncallable = _classify_value_binding(
                         (after_name + 1) if has_explicit_type else None,
                         after_sig if has_explicit_type else None,
                         (after_sig + 1) if (has_init and tokens[after_sig][0] == "=") else None,
                         prop_end if (has_init and tokens[after_sig][0] == "=") else None,
+                        out_type_key=out_vk,
                     )
+                    deferred_value_types_at.setdefault(defer_at, {})[v_name] = out_vk[0]
                     if val_sigs:
                         deferred_value_sigs_at.setdefault(defer_at, {}).setdefault(v_name, []).extend(val_sigs)
                     elif is_noncallable:
@@ -5577,11 +6325,12 @@ def bare_references(source, only, extensions, project_types=None):
                 cur += 1
             p_names = set()
             p_value_sigs = {}
+            p_value_types = {}
             p_noncallable = set()
             param_open_p = cur if cur < total and tokens[cur][0] == "(" else None
             if cur < total and tokens[cur][0] == "(":
                 close_p = skip_balanced(tokens, cur, "(", ")")
-                p_names = register_param_defaults(cur, close_p, out_value_sigs=p_value_sigs, out_noncallable=p_noncallable)
+                p_names = register_param_defaults(cur, close_p, out_value_sigs=p_value_sigs, out_noncallable=p_noncallable, out_value_types=p_value_types)
                 if in_code_block() and not fn_ext and fn_name is not None:
                     l_spans = []
                     l_specs = _extract_param_specs(tokens, cur + 1, close_p - 1, out_type_spans=l_spans)
@@ -5590,14 +6339,23 @@ def bare_references(source, only, extensions, project_types=None):
                         type_param_count=fn_tp_cnt,
                         param_types=tuple(_resolve_in_scope(sp[0], sp[1]) if sp is not None else None for sp in l_spans),
                     )
-                    l_sig["param_fn_expectations"] = tuple(
-                        _function_type_expectation(
-                            tokens, sp[0], sp[1], cur_container_names(), all_types_set,
-                            pkg_parts, resolved_aliases, alias_defs=alias_defs,
-                            imported_aliases=imported_aliases,
-                        ) if sp is not None else None
-                        for sp in l_spans
-                    )
+                    l_fn_exps = []
+                    l_fn_recs = []
+                    for sp in l_spans:
+                        if sp is not None:
+                            ef, hrec = _function_type_expectation(
+                                tokens, sp[0], sp[1], cur_container_names(), all_types_set,
+                                pkg_parts, resolved_aliases, alias_defs=alias_defs,
+                                imported_aliases=imported_aliases, project_types=project_types,
+                                with_rec_flag=True,
+                            )
+                            l_fn_exps.append(ef)
+                            l_fn_recs.append(hrec)
+                        else:
+                            l_fn_exps.append(None)
+                            l_fn_recs.append(False)
+                    l_sig["param_fn_expectations"] = tuple(l_fn_exps)
+                    l_sig["param_fn_has_rec"] = tuple(l_fn_recs)
                     container_entry().setdefault("local_fun_specs", {}).setdefault(fn_name, []).append(l_sig)
                 cur = close_p
             sig_end = _member_sig_tail(tokens, cur)
@@ -5606,7 +6364,7 @@ def bare_references(source, only, extensions, project_types=None):
                 _function_type_expectation(
                     tokens, cur + 1, ret_end_slice,
                     cur_container_names(), all_types_set, pkg_parts, resolved_aliases, alias_defs=alias_defs,
-                    imported_aliases=imported_aliases,
+                    imported_aliases=imported_aliases, project_types=project_types,
                 )
                 if cur < sig_end and tokens[cur][0] == ":"
                 else None
@@ -5616,7 +6374,7 @@ def bare_references(source, only, extensions, project_types=None):
                     tokens, cur + 1, ret_end_slice,
                     container_names=cur_container_names(), all_types_set=all_types_set,
                     package_parts=pkg_parts, typealiases=resolved_aliases, alias_defs=alias_defs,
-                    imported_aliases=imported_aliases,
+                    imported_aliases=imported_aliases, project_types=project_types,
                 )
                 if cur < sig_end and tokens[cur][0] == ":"
                 else None
@@ -5629,6 +6387,8 @@ def bare_references(source, only, extensions, project_types=None):
                         b_sigs = pending_brace_value_sigs.setdefault(sig_end, {})
                         for k_s, v_s in p_value_sigs.items():
                             b_sigs.setdefault(k_s, []).extend(v_s)
+                    if p_value_types:
+                        pending_brace_value_types.setdefault(sig_end, {}).update(p_value_types)
                     if p_noncallable:
                         pending_brace_noncallable.setdefault(sig_end, set()).update(p_noncallable)
                     if fn_rec_key is not None:
@@ -5645,7 +6405,7 @@ def bare_references(source, only, extensions, project_types=None):
                     if ret_exp_fn is not None:
                         assign_expected_fn_at[sig_end] = ret_exp_fn
                     _register_lambda_receiver_rhs(sig_end + 1, expr_end, ret_type_sig)
-                    expr_fun_at[sig_end] = (p_names, expr_end, fn_rec_key, p_value_sigs, p_noncallable)
+                    expr_fun_at[sig_end] = (p_names, expr_end, fn_rec_key, p_value_sigs, p_noncallable, p_value_types)
                     mark_stmt_end(expr_end)
                 else:
                     mark_stmt_end(sig_end)
@@ -5728,54 +6488,58 @@ def bare_references(source, only, extensions, project_types=None):
                             and prev_tok not in ("if", "while", "for", "when", "catch", "constructor", "get", "set")
                             and base_callee_i not in decl_name_indices
                             and (base_callee_i == start or tokens[base_callee_i - 1][0] not in ("fun", "class", "interface", "constructor", ":"))):
-                        before_c = tokens[base_callee_i - 1][0] if base_callee_i > start else ""
-                        if before_c != "." or (base_callee_i >= start + 2 and tokens[base_callee_i - 2][0] == "this"):
-                            trailing_probe = _skip_trailing_lambda_prefix(tokens, close_p)
-                            trailing_b = trailing_probe if (trailing_probe < total and tokens[trailing_probe][0] == "{") else None
-                            if base_callee_i == callee_i:
-                                call_spec_here = _parse_call_site(tokens, base_callee_i, allow_newline_parens=True)
-                            else:
-                                call_spec_here = _parse_call_site(
-                                    tokens, base_callee_i, allow_newline_parens=True,
-                                    explicit_parens=(index, close_p), explicit_brace=trailing_b,
-                                )
-                            act_recs = _active_receivers()
-                            cand_sigs = _lookup_call_sigs(name(prev_tok), call_spec=call_spec_here, active_receivers=act_recs)
-                            if cand_sigs:
-                                matched_sigs = _effective_matched_sigs(cand_sigs, call_spec_here, act_recs)
-                                if matched_sigs:
-                                    arg_slices = _split_comma_slices(tokens, index + 1, close_p - 1)
-                                    for pos_idx, (arg_s, arg_e) in enumerate(arg_slices):
-                                        arg_name = None
-                                        val_s = arg_s
-                                        if (arg_s + 1 < arg_e and is_identifier(tokens[arg_s][0])
-                                                and tokens[arg_s][0] not in KOTLIN_HARD_KEYWORDS
-                                                and tokens[arg_s + 1][0] == "="
-                                                and (arg_s + 2 >= arg_e or tokens[arg_s + 2][0] != "=")):
-                                            arg_name = name(tokens[arg_s][0])
-                                            val_s = arg_s + 2
-                                        exps = []
-                                        all_have_fn = True
-                                        for ms in matched_sigs:
-                                            params_m = ms["params"]
-                                            if arg_name is not None:
-                                                slot_m = ms["name_to_idx"].get(arg_name)
-                                            elif params_m and params_m[-1][2]:
-                                                slot_m = min(pos_idx, len(params_m) - 1)
-                                            else:
-                                                slot_m = pos_idx if pos_idx < len(params_m) else None
-                                            fn_exps = ms.get("param_fn_expectations", ())
-                                            exp_i = fn_exps[slot_m] if (slot_m is not None and slot_m < len(fn_exps)) else None
-                                            if exp_i is None:
-                                                all_have_fn = False
-                                                break
-                                            exps.append(exp_i)
-                                        if all_have_fn and exps:
-                                            _push_expect(val_s, arg_e, exps[0] if len(exps) == 1 else exps)
-                                    if trailing_b is not None:
-                                        tr_exp = _trailing_param_expectation(matched_sigs)
-                                        if tr_exp is not None:
-                                            pending_brace_lambda_exp[trailing_b] = tr_exp
+                        trailing_probe = _skip_trailing_lambda_prefix(tokens, close_p)
+                        trailing_b = trailing_probe if (trailing_probe < total and tokens[trailing_probe][0] == "{") else None
+                        if base_callee_i == callee_i:
+                            call_spec_here = _parse_call_site(
+                                tokens, base_callee_i, allow_newline_parens=True,
+                                resolve_type_fn=_resolve_in_scope, lookup_var_type_fn=_lookup_var_type,
+                            )
+                        else:
+                            call_spec_here = _parse_call_site(
+                                tokens, base_callee_i, allow_newline_parens=True,
+                                explicit_parens=(index, close_p), explicit_brace=trailing_b,
+                                resolve_type_fn=_resolve_in_scope, lookup_var_type_fn=_lookup_var_type,
+                            )
+                        act_recs = _active_receivers()
+                        cand_sigs = _lookup_callee_sigs_at(base_callee_i, call_spec_here, act_recs)
+                        if cand_sigs:
+                            matched_sigs = _effective_matched_sigs(cand_sigs, call_spec_here, act_recs)
+                            if matched_sigs:
+                                arg_slices = _split_comma_slices(tokens, index + 1, close_p - 1)
+                                for pos_idx, (arg_s, arg_e) in enumerate(arg_slices):
+                                    arg_name = None
+                                    val_s = arg_s
+                                    if (arg_s + 1 < arg_e and is_identifier(tokens[arg_s][0])
+                                            and tokens[arg_s][0] not in KOTLIN_HARD_KEYWORDS
+                                            and tokens[arg_s + 1][0] == "="
+                                            and (arg_s + 2 >= arg_e or tokens[arg_s + 2][0] != "=")):
+                                        arg_name = name(tokens[arg_s][0])
+                                        val_s = arg_s + 2
+                                    exps = []
+                                    all_have_fn = True
+                                    for ms in matched_sigs:
+                                        params_m = ms["params"]
+                                        if arg_name is not None:
+                                            slot_m = ms["name_to_idx"].get(arg_name)
+                                        elif params_m and params_m[-1][2]:
+                                            slot_m = min(pos_idx, len(params_m) - 1)
+                                        else:
+                                            slot_m = pos_idx if pos_idx < len(params_m) else None
+                                        fn_exps = ms.get("param_fn_expectations", ())
+                                        exp_i = fn_exps[slot_m] if (slot_m is not None and slot_m < len(fn_exps)) else None
+                                        if exp_i is None:
+                                            all_have_fn = False
+                                            break
+                                        fn_recs = ms.get("param_fn_has_rec", ())
+                                        hr_i = fn_recs[slot_m] if (slot_m is not None and slot_m < len(fn_recs)) else False
+                                        exps.append((exp_i, hr_i))
+                                    if all_have_fn and exps:
+                                        _push_expect(val_s, arg_e, exps[0][0] if (len(exps) == 1 and not exps[0][1]) else exps)
+                                if trailing_b is not None:
+                                    tr_exp = _trailing_param_expectation(matched_sigs)
+                                    if tr_exp is not None:
+                                        pending_brace_lambda_exp[trailing_b] = tr_exp
             else:
                 grouping_paren_stack.append(None)
             delim_stack.append("(")
@@ -5806,6 +6570,7 @@ def bare_references(source, only, extensions, project_types=None):
             block_names.update(source.declarations.class_members.get(index, ()))
             kind = brace_owners.pop(index, None) or pending_brace_kind.pop(index, "block")
             entry_val_sigs = pending_brace_value_sigs.pop(index, {})
+            entry_val_types = pending_brace_value_types.pop(index, {})
             entry_noncall = pending_brace_noncallable.pop(index, set())
             has_lambda_arrow = index in lambda_arrow_of_brace
             lambda_exp = pending_brace_lambda_exp.pop(index, None)
@@ -5831,51 +6596,85 @@ def bare_references(source, only, extensions, project_types=None):
                             and base_callee_b not in decl_name_indices
                             and (base_callee_b == start or tokens[base_callee_b - 1][0] not in ("fun", "class", "interface", "constructor", ":"))
                             and not (callee_b < prev_b and tokens[prev_b][0] == ")" and _paren_prefix_token(tokens, prev_b) in ("if", "when"))):
-                        before_b = tokens[base_callee_b - 1][0] if base_callee_b > start else ""
-                        if before_b != "." or (base_callee_b >= start + 2 and tokens[base_callee_b - 2][0] == "this"):
-                            is_standalone_trailing_call = True
-                            call_spec_b = _parse_call_site(
-                                tokens, base_callee_b, allow_newline_parens=True, explicit_brace=index,
-                            )
-                            act_recs_b = _active_receivers()
-                            cand_b = _lookup_call_sigs(name(b_tok), call_spec=call_spec_b, active_receivers=act_recs_b)
-                            if cand_b:
-                                m_b = _effective_matched_sigs(cand_b, call_spec_b, act_recs_b)
-                                if m_b:
-                                    lambda_exp = _trailing_param_expectation(m_b)
+                        is_standalone_trailing_call = True
+                        call_spec_b = _parse_call_site(
+                            tokens, base_callee_b, allow_newline_parens=True, explicit_brace=index,
+                            resolve_type_fn=_resolve_in_scope, lookup_var_type_fn=_lookup_var_type,
+                        )
+                        act_recs_b = _active_receivers()
+                        cand_b = _lookup_callee_sigs_at(base_callee_b, call_spec_b, act_recs_b)
+                        if cand_b:
+                            m_b = _effective_matched_sigs(cand_b, call_spec_b, act_recs_b)
+                            if m_b:
+                                lambda_exp = _trailing_param_expectation(m_b)
             if (lambda_exp is None and not is_standalone_trailing_call
                     and not is_transparent_brace and kind == "block"
                     and not opens_when(tokens, index) and expect_stack):
                 top_e = expect_stack[-1]
                 if top_e["expected"] is not None and (pre_brace_depth == top_e["base_depth"] or pre_brace_depth in top_e["transparent_depths"]):
                     lambda_exp = top_e["expected"]
+            lambda_rec_from_exp = None
             if has_lambda_arrow:
                 arrow_idx, p_decl_list = lambda_arrow_of_brace.pop(index)
-                exp_list = (lambda_exp if isinstance(lambda_exp, list) else [lambda_exp]) if lambda_exp is not None else []
+                raw_exps, raw_recs = _unpack_lambda_expectations(lambda_exp)
+                cand_pairs = [
+                    (ep, hr) for ep, hr in zip(raw_exps, raw_recs)
+                    if (len(ep[0]) - (1 if hr else 0)) == len(p_decl_list)
+                ]
+                ann_ptypes = [
+                    _resolve_in_scope(p_tspan[0], p_tspan[1]) if p_tspan is not None else None
+                    for _, p_tspan in p_decl_list
+                ]
+                if len(cand_pairs) > 1 and any(pt is not None for pt in ann_ptypes):
+                    narrowed = [
+                        (ep, hr) for ep, hr in cand_pairs
+                        if all(
+                            ann_ptypes[i] is None
+                            or (_type_compatible(ann_ptypes[i], ep[0][(1 if hr else 0) + i], **match_kw)
+                                and _type_compatible(ep[0][(1 if hr else 0) + i], ann_ptypes[i], **match_kw))
+                            for i in range(len(p_decl_list))
+                        )
+                    ]
+                    if narrowed:
+                        cand_pairs = narrowed
+                exp_list = [ep[0][(1 if hr else 0):] for ep, hr in cand_pairs]
+                if cand_pairs and all(hr and len(ep[0]) >= 1 and ep[0][0] is not None for ep, hr in cand_pairs):
+                    rec0 = cand_pairs[0][0][0][0]
+                    if all(ep[0][0] == rec0 for ep, _ in cand_pairs):
+                        lambda_rec_from_exp = rec0
                 for pi, (p_name, p_tspan) in enumerate(p_decl_list):
                     pv_sigs, pv_noncall = None, False
                     if p_tspan is not None:
+                        pv_tk = ann_ptypes[pi]
                         pv_sigs, pv_noncall = _classify_value_binding(p_tspan[0], p_tspan[1])
-                    elif exp_list and all(pi < len(ep[0]) and ep[0][pi] is not None for ep in exp_list):
-                        first_pk = exp_list[0][0][pi]
-                        if all(ep[0][pi] == first_pk for ep in exp_list):
+                        if pv_tk is not None:
+                            lambda_value_types_at_arrow.setdefault(arrow_idx, {})[p_name] = pv_tk
+                    elif exp_list and all(pi < len(ep_ps) and ep_ps[pi] is not None for ep_ps in exp_list):
+                        first_pk = exp_list[0][pi]
+                        if all(ep_ps[pi] == first_pk for ep_ps in exp_list):
                             pv_sigs, pv_noncall = _classify_type_key_binding(first_pk)
+                            lambda_value_types_at_arrow.setdefault(arrow_idx, {})[p_name] = first_pk
                     if pv_sigs:
                         lambda_value_sigs_at_arrow.setdefault(arrow_idx, {}).setdefault(p_name, []).extend(pv_sigs)
                     elif pv_noncall:
                         lambda_noncallable_at_arrow.setdefault(arrow_idx, set()).add(p_name)
             elif not is_transparent_brace and kind == "block" and not opens_when(tokens, index) and lambda_exp is not None:
-                exp_list = lambda_exp if isinstance(lambda_exp, list) else [lambda_exp]
-                if exp_list and all(len(ep[0]) == 1 and ep[0][0] is not None for ep in exp_list):
-                    first_pk = exp_list[0][0][0]
-                    if all(ep[0][0] == first_pk for ep in exp_list):
-                        it_sigs, it_noncall = _classify_type_key_binding(first_pk)
-                        if it_sigs or it_noncall:
-                            block_names.add("it")
-                            if it_sigs:
-                                entry_val_sigs.setdefault("it", []).extend(it_sigs)
-                            elif it_noncall:
-                                entry_noncall.add("it")
+                raw_exps, raw_recs = _unpack_lambda_expectations(lambda_exp)
+                cand_it_pairs = [(ep, hr) for ep, hr in zip(raw_exps, raw_recs) if (len(ep[0]) - (1 if hr else 0)) == 1]
+                if cand_it_pairs:
+                    it_p0 = cand_it_pairs[0][0][0][1 if cand_it_pairs[0][1] else 0]
+                    if it_p0 is not None and all(ep[0][1 if hr else 0] == it_p0 for ep, hr in cand_it_pairs):
+                        it_sigs, it_noncall = _classify_type_key_binding(it_p0)
+                        block_names.add("it")
+                        entry_val_types["it"] = it_p0
+                        if it_sigs:
+                            entry_val_sigs.setdefault("it", []).extend(it_sigs)
+                        elif it_noncall:
+                            entry_noncall.add("it")
+                    if all(hr and len(ep[0]) >= 1 and ep[0][0] is not None for ep, hr in cand_it_pairs):
+                        rec0 = cand_it_pairs[0][0][0][0]
+                        if all(ep[0][0] == rec0 for ep, _ in cand_it_pairs):
+                            lambda_rec_from_exp = rec0
             brace_depth += 1
             if is_transparent_brace and expect_stack:
                 expect_stack[-1]["transparent_depths"].add(brace_depth)
@@ -5884,10 +6683,12 @@ def bare_references(source, only, extensions, project_types=None):
             entry = {
                 "kind": kind,
                 "depth": brace_depth,
+                "brace_index": index,
                 "names": block_names,
                 "local_value_sigs": entry_val_sigs,
+                "local_value_types_map": entry_val_types,
                 "noncallable_names": entry_noncall,
-                "implicit_receiver": pending_brace_receivers.pop(index, None),
+                "implicit_receiver": pending_brace_receivers.pop(index, None) or lambda_rec_from_exp,
                 "expected_return_fn": pending_brace_expected_fn.pop(index, None),
                 "expected_return_sig": pending_brace_expected_ret_sig.pop(index, None),
                 "own_name": source.declarations.class_own_names.get(index),
@@ -5900,6 +6701,7 @@ def bare_references(source, only, extensions, project_types=None):
                 "member_fun_specs": dict(source.declarations.member_fun_specs.get(index, ())),
                 "value_member_names": set(source.declarations.value_member_names.get(index, ())),
                 "value_member_types": dict(source.declarations.value_member_types.get(index, ())),
+                "value_member_has_rec": set(source.declarations.value_member_has_rec.get(index, ())),
                 "nested_classifiers": set(source.declarations.nested_classifiers.get(index, ())),
                 "nested_ctor_meta": dict(source.declarations.nested_ctor_meta.get(index, ())),
                 "static_ctor_meta": dict(source.declarations.static_ctor_meta.get(index, ())),
@@ -6101,7 +6903,10 @@ def bare_references(source, only, extensions, project_types=None):
             and index + 3 < total and tokens[index + 3][0] == "class"
         )
         can_be_direct_ref = not type_only and index not in infix_call_indices and not is_callable_ref
-        call_spec = _parse_call_site(tokens, index, allow_newline_parens=in_paren_or_bracket) if (can_be_direct_ref and not is_class_literal) else None
+        call_spec = _parse_call_site(
+            tokens, index, allow_newline_parens=in_paren_or_bracket,
+            resolve_type_fn=_resolve_in_scope, lookup_var_type_fn=_lookup_var_type,
+        ) if (can_be_direct_ref and not is_class_literal) else None
         after_gt = find_type_args_end(tokens, index + 1) if after == "<" else None
         enum_value = (
             can_be_direct_ref
@@ -6183,59 +6988,108 @@ def _qualify_declared_key(key, pkg_prefix, local_types):
     return key
 
 
+def _qualify_sig(sig, pkg, local_ts):
+    q_sig = dict(sig)
+    if "param_types" in q_sig:
+        q_sig["param_types"] = tuple(_qualify_declared_key(pt, pkg, local_ts) for pt in q_sig["param_types"])
+    if "return_type" in q_sig:
+        q_sig["return_type"] = _qualify_declared_key(q_sig["return_type"], pkg, local_ts)
+    if "receiver_type" in q_sig:
+        q_sig["receiver_type"] = _qualify_declared_key(q_sig["receiver_type"], pkg, local_ts)
+    if "param_fn_expectations" in q_sig:
+        q_sig["param_fn_expectations"] = tuple(
+            (
+                tuple(_qualify_declared_key(pk, pkg, local_ts) for pk in exp[0]),
+                _qualify_declared_key(exp[1], pkg, local_ts),
+            ) if exp is not None else None
+            for exp in q_sig["param_fn_expectations"]
+        )
+    if q_sig.get("without_receiver_sig") is not None:
+        q_sig["without_receiver_sig"] = _qualify_sig(q_sig["without_receiver_sig"], pkg, local_ts)
+    return q_sig
+
+
 def _build_project_types(analyzed):
     all_declared = set()
-    type_supers = {}
     type_variances = {}
     type_param_names = {}
-    type_param_bounds = {}
-    resolved_aliases = {}
     functional_interfaces = set()
-    invoke_sigs = {}
-    has_unknown_supers = {}
+    object_names = set()
+    project_alias_defs = {}
     for source in analyzed:
         if source.source_set == DEBUG_SOURCE_SET:
             continue
         d = source.declarations
         pkg = source.package
+        pkg_parts = tuple(pkg.split(".")) if pkg else ()
         local_ts = d.all_types_set
         for t in local_ts:
             all_declared.add(f"{pkg}.{t}")
-        for k, sups in d.type_supers.items():
-            type_supers[f"{pkg}.{k}"] = [_qualify_declared_key(s, pkg, local_ts) for s in sups]
         for k, v in d.type_variances.items():
             type_variances[f"{pkg}.{k}"] = v
         for k, pn in d.type_param_names.items():
             type_param_names[f"{pkg}.{k}"] = pn
+        for fi in d.functional_interfaces:
+            functional_interfaces.add(f"{pkg}.{fi}")
+        for ob in d.object_names:
+            object_names.add(f"{pkg}.{ob}")
+        for ta_name, (ta_s, ta_e, ta_cnames, ta_params) in d.alias_defs.items():
+            project_alias_defs[f"{pkg}.{ta_name}"] = (
+                source.tokens, ta_s, ta_e, ta_cnames, ta_params,
+                local_ts, pkg_parts, d.imported_aliases, d.resolved_aliases,
+            )
+    base_pt = {
+        "all_declared": all_declared,
+        "alias_defs": project_alias_defs,
+        "type_variances": type_variances,
+        "type_param_names": type_param_names,
+        "functional_interfaces": functional_interfaces,
+        "object_names": object_names,
+    }
+    for source in analyzed:
+        if source.source_set != DEBUG_SOURCE_SET and source.declarations._re_resolve is not None:
+            source.declarations._re_resolve(base_pt)
+    type_supers = {}
+    type_param_bounds = {}
+    resolved_aliases = {}
+    invoke_sigs = {}
+    ctor_sigs = {}
+    member_fun_sigs = {}
+    ext_invoke_sigs = []
+    has_unknown_supers = {}
+    debug_fun_sigs = {}
+    for source in analyzed:
+        d = source.declarations
+        pkg = source.package
+        local_ts = d.all_types_set
+        if source.source_set == DEBUG_SOURCE_SET:
+            for fname, flist in d.top_fun_sigs.items():
+                debug_fun_sigs[f"{pkg}.{fname}"] = [_qualify_sig(s, pkg, local_ts) for s in flist]
+            continue
+        for k, sups in d.type_supers.items():
+            type_supers[f"{pkg}.{k}"] = [_qualify_declared_key(s, pkg, local_ts) for s in sups]
         for k, bs in d.type_param_bounds.items():
             type_param_bounds[f"{pkg}.{k}"] = tuple(_qualify_declared_key(b, pkg, local_ts) for b in bs)
         for k, ak in d.resolved_aliases.items():
             resolved_aliases[f"{pkg}.{k}"] = _qualify_declared_key(ak, pkg, local_ts)
-        for fi in d.functional_interfaces:
-            functional_interfaces.add(f"{pkg}.{fi}")
         for b_idx, inv_list in d.invoke_arities.items():
             rel_c = d.class_canonical_names.get(b_idx)
             if not rel_c:
                 continue
-            q_list = []
-            for sig in inv_list:
-                q_sig = dict(sig)
-                if "param_types" in q_sig:
-                    q_sig["param_types"] = tuple(_qualify_declared_key(pt, pkg, local_ts) for pt in q_sig["param_types"])
-                if "return_type" in q_sig:
-                    q_sig["return_type"] = _qualify_declared_key(q_sig["return_type"], pkg, local_ts)
-                if "receiver_type" in q_sig:
-                    q_sig["receiver_type"] = _qualify_declared_key(q_sig["receiver_type"], pkg, local_ts)
-                if "param_fn_expectations" in q_sig:
-                    q_sig["param_fn_expectations"] = tuple(
-                        (
-                            tuple(_qualify_declared_key(pk, pkg, local_ts) for pk in exp[0]),
-                            _qualify_declared_key(exp[1], pkg, local_ts),
-                        ) if exp is not None else None
-                        for exp in q_sig["param_fn_expectations"]
-                    )
-                q_list.append(q_sig)
-            invoke_sigs[f"{pkg}.{rel_c}"] = q_list
+            invoke_sigs[f"{pkg}.{rel_c}"] = [_qualify_sig(sig, pkg, local_ts) for sig in inv_list]
+        for cls_name, c_list in d.nested_ctor_arities.get(-1, {}).items():
+            ctor_sigs[f"{pkg}.{cls_name}"] = [_qualify_sig(sig, pkg, local_ts) for sig in c_list]
+        for b_idx, m_dict in d.member_fun_specs.items():
+            rel_c = d.class_canonical_names.get(b_idx)
+            if not rel_c:
+                continue
+            member_fun_sigs[f"{pkg}.{rel_c}"] = {
+                mn: [_qualify_sig(sig, pkg, local_ts) for sig in ml]
+                for mn, ml in m_dict.items()
+            }
+        for _, is_priv, esig in d.ext_invoke_sigs:
+            if not is_priv:
+                ext_invoke_sigs.append(_qualify_sig(esig, pkg, local_ts))
         for b_idx, rel_c in d.class_canonical_names.items():
             fqn = f"{pkg}.{rel_c}"
             if b_idx in d.types_with_supertypes:
@@ -6248,14 +7102,20 @@ def _build_project_types(analyzed):
                 has_unknown_supers[fqn] = False
     return {
         "all_declared": all_declared,
+        "alias_defs": project_alias_defs,
         "type_supers": type_supers,
         "type_variances": type_variances,
         "type_param_names": type_param_names,
         "type_param_bounds": type_param_bounds,
         "resolved_aliases": resolved_aliases,
         "functional_interfaces": functional_interfaces,
+        "object_names": object_names,
         "invoke_sigs": invoke_sigs,
+        "ctor_sigs": ctor_sigs,
+        "member_fun_sigs": member_fun_sigs,
+        "ext_invoke_sigs": tuple(ext_invoke_sigs),
         "has_unknown_supers": has_unknown_supers,
+        "debug_fun_sigs": debug_fun_sigs,
     }
 
 
