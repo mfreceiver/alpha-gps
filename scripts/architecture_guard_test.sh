@@ -2437,7 +2437,7 @@ BIN=
 check "变异 59 被发现：identity2<Int, String> label@{ debugFlag } 漏报" out_lacks "R7 $MAIN_B3B7:19 → $DBGP.debugFlag"
 
 check "变异 60 改动了守卫（parse_declarations 主构造参数切片未剥除左右括号）" \
-  mutate "$TMP/mut60" 's/ctor_props = declare_parameters(found, tokens, ctor_pos + 1, ctor_end - 1, out_prop_spans=ctor_prop_spans)/ctor_props = declare_parameters(found, tokens, ctor_pos, ctor_end, out_prop_spans=ctor_prop_spans)/'
+  mutate "$TMP/mut60" '/^def parse_declarations/,/^def debug_only_symbols/s/found, tokens, ctor_pos + 1, ctor_end - 1,/found, tokens, ctor_pos, ctor_end,/'
 BIN="$TMP/mut60/architecture_guard.sh" guard "$R"
 BIN=
 check "变异 60 被发现：HostProp(private val debugFlag) 成员 getter 误报" out_has "R7 $MAIN_B3B7:27 → $DBGP.debugFlag"
@@ -8234,7 +8234,7 @@ check "变异 231a 被发现：cFn36.invoke 与 cNullFn36?.invoke 第 43/44 行�
 
 check "变异 231b 改动了守卫（_lookup_callee_sigs_at 撤销受信类型成员方法期待）" \
   mutate "$TMP/mut231b" \
-  '/def _lookup_callee_sigs_at/,/def _unwrap_paren_callee/s/if m_sigs:/if False:/'
+  '/def _lookup_callee_sigs_at/,/def _unwrap_paren_callee/s/return _pick_first_tier((fun_sigs, val_sigs, ext_sigs))/return ext_sigs/'
 BIN="$TMP/mut231b/architecture_guard.sh" guard "$RB36A" --strict; BIN=
 grep -vE ":(42|47) " "$TMP/b36a_expected" > "$TMP/mut231b_expected"
 check "变异 231b 被发现：h36.call 与 { hh: Holder36 -> ... } 第 42/47 行漏报" \
@@ -8750,7 +8750,7 @@ check "B3-B37 扩展invoke作用域与塔序/protected继承/成员伴生泛型�
 
 check "变异 236b 改动了守卫（_infer_ctor_or_object_rhs_key 撤销成员构造器推断）" \
   mutate "$TMP/mut236b" \
-  '/_infer_ctor_or_object_rhs_key/,/^def /s/if not ctor_list:/if True:/'
+  '/_infer_ctor_or_object_rhs_key/,/^def _extract_type_param_decls/s/if not ctor_list and not has_comp_inv:/if True:/'
 BIN="$TMP/mut236b/architecture_guard.sh" guard "$RB37B" --strict; BIN=
 { grep -vE ":(43|45) " "$TMP/b37b_expected"
   echo "R7 $B37BUSE:44 → $DBGP.compCtor37"
@@ -9016,7 +9016,7 @@ check "变异 243c 被发现：跨文件父类 protected 扩展 C38A.invoke 第 
 
 check "变异 243d 改动了守卫（_active_ext_invoke_sigs 撤销同文件显式 import invoke 标记）" \
   mutate "$TMP/mut243d" \
-  '/def _active_ext_invoke_sigs/,/def _classify_type_key_binding/s/_from_pkg_ext=("explicit" if source\.package in inv_pkgs else True)/_from_pkg_ext=True/'
+  '/def _active_ext_invoke_sigs/,/def _classify_type_key_binding/s/pkg_flag = "explicit" if source\.package in inv_pkgs else True/pkg_flag = True/'
 BIN="$TMP/mut243d/architecture_guard.sh" guard "$RB38A" --strict; BIN=
 { cat "$TMP/b38a_expected"
   echo "R7 $B38ASAME:7 → $DBGP.sameImp38"
@@ -9086,7 +9086,7 @@ check "变异 246a 被发现：<T : CharSequence> where T : Mark38 丢弃第二�
 
 check "变异 246b 改动了守卫（_resolve_mvar_env 撤销依赖类型参数上界解析）" \
   mutate "$TMP/mut246b" \
-  '/def _resolve_mvar_env/,/def parse_declarations/s/_type_env=mvar_env,/_type_env=None,/'
+  '/def _resolve_mvar_env/,/def parse_declarations/s/_type_env=own_env,/_type_env=base_env,/'
 BIN="$TMP/mut246b/architecture_guard.sh" guard "$RB38A" --strict; BIN=
 grep -vF ":64 " "$TMP/b38a_expected" > "$TMP/mut246b_expected"
 check "变异 246b 被发现：<T : Number, U : T> 依赖上界失效第 64 行漏报" \
@@ -9232,7 +9232,7 @@ check "变异 248a 被发现：IntArray 传入 vararg Number 第 36/37/38 行漏
 
 check "变异 248b 改动了守卫（_vararg_array_compatible 放行 Array<Int> 传入原始 vararg Int）" \
   mutate "$TMP/mut248b" \
-  '/def _vararg_array_compatible/,/def _matches_sig/s/if p_type\[0\] == "ext" and p_type\[1\] and len(p_type\[1\]) == 1 and p_type\[1\]\[0\] in _PRIMITIVE_SCALAR_TYPES and not p_type\[2\]:/if False:/'
+  '/def _vararg_array_compatible/,/def _matches_sig/s/if (not boxed_elem and p_type\[0\] == "ext" and p_type\[1\]/if (False and p_type[0] == "ext" and p_type[1]/'
 BIN="$TMP/mut248b/architecture_guard.sh" guard "$RB38B" --strict; BIN=
 grep -vE ":(39|40) " "$TMP/b38b_expected" > "$TMP/mut248b_expected"
 check "变异 248b 被发现：Array<Int> 传入 vararg Int 第 39/40 行漏报" \
@@ -9267,8 +9267,421 @@ BIN="$TMP/mut250/architecture_guard.sh" guard "$RB38B" --strict; BIN=
   echo "R7 $B38BUSE:45 → $DBGP.takeSerNum38"
   echo "R7 $B38BUSE:47 → $DBGP.takeZ38"
 } | sort -t: -k2,2n -s > "$TMP/mut250_expected"
+cat "$TMP/mut250_expected" >/dev/null
 check "变异 250 被发现：多最小公共接口交集退化导致第 45/47 行误报" \
   bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut250_expected" "$TMP/out"
+
+RB39A=$(new_repo b3b39-ext-ctor-bounds)
+register "$RB39A"
+kt "$RB39A" "$DBG" "$DBGP" \
+  'fun extPrivNest39(x: String) = 2' \
+  'fun extGenCross39(x: String) = 2' \
+  'fun extGenLoc39(x: String) = 2' \
+  'fun cPriv39(x: String) = 2' \
+  'fun cExp39(x: String) = 2' \
+  'fun cUnbound39(x: String) = 2' \
+  'fun cGood39(x: String) = 2' \
+  'fun cVa39(x: String) = 2' \
+  'fun cNone39(x: String) = 2' \
+  'fun selfComp39(x: Any) = 2' \
+  'fun shadowT39(x: Int) = 2'
+B39ATYPES="app/src/main/java/com/saschl/cameragps/debug/TypesB339A.kt"
+kt "$RB39A" "$B39ATYPES" "$DBGP" \
+  'class Rec39A' \
+  'open class ExtGenParent39<T> {' \
+  '    protected operator fun Rec39A.invoke(x: T) = 1' \
+  '}'
+B39AUSE="app/src/main/java/com/saschl/cameragps/debug/UseB339A.kt"
+kt "$RB39A" "$B39AUSE" "$DBGP" \
+  'class Wrong39' \
+  'class OuterNested39A {' \
+  '    private operator fun Rec39A.invoke(x: String) = 1' \
+  '    class Nested {' \
+  '        val extPrivNest39: Rec39A = Rec39A()' \
+  '        fun use() = extPrivNest39("x")' \
+  '    }' \
+  '}' \
+  'class ExtGenChild39 : ExtGenParent39<Int>() {' \
+  '    val extGenCross39: Rec39A = Rec39A()' \
+  '    fun use() = extGenCross39("x")' \
+  '}' \
+  'open class ExtGenLocParent39<T> {' \
+  '    protected operator fun Rec39A.invoke(x: T) = 1' \
+  '}' \
+  'class ExtGenLocChild39 : ExtGenLocParent39<Int>() {' \
+  '    val extGenLoc39: Rec39A = Rec39A()' \
+  '    fun use() = extGenLoc39("x")' \
+  '}' \
+  'class CtorPrivBox39 private constructor() {' \
+  '    operator fun invoke(x: String) = 1' \
+  '    companion object { operator fun invoke(): Wrong39 = Wrong39() }' \
+  '}' \
+  'class CtorExpBox39<T>(val v: T) {' \
+  '    operator fun invoke(x: String) = 1' \
+  '    companion object { operator fun <T> invoke(x: String): Wrong39 = Wrong39() }' \
+  '}' \
+  'class CtorBoundFnBox39<T>(val v: T) {' \
+  '    operator fun invoke(x: Int) = 1' \
+  '    companion object { operator fun invoke(x: String): (String) -> Int = { 1 } }' \
+  '}' \
+  'class ExplicitCtorGoodBox39<T>(x: T) {' \
+  '    operator fun invoke(x: Int) = 1' \
+  '    companion object { operator fun <T> invoke(x: String): Wrong39 = Wrong39() }' \
+  '}' \
+  'class CtorVarargBox39<T>(vararg val items: T) { operator fun invoke(x: T) = 1 }' \
+  'class CtorNoneBox39(x: Int) {' \
+  '    operator fun invoke(x: String) = 1' \
+  '    companion object { operator fun invoke(): Unit = Unit }' \
+  '}' \
+  'class ExtNotSelfComp39 : Comparable<String> { override fun compareTo(other: String) = 0 }' \
+  'class SelfCompBox39 { operator fun <T : Comparable<T>> invoke(x: T) = 1 }' \
+  'class ShadowTBox39<T> { operator fun <T : CharSequence> invoke(x: T) = 1 }' \
+  'class HostB339A {' \
+  '    val selfComp39 = SelfCompBox39()' \
+  '    val shadowT39: ShadowTBox39<Int> = ShadowTBox39()' \
+  '    fun useCtorPriv(): Int { val cPriv39 = CtorPrivBox39(); return cPriv39("x") }' \
+  '    fun useCtorExp(): Int { val cExp39 = CtorExpBox39<Int>("x"); return cExp39("x") }' \
+  '    fun useCtorUnbound(): Int { val cUnbound39 = CtorBoundFnBox39("x"); return cUnbound39("x") }' \
+  '    fun useCtorGood(): Int { val cGood39 = ExplicitCtorGoodBox39<Int>(1); return cGood39("x") }' \
+  '    fun useCtorVa(v: Array<Int>): Int { val cVa39 = CtorVarargBox39(*v); return cVa39("x") }' \
+  '    fun useCtorNone(): Int { val cNone39 = CtorNoneBox39(); return cNone39("x") }' \
+  '    fun useSelfComp() = selfComp39(ExtNotSelfComp39())' \
+  '    fun useShadowT() = shadowT39(2)' \
+  '}'
+git -C "$RB39A" add -A && git -C "$RB39A" commit -qm "b39a"
+guard "$RB39A" --strict
+W39A=$RC; cp "$TMP/out" "$TMP/w39a_out"
+guard "$RB39A" --strict --git-ref HEAD
+R39A=$RC; cp "$TMP/out" "$TMP/r39a_out"
+cat > "$TMP/b39a_expected" <<EOF
+R7 $B39AUSE:7 → $DBGP.extPrivNest39
+R7 $B39AUSE:12 → $DBGP.extGenCross39
+R7 $B39AUSE:19 → $DBGP.extGenLoc39
+R7 $B39AUSE:48 → $DBGP.cPriv39
+R7 $B39AUSE:49 → $DBGP.cExp39
+R7 $B39AUSE:50 → $DBGP.cUnbound39
+R7 $B39AUSE:51 → $DBGP.cGood39
+R7 $B39AUSE:52 → $DBGP.cVa39
+R7 $B39AUSE:53 → $DBGP.cNone39
+R7 $B39AUSE:54 → $DBGP.selfComp39
+R7 $B39AUSE:55 → $DBGP.shadowT39
+EOF
+check "B3-B39A 扩展私有嵌套/跨文件泛型扩展/伴生工厂/自引用上界精确命中 11 条" \
+  bash -c '[ "$1" -eq 1 ] && [ "$2" -eq 1 ] && diff -u "$3" <(grep "^R7 " "$4") && diff -u "$3" <(grep "^R7 " "$5")' _ "$W39A" "$R39A" "$TMP/b39a_expected" "$TMP/w39a_out" "$TMP/r39a_out"
+
+RB39AC=$(new_repo b3b39-ext-ctor-bounds-controls)
+register "$RB39AC"
+kt "$RB39AC" "$DBG" "$DBGP" \
+  'fun okPrivInner39(x: String) = 2' \
+  'fun okPrivComp39(x: String) = 2' \
+  'fun okProtComp39(x: String) = 2' \
+  'fun okExtStr39(x: String) = 2' \
+  'fun okExtRecGen39(x: String) = 2' \
+  'fun okDbgPriv39(x: Int) = 2' \
+  'private fun okDbgPriv39(x: String) = 3' \
+  'fun okFn39(x: String) = 2' \
+  'fun okOwnerCtor39(x: String) = 2' \
+  'fun okSelfComp39(x: Any) = 2' \
+  'fun okBoundTU39(a: Nothing?) = 2'
+B39ACTYPES="app/src/main/java/com/saschl/cameragps/debug/TypesB339AC.kt"
+kt "$RB39AC" "$B39ACTYPES" "$DBGP" \
+  'class Rec39AC' \
+  'class RecGen39AC<T>' \
+  'open class ParentComp39AC {' \
+  '    companion object { protected @JvmStatic operator fun Rec39AC.invoke(x: String) = 1 }' \
+  '}' \
+  'open class ParentStr39AC<T> { protected operator fun Rec39AC.invoke(x: T) = 1 }' \
+  'open class ParentRecGen39AC<T> { protected operator fun RecGen39AC<T>.invoke(x: T) = 1 }' \
+  'class BoundTU39AC<U> { operator fun <T : U?> invoke(a: T) = 1 }'
+B39ACUSE="app/src/main/java/com/saschl/cameragps/debug/UseB339AC.kt"
+kt "$RB39AC" "$B39ACUSE" "$DBGP" \
+  'class Wrong39C' \
+  'class HostInner39AC {' \
+  '    private operator fun Rec39AC.invoke(x: String) = 1' \
+  '    inner class Inner {' \
+  '        val okPrivInner39: Rec39AC = Rec39AC()' \
+  '        fun use() = okPrivInner39("x")' \
+  '    }' \
+  '}' \
+  'class HostCompPriv39AC {' \
+  '    companion object { private operator fun Rec39AC.invoke(x: String) = 1 }' \
+  '    val okPrivComp39: Rec39AC = Rec39AC()' \
+  '    fun use() = okPrivComp39("x")' \
+  '}' \
+  'class ChildComp39AC : ParentComp39AC() {' \
+  '    val okProtComp39: Rec39AC = Rec39AC()' \
+  '    fun use() = okProtComp39("x")' \
+  '}' \
+  'class ChildStr39AC : ParentStr39AC<String>() {' \
+  '    val okExtStr39: Rec39AC = Rec39AC()' \
+  '    fun use() = okExtStr39("x")' \
+  '}' \
+  'class ChildRecGen39AC : ParentRecGen39AC<String>() {' \
+  '    val okExtRecGen39: RecGen39AC<String> = RecGen39AC()' \
+  '    fun use() = okExtRecGen39("x")' \
+  '}' \
+  'class TagDbg39AC' \
+  'operator fun TagDbg39AC.invoke(x: String) = 1' \
+  'class BoxNum39AC<T : Number>(val v: T) {' \
+  '    operator fun invoke(x: Int) = 1' \
+  '    companion object { operator fun invoke(x: String): (String) -> Int = { 1 } }' \
+  '}' \
+  'class BoxOwner39AC private constructor() {' \
+  '    operator fun invoke(x: String) = 1' \
+  '    companion object { operator fun invoke(): Wrong39C = Wrong39C() }' \
+  '    fun use(): Int { val okOwnerCtor39 = BoxOwner39AC(); return okOwnerCtor39("x") }' \
+  '}' \
+  'class ExtGood39AC : Comparable<ExtGood39AC> { override fun compareTo(other: ExtGood39AC) = 0 }' \
+  'class SelfBox39AC { operator fun <T : Comparable<T>> invoke(x: T) = 1 }' \
+  'class HostB339AC {' \
+  '    val okDbgPriv39: TagDbg39AC = TagDbg39AC()' \
+  '    val okSelfComp39 = SelfBox39AC()' \
+  '    val okBoundTU39: BoundTU39AC<Int> = BoundTU39AC()' \
+  '    fun useDbgPriv() = okDbgPriv39("x")' \
+  '    fun useFn(): Int { val okFn39 = BoxNum39AC("x"); return okFn39("x") }' \
+  '    fun useSelf() = okSelfComp39(ExtGood39AC())' \
+  '    fun useBoundTU() = okBoundTU39(null)' \
+  '}'
+git -C "$RB39AC" add -A && git -C "$RB39AC" commit -qm "b39ac"
+guard "$RB39AC" --strict
+W39AC=$RC
+guard "$RB39AC" --strict --git-ref HEAD
+R39AC=$RC
+check "B3-B39A 对照全放行（0 命中）" bash -c '[ "$1" -eq 0 ] && [ "$2" -eq 0 ]' _ "$W39AC" "$R39AC"
+
+check "变异 251a 改动了守卫（_active_ext_invoke_sigs 私有扩展混淆全类体与实例分派）" \
+  mutate "$TMP/mut251a" \
+  '/def _active_ext_invoke_sigs/,/def _classify_type_key_binding/s/if owner_b in inst_braces:/if owner_b in all_braces:/'
+BIN="$TMP/mut251a/architecture_guard.sh" guard "$RB39A" --strict; BIN=
+grep -vF ":7 " "$TMP/b39a_expected" > "$TMP/mut251a_expected"
+check "变异 251a 被发现：非 inner Nested 私用外部类扩展 第 7 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut251a_expected" "$TMP/out"
+
+check "变异 251b 改动了守卫（_active_ext_invoke_sigs 继承泛型成员扩展不代入分派实参）" \
+  mutate "$TMP/mut251b" \
+  '/def _active_ext_invoke_sigs/,/def _classify_type_key_binding/s/sub_esig = _subst_sig(esig, c_pnames, ia)/sub_esig = esig/'
+BIN="$TMP/mut251b/architecture_guard.sh" guard "$RB39A" --strict; BIN=
+grep -vE ":(12|19) " "$TMP/b39a_expected" > "$TMP/mut251b_expected"
+check "变异 251b 被发现：同文件与跨文件继承泛型扩展第 12/19 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut251b_expected" "$TMP/out"
+
+check "变异 252 改动了守卫（_build_project_types 放行 debug 文件 private 函数入重载表）" \
+  mutate "$TMP/mut252" \
+  's/\[_qualify_sig(s, pkg, local_ts) for s in flist if not s\.get("_is_private")\]/[_qualify_sig(s, pkg, local_ts) for s in flist]/g'
+BIN="$TMP/mut252/architecture_guard.sh" guard "$RB39AC" --strict; BIN=
+check "变异 252 被发现：Debug.kt private fun okDbgPriv39(String) 误报" out_has "R7 $B39ACUSE:44 → $DBGP.okDbgPriv39"
+
+check "变异 253a 改动了守卫（_infer_ctor_or_object_rhs_key 撤销类类型上界验证）" \
+  mutate "$TMP/mut253a" \
+  '/_infer_ctor_or_object_rhs_key/,/^def _extract_type_param_decls/s/if tp_bounds:/if False:/'
+BIN="$TMP/mut253a/architecture_guard.sh" guard "$RB39AC" --strict; BIN=
+check "变异 253a 被发现：BoxNum39AC<T : Number>(\"x\") 选伴生工厂函数值误报" out_has "R7 $B39ACUSE:45 → $DBGP.okFn39"
+
+check "变异 253b 改动了守卫（_infer_ctor_or_object_rhs_key 跳过 vararg * 展开泛型推断）" \
+  mutate "$TMP/mut253b" \
+  '/_infer_ctor_or_object_rhs_key/,/^def _extract_type_param_decls/s/if is_spread:/if is_spread:\n                arg_k = None\n            elif False:/'
+BIN="$TMP/mut253b/architecture_guard.sh" guard "$RB39A" --strict; BIN=
+grep -vF ":52 " "$TMP/b39a_expected" > "$TMP/mut253b_expected"
+check "变异 253b 被发现：CtorVarargBox39(*v) 推断 T 丢失第 52 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut253b_expected" "$TMP/out"
+
+check "变异 254 改动了守卫（_subst_mvar_ref 撤销自引用上界内层类型实参替换）" \
+  mutate "$TMP/mut254" \
+  '/def _subst_mvar_ref/,/def _arg_shape_compatible/s/if kind == "mvar_ref" and val == tp_name:/if False:/'
+BIN="$TMP/mut254/architecture_guard.sh" guard "$RB39A" --strict; BIN=
+grep -vF ":54 " "$TMP/b39a_expected" > "$TMP/mut254_expected"
+check "变异 254 被发现：T : Comparable<T> 自引用约束退化第 54 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut254_expected" "$TMP/out"
+
+RB39B=$(new_repo b3b39-tower-vararg-iife)
+register "$RB39B"
+kt "$RB39B" "$DBG" "$DBGP" \
+  'fun twPubPick39(x: Int) = 2' \
+  'fun twProtPick39(x: Int) = 2' \
+  'fun protOnlyVal39(x: Int) = 2' \
+  'fun cgValPick39(x: Int) = 2' \
+  'fun vProjIn39(vararg v: Any?) = 2' \
+  'fun vGenPrim39(vararg v: Int) = 2' \
+  'fun iifeContraBad39(x: Any) = 2' \
+  'fun iifeInvBad39(x: Any) = 2' \
+  'fun outBoxBad39(x: String) = 2'
+B39BTYPES="app/src/main/java/com/saschl/cameragps/debug/TypesB339B.kt"
+kt "$RB39B" "$B39BTYPES" "$DBGP" \
+  'class ValProtCallee39 {' \
+  '    protected val call: ((String) -> Int) -> Int = { it("x") }' \
+  '    fun call(f: (Int) -> Int) = f(1)' \
+  '}' \
+  'class ProtOnlyVal39 {' \
+  '    protected val call: ((String) -> Int) -> Int = { it("x") }' \
+  '}' \
+  'class CrossGenCallee39<T>(v: T) {' \
+  '    val call: ((T) -> Int) -> Int = { f -> f(v) }' \
+  '}'
+B39BUSE="app/src/main/java/com/saschl/cameragps/debug/UseB339B.kt"
+kt "$RB39B" "$B39BUSE" "$DBGP" \
+  'class ValPubCallee39 {' \
+  '    public val call: ((String) -> Int) -> Int = { it("x") }' \
+  '    fun call(f: (Int) -> Int) = f(1)' \
+  '}' \
+  'open class IifeB39' \
+  'class IifeC39 : IifeB39()' \
+  'interface ContraG39<in T>' \
+  'class CG1_39 : ContraG39<IifeB39>' \
+  'class CG2_39 : ContraG39<IifeC39>' \
+  'interface InvG39<T>' \
+  'class IG1_39 : InvG39<Int>' \
+  'class IG2_39 : InvG39<Double>' \
+  'class OutBox39<T>(val v: T) { operator fun invoke(x: T) = 1 }' \
+  'private fun twPubPick39(x: String) = 1' \
+  'private fun twProtPick39(x: String) = 1' \
+  'private fun protOnlyVal39(x: String) = 1' \
+  'private fun cgValPick39(x: String) = 1' \
+  'class HostB339B {' \
+  '    val outBoxBad39: OutBox39<out String> = OutBox39("a")' \
+  '    fun vProjIn39(vararg v: Number) = 1' \
+  '    fun <T> vGenPrim39(vararg v: T) = 1' \
+  '    fun iifeContraBad39(x: ContraG39<IifeB39>) = 1' \
+  '    fun iifeInvBad39(x: InvG39<Number>) = 1' \
+  '    fun useTowerPub(c: ValPubCallee39?) = c!!.call(::twPubPick39)' \
+  '    fun useTowerProt(c: ValProtCallee39?) = c!!.call(::twProtPick39)' \
+  '    fun useProtOnlyVal(c: ProtOnlyVal39): Int {' \
+  '        val call: ProtOnlyVal39.((Int) -> Int) -> Int = { f -> f(1) }' \
+  '        return c.call(::protOnlyVal39)' \
+  '    }' \
+  '    fun useCrossGenVal(c: CrossGenCallee39<Int>) = c.call(::cgValPick39)' \
+  '    fun useVarargIn(v: Array<in Int>) = vProjIn39(*v)' \
+  '    fun useVarargPrim(v: IntArray) = vGenPrim39(*v)' \
+  '    fun useIifeContra(b: Boolean, l: CG1_39, r: CG2_39) = iifeContraBad39((loop@{ if (b) return@loop l; r })())' \
+  '    fun useIifeInv(b: Boolean, l: IG1_39, r: IG2_39) = iifeInvBad39((loop@{ if (b) return@loop l; r })())' \
+  '    fun useOutBox() = outBoxBad39("t")' \
+  '}'
+git -C "$RB39B" add -A && git -C "$RB39B" commit -qm "b39b"
+guard "$RB39B" --strict
+W39B=$RC; cp "$TMP/out" "$TMP/w39b_out"
+guard "$RB39B" --strict --git-ref HEAD
+R39B=$RC; cp "$TMP/out" "$TMP/r39b_out"
+cat > "$TMP/b39b_expected" <<EOF
+R7 $B39BUSE:25 → $DBGP.twPubPick39
+R7 $B39BUSE:26 → $DBGP.twProtPick39
+R7 $B39BUSE:29 → $DBGP.protOnlyVal39
+R7 $B39BUSE:31 → $DBGP.cgValPick39
+R7 $B39BUSE:32 → $DBGP.vProjIn39
+R7 $B39BUSE:33 → $DBGP.vGenPrim39
+R7 $B39BUSE:34 → $DBGP.iifeContraBad39
+R7 $B39BUSE:35 → $DBGP.iifeInvBad39
+R7 $B39BUSE:36 → $DBGP.outBoxBad39
+EOF
+check "B3-B39B 塔序成员函数值/跨文件泛型函数值/vararg投影/逆变与不变LUB/out阻塞精确命中 9 条" \
+  bash -c '[ "$1" -eq 1 ] && [ "$2" -eq 1 ] && diff -u "$3" <(grep "^R7 " "$4") && diff -u "$3" <(grep "^R7 " "$5")' _ "$W39B" "$R39B" "$TMP/b39b_expected" "$TMP/w39b_out" "$TMP/r39b_out"
+
+RB39BC=$(new_repo b3b39-tower-vararg-iife-controls)
+register "$RB39BC"
+kt "$RB39BC" "$DBG" "$DBGP" \
+  'fun okVaGenInt39(vararg v: Int?) = 2' \
+  'fun okContraC39(x: Any) = 2' \
+  'fun okContraNothing39(x: Any) = 2' \
+  'fun okIifeOutNum39(x: Any) = 2' \
+  'fun okCrossValStr39(x: Int) = 2' \
+  'fun okValFallback39(x: Int) = 2'
+B39BCTYPES="app/src/main/java/com/saschl/cameragps/debug/TypesB339BC.kt"
+kt "$RB39BC" "$B39BCTYPES" "$DBGP" \
+  'class CrossGenStrCallee39<T>(v: T) { val call: ((T) -> Int) -> Int = { f -> f(v) } }'
+B39BCUSE="app/src/main/java/com/saschl/cameragps/debug/UseB339BC.kt"
+kt "$RB39BC" "$B39BCUSE" "$DBGP" \
+  'open class VaParent39C<T> { fun okVaGenInt39(vararg v: T) = 1 }' \
+  'open class IifeBC39' \
+  'class IifeCC39 : IifeBC39()' \
+  'interface ContraGC39<in T>' \
+  'class CG1C_39 : ContraGC39<IifeBC39>' \
+  'class CG2C_39 : ContraGC39<IifeCC39>' \
+  'interface InvGC39<T>' \
+  'class IG1C_39 : InvGC39<Int>' \
+  'class IG2C_39 : InvGC39<Double>' \
+  'class ValFallbackCallee39 {' \
+  '    public val call: ((String) -> Int) -> Int = { it("x") }' \
+  '    fun call(a: Int, b: Int) = a + b' \
+  '}' \
+  'private fun okCrossValStr39(x: String) = 1' \
+  'private fun okValFallback39(x: String) = 1' \
+  'class HostB339BC : VaParent39C<Int>() {' \
+  '    fun okContraC39(x: ContraGC39<IifeCC39>) = 1' \
+  '    fun okContraNothing39(x: ContraGC39<Nothing>) = 1' \
+  '    fun okIifeOutNum39(x: InvGC39<out Number>) = 1' \
+  '    fun useVaGenInt(v: Array<out Int>) = okVaGenInt39(*v)' \
+  '    fun useContraC(b: Boolean, l: CG1C_39, r: CG2C_39) = okContraC39((loop@{ if (b) return@loop l; r })())' \
+  '    fun useContraN(b: Boolean, l: CG1C_39, r: CG2C_39) = okContraNothing39((loop@{ if (b) return@loop l; r })())' \
+  '    fun useOutNum(b: Boolean, l: IG1C_39, r: IG2C_39) = okIifeOutNum39((loop@{ if (b) return@loop l; r })())' \
+  '    fun useCrossStr(c: CrossGenStrCallee39<String>) = c.call(::okCrossValStr39)' \
+  '    fun useFallback(c: ValFallbackCallee39) = c.call(::okValFallback39)' \
+  '}'
+git -C "$RB39BC" add -A && git -C "$RB39BC" commit -qm "b39bc"
+guard "$RB39BC" --strict
+W39BC=$RC
+guard "$RB39BC" --strict --git-ref HEAD
+R39BC=$RC
+check "B3-B39B 对照全放行（0 命中）" bash -c '[ "$1" -eq 0 ] && [ "$2" -eq 0 ]' _ "$W39BC" "$R39BC"
+
+check "变异 255a 改动了守卫（_lookup_callee_sigs_at 混同成员方法与函数值塔序）" \
+  mutate "$TMP/mut255a" \
+  '/def _lookup_callee_sigs_at/,/def _unwrap_paren_callee/s/return _pick_first_tier((fun_sigs, val_sigs, ext_sigs))/return [*fun_sigs, *val_sigs, *ext_sigs]/'
+BIN="$TMP/mut255a/architecture_guard.sh" guard "$RB39B" --strict; BIN=
+grep -vF ":25 " "$TMP/b39b_expected" > "$TMP/mut255a_expected"
+check "变异 255a 被发现：val call 混入 fun call 导致第 25 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut255a_expected" "$TMP/out"
+
+check "变异 255b 改动了守卫（_lookup_callee_sigs_at 撤销跨文件 protected 函数值过滤）" \
+  mutate "$TMP/mut255b" \
+  '/def _lookup_callee_sigs_at/,/def _unwrap_paren_callee/s/if prot_ok or c_name not in project_types\.get("protected_value_members", {})\.get(cname, ()):/if True:/'
+BIN="$TMP/mut255b/architecture_guard.sh" guard "$RB39B" --strict; BIN=
+grep -vF ":29 " "$TMP/b39b_expected" > "$TMP/mut255b_expected"
+check "变异 255b 被发现：跨文件 protected val call 未拦截导致第 29 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut255b_expected" "$TMP/out"
+
+check "变异 256 改动了守卫（_subst_sig_with_map 丢失泛型类 vararg 装箱表示标记）" \
+  mutate "$TMP/mut256" \
+  '/def _subst_sig_with_map/,/def _extract_tp_arg_bindings/s/if boxed_varargs:/if False:/'
+BIN="$TMP/mut256/architecture_guard.sh" guard "$RB39BC" --strict; BIN=
+check "变异 256 被发现：Parent<Int> 继承 vararg T 退化为原始 IntArray 误报" out_has "R7 $B39BCUSE:21 → $DBGP.okVaGenInt39"
+
+check "变异 257 改动了守卫（_compute_common_super_key 撤销逆变泛型参数下界合并）" \
+  mutate "$TMP/mut257" \
+  '/def _compute_common_super_key/,/def _infer_ctor_or_object_rhs_key/s/elif (dvar == "in"/elif (False/'
+BIN="$TMP/mut257/architecture_guard.sh" guard "$RB39BC" --strict; BIN=
+{ echo "R7 $B39BCUSE:22 → $DBGP.okContraC39"
+  echo "R7 $B39BCUSE:23 → $DBGP.okContraNothing39"
+} > "$TMP/mut257_expected"
+check "变异 257 被发现：ContraG<IifeBC39> 与 ContraG<IifeCC39> 第 22/23 行误报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut257_expected" "$TMP/out"
+
+check "变异 258a 改动了守卫（crossfile-value-nosubst：跨文件成员函数值撤销实参替换）" \
+  mutate "$TMP/mut258a" \
+  '/elif project_types:/,/scope_ext_cands = _lookup_call_sigs/s/sub_vs = _subst_sig(vs, c_pnames, inst_args)/sub_vs = vs/'
+BIN="$TMP/mut258a/architecture_guard.sh" guard "$RB39B" --strict; BIN=
+grep -vF ":31 " "$TMP/b39b_expected" > "$TMP/mut258a_expected"
+check "变异 258a 被发现：CrossGenCallee39<Int>.call(::cgValPick39) 第 31 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut258a_expected" "$TMP/out"
+
+check "变异 258b 改动了守卫（generic-lub-drop-recursion：关闭泛型公共参数递归合并）" \
+  mutate "$TMP/mut258b" \
+  '/def _compute_common_super_key/,/def _infer_ctor_or_object_rhs_key/s/elif _depth < 2 and /elif False and _depth < 2 and /'
+BIN="$TMP/mut258b/architecture_guard.sh" guard "$RB39BC" --strict; BIN=
+check "变异 258b 被发现：InvG39<out Number> 公共超类型退化第 24 行误报" out_has "R7 $B39BCUSE:24 → $DBGP.okIifeOutNum39"
+
+check "变异 258c 改动了守卫（out-unblocks-input：out 投影不再拦截输入槽位替换）" \
+  mutate "$TMP/mut258c" \
+  '/def _subst_sig_with_map/,/def _extract_tp_arg_bindings/s/if proj in ("\*", "out")}/if proj in ("*",)}/'
+BIN="$TMP/mut258c/architecture_guard.sh" guard "$RB39B" --strict; BIN=
+grep -vF ":36 " "$TMP/b39b_expected" > "$TMP/mut258c_expected"
+check "变异 258c 被发现：OutBox39<out String> 第 36 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut258c_expected" "$TMP/out"
+
+check "变异 258d 改动了守卫（vararg-ignore-in：_vararg_array_compatible 放行 Array<in Int>）" \
+  mutate "$TMP/mut258d" \
+  '/def _vararg_array_compatible/,/def _matches_sig/s/if aa\[0\]\[0\] in ("\*", "in") or aa\[0\]\[1\] is None:/if aa[0][0] in ("*",) or aa[0][1] is None:/'
+BIN="$TMP/mut258d/architecture_guard.sh" guard "$RB39B" --strict; BIN=
+grep -vF ":32 " "$TMP/b39b_expected" > "$TMP/mut258d_expected"
+check "变异 258d 被发现：vProjIn39(*Array<in Int>) 第 32 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut258d_expected" "$TMP/out"
 
 echo "architecture_guard_test: $PASSED passed, $FAILED failed"
 [ "$FAILED" -eq 0 ]
