@@ -13130,5 +13130,202 @@ printf 'R7 %s:9 → %s.safeWrapD53\n' "$B53DUSE" "$DBGP" > "$TMP/mut273d1_ctrl_e
 check "变异 273d1 对照被发现：跨文件扩展接收者别名解析未触发二次收敛导致第 9 行误报" \
   bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut273d1_ctrl_expected" "$TMP/out"
 
+RB54A=$(new_repo b3b54-a)
+register "$RB54A"
+kt "$RB54A" "$DBG" "$DBGP" \
+  'fun farExp54(x: Int) = x' 'fun farSu54(x: Int) = x' 'fun farWEx54(x: Int) = x' 'fun farWSu54(x: Int) = x' \
+  'fun privWEx54(x: Int) = x' 'fun privWSu54(x: Int) = x' \
+  'fun ovFnEx54(x: Int) = x' 'fun ovFnSu54(x: Int) = x' 'fun ovFnLoc54(x: Int) = x' 'fun ovFnWr54(x: Int) = x'
+kt "$RB54A" "$APP_MAIN/java/com/saschl/cameragps/debug/Parents54.kt" "$DBGP" \
+  'typealias F0_54 = () -> String' \
+  'open class Far54 { companion object { operator fun A54.invoke(x: Int): Int = 7 } }' \
+  'open class OvOpBase54 { open operator fun F0_54.invoke(x: Int, y: Int = 1): Any = x + y }'
+B54AUSE=$APP_MAIN/debug/UseB354.kt
+kt "$RB54A" "$B54AUSE" "$DBGP" \
+  'private fun pass54(f: (Int) -> Int, x: Int) = f(x); private fun pass54(f: (String) -> Int, x: String) = f(x)' \
+  'private fun farExp54(x: String) = 1; private fun farSu54(x: String) = 1; private fun farWEx54(x: String) = 1; private fun farWSu54(x: String) = 1' \
+  'private fun privWEx54(x: String) = 1; private fun privWSu54(x: String) = 1' \
+  'private fun ovFnEx54(x: String) = 1; private fun ovFnSu54(x: String) = 1; private fun ovFnLoc54(x: String) = 1; private fun ovFnWr54(x: String) = 1' \
+  'class A54' \
+  'class Inherits54 : Far54() {' \
+  '  private fun wEx(a: A54) = a.invoke(1)' \
+  '  private fun wSu(a: A54) = a(1)' \
+  '  fun use(a: A54) {' \
+  '    pass54(::farExp54, a.invoke(1))' \
+  '    pass54(::farSu54, a(1))' \
+  '    pass54(::farWEx54, wEx(a))' \
+  '    pass54(::farWSu54, wSu(a))' \
+  '  }' \
+  '}' \
+  'typealias F0_54L = F0_54' \
+  'class HostPriv54 {' \
+  '  private companion object { operator fun F0_54.invoke(n: Int): Int = n }' \
+  '  private fun wrEx(f: F0_54) = f.invoke(1)' \
+  '  private fun wrSu(f: F0_54) = f(1)' \
+  '  fun use(f: F0_54) {' \
+  '    pass54(::privWEx54, wrEx(f))' \
+  '    pass54(::privWSu54, wrSu(f))' \
+  '  }' \
+  '}' \
+  'class OvOpSub54 : OvOpBase54() {' \
+  '  override fun F0_54.invoke(x: Int, y: Int): Int = x + y' \
+  '  private fun wr(f: F0_54) = f(1)' \
+  '  fun use(f: F0_54) {' \
+  '    val g: F0_54 = f' \
+  '    pass54(::ovFnEx54, f.invoke(1))' \
+  '    pass54(::ovFnSu54, f(1))' \
+  '    pass54(::ovFnLoc54, g(1))' \
+  '    pass54(::ovFnWr54, wr(f))' \
+  '  }' \
+  '}'
+guard "$RB54A" --strict; W54A=$RC; cp "$TMP/out" "$TMP/w54a_out"
+commit "$RB54A" "fixture b3b54-a"
+{ echo "R7 $B54AUSE:11 → $DBGP.farExp54"
+  echo "R7 $B54AUSE:12 → $DBGP.farSu54"
+  echo "R7 $B54AUSE:13 → $DBGP.farWEx54"
+  echo "R7 $B54AUSE:14 → $DBGP.farWSu54"
+  echo "R7 $B54AUSE:23 → $DBGP.privWEx54"
+  echo "R7 $B54AUSE:24 → $DBGP.privWSu54"
+  echo "R7 $B54AUSE:32 → $DBGP.ovFnEx54"
+  echo "R7 $B54AUSE:33 → $DBGP.ovFnSu54"
+  echo "R7 $B54AUSE:34 → $DBGP.ovFnLoc54"
+  echo "R7 $B54AUSE:35 → $DBGP.ovFnWr54"
+} > "$TMP/b54a_expected"
+guard "$RB54A" --strict --git-ref HEAD; R54A=$RC
+check "B3-B54 新回归正例工作树与 --git-ref 命中集合完全一致" \
+  bash -c '[ "$1" -eq 1 ] && [ "$2" -eq 1 ] && diff -u "$3" <(grep "^R7 " "$4") && diff -u "$3" <(grep "^R7 " "$5")' \
+  _ "$W54A" "$R54A" "$TMP/b54a_expected" "$TMP/w54a_out" "$TMP/out"
+
+RB54AC=$(new_repo b3b54-controls)
+register "$RB54AC"
+kt "$RB54AC" "$DBG" "$DBGP" \
+  'fun safeNearEx54(x: Int) = x' 'fun safeNearSu54(x: Int) = x' 'fun safeNearWEx54(x: Int) = x' 'fun safeNearWSu54(x: Int) = x' \
+  'fun safePrivChildEx54(x: Int) = x' 'fun safePrivChildSu54(x: Int) = x' \
+  'fun safeStaticCutEx54(x: Int) = x' 'fun safeStaticCutSu54(x: Int) = x' \
+  'fun safeNonOp54(x: Int) = x'
+kt "$RB54AC" "$APP_MAIN/java/com/saschl/cameragps/debug/Parents54C.kt" "$DBGP" \
+  'class A54C' \
+  'typealias F0_54C = () -> String' \
+  'open class Far54C { companion object { operator fun A54C.invoke(x: Int): Int = 7 } }' \
+  'open class Near54C : Far54C() { companion object { operator fun A54C.invoke(x: Number): String = "" } }'
+kt "$RB54AC" "$APP_MAIN/java/com/saschl/cameragps/star54c/Star54C.kt" "com.saschl.cameragps.star54c" \
+  "import $DBGP.F0_54C" \
+  'operator fun F0_54C.invoke(n: Number): String = ""'
+B54ACUSE=$APP_MAIN/debug/ControlsB354.kt
+kt "$RB54AC" "$B54ACUSE" "$DBGP" \
+  'import com.saschl.cameragps.star54c.*' \
+  'private fun pass54(f: (Int) -> Int, x: Int) = f(x); private fun pass54(f: (String) -> Int, x: String) = f(x)' \
+  'private fun safeNearEx54(x: String) = 1; private fun safeNearSu54(x: String) = 1; private fun safeNearWEx54(x: String) = 1; private fun safeNearWSu54(x: String) = 1' \
+  'private fun safePrivChildEx54(x: String) = 1; private fun safePrivChildSu54(x: String) = 1' \
+  'private fun safeStaticCutEx54(x: String) = 1; private fun safeStaticCutSu54(x: String) = 1' \
+  'private fun safeNonOp54(x: String) = 1' \
+  'class NearSub54C : Near54C() {' \
+  '  private fun wEx(a: A54C) = a.invoke(1)' \
+  '  private fun wSu(a: A54C) = a(1)' \
+  '  fun use(a: A54C) {' \
+  '    pass54(::safeNearEx54, a.invoke(1))' \
+  '    pass54(::safeNearSu54, a(1))' \
+  '    pass54(::safeNearWEx54, wEx(a))' \
+  '    pass54(::safeNearWSu54, wSu(a))' \
+  '  }' \
+  '}' \
+  'open class ParentPriv54C {' \
+  '  private companion object { operator fun F0_54C.invoke(n: Int): Int = n }' \
+  '}' \
+  'class ChildPriv54C : ParentPriv54C() {' \
+  '  fun use(f: F0_54C) {' \
+  '    pass54(::safePrivChildEx54, f.invoke(1))' \
+  '    pass54(::safePrivChildSu54, f(1))' \
+  '  }' \
+  '}' \
+  'class Outer54C {' \
+  '  operator fun F0_54C.invoke(n: Int): Int = n' \
+  '  companion object { operator fun F0_54C.invoke(n: Number): String = "" }' \
+  '  class Static {' \
+  '    private fun wEx(f: F0_54C) = f.invoke(1)' \
+  '    private fun wSu(f: F0_54C) = f(1)' \
+  '    fun use(f: F0_54C) {' \
+  '      pass54(::safeStaticCutEx54, wEx(f))' \
+  '      pass54(::safeStaticCutSu54, wSu(f))' \
+  '    }' \
+  '  }' \
+  '}' \
+  'open class OvNonOpBase54C { open fun F0_54C.invoke(x: Int, y: Int = 1): Any = x }' \
+  'class OvNonOpSub54C : OvNonOpBase54C() {' \
+  '  override fun F0_54C.invoke(x: Int, y: Int): Int = x' \
+  '  private fun wr(f: F0_54C) = f(1)' \
+  '  fun use(f: F0_54C) { pass54(::safeNonOp54, wr(f)) }' \
+  '}'
+guard "$RB54AC" --strict; W54AC=$RC
+commit "$RB54AC" "fixture b3b54-controls"
+guard "$RB54AC" --strict --git-ref HEAD; R54AC=$RC
+check "B3-B54 对照全部放行（近祖先伴生/同文件子类不越权看私有伴生/静态嵌套截断外部实例/非operator覆盖不获得operator，0 命中）" \
+  bash -c '[ "$1" -eq 0 ] && [ "$2" -eq 0 ]' _ "$W54AC" "$R54AC"
+
+check "变异 274a1 改动了守卫（_active_ext_invoke_sigs 撤销跨文件伴生扩展接收者限定键匹配）" \
+  mutate "$TMP/mut274a1" \
+  '/def _active_ext_invoke_sigs/,/def _classify_type_key_binding/s/_append_matched_ext(esig, anc_c, cand_canons\[anc_c\], comp_cands, ext_tier=c_tier, match_k=qual_t_key)/_append_matched_ext(esig, anc_c, cand_canons[anc_c], comp_cands, ext_tier=c_tier)/'
+BIN="$TMP/mut274a1/architecture_guard.sh" guard "$RB54A" --strict; BIN=
+grep -vF ":12 " "$TMP/b54a_expected" > "$TMP/mut274a1_expected"
+check "变异 274a1 被发现：跨文件父伴生隐式调用第 12 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut274a1_expected" "$TMP/out"
+
+check "变异 274a2 改动了守卫（_build_project_types 撤销声明重算前置 companion_canons）" \
+  mutate "$TMP/mut274a2" \
+  '/^def _build_project_types/,/def _iter_prod_ret_slots/s/"companion_canons": companion_canons,/"companion_canons": {},/'
+BIN="$TMP/mut274a2/architecture_guard.sh" guard "$RB54A" --strict; BIN=
+grep -vE ":(13|14) " "$TMP/b54a_expected" > "$TMP/mut274a2_expected"
+check "变异 274a2 被发现：声明包装调用跨文件父伴生第 13/14 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut274a2_expected" "$TMP/out"
+
+check "变异 274b1 改动了守卫（_declared_ancestor_distances 压平祖先继承深度）" \
+  mutate "$TMP/mut274b1" \
+  '/def _declared_ancestor_distances/,/def _filter_ext_override_winners/s/dists\[sup_c\] = nd/dists[sup_c] = 1/'
+BIN="$TMP/mut274b1/architecture_guard.sh" guard "$RB54AC" --strict; BIN=
+printf 'R7 %s:12 → %s.safeNearEx54\nR7 %s:13 → %s.safeNearSu54\nR7 %s:14 → %s.safeNearWEx54\nR7 %s:15 → %s.safeNearWSu54\n' \
+  "$B54ACUSE" "$DBGP" "$B54ACUSE" "$DBGP" "$B54ACUSE" "$DBGP" "$B54ACUSE" "$DBGP" > "$TMP/mut274b1_ctrl_expected"
+check "变异 274b1 对照被发现：远祖伴生抢占近祖伴生导致第 12-15 行误报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut274b1_ctrl_expected" "$TMP/out"
+
+check "变异 274c1 改动了守卫（_active_ext_invoke_sigs 撤销同文件私有伴生归属检查）" \
+  mutate "$TMP/mut274c1" \
+  '/def _active_ext_invoke_sigs/,/def _classify_type_key_binding/s/comp_host_b in all_braces or comp_host_b not in source\.declarations\.host_private_companions/True/'
+BIN="$TMP/mut274c1/architecture_guard.sh" guard "$RB54AC" --strict; BIN=
+printf 'R7 %s:24 → %s.safePrivChildSu54\n' "$B54ACUSE" "$DBGP" > "$TMP/mut274c1_ctrl_expected"
+check "变异 274c1 对照被发现：子类越权调用同文件父类私有伴生第 24 行误报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut274c1_ctrl_expected" "$TMP/out"
+
+check "变异 274c2 改动了守卫（_br_active_ext_tiers 撤销宿主私有伴生声明查找）" \
+  mutate "$TMP/mut274c2" \
+  '/def _br_active_ext_tiers/,/def _val_sigs_for/s/if _chb == hb_idx and _cb != hb_idx:/if False:/'
+BIN="$TMP/mut274c2/architecture_guard.sh" guard "$RB54A" --strict; BIN=
+grep -vE ":(23|24) " "$TMP/b54a_expected" > "$TMP/mut274c2_expected"
+check "变异 274c2 被发现：宿主包装调用自身私有伴生第 23/24 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut274c2_expected" "$TMP/out"
+
+check "变异 274d1 改动了守卫（_br_active_ext_tiers 撤销静态嵌套对外部实例扩展截断）" \
+  mutate "$TMP/mut274d1" \
+  '/def _br_active_ext_tiers/,/own_comp_tier = \[\]/s/if not (br_rec_cut and not is_obj_host):/if True:/'
+BIN="$TMP/mut274d1/architecture_guard.sh" guard "$RB54AC" --strict; BIN=
+printf 'R7 %s:34 → %s.safeStaticCutEx54\nR7 %s:35 → %s.safeStaticCutSu54\n' "$B54ACUSE" "$DBGP" "$B54ACUSE" "$DBGP" > "$TMP/mut274d1_ctrl_expected"
+check "变异 274d1 对照被发现：静态嵌套包装误用外部实例扩展导致第 34/35 行误报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut274d1_ctrl_expected" "$TMP/out"
+
+check "变异 274e1 改动了守卫（DeclarationScanner 撤销成员扩展覆盖的 ext_invoke_sigs 收录）" \
+  mutate "$TMP/mut274e1" \
+  '/if extension and declared is not None:/,/if not extension and declared is not None:/s/if declared == "invoke" and ("operator" in mod_set or (ext_owner != -1 and "override" in mod_set)):/if declared == "invoke" and "operator" in mod_set:/'
+BIN="$TMP/mut274e1/architecture_guard.sh" guard "$RB54A" --strict; BIN=
+grep -vE ":(33|34) " "$TMP/b54a_expected" > "$TMP/mut274e1_expected"
+check "变异 274e1 被发现：省略 operator 的成员扩展覆盖正文隐式调用第 33/34 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut274e1_expected" "$TMP/out"
+
+check "变异 274e2 改动了守卫（_br_active_ext_tiers 分组前即丢弃非显式 operator 扩展覆盖）" \
+  mutate "$TMP/mut274e2" \
+  '/def _br_active_ext_tiers/,/elif project_types:/s/if operator_only and not (es\.get("_is_operator") or es\.get("_is_override")):/if operator_only and not es.get("_is_operator"):/'
+BIN="$TMP/mut274e2/architecture_guard.sh" guard "$RB54A" --strict; BIN=
+grep -vF ":35 " "$TMP/b54a_expected" > "$TMP/mut274e2_expected"
+check "变异 274e2 被发现：声明包装省略 operator 的成员扩展覆盖第 35 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut274e2_expected" "$TMP/out"
+
 echo "architecture_guard_test: $PASSED passed, $FAILED failed"
 [ "$FAILED" -eq 0 ]
