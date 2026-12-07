@@ -9022,7 +9022,7 @@ check "变异 243a 被发现：局部 operator fun LocC38.invoke 第 50 行误�
 
 check "变异 243b 改动了守卫（_active_ext_invoke_sigs 撤销伴生扩展 invoke 查找）" \
   mutate "$TMP/mut243b" \
-  '/def _active_ext_invoke_sigs/,/def _classify_type_key_binding/s/comp_host_b is not None and/False and/'
+  '/def _active_ext_invoke_sigs/,/def _classify_type_key_binding/s/elif comp_hit:/elif False:/'
 BIN="$TMP/mut243b/architecture_guard.sh" guard "$RB38A" --strict; BIN=
 { cat "$TMP/b38a_expected"
   echo "R7 $B38AUSE:22 → $DBGP.compExt38"
@@ -13326,6 +13326,281 @@ BIN="$TMP/mut274e2/architecture_guard.sh" guard "$RB54A" --strict; BIN=
 grep -vF ":35 " "$TMP/b54a_expected" > "$TMP/mut274e2_expected"
 check "变异 274e2 被发现：声明包装省略 operator 的成员扩展覆盖第 35 行漏报" \
   bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut274e2_expected" "$TMP/out"
+
+# B3-B55（F-A07 第 52 轮）：跨文件伴生实参限定键、祖先伴生排除接口、静态边界保留外类祖先伴生与外层具名对象、同派发层覆盖合并、伴生自身继承链
+RB55A=$(new_repo b3b55-a)
+register "$RB55A"
+kt "$RB55A" "$DBG" "$DBGP" \
+  'fun argEx55(x: Int) = x' 'fun argSu55(x: Int) = x' 'fun argWEx55(x: Int) = x' 'fun argWSu55(x: Int) = x' \
+  'fun ancEx55(x: Int) = x' 'fun ancSu55(x: Int) = x' 'fun ancWEx55(x: Int) = x' 'fun ancWSu55(x: Int) = x' \
+  'fun objEx55(x: Int) = x' 'fun objSu55(x: Int) = x' 'fun objWEx55(x: Int) = x' 'fun objWSu55(x: Int) = x' \
+  'fun ciIn55(x: Int) = x' 'fun ciStEx55(x: Int) = x' 'fun ciStSu55(x: Int) = x' 'fun ciStWEx55(x: Int) = x' 'fun ciStWSu55(x: Int) = x' \
+  'fun ciHostEx55(x: Int) = x' 'fun ciHostSu55(x: Int) = x' 'fun ciHostWEx55(x: Int) = x' 'fun ciHostWSu55(x: Int) = x'
+kt "$RB55A" "$APP_MAIN/java/com/saschl/cameragps/debug/Parents55.kt" "$DBGP" \
+  'open class ParentArg55 { companion object { operator fun ArgRec55.invoke(n: ArgVal55): Int = 1 } }' \
+  'open class FarAnc55 { companion object { operator fun A55.invoke(n: Int): Int = n } }' \
+  'open class Provider55 { operator fun A55.invoke(n: Int): Int = n }'
+B55AUSE=$APP_MAIN/debug/UseB355.kt
+kt "$RB55A" "$B55AUSE" "$DBGP" \
+  'private fun pass55(f: (Int) -> Int, x: Int) = f(x); private fun pass55(f: (String) -> Int, x: String) = f(x)' \
+  'private fun argEx55(x: String) = 1; private fun argSu55(x: String) = 1; private fun argWEx55(x: String) = 1; private fun argWSu55(x: String) = 1' \
+  'private fun ancEx55(x: String) = 1; private fun ancSu55(x: String) = 1; private fun ancWEx55(x: String) = 1; private fun ancWSu55(x: String) = 1' \
+  'private fun objEx55(x: String) = 1; private fun objSu55(x: String) = 1; private fun objWEx55(x: String) = 1; private fun objWSu55(x: String) = 1' \
+  'private fun ciIn55(x: String) = 1; private fun ciStEx55(x: String) = 1; private fun ciStSu55(x: String) = 1; private fun ciStWEx55(x: String) = 1; private fun ciStWSu55(x: String) = 1' \
+  'private fun ciHostEx55(x: String) = 1; private fun ciHostSu55(x: String) = 1; private fun ciHostWEx55(x: String) = 1; private fun ciHostWSu55(x: String) = 1' \
+  'class A55; class ArgRec55; class ArgVal55; typealias Fn0_55 = () -> String' \
+  'operator fun ArgRec55.invoke(n: Any): String = ""; operator fun A55.invoke(n: Number): String = ""' \
+  'class ChildArg55 : ParentArg55() {' \
+  '  private fun wEx(a: ArgRec55, n: ArgVal55) = a.invoke(n)' \
+  '  private fun wSu(a: ArgRec55, n: ArgVal55) = a(n)' \
+  '  fun use(a: ArgRec55, n: ArgVal55) {' \
+  '    pass55(::argEx55, a.invoke(n))' \
+  '    pass55(::argSu55, a(n))' \
+  '    pass55(::argWEx55, wEx(a, n))' \
+  '    pass55(::argWSu55, wSu(a, n))' \
+  '  }' \
+  '}' \
+  'class HostAnc55 : FarAnc55() {' \
+  '  class Static {' \
+  '    private fun wEx(a: A55) = a.invoke(1)' \
+  '    private fun wSu(a: A55) = a(1)' \
+  '    fun use(a: A55) {' \
+  '      pass55(::ancEx55, a.invoke(1))' \
+  '      pass55(::ancSu55, a(1))' \
+  '      pass55(::ancWEx55, wEx(a))' \
+  '      pass55(::ancWSu55, wSu(a))' \
+  '    }' \
+  '  }' \
+  '}' \
+  'object OuterObj55 {' \
+  '  operator fun Fn0_55.invoke(n: Int): Int = n' \
+  '  class Static {' \
+  '    private fun wEx(a: Fn0_55) = a.invoke(1)' \
+  '    private fun wSu(a: Fn0_55) = a(1)' \
+  '    fun use(a: Fn0_55) {' \
+  '      pass55(::objEx55, a.invoke(1))' \
+  '      pass55(::objSu55, a(1))' \
+  '      pass55(::objWEx55, wEx(a))' \
+  '      pass55(::objWSu55, wSu(a))' \
+  '    }' \
+  '  }' \
+  '}' \
+  'class HostCompInh55 {' \
+  '  companion object : Provider55() { fun inside(a: A55) = pass55(::ciIn55, a(1)) }' \
+  '  class Static {' \
+  '    private fun wEx(a: A55) = a.invoke(1)' \
+  '    private fun wSu(a: A55) = a(1)' \
+  '    fun use(a: A55) {' \
+  '      pass55(::ciStEx55, a.invoke(1))' \
+  '      pass55(::ciStSu55, a(1))' \
+  '      pass55(::ciStWEx55, wEx(a))' \
+  '      pass55(::ciStWSu55, wSu(a))' \
+  '    }' \
+  '  }' \
+  '  private fun wEx(a: A55) = a.invoke(1)' \
+  '  private fun wSu(a: A55) = a(1)' \
+  '  fun use(a: A55) {' \
+  '    pass55(::ciHostEx55, a.invoke(1))' \
+  '    pass55(::ciHostSu55, a(1))' \
+  '    pass55(::ciHostWEx55, wEx(a))' \
+  '    pass55(::ciHostWSu55, wSu(a))' \
+  '  }' \
+  '}'
+guard "$RB55A" --strict; W55A=$RC; cp "$TMP/out" "$TMP/w55a_out"
+commit "$RB55A" "fixture b3b55-a"
+{ echo "R7 $B55AUSE:14 → $DBGP.argEx55"
+  echo "R7 $B55AUSE:15 → $DBGP.argSu55"
+  echo "R7 $B55AUSE:16 → $DBGP.argWEx55"
+  echo "R7 $B55AUSE:17 → $DBGP.argWSu55"
+  echo "R7 $B55AUSE:25 → $DBGP.ancEx55"
+  echo "R7 $B55AUSE:26 → $DBGP.ancSu55"
+  echo "R7 $B55AUSE:27 → $DBGP.ancWEx55"
+  echo "R7 $B55AUSE:28 → $DBGP.ancWSu55"
+  echo "R7 $B55AUSE:38 → $DBGP.objEx55"
+  echo "R7 $B55AUSE:39 → $DBGP.objSu55"
+  echo "R7 $B55AUSE:40 → $DBGP.objWEx55"
+  echo "R7 $B55AUSE:41 → $DBGP.objWSu55"
+  echo "R7 $B55AUSE:46 → $DBGP.ciIn55"
+  echo "R7 $B55AUSE:51 → $DBGP.ciStEx55"
+  echo "R7 $B55AUSE:52 → $DBGP.ciStSu55"
+  echo "R7 $B55AUSE:53 → $DBGP.ciStWEx55"
+  echo "R7 $B55AUSE:54 → $DBGP.ciStWSu55"
+  echo "R7 $B55AUSE:60 → $DBGP.ciHostEx55"
+  echo "R7 $B55AUSE:61 → $DBGP.ciHostSu55"
+  echo "R7 $B55AUSE:62 → $DBGP.ciHostWEx55"
+  echo "R7 $B55AUSE:63 → $DBGP.ciHostWSu55"
+} > "$TMP/b55a_expected"
+guard "$RB55A" --strict --git-ref HEAD; R55A=$RC
+check "B3-B55 新回归正例工作树与 --git-ref 命中集合完全一致" \
+  bash -c '[ "$1" -eq 1 ] && [ "$2" -eq 1 ] && diff -u "$3" <(grep "^R7 " "$4") && diff -u "$3" <(grep "^R7 " "$5")' \
+  _ "$W55A" "$R55A" "$TMP/b55a_expected" "$TMP/w55a_out" "$TMP/out"
+
+RB55AC=$(new_repo b3b55-controls)
+register "$RB55AC"
+kt "$RB55AC" "$DBG" "$DBGP" \
+  'fun safeOtherEx55(x: Int) = x' 'fun safeOtherSu55(x: Int) = x' 'fun safeOtherWEx55(x: Int) = x' 'fun safeOtherWSu55(x: Int) = x' \
+  'fun safeJoinEx55(x: Int) = x' 'fun safeJoinSu55(x: Int) = x' 'fun safeJoinWEx55(x: Int) = x' 'fun safeJoinWSu55(x: Int) = x' \
+  'fun safeSubEx55(x: Int) = x' 'fun safeSubSu55(x: Int) = x' 'fun safeSubWEx55(x: Int) = x' 'fun safeSubWSu55(x: Int) = x' \
+  'fun safeMixEx55(x: Int) = x' 'fun safeMixSu55(x: Int) = x' 'fun safeMixWEx55(x: Int) = x' 'fun safeMixWSu55(x: Int) = x' \
+  'fun safeUnrelOpSu55(x: Int) = x' 'fun safeUnrelOpLoc55(x: Int) = x' 'fun safeUnrelOpWr55(x: Int) = x' \
+  'fun safeUnrelDefSu55(x: Int) = x' 'fun safeUnrelDefWr55(x: Int) = x'
+kt "$RB55AC" "$APP_MAIN/java/com/saschl/cameragps/other55/OtherArg55.kt" "com.saschl.cameragps.other55" \
+  'class ArgVal55'
+kt "$RB55AC" "$APP_MAIN/java/com/saschl/cameragps/debug/Parents55C.kt" "$DBGP" \
+  'import com.saschl.cameragps.other55.ArgVal55 as OtherArg55' \
+  'open class ParentArg55C { companion object { operator fun ArgRec55C.invoke(n: ArgVal55): Int = 1; operator fun ArgRec55C.invoke(n: OtherArg55): String = "" } }' \
+  'interface RootIf55 { companion object { operator fun A55C.invoke(n: Int): Int = n } }' \
+  'interface LeftIf55 : RootIf55' \
+  'interface RightIf55 : RootIf55 { companion object { operator fun A55C.invoke(n: Int): Int = n } }' \
+  'open class FarCls55C { companion object { operator fun A55C.invoke(n: Int): Int = n } }' \
+  'open class NearCls55C : FarCls55C() { companion object { operator fun A55C.invoke(n: Number): String = "" } }' \
+  'open class NonOpParent55C { open fun Fn0_55C.invoke(n: Int, y: Int = 1): Any = n + y }'
+B55ACUSE=$APP_MAIN/debug/ControlsB355.kt
+kt "$RB55AC" "$B55ACUSE" "$DBGP" \
+  'import com.saschl.cameragps.other55.ArgVal55 as OtherArg55' \
+  'private fun pass55(f: (Int) -> Int, x: Int) = f(x); private fun pass55(f: (String) -> Int, x: String) = f(x)' \
+  'private fun safeOtherEx55(x: String) = 1; private fun safeOtherSu55(x: String) = 1; private fun safeOtherWEx55(x: String) = 1; private fun safeOtherWSu55(x: String) = 1' \
+  'private fun safeJoinEx55(x: String) = 1; private fun safeJoinSu55(x: String) = 1; private fun safeJoinWEx55(x: String) = 1; private fun safeJoinWSu55(x: String) = 1' \
+  'private fun safeSubEx55(x: String) = 1; private fun safeSubSu55(x: String) = 1; private fun safeSubWEx55(x: String) = 1; private fun safeSubWSu55(x: String) = 1' \
+  'private fun safeMixEx55(x: String) = 1; private fun safeMixSu55(x: String) = 1; private fun safeMixWEx55(x: String) = 1; private fun safeMixWSu55(x: String) = 1' \
+  'private fun safeUnrelOpSu55(x: String) = 1; private fun safeUnrelOpLoc55(x: String) = 1; private fun safeUnrelOpWr55(x: String) = 1' \
+  'private fun safeUnrelDefSu55(x: String) = 1; private fun safeUnrelDefWr55(x: String) = 1' \
+  'class A55C; class ArgRec55C; class ArgVal55; typealias Fn0_55C = () -> String' \
+  'operator fun A55C.invoke(n: Number): String = ""' \
+  'operator fun Fn0_55C.invoke(n: Number): String = ""' \
+  'class ChildOtherArg55C : ParentArg55C() {' \
+  '  private fun wEx(a: ArgRec55C, n: OtherArg55) = a.invoke(n)' \
+  '  private fun wSu(a: ArgRec55C, n: OtherArg55) = a(n)' \
+  '  fun use(a: ArgRec55C, n: OtherArg55) {' \
+  '    pass55(::safeOtherEx55, a.invoke(n))' \
+  '    pass55(::safeOtherSu55, a(n))' \
+  '    pass55(::safeOtherWEx55, wEx(a, n))' \
+  '    pass55(::safeOtherWSu55, wSu(a, n))' \
+  '  }' \
+  '}' \
+  'class JoinIf55C : LeftIf55, RightIf55 {' \
+  '  private fun wEx(a: A55C) = a.invoke(1)' \
+  '  private fun wSu(a: A55C) = a(1)' \
+  '  fun use(a: A55C) {' \
+  '    pass55(::safeJoinEx55, a.invoke(1))' \
+  '    pass55(::safeJoinSu55, a(1))' \
+  '    pass55(::safeJoinWEx55, wEx(a))' \
+  '    pass55(::safeJoinWSu55, wSu(a))' \
+  '  }' \
+  '}' \
+  'interface SubIf55C : RootIf55 {' \
+  '  private fun wEx(a: A55C) = a.invoke(1)' \
+  '  private fun wSu(a: A55C) = a(1)' \
+  '  fun use(a: A55C) {' \
+  '    pass55(::safeSubEx55, a.invoke(1))' \
+  '    pass55(::safeSubSu55, a(1))' \
+  '    pass55(::safeSubWEx55, wEx(a))' \
+  '    pass55(::safeSubWSu55, wSu(a))' \
+  '  }' \
+  '}' \
+  'class JoinMix55C : NearCls55C(), LeftIf55, RightIf55 {' \
+  '  private fun wEx(a: A55C) = a.invoke(1)' \
+  '  private fun wSu(a: A55C) = a(1)' \
+  '  fun use(a: A55C) {' \
+  '    pass55(::safeMixEx55, a.invoke(1))' \
+  '    pass55(::safeMixSu55, a(1))' \
+  '    pass55(::safeMixWEx55, wEx(a))' \
+  '    pass55(::safeMixWSu55, wSu(a))' \
+  '  }' \
+  '}' \
+  'class OuterUnrelOp55C {' \
+  '  operator fun Fn0_55C.invoke(n: Int, y: Int = 1): String = ""' \
+  '  inner class Inner : NonOpParent55C() {' \
+  '    override fun Fn0_55C.invoke(n: Int, y: Int): Int = n + y' \
+  '    private fun wr(f: Fn0_55C) = f(1)' \
+  '    fun use(f: Fn0_55C) {' \
+  '      val g: Fn0_55C = f' \
+  '      pass55(::safeUnrelOpSu55, f(1))' \
+  '      pass55(::safeUnrelOpLoc55, g(1))' \
+  '      pass55(::safeUnrelOpWr55, wr(f))' \
+  '    }' \
+  '  }' \
+  '}' \
+  'class OuterUnrelDef55C {' \
+  '  operator fun Fn0_55C.invoke(n: Int, y: Int = 1): String = ""' \
+  '  inner class Inner {' \
+  '    operator fun Fn0_55C.invoke(n: Int, y: Int): Int = n + y' \
+  '    private fun wr(f: Fn0_55C) = f(1)' \
+  '    fun use(f: Fn0_55C) {' \
+  '      pass55(::safeUnrelDefSu55, f(1))' \
+  '      pass55(::safeUnrelDefWr55, wr(f))' \
+  '    }' \
+  '  }' \
+  '}'
+guard "$RB55AC" --strict; W55AC=$RC
+commit "$RB55AC" "fixture b3b55-controls"
+guard "$RB55AC" --strict --git-ref HEAD; R55AC=$RC
+check "B3-B55 对照全部放行（同名异包实参/接口伴生不继承/类+接口取类链/无关外内层不串operator与默认位，0 命中）" \
+  bash -c '[ "$1" -eq 0 ] && [ "$2" -eq 0 ]' _ "$W55AC" "$R55AC"
+
+check "变异 275a1 改动了守卫（_qualify_declared_if_in_project 撤销调用实参跨文件限定键规整）" \
+  mutate "$TMP/mut275a1" \
+  '/def _qualify_declared_if_in_project/,/def _type_args_compatible/s/if key is None or not pkg_prefix or not local_types or not project_declared:/if True:/'
+BIN="$TMP/mut275a1/architecture_guard.sh" guard "$RB55A" --strict; BIN=
+grep -vE ":(14|15|16|17) " "$TMP/b55a_expected" > "$TMP/mut275a1_expected"
+check "变异 275a1 被发现：跨文件伴生实参限定键规整失效导致第 14-17 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut275a1_expected" "$TMP/out"
+
+check "变异 275b1 改动了守卫（_is_interface_canon 撤销祖先伴生遍历的接口排除）" \
+  mutate "$TMP/mut275b1" \
+  '/def _is_interface_canon/,/def _collect_companion_super_ext_hits/s/if not canon or not type_kinds_map:/if True:/'
+BIN="$TMP/mut275b1/architecture_guard.sh" guard "$RB55AC" --strict; BIN=
+{ printf 'R7 %s:27 → %s.safeJoinEx55\nR7 %s:28 → %s.safeJoinSu55\nR7 %s:29 → %s.safeJoinWEx55\nR7 %s:30 → %s.safeJoinWSu55\n' "$B55ACUSE" "$DBGP" "$B55ACUSE" "$DBGP" "$B55ACUSE" "$DBGP" "$B55ACUSE" "$DBGP"
+  printf 'R7 %s:37 → %s.safeSubEx55\nR7 %s:38 → %s.safeSubSu55\nR7 %s:39 → %s.safeSubWEx55\nR7 %s:40 → %s.safeSubWSu55\n' "$B55ACUSE" "$DBGP" "$B55ACUSE" "$DBGP" "$B55ACUSE" "$DBGP" "$B55ACUSE" "$DBGP"
+  printf 'R7 %s:47 → %s.safeMixEx55\nR7 %s:48 → %s.safeMixSu55\nR7 %s:49 → %s.safeMixWEx55\nR7 %s:50 → %s.safeMixWSu55\n' "$B55ACUSE" "$DBGP" "$B55ACUSE" "$DBGP" "$B55ACUSE" "$DBGP" "$B55ACUSE" "$DBGP"
+} > "$TMP/mut275b1_ctrl_expected"
+check "变异 275b1 对照被发现：继承错纳入接口伴生导致接口/混入对照第 27-30/37-40/47-50 行误报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut275b1_ctrl_expected" "$TMP/out"
+
+check "变异 275b2 改动了守卫（_build_project_types 撤销 base_pt 前置 type_kinds）" \
+  mutate "$TMP/mut275b2" \
+  '/^def _build_project_types/,/def _iter_prod_ret_slots/s/"type_kinds": type_kinds,/"type_kinds": {},/'
+BIN="$TMP/mut275b2/architecture_guard.sh" guard "$RB55AC" --strict; BIN=
+{ printf 'R7 %s:29 → %s.safeJoinWEx55\nR7 %s:30 → %s.safeJoinWSu55\n' "$B55ACUSE" "$DBGP" "$B55ACUSE" "$DBGP"
+  printf 'R7 %s:39 → %s.safeSubWEx55\nR7 %s:40 → %s.safeSubWSu55\n' "$B55ACUSE" "$DBGP" "$B55ACUSE" "$DBGP"
+  printf 'R7 %s:49 → %s.safeMixWEx55\nR7 %s:50 → %s.safeMixWSu55\n' "$B55ACUSE" "$DBGP" "$B55ACUSE" "$DBGP"
+} > "$TMP/mut275b2_ctrl_expected"
+check "变异 275b2 对照被发现：声明重算缺少跨文件接口种类导致包装第 29/30/39/40/49/50 行误报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut275b2_ctrl_expected" "$TMP/out"
+
+check "变异 275c1 改动了守卫（_br_active_ext_tiers 静态嵌套误截断外类祖先伴生）" \
+  mutate "$TMP/mut275c1" \
+  '/def _br_active_ext_tiers/,/def _val_sigs_for/{/own_comp_tier = \[\]/,/if hb_idx is not None and hb_idx in found\.static_boundary_braces:/s/if anc_c == host_c or _is_interface_canon(anc_c, br_pkg, m_tkinds_br):/if anc_c == host_c or (br_rec_cut and not is_obj_host) or _is_interface_canon(anc_c, br_pkg, m_tkinds_br):/;}'
+BIN="$TMP/mut275c1/architecture_guard.sh" guard "$RB55A" --strict; BIN=
+grep -vE ":(27|28) " "$TMP/b55a_expected" > "$TMP/mut275c1_expected"
+check "变异 275c1 被发现：静态嵌套丢失外类祖先伴生导致包装第 27/28 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut275c1_expected" "$TMP/out"
+
+check "变异 275d1 改动了守卫（_active_class_ctx 静态边界排除外层具名对象实例）" \
+  mutate "$TMP/mut275d1" \
+  '/def _active_class_ctx/,/if entry\.get("cuts_outer_receiver"):/s/allow_inst = (not rec_cut) or entry\.get("kind") == "object"/allow_inst = not rec_cut/'
+BIN="$TMP/mut275d1/architecture_guard.sh" guard "$RB55A" --strict; BIN=
+grep -vF ":39 " "$TMP/b55a_expected" > "$TMP/mut275d1_expected"
+check "变异 275d1 被发现：静态嵌套丢失外层具名对象隐式 invoke 第 39 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut275d1_expected" "$TMP/out"
+
+check "变异 275e1 改动了守卫（_active_ext_invoke_sigs 将不同派发层实例候选并桶合并覆盖资格）" \
+  mutate "$TMP/mut275e1" \
+  '/def _active_ext_invoke_sigs/,/def _classify_type_key_binding/{/if inst_hits:/,/if comp_cands:/s/inst_by_tier\.setdefault(hit_s\.get("_ext_tier"), \[\])/inst_by_tier.setdefault(0, [])/;}'
+BIN="$TMP/mut275e1/architecture_guard.sh" guard "$RB55AC" --strict; BIN=
+{ printf 'R7 %s:60 → %s.safeUnrelOpSu55\nR7 %s:61 → %s.safeUnrelOpLoc55\nR7 %s:72 → %s.safeUnrelDefSu55\n' \
+    "$B55ACUSE" "$DBGP" "$B55ACUSE" "$DBGP" "$B55ACUSE" "$DBGP"
+} > "$TMP/mut275e1_ctrl_expected"
+check "变异 275e1 对照被发现：无关派发层共享 operator 与默认位导致第 60/61/72 行误报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut275e1_ctrl_expected" "$TMP/out"
+
+check "变异 275f1 改动了守卫（_collect_companion_super_ext_hits 撤销伴生对象自身继承链扩展查找）" \
+  mutate "$TMP/mut275f1" \
+  '/def _collect_companion_super_ext_hits/,/def _match_append_ext_sig/s/if not comp_canon:/if True:/'
+BIN="$TMP/mut275f1/architecture_guard.sh" guard "$RB55A" --strict; BIN=
+grep -vE ":(51|52|53|54|60|61|62|63) " "$TMP/b55a_expected" > "$TMP/mut275f1_expected"
+check "变异 275f1 被发现：伴生对象继承扩展在宿主与静态嵌套第 51-54/60-63 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut275f1_expected" "$TMP/out"
 
 echo "architecture_guard_test: $PASSED passed, $FAILED failed"
 [ "$FAILED" -eq 0 ]
