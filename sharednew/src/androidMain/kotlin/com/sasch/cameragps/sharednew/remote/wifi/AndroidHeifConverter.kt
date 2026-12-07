@@ -45,6 +45,8 @@ internal suspend fun convertAndroidHeifToJpeg(source: File, target: File, onTile
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (failure: Exception) {
+        // A decode the cancellation predicate stopped is reported as a decoding error; the caller asked for it.
+        currentCoroutineContext().ensureActive()
         logging("CameraHeif").w(failure) { "JPEG conversion failed while $stage" }
         throw failure
     } catch (failure: OutOfMemoryError) {
