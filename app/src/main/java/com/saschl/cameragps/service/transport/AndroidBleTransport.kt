@@ -265,8 +265,15 @@ class AndroidBleTransport(
     override fun relaxConnection(mac: String) {
         val connection = registry.entry(mac.uppercase()) ?: return
         if (!connection.isActive) return
-        if (!connection.gatt.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_BALANCED)) {
-            Timber.w("Could not relax connection priority for %s", mac)
+        // The permission can be taken back between the handshake and this call. The interval
+        // then stays short, which costs battery and nothing else; the next operation's own
+        // refusal ends the link through the usual disconnect.
+        try {
+            if (!connection.gatt.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_BALANCED)) {
+                Timber.w("Could not relax connection priority for %s", mac)
+            }
+        } catch (e: SecurityException) {
+            Timber.w(e, "Bluetooth permission lost before the connection priority could be relaxed for %s", mac)
         }
     }
 
@@ -434,9 +441,16 @@ class AndroidBleTransport(
                 // Discovery + handshake are dozens of sequential ATT round trips,
                 // each costing one connection interval (~50ms at the default).
                 // Request the short interval for setup; relaxConnection() drops
-                // it again after the handshake to save battery.
-                if (!gatt.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH)) {
-                    Timber.w("Could not request high connection priority for %s", address)
+                // it again after the handshake to save battery. The permission may already be
+                // gone here, between the check that let the connect through and this call: an
+                // exception on the app's main thread would end the process, so the link keeps
+                // the camera's interval and the first setup operation's refusal ends it.
+                try {
+                    if (!gatt.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH)) {
+                        Timber.w("Could not request high connection priority for %s", address)
+                    }
+                } catch (e: SecurityException) {
+                    Timber.w(e, "Bluetooth permission lost before the high connection priority could be requested for %s", address)
                 }
                 return
             }

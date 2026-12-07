@@ -46,6 +46,11 @@ import org.robolectric.shadows.ShadowBluetoothGatt
  * What is asserted is what the caller sees: the return value, the transport's own view of the
  * connection, how often the handle was offered for release, its link generation, and the events
  * that reach the transport's consumers.
+ *
+ * The two connection-priority requests are played the same way, with their own switch: the
+ * stack's refusal of `requestConnectionPriority` in the connect callback and after the
+ * handshake. On a phone the first runs on the app's main thread and the second ends the
+ * handshake, so neither may throw; the link is left as it is either way.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = Application::class, shadows = [RevokedPermissionShadowBluetoothGatt::class])
@@ -63,6 +68,7 @@ class AndroidBleTransportPermissionRevokedTest {
         adapter = requireNotNull(bluetoothManager.adapter)
         shadowOf(adapter).setEnabled(true)
         RevokedPermissionShadowBluetoothGatt.refusing = false
+        RevokedPermissionShadowBluetoothGatt.refusingPriority = false
         transport = AndroidBleTransport(context, bluetoothManager)
     }
 
@@ -70,6 +76,7 @@ class AndroidBleTransportPermissionRevokedTest {
     fun tearDown() {
         // The teardown releases what a test left behind; the stack answers it again.
         RevokedPermissionShadowBluetoothGatt.refusing = false
+        RevokedPermissionShadowBluetoothGatt.refusingPriority = false
         shadowOf(context).grantPermissions(Manifest.permission.BLUETOOTH_CONNECT)
         transport.disconnectAll()
     }
@@ -257,6 +264,65 @@ class AndroidBleTransportPermissionRevokedTest {
         assertNull(nextEvents(1))
     }
 
+    @Test
+    fun `a connection the stack reports while refusing the priority request is a connection all the same`() {
+        val camera = bondedCamera(CAMERA)
+        assertEquals(ConnectStartResult.Started, transport.connectWithResult(CAMERA))
+        val gatt = gattsOf(camera).single()
+        stackRefusesThePriorityRequest()
+
+        stackReports(callbackOf(gatt), gatt, BluetoothProfile.STATE_CONNECTED)
+
+        // The handle was activated and announced; only the interval stays as the camera set it.
+        assertEquals(CAMERA, (nextEvent() as BleTransportEvent.Connected).identifier)
+        assertTrue(transport.isConnected(CAMERA))
+        assertEquals(1, transport.connectedCount())
+        assertEquals(1, shadowOf(gatt).priorityRequests)
+        assertNull(nextEvents(1))
+
+        // The camera leaves: the end of the link reaches the session as for any other camera,
+        // and the handle parks for the camera's return like any other.
+        callbackOf(gatt).onConnectionStateChange(gatt, BluetoothGatt.GATT_SUCCESS, BluetoothProfile.STATE_DISCONNECTED)
+        assertEquals(CAMERA, (nextEvent() as BleTransportEvent.Disconnected).identifier)
+        assertFalse(transport.isConnected(CAMERA))
+        assertEquals(0, transport.connectedCount())
+        assertTrue(transport.isHandleParked(CAMERA))
+        assertEquals(0, shadowOf(gatt).closeAttempts)
+
+        // And it comes back by itself once the stack serves the app again: the parked handle
+        // reports a new link, announced the same way, with the short interval it asks for.
+        stackAnswersTheAppAgain()
+        stackReports(callbackOf(gatt), gatt, BluetoothProfile.STATE_CONNECTED)
+        assertEquals(CAMERA, (nextEvent() as BleTransportEvent.Connected).identifier)
+        assertTrue(transport.isConnected(CAMERA))
+        assertEquals(2, shadowOf(gatt).priorityRequests)
+        assertEquals(BluetoothGatt.CONNECTION_PRIORITY_HIGH, shadowOf(gatt).connectionPriority)
+        assertNull(nextEvents(1))
+    }
+
+    @Test
+    fun `a priority request after the handshake that the stack refuses leaves the link as it is`() {
+        val camera = bondedCamera(CAMERA)
+        assertEquals(ConnectStartResult.Started, transport.connectWithResult(CAMERA))
+        val gatt = gattsOf(camera).single()
+        callbackOf(gatt).onConnectionStateChange(gatt, BluetoothGatt.GATT_SUCCESS, BluetoothProfile.STATE_CONNECTED)
+        assertEquals(CAMERA, (nextEvent() as BleTransportEvent.Connected).identifier)
+        assertEquals(BluetoothGatt.CONNECTION_PRIORITY_HIGH, shadowOf(gatt).connectionPriority)
+        stackRefusesThePriorityRequest()
+
+        transport.relaxConnection(CAMERA.lowercase())
+
+        // The request was made and refused: the interval is unchanged, and the link is neither
+        // released nor reported gone.
+        assertEquals(2, shadowOf(gatt).priorityRequests)
+        assertEquals(BluetoothGatt.CONNECTION_PRIORITY_HIGH, shadowOf(gatt).connectionPriority)
+        assertTrue(transport.isConnected(CAMERA))
+        assertEquals(1, transport.connectedCount())
+        assertEquals(0, shadowOf(gatt).disconnectAttempts)
+        assertEquals(0, shadowOf(gatt).closeAttempts)
+        assertNull(nextEvents(1))
+    }
+
     /** The app lost the permission before the cleanup was asked for: no check can pass any more. */
     private fun appLosesThePermission() {
         shadowOf(context).denyPermissions(Manifest.permission.BLUETOOTH_CONNECT)
@@ -268,8 +334,14 @@ class AndroidBleTransportPermissionRevokedTest {
         RevokedPermissionShadowBluetoothGatt.refusing = true
     }
 
+    /** The stack lets the link through but refuses to change its interval for this app. */
+    private fun stackRefusesThePriorityRequest() {
+        RevokedPermissionShadowBluetoothGatt.refusingPriority = true
+    }
+
     private fun stackAnswersTheAppAgain() {
         RevokedPermissionShadowBluetoothGatt.refusing = false
+        RevokedPermissionShadowBluetoothGatt.refusingPriority = false
         shadowOf(context).grantPermissions(Manifest.permission.BLUETOOTH_CONNECT)
     }
 
@@ -285,6 +357,19 @@ class AndroidBleTransportPermissionRevokedTest {
 
     private fun callbackOf(gatt: BluetoothGatt): BluetoothGattCallback =
         requireNotNull(shadowOf(gatt).getGattCallback())
+
+    /**
+     * Hands the transport the stack's connection report for [gatt]. On a phone it arrives on
+     * the app's main thread, where an escaping exception ends the process: the test fails when
+     * the callback throws instead of returning.
+     */
+    private fun stackReports(callback: BluetoothGattCallback, gatt: BluetoothGatt, state: Int) {
+        try {
+            callback.onConnectionStateChange(gatt, BluetoothGatt.GATT_SUCCESS, state)
+        } catch (e: RuntimeException) {
+            throw AssertionError("The connection report threw for the app: $e", e)
+        }
+    }
 
     private fun shadowOf(gatt: BluetoothGatt): RevokedPermissionShadowBluetoothGatt =
         Shadow.extract(gatt)
@@ -310,13 +395,19 @@ class AndroidBleTransportPermissionRevokedTest {
  * Robolectric's GATT shadow, plus the stack's side of a revoked connect permission: while
  * [refusing] is set, `disconnect()` and `close()` throw the `SecurityException` the platform
  * throws for an app it no longer serves, and nothing is released. Every handle counts how often
- * it was offered for release, whether or not the stack accepted it.
+ * it was offered for release, whether or not the stack accepted it. The same refusal for the
+ * link's priority is switched separately ([refusingPriority]), so that the stack can still
+ * release a handle while it refuses to change the interval, and the other way round.
  */
 @Implements(BluetoothGatt::class)
 class RevokedPermissionShadowBluetoothGatt : ShadowBluetoothGatt() {
     var disconnectAttempts = 0
         private set
     var closeAttempts = 0
+        private set
+
+    /** How often the app asked for a link interval, accepted or refused. */
+    var priorityRequests = 0
         private set
 
     @Implementation
@@ -333,9 +424,22 @@ class RevokedPermissionShadowBluetoothGatt : ShadowBluetoothGatt() {
         super.close()
     }
 
+    @Implementation
+    override fun requestConnectionPriority(priority: Int): Boolean {
+        priorityRequests++
+        if (refusingPriority) {
+            throw SecurityException("Need android.permission.BLUETOOTH_CONNECT to call requestConnectionPriority")
+        }
+        return super.requestConnectionPriority(priority)
+    }
+
     companion object {
         /** Whether the stack currently refuses to release a handle for this app. */
         @JvmStatic
         var refusing = false
+
+        /** Whether the stack currently refuses to change a link's interval for this app. */
+        @JvmStatic
+        var refusingPriority = false
     }
 }
