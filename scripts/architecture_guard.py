@@ -1553,6 +1553,110 @@ def _extend_unique_sigs(dest, extra):
             dest.append(s)
 
 
+def _match_append_ext_sig(
+    esig, out_dest, match_k, compat_fn, canon_key=None, ia_set=None, type_param_names_map=None,
+    type_supers=None, project_types=None, extra_pkg_flag=None, mark_ext_invoke=False,
+):
+    """按接收者兼容性、泛化接收者与类型形参代换将扩展签名加入候选池，并保留唯一标识。"""
+    c_pnames = (type_param_names_map or {}).get(canon_key, ()) if canon_key else ()
+    ia_list = sorted(ia_set, key=repr) if (ia_set and c_pnames) else ((),)
+    for ia in ia_list:
+        subst_map = {tp: ak for tp, ak in zip(c_pnames, ia) if tp} if (c_pnames and ia) else None
+        sub_es = _subst_sig_with_map(esig, subst_map) if subst_map else esig
+        if sub_es is None:
+            continue
+        rec_t = sub_es.get("receiver_type")
+        if rec_t is None or not compat_fn(match_k, rec_t):
+            continue
+        e_tps = sub_es.get("_tp_names", ())
+        if e_tps:
+            e_inf = {}
+            _extract_mvar_bindings(
+                rec_t, match_k, {t for t in e_tps if t}, e_inf,
+                type_supers=type_supers, type_param_names=type_param_names_map, project_types=project_types,
+            )
+            rmap = {k_t: ks[0] for k_t, ks in e_inf.items() if len(ks) == 1}
+            if rmap:
+                ss = dict(sub_es)
+                ss["_src_sig_id"] = _sig_identity(sub_es)
+                if "param_types" in ss:
+                    ss["param_types"] = tuple(_subst_mvar_map(pt, rmap) for pt in ss["param_types"])
+                if "return_type" in ss:
+                    ss["return_type"] = _subst_mvar_map(ss["return_type"], rmap)
+                sub_es = ss
+        base_s = sub_es.get("without_receiver_sig") or sub_es
+        marked_s = dict(base_s, _src_sig_id=_sig_identity(base_s))
+        if mark_ext_invoke:
+            marked_s["_is_ext_invoke"] = True
+        if extra_pkg_flag is not None:
+            marked_s["_from_pkg_ext"] = extra_pkg_flag
+        _extend_unique_sigs(out_dest, (marked_s,))
+
+
+def _collect_top_ext_import_tiers(
+    t_key, qual_t_key, fn_name, decls, source_pkg, star_imports, imported_aliases,
+    project_types, compat_fn, type_param_names_map=None, type_supers=None,
+    operator_only=False, mark_ext_invoke=False, include_local_vals=(),
+):
+    """按 显式单符号导入 -> 本文件/同包 -> 星号导入 分层收集顶层扩展候选。"""
+    inv_pkgs = getattr(decls, "imported_invoke_pkgs", ()) or ()
+    imp_tier = []
+    pkg_tier = []
+    star_tier = []
+    pt_ext_funs = project_types.get("ext_fun_sigs", {}) if project_types else {}
+
+    def _ok_op(es):
+        return (not operator_only) or bool(es.get("_is_operator"))
+
+    if pt_ext_funs:
+        imp_specs = []
+        if fn_name in (imported_aliases or {}) and len(imported_aliases[fn_name]) >= 2:
+            imp_parts = imported_aliases[fn_name]
+            imp_specs.append((".".join(imp_parts[:-1]), imp_parts[-1]))
+        if fn_name == "invoke":
+            for ipkg in sorted(inv_pkgs):
+                if (ipkg, "invoke") not in imp_specs:
+                    imp_specs.append((ipkg, "invoke"))
+        for e_pkg, e_name in imp_specs:
+            for esig in pt_ext_funs.get(e_pkg, {}).get(e_name, ()):
+                if _ok_op(esig):
+                    _match_append_ext_sig(
+                        esig, imp_tier, qual_t_key, compat_fn,
+                        type_param_names_map=type_param_names_map, type_supers=type_supers,
+                        project_types=project_types, extra_pkg_flag="explicit", mark_ext_invoke=mark_ext_invoke,
+                    )
+    local_pkg_flag = "explicit" if (fn_name == "invoke" and source_pkg in inv_pkgs) else True
+    for esig in decls.ext_fun_specs.get(-1, {}).get(fn_name, ()):
+        if _ok_op(esig):
+            _match_append_ext_sig(
+                esig, pkg_tier, t_key, compat_fn,
+                type_param_names_map=type_param_names_map, type_supers=type_supers,
+                project_types=project_types, extra_pkg_flag=local_pkg_flag, mark_ext_invoke=mark_ext_invoke,
+            )
+    for ws in include_local_vals:
+        _extend_unique_sigs(pkg_tier, (ws,))
+    if pt_ext_funs and source_pkg:
+        for esig in pt_ext_funs.get(source_pkg, {}).get(fn_name, ()):
+            if _ok_op(esig):
+                _match_append_ext_sig(
+                    esig, pkg_tier, qual_t_key, compat_fn,
+                    type_param_names_map=type_param_names_map, type_supers=type_supers,
+                    project_types=project_types, extra_pkg_flag=True, mark_ext_invoke=mark_ext_invoke,
+                )
+    if pt_ext_funs:
+        for spkg in sorted(star_imports or ()):
+            if spkg == source_pkg:
+                continue
+            for esig in pt_ext_funs.get(spkg, {}).get(fn_name, ()):
+                if _ok_op(esig):
+                    _match_append_ext_sig(
+                        esig, star_tier, qual_t_key, compat_fn,
+                        type_param_names_map=type_param_names_map, type_supers=type_supers,
+                        project_types=project_types, extra_pkg_flag=True, mark_ext_invoke=mark_ext_invoke,
+                    )
+    return [tier for tier in (imp_tier, pkg_tier, star_tier) if tier]
+
+
 def _dotted_pkg_top_fun_cands(tokens, bl, c_idx, fname, pkg_parts, top_fun_sigs, project_types):
     lhs_sl = tokens[bl:c_idx - 1]
     if not (lhs_sl and len(lhs_sl) % 2 == 1 and all(
@@ -4852,11 +4956,13 @@ def _collect_declared_invoke_sigs(
             raw_invs.extend(decls.invoke_arities.get(b_idx, ()))
             inh_invs.extend(decls.invoke_arities.get(b_idx, ()))
             inh_invs.extend(decls.protected_invoke_arities.get(b_idx, ()))
+            nonop_anc_invs = [ms for ms in decls.member_fun_specs.get(b_idx, {}).get("invoke", ()) if not ms.get("_is_private")]
             if b_idx in all_braces:
                 raw_invs.extend(decls.private_invoke_arities.get(b_idx, ()))
             if prot_allowed:
                 raw_invs.extend(decls.protected_invoke_arities.get(b_idx, ()))
         elif project_types:
+            nonop_anc_invs = list(project_types.get("member_fun_sigs", {}).get(cname, {}).get("invoke", ()))
             if cname in project_types.get("invoke_sigs", ()):
                 raw_invs.extend(project_types["invoke_sigs"][cname])
                 inh_invs.extend(project_types["invoke_sigs"][cname])
@@ -4864,6 +4970,8 @@ def _collect_declared_invoke_sigs(
                 inh_invs.extend(project_types["protected_invoke_sigs"][cname])
             if prot_allowed and cname in project_types.get("protected_invoke_sigs", ()):
                 raw_invs.extend(project_types["protected_invoke_sigs"][cname])
+        else:
+            nonop_anc_invs = ()
         c_pnames = m_pnames.get(cname, ())
         subst = {p_n: ak for p_n, ak in zip(c_pnames, inst_args) if p_n} if (c_pnames and inst_args) else None
         for isig in raw_invs:
@@ -4877,6 +4985,10 @@ def _collect_declared_invoke_sigs(
                 igk = _inv_group_key(sub_isig)
                 inherit_op_by_cname.setdefault(cname, set()).add(igk)
                 inherit_op_sigs.setdefault(igk, []).append(sub_isig)
+        for ms in nonop_anc_invs:
+            sub_ms = _subst_sig_with_map(ms, subst) if subst else ms
+            if sub_ms is not None:
+                inherit_op_sigs.setdefault(_inv_group_key(sub_ms), []).append(sub_ms)
     if inherit_op_by_cname:
         for cname, inst_set in dec_reach.items():
             inst_args = next(iter(sorted(inst_set, key=repr)), ()) if inst_set else ()
@@ -7270,6 +7382,8 @@ def parse_declarations(tokens, package="", imported_aliases=None, imported_invok
                     if rec_end is not None and fn_rec_start < rec_end:
                         ext_sig = _make_callable_sig(tokens, param_pos, end, type_param_count=fn_tp_count, container_names=c_names, pending_sigs=pending_sigs)
                         ext_sig["_fun_name"] = declared
+                        if "operator" in mod_set:
+                            ext_sig["_is_operator"] = True
                         if "private" in mod_set:
                             ext_sig["_is_private"] = True
                         if "protected" in mod_set:
@@ -7712,7 +7826,76 @@ def parse_declarations(tokens, package="", imported_aliases=None, imported_invok
                 sam_sig["param_fn_expectations"] = (sam_exp,)
         br_c_by_name_all = {cn: bi for bi, cn in found.class_canonical_names.items()}
 
-        def _val_sigs_for(vt, has_rec=False, all_braces=(), inst_ancestors=None, src_val_slot=None, _visited=()):
+        def _br_active_ext_tiers(t_key, fn_name, br_cn=(), br_braces=(), inst_ancestors=None, operator_only=False, mark_ext_invoke=False):
+            if t_key is None:
+                return []
+            br_mk = dict(
+                type_supers=found.type_supers, type_variances=found.type_variances,
+                type_param_names=found.type_param_names, type_param_bounds=found.type_param_bounds,
+                project_types=project_types, type_kinds=found.type_kinds,
+            )
+            br_cf = lambda a, r: _type_compatible(a, r, **br_mk)
+            m_pnames = {**(found.type_param_names or {}), **((project_types or {}).get("type_param_names") or {})}
+            m_supers = {**(found.type_supers or {}), **((project_types or {}).get("type_supers") or {})}
+            br_pkg = ".".join(pkg_parts) if pkg_parts else ""
+            qual_tk = _qualify_declared_key(t_key, br_pkg, found.all_types_set)
+            inst_anc = inst_ancestors or {}
+            tiers = []
+            if br_cn:
+                for k_c in range(len(br_cn), 0, -1):
+                    host_c = ".".join(br_cn[:k_c])
+                    cls_tier = []
+                    host_dr = inst_anc.get(host_c)
+                    if host_dr is None:
+                        host_dr, _ = _reach_declared_supers(host_c, (), type_supers=m_supers, type_param_names=m_pnames)
+                    for anc_c in sorted(host_dr):
+                        b_anc = br_c_by_name_all.get(anc_c)
+                        if b_anc is not None:
+                            in_b = b_anc in br_braces
+                            ia_set = host_dr.get(anc_c)
+                            for es in found.ext_fun_specs.get(b_anc, {}).get(fn_name, ()):
+                                if operator_only and not es.get("_is_operator"):
+                                    continue
+                                if es.get("_is_private") and not in_b:
+                                    continue
+                                _match_append_ext_sig(
+                                    es, cls_tier, t_key, br_cf, canon_key=anc_c, ia_set=ia_set,
+                                    type_param_names_map=m_pnames, type_supers=m_supers,
+                                    project_types=project_types, mark_ext_invoke=mark_ext_invoke,
+                                )
+                        elif project_types:
+                            fq_a = f"{br_pkg}.{anc_c}" if (br_pkg and "." not in anc_c) else anc_c
+                            for _ip, es in project_types.get("member_ext_fun_sigs", {}).get(fq_a, {}).get(fn_name, ()):
+                                if operator_only and not es.get("_is_operator"):
+                                    continue
+                                _match_append_ext_sig(
+                                    es, cls_tier, qual_tk, br_cf, canon_key=anc_c, ia_set=host_dr.get(anc_c),
+                                    type_param_names_map=m_pnames, type_supers=m_supers,
+                                    project_types=project_types, mark_ext_invoke=mark_ext_invoke,
+                                )
+                    comp_b = found.companion_canons.get(host_c)
+                    if comp_b:
+                        cb_idx = br_c_by_name_all.get(comp_b)
+                        if cb_idx is not None:
+                            for es in found.ext_fun_specs.get(cb_idx, {}).get(fn_name, ()):
+                                if operator_only and not es.get("_is_operator"):
+                                    continue
+                                if es.get("_is_private") and cb_idx not in br_braces:
+                                    continue
+                                _match_append_ext_sig(
+                                    es, cls_tier, t_key, br_cf, type_param_names_map=m_pnames, type_supers=m_supers,
+                                    project_types=project_types, mark_ext_invoke=mark_ext_invoke,
+                                )
+                    if cls_tier:
+                        tiers.append(cls_tier)
+            tiers.extend(_collect_top_ext_import_tiers(
+                t_key, qual_tk, fn_name, found, br_pkg, star_imports, imp_aliases,
+                project_types, br_cf, type_param_names_map=m_pnames, type_supers=m_supers,
+                operator_only=operator_only, mark_ext_invoke=mark_ext_invoke,
+            ))
+            return tiers
+
+        def _val_sigs_for(vt, has_rec=False, all_braces=(), inst_ancestors=None, src_val_slot=None, _visited=(), include_exts=True, br_cn=()):
             if vt is None:
                 return ()
             if vt[0] == "intersection":
@@ -7721,25 +7904,29 @@ def parse_declarations(tokens, package="", imported_aliases=None, imported_invok
                     out_iv.extend(_val_sigs_for(
                         (sub_k[0], sub_k[1], vt[2] or sub_k[2]),
                         has_rec=has_rec, all_braces=all_braces, inst_ancestors=inst_ancestors,
-                        src_val_slot=src_val_slot, _visited=_visited,
+                        src_val_slot=src_val_slot, _visited=_visited, include_exts=include_exts, br_cn=br_cn,
                     ))
                 return tuple(out_iv)
+            ext_out = []
+            if include_exts:
+                for et in _br_active_ext_tiers(vt, "invoke", br_cn=br_cn, br_braces=all_braces, inst_ancestors=inst_ancestors, operator_only=True, mark_ext_invoke=True):
+                    _extend_unique_sigs(ext_out, et)
             if vt[2]:
-                return ()
+                return tuple(ext_out)
             if vt[0] == "mvar" and vt not in _visited:
                 next_vis = (*_visited, vt)
                 out_mv = []
                 for bk in _mvar_bound_candidates(vt):
                     out_mv.extend(_val_sigs_for(
                         bk, has_rec=has_rec, all_braces=all_braces, inst_ancestors=inst_ancestors,
-                        src_val_slot=src_val_slot, _visited=next_vis,
+                        src_val_slot=src_val_slot, _visited=next_vis, include_exts=False, br_cn=br_cn,
                     ))
-                return tuple(out_mv)
+                return (*out_mv, *ext_out)
             sv = _sig_from_fn_key(vt, has_receiver=has_rec)
             if sv is not None:
                 if src_val_slot is not None:
                     sv = dict(sv, _src_val_slot=src_val_slot)
-                return (sv,)
+                return (sv, *ext_out)
             eff_vt = vt
             if eff_vt[0] == "ext" and eff_vt[1] and project_types:
                 eb, ea = _ext_split(eff_vt[1])
@@ -7752,8 +7939,8 @@ def parse_declarations(tokens, package="", imported_aliases=None, imported_invok
                     type_supers=found.type_supers, type_param_names=found.type_param_names,
                     all_braces=all_braces, inst_ancestors=inst_ancestors,
                 )
-                return tuple(inv_s)
-            return ()
+                return (*inv_s, *ext_out)
+            return tuple(ext_out)
 
         def _make_br_ctx(
             br_ob, br_cn, is_comp_ctx=False, sig_mvar_env=None, sig_param_types=None,
@@ -7890,7 +8077,7 @@ def parse_declarations(tokens, package="", imported_aliases=None, imported_invok
                         )
                         br_inst_anc[br_canon] = _br_dr
                     br_cf_bind = lambda vt_b, has_receiver=False, src_val_slot=None: (
-                        _val_sigs_for(vt_b, has_rec=has_receiver, all_braces=br_braces, inst_ancestors=br_inst_anc, src_val_slot=src_val_slot),
+                        _val_sigs_for(vt_b, has_rec=has_receiver, all_braces=br_braces, inst_ancestors=br_inst_anc, src_val_slot=src_val_slot, br_cn=br_cn),
                         False,
                     )
 
@@ -7918,7 +8105,7 @@ def parse_declarations(tokens, package="", imported_aliases=None, imported_invok
                             tiers = []
                             if sig_param_types and c_fn_br in sig_param_types:
                                 param_v = _val_sigs_for(
-                                    sig_param_types[c_fn_br], all_braces=br_braces, inst_ancestors=br_inst_anc,
+                                    sig_param_types[c_fn_br], all_braces=br_braces, inst_ancestors=br_inst_anc, br_cn=br_cn,
                                 )
                                 if param_v:
                                     tiers.append(param_v)
@@ -8146,13 +8333,24 @@ def parse_declarations(tokens, package="", imported_aliases=None, imported_invok
                                 )
                                 if recv_k_b is None:
                                     return ()
+                                ext_tiers_b = _br_active_ext_tiers(recv_k_b, c_fn_br, br_cn=br_cn, br_braces=br_braces, inst_ancestors=br_inst_anc)
+                                if c_fn_br == "invoke" and (
+                                    recv_k_b[0] in ("fn", "suspend_fn")
+                                    or (recv_k_b[0] == "mvar" and any(bk is not None and bk[0] in ("fn", "suspend_fn") for bk in _mvar_bound_candidates(recv_k_b)))
+                                ):
+                                    fn_ms_b = _val_sigs_for(recv_k_b, include_exts=False, all_braces=br_braces, inst_ancestors=br_inst_anc, br_cn=br_cn)
+                                    if fn_ms_b:
+                                        return _br_pick_first_tier((fn_ms_b, *ext_tiers_b))
                                 bf, bv = _lookup_declared_member_sigs(
                                     recv_k_b, c_fn_br, found, project_types, br_c_by_name,
                                     type_supers=found.type_supers, type_param_names=found.type_param_names,
                                     all_braces=br_braces, inst_ancestors=br_inst_anc, classify_fn=br_cf_bind,
                                     record_dep=_rec_dep,
                                 )
-                                return _br_pick_first_tier((bf, bv))
+                                m_res_b = _br_pick_first_tier((bf, bv))
+                                if not ext_tiers_b or (m_res_b and any(_matches_sig(_cs, s, compat_fn=br_cf, match_kw=br_mk) for s in m_res_b)):
+                                    return _br_pick_first_tier((bf, bv))
+                                return _br_pick_first_tier((bf, bv, *ext_tiers_b))
                         q_obj = br_res_fn(bl, dot_i)
                         if q_obj is not None and q_obj[0] == "declared":
                             qb, _ = _declared_split(q_obj[1])
@@ -8199,13 +8397,24 @@ def parse_declarations(tokens, package="", imported_aliases=None, imported_invok
                                 expr_ident_fn=_br_ident_chain_expr,
                             )
                             if recv_ch is not None:
+                                ext_tiers_c = _br_active_ext_tiers(recv_ch, c_fn_br, br_cn=br_cn, br_braces=br_braces, inst_ancestors=br_inst_anc)
+                                if c_fn_br == "invoke" and (
+                                    recv_ch[0] in ("fn", "suspend_fn")
+                                    or (recv_ch[0] == "mvar" and any(bk is not None and bk[0] in ("fn", "suspend_fn") for bk in _mvar_bound_candidates(recv_ch)))
+                                ):
+                                    fn_ms_c = _val_sigs_for(recv_ch, include_exts=False, all_braces=br_braces, inst_ancestors=br_inst_anc, br_cn=br_cn)
+                                    if fn_ms_c:
+                                        return _br_pick_first_tier((fn_ms_c, *ext_tiers_c))
                                 bf_c, bv_c = _lookup_declared_member_sigs(
                                     recv_ch, c_fn_br, found, project_types, br_c_by_name,
                                     type_supers=found.type_supers, type_param_names=found.type_param_names,
                                     all_braces=br_braces, inst_ancestors=br_inst_anc, classify_fn=br_cf_bind,
                                     record_dep=_rec_dep,
                                 )
-                                return _br_pick_first_tier((bf_c, bv_c))
+                                m_res_c = _br_pick_first_tier((bf_c, bv_c))
+                                if not ext_tiers_c or (m_res_c and any(_matches_sig(_cs, s, compat_fn=br_cf, match_kw=br_mk) for s in m_res_c)):
+                                    return _br_pick_first_tier((bf_c, bv_c))
+                                return _br_pick_first_tier((bf_c, bv_c, *ext_tiers_c))
                         return _dotted_pkg_top_fun_cands(tokens, bl, c_idx, c_fn_br, pkg_parts, found.top_fun_sigs, project_types)
 
                     def _br_rec_sig_dep(w):
@@ -9340,6 +9549,10 @@ def bare_references(source, only, extensions, project_types=None):
                         and t_key[0] in ("fn", "suspend_fn") and isinstance(t_key[1], tuple) and len(t_key[1]) == 2
                         and t_key[1][1] is not None):
                     val_sig["return_type"] = t_key[1][1]
+                if t_key is not None and not t_key[2]:
+                    mem_exts, pkg_exts = _active_ext_invoke_sigs(t_key)
+                    if mem_exts or pkg_exts:
+                        return [val_sig, *mem_exts, *pkg_exts], False
                 return [val_sig], False
             return _classify_type_key_binding(t_key)
         if rhs_start is not None and rhs_end is not None and rhs_start < rhs_end:
@@ -9576,118 +9789,115 @@ def bare_references(source, only, extensions, project_types=None):
             return tuple(out)
         return ()
 
-    def _active_ext_fun_sigs(t_key, fn_name):
+    def _active_ext_fun_tiers(t_key, fn_name, val_ext_cands=(), allow_val_exts=True):
+        """按 局部作用域从内到外 -> 宿主类与继承链成员扩展 -> 显式单符号导入 -> 本文件/同包 -> 星号导入 返回分层扩展候选。"""
         inst_braces, all_braces, inst_ancestors, comp_ancestors = _active_class_ctx()
         m_pnames = {**(type_param_names or {}), **((project_types or {}).get("type_param_names") or {})}
-        inst_args_by_anc = {}
-        for dr in inst_ancestors.values():
-            for anc_c, ia_set in dr.items():
-                inst_args_by_anc.setdefault(anc_c, set()).update(ia_set)
-        comp_args_by_anc = {}
-        for dr in comp_ancestors.values():
-            for anc_c, ia_set in dr.items():
-                comp_args_by_anc.setdefault(anc_c, set()).update(ia_set)
-        inv_pkgs = source.declarations.imported_invoke_pkgs
-        out_mem = []
-        out_pkg = []
-
-        def _try_append_ext(esig, out_dest, canon_key=None, ia_set=None, match_k=t_key, extra_pkg_flag=None):
-            c_pnames = m_pnames.get(canon_key, ()) if canon_key else ()
-            ia_list = sorted(ia_set, key=repr) if (ia_set and c_pnames) else ((),)
-            for ia in ia_list:
-                sub_es = _subst_sig(esig, c_pnames, ia)
-                if sub_es is None:
-                    continue
-                rec_t = sub_es.get("receiver_type")
-                if rec_t is None or not _type_compatible(match_k, rec_t, **match_kw):
-                    continue
-                e_tps = sub_es.get("_tp_names", ())
-                if e_tps:
-                    e_inf = {}
-                    _extract_mvar_bindings(
-                        rec_t, match_k, {t for t in e_tps if t}, e_inf,
-                        type_supers=type_supers, type_param_names=type_param_names, project_types=project_types,
-                    )
-                    rmap = {k_t: ks[0] for k_t, ks in e_inf.items() if len(ks) == 1}
-                    if rmap:
-                        ss = dict(sub_es)
-                        ss["_src_sig_id"] = _sig_identity(sub_es)
-                        if "param_types" in ss:
-                            ss["param_types"] = tuple(_subst_mvar_map(pt, rmap) for pt in ss["param_types"])
-                        if "return_type" in ss:
-                            ss["return_type"] = _subst_mvar_map(ss["return_type"], rmap)
-                        sub_es = ss
-                base_s = sub_es.get("without_receiver_sig") or sub_es
-                marked_s = dict(base_s, _src_sig_id=_sig_identity(base_s))
-                if extra_pkg_flag is not None:
-                    marked_s["_from_pkg_ext"] = extra_pkg_flag
-                _extend_unique_sigs(out_dest, (marked_s,))
-
+        m_supers = {**(type_supers or {}), **((project_types or {}).get("type_supers") or {})}
+        cf_local = lambda a, r: _type_compatible(a, r, **match_kw)
+        qual_t_key = _qualify_declared_key(t_key, source.package, all_types_set)
+        local_fqn_canons = {
+            (f"{source.package}.{c}" if source.package else c)
+            for c in local_canon_by_name
+        }
+        tiers = []
+        rec_cut = False
+        dir_child = None
         for entry in reversed(scope_stack):
-            for esig in entry.get("local_ext_fun_specs", {}).get(fn_name, ()):
-                _try_append_ext(esig, out_mem)
-        for owner_b, fn_map in source.declarations.ext_fun_specs.items():
-            funs_l = fn_map.get(fn_name, ())
-            if not funs_l:
-                continue
-            if owner_b == -1:
-                pkg_flag = "explicit" if (fn_name == "invoke" and source.package in inv_pkgs) else True
-                for esig in funs_l:
-                    _try_append_ext(esig, out_pkg, extra_pkg_flag=pkg_flag)
-                continue
-            owner_canon = source.declarations.class_canonical_names.get(owner_b)
-            comp_host_b = source.declarations.companion_owner.get(owner_b)
-            comp_host_canon = source.declarations.class_canonical_names.get(comp_host_b) if comp_host_b is not None else None
-            in_inst = owner_b in inst_braces or (owner_canon is not None and owner_canon in inst_args_by_anc)
-            in_comp = comp_host_b is not None and (
-                comp_host_b in all_braces or (comp_host_canon is not None and comp_host_canon in comp_args_by_anc)
-            )
-            in_priv_owner = owner_b in inst_braces or (comp_host_b is not None and comp_host_b in all_braces)
-            if not in_inst and not in_comp:
-                continue
-            ia_o = inst_args_by_anc.get(owner_canon) if in_inst else None
-            ck_o = owner_canon if in_inst else None
-            for esig in funs_l:
-                if esig.get("_is_private") and not in_priv_owner:
-                    continue
-                _try_append_ext(esig, out_mem, ck_o, ia_o)
-        if project_types:
-            qual_t_key = _qualify_declared_key(t_key, source.package, all_types_set)
-            local_fqn_canons = {
-                (f"{source.package}.{c}" if source.package else c)
-                for c in local_canon_by_name
-            }
-            mem_ext_funs = project_types.get("member_ext_fun_sigs", {})
-            if mem_ext_funs:
-                cand_canons = {anc_c: ia_set for anc_c, ia_set in inst_args_by_anc.items()}
-                comp_canon_map = project_types.get("companion_canons", {})
-                for anc_c in comp_args_by_anc:
-                    comp_c = comp_canon_map.get(anc_c)
-                    if comp_c:
-                        cand_canons.setdefault(comp_c, set())
-                for anc_c in sorted(cand_canons):
-                    if anc_c in local_fqn_canons:
-                        continue
-                    for _is_prot, esig in mem_ext_funs.get(anc_c, {}).get(fn_name, ()):
-                        _try_append_ext(esig, out_mem, anc_c, cand_canons[anc_c], match_k=qual_t_key)
-            pt_ext_funs = project_types.get("ext_fun_sigs", {})
-            if pt_ext_funs:
-                vis_pkgs = []
-                if source.package:
-                    vis_pkgs.append((source.package, fn_name, True))
-                for spkg in sorted(source.star_imports):
-                    if spkg != source.package:
-                        vis_pkgs.append((spkg, fn_name, True))
-                if fn_name in imported_aliases and len(imported_aliases[fn_name]) >= 2:
-                    imp_parts = imported_aliases[fn_name]
-                    vis_pkgs.append((".".join(imp_parts[:-1]), imp_parts[-1], "explicit"))
-                if fn_name == "invoke":
-                    for ipkg in sorted(inv_pkgs):
-                        vis_pkgs.append((ipkg, "invoke", "explicit"))
-                for e_pkg, e_name, e_flag in vis_pkgs:
-                    for esig in pt_ext_funs.get(e_pkg, {}).get(e_name, ()):
-                        _try_append_ext(esig, out_pkg, match_k=qual_t_key, extra_pkg_flag=e_flag)
-        return out_mem, out_pkg
+            knd = entry["kind"]
+            if knd in ("fun", "block", "expr_param", "expr_fun", "expr_for"):
+                block_tier = []
+                for esig in entry.get("local_ext_fun_specs", {}).get(fn_name, ()):
+                    _match_append_ext_sig(
+                        esig, block_tier, t_key, cf_local,
+                        type_param_names_map=m_pnames, type_supers=m_supers, project_types=project_types,
+                    )
+                for ws in (entry.get("local_value_sigs", {}).get(fn_name, ()) if (allow_val_exts and fn_name) else ()):
+                    ws_s = ws.get("without_receiver_sig")
+                    rt_s = ws.get("receiver_type")
+                    if ws_s is not None and rt_s is not None and cf_local(t_key, rt_s):
+                        _extend_unique_sigs(block_tier, (ws_s,))
+                if block_tier:
+                    tiers.append(block_tier)
+            elif knd in ("class", "interface", "object", "enum_entry"):
+                in_eh = entry.get("in_enum_entries") and (dir_child is None or dir_child["kind"] != "enum_entry")
+                if not (rec_cut and knd in ("class", "interface")) and not in_eh:
+                    cls_tier = []
+                    eb = entry.get("brace_index")
+                    oc = entry.get("own_canonical")
+                    host_dr = inst_ancestors.get(oc, {}) if oc else {}
+                    if not host_dr and oc:
+                        host_dr, _ = _reach_declared_supers(oc, (), type_supers=m_supers, type_param_names=m_pnames)
+                    anc_targets = list(sorted(host_dr)) if host_dr else ([oc] if oc else [])
+                    if eb is not None and (not anc_targets or eb not in {local_canon_by_name.get(a) for a in anc_targets}):
+                        for esig in source.declarations.ext_fun_specs.get(eb, {}).get(fn_name, ()):
+                            if esig.get("_is_private") and eb not in inst_braces:
+                                continue
+                            _match_append_ext_sig(
+                                esig, cls_tier, t_key, cf_local, canon_key=oc, ia_set=host_dr.get(oc),
+                                type_param_names_map=m_pnames, type_supers=m_supers, project_types=project_types,
+                            )
+                    for anc_c in anc_targets:
+                        ia_set = host_dr.get(anc_c)
+                        b_anc = local_canon_by_name.get(anc_c)
+                        if b_anc is not None:
+                            for esig in source.declarations.ext_fun_specs.get(b_anc, {}).get(fn_name, ()):
+                                if esig.get("_is_private") and b_anc not in inst_braces:
+                                    continue
+                                _match_append_ext_sig(
+                                    esig, cls_tier, t_key, cf_local, canon_key=anc_c, ia_set=ia_set,
+                                    type_param_names_map=m_pnames, type_supers=m_supers, project_types=project_types,
+                                )
+                        elif project_types:
+                            fq_a = f"{source.package}.{anc_c}" if (source.package and "." not in anc_c) else anc_c
+                            if fq_a not in local_fqn_canons:
+                                for _ip, esig in project_types.get("member_ext_fun_sigs", {}).get(fq_a, {}).get(fn_name, ()):
+                                    _match_append_ext_sig(
+                                        esig, cls_tier, qual_t_key, cf_local, canon_key=anc_c, ia_set=ia_set,
+                                        type_param_names_map=m_pnames, type_supers=m_supers, project_types=project_types,
+                                    )
+                        if eb is not None and allow_val_exts:
+                            vm_t = entry.get("value_member_types", {}).get(fn_name)
+                            if vm_t is not None and fn_name in entry.get("value_member_has_rec", ()):
+                                vsigs, _ = _classify_type_key_binding(vm_t, has_receiver=True)
+                                for vs in (vsigs or ()):
+                                    ws_s = vs.get("without_receiver_sig")
+                                    rt_s = vs.get("receiver_type")
+                                    if ws_s is not None and rt_s is not None and cf_local(t_key, rt_s):
+                                        _extend_unique_sigs(cls_tier, (ws_s,))
+                    if eb is not None:
+                        for comp_b, comp_host_b in source.declarations.companion_owner.items():
+                            if comp_host_b == eb and comp_b in all_braces:
+                                for esig in source.declarations.ext_fun_specs.get(comp_b, {}).get(fn_name, ()):
+                                    _match_append_ext_sig(
+                                        esig, cls_tier, t_key, cf_local,
+                                        type_param_names_map=m_pnames, type_supers=m_supers, project_types=project_types,
+                                    )
+                    if project_types and oc and oc in comp_ancestors:
+                        comp_canon_map = project_types.get("companion_canons", {})
+                        for anc_c in sorted(comp_ancestors[oc]):
+                            comp_c = comp_canon_map.get(anc_c)
+                            if comp_c and comp_c not in local_fqn_canons:
+                                for _ip, esig in project_types.get("member_ext_fun_sigs", {}).get(comp_c, {}).get(fn_name, ()):
+                                    _match_append_ext_sig(
+                                        esig, cls_tier, qual_t_key, cf_local,
+                                        type_param_names_map=m_pnames, type_supers=m_supers, project_types=project_types,
+                                    )
+                    if cls_tier:
+                        tiers.append(cls_tier)
+            if entry.get("cuts_outer_receiver"):
+                rec_cut = True
+            if knd in ALL_CONTAINER_KINDS:
+                dir_child = entry
+        file_vals = []
+        for ws in val_ext_cands:
+            _extend_unique_sigs(file_vals, (ws,))
+        tiers.extend(_collect_top_ext_import_tiers(
+            t_key, qual_t_key, fn_name, source.declarations, source.package, source.star_imports,
+            imported_aliases, project_types, cf_local,
+            type_param_names_map=m_pnames, type_supers=m_supers, include_local_vals=file_vals,
+        ))
+        return tiers
 
     def _lookup_callee_sigs_at(callee_idx, call_spec_here, act_recs, expr_lo=None):
         c_name = name(tokens[callee_idx][0])
@@ -9918,8 +10128,8 @@ def bare_references(source, only, extensions, project_types=None):
                             )
                             if vm_sigs:
                                 q_vals.extend(vm_sigs)
-            qm_ext, qp_ext = _active_ext_fun_sigs(("declared", qual_canon, False), c_name) if _is_object_canon(qual_canon) else ((), ())
-            return _pick_first_tier((q_funs, q_vals, qm_ext, qp_ext))
+            q_ext_tiers = _active_ext_fun_tiers(("declared", qual_canon, False), c_name) if _is_object_canon(qual_canon) else ()
+            return _pick_first_tier((q_funs, q_vals, *q_ext_tiers))
 
         if c_name == "invoke":
             if r_key is not None:
@@ -9930,8 +10140,8 @@ def bare_references(source, only, extensions, project_types=None):
                 ):
                     fn_mem_sigs = _fn_member_invoke_sigs(eff_key, has_receiver=r_has_rec)
                     if fn_mem_sigs:
-                        fn_m_ext, fn_p_ext = _active_ext_fun_sigs(eff_key, "invoke")
-                        return _pick_first_tier((fn_mem_sigs, (), fn_m_ext, fn_p_ext))
+                        fn_ext_tiers = _active_ext_fun_tiers(eff_key, "invoke")
+                        return _pick_first_tier((fn_mem_sigs, (), *fn_ext_tiers))
                     k_sigs, _ = _classify_type_key_binding(eff_key, has_receiver=r_has_rec)
                     if k_sigs:
                         return k_sigs
@@ -9947,8 +10157,7 @@ def bare_references(source, only, extensions, project_types=None):
                     eff_key = ("declared", (eb, ea) if ea else eb, eff_key[2])
             fun_sigs = []
             val_sigs = []
-            mem_ext_sigs = []
-            pkg_ext_sigs = []
+            ext_sigs = []
             if eff_key[0] in ("declared", "mvar"):
                 _, all_braces, inst_ancestors, _ = _active_class_ctx()
                 fun_sigs, val_sigs = _lookup_declared_member_sigs(
@@ -9959,22 +10168,22 @@ def bare_references(source, only, extensions, project_types=None):
                 )
             scope_ext_cands = _lookup_call_sigs(c_name, call_spec=None, active_receivers=[eff_key])
             inner_scope_cands = _lookup_call_sigs(c_name, call_spec=None, active_receivers=[eff_key], inner_only=True) if scope_ext_cands else ()
-            for es in (inner_scope_cands or ()):
-                ws = es.get("without_receiver_sig")
-                rt = es.get("receiver_type")
-                if ws is not None and rt is not None and _type_compatible(eff_key, rt, **match_kw):
-                    mem_ext_sigs.append(ws)
-            if not mem_ext_sigs:
+            val_file_cands = []
+            if not inner_scope_cands:
                 for es in (scope_ext_cands or ()):
                     ws = es.get("without_receiver_sig")
                     rt = es.get("receiver_type")
                     if ws is not None and rt is not None and _type_compatible(eff_key, rt, **match_kw):
-                        pkg_ext_sigs.append(ws)
-            fun_m_ext, fun_p_ext = _active_ext_fun_sigs(eff_key, c_name)
-            _extend_unique_sigs(mem_ext_sigs, fun_m_ext)
-            _extend_unique_sigs(pkg_ext_sigs, fun_p_ext)
+                        val_file_cands.append(ws)
+            fun_ext_tiers = _active_ext_fun_tiers(eff_key, c_name, val_ext_cands=val_file_cands, allow_val_exts=bool(scope_ext_cands))
             cf_ext = lambda a, r: _type_compatible(a, r, **match_kw)
-            ext_sigs = mem_ext_sigs if (mem_ext_sigs and (call_spec_here is None or any(_matches_sig(call_spec_here, s, compat_fn=cf_ext, match_kw=match_kw) for s in mem_ext_sigs))) else [*mem_ext_sigs, *pkg_ext_sigs]
+            for ext_t in fun_ext_tiers:
+                if ext_t and (call_spec_here is None or any(_matches_sig(call_spec_here, s, compat_fn=cf_ext, match_kw=match_kw) for s in ext_t)):
+                    ext_sigs = ext_t
+                    break
+            if not ext_sigs:
+                for ext_t in fun_ext_tiers:
+                    _extend_unique_sigs(ext_sigs, ext_t)
             return _pick_first_tier((fun_sigs, val_sigs, ext_sigs))
 
     def _unwrap_paren_callee(pos):
@@ -11397,6 +11606,7 @@ def bare_references(source, only, extensions, project_types=None):
                             ) if fn_rec_end is not None and fn_rec_start < fn_rec_end else None
                             if l_rec_k is not None:
                                 l_sig["receiver_type"] = l_rec_k
+                                local_fun_sig_obj = l_sig
                                 scope_stack[-1].setdefault("local_ext_fun_specs", {}).setdefault(fn_name, []).append(l_sig)
                                 if is_local_ext_inv:
                                     scope_stack[-1].setdefault("local_ext_invoke_sigs", []).append(l_sig)
@@ -11460,10 +11670,19 @@ def bare_references(source, only, extensions, project_types=None):
                     mark_expr_span(sig_end + 1, expr_end)
                     if local_fun_sig_obj is not None and not (cur < sig_end and tokens[cur][0] == ":"):
                         l_ret_k = [None]
-                        _classify_value_binding(
-                            None, None, sig_end + 1, expr_end,
-                            out_type_key=l_ret_k, extra_var_types=p_value_types, extra_type_env=fn_mvar_env,
-                        )
+                        if fn_rec_key is not None:
+                            scope_stack.append({
+                                "kind": "expr_fun", "depth": brace_depth,
+                                "implicit_receiver": fn_rec_key, "brace_label": fn_name,
+                            })
+                        try:
+                            _classify_value_binding(
+                                None, None, sig_end + 1, expr_end,
+                                out_type_key=l_ret_k, extra_var_types=p_value_types, extra_type_env=fn_mvar_env,
+                            )
+                        finally:
+                            if fn_rec_key is not None:
+                                scope_stack.pop()
                         if l_ret_k[0] is not None:
                             local_fun_sig_obj["return_type"] = l_ret_k[0]
                     _push_expect(sig_end + 1, expr_end, ret_exp_fn)

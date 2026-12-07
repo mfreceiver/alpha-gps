@@ -12723,7 +12723,7 @@ check "变异 271a2 被发现：括号 this@invoke 第 9 行漏报" \
 
 check "变异 271b1 改动了守卫（_lookup_callee_sigs_at 撤销显式成员调用的通用扩展查找）" \
   mutate "$TMP/mut271b1" \
-  '/def _lookup_callee_sigs_at/,/def _unwrap_paren_callee/s/fun_m_ext, fun_p_ext = _active_ext_fun_sigs(eff_key, c_name)/fun_m_ext, fun_p_ext = (), ()/'
+  '/def _lookup_callee_sigs_at/,/def _unwrap_paren_callee/s/fun_ext_tiers = _active_ext_fun_tiers(eff_key, c_name, val_ext_cands=val_file_cands, allow_val_exts=bool(scope_ext_cands))/fun_ext_tiers = ()/'
 BIN="$TMP/mut271b1/architecture_guard.sh" guard "$RB51A" --strict; BIN=
 grep -vE ":(16|17|18|19|20) " "$TMP/b51a_expected" > "$TMP/mut271b1_expected"
 check "变异 271b1 被发现：同/跨文件 operator 与非 operator 显式 .invoke 扩展第 16-20 行漏报" \
@@ -12731,7 +12731,7 @@ check "变异 271b1 被发现：同/跨文件 operator 与非 operator 显式 .i
 
 check "变异 271b2 改动了守卫（_lookup_callee_sigs_at 混同函数类型成员 invoke 与扩展层）" \
   mutate "$TMP/mut271b2" \
-  '/def _lookup_callee_sigs_at/,/def _unwrap_paren_callee/s/return _pick_first_tier((fn_mem_sigs, (), fn_m_ext, fn_p_ext))/return [*fn_mem_sigs, *fn_m_ext, *fn_p_ext]/'
+  '/def _lookup_callee_sigs_at/,/def _unwrap_paren_callee/s/return _pick_first_tier((fn_mem_sigs, (), \*fn_ext_tiers))/return [*fn_mem_sigs, *(s for t in fn_ext_tiers for s in t)]/'
 BIN="$TMP/mut271b2/architecture_guard.sh" guard "$RB51AC" --strict; BIN=
 printf 'R7 %s:7 → %s.safeFnExp51\n' "$B51ACUSE" "$DBGP" > "$TMP/mut271b2_ctrl_expected"
 check "变异 271b2 对照被发现：显式 f.invoke(n) 被 F51C.invoke 抢占导致第 7 行误报" \
@@ -12760,6 +12760,165 @@ BIN="$TMP/mut271d1/architecture_guard.sh" guard "$RB51A" --strict; BIN=
 grep -vE ":(36|37|38|39|40|41) " "$TMP/b51a_expected" > "$TMP/mut271d1_expected"
 check "变异 271d1 被发现：覆盖方法继承默认实参第 36-41 行漏报" \
   bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut271d1_expected" "$TMP/out"
+
+RB52A=$(new_repo b3b52-a)
+register "$RB52A"
+kt "$RB52A" "$DBG" "$DBGP" \
+  'fun nestedSafe52(x: Int) = x' \
+  'fun nestedAfter52(x: Int) = x' \
+  'fun exprLocal52(x: Int) = x' \
+  'fun importFallback52(x: Int) = x' \
+  'fun starFallback52(x: Int) = x' \
+  'fun fnImpFallback52(x: Int) = x' \
+  'fun wrapFb52Hit(x: Int) = x' \
+  'fun wrapImp52Hit(x: Int) = x' \
+  'fun wrapRet52Hit(x: Int) = x' \
+  'fun addsOpSugar52(x: Int) = x' \
+  'fun ifaceSugar52(x: Int) = x'
+kt "$RB52A" "$APP_MAIN/java/com/saschl/cameragps/debug/Targets52.kt" "$DBGP" \
+  'class ImportFallback52; class StarFallback52' \
+  'fun ImportFallback52.invoke(x: Int): Int = 7'
+kt "$RB52A" "$APP_MAIN/java/com/saschl/cameragps/alt52/Ext52.kt" "com.saschl.cameragps.alt52" \
+  "import $DBGP.ImportFallback52" \
+  'fun ImportFallback52.invoke(x: String): String = ""'
+kt "$RB52A" "$APP_MAIN/java/com/saschl/cameragps/star52/Ext52.kt" "com.saschl.cameragps.star52" \
+  "import $DBGP.StarFallback52" \
+  'fun StarFallback52.invoke(x: Int): Int = 7'
+B52AUSE=$APP_MAIN/debug/UseB352.kt
+kt "$RB52A" "$B52AUSE" "$DBGP" \
+  'import com.saschl.cameragps.alt52.invoke' \
+  'import com.saschl.cameragps.star52.*' \
+  'private fun pass52(f: (Int) -> Int, x: Int) = f(x); private fun pass52(f: (String) -> Int, x: String) = f(x)' \
+  'private fun nestedAfter52(x: String) = 1; private fun nestedSafe52(x: String) = 1; private fun exprLocal52(x: String) = 1; private fun importFallback52(x: String) = 1; private fun starFallback52(x: String) = 1' \
+  'class Nested52; class ExprLocal52 { fun read(): Int = 7 }' \
+  'private fun StarFallback52.invoke(x: String): String = ""' \
+  'fun useImportFallback52(a: ImportFallback52) = pass52(::importFallback52, a.invoke(1))' \
+  'fun useStarFallback52(a: StarFallback52) = pass52(::starFallback52, a.invoke(1))' \
+  'fun useNestedAfter52(e: Nested52) { fun Nested52.invoke(x: Int): Int = 7; if (true) { fun Nested52.invoke(x: Number): String = ""; pass52(::nestedSafe52, e.invoke(1)) }' \
+  'pass52(::nestedAfter52, e.invoke(1)); }' \
+  'fun useExprLocal52(e: ExprLocal52) { fun ExprLocal52.invoke() = (((this))).read()' \
+  'pass52(::exprLocal52, e.invoke()); }' \
+  'private fun fnImpFallback52(x: String) = 1; private fun wrapFb52Hit(x: String) = 1; private fun wrapImp52Hit(x: String) = 1; private fun wrapRet52Hit(x: String) = 1' \
+  'typealias F0_52 = () -> String; private operator fun F0_52.invoke(x: Int): Int = 7; private fun idF0_52(f: F0_52): F0_52 = f' \
+  'private fun wrapFb52(f: F0_52, n: Int) = f.invoke(n); private fun wrapImp52(f: F0_52, n: Int) = f(n); private fun wrapRet52(f: F0_52, n: Int) = idF0_52(f)(n)' \
+  'fun useFnImpFallback52(f: F0_52, n: Int) = pass52(::fnImpFallback52, f(n))' \
+  'fun useWrapFb52(f: F0_52, n: Int) = pass52(::wrapFb52Hit, wrapFb52(f, n))' \
+  'fun useWrapImp52(f: F0_52, n: Int) = pass52(::wrapImp52Hit, wrapImp52(f, n))' \
+  'fun useWrapRet52(f: F0_52, n: Int) = pass52(::wrapRet52Hit, wrapRet52(f, n))' \
+  'private fun addsOpSugar52(x: String) = 1; private fun ifaceSugar52(x: String) = 1' \
+  'open class DefParent52 { open fun invoke(x: Number = 1): Any = x }; class AddsOp52 : DefParent52() { override operator fun invoke(x: Number): Int = 7 }' \
+  'interface HasOp52 { operator fun invoke(x: Number): Any }; interface HasDef52 { fun invoke(x: Number = 1): Any }; class MixIf52 : HasOp52, HasDef52 { override fun invoke(x: Number): Int = 7 }' \
+  'fun useAddsOpSugar52(a: AddsOp52) = pass52(::addsOpSugar52, a())' \
+  'fun useIfaceSugar52(m: MixIf52) = pass52(::ifaceSugar52, m())'
+guard "$RB52A" --strict; W52A=$RC; cp "$TMP/out" "$TMP/w52a_out"
+commit "$RB52A" "fixture b3b52-a"
+{ echo "R7 $B52AUSE:8 → $DBGP.importFallback52"
+  echo "R7 $B52AUSE:9 → $DBGP.starFallback52"
+  echo "R7 $B52AUSE:11 → $DBGP.nestedAfter52"
+  echo "R7 $B52AUSE:13 → $DBGP.exprLocal52"
+  echo "R7 $B52AUSE:17 → $DBGP.fnImpFallback52"
+  echo "R7 $B52AUSE:18 → $DBGP.wrapFb52Hit"
+  echo "R7 $B52AUSE:19 → $DBGP.wrapImp52Hit"
+  echo "R7 $B52AUSE:20 → $DBGP.wrapRet52Hit"
+  echo "R7 $B52AUSE:24 → $DBGP.addsOpSugar52"
+  echo "R7 $B52AUSE:25 → $DBGP.ifaceSugar52"
+} > "$TMP/b52a_expected"
+guard "$RB52A" --strict --git-ref HEAD; R52A=$RC
+check "B3-B52 新回归正例工作树与 --git-ref 命中集合完全一致" \
+  bash -c '[ "$1" -eq 1 ] && [ "$2" -eq 1 ] && diff -u "$3" <(grep "^R7 " "$4") && diff -u "$3" <(grep "^R7 " "$5")' \
+  _ "$W52A" "$R52A" "$TMP/b52a_expected" "$TMP/w52a_out" "$TMP/out"
+
+RB52AC=$(new_repo b3b52-controls)
+register "$RB52AC"
+kt "$RB52AC" "$DBG" "$DBGP" \
+  'fun safeImpPrio52(x: Int) = x' \
+  'fun safeStarLoses52(x: Int) = x' \
+  'fun safeLocalWins52(x: Int) = x' \
+  'fun safeNestedInner52(x: Int) = x'
+kt "$RB52AC" "$APP_MAIN/java/com/saschl/cameragps/debug/Targets52C.kt" "$DBGP" \
+  'class ImportPrio52C; class StarLoses52C' \
+  'fun ImportPrio52C.invoke(x: Int): Int = 7'
+kt "$RB52AC" "$APP_MAIN/java/com/saschl/cameragps/alt52c/Ext52C.kt" "com.saschl.cameragps.alt52c" \
+  "import $DBGP.ImportPrio52C" \
+  'fun ImportPrio52C.invoke(x: Number): String = ""'
+kt "$RB52AC" "$APP_MAIN/java/com/saschl/cameragps/star52c/Ext52C.kt" "com.saschl.cameragps.star52c" \
+  "import $DBGP.StarLoses52C" \
+  'fun StarLoses52C.invoke(x: Int): Int = 7'
+B52ACUSE=$APP_MAIN/debug/ControlsB352.kt
+kt "$RB52AC" "$B52ACUSE" "$DBGP" \
+  'import com.saschl.cameragps.alt52c.invoke' \
+  'import com.saschl.cameragps.star52c.*' \
+  'private fun pass52(f: (Int) -> Int, x: Int) = f(x); private fun pass52(f: (String) -> Int, x: String) = f(x)' \
+  'private fun safeImpPrio52(x: String) = 1; private fun safeStarLoses52(x: String) = 1; private fun safeLocalWins52(x: String) = 1; private fun safeNestedInner52(x: String) = 1' \
+  'class Both52C; class Nested52C' \
+  'private fun StarLoses52C.invoke(x: Number): String = ""' \
+  'fun useSafeImpPrio52(e: ImportPrio52C) = pass52(::safeImpPrio52, e.invoke(1))' \
+  'fun useSafeStarLoses52(e: StarLoses52C) = pass52(::safeStarLoses52, e.invoke(1))' \
+  'class Host52C { fun Both52C.invoke(x: Int): Int = 7; fun localWins(e: Both52C) { fun Both52C.invoke(x: Number): String = ""; pass52(::safeLocalWins52, e.invoke(1)) } }' \
+  'fun useSafeNestedInner52(e: Nested52C) { fun Nested52C.invoke(x: Int): Int = 7; if (true) { fun Nested52C.invoke(x: Number): String = ""; pass52(::safeNestedInner52, e.invoke(1)) } }'
+guard "$RB52AC" --strict; W52AC=$RC
+commit "$RB52AC" "fixture b3b52-controls"
+guard "$RB52AC" --strict --git-ref HEAD; R52AC=$RC
+check "B3-B52 对照全部放行（显式导入胜同包/同包胜星号/局部胜成员/内块胜外块，0 命中）" \
+  bash -c '[ "$1" -eq 0 ] && [ "$2" -eq 0 ]' _ "$W52AC" "$R52AC"
+
+check "变异 272a1 改动了守卫（_collect_top_ext_import_tiers 合并显式导入、同包与星号导入层）" \
+  mutate "$TMP/mut272a1" \
+  '/def _collect_top_ext_import_tiers/,/def _dotted_pkg_top_fun_cands/s/return \[tier for tier in (imp_tier, pkg_tier, star_tier) if tier\]/return [[*imp_tier, *pkg_tier, *star_tier]]/'
+BIN="$TMP/mut272a1/architecture_guard.sh" guard "$RB52AC" --strict; BIN=
+printf 'R7 %s:8 → %s.safeImpPrio52\nR7 %s:9 → %s.safeStarLoses52\n' \
+  "$B52ACUSE" "$DBGP" "$B52ACUSE" "$DBGP" > "$TMP/mut272a1_ctrl_expected"
+check "变异 272a1 对照被发现：合并包与导入层导致第 8/9 行误报（局部第 10/11 行仍放行）" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut272a1_ctrl_expected" "$TMP/out"
+
+check "变异 272a2 改动了守卫（_lookup_callee_sigs_at 合并全部分层扩展候选）" \
+  mutate "$TMP/mut272a2" \
+  '/for ext_t in fun_ext_tiers:/,/return _pick_first_tier/{s/if ext_t and (call_spec_here is None or any(_matches_sig(call_spec_here, s, compat_fn=cf_ext, match_kw=match_kw) for s in ext_t)):/if False:/;}'
+BIN="$TMP/mut272a2/architecture_guard.sh" guard "$RB52AC" --strict; BIN=
+printf 'R7 %s:8 → %s.safeImpPrio52\nR7 %s:9 → %s.safeStarLoses52\nR7 %s:10 → %s.safeLocalWins52\nR7 %s:11 → %s.safeNestedInner52\n' \
+  "$B52ACUSE" "$DBGP" "$B52ACUSE" "$DBGP" "$B52ACUSE" "$DBGP" "$B52ACUSE" "$DBGP" > "$TMP/mut272a2_ctrl_expected"
+check "变异 272a2 对照被发现：混淆局部、成员与包级扩展层导致第 8-11 行误报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut272a2_ctrl_expected" "$TMP/out"
+
+check "变异 272b1 改动了守卫（body 扫描撤销局部扩展签名返回类型回填接入）" \
+  mutate "$TMP/mut272b1" \
+  '/l_sig\["receiver_type"\] = l_rec_k/,/scope_stack\[-1\]\.setdefault/s/local_fun_sig_obj = l_sig/pass/'
+BIN="$TMP/mut272b1/architecture_guard.sh" guard "$RB52A" --strict; BIN=
+grep -vE ":(11|13) " "$TMP/b52a_expected" > "$TMP/mut272b1_expected"
+check "变异 272b1 被发现：局部扩展返回标注与表达式体第 11/13 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut272b1_expected" "$TMP/out"
+
+check "变异 272c1 改动了守卫（_classify_value_binding 撤销函数标注直接调用糖扩展回退）" \
+  mutate "$TMP/mut272c1" \
+  '/def _classify_value_binding/,/def _cur_expected_fn_context/{/if t_key is not None and not t_key\[2\]:/{n;s/mem_exts, pkg_exts = _active_ext_invoke_sigs(t_key)/mem_exts, pkg_exts = (), ()/;};}'
+BIN="$TMP/mut272c1/architecture_guard.sh" guard "$RB52A" --strict; BIN=
+grep -vF ":17 " "$TMP/b52a_expected" > "$TMP/mut272c1_expected"
+check "变异 272c1 被发现：函数值显式标注直接调用糖扩展回退第 17 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut272c1_expected" "$TMP/out"
+
+check "变异 272c2 改动了守卫（_val_sigs_for 撤销声明阶段函数值隐式扩展回退）" \
+  mutate "$TMP/mut272c2" \
+  '/def _val_sigs_for/,/def _make_br_ctx/s/if include_exts:/if False:/'
+BIN="$TMP/mut272c2/architecture_guard.sh" guard "$RB52A" --strict; BIN=
+grep -vE ":(19|20) " "$TMP/b52a_expected" > "$TMP/mut272c2_expected"
+check "变异 272c2 被发现：表达式体 wrapImp52/wrapRet52 第 19/20 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut272c2_expected" "$TMP/out"
+
+check "变异 272c3 改动了守卫（_br_cands 撤销声明阶段显式点调用扩展层查找）" \
+  mutate "$TMP/mut272c3" \
+  '/def _br_cands/,/if not is_ident_chain:/s/ext_tiers_b = _br_active_ext_tiers(recv_k_b, c_fn_br, br_cn=br_cn, br_braces=br_braces, inst_ancestors=br_inst_anc)/ext_tiers_b = ()/'
+BIN="$TMP/mut272c3/architecture_guard.sh" guard "$RB52A" --strict; BIN=
+grep -vF ":18 " "$TMP/b52a_expected" > "$TMP/mut272c3_expected"
+check "变异 272c3 被发现：表达式体 wrapFb52 第 18 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut272c3_expected" "$TMP/out"
+
+check "变异 272d1 改动了守卫（_collect_declared_invoke_sigs 撤销普通祖先默认参数收录）" \
+  mutate "$TMP/mut272d1" \
+  '/def _collect_declared_invoke_sigs/,/def _type_args_compatible/s/nonop_anc_invs = \[ms for ms in decls\.member_fun_specs\.get(b_idx, {})\.get("invoke", ()) if not ms\.get("_is_private")\]/nonop_anc_invs = ()/'
+BIN="$TMP/mut272d1/architecture_guard.sh" guard "$RB52A" --strict; BIN=
+grep -vE ":(24|25) " "$TMP/b52a_expected" > "$TMP/mut272d1_expected"
+check "变异 272d1 被发现：隐式调用继承普通祖先默认值第 24/25 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut272d1_expected" "$TMP/out"
 
 echo "architecture_guard_test: $PASSED passed, $FAILED failed"
 [ "$FAILED" -eq 0 ]
