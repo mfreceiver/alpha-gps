@@ -9655,7 +9655,7 @@ check "变异 257 被发现：ContraG<IifeBC39> 与 ContraG<IifeCC39> 第 22/23 
 
 check "变异 258a 改动了守卫（crossfile-value-nosubst：跨文件成员函数值撤销实参替换）" \
   mutate "$TMP/mut258a" \
-  '/elif project_types:/,/scope_ext_cands = _lookup_call_sigs/s/sub_vs = _subst_sig(vs, c_pnames, inst_args)/sub_vs = vs/'
+  '/def _lookup_callee_sigs_at/,/scope_ext_cands = _lookup_call_sigs/{/elif project_types:/,/scope_ext_cands = _lookup_call_sigs/s/sub_vs = _subst_sig(vs, c_pnames, inst_args)/sub_vs = vs/;}'
 BIN="$TMP/mut258a/architecture_guard.sh" guard "$RB39B" --strict; BIN=
 grep -vF ":31 " "$TMP/b39b_expected" > "$TMP/mut258a_expected"
 check "变异 258a 被发现：CrossGenCallee39<Int>.call(::cgValPick39) 第 31 行漏报" \
@@ -9682,6 +9682,263 @@ BIN="$TMP/mut258d/architecture_guard.sh" guard "$RB39B" --strict; BIN=
 grep -vF ":32 " "$TMP/b39b_expected" > "$TMP/mut258d_expected"
 check "变异 258d 被发现：vProjIn39(*Array<in Int>) 第 32 行漏报" \
   bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut258d_expected" "$TMP/out"
+
+RB40A=$(new_repo b3b40-a)
+register "$RB40A"
+kt "$RB40A" "$DBG" "$DBGP" \
+  'fun namedExtPick40(x: String) = 2' \
+  'fun fNarrowWrong40(x: String) = 2' \
+  'fun fBoundBad40(x: String) = 2' \
+  'fun ctorDepCross40(x: String) = 2' \
+  'fun ctorDepLoc40(x: String) = 2' \
+  'fun ctorDepInf40(x: String) = 2' \
+  'fun ctorExpDir40(x: String) = 2' \
+  'fun ctorGenPrim40(x: String) = 2' \
+  'fun witBad40(x: Any) = 2' \
+  'fun tierPick40(x: Int) = 2' \
+  'fun lubPick40(x: Any) = 2' \
+  'fun pickCrossNoBody40(x: String) = 2' \
+  'fun pickLocNoBody40(x: String) = 2' \
+  'fun witExpFail40(x: Any) = 2'
+kt "$RB40A" "app/src/main/java/com/saschl/cameragps/debug/TypesB340A.kt" "$DBGP" \
+  'class Wrong40' \
+  'class NamedRec40' \
+  'open class NamedParent40 {' \
+  '  companion object Factory {' \
+  '    protected @JvmStatic operator fun NamedRec40.invoke(x: String) = 1' \
+  '  }' \
+  '}' \
+  'class FactoryGenBound40 private constructor() {' \
+  '  companion object {' \
+  '    operator fun <T : Number> invoke(x: String): (String) -> Int = { 1 }' \
+  '    operator fun <T : CharSequence> invoke(x: Any): Wrong40 = Wrong40()' \
+  '  }' \
+  '}' \
+  'class CtorDepCross40<T, U : T>(x: U) {' \
+  '  operator fun invoke(s: String) = 1' \
+  '  companion object { operator fun <T, U> invoke(x: String): Wrong40 = Wrong40() }' \
+  '}' \
+  'open class NoBodyParent40<T>(val pickCrossNoBody40: (T) -> Int = { 1 })'
+B40AUSE="app/src/main/java/com/saschl/cameragps/debug/UseB340A.kt"
+kt "$RB40A" "$B40AUSE" "$DBGP" \
+  'class NamedUnrelated40 { val namedExtPick40 = NamedRec40(); fun bad() = namedExtPick40("x") }' \
+  'class FactoryNW40 private constructor() { companion object { operator fun invoke(x: Any): (String) -> Int = { 1 }; operator fun invoke(x: String): Wrong40 = Wrong40() } }' \
+  'fun useFacNW40(): Int { val fNarrowWrong40 = FactoryNW40("x"); return fNarrowWrong40("x") }' \
+  'fun useFacBound40(): Int { val fBoundBad40 = FactoryGenBound40<String>("x"); return fBoundBad40("x") }' \
+  'fun useCtorDepCross40(): Int { val ctorDepCross40 = CtorDepCross40<Int, String>("x"); return ctorDepCross40("x") }' \
+  'class CtorDepLoc40<T, U : T>(x: U) { operator fun invoke(s: String) = 1; companion object { operator fun <T, U> invoke(x: String): Wrong40 = Wrong40() } }' \
+  'fun useCtorDepLoc40(): Int { val ctorDepLoc40 = CtorDepLoc40<Int, String>("x"); return ctorDepLoc40("x") }' \
+  'class CtorDepInf40<T, U : T>(a: T, x: U) { operator fun invoke(x: Int) = 1; companion object { operator fun invoke(a: Int, x: String): (String) -> Int = { 1 } } }' \
+  'fun useCtorDepInf40(): Int { val ctorDepInf40 = CtorDepInf40(1, "x"); return ctorDepInf40("x") }' \
+  'class CtorExpDir40<T : Number>(x: String) { operator fun invoke(s: String) = 1; companion object { operator fun <T> invoke(x: String): Wrong40 = Wrong40() } }' \
+  'fun useCtorExpDir40(): Int { val ctorExpDir40 = CtorExpDir40<String>("x"); return ctorExpDir40("x") }' \
+  'class CtorGenPrim40<T>(vararg vals: T) { operator fun invoke(x: String) = 1; companion object { operator fun invoke(vararg vals: Int): Unit = Unit } }' \
+  'fun useCtorGenPrim40(v: IntArray): Int { val ctorGenPrim40 = CtorGenPrim40(*v); return ctorGenPrim40("x") }' \
+  'interface Wit40<T>; open class WitBadBase40 : Wit40<String>; class WitBadChild40 : WitBadBase40()' \
+  'class WitBox40 { operator fun <T : Wit40<T>> invoke(x: T) = 1 }' \
+  'fun useWitBad40(x: WitBadChild40): Int { val witBad40 = WitBox40(); return witBad40(x) }' \
+  'class TierCallee40 { fun call(a: (Int) -> Int, b: (Int) -> Int) = 1; val call: ((String) -> Int, (String) -> Int) -> Int = { _, _ -> 1 } }' \
+  'private fun tierPick40(x: String) = 1; fun onlyInt40(x: Int) = 1' \
+  'fun useTierCtrl40(c: TierCallee40) = c.call(::tierPick40, ::onlyInt40)' \
+  'interface LubL40; interface LubR40; interface LubBoth40 : LubL40, LubR40; class Contra40<in T>' \
+  'class LubHost40 { fun lubPick40(x: Contra40<LubL40>) = 1; fun use(f: Boolean) = lubPick40({ if (f) Contra40<LubL40>() else Contra40<LubR40>() }()) }' \
+  'class NoBodyChildInt40 : NoBodyParent40<Int>() { fun bad() = pickCrossNoBody40("x") }' \
+  'open class LocalNoBody40<T>(val pickLocNoBody40: (T) -> Int = { 1 })' \
+  'class LocalNoBodyInt40 : LocalNoBody40<Int>() { fun bad() = pickLocNoBody40("x") }' \
+  'open class WitExpOkBase40 : Wit40<WitExpOkBase40>; class WitExpOkChild40 : WitExpOkBase40()' \
+  'fun useWitExpFail40(x: WitExpOkChild40): Int { val witExpFail40 = WitBox40(); return witExpFail40<WitExpOkChild40>(x) }'
+guard "$RB40A" --strict; W40A=$RC; cp "$TMP/out" "$TMP/w40a_out"
+commit "$RB40A" "fixture b3b40-a"
+{ echo "R7 $B40AUSE:2 → $DBGP.namedExtPick40"
+  echo "R7 $B40AUSE:4 → $DBGP.fNarrowWrong40"
+  echo "R7 $B40AUSE:5 → $DBGP.fBoundBad40"
+  echo "R7 $B40AUSE:6 → $DBGP.ctorDepCross40"
+  echo "R7 $B40AUSE:8 → $DBGP.ctorDepLoc40"
+  echo "R7 $B40AUSE:10 → $DBGP.ctorDepInf40"
+  echo "R7 $B40AUSE:12 → $DBGP.ctorExpDir40"
+  echo "R7 $B40AUSE:14 → $DBGP.ctorGenPrim40"
+  echo "R7 $B40AUSE:17 → $DBGP.witBad40"
+  echo "R7 $B40AUSE:20 → $DBGP.tierPick40"
+  echo "R7 $B40AUSE:22 → $DBGP.lubPick40"
+  echo "R7 $B40AUSE:23 → $DBGP.pickCrossNoBody40"
+  echo "R7 $B40AUSE:25 → $DBGP.pickLocNoBody40"
+  echo "R7 $B40AUSE:27 → $DBGP.witExpFail40"
+} > "$TMP/b40a_expected"
+guard "$RB40A" --strict --git-ref HEAD
+R40A=$RC; cp "$TMP/out" "$TMP/r40a_out"
+check "B3-B40A 命名伴生/工厂特异性与显式上界/构造依赖上界与vararg/自引用与显式约束/选层/逆变交集/无体属性精确命中 14 条" \
+  bash -c '[ "$1" -eq 1 ] && [ "$2" -eq 1 ] && diff -u "$3" <(grep "^R7 " "$4") && diff -u "$3" <(grep "^R7 " "$5")' \
+  _ "$W40A" "$R40A" "$TMP/b40a_expected" "$TMP/w40a_out" "$TMP/r40a_out"
+
+RB40AC=$(new_repo b3b40-controls)
+register "$RB40AC"
+kt "$RB40AC" "$DBG" "$DBGP" \
+  'fun namedExtPick40(x: String) = 2' \
+  'fun fWideFirst40(x: String) = 2' \
+  'fun fBoundGood40(x: String) = 2' \
+  'fun ctorDepCrossOk40(x: String) = 2' \
+  'fun ctorExpDirOk40(x: String) = 2' \
+  'fun ctorGenPrimOk40(x: String) = 2' \
+  'fun witInfOk40(x: Any) = 2' \
+  'fun witExpOk40(x: Any) = 2' \
+  'fun tierPick40(x: Int) = 2' \
+  'fun missPick40(x: Boolean) = 2' \
+  'fun lubBoth40(x: Any) = 2' \
+  'fun pickCrossNoBody40(x: String) = 2' \
+  'fun pickLocNoBody40(x: String) = 2'
+kt "$RB40AC" "app/src/main/java/com/saschl/cameragps/debug/TypesB340AC.kt" "$DBGP" \
+  'class Wrong40' \
+  'class NamedRec40' \
+  'open class NamedParent40 {' \
+  '  companion object Factory {' \
+  '    protected @JvmStatic operator fun NamedRec40.invoke(x: String) = 1' \
+  '  }' \
+  '}' \
+  'class FactoryGenBound40 private constructor() {' \
+  '  companion object {' \
+  '    operator fun <T : Number> invoke(x: String): (String) -> Int = { 1 }' \
+  '    operator fun <T : CharSequence> invoke(x: Any): Wrong40 = Wrong40()' \
+  '  }' \
+  '}' \
+  'class CtorDepCross40<T, U : T>(x: U) {' \
+  '  operator fun invoke(s: String) = 1' \
+  '  companion object { operator fun <T, U> invoke(x: String): Wrong40 = Wrong40() }' \
+  '}' \
+  'open class NoBodyParent40<T>(val pickCrossNoBody40: (T) -> Int = { 1 })'
+B40ACUSE="app/src/main/java/com/saschl/cameragps/debug/UseB340AC.kt"
+kt "$RB40AC" "$B40ACUSE" "$DBGP" \
+  'class NamedChild40 : NamedParent40() { val namedExtPick40 = NamedRec40(); fun ok() = namedExtPick40("x") }' \
+  'class FactoryWF40 private constructor() { companion object { operator fun invoke(x: Any): Wrong40 = Wrong40(); operator fun invoke(x: String): (String) -> Int = { 1 } } }' \
+  'fun useFacWF40(): Int { val fWideFirst40 = FactoryWF40("x"); return fWideFirst40("x") }' \
+  'fun useFacBoundOk40(): Int { val fBoundGood40 = FactoryGenBound40<Int>("x"); return fBoundGood40("x") }' \
+  'fun useCtorDepCrossOk40(): Int { val ctorDepCrossOk40 = CtorDepCross40<CharSequence, String>("x"); return ctorDepCrossOk40("x") }' \
+  'class CtorExpDir40<T : Number>(x: String) { operator fun invoke(s: String) = 1; companion object { operator fun <T> invoke(x: String): Wrong40 = Wrong40() } }' \
+  'fun useCtorExpDirOk40(): Int { val ctorExpDirOk40 = CtorExpDir40<Int>("x"); return ctorExpDirOk40("x") }' \
+  'class CtorGenPrim40<T>(vararg vals: T) { operator fun invoke(x: String) = 1; companion object { operator fun invoke(vararg vals: Int): Unit = Unit } }' \
+  'fun useCtorGenPrimOk40(v: Array<Int>): Int { val ctorGenPrimOk40 = CtorGenPrim40(*v); return ctorGenPrimOk40("x") }' \
+  'interface Wit40<T>; open class WitOkBase40 : Wit40<WitOkBase40>; class WitOkChild40 : WitOkBase40()' \
+  'class WitBox40 { operator fun <T : Wit40<T>> invoke(x: T) = 1 }' \
+  'fun useWitInfOk40(x: WitOkChild40): Int { val witInfOk40 = WitBox40(); return witInfOk40(x) }' \
+  'fun useWitExpOk40(x: WitOkChild40): Int { val witExpOk40 = WitBox40(); return witExpOk40<WitOkBase40>(x) }' \
+  'class TierCallee40 { fun call(a: (Int) -> Int, b: (Int) -> Int) = 1; val call: ((String) -> Int, (String) -> Int) -> Int = { _, _ -> 1 } }' \
+  'private fun tierPick40(x: String) = 1; fun onlyString40(x: String) = 1' \
+  'fun useTierOk40(c: TierCallee40) = c.call(::tierPick40, ::onlyString40)' \
+  'class TierMiss40 { fun call(a: (Int) -> Int) = 1; val call: ((String) -> Int) -> Int = { 1 } }' \
+  'private fun missPick40(x: String) = 1' \
+  'fun useTierMiss40(c: TierMiss40) = c.call(::missPick40)' \
+  'interface LubL40; interface LubR40; interface LubBoth40 : LubL40, LubR40; class Contra40<in T>' \
+  'class LubHost40 { fun lubBoth40(x: Contra40<LubBoth40>) = 1; fun use(f: Boolean) = lubBoth40({ if (f) Contra40<LubL40>() else Contra40<LubR40>() }()) }' \
+  'class NoBodyChildStr40 : NoBodyParent40<String>() { fun ok() = pickCrossNoBody40("x") }' \
+  'open class LocalNoBody40<T>(val pickLocNoBody40: (T) -> Int = { 1 })' \
+  'class LocalNoBodyStr40 : LocalNoBody40<String>() { fun ok() = pickLocNoBody40("x") }'
+guard "$RB40AC" --strict; W40AC=$RC
+commit "$RB40AC" "fixture b3b40-controls"
+guard "$RB40AC" --strict --git-ref HEAD; R40AC=$RC
+check "B3-B40 正向对照全部放行（0 命中）" bash -c '[ "$1" -eq 0 ] && [ "$2" -eq 0 ]' _ "$W40AC" "$R40AC"
+
+check "变异 259a 改动了守卫（_inherited_member_cands 同文件裸继承成员函数值撤销实参替换）" \
+  mutate "$TMP/mut259a" \
+  '/def _inherited_member_cands/,/elif project_types:/s/sub_vs = _subst_sig(vs, c_pnames, inst_args)/sub_vs = vs/'
+BIN="$TMP/mut259a/architecture_guard.sh" guard "$RB40A" --strict; BIN=
+grep -vF ":25 " "$TMP/b40a_expected" > "$TMP/mut259a_expected"
+check "变异 259a 被发现：LocalNoBody40<Int> 同文件裸调用 pickLocNoBody40 第 25 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut259a_expected" "$TMP/out"
+
+check "变异 259b 改动了守卫（_inherited_member_cands 跨文件裸继承成员函数值撤销实参替换）" \
+  mutate "$TMP/mut259b" \
+  '/def _inherited_member_cands/,/def _classify_value_binding/{/elif project_types:/,/def _classify_value_binding/s/sub_vs = _subst_sig(vs, c_pnames, inst_args)/sub_vs = vs/;}'
+BIN="$TMP/mut259b/architecture_guard.sh" guard "$RB40A" --strict; BIN=
+grep -vF ":23 " "$TMP/b40a_expected" > "$TMP/mut259b_expected"
+check "变异 259b 被发现：NoBodyParent40<Int> 跨文件裸调用 pickCrossNoBody40 第 23 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut259b_expected" "$TMP/out"
+
+check "变异 260a 改动了守卫（_active_ext_invoke_sigs 跨文件伴生扩展硬编码 Companion）" \
+  mutate "$TMP/mut260a" \
+  '/def _active_ext_invoke_sigs/,/def _classify_type_key_binding/s/comp_c = comp_canon_map\.get(anc_c)/comp_c = f"{anc_c}.Companion"/'
+BIN="$TMP/mut260a/architecture_guard.sh" guard "$RB40AC" --strict; BIN=
+check "变异 260a 被发现：跨文件 companion object Factory 第 2 行误报" out_has "R7 $B40ACUSE:2 → $DBGP.namedExtPick40"
+
+check "变异 260b 改动了守卫（_infer_ctor_or_object_rhs_key 伴生工厂回退按声明次序取首项）" \
+  mutate "$TMP/mut260b" \
+  '/_infer_ctor_or_object_rhs_key/,/^def _extract_type_param_decls/s/win_sig = _pick_most_specific_sig(matched_comp, fake_call, compat_fn=ctor_compat)/win_sig = matched_comp[0]/'
+BIN="$TMP/mut260b/architecture_guard.sh" guard "$RB40AC" --strict; BIN=
+check "变异 260b 被发现（对照）：FactoryWF40 宽重载优先返回 Wrong40 第 4 行误报" out_has "R7 $B40ACUSE:4 → $DBGP.fWideFirst40"
+BIN="$TMP/mut260b/architecture_guard.sh" guard "$RB40A" --strict; BIN=
+grep -vF ":4 " "$TMP/b40a_expected" > "$TMP/mut260b_expected"
+check "变异 260b 被发现（正例）：FactoryNW40 窄重载返回 Wrong40 第 4 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut260b_expected" "$TMP/out"
+
+check "变异 260c 改动了守卫（_bind_explicit_sig_type_args 跳过显式方法类型参数上界校验）" \
+  mutate "$TMP/mut260c" \
+  '/def _bind_explicit_sig_type_args/,/def _call_arg_slots/s/for mv in sig\.get("_tp_mvars", ()):/for mv in ():/'
+BIN="$TMP/mut260c/architecture_guard.sh" guard "$RB40A" --strict; BIN=
+grep -vE ":(5|27) " "$TMP/b40a_expected" > "$TMP/mut260c_expected"
+check "变异 260c 被发现：FactoryGenBound40<String> 与 WitBox40<WitExpOkChild40> 第 5/27 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut260c_expected" "$TMP/out"
+
+check "变异 260d 改动了守卫（_infer_ctor_or_object_rhs_key 显式类上界未代入同伴类型实参）" \
+  mutate "$TMP/mut260d" \
+  '/_infer_ctor_or_object_rhs_key/,/^def _extract_type_param_decls/s/req_b = _subst_type_key(tp_bounds\[idx_b\], tp_subst)/req_b = tp_bounds[idx_b]/'
+BIN="$TMP/mut260d/architecture_guard.sh" guard "$RB40A" --strict; BIN=
+grep -vE ":(6|8) " "$TMP/b40a_expected" > "$TMP/mut260d_expected"
+check "变异 260d 被发现：CtorDepCross40 与 CtorDepLoc40 <Int, String> 第 6/8 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut260d_expected" "$TMP/out"
+
+check "变异 260e 改动了守卫（_infer_ctor_or_object_rhs_key 跳过显式直接类上界检查）" \
+  mutate "$TMP/mut260e" \
+  '/_infer_ctor_or_object_rhs_key/,/^def _extract_type_param_decls/s/if not ctor_compat(ak, req_b):/if False:/'
+BIN="$TMP/mut260e/architecture_guard.sh" guard "$RB40A" --strict; BIN=
+grep -vE ":(6|8|12) " "$TMP/b40a_expected" > "$TMP/mut260e_expected"
+check "变异 260e 被发现：CtorDepCross40/CtorDepLoc40/CtorExpDir40<String> 第 6/8/12 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut260e_expected" "$TMP/out"
+
+check "变异 260f 改动了守卫（_infer_ctor_or_object_rhs_key 遮蔽泛型构造 vararg 丢失装箱形状）" \
+  mutate "$TMP/mut260f" \
+  '/_infer_ctor_or_object_rhs_key/,/^def _extract_type_param_decls/s/if boxed_slots:/if False:/'
+BIN="$TMP/mut260f/architecture_guard.sh" guard "$RB40A" --strict; BIN=
+grep -vF ":14 " "$TMP/b40a_expected" > "$TMP/mut260f_expected"
+check "变异 260f 被发现：CtorGenPrim40(*IntArray) 第 14 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut260f_expected" "$TMP/out"
+
+check "变异 260g 改动了守卫（_arg_shape_compatible 撤销自引用上界超类型见证枚举）" \
+  mutate "$TMP/mut260g" \
+  '/def _arg_shape_compatible/,/def _vararg_array_compatible/s/if repl_k is not None and _bounds_has_mvar_ref(bounds_tuple, tp_n):/if False:/'
+BIN="$TMP/mut260g/architecture_guard.sh" guard "$RB40AC" --strict; BIN=
+check "变异 260g 被发现：WitBox40()(WitOkChild40) 第 13 行误报" out_has "R7 $B40ACUSE:13 → $DBGP.witInfOk40"
+
+check "变异 260h 改动了守卫（_parse_call_site 撤销方法调用显式类型实参解析）" \
+  mutate "$TMP/mut260h" \
+  '/def _parse_call_site/,/^_NON_FUNCTION_BUILTIN_TYPES/s/if resolve_type_fn is not None:/if False:/g'
+BIN="$TMP/mut260h/architecture_guard.sh" guard "$RB40A" --strict; BIN=
+grep -vF ":27 " "$TMP/b40a_expected" > "$TMP/mut260h_expected"
+check "变异 260h 被发现：WitBox40()<WitExpOkChild40>(x) 显式约束校验失效第 27 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut260h_expected" "$TMP/out"
+
+check "变异 260i 改动了守卫（_arg_shape_compatible 撤销 callable reference 目标重载适用性检查）" \
+  mutate "$TMP/mut260i" \
+  '/def _arg_shape_compatible/,/def _vararg_array_compatible/s/if lit_kind is not None and param_type\[0\] in ("fn", "suspend_fn"):/if False:/'
+BIN="$TMP/mut260i/architecture_guard.sh" guard "$RB40AC" --strict; BIN=
+{ echo "R7 $B40ACUSE:17 → $DBGP.tierPick40"
+  echo "R7 $B40ACUSE:20 → $DBGP.missPick40"
+} > "$TMP/mut260i_expected"
+check "变异 260i 被发现：TierCallee40 与 TierMiss40 选错层第 17/20 行误报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut260i_expected" "$TMP/out"
+
+check "变异 260j 改动了守卫（_compute_common_super_key 逆变列无公共子类型时丢失接口交集）" \
+  mutate "$TMP/mut260j" \
+  '/def _compute_common_super_key/,/def _infer_ctor_or_object_rhs_key/s/elif uniq_aks:/elif False:/'
+BIN="$TMP/mut260j/architecture_guard.sh" guard "$RB40AC" --strict; BIN=
+check "变异 260j 被发现：Contra40<LubBoth40> 第 22 行误报" out_has "R7 $B40ACUSE:22 → $DBGP.lubBoth40"
+
+check "变异 260k 改动了守卫（parse_declarations 撤销无类体主构造器函数值成员登记）" \
+  mutate "$TMP/mut260k" \
+  '/def parse_declarations/,/def debug_only_symbols/{/mark_decl_stmt_end(header_end)/,/if parent_brace is not None and can_instantiate:/s/if ctor_props:/if False:/;}'
+BIN="$TMP/mut260k/architecture_guard.sh" guard "$RB40AC" --strict; BIN=
+{ echo "R7 $B40ACUSE:23 → $DBGP.pickCrossNoBody40"
+  echo "R7 $B40ACUSE:25 → $DBGP.pickLocNoBody40"
+} > "$TMP/mut260k_expected"
+check "变异 260k 被发现：跨文件与同文件无体父类构造属性 第 23/25 行误报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut260k_expected" "$TMP/out"
 
 echo "architecture_guard_test: $PASSED passed, $FAILED failed"
 [ "$FAILED" -eq 0 ]
