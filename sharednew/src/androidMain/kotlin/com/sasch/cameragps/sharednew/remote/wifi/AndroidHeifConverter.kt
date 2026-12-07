@@ -13,14 +13,25 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
 
-internal suspend fun convertAndroidHeifToJpeg(source: File, target: File) = withContext(Dispatchers.IO) {
-    currentCoroutineContext().ensureActive()
-    var stage = "decoding HEIF"
-    try {
-        val job = currentCoroutineContext()[Job]
-        val bitmap = HeifDecoder.decodeFile(source.absolutePath, heifDecodeMemoryBudget()) {
-            job?.isActive == false
-        }
+/**
+ * [onTilesDecoded] hears how many tiles of a grid image the decoder has finished so far; only tests pass it.
+ */
+internal suspend fun convertAndroidHeifToJpeg(source: File, target: File, onTilesDecoded: ((Int, Int) -> Unit)? = null) =
+    withContext(Dispatchers.IO) {
+        currentCoroutineContext().ensureActive()
+        var stage = "decoding HEIF"
+        try {
+            val job = currentCoroutineContext()[Job]
+            val bitmap = if (onTilesDecoded == null) {
+                HeifDecoder.decodeFile(source.absolutePath, heifDecodeMemoryBudget()) {
+                    job?.isActive == false
+                }
+            } else {
+                HeifDecoder.decodeFileObservingProgress(
+                    source.absolutePath, heifDecodeMemoryBudget(), { job?.isActive == false },
+                    HeifDecoder.TileProgressListener { decoded, total -> onTilesDecoded(decoded, total) }
+                )
+            }
         try {
             currentCoroutineContext().ensureActive()
             stage = "encoding JPEG"

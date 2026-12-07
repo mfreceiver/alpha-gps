@@ -207,13 +207,13 @@ val generateHeifTestFixtures = tasks.register("generateHeifTestFixtures") {
     val fixtures = rootProject.layout.projectDirectory.dir("heif/src/androidTest/assets")
     inputs.files(
         fixtures.file("red-422-10bit.hif"), fixtures.file("red-422-10bit-rotated.hif"),
-        fixtures.file("red-422-preview.hif")
+        fixtures.file("red-422-preview.hif"), fixtures.file("red-422-grid.hif")
     )
     outputs.dir(heifTestFixturesDir)
     doLast {
         val entries = mapOf(
             "original" to "red-422-10bit.hif", "rotated" to "red-422-10bit-rotated.hif",
-            "preview" to "red-422-preview.hif"
+            "preview" to "red-422-preview.hif", "grid" to "red-422-grid.hif"
         )
             .map { (name, file) ->
                 val encoded = Base64.getEncoder().encodeToString(fixtures.file(file).asFile.readBytes())
