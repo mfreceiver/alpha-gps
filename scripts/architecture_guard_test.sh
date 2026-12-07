@@ -5636,9 +5636,9 @@ grep -vF ":23 " "$TMP/b28b_expected" > "$TMP/mut163b_expected"
 check "变异 163b 被发现：HostCompFun.Nested.bad1()=pick() 第 23 行被不适用的 fun pick(x) 吞掉漏报" \
   bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut163b_expected" "$TMP/out"
 
-check "变异 163c 改动了守卫（嵌套伴生 operator invoke 向外传播时撤销 private/protected 隔离）" \
+check "变异 163c 改动了守卫（嵌套伴生 operator invoke 向外传播时撤销 private 隔离）" \
   mutate "$TMP/mut163c" \
-  's/if is_inv_nonpublic:/if False:/'
+  '/if "operator" in mod_set and declared == "invoke":/,/found\.invoke_arities/s/if "private" in mod_set:/if False:/'
 BIN="$TMP/mut163c/architecture_guard.sh" guard "$RB28B" --strict; BIN=
 grep -vF ":33 " "$TMP/b28b_expected" > "$TMP/mut163c_expected"
 check "变异 163c 被发现：同级 HostPrivComp.Nested.bad() 第 33 行被私有 invoke 吞掉漏报" \
@@ -6361,7 +6361,7 @@ check "B3-B31 具名vararg标量拒绝、非函数末槽拒绝尾随lambda与分
 
 check "变异 185a 改动了守卫（_matches_sig 撤销具名 vararg 标量字面量拦截）" \
   mutate "$TMP/mut185a" \
-  '/^def _matches_sig/,/^def /s/if params\[slot\]\[2\] and not is_spread:/if False:/'
+  '/^def _matches_sig/,/^def /s/if params\[slot\]\[2\]:/if False:/'
 BIN="$TMP/mut185a/architecture_guard.sh" guard "$RB31A" --strict; BIN=
 grep -vE ":(5|12) " "$TMP/b31a_expected" > "$TMP/mut185a_expected"
 check "变异 185a 被发现：PickVarScalar(x=1,2) 第 5 行与 PickVarOnly(x=1) 第 12 行漏报" \
@@ -8273,7 +8273,7 @@ kt "$RB36B" "$DBG" "$DBGP" \
   'fun memVal36(x: String) = 2' \
   'fun objVal36(x: String) = 2' \
   'fun compVal36(x: String) = 2' \
-  'fun extInv36(x: String) = 2' \
+  'fun extInv36(x: Int) = 2' \
   'fun boxInv36(x: String) = 2' \
   'fun propNonFn36(): Unit = Unit'
 B36BUSE="app/src/main/java/com/saschl/cameragps/debug/UseB336B.kt"
@@ -8354,7 +8354,7 @@ check "变异 232c 被发现：同包顶层 fun topShadow36 胜出 file private 
 
 check "变异 232d 改动了守卫（_static_value_shadows_call 撤销伴生自定义 invoke 类型属性调用）" \
   mutate "$TMP/mut232d" \
-  '/def _static_value_shadows_call/,/def /s/return bool(st_sigs and _matches_arity(call_spec, st_sigs, active_receivers, \*\*match_kw))/return False/'
+  '/def _static_value_shadows_call/,/def _member_value_shadows_call/s/return _sigs_shadow_with_tower(simple, st_sigs, call_spec, active_receivers)/return False/'
 BIN="$TMP/mut232d/architecture_guard.sh" guard "$RB36B" --strict; BIN=
 { cat "$TMP/b36b_expected"
   echo "R7 $B36BUSE:31 → $DBGP.compVal36"
@@ -8492,6 +8492,371 @@ BIN="$TMP/mut233f/architecture_guard.sh" guard "$RB36C" --strict; BIN=
 grep -vE ":(30|31) " "$TMP/b36c_expected" > "$TMP/mut233f_expected"
 check "变异 233f 被发现：java.io.InputStream 与 java.io.File 第 30/31 行漏报" \
   bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut233f_expected" "$TMP/out"
+
+RB37A=$(new_repo b3b37-dot-vararg-lub-ctor)
+register "$RB37A"
+kt "$RB37A" "$DBG" "$DBGP" \
+  'fun locBox37(x: String) = 2' \
+  'fun pick37(x: Int): Any = x' \
+  'fun pickVar37(vararg x: Int) = 2' \
+  'fun pickVarInt37(vararg x: String) = 2' \
+  'fun pickByte37(x: Int) = 2' \
+  'fun pickNum37(x: Any) = 2' \
+  'fun pickIntOnly37(x: Any) = 2' \
+  'fun pickDecl37(x: Any) = 2'
+B37AUSE="app/src/main/java/com/saschl/cameragps/debug/UseB337A.kt"
+kt "$RB37A" "$B37AUSE" "$DBGP" \
+  'class Box37 { operator fun invoke(value: Int) = 1 }' \
+  'class Holder37<T>(val v: T) {' \
+  '  companion object {' \
+  '    val callComp: ((Int) -> Any) -> Any = { it(1) }' \
+  '    fun runComp(f: (Int) -> Any) = f(1)' \
+  '  }' \
+  '  val call: ((Int) -> Any) -> Any = { it(1) }' \
+  '  fun callT(f: (T) -> Any) = f(v)' \
+  '}' \
+  'open class LubParent37' \
+  'class LubLeft37 : LubParent37()' \
+  'class LubRight37 : LubParent37()' \
+  'class UseB337A(val flag: Boolean, val iVal: Int, val dVal: Double, val leftVal: LubLeft37, val rightVal: LubRight37) {' \
+  '  fun pick37(x: String): Any = x' \
+  '  fun pickVar37(vararg x: String) = 1' \
+  '  fun pickVarInt37(vararg x: Int) = 1' \
+  '  fun pickByte37(x: Byte) = 1' \
+  '  fun pickNum37(x: Number) = 1' \
+  '  fun pickIntOnly37(x: Int) = 1' \
+  '  fun pickDecl37(x: LubParent37) = 1' \
+  '  val extF37 = fun String.(fn: (Int) -> Any) = fn(length)' \
+  '  val extAnn37: String.((Int) -> Any) -> Any = { it(length) }' \
+  '  fun a1(): Any { val locBox37 = Box37(); return locBox37("x") }' \
+  '  fun a2(h: Holder37<String>) = h.call(::pick37)' \
+  '  fun a3() = Holder37(1).callT(::pick37)' \
+  '  fun okGen(h: Holder37<String>) = h.callT(::pick37)' \
+  '  fun a4() = Holder37.callComp(::pick37)' \
+  '  fun a5() = Holder37.runComp(::pick37)' \
+  '  fun a6() = "abc".extF37(::pick37)' \
+  '  fun a7(s: String) = s.extAnn37(::pick37)' \
+  '  fun a8(vIntArr: IntArray) = pickVar37(x = vIntArr)' \
+  '  fun a9(vIntArr: IntArray) = pickVar37(*vIntArr)' \
+  '  fun a10() = pickVar37(x = *(fun(): IntArray = intArrayOf(1))())' \
+  '  fun okSp1() = pickVar37(*(fun(): Array<String> = arrayOf("a"))())' \
+  '  fun okSp2() = pickVarInt37(*(fun(): IntArray = intArrayOf(1))())' \
+  '  fun a11() = pickByte37(({ var lx = 1; lx })())' \
+  '  fun okNum() = pickNum37((body@ { if (flag) return@body iVal; dVal })())' \
+  '  fun a12() = pickIntOnly37((body@ { if (flag) return@body iVal; dVal })())' \
+  '  fun okDecl() = pickDecl37(({ if (flag) leftVal else rightVal })())' \
+  '}'
+guard "$RB37A" --strict; W37A=$RC; cp "$TMP/out" "$TMP/w37a_out"
+commit "$RB37A" "fixture b3b37-dot-vararg-lub-ctor"
+R37A=0; ARCHITECTURE_GUARD_ROOT="$RB37A" "$GUARD" --git-ref HEAD --strict >"$TMP/r37a_out" 2>"$TMP/r37a_err" || R37A=$?
+cat > "$TMP/b37a_expected" <<EOF
+R7 $B37AUSE:24 → $DBGP.locBox37
+R7 $B37AUSE:25 → $DBGP.pick37
+R7 $B37AUSE:26 → $DBGP.pick37
+R7 $B37AUSE:28 → $DBGP.pick37
+R7 $B37AUSE:29 → $DBGP.pick37
+R7 $B37AUSE:30 → $DBGP.pick37
+R7 $B37AUSE:31 → $DBGP.pick37
+R7 $B37AUSE:32 → $DBGP.pickVar37
+R7 $B37AUSE:33 → $DBGP.pickVar37
+R7 $B37AUSE:34 → $DBGP.pickVar37
+R7 $B37AUSE:37 → $DBGP.pickByte37
+R7 $B37AUSE:39 → $DBGP.pickIntOnly37
+EOF
+check "B3-B37 局部构造/点调用期望/vararg数组与展开/IIFE公共类型与局部var在双入口精确命中 12 条且对照全放行" \
+  bash -c '[ "$1" -eq 1 ] && [ "$2" -eq 1 ] && diff -u "$3" <(grep "^R7 " "$4") && diff -u "$3" <(grep "^R7 " "$5")' _ "$W37A" "$R37A" "$TMP/b37a_expected" "$TMP/w37a_out" "$TMP/r37a_out"
+
+check "变异 235a 改动了守卫（_lookup_callee_sigs_at 本文件成员调用撤销 _subst_sig 泛型替换）" \
+  mutate "$TMP/mut235a" \
+  '/def _lookup_callee_sigs_at/,/def _unwrap_paren_callee/s/m_sigs\.append(_subst_sig(ms, c_pnames, inst_args))/m_sigs.append(ms)/'
+BIN="$TMP/mut235a/architecture_guard.sh" guard "$RB37A" --strict; BIN=
+grep -vF ":26 " "$TMP/b37a_expected" > "$TMP/mut235a_expected"
+check "变异 235a 被发现：Holder37(1).callT(::pick37) 第 26 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut235a_expected" "$TMP/out"
+
+check "变异 235b 改动了守卫（_collect_early_returns 撤销 IIFE 局部 var 跟踪）" \
+  mutate "$TMP/mut235b" \
+  '/def _collect_early_returns/,/def _classify_lambda_iife_body/s/if tokens\[cur\]\[0\] in ("val", "var"):/if tokens[cur][0] == "val":/'
+BIN="$TMP/mut235b/architecture_guard.sh" guard "$RB37A" --strict; BIN=
+grep -vF ":37 " "$TMP/b37a_expected" > "$TMP/mut235b_expected"
+check "变异 235b 被发现：IIFE 局部 var lx 第 37 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut235b_expected" "$TMP/out"
+
+check "变异 236a 改动了守卫（_classify_value_binding 撤销构造器推断）" \
+  mutate "$TMP/mut236a" \
+  '/def _classify_value_binding/,/def _cur_expected_fn_context/s/if ctor_k is not None:/if False:/'
+BIN="$TMP/mut236a/architecture_guard.sh" guard "$RB37A" --strict; BIN=
+grep -vF ":24 " "$TMP/b37a_expected" > "$TMP/mut236a_expected"
+check "变异 236a 被发现：局部 val locBox37 = Box37() 第 24 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut236a_expected" "$TMP/out"
+
+check "变异 238a 改动了守卫（_lookup_callee_sigs_at 撤销伴生限定名接收者）" \
+  mutate "$TMP/mut238a" \
+  's/if qual_canon is not None:/if False:/'
+BIN="$TMP/mut238a/architecture_guard.sh" guard "$RB37A" --strict; BIN=
+grep -vE ":(28|29) " "$TMP/b37a_expected" > "$TMP/mut238a_expected"
+check "变异 238a 被发现：Holder37.callComp 与 Holder37.runComp 第 28/29 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut238a_expected" "$TMP/out"
+
+check "变异 238b 改动了守卫（_lookup_callee_sigs_at 撤销显式点调用扩展函数值接收者匹配）" \
+  mutate "$TMP/mut238b" \
+  's/scope_ext_cands = _lookup_call_sigs(c_name, call_spec=None, active_receivers=\[eff_key\])/scope_ext_cands = ()/'
+BIN="$TMP/mut238b/architecture_guard.sh" guard "$RB37A" --strict; BIN=
+grep -vE ":(30|31) " "$TMP/b37a_expected" > "$TMP/mut238b_expected"
+check "变异 238b 被发现：\"abc\".extF37 与 s.extAnn37 第 30/31 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut238b_expected" "$TMP/out"
+
+check "变异 238c 改动了守卫（_lookup_callee_sigs_at 撤销成员函数值属性查找）" \
+  mutate "$TMP/mut238c" \
+  '/def _lookup_callee_sigs_at/,/def _unwrap_paren_callee/s/vm_t = source\.declarations\.value_member_types\.get(b_idx, {})\.get(c_name)/vm_t = None/'
+BIN="$TMP/mut238c/architecture_guard.sh" guard "$RB37A" --strict; BIN=
+grep -vF ":25 " "$TMP/b37a_expected" > "$TMP/mut238c_expected"
+check "变异 238c 被发现：h.call(::pick37) 第 25 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut238c_expected" "$TMP/out"
+
+check "变异 239a 改动了守卫（_matches_sig 撤销位置 * 展开按数组元素核对）" \
+  mutate "$TMP/mut239a" \
+  '/def _matches_sig/,/def _ctor_matches_expected/s/if params\[next_pos\]\[2\] and is_spread:/if False:/'
+BIN="$TMP/mut239a/architecture_guard.sh" guard "$RB37A" --strict; BIN=
+{ cat "$TMP/b37a_expected"
+  echo "R7 $B37AUSE:35 → $DBGP.pickVar37"
+  echo "R7 $B37AUSE:36 → $DBGP.pickVarInt37"
+} | sort -t: -k2,2n -s > "$TMP/mut239a_expected"
+check "变异 239a 被发现：合法数组展开第 35/36 行误报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut239a_expected" "$TMP/out"
+
+check "变异 239b 改动了守卫（_classify_arg_shape 撤销变量实参类型键查询）" \
+  mutate "$TMP/mut239b" \
+  '/def _classify_arg_shape/,/def _arg_spec/s/if lookup_var_type_fn is not None:/if False:/'
+BIN="$TMP/mut239b/architecture_guard.sh" guard "$RB37A" --strict; BIN=
+grep -vE ":(32|33) " "$TMP/b37a_expected" > "$TMP/mut239b_expected"
+check "变异 239b 被发现：vIntArr 变量具名/展开传入 vararg 第 32/33 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut239b_expected" "$TMP/out"
+
+check "变异 240a 改动了守卫（_lub_shapes 撤销有符号数值公共超类型 Number）" \
+  mutate "$TMP/mut240a" \
+  's/if all(k\[0\] == "ext" and len(k\[1\]) == 1 and k\[1\]\[0\] in _SIGNED_NUMBER_TYPES/if False and all(k[0] == "ext" and len(k[1]) == 1 and k[1][0] in _SIGNED_NUMBER_TYPES/'
+BIN="$TMP/mut240a/architecture_guard.sh" guard "$RB37A" --strict; BIN=
+{ cat "$TMP/b37a_expected"
+  echo "R7 $B37AUSE:38 → $DBGP.pickNum37"
+} | sort -t: -k2,2n -s > "$TMP/mut240a_expected"
+check "变异 240a 被发现：Int 与 Double 公共类型 Number 第 38 行误报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut240a_expected" "$TMP/out"
+
+check "变异 240b 改动了守卫（_lub_shapes 撤销声明类型公共祖先查找）" \
+  mutate "$TMP/mut240b" \
+  's/if common_super_fn is not None and len(non_nothing) > 1:/if False:/'
+BIN="$TMP/mut240b/architecture_guard.sh" guard "$RB37A" --strict; BIN=
+{ cat "$TMP/b37a_expected"
+  echo "R7 $B37AUSE:40 → $DBGP.pickDecl37"
+} | sort -t: -k2,2n -s > "$TMP/mut240b_expected"
+check "变异 240b 被发现：LubLeft37 与 LubRight37 公共祖先 LubParent37 第 40 行误报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut240b_expected" "$TMP/out"
+
+RB37B=$(new_repo b3b37-ext-prot-ctor-bound)
+register "$RB37B"
+kt "$RB37B" "$DBG" "$DBGP" \
+  'fun topTower37(s: String) = 2' \
+  'fun memWin37(s: String) = 2' \
+  'fun unrel37(s: String) = 2' \
+  'fun noImp37(s: String) = 2' \
+  'fun yesImp37(s: String) = 2' \
+  'fun pOk37(s: String) = 2' \
+  'fun pBad37(s: String) = 2' \
+  'fun memCtor37(s: String) = 2' \
+  'fun compCtor37(s: String) = 2' \
+  'fun genCtorBad37(s: String) = 2' \
+  'fun genCtorOk37(s: String) = 2' \
+  'fun bNum37(s: String) = 2' \
+  'fun bCs37(s: String) = 2'
+B37BDBGSTAR="app/src/debug/java/com/saschl/cameragps/dbgstar/DebugStar37.kt"
+kt "$RB37B" "$B37BDBGSTAR" "com.saschl.cameragps.dbgstar" \
+  'fun starNoImp37(s: String) = 2'
+B37BOTHER="app/src/main/java/com/saschl/cameragps/other/OtherExt37.kt"
+kt "$RB37B" "$B37BOTHER" "com.saschl.cameragps.other" \
+  'class ExtC37' \
+  'operator fun ExtC37.invoke(s: String) = 1'
+B37BIMP="app/src/main/java/com/saschl/cameragps/imp/ImpExt37.kt"
+kt "$RB37B" "$B37BIMP" "com.saschl.cameragps.imp" \
+  'class ImpC37' \
+  'operator fun ImpC37.invoke(s: String) = 1'
+B37BUSE="app/src/main/java/com/saschl/cameragps/debug/UseB337B.kt"
+kt "$RB37B" "$B37BUSE" "$DBGP" \
+  'import com.saschl.cameragps.dbgstar.*' \
+  'import com.saschl.cameragps.imp.ImpC37' \
+  'import com.saschl.cameragps.imp.invoke' \
+  'import com.saschl.cameragps.other.ExtC37' \
+  'class LocalExtC37' \
+  'operator fun LocalExtC37.invoke(s: String) = 1' \
+  'class UnrelC37' \
+  'class UnrelOther37 { operator fun UnrelC37.invoke(s: String) = 1 }' \
+  'class MemC37 { operator fun invoke(s: String) = 1 }' \
+  'operator fun MemC37.invoke(i: Int) = 2' \
+  'open class ProtParent37 { protected operator fun invoke(s: String) = 1 }' \
+  'class ProtChild37 : ProtParent37() {' \
+  '  val pOk37: ProtChild37 = this' \
+  '  fun ok() = pOk37("x")' \
+  '}' \
+  'class CtorBox37 { operator fun invoke(v: Int) = 1 }' \
+  'class CtorOkBox37 { operator fun invoke(v: String) = 1 }' \
+  'class GenCtorBox37<T>(val v: T) { operator fun invoke(x: T) = 1 }' \
+  'class BoundNumInv37 { operator fun <T : Number> invoke(v: T) = 1 }' \
+  'class BoundCsInv37 { operator fun <T : CharSequence> invoke(v: T) = 1 }' \
+  'class UseB337B {' \
+  '  val topTower37: LocalExtC37 = LocalExtC37()' \
+  '  val memWin37: MemC37 = MemC37()' \
+  '  val unrel37: UnrelC37 = UnrelC37()' \
+  '  val noImp37: ExtC37 = ExtC37()' \
+  '  val starNoImp37: ExtC37 = ExtC37()' \
+  '  val yesImp37: ImpC37 = ImpC37()' \
+  '  val pBad37: ProtChild37 = ProtChild37()' \
+  '  val memCtor37 = CtorBox37()' \
+  '  val genCtorBad37 = GenCtorBox37(1)' \
+  '  val genCtorOk37 = GenCtorBox37("a")' \
+  '  val bNum37: BoundNumInv37 = BoundNumInv37()' \
+  '  val bCs37: BoundCsInv37 = BoundCsInv37()' \
+  '  companion object { val compCtor37 = CtorOkBox37() }' \
+  '  fun u1() = topTower37("x")' \
+  '  fun ok1() = memWin37("x")' \
+  '  fun u2() = unrel37("x")' \
+  '  fun u3() = noImp37("x")' \
+  '  fun uStar() = starNoImp37("x")' \
+  '  fun ok2() = yesImp37("x")' \
+  '  fun u4() = pBad37("x")' \
+  '  fun u5() = memCtor37("x")' \
+  '  fun ok3() = compCtor37("x")' \
+  '  fun u6() = genCtorBad37("x")' \
+  '  fun ok4() = genCtorOk37("x")' \
+  '  fun u7() = bNum37("x")' \
+  '  fun ok5() = bCs37("x")' \
+  '}'
+guard "$RB37B" --strict; W37B=$RC; cp "$TMP/out" "$TMP/w37b_out"
+commit "$RB37B" "fixture b3b37-ext-prot-ctor-bound"
+R37B=0; ARCHITECTURE_GUARD_ROOT="$RB37B" "$GUARD" --git-ref HEAD --strict >"$TMP/r37b_out" 2>"$TMP/r37b_err" || R37B=$?
+cat > "$TMP/b37b_expected" <<EOF
+R7 $B37BUSE:2 → com.saschl.cameragps.dbgstar.*
+R7 $B37BUSE:36 → $DBGP.topTower37
+R7 $B37BUSE:38 → $DBGP.unrel37
+R7 $B37BUSE:39 → $DBGP.noImp37
+R7 $B37BUSE:40 → com.saschl.cameragps.dbgstar.starNoImp37
+R7 $B37BUSE:42 → $DBGP.pBad37
+R7 $B37BUSE:43 → $DBGP.memCtor37
+R7 $B37BUSE:45 → $DBGP.genCtorBad37
+R7 $B37BUSE:47 → $DBGP.bNum37
+EOF
+check "B3-B37 扩展invoke作用域与塔序/protected继承/成员伴生泛型构造/方法泛型上界精确命中 9 条且对照全放行" \
+  bash -c '[ "$1" -eq 1 ] && [ "$2" -eq 1 ] && diff -u "$3" <(grep "^R7 " "$4") && diff -u "$3" <(grep "^R7 " "$5")' _ "$W37B" "$R37B" "$TMP/b37b_expected" "$TMP/w37b_out" "$TMP/r37b_out"
+
+check "变异 236b 改动了守卫（_infer_ctor_or_object_rhs_key 撤销成员构造器推断）" \
+  mutate "$TMP/mut236b" \
+  '/_infer_ctor_or_object_rhs_key/,/^def /s/if not ctor_list:/if True:/'
+BIN="$TMP/mut236b/architecture_guard.sh" guard "$RB37B" --strict; BIN=
+{ grep -vE ":(43|45) " "$TMP/b37b_expected"
+  echo "R7 $B37BUSE:44 → $DBGP.compCtor37"
+} | sort -t: -k2,2n -s > "$TMP/mut236b_expected"
+check "变异 236b 被发现：memCtor37 与 genCtorBad37 第 43/45 行漏报且 companion compCtor37 第 44 行误报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut236b_expected" "$TMP/out"
+
+check "变异 236c 改动了守卫（_infer_ctor_or_object_rhs_key 撤销构造实参泛型推断）" \
+  mutate "$TMP/mut236c" \
+  's/return ("declared", (cb, inst_args), False)/return cand_k/'
+BIN="$TMP/mut236c/architecture_guard.sh" guard "$RB37B" --strict; BIN=
+grep -vF ":45 " "$TMP/b37b_expected" > "$TMP/mut236c_expected"
+check "变异 236c 被发现：GenCtorBox37(1) 推断失真导致第 45 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut236c_expected" "$TMP/out"
+
+check "变异 237 改动了守卫（_arg_shape_compatible 撤销 mvar 上界检查）" \
+  mutate "$TMP/mut237" \
+  '/def _arg_shape_compatible/,/def _vararg_array_compatible/s/if param_type\[0\] == "mvar":/if False:/'
+BIN="$TMP/mut237/architecture_guard.sh" guard "$RB37B" --strict; BIN=
+grep -vF ":47 " "$TMP/b37b_expected" > "$TMP/mut237_expected"
+check "变异 237 被发现：BoundNumInv37 <T : Number> invoke 第 47 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut237_expected" "$TMP/out"
+
+check "变异 241a 改动了守卫（_sigs_shadow_with_tower 撤销同包顶层函数胜出包级扩展 invoke）" \
+  mutate "$TMP/mut241a" \
+  's/return not _has_applicable_direct_debug_fun(simple, call_spec, active_receivers)$/return True/'
+BIN="$TMP/mut241a/architecture_guard.sh" guard "$RB37B" --strict; BIN=
+grep -vF ":36 " "$TMP/b37b_expected" > "$TMP/mut241a_expected"
+check "变异 241a 被发现：同包 fun topTower37 胜出 LocalExtC37.invoke 第 36 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut241a_expected" "$TMP/out"
+
+check "变异 241b 改动了守卫（_sigs_shadow_with_tower 混淆显式导入与同包扩展 invoke 优先级）" \
+  mutate "$TMP/mut241b" \
+  's/return not _has_applicable_direct_debug_fun(simple, call_spec, active_receivers, explicit_only=True)/return not _has_applicable_direct_debug_fun(simple, call_spec, active_receivers)/'
+BIN="$TMP/mut241b/architecture_guard.sh" guard "$RB37B" --strict; BIN=
+{ cat "$TMP/b37b_expected"
+  echo "R7 $B37BUSE:41 → $DBGP.yesImp37"
+} | sort -t: -k2,2n -s > "$TMP/mut241b_expected"
+check "变异 241b 被发现：显式导入 ImpC37.invoke 第 41 行误报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut241b_expected" "$TMP/out"
+
+check "变异 241c 改动了守卫（_active_ext_invoke_sigs 撤销跨包扩展 invoke 包/import 作用域过滤）" \
+  mutate "$TMP/mut241c" \
+  's/if e_pkg != source\.package and e_pkg not in source\.star_imports and not in_imp:/if False:/'
+BIN="$TMP/mut241c/architecture_guard.sh" guard "$RB37B" --strict; BIN=
+grep -vF ":40 " "$TMP/b37b_expected" > "$TMP/mut241c_expected"
+check "变异 241c 被发现：未导入包 other 的 ExtC37.invoke 越界吞掉星号导入 debug 第 40 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut241c_expected" "$TMP/out"
+
+check "变异 241d 改动了守卫（_classify_type_key_binding 撤销子类可见 protected invoke）" \
+  mutate "$TMP/mut241d" \
+  's/raw_invs\.extend(source\.declarations\.protected_invoke_arities\.get(b_idx, ()))/pass/'
+BIN="$TMP/mut241d/architecture_guard.sh" guard "$RB37B" --strict; BIN=
+{ cat "$TMP/b37b_expected"
+  echo "R7 $B37BUSE:15 → $DBGP.pOk37"
+} | sort -t: -k2,2n -s > "$TMP/mut241d_expected"
+check "变异 241d 被发现：ProtChild37 子类内部访问 protected invoke 第 15 行误报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut241d_expected" "$TMP/out"
+
+RB37C=$(new_repo b3b37-external-reader-comparable)
+register "$RB37C"
+kt "$RB37C" "$DBG" "$DBGP" \
+  'fun gReader37() = 2' \
+  'fun gFileReader37() = 2' \
+  'fun gCompFile37() = 2' \
+  'fun gCompInt37() = 2'
+B37CUSE="app/src/main/java/com/saschl/cameragps/debug/UseB337C.kt"
+kt "$RB37C" "$B37CUSE" "$DBGP" \
+  'class UseB337C {' \
+  '  companion object {' \
+  '    val gReader37: java.io.Reader.() -> Int = { 1 }' \
+  '    val gFileReader37: java.io.FileReader.() -> Int = { 1 }' \
+  '    val gCompFile37: Comparable<java.io.File>.() -> Int = { 1 }' \
+  '    val gCompInt37: Comparable<Int>.() -> Int = { 1 }' \
+  '  }' \
+  '  fun java.io.FileReader.okReader() = gReader37()' \
+  '  fun java.io.Reader.badReader() = gFileReader37()' \
+  '  fun java.io.File.okCompFile() = gCompFile37()' \
+  '  fun java.io.File.badCompInt() = gCompInt37()' \
+  '}'
+guard "$RB37C" --strict; W37C=$RC; cp "$TMP/out" "$TMP/w37c_out"
+commit "$RB37C" "fixture b3b37-external-reader-comparable"
+R37C=0; ARCHITECTURE_GUARD_ROOT="$RB37C" "$GUARD" --git-ref HEAD --strict >"$TMP/r37c_out" 2>"$TMP/r37c_err" || R37C=$?
+cat > "$TMP/b37c_expected" <<EOF
+R7 $B37CUSE:10 → $DBGP.gFileReader37
+R7 $B37CUSE:12 → $DBGP.gCompInt37
+EOF
+check "B3-B37 外部 FileReader/Reader 继承方向与 File Comparable<T> 泛型实参精确命中 2 条且对照全放行" \
+  bash -c '[ "$1" -eq 1 ] && [ "$2" -eq 1 ] && diff -u "$3" <(grep "^R7 " "$4") && diff -u "$3" <(grep "^R7 " "$5")' _ "$W37C" "$R37C" "$TMP/b37c_expected" "$TMP/w37c_out" "$TMP/r37c_out"
+
+check "变异 242a 改动了守卫（_EXTERNAL_SUPERTYPES 撤销 FileReader->Reader 边）" \
+  mutate "$TMP/mut242a" \
+  's/"java\.io\.FileReader": ("java\.io\.InputStreamReader", "java\.io\.Reader"),/"java.io.FileReader": (),/'
+BIN="$TMP/mut242a/architecture_guard.sh" guard "$RB37C" --strict; BIN=
+{ cat "$TMP/b37c_expected"
+  echo "R7 $B37CUSE:9 → $DBGP.gReader37"
+} | sort -t: -k2,2n -s > "$TMP/mut242a_expected"
+check "变异 242a 被发现：FileReader 传 Reader 第 9 行误报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut242a_expected" "$TMP/out"
+
+check "变异 242b 改动了守卫（_EXTERNAL_GENERIC_SUPERS 撤销 File 的 Comparable<File> 实参校验）" \
+  mutate "$TMP/mut242b" \
+  's/("java\.io\.File", "Comparable"): (("", ("ext", ("java\.io\.File",), False)),),//'
+BIN="$TMP/mut242b/architecture_guard.sh" guard "$RB37C" --strict; BIN=
+grep -vF ":12 " "$TMP/b37c_expected" > "$TMP/mut242b_expected"
+check "变异 242b 被发现：java.io.File 不满足 Comparable<Int> 第 12 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut242b_expected" "$TMP/out"
 
 echo "architecture_guard_test: $PASSED passed, $FAILED failed"
 [ "$FAILED" -eq 0 ]
