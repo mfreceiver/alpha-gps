@@ -311,8 +311,10 @@ class LocationSenderService : LifecycleService() {
                 // The connect permission can be taken back before this call. That would end the
                 // process outright if it escaped here: an exception from this collector is
                 // uncaught, and every later event — the camera's disconnect included — would go
-                // unhandled. The link keeps the interval the camera has; the next setup operation
-                // the stack refuses is what ends the session.
+                // unhandled. The link keeps the interval the camera has. A later operation the
+                // stack refuses fails through its own path (a refused discovery, for one, puts the
+                // session in Error); disconnect and retirement still follow the usual callbacks,
+                // timeouts or the user.
                 try {
                     transport.relaxConnection(event.identifier)
                 } catch (e: SecurityException) {

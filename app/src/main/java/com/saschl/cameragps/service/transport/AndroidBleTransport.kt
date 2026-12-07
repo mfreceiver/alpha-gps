@@ -266,8 +266,9 @@ class AndroidBleTransport(
         val connection = registry.entry(mac.uppercase()) ?: return
         if (!connection.isActive) return
         // The permission can be taken back between the handshake and this call. The interval
-        // then stays short, which costs battery and nothing else; the next operation's own
-        // refusal ends the link through the usual disconnect.
+        // then stays short, which costs battery and nothing else. A later operation the stack
+        // refuses fails through its own path; disconnect and retirement still follow the usual
+        // callbacks, timeouts or the user.
         try {
             if (!connection.gatt.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_BALANCED)) {
                 Timber.w("Could not relax connection priority for %s", mac)
@@ -421,7 +422,7 @@ class AndroidBleTransport(
     }
 
     // ---------------------------------------------------------------------------
-    // GATT callback — feeds the event channel only, from binder threads
+    // GATT callback — feeds the event channel only, on the main thread (both connect branches)
     // ---------------------------------------------------------------------------
 
     private val gattCallback = object : BluetoothGattCallback() {
@@ -444,7 +445,9 @@ class AndroidBleTransport(
                 // it again after the handshake to save battery. The permission may already be
                 // gone here, between the check that let the connect through and this call: an
                 // exception on the app's main thread would end the process, so the link keeps
-                // the camera's interval and the first setup operation's refusal ends it.
+                // the camera's interval. A later operation the stack refuses fails through its
+                // own path; disconnect and retirement still follow the usual callbacks, timeouts
+                // or the user.
                 try {
                     if (!gatt.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH)) {
                         Timber.w("Could not request high connection priority for %s", address)
