@@ -41,15 +41,30 @@
 - 验收：新增一条设备测试，用计数或日志证明取消发生在解码开始之后、结束之前；转换结果为取消、目标文件不存在、待提交行被移除；把原生取消回调改成永不取消时该用例变红。
 - 依据：`docs/audit-2026-12-plan.md` F-T04（取消传播与临时文件清理两个观察点）；`AndroidHeifConverter.kt`、`heif/src/main/cpp/heif_decoder.cpp`、`heif_jni.cpp`、`HeifDecoderTest.java`；第 2 批第一对的独立复审。
 
-### 100. 核对并隔离蓝牙连接优先级与剩余 `@RequiresPermission` 入口的撤权竞态
-- 做什么：检查 `AndroidBleTransport.relaxConnection`、握手完成事件与连接回调请求高优先级路径在 `BLUETOOTH_CONNECT` 被收回时未受保护调用 `requestConnectionPriority` 导致的 `SecurityException` 竞态，并核对 `LocationSenderService.resolveCameraDisplayName`、`DevicePresenceObservation.kt`、`AndroidDeviceDetailScreen.kt` 三处 `@RequiresPermission` 的实际撤权容错。
-- 验收：握手临界点或连接回调抛出 `SecurityException` 后事件处理协程仍在，不崩溃，且后续清理与重连可完成；对应回归测试在未捕获异常时变红、恢复后变绿。
-- 依据：`AndroidBleTransport.kt`（`relaxConnection`、`423–440` 行 `onConnectionStateChange`）、`LocationSenderService.kt`（第 `170–172`、`308–312`、`450–485` 行）、`DevicePresenceObservation.kt`（第 16 行）、`AndroidDeviceDetailScreen.kt`（第 69 行）、`docs/lint-2026-12.md` §4.4；B3-A 独立复审第 6 项。
+### 101. 配对选择器结果里未受保护的蓝牙名称与地址读取（Android 12 / 12L）
+- 做什么：`getAssociationResult` 在 API 33 以下的分支里直接读 `BluetoothDevice.address` / `.name`，只包了 `ClassCastException`；调用方在 `RESULT_OK` 分支的主线程上没有兜底。名称读取在 `BLUETOOTH_CONNECT` 缺失时会抛 `SecurityException`。把读取包起来，名称读不到时保留可用的关联标识，不让异常逸出。
+- 验收：用 `BluetoothDevice` 与 `ScanResult` 两种结果分别注入「名称读取被拒」，不抛异常，名称缺失时有可显示的回退；之后的 bond 检查在缺权限时呈现「缺权限」；去掉保护时用例变红。
+- 依据：`app/src/main/java/com/saschl/cameragps/utils/DeviceAssociationUtils.kt` 第 62–80 行；`app/src/main/java/com/saschl/cameragps/ui/device/ScanForDevicesMenu.kt` 第 101–108 行；#100 的独立复审（2026-12-08）的相邻发现。
+
+### 102. 移除流程里系统关联管理器的拒绝没有保护
+- 做什么：`disassociateDevice` 的协程直接调用 `DeviceAssociationUtils.disassociate(...)`（内部先停 presence 观察，再 `manager.disassociate`），没有平台拒绝保护。核对 `SecurityException` 或系统返回失败时的表现，避免出现「Wi-Fi 已关、presence 已停，但关联还在」而界面只报内部错误的半完成状态。
+- 验收：注入平台拒绝后不崩溃、界面给出一个可操作的结果、再次移除可以完成；成功路径行为不变；去掉保护时用例变红。
+- 依据：`app/src/main/java/com/saschl/cameragps/ui/device/CameraDeviceManager.kt` 第 428–445 行；`app/src/main/java/com/saschl/cameragps/utils/DeviceAssociationUtils.kt` 第 26–46 行；#100 的独立复审（2026-12-08）。
+
+### 103. 照片传输拷贝阶段的取消与 `IOException` 重叠时的归类
+- 做什么：`SonyImageTransfer` 的拷贝循环与 `output.prepare()` 把非取消异常一律记为 `Storage` 并抛出。任务已取消、同一次写入又抛 `IOException` 时，结果会被归为存储失败而不是取消。用可控写入验证（先暂停，再取消，再让写入抛 `IOException`），需要时在存储异常分支里先确认协程状态。
+- 验收：重叠时结果为取消、待提交行被移除；单纯的 `IOException` 仍归为存储失败且给出重试入口；反向：去掉确认时用例变红。
+- 依据：`sharednew/src/commonMain/kotlin/com/sasch/cameragps/sharednew/remote/wifi/SonyImageTransfer.kt` 第 340–385 行；`AndroidCameraJpegDestination.kt`；#96 独立复审第 1 轮的建议项。
 
 ### 85. arm64 真机确认全页侧边切换、单次背景宿主与照片飞行
 - 做什么：架构方案各阶段只在模拟器（软件渲染）上验证了链路，三类只能在真机确认：① 统一后的全页侧边切换（清单 ↔ 设备页、设备页 ↔ 照片传输 / 遥控、设置总览 ↔ 子页、帮助 ↔ 关于）的帧耗时、下层裁剪与观感；② 单次背景宿主之后，各脚手架页（设置、帮助、关于、日志、设备页）的卡片与顶栏岛的 Haze 取样是否正确（窗口根是唯一取样源），转场中的非模态提示是否画在之上；③ 照片网格 ↔ 预览飞行的手感（前进 280 ms、返回 200 ms）与缩略图 → 清晰预览的叠图。
 - 验收：每项一段录屏加一句结论；`AlphaScene` 日志里没有预期之外的 `phase=fallback` / `phase=cancel`；发现的问题按项写入本文件；确认后删去 `docs/design/motion/README.md` §9 的对应条目。
 - 依据：`docs/design/motion/README.md` §4、§6、§9、§10；`docs/ui-architecture-plan-2026-12.md` §0.1、§0.4；GlassBackground、NavigationSlide、WifiPhotoViewer。
+
+### 104. arm64 真机确认蓝牙权限运行时撤回后的进程内保护
+- 做什么：#100 的三处保护（连接优先级、握手完成、连接回调）只在主机测试里验证过；模拟器上连接走虚拟相机，不经过真实 GATT 回调，系统撤权时又会直接结束进程。在真机上连接真实相机（或另一台已配对设备）并传输，进入系统设置关闭「附近的设备」权限再打开，核对进程内的断开、退休与重连。
+- 验收：撤权当刻没有 `FATAL EXCEPTION`（进程若被系统结束，记为系统行为并附 logcat）；重新授权后从设备页能重连并恢复传输；运行日志里有一次断开原因，没有重复的退休或残留的前台服务。
+- 依据：`AndroidBleTransport.kt`（`relaxConnection`、`onConnectionStateChange`）、`LocationSenderService.kt` 第 308–317 行、`AndroidBleTransportPermissionRevokedTest`；#100 的独立复审（2026-12-08）。
 
 ## P3
 
