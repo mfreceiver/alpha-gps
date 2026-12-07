@@ -14,23 +14,29 @@ import java.io.File
 import java.io.IOException
 
 /**
- * [onTilesDecoded] hears how many tiles of a grid image the decoder has finished so far; only tests pass it.
+ * [onCancelCheck] hears every time the decoder asks whether the transfer still wants the photo, with the
+ * number of the question; only tests pass it. The decoder asks in a fixed order: once before it decodes,
+ * once before each tile of a grid image and once after it, so a whole decode of a grid of four tiles asks
+ * six times and the third question comes after the first tile and before the second. (The tile loop of
+ * libheif, as pinned, asks at the head of every round and still decodes the tile of that round.) Without
+ * the hook the questions are not counted.
  */
-internal suspend fun convertAndroidHeifToJpeg(source: File, target: File, onTilesDecoded: ((Int, Int) -> Unit)? = null) =
+internal suspend fun convertAndroidHeifToJpeg(source: File, target: File, onCancelCheck: ((check: Int) -> Unit)? = null) =
     withContext(Dispatchers.IO) {
         currentCoroutineContext().ensureActive()
         var stage = "decoding HEIF"
         try {
             val job = currentCoroutineContext()[Job]
-            val bitmap = if (onTilesDecoded == null) {
+            val bitmap = if (onCancelCheck == null) {
                 HeifDecoder.decodeFile(source.absolutePath, heifDecodeMemoryBudget()) {
                     job?.isActive == false
                 }
             } else {
-                HeifDecoder.decodeFileObservingProgress(
-                    source.absolutePath, heifDecodeMemoryBudget(), { job?.isActive == false },
-                    HeifDecoder.TileProgressListener { decoded, total -> onTilesDecoded(decoded, total) }
-                )
+                var questions = 0
+                HeifDecoder.decodeFile(source.absolutePath, heifDecodeMemoryBudget()) {
+                    onCancelCheck(++questions)
+                    job?.isActive == false
+                }
             }
         try {
             currentCoroutineContext().ensureActive()
