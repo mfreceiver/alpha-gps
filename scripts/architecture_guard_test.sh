@@ -11774,7 +11774,7 @@ check "变异 267c_comp 被发现：显式伴生接收者调用第 19-23 行漏�
 
 check "变异 267d1_val 改动了守卫（_resolve_decl_types 成员值解析撤销星号导入传入）" \
   mutate "$TMP/mut267d1_val" \
-  '/def _resolve_decl_types/,/def _make_br_ctx/{/for owner_b, v_name/,/found\.value_member_has_rec/s/star_imports=star_imports,/star_imports=(),/;}'
+  '/def _resolve_decl_types/,/def _make_br_ctx/{/for owner_b, v_name/,/_, v_has_rec =/s/star_imports=star_imports,/star_imports=(),/;}'
 BIN="$TMP/mut267d1_val/architecture_guard.sh" guard "$RB47A" --strict; BIN=
 grep -vE ":(27|31) " "$TMP/b47a_expected" > "$TMP/mut267d1_val_expected"
 check "变异 267d1_val 被发现：声明阶段星号导入成员值标注第 27/31 行漏报" \
@@ -12108,9 +12108,9 @@ printf 'R7 %s:18 → %s.okTarget48\nR7 %s:20 → %s.okAnnTarget48\n' \
 check "变异 268e1 被发现：星号导入误遮蔽 Target/AnnotationTarget 第 18/20 行误报" \
   bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut268e1_expected" "$TMP/out"
 
-check "变异 268f1 改动了守卫（_mvar_unifiable_with 撤销高阶逆变接口交集公共子类型见证）" \
+check "变异 268f1 改动了守卫（_mvar_unifiable_with 撤销高阶逆变接口交集与公共子类型判断）" \
   mutate "$TMP/mut268f1" \
-  '/def _mvar_unifiable_with/,/def _slot_accepts_lambda/s/return _find_common_subtype_witness(bounds_t, eff_t, mv_null, comp_kw) is not None/return False/'
+  '/def _mvar_unifiable_with/,/def _slot_accepts_lambda/s/return _can_form_structural_intersection(bounds_t, eff_t, mv_null, comp_kw)/return False/'
 BIN="$TMP/mut268f1/architecture_guard.sh" guard "$RB48A" --strict; BIN=
 grep -vE ":(27|28|30) " "$TMP/b48a_expected" > "$TMP/mut268f1_expected"
 check "变异 268f1 被发现：高阶逆变与接口交集见证第 27/28/30 行漏报" \
@@ -12171,6 +12171,226 @@ BIN="$TMP/mut268i3/architecture_guard.sh" guard "$RB48A" --strict; BIN=
 grep -vF ":57 " "$TMP/b48a_expected" > "$TMP/mut268i3_expected"
 check "变异 268i3 被发现：类继承父类星号导入第 57 行漏报" \
   bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut268i3_expected" "$TMP/out"
+
+RB49A=$(new_repo b3b49-a)
+register "$RB49A"
+kt "$RB49A" "$DBG" "$DBGP" \
+  'fun projCross49(x: Int) = 2' \
+  'fun listCov49(x: Int) = 2' \
+  'fun viewOut49(x: Int) = 2' \
+  'fun dblContra49(x: Int) = 2' \
+  'fun interVar49(x: Int) = 2' \
+  'fun interRef49(x: Int) = 2' \
+  'fun interOpen49(x: Int) = 2' \
+  'fun invSam49(x: Int) = 2' \
+  'fun invCls49(x: Int) = 2' \
+  'fun invBound49(x: Int) = 2' \
+  'fun invMix49(x: Int) = 2' \
+  'fun invNonOpMix49(x: Any) = 2' \
+  'fun invProt49(x: Int) = 2' \
+  'fun parenLocal49(x: Int) = 2' \
+  'fun parenProp49(x: Int) = 2' \
+  'fun parenDbl49(x: Int) = 2' \
+  'fun parenNest49(x: Int) = 2' \
+  'fun parenRet49(x: Int) = 2' \
+  'fun parenComp49(x: Int) = 2' \
+  'fun ctorMStar49(x: Int) = 2'
+kt "$RB49A" "app/src/main/java/com/saschl/cameragps/lib49m/Bounds49.kt" "com.saschl.cameragps.lib49m" \
+  'interface Left49M' \
+  'interface Right49M' \
+  'class Half49M : Left49M' \
+  'class Full49M : Left49M, Right49M'
+B49AUSE=$APP_MAIN/debug/UseB349.kt
+kt "$RB49A" "$B49AUSE" "$DBGP" \
+  'import com.saschl.cameragps.lib49m.*' \
+  'class Tier49D { fun call(fn: (Int) -> Int, arg: Int) = fn(arg); fun call(fn: (String) -> Int, arg: String) = fn(arg) }' \
+  'class Tier49A { fun call(fn: (Any) -> Int, arg: Any) = fn(arg); fun call(fn: (String) -> Int, arg: String) = fn(arg) }' \
+  'class Hold49<E>(val v: E); class View49<out E>(val v: E)' \
+  'private fun <T : Number> selProj49(f: Hold49<out T>, v: T): Int = 1; private fun selProj49(f: Hold49<out Number>, v: Any): String = "s"' \
+  'private fun projCross49(x: String) = 1' \
+  'fun useProjCross49(n: Int, t: Tier49D) = t.call(::projCross49, selProj49(Hold49(n), n))' \
+  'private fun <T : Number> selList49(f: List<T>, v: T): Int = 1; private fun selList49(f: List<Number>, v: Any): String = "s"' \
+  'private fun listCov49(x: String) = 1' \
+  'fun useListCov49(n: Int, t: Tier49D) = t.call(::listCov49, selList49(listOf(n), n))' \
+  'private fun <T : Number> selView49(f: View49<T>, v: T): Int = 1; private fun selView49(f: View49<Number>, v: Any): String = "s"' \
+  'private fun viewOut49(x: String) = 1' \
+  'fun useViewOut49(n: Int, t: Tier49D) = t.call(::viewOut49, selView49(View49(n), n))' \
+  'private fun <T : Number> selDbl49(f: ((T) -> Int) -> Int, v: T): Int = 1; private fun selDbl49(f: ((Number) -> Int) -> Int, v: Any): String = "s"; private fun supDbl49(): ((Int) -> Int) -> Int = { g -> g(1) }' \
+  'private fun dblContra49(x: String) = 1' \
+  'fun useDblContra49(n: Int, t: Tier49D) = t.call(::dblContra49, selDbl49(supDbl49(), n))' \
+  'interface Left49; interface Right49; open class Open49' \
+  'private fun <T> pickInter49(f: (T) -> Unit, g: (T) -> Unit): Int where T : Left49, T : Right49 = 1; private fun pickInter49(f: Any, g: Any): String = "s"' \
+  'private fun interVar49(x: String) = 1' \
+  'fun useInterVar49(t: Tier49D): Int { val fl: (Left49) -> Unit = {}; val fr: (Right49) -> Unit = {}; return t.call(::interVar49, pickInter49(fl, fr)) }' \
+  'private fun accL49(x: Left49) {}; private fun accR49(x: Right49) {}' \
+  'private fun interRef49(x: String) = 1' \
+  'fun useInterRef49(t: Tier49D) = t.call(::interRef49, pickInter49(::accL49, ::accR49))' \
+  'private fun <T> pickOpen49(f: (T) -> Unit, g: (T) -> Unit): Int where T : Open49, T : Right49 = 1; private fun pickOpen49(f: Any, g: Any): String = "s"' \
+  'private fun interOpen49(x: String) = 1' \
+  'fun useInterOpen49(t: Tier49D): Int { val fl: (Open49) -> Unit = {}; val fr: (Right49) -> Unit = {}; return t.call(::interOpen49, pickOpen49(fl, fr)) }' \
+  'fun interface InvSamBase49 { operator fun invoke(x: Int): Any }; class InvSamSub49 : InvSamBase49 { override fun invoke(x: Int): Int = 1 }' \
+  'private fun invSam49(x: String) = 1' \
+  'fun useInvSam49(inv: InvSamSub49, t: Tier49D) = t.call(::invSam49, inv(1))' \
+  'open class InvClsBase49 { open operator fun invoke(x: Int): Any = 0 }; open class InvClsSub49 : InvClsBase49() { override fun invoke(x: Int): Int = 1 }' \
+  'private fun invCls49(x: String) = 1; private fun invBound49(x: String) = 1' \
+  'fun useInvCls49(inv: InvClsSub49, t: Tier49D) = t.call(::invCls49, inv(1))' \
+  'fun <T : InvClsSub49> useInvBound49(inv: T, t: Tier49D) = t.call(::invBound49, inv(1))' \
+  'open class InvMixBase49 { open operator fun invoke(x: Int): Any = 0; open fun invoke(x: String): String = x }; class InvMixSub49 : InvMixBase49() { override fun invoke(x: Int): Int = 1; override fun invoke(x: String): String = "x" }' \
+  'private fun invMix49(x: String) = 1' \
+  'fun useInvMix49(inv: InvMixSub49, t: Tier49D) = t.call(::invMix49, inv(1))' \
+  'open class InvMixOpBase49 { open fun invoke(x: Int): String = "s"; open operator fun invoke(x: Number): Any = 1 }; class InvMixOpSub49 : InvMixOpBase49() { override fun invoke(x: Int): String = "s"; override fun invoke(x: Number): Any = 2 }' \
+  'private fun invNonOpMix49(x: String) = 1' \
+  'fun useInvNonOpMix49(inv: InvMixOpSub49, t: Tier49A) = t.call(::invNonOpMix49, inv(1))' \
+  'open class InvProtBase49 { protected open operator fun invoke(x: Int): Any = 0 }; class InvProtSub49 : InvProtBase49() { public override fun invoke(x: Int): Int = 1 }' \
+  'private fun invProt49(x: String) = 1' \
+  'fun useInvProt49(inv: InvProtSub49, t: Tier49D) = t.call(::invProt49, inv(1))' \
+  'class Leaf49 { fun read(): Int = 1; val v: Leaf49 get() = this }; class Box49(val v: Leaf49); class CompHost49 { companion object { fun call(fn: (Int) -> Int, arg: Int) = fn(arg); fun call(fn: (String) -> Int, arg: String) = fn(arg) } }' \
+  'private fun parenLocal49(x: String) = 1; private fun parenProp49(x: String) = 1; private fun parenDbl49(x: String) = 1; private fun parenNest49(x: String) = 1; private fun parenRet49(x: String) = 1; private fun parenComp49(x: String) = 1' \
+  'fun useParenLocal49(l: Leaf49, t: Tier49D) = t.call(::parenLocal49, (l).read())' \
+  'fun useParenProp49(b: Box49, t: Tier49D) = t.call(::parenProp49, (b.v).read())' \
+  'fun useParenDbl49(b: Box49, t: Tier49D) = t.call(::parenDbl49, ((b.v)).read())' \
+  'fun useParenNest49(l: Leaf49, t: Tier49D) = t.call(::parenNest49, ((l).v).read())' \
+  'private fun helperParen49(b: Box49) = (b.v).read()' \
+  'fun useParenRet49(b: Box49, t: Tier49D) = t.call(::parenRet49, helperParen49(b))' \
+  'fun useParenComp49() = (CompHost49).call(::parenComp49, 1)' \
+  'class WrongGate49 { operator fun invoke(x: Int): Int = 1 }; class Gate49<T>(val item: T) where T : Left49M, T : Right49M { operator fun invoke(x: Int): String = "s"; companion object { operator fun invoke(x: Any): WrongGate49 = WrongGate49() } }' \
+  'private fun ctorMStar49(x: String) = 1' \
+  'fun useCtorMStar49(h: Half49M, t: Tier49D) = t.call(::ctorMStar49, Gate49(h)(0))'
+guard "$RB49A" --strict; W49A=$RC; cp "$TMP/out" "$TMP/w49a_out"
+commit "$RB49A" "fixture b3b49-a"
+{ echo "R7 $B49AUSE:8 → $DBGP.projCross49"
+  echo "R7 $B49AUSE:11 → $DBGP.listCov49"
+  echo "R7 $B49AUSE:14 → $DBGP.viewOut49"
+  echo "R7 $B49AUSE:17 → $DBGP.dblContra49"
+  echo "R7 $B49AUSE:21 → $DBGP.interVar49"
+  echo "R7 $B49AUSE:24 → $DBGP.interRef49"
+  echo "R7 $B49AUSE:27 → $DBGP.interOpen49"
+  echo "R7 $B49AUSE:30 → $DBGP.invSam49"
+  echo "R7 $B49AUSE:33 → $DBGP.invCls49"
+  echo "R7 $B49AUSE:34 → $DBGP.invBound49"
+  echo "R7 $B49AUSE:37 → $DBGP.invMix49"
+  echo "R7 $B49AUSE:40 → $DBGP.invNonOpMix49"
+  echo "R7 $B49AUSE:43 → $DBGP.invProt49"
+  echo "R7 $B49AUSE:46 → $DBGP.parenLocal49"
+  echo "R7 $B49AUSE:47 → $DBGP.parenProp49"
+  echo "R7 $B49AUSE:48 → $DBGP.parenDbl49"
+  echo "R7 $B49AUSE:49 → $DBGP.parenNest49"
+  echo "R7 $B49AUSE:51 → $DBGP.parenRet49"
+  echo "R7 $B49AUSE:52 → $DBGP.parenComp49"
+  echo "R7 $B49AUSE:55 → $DBGP.ctorMStar49"
+} > "$TMP/b49a_expected"
+guard "$RB49A" --strict --git-ref HEAD; R49A=$RC
+check "B3-B49 新回归正例工作树与 --git-ref 命中集合完全一致" \
+  bash -c '[ "$1" -eq 1 ] && [ "$2" -eq 1 ] && diff -u "$3" <(grep "^R7 " "$4") && diff -u "$3" <(grep "^R7 " "$5")' \
+  _ "$W49A" "$R49A" "$TMP/b49a_expected" "$TMP/w49a_out" "$TMP/out"
+
+RB49AC=$(new_repo b3b49-controls)
+register "$RB49AC"
+kt "$RB49AC" "$DBG" "$DBGP" \
+  'fun projFlip49(x: Int) = 2' \
+  'fun dblFlip49(x: Int) = 2' \
+  'fun interFlipVar49(x: Int) = 2' \
+  'fun interFlipRef49(x: Int) = 2' \
+  'fun interFinalNeg49(x: Int) = 2' \
+  'fun ctorMStarFlip49(x: Int) = 2'
+kt "$RB49AC" "app/src/main/java/com/saschl/cameragps/lib49mc/Bounds49C.kt" "com.saschl.cameragps.lib49mc" \
+  'interface Left49MC' \
+  'interface Right49MC' \
+  'class Full49MC : Left49MC, Right49MC'
+B49ACUSE=$APP_MAIN/debug/ControlsB349.kt
+kt "$RB49AC" "$B49ACUSE" "$DBGP" \
+  'import com.saschl.cameragps.lib49mc.*' \
+  'class Tier49D { fun call(fn: (Int) -> Int, arg: Int) = fn(arg); fun call(fn: (String) -> Int, arg: String) = fn(arg) }' \
+  'class Hold49C<E>(val v: E)' \
+  'private fun <T : Number> selProjFlip49(f: Hold49C<out T>, v: T): String = "s"; private fun selProjFlip49(f: Hold49C<out Number>, v: Any): Int = 1' \
+  'private fun projFlip49(x: String) = 1' \
+  'fun useProjFlip49(n: Int, t: Tier49D) = t.call(::projFlip49, selProjFlip49(Hold49C(n), n))' \
+  'private fun <T : Number> selDblFlip49(f: ((T) -> Int) -> Int, v: T): String = "s"; private fun selDblFlip49(f: ((Number) -> Int) -> Int, v: Any): Int = 1; private fun supDblFlip49(): ((Int) -> Int) -> Int = { g -> g(1) }' \
+  'private fun dblFlip49(x: String) = 1' \
+  'fun useDblFlip49(n: Int, t: Tier49D) = t.call(::dblFlip49, selDblFlip49(supDblFlip49(), n))' \
+  'interface Left49C; interface Right49C; class FinalCls49C' \
+  'private fun <T> pickFlip49(f: (T) -> Unit, g: (T) -> Unit): String where T : Left49C, T : Right49C = "s"; private fun pickFlip49(f: Any, g: Any): Int = 1' \
+  'private fun interFlipVar49(x: String) = 1' \
+  'fun useInterFlipVar49(t: Tier49D): Int { val fl: (Left49C) -> Unit = {}; val fr: (Right49C) -> Unit = {}; return t.call(::interFlipVar49, pickFlip49(fl, fr)) }' \
+  'private fun accLC49(x: Left49C) {}; private fun accRC49(x: Right49C) {}' \
+  'private fun interFlipRef49(x: String) = 1' \
+  'fun useInterFlipRef49(t: Tier49D) = t.call(::interFlipRef49, pickFlip49(::accLC49, ::accRC49))' \
+  'private fun <T : Right49C> pickFin49(f: (T) -> Unit, v: FinalCls49C): Int = 1; private fun pickFin49(f: Any, v: FinalCls49C): String = "s"' \
+  'private fun interFinalNeg49(x: String) = 1' \
+  'fun useInterFinalNeg49(t: Tier49D, x: FinalCls49C): Int { val fl: (FinalCls49C) -> Unit = {}; return t.call(::interFinalNeg49, pickFin49(fl, x)) }' \
+  'class WrongGate49C { operator fun invoke(x: Int): Int = 1 }; class Gate49C<T>(val item: T) where T : Left49MC, T : Right49MC { operator fun invoke(x: Int): String = "s"; companion object { operator fun invoke(x: Any): WrongGate49C = WrongGate49C() } }' \
+  'private fun ctorMStarFlip49(x: String) = 1' \
+  'fun useCtorMStarFlip49(f: Full49MC, t: Tier49D) = t.call(::ctorMStarFlip49, Gate49C(f)(0))'
+guard "$RB49AC" --strict; W49AC=$RC
+commit "$RB49AC" "fixture b3b49-controls"
+guard "$RB49AC" --strict --git-ref HEAD; R49AC=$RC
+check "B3-B49 对照全部放行（投影反转/交集反转/final交集否定/多上界满足，0 命中）" \
+  bash -c '[ "$1" -eq 0 ] && [ "$2" -eq 0 ]' _ "$W49AC" "$R49AC"
+
+check "变异 268i4 改动了守卫（_resolve_decl_types 多上界星号导入撤销传入）" \
+  mutate "$TMP/mut268i4" \
+  '/def _resolve_decl_types/,/def _make_br_ctx/{/parts_b = tuple(/,/for b_sl in b_list/s/star_imports=star_imports,/star_imports=(),/;}'
+BIN="$TMP/mut268i4/architecture_guard.sh" guard "$RB49A" --strict; BIN=
+grep -vF ":55 " "$TMP/b49a_expected" > "$TMP/mut268i4_expected"
+check "变异 268i4 被发现：多上界星号导入 ctorMStar49 第 55 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut268i4_expected" "$TMP/out"
+
+check "变异 269a1 改动了守卫（_freeze_lhs_arg 跳过外侧带投影实参特化）" \
+  mutate "$TMP/mut269a1" \
+  '/def _freeze_lhs_arg/,/def _freeze_lhs_mvars/s/if p == "\*":/if p != "":/'
+BIN="$TMP/mut269a1/architecture_guard.sh" guard "$RB49A" --strict; BIN=
+grep -vF ":8 " "$TMP/b49a_expected" > "$TMP/mut269a1_expected"
+check "变异 269a1 被发现：Hold<out T> 投影特化第 8 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut269a1_expected" "$TMP/out"
+BIN="$TMP/mut269a1/architecture_guard.sh" guard "$RB49AC" --strict; BIN=
+printf 'R7 %s:7 → %s.projFlip49\n' "$B49ACUSE" "$DBGP" > "$TMP/mut269a1_ctrl_expected"
+check "变异 269a1 对照被发现：Hold<out T> 投影反转第 7 行误报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut269a1_ctrl_expected" "$TMP/out"
+
+check "变异 269b1 改动了守卫（_can_form_structural_intersection 撤销无具名类的一元高阶逆变结构交集判断）" \
+  mutate "$TMP/mut269b1" \
+  '/def _can_form_structural_intersection/,/def _find_common_subtype_witness/s/return class_count <= 1/return False/'
+BIN="$TMP/mut269b1/architecture_guard.sh" guard "$RB49A" --strict; BIN=
+grep -vE ":(21|24|27) " "$TMP/b49a_expected" > "$TMP/mut269b1_expected"
+check "变异 269b1 被发现：无具名实现结构交集第 21/24/27 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut269b1_expected" "$TMP/out"
+BIN="$TMP/mut269b1/architecture_guard.sh" guard "$RB49AC" --strict; BIN=
+printf 'R7 %s:14 → %s.interFlipVar49\nR7 %s:17 → %s.interFlipRef49\n' \
+  "$B49ACUSE" "$DBGP" "$B49ACUSE" "$DBGP" > "$TMP/mut269b1_ctrl_expected"
+check "变异 269b1 对照被发现：交集反转第 14/17 行误报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut269b1_ctrl_expected" "$TMP/out"
+
+check "变异 269c1 改动了守卫（_collect_declared_invoke_sigs 撤销继承 operator invoke 覆盖）" \
+  mutate "$TMP/mut269c1" \
+  '/def _collect_declared_invoke_sigs/,/def _type_args_compatible/s/if gk in anc_op_keys and gk not in exp_here:/if False:/'
+BIN="$TMP/mut269c1/architecture_guard.sh" guard "$RB49A" --strict; BIN=
+grep -vE ":(30|33|34|37|43) " "$TMP/b49a_expected" > "$TMP/mut269c1_expected"
+check "变异 269c1 被发现：继承 operator invoke 覆盖第 30/33/34/37/43 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut269c1_expected" "$TMP/out"
+
+check "变异 269c2 改动了守卫（register_param_defaults 撤销函数泛型参数类型环境传入）" \
+  mutate "$TMP/mut269c2" \
+  '/def register_param_defaults/,/def scan_supertype_header/s/out_type_key=out_tk, extra_type_env=extra_type_env/out_type_key=out_tk/'
+BIN="$TMP/mut269c2/architecture_guard.sh" guard "$RB49A" --strict; BIN=
+grep -vF ":34 " "$TMP/b49a_expected" > "$TMP/mut269c2_expected"
+check "变异 269c2 被发现：受限泛型 inv(1) 第 34 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut269c2_expected" "$TMP/out"
+
+check "变异 269d1 改动了守卫（_lookup_callee_sigs_at 撤销单层括号宿主接收者解包）" \
+  mutate "$TMP/mut269d1" \
+  '/def _lookup_callee_sigs_at/,/r_pos = hi - 1/s/if open_g < lo or (/if open_g <= lo or (/'
+BIN="$TMP/mut269d1/architecture_guard.sh" guard "$RB49A" --strict; BIN=
+grep -vF ":52 " "$TMP/b49a_expected" > "$TMP/mut269d1_expected"
+check "变异 269d1 被发现：括号宿主 (CompHost49).call 第 52 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut269d1_expected" "$TMP/out"
+
+check "变异 269d2 改动了守卫（_resolve_chained_receiver_key 撤销内层括号变量链起点）" \
+  mutate "$TMP/mut269d2" \
+  '/def _resolve_chained_receiver_key/,/def _find_chain_expr_start/s/elif expr_ident_fn is not None:/elif False and expr_ident_fn is not None:/'
+BIN="$TMP/mut269d2/architecture_guard.sh" guard "$RB49A" --strict; BIN=
+grep -vE ":(46|47|48|49|51) " "$TMP/b49a_expected" > "$TMP/mut269d2_expected"
+check "变异 269d2 被发现：括号接收者 (l)/(b.v)/((b.v))/((l).v) 第 46-49/51 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut269d2_expected" "$TMP/out"
 
 echo "architecture_guard_test: $PASSED passed, $FAILED failed"
 [ "$FAILED" -eq 0 ]
