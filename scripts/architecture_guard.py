@@ -3382,7 +3382,7 @@ def _pick_most_specific_sig(matched_sigs, call_spec, compat_fn=None, match_kw=No
         if tk == "mvar":
             tp_n, bs = tv
             if in_contra:
-                return ("ext", (f"__lhs_tp_{tp_n}",), tnul)
+                return ("lhs_tp", (tp_n, bs), tnul)
             non_n = [bk for bk in bs if bk is not None]
             return non_n[0] if len(non_n) == 1 else (("intersection", tuple(non_n), tnul) if non_n else ("ext", ("Any",), True))
         if tk in ("fn", "suspend_fn") and isinstance(tv, tuple) and len(tv) == 2 and isinstance(tv[0], tuple):
@@ -4607,6 +4607,59 @@ def _walk_member_prop_chain(
     return cur_k
 
 
+def _sig_override_group_key(sig):
+    """按方法级泛型形参位置与归一化约束生成重写分组键（忽略类型形参拼写差异）。"""
+    tp_names = sig.get("_tp_names", ())
+    tp_mvars = sig.get("_tp_mvars", ())
+    tp_pos = {tn: idx for idx, tn in enumerate(tp_names) if tn}
+
+    def _norm_tp_key(t_k):
+        if t_k is None or not tp_pos:
+            return t_k
+        tk, tv, tnul = t_k
+        if tk == "mvar":
+            tp_n, _ = tv
+            if tp_n in tp_pos:
+                return ("__mtp", tp_pos[tp_n], tnul)
+            return t_k
+        if tk == "mvar_ref":
+            if tv in tp_pos:
+                return ("__mtp", tp_pos[tv], tnul)
+            return t_k
+        if tk in ("fn", "suspend_fn") and isinstance(tv, tuple) and len(tv) == 2 and isinstance(tv[0], tuple):
+            return (tk, (tuple(_norm_tp_key(pk) for pk in tv[0]), _norm_tp_key(tv[1])), tnul)
+        if tk == "declared":
+            db, da = _declared_split(tv)
+            if da:
+                return ("declared", (db, tuple((p, _norm_tp_key(ak)) for p, ak in da)), tnul)
+            return t_k
+        if tk == "ext" and tv:
+            eb, ea = _ext_split(tv)
+            if ea:
+                return ("ext", (eb, "<", tuple((p, _norm_tp_key(ak)) for p, ak in ea)), tnul)
+            if len(tv) == 1 and tv[0] in tp_pos:
+                return ("__mtp", tp_pos[tv[0]], tnul)
+            return t_k
+        if tk == "intersection":
+            return ("intersection", tuple(_norm_tp_key(bk) for bk in tv), tnul)
+        return t_k
+
+    norm_bounds = []
+    for idx in range(len(tp_names)):
+        mv = tp_mvars[idx] if idx < len(tp_mvars) else None
+        if mv is not None and mv[0] == "mvar":
+            norm_bounds.append(tuple(_norm_tp_key(bk) for bk in mv[1][1] if bk is not None))
+        else:
+            norm_bounds.append(())
+    return (
+        bool(sig.get("_is_suspend")),
+        tuple(norm_bounds),
+        tuple(p[2] for p in sig["params"]),
+        tuple(_norm_tp_key(pt) for pt in sig.get("param_types", ())),
+        _norm_tp_key(sig.get("receiver_type")),
+    )
+
+
 def _lookup_declared_member_sigs(
     recv_k, member_name, decls, project_types, local_canon_by_name,
     type_supers=None, type_param_names=None, all_braces=(), inst_ancestors=None, classify_fn=None,
@@ -4640,7 +4693,7 @@ def _lookup_declared_member_sigs(
     m_pnames = {**(type_param_names or {}), **((project_types or {}).get("type_param_names") or {})}
     dec_reach, _ = _reach_declared_supers(d_base, d_args, type_supers=m_supers, type_param_names=m_pnames)
     inst_anc = inst_ancestors or {}
-    fun_sigs = []
+    fun_hits = []
     val_hits = []
     cf_bind = classify_fn if classify_fn is not None else (
         lambda tk, has_receiver=False, src_val_slot=None: (((dict(s, _src_val_slot=src_val_slot) if src_val_slot is not None else s) for s in ((_sig_from_fn_key(tk, has_receiver=has_receiver),) if _sig_from_fn_key(tk, has_receiver=has_receiver) is not None else ())), False)
@@ -4660,7 +4713,7 @@ def _lookup_declared_member_sigs(
                     continue
                 sub_ms = _subst_sig_with_map(ms, subst) if subst else ms
                 if sub_ms is not None:
-                    fun_sigs.append(sub_ms)
+                    fun_hits.append((cname, sub_ms))
             val_vis = in_owner or (
                 member_name not in decls.private_value_members.get(b_idx, ())
                 and (prot_ok or member_name not in decls.protected_value_members.get(b_idx, ()))
@@ -4688,7 +4741,7 @@ def _lookup_declared_member_sigs(
                     continue
                 sub_ms = _subst_sig_with_map(ms, subst) if subst else ms
                 if sub_ms is not None:
-                    fun_sigs.append(sub_ms)
+                    fun_hits.append((cname, sub_ms))
             if prot_ok or member_name not in project_types.get("protected_value_members", {}).get(cname, ()):
                 v_slot = project_types.get("value_member_slots", {}).get(cname, {}).get(member_name)
                 if record_dep is not None and v_slot is not None:
@@ -4706,6 +4759,15 @@ def _lookup_declared_member_sigs(
                             sub_vs_list.append(sub_vs)
                     if sub_vs_list:
                         val_hits.append((cname, sub_vs_list))
+    fun_groups = {}
+    for cname, ms in fun_hits:
+        fun_groups.setdefault(_sig_override_group_key(ms), []).append((cname, ms))
+    fun_sigs = []
+    for grp in fun_groups.values():
+        min_f_c = _minimal_declaring_classes(
+            {c for c, _ in grp}, type_supers=m_supers, type_param_names=m_pnames,
+        )
+        fun_sigs.extend(ms for c, ms in grp if c in min_f_c)
     val_sigs = []
     if val_hits:
         min_v_c = _minimal_declaring_classes(
@@ -4727,7 +4789,7 @@ def _collect_declared_invoke_sigs(
         d_base, d_args, type_supers=m_supers, type_param_names=m_pnames,
     )
     def _inv_group_key(isig):
-        return (tuple(p[2] for p in isig["params"]), isig.get("param_types", ()), isig.get("receiver_type"))
+        return _sig_override_group_key(isig)
 
     inst_anc = inst_ancestors or {}
     inv_hits = []
@@ -4968,6 +5030,19 @@ def _type_compatible(actual_key, required_key, type_supers=None, allow_unit=Fals
         return True
     if a_kind == r_kind and a_val == r_val:
         return True
+    if r_kind == "lhs_tp":
+        return False
+    if a_kind == "lhs_tp":
+        bs_a = [bk for bk in a_val[1] if bk is not None]
+        return bool(bs_a) and any(
+            _type_compatible(
+                (ba[0], ba[1], a_null or ba[2]), required_key,
+                type_supers=type_supers, allow_unit=allow_unit, type_variances=type_variances,
+                type_param_names=type_param_names, type_param_bounds=type_param_bounds, project_types=project_types,
+                type_kinds=type_kinds,
+            )
+            for ba in bs_a
+        )
     if a_kind in ("fn", "suspend_fn") and r_kind in ("fn", "suspend_fn"):
         if a_kind != r_kind:
             return False
@@ -8020,10 +8095,15 @@ def parse_declarations(tokens, package="", imported_aliases=None, imported_invok
                             return _br_static_obj_sigs(qb)
                         if not is_ident_chain:
                             def _br_ident_chain_expr(e_lo, e_hi):
+                                if e_hi - e_lo == 3 and tokens[e_lo][0] == "this" and tokens[e_lo + 1][0] == "@" and is_identifier(tokens[e_lo + 2][0]) and br_cn:
+                                    lbl_t = name(tokens[e_lo + 2][0])
+                                    for idx_cn in range(len(br_cn) - 1, -1, -1):
+                                        if br_cn[idx_cn] == lbl_t:
+                                            return ("declared", ".".join(br_cn[:idx_cn + 1]), False)
                                 if e_lo + 1 == e_hi:
                                     ht = tokens[e_lo][0]
                                     if ht == "this":
-                                        return ("declared", br_cn, False) if br_cn else None
+                                        return ("declared", ".".join(br_cn), False) if br_cn else None
                                     if is_identifier(ht) and ht not in KOTLIN_HARD_KEYWORDS:
                                         hid = name(ht)
                                         vk_e = _br_var_lookup(hid)
@@ -9544,6 +9624,8 @@ def bare_references(source, only, extensions, project_types=None):
                         vk_e, _ = _lookup_var_type(name(tk_e), with_rec_flag=True)
                         if vk_e is not None:
                             return vk_e
+                elif e_hi - e_lo == 3 and tokens[e_lo][0] == "this" and tokens[e_lo + 1][0] == "@" and is_identifier(tokens[e_lo + 2][0]):
+                    return _resolve_this_receiver_key(name(tokens[e_lo + 2][0]))
                 q_e = _resolve_in_scope(e_lo, e_hi)
                 if q_e is not None and q_e[0] == "declared":
                     qb_e, _ = _declared_split(q_e[1])
@@ -9650,12 +9732,17 @@ def bare_references(source, only, extensions, project_types=None):
         if c_name == "invoke":
             if r_key is not None:
                 eff_key = (r_key[0], r_key[1], False) if (is_safe or saw_bang) else r_key
-                k_sigs, _ = _classify_type_key_binding(eff_key, has_receiver=r_has_rec)
-                if k_sigs:
-                    return k_sigs
-            if recv_ident is not None:
-                return _lookup_call_sigs(recv_ident, call_spec=call_spec_here, active_receivers=act_recs)
-            return ()
+                if eff_key[0] in ("fn", "suspend_fn") or (
+                    eff_key[0] == "mvar"
+                    and any(bk is not None and bk[0] in ("fn", "suspend_fn") for bk in _mvar_bound_candidates(eff_key))
+                ):
+                    k_sigs, _ = _classify_type_key_binding(eff_key, has_receiver=r_has_rec)
+                    if k_sigs:
+                        return k_sigs
+            else:
+                if recv_ident is not None:
+                    return _lookup_call_sigs(recv_ident, call_spec=call_spec_here, active_receivers=act_recs)
+                return ()
         if r_key is not None:
             eff_key = (r_key[0], r_key[1], False) if (is_safe or saw_bang) else r_key
             if eff_key[0] == "ext" and eff_key[1] and project_types:
@@ -9665,7 +9752,7 @@ def bare_references(source, only, extensions, project_types=None):
             fun_sigs = []
             val_sigs = []
             ext_sigs = []
-            if eff_key[0] == "declared":
+            if eff_key[0] in ("declared", "mvar"):
                 _, all_braces, inst_ancestors, _ = _active_class_ctx()
                 fun_sigs, val_sigs = _lookup_declared_member_sigs(
                     eff_key, c_name, source.declarations, project_types, local_canon_by_name,
@@ -9719,6 +9806,17 @@ def bare_references(source, only, extensions, project_types=None):
                     if _matches_sig(call_spec_here, ws, compat_fn=c_fn_m, match_kw=comp_kw_m):
                         out.append(ws)
         return out
+
+    def _resolve_this_receiver_key(label=None):
+        if label is None:
+            recs = _active_receivers()
+            return recs[0] if recs else None
+        for entry in reversed(scope_stack):
+            if entry.get("own_name") == label and entry.get("own_canonical"):
+                return ("declared", entry["own_canonical"], False)
+            if entry.get("brace_label") == label and entry.get("implicit_receiver") is not None:
+                return entry["implicit_receiver"]
+        return None
 
     _call_ret_depth = [0]
 
@@ -9889,17 +9987,6 @@ def bare_references(source, only, extensions, project_types=None):
                     for ev_rec, ev_ret, ev_tps in pt_ext_vals.get(p_ext, {}).get(mname, ()):
                         _bind_ext_sig((ev_rec, None, ev_tps), is_prop=True, prop_ret=ev_ret, recv_match_k=qual_eff_k)
             return tuple(out_ext)
-
-        def _resolve_this_receiver_key(label=None):
-            if label is None:
-                recs = _active_receivers()
-                return recs[0] if recs else None
-            for entry in reversed(scope_stack):
-                if entry.get("own_name") == label and entry.get("own_canonical"):
-                    return ("declared", entry["own_canonical"], False)
-                if entry.get("brace_label") == label and entry.get("implicit_receiver") is not None:
-                    return entry["implicit_receiver"]
-            return None
 
         def _lookup_member_prop_type(recv_k, prop_name):
             _, all_braces, inst_ancestors, _ = _active_class_ctx()

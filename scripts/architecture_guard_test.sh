@@ -7886,15 +7886,41 @@ grep -vE ":(36|40|41|45|46|47|52|53|54|58|76) " "$TMP/b35a_expected" > "$TMP/mut
 check "变异 222a4 被发现：零参及成员重载 11 处外层回退漏报" \
   bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut222a4_expected" "$TMP/out"
 
-check "变异 222b 改动了守卫（_collect_declared_invoke_sigs 撤销 invoke_sigs 阻塞外层 mInv35）" \
+check "变异 222b 改动了守卫（_collect_declared_invoke_sigs 同文件撤销 invoke_arities 阻塞外层 mInv35）" \
   mutate "$TMP/mut222b" \
-  '/def _collect_declared_invoke_sigs/,/def _type_args_compatible/{s/if cname in project_types\.get("invoke_sigs", ()):/if False:/; s/raw_invs\.extend(decls\.invoke_arities\.get(b_idx, ()))/pass/;}'
+  '/def _collect_declared_invoke_sigs/,/def _type_args_compatible/s/raw_invs\.extend(decls\.invoke_arities\.get(b_idx, ()))/pass/'
 BIN="$TMP/mut222b/architecture_guard.sh" guard "$RB35A" --strict; BIN=
 { cat "$TMP/b35a_expected"
   echo "R7 $B35AUSE:70 → $DBGP.mInv35"
 } | sort -t: -k2,2n -s > "$TMP/mut222b_expected"
-check "变异 222b 被发现：可调用 MarkerInv35 实例第 70 行被误漏回退并触发 mInv35 误报" \
+check "变异 222b 被发现：同文件可调用 MarkerInv35 实例第 70 行被误漏回退并触发 mInv35 误报" \
   bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut222b_expected" "$TMP/out"
+
+RB35MC=$(new_repo b3b35-cross-invoke)
+register "$RB35MC"
+kt "$RB35MC" "$DBG" "$DBGP" 'fun mInv35C(f: (String) -> Int) = 0'
+kt "$RB35MC" "$APP_MAIN/debug/MarkerCross35.kt" "$DBGP" \
+  'class MarkerInv35C { operator fun invoke(f: (String) -> Any) = 0 }'
+B35MCUSE=$APP_MAIN/debug/UseCross35.kt
+kt "$RB35MC" "$B35MCUSE" "$DBGP" \
+  'fun pickStr35C(s: String) = 0' \
+  'class Host35C(val mInv35C: MarkerInv35C) {' \
+  '  fun useCross35() = mInv35C(::pickStr35C)' \
+  '}'
+guard "$RB35MC" --strict; W35MC=$RC
+commit "$RB35MC" "fixture b3b35-cross-invoke"
+BIN="$TMP/mut222b/architecture_guard.sh" guard "$RB35MC" --strict; BIN=
+check "同文件变异 222b 不影响跨文件 MarkerInv35C（基线 0 命中）" rc_is 0
+check "变异 222b_cross 改动了守卫（_collect_declared_invoke_sigs 撤销跨文件 invoke_sigs 读取）" \
+  mutate "$TMP/mut222b_cross" \
+  '/def _collect_declared_invoke_sigs/,/def _type_args_compatible/s/if cname in project_types\.get("invoke_sigs", ()):/if False:/'
+BIN="$TMP/mut222b_cross/architecture_guard.sh" guard "$RB35MC" --strict; BIN=
+printf 'R7 %s:4 → %s.mInv35C\n' "$B35MCUSE" "$DBGP" > "$TMP/mut222b_cross_expected"
+check "变异 222b_cross 被发现：跨文件 MarkerInv35C 实例第 4 行触发 mInv35C 误报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut222b_cross_expected" "$TMP/out"
+BIN="$TMP/mut222b_cross/architecture_guard.sh" guard "$RB35A" --strict; BIN=
+check "变异 222b_cross 不影响同文件 MarkerInv35（RB35A 结果逐字不变）" \
+  bash -c '[ "$1" -eq 1 ] && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/b35a_expected" "$TMP/out"
 
 RB35B=$(new_repo b3b35-typealias-fntype-compval-ref)
 register "$RB35B"
@@ -12391,6 +12417,163 @@ BIN="$TMP/mut269d2/architecture_guard.sh" guard "$RB49A" --strict; BIN=
 grep -vE ":(46|47|48|49|51) " "$TMP/b49a_expected" > "$TMP/mut269d2_expected"
 check "变异 269d2 被发现：括号接收者 (l)/(b.v)/((b.v))/((l).v) 第 46-49/51 行漏报" \
   bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut269d2_expected" "$TMP/out"
+
+RB50A=$(new_repo b3b50-a)
+register "$RB50A"
+kt "$RB50A" "$DBG" "$DBGP" \
+  'fun thisParenHit50(x: Int) = x' \
+  'fun thisPropHit50(x: Int) = x' \
+  'fun thisOuterHit50(x: Int) = x' \
+  'fun thisDirectHit50(x: Int) = x' \
+  'fun invOpMix50(x: Int) = x' \
+  'fun invExpNum50(x: Int) = x' \
+  'fun invFnExp50(x: Int) = x' \
+  'fun invGenNoOp50(x: Int) = x' \
+  'fun invGenWithOp50(x: Int) = x' \
+  'fun invGenCls50(x: Int) = x' \
+  'fun invGenCross50(x: Int) = x' \
+  'fun contraFlip50(x: Int) = x' \
+  'fun negFlip50(x: Int) = x' \
+  'fun contraG50(x: Int) = x'
+B50AUSE=$APP_MAIN/debug/UseB350.kt
+kt "$RB50A" "$B50AUSE" "$DBGP" \
+  'private fun pass50(f: (Int) -> Int, x: Int) = f(x); private fun pass50(f: (String) -> Int, x: String) = f(x)' \
+  'private fun thisDirectHit50(x: String) = 1' \
+  'class Leaf50 { fun read(): Int = 7; val v: Leaf50 get() = this; fun value() = (this).read(); fun propVal() = ((this).v).read(); fun directArg() = pass50(::thisDirectHit50, (this).read()) }' \
+  'class Outer50 { fun read(): Int = 7; inner class Inner { fun value() = (this@Outer50).read() } }' \
+  'private fun thisParenHit50(x: String) = 1; private fun thisPropHit50(x: String) = 1; private fun thisOuterHit50(x: String) = 1' \
+  'fun useThisParen50(l: Leaf50) = pass50(::thisParenHit50, l.value())' \
+  'fun useThisProp50(l: Leaf50) = pass50(::thisPropHit50, l.propVal())' \
+  'fun useThisOuter50(i: Outer50.Inner) = pass50(::thisOuterHit50, i.value())' \
+  'open class M50 { open fun invoke(x: Int): String = "t"; open operator fun invoke(x: Number): Any = 9 }' \
+  'class Child50 : M50() { override fun invoke(x: Int): String = "t"; override fun invoke(x: Number): Int = 9 }' \
+  'private fun invOpMix50(x: String) = 1; private fun invExpNum50(x: String) = 1; private fun invFnExp50(x: String) = 1' \
+  'fun useInvImplicit50(f: Child50) = pass50(::invOpMix50, f(1))' \
+  'fun useInvExpNum50(f: Child50, n: Number) = pass50(::invExpNum50, f.invoke(n))' \
+  'fun useInvFnExp50(fn: (Int) -> Int) = pass50(::invFnExp50, fn.invoke(1))' \
+  'interface GenP50 { operator fun <From : CharSequence> invoke(x: From): Any }' \
+  'class GenC50 : GenP50 { override fun <To : CharSequence> invoke(x: To): Int = x.length }' \
+  'class GenCOp50 : GenP50 { override operator fun <To : CharSequence> invoke(x: To): Int = x.length }' \
+  'interface ClsGenP50<E> { operator fun <From : E> invoke(x: From): Any }' \
+  'class ClsGenC50 : ClsGenP50<CharSequence> { override fun <To : CharSequence> invoke(x: To): Int = x.length }' \
+  'open class Base50; class SubA50 : Base50(); class SubB50 : Base50()' \
+  'interface DualGenP50 { operator fun <From : Base50, B : List<From>> invoke(a: From, b: B): Any; operator fun <A : Base50, B : List<SubB50>> invoke(a: A, b: B): String }' \
+  'class DualGenC50 : DualGenP50 { override fun <To : Base50, Y : List<To>> invoke(a: To, b: Y): Int = 1; override fun <X : Base50, Z : List<SubB50>> invoke(a: X, b: Z): String = "s" }' \
+  'private fun invGenNoOp50(x: String) = 1; private fun invGenWithOp50(x: String) = 1; private fun invGenCls50(x: String) = 1; private fun invGenCross50(x: String) = 1' \
+  'fun useGenNoOp50(f: GenC50) = pass50(::invGenNoOp50, f("z"))' \
+  'fun useGenWithOp50(f: GenCOp50) = pass50(::invGenWithOp50, f("z"))' \
+  'fun useGenCls50(f: ClsGenC50) = pass50(::invGenCls50, f("z"))' \
+  'fun useGenCross50(f: DualGenC50, s: SubA50, bs: List<SubA50>) = pass50(::invGenCross50, f(s, bs))' \
+  'interface Sink50<in X>; interface Shell50<X>' \
+  'private fun <T : Number> viaContraFlip50(a: Sink50<T>, p: T): String = ""; private fun viaContraFlip50(a: Sink50<Int>, p: Any): Int = 1' \
+  'private fun <T : Number> viaNegFlip50(a: Shell50<in T>, p: T): String = ""; private fun viaNegFlip50(a: Shell50<in Int>, p: Any): Int = 1' \
+  'private fun <T : Number> gVsG50(a: Sink50<T>, p: T): Int = 1; private fun <U : Any> gVsG50(a: Sink50<U>, p: U): String = ""' \
+  'private fun contraFlip50(x: String) = 1; private fun negFlip50(x: String) = 1; private fun contraG50(x: String) = 1' \
+  'fun useContraFlip50(a: Sink50<Number>, x: Int) = pass50(::contraFlip50, viaContraFlip50(a, x))' \
+  'fun useNegFlip50(a: Shell50<Number>, x: Int) = pass50(::negFlip50, viaNegFlip50(a, x))' \
+  'fun useContraG50(a: Sink50<Number>, x: Int) = pass50(::contraG50, gVsG50(a, x))'
+guard "$RB50A" --strict; W50A=$RC; cp "$TMP/out" "$TMP/w50a_out"
+commit "$RB50A" "fixture b3b50-a"
+{ echo "R7 $B50AUSE:4 → $DBGP.thisDirectHit50"
+  echo "R7 $B50AUSE:7 → $DBGP.thisParenHit50"
+  echo "R7 $B50AUSE:8 → $DBGP.thisPropHit50"
+  echo "R7 $B50AUSE:9 → $DBGP.thisOuterHit50"
+  echo "R7 $B50AUSE:13 → $DBGP.invOpMix50"
+  echo "R7 $B50AUSE:14 → $DBGP.invExpNum50"
+  echo "R7 $B50AUSE:15 → $DBGP.invFnExp50"
+  echo "R7 $B50AUSE:25 → $DBGP.invGenNoOp50"
+  echo "R7 $B50AUSE:26 → $DBGP.invGenWithOp50"
+  echo "R7 $B50AUSE:27 → $DBGP.invGenCls50"
+  echo "R7 $B50AUSE:28 → $DBGP.invGenCross50"
+  echo "R7 $B50AUSE:34 → $DBGP.contraFlip50"
+  echo "R7 $B50AUSE:35 → $DBGP.negFlip50"
+  echo "R7 $B50AUSE:36 → $DBGP.contraG50"
+} > "$TMP/b50a_expected"
+guard "$RB50A" --strict --git-ref HEAD; R50A=$RC
+check "B3-B50 新回归正例工作树与 --git-ref 命中集合完全一致" \
+  bash -c '[ "$1" -eq 1 ] && [ "$2" -eq 1 ] && diff -u "$3" <(grep "^R7 " "$4") && diff -u "$3" <(grep "^R7 " "$5")' \
+  _ "$W50A" "$R50A" "$TMP/b50a_expected" "$TMP/w50a_out" "$TMP/out"
+
+RB50AC=$(new_repo b3b50-controls)
+register "$RB50AC"
+kt "$RB50AC" "$DBG" "$DBGP" \
+  'fun expSafe50(x: Int) = x' \
+  'fun contraOk50(x: Int) = x' \
+  'fun negOk50(x: Int) = x' \
+  'fun invOk50(x: Int) = x'
+B50ACUSE=$APP_MAIN/debug/ControlsB350.kt
+kt "$RB50AC" "$B50ACUSE" "$DBGP" \
+  'private fun pass50(f: (Int) -> Int, x: Int) = f(x); private fun pass50(f: (String) -> Int, x: String) = f(x)' \
+  'class Leaf50Safe { fun read(): Int = 7; fun value() = (this).read() }; fun uiSafe50(l: Leaf50Safe) = l.value()' \
+  'open class M50C { open fun invoke(x: Int): String = "t"; open operator fun invoke(x: Number): Any = 9 }' \
+  'class Child50C : M50C() { override fun invoke(x: Int): String = "t"; override fun invoke(x: Number): Int = 9 }' \
+  'private fun expSafe50(x: String) = 1' \
+  'fun useExplicitOnly50(f: Child50C) = pass50(::expSafe50, f.invoke(1))' \
+  'interface Sink50C<in X>; interface Shell50C<X>; interface Hold50C<E>' \
+  'private fun <T : Number> viaContra50(a: Sink50C<T>, p: T): Int = 1; private fun viaContra50(a: Sink50C<Int>, p: Any): String = ""' \
+  'private fun <T : Number> viaNeg50(a: Shell50C<in T>, p: T): Int = 1; private fun viaNeg50(a: Shell50C<in Int>, p: Any): String = ""' \
+  'private fun <T : Number> viaInv50(a: Hold50C<T>, p: T): Int = 1; private fun viaInv50(a: Hold50C<Int>, p: Any): String = ""' \
+  'private fun contraOk50(x: String) = 1; private fun negOk50(x: String) = 1; private fun invOk50(x: String) = 1' \
+  'fun useContraOk50(a: Sink50C<Number>, x: Int) = pass50(::contraOk50, viaContra50(a, x))' \
+  'fun useNegOk50(a: Shell50C<Number>, x: Int) = pass50(::negOk50, viaNeg50(a, x))' \
+  'fun useInvOk50(a: Hold50C<Int>, x: Int) = pass50(::invOk50, viaInv50(a, x))'
+guard "$RB50AC" --strict; W50AC=$RC
+commit "$RB50AC" "fixture b3b50-controls"
+guard "$RB50AC" --strict --git-ref HEAD; R50AC=$RC
+check "B3-B50 对照全部放行（(this).read() 最小合法/显式.invoke/声明与使用逆变+不变，0 命中）" \
+  bash -c '[ "$1" -eq 0 ] && [ "$2" -eq 0 ]' _ "$W50AC" "$R50AC"
+
+check "变异 270a1 改动了守卫（_br_ident_chain_expr 将 this 退回原始段元组）" \
+  mutate "$TMP/mut270a1" \
+  '/def _br_ident_chain_expr/,/def _br_is_owner/s/return ("declared", "\."\.join(br_cn), False) if br_cn else None/return ("declared", br_cn, False) if br_cn else None/'
+BIN="$TMP/mut270a1/architecture_guard.sh" guard "$RB50AC" --strict; BIN=
+check "变异 270a1 被发现：最小合法 (this).read() 触发 IndexError（rc=2）" \
+  rc_err 2 "IndexError"
+
+check "变异 270a2 改动了守卫（_ch_expr_ident 撤销 (this) 接收者查找）" \
+  mutate "$TMP/mut270a2" \
+  '/def _ch_expr_ident/,/def _pick_first_tier/s/if tk_e == "this":/if False:/'
+BIN="$TMP/mut270a2/architecture_guard.sh" guard "$RB50A" --strict; BIN=
+grep -vF ":4 " "$TMP/b50a_expected" > "$TMP/mut270a2_expected"
+check "变异 270a2 被发现：直接实参 (this).read() 第 4 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut270a2_expected" "$TMP/out"
+
+check "变异 270b1 改动了守卫（_lookup_callee_sigs_at 恢复对声明型 .invoke 提前走 operator 过滤）" \
+  mutate "$TMP/mut270b1" \
+  '/if c_name == "invoke":/,/return _pick_first_tier/s/if eff_key\[0\] in ("fn", "suspend_fn") or (/if True or (/'
+BIN="$TMP/mut270b1/architecture_guard.sh" guard "$RB50AC" --strict; BIN=
+printf 'R7 %s:7 → %s.expSafe50\n' "$B50ACUSE" "$DBGP" > "$TMP/mut270b1_expected"
+check "变异 270b1 被发现：显式 f.invoke(1) 错选 operator 重载导致第 7 行误报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut270b1_expected" "$TMP/out"
+
+check "变异 270b2 改动了守卫（_lookup_declared_member_sigs 撤销成员重写最小 declaring class 去重）" \
+  mutate "$TMP/mut270b2" \
+  '/def _lookup_declared_member_sigs/,/def _collect_declared_invoke_sigs/s/min_f_c = _minimal_declaring_classes(/min_f_c = {c for c, _ in grp} or _minimal_declaring_classes(/'
+BIN="$TMP/mut270b2/architecture_guard.sh" guard "$RB50A" --strict; BIN=
+grep -vF ":14 " "$TMP/b50a_expected" > "$TMP/mut270b2_expected"
+check "变异 270b2 被发现：显式 f.invoke(n: Number) 协变覆盖第 14 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut270b2_expected" "$TMP/out"
+
+check "变异 270c1 改动了守卫（_sig_override_group_key 撤销方法级泛型形参位置归一化）" \
+  mutate "$TMP/mut270c1" \
+  '/def _sig_override_group_key/,/def _lookup_declared_member_sigs/s/if tp_n in tp_pos:/if False:/'
+BIN="$TMP/mut270c1/architecture_guard.sh" guard "$RB50A" --strict; BIN=
+grep -vE ":(25|26|27|28) " "$TMP/b50a_expected" > "$TMP/mut270c1_expected"
+check "变异 270c1 被发现：重命名泛型 operator invoke 第 25-28 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut270c1_expected" "$TMP/out"
+
+check "变异 270d1 改动了守卫（_type_compatible 放行具体类型赋值给 lhs_tp）" \
+  mutate "$TMP/mut270d1" \
+  '/def _type_compatible/,/def _type_args_compatible/{/if r_kind == "lhs_tp":/{n;s/return False/return True/;};}'
+BIN="$TMP/mut270d1/architecture_guard.sh" guard "$RB50A" --strict; BIN=
+grep -vE ":(34|35) " "$TMP/b50a_expected" > "$TMP/mut270d1_expected"
+check "变异 270d1 被发现：逆变特化反转第 34/35 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut270d1_expected" "$TMP/out"
+BIN="$TMP/mut270d1/architecture_guard.sh" guard "$RB50AC" --strict; BIN=
+printf 'R7 %s:13 → %s.contraOk50\nR7 %s:14 → %s.negOk50\n' \
+  "$B50ACUSE" "$DBGP" "$B50ACUSE" "$DBGP" > "$TMP/mut270d1_ctrl_expected"
+check "变异 270d1 对照被发现：声明/使用逆变第 13/14 行误报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut270d1_ctrl_expected" "$TMP/out"
 
 echo "architecture_guard_test: $PASSED passed, $FAILED failed"
 [ "$FAILED" -eq 0 ]
