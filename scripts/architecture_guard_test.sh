@@ -7886,9 +7886,9 @@ grep -vE ":(36|40|41|45|46|47|52|53|54|58|76) " "$TMP/b35a_expected" > "$TMP/mut
 check "变异 222a4 被发现：零参及成员重载 11 处外层回退漏报" \
   bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut222a4_expected" "$TMP/out"
 
-check "变异 222b 改动了守卫（_classify_type_key_binding 撤销 invoke_sigs 阻塞外层 mInv35）" \
+check "变异 222b 改动了守卫（_collect_declared_invoke_sigs 撤销 invoke_sigs 阻塞外层 mInv35）" \
   mutate "$TMP/mut222b" \
-  's/elif project_types and cname in project_types\.get("invoke_sigs", ()):/elif False:/; s/raw_invs\.extend(source\.declarations\.invoke_arities\.get(b_idx, ()))/pass/'
+  '/def _collect_declared_invoke_sigs/,/def _type_args_compatible/{s/if cname in project_types\.get("invoke_sigs", ()):/if False:/; s/raw_invs\.extend(decls\.invoke_arities\.get(b_idx, ()))/pass/;}'
 BIN="$TMP/mut222b/architecture_guard.sh" guard "$RB35A" --strict; BIN=
 { cat "$TMP/b35a_expected"
   echo "R7 $B35AUSE:70 → $DBGP.mInv35"
@@ -8326,9 +8326,9 @@ EOF
 check "B3-B36 invoke可见性/SAM不可调/扩展与伴生invoke/作用域塔/::属性规则精确命中 4 条且对照全放行" \
   bash -c '[ "$1" -eq 1 ] && [ "$2" -eq 1 ] && diff -u "$3" <(grep "^R7 " "$4") && diff -u "$3" <(grep "^R7 " "$5")' _ "$W36B" "$R36B" "$TMP/b36b_expected" "$TMP/w36b_out" "$TMP/r36b_out"
 
-check "变异 232a 改动了守卫（_classify_type_key_binding 放开跨类 private invoke 可见性）" \
+check "变异 232a 改动了守卫（_collect_declared_invoke_sigs 放开跨类 private invoke 可见性）" \
   mutate "$TMP/mut232a" \
-  '/def _classify_type_key_binding/,/def _is_scope_fun_name/s/if b_idx in all_braces:/if True:/'
+  '/def _collect_declared_invoke_sigs/,/def _type_args_compatible/s/if b_idx in all_braces:/if True:/'
 BIN="$TMP/mut232a/architecture_guard.sh" guard "$RB36B" --strict; BIN=
 grep -vF ":26 " "$TMP/b36b_expected" > "$TMP/mut232a_expected"
 check "变异 232a 被发现：跨类不可见 private operator fun invoke 第 26 行漏报" \
@@ -8800,9 +8800,9 @@ grep -vF ":40 " "$TMP/b37b_expected" > "$TMP/mut241c_expected"
 check "变异 241c 被发现：未导入包 other 的 ExtC37.invoke 越界吞掉星号导入 debug 第 40 行漏报" \
   bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut241c_expected" "$TMP/out"
 
-check "变异 241d 改动了守卫（_classify_type_key_binding 撤销子类可见 protected invoke）" \
+check "变异 241d 改动了守卫（_collect_declared_invoke_sigs 撤销子类可见 protected invoke）" \
   mutate "$TMP/mut241d" \
-  's/raw_invs\.extend(source\.declarations\.protected_invoke_arities\.get(b_idx, ()))/pass/'
+  '/def _collect_declared_invoke_sigs/,/def _type_args_compatible/s/raw_invs\.extend(decls\.protected_invoke_arities\.get(b_idx, ()))/pass/'
 BIN="$TMP/mut241d/architecture_guard.sh" guard "$RB37B" --strict; BIN=
 { cat "$TMP/b37b_expected"
   echo "R7 $B37BUSE:15 → $DBGP.pOk37"
@@ -9032,7 +9032,7 @@ grep -vF ":53 " "$TMP/b38a_expected" > "$TMP/mut243e_expected"
 check "变异 243e 被发现：跨文件合并 debug 重载丢失导致第 53 行漏报" \
   bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut243e_expected" "$TMP/out"
 
-check "变异 243f 改动了守卫（_classify_type_key_binding 撤销跨文件 protected_invoke_sigs 读取）" \
+check "变异 243f 改动了守卫（_collect_declared_invoke_sigs 撤销跨文件 protected_invoke_sigs 读取）" \
   mutate "$TMP/mut243f" \
   '/elif project_types:/,/c_pnames = m_pnames\.get/s/if prot_allowed and cname in project_types\.get("protected_invoke_sigs", ()):/if False:/'
 BIN="$TMP/mut243f/architecture_guard.sh" guard "$RB38A" --strict; BIN=
@@ -9860,7 +9860,7 @@ check "变异 260a 被发现：跨文件 companion object Factory 第 2 行误�
 
 check "变异 260b 改动了守卫（_infer_ctor_or_object_rhs_key 伴生工厂回退按声明次序取首项）" \
   mutate "$TMP/mut260b" \
-  '/_infer_ctor_or_object_rhs_key/,/^def _extract_type_param_decls/s/win_sig = _pick_most_specific_sig(matched_comp, fake_call, compat_fn=ctor_compat)/win_sig = matched_comp[0]/'
+  '/_infer_ctor_or_object_rhs_key/,/^def _extract_type_param_decls/s/win_sig = _pick_most_specific_sig(matched_comp, fake_call, compat_fn=ctor_compat, match_kw=ctor_match_kw)/win_sig = matched_comp[0]/'
 BIN="$TMP/mut260b/architecture_guard.sh" guard "$RB40AC" --strict; BIN=
 check "变异 260b 被发现（对照）：FactoryWF40 宽重载优先返回 Wrong40 第 4 行误报" out_has "R7 $B40ACUSE:4 → $DBGP.fWideFirst40"
 BIN="$TMP/mut260b/architecture_guard.sh" guard "$RB40A" --strict; BIN=
@@ -11443,16 +11443,16 @@ printf 'R7 %s:7 → %s.linkedQueueOk46\n' "$B46ACUSE" "$DBGP" > "$TMP/mut264c3_e
 check "变异 264c3 被发现：LinkedList<Int> 匹配 Queue 撤销后第 7 行误报" \
   bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut264c3_expected" "$TMP/out"
 
-check "变异 266a 改动了守卫（_build_project_types 撤销返回类型深度增长冻结门卫）" \
+check "变异 266a 改动了守卫（_build_project_types 仅撤销循环增长次数冻结门卫）" \
   mutate "$TMP/mut266a" \
-  '/^def _build_project_types/,/^def scan/s/if slot_d_grows\.get(sk, 0) >= 6 or slot_changes\.get(sk, 0) >= 24:/if False:/'
+  '/^def _build_project_types/,/^def scan/s/if sk in cyclic_slots and slot_grows\.get(sk, 0) >= 6:/if sk in cyclic_slots and False:/'
 BIN="$TMP/mut266a/architecture_guard.sh" guard "$RB46CYC" --strict; BIN=
 check "变异 266a 被发现：无类型递归触发 RecursionError（rc=2）" \
   rc_err 2 "RecursionError"
 
 check "变异 266a2 改动了守卫（_br_cands 撤销显式导入可调用属性值解析）" \
   mutate "$TMP/mut266a2" \
-  '/def _br_cands/,/def _br_static_obj_sigs/s/imp_v = _val_sigs_for(pt_vals\.get(imp_fqn))/imp_v = ()/'
+  '/def _br_cands/,/def _br_static_obj_sigs/s/pt_vals\.get(imp_fqn), all_braces=br_braces/None, all_braces=br_braces/'
 BIN="$TMP/mut266a2/architecture_guard.sh" guard "$RB46AC" --strict; BIN=
 printf 'R7 %s:17 → %s.aliasSafeOk46\n' "$B46ACUSE" "$DBGP" > "$TMP/mut266a2_expected"
 check "变异 266a2 被发现：safe46 as loop46 回退同包 fun 导致第 17 行误报" \
@@ -11474,9 +11474,9 @@ grep -vE ":(4|6|8|10) " "$TMP/b46a_expected" > "$TMP/mut266b_expected"
 check "变异 266b 被发现：四组高阶逆变上界约束第 4/6/8/10 行漏报" \
   bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut266b_expected" "$TMP/out"
 
-check "变异 266c 改动了守卫（_lookup_callee_sigs_at 撤销限定路径 _from_val_prop 占位过滤）" \
+check "变异 266c 改动了守卫（check_file 跨文件分支撤销限定路径 _from_val_prop 占位过滤）" \
   mutate "$TMP/mut266c" \
-  '/if qual_canon is not None:/,/if c_name == "invoke":/s/q_funs\.extend(s for s in sf_list if not s\.get("_from_val_prop"))/q_funs.extend(sf_list)/'
+  '/if qual_canon is not None:/,/if c_name == "invoke":/{/elif project_types:/,/if c_name == "invoke":/s/q_funs\.extend(s for s in sf_list if not s\.get("_from_val_prop"))/q_funs.extend(sf_list)/;}'
 BIN="$TMP/mut266c/architecture_guard.sh" guard "$RB46A" --strict; BIN=
 grep -vF ":14 " "$TMP/b46a_expected" > "$TMP/mut266c_expected"
 check "变异 266c 被发现：伴生属性占位重复竞争导致第 14 行漏报" \
@@ -11484,7 +11484,7 @@ check "变异 266c 被发现：伴生属性占位重复竞争导致第 14 行漏
 
 check "变异 266d 改动了守卫（_infer_ctor_or_object_rhs_key 撤销多层嵌套泛型构造实参递归）" \
   mutate "$TMP/mut266d" \
-  '/def _infer_ctor_or_object_rhs_key/,/^def _extract_type_param_decls/s/) if _depth < 8 else None/) if _depth < 0 else None/'
+  '/def _infer_ctor_or_object_rhs_key/,/^def _extract_type_param_decls/s/) if _depth < 128 else None/) if _depth < 0 else None/'
 BIN="$TMP/mut266d/architecture_guard.sh" guard "$RB46A" --strict; BIN=
 grep -vF ":22 " "$TMP/b46a_expected" > "$TMP/mut266d_expected"
 check "变异 266d 被发现：四层嵌套泛型构造 RootNes46 第 22 行漏报" \
@@ -11522,6 +11522,311 @@ printf 'R7 %s:15 → %s.starRootOk46\nR7 %s:16 → %s.starRootDirOk46\n' \
   "$B46ACUSE" "$DBGP" "$B46ACUSE" "$DBGP" > "$TMP/mut266g_expected"
 check "变异 266g 被发现：星号导入值接收者 com 回退包全限定第 15/16 行误报" \
   bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut266g_expected" "$TMP/out"
+
+RB47A=$(new_repo b3b47-a)
+register "$RB47A"
+kt "$RB47A" "$DBG" "$DBGP" \
+  'fun wrap8_47(x: Int) = 2' \
+  'fun wrap17_47(x: Int) = 2' \
+  'fun hoOver47(x: String) = 2' \
+  'fun hoInfeas47(x: String) = 2' \
+  'fun hoSpec47(x: String) = 2' \
+  'fun compExp1_47(x: String) = 2' \
+  'fun compExp2_47(x: String) = 2' \
+  'fun compExp3_47(x: String) = 2' \
+  'fun compExp4_47(x: String) = 2' \
+  'fun compExp5_47(x: String) = 2' \
+  'fun sameCompMixDir47(x: Int) = 2' \
+  'fun starValAnn47(x: Int) = 2' \
+  'fun starParamAnn47(x: Int) = 2' \
+  'fun starTaAnn47(x: Int) = 2' \
+  'fun deepCtor11_47(x: String) = 2' \
+  'fun nestedCtor47(x: Int) = 2' \
+  'fun aliasCtor47(x: Int) = 2' \
+  'fun flipCtor47(x: Int) = 2' \
+  'fun tierInst47(x: String) = 2' \
+  'fun samInvoke47(x: String) = 2'
+kt "$RB47A" "app/src/main/java/com/saschl/cameragps/library/LibB347.kt" "com.saschl.cameragps.library" \
+  'class Wrong47' \
+  'class Hold47<T>(val x: T); fun <T> wrap47(x: T): Hold47<T> = Hold47(x)' \
+  'class Leaf47 { fun backing() = "s" }; class LeafB47 { fun backing() = 1 }; class Box47<T>(val x: T)' \
+  'object Types47 { class Holder<T>(val x: T); class Pair<A, B>(val a: A, val b: B) }' \
+  'typealias Alias47<T> = Types47.Holder<T>; typealias Flip47<A, B> = Types47.Pair<B, A>' \
+  'fun interface Callable47 { fun apply(x: Int): Wrong47; operator fun invoke(x: Int): Wrong47 = apply(x) }'
+kt "$RB47A" "app/src/main/java/com/saschl/cameragps/lib47ta/Ta47.kt" "com.saschl.cameragps.lib47ta" \
+  'import com.saschl.cameragps.library.*' \
+  'typealias StarAlias47<T> = Box47<T>' \
+  'typealias StarFnAlias47<T> = (Box47<T>) -> com.saschl.cameragps.library.Wrong47'
+kt "$RB47A" "app/src/main/java/com/saschl/cameragps/lib47comp/Comp47.kt" "com.saschl.cameragps.lib47comp" \
+  'class WrongC47' \
+  'class H1_47 { companion object { fun backing(): (String) -> Int = { 1 }; fun bad(): WrongC47 = WrongC47(); fun directOk(x: String) = 1 } }' \
+  'class H2_47 { companion object Named { fun backing(): WrongC47 = WrongC47() } }'
+for _i in 1 2 3 4 5 6 7; do
+  _s=$(printf "%02d" $_i)
+  _nx=$(printf "%02d" $((_i + 1)))
+  kt "$RB47A" "app/src/main/java/com/saschl/cameragps/library/Wrap8_${_s}.kt" "com.saschl.cameragps.library" \
+    "fun s${_s}_47() = wrap47(s${_nx}_47())"
+done
+kt "$RB47A" "app/src/main/java/com/saschl/cameragps/library/Wrap8_08.kt" "com.saschl.cameragps.library" \
+  'fun s08_47() = "s"'
+for _s in $(seq -w 1 16); do
+  _nx=$(printf "%02d" $((10#$_s + 1)))
+  kt "$RB47A" "app/src/main/java/com/saschl/cameragps/library/Wrap17_${_s}.kt" "com.saschl.cameragps.library" \
+    "fun w${_s}_47() = wrap47(w${_nx}_47())"
+done
+kt "$RB47A" "app/src/main/java/com/saschl/cameragps/library/Wrap17_17.kt" "com.saschl.cameragps.library" \
+  'fun w17_47() = "s"'
+B47AUSE="app/src/main/java/com/saschl/cameragps/debug/UseB347A.kt"
+kt "$RB47A" "$B47AUSE" "$DBGP" \
+  'import com.saschl.cameragps.library.*' \
+  'import com.saschl.cameragps.lib47ta.*' \
+  'import com.saschl.cameragps.lib47comp.H1_47' \
+  'import com.saschl.cameragps.lib47comp.H2_47' \
+  'import com.saschl.cameragps.lib47comp.H1_47.Companion as C1_47' \
+  'open class Base47; class Sub47 : Base47()' \
+  'class TierWrap8_47 { fun call(a: (String) -> Int, b: Int) = 1; val call: ((Int) -> Int, Hold47<Hold47<Hold47<Hold47<Hold47<Hold47<Hold47<String>>>>>>>) -> Int = { _, _ -> 2 } }' \
+  'class TierWrap17_47 { fun call(a: (String) -> Int, b: Int) = 1; val call: ((Int) -> Int, Hold47<Hold47<Hold47<Hold47<Hold47<Hold47<Hold47<Hold47<Hold47<Hold47<Hold47<Hold47<Hold47<Hold47<Hold47<Hold47<String>>>>>>>>>>>>>>>>) -> Int = { _, _ -> 2 } }' \
+  'class TierD47 { fun call(a: (String) -> Int, b: Int) = 1; val call: ((Int) -> Int, String) -> Int = { _, _ -> 2 } }; class Tier47 { fun call(a: (String) -> Int, b: () -> Int) = 1; val call: ((Int) -> Int, () -> String) -> Int = { _, _ -> 2 } }' \
+  'private fun wrap8_47(x: String) = 1; fun useWrap8_47(t: TierWrap8_47) = t.call(::wrap8_47, s01_47())' \
+  'private fun wrap17_47(x: String) = 1; fun useWrap17_47(t: TierWrap17_47) = t.call(::wrap17_47, w01_47())' \
+  'private fun <T : Number> keepOver47(f: (T) -> Int, b: T): (T) -> Int = f; private fun keepOver47(f: Any, b: Number): (String) -> Int = { 1 }; private fun supInt47(): (Int) -> Int = { 1 }' \
+  'fun useHoOver47(v: Int): Int { val hoOver47 = keepOver47(supInt47(), v); return hoOver47("s") }' \
+  'private fun <T : Number> keepInfeas47(f: (T) -> Int, b: T): (String) -> Int = { 1 }; private fun keepInfeas47(f: Any, b: Number): (Int) -> Int = { 1 }' \
+  'fun useHoInfeas47(v: Double): Int { val hoInfeas47 = keepInfeas47(supInt47(), v); return hoInfeas47("s") }' \
+  'private fun spec47(f: (Base47) -> Unit): Wrong47 = Wrong47(); private fun spec47(f: (Sub47) -> Unit): (String) -> Int = { 1 }; private fun takeAny47(x: Any) = Unit' \
+  'fun useHoSpec47(): Any { val hoSpec47 = spec47(::takeAny47); return hoSpec47("a") }' \
+  'fun badComp1_47(): Any { val compExp1_47 = H1_47.Companion.bad(); return compExp1_47("a") }' \
+  'fun badComp2_47(): Any { val compExp2_47 = H2_47.Named.backing(); return compExp2_47("a") }' \
+  'fun badComp3_47(): Any { val compExp3_47 = C1_47.bad(); return compExp3_47("a") }' \
+  'fun badComp4_47(): Any { val c = H1_47.Companion; val compExp4_47 = c.bad(); return compExp4_47("a") }' \
+  'fun badComp5_47(): Any { val n = H2_47.Named; val compExp5_47 = n.backing(); return compExp5_47("a") }' \
+  'class HolderMixedSame47 { companion object { fun backing(x: Int) = 1; val backing: () -> String = { "s" } } }; private fun sameCompMixDir47(x: String) = 1; fun useSameCompMix47(t: TierD47) = t.call(::sameCompMixDir47, HolderMixedSame47.backing())' \
+  'private lateinit var rootAnn47: Box47<Leaf47>' \
+  'private fun lblStarVal47() = rootAnn47.x.backing()' \
+  'private fun starValAnn47(x: String) = 1; fun badStarVal47(t: Tier47) = t.call(::starValAnn47, ::lblStarVal47)' \
+  'private fun declStar47(r: Box47<Leaf47>) = r.x.backing()' \
+  'private fun lblStarParam47() = declStar47(rootAnn47); private fun starParamAnn47(x: String) = 1; fun badStarParam47(t: Tier47) = t.call(::starParamAnn47, ::lblStarParam47)' \
+  'private lateinit var taStarVal47: StarAlias47<Leaf47>' \
+  'private fun lblStarTa47() = taStarVal47.x.backing(); private fun starTaAnn47(x: String) = 1; fun badStarTa47(t: Tier47) = t.call(::starTaAnn47, ::lblStarTa47)' \
+  'class LLeaf47; class N0_47<T>(val v: T); class N1_47<T>(val v: T); class N2_47<T>(val v: T); class N3_47<T>(val v: T); class N4_47<T>(val v: T); class N5_47<T>(val v: T); class N6_47<T>(val v: T); class N7_47<T>(val v: T); class N8_47<T>(val v: T); class N9_47<T>(val v: T); class N10_47<T>(val v: T)' \
+  'fun pickDeep47(x: N0_47<N1_47<N2_47<N3_47<N4_47<N5_47<N6_47<N7_47<N8_47<N9_47<N10_47<LLeaf47>>>>>>>>>>>): Wrong47 = Wrong47(); fun pickDeep47(x: Any): (String) -> Int = { 1 }' \
+  'fun tDeep11_47(): Any { val deepCtor11_47 = pickDeep47(N0_47(N1_47(N2_47(N3_47(N4_47(N5_47(N6_47(N7_47(N8_47(N9_47(N10_47(LLeaf47())))))))))))); return deepCtor11_47("a") }' \
+  'private val hNested47 = Types47.Holder(Leaf47()); private val hAlias47 = Alias47(Leaf47())' \
+  'private val hFlip47 = Flip47(Leaf47(), LeafB47())' \
+  'private fun lblNested47() = hNested47.x.backing(); private fun nestedCtor47(x: String) = 1; fun tNested47(t: Tier47) = t.call(::nestedCtor47, ::lblNested47)' \
+  'private fun lblAlias47() = hAlias47.x.backing(); private fun aliasCtor47(x: String) = 1; fun tAlias47(t: Tier47) = t.call(::aliasCtor47, ::lblAlias47)' \
+  'private fun lblFlip47() = hFlip47.a.backing(); private fun flipCtor47(x: String) = 1; fun tFlip47(t: Tier47) = t.call(::flipCtor47, ::lblFlip47)' \
+  'class Owner47 { class W; val hidden: (String) -> W = { W() }; companion object { fun hidden(x: String): (String) -> Int = { 1 } }; fun badInst() = hidden("a") }' \
+  'fun tTier47(): Any { val tierInst47 = Owner47().badInst(); return tierInst47("a") }' \
+  'private val cSam47 = Callable47 { Wrong47() }; fun badSam47() = cSam47(0)' \
+  'fun tSam47(): Any { val samInvoke47 = badSam47(); return samInvoke47("a") }'
+guard "$RB47A" --strict; W47A=$RC; cp "$TMP/out" "$TMP/w47a_out"
+commit "$RB47A" "fixture b3b47-a"
+{ echo "R7 $B47AUSE:11 → $DBGP.wrap8_47"
+  echo "R7 $B47AUSE:12 → $DBGP.wrap17_47"
+  echo "R7 $B47AUSE:14 → $DBGP.hoOver47"
+  echo "R7 $B47AUSE:16 → $DBGP.hoInfeas47"
+  echo "R7 $B47AUSE:18 → $DBGP.hoSpec47"
+  echo "R7 $B47AUSE:19 → $DBGP.compExp1_47"
+  echo "R7 $B47AUSE:20 → $DBGP.compExp2_47"
+  echo "R7 $B47AUSE:21 → $DBGP.compExp3_47"
+  echo "R7 $B47AUSE:22 → $DBGP.compExp4_47"
+  echo "R7 $B47AUSE:23 → $DBGP.compExp5_47"
+  echo "R7 $B47AUSE:24 → $DBGP.sameCompMixDir47"
+  echo "R7 $B47AUSE:27 → $DBGP.starValAnn47"
+  echo "R7 $B47AUSE:29 → $DBGP.starParamAnn47"
+  echo "R7 $B47AUSE:31 → $DBGP.starTaAnn47"
+  echo "R7 $B47AUSE:34 → $DBGP.deepCtor11_47"
+  echo "R7 $B47AUSE:37 → $DBGP.nestedCtor47"
+  echo "R7 $B47AUSE:38 → $DBGP.aliasCtor47"
+  echo "R7 $B47AUSE:39 → $DBGP.flipCtor47"
+  echo "R7 $B47AUSE:41 → $DBGP.tierInst47"
+  echo "R7 $B47AUSE:43 → $DBGP.samInvoke47"
+} > "$TMP/b47a_expected"
+guard "$RB47A" --strict --git-ref HEAD; R47A=$RC; cp "$TMP/out" "$TMP/r47a_out"
+check "B3-B47A 无环包装链/逆变重载排序/显式伴生/星号声明与别名/深嵌套与别名构造/分层与SAM精确命中 20 条" \
+  bash -c '[ "$1" -eq 1 ] && [ "$2" -eq 1 ] && diff -u "$3" <(grep "^R7 " "$4") && diff -u "$3" <(grep "^R7 " "$5")' \
+  _ "$W47A" "$R47A" "$TMP/b47a_expected" "$TMP/w47a_out" "$TMP/r47a_out"
+
+RB47AC=$(new_repo b3b47-controls)
+register "$RB47AC"
+kt "$RB47AC" "$DBG" "$DBGP" \
+  'fun wrapOk47(x: Int) = 2' \
+  'fun hoOk47(x: String) = 2' \
+  'fun compOk47(x: String) = 2' \
+  'fun sameMixFunOk47(x: String) = 2' \
+  'fun starTaFnOk47(x: Int) = 2' \
+  'fun flipOk47(x: Int) = 2' \
+  'fun tierInstOk47(x: Int) = 2' \
+  'fun tierParamOk47(x: Int) = 2' \
+  'fun samOk47(x: Int) = 2'
+kt "$RB47AC" "app/src/main/java/com/saschl/cameragps/library/LibB347C.kt" "com.saschl.cameragps.library" \
+  'class Wrong47; class Leaf47; class LeafB47; class Box47<T>(val x: T)' \
+  'class Hold47<T>(val x: T); fun <T> wrap47(x: T): Hold47<T> = Hold47(x)' \
+  'object Types47 { class Pair<A, B>(val a: A, val b: B) }' \
+  'typealias Flip47<A, B> = Types47.Pair<B, A>' \
+  'class H1_47 { companion object { fun backing(): (String) -> Int = { 1 }; fun directOk(x: String) = 1 } }' \
+  'fun interface CallableOk47 { operator fun invoke(): Int }'
+kt "$RB47AC" "app/src/main/java/com/saschl/cameragps/lib47ta/Ta47C.kt" "com.saschl.cameragps.lib47ta" \
+  'import com.saschl.cameragps.library.*' \
+  'typealias StarFnAlias47<T> = (Box47<T>) -> com.saschl.cameragps.library.Wrong47'
+for _i in 1 2 3 4 5 6 7; do
+  _s=$(printf "%02d" $_i)
+  _nx=$(printf "%02d" $((_i + 1)))
+  kt "$RB47AC" "app/src/main/java/com/saschl/cameragps/library/Wrap8C_${_s}.kt" "com.saschl.cameragps.library" \
+    "fun s${_s}_47() = wrap47(s${_nx}_47())"
+done
+kt "$RB47AC" "app/src/main/java/com/saschl/cameragps/library/Wrap8C_08.kt" "com.saschl.cameragps.library" \
+  'fun s08_47() = "s"'
+B47ACUSE="app/src/main/java/com/saschl/cameragps/debug/UseB347AC.kt"
+kt "$RB47AC" "$B47ACUSE" "$DBGP" \
+  'import com.saschl.cameragps.library.*' \
+  'import com.saschl.cameragps.lib47ta.*' \
+  'import com.saschl.cameragps.library.H1_47.Companion as C1_47' \
+  'class SameName47; open class Base47; class Sub47 : Base47()' \
+  'class TierWrapOk47 { fun call(a: (String) -> Int, b: Hold47<Hold47<Hold47<Hold47<Hold47<Hold47<Hold47<String>>>>>>>) = 1; val call: ((Int) -> Int, Int) -> Int = { _, _ -> 2 } }' \
+  'private fun wrapOk47(x: String) = 1; fun useWrapOk47(t: TierWrapOk47) = t.call(::wrapOk47, s01_47())' \
+  'private fun <T : Number> keepOver47(f: (T) -> Int, b: T): (T) -> Int = f; private fun keepOver47(f: Any, b: Number): (String) -> Int = { 1 }; private fun supInt47(): (Int) -> Int = { 1 }' \
+  'fun useHoOk1_47(): Int { val hoOk47 = keepOver47(supInt47(), 42); return hoOk47(1) }' \
+  'private fun spec47(f: (Base47) -> Unit): Wrong47 = Wrong47(); private fun spec47(f: (Sub47) -> Unit): (String) -> Int = { 1 }; private fun takeSub47(x: Sub47) = Unit' \
+  'fun useHoOk2_47(): Any { val hoOk47 = spec47(::takeSub47); return hoOk47("a") }' \
+  'fun okComp1_47(): Any { val compOk47 = H1_47.Companion.backing(); return compOk47("a") }' \
+  'fun okComp2_47(): Any { val compOk47 = C1_47.backing(); return compOk47("a") }' \
+  'fun okComp3_47() = H1_47.Companion.directOk("a")' \
+  'class HolderSameFunOk47 { companion object { fun backing() = 1; val backing: () -> String = { "s" } } }; class TierOk47 { fun call(a: (Int) -> Int, b: Int) = 1; val call: ((String) -> Int, String) -> Int = { _, _ -> 2 } }; private fun sameMixFunOk47(x: Int) = 1; fun useSameMixFunOk47(t: TierOk47) = t.call(::sameMixFunOk47, HolderSameFunOk47.backing())' \
+  'fun okStarTaFn47(): Any { val x: StarFnAlias47<SameName47> = { Wrong47() }; return 1 }' \
+  'fun pickP47(x: Types47.Pair<Leaf47, LeafB47>): Wrong47 = Wrong47(); fun pickP47(x: Any): (String) -> Int = { 1 }' \
+  'fun okFlip47(): Any { val flipOk47 = pickP47(Flip47(LeafB47(), Leaf47())); return flipOk47("a") }' \
+  'class TierInstOk47 { fun call(a: (String) -> Int, b: () -> Int) = 1; val call: ((Int) -> Int, () -> String) -> Int = { _, _ -> 2 } }' \
+  'class OwnerOk47 { private val hidden: () -> Int = { 1 }; companion object { fun hidden() = "s" }; fun label() = hidden() }' \
+  'private fun tierInstOk47(x: String) = 1; fun useTierInstOk47(t: TierInstOk47, o: OwnerOk47) = t.call(::tierInstOk47, o::label)' \
+  'class OwnerParamOk47 { fun hidden() = "s"; fun label(hidden: () -> Int = { 1 }) = hidden() }' \
+  'private fun tierParamOk47(x: String) = 1; fun useTierParamOk47(t: TierInstOk47, o: OwnerParamOk47) = t.call(::tierParamOk47, o::label)' \
+  'private val samValOk47 = CallableOk47 { 1 }; private fun lblSamOk47() = samValOk47(); private fun samOk47(x: String) = 1; fun useSamOk47(t: TierInstOk47) = t.call(::samOk47, ::lblSamOk47)'
+guard "$RB47AC" --strict; W47AC=$RC
+commit "$RB47AC" "fixture b3b47-controls"
+guard "$RB47AC" --strict --git-ref HEAD; R47AC=$RC
+check "B3-B47 正向对照全部放行（无环对照/逆变对照/伴生函数与别名/跨包别名上下文/分层与SAM，0 命中）" \
+  bash -c '[ "$1" -eq 0 ] && [ "$2" -eq 0 ]' _ "$W47AC" "$R47AC"
+
+check "变异 267a1 改动了守卫（_build_project_types 撤销返回类型循环判断仅保留增长次数）" \
+  mutate "$TMP/mut267a1" \
+  '/^def _build_project_types/,/^def scan/s/if sk in cyclic_slots and slot_grows\.get(sk, 0) >= 6:/if True and slot_grows.get(sk, 0) >= 6:/'
+BIN="$TMP/mut267a1/architecture_guard.sh" guard "$RB47A" --strict; BIN=
+grep -vE ":(11|12) " "$TMP/b47a_expected" > "$TMP/mut267a1_expected"
+check "变异 267a1 被发现：8/17 文件无环包装链第 11/12 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut267a1_expected" "$TMP/out"
+
+check "变异 267a2 改动了守卫（_cyclic_nodes 破坏栈上回边检测）" \
+  mutate "$TMP/mut267a2" \
+  '/def _cyclic_nodes/,/^def _build_project_types/s/elif nxt in on_stack:/elif False:/'
+BIN="$TMP/mut267a2/architecture_guard.sh" guard "$RB46CYC" --strict; BIN=
+check "变异 267a2 被发现：无类型相互递归失控触发 RecursionError（rc=2）" \
+  rc_err 2 "RecursionError"
+
+check "变异 267b1 改动了守卫（_matches_sig 撤销高阶逆变与声明上界联合求解）" \
+  mutate "$TMP/mut267b1" \
+  '/def _matches_sig/,/def _matches_arity/s/ok_tp, _ = _solve_tp_subst_checked(sig, m_cov, m_contra, cs_fn, cfn)/ok_tp = True/'
+BIN="$TMP/mut267b1/architecture_guard.sh" guard "$RB47A" --strict; BIN=
+grep -vF ":16 " "$TMP/b47a_expected" > "$TMP/mut267b1_expected"
+check "变异 267b1 被发现：Double <: T <: Int 无解重载未剔除导致第 16 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut267b1_expected" "$TMP/out"
+
+check "变异 267b2 改动了守卫（_pick_most_specific_sig 撤销求解后签名参与特化排序）" \
+  mutate "$TMP/mut267b2" \
+  '/def _pick_most_specific_sig/,/def _matches_sig/s/ok_tp, w_rmap = _solve_tp_subst_checked(s, w_cov, w_contra, cs_fn, cfn)/ok_tp, w_rmap = False, {}/'
+BIN="$TMP/mut267b2/architecture_guard.sh" guard "$RB47A" --strict; BIN=
+grep -vF ":14 " "$TMP/b47a_expected" > "$TMP/mut267b2_expected"
+check "变异 267b2 被发现：高阶逆变与协同约束重载排序失败导致第 14 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut267b2_expected" "$TMP/out"
+
+check "变异 267c_same 改动了守卫（check_file 同文件分支撤销限定路径 _from_val_prop 占位过滤）" \
+  mutate "$TMP/mut267c_same" \
+  '/if qual_canon is not None:/,/elif project_types:/s/q_funs\.extend(s for s in sf_list if not s\.get("_from_val_prop"))/q_funs.extend(sf_list)/'
+BIN="$TMP/mut267c_same/architecture_guard.sh" guard "$RB47A" --strict; BIN=
+grep -vF ":24 " "$TMP/b47a_expected" > "$TMP/mut267c_same_expected"
+check "变异 267c_same 被发现：同文件伴生属性直接实参第 24 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut267c_same_expected" "$TMP/out"
+
+check "变异 267c_decl_cross 改动了守卫（_br_static_obj_sigs 跨文件分支撤销 _from_val_prop 占位过滤）" \
+  mutate "$TMP/mut267c_decl_cross" \
+  '/def _br_static_obj_sigs/,/is_ident_chain =/{/elif project_types:/,/is_ident_chain =/s/st_funs\.extend(s for s in st_all if not s\.get("_from_val_prop"))/st_funs.extend(st_all)/;}'
+BIN="$TMP/mut267c_decl_cross/architecture_guard.sh" guard "$RB46A" --strict; BIN=
+grep -vF ":13 " "$TMP/b46a_expected" > "$TMP/mut267c_decl_cross_expected"
+check "变异 267c_decl_cross 被发现：声明阶段跨文件伴生属性第 13 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut267c_decl_cross_expected" "$TMP/out"
+
+check "变异 267c_fac 改动了守卫（_resolve_decl_types 撤销无标注工厂属性 _br_lookup_call_ret 回退）" \
+  mutate "$TMP/mut267c_fac" \
+  '/def _resolve_decl_types/,/found\.companion_owner =/s/inf_k = _br_lookup_call_ret(r_s, r_e)/pass/'
+BIN="$TMP/mut267c_fac/architecture_guard.sh" guard "$RB46A" --strict; BIN=
+grep -vF ":16 " "$TMP/b46a_expected" > "$TMP/mut267c_fac_expected"
+check "变异 267c_fac 被发现：无标注工厂伴生属性 CompFac46 第 16 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut267c_fac_expected" "$TMP/out"
+
+check "变异 267c_comp 改动了守卫（_build_project_types 撤销非私有伴生对象纳入 object_names）" \
+  mutate "$TMP/mut267c_comp" \
+  '/^def _build_project_types/,/ctor_sigs = {}/s/for ob in d\.object_names:/for ob in (x for x in d.object_names if x not in d.companion_canons.values()):/'
+BIN="$TMP/mut267c_comp/architecture_guard.sh" guard "$RB47A" --strict; BIN=
+grep -vE ":(19|20|21|22|23) " "$TMP/b47a_expected" > "$TMP/mut267c_comp_expected"
+check "变异 267c_comp 被发现：显式伴生接收者调用第 19-23 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut267c_comp_expected" "$TMP/out"
+
+check "变异 267d1 改动了守卫（_resolve_decl_types 成员值与形参解析撤销星号导入传入）" \
+  mutate "$TMP/mut267d1" \
+  '/def _resolve_decl_types/,/def _make_br_ctx/{/for owner_b, v_name/,/found\.value_member_has_rec/s/star_imports=star_imports/star_imports=()/; /sig\["param_types"\] = tuple(/,/fn_exps = \[\]/s/star_imports=star_imports/star_imports=()/;}'
+BIN="$TMP/mut267d1/architecture_guard.sh" guard "$RB47A" --strict; BIN=
+grep -vE ":(27|29|31) " "$TMP/b47a_expected" > "$TMP/mut267d1_expected"
+check "变异 267d1 被发现：声明阶段星号导入标注与形参第 27/29/31 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut267d1_expected" "$TMP/out"
+
+check "变异 267e1 改动了守卫（_infer_ctor_or_object_rhs_key 将嵌套构造递归深度退回 9）" \
+  mutate "$TMP/mut267e1" \
+  '/def _infer_ctor_or_object_rhs_key/,/^def _extract_type_param_decls/s/) if _depth < 128 else None/) if _depth < 9 else None/'
+BIN="$TMP/mut267e1/architecture_guard.sh" guard "$RB47A" --strict; BIN=
+grep -vF ":34 " "$TMP/b47a_expected" > "$TMP/mut267e1_expected"
+check "变异 267e1 被发现：11 层嵌套构造 deepCtor11_47 第 34 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut267e1_expected" "$TMP/out"
+
+check "变异 267e2 改动了守卫（_infer_ctor_or_object_rhs_key 撤销省略类型实参的泛型 typealias 构造展开）" \
+  mutate "$TMP/mut267e2" \
+  '/def _infer_ctor_or_object_rhs_key/,/^def _extract_type_param_decls/s/if ta_info is not None:/if False:/'
+BIN="$TMP/mut267e2/architecture_guard.sh" guard "$RB47A" --strict; BIN=
+grep -vE ":(38|39) " "$TMP/b47a_expected" > "$TMP/mut267e2_expected"
+check "变异 267e2 被发现：省略泛型实参的 Alias47/Flip47 构造第 38/39 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut267e2_expected" "$TMP/out"
+
+check "变异 267e3 改动了守卫（_build_project_types 撤销具名嵌套类构造器导出）" \
+  mutate "$TMP/mut267e3" \
+  '/^def _build_project_types/,/_refresh_re_pass_dicts/s/for parent_b, cmap in d\.nested_ctor_arities\.items():/for parent_b, cmap in ((-1, d.nested_ctor_arities[-1]),) if -1 in d.nested_ctor_arities else ():/'
+BIN="$TMP/mut267e3/architecture_guard.sh" guard "$RB47A" --strict; BIN=
+grep -vE ":(37|38|39) " "$TMP/b47a_expected" > "$TMP/mut267e3_expected"
+check "变异 267e3 被发现：跨文件具名嵌套类构造第 37-39 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut267e3_expected" "$TMP/out"
+
+check "变异 267f1 改动了守卫（_br_cands 撤销实例可调用属性先于伴生函数分层）" \
+  mutate "$TMP/mut267f1" \
+  '/def _br_cands/,/def _br_static_obj_sigs/{/if m_vals:/,/tiers\.append(tuple(st_funs))/{s/tiers\.append(tuple(m_vals))/pass/;};}'
+BIN="$TMP/mut267f1/architecture_guard.sh" guard "$RB47AC" --strict; BIN=
+printf 'R7 %s:21 → %s.tierInstOk47\n' "$B47ACUSE" "$DBGP" > "$TMP/mut267f1_expected"
+check "变异 267f1 被发现：实例私有可调用属性被伴生函数抢占导致第 21 行误报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut267f1_expected" "$TMP/out"
+
+check "变异 267f2 改动了守卫（_br_cands 撤销函数形参可调用候选最前层）" \
+  mutate "$TMP/mut267f2" \
+  '/def _br_cands/,/def _br_static_obj_sigs/s/if sig_param_types and c_fn_br in sig_param_types:/if False:/'
+BIN="$TMP/mut267f2/architecture_guard.sh" guard "$RB47AC" --strict; BIN=
+printf 'R7 %s:23 → %s.tierParamOk47\n' "$B47ACUSE" "$DBGP" > "$TMP/mut267f2_expected"
+check "变异 267f2 被发现：形参 hidden() 第 23 行误报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut267f2_expected" "$TMP/out"
+
+check "变异 267f3 改动了守卫（_val_sigs_for 撤销 declared/SAM operator invoke 收集）" \
+  mutate "$TMP/mut267f3" \
+  '/def _val_sigs_for/,/def _make_br_ctx/s/if eff_vt\[0\] == "declared":/if False:/'
+BIN="$TMP/mut267f3/architecture_guard.sh" guard "$RB47A" --strict; BIN=
+grep -vF ":43 " "$TMP/b47a_expected" > "$TMP/mut267f3_expected"
+check "变异 267f3 被发现：fun interface Callable47 SAM invoke 第 43 行漏报" \
+  bash -c '[ "$1" -eq 1 ] && grep -q "^architecture-guard: FAIL" "$3" && diff -u "$2" <(grep "^R7 " "$3")' _ "$RC" "$TMP/mut267f3_expected" "$TMP/out"
 
 echo "architecture_guard_test: $PASSED passed, $FAILED failed"
 [ "$FAILED" -eq 0 ]
