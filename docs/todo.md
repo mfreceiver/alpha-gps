@@ -68,6 +68,11 @@
 
 ## P3
 
+### 105. 照片存储设备测试对「查询条件被采纳」的检查只看了键是否存在
+- 做什么：`AndroidCameraImageStoreDeviceTest` 的查询在遍历结果前只断言 `extras` 里有 `EXTRA_HONORED_ARGS` 这个键；MediaProvider 的应答里这个键恒在，列表里缺少某个参数名（未被采纳）时也照样通过，所以这条检查证明不了「名字条件与 `MATCH_INCLUDE` 被采用」。改成读取被采纳的参数名列表（`EXTRA_HONORED_ARGS` 的值），在它不含选择条件与匹配待提交两项时失败。
+- 验收：查询返回里这两项被列为已采纳，否则用例以可读的信息失败；把检查改回只看键是否存在后，一条「系统应答里参数未采纳」的夹具能让用例变红；同一文件里其它用到这个断言的查询一并修改。
+- 依据：`sharednew/src/androidDeviceTest/kotlin/com/sasch/cameragps/sharednew/remote/wifi/AndroidCameraImageStoreDeviceTest.kt` 第 215–218 行；#96 第 2 轮开发任务的范围外发现（2026-12-08）。
+
 ### 97. 为 HEIF 方向用例准备四角可辨的样本
 - 做什么：`generateHeifTestFixtures` 生成的样本是纯红图，旋转样本只能证明「转正了」，分不清两个相反的 90° 转向；方向断言已改为核对 EXIF 方向为「正常」，但还需要一张四角颜色互不相同的样本来核对转正后的像素位置，并覆盖 90 / 180 / 270 三种方向。
 - 验收：设备测试对三种方向各核对两个角的像素颜色；把样本的方向标记改错时用例变红。
