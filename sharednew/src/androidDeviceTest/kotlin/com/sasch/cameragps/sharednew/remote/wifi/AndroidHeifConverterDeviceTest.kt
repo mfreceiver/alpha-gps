@@ -34,46 +34,45 @@ class AndroidHeifConverterDeviceTest {
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
     private val gallery = context.contentResolver
 
-    /** A token of this test in the names of its photos, so that the gallery is only asked about them. */
-    private val token = UUID.randomUUID().toString().substring(0, 8)
+    /**
+     * The token of this run in the names of its photos. It is whole and unique, so that the name of a photo of this
+     * run is this run's alone and no other name in the gallery is.
+     */
+    private val token = UUID.randomUUID().toString()
+
+    /**
+     * The names under which this run may have left photos in the gallery. A run that adds one lets photos be
+     * registered there, and its end asks the gallery about them; a run that decodes into a folder of its own
+     * has nothing to ask for.
+     */
+    private val names = mutableSetOf<String>()
 
     /** The folders this test filled; each one is removed when the test ends. */
     private val folders = mutableListOf<File>()
 
-    /** The rows this test made in the gallery itself and holds the address of. */
-    private val held = mutableListOf<Uri>()
+    /** The rows this run made in the gallery itself and holds the address of. */
+    private val held = mutableListOf<HeldGalleryRow>()
 
-    /**
-     * Whether this test lets photos be registered in the gallery. Only then does its end ask the gallery for
-     * what may have been left there; a test that decodes into a folder of its own has nothing to ask for.
-     */
-    private var registersPhotosInTheGallery = false
+    private val galleryOfThisTest = object : GalleryOfThisTest {
+        override fun remove(uri: Uri, name: String): Int =
+            gallery.delete(uri, "${MediaStore.MediaColumns.DISPLAY_NAME} = ?", arrayOf(name))
+
+        override fun list(): List<GalleryRow> = galleryRows()
+    }
 
     @After
     fun removeTheFoldersThisTestFilled() = folders.forEach { it.deleteRecursively() }
 
     /**
-     * Removes what this test left in the gallery, if it lets photos be registered there at all. The rows it
-     * holds go by their address. A row that a conversion registered without anybody seeing it is asked for
-     * by name: only an answer whose names carry this run's token counts as this test's, and the gallery is
-     * handed the name again when such a row is removed.
+     * Removes what this run left in the gallery. The gallery's own answer decides whether that is so: a run
+     * whose rows the gallery still lists, or will not tell about, fails here even when its assertions held.
      */
     @After
-    fun removeWhatThisTestLeftInTheGallery() {
-        if (!registersPhotosInTheGallery) return
-        held.forEach { if (galleryHas(it)) gallery.delete(it, null, null) }
-        galleryRowsOfThisTest(token, galleryRows()).forEach {
-            gallery.delete(it, "${MediaStore.MediaColumns.DISPLAY_NAME} LIKE ?", arrayOf("%$token%"))
-        }
+    fun cleanUpTheGallery() {
+        if (names.isEmpty()) return
+        val cleanup = removeWhatTheTestLeftInTheGallery(galleryOfThisTest, held, names)
+        assertTrue(cleanup.clean, cleanup.describe())
     }
-
-    /** Whether the gallery still has a row at [uri]; an address that is gone, or not this test's, is left alone. */
-    private fun galleryHas(uri: Uri): Boolean =
-        try {
-            gallery.query(uri, arrayOf(MediaStore.MediaColumns._ID), null, null, null)?.use { it.moveToFirst() } == true
-        } catch (refused: SecurityException) {
-            false
-        }
 
     @Test
     fun conversionYieldsAJpegTheCameraNameIsKeptInAndThatNeedsNoRotation() = runTest {
@@ -161,7 +160,8 @@ class AndroidHeifConverterDeviceTest {
      */
     @Test
     fun aTransferCancelledWhileTheDecoderIsHalfWayEndsAsCancelledAndRegistersNothing() = runTest {
-        registersPhotosInTheGallery = true
+        // The conversion would register its copy under the name of the photo with the ending of a JPEG.
+        names += "${photoNameOfThisTest()}.jpg"
         val folder = newFolder()
         val heif = HeifTestFixtures.grid
         // The numbers of the questions the decoder asked so far, in order; they come from the decoding thread.
@@ -170,7 +170,7 @@ class AndroidHeifConverterDeviceTest {
         lateinit var transfer: Deferred<Unit>
         val destination = AndroidCameraJpegDestination.create(
             folder,
-            SonyImageInfo(heif.size.toLong(), "DSC04123.MIDWAY$token.HIF", "image/heif", "20260924T100000"),
+            SonyImageInfo(heif.size.toLong(), "${photoNameOfThisTest()}.HIF", "image/heif", "20260924T100000"),
             AndroidCameraImageStore(context),
         ) { source, target ->
             convertAndroidHeifToJpeg(source, target) { question ->
@@ -243,10 +243,10 @@ class AndroidHeifConverterDeviceTest {
      */
     @Test
     fun aPendingPhotoOfThisTestIsListedByTheGalleryQuestion() {
-        registersPhotosInTheGallery = true
-        val name = "DSC04123.MIDWAY$token-probe.jpg"
+        val name = probeNameOfThisTest()
+        names += name
         val probe = insertPendingPhoto(name)
-        held += probe
+        held += HeldGalleryRow(probe, name)
 
         val listed = galleryRows()
         val row = listed.singleOrNull { it.name == name }
@@ -255,7 +255,7 @@ class AndroidHeifConverterDeviceTest {
             "The gallery question must list the pending photo of this test; it listed ${listed.map { it.name }}",
         )
         assertEquals(probe, row.uri, "The listed photo is the one this test made")
-        // Looked at by its address, as a held row is: still pending, and under a name of this run.
+        // Looked at by its address, as a held row is: still pending, and under the name it was given.
         val lookedAt = gallery.query(
             probe,
             arrayOf(MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.IS_PENDING),
@@ -263,10 +263,80 @@ class AndroidHeifConverterDeviceTest {
         ) ?: error("The gallery did not answer the query by address")
         lookedAt.use { cursor ->
             assertTrue(cursor.moveToFirst(), "The gallery still has the photo under the address it was given")
-            assertTrue(cursor.getString(0)!!.contains(token), "The photo is under a name of this run: ${cursor.getString(0)}")
+            assertEquals(name, cursor.getString(0), "The photo is under the name this test gave it")
             assertEquals(1, cursor.getInt(1), "The photo is still pending, so only a question that includes pending rows lists it")
         }
     }
+
+    /**
+     * The cleaning up at the end of a test removes a pending photo the test made, and the gallery itself says so
+     * afterwards. The same rows are then handed to it a second time, as happens when a test cleaned up itself:
+     * a row that is gone is not asked for again, and that is no failure.
+     */
+    @Test
+    fun theCleaningUpRemovesAPendingPhotoOfThisTestAndTheGalleryNoLongerListsIt() {
+        val name = probeNameOfThisTest()
+        names += name
+        val probe = insertPendingPhoto(name)
+        val heldRow = HeldGalleryRow(probe, name)
+        held += heldRow
+
+        val cleanup = removeWhatTheTestLeftInTheGallery(galleryOfThisTest, listOf(heldRow), names)
+
+        assertTrue(cleanup.clean, cleanup.describe())
+        assertEquals(listOf<GalleryRow>(), galleryRows(), "The gallery must no longer list the photo of this test")
+
+        val again = removeWhatTheTestLeftInTheGallery(galleryOfThisTest, listOf(heldRow), names)
+
+        assertTrue(again.clean, again.describe())
+    }
+
+    /**
+     * The gallery is asked only about the names of this test, and a row is removed by its address only under the
+     * name it has: a pending photo of the same run under another name is neither listed, nor removed under a name
+     * that is not its own (the gallery refuses that), until it is removed as the row it is.
+     */
+    @Test
+    fun aPendingPhotoUnderAnotherNameIsNeitherListedNorRemovedByThisTest() {
+        names += probeNameOfThisTest()
+        val other = "${photoNameOfThisTest()}-of-another-test.jpg"
+        val control = insertPendingPhoto(other)
+        try {
+            val listed = galleryRows()
+            assertTrue(
+                listed.none { it.uri == control },
+                "The gallery question must not list the photo under another name; it listed ${listed.map { it.name }}",
+            )
+
+            // Refused, or asked and removing nothing: either way the name given is what decides, not the address.
+            val removal = try {
+                "removed ${galleryOfThisTest.remove(control, "another-name.jpg")}"
+            } catch (refused: SecurityException) {
+                "refused"
+            }
+
+            assertTrue(
+                removal == "removed 0" || removal == "refused",
+                "A removal by address under a name that is not the row's must remove nothing; it $removal",
+            )
+            assertTrue(galleryStillHas(control), "The gallery must still have the photo that was not removed")
+        } finally {
+            // The row is this test's by its address, so it is removed by that, as a held row would be. One that the
+            // removal under another name did remove is gone already, and the gallery refuses to look for what is
+            // gone; the assertion above says what happened, and it must not be hidden by that.
+            try {
+                gallery.delete(control, null, null)
+            } catch (gone: SecurityException) {
+                // Nothing is left to remove.
+            }
+        }
+        assertTrue(!galleryStillHas(control), "The photo of this test must be gone when the test ends")
+    }
+
+    /** The stem of the names of this run: the photo a conversion would register has it, and so has the probe. */
+    private fun photoNameOfThisTest() = "DSC04123.MIDWAY$token"
+
+    private fun probeNameOfThisTest() = "${photoNameOfThisTest()}-probe.jpg"
 
     /** Registers a photo in the gallery the way a transfer does before its first byte is written. */
     private fun insertPendingPhoto(name: String): Uri = checkNotNull(gallery.insert(
@@ -280,13 +350,18 @@ class AndroidHeifConverterDeviceTest {
     ))
 
     /**
-     * The rows the gallery holds for this test, pending ones included. What the answer is worth is shown by
-     * [aPendingPhotoOfThisTestIsListedByTheGalleryQuestion].
+     * The rows the gallery lists under the names of this test, pending ones included; a row under another name is
+     * not among them. What the answer is worth is shown by [aPendingPhotoOfThisTestIsListedByTheGalleryQuestion]
+     * and by [aPendingPhotoUnderAnotherNameIsNeitherListedNorRemovedByThisTest].
      */
     private fun galleryRows(): List<GalleryRow> {
+        check(names.isNotEmpty()) { "This test has no names of its own to ask the gallery about" }
         val query = Bundle().apply {
-            putString(ContentResolver.QUERY_ARG_SQL_SELECTION, "${MediaStore.MediaColumns.DISPLAY_NAME} LIKE ?")
-            putStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS, arrayOf("%$token%"))
+            putString(
+                ContentResolver.QUERY_ARG_SQL_SELECTION,
+                "${MediaStore.MediaColumns.DISPLAY_NAME} IN (${names.joinToString { "?" }})",
+            )
+            putStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS, names.toTypedArray())
             putInt(MediaStore.QUERY_ARG_MATCH_PENDING, MediaStore.MATCH_INCLUDE)
         }
         val cursor = gallery.query(
@@ -294,10 +369,7 @@ class AndroidHeifConverterDeviceTest {
             arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME),
             query, null,
         ) ?: error("The gallery did not answer the query")
-        return cursor.use {
-            check(it.extras.containsKey(ContentResolver.EXTRA_HONORED_ARGS)) {
-                "The gallery did not apply the conditions of the query, so its answer cannot be trusted"
-            }
+        val rows = cursor.use {
             generateSequence {
                 if (it.moveToNext()) {
                     GalleryRow(
@@ -309,7 +381,19 @@ class AndroidHeifConverterDeviceTest {
                 }
             }.toList()
         }
+        // The gallery does not say which arguments of a question it applied (it honored none in the extras on
+        // API 35), so that is read off its answer instead: a row under another name means the names were not
+        // applied, and then the answer says nothing about this test.
+        check(rows.all { it.name in names }) {
+            "The gallery listed a row under another name although it was asked only about the names of this test, " +
+                "so its answer cannot be trusted; it listed $rows"
+        }
+        return rows
     }
+
+    /** Whether the gallery still has a row under the address it gave; a question it does not answer is `false`. */
+    private fun galleryStillHas(uri: Uri): Boolean =
+        gallery.query(uri, arrayOf(MediaStore.MediaColumns._ID), null, null, null)?.use { it.moveToFirst() } == true
 
     private fun newFolder(): File =
         File(context.cacheDir, "heif-converter-${System.nanoTime()}").apply {
