@@ -53,6 +53,9 @@ class AndroidHeifConverterDeviceTest {
     /** The rows this run made in the gallery itself and holds the address of. */
     private val held = mutableListOf<HeldGalleryRow>()
 
+    /** How the body of the current test ended when it did not hold; see [theBodyOfTheTest]. */
+    private var endingOfTheBody: Throwable? = null
+
     private val galleryOfThisTest = object : GalleryOfThisTest {
         override fun remove(uri: Uri, name: String): Int =
             gallery.delete(uri, "${MediaStore.MediaColumns.DISPLAY_NAME} = ?", arrayOf(name))
@@ -66,12 +69,22 @@ class AndroidHeifConverterDeviceTest {
     /**
      * Removes what this run left in the gallery. The gallery's own answer decides whether that is so: a run
      * whose rows the gallery still lists, or will not tell about, fails here even when its assertions held.
+     *
+     * The report of a run keeps only the last failure of a test, and this cleaning up is the last thing a test
+     * does. When the body of the test failed as well, both reasons are given here, so that neither is lost.
      */
     @After
     fun cleanUpTheGallery() {
         if (names.isEmpty()) return
-        val cleanup = removeWhatTheTestLeftInTheGallery(galleryOfThisTest, held, names)
-        assertTrue(cleanup.clean, cleanup.describe())
+        val cleaningUp = runCatching { removeWhatTheTestLeftInTheGallery(galleryOfThisTest, held, names) }
+        val ofTheCleaningUp = cleaningUp.exceptionOrNull()
+            ?: cleaningUp.getOrNull()?.takeIf { !it.clean }?.let { AssertionError(it.describe()) }
+        if (ofTheCleaningUp == null) return
+        throw AssertionError(
+            (ofTheCleaningUp.message ?: ofTheCleaningUp.toString()) +
+                (endingOfTheBody?.let { "; before that, the body of the test ended with: $it" } ?: ""),
+            ofTheCleaningUp,
+        )
     }
 
     @Test
@@ -248,23 +261,25 @@ class AndroidHeifConverterDeviceTest {
         val probe = insertPendingPhoto(name)
         held += HeldGalleryRow(probe, name)
 
-        val listed = galleryRows()
-        val row = listed.singleOrNull { it.name == name }
-        assertNotNull(
-            row,
-            "The gallery question must list the pending photo of this test; it listed ${listed.map { it.name }}",
-        )
-        assertEquals(probe, row.uri, "The listed photo is the one this test made")
-        // Looked at by its address, as a held row is: still pending, and under the name it was given.
-        val lookedAt = gallery.query(
-            probe,
-            arrayOf(MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.IS_PENDING),
-            null, null, null,
-        ) ?: error("The gallery did not answer the query by address")
-        lookedAt.use { cursor ->
-            assertTrue(cursor.moveToFirst(), "The gallery still has the photo under the address it was given")
-            assertEquals(name, cursor.getString(0), "The photo is under the name this test gave it")
-            assertEquals(1, cursor.getInt(1), "The photo is still pending, so only a question that includes pending rows lists it")
+        theBodyOfTheTest {
+            val listed = galleryRows()
+            val row = listed.singleOrNull { it.name == name }
+            assertNotNull(
+                row,
+                "The gallery question must list the pending photo of this test; it listed ${listed.map { it.name }}",
+            )
+            assertEquals(probe, row.uri, "The listed photo is the one this test made")
+            // Looked at by its address, as a held row is: still pending, and under the name it was given.
+            val lookedAt = gallery.query(
+                probe,
+                arrayOf(MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.IS_PENDING),
+                null, null, null,
+            ) ?: error("The gallery did not answer the query by address")
+            lookedAt.use { cursor ->
+                assertTrue(cursor.moveToFirst(), "The gallery still has the photo under the address it was given")
+                assertEquals(name, cursor.getString(0), "The photo is under the name this test gave it")
+                assertEquals(1, cursor.getInt(1), "The photo is still pending, so only a question that includes pending rows lists it")
+            }
         }
     }
 
@@ -281,14 +296,27 @@ class AndroidHeifConverterDeviceTest {
         val heldRow = HeldGalleryRow(probe, name)
         held += heldRow
 
-        val cleanup = removeWhatTheTestLeftInTheGallery(galleryOfThisTest, listOf(heldRow), names)
+        theBodyOfTheTest {
+            val cleanup = removeWhatTheTestLeftInTheGallery(galleryOfThisTest, listOf(heldRow), names)
 
-        assertTrue(cleanup.clean, cleanup.describe())
-        assertEquals(listOf<GalleryRow>(), galleryRows(), "The gallery must no longer list the photo of this test")
+            assertTrue(cleanup.clean, cleanup.describe())
+            assertEquals(listOf<GalleryRow>(), galleryRows(), "The gallery must no longer list the photo of this test")
 
-        val again = removeWhatTheTestLeftInTheGallery(galleryOfThisTest, listOf(heldRow), names)
+            val again = removeWhatTheTestLeftInTheGallery(galleryOfThisTest, listOf(heldRow), names)
 
-        assertTrue(again.clean, again.describe())
+            assertTrue(again.clean, again.describe())
+        }
+    }
+
+    /**
+     * Runs the body of a test and keeps how it ended, then does what is to be done either way: the cleaning up
+     * at the end of the test names the ending of the body next to its own reason when it fails as well.
+     */
+    private inline fun theBodyOfTheTest(afterwards: () -> Unit = {}, body: () -> Unit) {
+        val ending = runCatching(body)
+        afterwards()
+        endingOfTheBody = ending.exceptionOrNull()
+        ending.getOrThrow()
     }
 
     /**
@@ -301,7 +329,14 @@ class AndroidHeifConverterDeviceTest {
         names += probeNameOfThisTest()
         val other = "${photoNameOfThisTest()}-of-another-test.jpg"
         val control = insertPendingPhoto(other)
-        try {
+        // While the body runs, the photo is not a row of this test as far as the gallery is asked; only its
+        // address is held. From the end of the body on, whether it held or failed, it is a row of this test
+        // under its own name: the cleaning up at the end of the test removes it by that and has the gallery
+        // confirm that it is gone.
+        theBodyOfTheTest(afterwards = {
+            names += other
+            held += HeldGalleryRow(control, other)
+        }) {
             val listed = galleryRows()
             assertTrue(
                 listed.none { it.uri == control },
@@ -320,17 +355,36 @@ class AndroidHeifConverterDeviceTest {
                 "A removal by address under a name that is not the row's must remove nothing; it $removal",
             )
             assertTrue(galleryStillHas(control), "The gallery must still have the photo that was not removed")
-        } finally {
-            // The row is this test's by its address, so it is removed by that, as a held row would be. One that the
-            // removal under another name did remove is gone already, and the gallery refuses to look for what is
-            // gone; the assertion above says what happened, and it must not be hidden by that.
-            try {
-                gallery.delete(control, null, null)
-            } catch (gone: SecurityException) {
-                // Nothing is left to remove.
-            }
         }
-        assertTrue(!galleryStillHas(control), "The photo of this test must be gone when the test ends")
+    }
+
+    /**
+     * The cleaning up reports a row the gallery refused to remove as left behind, with the gallery's own reason.
+     * The gallery refuses a removal by address under a name that is not the row's. The name asked with is one of
+     * this run, so that nobody's row can be listed under it and removed by mistake.
+     */
+    @Test
+    fun aRowTheGalleryRefusesToRemoveIsReportedAsLeftBehindWithTheReason() {
+        val name = probeNameOfThisTest()
+        val probe = insertPendingPhoto(name)
+        held += HeldGalleryRow(probe, name)
+        val notItsName = "${photoNameOfThisTest()}-not-its-name.jpg"
+        names += setOf(name, notItsName)
+
+        theBodyOfTheTest {
+            val ofTheGallery = removeWhatTheTestLeftInTheGallery(
+                galleryOfThisTest,
+                listOf(HeldGalleryRow(probe, notItsName)),
+                names,
+            )
+
+            assertFalse(ofTheGallery.clean)
+            assertEquals(listOf(GalleryRow(probe, name)), ofTheGallery.leftBehind, ofTheGallery.describe())
+            assertTrue(
+                ofTheGallery.reasons.singleOrNull()?.startsWith("removing $probe, listed as $notItsName, was refused: ") == true,
+                "The refusal of the gallery is kept as the reason; the cleaning up said: ${ofTheGallery.describe()}",
+            )
+        }
     }
 
     /** The stem of the names of this run: the photo a conversion would register has it, and so has the probe. */
@@ -381,9 +435,9 @@ class AndroidHeifConverterDeviceTest {
                 }
             }.toList()
         }
-        // The gallery does not say which arguments of a question it applied (it honored none in the extras on
-        // API 35), so that is read off its answer instead: a row under another name means the names were not
-        // applied, and then the answer says nothing about this test.
+        // The gallery reports none of the arguments of a question as applied in its extras on API 35, so that
+        // is read off its answer instead: a row under another name means the names were not applied, and then
+        // the answer says nothing about this test.
         check(rows.all { it.name in names }) {
             "The gallery listed a row under another name although it was asked only about the names of this test, " +
                 "so its answer cannot be trusted; it listed $rows"
@@ -391,7 +445,11 @@ class AndroidHeifConverterDeviceTest {
         return rows
     }
 
-    /** Whether the gallery still has a row under the address it gave; a question it does not answer is `false`. */
+    /**
+     * Whether the gallery still has a row under the address it gave. A question it does not answer is `false`,
+     * which fails the assertion that asked for the row to still be there; the cleaning up at the end of a test
+     * does not decide anything by this.
+     */
     private fun galleryStillHas(uri: Uri): Boolean =
         gallery.query(uri, arrayOf(MediaStore.MediaColumns._ID), null, null, null)?.use { it.moveToFirst() } == true
 

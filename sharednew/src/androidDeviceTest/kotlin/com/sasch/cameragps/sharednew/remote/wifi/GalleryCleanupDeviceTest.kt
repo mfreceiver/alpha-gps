@@ -5,6 +5,7 @@ import org.junit.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -85,6 +86,80 @@ class GalleryCleanupDeviceTest {
         assertEquals(emptyList(), gallery.removals, "Nothing is removed that the gallery did not say is this test's")
     }
 
+    /**
+     * A row was made and its address is held: the removal of it was asked for, and only the gallery's last
+     * answer can say that it is gone. A gallery that refuses that answer leaves the matter open, which is a
+     * failure with the refusal as the reason, also when nothing was removed on the way.
+     */
+    @Test
+    fun aRefusalToConfirmThatAHeldRowIsGoneIsAFailureThatKeepsTheReason() {
+        val ownProbe = row(12, probe)
+        val gallery = FakeGallery(listOf(ownProbe)).apply {
+            failureOfTheLastListings = SecurityException("no access to content://media/external/images/media")
+        }
+
+        val cleanup = removeWhatTheTestLeftInTheGallery(gallery, listOf(HeldGalleryRow(ownProbe.uri, probe)), names)
+
+        assertFalse(cleanup.clean)
+        assertTrue(cleanup.leftBehind.isEmpty(), "Nothing was seen to be left behind; what is missing is the answer")
+        assertContains(
+            cleanup.describe(),
+            "asking whether the gallery still lists rows of this test was refused: " +
+                "no access to content://media/external/images/media",
+        )
+        assertEquals(listOf(ownProbe.uri to probe), gallery.removals, "The held row is removed once, under its own name")
+    }
+
+    @Test
+    fun aHeldRowWhoseRemovalRemovedNothingAndIsNotConfirmedKeepsBothReasons() {
+        val ownProbe = row(12, probe)
+        val gallery = FakeGallery(listOf(ownProbe)).apply {
+            ineffective += ownProbe.uri
+            failureOfTheLastListings = SecurityException("no access to content://media/external/images/media")
+        }
+
+        val cleanup = removeWhatTheTestLeftInTheGallery(gallery, listOf(HeldGalleryRow(ownProbe.uri, probe)), names)
+
+        assertFalse(cleanup.clean)
+        assertContains(cleanup.describe(), "removing ${ownProbe.uri}, listed as $probe, removed nothing")
+        assertContains(cleanup.describe(), "was refused: no access to content://media/external/images/media")
+        assertEquals(listOf(ownProbe.uri to probe), gallery.removals)
+    }
+
+    @Test
+    fun aHeldRowWhoseRemovalWasRefusedAndIsNotConfirmedKeepsBothReasons() {
+        val ownProbe = row(12, probe)
+        val gallery = FakeGallery(listOf(ownProbe)).apply {
+            refused += ownProbe.uri
+            failureOfTheLastListings = SecurityException("no access to content://media/external/images/media")
+        }
+
+        val cleanup = removeWhatTheTestLeftInTheGallery(gallery, listOf(HeldGalleryRow(ownProbe.uri, probe)), names)
+
+        assertFalse(cleanup.clean)
+        assertContains(cleanup.describe(), "removing ${ownProbe.uri}, listed as $probe, was refused: no access to ${ownProbe.uri}")
+        assertContains(cleanup.describe(), "asking whether the gallery still lists rows of this test was refused")
+        assertEquals(listOf(ownProbe.uri to probe), gallery.removals)
+    }
+
+    /**
+     * The real gallery says by failing that it did not answer a question at all. That ends the cleaning up with
+     * the reason, in place of a verdict; nothing is claimed to be gone.
+     */
+    @Test
+    fun aQuestionTheGalleryDoesNotAnswerEndsTheCleaningUpWithThatReason() {
+        val ownProbe = row(12, probe)
+        val gallery = FakeGallery(emptyList()).apply {
+            failureOfTheLastListings = IllegalStateException("The gallery did not answer the query")
+        }
+
+        val ending = assertFailsWith<IllegalStateException> {
+            removeWhatTheTestLeftInTheGallery(gallery, listOf(HeldGalleryRow(ownProbe.uri, probe)), names)
+        }
+
+        assertEquals("The gallery did not answer the query", ending.message)
+    }
+
     @Test
     fun aHeldRowThatIsAlreadyGoneIsNotAskedForAgain() {
         val gone = row(12, probe)
@@ -134,6 +209,9 @@ class GalleryCleanupDeviceTest {
         /** What the gallery says when it refuses to tell which rows it lists. */
         var refusalOfListing: SecurityException? = null
 
+        /** What the gallery says, or how it fails, when asked which rows it lists after the first question. */
+        var failureOfTheLastListings: RuntimeException? = null
+
         /** The rows whose removal the gallery refuses. */
         val refused = mutableSetOf<Uri>()
 
@@ -154,6 +232,7 @@ class GalleryCleanupDeviceTest {
         override fun list(): List<GalleryRow> {
             refusalOfListing?.let { throw it }
             answers++
+            if (answers >= 2) failureOfTheLastListings?.let { throw it }
             return if (answers == 1) rows.toList() else rows + appearingLater
         }
     }

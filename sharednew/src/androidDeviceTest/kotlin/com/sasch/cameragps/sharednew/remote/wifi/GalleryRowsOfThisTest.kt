@@ -18,7 +18,8 @@ internal interface GalleryOfThisTest {
 
     /**
      * The rows the gallery lists under the names of the test, pending ones included. The gallery says so with
-     * [SecurityException] when it refuses.
+     * [SecurityException] when it refuses; a gallery that does not answer at all makes the cleaning up fail with
+     * that reason.
      */
     fun list(): List<GalleryRow>
 }
@@ -44,11 +45,13 @@ internal class GalleryCleanup(val leftBehind: List<GalleryRow>, val reasons: Lis
 /**
  * Removes what a test left in the gallery.
  *
- * A row whose address the test holds is removed once, under the name it was given. What the gallery then lists
- * under the names of the test is removed the same way, and only that: a row under another name is somebody
- * else's, also when that name has a name of the test in it. Then the gallery is asked again, and its answer
- * settles the matter. A row it still lists was left behind, whatever removed nothing or was refused on the way
- * being kept as the reason. A row it no longer lists was removed, or was already gone, and is not asked for again.
+ * A row whose address the test holds is removed once in this call, under the name it was given. What the gallery
+ * then lists under the names of the test is removed the same way, and only that: a row under another name is
+ * somebody else's, also when that name has a name of the test in it. Then the gallery is asked again, and its
+ * answer settles the matter. A row it still lists was left behind, whatever removed nothing or was refused on
+ * the way being kept as the reason. A row it no longer lists was removed, or was already gone, and is not asked
+ * for again in this call. When the gallery will not answer that last question, nothing is claimed to be gone:
+ * the refusal is kept as the reason.
  */
 internal fun removeWhatTheTestLeftInTheGallery(
     gallery: GalleryOfThisTest,
