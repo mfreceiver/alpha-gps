@@ -64,6 +64,8 @@ internal class Connection : WifiRemoteConnection {
     val downloadedHandles = mutableListOf<Long>()
     val downloadedFormats = mutableListOf<WifiPhotoDownloadFormat>()
     var failBrowserExit = false
+    /** Held open by a test that wants the browser's exit (the bounded cleanup step) to never answer. */
+    var browserExitGate: CompletableDeferred<Unit>? = null
     val downloadResult = CompletableDeferred<WifiImageTransferState>()
     var downloadResults: Channel<WifiImageTransferState>? = null
     var afterDownload: (() -> Unit)? = null
@@ -131,6 +133,7 @@ internal class Connection : WifiRemoteConnection {
         if (!browsing) return
         check(!failBrowserExit)
         cleanup += "browse-close"
+        browserExitGate?.await()
         browsing = false
     }
     val cleanup = mutableListOf<String>()
