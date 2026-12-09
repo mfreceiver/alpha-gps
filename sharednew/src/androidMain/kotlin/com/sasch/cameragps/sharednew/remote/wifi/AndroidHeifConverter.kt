@@ -27,16 +27,11 @@ internal suspend fun convertAndroidHeifToJpeg(source: File, target: File, onCanc
         var stage = "decoding HEIF"
         try {
             val job = currentCoroutineContext()[Job]
-            val bitmap = if (onCancelCheck == null) {
-                HeifDecoder.decodeFile(source.absolutePath, heifDecodeMemoryBudget()) {
-                    job?.isActive == false
-                }
-            } else {
-                var questions = 0
-                HeifDecoder.decodeFile(source.absolutePath, heifDecodeMemoryBudget()) {
-                    onCancelCheck(++questions)
-                    job?.isActive == false
-                }
+            var questions = 0
+            // Every decode, counted or not, is asked the same thing: whether the coroutine was cancelled.
+            val bitmap = HeifDecoder.decodeFile(source.absolutePath, heifDecodeMemoryBudget()) {
+                if (onCancelCheck != null) onCancelCheck(++questions)
+                job?.isActive == false
             }
 
             try {
@@ -50,15 +45,15 @@ internal suspend fun convertAndroidHeifToJpeg(source: File, target: File, onCanc
                 bitmap.recycle()
             }
         } catch (cancelled: CancellationException) {
-        throw cancelled
-    } catch (failure: Exception) {
-        // A decode the cancellation predicate stopped is reported as a decoding error; the caller asked for it.
-        currentCoroutineContext().ensureActive()
-        logging("CameraHeif").w(failure) { "JPEG conversion failed while $stage" }
-        throw failure
-    } catch (failure: OutOfMemoryError) {
-        throw IOException("Insufficient memory for HEIF conversion", failure)
-    }
+            throw cancelled
+        } catch (failure: Exception) {
+            // A decode the cancellation predicate stopped is reported as a decoding error; the caller asked for it.
+            currentCoroutineContext().ensureActive()
+            logging("CameraHeif").w(failure) { "JPEG conversion failed while $stage" }
+            throw failure
+        } catch (failure: OutOfMemoryError) {
+            throw IOException("Insufficient memory for HEIF conversion", failure)
+        }
 }
 
 private fun copyPhotoExif(source: File, target: File, width: Int, height: Int) {
