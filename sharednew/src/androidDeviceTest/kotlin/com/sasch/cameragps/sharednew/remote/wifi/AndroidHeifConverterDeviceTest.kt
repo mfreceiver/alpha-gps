@@ -5,6 +5,7 @@ import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.net.Uri
 import android.provider.MediaStore
+import android.system.Os
 import android.util.Log
 import androidx.exifinterface.media.ExifInterface
 import androidx.test.platform.app.InstrumentationRegistry
@@ -14,13 +15,16 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Rule
 import org.junit.Test
 import java.io.File
 import java.io.IOException
+import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.fail
@@ -249,6 +253,106 @@ class AndroidHeifConverterDeviceTest {
     }
 
     /**
+     * Nobody counts the questions here: the conversion goes through its default entry, without the hook, so
+     * whether the decoder is asked cannot be read off anything. What can be read is the time. The transfer is
+     * cancelled while the decoder is at work, by a watcher thread that polls what the kernel lists as open in
+     * this process and cancels as soon as it sees that the decoder has the photo open. A decoder that is asked
+     * stops at its next question, and the conversion is over within the rounds left after that question; one
+     * that is not asked, because nobody counts, decodes the whole photo first and lets the conversion report
+     * the cancellation afterwards. Both end as cancelled and leave nothing behind, and only the time tells them
+     * apart: a conversion of this photo is a short start, then five rounds of a tile each, and the copy is
+     * written only once all of them are decoded. Of the questions into the decode the fourth comes a third of
+     * the way in and the last at about three fifths, so a cancellation that came within the first quarter of a
+     * conversion is answered at the fourth question at the latest, well before half of one; one that ran to the
+     * end needs three quarters of the whole conversion after that.
+     *
+     * The watcher polls, so it may be late as well: a cancellation that came after the first quarter of the
+     * conversion, or that the conversion never saw because it came once the decoder had been asked for the last
+     * time, tells nothing and is not judged. The attempt is made [ATTEMPTS] times and at least one of them has
+     * to be judged. An attempt whose cancellation the conversion saw is held to its ending, its folder and the
+     * answer of the gallery every time.
+     */
+    @Test
+    fun unobservedDecodePollReadsTheCancelledJob() = runTest {
+        // The conversion would register its copy under the name of the photo with the ending of a JPEG.
+        galleryRows.reserve("${photoNameOfThisTest()}.jpg")
+        val heif = HeifTestFixtures.grid
+        // What a conversion of this photo takes when nobody cancels it, here and now. The shortest of them is
+        // the least that one which ran to the end needs.
+        val whole = List(WHOLE_CONVERSIONS) { wholeConversion(heif) }
+        val shortestWhole = whole.min()
+        Log.i(TAG, "a conversion nobody cancels took, in ms: ${whole.joinToString { millis(it) }}")
+        Log.i(TAG, "the number of questions cannot be observed here: the conversion is given no hook")
+
+        val attempts = mutableListOf<String>()
+        var judged = 0
+        val firstQuarter = shortestWhole / 4
+        repeat(ATTEMPTS) {
+            val one = cancelledAsSoonAsTheDecoderOpensThePhoto(heif)
+            val call = one.call
+            val cancelAt = one.cancelledAt
+            val cameToItsEnd = call?.ending?.isSuccess == true
+            // A conversion function that came to its end was not stopped by a question. That is its fault when
+            // the cancellation came early, and the assertions below say so. When it came late, the decoder had
+            // been asked for the last time already, and nothing is told about whether it is asked at all.
+            if (call == null || cancelAt == null || (cameToItsEnd && cancelAt - call.beganAt > firstQuarter)) {
+                attempts += "attempt ${it + 1}: " + (when {
+                    call == null -> "the destination did not get as far as the conversion function"
+                    cancelAt == null -> "the watcher never saw the decoder open the photo"
+                    else -> "the transfer was cancelled ${millis(cancelAt - call.beganAt)} after the conversion began, " +
+                        "which was too late for the decoder"
+                }) + "; the conversion function ended as ${call?.ending?.exceptionOrNull()} and the destination as " +
+                    one.endingOfTheDestination
+                assertTrue(cameToItsEnd, "A conversion function that was not stopped must come to its end; ${attempts.last()}")
+                val cleaningUp = galleryRows.cleanUp()
+                assertTrue(
+                    cleaningUp.clean,
+                    "The copy a conversion made must be out of the gallery before the next attempt; ${cleaningUp.describe()}",
+                )
+                return@repeat
+            }
+            // The transfer was cancelled and the conversion was stopped by a question after that.
+            val cameAfter = cancelAt - call.beganAt
+            val endedAfter = call.overAt - cancelAt
+            val ending = call.ending.exceptionOrNull()
+            attempts += "attempt ${it + 1}: the transfer was cancelled ${millis(cameAfter)} after the conversion began, " +
+                "and the conversion ended ${millis(endedAfter)} after that; the conversion function ended as $ending and " +
+                "the destination as ${one.endingOfTheDestination}"
+            assertTrue(ending is CancellationException, "The conversion function itself must end as cancelled; ${attempts.last()}")
+            assertTrue(
+                one.endingOfTheDestination is CancellationException,
+                "The destination's prepare() must end as cancelled; ${attempts.last()}",
+            )
+            assertEquals(
+                emptyList<File>(),
+                one.folder.listFiles()?.toList(),
+                "No conversion file may be left behind; ${attempts.last()}; the folder holds ${one.folder.listFiles()?.map { it.name }}",
+            )
+            assertEquals(
+                emptyList<GalleryRow>(),
+                galleryRows.question(),
+                "A conversion cancelled while the decoder was at work must not be registered; ${attempts.last()}",
+            )
+            if (cameAfter <= firstQuarter) {
+                judged++
+                assertTrue(
+                    endedAfter < shortestWhole / 2,
+                    "The decoder must stop at its next question: the transfer was cancelled within the first quarter " +
+                        "of the conversion, and the conversion ended ${millis(endedAfter)} after that, where a whole " +
+                        "conversion takes ${millis(shortestWhole)} at the least; $attempts",
+                )
+            }
+        }
+        Log.i(TAG, "$judged of the attempts are judged; the attempts came to: $attempts")
+
+        assertTrue(
+            judged > 0,
+            "In none of the $ATTEMPTS attempts was the transfer cancelled within the first quarter of the " +
+                "conversion, so it is not told whether the decoder is asked when nobody counts; $attempts",
+        )
+    }
+
+    /**
      * A photo of this test that is still pending is in the answer of the gallery to the question of this test.
      * Only so does an empty answer to the same question mean that nothing was left behind, and not that pending
      * rows are hidden.
@@ -408,9 +512,98 @@ class AndroidHeifConverterDeviceTest {
 
     private fun probeNameOfThisTest() = "${photoNameOfThisTest()}-probe.jpg"
 
+    /**
+     * Converts the photo to the end through the default entry of the conversion, in a folder of its own, and
+     * tells how long that took in nanoseconds. Nothing is registered in the gallery.
+     */
+    private suspend fun wholeConversion(heif: ByteArray): Long {
+        val folder = newFolder()
+        val source = heif.writeTo(File(folder, "whole.HIF"))
+        val target = File(folder, "whole.jpg")
+
+        val beganAt = System.nanoTime()
+        convertAndroidHeifToJpeg(source, target)
+        val overAt = System.nanoTime()
+
+        check(target.length() > 0) { "The conversion made no copy" }
+        return overAt - beganAt
+    }
+
+    /**
+     * What came of one transfer that the watcher cancelled: the call of the conversion function, how the
+     * destination ended, and when the watcher cancelled.
+     */
+    private class Observed(
+        val folder: File,
+        /** The call of the conversion function; `null` when the destination did not get as far as calling it. */
+        val call: CallOfTheConversion?,
+        /** How the destination's `prepare()` ended; `null` when it made the copy. */
+        val endingOfTheDestination: Throwable?,
+        /** When the watcher saw the decoder open the photo, and cancelled the transfer; `null` when it never did. */
+        val cancelledAt: Long?,
+    )
+
+    /**
+     * One call of the conversion function: when it began, when it was over, and how it ended. The function
+     * makes this itself, once it is over, so that what is read of it is the whole of it and never a half.
+     */
+    private class CallOfTheConversion(val beganAt: Long, val overAt: Long, val ending: Result<Unit>)
+
     /** The value of a deferred that is completed by now, and `null` when it is not; this never waits. */
     private suspend fun <T> Deferred<T>.completedValue(): T? =
         if (isCompleted) runCatching { await() }.getOrNull() else null
+
+    /**
+     * Takes the photo through a destination, through the default entry of the conversion, and has the watcher
+     * cancel the transfer as soon as the decoder has the photo open. This returns once the transfer is over and
+     * its abort has run.
+     */
+    private suspend fun TestScope.cancelledAsSoonAsTheDecoderOpensThePhoto(heif: ByteArray): Observed {
+        val folder = newFolder()
+        // Completed by the conversion function itself. That the destination's `prepare()` is over and this is
+        // not completed means that the destination never got as far as the conversion.
+        val call = CompletableDeferred<CallOfTheConversion>()
+        val conversion = CompletableDeferred<Result<Unit>>()
+        lateinit var transfer: Deferred<Unit>
+        val destination = AndroidCameraJpegDestination.create(
+            folder,
+            SonyImageInfo(heif.size.toLong(), "${photoNameOfThisTest()}.HIF", "image/heif", "20260924T100000"),
+            AndroidCameraImageStore(context),
+        ) { source, target ->
+            val beganAt = System.nanoTime()
+            val ending = runCatching { convertAndroidHeifToJpeg(source, target) }
+            call.complete(CallOfTheConversion(beganAt, System.nanoTime(), ending))
+            ending.getOrThrow()
+        }
+
+        transfer = async {
+            try {
+                destination.write(heif)
+                conversion.complete(runCatching { destination.prepare() })
+            } catch (failure: Throwable) {
+                // The write ended the transfer: the one waiting for the conversion's ending is told at once.
+                conversion.complete(Result.failure(failure))
+                throw failure
+            } finally {
+                destination.abort()
+            }
+        }
+        // The transfer does not run until this coroutine waits, so the watcher is there before the decoder can
+        // have the photo open.
+        val watcher = WatcherOfTheDecoder(folder) { transfer.cancel() }
+        try {
+            val endingOfTheDestination = conversion.await().exceptionOrNull()
+            runCatching { transfer.await() }
+            // The transfer is over, so the call is either made already or never will be.
+            val callMade = call.completedValue()
+            return Observed(folder, callMade, endingOfTheDestination, watcher.openedAt)
+        } finally {
+            watcher.close()
+        }
+    }
+
+    /** A number of nanoseconds as milliseconds with three decimals, for the log and for failures. */
+    private fun millis(nanoseconds: Long): String = String.format(Locale.ROOT, "%.3f", nanoseconds / 1e6)
 
     /**
      * Whether the gallery still has a row under the address it gave. A question it does not answer is `false`,
@@ -441,5 +634,64 @@ class AndroidHeifConverterDeviceTest {
 
     private companion object {
         const val TAG = "HeifConverterTest"
+
+        /** How many conversions to the end tell the time a whole conversion takes, the shortest of them counting. */
+        const val WHOLE_CONVERSIONS = 5
+
+        /**
+         * How many times the unobserved conversion is cancelled at most, until one attempt can be judged. The
+         * watcher polls, so under load, as right after the test app is installed, many a cancellation comes too
+         * late; most attempts are judged once the device is quiet.
+         */
+        const val ATTEMPTS = 10
     }
 }
+
+/**
+ * Watches for the decoder having a photo of the folder open and cancels the transfer the moment that is seen.
+ *
+ * The kernel lists every file this process has open in `/proc/self/fd`, each entry leading to the file, and
+ * says of each how it was opened. The destination has the photo open for writing until the conversion begins,
+ * and it is read once more, for its EXIF data, after the decode; a photo open for reading is the decoder's.
+ */
+private class WatcherOfTheDecoder(folder: File, cancel: () -> Unit) : AutoCloseable {
+    /** When the decoder was seen to have the photo open, in nanoseconds; `null` while it was not seen. */
+    @Volatile var openedAt: Long? = null
+        private set
+
+    private val watching = AtomicBoolean(true)
+    private val thread = Thread({
+        while (watching.get() && openedAt == null) {
+            if (photoOpenForReadingIn(folder)) {
+                openedAt = System.nanoTime()
+                cancel()
+            }
+        }
+    }, "watcher-of-the-decoder").apply {
+        isDaemon = true
+        start()
+    }
+
+    override fun close() {
+        watching.set(false)
+    }
+}
+
+/** Whether a photo of the [folder], by its `.hif` name, is open for reading by this process. */
+private fun photoOpenForReadingIn(folder: File): Boolean {
+    val descriptors = File("/proc/self/fd").list() ?: return false
+    val canonicalFolder = folder.canonicalFile
+    return descriptors.any { descriptor ->
+        // A file closed in the meantime has no entry left to read; that is not the photo.
+        val open = runCatching { Os.readlink("/proc/self/fd/$descriptor") }.getOrNull() ?: return@any false
+        val file = File(open)
+        file.name.endsWith(".hif") && file.parentFile?.canonicalFile == canonicalFolder && opensForReading(descriptor)
+    }
+}
+
+/** Whether the kernel says the file open with this number was opened for reading only, `O_RDONLY` that is. */
+private fun opensForReading(descriptor: String): Boolean = runCatching {
+    File("/proc/self/fdinfo/$descriptor").useLines { lines ->
+        lines.firstOrNull { it.startsWith("flags:") }?.let { (Integer.parseInt(it.substringAfter("flags:").trim(), 8) and 3) == 0 } == true
+    }
+}.getOrDefault(false)
