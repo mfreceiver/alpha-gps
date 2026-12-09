@@ -1,11 +1,17 @@
 package com.sasch.cameragps.sharednew.remote.wifi
 
 import androidx.lifecycle.ViewModelStore
+import com.sasch.cameragps.sharednew.bluetooth.BleSessionPhase
 import com.sasch.cameragps.sharednew.bluetooth.session.CameraSessionRegistry
 import com.sasch.cameragps.sharednew.ui.remote.WifiRemoteViewModel
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -162,6 +168,39 @@ class WifiRemoteVisitGenerationTest : WifiLoggingTest() {
         assertTrue("download" in connections[1].cleanup)
         assertTrue("connection" in connections[1].cleanup)
         oldStore.clear()
+    }
+
+    @Test
+    fun aVisitIsNeverAnOwnerOnceItsPageHasLeftWhileAnAbandonedCleanupStillRuns() = runTest {
+        val connection = batchConnection().apply { browserExitGate = CompletableDeferred() }
+        val owner = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        val registry = CameraSessionRegistry().apply {
+            upsert("camera") { it.copy(phase = BleSessionPhase.Transmitting) }
+        }
+        val controller = WifiRemoteController(owner, registry, { _, _ -> connection }, {}, {})
+        controller.connect("camera", "127.0.0.1")
+        runCurrent()
+        openFirstDay(controller)
+        assertBrowserIsOpen(registry)
+        val visit = WifiRemoteVisit("camera", WifiSessionPurpose.Browse)
+        assertTrue(controller.reuseVisit(visit))
+
+        // The owner abandons the controller's scope. What this attempt still has to close keeps
+        // waiting for the browser; nothing has unbound the visit or ended the attempt.
+        owner.cancel()
+        runCurrent()
+        assertEquals("CAMERA", controller.owner.value)
+        assertEquals(listOf("browse-close"), connection.closingSteps())
+        assertTrue(controller.ownsVisit(visit), "Precondition: the visit still owns the abandoned attempt")
+
+        // Its page leaves now: from here on the visit is nobody's word about any session.
+        controller.exitVisit(visit)
+        assertTrue(visit.isRetired)
+        assertFalse(controller.ownsVisit(visit), "A visit whose page left never owns a session again")
+        controller.onRemoteScreenDisposed(visit)
+        assertFalse(controller.ownsVisit(visit))
+        assertEquals("CAMERA", controller.owner.value, "The abandoned cleanup is neither re-run nor cut short")
+        assertEquals(listOf("browse-close"), connection.closingSteps())
     }
 }
 

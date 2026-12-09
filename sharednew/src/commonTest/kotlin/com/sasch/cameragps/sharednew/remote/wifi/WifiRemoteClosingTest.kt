@@ -84,7 +84,7 @@ class WifiRemoteClosingTest : WifiLoggingTest() {
 }
 
 /** The cleanup steps a hung browser exit sits between, in the order the controller ran them. */
-private fun Connection.closingSteps(): List<String> =
+internal fun Connection.closingSteps(): List<String> =
     cleanup.filter { it == "browse-close" || it == "wifi-off" || it == "connection" }
 
 /** A Ready session whose browser exit never answers, already disconnected and held in Closing. */
