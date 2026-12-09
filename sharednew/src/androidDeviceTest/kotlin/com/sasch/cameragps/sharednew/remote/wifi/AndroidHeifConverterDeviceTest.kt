@@ -262,19 +262,23 @@ class AndroidHeifConverterDeviceTest {
      * whether the decoder is asked cannot be read off anything. What can be read is the time. The transfer is
      * cancelled while the decoder is at work, by a watcher thread that polls what the kernel lists as open in
      * this process and cancels as soon as it sees that the decoder has the photo open. A decoder that is asked
-     * stops at its next question, and the conversion is over within the rounds left after that question; one
+     * stops at its next question, and the conversion is over within the round that follows that question; one
      * that is not asked, because nobody counts, decodes the whole photo first and lets the conversion report
      * the cancellation afterwards. Both end as cancelled and leave nothing behind, and only the time tells them
-     * apart: a conversion of this photo is a short start, then five rounds of a tile each, and the copy is
-     * written only once all of them are decoded. Of the questions into the decode the fourth comes a third of
-     * the way in and the last at about three fifths, so a cancellation that came within the first quarter of a
-     * conversion is answered at the fourth question at the latest, well before half of one; one that ran to the
-     * end needs three quarters of the whole conversion after that.
+     * apart. The measure is how long the decoder is at work in a conversion nobody cancels, from the beginning
+     * of the conversion to its last question: a decoder which is never stopped needs all of that from the
+     * beginning, so after a cancellation that came within the first quarter of it, it needs three quarters of it
+     * more, while one that is asked is over within one round after its next question, and no round of this
+     * photo takes more than about a third of that time. A whole conversion would be the wrong measure: the copy
+     * is written only once the whole photo is decoded, and a conversion that ran to the end of the decode
+     * reports the cancellation before that, about half of a whole conversion after such a cancellation, close
+     * to what an asked one is allowed.
      *
-     * The watcher polls, so it may be late as well: a cancellation that came after the first quarter of the
-     * conversion, or that the conversion never saw because it came once the decoder had been asked for the last
-     * time, tells nothing and is not judged. The attempt is made [ATTEMPTS] times and at least one of them has
-     * to be judged. An attempt whose cancellation the conversion saw is held to its ending, its folder and the
+     * The watcher polls, so it may be late as well: a cancellation that came after the first quarter of that
+     * time, or that the conversion never saw because it came once the decoder had been asked for the last time,
+     * tells nothing and is not judged. The attempt is made [ATTEMPTS] times and at least one of them has to be
+     * judged; the time is read again before every attempt, since the device may have grown faster since the
+     * first ones. An attempt whose cancellation the conversion saw is held to its ending, its folder and the
      * answer of the gallery every time.
      */
     @Test
@@ -282,17 +286,28 @@ class AndroidHeifConverterDeviceTest {
         // The conversion would register its copy under the name of the photo with the ending of a JPEG.
         galleryRows.reserve("${photoNameOfThisTest()}.jpg")
         val heif = HeifTestFixtures.grid
-        // What a conversion of this photo takes when nobody cancels it, here and now. The shortest of them is
-        // the least that one which ran to the end needs.
-        val whole = List(WHOLE_CONVERSIONS) { wholeConversion(heif) }
-        val shortestWhole = whole.min()
-        Log.i(TAG, "a conversion nobody cancels took, in ms: ${whole.joinToString { millis(it) }}")
-        Log.i(TAG, "the number of questions cannot be observed here: the conversion is given no hook")
+        // How long the decoder is at work in a conversion nobody cancels, here and now, up to its last question.
+        // The shortest of these is the least that a decoder which is never stopped needs from the beginning;
+        // before every attempt below it is read again, since the device may have grown faster since these first
+        // ones. Only these conversions are given the hook, to read that time; the ones under test are not.
+        val decodes = List(DECODES) { decodeToItsLastQuestion(heif) }
+        var shortestDecode = decodes.min()
+        Log.i(
+            TAG,
+            "the decoder was at work up to its last question, in ms, in conversions nobody cancels: " +
+                decodes.joinToString { millis(it) },
+        )
+        Log.i(TAG, "the number of questions cannot be observed here: the conversion under test is given no hook")
 
         val attempts = mutableListOf<String>()
         var judged = 0
-        val firstQuarter = shortestWhole / 4
         repeat(ATTEMPTS) {
+            // A conversion that ran to the end of the decode is told by the time it needs after the
+            // cancellation, against the least the decoder needs to its last question. That least is the least
+            // of right now as well: taken from a slower moment only, it would be high enough to let such a
+            // conversion through.
+            shortestDecode = minOf(shortestDecode, decodeToItsLastQuestion(heif))
+            val firstQuarter = shortestDecode / 4
             val one = cancelledAsSoonAsTheDecoderOpensThePhoto(heif)
             val call = one.call
             val cancelAt = one.cancelledAt
@@ -306,7 +321,7 @@ class AndroidHeifConverterDeviceTest {
                     cancelAt == null -> "the watcher never saw the decoder open the photo"
                     else -> "the transfer was cancelled ${millis(cancelAt - call.beganAt)} after the conversion began, " +
                         "which was too late for the decoder"
-                }) + "; the conversion function ended as ${call?.ending?.exceptionOrNull()} and the destination as " +
+                }) + "; the conversion function ended as ${call?.ending?.described()} and the destination as " +
                     one.endingOfTheDestination
                 assertTrue(cameToItsEnd, "A conversion function that was not stopped must come to its end; ${attempts.last()}")
                 val cleaningUp = galleryRows.cleanUp()
@@ -319,11 +334,13 @@ class AndroidHeifConverterDeviceTest {
             // The transfer was cancelled and the conversion was stopped by a question after that.
             val cameAfter = cancelAt - call.beganAt
             val endedAfter = call.overAt - cancelAt
-            val ending = call.ending.exceptionOrNull()
             attempts += "attempt ${it + 1}: the transfer was cancelled ${millis(cameAfter)} after the conversion began, " +
-                "and the conversion ended ${millis(endedAfter)} after that; the conversion function ended as $ending and " +
+                "and the conversion ended ${millis(endedAfter)} after that; the conversion function ended as ${call.ending.described()} and " +
                 "the destination as ${one.endingOfTheDestination}"
-            assertTrue(ending is CancellationException, "The conversion function itself must end as cancelled; ${attempts.last()}")
+            assertTrue(
+                call.ending.exceptionOrNull() is CancellationException,
+                "The conversion function itself must end as cancelled; ${attempts.last()}",
+            )
             assertTrue(
                 one.endingOfTheDestination is CancellationException,
                 "The destination's prepare() must end as cancelled; ${attempts.last()}",
@@ -341,10 +358,11 @@ class AndroidHeifConverterDeviceTest {
             if (cameAfter <= firstQuarter) {
                 judged++
                 assertTrue(
-                    endedAfter < shortestWhole / 2,
+                    endedAfter < shortestDecode / 2,
                     "The decoder must stop at its next question: the transfer was cancelled within the first quarter " +
-                        "of the conversion, and the conversion ended ${millis(endedAfter)} after that, where a whole " +
-                        "conversion takes ${millis(shortestWhole)} at the least; $attempts",
+                        "of the time the decoder is at work in a conversion nobody cancels, and the conversion ended " +
+                        "${millis(endedAfter)} after that, where that time is ${millis(shortestDecode)} at the least; " +
+                        "$attempts",
                 )
             }
         }
@@ -352,8 +370,9 @@ class AndroidHeifConverterDeviceTest {
 
         assertTrue(
             judged > 0,
-            "In none of the $ATTEMPTS attempts was the transfer cancelled within the first quarter of the " +
-                "conversion, so it is not told whether the decoder is asked when nobody counts; $attempts",
+            "In none of the $ATTEMPTS attempts was the transfer cancelled within the first quarter of the time the " +
+                "decoder is at work in a conversion nobody cancels, so it is not told whether the decoder is asked " +
+                "when nobody counts; $attempts",
         )
     }
 
@@ -518,20 +537,24 @@ class AndroidHeifConverterDeviceTest {
     private fun probeNameOfThisTest() = "${photoNameOfThisTest()}-probe.jpg"
 
     /**
-     * Converts the photo to the end through the default entry of the conversion, in a folder of its own, and
-     * tells how long that took in nanoseconds. Nothing is registered in the gallery.
+     * Converts the photo to the end, in a folder of its own, and tells how long the decoder was at work in it:
+     * from the beginning of the conversion to the last time it was asked about a cancellation, in nanoseconds.
+     * This conversion is given the hook for that alone. Nothing is registered in the gallery.
      */
-    private suspend fun wholeConversion(heif: ByteArray): Long {
+    private suspend fun decodeToItsLastQuestion(heif: ByteArray): Long {
         val folder = newFolder()
         val source = heif.writeTo(File(folder, "whole.HIF"))
         val target = File(folder, "whole.jpg")
+        var lastQuestionAt = 0L
 
         val beganAt = System.nanoTime()
-        convertAndroidHeifToJpeg(source, target)
+        convertAndroidHeifToJpeg(source, target) { _ -> lastQuestionAt = System.nanoTime() }
         val overAt = System.nanoTime()
 
         check(target.length() > 0) { "The conversion made no copy" }
-        return overAt - beganAt
+        check(lastQuestionAt > beganAt) { "The decoder was not asked about the cancellation once" }
+        check(lastQuestionAt <= overAt)
+        return lastQuestionAt - beganAt
     }
 
     /**
@@ -643,8 +666,11 @@ class AndroidHeifConverterDeviceTest {
     private companion object {
         const val TAG = "HeifConverterTest"
 
-        /** How many conversions to the end tell the time a whole conversion takes, the shortest of them counting. */
-        const val WHOLE_CONVERSIONS = 5
+        /**
+         * How many conversions to the end tell how long the decoder is at work up to its last question, the
+         * shortest of them counting.
+         */
+        const val DECODES = 5
 
         /**
          * How many times the unobserved conversion is cancelled at most, until one attempt can be judged. The
