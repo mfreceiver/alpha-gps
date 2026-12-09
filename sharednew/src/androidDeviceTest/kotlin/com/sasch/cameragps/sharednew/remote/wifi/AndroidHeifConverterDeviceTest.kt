@@ -203,16 +203,21 @@ class AndroidHeifConverterDeviceTest {
         // than as cancelled, say as a decoding error; a destination that never got as far as the conversion is
         // told by its own ending here.
         val endingOfTheDestination = conversion.await().exceptionOrNull()
-        val ending = endingOfTheConversion.completedValue()?.exceptionOrNull()
-            ?: fail("The destination did not call the conversion function; its prepare() ended as $endingOfTheDestination")
-        assertTrue(ending is CancellationException, "The conversion function itself must end as cancelled; it ended as $ending")
+        val callMade = endingOfTheConversion.completedValue()
+        if (callMade == null) fail("The destination did not call the conversion function; its prepare() ended as $endingOfTheDestination")
+        // A conversion that was called and came to its end is told apart from one that was never called: the
+        // first is the worse ending, since a transfer was cancelled and the conversion still returned a photo.
+        assertTrue(
+            callMade.exceptionOrNull() is CancellationException,
+            "The conversion function itself must end as cancelled; it ended as ${callMade.described()}",
+        )
         // Then the ending the caller of the destination gets: it says the same, also when the write failed before.
         assertTrue(
             endingOfTheDestination is CancellationException,
             "The destination's prepare() must end as cancelled; it ended as $endingOfTheDestination",
         )
         assertFailsWith<CancellationException> { transfer.await() }
-        Log.i(TAG, "the conversion function ended as $ending; the destination's prepare() ended as $endingOfTheDestination")
+        Log.i(TAG, "the conversion function ended as ${callMade.described()}; the destination's prepare() ended as $endingOfTheDestination")
         assertTrue(
             questions.size in 3..5,
             "The decoder must have been asked after it began and must have stopped before it was done: it was " +
@@ -604,6 +609,9 @@ class AndroidHeifConverterDeviceTest {
 
     /** A number of nanoseconds as milliseconds with three decimals, for the log and for failures. */
     private fun millis(nanoseconds: Long): String = String.format(Locale.ROOT, "%.3f", nanoseconds / 1e6)
+
+    /** How a call of the conversion function ended, for failures: the failure, or that it returned as a success. */
+    private fun Result<Unit>.described(): String = exceptionOrNull()?.toString() ?: "a success"
 
     /**
      * Whether the gallery still has a row under the address it gave. A question it does not answer is `false`,
