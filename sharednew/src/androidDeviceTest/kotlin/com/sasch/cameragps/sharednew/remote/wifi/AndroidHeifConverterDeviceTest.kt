@@ -23,6 +23,7 @@ import java.io.IOException
 import java.util.UUID
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.fail
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
@@ -140,6 +141,12 @@ class AndroidHeifConverterDeviceTest {
      * The transfer is cancelled while the decoder is half way through a photo. The fixture is a grid of four
      * tiles and the decoder asks about the cancellation once before it decodes, before each tile and once
      * after it; the third question comes after the first tile, so the decoder has begun its work there.
+     *
+     * Two endings are told apart. The conversion function itself, the one handed to the destination, has to end
+     * as cancelled: the decoder reports a decode the question stopped as a decoding error, and the conversion
+     * turns that into the cancellation. Without that, the conversion would end as a decoding error, though the
+     * transfer was merely cancelled. What the destination's `prepare()` ends with is what the caller gets to
+     * see, so that is looked at as well.
      */
     @Test
     fun aTransferCancelledWhileTheDecoderIsHalfWayEndsAsCancelledAndRegistersNothing() = runTest {
@@ -149,6 +156,10 @@ class AndroidHeifConverterDeviceTest {
         val heif = HeifTestFixtures.grid
         // The numbers of the questions the decoder asked so far, in order; they come from the decoding thread.
         val questions = mutableListOf<Int>()
+        // How the conversion function itself ended, as the destination that called it saw it. The function
+        // completes this itself before it returns, so that what is read of it is the whole of it and never a
+        // half; the transfer does not begin before this coroutine waits.
+        val endingOfTheConversion = CompletableDeferred<Result<Unit>>()
         val conversion = CompletableDeferred<Result<Unit>>()
         lateinit var transfer: Deferred<Unit>
         val destination = AndroidCameraJpegDestination.create(
@@ -156,14 +167,18 @@ class AndroidHeifConverterDeviceTest {
             SonyImageInfo(heif.size.toLong(), "${photoNameOfThisTest()}.HIF", "image/heif", "20260924T100000"),
             AndroidCameraImageStore(context),
         ) { source, target ->
-            convertAndroidHeifToJpeg(source, target) { question ->
-                questions += question
-                Log.i(TAG, "the decoder asked about the cancellation, question $question")
-                if (question == 3) {
-                    Log.i(TAG, "cancelling the transfer")
-                    transfer.cancel()
+            val ending = runCatching {
+                convertAndroidHeifToJpeg(source, target) { question ->
+                    questions += question
+                    Log.i(TAG, "the decoder asked about the cancellation, question $question")
+                    if (question == 3) {
+                        Log.i(TAG, "cancelling the transfer")
+                        transfer.cancel()
+                    }
                 }
             }
+            endingOfTheConversion.complete(ending)
+            ending.getOrThrow()
         }
 
         transfer = async {
@@ -179,12 +194,21 @@ class AndroidHeifConverterDeviceTest {
             }
         }
 
-        // The conversion's own ending is looked at first: it says why, where the job only says that it was
-        // cancelled; a write that failed before any conversion is told by its own cause here as well.
-        val ending = conversion.await().exceptionOrNull()
-        assertTrue(ending is CancellationException, "The conversion itself must end as cancelled; it ended as $ending")
+        // The transfer is waited for by the ending of the destination's `prepare()`, which comes last. Of the two
+        // endings the conversion function's own is looked at first: it is the one that can end in another way
+        // than as cancelled, say as a decoding error; a destination that never got as far as the conversion is
+        // told by its own ending here.
+        val endingOfTheDestination = conversion.await().exceptionOrNull()
+        val ending = endingOfTheConversion.completedValue()?.exceptionOrNull()
+            ?: fail("The destination did not call the conversion function; its prepare() ended as $endingOfTheDestination")
+        assertTrue(ending is CancellationException, "The conversion function itself must end as cancelled; it ended as $ending")
+        // Then the ending the caller of the destination gets: it says the same, also when the write failed before.
+        assertTrue(
+            endingOfTheDestination is CancellationException,
+            "The destination's prepare() must end as cancelled; it ended as $endingOfTheDestination",
+        )
         assertFailsWith<CancellationException> { transfer.await() }
-        Log.i(TAG, "conversion ended as $ending")
+        Log.i(TAG, "the conversion function ended as $ending; the destination's prepare() ended as $endingOfTheDestination")
         assertTrue(
             questions.size in 3..5,
             "The decoder must have been asked after it began and must have stopped before it was done: it was " +
@@ -383,6 +407,10 @@ class AndroidHeifConverterDeviceTest {
     private fun photoNameOfThisTest() = "DSC04123.MIDWAY$token"
 
     private fun probeNameOfThisTest() = "${photoNameOfThisTest()}-probe.jpg"
+
+    /** The value of a deferred that is completed by now, and `null` when it is not; this never waits. */
+    private suspend fun <T> Deferred<T>.completedValue(): T? =
+        if (isCompleted) runCatching { await() }.getOrNull() else null
 
     /**
      * Whether the gallery still has a row under the address it gave. A question it does not answer is `false`,
