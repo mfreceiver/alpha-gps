@@ -573,17 +573,29 @@ class GalleryCleanupDeviceTest {
         assertEquals(emptyList(), gallery.rows, "The gallery must no longer have the row the test made")
     }
 
-    /** A row the gallery lists twice over is asked for once, by its address and under its whole name. */
+    /**
+     * A row the gallery lists twice over is asked for once, by its address and under its whole name. That holds
+     * also when the removal did not take and the gallery keeps listing it twice: it is one row left behind, not
+     * two, and it is not asked for again.
+     */
     @Test
     fun aRowTheGalleryListsTwiceIsRemovedOnce() {
         val own = row(11, photo)
-        val gallery = FakeGallery(listOf(own)).apply { listsTwice += own.uri }
+        val gallery = FakeGallery(listOf(own)).apply {
+            listsTwice += own.uri
+            ineffective += own.uri
+        }
 
         val cleanup = removeWhatTheTestLeftInTheGallery(gallery, listOf(HeldGalleryRow(own.uri, photo)), names)
 
-        assertTrue(cleanup.clean, cleanup.describe())
+        assertFalse(cleanup.clean, "The gallery still lists the row, so nothing says that it is gone")
         assertEquals(listOf(own.uri to photo), gallery.removals, "The row is asked for once, under its whole name")
-        assertEquals(emptyList(), gallery.rows, "The gallery must no longer have the row it listed twice")
+        assertEquals(listOf(own), cleanup.leftBehind, "The row the gallery still lists twice is one row left behind")
+        assertEquals(
+            listOf("removing ${own.uri}, listed as $photo, removed nothing"),
+            cleanup.reasons,
+            cleanup.describe(),
+        )
     }
 
     /** A row the gallery lists twice over, under a name of the test and not held, is asked for once. */

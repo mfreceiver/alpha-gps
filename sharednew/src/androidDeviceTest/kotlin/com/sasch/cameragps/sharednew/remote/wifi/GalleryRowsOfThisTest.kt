@@ -292,7 +292,6 @@ internal fun removeWhatTheTestLeftInTheGallery(
     // What the gallery keeps at the addresses of the test is not known when it will not say: what the answer
     // before did list is still what the test left behind, next to that reason.
     val keptUnderAnotherName = (if (held.isEmpty()) emptyList() else keptAtTheHeldAddresses() ?: emptyList())
-        .distinctBy { it.uri }
         .filter { kept -> left.none { it.uri == kept.uri } }
     keptUnderAnotherName.forEach {
         val madeAs = held.first { made -> made.uri == it.uri }.name
