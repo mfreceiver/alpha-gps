@@ -29,7 +29,6 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileDescriptor
 import java.io.IOException
-import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicBoolean
@@ -341,13 +340,18 @@ class AndroidHeifConverterDeviceTest {
      * cancelled, and for two at the most: for a round of the grid is asked for before it is decoded, and the
      * round asked for when the answer is already "cancelled" is decoded all the same. A decoder that is not
      * asked reads on to the end of the photo. So the reading must stop short of the data of the third tile
-     * after the one the decoder was at when the transfer was cancelled.
+     * after the one the decoder was at once the cancellation was through, read at the first look after
+     * `cancel()` returned. The look at which the watcher decided to cancel lies before that, and the decoder
+     * goes on reading while `cancel()` is at work.
      *
-     * That can only be judged of an attempt at which the watcher was with the decoder all the way: the decoder
-     * was at a tile well away from both ends, it had moved on by one tile at the most by the time the
-     * cancellation was through, and the watcher saw it close the photo and lost sight of it for less than a
-     * round in no observation after the cancellation. [ATTEMPTS] are made, and at least one of them must be able
-     * to be judged; the others are told apart from it in the report.
+     * That can only be judged of an attempt at which the watcher was with the decoder all the way, as [judge]
+     * tells it from the looks the watcher made after the cancellation: the decoder was at a tile well away
+     * from both ends once the cancellation was through, the watcher saw it close the photo, and from that
+     * first look to that close it was never without a look at the open photo for as long as a round, the last
+     * of those looks to the one that found the photo closed included. [ATTEMPTS] are made, and at least one of
+     * them must be able to be judged; the others are told apart from it in the report. What the looks of such
+     * an attempt come to is kept by [TheReadingOfThePhoto], and [judge] is held to sequences of looks of the
+     * test's own making as well.
      *
      * However an attempt ended, the destination and the transfer must end as a cancellation or as a success and
      * never as another failure, and what the folder and the gallery hold before and after a normal `abort()` of
@@ -359,8 +363,12 @@ class AndroidHeifConverterDeviceTest {
     @Test
     fun unobservedDecodePollReadsTheCancelledJob() = runTest {
         val photo = PaddedGrid.of(TILES_ACROSS, TILES_DOWN, GAP)
-        // The shortest time between two questions of the decoder in this run: a round of the grid takes at
-        // least that long, whoever watches. It is read before every attempt, as the device may quicken.
+        // The shortest time between two questions of the decoder in this run, read off a reference decode with
+        // a hook that notes nothing but the time of each question: a round of the grid takes at least that long
+        // in that decode. The attempts go without the hook and are compared with it, which tells a watcher that
+        // kept up from one held off for a tile's decoding only as far as a round without the hook is no shorter
+        // than the shortest one with it, and as far as the sampled minimum is the minimum. It is read before
+        // every attempt, as the device may quicken.
         var shortestRound = Long.MAX_VALUE
 
         // Not cancelled at all, and before any attempt: the looking of the watcher is warmed up on it as the work
@@ -381,25 +389,17 @@ class AndroidHeifConverterDeviceTest {
         repeat(ATTEMPTS) {
             shortestRound = minOf(shortestRound, shortestIntervalBetweenQuestions(photo))
             val one = transferThroughTheDefaultEntry(photo, Policy.IN_THE_WINDOW)
-            val whyNot = whyItCannotBeJudged(one, photo, shortestRound)
-            val line = "attempt ${it + 1}: " + one.described(photo) +
-                (if (whyNot == null) "; judged" else "; not judged: $whyNot")
-            Log.i(TAG, line)
-            report += line
+            val line = "attempt ${it + 1}: " + one.described(photo)
+            val verdict = judge(one.reading, photo, shortestRound)
+            val said = "$line; ${verdict.described()}"
+            Log.i(TAG, said)
+            report += said
             one.assertHowItEnded(HowTheTransferEnded.of(one, photo), line)
-            if (whyNot == null) {
+            if (verdict is Verdict.Judged) {
                 judged += 1
                 // The decoder, at tile `tile` once the cancellation was through, reads the data of at most
                 // two more tiles; that of the third after it must not be read.
-                val decision = checkNotNull(one.reading.decision)
-                val tile = checkNotNull(photo.tileBeingRead(decision.positionWhenTheCancelReturned))
-                val upTo = tile + TILES_READ_ON_AFTER_A_CANCEL + 1
-                assertTrue(
-                    one.reading.furthest < photo.dataOfTileBeginsAt(upTo),
-                    "The decoder read on to ${photo.placeOf(one.reading.furthest)} after the transfer was " +
-                        "cancelled while the decoder was at tile $tile of ${photo.tileCount}: a decoder that " +
-                        "is asked stops short of the data of tile $upTo; $line",
-                )
+                verdict.assertThatTheDecoderStoppedShort(one.reading, photo, line)
             }
         }
         assertTrue(
@@ -428,6 +428,10 @@ class AndroidHeifConverterDeviceTest {
             atTheEnd.reading.decision?.position,
             "The watcher must cancel at the end of the file; $atTheEndLine",
         )
+        // The end of the photo counts as read to only from a look that found the decoder among the tiles: the
+        // opening of the photo passes by it too, to learn the length of the file, and is not taken for it.
+        val beforeTheEnd = checkNotNull(atTheEnd.reading.cameToTheEndFrom) { atTheEndLine }
+        assertTrue(photo.tileBeingRead(beforeTheEnd) != null, atTheEndLine)
 
         // The watcher comes too late to see the decoder at all: it is let go only once the transfer is over.
         val tooLate = attemptHeldTo(
@@ -440,6 +444,275 @@ class AndroidHeifConverterDeviceTest {
         Log.i(TAG, tooLateLine)
         assertEquals(0, tooLate.reading.sightings, tooLateLine)
         Log.i(TAG, "$judged of $ATTEMPTS attempts judged; a round takes ${millis(shortestRound)} at the least")
+    }
+
+    /**
+     * What [TheReadingOfThePhoto] makes of looks of the test's own making. [looks] tells when each look was
+     * made, in nanoseconds, and where it found the reading; `null` is a look that found the photo closed. They
+     * are handed in one after the other until one finds the photo closed, as the watcher hands them in.
+     */
+    private fun watchedWith(
+        photo: PaddedGrid,
+        policy: Policy,
+        looks: List<Pair<Long, Long?>>,
+    ): Watching {
+        val reading = TheReadingOfThePhoto(photo, policy) {}
+        looks.takeWhile { (at, position) -> reading.look(at, position) }
+        return reading.watching(null)
+    }
+
+    /** The looks of the test's own making, for when an assertion on them fails. */
+    private fun List<Pair<Long, Long?>>.described(photo: PaddedGrid): String =
+        joinToString(" -> ") { (at, position) ->
+            "${millis(at)} ms at ${position?.let(photo::placeOf) ?: "the photo closed"}"
+        }
+
+    /**
+     * The watcher cancels in the window, and the look after finds the photo closed: the decoder may have read
+     * on from there to the end of the photo unseen. The time from that last look at the open photo to the one
+     * that found it closed is a pause like any other between two looks. When it is as long as a round the
+     * attempt cannot be judged, whatever else was seen of it, and so it does not count among the attempts that
+     * could be judged. While pauses were measured only between two looks at the open photo, it counted among
+     * them.
+     */
+    @Test
+    fun aWatcherHeldOffPastTheCloseOfThePhotoJudgesNothing() {
+        val photo = PaddedGrid.of(TILES_ACROSS, TILES_DOWN, GAP_OF_A_SMALL_PHOTO)
+        val round = 50_000L
+        val inTile = { tile: Int -> photo.dataOfTileBeginsAt(tile) + 8 }
+        val closed: Long? = null
+        val heldOff = listOf(
+            // Cancelled at a look into the data of tile 3; 0.3 ms on, `cancel()` has returned and the decoder is
+            // seen one tile on; then nothing for 4 ms, and the photo is closed.
+            listOf(0L to inTile(3), 300_000L to inTile(4), 4_300_000L to closed),
+            // The same, with looks at the open photo in between, none of them as far apart as a round.
+            listOf(0L to inTile(3), 300_000L to inTile(4), 310_000L to inTile(4), 320_000L to inTile(5), 4_320_000L to closed),
+            // Held off for exactly a round.
+            listOf(0L to inTile(3), 300_000L to inTile(4), 350_000L to closed),
+        )
+        val readings = heldOff.map { watchedWith(photo, Policy.IN_THE_WINDOW, it) }
+        // By everything but the pause up to the close these pass for judged: the close was seen, and the
+        // furthest reading seen is short of the boundary, which lies at the data of the sixth tile.
+        val boundary = photo.dataOfTileBeginsAt(FIRST_TILE_TO_CANCEL_AT + TILES_READ_ON_AFTER_A_CANCEL + 1)
+        heldOff.zip(readings).forEach { (looks, seen) ->
+            assertTrue(
+                seen.sawItClose && seen.decision != null && seen.furthest < boundary,
+                looks.described(photo),
+            )
+        }
+        heldOff.zip(readings).forEach { (looks, readingOfIt) ->
+            val verdict = judge(readingOfIt, photo, round)
+            assertTrue(
+                verdict is Verdict.NotJudged,
+                "Judged: ${verdict.described()}; looks: ${looks.described(photo)}",
+            )
+            assertTrue(
+                verdict.why.startsWith("the watcher lost sight of the decoder for"),
+                verdict.described(),
+            )
+        }
+        assertEquals(4_000_000L, readings[0].longestPauseAfterTheCancel)
+        assertEquals(4_000_000L, readings[1].longestPauseAfterTheCancel)
+        assertEquals(50_000L, readings[2].longestPauseAfterTheCancel)
+
+        // Held off for a hair less than a round, the attempt is judged, by the first look after the cancellation.
+        val aHairShort = watchedWith(
+            photo,
+            Policy.IN_THE_WINDOW,
+            listOf(0L to inTile(3), 300_000L to inTile(4), 349_999L to closed),
+        )
+        assertEquals(49_999L, aHairShort.longestPauseAfterTheCancel)
+        val verdict = judge(aHairShort, photo, round)
+        assertTrue(verdict is Verdict.Judged && verdict.tileWhenTheCancelReturned == 4, verdict.described())
+    }
+
+    /**
+     * Cancelled in the window, and from `cancel()` returning to the close no look is a round away from the one
+     * before it, the one that found the photo closed included: the attempt is judged, by where the decoder was
+     * at the first look after the cancellation. What was seen is held to the boundary: a decoder seen reading on
+     * to the end of the photo after such a cancellation is caught by it, at the end of the file or short of it.
+     */
+    @Test
+    fun aWatcherWithTheDecoderToTheCloseJudgesTheAttemptAndCatchesADecoderThatReadsOn() {
+        val photo = PaddedGrid.of(TILES_ACROSS, TILES_DOWN, GAP_OF_A_SMALL_PHOTO)
+        val round = 50_000L
+        val inTile = { tile: Int -> photo.dataOfTileBeginsAt(tile) + 8 }
+        val closed: Long? = null
+        // Cancelled at a look into the data of tile 3, and seen in the data of tile 4 once `cancel()` returned:
+        // the tile the judgement goes by.
+        val stoppedShort = watchedWith(
+            photo,
+            Policy.IN_THE_WINDOW,
+            listOf(0L to inTile(3), 300_000L to inTile(4), 310_000L to inTile(5), 320_000L to closed),
+        )
+        val verdict = judge(stoppedShort, photo, round) as? Verdict.Judged
+        checkNotNull(verdict) { "Not judged: ${verdict?.described()}" }
+        assertEquals(4, verdict.tileWhenTheCancelReturned)
+        verdict.assertThatTheDecoderStoppedShort(stoppedShort, photo, "stopped short")
+
+        // Seen in the data of tile 7 once `cancel()` returned, past the boundary at the data of tile 6; and seen
+        // at the end of the file, after a look at the open photo and before the close.
+        val readOn = listOf(
+            listOf(0L to inTile(3), 300_000L to inTile(4), 310_000L to inTile(5), 320_000L to inTile(7), 330_000L to closed),
+            listOf(0L to inTile(3), 300_000L to inTile(4), 310_000L to inTile(5), 320_000L to photo.endOfTheFile, 330_000L to closed),
+        )
+        readOn.forEach { looks ->
+            val seenReadingOn = watchedWith(photo, Policy.IN_THE_WINDOW, looks)
+            val trouble = assertFailsWith<AssertionError> {
+                (judge(seenReadingOn, photo, round) as? Verdict.Judged)
+                    ?.assertThatTheDecoderStoppedShort(seenReadingOn, photo, "read on")
+            }
+            assertTrue(
+                trouble.message.orEmpty().startsWith("The decoder read on to "),
+                "The decoder was not caught; looks: ${looks.described(photo)}",
+            )
+        }
+    }
+
+    /**
+     * The decoder seeks to the end of the file when it opens the photo, to learn how long it is, before it
+     * reads a byte of any tile. A look at the reading there at the opening of the photo is no sign that the
+     * photo was read to its end, whatever the policy: the watcher that cancels at the end of the decode must
+     * let the opening pass, and the watcher that cancels in the window must not be kept from cancelling.
+     */
+    @Test
+    fun theSeekToTheEndOfTheFileAtTheOpeningOfThePhotoIsNotReadToTheEnd() {
+        val photo = PaddedGrid.of(TILES_ACROSS, TILES_DOWN, GAP_OF_A_SMALL_PHOTO)
+        val first = photo.dataOfTileBeginsAt(1)
+        val inTile = { tile: Int -> photo.dataOfTileBeginsAt(tile) + 8 }
+        val closed: Long? = null
+        // The first look of all finds the reading at the end of the file; then the head of the file, before
+        // the data of any tile, is read, and the data of tile 1 and of tile 2.
+        val opening = listOf(
+            0L to photo.endOfTheFile,
+            5_000L to 0L,
+            10_000L to (first - 16),
+            20_000L to inTile(1),
+            30_000L to inTile(2),
+        )
+        Policy.entries.forEach { policy ->
+            // The photo closes, and the decoder was not seen reading to the end of it.
+            val openingOnly = watchedWith(photo, policy, opening + (40_000L to closed))
+            assertTrue(openingOnly.sawItClose, "$policy: ${opening.described(photo)}")
+            assertNull(openingOnly.decision, "$policy: ${opening.described(photo)}")
+            assertFalse(openingOnly.sawTheEnd, "$policy: ${opening.described(photo)}")
+            // The end of the file read to from the data of a tile is another matter.
+            val readToTheEnd = watchedWith(
+                photo,
+                policy,
+                opening + listOf(35_000L to photo.endOfTheFile, 40_000L to closed),
+            )
+            assertTrue(readToTheEnd.sawTheEnd, "$policy: ${opening.described(photo)}")
+            assertEquals(if (policy == Policy.NEVER) null else photo.endOfTheFile, readToTheEnd.decision?.position, "$policy")
+        }
+    }
+
+    /**
+     * The photo counts as read to its end when the look that finds the reading at the end of the file comes
+     * after a look that found the reading at the data of tile 2 or beyond: from there the end of the file is
+     * reached by reading on, and the opening of the photo, the seek to the end of it included, is over. After
+     * the data of the last tile, in the nothing that follows it, is still the last tile. The place the reading
+     * was seen at last is kept, to tell the reading to the end from the seek to it.
+     */
+    @Test
+    fun theEndOfThePhotoIsReadToFromTheSecondTileOnAndOnlyFromATile() {
+        val photo = PaddedGrid.of(TILES_ACROSS, TILES_DOWN, GAP_OF_A_SMALL_PHOTO)
+        val last = photo.tileCount
+        val end = photo.endOfTheFile
+        val inTile = { tile: Int -> photo.dataOfTileBeginsAt(tile) + 8 }
+        val closed: Long? = null
+        val fromTheTiles = listOf(inTile(2), photo.dataOfTileBeginsAt(last) - 1, inTile(last), end - 1)
+        fromTheTiles.forEach { whereTheReadingWas ->
+            val readToTheEnd = watchedWith(
+                photo,
+                Policy.AT_THE_END,
+                listOf(0L to inTile(1), 10_000L to inTile(2), 20_000L to whereTheReadingWas, 30_000L to end),
+            )
+            assertTrue(readToTheEnd.sawTheEnd, photo.placeOf(whereTheReadingWas))
+            assertEquals(end, readToTheEnd.decision?.position)
+            assertEquals(whereTheReadingWas, readToTheEnd.decision?.positionOfTheLookBefore)
+            assertEquals(whereTheReadingWas, readToTheEnd.cameToTheEndFrom)
+        }
+
+        // The data of the last tile is not the end of the file: the decoder seen there and no further, the end
+        // of the photo was not seen read to, whatever tile was read before.
+        val shortOfTheEnd = listOf(
+            listOf(0L to inTile(1), 10_000L to inTile(2), 20_000L to inTile(last), 30_000L to closed),
+            listOf(0L to inTile(last - 1), 10_000L to inTile(last), 20_000L to closed),
+            listOf(0L to 0L, 10_000L to (end - 1), 20_000L to closed),
+        )
+        shortOfTheEnd.forEach { looks ->
+            val notToTheEnd = watchedWith(photo, Policy.AT_THE_END, looks)
+            assertTrue(notToTheEnd.sawItClose, looks.described(photo))
+            assertFalse(notToTheEnd.sawTheEnd, looks.described(photo))
+            assertNull(notToTheEnd.decision, looks.described(photo))
+        }
+
+        // The end of the file found at the first look of all is the seek of the opening; so is the end of the
+        // file found right after a look before the data of the second tile: the opening of the photo is not over
+        // then.
+        listOf(
+            listOf(0L to end, 10_000L to closed),
+            listOf(0L to 0L, 10_000L to end, 20_000L to closed),
+            listOf(0L to 0L, 10_000L to inTile(1), 20_000L to end, 30_000L to closed),
+        ).forEach { looks ->
+            assertFalse(watchedWith(photo, Policy.AT_THE_END, looks).sawTheEnd, looks.described(photo))
+        }
+    }
+
+    /**
+     * From the first look after the cancellation on, the looks are kept, to measure the pauses between them; a
+     * decoder slow to come to the end of the photo is looked at more times than any list should hold. Past the
+     * bound no look more is kept: the first ones stay, whole and in order, and the attempt cannot be judged,
+     * for all that the pauses between the looks kept are short, for the looks that came after are not there to
+     * be measured. Up to the bound exactly, the look that found the photo closed included, all is kept.
+     */
+    @Test
+    fun pastTheBoundNoLookMoreIsKeptAndTheAttemptIsNotJudged() {
+        val photo = PaddedGrid.of(TILES_ACROSS, TILES_DOWN, GAP_OF_A_SMALL_PHOTO)
+        // A round is twice the time between two looks of the dense run below.
+        val round = 200_000L
+        val inTile = { tile: Int -> photo.dataOfTileBeginsAt(tile) + 8 }
+        val closed: Long? = null
+        val opening = listOf(0L to photo.endOfTheFile, 5_000L to 0L, 10_000L to inTile(3))
+        // `cancel()` returned 0.3 ms after the cancelling look; from then on the decoder is seen every 0.1 ms,
+        // half a round apart, twice the bound of times.
+        val seen = THE_MOST_LOOKS_KEPT * 2
+        val dense = (0 until seen).map { (10_300_000L + it * 100_000L) to inTile(4 + it % 2) }
+        val closeAt = { looks: Int -> 10_300_000L + looks * 100_000L }
+
+        val pastTheBound = watchedWith(photo, Policy.IN_THE_WINDOW, opening + dense + (closeAt(seen) to closed))
+        assertTrue(pastTheBound.cutOff)
+        assertEquals(THE_MOST_LOOKS_KEPT, pastTheBound.looks.size)
+        assertEquals(dense.take(THE_MOST_LOOKS_KEPT), pastTheBound.looks.map { it.at to it.position })
+        assertEquals(inTile(4), pastTheBound.positionOnceTheCancelReturned)
+        assertEquals(100_000L, pastTheBound.longestPauseAfterTheCancel)
+        assertTrue(pastTheBound.sawItClose)
+        assertEquals(opening.size + seen, pastTheBound.sightings)
+        assertNull(pastTheBound.fromTheLastLookToTheClose)
+        val verdict = judge(pastTheBound, photo, round)
+        assertTrue(
+            verdict is Verdict.NotJudged &&
+                verdict.why.startsWith("the watcher kept $THE_MOST_LOOKS_KEPT looks after the cancellation and no more"),
+            verdict.described(),
+        )
+
+        // Up to the bound exactly, the look that found the photo closed included: every look is kept, and the
+        // attempt is judged like any other, by the pauses from the first look after the cancellation to the close.
+        val within = dense.take(THE_MOST_LOOKS_KEPT - 1)
+        val toTheBound = watchedWith(photo, Policy.IN_THE_WINDOW, opening + within + (closeAt(within.size) to closed))
+        assertFalse(toTheBound.cutOff)
+        assertEquals(THE_MOST_LOOKS_KEPT, toTheBound.looks.size)
+        assertEquals(100_000L, toTheBound.longestPauseAfterTheCancel)
+        assertEquals(100_000L, toTheBound.fromTheLastLookToTheClose)
+        assertTrue(judge(toTheBound, photo, round) is Verdict.Judged)
+        val heldOffAtTheClose = watchedWith(
+            photo,
+            Policy.IN_THE_WINDOW,
+            opening + within + ((closeAt(within.size) + round) to closed),
+        )
+        assertEquals(100_000L + round, heldOffAtTheClose.longestPauseAfterTheCancel)
+        assertTrue(judge(heldOffAtTheClose, photo, round) is Verdict.NotJudged)
     }
 
     /**
@@ -774,7 +1047,7 @@ class AndroidHeifConverterDeviceTest {
             watcher.close()
             Attempt(
                 "$name.jpg", folder, registered.get(), call.completedValue(), endingOfTheDestination,
-                endingOfTheTransfer, before, after, watcher.reading(),
+                endingOfTheTransfer, before, after, watcher.watching(),
             )
         } finally {
             watcher.close()
@@ -840,8 +1113,18 @@ class AndroidHeifConverterDeviceTest {
             "first seen at ${photo.placeOf(checkNotNull(reading.firstSeenAt))} " +
                 "and furthest at ${photo.placeOf(reading.furthest)}"
         }
-        val cancelled = reading.decision?.let { "the transfer was cancelled at ${photo.placeOf(it.position)}" }
-            ?: "the transfer was not cancelled"
+        val cancelled = reading.decision?.let { decision ->
+            val first = reading.positionOnceTheCancelReturned?.let { first ->
+                "the first look after the cancellation found the decoder at ${photo.placeOf(first)}"
+            } ?: "no look was made at the open photo after the cancellation returned"
+            val last = reading.lastLookAtTheOpenPhoto?.let { last ->
+                "the last look${if (reading.fromTheLastLookToTheClose != null) " before the close" else ""} " +
+                    "found the decoder at ${photo.placeOf(checkNotNull(last.position))}" +
+                    (reading.fromTheLastLookToTheClose?.let { ", ${millis(it)} ms before the close" } ?: "")
+            } ?: "no look was made at the open photo after the cancellation returned"
+            "the watcher cancelled the transfer at a look that found the decoder at " +
+                "${photo.placeOf(decision.position)}, $first, $last"
+        } ?: "the watcher did not cancel the transfer"
         val ends = listOf(
             "the conversion " + (call?.ending?.described() ?: "was not called"),
             "the store asked to register the copy: $registered",
@@ -851,11 +1134,15 @@ class AndroidHeifConverterDeviceTest {
             "after the abort $afterTheAbort",
         )
         val trouble = reading.trouble?.let { "; the kernel could not be asked: $it" } ?: ""
-        val end = if (reading.sawTheEnd) "seen" else "not seen"
+        val end = if (reading.sawTheEnd) {
+            "read to, from ${reading.cameToTheEndFrom?.let { photo.placeOf(it) }}"
+        } else {
+            "not read to"
+        }
         val close = if (reading.sawItClose) "seen" else "not seen"
         return "the decoder $seen; $cancelled, ${reading.sightings} observations, " +
-            "${millis(reading.meanTimeBetweenTwoSightings)} ms apart at the mean, the end $end and the close " +
-            "$close; the longest pause after the cancellation " +
+            "${millis(reading.meanTimeBetweenTwoSightings)} ms apart at the mean, the end of the photo $end " +
+            "and the close $close; the longest pause after the cancellation " +
             "${millis(reading.longestPauseAfterTheCancel)} ms; " + ends.joinToString("; ") + trouble
     }
 
@@ -959,36 +1246,6 @@ class AndroidHeifConverterDeviceTest {
     }
 
     /**
-     * Why the furthest the reading was seen to come does not tell whether the decoder was asked once the
-     * transfer was cancelled; `null` when it does tell. It does only when the decoder was at a tile well away
-     * from the end of the photo once the cancellation was through, and when the watcher kept the decoder in
-     * sight from there to its closing the photo: it saw that close, and no two of its looks were ever as far
-     * apart as a round.
-     */
-    private fun whyItCannotBeJudged(one: Attempt, photo: PaddedGrid, shortestRound: Long): String? {
-        val reading = one.reading
-        val decision = reading.decision
-            ?: return "the watcher did not cancel the transfer: " + (
-                reading.firstSeenAt?.let { "it first saw the decoder at ${photo.placeOf(it)}" }
-                    ?: "it never saw the decoder"
-                )
-        val through = decision.positionWhenTheCancelReturned
-        val tile = photo.tileBeingRead(through)
-            ?: return "the decoder was at ${photo.placeOf(through)} by the time the cancellation was through"
-        if (tile + TILES_READ_ON_AFTER_A_CANCEL + 1 > photo.tileCount) {
-            return "the decoder was at tile $tile of ${photo.tileCount} by the time the cancellation was " +
-                "through, too near the end to tell reading on from finishing"
-        }
-        if (!reading.sawItClose) return "the watcher did not see the decoder close the photo"
-        if (reading.longestPauseAfterTheCancel >= shortestRound) {
-            val pause = millis(reading.longestPauseAfterTheCancel)
-            return "the watcher lost sight of the decoder for $pause after the cancellation, " +
-                "longer than a round (${millis(shortestRound)})"
-        }
-        return null
-    }
-
-    /**
      * Decodes the photo to its end with a hook that notes nothing but the time of each question, and tells the
      * shortest time between two of them, in nanoseconds. Nothing is registered in the gallery.
      */
@@ -1010,9 +1267,6 @@ class AndroidHeifConverterDeviceTest {
             assertTrue(isRed(image.getPixel(x, y)), "Tile $tile of ${photo.tileCount} is not in the copy")
         }
     }
-
-    /** A number of nanoseconds as milliseconds with three decimals, for the log and for failures. */
-    private fun millis(nanoseconds: Long): String = String.format(Locale.ROOT, "%.3f", nanoseconds / 1e6)
 
     /** How a call of the conversion function ended, for failures: the failure, or that it returned as a success. */
     private fun Result<Unit>.described(): String = exceptionOrNull()?.toString() ?: "a success"
@@ -1061,72 +1315,14 @@ class AndroidHeifConverterDeviceTest {
          */
         const val ATTEMPTS = 10
 
-        /**
-         * How many tiles at the most a decoder that is asked reads on after the question at which the transfer
-         * stands cancelled: the round asked for when the answer is already "cancelled" is decoded all the same.
-         */
-        const val TILES_READ_ON_AFTER_A_CANCEL = 2
+        /** The gap between the data of two tiles of a photo fed to the watcher as looks of the test's own making. */
+        const val GAP_OF_A_SMALL_PHOTO = 1024
     }
 }
 
 /**
- * The first tile of the grid at which a transfer is cancelled: away from the first questions of the decoder,
- * which come close upon one another while the photo is opened.
- */
-private const val FIRST_TILE_TO_CANCEL_AT = 3
-
-/** When the watcher of a transfer cancels it. */
-private enum class Policy {
-    /** While the decoder is at a tile of the photo, well away from both ends of the grid. */
-    IN_THE_WINDOW,
-
-    /** Once the decoder has read the photo to its end and is still at work in it. */
-    AT_THE_END,
-
-    /** Never. */
-    NEVER;
-
-    /** Whether a transfer is cancelled now that the decoder reads the photo at [tile], or at its [end]. */
-    fun cancelsAt(tile: Int?, end: Boolean): Boolean = when (this) {
-        IN_THE_WINDOW -> end || (tile != null && tile >= FIRST_TILE_TO_CANCEL_AT)
-        AT_THE_END -> end
-        NEVER -> false
-    }
-}
-
-/** What the watcher saw of the decoder reading the photo. */
-private class Watching(
-    /** Where the decoder was first seen reading; `null` when it was never seen. */
-    val firstSeenAt: Long?,
-    /** How many times the decoder was seen. */
-    val sightings: Int,
-    /** The furthest the reading was ever seen to have come; 0 when it was never seen. */
-    val furthest: Long,
-    /** Whether the decoder was seen to have read the photo to its end, and then to have closed it. */
-    val sawTheEnd: Boolean,
-    val sawItClose: Boolean,
-    /** When the transfer was cancelled, and where the decoder was reading then; `null` when it was not. */
-    val decision: Decision?,
-    /** The longest time between two observations after the cancellation, in nanoseconds; 0 when there was none. */
-    val longestPauseAfterTheCancel: Long,
-    /** The mean time between two sightings of the reading, in nanoseconds; 0 when it was seen once or never. */
-    val meanTimeBetweenTwoSightings: Long,
-    /** Why the kernel could not be asked, in its own words; `null` when it could be asked every time. */
-    val trouble: String?,
-)
-
-/** When the watcher cancelled the transfer, and where the decoder was reading the photo then. */
-private class Decision(
-    /** The tile whose data the decoder had read last, counted from 1; `null` at the end of the file. */
-    val tile: Int?,
-    val position: Long,
-) {
-    /** Where the reading stood once `cancel()` had returned; the end of the file when the photo was closed by then. */
-    var positionWhenTheCancelReturned = position
-}
-
-/**
- * Watches where in the photo the decoder reads from, and cancels the transfer as its [policy] says.
+ * Watches where in the photo the decoder reads from, and cancels the transfer as its [policy] says. What it
+ * comes to know of the reading it writes down in [TheReadingOfThePhoto].
  *
  * The kernel lists every file this process has open in `/proc/self/fd`, each entry leading to the file, and
  * says of each in `/proc/self/fdinfo` how far the reading has come. The photo is [kept]: named by the
@@ -1140,26 +1336,22 @@ private class Decision(
  * the number was given to a new opening. Where the reading stands is no sign of that, for the photo is read
  * again from its beginning once the decode is over; the furthest the reading was ever seen to come is kept,
  * whatever is read after that.
+ *
+ * The looks are timed by the clock and handed in as they come, one at every turn. How long the watcher went
+ * without a look at the open photo is measured from one look to the next, and whether the photo was read to
+ * its end by reading is told from where the look before the last one found the reading: both are
+ * [TheReadingOfThePhoto]'s to tell.
  */
 private class WatcherOfTheReading(
     private val kept: AtomicReference<ThePhoto?>,
-    private val photo: PaddedGrid,
-    private val policy: Policy,
+    photo: PaddedGrid,
+    policy: Policy,
     private val gate: CountDownLatch?,
-    private val cancel: () -> Unit,
+    cancel: () -> Unit,
 ) : AutoCloseable {
     private val watching = AtomicBoolean(true)
     private var closed = false
-
-    private var firstSeenAt: Long? = null
-    private var sightings = 0
-    private var furthest = 0L
-    private var sawTheEnd = false
-    private var sawItClose = false
-    private var decision: Decision? = null
-    private var longestPauseAfterTheCancel = 0L
-    private var watchedFor = 0L
-    private var seenAtLast = 0L
+    private val reading = TheReadingOfThePhoto(photo, policy, cancel)
     private var trouble: String? = null
 
     private val thread = Thread(::watch, "watcher-of-the-reading").apply {
@@ -1168,17 +1360,7 @@ private class WatcherOfTheReading(
     }
 
     /** What was seen; whole only once the watcher is closed. */
-    fun reading(): Watching = Watching(
-        firstSeenAt,
-        sightings,
-        furthest,
-        sawTheEnd,
-        sawItClose,
-        decision,
-        longestPauseAfterTheCancel,
-        if (sightings > 1) watchedFor / (sightings - 1) else 0L,
-        trouble,
-    )
+    fun watching(): Watching = reading.watching(trouble)
 
     override fun close() {
         if (closed) return
@@ -1203,61 +1385,29 @@ private class WatcherOfTheReading(
                     LockSupport.parkNanos(BETWEEN_TWO_LOOKS)
                     continue
                 }
-                firstSeenAt = open.position
-                seenAtLast = System.nanoTime()
                 // The photo is found: its entry alone is read from here, as often as the kernel can be asked.
+                // The entry is opened before the first look, so that the look after the cancellation is not
+                // held up by it.
                 try {
                     TheKernelsAccountOfTheFileOpenAs(open.descriptor).use { account ->
-                        seen(open.position)
+                        if (!reading.look(System.nanoTime(), open.position)) return
                         while (watching.get()) {
                             val said = account.says()
-                            if (said == null || said.inode != the.inode) {
-                                sawItClose = true
+                            if (!reading.look(System.nanoTime(), said?.takeIf { it.inode == the.inode }?.position)) {
                                 return
-                            }
-                            seen(said.position)
-                            val tile = photo.tileBeingRead(said.position)
-                            val atTheEnd = said.position >= photo.endOfTheFile
-                            if (decision == null && policy.cancelsAt(tile, atTheEnd)) {
-                                val taken = Decision(tile, said.position)
-                                decision = taken
-                                cancel()
-                                // Where the reading stands now that the cancellation is through: that is where
-                                // the decoder was when the job was cancelled for certain, and the judgement goes
-                                // by it. The end of the file when the photo was closed by then. This is a look
-                                // like any other: the time of it is when the watching from here to the close
-                                // begins.
-                                val after = account.says()?.takeIf { it.inode == the.inode }?.position
-                                    ?: photo.endOfTheFile
-                                taken.positionWhenTheCancelReturned = after
-                                furthest = maxOf(furthest, after)
-                                sightings += 1
-                                seenAtLast = System.nanoTime()
                             }
                         }
                     }
                 } catch (gone: ErrnoException) {
                     // Closed in the moment between the finding of the photo and the opening of its entry.
                     if (gone.errno != OsConstants.ENOENT) throw gone
-                    sawItClose = true
+                    reading.look(System.nanoTime(), null)
                 }
                 return
             }
         } catch (failure: Throwable) {
             trouble = failure.toString()
         }
-    }
-
-    /** Notes a sighting of the reading at [position], and how long it has been since the one before. */
-    private fun seen(position: Long) {
-        val seenAt = System.nanoTime()
-        val sinceTheOneBefore = seenAt - seenAtLast
-        watchedFor += sinceTheOneBefore
-        seenAtLast = seenAt
-        furthest = maxOf(furthest, position)
-        sightings += 1
-        if (position >= photo.endOfTheFile) sawTheEnd = true
-        if (decision != null) longestPauseAfterTheCancel = maxOf(longestPauseAfterTheCancel, sinceTheOneBefore)
     }
 
     private companion object {

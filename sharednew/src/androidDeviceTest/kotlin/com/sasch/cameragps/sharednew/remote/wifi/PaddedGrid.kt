@@ -36,7 +36,11 @@ internal class PaddedGrid private constructor(
         ((tile - 1) % tilesAcross) * TILE_WIDTH + TILE_WIDTH / 2
         ) to (((tile - 1) / tilesAcross) * TILE_HEIGHT + TILE_HEIGHT / 2)
 
-    /** The length of the file of the photo. The decoder has read the data of every tile once it reads up to here. */
+    /**
+     * The length of the file of the photo. The decoder has read the data of every tile once it reads up to here
+     * by reading; the reader seeks up to here once before that, at the opening of the photo, to take the length
+     * of the file.
+     */
     val endOfTheFile: Long get() = bytes.size.toLong()
 
     /**
