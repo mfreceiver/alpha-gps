@@ -11,6 +11,7 @@ import kotlinx.coroutines.runBlocking
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
 class AndroidHeifConverterTest {
@@ -40,11 +41,14 @@ class AndroidHeifConverterTest {
             // one, and reporting it as a failed conversion would send the operator looking for a
             // decoding fault that did not happen. The caller sits on the dispatcher of the real
             // transfer, so no change of dispatcher, only the conversion itself, carries the ending back.
+            val cause = IllegalStateException("the operation's original cause")
+            val operationCancellation =
+                CancellationException("the path could not be read because the operation was cancelled", cause)
             var pathReads = 0
             val source = object : File("unused.hif") {
                 override fun getAbsolutePath(): String {
                     pathReads++
-                    throw CancellationException("the path could not be read because the operation was cancelled")
+                    throw operationCancellation
                 }
             }
             val ending = runBlocking(Dispatchers.IO) {
@@ -53,11 +57,11 @@ class AndroidHeifConverterTest {
                 ofTheConversion
             }
             assertTrue(ending.isFailure, "the conversion ended as $ending while the transfer was still active")
-            val cancellation = ending.exceptionOrNull() as? CancellationException
-            assertEquals(
-                "the path could not be read because the operation was cancelled",
-                cancellation?.message,
-                "the call ended as $ending",
+            val cancellation = assertIs<CancellationException>(ending.exceptionOrNull())
+            // Coroutine stack-trace recovery can wrap the original cancellation even on the same dispatcher.
+            assertTrue(
+                generateSequence<Throwable>(cancellation) { it.cause }.any { it === operationCancellation },
+                "the caller must receive the original cancellation in the exception chain",
             )
             assertEquals(1, pathReads)
             assertEquals(emptyList<String>(), logs.lines, "the cancellation was reported as a failure")
