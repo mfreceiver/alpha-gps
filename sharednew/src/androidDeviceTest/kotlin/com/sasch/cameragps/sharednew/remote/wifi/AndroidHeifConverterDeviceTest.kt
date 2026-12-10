@@ -236,10 +236,12 @@ class AndroidHeifConverterDeviceTest {
         )
         assertFailsWith<CancellationException> { transfer.await() }
         Log.i(TAG, "the conversion function ended as ${callMade.described()}; the destination's prepare() ended as $endingOfTheDestination")
+        // How many times it was asked, no more than that: six are a whole decode, so the questions went on to
+        // the end of the photo; fewer say that it was asked fewer times, not where the decoder stopped.
         assertTrue(
             questions.size in 3..5,
-            "The decoder must have been asked after it began and must not have come to its last question: it " +
-                "was asked ${questions.size} times, and a whole decode is asked 6 times",
+            "The decoder must be asked 3 to 5 times when the transfer is cancelled half way; it was asked " +
+                "${questions.size} times, and a whole decode is asked 6 times",
         )
         assertEquals(emptyList<File>(), folder.listFiles()?.toList(), "No conversion file may be left behind")
         assertEquals(
@@ -251,8 +253,10 @@ class AndroidHeifConverterDeviceTest {
 
     /**
      * The same four tiles decoded to the end: the decoder asks about the cancellation six times, once before
-     * it decodes, before each tile and once after it. Fewer questions in the test above therefore mean a
-     * decode that was stopped, not one that asks less often.
+     * it decodes, before each tile and once after it. That is what the test above counts against: asked six
+     * times there, the questions went on to the end of the photo. Asked fewer times says no more than that;
+     * a decoder that went on decoding after the question of the cancellation and asked no more looks the
+     * same as one that stopped at it.
      */
     @Test
     fun aGridDecodedToTheEndIsAskedSixTimesAndBecomesAWholeJpeg() = runTest {
@@ -370,18 +374,24 @@ class AndroidHeifConverterDeviceTest {
      * Not evidence, by `DECISIONS.md` D-028. What this test makes of an attempt stands or falls by the
      * scheduling of the watcher alone, as three rounds of review found: a cancellation that reached the
      * transfer only after the conversion had returned was counted as a control on the conversion, and a
-     * correct transfer whose `cancel()` came a little late was reported as a decoder reading on. A pass
-     * here is no sign that the decoder stopped. What this test says about where the decoder stopped is
-     * not weighed at sign-off; how the conversion and its destination end, and what they leave behind,
-     * is guarded by the other tests of this file.
+     * correct transfer whose `cancel()` came a little late failed on the ending of its conversion, which
+     * had returned a copy, while `prepare()` and the transfer ended as cancelled. A pass here is no sign
+     * that the decoder stopped. What this test says about where the decoder stopped is not weighed at
+     * sign-off; how the conversion and its destination end, and what they leave behind, is guarded by the
+     * other tests of this file.
      *
      * It is kept, and still run, for one thing: a conversion that reports the cancellation only when the
      * hook is there turns red here and nowhere else, while every test that counts at sign-off stays green.
-     * It does not say so in the same words every time, so a red here is read for what it says. A decoder
-     * read past the boundary, to the end of the file or only to a tile far past the ones the verdict looks
-     * at, is the sign just described and is worth a look at the conversion. A file or a gallery row left
-     * behind is a failure about the cleaning up, dealt with like any other. A transfer that ended as a
-     * success says the cancellation came too late for this attempt to tell anything.
+     * It does not say so in the same words every time, so a red here is read for what it says, ending by
+     * ending: the conversion function, the destination's `prepare()` and the transfer are three, and the
+     * line the failure carries names all three. A decoder read past the boundary, to the end of the file
+     * or only to a tile far past the ones the verdict looks at, is the sign just described and is worth a
+     * look at the conversion. A file or a gallery row left behind is a failure about the cleaning up,
+     * dealt with like any other. A conversion that returned a copy, with `prepare()` and the transfer
+     * cancelled, says the cancellation came too late for this attempt to say anything about the decoder:
+     * it reached the transfer only after the conversion's last look at the cancellation, and the clock in
+     * the same line tells by how much. A conversion that was never called is not that: the transfer ended
+     * before the destination got as far as it.
      */
     @Test
     fun unobservedDecodePollReadsTheCancelledJob() = runTest {
@@ -454,6 +464,76 @@ class AndroidHeifConverterDeviceTest {
         Log.i(TAG, tooLateLine)
         assertEquals(0, tooLate.reading.sightings, tooLateLine)
         Log.i(TAG, "$judged of $ATTEMPTS attempts judged; a round takes ${millis(shortestRound)} at the least")
+    }
+
+    /**
+     * Records of the test's own making, read by the same [Attempt.assertHowItEnded] as every real attempt, so
+     * that a red of that test is read ending by ending. A conversion that was never called is not one that
+     * returned a copy, and only a copy returned before a request that came after the conversion completed is
+     * said to have come too late for the attempt to say anything. The line of each failure names how the
+     * conversion, `prepare()` and the transfer ended, and what was left behind is looked at all the same.
+     */
+    @Test
+    fun aConversionThatWasNotCalledIsNotReadAsOneThatReturnedBeforeALateRequest() {
+        val photo = PaddedGrid.of(TILES_ACROSS, TILES_DOWN, GAP)
+        val folder = newFolder()
+        val nothing = LeftBehind(emptyList(), emptyList(), jpegHasData = false)
+        val reading = TheReadingOfThePhoto(photo, Policy.NEVER) {}.watching(null)
+        val cancelled = CancellationException("The transfer was cancelled")
+        val overAt = 1_000_000_000L
+        val askedHalfWay = HowTheTransferEnded.WHILE_READING
+
+        fun attempt(
+            call: CallOfTheConversion?,
+            request: WatcherCancellation? = null,
+            afterTheAbort: LeftBehind = nothing,
+        ) = Attempt("DSC04124.jpg", folder, null, request, call, cancelled, cancelled, nothing, afterTheAbort, reading)
+
+        fun whatItSays(one: Attempt): String =
+            assertFailsWith<AssertionError> { one.assertHowItEnded(askedHalfWay, one.described(photo)) }.message ?: ""
+
+        // Not called: the transfer ended before the destination got as far as the conversion. That is not late.
+        val notCalled = whatItSays(attempt(call = null))
+        assertTrue(notCalled.startsWith("The conversion was not called, not as cancelled; "), notCalled)
+        assertFalse("too late" in notCalled, notCalled)
+        assertFalse("a success" in notCalled, notCalled)
+
+        // Called, and it returned a copy; the request came only after the conversion completed.
+        val made = CallOfTheConversion(overAt, Result.success(Unit))
+        val late = whatItSays(attempt(made, WatcherCancellation(overAt + 3_407_000L, overAt + 3_500_000L)))
+        assertTrue(
+            late.startsWith(
+                "The conversion ended as a success, the request coming 3.407 ms after the conversion completed: " +
+                    "too late for this attempt to say anything about the decoder, not as cancelled; ",
+            ),
+            late,
+        )
+
+        // The same, with the request before the conversion's end was put on record: not said to be late.
+        val beforeItsEnd = whatItSays(attempt(made, WatcherCancellation(overAt - 30_000_000L, overAt - 29_000_000L)))
+        assertTrue(
+            beforeItsEnd.startsWith(
+                "The conversion ended as a success, the request coming 30.000 ms before the conversion's end " +
+                    "was recorded, not as cancelled; ",
+            ),
+            beforeItsEnd,
+        )
+        assertFalse("too late" in beforeItsEnd, beforeItsEnd)
+
+        // Each line names the ending of the conversion, of `prepare()` and of the transfer.
+        for (said in listOf(notCalled, late, beforeItsEnd)) {
+            assertTrue("prepare() $cancelled; the transfer $cancelled; before the abort" in said, said)
+        }
+        assertTrue("the conversion was not called; the store asked to register the copy" in notCalled, notCalled)
+        assertTrue("the conversion a success; the store asked to register the copy" in late, late)
+
+        // What was left behind is looked at whatever became of the conversion.
+        val endedCancelled = CallOfTheConversion(overAt, Result.failure(cancelled))
+        attempt(endedCancelled).assertHowItEnded(askedHalfWay, "as it should be")
+        val leftBehind = whatItSays(
+            attempt(endedCancelled, afterTheAbort = LeftBehind(listOf("DSC04124.jpg"), emptyList(), jpegHasData = false)),
+        )
+        assertTrue(leftBehind.startsWith("A normal abort() left [DSC04124.jpg] behind in the folder; "), leftBehind)
     }
 
     /**
@@ -1453,6 +1533,8 @@ class AndroidHeifConverterDeviceTest {
      * nothing in the gallery: a copy that was made and not committed is removed with the rest.
      */
     private fun Attempt.assertHowItEnded(how: HowTheTransferEnded, line: String) {
+        // For the destination's `prepare()` and for the transfer, no ending at all is a success. The conversion
+        // is read by [howTheConversionEnded]: not called is not the same as having returned a copy.
         fun mustHaveEndedCancelled(ending: Throwable?, what: String) {
             assertTrue(
                 ending is CancellationException,
@@ -1464,7 +1546,10 @@ class AndroidHeifConverterDeviceTest {
         val jpegHasData = beforeTheAbort.jpegHasData
         when (how) {
             HowTheTransferEnded.WHILE_READING -> {
-                mustHaveEndedCancelled(ofTheConversion, "The conversion")
+                assertTrue(
+                    ofTheConversion is CancellationException,
+                    "The conversion ${howTheConversionEnded()}, not as cancelled; $line",
+                )
                 mustHaveEndedCancelled(endingOfTheDestination, "The destination's prepare()")
                 mustHaveEndedCancelled(endingOfTheTransfer, "The transfer")
                 assertFalse(
@@ -1476,7 +1561,7 @@ class AndroidHeifConverterDeviceTest {
             HowTheTransferEnded.CANCELLED_LATE -> {
                 assertTrue(
                     copyIsMade || ofTheConversion is CancellationException,
-                    "The conversion ended as $ofTheConversion; $line",
+                    "The conversion ${howTheConversionEnded()}; $line",
                 )
                 mustHaveEndedCancelled(endingOfTheDestination, "The destination's prepare()")
                 mustHaveEndedCancelled(endingOfTheTransfer, "The transfer")
@@ -1519,6 +1604,28 @@ class AndroidHeifConverterDeviceTest {
             afterTheAbort.rows,
             "A normal abort() left ${afterTheAbort.rows.map { it.name }} behind in the gallery; $line",
         )
+    }
+
+    /**
+     * How the conversion ended, in the words of a failure that found it other than as cancelled. A conversion
+     * that was never called is said so, apart from one that returned a copy. Of one that returned a copy while
+     * the transfer was cancelled afterwards it says when the request of the watcher came next to the end of
+     * the conversion, by the clock. After the conversion completed is a cancellation that came too late for
+     * the attempt to say anything about the decoder. Before it is not called that, and is worth a look at the
+     * conversion; though the clock is read only once the call has returned, so a request that came in between
+     * is counted there as well.
+     */
+    private fun Attempt.howTheConversionEnded(): String {
+        val made = call ?: return "was not called"
+        made.ending.exceptionOrNull()?.let { return "ended as $it" }
+        val request = cancellation ?: return "ended as a success, no request of the watcher being recorded"
+        val gap = request.startedAt - made.overAt
+        return if (gap >= 0L) {
+            "ended as a success, the request coming ${millis(gap)} ms after the conversion completed: too " +
+                "late for this attempt to say anything about the decoder"
+        } else {
+            "ended as a success, the request coming ${millis(-gap)} ms before the conversion's end was recorded"
+        }
     }
 
     /** How the cancellation of the transfer stood to the reading of the photo by its decoder. */
