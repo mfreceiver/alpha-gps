@@ -81,10 +81,10 @@ internal class Decision(
  * read anything; a look that falls in between must not pass for the end of the photo. It cannot: until the
  * decoder comes to the data of the second tile its reading is short of that data, as the reference decode
  * holds of the first questions, so a look beyond it tells that the decoding is under way. And by reading the
- * end of the file is come to only with the last tile, whose data the reader reads up to the end of the file
- * with one read. The look before may find the reading in the data of that tile, but as a rule it finds it
- * where reading the tile before left the offset, in the nothing after that tile's data: the moment in between
- * is shorter than a look.
+ * end of the file is come to only with the last tile, whose data the reader reads up to the end of the file.
+ * The look before that one finds the reading in the data of that tile or in the nothing after the tile
+ * before; on a device both were seen about as often. Either place is beyond the data of the first tile by
+ * far, so the rule holds of both, and it could not ask for the data of the last tile alone.
  *
  * From the first look after `cancel()` returned on, every look is kept, with its time and its place, up to
  * [THE_MOST_LOOKS_KEPT] of them. How far the decoder read on after the cancellation is judged from these
