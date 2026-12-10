@@ -58,7 +58,7 @@ internal inline fun measureLook(nanoTime: () -> Long = System::nanoTime, readPos
     return Look(startedAt, nanoTime(), position)
 }
 
-/** The look at which the watcher cancelled the transfer. */
+/** The observation that prompted the watcher to call cancel(). */
 internal class Decision(
     /** The tile whose data the decoder had read last at that look; `null` when the reading stood elsewhere. */
     val tile: Int?,
@@ -66,6 +66,8 @@ internal class Decision(
     val position: Long,
     /** Where the reading stood at the look before it; `null` when the cancelling look was the first. */
     val positionOfTheLookBefore: Long?,
+    /** When the fdinfo query finished, before EOF confirmation and the cancellation call. */
+    val observedAt: Long,
 )
 
 /**
@@ -85,11 +87,9 @@ internal class Decision(
  * earlier tile to EOF leaves the final tile unobserved, even if the decode eventually succeeds.
  *
  * From the first look after `cancel()` returned on, every look is kept, with its time and its place, up to
- * [THE_MOST_LOOKS_KEPT] of them. How far the decoder read on after the cancellation is judged from these
- * looks themselves, not from sums made of them as they came. The look that finds the photo closed is kept
- * like any other: were the watcher held off from its last look at the open photo to that one, the decoder may
- * have read on to the end of the photo in between. Past the bound nothing more is kept, and
- * [Watching.cutOff] says so.
+ * [THE_MOST_LOOKS_KEPT] of them. The query that finds the photo closed also bounds the last possible gap.
+ * Past the sample cap the maximum confirmed tile or EOF offset still records evidence of an overrun,
+ * but [Watching.cutOff] prevents the retained prefix from proving a timely stop.
  */
 internal class TheReadingOfThePhoto(
     private val photo: PaddedGrid,
@@ -124,16 +124,18 @@ internal class TheReadingOfThePhoto(
     var sawItClose = false
         private set
 
-    /** The look at which the watcher cancelled the transfer; `null` when it did not. */
+    /** The observation that prompted the watcher to call cancel(); `null` when it did not. */
     var decision: Decision? = null
         private set
 
     private var whereTheLookBeforeFoundIt: Long? = null
+    private var atConfirmedEnd = false
     private var watchedFor = 0L
     private var seenAtLast = 0L
     private val looks = ArrayList<Look>()
     private var cutOff = false
     private var furthestAfterTheCancel: Long? = null
+    private var sawUnconfirmedEndAfterTheCancel = false
 
     /**
      * Hands in a completed fdinfo query. Returns whether the watcher is to go on looking: `false` once the photo
@@ -154,27 +156,32 @@ internal class TheReadingOfThePhoto(
         if (sightings == 0) firstSeenAt = position else watchedFor += look.finishedAt - seenAtLast
         seenAtLast = look.finishedAt
         sightings += 1
-        if (
-            !sawTheEnd && position == photo.endOfTheFile && ofTheLookBefore != null &&
-            ofTheLookBefore >= photo.dataOfTileBeginsAt(1) && ofTheLookBefore < photo.endOfTheFile
-        ) {
-            if (ofTheLookBefore >= photo.dataOfTileBeginsAt(photo.tileCount) && canConfirmEnd()) {
+        val tile = photo.tileBeingRead(position)
+        if (position != photo.endOfTheFile) {
+            atConfirmedEnd = false
+        } else if (ofTheLookBefore != photo.endOfTheFile) {
+            val previousTile = ofTheLookBefore?.let(photo::tileBeingRead)
+            atConfirmedEnd = previousTile == photo.tileCount && canConfirmEnd()
+            if (atConfirmedEnd) {
+                if (!sawTheEnd) cameToTheEndFrom = ofTheLookBefore
                 sawTheEnd = true
-                cameToTheEndFrom = ofTheLookBefore
-            } else {
+            } else if (previousTile != null) {
                 unconfirmedEndFrom = ofTheLookBefore
             }
         }
-        if (position < photo.endOfTheFile || sawTheEnd) furthest = maxOf(furthest, position)
+        if (position < photo.endOfTheFile || atConfirmedEnd) furthest = maxOf(furthest, position)
         whereTheLookBeforeFoundIt = position
-        val tile = photo.tileBeingRead(position)
         if (decision != null) {
-            furthestAfterTheCancel = maxOf(furthestAfterTheCancel ?: position, position)
+            if (tile != null || atConfirmedEnd) {
+                furthestAfterTheCancel = maxOf(furthestAfterTheCancel ?: position, position)
+            } else if (position == photo.endOfTheFile) {
+                sawUnconfirmedEndAfterTheCancel = true
+            }
             keep(look)
             return true
         }
         if (!policy.cancelsAt(tile, sawTheEnd)) return true
-        decision = Decision(tile, position, ofTheLookBefore)
+        decision = Decision(tile, position, ofTheLookBefore, look.finishedAt)
         cancel()
         return true
     }
@@ -191,6 +198,7 @@ internal class TheReadingOfThePhoto(
         decision,
         looks.toList(),
         furthestAfterTheCancel,
+        sawUnconfirmedEndAfterTheCancel,
         cutOff,
         if (sightings > 1) watchedFor / (sightings - 1) else 0L,
         trouble,
@@ -217,7 +225,7 @@ internal class Watching(
     val unconfirmedEndFrom: Long?,
     /** Whether a look found the photo closed. */
     val sawItClose: Boolean,
-    /** The look at which the watcher cancelled the transfer; `null` when it did not. */
+    /** The observation that prompted the watcher to call cancel(); `null` when it did not. */
     val decision: Decision?,
     /**
      * Every look from the first one after the cancellation returned on, in their order, up to
@@ -226,8 +234,10 @@ internal class Watching(
      * after the cancellation returned.
      */
     val looks: List<Look>,
-    /** Greatest offset reported after cancellation returned, including reports beyond the timed sample cap. */
+    /** Greatest tile or confirmed EOF offset after cancellation returned, even beyond the timed sample cap. */
     val furthestAfterTheCancel: Long?,
+    /** Whether a post-cancel EOF could have come from a length seek rather than a read. */
+    val sawUnconfirmedEndAfterTheCancel: Boolean,
     /** Whether more looks came after the cancellation than are kept. */
     val cutOff: Boolean,
     /** The mean time between two sightings of the reading, in nanoseconds; 0 when it was seen once or never. */
@@ -316,6 +326,9 @@ internal fun judge(reading: Watching, photo: PaddedGrid, shortestRound: Long): V
                 "sight of the decoder cannot be told",
         )
     }
+    if (reading.sawUnconfirmedEndAfterTheCancel) {
+        return Verdict.NotJudged("an unconfirmed EOF interrupted the post-cancel readings")
+    }
     if (reading.longestPauseAfterTheCancel >= shortestRound) {
         return Verdict.NotJudged(
             "the possible gap between post-cancel observations was ${millis(reading.longestPauseAfterTheCancel)} ms, " +
@@ -326,7 +339,7 @@ internal fun judge(reading: Watching, photo: PaddedGrid, shortestRound: Long): V
 }
 
 /**
- * Rejects a reported offset beyond the allowed boundary, independently of the timing verdict. The first
+ * Rejects a confirmed tile or EOF offset beyond the allowed boundary, independently of the timing verdict. The first
  * post-cancel query must place the decoder in a tile with a boundary still ahead. An observed overrun
  * is evidence even when missing samples prevent the attempt from proving a timely stop.
  */
@@ -337,9 +350,9 @@ private fun assertNoObservedOverrun(reading: Watching, photo: PaddedGrid, line: 
     if (upTo > photo.tileCount) return
     val furthest = checkNotNull(reading.furthestAfterTheCancel)
     if (furthest < photo.dataOfTileBeginsAt(upTo)) return
-    val cancelledAt = reading.decision?.let { "the look that cancelled the transfer found the decoder at ${photo.placeOf(it.position)}" }
+    val cancelledAt = reading.decision?.let { "the look that prompted cancel() found the decoder at ${photo.placeOf(it.position)}" }
     val lastLook = reading.lastLookAtTheOpenPhoto?.let { last ->
-        "the last look before the close found the decoder at ${photo.placeOf(checkNotNull(last.position))}" +
+        "the last retained open-file observation was at ${photo.placeOf(checkNotNull(last.position))}" +
             (reading.fromTheLastLookToTheClose?.let { ", up to ${millis(it)} ms before the observed close" } ?: "")
     }
     fail(

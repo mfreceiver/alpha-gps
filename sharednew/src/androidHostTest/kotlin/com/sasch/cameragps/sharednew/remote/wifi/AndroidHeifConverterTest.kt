@@ -58,6 +58,7 @@ class AndroidHeifConverterTest {
             }
             assertTrue(ending.isFailure, "the conversion ended as $ending while the transfer was still active")
             val cancellation = assertIs<CancellationException>(ending.exceptionOrNull())
+            assertEquals(operationCancellation.message, cancellation.message)
             // Coroutine stack-trace recovery can wrap the original cancellation even on the same dispatcher.
             assertTrue(
                 generateSequence<Throwable>(cancellation) { it.cause }.any { it === operationCancellation },

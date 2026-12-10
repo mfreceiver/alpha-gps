@@ -31,6 +31,7 @@ import java.io.FileDescriptor
 import java.io.IOException
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.locks.LockSupport
@@ -357,7 +358,8 @@ class AndroidHeifConverterDeviceTest {
      * the window attempts need not encounter: one without cancellation, run first as the
      * looking of the watcher is warmed up on it, one cancelled only after the copy was registered, one cancelled
      * at the very end of the decode, and one whose watcher came too late to see the decoder at all.
-     * The controls that need proof of EOF retry when the watcher misses the last tile or another required observation.
+     * EOF controls retry when the watcher misses the last tile or cancellation reaches the transfer too late.
+     * Two extra attempts hold the watcher at observed EOF until registration or transfer completion.
      */
     @Test
     fun unobservedDecodePollReadsTheCancelledJob() = runTest {
@@ -407,7 +409,9 @@ class AndroidHeifConverterDeviceTest {
         assertNull(registered.reading.decision, registeredLine)
 
         // The decoder has read the photo to its end and is still at work in it when the transfer is cancelled.
-        val atTheEnd = attemptWithObservedEnd(photo, Policy.AT_THE_END)
+        val delayed = CancellationDelay.entries.map { delayedEndCancellation(photo, it) }
+        val atTheEnd = attemptWithObservedEnd(photo, Policy.AT_THE_END, firstAttempts = delayed)
+        assertTrue(atTheEnd !in delayed, "An EOF control accepted a delayed cancellation")
         val atTheEndLine = atTheEnd.described(photo)
         assertEquals(
             photo.endOfTheFile,
@@ -557,13 +561,31 @@ class AndroidHeifConverterDeviceTest {
         val verdict = assertIs<Verdict.Judged>(judgeAndCheckForOverrun(stoppedShort, photo, round, "stopped short"))
         assertEquals(4, verdict.tileWhenTheCancelReturned)
 
-        // Cancellation returned in tile 4. The next samples show an overrun at the tile 7 boundary or EOF.
+        // A length seek can report EOF and return to the very same tile after cancellation.
+        val lengthSeek = watchedWith(
+            photo,
+            Policy.IN_THE_WINDOW,
+            listOf(
+                0L to inTile(3), 300_000L to inTile(3), 310_000L to photo.endOfTheFile,
+                320_000L to (inTile(3) + 8), 330_000L to closed,
+            ),
+        )
+        assertFalse(lengthSeek.sawTheEnd)
+        assertEquals(inTile(3), lengthSeek.unconfirmedEndFrom)
+        assertIs<Verdict.NotJudged>(judgeAndCheckForOverrun(lengthSeek, photo, round, "a length seek returned to tile 3"))
+        assertEquals(inTile(3) + 8, lengthSeek.furthestAfterTheCancel)
+
+        // Cancellation returned in tile 4. The next samples show a tile 7 overrun or a confirmed EOF.
         val readOn = listOf(
             listOf(0L to inTile(3), 300_000L to inTile(4), 310_000L to inTile(5), 320_000L to inTile(7), 330_000L to closed),
-            listOf(0L to inTile(3), 300_000L to inTile(4), 310_000L to inTile(5), 320_000L to photo.endOfTheFile, 330_000L to closed),
+            listOf(
+                0L to inTile(3), 300_000L to inTile(4), 310_000L to inTile(photo.tileCount),
+                320_000L to photo.endOfTheFile, 330_000L to closed,
+            ),
         )
         readOn.forEach { looks ->
             val seenReadingOn = watchedWith(photo, Policy.IN_THE_WINDOW, looks)
+            assertEquals(looks[looks.lastIndex - 1].second, seenReadingOn.furthestAfterTheCancel)
             val trouble = assertFailsWith<AssertionError> {
                 judgeAndCheckForOverrun(seenReadingOn, photo, round, "read on")
             }
@@ -792,6 +814,23 @@ class AndroidHeifConverterDeviceTest {
             verdict.described(),
         )
 
+        val retained = dense.take(THE_MOST_LOOKS_KEPT)
+        val overrunAfterTheCap = watchedWith(
+            photo,
+            Policy.IN_THE_WINDOW,
+            opening + retained + listOf(
+                closeAt(retained.size) to inTile(7),
+                closeAt(retained.size + 1) to inTile(4),
+                closeAt(retained.size + 2) to closed,
+            ),
+        )
+        assertNotNull(overrunAfterTheCap.lastLookAtTheOpenPhoto)
+        assertEquals(retained.last().second, overrunAfterTheCap.lastLookAtTheOpenPhoto.position)
+        assertEquals(inTile(7), overrunAfterTheCap.furthestAfterTheCancel)
+        assertFailsWith<AssertionError>("An observed overrun after the sample cap must still fail") {
+            judgeAndCheckForOverrun(overrunAfterTheCap, photo, round, "overrun after the sample cap")
+        }
+
         // Up to the bound exactly, the look that found the photo closed included: every look is kept, and the
         // attempt is judged like any other, by the pauses from the first look after the cancellation to the close.
         val within = dense.take(THE_MOST_LOOKS_KEPT - 1)
@@ -1018,8 +1057,10 @@ class AndroidHeifConverterDeviceTest {
         val copyName: String,
         /** The folder the photo was written to and the copy would be made in. */
         val folder: File,
-        /** Whether the destination asked the store to register the copy in the gallery. */
-        val registered: Boolean,
+        /** When the store finished registering the copy, or null if it never registered it. */
+        val registeredAt: Long?,
+        /** When the watcher entered and returned from the cancellation call, if it called. */
+        val cancellation: WatcherCancellation?,
         /** The call of the conversion function; `null` when the destination did not get as far as calling it. */
         val call: CallOfTheConversion?,
         /** How the destination's `prepare()` ended; `null` when it made the copy. */
@@ -1031,14 +1072,62 @@ class AndroidHeifConverterDeviceTest {
         val afterTheAbort: LeftBehind,
         /** What the watcher saw of the decoder reading the photo. */
         val reading: Watching,
-    )
+    ) {
+        val registered: Boolean get() = registeredAt != null
+
+        /** Whether the request reached the transfer during the conversion and before registration. */
+        fun cancellationReachedTheConversion(): Boolean {
+            val request = cancellation ?: return false
+            val conversion = call ?: return false
+            if (request.startedAt - conversion.overAt >= 0L) return false
+            // The watcher can be preempted during cancel(). When its interval straddles conversion
+            // completion, the conversion must itself show that it received the cancellation.
+            val conversionObservedCancellation = conversion.ending.exceptionOrNull() is CancellationException
+            if (request.returnedAt - conversion.overAt >= 0L && !conversionObservedCancellation) return false
+            return registeredAt == null || request.returnedAt - registeredAt < 0L
+        }
+    }
+
+    private class WatcherCancellation(val startedAt: Long, val returnedAt: Long)
+
+    private enum class CancellationDelay { AFTER_TRANSFER, AFTER_REGISTRATION }
 
     /**
-     * One call of the conversion function, as the destination that made it saw it: when it began and when it
-     * was over, and how it ended. Whether the destination called the function at all, and how that went, is
+     * Holds the watcher between EOF confirmation and cancel(). The registration control holds
+     * prepare() open after registration so the observer can cancel a transfer still in progress.
+     */
+    private class DelayedWatcherCancellation(private val delay: CancellationDelay) {
+        private val release = CountDownLatch(1)
+        private val called = CountDownLatch(1)
+        private val endObserved = AtomicBoolean(false)
+
+        fun observedEnd() {
+            endObserved.set(true)
+        }
+
+        fun registered() {
+            if (delay == CancellationDelay.AFTER_REGISTRATION) {
+                release.countDown()
+                if (endObserved.get()) {
+                    check(called.await(5, TimeUnit.SECONDS)) { "The watcher did not cancel after registration" }
+                }
+            }
+        }
+
+        fun transferCompleted() = release.countDown()
+
+        fun awaitRelease() {
+            check(release.await(5, TimeUnit.SECONDS)) { "The delayed watcher was not released" }
+        }
+
+        fun cancellationReturned() = called.countDown()
+    }
+
+    /**
+     * One call of the conversion function, as the destination that made it saw it: when it finished and how it ended. Whether the destination called the function at all, and how that went, is
      * read off the copy and the log alone otherwise, so the destination is handed one that keeps this.
      */
-    private class CallOfTheConversion(val beganAt: Long, var overAt: Long, var ending: Result<Unit>)
+    private class CallOfTheConversion(var overAt: Long, var ending: Result<Unit>)
 
     /**
      * What a folder holds, and what the gallery lists under the name of the copy of a transfer; with whether
@@ -1065,6 +1154,7 @@ class AndroidHeifConverterDeviceTest {
         gate: CountDownLatch? = null,
         cancelAfterRegistering: Boolean = false,
         wrap: (CameraImageDestination) -> CameraImageDestination = { it },
+        cancellationDelay: CancellationDelay? = null,
     ): Attempt = supervisorScope {
         val folder = newFolder()
         // Every attempt has the photo, and so the copy, under a name of its own: a copy the gallery is asked
@@ -1089,10 +1179,12 @@ class AndroidHeifConverterDeviceTest {
         // The destination is given a store of this test, which hands every request on to the store of the
         // product and notes whether the copy was registered. With [cancelAfterRegistering], it cancels the
         // transfer itself, right after that.
-        val registered = AtomicBoolean(false)
+        val registeredAt = AtomicReference<Long?>(null)
+        val delayed = cancellationDelay?.let(::DelayedWatcherCancellation)
         val store = CameraImageStore { info ->
             val destination = wrap(storeOfTheProduct.create(info))
-            registered.set(true)
+            registeredAt.set(System.nanoTime())
+            delayed?.registered()
             if (cancelAfterRegistering) transfer.cancel()
             destination
         }
@@ -1102,14 +1194,21 @@ class AndroidHeifConverterDeviceTest {
             store,
         ) { heif, target ->
             jpeg.set(target)
-            val made = CallOfTheConversion(System.nanoTime(), 0L, Result.success(Unit))
+            val made = CallOfTheConversion(0L, Result.success(Unit))
             call.complete(made)
             val ending = runCatching { convertAndroidHeifToJpeg(heif, target) }
             made.overAt = System.nanoTime()
             made.ending = ending
             ending.getOrThrow()
         }
-        val watcher = WatcherOfTheReading(kept, jpeg, photo, policy, gate) { transfer.cancel() }
+        var cancellation: WatcherCancellation? = null
+        val watcher = WatcherOfTheReading(kept, jpeg, photo, policy, gate, delayed?.let { it::observedEnd }) {
+            delayed?.awaitRelease()
+            val startedAt = System.nanoTime()
+            transfer.cancel()
+            cancellation = WatcherCancellation(startedAt, System.nanoTime())
+            delayed?.cancellationReturned()
+        }
         // The transfer runs under a supervisor: however it ends is read off it below, and an ordinary
         // failure of it must not put an end to this test before what it left behind is looked at.
         transfer = async {
@@ -1126,6 +1225,7 @@ class AndroidHeifConverterDeviceTest {
                 throw failure
             }
         }
+        if (delayed != null) transfer.invokeOnCompletion { delayed.transferCompleted() }
         try {
             val endingOfTheTransfer = try {
                 transfer.await()
@@ -1143,7 +1243,7 @@ class AndroidHeifConverterDeviceTest {
             val after = whatIsLeft(folder, listedBefore)
             watcher.close()
             Attempt(
-                "$name.jpg", folder, registered.get(), call.completedValue(), endingOfTheDestination,
+                "$name.jpg", folder, registeredAt.get(), cancellation, call.completedValue(), endingOfTheDestination,
                 endingOfTheTransfer, before, after, watcher.watching(),
             )
         } finally {
@@ -1174,23 +1274,78 @@ class AndroidHeifConverterDeviceTest {
         return one
     }
 
+    private suspend fun TestScope.delayedEndCancellation(photo: PaddedGrid, delay: CancellationDelay): Attempt {
+        repeat(ATTEMPTS) {
+            val one = transferThroughTheDefaultEntry(photo, Policy.AT_THE_END, cancellationDelay = delay)
+            val line = "$delay control ${it + 1}: ${one.described(photo)}"
+            Log.i(TAG, line)
+            if (one.reading.sawTheEnd) {
+                val cancel = assertNotNull(one.cancellation, line)
+                val registeredAt = assertNotNull(one.registeredAt, line)
+                assertTrue(cancel.startedAt - registeredAt >= 0L, line)
+                when (delay) {
+                    CancellationDelay.AFTER_TRANSFER -> {
+                        assertNull(one.endingOfTheTransfer, line)
+                        return one
+                    }
+                    CancellationDelay.AFTER_REGISTRATION -> {
+                        if (one.endingOfTheDestination is CancellationException) return one
+                    }
+                }
+            }
+            one.assertHowItEndedAfterAnEofControl(line)
+        }
+        fail("The watcher could not demonstrate $delay after observing EOF in $ATTEMPTS attempts")
+    }
+
     /** Runs an EOF control until the observer sees the last tile followed by EOF, or reports exhaustion. */
-    private suspend fun TestScope.attemptWithObservedEnd(photo: PaddedGrid, policy: Policy): Attempt {
+    private suspend fun TestScope.attemptWithObservedEnd(
+        photo: PaddedGrid,
+        policy: Policy,
+        firstAttempts: List<Attempt> = emptyList(),
+    ): Attempt {
         val report = mutableListOf<String>()
-        repeat(ATTEMPTS) { index ->
-            val one = transferThroughTheDefaultEntry(photo, policy)
-            val line = "$policy control ${index + 1}: ${one.described(photo)}"
+        repeat(ATTEMPTS + firstAttempts.size) { index ->
+            val one = firstAttempts.getOrNull(index) ?: transferThroughTheDefaultEntry(photo, policy)
+            val cancelAtEnd = policy == Policy.AT_THE_END && one.reading.sawTheEnd &&
+                one.cancellationReachedTheConversion()
+            val finishedRead = policy == Policy.NEVER && one.reading.sawTheEnd && one.reading.sawItClose
+            val status = when {
+                cancelAtEnd -> "cancellation reached the conversion"
+                finishedRead -> "confirmed EOF and close without cancellation"
+                one.cancellation != null -> "retry: cancellation timing did not establish delivery during conversion"
+                else -> "retry: incomplete EOF observation"
+            }
+            val line = "$policy control ${index + 1}: $status; ${one.described(photo)}"
             Log.i(TAG, line)
             report += line
-            val cancelAtEnd = policy == Policy.AT_THE_END && one.reading.sawTheEnd
-            one.assertHowItEnded(
-                if (cancelAtEnd) HowTheTransferEnded.CANCELLED_LATE else HowTheTransferEnded.NOT_CANCELLED,
-                line,
-            )
-            if (!cancelAtEnd) assertNull(one.reading.decision, line)
-            if (one.reading.sawTheEnd && (cancelAtEnd || one.reading.sawItClose)) return one
+            if (cancelAtEnd) {
+                one.assertHowItEnded(HowTheTransferEnded.CANCELLED_LATE, line)
+            } else {
+                one.assertHowItEndedAfterAnEofControl(line)
+            }
+            if (cancelAtEnd || finishedRead) return one
         }
-        fail("Insufficient end-of-file observation after $ATTEMPTS attempts ($policy); $report")
+        fail("Insufficient end-of-file observation or cancellation timing after $ATTEMPTS attempts ($policy); $report")
+    }
+
+    /** Checks the resulting files and gallery row even when this attempt cannot count as an EOF control. */
+    private fun Attempt.assertHowItEndedAfterAnEofControl(line: String) {
+        val request = cancellation
+        if (request == null) {
+            assertNull(reading.decision, line)
+            assertHowItEnded(HowTheTransferEnded.NOT_CANCELLED, line)
+            return
+        }
+        if (call != null && request.startedAt - call.overAt >= 0L) {
+            assertTrue(call.ending.isSuccess, "The conversion failed before the watcher called cancel(); $line")
+        }
+        val outcome = when {
+            endingOfTheDestination != null -> HowTheTransferEnded.CANCELLED_LATE
+            endingOfTheTransfer is CancellationException -> HowTheTransferEnded.CANCELLED_AFTER_PREPARE
+            else -> HowTheTransferEnded.NOT_CANCELLED
+        }
+        assertHowItEnded(outcome, line)
     }
 
     /**
@@ -1230,17 +1385,19 @@ class AndroidHeifConverterDeviceTest {
                 "and furthest at ${photo.placeOf(reading.furthest)}"
         }
         val cancelled = reading.decision?.let { decision ->
-            val first = reading.positionOnceTheCancelReturned?.let { first ->
-                "the first look after the cancellation found the decoder at ${photo.placeOf(first)}"
-            } ?: "no look was made at the open photo after the cancellation returned"
-            val last = reading.lastLookAtTheOpenPhoto?.let { last ->
-                "the last look${if (reading.fromTheLastLookToTheClose != null) " before the close" else ""} " +
-                    "found the decoder at ${photo.placeOf(checkNotNull(last.position))}" +
-                    (reading.fromTheLastLookToTheClose?.let { ", up to ${millis(it)} ms before the observed close" } ?: "")
-            } ?: "no look was made at the open photo after the cancellation returned"
-            "the watcher cancelled the transfer at a look that found the decoder at " +
-                "${photo.placeOf(decision.position)}, $first, $last"
-        } ?: "the watcher did not cancel the transfer"
+            val position = photo.placeOf(decision.position)
+            val request = cancellation ?: return@let "the watcher chose to cancel at $position but did not record a return"
+            val fromConversionEnd = call?.overAt?.let { millis(request.startedAt - it) } ?: "unknown"
+            val fromRegistration = registeredAt?.let { "${millis(request.startedAt - it)} ms" } ?: "n/a"
+            val first = reading.positionOnceTheCancelReturned?.let(photo::placeOf) ?: "none"
+            val last = reading.lastLookAtTheOpenPhoto?.position?.let(photo::placeOf) ?: "none"
+            val fromObservation = millis(request.startedAt - decision.observedAt)
+            val duration = millis(request.returnedAt - request.startedAt)
+            "the look at $position prompted cancel(); request started $fromObservation ms after observation, " +
+                "$fromConversionEnd ms relative to conversion completion and $fromRegistration relative to registration; " +
+                "cancel() took $duration ms; " +
+                "first and last retained open-file observations after return: $first / $last"
+        } ?: "the watcher did not call cancel()"
         val ends = listOf(
             "the conversion " + (call?.ending?.described() ?: "was not called"),
             "the store asked to register the copy: $registered",
@@ -1253,14 +1410,16 @@ class AndroidHeifConverterDeviceTest {
         val end = when {
             reading.sawTheEnd -> "confirmed from ${reading.cameToTheEndFrom?.let(photo::placeOf)}"
             reading.unconfirmedEndFrom != null ->
-                "unconfirmed EOF after ${photo.placeOf(reading.unconfirmedEndFrom)}"
+                "unconfirmed after ${photo.placeOf(reading.unconfirmedEndFrom)}"
             else -> "not observed"
         }
         val close = if (reading.sawItClose) "seen" else "not seen"
-        return "the decoder $seen; $cancelled, ${reading.sightings} observations, " +
-            "${millis(reading.meanTimeBetweenTwoSightings)} ms apart at the mean, the end of the photo $end " +
-            "and the close $close; the longest possible gap after cancellation " +
-            "${millis(reading.longestPauseAfterTheCancel)} ms; " + ends.joinToString("; ") + trouble
+        val coverage = if (reading.cutOff) "retained prefix only" else "retained observations"
+        val uncertain = if (reading.sawUnconfirmedEndAfterTheCancel) "; unconfirmed EOF after cancel() returned" else ""
+        return "the decoder $seen; $cancelled; ${reading.sightings} observations, " +
+            "${millis(reading.meanTimeBetweenTwoSightings)} ms apart at the mean; EOF $end, close $close$uncertain; " +
+            "longest possible gap after cancel() returned (${coverage}): ${millis(reading.longestPauseAfterTheCancel)} ms; " +
+            ends.joinToString("; ") + trouble
     }
 
     /**
@@ -1300,18 +1459,21 @@ class AndroidHeifConverterDeviceTest {
                 mustHaveEndedCancelled(endingOfTheDestination, "The destination's prepare()")
                 mustHaveEndedCancelled(endingOfTheTransfer, "The transfer")
             }
-            HowTheTransferEnded.NOT_CANCELLED -> {
+            HowTheTransferEnded.NOT_CANCELLED, HowTheTransferEnded.CANCELLED_AFTER_PREPARE -> {
                 assertTrue(copyIsMade, "The conversion ${call?.ending?.described() ?: "was not called"}; $line")
                 assertNull(
                     endingOfTheDestination,
                     "The destination's prepare() ended as $endingOfTheDestination; $line",
                 )
-                assertNull(endingOfTheTransfer, "The transfer ended as $endingOfTheTransfer; $line")
+                if (how == HowTheTransferEnded.NOT_CANCELLED) {
+                    assertNull(endingOfTheTransfer, "The transfer ended as $endingOfTheTransfer; $line")
+                } else {
+                    mustHaveEndedCancelled(endingOfTheTransfer, "The transfer")
+                }
                 assertTrue(registered, "The destination did not register the copy; $line")
                 assertTrue(
                     beforeTheAbort.files.isEmpty(),
-                    "prepare() left ${beforeTheAbort.files} behind in the folder though the transfer was not " +
-                        "cancelled; $line",
+                    "Successful prepare() left ${beforeTheAbort.files} behind in the folder; $line",
                 )
             }
         }
@@ -1344,6 +1506,9 @@ class AndroidHeifConverterDeviceTest {
 
         /** Only once the decoder had read the photo to its end, or once the copy was registered. */
         CANCELLED_LATE,
+
+        /** prepare() completed before cancellation reached the transfer. */
+        CANCELLED_AFTER_PREPARE,
 
         /** The transfer was not cancelled. */
         NOT_CANCELLED;
@@ -1464,6 +1629,7 @@ private class WatcherOfTheReading(
     photo: PaddedGrid,
     policy: Policy,
     private val gate: CountDownLatch?,
+    private val onEndObserved: (() -> Unit)?,
     cancel: () -> Unit,
 ) : AutoCloseable {
     private val watching = AtomicBoolean(true)
@@ -1529,7 +1695,7 @@ private class WatcherOfTheReading(
     private fun jpegStillEmpty(): Boolean {
         val target = jpeg.get() ?: return false
         return try {
-            Os.stat(target.path).st_size == 0L
+            (Os.stat(target.path).st_size == 0L).also { if (it) onEndObserved?.invoke() }
         } catch (gone: ErrnoException) {
             if (gone.errno != OsConstants.ENOENT) throw gone
             false
