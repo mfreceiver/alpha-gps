@@ -366,7 +366,7 @@ class AndroidHeifConverterDeviceTest {
         // Not cancelled at all, and before any attempt: the looking of the watcher is warmed up on it as the work
         // of the decoder is, and the watcher must keep up with the decoder here, or it could not keep up in any
         // attempt that has to be judged.
-        val whole = transferThroughTheDefaultEntry(photo, Policy.NEVER)
+        val whole = attemptHeldTo(photo, HowTheTransferEnded.NOT_CANCELLED, Policy.NEVER)
         val wholeLine = "not cancelled: " + whole.described(photo)
         Log.i(TAG, wholeLine)
         assertNull(whole.reading.decision, wholeLine)
@@ -375,7 +375,6 @@ class AndroidHeifConverterDeviceTest {
             "The watcher did not see the decoder read the photo to its end and close it, so it cannot keep up " +
                 "with the decoder on this device; $wholeLine",
         )
-        whole.assertHowItEnded(HowTheTransferEnded.NOT_CANCELLED, wholeLine)
 
         val report = mutableListOf<String>()
         var judged = 0
@@ -410,14 +409,18 @@ class AndroidHeifConverterDeviceTest {
         )
 
         // The copy is made and registered, and only then the transfer is cancelled.
-        val registered = transferThroughTheDefaultEntry(photo, Policy.NEVER, cancelAfterRegistering = true)
+        val registered = attemptHeldTo(
+            photo,
+            HowTheTransferEnded.CANCELLED_LATE,
+            Policy.NEVER,
+            cancelAfterRegistering = true,
+        )
         val registeredLine = "cancelled after the registration: " + registered.described(photo)
         Log.i(TAG, registeredLine)
         assertNull(registered.reading.decision, registeredLine)
-        registered.assertHowItEnded(HowTheTransferEnded.CANCELLED_LATE, registeredLine)
 
         // The decoder has read the photo to its end and is still at work in it when the transfer is cancelled.
-        val atTheEnd = transferThroughTheDefaultEntry(photo, Policy.AT_THE_END)
+        val atTheEnd = attemptHeldTo(photo, HowTheTransferEnded.CANCELLED_LATE, Policy.AT_THE_END)
         val atTheEndLine = "cancelled at the end of the decode: " + atTheEnd.described(photo)
         Log.i(TAG, atTheEndLine)
         assertEquals(
@@ -425,15 +428,48 @@ class AndroidHeifConverterDeviceTest {
             atTheEnd.reading.decision?.position,
             "The watcher must cancel at the end of the file; $atTheEndLine",
         )
-        atTheEnd.assertHowItEnded(HowTheTransferEnded.CANCELLED_LATE, atTheEndLine)
 
         // The watcher comes too late to see the decoder at all: it is let go only once the transfer is over.
-        val tooLate = transferThroughTheDefaultEntry(photo, Policy.IN_THE_WINDOW, CountDownLatch(1))
+        val tooLate = attemptHeldTo(
+            photo,
+            HowTheTransferEnded.NOT_CANCELLED,
+            Policy.IN_THE_WINDOW,
+            CountDownLatch(1),
+        )
         val tooLateLine = "the watcher saw nothing: " + tooLate.described(photo)
         Log.i(TAG, tooLateLine)
         assertEquals(0, tooLate.reading.sightings, tooLateLine)
-        tooLate.assertHowItEnded(HowTheTransferEnded.NOT_CANCELLED, tooLateLine)
         Log.i(TAG, "$judged of $ATTEMPTS attempts judged; a round takes ${millis(shortestRound)} at the least")
+    }
+
+    /**
+     * The closing assertions of an attempt are no decoration where nothing tells where the decoder was when the
+     * transfer was cancelled. The destination is handed one whose `abort()` keeps the row it registered, as a
+     * faulty one would, and the attempt must be reported with what that left in the gallery.
+     */
+    @Test
+    fun anAbortThatKeepsTheRowIsReportedByAnAttemptThatIsNotJudged() = runTest {
+        val photo = PaddedGrid.of(TILES_ACROSS, TILES_DOWN, GAP)
+        val kept = mutableListOf<KeepingWhatItShouldRemove>()
+        try {
+            val trouble = assertFailsWith<AssertionError> {
+                attemptHeldTo(
+                    photo,
+                    HowTheTransferEnded.CANCELLED_LATE,
+                    Policy.NEVER,
+                    cancelAfterRegistering = true,
+                    wrap = { destination -> KeepingWhatItShouldRemove(destination).also { kept += it } },
+                )
+            }
+            val message = trouble.message.orEmpty()
+            assertTrue(
+                message.contains("behind in the gallery"),
+                "The attempt was reported for another fault: $message",
+            )
+            assertFalse(message.contains("behind in the folder"), "The double keeps a row, not a file: $message")
+        } finally {
+            kept.forEach { it.abortForReal() }
+        }
     }
 
     /**
@@ -652,13 +688,15 @@ class AndroidHeifConverterDeviceTest {
      * the copy was registered in the gallery.
      *
      * Nothing aborts the destination on the way: what the transfer came to is read once it is over, before and
-     * after the destination is aborted the way the product aborts it.
+     * after the destination is aborted the way the product aborts it. The destination the store of the product
+     * made is handed through [wrap] first, which hands it on as it is unless a test says otherwise.
      */
     private suspend fun TestScope.transferThroughTheDefaultEntry(
         photo: PaddedGrid,
         policy: Policy,
         gate: CountDownLatch? = null,
         cancelAfterRegistering: Boolean = false,
+        wrap: (CameraImageDestination) -> CameraImageDestination = { it },
     ): Attempt = supervisorScope {
         val folder = newFolder()
         // Every attempt has the photo, and so the copy, under a name of its own: a copy the gallery is asked
@@ -684,7 +722,7 @@ class AndroidHeifConverterDeviceTest {
         // transfer itself, right after that.
         val registered = AtomicBoolean(false)
         val store = CameraImageStore { info ->
-            val destination = storeOfTheProduct.create(info)
+            val destination = wrap(storeOfTheProduct.create(info))
             registered.set(true)
             if (cancelAfterRegistering) transfer.cancel()
             destination
@@ -746,6 +784,43 @@ class AndroidHeifConverterDeviceTest {
     /** The value of a deferred that is completed by now, and `null` when it is not; this never waits. */
     private suspend fun <T> Deferred<T>.completedValue(): T? =
         if (isCompleted) runCatching { await() }.getOrNull() else null
+
+    /**
+     * One attempt whose end is held to [how] like every other attempt's, judged or not: nothing tells where the
+     * decoder was when the transfer was cancelled in an attempt that was not cancelled at all, or cancelled
+     * only once the copy was registered, or watched by a watcher that saw nothing. What such an attempt came
+     * to, and what a normal `abort()` left behind, is asserted here all the same.
+     */
+    private suspend fun TestScope.attemptHeldTo(
+        photo: PaddedGrid,
+        how: HowTheTransferEnded,
+        policy: Policy,
+        gate: CountDownLatch? = null,
+        cancelAfterRegistering: Boolean = false,
+        wrap: (CameraImageDestination) -> CameraImageDestination = { it },
+    ): Attempt {
+        val one = transferThroughTheDefaultEntry(photo, policy, gate, cancelAfterRegistering, wrap)
+        one.assertHowItEnded(how, "the attempt held to $how: " + one.described(photo))
+        return one
+    }
+
+    /**
+     * The destination the store of the product made, with an `abort()` that does nothing: as a faulty one
+     * would, it keeps the row it registered and its stream, for a test to see and to undo.
+     */
+    private class KeepingWhatItShouldRemove(
+        private val inner: CameraImageDestination,
+    ) : CameraImageDestination by inner {
+        /** How many times the destination was asked to abort. */
+        var aborts = 0
+
+        override suspend fun abort() {
+            aborts++
+        }
+
+        /** What the destination handed on does on `abort()`; this undoes what the double kept. */
+        suspend fun abortForReal() = inner.abort()
+    }
 
     /** What the folder holds, and what the gallery lists under the name of the copy that it did not list before. */
     private fun whatIsLeft(folder: File, listedBefore: Set<Uri>): LeftBehind {
@@ -854,7 +929,7 @@ class AndroidHeifConverterDeviceTest {
         assertEquals(
             emptyList<GalleryRow>(),
             afterTheAbort.rows,
-            "What the gallery lists under the name of the copy after the abort; $line",
+            "A normal abort() left ${afterTheAbort.rows.map { it.name }} behind in the gallery; $line",
         )
     }
 
