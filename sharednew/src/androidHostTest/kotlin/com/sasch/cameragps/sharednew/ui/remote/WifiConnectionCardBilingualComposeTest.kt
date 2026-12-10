@@ -11,8 +11,9 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.filter
-import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
@@ -21,6 +22,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.text.TextLayoutResult
 import cameragps.sharednew.generated.resources.Res
 import cameragps.sharednew.generated.resources.c1_open_wifi_settings
@@ -60,6 +62,7 @@ import com.sasch.cameragps.sharednew.remote.wifi.WifiRemoteFailure
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassBackground
 import com.sasch.cameragps.sharednew.ui.theme.CameraGpsTheme
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.min
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
@@ -78,8 +81,8 @@ private enum class Page(val totalSteps: Int) { Browse(4), Tool(3) }
 /** What a card is expected to show: its title and hint, its actions in reading order, the rest. */
 private class Shown(
     val title: StringResource,
-    /** `null`: the permission message stands in for the hint, as on the permission card. */
-    val hint: StringResource?,
+    val hint: StringResource,
+    /** All listed card actions are enabled. */
     val actions: List<StringResource>,
     /** The transparent area outside the card dismisses it and says this. */
     val outside: StringResource?,
@@ -105,6 +108,7 @@ class WifiConnectionCardBilingualComposeTest {
 
     /** The strings of the test's locale, read in the composition that shows the card. */
     private val strings = mutableMapOf<StringResource, String>()
+    private val callbacks = mutableListOf<StringResource>()
 
     /** The overlay with the callbacks and labels its page passes in production. */
     private fun show(page: Page, toolOffersFallback: Boolean = false, editAndRetry: Boolean = false) {
@@ -116,25 +120,24 @@ class WifiConnectionCardBilingualComposeTest {
                     val fallback = page == Page.Tool && toolOffersFallback
                     val current = frame
                     SideEffect { strings.putAll(resolved) }
+                    val dismiss = if (page == Page.Tool && current is WifiConnectionFrame.Failed) {
+                        Res.string.review_back_to_connection
+                    } else {
+                        Res.string.review_back_to_camera
+                    }
                     WifiConnectionOverlay(
                         frame = current,
                         networkPermissionMessage = stringResource(Res.string.wifi_remote_permission),
-                        onCancel = {},
-                        onDismiss = {},
-                        onAppSettings = {},
-                        onWifiSettings = {},
-                        onVpnSettings = {},
-                        onRetry = if (editAndRetry) ({}) else null,
+                        onCancel = { callbacks += Res.string.cancel },
+                        onDismiss = { callbacks += dismiss },
+                        onAppSettings = { callbacks += Res.string.mw_connect_grant },
+                        onWifiSettings = { callbacks += Res.string.c1_open_wifi_settings },
+                        onVpnSettings = { callbacks += Res.string.wifi_remote_vpn_settings },
+                        onRetry = if (editAndRetry) ({ callbacks += Res.string.review_edit_address_retry }) else null,
                         retryLabel = if (editAndRetry) stringResource(Res.string.review_edit_address_retry) else null,
-                        onFallbackAction = if (fallback) ({}) else null,
+                        onFallbackAction = if (fallback) ({ callbacks += Res.string.remote_wifi_fallback_ble }) else null,
                         fallbackActionLabel = if (fallback) stringResource(Res.string.remote_wifi_fallback_ble) else null,
-                        dismissLabel = stringResource(
-                            if (page == Page.Tool && current is WifiConnectionFrame.Failed) {
-                                Res.string.review_back_to_connection
-                            } else {
-                                Res.string.review_back_to_camera
-                            },
-                        ),
+                        dismissLabel = stringResource(dismiss),
                         totalSteps = page.totalSteps,
                     )
                 }
@@ -221,7 +224,7 @@ class WifiConnectionCardBilingualComposeTest {
         frame = WifiConnectionFrame.Failed(WifiRemoteFailure.NetworkPermissionDenied)
         checkCard(
             "permission",
-            Shown(Res.string.mw_connect_failed, null, listOf(Res.string.mw_connect_grant), Res.string.review_back_to_camera),
+            Shown(Res.string.mw_connect_failed, Res.string.wifi_remote_permission, listOf(Res.string.mw_connect_grant), Res.string.review_back_to_camera),
         )
     }
 
@@ -382,7 +385,7 @@ class WifiConnectionCardBilingualComposeTest {
                 WifiConnectStep.JoinCamera.title, WifiConnectStep.JoinCamera.hint, cancel, null,
             ),
             WifiConnectionFrame.Failed(WifiRemoteFailure.NetworkPermissionDenied) to Shown(
-                Res.string.mw_connect_failed, null,
+                Res.string.mw_connect_failed, Res.string.wifi_remote_permission,
                 listOf(Res.string.mw_connect_grant) + afterFailure, backToConnection,
             ),
             WifiConnectionFrame.Failed(WifiRemoteFailure.WifiDisabled) to Shown(
@@ -404,7 +407,8 @@ class WifiConnectionCardBilingualComposeTest {
         )
         for ((cardFrame, shown) in cards) {
             frame = cardFrame
-            checkCard("short/${cardFrame::class.simpleName}", shown)
+            val state = if (cardFrame is WifiConnectionFrame.Failed) cardFrame.failure else cardFrame::class.simpleName
+            checkCard("short/$state", shown)
         }
     }
 
@@ -421,8 +425,9 @@ class WifiConnectionCardBilingualComposeTest {
         fun Rect.heightDp() = height / density
 
         val title = strings.getValue(shown.title)
-        val hint = shown.hint?.let(strings::getValue)
+        val hint = strings.getValue(shown.hint)
         val expected = shown.actions.map(strings::getValue)
+        val actions = expected.map { label -> compose.onNode(hasClickAction() and hasText(label)) }
         val outside = shown.outside?.let(strings::getValue)
 
         val root = compose.onRoot().fetchSemanticsNode().boundsInRoot
@@ -449,37 +454,44 @@ class WifiConnectionCardBilingualComposeTest {
         val names = clickables.filterNot { covers(it.boundsInRoot, root) }.map { it.name() }
         // Each expected action once, and no action without a name beside them.
         assertEquals("$name: the card's actions", expected.sorted(), names.sorted())
+        val tops = actions.map { it.getUnclippedBoundsInRoot().top.value }
+        assertEquals("$name: actions in reading order, top to bottom", tops.sorted(), tops)
         val measured = mutableListOf<String>()
-        val tops = mutableListOf<Float>()
-        for (label in expected) {
-            val action = compose.onNode(hasClickAction() and hasText(label))
-            val whole = action.getUnclippedBoundsInRoot()
-            val wholeWidth = whole.right - whole.left
-            val wholeHeight = whole.bottom - whole.top
-            tops += whole.top.value
+        for ((index, action) in actions.withIndex()) {
+            val label = expected[index]
             // Brought into the viewport first: a short window scrolls the card to reach it.
-            action.performScrollTo()
-            val bounds = action.fetchSemanticsNode().boundsInRoot
-            val visible = action.getBoundsInRoot()
-            val width = (visible.right - visible.left).value
-            val height = (visible.bottom - visible.top).value
-            val target = min(min(width, height), min(wholeWidth.value, wholeHeight.value))
+            action.performScrollTo().assertIsEnabled()
+            val node = action.fetchSemanticsNode()
+            val bounds = node.boundsInRoot
+            val width = bounds.widthDp()
+            val height = bounds.heightDp()
+            val target = min(min(width, height), min(node.size.width / density, node.size.height / density))
             assertTrue(
                 "$name: '$label' has a ${width.round()} x ${height.round()} dp target",
                 target >= 48f,
             )
             assertTrue(
-                "$name: '$label' at $bounds is not whole inside the card once scrolled to",
-                inside(bounds, cardBounds),
+                "$name: '$label' clipped to ${bounds.size} inside the card after scrolling (layout ${node.size} px)",
+                inside(bounds, cardBounds) &&
+                    abs(bounds.width - node.size.width) <= 1f && abs(bounds.height - node.size.height) <= 1f,
             )
             measured += "$label ${width.round()}x${height.round()}"
+
+            compose.runOnIdle { callbacks.clear() }
+            compose.onRoot().performTouchInput { click(bounds.center - root.topLeft) }
+            compose.runOnIdle {
+                assertEquals(
+                    "$name: touching '$label' invokes exactly its callback",
+                    listOf(label),
+                    callbacks.map(strings::getValue),
+                )
+            }
         }
-        assertEquals("$name: actions in reading order, top to bottom", tops.sorted(), tops)
 
         // The texts show their whole string, and each fits the viewport once scrolled to it.
         val texts = mutableListOf("title $title ${textFits(name, title, card)}")
         for (label in expected) texts += "action $label ${textFits(name, label, card)}"
-        if (hint != null) texts += "hint $hint ${textFits(name, hint, card)}"
+        texts += "hint $hint ${textFits(name, hint, card)}"
         if (shown.tapToReturn) {
             val tap = strings.getValue(Res.string.mw_connect_tap_to_return)
             texts += "way-back $tap ${textFits(name, tap, card)}"

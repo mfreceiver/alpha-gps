@@ -7,16 +7,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsEnabled
-import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
@@ -24,8 +26,10 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
-import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.text.TextLayoutResult
 import cameragps.sharednew.generated.resources.Res
 import cameragps.sharednew.generated.resources.mw_connect_failed
@@ -78,6 +82,12 @@ private class ManualFailure(val message: StringResource, val fix: StringResource
 /** What the manual connection page is expected to show for one state. */
 private class ManualState(val name: String, val state: WifiRemoteState, val failure: ManualFailure?)
 
+private val ControlsWithoutTextLabels = setOf(
+    Res.string.wifi_remote_ip,
+    Res.string.wifi_remote_copy_ssid,
+    Res.string.wifi_remote_copy_password,
+)
+
 /** Every string the manual connection page can show in the states below. */
 private val ManualKeys = listOf(
     Res.string.mw_connect_failed,
@@ -120,6 +130,8 @@ class WifiManualCardBilingualComposeTest {
     @get:Rule val compose = createComposeRule()
 
     private var state by mutableStateOf(WifiRemoteState())
+    private var host by mutableStateOf("")
+    private val callbacks = mutableListOf<StringResource>()
 
     /** The strings of the test's locale, read in the composition that shows the page. */
     private val strings = mutableMapOf<StringResource, String>()
@@ -185,6 +197,11 @@ class WifiManualCardBilingualComposeTest {
     @Config(qualifiers = "zh-rCN-w411dp-h420dp")
     fun permissionFailureInAShortWindowInChinese() = check(permissionFailure(), scrolls = true)
 
+    @Test
+    @Config(qualifiers = "w411dp-h420dp-xhdpi")
+    fun permissionFailureInADoubleDensityShortWindow() =
+        check(permissionFailure(), scrolls = true, expectedDensity = 2f)
+
     // ---- Connecting -------------------------------------------------------------------------------------
 
     @Test fun connectingInEnglish() = check(connecting())
@@ -229,34 +246,34 @@ class WifiManualCardBilingualComposeTest {
                         supportsAutomaticConnection = true,
                         supportsManualSetup = false,
                         supportsAddressDiscovery = false,
-                        host = "",
-                        onHostChange = {},
+                        host = host,
+                        onHostChange = { host = it },
                         manual = true,
                         onToggleManual = {},
-                        onAutoConnect = {},
-                        onManualConnect = {},
-                        onWifiSettings = {},
+                        onAutoConnect = { callbacks += Res.string.wifi_remote_auto_connect },
+                        onManualConnect = { callbacks += Res.string.wifi_remote_connect },
+                        onWifiSettings = { callbacks += Res.string.wifi_remote_settings },
                         onContinueManualJoin = {},
                         onDisconnect = {},
                         networkPermissionMessage = stringResource(Res.string.wifi_remote_permission),
-                        onAppSettings = {},
-                        onVpnSettings = {},
+                        onAppSettings = { callbacks += Res.string.mw_connect_grant },
+                        onVpnSettings = { callbacks += Res.string.wifi_remote_vpn_settings },
                     )
                 }
             }
         }
     }
 
-    private fun check(expected: ManualState, scrolls: Boolean = false) {
+    private fun check(expected: ManualState, scrolls: Boolean = false, expectedDensity: Float? = null) {
         state = expected.state
         show()
         compose.waitForIdle()
         val name = expected.name
         val failure = expected.failure
         val density = compose.density.density
-        fun Float.dp() = String.format(Locale.ROOT, "%.1f", this / density)
-        fun Size.dp() = "${width.dp()}x${height.dp()}"
-        fun IntSize.dp() = Size(width.toFloat(), height.toFloat()).dp()
+        if (expectedDensity != null) assertEquals("window density", expectedDensity, density)
+        fun Float.pxAsDp() = formatDp(this / density)
+        fun Rect.sizeInDp() = "${width.pxAsDp()}x${height.pxAsDp()}"
 
         // The page is one scrollable column; its content is taller than the window or it is not.
         val page = SemanticsMatcher("page scroll") { it.config.contains(SemanticsActions.ScrollBy) }
@@ -282,7 +299,7 @@ class WifiManualCardBilingualComposeTest {
             ).getUnclippedBoundsInRoot()
             val height = (card.bottom - card.top).value
             assertTrue("$name: the failure card is $height dp high", height > 0 && height <= root.height / density)
-            cardHeights += "failure=${height.dp()}"
+            cardHeights += "failure=${formatDp(height)}"
         }
 
         // Every control of the page in reading order. Each one is scrolled into view and its
@@ -293,47 +310,65 @@ class WifiManualCardBilingualComposeTest {
                 it.config.contains(SemanticsActions.SetText)
         }
         val actions = compose.onAllNodes(control).fetchSemanticsNodes().sortedBy { it.whole.top }
-        val expectedNames = expectedActions(expected).map { strings.getValue(it) }
+        val expectedControls = expectedActions(expected)
+        val expectedNames = expectedControls.map(strings::getValue)
         assertEquals("$name: the page's controls, top to bottom", expectedNames, actions.map { it.name() })
         val measured = mutableListOf<String>()
-        for (action in actions) {
+        val texts = mutableListOf<String>()
+        val checkedNodes = mutableSetOf<Int>()
+        fun checkText(label: String, text: SemanticsNodeInteraction) {
+            val node = text.performScrollTo().fetchSemanticsNode()
+            assertWhole("$name: text '$label'", node, viewport.boundsInRoot)
+            val layout = node.textLayout() ?: error("$name: text '$label' has no layout result")
+            checkedNodes += node.id
+            texts += measureText(name, layout)
+        }
+        for ((key, action) in expectedControls.zip(actions)) {
+            val label = strings.getValue(key)
             val shown = scrolledWholeIntoView(action.id, viewport.id, root)
             val target = shown.touchBoundsInRoot
+            val touchSize = target.sizeInDp()
             assertTrue(
-                "$name: '${action.name()}' has a ${target.width.dp()}x${target.height.dp()} dp touch target at $target (window $root)",
-                target.width / density >= 48f && target.height / density >= 48f &&
-                    target.left >= root.left - 1f && target.top >= root.top - 1f &&
-                    target.right <= root.right + 1f && target.bottom <= root.bottom + 1f,
+                "$name: '$label' has a $touchSize dp touch target at $target (window $root)",
+                target.width / density >= 48f && target.height / density >= 48f && inside(target, root),
             )
-            val interaction = compose.onNode(SemanticsMatcher("control") { it.id == action.id })
-            if (failure == null) interaction.assertIsEnabled()
-            val whole = interaction.getUnclippedBoundsInRoot()
-            val visible = interaction.getBoundsInRoot()
-            val wholeWidth = whole.right - whole.left
-            val wholeHeight = whole.bottom - whole.top
-            val width = (visible.right - visible.left).value
-            val height = (visible.bottom - visible.top).value
-            // Buttons must have full-size layout bounds as well as touch bounds. Compose
-            // extends the address field's touch bounds beyond its text layout.
+            val actionNode = SemanticsMatcher("control '$label'") { it.id == action.id }
+            val interaction = compose.onNode(actionNode)
+            // Address discovery is off. The empty address is the sole disabled control.
+            if (key == Res.string.wifi_remote_connect) interaction.assertIsNotEnabled()
+            else interaction.assertIsEnabled()
+            val visible = shown.boundsInRoot
+            val layoutWidthDp = visible.width / density
+            val layoutHeightDp = visible.height / density
+            val layoutSize = "${formatDp(layoutWidthDp)}x${formatDp(layoutHeightDp)}"
+            // Compose extends the address field's touch bounds beyond its text layout.
             if (!shown.config.contains(SemanticsActions.SetText)) {
                 assertTrue(
-                    "$name: '${action.name()}' has a ${wholeWidth.value.dp()} x ${wholeHeight.value.dp()} dp target",
-                    min(wholeWidth.value, wholeHeight.value) >= 48f,
+                    "$name: '$label' has a $layoutSize dp layout",
+                    min(shown.size.width, shown.size.height) / density >= 48f &&
+                        min(visible.width, visible.height) / density >= 48f,
                 )
-                assertTrue(
-                    "$name: '${action.name()}' is clipped to ${width.dp()}x${height.dp()} dp",
-                    min(width, height) >= 48f,
-                )
+                assertWhole("$name: button '$label'", shown, root)
             }
-            measured += "${action.name()} ${width.dp()}x${height.dp()} touch ${target.width.dp()}x${target.height.dp()}"
+            if (expectedDensity != null && key == failure?.fix) {
+                assertEquals("$name: '$label' reported layout and touch sizes at 2x density", touchSize, layoutSize)
+            }
+            measured += "$label $layoutSize touch $touchSize"
+            if (key == failure?.fix || (failure != null && key == Res.string.wifi_remote_auto_connect)) {
+                tapAndExpectCallback(name, key, target, root)
+            }
+            if (key !in ControlsWithoutTextLabels) {
+                // The failure card and the manual form can both offer the same Wi-Fi settings label.
+                checkText(label, compose.onNode(hasText(label) and hasAnyAncestor(actionNode), useUnmergedTree = true))
+            }
         }
         if (failure != null) {
             val height = contentHeight(name, Res.string.wifi_remote_automatic_heading, Res.string.wifi_remote_connect, availablePageHeight)
-            cardHeights += "form-content=${height.dp()}"
+            cardHeights += "form-content=${formatDp(height)}"
         }
         if (expected.state.manualNetwork != null) {
             val height = contentHeight(name, Res.string.wifi_remote_manual_join_hint, Res.string.wifi_remote_manual_join_continue, root.height)
-            cardHeights += "join-content=${height.dp()}"
+            cardHeights += "join-content=${formatDp(height)}"
         }
         if (expected.state.phase == WifiRemotePhase.JoiningNetwork) {
             val progress = compose.onNode(
@@ -342,7 +377,7 @@ class WifiManualCardBilingualComposeTest {
             ).getUnclippedBoundsInRoot()
             val height = (progress.bottom - progress.top).value
             assertTrue("$name: progress height is $height dp", height > 0 && height <= root.height / density)
-            cardHeights += "progress-content=${height.dp()}"
+            cardHeights += "progress-content=${formatDp(height)}"
         }
         for (index in 1 until actions.size) {
             assertTrue(
@@ -351,42 +386,99 @@ class WifiManualCardBilingualComposeTest {
             )
         }
 
-        // No text of the page is cut: none loses its end to an ellipsis or a line limit, and no
-        // line is wider or taller than the box it was laid out in.
-        val texts = mutableListOf<String>()
+        // Required text has a real layout and fits the viewport after scrolling to that text.
+        val requiredTexts = buildList {
+            if (failure != null) {
+                add(Res.string.mw_connect_failed)
+                add(failure.message)
+                add(Res.string.wifi_remote_automatic_heading)
+                add(Res.string.wifi_remote_auto_setup)
+                add(Res.string.wifi_remote_manual)
+                add(Res.string.wifi_remote_setup)
+            }
+            if (expected.state.manualNetwork != null) add(Res.string.wifi_remote_manual_join_hint)
+            if (expected.state.phase == WifiRemotePhase.JoiningNetwork) add(Res.string.wifi_remote_joining)
+        }
+        for (key in requiredTexts) {
+            val label = strings.getValue(key)
+            checkText(label, compose.onNodeWithText(label, useUnmergedTree = true))
+        }
         val laidOut = SemanticsMatcher("has a text layout") { it.config.contains(SemanticsActions.GetTextLayoutResult) }
         for (node in compose.onAllNodes(laidOut, useUnmergedTree = true).fetchSemanticsNodes()) {
-            val results = mutableListOf<TextLayoutResult>()
-            node.config[SemanticsActions.GetTextLayoutResult].action?.invoke(results)
-            val layout = results.lastOrNull() ?: continue
-            val string = layout.layoutInput.text.text
-            val lastLine = layout.lineCount - 1
-            val visibleEnd = layout.getLineEnd(lastLine, visibleEnd = true)
-            assertTrue(
-                "$name: '$string' is cut: ${layout.lineCount} lines, the last shows up to $visibleEnd of ${string.length}",
-                !layout.multiParagraph.didExceedMaxLines && !layout.isLineEllipsized(lastLine) &&
-                    visibleEnd >= string.trimEnd().length,
-            )
-            for (line in 0..lastLine) {
-                assertTrue(
-                    "$name: '$string' line $line is wider than its box: " +
-                        "${layout.getLineRight(line) - layout.getLineLeft(line)} > ${layout.size.width}",
-                    layout.getLineRight(line) - layout.getLineLeft(line) <= layout.size.width + 1f,
-                )
-            }
-            assertTrue(
-                "$name: '$string' is taller than its box: ${layout.getLineBottom(lastLine)} > ${layout.size.height}",
-                layout.getLineBottom(lastLine) <= layout.size.height + 1f,
-            )
-            texts += "'$string' ${layout.lineCount} lines/${(layout.size.height / density).dp()} dp"
+            if (node.id in checkedNodes) continue
+            val layout = node.textLayout() ?: continue
+            texts += measureText(name, layout)
+        }
+
+        if (failure != null) {
+            val address = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.SetText))
+            val connect = compose.onNode(control and hasText(strings.getValue(Res.string.wifi_remote_connect)))
+            address.performScrollTo().performTextReplacement("192.168.122.1")
+            compose.runOnIdle { assertEquals("$name: the address field updates the form", "192.168.122.1", host) }
+            connect.performScrollTo().assertIsEnabled()
+            tapAndExpectCallback(name, Res.string.wifi_remote_connect, connect.fetchSemanticsNode().boundsInRoot, root)
         }
 
         println(
-            "T70-MANUAL language=${Locale.getDefault().toLanguageTag()} window=${root.width.dp()}x${root.height.dp()}dp " +
-                "state=$name page=${availablePageHeight.dp()} dp (scrolls ${scrollMax.dp()}) " +
+            "T70-MANUAL language=${Locale.getDefault().toLanguageTag()} window=${root.sizeInDp()}dp density=$density " +
+                "state=$name page=${availablePageHeight.pxAsDp()} dp (scrolls ${scrollMax.pxAsDp()}) " +
                 "cards=$cardHeights actions=$measured texts=$texts",
         )
     }
+
+    private fun tapAndExpectCallback(name: String, key: StringResource, target: Rect, root: Rect) {
+        val label = strings.getValue(key)
+        compose.runOnIdle { callbacks.clear() }
+        compose.onRoot().performTouchInput { click(target.center - root.topLeft) }
+        compose.runOnIdle {
+            assertEquals(
+                "$name: touching '$label' invokes exactly its callback",
+                listOf(label),
+                callbacks.map(strings::getValue),
+            )
+        }
+    }
+
+    private fun assertWhole(description: String, node: SemanticsNode, viewport: Rect) {
+        val bounds = node.boundsInRoot
+        assertTrue(
+            "$description clipped to ${bounds.size} after scrolling (layout ${node.size} px, viewport $viewport)",
+            inside(bounds, viewport) &&
+                abs(bounds.width - node.size.width) <= 1f && abs(bounds.height - node.size.height) <= 1f,
+        )
+    }
+
+    private fun inside(inner: Rect, outer: Rect): Boolean =
+        inner.left >= outer.left - 1f && inner.top >= outer.top - 1f &&
+            inner.right <= outer.right + 1f && inner.bottom <= outer.bottom + 1f
+
+    private fun SemanticsNode.textLayout(): TextLayoutResult? =
+        buildList { config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action?.invoke(this) }.lastOrNull()
+
+    private fun measureText(name: String, layout: TextLayoutResult): String {
+        val string = layout.layoutInput.text.text
+        val lastLine = layout.lineCount - 1
+        val visibleEnd = layout.getLineEnd(lastLine, visibleEnd = true)
+        assertTrue(
+            "$name: '$string' is cut: ${layout.lineCount} lines, the last shows up to $visibleEnd of ${string.length}",
+            !layout.multiParagraph.didExceedMaxLines && !layout.isLineEllipsized(lastLine) &&
+                visibleEnd >= string.trimEnd().length,
+        )
+        for (line in 0..lastLine) {
+            val lineWidth = layout.getLineRight(line) - layout.getLineLeft(line)
+            assertTrue(
+                "$name: '$string' line $line is wider than its box: $lineWidth > ${layout.size.width}",
+                lineWidth <= layout.size.width + 1f,
+            )
+        }
+        assertTrue(
+            "$name: '$string' is taller than its box: ${layout.getLineBottom(lastLine)} > ${layout.size.height}",
+            layout.getLineBottom(lastLine) <= layout.size.height + 1f,
+        )
+        return "'$string' ${layout.lineCount} lines/${formatDp(layout.size.height / compose.density.density)} dp"
+    }
+
+    private fun formatDp(value: Float): String = String.format(Locale.ROOT, "%.1f", value)
 
     private fun contentHeight(name: String, first: StringResource, last: StringResource, availableHeight: Float): Float {
         fun bounds(key: StringResource) =

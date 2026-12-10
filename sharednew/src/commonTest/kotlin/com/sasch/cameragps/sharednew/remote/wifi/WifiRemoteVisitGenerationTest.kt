@@ -132,17 +132,28 @@ class WifiRemoteVisitGenerationTest : WifiLoggingTest() {
         assertTrue(registry.get("camera")!!.wifiRemote.imageTransfer.busy)
         assertTrue(registry.get("camera")!!.wifiRemote.photoBrowser.open)
 
-        // Everything generation 1 can still say or report while generation 2 waits in the background.
+        // Offset the late callbacks from STOP so restarting the timer would move the deadline.
+        advanceTimeBy(400)
+        runCurrent()
         var exits = 0
         oldModel.disconnectAndExit(userCancelledConnection = true) { exits++ }
         controller.exitVisit(oldModel.visit, userCancelledConnection = true)
         controller.onRemoteScreenDisposed(oldModel.visit)
         controller.continueManualConnection(oldModel.visit)
-        requests[0].report(CameraNetworkEvent.Lost("camera-network"))
-        requests[0].report(CameraNetworkEvent.Unavailable)
-        connections[0].losses.trySend(Unit)
-        connections[0].downloadResults!!.trySend(WifiImageTransferState(WifiImageTransferStatus.Saved))
+        // These sources are no longer collected. This checks subscription isolation; the
+        // controller's late-preflight tests cover handlers that actually resume after cancellation.
+        val retiredRequest = requests[0]
+        val retiredConnection = connections[0]
+        val retiredDownload = checkNotNull(retiredConnection.downloadResults)
+        val lateResult = WifiImageTransferState(WifiImageTransferStatus.Saved)
+        assertEquals(0, retiredRequest.subscribers, "The retired network request has no collector")
+        retiredRequest.report(CameraNetworkEvent.Lost("camera-network"))
+        retiredRequest.report(CameraNetworkEvent.Unavailable)
+        assertTrue(retiredConnection.losses.trySend(Unit).isSuccess)
+        assertTrue(retiredDownload.trySend(lateResult).isSuccess)
         runCurrent()
+        assertTrue(retiredConnection.losses.tryReceive().isSuccess, "The retired loss event was left in its channel")
+        assertEquals(lateResult, retiredDownload.tryReceive().getOrNull(), "The retired download channel was not drained")
         assertEquals(1, exits, "The old page's own exit still completes")
         assertEquals("CAMERA", controller.owner.value)
         assertTrue(controller.ownsVisit(next))
@@ -156,7 +167,7 @@ class WifiRemoteVisitGenerationTest : WifiLoggingTest() {
         assertEquals(listOf(43L), connections[1].downloadedHandles)
 
         // The replacement's deadline is neither shortened nor extended by any of it.
-        advanceTimeBy(999)
+        advanceTimeBy(599)
         runCurrent()
         assertEquals("CAMERA", controller.owner.value)
         assertEquals(1, releases)
@@ -208,6 +219,7 @@ class WifiRemoteVisitGenerationTest : WifiLoggingTest() {
 private class RecordingRequest : CameraNetworkRequest<String> {
     private val reported = MutableSharedFlow<CameraNetworkEvent<String>>(replay = 1, extraBufferCapacity = 8)
     override val events: Flow<CameraNetworkEvent<String>> = reported
+    val subscribers: Int get() = reported.subscriptionCount.value
     var releases = 0
         private set
 

@@ -522,6 +522,12 @@ class WifiWizardBackComposeTest {
             compose.runOnIdle { closing.disconnect(Camera) }
             frame()
             compose.onNodeWithText("Disconnecting").assertExists()
+            compose.runOnIdle {
+                assertEquals("Closing does not leave before Back", 0, closes)
+                assertFalse("Closing does not retire the visit before Back", browse.visit.isRetired)
+                assertEquals("Connection close has entered before Back", 1, closesRequested)
+                assertFalse("Connection close is still gated before Back", release.isCompleted)
+            }
 
             back()
             compose.runOnIdle {
