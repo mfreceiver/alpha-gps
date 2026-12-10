@@ -80,18 +80,9 @@ internal class Decision(
  * the offset tells which tile's data was read last, or that none was. [PaddedGrid] is made for that, and the
  * reference decode of the photo with gaps holds in every run that it holds.
  *
- * The end of the photo counts as read to only at a look that finds the reading at the end of the file after
- * the look before found it beyond the data of the first tile and short of that end ([sawTheEnd]). The reader
- * seeks to the end of the file once, to take its length, when the photo is opened, and back to its beginning
- * at once, before it has read anything; a look that falls in between must not pass for the end of the photo.
- * It cannot: until the decoder comes to the data of the second tile its reading is short of that data, as the
- * reference decode holds of the first questions, so a look beyond it tells that the decoding is under way.
- * Nor can it when the decoder is held between the two seeks and look after look finds the reading at the end
- * of the file: the look before each of them but the first found it there too, at the end of the file itself.
- * And by reading the end of the file is come to only with the last tile, whose data the reader reads up to
- * the end of the file. The look before that one finds the reading in the data of that tile or in the nothing
- * after the tile before; on a device both were seen about as often. Either place is beyond the data of the
- * first tile by far, so the rule holds of both, and it could not ask for the data of the last tile alone.
+ * EOF confirms the end only when the previous query saw the final tile and [canConfirmEnd] still
+ * identifies the decode phase. Opening the file seeks to EOF to measure its length. A jump from an
+ * earlier tile to EOF leaves the final tile unobserved, even if the decode eventually succeeds.
  *
  * From the first look after `cancel()` returned on, every look is kept, with its time and its place, up to
  * [THE_MOST_LOOKS_KEPT] of them. How far the decoder read on after the cancellation is judged from these
@@ -103,6 +94,7 @@ internal class Decision(
 internal class TheReadingOfThePhoto(
     private val photo: PaddedGrid,
     private val policy: Policy,
+    private val canConfirmEnd: () -> Boolean = { true },
     private val cancel: () -> Unit,
 ) {
     /** Where the decoder was first seen reading; `null` when it was never seen. */
@@ -124,6 +116,9 @@ internal class TheReadingOfThePhoto(
     /** Where the reading stood at the look before the one that found it at the end of the file; `null` until then. */
     var cameToTheEndFrom: Long? = null
         private set
+
+    /** The previous position at the latest EOF whose origin or decode phase could not be confirmed. */
+    private var unconfirmedEndFrom: Long? = null
 
     /** Whether a look found the kernel saying nothing of the photo; the photo is not looked at after that. */
     var sawItClose = false
@@ -159,15 +154,16 @@ internal class TheReadingOfThePhoto(
         if (sightings == 0) firstSeenAt = position else watchedFor += look.finishedAt - seenAtLast
         seenAtLast = look.finishedAt
         sightings += 1
-        // The end of the file, read up to: the look before found the reading beyond the data of the first tile
-        // and short of the end of the file. A look before at the end of the file itself saw the seek of the
-        // opening, seen by more looks than one: the decoder is held between its two seeks.
         if (
-            !sawTheEnd && position >= photo.endOfTheFile && ofTheLookBefore != null &&
-            ofTheLookBefore >= photo.dataOfTileBeginsAt(2) && ofTheLookBefore < photo.endOfTheFile
+            !sawTheEnd && position == photo.endOfTheFile && ofTheLookBefore != null &&
+            ofTheLookBefore >= photo.dataOfTileBeginsAt(1) && ofTheLookBefore < photo.endOfTheFile
         ) {
-            sawTheEnd = true
-            cameToTheEndFrom = ofTheLookBefore
+            if (ofTheLookBefore >= photo.dataOfTileBeginsAt(photo.tileCount) && canConfirmEnd()) {
+                sawTheEnd = true
+                cameToTheEndFrom = ofTheLookBefore
+            } else {
+                unconfirmedEndFrom = ofTheLookBefore
+            }
         }
         if (position < photo.endOfTheFile || sawTheEnd) furthest = maxOf(furthest, position)
         whereTheLookBeforeFoundIt = position
@@ -190,6 +186,7 @@ internal class TheReadingOfThePhoto(
         furthest,
         sawTheEnd,
         cameToTheEndFrom,
+        unconfirmedEndFrom,
         sawItClose,
         decision,
         looks.toList(),
@@ -216,6 +213,8 @@ internal class Watching(
     val sawTheEnd: Boolean,
     /** Where the reading stood at the look before the one that found it at the end of the file; `null` until then. */
     val cameToTheEndFrom: Long?,
+    /** The position before an EOF whose origin or decode phase could not be confirmed. */
+    val unconfirmedEndFrom: Long?,
     /** Whether a look found the photo closed. */
     val sawItClose: Boolean,
     /** The look at which the watcher cancelled the transfer; `null` when it did not. */

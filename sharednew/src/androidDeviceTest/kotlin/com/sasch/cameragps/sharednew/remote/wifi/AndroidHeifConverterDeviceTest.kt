@@ -353,10 +353,11 @@ class AndroidHeifConverterDeviceTest {
      *
      * However an attempt ended, the destination and the transfer must end as a cancellation or as a success and
      * never as another failure, and what the folder and the gallery hold before and after a normal `abort()` of
-     * the destination must be what the end of that attempt calls for. Four more transfers are made to hold that
-     * where no attempt needs to come to it by itself: one not cancelled at all, made before any attempt as the
+     * the destination must be what the end of that attempt calls for. Four controls cover situations that
+     * the window attempts need not encounter: one without cancellation, run first as the
      * looking of the watcher is warmed up on it, one cancelled only after the copy was registered, one cancelled
      * at the very end of the decode, and one whose watcher came too late to see the decoder at all.
+     * The controls that need proof of EOF retry when the watcher misses the last tile or another required observation.
      */
     @Test
     fun unobservedDecodePollReadsTheCancelledJob() = runTest {
@@ -372,15 +373,8 @@ class AndroidHeifConverterDeviceTest {
         // Not cancelled at all, and before any attempt: the looking of the watcher is warmed up on it as the work
         // of the decoder is, and the watcher must keep up with the decoder here, or it could not keep up in any
         // attempt that has to be judged.
-        val whole = attemptHeldTo(photo, HowTheTransferEnded.NOT_CANCELLED, Policy.NEVER)
-        val wholeLine = "not cancelled: " + whole.described(photo)
-        Log.i(TAG, wholeLine)
-        assertNull(whole.reading.decision, wholeLine)
-        assertTrue(
-            whole.reading.sawTheEnd && whole.reading.sawItClose,
-            "The watcher did not see the decoder read the photo to its end and close it, so it cannot keep up " +
-                "with the decoder on this device; $wholeLine",
-        )
+        val whole = attemptWithObservedEnd(photo, Policy.NEVER)
+        assertNull(whole.reading.decision, whole.described(photo))
 
         val report = mutableListOf<String>()
         var judged = 0
@@ -413,18 +407,15 @@ class AndroidHeifConverterDeviceTest {
         assertNull(registered.reading.decision, registeredLine)
 
         // The decoder has read the photo to its end and is still at work in it when the transfer is cancelled.
-        val atTheEnd = attemptHeldTo(photo, HowTheTransferEnded.CANCELLED_LATE, Policy.AT_THE_END)
-        val atTheEndLine = "cancelled at the end of the decode: " + atTheEnd.described(photo)
-        Log.i(TAG, atTheEndLine)
+        val atTheEnd = attemptWithObservedEnd(photo, Policy.AT_THE_END)
+        val atTheEndLine = atTheEnd.described(photo)
         assertEquals(
             photo.endOfTheFile,
             atTheEnd.reading.decision?.position,
             "The watcher must cancel at the end of the file; $atTheEndLine",
         )
-        // The end of the photo counts as read to only from a look that found the decoder among the tiles: the
-        // opening of the photo passes by it too, to learn the length of the file, and is not taken for it.
         val beforeTheEnd = checkNotNull(atTheEnd.reading.cameToTheEndFrom) { atTheEndLine }
-        assertTrue(photo.tileBeingRead(beforeTheEnd) != null, atTheEndLine)
+        assertEquals(photo.tileCount, photo.tileBeingRead(beforeTheEnd), atTheEndLine)
 
         // The watcher comes too late to see the decoder at all: it is let go only once the transfer is over.
         val tooLate = attemptHeldTo(
@@ -448,8 +439,9 @@ class AndroidHeifConverterDeviceTest {
         photo: PaddedGrid,
         policy: Policy,
         looks: List<Pair<Long, Long?>>,
+        canConfirmEnd: () -> Boolean = { true },
     ): Watching {
-        val reading = TheReadingOfThePhoto(photo, policy) {}
+        val reading = TheReadingOfThePhoto(photo, policy, canConfirmEnd) {}
         looks.takeWhile { (at, position) -> reading.look(Look(at, at, position)) }
         return reading.watching(null)
     }
@@ -627,14 +619,19 @@ class AndroidHeifConverterDeviceTest {
             assertTrue(openingOnly.sawItClose, "$policy: ${opening.described(photo)}")
             assertNull(openingOnly.decision, "$policy: ${opening.described(photo)}")
             assertFalse(openingOnly.sawTheEnd, "$policy: ${opening.described(photo)}")
-            // The end of the file read to from the data of a tile is another matter.
+            // After the last tile, the EOF observation confirms a complete read.
             val readToTheEnd = watchedWith(
                 photo,
                 policy,
-                opening + listOf(35_000L to photo.endOfTheFile, 40_000L to closed),
+                opening + listOf(35_000L to inTile(photo.tileCount), 40_000L to photo.endOfTheFile, 45_000L to closed),
             )
             assertTrue(readToTheEnd.sawTheEnd, "$policy: ${opening.described(photo)}")
-            assertEquals(if (policy == Policy.NEVER) null else photo.endOfTheFile, readToTheEnd.decision?.position, "$policy")
+            val decisionAt = when (policy) {
+                Policy.NEVER -> null
+                Policy.IN_THE_WINDOW -> inTile(photo.tileCount)
+                Policy.AT_THE_END -> photo.endOfTheFile
+            }
+            assertEquals(decisionAt, readToTheEnd.decision?.position, "$policy")
         }
 
         // The decoder is held between its seek to the end of the file and its seek back to the beginning, long
@@ -654,16 +651,19 @@ class AndroidHeifConverterDeviceTest {
             assertTrue(stillTheOpening.sawItClose, "$policy: ${heldAtTheOpening.described(photo)}")
             assertNull(stillTheOpening.decision, "$policy: ${heldAtTheOpening.described(photo)}")
             assertFalse(stillTheOpening.sawTheEnd, "$policy: ${heldAtTheOpening.described(photo)}")
-            // From an opening like that the photo is read to its end all the same, and it is seen to be: from
-            // the data of tile 2.
+            // Repeated EOF samples at opening still allow a later final-tile-to-EOF observation.
             val readToTheEndAfter = watchedWith(
                 photo,
                 policy,
-                heldAtTheOpening + listOf(50_000L to photo.endOfTheFile, 55_000L to closed),
+                heldAtTheOpening + listOf(50_000L to inTile(photo.tileCount), 55_000L to photo.endOfTheFile, 60_000L to closed),
             )
             assertTrue(readToTheEndAfter.sawTheEnd, "$policy: ${heldAtTheOpening.described(photo)}")
-            assertEquals(inTile(2), readToTheEndAfter.cameToTheEndFrom, "$policy")
-            val decisionAt = if (policy == Policy.NEVER) null else photo.endOfTheFile
+            assertEquals(inTile(photo.tileCount), readToTheEndAfter.cameToTheEndFrom, "$policy")
+            val decisionAt = when (policy) {
+                Policy.NEVER -> null
+                Policy.IN_THE_WINDOW -> inTile(photo.tileCount)
+                Policy.AT_THE_END -> photo.endOfTheFile
+            }
             assertEquals(decisionAt, readToTheEndAfter.decision?.position, "$policy")
         }
 
@@ -681,23 +681,15 @@ class AndroidHeifConverterDeviceTest {
         assertIs<Verdict.Judged>(verdict)
     }
 
-    /**
-     * The photo counts as read to its end when the look that finds the reading at the end of the file comes
-     * after a look that found the reading at the data of tile 2 or beyond and short of the end of the file:
-     * from there the end of the file is reached by reading on, and the opening of the photo, the seek to the
-     * end of it included, is over. After the data of the last tile, in the nothing that follows it, is still
-     * the last tile. The place the reading was seen at last is kept, to tell the reading to the end from the
-     * seek to it.
-     */
+    /** Only an EOF observation immediately after the final tile of the decode confirms a complete read. */
     @Test
-    fun theEndOfThePhotoIsReadToFromTheSecondTileOnAndOnlyFromATile() {
+    fun onlyTheLastTileFollowedByEofConfirmsTheEndOfThePhoto() {
         val photo = PaddedGrid.of(TILES_ACROSS, TILES_DOWN, GAP_OF_A_SMALL_PHOTO)
         val last = photo.tileCount
         val end = photo.endOfTheFile
         val inTile = { tile: Int -> photo.dataOfTileBeginsAt(tile) + 8 }
         val closed: Long? = null
-        val fromTheTiles = listOf(inTile(2), photo.dataOfTileBeginsAt(last) - 1, inTile(last), end - 1)
-        fromTheTiles.forEach { whereTheReadingWas ->
+        listOf(inTile(last), end - 1).forEach { whereTheReadingWas ->
             val readToTheEnd = watchedWith(
                 photo,
                 Policy.AT_THE_END,
@@ -708,6 +700,34 @@ class AndroidHeifConverterDeviceTest {
             assertEquals(whereTheReadingWas, readToTheEnd.decision?.positionOfTheLookBefore)
             assertEquals(whereTheReadingWas, readToTheEnd.cameToTheEndFrom)
         }
+
+        val skippedLastTile = listOf(0L to (photo.dataOfTileBeginsAt(last) - 1), 10_000L to end, 20_000L to closed)
+        val soughtLengthAndResumed = listOf(
+            0L to inTile(2), 10_000L to end, 20_000L to (inTile(2) + 8), 30_000L to closed,
+        )
+        val inconclusive = listOf(skippedLastTile, soughtLengthAndResumed)
+        val readings = inconclusive.map { watchedWith(photo, Policy.AT_THE_END, it) }
+        assertEquals(
+            listOf(false, false), readings.map { it.sawTheEnd },
+            "An EOF after skipping the last tile or seeking for length cannot confirm the end",
+        )
+        readings.zip(inconclusive).forEach { (reading, looks) ->
+            assertTrue(reading.sawItClose)
+            assertNull(reading.decision)
+            assertNull(reading.cameToTheEndFrom)
+            assertEquals(looks.first().second, reading.unconfirmedEndFrom)
+        }
+
+        // The descriptor may be reused for EXIF before another query notices the close. An EOF whose
+        // decode phase cannot be confirmed is insufficient even after an observation of the final tile.
+        val afterDecode = watchedWith(
+            photo,
+            Policy.AT_THE_END,
+            listOf(0L to inTile(last), 10_000L to end, 20_000L to closed),
+        ) { false }
+        assertFalse(afterDecode.sawTheEnd)
+        assertNull(afterDecode.decision)
+        assertEquals(inTile(last), afterDecode.unconfirmedEndFrom)
 
         // The data of the last tile is not the end of the file: the decoder seen there and no further, the end
         // of the photo was not seen read to, whatever tile was read before.
@@ -1064,6 +1084,7 @@ class AndroidHeifConverterDeviceTest {
         // The destination keeps the photo in a file of its own, and that is the file the decoder reads: it is
         // named here once it is written, for the watcher to look for.
         val kept = AtomicReference<ThePhoto?>(null)
+        val jpeg = AtomicReference<File?>(null)
         val storeOfTheProduct = AndroidCameraImageStore(context)
         // The destination is given a store of this test, which hands every request on to the store of the
         // product and notes whether the copy was registered. With [cancelAfterRegistering], it cancels the
@@ -1080,6 +1101,7 @@ class AndroidHeifConverterDeviceTest {
             SonyImageInfo(photo.bytes.size.toLong(), "$name.HIF", "image/heif", "20260924T100000"),
             store,
         ) { heif, target ->
+            jpeg.set(target)
             val made = CallOfTheConversion(System.nanoTime(), 0L, Result.success(Unit))
             call.complete(made)
             val ending = runCatching { convertAndroidHeifToJpeg(heif, target) }
@@ -1087,7 +1109,7 @@ class AndroidHeifConverterDeviceTest {
             made.ending = ending
             ending.getOrThrow()
         }
-        val watcher = WatcherOfTheReading(kept, photo, policy, gate) { transfer.cancel() }
+        val watcher = WatcherOfTheReading(kept, jpeg, photo, policy, gate) { transfer.cancel() }
         // The transfer runs under a supervisor: however it ends is read off it below, and an ordinary
         // failure of it must not put an end to this test before what it left behind is looked at.
         transfer = async {
@@ -1152,6 +1174,25 @@ class AndroidHeifConverterDeviceTest {
         return one
     }
 
+    /** Runs an EOF control until the observer sees the last tile followed by EOF, or reports exhaustion. */
+    private suspend fun TestScope.attemptWithObservedEnd(photo: PaddedGrid, policy: Policy): Attempt {
+        val report = mutableListOf<String>()
+        repeat(ATTEMPTS) { index ->
+            val one = transferThroughTheDefaultEntry(photo, policy)
+            val line = "$policy control ${index + 1}: ${one.described(photo)}"
+            Log.i(TAG, line)
+            report += line
+            val cancelAtEnd = policy == Policy.AT_THE_END && one.reading.sawTheEnd
+            one.assertHowItEnded(
+                if (cancelAtEnd) HowTheTransferEnded.CANCELLED_LATE else HowTheTransferEnded.NOT_CANCELLED,
+                line,
+            )
+            if (!cancelAtEnd) assertNull(one.reading.decision, line)
+            if (one.reading.sawTheEnd && (cancelAtEnd || one.reading.sawItClose)) return one
+        }
+        fail("Insufficient end-of-file observation after $ATTEMPTS attempts ($policy); $report")
+    }
+
     /**
      * The destination the store of the product made, with an `abort()` that does nothing: as a faulty one
      * would, it keeps the row it registered and its stream, for a test to see and to undo.
@@ -1209,10 +1250,11 @@ class AndroidHeifConverterDeviceTest {
             "after the abort $afterTheAbort",
         )
         val trouble = reading.trouble?.let { "; the kernel could not be asked: $it" } ?: ""
-        val end = if (reading.sawTheEnd) {
-            "read to, from ${reading.cameToTheEndFrom?.let { photo.placeOf(it) }}"
-        } else {
-            "not read to"
+        val end = when {
+            reading.sawTheEnd -> "confirmed from ${reading.cameToTheEndFrom?.let(photo::placeOf)}"
+            reading.unconfirmedEndFrom != null ->
+                "unconfirmed EOF after ${photo.placeOf(reading.unconfirmedEndFrom)}"
+            else -> "not observed"
         }
         val close = if (reading.sawItClose) "seen" else "not seen"
         return "the decoder $seen; $cancelled, ${reading.sightings} observations, " +
@@ -1408,9 +1450,9 @@ class AndroidHeifConverterDeviceTest {
  * Once the photo is found, only it is looked at: a look through all the files open takes longer than a round
  * of the grid, and the entry of the one file found is read anew without being opened again for every look.
  * The photo is closed when the kernel says nothing of it any more, or when its entry tells of another file:
- * the number was given to a new opening. Where the reading stands is no sign of that, for the photo is read
- * again from its beginning once the decode is over; the furthest the reading was ever seen to come is kept,
- * whatever is read after that.
+ * the number was given to a new opening. The descriptor can also be reused for EXIF on the same inode.
+ * The JPEG already contains data by then. An EOF is attributed to the decode only if the temporary JPEG
+ * still exists and is empty after the query.
  *
  * Each fdinfo query is timed from start to finish. [TheReadingOfThePhoto] uses those intervals to bound
  * the gap between kernel observations, including the first post-cancel query and the query that finds
@@ -1418,6 +1460,7 @@ class AndroidHeifConverterDeviceTest {
  */
 private class WatcherOfTheReading(
     private val kept: AtomicReference<ThePhoto?>,
+    private val jpeg: AtomicReference<File?>,
     photo: PaddedGrid,
     policy: Policy,
     private val gate: CountDownLatch?,
@@ -1425,7 +1468,7 @@ private class WatcherOfTheReading(
 ) : AutoCloseable {
     private val watching = AtomicBoolean(true)
     private var closed = false
-    private val reading = TheReadingOfThePhoto(photo, policy, cancel)
+    private val reading = TheReadingOfThePhoto(photo, policy, ::jpegStillEmpty, cancel)
     private var trouble: String? = null
 
     private val thread = Thread(::watch, "watcher-of-the-reading").apply {
@@ -1480,6 +1523,16 @@ private class WatcherOfTheReading(
             }
         } catch (failure: Throwable) {
             trouble = failure.toString()
+        }
+    }
+
+    private fun jpegStillEmpty(): Boolean {
+        val target = jpeg.get() ?: return false
+        return try {
+            Os.stat(target.path).st_size == 0L
+        } catch (gone: ErrnoException) {
+            if (gone.errno != OsConstants.ENOENT) throw gone
+            false
         }
     }
 
