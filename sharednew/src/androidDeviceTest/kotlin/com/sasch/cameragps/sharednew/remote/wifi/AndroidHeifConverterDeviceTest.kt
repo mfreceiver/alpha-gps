@@ -388,10 +388,13 @@ class AndroidHeifConverterDeviceTest {
      * or only to a tile far past the ones the verdict looks at, is the sign just described and is worth a
      * look at the conversion. A file or a gallery row left behind is a failure about the cleaning up,
      * dealt with like any other. A conversion that returned a copy, with `prepare()` and the transfer
-     * cancelled, says the cancellation came too late for this attempt to say anything about the decoder:
-     * it reached the transfer only after the conversion's last look at the cancellation, and the clock in
-     * the same line tells by how much. A conversion that was never called is not that: the transfer ended
-     * before the destination got as far as it.
+     * cancelled, and a request of the watcher that came strictly after the time recorded once the conversion
+     * had returned, says the cancellation came too late for this attempt to say anything about the decoder.
+     * A request at that very time, or before it, is not called late or in time: the clock is read only after
+     * the conversion has returned, and nothing notes when the conversion last looked at the cancellation, so
+     * such a request may have come after the return or before it, to a conversion that took no notice; the
+     * clock in the same line tells only its distance from the time recorded. A conversion that was never
+     * called is not that: the transfer ended before the destination got as far as it.
      */
     @Test
     fun unobservedDecodePollReadsTheCancelledJob() = runTest {
@@ -469,9 +472,13 @@ class AndroidHeifConverterDeviceTest {
     /**
      * Records of the test's own making, read by the same [Attempt.assertHowItEnded] as every real attempt, so
      * that a red of that test is read ending by ending. A conversion that was never called is not one that
-     * returned a copy, and only a copy returned before a request that came after the conversion completed is
-     * said to have come too late for the attempt to say anything. The line of each failure names how the
-     * conversion, `prepare()` and the transfer ended, and what was left behind is looked at all the same.
+     * returned a copy, one that ended with another exception is told as that exception, and only a copy
+     * returned before a request that came strictly after the time recorded once the conversion had returned is
+     * said to have come too late; a request at that time or before it is not called late or in time. The line
+     * of each failure names how the conversion, `prepare()` and the transfer ended, each under its own label
+     * and with the ending of that one alone, and what was left behind is looked at all the same. Of a watcher
+     * that chose to cancel, the line tells where its request stood next to the time recorded, and next to
+     * nothing that no clock has seen.
      */
     @Test
     fun aConversionThatWasNotCalledIsNotReadAsOneThatReturnedBeforeALateRequest() {
@@ -479,7 +486,10 @@ class AndroidHeifConverterDeviceTest {
         val folder = newFolder()
         val nothing = LeftBehind(emptyList(), emptyList(), jpegHasData = false)
         val reading = TheReadingOfThePhoto(photo, Policy.NEVER) {}.watching(null)
-        val cancelled = CancellationException("The transfer was cancelled")
+        // Two cancellations that no line can tell apart unless it names each under the label of its own, so
+        // that the ending of the `prepare()` told as the ending of the transfer, or the other way round, is caught.
+        val prepareCancelled = CancellationException("prepare() was cancelled: prepare-marker")
+        val transferCancelled = CancellationException("the transfer was cancelled: transfer-marker")
         val overAt = 1_000_000_000L
         val askedHalfWay = HowTheTransferEnded.WHILE_READING
 
@@ -487,53 +497,195 @@ class AndroidHeifConverterDeviceTest {
             call: CallOfTheConversion?,
             request: WatcherCancellation? = null,
             afterTheAbort: LeftBehind = nothing,
-        ) = Attempt("DSC04124.jpg", folder, null, request, call, cancelled, cancelled, nothing, afterTheAbort, reading)
+            seen: Watching = reading,
+        ) = Attempt(
+            "DSC04124.jpg",
+            folder,
+            null,
+            request,
+            call,
+            prepareCancelled,
+            transferCancelled,
+            nothing,
+            afterTheAbort,
+            seen,
+        )
 
         fun whatItSays(one: Attempt): String =
             assertFailsWith<AssertionError> { one.assertHowItEnded(askedHalfWay, one.described(photo)) }.message ?: ""
 
+        /** What follows [label], up to the semicolon, in the one part of [said] that begins with the label. */
+        fun toldUnder(label: String, said: String): String {
+            val parts = said.split("; ").filter { it.startsWith(label) }
+            assertEquals(1, parts.size, "'$label' begins ${parts.size} parts of the line, one expected; $said")
+            return parts.single().removePrefix(label)
+        }
+
+        /** The ending of `prepare()` and of the transfer is told under its own label, the whole of it. */
+        fun namesBothEndings(said: String) {
+            assertEquals("$prepareCancelled", toldUnder("prepare() ", said))
+            assertEquals("$transferCancelled", toldUnder("the transfer ", said))
+        }
+
+        /** All that the line says ending by ending, in its order and up to its end: the copy was never registered. */
+        fun endingsTold(conversion: String, afterTheAbort: LeftBehind = nothing): String =
+            listOf(
+                "the conversion $conversion",
+                "the store asked to register the copy: false",
+                "prepare() $prepareCancelled",
+                "the transfer $transferCancelled",
+                "before the abort $nothing",
+                "after the abort $afterTheAbort",
+            ).joinToString("; ")
+
         // Not called: the transfer ended before the destination got as far as the conversion. That is not late.
         val notCalled = whatItSays(attempt(call = null))
         assertTrue(notCalled.startsWith("The conversion was not called, not as cancelled; "), notCalled)
+        namesBothEndings(notCalled)
+        assertTrue(notCalled.endsWith(endingsTold("was not called")), notCalled)
         assertFalse("too late" in notCalled, notCalled)
         assertFalse("a success" in notCalled, notCalled)
 
-        // Called, and it returned a copy; the request came only after the conversion completed.
         val made = CallOfTheConversion(overAt, Result.success(Unit))
-        val late = whatItSays(attempt(made, WatcherCancellation(overAt + 3_407_000L, overAt + 3_500_000L)))
+        val lateRequest = WatcherCancellation(overAt + 3_407_000L, overAt + 3_500_000L)
+        val sameTimeRequest = WatcherCancellation(overAt, overAt + 1_000_000L)
+        val earlyRequest = WatcherCancellation(overAt - 30_000_000L, overAt - 29_000_000L)
+
+        // Called, and it returned a copy; the request came strictly after the time recorded once the
+        // conversion had returned, so after the return itself: too late.
+        val late = whatItSays(attempt(made, lateRequest))
         assertTrue(
             late.startsWith(
-                "The conversion ended as a success, the request coming 3.407 ms after the conversion completed: " +
-                    "too late for this attempt to say anything about the decoder, not as cancelled; ",
+                "The conversion ended as a success, the request coming 3.407 ms after the time recorded once " +
+                    "the conversion had returned: too late for this attempt to say anything about the decoder, " +
+                    "not as cancelled; ",
             ),
             late,
         )
+        namesBothEndings(late)
+        assertTrue(late.endsWith(endingsTold("a success")), late)
 
-        // The same, with the request before the conversion's end was put on record: not said to be late.
-        val beforeItsEnd = whatItSays(attempt(made, WatcherCancellation(overAt - 30_000_000L, overAt - 29_000_000L)))
+        // The request at the very time recorded: said to be the same tick, and not called late or in time.
+        val sameTick = whatItSays(attempt(made, sameTimeRequest))
         assertTrue(
-            beforeItsEnd.startsWith(
-                "The conversion ended as a success, the request coming 30.000 ms before the conversion's end " +
-                    "was recorded, not as cancelled; ",
+            sameTick.startsWith(
+                "The conversion ended as a success, the request coming at the very time recorded once the " +
+                    "conversion had returned, which does not tell which came first, not as cancelled; ",
             ),
-            beforeItsEnd,
+            sameTick,
         )
-        assertFalse("too late" in beforeItsEnd, beforeItsEnd)
+        namesBothEndings(sameTick)
+        assertTrue(sameTick.endsWith(endingsTold("a success")), sameTick)
+        assertFalse("too late" in sameTick, sameTick)
 
-        // Each line names the ending of the conversion, of `prepare()` and of the transfer.
-        for (said in listOf(notCalled, late, beforeItsEnd)) {
-            assertTrue("prepare() $cancelled; the transfer $cancelled; before the abort" in said, said)
+        // The request before the time recorded: said to be that, and not called late or in time. Whether the
+        // conversion was still running when the request came, the record does not tell.
+        val beforeIt = whatItSays(attempt(made, earlyRequest))
+        assertTrue(
+            beforeIt.startsWith(
+                "The conversion ended as a success, the request coming 30.000 ms before the time recorded once " +
+                    "the conversion had returned, which does not tell whether the conversion was still running " +
+                    "when the request came, not as cancelled; ",
+            ),
+            beforeIt,
+        )
+        namesBothEndings(beforeIt)
+        assertTrue(beforeIt.endsWith(endingsTold("a success")), beforeIt)
+        assertFalse("too late" in beforeIt, beforeIt)
+
+        // The same line tells the distance of the request from the time recorded, and from nothing that it
+        // does not measure. It tells of a request only when the watcher chose to cancel, so a watcher that
+        // chose to is made here, from one look of the test's own making at the first tile it cancels at.
+        val observedAt = overAt - 50_000_000L
+        val deciding = TheReadingOfThePhoto(photo, Policy.IN_THE_WINDOW) {}
+        val lookedAt = photo.dataOfTileBeginsAt(FIRST_TILE_TO_CANCEL_AT)
+        deciding.look(Look(observedAt - 100_000L, observedAt, lookedAt))
+        val choosing = deciding.watching(null)
+        assertEquals(observedAt, choosing.decision?.observedAt)
+
+        /** All the line says of the request of the watcher, each part under its own label and whole. */
+        fun tellsTheRequest(said: String, afterObservation: String, fromTheTimeRecorded: String, took: String) {
+            assertEquals(
+                "${photo.placeOf(lookedAt)} prompted cancel()",
+                toldUnder("the look at ", said),
+            )
+            assertEquals(
+                "$afterObservation ms after observation, $fromTheTimeRecorded ms relative to the time recorded " +
+                    "once the conversion had returned and n/a relative to registration",
+                toldUnder("request started ", said),
+            )
+            assertEquals("$took ms", toldUnder("cancel() took ", said))
+            assertEquals(
+                "retained open-file observations after return: none / none",
+                toldUnder("first and last ", said),
+            )
         }
-        assertTrue("the conversion was not called; the store asked to register the copy" in notCalled, notCalled)
-        assertTrue("the conversion a success; the store asked to register the copy" in late, late)
+
+        val toldLate = whatItSays(attempt(made, lateRequest, seen = choosing))
+        val toldSameTime = whatItSays(attempt(made, sameTimeRequest, seen = choosing))
+        val toldEarly = whatItSays(attempt(made, earlyRequest, seen = choosing))
+        tellsTheRequest(toldLate, "53.407", "3.407", "0.093")
+        tellsTheRequest(toldSameTime, "50.000", "0.000", "1.000")
+        tellsTheRequest(toldEarly, "20.000", "-30.000", "1.000")
+
+        // Called, and it ended with another exception: told as that one, not as late and not as a success.
+        val failedOtherwise = IOException("conversion-marker")
+        val failed = whatItSays(attempt(CallOfTheConversion(overAt, Result.failure(failedOtherwise)), lateRequest))
+        assertTrue(failed.startsWith("The conversion ended as $failedOtherwise, not as cancelled; "), failed)
+        namesBothEndings(failed)
+        assertTrue(failed.endsWith(endingsTold("$failedOtherwise")), failed)
+        assertFalse("too late" in failed, failed)
+        assertFalse("a success" in failed, failed)
+
+        // The like judgement of an attempt that cannot count as an EOF control concludes that the conversion
+        // failed before the request only of a request strictly after the time recorded.
+        fun toldByTheEofControl(one: Attempt): String =
+            assertFailsWith<AssertionError> { one.assertHowItEndedAfterAnEofControl("the line") }.message ?: ""
+
+        val failedAfterTheRequest = toldByTheEofControl(
+            attempt(CallOfTheConversion(overAt, Result.failure(failedOtherwise)), lateRequest),
+        )
+        assertTrue(
+            failedAfterTheRequest.startsWith("The conversion failed before the watcher called cancel(); the line"),
+            failedAfterTheRequest,
+        )
+        val failedAtTheSameTime = toldByTheEofControl(
+            attempt(CallOfTheConversion(overAt, Result.failure(failedOtherwise)), sameTimeRequest),
+        )
+        assertTrue(failedAtTheSameTime.startsWith("The conversion ended as $failedOtherwise; the line"), failedAtTheSameTime)
+        assertFalse("failed before the watcher called cancel()" in failedAtTheSameTime, failedAtTheSameTime)
+        // At the very same time nothing is said of what came first, so such an attempt is held to its ending
+        // as any other, and nothing in it is found wrong.
+        attempt(CallOfTheConversion(overAt, Result.failure(prepareCancelled)), sameTimeRequest)
+            .assertHowItEndedAfterAnEofControl("the line")
+
+        // Called, and it returned a copy, but no request of the watcher is on record: said so, and not called late.
+        val noRequest = whatItSays(attempt(made))
+        assertTrue(
+            noRequest.startsWith(
+                "The conversion ended as a success, no request of the watcher being recorded, not as cancelled; ",
+            ),
+            noRequest,
+        )
+        namesBothEndings(noRequest)
+        assertTrue(noRequest.endsWith(endingsTold("a success")), noRequest)
+        assertFalse("too late" in noRequest, noRequest)
 
         // What was left behind is looked at whatever became of the conversion.
-        val endedCancelled = CallOfTheConversion(overAt, Result.failure(cancelled))
+        val endedCancelled = CallOfTheConversion(overAt, Result.failure(prepareCancelled))
         attempt(endedCancelled).assertHowItEnded(askedHalfWay, "as it should be")
-        val leftBehind = whatItSays(
-            attempt(endedCancelled, afterTheAbort = LeftBehind(listOf("DSC04124.jpg"), emptyList(), jpegHasData = false)),
-        )
+        val left = LeftBehind(listOf("DSC04124.jpg"), emptyList(), jpegHasData = false)
+        val leftBehind = whatItSays(attempt(endedCancelled, afterTheAbort = left))
         assertTrue(leftBehind.startsWith("A normal abort() left [DSC04124.jpg] behind in the folder; "), leftBehind)
+        namesBothEndings(leftBehind)
+        assertTrue(leftBehind.endsWith(endingsTold("$prepareCancelled", left)), leftBehind)
+
+        // No line measures the request against the completion of the conversion, which no clock has seen.
+        val everyLine =
+            listOf(notCalled, late, sameTick, beforeIt, toldLate, toldSameTime, toldEarly, failed, noRequest, leftBehind)
+        for (line in everyLine) {
+            assertFalse("conversion completion" in line, line)
+        }
     }
 
     /**
@@ -1431,7 +1583,12 @@ class AndroidHeifConverterDeviceTest {
         fail("Insufficient end-of-file observation or cancellation timing after $ATTEMPTS attempts ($policy); $report")
     }
 
-    /** Checks the resulting files and gallery row even when this attempt cannot count as an EOF control. */
+    /**
+     * Checks the resulting files and gallery row even when this attempt cannot count as an EOF control. That
+     * the conversion failed before the watcher called `cancel()` is said only of a request that came strictly
+     * after the time recorded once the conversion had returned: at that very time nothing tells which came
+     * first, and the attempt is held to its ending as any other.
+     */
     private fun Attempt.assertHowItEndedAfterAnEofControl(line: String) {
         val request = cancellation
         if (request == null) {
@@ -1439,7 +1596,9 @@ class AndroidHeifConverterDeviceTest {
             assertHowItEnded(HowTheTransferEnded.NOT_CANCELLED, line)
             return
         }
-        if (call != null && request.startedAt - call.overAt >= 0L) {
+        // The same reading of the clock on both sides does not say which came first, so only a request after
+        // the time recorded is taken to have come after the conversion returned.
+        if (call != null && request.startedAt - call.overAt > 0L) {
             assertTrue(call.ending.isSuccess, "The conversion failed before the watcher called cancel(); $line")
         }
         val outcome = when {
@@ -1489,14 +1648,17 @@ class AndroidHeifConverterDeviceTest {
         val cancelled = reading.decision?.let { decision ->
             val position = photo.placeOf(decision.position)
             val request = cancellation ?: return@let "the watcher chose to cancel at $position but did not record a return"
-            val fromConversionEnd = call?.overAt?.let { millis(request.startedAt - it) } ?: "unknown"
+            val fromTheTimeRecorded = call?.overAt?.let { millis(request.startedAt - it) } ?: "unknown"
             val fromRegistration = registeredAt?.let { "${millis(request.startedAt - it)} ms" } ?: "n/a"
             val first = reading.positionOnceTheCancelReturned?.let(photo::placeOf) ?: "none"
             val last = reading.lastLookAtTheOpenPhoto?.position?.let(photo::placeOf) ?: "none"
             val fromObservation = millis(request.startedAt - decision.observedAt)
             val duration = millis(request.returnedAt - request.startedAt)
+            // The conversion's clock is read once its call has returned, not at the return and not at its last
+            // look at the cancellation: the distance told here is to that time recorded.
             "the look at $position prompted cancel(); request started $fromObservation ms after observation, " +
-                "$fromConversionEnd ms relative to conversion completion and $fromRegistration relative to registration; " +
+                "$fromTheTimeRecorded ms relative to the time recorded once the conversion had returned " +
+                "and $fromRegistration relative to registration; " +
                 "cancel() took $duration ms; " +
                 "first and last retained open-file observations after return: $first / $last"
         } ?: "the watcher did not call cancel()"
@@ -1608,23 +1770,33 @@ class AndroidHeifConverterDeviceTest {
 
     /**
      * How the conversion ended, in the words of a failure that found it other than as cancelled. A conversion
-     * that was never called is said so, apart from one that returned a copy. Of one that returned a copy while
-     * the transfer was cancelled afterwards it says when the request of the watcher came next to the end of
-     * the conversion, by the clock. After the conversion completed is a cancellation that came too late for
-     * the attempt to say anything about the decoder. Before it is not called that, and is worth a look at the
-     * conversion; though the clock is read only once the call has returned, so a request that came in between
-     * is counted there as well.
+     * that was never called is said so, apart from one that returned a copy, and one that ended with another
+     * exception is told as that exception. Of one that returned a copy while the transfer was cancelled
+     * afterwards it says when the request of the watcher came next to the time recorded once the conversion had
+     * returned. That time is read only after the call has returned, and no thread notes when the conversion
+     * last looked at the cancellation, so the difference is measured to the time recorded and to nothing
+     * earlier. A request strictly after it came after the return as well: a cancellation too late for the
+     * attempt to say anything about the decoder. A request at the very same time is only said to be there: one
+     * reading of the clock does not tell which came first. A request before it came before the time was taken,
+     * which is so whether the conversion had returned by then or was still running and took no notice: it is
+     * not called late or in time, and is worth a look at the conversion.
      */
     private fun Attempt.howTheConversionEnded(): String {
         val made = call ?: return "was not called"
         made.ending.exceptionOrNull()?.let { return "ended as $it" }
         val request = cancellation ?: return "ended as a success, no request of the watcher being recorded"
         val gap = request.startedAt - made.overAt
-        return if (gap >= 0L) {
-            "ended as a success, the request coming ${millis(gap)} ms after the conversion completed: too " +
-                "late for this attempt to say anything about the decoder"
-        } else {
-            "ended as a success, the request coming ${millis(-gap)} ms before the conversion's end was recorded"
+        return when {
+            gap > 0L ->
+                "ended as a success, the request coming ${millis(gap)} ms after the time recorded once the " +
+                    "conversion had returned: too late for this attempt to say anything about the decoder"
+            gap == 0L ->
+                "ended as a success, the request coming at the very time recorded once the conversion had " +
+                    "returned, which does not tell which came first"
+            else ->
+                "ended as a success, the request coming ${millis(-gap)} ms before the time recorded once the " +
+                    "conversion had returned, which does not tell whether the conversion was still running " +
+                    "when the request came"
         }
     }
 
