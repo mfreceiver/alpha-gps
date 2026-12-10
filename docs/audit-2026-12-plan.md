@@ -1564,13 +1564,14 @@ find app/build sharednew/build heif/build -type f \( -name 'TEST-*.xml' -o -name
 
 ### 待办 #96 收口：放弃不带计数入口的观测（2026-12-10）
 
-- **所有者决定**：对「是否做第 11 轮」的答复原话「不考虑heif」，记为 `DECISIONS.md` D-028。
+- **所有者决定**：对「是否做第 11 轮」的答复原话「不考虑heif」，记为 `DECISIONS.md` D-028；收口提交 `abf87a30`。
 - **关闭依据**：#96 的两条验收由带计数入口的用例与相册夹具守住。① 产品行为：`aTransferCancelledWhileTheDecoderIsHalfWayEndsAsCancelledAndRegistersNothing` 与 `aGridDecodedToTheEndIsAskedSixTimesAndBecomesAWholeJpeg`；原生取消回调永不取消、去掉 `ensureActive()`、保留临时 JPEG 三类变异分别 3 / 2 / 2 红（本机 `t96-r6-integrator/evidence.md`），只答第一次询问的 `p3-first-question-only` 让中途例变红（`t96-r7-integrator/evidence.md`）。② 相册证据：三个相册夹具；第 6 轮夹具变异战役 38 个变异里 37 个在计划的类变红，`m20-token-fixed` 存活是第 5 轮已写明的局限；第 7 轮 `d1-no-dedupe`、`d2-left-not-folded` 在相册清理类分别 12 红、1 红（同上两份记录）。第 10 轮在 `4198c3fb` 上三类设备测试 20 / 34 / 60 全绿。
-- **放弃的是什么**：第 8–10 轮加的 `unobservedDecodePollReadsTheCancelledJob`——不带计数入口，从内核的 fdinfo 看解码器读到哪里。它连三轮复审 FAIL（R8 判据弱；R9 正确传输假红；R10 转换返回后的取消被当成对照、迟到的取消让正确传输假红），反例靠强制调度在仪器上重放过，自然运行里没有量过发生次数。自此它不是签收依据：通过不说明解码器停了，失败也不说明读到末尾；用例注释已写明，用例保留、不加 `@Ignore`、不删除（仓库里没有被跳过的测试）。第 8–10 轮已合入的其余测试改动不回退。
+- **反向验收（集成者，`abf87a30`，API 35 x86_64 模拟器）**：三类设备测试基线 20 / 34 / 60 全绿。把转换改成「解码器永不报告取消」：带计数入口的中途例变红（`it was asked 6 times, and a whole decode is asked 6 times`），无计数入口的那一条也红，还原后 20 个全绿。把转换改成「只有带计数入口时才报告取消」：只有无计数入口的那一条变红，带计数入口的中途例仍然绿，还原后 20 个全绿。记录在本机证据目录的 `t96-close-integrator/campaign.out`，补丁在同目录 `patch/`。
+- **放弃的是什么**：第 8–10 轮加的 `unobservedDecodePollReadsTheCancelledJob`——不带计数入口，从内核的 fdinfo 看解码器读到哪里。它连三轮复审 FAIL（R8 判据弱；R9 正确传输假红；R10 转换返回后的取消被当成对照、迟到的取消让正确传输假红），反例靠强制调度在仪器上重放过，自然运行里没有量过发生次数。自此它不是签收依据：通过不说明解码器停了，失败也不说明读到末尾；用例注释写明通过、失败都不计入签收，以及它为什么还留着（见下一条）；用例保留、不加 `@Ignore`、不删除（仓库里没有被跳过的测试）。第 8–10 轮已合入的其余测试改动不回退。
+- **留下的缺口**：真实下载走的是不带计数入口的路径，它是否检查取消没有签收依据——上面第二个变异只有不算证据的用例会红。可靠地补上需要新的开发（给转换函数加一个主机上可替换的解码入口并配主机用例，或一张解码足够慢的样本配只看结局的设备用例），所有者没有指示；已向所有者报告，补不补由其决定。
 - **未验证**：ARM64 真机；「取消送达时解码器停在半途」只有被测代码自报询问次数这一条证据链，没有内核旁证。
 - **独立复审（astra）**：进行中，结论另记。
-- **检查**：另记。
-
+- **检查**：`scripts/check.sh` 在 `abf87a30` 的内容上末行 `check: PASS (check-selftest,ui-guards,architecture-guard,architecture_guard_test,lint_gate_test,release_assert_apk_test,release_fingerprint_scan_test,release_github_test,release_local_env_test,release_url_guard_test,release_version_code_test,release_version_inject_test,revoke_background_location_for_device_tests_test,gradle-tests,lint-gate)`；sharednew 1693 + app 347 = 2040 项（本次执行，零失败零跳过）；行覆盖 76.86%（21,251 / 27,648 行，只记录，D-009）；Lint 0 错误（app 40 / sharednew 15 警告）。
 ### 持续进行
 
 **抽查埋错**（每次改动核心模块后；B1 首次补洞须逐项跑指定反例，以后每次挑 3–5 个，不必重复 30 个）。从此次受影响的业务规则里挑：优先一个边界、一个顺序 / 旧 owner、一个用户可观察的结果；不要挑会直接编译失败的无效改动。在干净、独立、包含待验改动的临时副本进行，所有者的编辑区保持原样。

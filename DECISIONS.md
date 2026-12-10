@@ -370,8 +370,8 @@ D-001 到 D-007 在本次记录之前就已经生效，散落在 `AGENTS.md`、`
 - **决定**：
   - 不做第 11 轮；第 8–10 轮已合入的测试改动不回退。
   - `AndroidHeifConverterDeviceTest.unobservedDecodePollReadsTheCancelledJob` 自此不是签收依据：通过不说明解码器停了，失败也不说明它读到了末尾，两种结果都不计入任何批次；设备测试报告里它失败时，记一句「已知不可靠（D-028）」后继续，不为此开修复轮次。
-  - #96 关闭。① 产品行为由同文件的 `aTransferCancelledWhileTheDecoderIsHalfWayEndsAsCancelledAndRegistersNothing`（第 3 次询问后取消，3–5 次询问，两个结局都是取消，无文件、无登记；原生取消回调改成永不取消时变红）与 `aGridDecodedToTheEndIsAskedSixTimesAndBecomesAWholeJpeg`（完整解码恰好 6 次）守住，原生取消回调改成永不取消、去掉 `ensureActive()`、保留临时 JPEG 时分别有 3、2、2 个用例变红；② 相册证据由 `GalleryCleanupDeviceTest`、`GalleryCleanupMatrixDeviceTest` 与 `GalleryRowsRule` 守住（第 6 轮夹具变异战役 38 个变异里 37 个变红，`m20-token-fixed` 存活是已写明的局限）。
-- **依据与代价**：所有者选择不再为这条观测投入。代价：「取消送达时解码器确实停在半途」只有带计数入口的证据，也就是被测代码自报的询问次数，没有内核旁证；ARM64 真机上未验证。
+  - #96 关闭。① 产品行为由同文件的 `aTransferCancelledWhileTheDecoderIsHalfWayEndsAsCancelledAndRegistersNothing`（第 3 次询问后取消，3–5 次询问，两个结局都是取消，无文件、无登记）与 `aGridDecodedToTheEndIsAskedSixTimesAndBecomesAWholeJpeg`（完整解码恰好 6 次）守住：解码器永不报告取消时前者变红，2026-12-10 在收口提交 `abf87a30` 上重放确认（本机证据目录的 `t96-close-integrator/campaign.out`，还原后 20 个全绿）；去掉 `ensureActive()`、保留临时 JPEG 时各有 2 个用例变红（第 6 轮，`t96-r6-integrator/evidence.md`）。② 相册证据由 `GalleryCleanupDeviceTest`、`GalleryCleanupMatrixDeviceTest` 与 `GalleryRowsRule` 守住（第 6 轮夹具变异战役 38 个变异里 37 个变红，`m20-token-fixed` 存活是已写明的局限）。
+- **依据与代价**：所有者选择不再为这条观测投入。代价有两条。其一，「取消送达时解码器确实停在半途」只有带计数入口的证据，也就是被测代码自报的询问次数，没有内核旁证；ARM64 真机上未验证。其二，真实下载走的是不带计数入口的那条路径，它是否检查取消现在没有签收依据：把取消检查改成「只在带计数入口时才检查」，算数的用例全绿，只有这条不算证据的用例变红（同一份 `campaign.out`，补丁 `t96-close-integrator/patch/p1.diff`）。要可靠地守住它，需要给转换函数加一个可在主机上替换的解码入口、配一条主机用例，或一张解码足够慢的样本配一条只看结局的设备用例；两者都是新的开发，所有者没有指示。
 - **放弃方案**：第 11 轮的四个可证伪实验；回退到 `c9da1acf` 丢掉第 8–10 轮；把这条用例整段删除或加 `@Ignore`（仓库里目前没有被跳过的测试，所有者没有指示删除）。
 - **验证入口**：该用例的注释；`scripts/check.sh`；设备三类测试（HEIF 20、相册清理 34、相册矩阵 60）；`docs/audit-2026-12-plan.md` 第 8 节的收口记录。
 - **取代哪条**：不取代任何决定；F-T04 留下的观察点到此为止，D-021 的计轮口径不变（这条熔断不再重开）。

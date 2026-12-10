@@ -368,6 +368,11 @@ class AndroidHeifConverterDeviceTest {
      * here is no sign that the decoder stopped, and a failure here is no sign that it read to the end;
      * neither is weighed at sign-off. That the conversion is asked, and stops when cancelled, is guarded
      * by the tests of this file that count the questions through the hook.
+     *
+     * It is kept, and still run, for one thing: a conversion that reports the cancellation only when the
+     * hook is there turns red here and nowhere else, while every test that counts at sign-off stays green.
+     * A failure that says the decoder read on to the end of the file is worth a look at the conversion
+     * for that reason; any other failure of this test is not.
      */
     @Test
     fun unobservedDecodePollReadsTheCancelledJob() = runTest {
