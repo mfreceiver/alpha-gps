@@ -24,6 +24,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import org.junit.After
@@ -113,9 +115,13 @@ class PairingHandoffEndToEndTest {
 
     /** The association the system holds for the camera right now. */
     private var systemAssociation: PairingAssociation? = PairingAssociation(CAMERA_ADDRESS, CAMERA_ASSOCIATION)
+    private var bondReads = 0
 
-    /** Runs right after the handoff switched the saved camera on. */
+    /** Runs right after the handoff's attempt to switch on the saved camera. */
     private var afterEnabled: (() -> Unit)? = null
+
+    /** Runs once when the coordinator's next read has returned from Room. */
+    private var afterRead: (suspend () -> Unit)? = null
 
     /**
      * Runs right after a placeholder row was inserted into the real table and the write was
@@ -153,7 +159,10 @@ class PairingHandoffEndToEndTest {
         val connection = DeviceConnectionRequests(
             devices = audited(real),
             associations = { systemAssociation?.let { mapOf(it.address.uppercase() to it.associationId) } ?: emptyMap() },
-            bondState = { PairingBondState.Bonded },
+            bondState = {
+                bondReads++
+                PairingBondState.Bonded
+            },
             appEnabled = { appOn },
         )
         val handoff = AssociatedPairingHandoff(
@@ -427,6 +436,18 @@ class PairingHandoffEndToEndTest {
     }
 
     @Test
+    fun aNewCameraIsNotSavedIfItsAssociationChangesBeforeTheInsert() {
+        afterRead = { systemAssociation = PairingAssociation(CAMERA_ADDRESS, CAMERA_ASSOCIATION + 1) }
+        showPairing(request(PairingRequestSource.NewAssociation))
+
+        assertManualResult()
+        assertTrue("rows: ${rows()}", rows().isEmpty())
+        assertTrue("writes: $writes", writes.isEmpty())
+        assertEquals(0, observationAttempts)
+        assertTrue(logged("Pairing handoff of a new association ended: AssociationChanged"))
+    }
+
+    @Test
     fun anAssociationThatChangedRightAfterTheRowWasInsertedLeavesTheRowInertAndNothingObserved() {
         // The camera was removed from the companion app between the insert and the switch-on.
         afterInsert = { systemAssociation = null }
@@ -527,6 +548,29 @@ class PairingHandoffEndToEndTest {
     }
 
     @Test
+    fun aDisconnectRightAfterTheSwitchOnKeepsTheCameraOffAndLeavesOneManualResult() {
+        afterEnabled = {
+            val receipt = runBlocking {
+                actions.requestConnection(
+                    CAMERA_ADDRESS, DeviceConnectionAction.Disconnect, CAMERA_ASSOCIATION, "disconnect-after-switch-on",
+                )
+            }
+            check(receipt is DeviceConnectionReceipt.Accepted) { "$receipt" }
+        }
+        showPairing(request(PairingRequestSource.NewAssociation))
+
+        assertManualResult()
+        assertRow("camera disconnected during handoff", switchedOn = false, intentVersion = 2L, intentOwner = null)
+        assertEquals(listOf("insert", "switch on: 1 row", "insert", "set enabled: 1 row"), writes)
+        assertEquals(1, insertedRows)
+        assertEquals(1, switchOns)
+        assertOneRowAfterEveryWrite()
+        assertEquals(listOf("connect:false:$CAMERA_ADDRESS#$CAMERA_ASSOCIATION"), observations)
+        assertEquals(0, serviceStarts)
+        assertTrue(logged("Pairing handoff of a new association ended: Skipped"))
+    }
+
+    @Test
     fun aNameTheUserGivesWhileTheCameraIsSavedIsKeptAndAConnectSavesNothingTwice() {
         // The user renamed the new camera while the handoff was saving it.
         afterInsert = { table.setDeviceName(CAMERA_ADDRESS, "Kitchen", true) }
@@ -577,6 +621,23 @@ class PairingHandoffEndToEndTest {
     }
 
     @Test
+    fun aSkippedEnableChecksWhetherTheAssociationChanged() {
+        afterInsert = { table.setDeviceName(CAMERA_ADDRESS, "Kitchen", true) }
+        afterEnabled = { systemAssociation = PairingAssociation(CAMERA_ADDRESS, CAMERA_ASSOCIATION + 1) }
+        showPairing(request(PairingRequestSource.NewAssociation))
+
+        assertManualResult()
+        val row = rows().single()
+        assertEquals("Kitchen", row.deviceName)
+        assertTrue(row.deviceNameIsCustom)
+        assertFalse(row.deviceEnabled)
+        assertEquals(listOf("insert", "switch on: 0 rows"), writes)
+        assertOneRowAfterEveryWrite()
+        assertEquals(0, observationAttempts)
+        assertTrue(rig.logs().toString(), logged("Pairing handoff of a new association ended: AssociationChanged"))
+    }
+
+    @Test
     fun aCameraThatIsSavedAlreadyIsOnlyObservedWhenItIsPairedAgain() {
         runBlocking {
             table.insertDevice(CameraDevice(mac = CAMERA_ADDRESS, deviceName = "Renamed", deviceEnabled = true, intentVersion = 5))
@@ -604,6 +665,36 @@ class PairingHandoffEndToEndTest {
         assertEquals(1, closes)
         assertTrue("writes: $writes", writes.isEmpty())
         assertEquals(listOf("pairing:$CAMERA_ADDRESS#$CAMERA_ASSOCIATION"), observations)
+    }
+
+    @Test
+    fun aSavedCameraWhoseAssociationChangesDuringTheReadIsNotObserved() {
+        saveEnabledCamera()
+        afterRead = { systemAssociation = PairingAssociation(CAMERA_ADDRESS, CAMERA_ASSOCIATION + 1) }
+        showPairing(request(PairingRequestSource.NewAssociation))
+
+        assertManualResult()
+        assertRow("saved camera under a new association", switchedOn = true, intentVersion = 5L, intentOwner = null)
+        assertTrue("writes: $writes", writes.isEmpty())
+        assertEquals(0, observationAttempts)
+        assertTrue(logged("Pairing handoff of a new association ended: AssociationChanged"))
+    }
+
+    @Test
+    fun aSavedCameraIsNotObservedWhenTheAppIsSwitchedOff() {
+        saveEnabledCamera()
+        appOn = false
+        showPairing(request(PairingRequestSource.NewAssociation))
+
+        awaitClosed()
+        rig.settle()
+        assertEquals(listOf(null, null, PairingHandoffResult.Completed, null), published.map { it?.result })
+        assertEquals(listOf(null), views)
+        assertEquals(1, closes)
+        assertRow("saved camera while the app is switched off", switchedOn = true, intentVersion = 5L, intentOwner = null)
+        assertTrue("writes: $writes", writes.isEmpty())
+        assertEquals(0, observationAttempts)
+        assertTrue(logged("Pairing handoff of a new association ended: AppDisabled"))
     }
 
     @Test
@@ -667,9 +758,10 @@ class PairingHandoffEndToEndTest {
         // The page is torn down between the insert and the switch-on, the way a process death or a
         // navigation does it: what runs the handoff is cancelled right after the row reached the
         // table.
+        var bondReadsAtCutOff = 0
         afterInsert = {
-            cutOffs++
-            throw CancellationException("the page is gone while the camera is saved")
+            bondReadsAtCutOff = bondReads
+            cutOffHandoff()
         }
         showPairing(request(PairingRequestSource.NewAssociation))
         // The cut-off ran right after the row was saved and the write recorded.
@@ -699,6 +791,7 @@ class PairingHandoffEndToEndTest {
         assertEquals(listOf(null, null), published.map { it?.result })
         assertEquals(listOf(null), views)
         assertEquals(0, closes)
+        assertEquals("the cancelled handoff read the platform bond again", bondReadsAtCutOff, bondReads)
 
         // The app comes back with the request it saved: taken, without a result. That request is
         // never handed over again; the page shows the one result the user can act on.
@@ -829,6 +922,71 @@ class PairingHandoffEndToEndTest {
         assertEquals(listOf("pairing:$CAMERA_ADDRESS#$CAMERA_ASSOCIATION"), observations)
     }
 
+    @Test
+    fun cancellingAfterReadingAnExistingCameraPreventsObservationAndResult() {
+        saveEnabledCamera()
+        afterRead = ::cutOffHandoff
+        showPairing(request(PairingRequestSource.NewAssociation))
+
+        assertHandoffWasCutOff()
+        assertRow("existing camera after cancellation", switchedOn = true, intentVersion = 5L, intentOwner = null)
+        assertTrue("writes: $writes", writes.isEmpty())
+    }
+
+    @Test
+    fun cancellingAfterReadingTheNewlyEnabledCameraPreventsObservationAndResult() {
+        afterEnabled = { afterRead = ::cutOffHandoff }
+        showPairing(request(PairingRequestSource.NewAssociation))
+
+        assertHandoffWasCutOff()
+        assertRow("newly enabled camera after cancellation", switchedOn = true, intentVersion = 1L, intentOwner = "$CAMERA_ASSOCIATION")
+        assertEquals(listOf("insert", "switch on: 1 row"), writes)
+        assertOneRowAfterEveryWrite()
+    }
+
+    @Test
+    fun cancellingAfterTheEnableIsSkippedPreventsAResultAfterTheRead() {
+        afterInsert = { table.setDeviceName(CAMERA_ADDRESS, "Kitchen", true) }
+        afterEnabled = { afterRead = ::cutOffHandoff }
+        showPairing(request(PairingRequestSource.NewAssociation))
+
+        assertHandoffWasCutOff()
+        val row = rows().single()
+        assertEquals("Kitchen", row.deviceName)
+        assertTrue(row.deviceNameIsCustom)
+        assertFalse(row.deviceEnabled)
+        assertEquals(listOf("insert", "switch on: 0 rows"), writes)
+        assertOneRowAfterEveryWrite()
+    }
+
+    private fun saveEnabledCamera() = runBlocking {
+        table.insertDevice(CameraDevice(mac = CAMERA_ADDRESS, deviceName = CAMERA_NAME, deviceEnabled = true, intentVersion = 5))
+    }
+
+    private fun assertManualResult() {
+        awaitView(PairingView.ConnectManually)
+        rig.settle()
+        assertEquals(listOf(null, PairingView.ConnectManually), views)
+        assertEquals(listOf(null, null, PairingHandoffResult.ConnectManually), published.map { it?.result })
+        assertEquals(0, closes)
+    }
+
+    private suspend fun cutOffHandoff() {
+        cutOffs++
+        currentCoroutineContext().cancel()
+    }
+
+    private fun assertHandoffWasCutOff() {
+        assertTrue("the cut-off hook did not run", rig.await(timeoutMs = 10_000) { cutOffs == 1 })
+        rig.settle()
+        assertEquals(0, observationAttempts)
+        assertEquals(0, refreshes)
+        assertEquals(listOf(null, null), published.map { it?.result })
+        assertEquals(true, pending?.consumed)
+        assertEquals(listOf(null), views)
+        assertEquals(0, closes)
+    }
+
     /**
      * The real table behind the real SQL, plus a record of every write made in the request's name
      * (and of a later Connect): what it was, whether it put the camera's row there, whether it
@@ -841,6 +999,12 @@ class PairingHandoffEndToEndTest {
      * is not lost when the test clears it meanwhile.
      */
     private fun audited(real: CameraDeviceDAO): CameraDeviceDAO = object : CameraDeviceDAO by real {
+        override suspend fun findDevice(address: String): CameraDevice? {
+            val after = afterRead
+            afterRead = null
+            return real.findDevice(address).also { after?.invoke() }
+        }
+
         override suspend fun insertDevice(device: CameraDevice) {
             val after = afterInsert
             val wasSaved = real.findDevice(device.mac) != null
