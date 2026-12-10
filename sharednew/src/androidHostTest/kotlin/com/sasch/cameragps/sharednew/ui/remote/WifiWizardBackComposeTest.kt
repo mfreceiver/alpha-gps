@@ -11,13 +11,22 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import com.sasch.cameragps.sharednew.bluetooth.session.CameraSessionRegistry
+import com.sasch.cameragps.sharednew.remote.wifi.CameraPhotoPage
 import com.sasch.cameragps.sharednew.remote.wifi.CameraWifiCredentials
+import com.sasch.cameragps.sharednew.remote.wifi.CatalogSnapshot
+import com.sasch.cameragps.sharednew.remote.wifi.DateGroup
+import com.sasch.cameragps.sharednew.remote.wifi.WifiAutomaticConnector
+import com.sasch.cameragps.sharednew.remote.wifi.WifiCameraPhoto
+import com.sasch.cameragps.sharednew.remote.wifi.WifiCaptureStatus
 import com.sasch.cameragps.sharednew.remote.wifi.WifiManualSetupConnector
 import com.sasch.cameragps.sharednew.remote.wifi.WifiRemoteConnection
 import com.sasch.cameragps.sharednew.remote.wifi.WifiRemoteController
@@ -27,17 +36,22 @@ import com.sasch.cameragps.sharednew.remote.wifi.WifiRemoteState
 import com.sasch.cameragps.sharednew.remote.wifi.WifiRemoteVisit
 import com.sasch.cameragps.sharednew.remote.wifi.WifiPhotoBrowserState
 import com.sasch.cameragps.sharednew.remote.wifi.WifiSessionPurpose
+import com.sasch.cameragps.sharednew.remote.wifi.WifiShutdownStatus
+import com.sasch.cameragps.sharednew.remote.wifi.groupCameraPhotos
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassBackground
 import com.sasch.cameragps.sharednew.ui.components.motion.BackdropClock
 import com.sasch.cameragps.sharednew.ui.components.motion.LocalBackdropClock
 import com.sasch.cameragps.sharednew.ui.components.motion.ProvideAlphaMotion
 import com.sasch.cameragps.sharednew.ui.theme.CameraGpsTheme
 import com.sasch.cameragps.sharednew.ui.theme.GlassRenderMode
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -423,6 +437,121 @@ class WifiWizardBackComposeTest {
             assertEquals(0, userCancels)
             assertTrue(controller.ownsVisit(next))
         }
+    }
+
+    @Test
+    fun browseBackOnAClosingCardOnlyClosesThePage() {
+        // A day of photos is open and the user presses Disconnect. The camera takes its time
+        // confirming the shutdown. Back then closes the page at once -- it neither steps back to
+        // the days nor waits for the camera -- and never reports a second, user-ended attempt on
+        // top of the disconnect already running.
+        val photos = listOf(
+            WifiCameraPhoto(1L, "A.JPG", 100, "image/jpeg", "20240501T100000", captureId = "a"),
+        )
+        val release = CompletableDeferred<Unit>()
+        var closesRequested = 0
+        var wifiOffRequested = 0
+        val connection = object : WifiRemoteConnection {
+            override val cameraName = "Test camera"
+            override val canCapture = false
+            override val canTransferImages = true
+            override val hasLiveViewStream = false
+            override val images = emptyFlow<ImageBitmap>()
+            override val lost = flow<Unit> { awaitCancellation() }
+            override suspend fun openCatalog(): List<DateGroup> =
+                CatalogSnapshot.of(groupCameraPhotos(photos)).dates
+            override suspend fun dayPhotos(dateKey: String): CameraPhotoPage =
+                CatalogSnapshot.of(groupCameraPhotos(photos)).day(dateKey)
+            override suspend fun capture() = WifiCaptureStatus.Rejected
+            override suspend fun turnOffWifi(): WifiShutdownStatus {
+                wifiOffRequested++
+                return WifiShutdownStatus.Requested
+            }
+            override suspend fun close() {
+                closesRequested++
+                release.await()
+            }
+        }
+        val closing = WifiRemoteController(
+            scope, registry,
+            connector = { _, _ -> awaitCancellation() },
+            claimControls = {}, releaseControls = {},
+            automaticConnector = object : WifiAutomaticConnector {
+                override val phonePreconditions = null
+                override suspend fun open(
+                    identifier: String,
+                    scope: CoroutineScope,
+                    onPhase: (WifiRemotePhase) -> Unit,
+                ): WifiRemoteConnection = connection
+            },
+            onUserCancelRequested = { userCancels++ },
+        )
+        val browse = WifiRemoteViewModel(Camera, closing)
+        show {
+            WifiRemoteScreen(
+                browse,
+                onConnect = {},
+                onWifiSettings = {},
+                onClose = { closes++ },
+                isExperimentalNoticeAcknowledged = { true },
+                onAcknowledgeExperimentalNotice = {},
+            )
+        }
+        compose.runOnIdle { scope.launch { closing.switchPurpose(browse.visit) } }
+        frame()
+        advance(1_000)
+        compose.runOnIdle {
+            assertEquals(WifiRemotePhase.Ready, registry.get(Camera)?.wifiRemote?.phase)
+        }
+        // Disconnect starts from a day's photo list, so Back has an earlier screen it could revisit.
+        compose.runOnIdle { closing.browseDates(Camera) }
+        frame()
+        advance(500)
+        compose.runOnIdle {
+            val browser = registry.get(Camera)?.wifiRemote?.photoBrowser
+            assertTrue(browser?.open == true)
+            closing.browseDate(Camera, browser?.dates?.firstOrNull()?.key ?: error("no day listed"))
+        }
+        frame()
+        advance(500)
+        compose.runOnIdle {
+            val browser = registry.get(Camera)?.wifiRemote?.photoBrowser
+            assertEquals(browser?.dates?.firstOrNull()?.key, browser?.dateKey)
+        }
+        try {
+            compose.runOnIdle { closing.disconnect(Camera) }
+            frame()
+            compose.onNodeWithText("Disconnecting").assertExists()
+
+            back()
+            compose.runOnIdle {
+                assertEquals("Back leaves while Wi-Fi cleanup is still running", 1, closes)
+                assertEquals(0, userCancels)
+                assertTrue(browse.visit.isRetired)
+            }
+            compose.onNodeWithText("Disconnecting").assertExists()
+            compose.runOnIdle {
+                assertEquals(1, closesRequested)
+                assertEquals(1, wifiOffRequested)
+            }
+        } finally {
+            compose.runOnIdle { release.complete(Unit) }
+        }
+
+        // The camera finishes its shutdown after the page has been told to leave.
+        frame()
+        advance(1_000)
+        compose.runOnIdle {
+            assertEquals(1, closes)
+            assertEquals(0, userCancels)
+            assertEquals(1, closesRequested)
+            assertEquals(1, wifiOffRequested)
+            val state = registry.get(Camera)?.wifiRemote
+            assertEquals(WifiRemotePhase.Idle, state?.phase)
+            assertEquals(WifiShutdownStatus.Requested, state?.wifiShutdown)
+            assertFalse(closing.ownsVisit(browse.visit))
+        }
+        compose.onAllNodes(hasText("Disconnecting", substring = true)).assertCountEquals(0)
     }
 
     private companion object {

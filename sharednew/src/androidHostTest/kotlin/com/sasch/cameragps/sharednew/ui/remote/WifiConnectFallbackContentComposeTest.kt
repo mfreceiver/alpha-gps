@@ -8,6 +8,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.key.Key
@@ -21,6 +22,8 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsNotFocused
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
@@ -29,6 +32,7 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performScrollTo
@@ -36,11 +40,13 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
@@ -78,6 +84,8 @@ class WifiConnectFallbackContentComposeTest {
     private var manual by mutableStateOf(false)
     private var host by mutableStateOf("")
     private var manualConnects = 0
+    private var autoConnects = 0
+    private var toggles = 0
     private var settingsOpened = 0
     private var continued = 0
     private var navigationTarget by mutableStateOf(true)
@@ -118,8 +126,8 @@ class WifiConnectFallbackContentComposeTest {
                             host = host,
                             onHostChange = { host = it },
                             manual = manual,
-                            onToggleManual = { manual = !manual },
-                            onAutoConnect = {},
+                            onToggleManual = { toggles++; manual = !manual },
+                            onAutoConnect = { autoConnects++ },
                             onManualConnect = { manualConnects++ },
                             onWifiSettings = {},
                             onContinueManualJoin = { continued++ },
@@ -298,6 +306,56 @@ class WifiConnectFallbackContentComposeTest {
 
         compose.runOnIdle { offerAppSettings = false }
         assertLabelColor("Connect", colors.onAccentFill)
+    }
+
+    /** Everything the page can start, in a fixed order: settings, manual connect, continue, retry, toggle. */
+    private val calls get() = listOf(settingsOpened, manualConnects, continued, autoConnects, toggles)
+
+    private fun tapAt(spot: Offset) {
+        compose.onRoot().performTouchInput { click(spot) }
+    }
+
+    @Test
+    fun blankSpotsOfAFailedCardAndOfThePageAroundItAreNotAWayOut() {
+        // A failed card that shows its fix is left by that fix, or by a retry on purpose. A finger
+        // that lands on no control — on the card's own blank spots or on the page next to it —
+        // neither leaves nor starts anything.
+        state = WifiRemoteState(phase = WifiRemotePhase.Failed, failure = WifiRemoteFailure.NetworkPermissionDenied)
+        show()
+        compose.onNodeWithText("Manual connection").performClick()
+        compose.onNodeWithText("Grant permission").performScrollTo()
+        val pad = with(compose.density) { 8.dp.toPx() }
+        val root = compose.onRoot().fetchSemanticsNode().boundsInRoot
+        fun bounds(text: String) = compose.onNodeWithText(text).fetchSemanticsNode().boundsInRoot
+        val message = bounds("Nearby devices permission is needed.")
+        val grant = bounds("Grant permission")
+        val field = compose.onNode(hasContentDescription("Camera IP address")).fetchSemanticsNode().boundsInRoot
+        val blank = listOf(
+            "the blank right of the failure message" to Offset((message.right + grant.right) / 2f, message.center.y),
+            "the gap between the failure message and its fix" to
+                Offset(root.center.x, (message.bottom + grant.top) / 2f),
+            "the page above the card" to Offset(pad, root.top + pad),
+            "the page beside the card" to Offset(pad, field.center.y),
+            "the page below the card" to Offset(root.right - pad, root.bottom - pad),
+        )
+        val covering = compose.onAllNodes(hasClickAction() or SemanticsMatcher.keyIsDefined(SemanticsProperties.Text))
+            .fetchSemanticsNodes().map { it.boundsInRoot }
+        for ((spot, where) in blank) {
+            assertTrue("$spot is not blank: a control or a text covers it", covering.none { it.contains(where) })
+        }
+        // Opening the manual card above was the one deliberate toggle; nothing else has run.
+        compose.runOnIdle { assertEquals(listOf(0, 0, 0, 0, 1), calls) }
+        for ((spot, where) in blank) tapAt(where)
+        compose.runOnIdle { assertEquals("a blank tap changed the calls", listOf(0, 0, 0, 0, 1), calls) }
+        addressField.assertIsNotFocused()
+        compose.onNodeWithText("Nearby devices permission is needed.").assertExists()
+        compose.onNodeWithText("Grant permission").assertExists()
+
+        // The same kind of tap does reach a control: the page's own retry.
+        compose.onNodeWithText("Connect automatically").performScrollTo()
+        val retry = bounds("Connect automatically")
+        compose.onRoot().performTouchInput { click(retry.center) }
+        compose.runOnIdle { assertEquals(listOf(0, 0, 0, 1, 1), calls) }
     }
 
     private fun assertLabelColor(label: String, color: Color) {

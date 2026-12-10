@@ -8,12 +8,16 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.TouchInjectionScope
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
@@ -38,6 +42,7 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flow
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -369,5 +374,195 @@ class WifiConnectionOverlayComposeTest {
         compose.runOnIdle { frame = WifiConnectionFrame.Unsupported }
         compose.onNodeWithText("Edit address and retry").assertDoesNotExist()
         compose.onNodeWithText("Return").assertDoesNotExist()
+    }
+
+    // ---- Taps outside the card -------------------------------------------------------------------
+
+    /** Six spots of the blank page around the card: the corners and the middle of both side margins. */
+    private fun TouchInjectionScope.outsideTheCard(): List<Offset> = listOf(
+        Offset(4f, 4f), Offset(width - 4f, 4f), Offset(4f, height - 4f), Offset(width - 4f, height - 4f),
+        Offset(8f, height / 2f), Offset(width - 8f, height / 2f),
+    )
+
+    private fun returnArea(label: String) = SemanticsMatcher("return area \"$label\"") { node ->
+        node.config.getOrNull(SemanticsActions.OnClick)?.label == label
+    }
+
+    @Test
+    fun connectionCardsConsumeTapsOutsideTheCard() {
+        // An attempt that still runs must survive a stray tap next to its card, and a card that
+        // ended the attempt is the only one a tap outside may leave, and only that way.
+        show(totalSteps = WifiConnectStep.entries.size)
+        val running = listOf(
+            WifiConnectionFrame.Progress(WifiConnectStep.PrepareCamera) to "Starting camera Wi-Fi",
+            WifiConnectionFrame.Ready to "Connected",
+            WifiConnectionFrame.Closing to "Disconnecting",
+        )
+        for ((card, title) in running) {
+            compose.runOnIdle { frame = card }
+            compose.mainClock.advanceTimeBy(20_000)
+            compose.onNodeWithText(title).assertExists()
+            // The card's own controls are the only click targets on the page, so there is nothing
+            // next to the card a tap could hit.
+            val targets = compose.onAllNodes(hasClickAction()).fetchSemanticsNodes()
+            assertEquals("$title: click targets", if (card is WifiConnectionFrame.Progress) 1 else 0, targets.size)
+            compose.onNodeWithText("Tap outside the card to return.").assertDoesNotExist()
+            compose.onRoot().performTouchInput { outsideTheCard().forEach { click(it) } }
+            compose.runOnIdle {
+                assertEquals("$title: cancelled", 0, cancelled)
+                assertEquals("$title: dismissed", 0, dismissed)
+                assertEquals("$title: app settings", 0, appSettingsOpened)
+                assertEquals("$title: Wi-Fi settings", 0, wifiSettingsOpened)
+            }
+            compose.onNodeWithText(title).assertExists()
+        }
+
+        // A card without an action of its own says where the transparent area leads; one with a
+        // settings action keeps that action and the same way back.
+        val ended = listOf(
+            Triple(WifiConnectionFrame.Unsupported, "Photo transfer unavailable", null),
+            Triple(WifiConnectionFrame.Failed(WifiRemoteFailure.EntryInterrupted),
+                "Connection interrupted. Return to this page and try again.", null),
+            Triple(WifiConnectionFrame.Failed(WifiRemoteFailure.WifiDisabled), "Turn on phone Wi-Fi, then try again.",
+                "Open Wi-Fi settings"),
+        )
+        for ((card, text, ownAction) in ended) {
+            compose.runOnIdle { frame = card }
+            compose.mainClock.advanceTimeBy(20_000)
+            compose.onNodeWithText(text).assertExists()
+            if (ownAction == null) compose.onNodeWithText("Tap outside the card to return.").assertExists()
+            else compose.onNodeWithText(ownAction).assertIsEnabled()
+            // The page around the card is the one declared way back, and it covers all of it.
+            val root = compose.onRoot().fetchSemanticsNode().boundsInRoot
+            val area = compose.onNode(returnArea("Return")).fetchSemanticsNode().boundsInRoot
+            assertFalse("$text: the return area is narrower than the page", area.left > root.left + 1f ||
+                area.top > root.top + 1f || area.right < root.right - 1f || area.bottom < root.bottom - 1f)
+            assertEquals("$text: click targets", 1 + if (ownAction == null) 0 else 1,
+                compose.onAllNodes(hasClickAction()).fetchSemanticsNodes().size)
+            compose.runOnIdle {
+                assertEquals(0, cancelled)
+                assertEquals(0, appSettingsOpened)
+                assertEquals(0, wifiSettingsOpened)
+            }
+            repeat(6) { index ->
+                val before = dismissed
+                compose.onRoot().performTouchInput { click(outsideTheCard()[index]) }
+                compose.runOnIdle { assertEquals("$text: tap ${index} outside the card", before + 1, dismissed) }
+            }
+            compose.runOnIdle {
+                assertEquals("$text: cancelled", 0, cancelled)
+                assertEquals("$text: app settings", 0, appSettingsOpened)
+                assertEquals("$text: Wi-Fi settings", 0, wifiSettingsOpened)
+            }
+        }
+    }
+
+    /** A controller that only ever publishes what the test writes into the registry. */
+    private fun seeded(registry: CameraSessionRegistry) = WifiRemoteController(
+        CoroutineScope(EmptyCoroutineContext), registry,
+        connector = { _, _ -> error("Unexpected connection") },
+        claimControls = {}, releaseControls = {},
+        automaticConnector = object : WifiAutomaticConnector {
+            override val phonePreconditions = null
+            override suspend fun open(
+                identifier: String,
+                scope: CoroutineScope,
+                onPhase: (WifiRemotePhase) -> Unit,
+            ) = error("Unexpected connection")
+        },
+    )
+
+    private fun showBrowsePage(
+        registry: CameraSessionRegistry,
+        onClose: () -> Unit,
+        onConnect: () -> Unit = { error("Unexpected connect") },
+    ) {
+        val model = WifiRemoteViewModel("CAMERA", seeded(registry))
+        compose.setContent {
+            CameraGpsTheme {
+                WifiRemoteScreen(
+                    model,
+                    onConnect = { onConnect() },
+                    onWifiSettings = {},
+                    onClose = onClose,
+                    isExperimentalNoticeAcknowledged = { true },
+                    onAcknowledgeExperimentalNotice = {},
+                    onConnectAutomatically = onConnect,
+                )
+            }
+        }
+        compose.mainClock.advanceTimeBy(20_000)
+    }
+
+    @Test
+    fun anInProgressCardLeavesNoPageControlForAnOutsideTapToHit() {
+        val registry = CameraSessionRegistry().apply {
+            upsert("CAMERA") {
+                it.copy(wifiRemote = WifiRemoteState(phase = WifiRemotePhase.JoiningNetwork, purpose = WifiSessionPurpose.Browse))
+            }
+        }
+        var left = 0
+        showBrowsePage(registry, onClose = { left++ })
+        compose.onNodeWithText("Connecting to the camera").assertExists()
+        // The page gives itself to the card: none of its own controls is composed under it.
+        compose.onNodeWithText("Connect automatically").assertDoesNotExist()
+        compose.onNodeWithText("Disconnect").assertDoesNotExist()
+        compose.onNode(hasClickAction()).assert(hasText("Cancel"))
+        compose.onRoot().performTouchInput { outsideTheCard().forEach { click(it) } }
+        compose.runOnIdle {
+            assertEquals(0, left)
+            assertEquals(WifiRemotePhase.JoiningNetwork, registry.get("CAMERA")?.wifiRemote?.phase)
+        }
+        compose.onNodeWithText("Connecting to the camera").assertExists()
+    }
+
+    @Test
+    fun switchingToAnUnsupportedPurposeShowsExactlyOneActionableCard() {
+        fun state(phase: WifiRemotePhase, purpose: WifiSessionPurpose, canTransferImages: Boolean = false,
+            failure: WifiRemoteFailure? = null) =
+            WifiRemoteState(phase = phase, purpose = purpose, failure = failure, canTransferImages = canTransferImages)
+        val registry = CameraSessionRegistry().apply {
+            upsert("CAMERA") {
+                it.copy(wifiRemote = state(WifiRemotePhase.Failed, WifiSessionPurpose.Browse,
+                    failure = WifiRemoteFailure.EntryInterrupted))
+            }
+        }
+        var left = 0
+        var connects = 0
+        showBrowsePage(registry, onClose = { left++ }, onConnect = { connects++ })
+        compose.onNodeWithText("Connection interrupted. Return to this page and try again.").assertExists()
+
+        // The user switches: first the camera's other purpose runs, then a purpose this camera
+        // does not have. Whatever was on the page before, the result is one card with one way out.
+        compose.runOnIdle {
+            registry.upsert("CAMERA") {
+                it.copy(wifiRemote = state(WifiRemotePhase.Ready, WifiSessionPurpose.RemoteControl))
+            }
+        }
+        compose.onAllNodes(hasText("Connection interrupted. Return to this page and try again.")).assertCountEquals(0)
+        compose.runOnIdle {
+            registry.upsert("CAMERA") {
+                it.copy(wifiRemote = state(WifiRemotePhase.Ready, WifiSessionPurpose.Browse))
+            }
+        }
+        compose.mainClock.advanceTimeBy(20_000)
+        compose.onAllNodesWithText("Photo transfer unavailable").assertCountEquals(1)
+        compose.onNodeWithText("This camera does not advertise supported photo browsing.").assertExists()
+        compose.onAllNodes(hasText("Connection interrupted. Return to this page and try again.")).assertCountEquals(0)
+        compose.onNodeWithText("Cancel").assertDoesNotExist()
+        compose.onNodeWithText("Connect automatically").assertDoesNotExist()
+        compose.onNodeWithText("Edit address and retry").assertDoesNotExist()
+        compose.onNodeWithText("Tap outside the card to return.").assertExists()
+        val wayOut = compose.onAllNodes(hasClickAction()).assertCountEquals(1).fetchSemanticsNodes().single()
+        assertEquals("Return to camera page", wayOut.config.getOrNull(SemanticsActions.OnClick)?.label)
+        compose.runOnIdle {
+            assertEquals(0, left)
+            assertEquals(0, connects)
+        }
+        compose.onRoot().performTouchInput { click(Offset(4f, 4f)) }
+        compose.runOnIdle {
+            assertEquals(1, left)
+            assertEquals(0, connects)
+        }
     }
 }
