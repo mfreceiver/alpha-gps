@@ -302,8 +302,8 @@ class WifiManualCardBilingualComposeTest {
             val written = "failure=${formatDp(height)}"
             assertEquals(
                 "$name: the failure row records the card's own pixel height",
-                formatDp(cardHeightFromPixels),
-                written.removePrefix("failure="),
+                "failure=${formatDp(cardHeightFromPixels)}",
+                written,
             )
             assertTrue("$name: the failure card is $height dp high", height > 0 && height <= root.height / density)
             cardHeights += written
