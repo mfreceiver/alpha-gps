@@ -47,11 +47,16 @@ internal enum class Policy {
 }
 
 /**
- * One look of the watcher at the photo the decoder has open: when it was made, and where the kernel said the
- * reading stood. [position] is `null` for a look at which the kernel said nothing of the photo any more: it
- * was closed, or its number was given to another file.
+ * The start and finish of one fdinfo query, and the offset it reported. The kernel answered at some
+ * point in that interval. [position] is `null` if the file was closed or its descriptor was reused.
  */
-internal class Look(val at: Long, val position: Long?)
+internal class Look(val startedAt: Long, val finishedAt: Long, val position: Long?)
+
+internal inline fun measureLook(nanoTime: () -> Long = System::nanoTime, readPosition: () -> Long?): Look {
+    val startedAt = nanoTime()
+    val position = readPosition()
+    return Look(startedAt, nanoTime(), position)
+}
 
 /** The look at which the watcher cancelled the transfer. */
 internal class Decision(
@@ -135,23 +140,23 @@ internal class TheReadingOfThePhoto(
     private var cutOff = false
 
     /**
-     * Hands in a look made at [at]. [position] is where the kernel said the reading stands, or `null` when the
-     * kernel said nothing of the photo. Returns whether the watcher is to go on looking: `false` once the photo
+     * Hands in a completed fdinfo query. Returns whether the watcher is to go on looking: `false` once the photo
      * is found closed, for it is not looked for again. When [policy] cancels the transfer at a look, [cancel] is
      * called before this returns, and the look handed in after it is the first of the kept ones.
      */
-    fun look(at: Long, position: Long?): Boolean {
+    fun look(look: Look): Boolean {
+        val position = look.position
         if (sawItClose) return false
         if (position == null) {
             // Kept like any other look, from when the keeping has begun: before the first look after the
             // cancellation nothing was kept, and nothing is kept of it.
-            if (looks.isNotEmpty()) keep(Look(at, null))
+            if (looks.isNotEmpty()) keep(look)
             sawItClose = true
             return false
         }
         val ofTheLookBefore = whereTheLookBeforeFoundIt
-        if (sightings == 0) firstSeenAt = position else watchedFor += at - seenAtLast
-        seenAtLast = at
+        if (sightings == 0) firstSeenAt = position else watchedFor += look.finishedAt - seenAtLast
+        seenAtLast = look.finishedAt
         sightings += 1
         // The end of the file, read up to: the look before found the reading beyond the data of the first tile
         // and short of the end of the file. A look before at the end of the file itself saw the seek of the
@@ -167,7 +172,7 @@ internal class TheReadingOfThePhoto(
         whereTheLookBeforeFoundIt = position
         val tile = photo.tileBeingRead(position)
         if (decision != null) {
-            keep(Look(at, position))
+            keep(look)
             return true
         }
         if (!policy.cancelsAt(tile, sawTheEnd)) return true
@@ -230,22 +235,23 @@ internal class Watching(
     val positionOnceTheCancelReturned: Long? = looks.firstOrNull()?.position
 
     /**
-     * The longest the watcher went without a look at the open photo once the cancellation had returned, in
-     * nanoseconds: from one kept look to the next, from the last kept look at the open photo to the look that
-     * found it closed included. 0 when there was at the most one kept look.
+     * The longest possible gap between consecutive post-cancel observations, in nanoseconds. Each gap
+     * runs from the previous query's start to the next query's finish, including the query that reports
+     * closure. The previous answer could have arrived before the watcher recorded it. Zero for fewer
+     * than two queries.
      */
     val longestPauseAfterTheCancel: Long =
-        looks.zipWithNext().maxOfOrNull { (before, after) -> after.at - before.at } ?: 0L
+        looks.zipWithNext().maxOfOrNull { (before, after) -> after.finishedAt - before.startedAt } ?: 0L
 
     /** The last kept look that found the photo open; `null` when none did. */
     val lastLookAtTheOpenPhoto: Look? = looks.lastOrNull { it.position != null }
 
     /**
-     * How long before the photo was found closed the last look at it open was made, in nanoseconds; `null`
-     * when the photo was not found closed after the cancellation.
+     * Upper bound on the gap from the last open-file observation to closure, in nanoseconds. Null if
+     * those observations were not both recorded after cancellation.
      */
     val fromTheLastLookToTheClose: Long? =
-        lastLookAtTheOpenPhoto?.let { last -> looks.last().takeIf { it.position == null }?.let { it.at - last.at } }
+        lastLookAtTheOpenPhoto?.let { last -> looks.last().takeIf { it.position == null }?.let { it.finishedAt - last.startedAt } }
 }
 
 /** Whether what the watcher saw of an attempt tells how far the decoder read on once the transfer was cancelled. */

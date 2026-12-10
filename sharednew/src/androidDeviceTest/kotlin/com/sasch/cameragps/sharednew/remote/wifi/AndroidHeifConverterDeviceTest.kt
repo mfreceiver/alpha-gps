@@ -458,7 +458,7 @@ class AndroidHeifConverterDeviceTest {
         looks: List<Pair<Long, Long?>>,
     ): Watching {
         val reading = TheReadingOfThePhoto(photo, policy) {}
-        looks.takeWhile { (at, position) -> reading.look(at, position) }
+        looks.takeWhile { (at, position) -> reading.look(Look(at, at, position)) }
         return reading.watching(null)
     }
 
@@ -525,6 +525,30 @@ class AndroidHeifConverterDeviceTest {
         assertEquals(49_999L, aHairShort.longestPauseAfterTheCancel)
         val verdict = judge(aHairShort, photo, round)
         assertTrue(verdict is Verdict.Judged && verdict.tileWhenTheCancelReturned == 4, verdict.described())
+
+        // The kernel answers early in the first post-cancel query. The watcher is preempted before it can
+        // record the answer, and the decoder has time to finish before we query again.
+        fun returnedThenClosed(firstQueryFinishedAt: Long): Watching {
+            var now = 0L
+            val reading = TheReadingOfThePhoto(photo, Policy.IN_THE_WINDOW) { now = 300_000L }
+            reading.look(measureLook({ now }) { inTile(3) })
+            reading.look(measureLook({ now }) {
+                inTile(3).also { now = firstQueryFinishedAt }
+            })
+            now += 5_000L
+            reading.look(measureLook({ now }) {
+                closed.also { now += 5_000L }
+            })
+            return reading.watching(null)
+        }
+        val preempted = returnedThenClosed(firstQueryFinishedAt = 4_300_000L)
+        val preemptedVerdict = judge(preempted, photo, round)
+        assertIs<Verdict.NotJudged>(preemptedVerdict, "A delayed first fdinfo answer hid time before close")
+        assertEquals(4_010_000L, preempted.longestPauseAfterTheCancel)
+        assertEquals(4_010_000L, preempted.fromTheLastLookToTheClose)
+        val quick = returnedThenClosed(firstQueryFinishedAt = 310_000L)
+        assertEquals(20_000L, quick.longestPauseAfterTheCancel)
+        assertIs<Verdict.Judged>(judge(quick, photo, round))
     }
 
     /**
@@ -732,7 +756,7 @@ class AndroidHeifConverterDeviceTest {
         val pastTheBound = watchedWith(photo, Policy.IN_THE_WINDOW, opening + dense + (closeAt(seen) to closed))
         assertTrue(pastTheBound.cutOff)
         assertEquals(THE_MOST_LOOKS_KEPT, pastTheBound.looks.size)
-        assertEquals(dense.take(THE_MOST_LOOKS_KEPT), pastTheBound.looks.map { it.at to it.position })
+        assertEquals(dense.take(THE_MOST_LOOKS_KEPT), pastTheBound.looks.map { it.finishedAt to it.position })
         assertEquals(inTile(4), pastTheBound.positionOnceTheCancelReturned)
         assertEquals(100_000L, pastTheBound.longestPauseAfterTheCancel)
         assertTrue(pastTheBound.sawItClose)
@@ -1385,10 +1409,9 @@ class AndroidHeifConverterDeviceTest {
  * again from its beginning once the decode is over; the furthest the reading was ever seen to come is kept,
  * whatever is read after that.
  *
- * The looks are timed by the clock and handed in as they come, one at every turn. How long the watcher went
- * without a look at the open photo is measured from one look to the next, and whether the photo was read to
- * its end by reading is told from where the look before the last one found the reading: both are
- * [TheReadingOfThePhoto]'s to tell.
+ * Each fdinfo query is timed from start to finish. [TheReadingOfThePhoto] uses those intervals to bound
+ * the gap between kernel observations, including the first post-cancel query and the query that finds
+ * the photo closed.
  */
 private class WatcherOfTheReading(
     private val kept: AtomicReference<ThePhoto?>,
@@ -1438,18 +1461,17 @@ private class WatcherOfTheReading(
                 // held up by it.
                 try {
                     TheKernelsAccountOfTheFileOpenAs(open.descriptor).use { account ->
-                        if (!reading.look(System.nanoTime(), open.position)) return
                         while (watching.get()) {
-                            val said = account.says()
-                            if (!reading.look(System.nanoTime(), said?.takeIf { it.inode == the.inode }?.position)) {
-                                return
+                            val look = measureLook {
+                                account.says()?.takeIf { it.inode == the.inode }?.position
                             }
+                            if (!reading.look(look)) return
                         }
                     }
                 } catch (gone: ErrnoException) {
                     // Closed in the moment between the finding of the photo and the opening of its entry.
                     if (gone.errno != OsConstants.ENOENT) throw gone
-                    reading.look(System.nanoTime(), null)
+                    reading.look(measureLook { null })
                 }
                 return
             }
