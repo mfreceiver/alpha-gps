@@ -1008,6 +1008,46 @@ class PairingHandoffEndToEndTest {
         )
     }
 
+    @Test
+    fun anOldHandoffCannotWithdrawTheNewPlaceholderItRacesWith() = runBlocking {
+        val first = checkNotNull(connection.request(CAMERA_ADDRESS, DeviceConnectionSource.Pairing, CAMERA_ASSOCIATION))
+        val second = checkNotNull(connection.request(CAMERA_ADDRESS, DeviceConnectionSource.Pairing, CAMERA_ASSOCIATION))
+        var oldOwner: String? = null
+        var oldVersion = 0L
+        // Let the second handoff take the same association's row right after the first switched its
+        // placeholder on, then make the association invalid before the first reaches its withdrawal.
+        afterEnabled = {
+            afterEnabled = null
+            runBlocking {
+                val row = checkNotNull(table.findDevice(CAMERA_ADDRESS))
+                oldOwner = row.pairingIntentOwner
+                oldVersion = row.intentVersion
+                table.deleteDevice(row)
+                assertEquals(AssociatedPairingResult.Observing, connection.finishPairing(second, CAMERA_NAME) {
+                    AssociatedPairingResult.Observing
+                })
+            }
+            systemAssociation = null
+        }
+
+        // The old handoff withdraws its own placeholder through the coordinator, not the new row.
+        assertEquals(AssociatedPairingResult.AssociationChanged, connection.finishPairing(first, CAMERA_NAME) {
+            error("the stale handoff observed the camera")
+        })
+        val newRow = table.findDevice(CAMERA_ADDRESS)
+        assertTrue("the new handoff's row must survive the old withdrawal", newRow != null)
+        val stored = checkNotNull(newRow)
+        assertEquals("first handoff owner", "$CAMERA_ASSOCIATION/${first.id}", oldOwner)
+        assertTrue("the two stored handoff owners must differ", oldOwner != stored.pairingIntentOwner)
+        assertRow(
+            "new handoff after the old request withdrew its own placeholder",
+            switchedOn = true,
+            intentVersion = oldVersion,
+            intentOwner = "$CAMERA_ASSOCIATION/${second.id}",
+        )
+        assertEquals(1, rows().size)
+    }
+
     private fun saveEnabledCamera() = runBlocking {
         table.insertDevice(CameraDevice(mac = CAMERA_ADDRESS, deviceName = CAMERA_NAME, deviceEnabled = true, intentVersion = 5))
     }
