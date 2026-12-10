@@ -38,6 +38,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.fail
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -394,13 +395,13 @@ class AndroidHeifConverterDeviceTest {
             val said = "$line; ${verdict.described()}"
             Log.i(TAG, said)
             report += said
-            one.assertHowItEnded(HowTheTransferEnded.of(one, photo), line)
             if (verdict is Verdict.Judged) {
                 judged += 1
                 // The decoder, at tile `tile` once the cancellation was through, reads the data of at most
                 // two more tiles; that of the third after it must not be read.
                 verdict.assertThatTheDecoderStoppedShort(one.reading, photo, line)
             }
+            one.assertHowItEnded(HowTheTransferEnded.of(one, photo), line)
         }
         assertTrue(
             judged > 0,
@@ -637,6 +638,20 @@ class AndroidHeifConverterDeviceTest {
             val decisionAt = if (policy == Policy.NEVER) null else photo.endOfTheFile
             assertEquals(decisionAt, readToTheEndAfter.decision?.position, "$policy")
         }
+
+        val cancelledInTheWindow = watchedWith(
+            photo,
+            Policy.IN_THE_WINDOW,
+            heldAtTheOpening + listOf(
+                55_000L to inTile(3),
+                65_000L to inTile(4),
+                75_000L to inTile(4),
+                85_000L to closed,
+            ),
+        )
+        val verdict = judge(cancelledInTheWindow, photo, 50_000L)
+        assertIs<Verdict.Judged>(verdict)
+            .assertThatTheDecoderStoppedShort(cancelledInTheWindow, photo, "startup seeks must leave the boundary intact")
     }
 
     /**

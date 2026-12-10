@@ -108,7 +108,7 @@ internal class TheReadingOfThePhoto(
     var sightings = 0
         private set
 
-    /** The furthest the reading was ever seen to have come; 0 when it was never seen. */
+    /** The furthest confirmed reading position, excluding a seek to EOF at opening. */
     var furthest = 0L
         private set
 
@@ -153,7 +153,6 @@ internal class TheReadingOfThePhoto(
         if (sightings == 0) firstSeenAt = position else watchedFor += at - seenAtLast
         seenAtLast = at
         sightings += 1
-        furthest = maxOf(furthest, position)
         // The end of the file, read up to: the look before found the reading beyond the data of the first tile
         // and short of the end of the file. A look before at the end of the file itself saw the seek of the
         // opening, seen by more looks than one: the decoder is held between its two seeks.
@@ -164,6 +163,7 @@ internal class TheReadingOfThePhoto(
             sawTheEnd = true
             cameToTheEndFrom = ofTheLookBefore
         }
+        if (position < photo.endOfTheFile || sawTheEnd) furthest = maxOf(furthest, position)
         whereTheLookBeforeFoundIt = position
         val tile = photo.tileBeingRead(position)
         if (decision != null) {
@@ -202,7 +202,7 @@ internal class Watching(
     val firstSeenAt: Long?,
     /** How many times the decoder was seen. */
     val sightings: Int,
-    /** The furthest the reading was ever seen to have come; 0 when it was never seen. */
+    /** The furthest confirmed reading position, excluding a seek to EOF at opening. */
     val furthest: Long,
     /** Whether the decoder was seen to have read the photo to its end by reading; [TheReadingOfThePhoto] says what that is. */
     val sawTheEnd: Boolean,
