@@ -293,13 +293,20 @@ class WifiManualCardBilingualComposeTest {
             val title = titleNode.assertCountEquals(1).fetchSemanticsNodes().single().whole
             val message = compose.onNodeWithText(strings.getValue(failure.message), useUnmergedTree = true).fetchSemanticsNode().whole
             assertTrue("$name: the failure's message starts below its title", message.top >= title.bottom - 1f)
-            val card = compose.onNode(
-                SemanticsMatcher.keyIsDefined(SemanticsProperties.LiveRegion) and hasAnyDescendant(hasText(titleText)),
-                useUnmergedTree = true,
-            ).getUnclippedBoundsInRoot()
+            val cardMatcher = SemanticsMatcher.keyIsDefined(SemanticsProperties.LiveRegion) and
+                hasAnyDescendant(hasText(titleText))
+            val card = compose.onNode(cardMatcher, useUnmergedTree = true).getUnclippedBoundsInRoot()
             val height = (card.bottom - card.top).value
+            val cardHeightFromPixels = compose.onNode(cardMatcher, useUnmergedTree = true)
+                .fetchSemanticsNode().size.height / density
+            val written = "failure=${formatDp(height)}"
+            assertEquals(
+                "$name: the failure row records the card's own pixel height",
+                formatDp(cardHeightFromPixels),
+                written.removePrefix("failure="),
+            )
             assertTrue("$name: the failure card is $height dp high", height > 0 && height <= root.height / density)
-            cardHeights += "failure=${formatDp(height)}"
+            cardHeights += written
         }
 
         // Every control of the page in reading order. Each one is scrolled into view and its
