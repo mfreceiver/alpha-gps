@@ -1610,7 +1610,8 @@ find app/build sharednew/build heif/build -type f \( -name 'TEST-*.xml' -o -name
     | `assertHowItEndedAfterAnEofControl()` 里的判定改回「不早于取时点」 | `eof-control-not-strict` | 红（设备测试 655 行） |
     | 整类 | `heif` | 21/21 绿 |
 
-    另有一次 `fixed` 的红是用例自己刚写错（读没有决断的记录），改的是用例，不算证据。
+    另有两次是用例自己刚写错，改的是用例，不算证据：`wording-old-zero` 编译不过（`Unresolved reference 'made'`），没有产出报告；`fixed` 是 1 红（读了一条没有决断的记录）。
+  - **检查**：`scripts/check.sh` 在 `5ef46a7f`（记下第 1–3 项与本表的提交，测试文件与 `fad5cbfc` 相同）上单独运行，末行 `check: PASS (…)`：两组测试本次真实执行 1693 + 347 个，行覆盖 76.86%（21251 / 27648），Lint 零错误（输出在本机 `t96-close-dev-r4/check-5ef46a7f.out`）。之后只改了本节的文档与 D-028 的勘误，改后的提交上再跑一遍的结果记在 `t96-close-dev-r4/README.md`。
   - **本机工具的缺口记为已知局限**（本轮不修，读报告时人工逐项对读）：`tools/expect.py` 接受漏跑方法的报告——绿项换成别的方法名、汇总里 1 个失败记成 1 个错误都获接受，同一用例重复出现才被拒（第 4 轮对报告副本离线核对）；`tools/verify-xml.py` 不带 `--case` 时只数条数与类名，一个绿方法换成同类另一个的名字也报 21 green（同样离线核对）；规格里的正则把采样位置与负时差写成了原因（第 3 轮第 4 项）；栈帧可借自另一处；自检因格式错误而通过。第 4 轮的措辞改动还有一处后果：`never.spec` 第 2 行、`p1.spec` 第 1 行、`never.round2.spec` 第 2 行的正则仍要求 `relative to conversion completion`，新代码上默认入口的真实越界报告会被它拒收（第 4 轮用现行校验器对报告副本离线核对；换成 `relative to the time recorded once the conversion had returned` 后获准）。集成者重放前要先改这三行规格。
   - **复审状态**：未复审。本轮修正是熔断之后按所有者指示做的，没有经过独立模型复审，不代签。
 - **放弃的是什么**：第 8–10 轮加的 `unobservedDecodePollReadsTheCancelledJob`——不带计数入口，从内核的 fdinfo 看解码器读到哪里。它连三轮复审 FAIL（R8 判据弱；R9 正确传输假红；R10 转换返回后的取消被当成对照、迟到的取消让正确传输假红），反例靠强制调度在仪器上重放过，自然运行里没有量过发生次数。自此它关于解码器停在哪里的判定不是签收依据：通过不说明解码器停了；它变红时按消息归因（见上面第 3 项；只有请求严格晚于取时点才算「取消来迟」，见下面「按整体建议的修正（第 4 轮）」），不为「越过边界」和「取消来迟」开修复轮次。用例保留、不加 `@Ignore`、不删除（仓库里没有被跳过的测试）。第 8–10 轮已合入的其余测试改动不回退。
