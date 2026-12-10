@@ -125,7 +125,7 @@ scenario() { # scenario <名称>：建立夹具目录（入口副本 + 假脚本
   cp -- "$TMP/fake-gradlew" "$SCEN/gradlew"
   local s
   for s in check_test.sh ui_style_guard_test.sh ui_motion_guard_test.sh ui_style_guard.sh ui_motion_guard.sh verify_ui.sh architecture_guard.sh \
-      architecture_guard_test.sh lint_gate.sh lint_gate_test.sh release_assert_apk_test.sh release_fingerprint_scan_test.sh release_github_test.sh release_local_env_test.sh release_url_guard_test.sh \
+      architecture_guard_test.sh git_hooks_test.sh lint_gate.sh lint_gate_test.sh release_assert_apk_test.sh release_fingerprint_scan_test.sh release_github_test.sh release_local_env_test.sh release_url_guard_test.sh \
       release_version_code_test.sh release_version_inject_test.sh revoke_background_location_for_device_tests_test.sh; do
     fake_script "$s" 0
   done
@@ -191,8 +191,8 @@ setup_fail() { # 退出 3，末行指明是入口配置的问题
   rc_is 3 && last_is '^check: FAIL \(setup exit=3\)$' && no_pass
 }
 
-PASS_LINE='^check: PASS \(check-selftest,ui-guards,architecture-guard,architecture_guard_test,lint_gate_test,release_assert_apk_test,release_fingerprint_scan_test,release_github_test,release_local_env_test,release_url_guard_test,release_version_code_test,release_version_inject_test,revoke_background_location_for_device_tests_test,gradle-tests,lint-gate\)$'
-ORDER='check_test.sh verify_ui.sh architecture_guard.sh architecture_guard_test.sh lint_gate_test.sh release_assert_apk_test.sh release_fingerprint_scan_test.sh release_github_test.sh release_local_env_test.sh release_url_guard_test.sh release_version_code_test.sh release_version_inject_test.sh revoke_background_location_for_device_tests_test.sh gradlew lint_gate.sh'
+PASS_LINE='^check: PASS \(check-selftest,ui-guards,architecture-guard,architecture_guard_test,git_hooks_test,lint_gate_test,release_assert_apk_test,release_fingerprint_scan_test,release_github_test,release_local_env_test,release_url_guard_test,release_version_code_test,release_version_inject_test,revoke_background_location_for_device_tests_test,gradle-tests,lint-gate\)$'
+ORDER='check_test.sh verify_ui.sh architecture_guard.sh architecture_guard_test.sh git_hooks_test.sh lint_gate_test.sh release_assert_apk_test.sh release_fingerprint_scan_test.sh release_github_test.sh release_local_env_test.sh release_url_guard_test.sh release_version_code_test.sh release_version_inject_test.sh revoke_background_location_for_device_tests_test.sh gradlew lint_gate.sh'
 
 # ---------- 场景：每个函数 setup 建夹具，assert 断言 ----------
 
@@ -246,7 +246,7 @@ s4() { # 发版自测退出 17
   fi
   rc_is 17 && last_is '^check: FAIL \(release_url_guard_test exit=17\)$' && no_pass \
     && out_has '^\[check\] release_url_guard_test: FAILED exit=17 \([0-9]+s\)$' \
-    && record_order_is 'check_test.sh verify_ui.sh architecture_guard.sh architecture_guard_test.sh lint_gate_test.sh release_assert_apk_test.sh release_fingerprint_scan_test.sh release_github_test.sh release_local_env_test.sh release_url_guard_test.sh' \
+    && record_order_is 'check_test.sh verify_ui.sh architecture_guard.sh architecture_guard_test.sh git_hooks_test.sh lint_gate_test.sh release_assert_apk_test.sh release_fingerprint_scan_test.sh release_github_test.sh release_local_env_test.sh release_url_guard_test.sh' \
     && kept_log_dir && grep -q '^fake release_url_guard_test.sh ran$' "$KEPT/release_url_guard_test.log" \
     && grep -q '^fake verify_ui.sh ran$' "$KEPT/ui-guards.log" \
     && out_has "各段输出与日志：$KEPT\$"

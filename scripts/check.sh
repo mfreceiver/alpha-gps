@@ -6,7 +6,7 @@
 #   1. check-selftest      本入口的编排自测 scripts/check_test.sh（临时目录夹具，不跑真实检查）
 #   2. ui-guards           scripts/verify_ui.sh（两个严格守卫 + 两个守卫自测）
 #   3. architecture-guard  scripts/architecture_guard.sh --strict（依赖方向守卫：与已提交的基线比，只降不升）
-#   4. *-test              逐个运行的离线自测（架构守卫、Lint 验收、发版脚本、设备测试前置脚本；下面显式列名）
+#   4. *-test              逐个运行的离线自测（架构守卫、Lint 验收、发版脚本、设备测试前置脚本、提交钩子；下面显式列名）
 #   5. gradle-tests        一次 Gradle 调用：两个测试任务各带任务选项 --rerun，其余任务可增量；
 #                          同时生成覆盖率报告（只记录，不设门槛，DECISIONS.md D-009）
 #   6. lint-gate           scripts/lint_gate.sh（:app:lintDebug 与 :sharednew:lint 零错误门禁）
@@ -29,6 +29,7 @@ cd "$REPO"
 # 逐个运行的离线自测：显式列名。目录里出现没登记的 *_test.sh 时，下面的对账会失败。
 RELEASE_SELF_TESTS=(
   architecture_guard_test.sh
+  git_hooks_test.sh
   lint_gate_test.sh
   release_assert_apk_test.sh
   release_fingerprint_scan_test.sh

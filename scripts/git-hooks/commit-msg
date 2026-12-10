@@ -1,0 +1,30 @@
+#!/bin/sh
+# git commit-msg 钩子：拒收署名尾注（Co-Authored-By、Assisted-By、Generated-By）。
+#
+# 本仓库的提交说明只写「做了什么、为什么」，不写署名（DECISIONS.md D-029；AGENTS.md「工作规则」）。
+# 规则：只看行首的键——忽略大小写，键与冒号之间可以有空白，行首缩进也算；说明其它位置提到这几个词不管。
+# 不联网、不读配置、不改说明：退出 1 表示拒绝，暂存区与说明文件都保留，删掉那一行再提交即可。
+#
+# 启用（每个克隆执行一次；配置写在本仓库，不入库）：git config core.hooksPath scripts/git-hooks
+# 自测：bash scripts/git_hooks_test.sh（由 scripts/check.sh 运行，并核对本检出已经启用）。
+# 只用 POSIX sh 的语法，不带 bash 才有的扩展。
+set -u
+
+msg=${1:-}
+if [ -z "$msg" ] || [ ! -f "$msg" ] || [ ! -r "$msg" ]; then
+  echo "commit-msg 钩子：读不到提交说明文件，无法核对署名尾注，拒绝提交。" >&2
+  exit 1
+fi
+
+# git commit -v 把差异附在说明下面（剪刀线之后，提交前会被去掉），那一部分不核对。
+lines=$(
+  awk '/^# ------------------------ >8 ------------------------/ { exit } { print }' "$msg" 2>/dev/null \
+    | grep -niE '^[[:space:]]*(co-authored-by|assisted-by|generated-by)[[:space:]]*:' 2>/dev/null \
+    | cut -d: -f1 \
+    | tr '\n' ' ' || true
+)
+if [ -n "$lines" ]; then
+  printf '拒绝提交：提交说明的第 %s 行是署名尾注（Co-Authored-By / Assisted-By / Generated-By）。本仓库的提交说明不带署名，删掉那一行后重新提交（DECISIONS.md D-029）。\n' "${lines% }" >&2
+  exit 1
+fi
+exit 0

@@ -22,7 +22,7 @@
 ## P2
 
 ### 70. 验证连接阶段的可退出性、重试和失败卡操作
-- 做什么：复现 Closing 清理挂起、卡外触摸、权限弹窗 STOP 及失败/不支持切换；记录真实状态。连接中 Back 与取消同义已列为已定约束，只做回归验证。任务书在 `~/.local/share/alphagps-evidence/archive-20261209/`的 `dev/T70.md`，要求相同：先用测试钉住现状，只有会失败的测试证明是产品缺陷才改生产代码。2026-12-10：测试与复审已闭合（`f3d1c3c0`、`29de4683`、`bcacc62c`；astro 复审 PASS、0 发现；`scripts/check.sh` 在 `bcacc62c` 上 PASS，2040 项）。剩真机层③：相机配对、权限弹窗与失败卡操作。
+- 做什么：复现 Closing 清理挂起、卡外触摸、权限弹窗 STOP 及失败/不支持切换；记录真实状态。连接中 Back 与取消同义已列为已定约束，只做回归验证。任务书在 `~/.local/share/alphagps-evidence/archive-20261209/`的 `dev/T70.md`，要求相同：先用测试钉住现状，只有会失败的测试证明是产品缺陷才改生产代码。2026-12-10：测试与复审已闭合（`f3d1c3c0`、`cb28163e`、`03d8dd22`；astro 复审 PASS、0 发现；`scripts/check.sh` 在 `03d8dd22` 上 PASS，2040 项）。剩真机层③：相机配对、权限弹窗与失败卡操作。
 - 验收：用两代 visit 和占用下载覆盖取消/重试/晚回调；不得释放新 owner，STOP 保持正常退休；中英语义、卡高和触摸热区有对照；无复现项留证关闭。
 - 依据：WifiConnectionOverlay、WifiRemoteScreen、WifiRemoteController.closeAndJoin、WifiEntry、docs/wifi-architecture.md；报告 §5.4-5/6/15/13b/14b。
 
@@ -32,7 +32,7 @@
 - 依据：WifiPhotoViewer、GlassShutterButton、WifiRemoteControlScreen、WifiRemoteParametersSheet、ViewerDetailsDrawerComposeTest；报告 §5.9.1-9、§5.9.2-8/9/12、§5.9.1-2b。
 
 ### 72. 验证配对等待与交接失败的真实归属
-- 做什么：跟踪已有 60 s 重读的真实结果与不可逆 handoff 步骤，明确超时可重试边界及额外失败模态来源。2026-12-10：R2/R3 测试与复审闭合（`f3d1c3c0`、`f02e7d7a`；属主撤回缺口经 astra 在 T96 R10 复审确认闭合）；剩真机 60 s 重读与真实 handoff。任务书在 `~/.local/share/alphagps-evidence/archive-20261209/`的 `dev/T72.md`（先用测试钉住现状，只有会失败的测试证明是产品缺陷才改生产代码）。
+- 做什么：跟踪已有 60 s 重读的真实结果与不可逆 handoff 步骤，明确超时可重试边界及额外失败模态来源。2026-12-10：R2/R3 测试与复审闭合（`f3d1c3c0`、`bbb06c23`；属主撤回缺口经 astra 在 T96 R10 复审确认闭合）；剩真机 60 s 重读与真实 handoff。任务书在 `~/.local/share/alphagps-evidence/archive-20261209/`的 `dev/T72.md`（先用测试钉住现状，只有会失败的测试证明是产品缺陷才改生产代码）。
 - 验收：等待 deadline、late bond、离页/新关联、handoff 成功/失败/部分落盘各一次；任一失败只显示一个可操作结果，重试不重复启用、写库或观察 presence。
 - 依据：PairingAttempt、PairingManager、CameraDeviceManager、AssociatedPairingHandoffTest、PairingAttemptTest；报告 §5.2-20、§5.10-8/9。
 
