@@ -298,6 +298,27 @@ class PairingAttemptTest {
     }
 
     @Test
+    fun theWaitIsAMinuteAndNotAMomentSooner() {
+        // The minute is written out here on purpose: the time the user is held to is the product's
+        // one minute, not whatever the attempt's constant says today.
+        val rig = Rig(PairingBondState.Bonding)
+        rig.attempt.start()
+
+        // A second short of the minute, the system is still given time.
+        rig.scheduler.advanceBy(59_000)
+        assertEquals(PairingStage.Waiting, rig.attempt.stage)
+        rig.scheduler.advanceBy(999)
+        assertEquals(PairingStage.Waiting, rig.attempt.stage)
+        assertTrue(rig.endings.isEmpty())
+
+        // The minute is over: the user is asked to try again, and nothing is handed over.
+        rig.scheduler.advanceBy(1)
+        assertEquals(PairingStage.Incomplete, rig.attempt.stage)
+        assertTrue(rig.outcomes.isEmpty())
+        assertEquals(listOf("Pairing attempt #1 wait ended: incomplete (deadline)"), rig.endings)
+    }
+
+    @Test
     fun aWaitThatLosesThePermissionKeepsThatReasonInsteadOfTimingOut() {
         // A wait in progress; nothing announces the end. The Bluetooth permission is revoked, so
         // the bond can no longer be read.
