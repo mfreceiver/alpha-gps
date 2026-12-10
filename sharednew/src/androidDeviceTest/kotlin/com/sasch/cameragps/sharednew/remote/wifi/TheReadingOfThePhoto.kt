@@ -1,7 +1,7 @@
 package com.sasch.cameragps.sharednew.remote.wifi
 
 import java.util.Locale
-import kotlin.test.assertTrue
+import kotlin.test.fail
 
 /**
  * The first tile of the grid at which a transfer is cancelled: away from the first questions of the decoder,
@@ -138,6 +138,7 @@ internal class TheReadingOfThePhoto(
     private var seenAtLast = 0L
     private val looks = ArrayList<Look>()
     private var cutOff = false
+    private var furthestAfterTheCancel: Long? = null
 
     /**
      * Hands in a completed fdinfo query. Returns whether the watcher is to go on looking: `false` once the photo
@@ -172,6 +173,7 @@ internal class TheReadingOfThePhoto(
         whereTheLookBeforeFoundIt = position
         val tile = photo.tileBeingRead(position)
         if (decision != null) {
+            furthestAfterTheCancel = maxOf(furthestAfterTheCancel ?: position, position)
             keep(look)
             return true
         }
@@ -191,6 +193,7 @@ internal class TheReadingOfThePhoto(
         sawItClose,
         decision,
         looks.toList(),
+        furthestAfterTheCancel,
         cutOff,
         if (sightings > 1) watchedFor / (sightings - 1) else 0L,
         trouble,
@@ -224,6 +227,8 @@ internal class Watching(
      * after the cancellation returned.
      */
     val looks: List<Look>,
+    /** Greatest offset reported after cancellation returned, including reports beyond the timed sample cap. */
+    val furthestAfterTheCancel: Long?,
     /** Whether more looks came after the cancellation than are kept. */
     val cutOff: Boolean,
     /** The mean time between two sightings of the reading, in nanoseconds; 0 when it was seen once or never. */
@@ -322,24 +327,32 @@ internal fun judge(reading: Watching, photo: PaddedGrid, shortestRound: Long): V
 }
 
 /**
- * Holds a judged attempt to the decoder having stopped reading short: a decoder that is asked stops short of
- * the data of the third tile after the one it was at once the cancellation was through. What the watcher saw
- * of the attempt goes into the failure with [line].
+ * Rejects a reported offset beyond the allowed boundary, independently of the timing verdict. The first
+ * post-cancel query must place the decoder in a tile with a boundary still ahead. An observed overrun
+ * is evidence even when missing samples prevent the attempt from proving a timely stop.
  */
-internal fun Verdict.Judged.assertThatTheDecoderStoppedShort(reading: Watching, photo: PaddedGrid, line: String) {
-    val tile = tileWhenTheCancelReturned
+private fun assertNoObservedOverrun(reading: Watching, photo: PaddedGrid, line: String) {
+    val through = reading.positionOnceTheCancelReturned ?: return
+    val tile = photo.tileBeingRead(through) ?: return
     val upTo = tile + TILES_READ_ON_AFTER_A_CANCEL + 1
+    if (upTo > photo.tileCount) return
+    val furthest = checkNotNull(reading.furthestAfterTheCancel)
+    if (furthest < photo.dataOfTileBeginsAt(upTo)) return
     val cancelledAt = reading.decision?.let { "the look that cancelled the transfer found the decoder at ${photo.placeOf(it.position)}" }
     val lastLook = reading.lastLookAtTheOpenPhoto?.let { last ->
         "the last look before the close found the decoder at ${photo.placeOf(checkNotNull(last.position))}" +
             (reading.fromTheLastLookToTheClose?.let { ", ${millis(it)} ms before the close" } ?: "")
     }
-    assertTrue(
-        reading.furthest < photo.dataOfTileBeginsAt(upTo),
-        "The decoder read on to ${photo.placeOf(reading.furthest)} after the transfer was cancelled while the " +
-            "decoder was at tile $tile of ${photo.tileCount}: a decoder that is asked stops short of the data " +
-            "of tile $upTo; $cancelledAt; $lastLook; $line",
+    fail(
+        "The decoder read on to ${photo.placeOf(furthest)} after cancellation returned at " +
+            "${photo.placeOf(through)}: expected it to stop short of tile $upTo; $cancelledAt; $lastLook; $line",
     )
+}
+
+internal fun judgeAndCheckForOverrun(reading: Watching, photo: PaddedGrid, shortestRound: Long, line: String): Verdict {
+    val verdict = judge(reading, photo, shortestRound)
+    assertNoObservedOverrun(reading, photo, "$line; ${verdict.described()}")
+    return verdict
 }
 
 /** Whether the attempt could be judged, for the log. */

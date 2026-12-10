@@ -345,14 +345,11 @@ class AndroidHeifConverterDeviceTest {
      * `cancel()` returned. The look at which the watcher decided to cancel lies before that, and the decoder
      * goes on reading while `cancel()` is at work.
      *
-     * That can only be judged of an attempt at which the watcher was with the decoder all the way, as [judge]
-     * tells it from the looks the watcher made after the cancellation: the decoder was at a tile well away
-     * from both ends once the cancellation was through, the watcher saw it close the photo, and from that
-     * first look to that close it was never without a look at the open photo for as long as a round, the last
-     * of those looks to the one that found the photo closed included. [ATTEMPTS] are made, and at least one of
-     * them must be able to be judged; the others are told apart from it in the report. What the looks of such
-     * an attempt come to is kept by [TheReadingOfThePhoto], and [judge] is held to sequences of looks of the
-     * test's own making as well.
+     * An observed overrun fails immediately, even with a long gap between queries. To count an attempt as
+     * evidence that the decoder stopped, [judge] requires a starting tile with room before EOF, an observed
+     * close, and post-cancel sampling gaps shorter than a round, through the query that reports closure.
+     * At least one of [ATTEMPTS] must meet those conditions. Synthetic queries exercise both the timing
+     * verdict and the overrun assertion used by the real attempts.
      *
      * However an attempt ended, the destination and the transfer must end as a cancellation or as a success and
      * never as another failure, and what the folder and the gallery hold before and after a normal `abort()` of
@@ -391,16 +388,11 @@ class AndroidHeifConverterDeviceTest {
             shortestRound = minOf(shortestRound, shortestIntervalBetweenQuestions(photo))
             val one = transferThroughTheDefaultEntry(photo, Policy.IN_THE_WINDOW)
             val line = "attempt ${it + 1}: " + one.described(photo)
-            val verdict = judge(one.reading, photo, shortestRound)
+            val verdict = judgeAndCheckForOverrun(one.reading, photo, shortestRound, line)
             val said = "$line; ${verdict.described()}"
             Log.i(TAG, said)
             report += said
-            if (verdict is Verdict.Judged) {
-                judged += 1
-                // The decoder, at tile `tile` once the cancellation was through, reads the data of at most
-                // two more tiles; that of the third after it must not be read.
-                verdict.assertThatTheDecoderStoppedShort(one.reading, photo, line)
-            }
+            if (verdict is Verdict.Judged) judged += 1
             one.assertHowItEnded(HowTheTransferEnded.of(one, photo), line)
         }
         assertTrue(
@@ -570,13 +562,10 @@ class AndroidHeifConverterDeviceTest {
             Policy.IN_THE_WINDOW,
             listOf(0L to inTile(3), 300_000L to inTile(4), 310_000L to inTile(5), 320_000L to closed),
         )
-        val verdict = judge(stoppedShort, photo, round) as? Verdict.Judged
-        checkNotNull(verdict) { "Not judged: ${verdict?.described()}" }
+        val verdict = assertIs<Verdict.Judged>(judgeAndCheckForOverrun(stoppedShort, photo, round, "stopped short"))
         assertEquals(4, verdict.tileWhenTheCancelReturned)
-        verdict.assertThatTheDecoderStoppedShort(stoppedShort, photo, "stopped short")
 
-        // Seen in the data of tile 7 once `cancel()` returned, past the boundary at the data of tile 6; and seen
-        // at the end of the file, after a look at the open photo and before the close.
+        // Cancellation returned in tile 4. The next samples show an overrun at the tile 7 boundary or EOF.
         val readOn = listOf(
             listOf(0L to inTile(3), 300_000L to inTile(4), 310_000L to inTile(5), 320_000L to inTile(7), 330_000L to closed),
             listOf(0L to inTile(3), 300_000L to inTile(4), 310_000L to inTile(5), 320_000L to photo.endOfTheFile, 330_000L to closed),
@@ -584,14 +573,29 @@ class AndroidHeifConverterDeviceTest {
         readOn.forEach { looks ->
             val seenReadingOn = watchedWith(photo, Policy.IN_THE_WINDOW, looks)
             val trouble = assertFailsWith<AssertionError> {
-                (judge(seenReadingOn, photo, round) as? Verdict.Judged)
-                    ?.assertThatTheDecoderStoppedShort(seenReadingOn, photo, "read on")
+                judgeAndCheckForOverrun(seenReadingOn, photo, round, "read on")
             }
             assertTrue(
                 trouble.message.orEmpty().startsWith("The decoder read on to "),
                 "The decoder was not caught; looks: ${looks.described(photo)}",
             )
         }
+
+        // Identical timing in both attempts. The observed position past the boundary is sufficient to fail,
+        // even though the long gap before close prevents either attempt from proving a timely stop.
+        fun withAGap(laterPosition: Long): Watching = watchedWith(
+            photo,
+            Policy.IN_THE_WINDOW,
+            listOf(0L to inTile(3), 300_000L to inTile(3), 310_000L to laterPosition, 410_000L to closed),
+        )
+        val withOverrun = withAGap(inTile(6))
+        assertIs<Verdict.NotJudged>(judge(withOverrun, photo, round))
+        val overrun = assertFailsWith<AssertionError>("A long gap hid an observed overrun") {
+            judgeAndCheckForOverrun(withOverrun, photo, round, "observed overrun before a long gap")
+        }
+        assertTrue(overrun.message.orEmpty().startsWith("The decoder read on to "), overrun.message)
+        val withoutOverrun = withAGap(photo.dataOfTileBeginsAt(6) - 1)
+        assertIs<Verdict.NotJudged>(judgeAndCheckForOverrun(withoutOverrun, photo, round, "no observed overrun"))
     }
 
     /**
@@ -673,9 +677,8 @@ class AndroidHeifConverterDeviceTest {
                 85_000L to closed,
             ),
         )
-        val verdict = judge(cancelledInTheWindow, photo, 50_000L)
+        val verdict = judgeAndCheckForOverrun(cancelledInTheWindow, photo, 50_000L, "startup seeks must leave the boundary intact")
         assertIs<Verdict.Judged>(verdict)
-            .assertThatTheDecoderStoppedShort(cancelledInTheWindow, photo, "startup seeks must leave the boundary intact")
     }
 
     /**
