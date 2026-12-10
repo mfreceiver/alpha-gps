@@ -573,7 +573,9 @@ class AndroidHeifConverterDeviceTest {
      * The decoder seeks to the end of the file when it opens the photo, to learn how long it is, before it
      * reads a byte of any tile. A look at the reading there at the opening of the photo is no sign that the
      * photo was read to its end, whatever the policy: the watcher that cancels at the end of the decode must
-     * let the opening pass, and the watcher that cancels in the window must not be kept from cancelling.
+     * let the opening pass, and the watcher that cancels in the window must not be kept from cancelling. The
+     * decoder may be held between that seek and its seek back to the beginning, so that look after look finds
+     * the reading at the end of the file: it is the opening still.
      */
     @Test
     fun theSeekToTheEndOfTheFileAtTheOpeningOfThePhotoIsNotReadToTheEnd() {
@@ -605,14 +607,45 @@ class AndroidHeifConverterDeviceTest {
             assertTrue(readToTheEnd.sawTheEnd, "$policy: ${opening.described(photo)}")
             assertEquals(if (policy == Policy.NEVER) null else photo.endOfTheFile, readToTheEnd.decision?.position, "$policy")
         }
+
+        // The decoder is held between its seek to the end of the file and its seek back to the beginning, long
+        // enough for three looks to find the reading there. Every look but the first has the look before it at
+        // the end of the file too; it is the opening still.
+        val heldAtTheOpening = listOf(
+            0L to photo.endOfTheFile,
+            5_000L to photo.endOfTheFile,
+            10_000L to photo.endOfTheFile,
+            15_000L to 0L,
+            25_000L to (first - 16),
+            35_000L to inTile(1),
+            45_000L to inTile(2),
+        )
+        Policy.entries.forEach { policy ->
+            val stillTheOpening = watchedWith(photo, policy, heldAtTheOpening + (50_000L to closed))
+            assertTrue(stillTheOpening.sawItClose, "$policy: ${heldAtTheOpening.described(photo)}")
+            assertNull(stillTheOpening.decision, "$policy: ${heldAtTheOpening.described(photo)}")
+            assertFalse(stillTheOpening.sawTheEnd, "$policy: ${heldAtTheOpening.described(photo)}")
+            // From an opening like that the photo is read to its end all the same, and it is seen to be: from
+            // the data of tile 2.
+            val readToTheEndAfter = watchedWith(
+                photo,
+                policy,
+                heldAtTheOpening + listOf(50_000L to photo.endOfTheFile, 55_000L to closed),
+            )
+            assertTrue(readToTheEndAfter.sawTheEnd, "$policy: ${heldAtTheOpening.described(photo)}")
+            assertEquals(inTile(2), readToTheEndAfter.cameToTheEndFrom, "$policy")
+            val decisionAt = if (policy == Policy.NEVER) null else photo.endOfTheFile
+            assertEquals(decisionAt, readToTheEndAfter.decision?.position, "$policy")
+        }
     }
 
     /**
      * The photo counts as read to its end when the look that finds the reading at the end of the file comes
-     * after a look that found the reading at the data of tile 2 or beyond: from there the end of the file is
-     * reached by reading on, and the opening of the photo, the seek to the end of it included, is over. After
-     * the data of the last tile, in the nothing that follows it, is still the last tile. The place the reading
-     * was seen at last is kept, to tell the reading to the end from the seek to it.
+     * after a look that found the reading at the data of tile 2 or beyond and short of the end of the file:
+     * from there the end of the file is reached by reading on, and the opening of the photo, the seek to the
+     * end of it included, is over. After the data of the last tile, in the nothing that follows it, is still
+     * the last tile. The place the reading was seen at last is kept, to tell the reading to the end from the
+     * seek to it.
      */
     @Test
     fun theEndOfThePhotoIsReadToFromTheSecondTileOnAndOnlyFromATile() {
