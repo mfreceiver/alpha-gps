@@ -9,8 +9,10 @@ import androidx.room.useWriterConnection
 import com.saschl.cameragps.CameraGpsApplication
 import com.saschl.cameragps.service.HostAppRig
 import com.saschl.cameragps.service.coordinator.DeviceConnectionRequests
+import com.saschl.cameragps.service.coordinator.DeviceConnectionSource
 import com.saschl.cameragps.ui.device.AndroidDeviceDetailServiceActions
 import com.saschl.cameragps.ui.device.AssociatedPairingHandoff
+import com.saschl.cameragps.ui.device.AssociatedPairingResult
 import com.saschl.cameragps.ui.device.AssociationIdentity
 import com.saschl.cameragps.ui.device.DevicePairingRequests
 import com.sasch.cameragps.sharednew.database.devices.CameraDevice
@@ -54,10 +56,10 @@ private const val CAMERA_NAME = "Test camera"
  * [CameraDeviceDAO] of the real database the app opens.
  *
  * What is asserted is what is left behind: the rows of the camera table (how many, switched on or
- * off, which intent version, who owns the intent) and every write made to them (whether it put the
- * row there, how many rows it changed, whether it took the camera from off to on, and how many rows
- * the camera had right after it), how often the system was asked to observe the camera and how
- * often it took it, the steps the dialog showed, and what the screen published for the request.
+ * off, which intent version, who owns the intent), the audited DAO calls and their effects,
+ * how often the system was asked to observe the camera and how often it took it, the steps the
+ * pairing component showed, and what its host published for the request. The manual retry after
+ * an observation failure also counts SQLite inserts directly.
  * Only the platform effects are replaced: starting the presence observation and starting the
  * location service, both counted. A later Connect is the real [AndroidDeviceDetailServiceActions].
  *
@@ -65,22 +67,23 @@ private const val CAMERA_NAME = "Test camera"
  * host's part; the wait for the system's pairing is [PairingAttemptTest]'s and
  * [PairingManagerTest]'s.
  *
- * Room answers on its own threads, so waiting here takes real time; every step is given ten
- * seconds before it counts as "never happened". Once a step was seen, the whole observation window
- * runs before anything is judged, so that a second result, a close or a late write that follows is
- * still caught.
+ * Room answers on its own threads. The dialog waits give the request ten seconds to produce a
+ * result or close. Tests that check for repeated side effects keep driving the page after the
+ * first result.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = CameraGpsApplication::class)
 class PairingHandoffEndToEndTest {
     private lateinit var rig: HostAppRig
     private lateinit var table: CameraDeviceDAO
+    private lateinit var connection: DeviceConnectionRequests
     private lateinit var pairing: DevicePairingRequests
     private lateinit var actions: AndroidDeviceDetailServiceActions
     private var page: ActivityController<ComponentActivity>? = null
 
     /** Every step the dialog showed, oldest first; null is "nothing is shown". */
     private val views = mutableListOf<PairingView?>()
+    private var dialogView: PairingView? = null
 
     /** Every request the screen published, in order. */
     private val published = mutableListOf<PendingPairingRequest?>()
@@ -98,7 +101,7 @@ class PairingHandoffEndToEndTest {
      */
     private val writeRecords = mutableListOf<Write>()
 
-    /** What every one of those writes was. A write that changed nothing or was refused still counts. */
+    /** What every one of those calls was. A write that changed nothing or was refused still counts. */
     private val writes: List<String> get() = writeRecords.map { it.what }
 
     /** How many rows the camera had right after every write, in the order the writes were made. */
@@ -106,6 +109,9 @@ class PairingHandoffEndToEndTest {
 
     /** How many of those writes put the camera's row into the table, where there was none. */
     private var insertedRows = 0
+
+    /** Full owner supplied to Room when the latest pairing placeholder was inserted. */
+    private var insertedPairingOwner: String? = null
 
     /** How many writes took the camera's row from switched off to switched on. */
     private var switchOns = 0
@@ -156,7 +162,7 @@ class PairingHandoffEndToEndTest {
         // The schema is built here, not out of the first step's time budget.
         runBlocking { real.getAllCameraDevices() }
 
-        val connection = DeviceConnectionRequests(
+        connection = DeviceConnectionRequests(
             devices = audited(real),
             associations = { systemAssociation?.let { mapOf(it.address.uppercase() to it.associationId) } ?: emptyMap() },
             bondState = {
@@ -210,8 +216,7 @@ class PairingHandoffEndToEndTest {
 
     @After
     fun tearDown() {
-        page?.close()
-        rig.close()
+        AutoCloseable { if (::rig.isInitialized) rig.close() }.use { page?.close() }
     }
 
     @Test
@@ -224,7 +229,7 @@ class PairingHandoffEndToEndTest {
         // Nothing was shown: a first pairing that went well leaves nothing for the user to do.
         assertEquals(listOf(null), views)
         assertEquals(1, closes)
-        assertRow("saved camera", switchedOn = true, intentVersion = 1L, intentOwner = "$CAMERA_ASSOCIATION")
+        assertRow("saved camera", switchedOn = true, intentVersion = 1L, intentOwner = pairingOwnerAtInsert())
         assertEquals(listOf("insert", "switch on: 1 row"), writes)
         // Saved once and switched on once, and the camera had one row all along.
         assertEquals(1, insertedRows)
@@ -319,7 +324,7 @@ class PairingHandoffEndToEndTest {
             listOf(null, null, null, null, null, PairingHandoffResult.Completed, null),
             published.map { it?.result },
         )
-        assertRow("camera paired again", switchedOn = true, intentVersion = 1L, intentOwner = "$CAMERA_ASSOCIATION")
+        assertRow("camera paired again", switchedOn = true, intentVersion = 1L, intentOwner = pairingOwnerAtInsert())
         assertEquals(listOf("insert", "insert", "switch on: 1 row"), writes)
         // Only the second pairing's insert put the row there, and nothing was switched on before.
         assertEquals(1, insertedRows)
@@ -333,7 +338,7 @@ class PairingHandoffEndToEndTest {
     }
 
     @Test
-    fun anObservationThatDoesNotStartLeavesTheCameraSwitchedOnAndAConnectDoesNotSaveItTwice() {
+    fun anObservationThatDoesNotStartLeavesTheCameraSwitchedOnAndAConnectDoesNotSaveItTwice() = withCameraInsertAudit {
         observationFailure = IllegalStateException("the companion manager refused the observation")
         showPairing(request(PairingRequestSource.NewAssociation))
 
@@ -344,7 +349,7 @@ class PairingHandoffEndToEndTest {
             "camera whose observation did not start",
             switchedOn = true,
             intentVersion = 1L,
-            intentOwner = "$CAMERA_ASSOCIATION",
+            intentOwner = pairingOwnerAtInsert(),
         )
         assertEquals(listOf("insert", "switch on: 1 row"), writes)
         assertEquals(1, insertedRows)
@@ -366,6 +371,7 @@ class PairingHandoffEndToEndTest {
         assertEquals(listOf("insert", "switch on: 1 row"), writes)
 
         // The user connects the camera by hand, the way its page does.
+        assertEquals("SQLite inserts before manual Connect", 1, cameraInsertCount())
         observationFailure = null
         var rowsWhileConnecting = -1
         afterInsert = { rowsWhileConnecting = table.getAllCameraDevices().size }
@@ -373,6 +379,8 @@ class PairingHandoffEndToEndTest {
             actions.requestConnection(CAMERA_ADDRESS, DeviceConnectionAction.Connect, CAMERA_ASSOCIATION, "connect-by-hand")
         }
         assertTrue("$receipt", receipt is DeviceConnectionReceipt.Accepted)
+
+        assertEquals("SQLite inserts after manual Connect", 1, cameraInsertCount())
 
         // Still the one row, under its name: before, during and after the connect. Still switched
         // on. The hand connect takes the intent over (the next version, no pairing owner any
@@ -706,7 +714,7 @@ class PairingHandoffEndToEndTest {
         assertEquals(listOf(null, null, PairingHandoffResult.Completed, null), published.map { it?.result })
         assertEquals(listOf(null), views)
         assertEquals(1, closes)
-        assertRow("saved camera", switchedOn = true, intentVersion = 1L, intentOwner = "$CAMERA_ASSOCIATION")
+        assertRow("saved camera", switchedOn = true, intentVersion = 1L, intentOwner = pairingOwnerAtInsert())
         assertEquals(listOf("insert", "switch on: 1 row"), writes)
         assertEquals(1, insertedRows)
         assertEquals(1, switchOns)
@@ -731,7 +739,7 @@ class PairingHandoffEndToEndTest {
         awaitClosed()
         // Saved and switched on like any first pairing, but the app is off: the platform is not
         // even asked, and nothing is started for it.
-        assertRow("camera saved while the app is switched off", switchedOn = true, intentVersion = 1L, intentOwner = "$CAMERA_ASSOCIATION")
+        assertRow("camera saved while the app is switched off", switchedOn = true, intentVersion = 1L, intentOwner = pairingOwnerAtInsert())
         assertEquals(listOf("insert", "switch on: 1 row"), writes)
         assertEquals(1, insertedRows)
         assertEquals(1, switchOns)
@@ -773,7 +781,7 @@ class PairingHandoffEndToEndTest {
         // What is left behind: the one row, switched off and still the pairing request's; the
         // platform not asked; a request that was taken and never answered (no result, no close),
         // and a dialog that shows nothing.
-        assertRow("row left by the cut-off handoff", switchedOn = false, intentVersion = 0L, intentOwner = "$CAMERA_ASSOCIATION")
+        assertRow("row left by the cut-off handoff", switchedOn = false, intentVersion = 0L, intentOwner = pairingOwnerAtInsert())
         assertEquals(listOf("insert"), writes)
         assertEquals(0, switchOns)
         assertOneRowAfterEveryWrite()
@@ -786,7 +794,7 @@ class PairingHandoffEndToEndTest {
         // The whole observation window runs before anything is judged: the cut-off handoff does
         // not finish late (no switch-on, no result, no close).
         rig.settle()
-        assertRow("row left by the cut-off handoff", switchedOn = false, intentVersion = 0L, intentOwner = "$CAMERA_ASSOCIATION")
+        assertRow("row left by the cut-off handoff", switchedOn = false, intentVersion = 0L, intentOwner = pairingOwnerAtInsert())
         assertEquals(listOf("insert"), writes)
         assertEquals(listOf(null, null), published.map { it?.result })
         assertEquals(listOf(null), views)
@@ -850,7 +858,7 @@ class PairingHandoffEndToEndTest {
         showPairing(request(PairingRequestSource.NewAssociation, attempt = 2))
         awaitView(PairingView.ConnectManually)
         assertEquals(listOf(null, null, PairingView.ConnectManually), views)
-        assertRow("row of the camera paired again", switchedOn = false, intentVersion = 0L, intentOwner = "$CAMERA_ASSOCIATION")
+        assertRow("row of the camera paired again", switchedOn = false, intentVersion = 0L, intentOwner = pairingOwnerAtInsert())
         assertEquals(listOf("insert"), writes)
         assertEquals(1, insertedRows)
         assertEquals(0, switchOns)
@@ -871,7 +879,7 @@ class PairingHandoffEndToEndTest {
         assertEquals(listOf("insert"), writes)
         assertEquals(0, observationAttempts)
         assertEquals(1, refreshes)
-        assertRow("row of the camera paired again", switchedOn = false, intentVersion = 0L, intentOwner = "$CAMERA_ASSOCIATION")
+        assertRow("row of the camera paired again", switchedOn = false, intentVersion = 0L, intentOwner = pairingOwnerAtInsert())
     }
 
     @Test
@@ -880,7 +888,7 @@ class PairingHandoffEndToEndTest {
         showPairing(request(PairingRequestSource.NewAssociation))
         awaitView(PairingView.ConnectManually)
         // Saved and switched on once, observed by nobody: the half that got done.
-        assertRow("camera whose observation did not start", switchedOn = true, intentVersion = 1L, intentOwner = "$CAMERA_ASSOCIATION")
+        assertRow("camera whose observation did not start", switchedOn = true, intentVersion = 1L, intentOwner = pairingOwnerAtInsert())
         assertEquals(listOf("insert", "switch on: 1 row"), writes)
         assertEquals(1, insertedRows)
         assertEquals(1, switchOns)
@@ -899,7 +907,7 @@ class PairingHandoffEndToEndTest {
         // Asked for, taken, its result brought, gone: nothing failed this time.
         assertEquals(listOf(null, null, PairingHandoffResult.ConnectManually, null, null, null, PairingHandoffResult.Completed, null),
             published.map { it?.result })
-        assertRow("camera paired again after its observation did not start", switchedOn = true, intentVersion = 1L, intentOwner = "$CAMERA_ASSOCIATION")
+        assertRow("camera paired again after its observation did not start", switchedOn = true, intentVersion = 1L, intentOwner = pairingOwnerAtInsert())
         // Not saved again and not switched on again: these are still the first pairing's two writes.
         assertEquals(listOf("insert", "switch on: 1 row"), writes)
         assertEquals(1, insertedRows)
@@ -939,7 +947,7 @@ class PairingHandoffEndToEndTest {
         showPairing(request(PairingRequestSource.NewAssociation))
 
         assertHandoffWasCutOff()
-        assertRow("newly enabled camera after cancellation", switchedOn = true, intentVersion = 1L, intentOwner = "$CAMERA_ASSOCIATION")
+        assertRow("newly enabled camera after cancellation", switchedOn = true, intentVersion = 1L, intentOwner = pairingOwnerAtInsert())
         assertEquals(listOf("insert", "switch on: 1 row"), writes)
         assertOneRowAfterEveryWrite()
     }
@@ -957,6 +965,47 @@ class PairingHandoffEndToEndTest {
         assertFalse(row.deviceEnabled)
         assertEquals(listOf("insert", "switch on: 0 rows"), writes)
         assertOneRowAfterEveryWrite()
+    }
+
+    @Test
+    fun anOldHandoffCannotWithdrawANewPlaceholderForTheSameAssociation() = runBlocking {
+        val first = checkNotNull(connection.request(CAMERA_ADDRESS, DeviceConnectionSource.Pairing, CAMERA_ASSOCIATION))
+        assertEquals(AssociatedPairingResult.Observing, connection.finishPairing(first, CAMERA_NAME) {
+            AssociatedPairingResult.Observing
+        })
+        val firstRow = checkNotNull(table.findDevice(CAMERA_ADDRESS))
+        val oldOwner = checkNotNull(firstRow.pairingIntentOwner)
+
+        // Remove the old row so the same association's new handoff has to insert a fresh one.
+        // Keep the old owner to simulate its delayed withdrawal after the new row is enabled.
+        table.deleteDevice(firstRow)
+        val second = checkNotNull(connection.request(CAMERA_ADDRESS, DeviceConnectionSource.Pairing, CAMERA_ASSOCIATION))
+        assertEquals(AssociatedPairingResult.Observing, connection.finishPairing(second, CAMERA_NAME) {
+            AssociatedPairingResult.Observing
+        })
+        val newRow = checkNotNull(table.findDevice(CAMERA_ADDRESS))
+        val newOwner = checkNotNull(newRow.pairingIntentOwner)
+
+        // Both rows have the same version, so only the request identity can guard the withdrawal.
+        assertEquals(firstRow.intentVersion, newRow.intentVersion)
+        assertEquals(
+            "rows withdrawn by the old request for the same association ($oldOwner against $newOwner)",
+            0,
+            table.withdrawPlaceholder(CAMERA_ADDRESS, firstRow.intentVersion, oldOwner),
+        )
+        assertEquals("first handoff owner", "$CAMERA_ASSOCIATION/${first.id}", oldOwner)
+        assertTrue("the two stored handoff owners must differ", oldOwner != newOwner)
+        assertRow(
+            "new handoff after the old request tried to withdraw it",
+            switchedOn = true,
+            intentVersion = 1L,
+            intentOwner = "$CAMERA_ASSOCIATION/${second.id}",
+        )
+        assertEquals(
+            "rows withdrawn by the current owner",
+            1,
+            table.withdrawPlaceholder(CAMERA_ADDRESS, newRow.intentVersion, newOwner),
+        )
     }
 
     private fun saveEnabledCamera() = runBlocking {
@@ -988,8 +1037,8 @@ class PairingHandoffEndToEndTest {
     }
 
     /**
-     * The real table behind the real SQL, plus a record of every write made in the request's name
-     * (and of a later Connect): what it was, whether it put the camera's row there, whether it
+     * The real table behind the real SQL, plus a record of selected writes made in the request's
+     * name (and of a later Connect): what the call was, whether it left a fresh row, whether it
      * took the camera from off to on, and how many rows the camera had right after. A write that
      * changed nothing still counts, and so does one the table refused.
      *
@@ -1010,7 +1059,10 @@ class PairingHandoffEndToEndTest {
             val wasSaved = real.findDevice(device.mac) != null
             try {
                 real.insertDevice(device)
-                if (!wasSaved && real.findDevice(device.mac) != null) insertedRows++
+                if (!wasSaved && real.findDevice(device.mac) != null) {
+                    insertedRows++
+                    insertedPairingOwner = device.pairingIntentOwner
+                }
             } catch (failure: Throwable) {
                 // The write was made and refused: it counts, with the rows it left behind.
                 withContext(NonCancellable) { writeRecords += Write("insert", rowsOfCamera()) }
@@ -1080,6 +1132,25 @@ class PairingHandoffEndToEndTest {
         runSql("DROP TRIGGER IF EXISTS refuse_new_camera")
     }
 
+    private fun withCameraInsertAudit(test: () -> Unit) {
+        runSql("CREATE TABLE test_camera_inserts (mac TEXT NOT NULL)")
+        AutoCloseable { runSql("DROP TABLE test_camera_inserts") }.use {
+            runSql("CREATE TRIGGER test_audit_camera_insert AFTER INSERT ON camera_devices " +
+                "BEGIN INSERT INTO test_camera_inserts (mac) VALUES (NEW.mac); END")
+            AutoCloseable { runSql("DROP TRIGGER test_audit_camera_insert") }.use { test() }
+        }
+    }
+
+    private fun cameraInsertCount(): Int = runBlocking {
+        checkNotNull(rig.database()).useWriterConnection { writer ->
+            writer.usePrepared("SELECT COUNT(*) FROM test_camera_inserts WHERE mac = ?") { statement ->
+                statement.bindText(1, CAMERA_ADDRESS)
+                check(statement.step())
+                statement.getInt(0)
+            }
+        }
+    }
+
     /** One statement of the real database's own SQL. */
     private fun runSql(sql: String) {
         runBlocking {
@@ -1116,9 +1187,10 @@ class PairingHandoffEndToEndTest {
      */
     private fun showRestored(saved: PendingPairingRequest) = showDialog(saved)
 
-    /** Shows the pairing dialog for [request], wired the way CameraDeviceManager wires it. */
+    /** Opens the pairing component with the supplied [request] and the host's handoff callbacks. */
     private fun showDialog(request: PendingPairingRequest, reconnect: (() -> Unit)? = null) {
         val screen = pairing
+        dialogView = null
         val host: ActivityController<ComponentActivity> = Robolectric.buildActivity(ComponentActivity::class.java).setup()
         page = host
         host.get().setContent {
@@ -1132,7 +1204,10 @@ class PairingHandoffEndToEndTest {
                             closes++
                             screen.closed(request)
                         },
-                        onViewChanged = { views += it },
+                        onViewChanged = {
+                            dialogView = it
+                            views += it
+                        },
                     )
                 }
             }
@@ -1140,10 +1215,9 @@ class PairingHandoffEndToEndTest {
     }
 
     private fun awaitView(view: PairingView) {
-        assertTrue(
-            "the dialog never showed $view; shown so far: $views; run log: ${rig.logs()}",
-            rig.await(timeoutMs = 10_000) { views.lastOrNull() == view },
-        )
+        val finished = rig.await(timeoutMs = 10_000) { dialogView == view || hasPairingOutcome() }
+        assertTrue("timed out awaiting $view; ${pairingOutcome()}", finished)
+        assertEquals("expected the pairing component to show $view; ${pairingOutcome()}", view, dialogView)
     }
 
     /** The user navigates away from the page that shows the dialog. */
@@ -1155,10 +1229,25 @@ class PairingHandoffEndToEndTest {
 
     /** Waits until the dialog closed the request by itself. */
     private fun awaitClosed() {
-        assertTrue(
-            "the request never closed; published: $published; shown: $views; run log: ${rig.logs()}",
-            rig.await(timeoutMs = 10_000) { pending == null },
-        )
+        val finished = rig.await(timeoutMs = 10_000) { hasPairingOutcome() }
+        assertTrue("timed out awaiting request close; ${pairingOutcome()}", finished)
+        assertNull("expected the pairing request to close; ${pairingOutcome()}", pending)
+    }
+
+    private fun hasPairingOutcome(): Boolean =
+        pending == null || when (dialogView) {
+            null, PairingView.Confirm, PairingView.Waiting -> false
+            else -> true
+        }
+
+    private fun pairingOutcome(): String =
+        "views=$views; published=$published; observationAttempts=$observationAttempts; run log=${rig.logs()}"
+
+    private fun pairingOwnerAtInsert(): String {
+        val owner = checkNotNull(insertedPairingOwner) { "no pairing owner was supplied at insert" }
+        assertEquals("association of the inserted owner", "$CAMERA_ASSOCIATION", owner.substringBefore('/'))
+        assertTrue("inserted owner is missing the request identity: $owner", owner.substringAfter('/', "").isNotEmpty())
+        return owner
     }
 
     /** The rows of the camera table, as the device list reads them. */
@@ -1166,7 +1255,7 @@ class PairingHandoffEndToEndTest {
 
     /**
      * The one row of the camera table, as the device list shows it. [intentOwner] is the pairing
-     * request that still owns the row's intent (`"$CAMERA_ASSOCIATION"`), or null once it is nobody's.
+     * request that still owns the row's intent (association and request IDs), or null once cleared.
      */
     private fun assertRow(label: String, switchedOn: Boolean, intentVersion: Long, intentOwner: String?) {
         val rows = rows()
@@ -1176,7 +1265,7 @@ class PairingHandoffEndToEndTest {
         assertEquals("$label: name", CAMERA_NAME, row.deviceName)
         assertEquals("$label: switched on", switchedOn, row.deviceEnabled)
         assertEquals("$label: intent version", intentVersion, row.intentVersion)
-        assertEquals("$label: owner of the intent", intentOwner, row.pairingIntentOwner?.substringBefore('/'))
+        assertEquals("$label: owner of the intent", intentOwner, row.pairingIntentOwner)
     }
 
     /** After every write that was made the camera had exactly one row: never none, never two. */

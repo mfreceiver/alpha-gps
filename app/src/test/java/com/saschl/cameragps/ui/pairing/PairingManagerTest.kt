@@ -72,8 +72,9 @@ class PairingManagerTest {
 
     @After
     fun tearDown() {
-        if (::page.isInitialized) page.close()
-        rig.close()
+        AutoCloseable { if (::rig.isInitialized) rig.close() }.use {
+            if (::page.isInitialized) page.close()
+        }
     }
 
     @Test
@@ -319,26 +320,24 @@ class PairingManagerTest {
     @Test
     fun theWaitEndsWhenTheMinuteIsOverAndNotAMomentBefore() {
         bondInStore(CAMERA, BluetoothDevice.BOND_BONDING)
+        // The deadline cannot start until the page is launched. Taking this timestamp before
+        // launch gives a conservative lower bound even if observing Waiting is delayed.
+        val beforePageLaunch = System.nanoTime()
         showPage(request(PairingRequestSource.NewAssociation))
         assertTrue("the page is not waiting yet", rig.await { shownStep == PairingView.Waiting })
         // Nothing is shown while the bond is read; the wait is the first step on screen.
         assertEquals(listOf(null, PairingView.Waiting), views)
 
-        // The page times the wait from its own scope, and that scope waits on the clock of this
-        // run; the main thread's clock, which a test can turn ahead by the minute, does not move
-        // it. So the minute is waited for, for real, from the moment the page was seen waiting.
-        // This one test takes a minute. The minute is written out here on purpose, not taken from
-        // the attempt's constant.
-        val waitingSince = System.nanoTime()
+        // The composition uses a real delay. PairingAttemptTest checks the exact deadline
+        // with a virtual scheduler.
         val minute = Duration.ofMinutes(1).toNanos()
         val leftTheWait = rig.await(timeoutMs = 75_000) { shownStep != PairingView.Waiting }
-        val leftAfter = System.nanoTime() - waitingSince
-        assertTrue("the page was still waiting 15 seconds after the minute was over", leftTheWait)
-        // The wait starts a moment before the page is seen waiting, and the page is looked at
-        // every few milliseconds; the step is never left more than that moment early.
+        val leftAfter = System.nanoTime() - beforePageLaunch
+        assertTrue("the page was still waiting after the 75 s observation window", leftTheWait)
         assertTrue(
-            "the page gave up ${Duration.ofNanos(minute - leftAfter).toMillis()} ms before the minute was over",
-            leftAfter >= minute - Duration.ofMillis(100).toNanos(),
+            "the page left Waiting ${Duration.ofNanos(minute - leftAfter).toMillis()} ms early " +
+                "(${Duration.ofNanos(leftAfter).toMillis()} ms since launch started, expected at least 60000 ms)",
+            leftAfter >= minute,
         )
 
         // The minute is over: the step the user can act on, and nothing else. Nothing is handed
