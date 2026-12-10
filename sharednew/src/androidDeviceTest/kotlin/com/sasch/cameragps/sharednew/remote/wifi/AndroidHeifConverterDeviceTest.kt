@@ -360,6 +360,14 @@ class AndroidHeifConverterDeviceTest {
      * at the very end of the decode, and one whose watcher came too late to see the decoder at all.
      * EOF controls retry when the watcher misses the last tile or cancellation reaches the transfer too late.
      * Two extra attempts hold the watcher at observed EOF until registration or transfer completion.
+     *
+     * Not evidence, by `DECISIONS.md` D-028. What this test makes of an attempt stands or falls by the
+     * scheduling of the watcher alone, as three rounds of review found: a cancellation that reached the
+     * transfer only after the conversion had returned was counted as a control on the conversion, and a
+     * correct transfer whose `cancel()` came a little late was reported as a decoder reading on. A pass
+     * here is no sign that the decoder stopped, and a failure here is no sign that it read to the end;
+     * neither is weighed at sign-off. That the conversion is asked, and stops when cancelled, is guarded
+     * by the tests of this file that count the questions through the hook.
      */
     @Test
     fun unobservedDecodePollReadsTheCancelledJob() = runTest {
