@@ -163,9 +163,15 @@ class AndroidHeifConverterDeviceTest {
      * turns that into the cancellation. Without that, the conversion would end as a decoding error, though the
      * transfer was merely cancelled. What the destination's `prepare()` ends with is what the caller gets to
      * see, so that is looked at as well.
+     *
+     * Two things are not shown here. The count of the questions cannot tell a decoder that stopped at the
+     * question of the cancellation from one that went on decoding after it and reported the stop only at its
+     * last question: that one asks four times all the same and passes. And the gallery is looked at after the
+     * `abort()` of the destination, so a gallery without rows says that none is left behind, not that none
+     * was registered along the way.
      */
     @Test
-    fun aTransferCancelledWhileTheDecoderIsHalfWayEndsAsCancelledAndRegistersNothing() = runTest {
+    fun aTransferCancelledWhileTheDecoderIsHalfWayEndsAsCancelledAndLeavesNothingBehind() = runTest {
         // The conversion would register its copy under the name of the photo with the ending of a JPEG.
         galleryRows.reserve("${photoNameOfThisTest()}.jpg")
         val folder = newFolder()
@@ -232,14 +238,14 @@ class AndroidHeifConverterDeviceTest {
         Log.i(TAG, "the conversion function ended as ${callMade.described()}; the destination's prepare() ended as $endingOfTheDestination")
         assertTrue(
             questions.size in 3..5,
-            "The decoder must have been asked after it began and must have stopped before it was done: it was " +
-                "asked ${questions.size} times, and a whole decode is asked 6 times",
+            "The decoder must have been asked after it began and must not have come to its last question: it " +
+                "was asked ${questions.size} times, and a whole decode is asked 6 times",
         )
         assertEquals(emptyList<File>(), folder.listFiles()?.toList(), "No conversion file may be left behind")
         assertEquals(
             emptyList<GalleryRow>(),
             galleryRows.question(),
-            "A conversion cancelled half way must not be registered",
+            "A conversion cancelled half way must leave no row behind",
         )
     }
 
@@ -365,14 +371,17 @@ class AndroidHeifConverterDeviceTest {
      * scheduling of the watcher alone, as three rounds of review found: a cancellation that reached the
      * transfer only after the conversion had returned was counted as a control on the conversion, and a
      * correct transfer whose `cancel()` came a little late was reported as a decoder reading on. A pass
-     * here is no sign that the decoder stopped, and a failure here is no sign that it read to the end;
-     * neither is weighed at sign-off. That the conversion is asked, and stops when cancelled, is guarded
-     * by the tests of this file that count the questions through the hook.
+     * here is no sign that the decoder stopped. What this test says about where the decoder stopped is
+     * not weighed at sign-off; how the conversion and its destination end, and what they leave behind,
+     * is guarded by the other tests of this file.
      *
      * It is kept, and still run, for one thing: a conversion that reports the cancellation only when the
      * hook is there turns red here and nowhere else, while every test that counts at sign-off stays green.
-     * A failure that says the decoder read on to the end of the file is worth a look at the conversion
-     * for that reason; any other failure of this test is not.
+     * It does not say so in the same words every time, so a red here is read for what it says. A decoder
+     * read past the boundary, to the end of the file or only to a tile far past the ones the verdict looks
+     * at, is the sign just described and is worth a look at the conversion. A file or a gallery row left
+     * behind is a failure about the cleaning up, dealt with like any other. A transfer that ended as a
+     * success says the cancellation came too late for this attempt to tell anything.
      */
     @Test
     fun unobservedDecodePollReadsTheCancelledJob() = runTest {
