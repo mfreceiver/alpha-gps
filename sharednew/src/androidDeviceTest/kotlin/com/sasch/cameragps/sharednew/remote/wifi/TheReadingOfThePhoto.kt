@@ -105,7 +105,7 @@ internal class TheReadingOfThePhoto(
     var sightings = 0
         private set
 
-    /** The furthest confirmed reading position, excluding a seek to EOF at opening. */
+    /** The furthest confirmed reading position, excluding unconfirmed EOF offsets. */
     var furthest = 0L
         private set
 
@@ -207,7 +207,7 @@ internal class Watching(
     val firstSeenAt: Long?,
     /** How many times the decoder was seen. */
     val sightings: Int,
-    /** The furthest confirmed reading position, excluding a seek to EOF at opening. */
+    /** The furthest confirmed reading position, excluding unconfirmed EOF offsets. */
     val furthest: Long,
     /** Whether the decoder was seen to have read the photo to its end by reading; [TheReadingOfThePhoto] says what that is. */
     val sawTheEnd: Boolean,
@@ -318,8 +318,8 @@ internal fun judge(reading: Watching, photo: PaddedGrid, shortestRound: Long): V
     }
     if (reading.longestPauseAfterTheCancel >= shortestRound) {
         return Verdict.NotJudged(
-            "the watcher lost sight of the decoder for ${millis(reading.longestPauseAfterTheCancel)} ms after " +
-                "the cancellation, longer than a round (${millis(shortestRound)} ms)",
+            "the possible gap between post-cancel observations was ${millis(reading.longestPauseAfterTheCancel)} ms, " +
+                "at least as long as a round (${millis(shortestRound)} ms)",
         )
     }
     return Verdict.Judged(tile)
@@ -340,7 +340,7 @@ private fun assertNoObservedOverrun(reading: Watching, photo: PaddedGrid, line: 
     val cancelledAt = reading.decision?.let { "the look that cancelled the transfer found the decoder at ${photo.placeOf(it.position)}" }
     val lastLook = reading.lastLookAtTheOpenPhoto?.let { last ->
         "the last look before the close found the decoder at ${photo.placeOf(checkNotNull(last.position))}" +
-            (reading.fromTheLastLookToTheClose?.let { ", ${millis(it)} ms before the close" } ?: "")
+            (reading.fromTheLastLookToTheClose?.let { ", up to ${millis(it)} ms before the observed close" } ?: "")
     }
     fail(
         "The decoder read on to ${photo.placeOf(furthest)} after cancellation returned at " +

@@ -492,7 +492,7 @@ class AndroidHeifConverterDeviceTest {
                 "Judged: ${verdict.described()}; looks: ${looks.described(photo)}",
             )
             assertTrue(
-                verdict.why.startsWith("the watcher lost sight of the decoder for"),
+                verdict.why.startsWith("the possible gap between post-cancel observations was"),
                 verdict.described(),
             )
         }
@@ -1236,7 +1236,7 @@ class AndroidHeifConverterDeviceTest {
             val last = reading.lastLookAtTheOpenPhoto?.let { last ->
                 "the last look${if (reading.fromTheLastLookToTheClose != null) " before the close" else ""} " +
                     "found the decoder at ${photo.placeOf(checkNotNull(last.position))}" +
-                    (reading.fromTheLastLookToTheClose?.let { ", ${millis(it)} ms before the close" } ?: "")
+                    (reading.fromTheLastLookToTheClose?.let { ", up to ${millis(it)} ms before the observed close" } ?: "")
             } ?: "no look was made at the open photo after the cancellation returned"
             "the watcher cancelled the transfer at a look that found the decoder at " +
                 "${photo.placeOf(decision.position)}, $first, $last"
@@ -1259,7 +1259,7 @@ class AndroidHeifConverterDeviceTest {
         val close = if (reading.sawItClose) "seen" else "not seen"
         return "the decoder $seen; $cancelled, ${reading.sightings} observations, " +
             "${millis(reading.meanTimeBetweenTwoSightings)} ms apart at the mean, the end of the photo $end " +
-            "and the close $close; the longest pause after the cancellation " +
+            "and the close $close; the longest possible gap after cancellation " +
             "${millis(reading.longestPauseAfterTheCancel)} ms; " + ends.joinToString("; ") + trouble
     }
 
