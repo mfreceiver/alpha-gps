@@ -1,11 +1,14 @@
 package com.sasch.cameragps.sharednew.remote.wifi
 
 import android.content.ContentValues
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.net.Uri
 import android.provider.MediaStore
+import android.system.ErrnoException
 import android.system.Os
+import android.system.OsConstants
 import android.util.Log
 import androidx.exifinterface.media.ExifInterface
 import androidx.test.platform.app.InstrumentationRegistry
@@ -15,21 +18,29 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Rule
 import org.junit.Test
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileDescriptor
 import java.io.IOException
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.locks.LockSupport
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.fail
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /** [convertAndroidHeifToJpeg] with the device's HEIF decoder. */
@@ -258,122 +269,171 @@ class AndroidHeifConverterDeviceTest {
     }
 
     /**
-     * Nobody counts the questions here: the conversion goes through its default entry, without the hook, so
-     * whether the decoder is asked cannot be read off anything. What can be read is the time. The transfer is
-     * cancelled while the decoder is at work, by a watcher thread that polls what the kernel lists as open in
-     * this process and cancels as soon as it sees that the decoder has the photo open. A decoder that is asked
-     * stops at its next question, and the conversion is over within the round that follows that question; one
-     * that is not asked, because nobody counts, decodes the whole photo first and lets the conversion report
-     * the cancellation afterwards. Both end as cancelled and leave nothing behind, and only the time tells them
-     * apart. The measure is how long the decoder is at work in a conversion nobody cancels, from the beginning
-     * of the conversion to its last question: a decoder which is never stopped needs all of that from the
-     * beginning, so after a cancellation that came within the first quarter of it, it needs three quarters of it
-     * more, while one that is asked is over within one round after its next question, and no round of this
-     * photo takes more than about a third of that time. A whole conversion would be the wrong measure: the copy
-     * is written only once the whole photo is decoded, and a conversion that ran to the end of the decode
-     * reports the cancellation before that, about half of a whole conversion after such a cancellation, close
-     * to what an asked one is allowed.
+     * Where in the photo the decoder reads from at each of its questions, read off the kernel while the decoder
+     * is at work. The conversion nobody observes, below, is judged by this: so it is read here first, on this
+     * device, every time the test runs.
      *
-     * The watcher polls, so it may be late as well: a cancellation that came after the first quarter of that
-     * time, or that the conversion never saw because it came once the decoder had been asked for the last time,
-     * tells nothing and is not judged. The attempt is made [ATTEMPTS] times and at least one of them has to be
-     * judged; the time is read again before every attempt, since the device may have grown faster since the
-     * first ones. An attempt whose cancellation the conversion saw is held to its ending, its folder and the
-     * answer of the gallery every time.
+     * The decoder is asked once before every tile it decodes, and once more after the last one. It reads the
+     * data of a tile when it decodes that tile, and only then: at the first two questions it has not come to
+     * the data of the second tile, at each question that follows it has read the data of the tile before, and
+     * at the question after the last tile it has read the photo to its end. How far the reading has come lies
+     * beyond the data of that tile and short of the data of the next, with the gap between them.
+     */
+    @Test
+    fun aGridWithGapsIsAskedOnceATileAndReadsTheDataOfATileWhenItDecodesThatTile() = runTest {
+        val photo = PaddedGrid.of(TILES_ACROSS, TILES_DOWN, GAP)
+        val folder = newFolder()
+        val source = photo.bytes.writeTo(File(folder, "whole.HIF"))
+        val inode = Os.stat(source.path).st_ino
+        // The numbers of the questions the decoder asked so far, in order, and where the kernel said the reading
+        // of the photo stood at each of them.
+        val questions = mutableListOf<Int>()
+        val places = mutableListOf<Long>()
+
+        val copy = File(folder, "whole.jpg")
+        convertAndroidHeifToJpeg(source, copy) { question ->
+            questions += question
+            places += thePhotoOpenForReading(source.name, inode)?.position
+                ?: fail("At question $question the kernel does not list the photo as open for reading")
+        }
+
+        val asked = photo.tileCount + 2
+        assertEquals(List(asked) { it + 1 }, questions, "The decoder is asked once a tile, and once more")
+        for (question in 1..2) {
+            val position = places[question - 1]
+            assertTrue(
+                position < photo.dataOfTileBeginsAt(2),
+                "At question $question the decoder reads at ${photo.placeOf(position)}",
+            )
+        }
+        for (question in 3..asked - 1) {
+            val position = places[question - 1]
+            assertEquals(
+                question - 2,
+                photo.tileBeingRead(position),
+                "At question $question the decoder reads at ${photo.placeOf(position)}",
+            )
+        }
+        assertEquals(
+            photo.endOfTheFile,
+            places[asked - 1],
+            "At the question after the last tile the decoder reads at byte ${places[asked - 1]}",
+        )
+        Log.i(
+            TAG,
+            "the photo with gaps: at question 3 the decoder reads at byte ${places[2]}, " +
+                "at question $asked at byte ${places[asked - 1]}",
+        )
+
+        val image = BitmapFactory.decodeFile(copy.path)
+        assertEquals(photo.width, image.width, "The copy has the whole grid")
+        assertEquals(photo.height, image.height)
+        assertEveryTileIsRed(image, photo)
+    }
+
+    /**
+     * Nobody counts the questions here: the conversion goes through its default entry, without the hook, so
+     * whether the decoder is asked cannot be read off anything. What can be read is where in the photo the
+     * kernel says the decoder reads from, watched by a thread of this test while the decoder is at work. The
+     * transfer is cancelled while the decoder is at a tile of the photo, well away from both ends of the grid.
+     *
+     * A decoder that is asked reads on for one tile at the most after the question at which the transfer stands
+     * cancelled, and for two at the most: for a round of the grid is asked for before it is decoded, and the
+     * round asked for when the answer is already "cancelled" is decoded all the same. A decoder that is not
+     * asked reads on to the end of the photo. So the reading must stop short of the data of the third tile
+     * after the one the decoder was at when the transfer was cancelled.
+     *
+     * That can only be judged of an attempt at which the watcher was with the decoder all the way: the decoder
+     * was at a tile well away from both ends, it had moved on by one tile at the most by the time the
+     * cancellation was through, and the watcher saw it close the photo and lost sight of it for less than a
+     * round in no observation after the cancellation. [ATTEMPTS] are made, and at least one of them must be able
+     * to be judged; the others are told apart from it in the report.
+     *
+     * However an attempt ended, the destination and the transfer must end as a cancellation or as a success and
+     * never as another failure, and what the folder and the gallery hold before and after a normal `abort()` of
+     * the destination must be what the end of that attempt calls for. Four more transfers are made to hold that
+     * where no attempt needs to come to it by itself: one not cancelled at all, made before any attempt as the
+     * looking of the watcher is warmed up on it, one cancelled only after the copy was registered, one cancelled
+     * at the very end of the decode, and one whose watcher came too late to see the decoder at all.
      */
     @Test
     fun unobservedDecodePollReadsTheCancelledJob() = runTest {
-        // The conversion would register its copy under the name of the photo with the ending of a JPEG.
-        galleryRows.reserve("${photoNameOfThisTest()}.jpg")
-        val heif = HeifTestFixtures.grid
-        // How long the decoder is at work in a conversion nobody cancels, here and now, up to its last question.
-        // The shortest of these is the least that a decoder which is never stopped needs from the beginning;
-        // before every attempt below it is read again, since the device may have grown faster since these first
-        // ones. Only these conversions are given the hook, to read that time; the ones under test are not.
-        val decodes = List(DECODES) { decodeToItsLastQuestion(heif) }
-        var shortestDecode = decodes.min()
-        Log.i(
-            TAG,
-            "the decoder was at work up to its last question, in ms, in conversions nobody cancels: " +
-                decodes.joinToString { millis(it) },
-        )
-        Log.i(TAG, "the number of questions cannot be observed here: the conversion under test is given no hook")
+        val photo = PaddedGrid.of(TILES_ACROSS, TILES_DOWN, GAP)
+        // The shortest time between two questions of the decoder in this run: a round of the grid takes at
+        // least that long, whoever watches. It is read before every attempt, as the device may quicken.
+        var shortestRound = Long.MAX_VALUE
 
-        val attempts = mutableListOf<String>()
+        // Not cancelled at all, and before any attempt: the looking of the watcher is warmed up on it as the work
+        // of the decoder is, and the watcher must keep up with the decoder here, or it could not keep up in any
+        // attempt that has to be judged.
+        val whole = transferThroughTheDefaultEntry(photo, Policy.NEVER)
+        val wholeLine = "not cancelled: " + whole.described(photo)
+        Log.i(TAG, wholeLine)
+        assertNull(whole.reading.decision, wholeLine)
+        assertTrue(
+            whole.reading.sawTheEnd && whole.reading.sawItClose,
+            "The watcher did not see the decoder read the photo to its end and close it, so it cannot keep up " +
+                "with the decoder on this device; $wholeLine",
+        )
+        whole.assertHowItEnded(HowTheTransferEnded.NOT_CANCELLED, wholeLine)
+
+        val report = mutableListOf<String>()
         var judged = 0
         repeat(ATTEMPTS) {
-            // A conversion that ran to the end of the decode is told by the time it needs after the
-            // cancellation, against the least the decoder needs to its last question. That least is the least
-            // of right now as well: taken from a slower moment only, it would be high enough to let such a
-            // conversion through.
-            shortestDecode = minOf(shortestDecode, decodeToItsLastQuestion(heif))
-            val firstQuarter = shortestDecode / 4
-            val one = cancelledAsSoonAsTheDecoderOpensThePhoto(heif)
-            val call = one.call
-            val cancelAt = one.cancelledAt
-            val cameToItsEnd = call?.ending?.isSuccess == true
-            // A conversion function that came to its end was not stopped by a question. That is its fault when
-            // the cancellation came early, and the assertions below say so. When it came late, the decoder had
-            // been asked for the last time already, and nothing is told about whether it is asked at all.
-            if (call == null || cancelAt == null || (cameToItsEnd && cancelAt - call.beganAt > firstQuarter)) {
-                attempts += "attempt ${it + 1}: " + (when {
-                    call == null -> "the destination did not get as far as the conversion function"
-                    cancelAt == null -> "the watcher never saw the decoder open the photo"
-                    else -> "the transfer was cancelled ${millis(cancelAt - call.beganAt)} after the conversion began, " +
-                        "which was too late for the decoder"
-                }) + "; the conversion function ended as ${call?.ending?.described()} and the destination as " +
-                    one.endingOfTheDestination
-                assertTrue(cameToItsEnd, "A conversion function that was not stopped must come to its end; ${attempts.last()}")
-                val cleaningUp = galleryRows.cleanUp()
+            shortestRound = minOf(shortestRound, shortestIntervalBetweenQuestions(photo))
+            val one = transferThroughTheDefaultEntry(photo, Policy.IN_THE_WINDOW)
+            val whyNot = whyItCannotBeJudged(one, photo, shortestRound)
+            val line = "attempt ${it + 1}: " + one.described(photo) +
+                (if (whyNot == null) "; judged" else "; not judged: $whyNot")
+            Log.i(TAG, line)
+            report += line
+            one.assertHowItEnded(HowTheTransferEnded.of(one, photo), line)
+            if (whyNot == null) {
+                judged += 1
+                // The decoder, at tile `tile` once the cancellation was through, reads the data of at most
+                // two more tiles; that of the third after it must not be read.
+                val decision = checkNotNull(one.reading.decision)
+                val tile = checkNotNull(photo.tileBeingRead(decision.positionWhenTheCancelReturned))
+                val upTo = tile + TILES_READ_ON_AFTER_A_CANCEL + 1
                 assertTrue(
-                    cleaningUp.clean,
-                    "The copy a conversion made must be out of the gallery before the next attempt; ${cleaningUp.describe()}",
-                )
-                return@repeat
-            }
-            // The transfer was cancelled and the conversion was stopped by a question after that.
-            val cameAfter = cancelAt - call.beganAt
-            val endedAfter = call.overAt - cancelAt
-            attempts += "attempt ${it + 1}: the transfer was cancelled ${millis(cameAfter)} after the conversion began, " +
-                "and the conversion ended ${millis(endedAfter)} after that; the conversion function ended as ${call.ending.described()} and " +
-                "the destination as ${one.endingOfTheDestination}"
-            assertTrue(
-                call.ending.exceptionOrNull() is CancellationException,
-                "The conversion function itself must end as cancelled; ${attempts.last()}",
-            )
-            assertTrue(
-                one.endingOfTheDestination is CancellationException,
-                "The destination's prepare() must end as cancelled; ${attempts.last()}",
-            )
-            assertEquals(
-                emptyList<File>(),
-                one.folder.listFiles()?.toList(),
-                "No conversion file may be left behind; ${attempts.last()}; the folder holds ${one.folder.listFiles()?.map { it.name }}",
-            )
-            assertEquals(
-                emptyList<GalleryRow>(),
-                galleryRows.question(),
-                "A conversion cancelled while the decoder was at work must not be registered; ${attempts.last()}",
-            )
-            if (cameAfter <= firstQuarter) {
-                judged++
-                assertTrue(
-                    endedAfter < shortestDecode / 2,
-                    "The decoder must stop at its next question: the transfer was cancelled within the first quarter " +
-                        "of the time the decoder is at work in a conversion nobody cancels, and the conversion ended " +
-                        "${millis(endedAfter)} after that, where that time is ${millis(shortestDecode)} at the least; " +
-                        "$attempts",
+                    one.reading.furthest < photo.dataOfTileBeginsAt(upTo),
+                    "The decoder read on to ${photo.placeOf(one.reading.furthest)} after the transfer was " +
+                        "cancelled while the decoder was at tile $tile of ${photo.tileCount}: a decoder that " +
+                        "is asked stops short of the data of tile $upTo; $line",
                 )
             }
         }
-        Log.i(TAG, "$judged of the attempts are judged; the attempts came to: $attempts")
-
         assertTrue(
             judged > 0,
-            "In none of the $ATTEMPTS attempts was the transfer cancelled within the first quarter of the time the " +
-                "decoder is at work in a conversion nobody cancels, so it is not told whether the decoder is asked " +
-                "when nobody counts; $attempts",
+            "In none of the $ATTEMPTS attempts could it be judged whether the decoder was asked once the " +
+                "transfer was cancelled; $report",
         )
+
+        // The copy is made and registered, and only then the transfer is cancelled.
+        val registered = transferThroughTheDefaultEntry(photo, Policy.NEVER, cancelAfterRegistering = true)
+        val registeredLine = "cancelled after the registration: " + registered.described(photo)
+        Log.i(TAG, registeredLine)
+        assertNull(registered.reading.decision, registeredLine)
+        registered.assertHowItEnded(HowTheTransferEnded.CANCELLED_LATE, registeredLine)
+
+        // The decoder has read the photo to its end and is still at work in it when the transfer is cancelled.
+        val atTheEnd = transferThroughTheDefaultEntry(photo, Policy.AT_THE_END)
+        val atTheEndLine = "cancelled at the end of the decode: " + atTheEnd.described(photo)
+        Log.i(TAG, atTheEndLine)
+        assertEquals(
+            photo.endOfTheFile,
+            atTheEnd.reading.decision?.position,
+            "The watcher must cancel at the end of the file; $atTheEndLine",
+        )
+        atTheEnd.assertHowItEnded(HowTheTransferEnded.CANCELLED_LATE, atTheEndLine)
+
+        // The watcher comes too late to see the decoder at all: it is let go only once the transfer is over.
+        val tooLate = transferThroughTheDefaultEntry(photo, Policy.IN_THE_WINDOW, CountDownLatch(1))
+        val tooLateLine = "the watcher saw nothing: " + tooLate.described(photo)
+        Log.i(TAG, tooLateLine)
+        assertEquals(0, tooLate.reading.sightings, tooLateLine)
+        tooLate.assertHowItEnded(HowTheTransferEnded.NOT_CANCELLED, tooLateLine)
+        Log.i(TAG, "$judged of $ATTEMPTS attempts judged; a round takes ${millis(shortestRound)} at the least")
     }
 
     /**
@@ -542,97 +602,337 @@ class AndroidHeifConverterDeviceTest {
 
     private fun probeNameOfThisTest() = "${photoNameOfThisTest()}-probe.jpg"
 
-    /**
-     * Converts the photo to the end, in a folder of its own, and tells how long the decoder was at work in it:
-     * from the beginning of the conversion to the last time it was asked about a cancellation, in nanoseconds.
-     * This conversion is given the hook for that alone. Nothing is registered in the gallery.
-     */
-    private suspend fun decodeToItsLastQuestion(heif: ByteArray): Long {
-        val folder = newFolder()
-        val source = heif.writeTo(File(folder, "whole.HIF"))
-        val target = File(folder, "whole.jpg")
-        var lastQuestionAt = 0L
-
-        val beganAt = System.nanoTime()
-        convertAndroidHeifToJpeg(source, target) { _ -> lastQuestionAt = System.nanoTime() }
-        val overAt = System.nanoTime()
-
-        check(target.length() > 0) { "The conversion made no copy" }
-        check(lastQuestionAt > beganAt) { "The decoder was not asked about the cancellation once" }
-        check(lastQuestionAt <= overAt)
-        return lastQuestionAt - beganAt
-    }
+    /** How many transfers of the photo this test made; each has its photo, and so its copy, under a name of its own. */
+    private var transfers = 0
 
     /**
-     * What came of one transfer that the watcher cancelled: the call of the conversion function, how the
-     * destination ended, and when the watcher cancelled.
+     * What one transfer of the photo through the default entry of the conversion came to, read off once the
+     * transfer was over, before and after its destination was aborted the way the product aborts it.
      */
-    private class Observed(
+    private class Attempt(
+        /** The name the copy of the photo is registered under. */
+        val copyName: String,
+        /** The folder the photo was written to and the copy would be made in. */
         val folder: File,
+        /** Whether the destination asked the store to register the copy in the gallery. */
+        val registered: Boolean,
         /** The call of the conversion function; `null` when the destination did not get as far as calling it. */
         val call: CallOfTheConversion?,
         /** How the destination's `prepare()` ended; `null` when it made the copy. */
         val endingOfTheDestination: Throwable?,
-        /** When the watcher saw the decoder open the photo, and cancelled the transfer; `null` when it never did. */
-        val cancelledAt: Long?,
+        /** How waiting for the transfer ended; `null` when it came to its end. */
+        val endingOfTheTransfer: Throwable?,
+        /** What the folder held and the gallery listed under the name of the copy, before and after the abort. */
+        val beforeTheAbort: LeftBehind,
+        val afterTheAbort: LeftBehind,
+        /** What the watcher saw of the decoder reading the photo. */
+        val reading: Watching,
     )
 
     /**
-     * One call of the conversion function: when it began, when it was over, and how it ended. The function
-     * makes this itself, once it is over, so that what is read of it is the whole of it and never a half.
+     * One call of the conversion function, as the destination that made it saw it: when it began and when it
+     * was over, and how it ended. Whether the destination called the function at all, and how that went, is
+     * read off the copy and the log alone otherwise, so the destination is handed one that keeps this.
      */
-    private class CallOfTheConversion(val beganAt: Long, val overAt: Long, val ending: Result<Unit>)
-
-    /** The value of a deferred that is completed by now, and `null` when it is not; this never waits. */
-    private suspend fun <T> Deferred<T>.completedValue(): T? =
-        if (isCompleted) runCatching { await() }.getOrNull() else null
+    private class CallOfTheConversion(val beganAt: Long, var overAt: Long, var ending: Result<Unit>)
 
     /**
-     * Takes the photo through a destination, through the default entry of the conversion, and has the watcher
-     * cancel the transfer as soon as the decoder has the photo open. This returns once the transfer is over and
-     * its abort has run.
+     * What a folder holds, and what the gallery lists under the name of the copy of a transfer; with whether
+     * a JPEG in the folder has data in it, which only a conversion that made the copy writes.
      */
-    private suspend fun TestScope.cancelledAsSoonAsTheDecoderOpensThePhoto(heif: ByteArray): Observed {
+    private class LeftBehind(val files: List<String>, val rows: List<GalleryRow>, val jpegHasData: Boolean) {
+        override fun toString(): String = "files $files in the folder and rows ${rows.map { it.name }} in the gallery"
+    }
+
+    /**
+     * Writes the photo to a folder of its own, watches for the decoder reading it, and hands it to the
+     * destination of the product through the default entry of the conversion, with the transfer cancelled as
+     * the [policy] of the watcher says. The watcher is let go only once [gate] opens. With
+     * [cancelAfterRegistering], the transfer is cancelled by the store the destination is given, right after
+     * the copy was registered in the gallery.
+     *
+     * Nothing aborts the destination on the way: what the transfer came to is read once it is over, before and
+     * after the destination is aborted the way the product aborts it.
+     */
+    private suspend fun TestScope.transferThroughTheDefaultEntry(
+        photo: PaddedGrid,
+        policy: Policy,
+        gate: CountDownLatch? = null,
+        cancelAfterRegistering: Boolean = false,
+    ): Attempt = supervisorScope {
         val folder = newFolder()
-        // Completed by the conversion function itself. That the destination's `prepare()` is over and this is
-        // not completed means that the destination never got as far as the conversion.
+        // Every attempt has the photo, and so the copy, under a name of its own: a copy the gallery is asked
+        // to register under a name it already lists a row under gets another name, and the end of the test
+        // would not find it.
+        val name = "${photoNameOfThisTest()}-${transfers++}"
+        galleryRows.reserve("$name.jpg")
+        // A copy committed by an attempt before stays listed in the gallery: only the rows this attempt adds
+        // are looked at.
+        val listedBefore = galleryRows.question().map { it.uri }.toSet()
+        // What the conversion function came to, as the destination that called it saw it. The function
+        // completes this itself before it returns, so that what is read of it is the whole of it and never a
+        // half; the transfer does not begin before this coroutine waits.
         val call = CompletableDeferred<CallOfTheConversion>()
         val conversion = CompletableDeferred<Result<Unit>>()
         lateinit var transfer: Deferred<Unit>
+        // The destination keeps the photo in a file of its own, and that is the file the decoder reads: it is
+        // named here once it is written, for the watcher to look for.
+        val kept = AtomicReference<ThePhoto?>(null)
+        val storeOfTheProduct = AndroidCameraImageStore(context)
+        // The destination is given a store of this test, which hands every request on to the store of the
+        // product and notes whether the copy was registered. With [cancelAfterRegistering], it cancels the
+        // transfer itself, right after that.
+        val registered = AtomicBoolean(false)
+        val store = CameraImageStore { info ->
+            val destination = storeOfTheProduct.create(info)
+            registered.set(true)
+            if (cancelAfterRegistering) transfer.cancel()
+            destination
+        }
         val destination = AndroidCameraJpegDestination.create(
             folder,
-            SonyImageInfo(heif.size.toLong(), "${photoNameOfThisTest()}.HIF", "image/heif", "20260924T100000"),
-            AndroidCameraImageStore(context),
-        ) { source, target ->
-            val beganAt = System.nanoTime()
-            val ending = runCatching { convertAndroidHeifToJpeg(source, target) }
-            call.complete(CallOfTheConversion(beganAt, System.nanoTime(), ending))
+            SonyImageInfo(photo.bytes.size.toLong(), "$name.HIF", "image/heif", "20260924T100000"),
+            store,
+        ) { heif, target ->
+            val made = CallOfTheConversion(System.nanoTime(), 0L, Result.success(Unit))
+            call.complete(made)
+            val ending = runCatching { convertAndroidHeifToJpeg(heif, target) }
+            made.overAt = System.nanoTime()
+            made.ending = ending
             ending.getOrThrow()
         }
-
+        val watcher = WatcherOfTheReading(kept, photo, policy, gate) { transfer.cancel() }
+        // The transfer runs under a supervisor: however it ends is read off it below, and an ordinary
+        // failure of it must not put an end to this test before what it left behind is looked at.
         transfer = async {
             try {
-                destination.write(heif)
+                destination.write(photo.bytes)
+                // The photo is the one file in the folder until the conversion makes the copy.
+                val file = folder.listFiles()?.singleOrNull()
+                    ?: error("The destination keeps the photo nowhere in the folder")
+                kept.set(ThePhoto(file.name, Os.stat(file.path).st_ino))
                 conversion.complete(runCatching { destination.prepare() })
             } catch (failure: Throwable) {
                 // The write ended the transfer: the one waiting for the conversion's ending is told at once.
                 conversion.complete(Result.failure(failure))
                 throw failure
-            } finally {
-                destination.abort()
             }
         }
-        // The transfer does not run until this coroutine waits, so the watcher is there before the decoder can
-        // have the photo open.
-        val watcher = WatcherOfTheDecoder(folder) { transfer.cancel() }
         try {
-            val endingOfTheDestination = conversion.await().exceptionOrNull()
-            runCatching { transfer.await() }
-            // The transfer is over, so the call is either made already or never will be.
-            val callMade = call.completedValue()
-            return Observed(folder, callMade, endingOfTheDestination, watcher.openedAt)
+            val endingOfTheTransfer = try {
+                transfer.await()
+                null
+            } catch (failure: Throwable) {
+                failure
+            }
+            currentCoroutineContext().ensureActive()
+            // How the conversion and the destination came through is read only now that the transfer is
+            // over: before, it may simply not have got that far.
+            check(conversion.isCompleted) { "The transfer is over and the destination's prepare() is still to end" }
+            val endingOfTheDestination = conversion.completedValue()?.exceptionOrNull()
+            val before = whatIsLeft(folder, listedBefore)
+            destination.abort()
+            val after = whatIsLeft(folder, listedBefore)
+            watcher.close()
+            Attempt(
+                "$name.jpg", folder, registered.get(), call.completedValue(), endingOfTheDestination,
+                endingOfTheTransfer, before, after, watcher.reading(),
+            )
         } finally {
             watcher.close()
+        }
+    }
+
+    /** The value of a deferred that is completed by now, and `null` when it is not; this never waits. */
+    private suspend fun <T> Deferred<T>.completedValue(): T? =
+        if (isCompleted) runCatching { await() }.getOrNull() else null
+
+    /** What the folder holds, and what the gallery lists under the name of the copy that it did not list before. */
+    private fun whatIsLeft(folder: File, listedBefore: Set<Uri>): LeftBehind {
+        val files = folder.listFiles()?.map { it.name }?.sorted().orEmpty()
+        return LeftBehind(
+            files,
+            galleryRows.question().filter { it.uri !in listedBefore },
+            files.any { it.endsWith(".jpg") && File(folder, it).length() > 0 },
+        )
+    }
+
+    /** What came of one attempt, for the log and for failures. */
+    private fun Attempt.described(photo: PaddedGrid): String {
+        val seen = if (reading.firstSeenAt == null) {
+            "never seen"
+        } else {
+            "first seen at ${photo.placeOf(checkNotNull(reading.firstSeenAt))} " +
+                "and furthest at ${photo.placeOf(reading.furthest)}"
+        }
+        val cancelled = reading.decision?.let { "the transfer was cancelled at ${photo.placeOf(it.position)}" }
+            ?: "the transfer was not cancelled"
+        val ends = listOf(
+            "the conversion " + (call?.ending?.described() ?: "was not called"),
+            "the store asked to register the copy: $registered",
+            "prepare() " + (endingOfTheDestination?.toString() ?: "made the copy"),
+            "the transfer " + (endingOfTheTransfer?.toString() ?: "came to its end"),
+            "before the abort $beforeTheAbort",
+            "after the abort $afterTheAbort",
+        )
+        val trouble = reading.trouble?.let { "; the kernel could not be asked: $it" } ?: ""
+        val end = if (reading.sawTheEnd) "seen" else "not seen"
+        val close = if (reading.sawItClose) "seen" else "not seen"
+        return "the decoder $seen; $cancelled, ${reading.sightings} observations, " +
+            "${millis(reading.meanTimeBetweenTwoSightings)} ms apart at the mean, the end $end and the close " +
+            "$close; the longest pause after the cancellation " +
+            "${millis(reading.longestPauseAfterTheCancel)} ms; " + ends.joinToString("; ") + trouble
+    }
+
+    /**
+     * Holds how this attempt had to end, and what a normal `abort()` had to come to, by where the cancellation
+     * of the transfer reached to. However it ended, the destination and the transfer come through as a
+     * cancellation or as a success and never as another failure, and a transfer that was not cancelled comes
+     * through as a success. The copy is listed in the gallery before the abort exactly when the conversion
+     * made it and the destination asked the store to register it. The abort leaves nothing in the folder and
+     * nothing in the gallery: a copy that was made and not committed is removed with the rest.
+     */
+    private fun Attempt.assertHowItEnded(how: HowTheTransferEnded, line: String) {
+        fun mustHaveEndedCancelled(ending: Throwable?, what: String) {
+            assertTrue(
+                ending is CancellationException,
+                "$what ended as ${ending ?: "a success"}, not as cancelled; $line",
+            )
+        }
+        val ofTheConversion = call?.ending?.exceptionOrNull()
+        val copyIsMade = call != null && ofTheConversion == null
+        val jpegHasData = beforeTheAbort.jpegHasData
+        when (how) {
+            HowTheTransferEnded.WHILE_READING -> {
+                mustHaveEndedCancelled(ofTheConversion, "The conversion")
+                mustHaveEndedCancelled(endingOfTheDestination, "The destination's prepare()")
+                mustHaveEndedCancelled(endingOfTheTransfer, "The transfer")
+                assertFalse(
+                    registered,
+                    "The destination registered the copy though the transfer was cancelled while the decoder " +
+                        "was reading; $line",
+                )
+            }
+            HowTheTransferEnded.CANCELLED_LATE -> {
+                assertTrue(
+                    copyIsMade || ofTheConversion is CancellationException,
+                    "The conversion ended as $ofTheConversion; $line",
+                )
+                mustHaveEndedCancelled(endingOfTheDestination, "The destination's prepare()")
+                mustHaveEndedCancelled(endingOfTheTransfer, "The transfer")
+            }
+            HowTheTransferEnded.NOT_CANCELLED -> {
+                assertTrue(copyIsMade, "The conversion ${call?.ending?.described() ?: "was not called"}; $line")
+                assertNull(
+                    endingOfTheDestination,
+                    "The destination's prepare() ended as $endingOfTheDestination; $line",
+                )
+                assertNull(endingOfTheTransfer, "The transfer ended as $endingOfTheTransfer; $line")
+                assertTrue(registered, "The destination did not register the copy; $line")
+                assertTrue(
+                    beforeTheAbort.files.isEmpty(),
+                    "prepare() left ${beforeTheAbort.files} behind in the folder though the transfer was not " +
+                        "cancelled; $line",
+                )
+            }
+        }
+        assertTrue(
+            !jpegHasData || copyIsMade,
+            "The JPEG in the folder has data in it while the conversion " +
+                "${call?.ending?.described() ?: "was not called"}; $line",
+        )
+        assertEquals(
+            if (copyIsMade && registered) listOf(copyName) else emptyList(),
+            beforeTheAbort.rows.map { it.name },
+            "What the gallery lists under the name of the copy before the abort, the copy having been made " +
+                "$copyIsMade and registered $registered; $line",
+        )
+        assertTrue(
+            afterTheAbort.files.isEmpty(),
+            "A normal abort() left ${afterTheAbort.files} behind in the folder; $line",
+        )
+        assertEquals(
+            emptyList<GalleryRow>(),
+            afterTheAbort.rows,
+            "What the gallery lists under the name of the copy after the abort; $line",
+        )
+    }
+
+    /** How the cancellation of the transfer stood to the reading of the photo by its decoder. */
+    private enum class HowTheTransferEnded {
+        /** While the decoder was reading the data of the tiles of the photo. */
+        WHILE_READING,
+
+        /** Only once the decoder had read the photo to its end, or once the copy was registered. */
+        CANCELLED_LATE,
+
+        /** The transfer was not cancelled. */
+        NOT_CANCELLED;
+
+        companion object {
+            /**
+             * How the attempt ended, by where the cancellation reached to. A cancellation that came too
+             * late to reach the transfer left it as good as not cancelled; whether the decoder was asked is
+             * judged all the same.
+             */
+            fun of(one: Attempt, photo: PaddedGrid): HowTheTransferEnded {
+                if (one.endingOfTheTransfer !is CancellationException) return NOT_CANCELLED
+                val decision = one.reading.decision ?: return CANCELLED_LATE
+                return if (decision.position < photo.endOfTheFile) WHILE_READING else CANCELLED_LATE
+            }
+        }
+    }
+
+    /**
+     * Why the furthest the reading was seen to come does not tell whether the decoder was asked once the
+     * transfer was cancelled; `null` when it does tell. It does only when the decoder was at a tile well away
+     * from the end of the photo once the cancellation was through, and when the watcher kept the decoder in
+     * sight from there to its closing the photo: it saw that close, and no two of its looks were ever as far
+     * apart as a round.
+     */
+    private fun whyItCannotBeJudged(one: Attempt, photo: PaddedGrid, shortestRound: Long): String? {
+        val reading = one.reading
+        val decision = reading.decision
+            ?: return "the watcher did not cancel the transfer: " + (
+                reading.firstSeenAt?.let { "it first saw the decoder at ${photo.placeOf(it)}" }
+                    ?: "it never saw the decoder"
+                )
+        val through = decision.positionWhenTheCancelReturned
+        val tile = photo.tileBeingRead(through)
+            ?: return "the decoder was at ${photo.placeOf(through)} by the time the cancellation was through"
+        if (tile + TILES_READ_ON_AFTER_A_CANCEL + 1 > photo.tileCount) {
+            return "the decoder was at tile $tile of ${photo.tileCount} by the time the cancellation was " +
+                "through, too near the end to tell reading on from finishing"
+        }
+        if (!reading.sawItClose) return "the watcher did not see the decoder close the photo"
+        if (reading.longestPauseAfterTheCancel >= shortestRound) {
+            val pause = millis(reading.longestPauseAfterTheCancel)
+            return "the watcher lost sight of the decoder for $pause after the cancellation, " +
+                "longer than a round (${millis(shortestRound)})"
+        }
+        return null
+    }
+
+    /**
+     * Decodes the photo to its end with a hook that notes nothing but the time of each question, and tells the
+     * shortest time between two of them, in nanoseconds. Nothing is registered in the gallery.
+     */
+    private suspend fun shortestIntervalBetweenQuestions(photo: PaddedGrid): Long {
+        val folder = newFolder()
+        val source = photo.bytes.writeTo(File(folder, "timing.HIF"))
+        val askedAt = mutableListOf<Long>()
+        convertAndroidHeifToJpeg(source, File(folder, "timing.jpg")) { askedAt += System.nanoTime() }
+        check(askedAt.size == photo.tileCount + 2) {
+            "The decoder asked ${askedAt.size} times, not ${photo.tileCount + 2}"
+        }
+        return askedAt.zipWithNext().minOf { (before, after) -> after - before }
+    }
+
+    /** Whether every tile of the photo is in the copy, as the red frame it is made of. */
+    private fun assertEveryTileIsRed(image: Bitmap, photo: PaddedGrid) {
+        for (tile in 1..photo.tileCount) {
+            val (x, y) = photo.middleOfTile(tile)
+            assertTrue(isRed(image.getPixel(x, y)), "Tile $tile of ${photo.tileCount} is not in the copy")
         }
     }
 
@@ -648,7 +948,7 @@ class AndroidHeifConverterDeviceTest {
      * does not decide anything by this.
      */
     private fun galleryStillHas(uri: Uri): Boolean =
-        gallery.query(uri, arrayOf(MediaStore.MediaColumns._ID), null, null, null)?.use { it.moveToFirst() } == true
+        gallery.query(uri, arrayOf(MediaStore.MediaColumns._ID), null, null, null)?.use { it.moveToNext() } == true
 
     private fun newFolder(): File =
         File(context.cacheDir, "heif-converter-${System.nanoTime()}").apply {
@@ -672,66 +972,311 @@ class AndroidHeifConverterDeviceTest {
     private companion object {
         const val TAG = "HeifConverterTest"
 
-        /**
-         * How many conversions to the end tell how long the decoder is at work up to its last question, the
-         * shortest of them counting.
-         */
-        const val DECODES = 5
+        /** The photo with gaps: a grid of so many tiles across and so many down. */
+        const val TILES_ACROSS = 8
+        const val TILES_DOWN = 8
+
+        /** How many bytes of nothing lie between the data of two tiles of the photo with gaps. */
+        const val GAP = 64 * 1024
 
         /**
-         * How many times the unobserved conversion is cancelled at most, until one attempt can be judged. The
-         * watcher polls, so under load, as right after the test app is installed, many a cancellation comes too
-         * late; most attempts are judged once the device is quiet.
+         * How many transfers are cancelled while the decoder is reading the photo, until one of them can be
+         * judged. The watcher has to find the photo first, and under load, as right after the test app is
+         * installed, it may come too late; most attempts can be judged once the device is quiet.
          */
         const val ATTEMPTS = 10
+
+        /**
+         * How many tiles at the most a decoder that is asked reads on after the question at which the transfer
+         * stands cancelled: the round asked for when the answer is already "cancelled" is decoded all the same.
+         */
+        const val TILES_READ_ON_AFTER_A_CANCEL = 2
     }
 }
 
 /**
- * Watches for the decoder having a photo of the folder open and cancels the transfer the moment that is seen.
+ * The first tile of the grid at which a transfer is cancelled: away from the first questions of the decoder,
+ * which come close upon one another while the photo is opened.
+ */
+private const val FIRST_TILE_TO_CANCEL_AT = 3
+
+/** When the watcher of a transfer cancels it. */
+private enum class Policy {
+    /** While the decoder is at a tile of the photo, well away from both ends of the grid. */
+    IN_THE_WINDOW,
+
+    /** Once the decoder has read the photo to its end and is still at work in it. */
+    AT_THE_END,
+
+    /** Never. */
+    NEVER;
+
+    /** Whether a transfer is cancelled now that the decoder reads the photo at [tile], or at its [end]. */
+    fun cancelsAt(tile: Int?, end: Boolean): Boolean = when (this) {
+        IN_THE_WINDOW -> end || (tile != null && tile >= FIRST_TILE_TO_CANCEL_AT)
+        AT_THE_END -> end
+        NEVER -> false
+    }
+}
+
+/** What the watcher saw of the decoder reading the photo. */
+private class Watching(
+    /** Where the decoder was first seen reading; `null` when it was never seen. */
+    val firstSeenAt: Long?,
+    /** How many times the decoder was seen. */
+    val sightings: Int,
+    /** The furthest the reading was ever seen to have come; 0 when it was never seen. */
+    val furthest: Long,
+    /** Whether the decoder was seen to have read the photo to its end, and then to have closed it. */
+    val sawTheEnd: Boolean,
+    val sawItClose: Boolean,
+    /** When the transfer was cancelled, and where the decoder was reading then; `null` when it was not. */
+    val decision: Decision?,
+    /** The longest time between two observations after the cancellation, in nanoseconds; 0 when there was none. */
+    val longestPauseAfterTheCancel: Long,
+    /** The mean time between two sightings of the reading, in nanoseconds; 0 when it was seen once or never. */
+    val meanTimeBetweenTwoSightings: Long,
+    /** Why the kernel could not be asked, in its own words; `null` when it could be asked every time. */
+    val trouble: String?,
+)
+
+/** When the watcher cancelled the transfer, and where the decoder was reading the photo then. */
+private class Decision(
+    /** The tile whose data the decoder had read last, counted from 1; `null` at the end of the file. */
+    val tile: Int?,
+    val position: Long,
+) {
+    /** Where the reading stood once `cancel()` had returned; the end of the file when the photo was closed by then. */
+    var positionWhenTheCancelReturned = position
+}
+
+/**
+ * Watches where in the photo the decoder reads from, and cancels the transfer as its [policy] says.
  *
  * The kernel lists every file this process has open in `/proc/self/fd`, each entry leading to the file, and
- * says of each how it was opened. The destination has the photo open for writing until the conversion begins,
- * and it is read once more, for its EXIF data, after the decode; a photo open for reading is the decoder's.
+ * says of each in `/proc/self/fdinfo` how far the reading has come. The photo is [kept]: named by the
+ * transfer once it is written, as the destination keeps it. The destination has it open for writing until
+ * the conversion begins, and it is read once more, for its EXIF data, after the decode; a photo open for
+ * reading is the decoder's.
+ *
+ * Once the photo is found, only it is looked at: a look through all the files open takes longer than a round
+ * of the grid, and the entry of the one file found is read anew without being opened again for every look.
+ * The photo is closed when the kernel says nothing of it any more, or when its entry tells of another file:
+ * the number was given to a new opening. Where the reading stands is no sign of that, for the photo is read
+ * again from its beginning once the decode is over; the furthest the reading was ever seen to come is kept,
+ * whatever is read after that.
  */
-private class WatcherOfTheDecoder(folder: File, cancel: () -> Unit) : AutoCloseable {
-    /** When the decoder was seen to have the photo open, in nanoseconds; `null` while it was not seen. */
-    @Volatile var openedAt: Long? = null
-        private set
-
+private class WatcherOfTheReading(
+    private val kept: AtomicReference<ThePhoto?>,
+    private val photo: PaddedGrid,
+    private val policy: Policy,
+    private val gate: CountDownLatch?,
+    private val cancel: () -> Unit,
+) : AutoCloseable {
     private val watching = AtomicBoolean(true)
-    private val thread = Thread({
-        while (watching.get() && openedAt == null) {
-            if (photoOpenForReadingIn(folder)) {
-                openedAt = System.nanoTime()
-                cancel()
-            }
-        }
-    }, "watcher-of-the-decoder").apply {
+    private var closed = false
+
+    private var firstSeenAt: Long? = null
+    private var sightings = 0
+    private var furthest = 0L
+    private var sawTheEnd = false
+    private var sawItClose = false
+    private var decision: Decision? = null
+    private var longestPauseAfterTheCancel = 0L
+    private var watchedFor = 0L
+    private var seenAtLast = 0L
+    private var trouble: String? = null
+
+    private val thread = Thread(::watch, "watcher-of-the-reading").apply {
         isDaemon = true
         start()
     }
 
+    /** What was seen; whole only once the watcher is closed. */
+    fun reading(): Watching = Watching(
+        firstSeenAt,
+        sightings,
+        furthest,
+        sawTheEnd,
+        sawItClose,
+        decision,
+        longestPauseAfterTheCancel,
+        if (sightings > 1) watchedFor / (sightings - 1) else 0L,
+        trouble,
+    )
+
     override fun close() {
+        if (closed) return
+        closed = true
         watching.set(false)
+        gate?.countDown()
+        thread.join(5_000)
+        check(!thread.isAlive) { "The watcher did not come to an end" }
+    }
+
+    private fun watch() {
+        try {
+            gate?.await()
+            while (watching.get()) {
+                val the = kept.get()
+                if (the == null) {
+                    LockSupport.parkNanos(BETWEEN_TWO_LOOKS)
+                    continue
+                }
+                val open = thePhotoOpenForReading(the.name, the.inode)
+                if (open == null) {
+                    LockSupport.parkNanos(BETWEEN_TWO_LOOKS)
+                    continue
+                }
+                firstSeenAt = open.position
+                seenAtLast = System.nanoTime()
+                // The photo is found: its entry alone is read from here, as often as the kernel can be asked.
+                try {
+                    TheKernelsAccountOfTheFileOpenAs(open.descriptor).use { account ->
+                        seen(open.position)
+                        while (watching.get()) {
+                            val said = account.says()
+                            if (said == null || said.inode != the.inode) {
+                                sawItClose = true
+                                return
+                            }
+                            seen(said.position)
+                            val tile = photo.tileBeingRead(said.position)
+                            val atTheEnd = said.position >= photo.endOfTheFile
+                            if (decision == null && policy.cancelsAt(tile, atTheEnd)) {
+                                val taken = Decision(tile, said.position)
+                                decision = taken
+                                cancel()
+                                // Where the reading stands now that the cancellation is through: that is where
+                                // the decoder was when the job was cancelled for certain, and the judgement goes
+                                // by it. The end of the file when the photo was closed by then. This is a look
+                                // like any other: the time of it is when the watching from here to the close
+                                // begins.
+                                val after = account.says()?.takeIf { it.inode == the.inode }?.position
+                                    ?: photo.endOfTheFile
+                                taken.positionWhenTheCancelReturned = after
+                                furthest = maxOf(furthest, after)
+                                sightings += 1
+                                seenAtLast = System.nanoTime()
+                            }
+                        }
+                    }
+                } catch (gone: ErrnoException) {
+                    // Closed in the moment between the finding of the photo and the opening of its entry.
+                    if (gone.errno != OsConstants.ENOENT) throw gone
+                    sawItClose = true
+                }
+                return
+            }
+        } catch (failure: Throwable) {
+            trouble = failure.toString()
+        }
+    }
+
+    /** Notes a sighting of the reading at [position], and how long it has been since the one before. */
+    private fun seen(position: Long) {
+        val seenAt = System.nanoTime()
+        val sinceTheOneBefore = seenAt - seenAtLast
+        watchedFor += sinceTheOneBefore
+        seenAtLast = seenAt
+        furthest = maxOf(furthest, position)
+        sightings += 1
+        if (position >= photo.endOfTheFile) sawTheEnd = true
+        if (decision != null) longestPauseAfterTheCancel = maxOf(longestPauseAfterTheCancel, sinceTheOneBefore)
+    }
+
+    private companion object {
+        /** How long the watcher waits between two looks through all the files open, while the photo is not found. */
+        const val BETWEEN_TWO_LOOKS = 50_000L
     }
 }
 
-/** Whether a photo of the [folder], by its `.hif` name, is open for reading by this process. */
-private fun photoOpenForReadingIn(folder: File): Boolean {
-    val descriptors = File("/proc/self/fd").list() ?: return false
-    val canonicalFolder = folder.canonicalFile
-    return descriptors.any { descriptor ->
-        // A file closed in the meantime has no entry left to read; that is not the photo.
-        val open = runCatching { Os.readlink("/proc/self/fd/$descriptor") }.getOrNull() ?: return@any false
-        val file = File(open)
-        file.name.endsWith(".hif") && file.parentFile?.canonicalFile == canonicalFolder && opensForReading(descriptor)
+/** A file open, as the kernel lists it: under which number, how far the reading has come, and which file it is. */
+private class Open(val descriptor: String, val position: Long, val inode: Long)
+
+/** The photo as the destination keeps it: under which name in its folder, and which file it is. */
+private class ThePhoto(val name: String, val inode: Long)
+
+/** What the kernel says of a file open: how far the reading has come, with which access mode, and which file it is. */
+private class Said(val position: Long, val accessMode: Int, val inode: Long)
+
+/** How a file is open for reading, for writing, or for both: the two lowest bits of the flags the kernel names. */
+private const val ACCESS_MODE = 3
+
+/** The access mode of a file open for reading only, `O_RDONLY` that is. */
+private const val O_RDONLY_ACCESS = 0
+
+/**
+ * The photo open for reading, as the kernel lists it: an entry of `/proc/self/fd` leading to a file of this
+ * [name] which is the file of this [inode], and open for reading only; `null` when there is none.
+ */
+private fun thePhotoOpenForReading(name: String, inode: Long): Open? {
+    var found: Open? = null
+    for (descriptor in File("/proc/self/fd").list().orEmpty()) {
+        val leadsTo = try {
+            Os.readlink("/proc/self/fd/$descriptor")
+        } catch (gone: ErrnoException) {
+            // A file closed in the meantime has no entry left to follow: that is a race, not the photo still open.
+            if (gone.errno == OsConstants.ENOENT) continue
+            throw gone
+        }
+        if (!leadsTo.endsWith("/$name")) continue
+        // A file closed in the meantime has no entry left to read: that is a race, not the photo still open.
+        val said = try {
+            TheKernelsAccountOfTheFileOpenAs(descriptor).use { it.says() }
+        } catch (gone: ErrnoException) {
+            if (gone.errno == OsConstants.ENOENT) continue
+            throw gone
+        } ?: continue
+        if (said.inode == inode && said.accessMode == O_RDONLY_ACCESS) {
+            found = Open(descriptor, said.position, said.inode)
+        }
     }
+    return found
 }
 
-/** Whether the kernel says the file open with this number was opened for reading only, `O_RDONLY` that is. */
-private fun opensForReading(descriptor: String): Boolean = runCatching {
-    File("/proc/self/fdinfo/$descriptor").useLines { lines ->
-        lines.firstOrNull { it.startsWith("flags:") }?.let { (Integer.parseInt(it.substringAfter("flags:").trim(), 8) and 3) == 0 } == true
+/**
+ * The kernel's account of the file open as this descriptor number, as `/proc/self/fdinfo` gives it. The
+ * entry is read from its beginning by every [says]: the kernel then tells how far the reading has come at
+ * that moment, and tells nothing — the file is closed by then — with `ENOENT`.
+ */
+private class TheKernelsAccountOfTheFileOpenAs(descriptor: String) : AutoCloseable {
+    private val entry = Os.open("/proc/self/fdinfo/$descriptor", OsConstants.O_RDONLY, 0)
+    private val text = ByteArray(2048)
+
+    /** What the kernel says now; `null` when it says nothing because the file is closed. */
+    fun says(): Said? = readTheEntry(entry, text)
+
+    override fun close() = Os.close(entry)
+}
+
+/** The kernel's account of a file open as read from the beginning of its [entry]; `null` when the file is closed. */
+private fun readTheEntry(entry: FileDescriptor, text: ByteArray): Said? {
+    val count = try {
+        Os.pread(entry, text, 0, text.size, 0)
+    } catch (gone: ErrnoException) {
+        if (gone.errno == OsConstants.ENOENT) return null
+        throw gone
     }
-}.getOrDefault(false)
+    return saidOf(String(text, 0, count, Charsets.ISO_8859_1))
+}
+
+/** What the kernel says, read off its [account]: how far the reading has come, the flags, and which file it is. */
+private fun saidOf(account: String): Said {
+    var position = -1L
+    var flags = -1
+    var inode = -1L
+    var line = account
+    while (true) {
+        val end = line.indexOf('\n')
+        val said = if (end < 0) line else line.substring(0, end)
+        when {
+            said.startsWith("pos:") -> position = said.substringAfter("pos:").trim().toLong()
+            said.startsWith("flags:") -> flags = said.substringAfter("flags:").trim().toInt(8)
+            said.startsWith("ino:") -> inode = said.substringAfter("ino:").trim().toLong()
+        }
+        if (end < 0) break
+        line = line.substring(end + 1)
+    }
+    return Said(position, flags and ACCESS_MODE, inode)
+}
