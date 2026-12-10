@@ -21,13 +21,13 @@
 
 ## P2
 
-### 96. 验证真实 HEIF 解码进行到一半时的取消（第 6 轮在途，B2 / F-T04 留下的观察点）
-- 做什么：已合入——解码进度的内部测试入口、解码中途取消以取消结束、相册夹具按「本用例登记的行」清理（`5b1a428a`、`5ced5d82`、`365c3e0f`、`67528d88`）。未合入的工作在分支 `wip/t96-r6-inflight`（`a8403e81`，基于 `67528d88`，产品改动未验证）：相册夹具改成 JUnit 规则加参数化矩阵（合并前的产品代码上三个设备类全绿，38 个变异里 37 个在预期的类变红），并把解码时问「是否已取消」的两个分支合成一个。恢复步骤、证据位置与已请 astra 做过的原因分析见 `~/.local/share/alphagps-evidence/archive-20261209/`的 `README.md`。剩下：合并后的产品代码重跑三个设备类；中途例单独断言转换函数自己的结局；新增不设计数钩子的用例；补三个合并后才成立的变异证明（没人计数时不看 Job、共用谓词恒为 false、吞掉取消）并各自让指定用例变红；主机测试与统一入口；独立复审第 6 轮。
+### 96. 验证真实 HEIF 解码进行到一半时的取消（B2 / F-T04 留下的观察点）
+- 做什么：已合入：解码进度的内部测试入口、解码中途取消以取消结束、相册夹具按「本用例登记的行」清理（`5b1a428a`、`5ced5d82`、`365c3e0f`、`67528d88`），以及第 8–10 轮的设备矩阵与观察判据（`adb7a689`、`9651270a`、`9f76e9fc`、`743e7c06`、`4198c3fb`；证据与工具补丁在本机 `~/.local/share/alphagps-evidence/resume-20261209/`）。2026-12-10 第 3 轮独立复审仍 FAIL（5 项：转换窗口归属、迟到取消分类、T70 卡高未进树、容量回归判断过宽、并发运行目录），按熔断停手：三轮记录、已排除假设、回退点 `int/pre-r8`=`c9da1acf` 与 R11 的四个可证伪实验都在 `t96-fuse.md`；R11 待所有者决定。
 - 验收：两条分别留证，共同关闭本条。① 产品行为：完整解码恰好 6 次询问并得到整张 JPEG；第 3 次询问后取消的用例为 3–5 次，转换调用与外层 `prepare()` 的结局都是取消，目标文件与临时文件不存在；原生取消回调改成永不取消时用例变红。② 相册证据：同一查询能读到本次精确产物名下的待提交行；每个测试取得的 URI 都进入收尾，每个 URI 至多发一次带整名的删除；最后可信回答仍列行时报残留，拒答或无游标时报无法确认；主体失败也执行收尾，两者失败能在同一记录里区分；隐藏待提交行、把删除改成空操作、把读不到当成功时各有具名用例变红。
 - 依据：`docs/audit-2026-12-plan.md` F-T04；`AndroidHeifConverter.kt`、`heif/src/main/cpp/heif_decoder.cpp`；`AndroidHeifConverterDeviceTest.kt`、`GalleryCleanupDeviceTest.kt`、`GalleryCleanupMatrixDeviceTest.kt`、`GalleryRowsRule.kt`、`GalleryRowsOfThisTest.kt`；第 6 轮的原因分析（`~/.local/share/alphagps-evidence/archive-20261209/`的 `review/T96-astra.md`）。
 
 ### 70. 验证连接阶段的可退出性、重试和失败卡操作
-- 做什么：复现 Closing 清理挂起、卡外触摸、权限弹窗 STOP 及失败/不支持切换；记录真实状态。连接中 Back 与取消同义已列为已定约束，只做回归验证。任务书在 `~/.local/share/alphagps-evidence/archive-20261209/`的 `dev/T70.md`，要求相同：先用测试钉住现状，只有会失败的测试证明是产品缺陷才改生产代码。上一次派发在动手前被暂停，没有在途改动。
+- 做什么：复现 Closing 清理挂起、卡外触摸、权限弹窗 STOP 及失败/不支持切换；记录真实状态。连接中 Back 与取消同义已列为已定约束，只做回归验证。任务书在 `~/.local/share/alphagps-evidence/archive-20261209/`的 `dev/T70.md`，要求相同：先用测试钉住现状，只有会失败的测试证明是产品缺陷才改生产代码。2026-12-10：测试与复审已闭合（`f3d1c3c0`、`29de4683`、`bcacc62c`；astro 复审 PASS、0 发现；`scripts/check.sh` 在 `bcacc62c` 上 PASS，2040 项）。剩真机层③：相机配对、权限弹窗与失败卡操作。
 - 验收：用两代 visit 和占用下载覆盖取消/重试/晚回调；不得释放新 owner，STOP 保持正常退休；中英语义、卡高和触摸热区有对照；无复现项留证关闭。
 - 依据：WifiConnectionOverlay、WifiRemoteScreen、WifiRemoteController.closeAndJoin、WifiEntry、docs/wifi-architecture.md；报告 §5.4-5/6/15/13b/14b。
 
@@ -37,7 +37,7 @@
 - 依据：WifiPhotoViewer、GlassShutterButton、WifiRemoteControlScreen、WifiRemoteParametersSheet、ViewerDetailsDrawerComposeTest；报告 §5.9.1-9、§5.9.2-8/9/12、§5.9.1-2b。
 
 ### 72. 验证配对等待与交接失败的真实归属
-- 做什么：跟踪已有 60 s 重读的真实结果与不可逆 handoff 步骤，明确超时可重试边界及额外失败模态来源。在途工作在分支 `wip/t72-inflight`（`18ca8641`，未编译验证）：`PairingAttemptTest`、`PairingManagerTest` 的改动和新文件 `PairingHandoffEndToEndTest.kt`。恢复时从这个分支接着做，任务书在 `~/.local/share/alphagps-evidence/archive-20261209/`的 `dev/T72.md`（先用测试钉住现状，只有会失败的测试证明是产品缺陷才改生产代码）。
+- 做什么：跟踪已有 60 s 重读的真实结果与不可逆 handoff 步骤，明确超时可重试边界及额外失败模态来源。2026-12-10：R2/R3 测试与复审闭合（`f3d1c3c0`、`f02e7d7a`；属主撤回缺口经 astra 在 T96 R10 复审确认闭合）；剩真机 60 s 重读与真实 handoff。任务书在 `~/.local/share/alphagps-evidence/archive-20261209/`的 `dev/T72.md`（先用测试钉住现状，只有会失败的测试证明是产品缺陷才改生产代码）。
 - 验收：等待 deadline、late bond、离页/新关联、handoff 成功/失败/部分落盘各一次；任一失败只显示一个可操作结果，重试不重复启用、写库或观察 presence。
 - 依据：PairingAttempt、PairingManager、CameraDeviceManager、AssociatedPairingHandoffTest、PairingAttemptTest；报告 §5.2-20、§5.10-8/9。
 

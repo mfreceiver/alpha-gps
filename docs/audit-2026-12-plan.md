@@ -1553,6 +1553,15 @@ find app/build sharednew/build heif/build -type f \( -name 'TEST-*.xml' -o -name
 - **规模**：1 个提交、1 个文件（`.gitignore` 加一行）。若决定第 14 项选 B（改附注标签），另开提交并单独测试发版脚本。
 - **放行**：密钥路径未被跟踪且被忽略；G。
 
+### 待办 #70 / #72 测试与复审收口（2026-12-10）
+
+- **范围**：只改测试，生产代码零改动。T72（配对等待与交接失败的真实归属）：`f3d1c3c0` 收 R2 六项（时钟起点前移、失败卡可操作、权限说明短窗、按钮完整可见、Closing 零离页、短窗可见高度），`f02e7d7a` 加「旧 handoff 撤不回新配对行」的交错用例（属主断言从 DAO 提升到真实 holder + R1 配对请求）。T70（连接阶段可退出性/重试/失败卡）：`f3d1c3c0` 收 R2 六项，`29de4683` 补 2× 密度卡高，`bcacc62c` 把卡高字段名纳入完整比较。
+- **反向验收（main）**：T70 与 T72 的变异逐条变红——旧 owner 经 DAO 撤回新行（P）、页报等待后 100 ms 才开始的时钟（M01）、失败态按钮仍可点（M02）、Closing 提前离页（M05）、2× 卡高被拆半（D：`186.5` vs `93.3`）、缺 `failure=` 字段名（missing-key：`expected:<[failure=]197.0>`），以及 `M23`/`M35`/`H06`/`M36`；每次还原后 diff 哈希 `e3b0c442…b855`。T70 复审提出的 7 项与 T72 复审提出的 6 项，R3 逐项红转绿。
+- **独立复审（astra）**：T70 R2 FAIL 7 → R3 修正 → `bcacc62c` PASS、0 发现（报告 `t70-fix4-astra-review.md`）。T72 R2 FAIL 6（撤回缺口、100 ms 容差、单一可操作结果范围、行属主断言、插入次数快照、`@After` 掩盖、时点断言措辞）→ R3 修正；其中「旧 owner 经 DAO 撤回」缺口在 T96 R10 复审中单独复验为已闭合；`f02e7d7a` 的配对用例与 T70 卡高属于同一提交，卡高部分当时未进提交树，后由 `29de4683`、`bcacc62c` 补齐。
+- **检查（G）**：`scripts/check.sh` 在 `bcacc62c` 上末行 `check: PASS (check-selftest,ui-guards,architecture-guard,architecture_guard_test,lint_gate_test,release_assert_apk_test,release_fingerprint_scan_test,release_github_test,release_local_env_test,release_url_guard_test,release_version_code_test,release_version_inject_test,revoke_background_location_for_device_tests_test,gradle-tests,lint-gate)`；sharednew 1693 + app 347 = 2040 项（本次执行，零失败零跳过）；行覆盖 76.86%（21,251 / 27,648 行，只记录，D-009）；Lint 0 错误（app 40 / sharednew 15 警告）。日志 `~/.local/share/alphagps-evidence/resume-20261209/t70-fix4/check-bcacc62c.log`。
+- **未验证**：真机层③——#70 的相机配对、权限弹窗、失败卡操作，#72 的 60 s 重读与真实 handoff；已跑的是 API 35 x86_64 模拟器，真机结果按 `SMOKE_TESTS.md` 另记。两条待办因此保留，只收测试与复审部分。
+- **T96 状态（不在本收口内）**：第 8–10 轮测试改动已合入 `4198c3fb`，但第 3 轮复审仍 FAIL，按熔断停在 `t96-fuse.md`；R11 待所有者决定。
+
 ### 持续进行
 
 **抽查埋错**（每次改动核心模块后；B1 首次补洞须逐项跑指定反例，以后每次挑 3–5 个，不必重复 30 个）。从此次受影响的业务规则里挑：优先一个边界、一个顺序 / 旧 owner、一个用户可观察的结果；不要挑会直接编译失败的无效改动。在干净、独立、包含待验改动的临时副本进行，所有者的编辑区保持原样。
