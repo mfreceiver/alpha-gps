@@ -199,6 +199,10 @@ internal class GalleryCleanup(val leftBehind: List<GalleryRow>, val reasons: Lis
  * name of the test in it, and a row in another folder is not removed either. A removal that removed nothing, or
  * was refused, is kept as the reason.
  *
+ * A row is asked for once in this call, by its address and under one whole name: the address the test holds it at
+ * comes first, and that name is the one the test gave it. A row the gallery lists twice over, or under another
+ * name of the test at an address the test holds, is not asked for again, and what came of it names both names.
+ *
  * Then the gallery is asked again, by the names of the test and by the addresses the test holds, and its answers
  * settle the matter: a row it still lists under a name of the test was left behind, whatever the removal said
  * before, and so is a row it keeps at an address of the test under another name: that row was changed by
@@ -213,14 +217,22 @@ internal fun removeWhatTheTestLeftInTheGallery(
     names: Set<String>,
 ): GalleryCleanup {
     val reasons = mutableListOf<String>()
-    val attempted = mutableSetOf<Uri>()
+    /** The name each address was asked for removal under so far; an address is asked for once in this call. */
+    val askedUnder = linkedMapOf<Uri, String>()
     val addressesHeld = held.map { it.uri }.toSet()
 
     /** Whether one of the last questions went unanswered; the gallery then did not say that anything is gone. */
     var anAnswerIsMissing = false
 
     fun remove(uri: Uri, name: String) {
-        attempted += uri
+        val askedAs = askedUnder[uri]
+        if (askedAs != null) {
+            if (askedAs != name) {
+                reasons += "$uri was asked for under another name as well, $name: it is removed once, as $askedAs"
+            }
+            return
+        }
+        askedUnder[uri] = name
         try {
             if (gallery.remove(uri, name) == 0) reasons += "removing $uri, listed as $name, removed nothing"
         } catch (refused: SecurityException) {
@@ -262,28 +274,32 @@ internal fun removeWhatTheTestLeftInTheGallery(
 
     held.forEach { remove(it.uri, it.name) }
     listed("asking which rows of this test the gallery lists")
-        ?.filter { it.uri !in addressesHeld }
         ?.forEach { row ->
             val name = checkNotNull(row.name)
-            if (row.liesWhereTheRowsOfATestAreMade) {
-                remove(row.uri, name)
-            } else {
-                reasons += "$name at ${row.uri} lies in ${row.folder ?: "a folder the gallery did not name"}, not in " +
-                    "$FOLDER_OF_THE_ROWS_OF_A_TEST where the rows of a test are made, so it was left alone"
+            when {
+                // Held, so asked for above under the name the test gave it; that name is kept, however it is listed.
+                row.uri in addressesHeld -> remove(row.uri, name)
+                row.liesWhereTheRowsOfATestAreMade -> remove(row.uri, name)
+                else -> {
+                    reasons += "$name at ${row.uri} lies in ${row.folder ?: "a folder the gallery did not name"}, " +
+                        "not in $FOLDER_OF_THE_ROWS_OF_A_TEST where the rows of a test are made, so it was left alone"
+                }
             }
         }
     val left = listed("asking whether the gallery still lists rows of this test")
+        ?.distinctBy { it.uri }
         ?: return GalleryCleanup(emptyList(), reasons).also { anAnswerIsMissing = true }
     // What the gallery keeps at the addresses of the test is not known when it will not say: what the answer
     // before did list is still what the test left behind, next to that reason.
     val keptUnderAnotherName = (if (held.isEmpty()) emptyList() else keptAtTheHeldAddresses() ?: emptyList())
+        .distinctBy { it.uri }
         .filter { kept -> left.none { it.uri == kept.uri } }
     keptUnderAnotherName.forEach {
         val madeAs = held.first { made -> made.uri == it.uri }.name
         reasons += "the gallery keeps ${it.uri} under another name than the $madeAs this test made it under: ${it.name}"
     }
     val leftBehind = left + keptUnderAnotherName
-    leftBehind.filter { it.uri !in attempted }.forEach {
+    leftBehind.filter { it.uri !in askedUnder }.forEach {
         reasons += "the gallery did not list ${it.uri} as ${it.name} when this test asked it the first time"
     }
     // What was only refused, or removed nothing, on the way does not count once the gallery itself lists nothing;

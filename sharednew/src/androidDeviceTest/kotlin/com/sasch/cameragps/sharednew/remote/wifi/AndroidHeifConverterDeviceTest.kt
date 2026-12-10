@@ -504,8 +504,14 @@ class AndroidHeifConverterDeviceTest {
 
         assertFalse(ofTheGallery.clean)
         assertEquals(listOf(GalleryRow(probe.uri, probe.name)), ofTheGallery.leftBehind, ofTheGallery.describe())
-        assertTrue(
-            ofTheGallery.reasons.singleOrNull()?.startsWith("removing ${probe.uri}, listed as $notItsName, was refused: ") == true,
+        // The gallery lists the row under the name it was made under too, a name of this test: that is said of it.
+        val refusal = "removing ${probe.uri}, listed as $notItsName, was refused: "
+        val underAnotherName =
+            "${probe.uri} was asked for under another name as well, ${probe.name}: " +
+                "it is removed once, as $notItsName"
+        assertEquals(
+            listOf(refusal, underAnotherName),
+            ofTheGallery.reasons.map { if (it.startsWith(refusal)) refusal else it },
             "The refusal of the gallery is kept as the reason; the cleaning up said: ${ofTheGallery.describe()}",
         )
     }

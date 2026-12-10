@@ -538,6 +538,122 @@ class GalleryCleanupDeviceTest {
         assertEquals(emptyList(), gallery.rows, "The gallery must no longer have the row that was taken over")
     }
 
+    /** A row the rule takes over twice is asked for once, by its address and under its whole name. */
+    @Test
+    fun aRowTakenOverTwiceIsRemovedOnce() {
+        val probe = row(12, this.probe)
+        val gallery = FakeGallery(listOf(probe))
+        val rule = GalleryRowsRule(gallery)
+
+        val ending = runThroughTheRule(rule) {
+            rule.adopt(HeldGalleryRow(probe.uri, this.probe))
+            rule.adopt(HeldGalleryRow(probe.uri, this.probe))
+        }
+
+        assertNull(ending)
+        assertEquals(
+            listOf(probe.uri to this.probe),
+            gallery.removals,
+            "The row is asked for once, under its whole name",
+        )
+        assertEquals(emptyList(), gallery.rows, "The gallery must no longer have the row that was taken over twice")
+    }
+
+    /** A row the test made and then took over as well is asked for once, by its address and under its whole name. */
+    @Test
+    fun aRowTheTestMadeAndTookOverAsWellIsRemovedOnce() {
+        val gallery = FakeGallery(emptyList())
+        val rule = GalleryRowsRule(gallery)
+        val made = rule.insertPending(this.probe)
+
+        val ending = runThroughTheRule(rule) { rule.adopt(made) }
+
+        assertNull(ending)
+        assertEquals(listOf(made.uri to made.name), gallery.removals, "The row is asked for once, under its whole name")
+        assertEquals(emptyList(), gallery.rows, "The gallery must no longer have the row the test made")
+    }
+
+    /** A row the gallery lists twice over is asked for once, by its address and under its whole name. */
+    @Test
+    fun aRowTheGalleryListsTwiceIsRemovedOnce() {
+        val own = row(11, photo)
+        val gallery = FakeGallery(listOf(own)).apply { listsTwice += own.uri }
+
+        val cleanup = removeWhatTheTestLeftInTheGallery(gallery, listOf(HeldGalleryRow(own.uri, photo)), names)
+
+        assertTrue(cleanup.clean, cleanup.describe())
+        assertEquals(listOf(own.uri to photo), gallery.removals, "The row is asked for once, under its whole name")
+        assertEquals(emptyList(), gallery.rows, "The gallery must no longer have the row it listed twice")
+    }
+
+    /** A row the gallery lists twice over, under a name of the test and not held, is asked for once. */
+    @Test
+    fun aRowTheGalleryListsTwiceIsRemovedOnceWhenNotHeld() {
+        val own = row(11, photo)
+        val gallery = FakeGallery(listOf(own)).apply { listsTwice += own.uri }
+
+        val cleanup = removeWhatTheTestLeftInTheGallery(gallery, emptyList(), names)
+
+        assertTrue(cleanup.clean, cleanup.describe())
+        assertEquals(listOf(own.uri to photo), gallery.removals, "The row is asked for once, under its whole name")
+        assertEquals(emptyList(), gallery.rows, "The gallery must no longer have the row it listed twice")
+    }
+
+    /** The answer of the gallery naming a row twice makes for one removal, by its address and under its whole name. */
+    @Test
+    fun anAnswerNamingARowTwiceMakesForOneRemoval() {
+        val own = row(11, photo)
+        val answers = FakeAnswers().apply {
+            rowsOfEveryQuestion = listOf(cursorOf(own, own))
+            answerToRemoval = { 1 }
+        }
+        val gallery = GalleryOfTheDevice(answers)
+
+        val cleanup = removeWhatTheTestLeftInTheGallery(gallery, emptyList(), names)
+
+        assertTrue(cleanup.clean, cleanup.describe())
+        assertEquals(
+            listOf(own.uri to photo),
+            answers.removals,
+            "One removal is asked for, by the address under the whole name",
+        )
+        assertEquals(listOf("${MediaStore.MediaColumns.DISPLAY_NAME} = ?"), answers.conditions)
+    }
+
+    /**
+     * The gallery lists a row the test holds under another name of the test: the row the test holds comes first,
+     * it is asked for once and as held, and what came of it says both names.
+     */
+    @Test
+    fun aHeldRowListedUnderAnotherNameOfTheTestIsRemovedOnceAsHeldAndSaid() {
+        val own = row(12, probe)
+        val gallery = FakeGallery(listOf(own)).apply { rename(own, photo) }
+
+        val cleanup = removeWhatTheTestLeftInTheGallery(gallery, listOf(HeldGalleryRow(own.uri, probe)), names)
+
+        assertEquals(listOf(own.uri to probe), gallery.removals, "The row is asked for once, as the test holds it")
+        assertEquals(listOf(GalleryRow(own.uri, photo)), cleanup.leftBehind)
+        assertTrue(cleanup.reasons.any { it.contains(photo) && it.contains(probe) }, cleanup.describe())
+    }
+
+    /**
+     * A row the test took over under two names is asked for once, as it was held first; what came of it names the
+     * other name too.
+     */
+    @Test
+    fun aRowTakenOverUnderTwoNamesIsRemovedOnceAsHeldFirstAndSaid() {
+        val own = row(12, probe)
+        val gallery = FakeGallery(listOf(own))
+
+        val held = listOf(HeldGalleryRow(own.uri, photo), HeldGalleryRow(own.uri, probe))
+
+        val cleanup = removeWhatTheTestLeftInTheGallery(gallery, held, names)
+
+        assertEquals(listOf(own.uri to photo), gallery.removals, "The row is asked for once, as it was held first")
+        assertEquals(listOf(own), cleanup.leftBehind)
+        assertTrue(cleanup.reasons.any { it.contains(photo) && it.contains(probe) }, cleanup.describe())
+    }
+
     /** A row comes with the folder the gallery names it in, and with none when the gallery does not name one. */
     @Test
     fun aRowComesWithTheFolderTheGalleryNamesItIn() {
@@ -604,6 +720,9 @@ class GalleryCleanupDeviceTest {
         /** The rows whose removal does nothing, while the gallery keeps listing them. */
         val ineffective = mutableSetOf<Uri>()
 
+        /** The rows the gallery lists twice over in every answer, as a row under two of its names might be. */
+        val listsTwice = mutableSetOf<Uri>()
+
         private var nextId = 1000
         private var answers = 0
 
@@ -629,7 +748,9 @@ class GalleryCleanupDeviceTest {
             answers++
             if (answers == 1) failureOfTheFirstListing?.let { throw it }
             if (answers >= 2) failureOfTheLastListings?.let { throw it }
-            return (if (answers == 1) rows else rows + appearingLater).filter { it.isUnder(names) }
+            return (if (answers == 1) rows else rows + appearingLater)
+                .filter { it.isUnder(names) }
+                .flatMap { if (it.uri in listsTwice) listOf(it, it) else listOf(it) }
         }
 
         override fun rowsAt(addresses: Set<Uri>): List<GalleryRow> {

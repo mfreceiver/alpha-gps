@@ -70,6 +70,8 @@ internal class GalleryRowsRule(private val gallery: GalleryBackend) : TestRule {
     /**
      * Takes over a row that was made in the gallery as [insertPending] makes one, but by another holder: its address
      * is held from now on, and the end of the test removes the row by it and by [name], whatever the body did.
+     * A row that is held already is asked for once at the end all the same, under the name it was held under first,
+     * and another name it is held under is said in the report; see [removeWhatTheTestLeftInTheGallery].
      */
     fun adopt(row: HeldGalleryRow) {
         held += row
