@@ -316,10 +316,12 @@ internal class SonyImageTransfer(
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (transport: PtpTransportException) {
+                    currentCoroutineContext().ensureActive()
                     // Communication with the camera failed, not the metadata check.
                     failureReason = transport.reason
                     throw transport
                 } catch (changed: Exception) {
+                    currentCoroutineContext().ensureActive()
                     failureReason = WifiTransferFailureReason.CatalogChanged
                     throw changed
                 }
@@ -332,37 +334,45 @@ internal class SonyImageTransfer(
                     failureReason = WifiTransferFailureReason.CatalogChanged
                     throw changed
                 }
+                currentCoroutineContext().ensureActive()
                 val output = try {
                     if (convert) store.createJpeg(info) else store.create(info)
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (storage: Exception) {
+                    currentCoroutineContext().ensureActive()
                     failureReason = WifiTransferFailureReason.Storage
                     throw storage
                 }
                 destination = output
                 var offset = 0L
                 while (offset < info.size) {
+                    currentCoroutineContext().ensureActive()
                     val length = minOf(CHUNK_BYTES.toLong(), info.size - offset).toInt()
                     val bytes = try {
                         read(handle, offset, length)
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (transport: PtpTransportException) {
+                        currentCoroutineContext().ensureActive()
                         failureReason = transport.reason
                         throw transport
                     } catch (protocol: Exception) {
+                        currentCoroutineContext().ensureActive()
                         failureReason = WifiTransferFailureReason.Protocol
                         throw protocol
                     }
+                    currentCoroutineContext().ensureActive()
                     try {
                         output.write(bytes)
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (storage: Exception) {
+                        currentCoroutineContext().ensureActive()
                         failureReason = WifiTransferFailureReason.Storage
                         throw storage
                     }
+                    currentCoroutineContext().ensureActive()
                     offset += length
                     onProgress(
                         WifiImageTransferState(
@@ -373,6 +383,7 @@ internal class SonyImageTransfer(
                         )
                     )
                 }
+                currentCoroutineContext().ensureActive()
                 converting = convert
                 if (convert) onProgress(WifiImageTransferState(WifiImageTransferStatus.Converting, filename))
                 try {
@@ -380,30 +391,37 @@ internal class SonyImageTransfer(
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (storage: Exception) {
+                    currentCoroutineContext().ensureActive()
                     failureReason = WifiTransferFailureReason.Storage
                     throw storage
                 }
                 currentCoroutineContext().ensureActive()
-                withContext(NonCancellable) {
-                    try {
+                try {
+                    withContext(NonCancellable) {
                         output.commit()
-                    } catch (cancelled: CancellationException) {
-                        throw cancelled
-                    } catch (storage: Exception) {
-                        failureReason = WifiTransferFailureReason.Storage
-                        throw storage
+                        committed = true
+                        destination = null
                     }
-                    committed = true
-                    destination = null
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (storage: Exception) {
+                    currentCoroutineContext().ensureActive()
+                    failureReason = WifiTransferFailureReason.Storage
+                    throw storage
                 }
                 WifiImageTransferState(WifiImageTransferStatus.Saved, filename)
             }
         } catch (_: TimeoutCancellationException) {
             // A committed file is a full success; a converting failure keeps its own status.
+            if (committed) return WifiImageTransferState(
+                WifiImageTransferStatus.Saved,
+                filename
+            )
+            currentCoroutineContext().ensureActive()
             return WifiImageTransferState(
-                if (committed) WifiImageTransferStatus.Saved else if (converting) WifiImageTransferStatus.ConversionFailed else WifiImageTransferStatus.Failed,
+                if (converting) WifiImageTransferStatus.ConversionFailed else WifiImageTransferStatus.Failed,
                 filename,
-                failureReason = if (committed || converting) null else WifiTransferFailureReason.Timeout
+                failureReason = if (converting) null else WifiTransferFailureReason.Timeout
             )
         } catch (cancelled: CancellationException) {
             if (committed) return WifiImageTransferState(
@@ -412,6 +430,11 @@ internal class SonyImageTransfer(
             )
             throw cancelled
         } catch (failure: Exception) {
+            if (committed) return WifiImageTransferState(
+                WifiImageTransferStatus.Saved,
+                filename
+            )
+            currentCoroutineContext().ensureActive()
             // Diagnostics carry only the exception category and reason — no extra payload.
             log.w {
                 "download failed: ${failure::class.simpleName} reason=$failureReason"

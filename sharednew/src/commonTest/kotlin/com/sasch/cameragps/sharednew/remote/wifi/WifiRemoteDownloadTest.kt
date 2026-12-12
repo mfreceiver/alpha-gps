@@ -3,8 +3,10 @@ package com.sasch.cameragps.sharednew.remote.wifi
 import androidx.compose.ui.graphics.ImageBitmap
 import com.sasch.cameragps.sharednew.bluetooth.session.CameraSessionRegistry
 import com.sasch.cameragps.sharednew.ui.remote.WifiRemoteViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.TimeoutCancellationException
@@ -13,6 +15,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -2818,5 +2821,421 @@ class WifiRemoteDownloadTest : WifiLoggingTest() {
             "A stale generation response must never be written into dateCoverThumbnails",
         )
         controller.closeAndJoin()
+    }
+
+    private fun transferConnection(
+        photos: List<WifiCameraPhoto>,
+        store: CameraImageStore,
+        scope: kotlinx.coroutines.CoroutineScope,
+    ): Pair<WifiRemoteConnection, PtpIpCommandQueue> {
+        fun number(value: Long, size: Int) = ByteArray(size) { (value ushr (8 * it)).toByte() }
+        fun ptpString(value: String) = byteArrayOf((value.length + 1).toByte()) +
+            value.fold(byteArrayOf()) { bytes, char -> bytes + number(char.code.toLong(), 2) } + byteArrayOf(0, 0)
+        fun objectInfo(photo: WifiCameraPhoto): ByteArray {
+            val formatCode = when (photo.mimeType) {
+                "image/heif" -> 0xb110L
+                "image/x-sony-arw" -> 0xb101L
+                else -> 0x3801L
+            }
+            return number(1, 4) + number(formatCode, 2) + number(0, 2) + number(photo.size, 4) +
+                ByteArray(40) + ptpString(photo.filename) + ptpString(photo.capturedAt) + byteArrayOf(0, 0)
+        }
+        val byHandle = photos.associateBy { it.handle }
+        val ready = SonyPtpInitializationResult.Ready(
+            "4.00", 310,
+            SonyExtendedDeviceInfo(300, setOf(0xd295), emptySet()),
+            PtpDeviceInfo(setOf(0x1004, 0x1007, 0x1008, 0x9211, 0x9212, 0x9209)), null,
+        )
+        val transport = object : PtpIpCommandTransport {
+            val replies = Channel<PtpIpPacket>(Channel.UNLIMITED)
+            override suspend fun receive() = replies.receive()
+            override suspend fun send(packet: PtpIpPacket) {
+                if (packet.type != 6) return
+                fun read(offset: Int, size: Int) = (0 until size).fold(0L) { n, i ->
+                    n or ((packet.body[offset + i].toLong() and 255) shl (8 * i))
+                }
+                val id = read(6, 4).toInt()
+                val code = read(4, 2).toInt()
+                val params = (10 until packet.body.size step 4).map { read(it, 4) }
+                val data = when (code) {
+                    0x9209 -> number(1, 8) + number(0xd295, 2) + number(4, 2) + byteArrayOf(0, 1) +
+                        number(0, 2) + number(1, 2) + byteArrayOf(0)
+                    0x1004 -> number(1, 4) + number(0x10001, 4)
+                    0x1007 -> number(photos.size.toLong(), 4) +
+                        photos.fold(byteArrayOf()) { bytes, photo -> bytes + number(photo.handle, 4) }
+                    0x1008 -> objectInfo(byHandle.getValue(params.first()))
+                    0x9211 -> ByteArray(params.last().toInt()) { ((params[1] + it) % 251).toByte() }
+                    else -> null
+                }
+                if (data != null) {
+                    replies.send(PtpIpOperations.startData(id, data.size))
+                    replies.send(PtpIpOperations.endData(id, data))
+                }
+                replies.send(PtpIpPacket(7, number(0x2001, 2) + number(id.toLong(), 4)))
+            }
+        }
+        val queue = PtpIpCommandQueue(transport, scope)
+        val transfer = SonyImageTransfer(queue, ready, store = store)
+        val connection = object : WifiRemoteConnection {
+            override val cameraName = "Transfer camera"
+            override val canCapture = false
+            override val canTransferImages = true
+            override val canConvertHeif = store.canConvertHeif
+            override val images: Flow<ImageBitmap> = emptyFlow()
+            override val lost: Flow<Unit> = flow { awaitCancellation() }
+            override suspend fun capture() = WifiCaptureStatus.Rejected
+            override suspend fun openCatalog() = transfer.openCatalog()
+            override suspend fun dayPhotos(dateKey: String) = transfer.dayPhotos(dateKey)
+            override suspend fun downloadPhoto(
+                handle: Long,
+                format: WifiPhotoDownloadFormat,
+                onProgress: (WifiImageTransferState) -> Unit,
+            ) = transfer.download(handle, format, onProgress)
+            override suspend fun closePhotoBrowser() = transfer.closeBrowser()
+            override suspend fun close() = queue.close()
+        }
+        return connection to queue
+    }
+
+    @Test
+    fun cancellingDownloadWhenConnectionThrowsExceptionOrReturnsFailurePublishesOnlyCancelled() = runTest {
+        for (race in listOf("throw-non-cancel", "throw-timeout", "return-storage-failure", "return-conversion-failure")) {
+            val timeout = if (race == "throw-timeout") timeoutException() else null
+            val entered = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            val photos = listOf(
+                WifiCameraPhoto(1L, "DSC.HIF", 100L, "image/heif", "20240501T100000", captureId = "c1")
+            )
+            val snapshot = CatalogSnapshot.of(groupCameraPhotos(photos))
+            val connection = object : WifiRemoteConnection {
+                override val cameraName = "Race camera"
+                override val canCapture = false
+                override val canTransferImages = true
+                override val canConvertHeif = true
+                override val images: Flow<ImageBitmap> = emptyFlow()
+                override val lost: Flow<Unit> = flow { awaitCancellation() }
+                override suspend fun capture() = WifiCaptureStatus.Rejected
+                override suspend fun openCatalog() = snapshot.dates
+                override suspend fun dayPhotos(dateKey: String) = snapshot.day(dateKey)
+                override suspend fun downloadPhoto(
+                    handle: Long,
+                    format: WifiPhotoDownloadFormat,
+                    onProgress: (WifiImageTransferState) -> Unit,
+                ): WifiImageTransferState {
+                    onProgress(WifiImageTransferState(WifiImageTransferStatus.Downloading, "DSC.HIF", 20, 100))
+                    return withContext(NonCancellable) {
+                        entered.complete(Unit)
+                        release.await()
+                        // A late progress callback emitted after cancel must not publish Converting.
+                        onProgress(WifiImageTransferState(WifiImageTransferStatus.Converting, "DSC.jpg"))
+                        when (race) {
+                            "throw-non-cancel" -> throw IllegalStateException("I/O error overlapping cancel")
+                            "throw-timeout" -> throw checkNotNull(timeout)
+                            "return-storage-failure" -> WifiImageTransferState(
+                                WifiImageTransferStatus.Failed,
+                                "DSC.HIF",
+                                failureReason = WifiTransferFailureReason.Storage,
+                            )
+                            else -> WifiImageTransferState(
+                                WifiImageTransferStatus.ConversionFailed,
+                                "DSC.jpg",
+                            )
+                        }
+                    }
+                }
+                override suspend fun close() {}
+            }
+            val registry = CameraSessionRegistry()
+            val history = mutableListOf<WifiRemoteState>()
+            val recorder = launch(start = CoroutineStart.UNDISPATCHED) {
+                registry.sessions.collect { it["CAMERA"]?.wifiRemote?.let(history::add) }
+            }
+            val controller = WifiRemoteController(backgroundScope, registry, { _, _ -> connection }, {}, {})
+            controller.connect("camera", "127.0.0.1")
+            runCurrent()
+            openFirstDay(controller)
+            history.clear()
+
+            val format = if (race == "return-conversion-failure") {
+                WifiPhotoDownloadFormat.Jpeg
+            } else {
+                WifiPhotoDownloadFormat.Original
+            }
+            controller.downloadPhoto("camera", 1L, format)
+            entered.await()
+            controller.cancelPhotoOperation("camera")
+            runCurrent()
+            release.complete(Unit)
+            runCurrent()
+
+            val finalState = registry.get("camera")!!.wifiRemote
+            assertEquals(WifiImageTransferStatus.Cancelled, finalState.imageTransfer.status, "race=$race")
+            assertFalse(finalState.photoBrowser.failed, "race=$race must not mark browser failed")
+            assertTrue(finalState.photoBrowser.savedDownloads.isEmpty(), "race=$race")
+            assertTrue(
+                history.none {
+                    it.imageTransfer.status == WifiImageTransferStatus.Converting ||
+                        it.imageTransfer.status == WifiImageTransferStatus.Failed ||
+                        it.imageTransfer.status == WifiImageTransferStatus.ConversionFailed ||
+                        it.photoBrowser.failed
+                },
+                "race=$race must never emit late progress or error state: ${history.map { it.imageTransfer.status to it.photoBrowser.failed }}",
+            )
+            recorder.cancel()
+            controller.closeAndJoin()
+        }
+    }
+
+    @Test
+    fun cancellingWriteOrPrepareThroughRealTransferPublishesOnlyCancelledAndAbortsDestination() = runTest {
+        for (stage in listOf("write", "prepare")) {
+            val entered = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            var aborted = false
+            var committed = false
+            val destination = object : CameraImageDestination {
+                override suspend fun write(bytes: ByteArray) {
+                    if (stage == "write") {
+                        withContext(NonCancellable) {
+                            entered.complete(Unit)
+                            release.await()
+                            throw IllegalStateException("simulated write I/O error after cancel")
+                        }
+                    }
+                }
+
+                override suspend fun prepare() {
+                    if (stage == "prepare") {
+                        withContext(NonCancellable) {
+                            entered.complete(Unit)
+                            release.await()
+                            throw IllegalStateException("simulated prepare I/O error after cancel")
+                        }
+                    }
+                }
+
+                override suspend fun commit() { committed = true }
+                override suspend fun abort() { aborted = true }
+            }
+            val store = object : CameraImageStore {
+                override val canConvertHeif = true
+                override suspend fun create(info: SonyImageInfo) = destination
+                override suspend fun createJpeg(info: SonyImageInfo) = destination
+            }
+            val photos = listOf(
+                WifiCameraPhoto(1L, "DSC.HIF", 100L, "image/heif", "20240501T100000", captureId = "c1")
+            )
+            val (connection, queue) = transferConnection(photos, store, backgroundScope)
+            val registry = CameraSessionRegistry()
+            val history = mutableListOf<WifiRemoteState>()
+            val recorder = launch(start = CoroutineStart.UNDISPATCHED) {
+                registry.sessions.collect { it["CAMERA"]?.wifiRemote?.let(history::add) }
+            }
+            val controller = WifiRemoteController(backgroundScope, registry, { _, _ -> connection }, {}, {})
+            controller.connect("camera", "127.0.0.1")
+            runCurrent()
+            openFirstDay(controller)
+            history.clear()
+
+            val format = if (stage == "prepare") WifiPhotoDownloadFormat.Jpeg else WifiPhotoDownloadFormat.Original
+            controller.downloadPhoto("camera", 1L, format)
+            entered.await()
+            controller.cancelPhotoOperation("camera")
+            runCurrent()
+            release.complete(Unit)
+            runCurrent()
+
+            val finalState = registry.get("camera")!!.wifiRemote
+            assertEquals(WifiImageTransferStatus.Cancelled, finalState.imageTransfer.status, "stage=$stage")
+            assertFalse(finalState.photoBrowser.failed, "stage=$stage")
+            assertTrue(finalState.photoBrowser.savedDownloads.isEmpty(), "stage=$stage")
+            assertTrue(aborted, "stage=$stage must abort destination")
+            assertFalse(committed, "stage=$stage must not commit destination")
+            assertTrue(
+                history.none {
+                    it.imageTransfer.status == WifiImageTransferStatus.Failed ||
+                        it.imageTransfer.status == WifiImageTransferStatus.ConversionFailed ||
+                        it.photoBrowser.failed
+                },
+                "stage=$stage emitted error state: ${history.map { it.imageTransfer.status to it.photoBrowser.failed }}",
+            )
+            if (stage == "prepare") {
+                assertTrue(
+                    history.any { it.imageTransfer.status == WifiImageTransferStatus.Converting },
+                    "prepare stage must have entered Converting before cancel",
+                )
+            }
+            recorder.cancel()
+            controller.closeAndJoin()
+            queue.close()
+        }
+    }
+
+    @Test
+    fun pureStorageAndConversionFailuresKeepReasonAndRemainRetryableThroughController() = runTest {
+        for (format in WifiPhotoDownloadFormat.entries) {
+            val isJpeg = format == WifiPhotoDownloadFormat.Jpeg
+            var attempt = 0
+            val abortedFlags = mutableListOf<Boolean>()
+            val committedFlags = mutableListOf<Boolean>()
+            val store = object : CameraImageStore {
+                override val canConvertHeif = true
+                private fun makeDestination(): CameraImageDestination {
+                    val index = attempt++
+                    abortedFlags += false
+                    committedFlags += false
+                    return object : CameraImageDestination {
+                        override suspend fun write(bytes: ByteArray) {
+                            if (index == 0 && !isJpeg) throw IllegalStateException("pure write I/O error")
+                        }
+
+                        override suspend fun prepare() {
+                            if (index == 0 && isJpeg) throw IllegalStateException("pure prepare I/O error")
+                        }
+
+                        override suspend fun commit() { committedFlags[index] = true }
+                        override suspend fun abort() { abortedFlags[index] = true }
+                    }
+                }
+
+                override suspend fun create(info: SonyImageInfo) = makeDestination()
+                override suspend fun createJpeg(info: SonyImageInfo) = makeDestination()
+            }
+            val photos = listOf(
+                WifiCameraPhoto(1L, "DSC.HIF", 100L, "image/heif", "20240501T100000", captureId = "c1")
+            )
+            val (connection, queue) = transferConnection(photos, store, backgroundScope)
+            val registry = CameraSessionRegistry()
+            val controller = WifiRemoteController(backgroundScope, registry, { _, _ -> connection }, {}, {})
+            controller.connect("camera", "127.0.0.1")
+            runCurrent()
+            openFirstDay(controller)
+
+            controller.downloadPhoto("camera", 1L, format)
+            runCurrent()
+            val failed = registry.get("camera")!!.wifiRemote
+            assertEquals(
+                if (isJpeg) WifiImageTransferStatus.ConversionFailed else WifiImageTransferStatus.Failed,
+                failed.imageTransfer.status,
+                "format=$format",
+            )
+            assertEquals(
+                if (isJpeg) null else WifiTransferFailureReason.Storage,
+                failed.imageTransfer.failureReason,
+                "format=$format",
+            )
+            assertTrue(failed.photoBrowser.savedDownloads.isEmpty(), "format=$format")
+            assertTrue(abortedFlags[0] && !committedFlags[0], "format=$format must abort failed destination")
+
+            // Retry the exact same photo and format: must succeed cleanly.
+            controller.downloadPhoto("camera", 1L, format)
+            runCurrent()
+            val retried = registry.get("camera")!!.wifiRemote
+            assertEquals(WifiImageTransferStatus.Saved, retried.imageTransfer.status, "retry format=$format")
+            assertEquals(
+                setOf(WifiPhotoDownload(1L, format)),
+                retried.photoBrowser.savedDownloads,
+                "retry format=$format",
+            )
+            assertTrue(committedFlags[1] && !abortedFlags[1], "retry format=$format")
+            controller.closeAndJoin()
+            queue.close()
+        }
+    }
+
+    @Test
+    fun cancellationDuringCommitPreservesSavedResultForSingleAndBatchDownloads() = runTest {
+        for (batch in listOf(false, true)) {
+            val enteredCommit = CompletableDeferred<Unit>()
+            val releaseCommit = CompletableDeferred<Unit>()
+            val destinations = mutableListOf<Pair<BooleanArray, BooleanArray>>() // [committed], [aborted]
+            val store = object : CameraImageStore {
+                override suspend fun create(info: SonyImageInfo): CameraImageDestination {
+                    val committed = booleanArrayOf(false)
+                    val aborted = booleanArrayOf(false)
+                    val isFirst = destinations.isEmpty()
+                    destinations += committed to aborted
+                    return object : CameraImageDestination {
+                        override suspend fun write(bytes: ByteArray) {}
+                        override suspend fun commit() {
+                            if (isFirst) {
+                                enteredCommit.complete(Unit)
+                                releaseCommit.await()
+                            }
+                            committed[0] = true
+                        }
+
+                        override suspend fun abort() {
+                            aborted[0] = true
+                        }
+                    }
+                }
+            }
+            val photos = listOf(
+                WifiCameraPhoto(1L, "ONE.JPG", 100L, "image/jpeg", "20240501T100000", captureId = "c1"),
+                WifiCameraPhoto(2L, "TWO.JPG", 100L, "image/jpeg", "20240501T100001", captureId = "c2"),
+            )
+            val (connection, queue) = transferConnection(photos, store, backgroundScope)
+            val registry = CameraSessionRegistry()
+            val history = mutableListOf<WifiRemoteState>()
+            val recorder = launch(start = CoroutineStart.UNDISPATCHED) {
+                registry.sessions.collect { it["CAMERA"]?.wifiRemote?.let(history::add) }
+            }
+            val controller = WifiRemoteController(backgroundScope, registry, { _, _ -> connection }, {}, {})
+            controller.connect("camera", "127.0.0.1")
+            runCurrent()
+            openFirstDay(controller)
+            history.clear()
+
+            if (batch) {
+                controller.downloadPhotos("camera", listOf(originalFile(1L), originalFile(2L)))
+            } else {
+                controller.downloadPhoto("camera", 1L)
+            }
+            enteredCommit.await()
+            controller.cancelPhotoOperation("camera")
+            runCurrent()
+            releaseCommit.complete(Unit)
+            runCurrent()
+
+            val finalState = registry.get("camera")!!.wifiRemote
+            assertEquals(1, destinations.size, "batch=$batch must not start a second file after cancel during commit")
+            assertTrue(destinations.single().first[0], "batch=$batch first file must remain committed")
+            assertFalse(destinations.single().second[0], "batch=$batch first file must not be aborted")
+            assertEquals(setOf(originalFile(1L)), finalState.photoBrowser.savedDownloads, "batch=$batch")
+            assertEquals(1, finalState.imageTransfer.completedFiles, "batch=$batch")
+            assertEquals(if (batch) 2 else 1, finalState.imageTransfer.totalFiles, "batch=$batch")
+            assertEquals(
+                if (batch) WifiImageTransferStatus.Cancelled else WifiImageTransferStatus.Saved,
+                finalState.imageTransfer.status,
+                "batch=$batch",
+            )
+            assertFalse(finalState.photoBrowser.failed, "batch=$batch")
+            assertTrue(
+                history.none {
+                    it.imageTransfer.status == WifiImageTransferStatus.Failed ||
+                        it.imageTransfer.status == WifiImageTransferStatus.ConversionFailed ||
+                        it.photoBrowser.failed
+                },
+                "batch=$batch must never emit error states: ${history.map { it.imageTransfer.status }}",
+            )
+            if (!batch) {
+                assertTrue(
+                    history.none { it.imageTransfer.status == WifiImageTransferStatus.Cancelled },
+                    "single photo committed before cancel must stay Saved without flipping to Cancelled",
+                )
+            } else {
+                assertTrue(
+                    history.none {
+                        it.imageTransfer.status == WifiImageTransferStatus.Downloading &&
+                            it.imageTransfer.completedFiles == 1
+                    },
+                    "batch cancelled during first commit must move straight to Cancelled without emitting Downloading(1/2)",
+                )
+            }
+            recorder.cancel()
+            controller.closeAndJoin()
+            queue.close()
+        }
     }
 }

@@ -1,5 +1,6 @@
 package com.sasch.cameragps.sharednew.remote.wifi
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
@@ -18,32 +19,55 @@ internal class AndroidCameraJpegDestination private constructor(
     private var jpeg: File? = null
     private var output: CameraImageDestination? = null
 
-    override suspend fun write(bytes: ByteArray) = withContext(Dispatchers.IO) { stream.write(bytes) }
+    override suspend fun write(bytes: ByteArray) = withContext(Dispatchers.IO) {
+        currentCoroutineContext().ensureActive()
+        try {
+            stream.write(bytes)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            currentCoroutineContext().ensureActive()
+            throw failure
+        }
+        currentCoroutineContext().ensureActive()
+    }
 
     override suspend fun prepare() = withContext(Dispatchers.IO) {
-        stream.close()
-        val target = File.createTempFile("alpha-jpeg-", ".jpg", source.parentFile).also { jpeg = it }
-        convert(source, target)
         currentCoroutineContext().ensureActive()
-        require(target.length() > 0)
-        val convertedInfo = info.copy(
-            filename = info.filename.substringBeforeLast('.') + ".jpg",
-            mimeType = "image/jpeg", size = target.length()
-        )
-        // Retain ownership if cancellation happens while storage is being created.
-        val destination = withContext(NonCancellable) { store.create(convertedInfo).also { output = it } }
-        target.inputStream().use { input ->
-            val buffer = ByteArray(64 * 1024)
-            while (true) {
-                currentCoroutineContext().ensureActive()
-                val count = input.read(buffer)
-                if (count < 0) break
-                destination.write(if (count == buffer.size) buffer else buffer.copyOf(count))
+        try {
+            stream.close()
+            currentCoroutineContext().ensureActive()
+            val target = File.createTempFile("alpha-jpeg-", ".jpg", source.parentFile).also { jpeg = it }
+            convert(source, target)
+            currentCoroutineContext().ensureActive()
+            require(target.length() > 0)
+            val convertedInfo = info.copy(
+                filename = info.filename.substringBeforeLast('.') + ".jpg",
+                mimeType = "image/jpeg", size = target.length()
+            )
+            // Retain ownership if cancellation happens while storage is being created.
+            val destination = withContext(NonCancellable) { store.create(convertedInfo).also { output = it } }
+            currentCoroutineContext().ensureActive()
+            target.inputStream().use { input ->
+                val buffer = ByteArray(64 * 1024)
+                while (true) {
+                    currentCoroutineContext().ensureActive()
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    destination.write(if (count == buffer.size) buffer else buffer.copyOf(count))
+                }
             }
+            currentCoroutineContext().ensureActive()
+            destination.prepare()
+            currentCoroutineContext().ensureActive()
+            source.delete()
+            target.delete()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            currentCoroutineContext().ensureActive()
+            throw failure
         }
-        destination.prepare()
-        source.delete()
-        target.delete()
         Unit
     }
 
@@ -53,7 +77,12 @@ internal class AndroidCameraJpegDestination private constructor(
         try {
             output?.abort()
         } finally {
-            try { stream.close() } finally {
+            try {
+                try {
+                    stream.close()
+                } catch (_: Exception) {
+                }
+            } finally {
                 source.delete()
                 jpeg?.delete()
             }
@@ -65,11 +94,17 @@ internal class AndroidCameraJpegDestination private constructor(
         suspend fun create(
             directory: File, info: SonyImageInfo, store: CameraImageStore,
             convert: suspend (File, File) -> Unit,
+        ): CameraImageDestination = create(directory, info, store, File::outputStream, convert)
+
+        internal suspend fun create(
+            directory: File, info: SonyImageInfo, store: CameraImageStore,
+            openStream: (File) -> OutputStream,
+            convert: suspend (File, File) -> Unit,
         ): CameraImageDestination = withContext(NonCancellable) {
             withContext(Dispatchers.IO) {
                 val source = File.createTempFile("alpha-heif-", ".hif", directory)
                 try {
-                    AndroidCameraJpegDestination(source, source.outputStream(), info, store, convert)
+                    AndroidCameraJpegDestination(source, openStream(source), info, store, convert)
                 } catch (failure: Throwable) {
                     source.delete()
                     throw failure

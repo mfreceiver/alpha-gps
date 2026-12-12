@@ -21,11 +21,6 @@
 
 ## P2
 
-### 103. 照片传输拷贝/`prepare()` 阶段的取消与 `IOException` 重叠时的归类
-- 做什么：`SonyImageTransfer` 的拷贝循环与 `output.prepare()` 在取消与 `IOException` 重叠时可能把结果归为存储失败（普通路径 `Failed/Storage`，转换路径 `ConversionFailed`）而非取消。先用确定性可控写入复现并补保护，同时检查 `WifiRemoteController` 最终状态不会提前发布错误态，且已提交文件后才收到取消时仍保留已保存结果。
-- 验收：4 组对照全部通过——① 写入中取消后抛 I/O 异常 → 归取消且清理待提交行、控制器不发错误态；② `prepare()` 中取消后抛 I/O 异常 → 同上；③ 纯 I/O 故障保留对应格式原有的 `Failed/Storage` 或 `ConversionFailed` 分类与重试入口；④ 已提交文件后收到取消仍保留已保存结果；反向：去掉保护时重叠用例变红。
-- 依据：`sharednew/src/commonMain/kotlin/com/sasch/cameragps/sharednew/remote/wifi/SonyImageTransfer.kt:358–425`；`sharednew/src/androidMain/kotlin/com/sasch/cameragps/sharednew/remote/wifi/AndroidCameraJpegDestination.kt:23–59`；`sharednew/src/commonMain/kotlin/com/sasch/cameragps/sharednew/remote/wifi/WifiRemoteController.kt:1493–1529`；#96 独立复审第 1 轮建议项与 2026-12-12 整体审阅。
-
 ### 105. 照片存储设备测试改为行为验收并收紧清理所有权边界
 - 做什么：`AndroidCameraImageStoreDeviceTest` 当前只断言 `extras` 含 `EXTRA_HONORED_ARGS` 键（API 35 实测该键对应列表为空，见 `GalleryRowsOfThisTest.kt:121–128`，不可硬要求列表中列出参数名）；且测试把查询返回的 URI 直接纳入清理范围，若筛选失效存在扩大删除范围的风险。改为验证可观察行为与清理所有权（复用 `GalleryRowsOfThisTest` 的既有所有权保护，兼容系统自动重命名），只改这套存储测试、不重开 HEIF 取消测试框架。
 - 验收：验证查询确实发出名称条件与 `MATCH_INCLUDE`；本次创建的待提交正对照可见；注入「返回无关名称/目录或非本例行」的替身/反例时拒收结果且不把无关行纳入清理；清理只删除已证明属于本例的行并保留独立对照；同一文件其余同类查询一并修正。

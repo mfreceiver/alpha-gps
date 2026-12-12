@@ -3,8 +3,11 @@ package com.sasch.cameragps.sharednew.remote.wifi
 import android.content.ContentValues
 import android.content.Context
 import android.provider.MediaStore
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
 internal class AndroidCameraImageStore(private val context: Context) : CameraImageStore {
@@ -48,8 +51,18 @@ internal class AndroidCameraImageStore(private val context: Context) : CameraIma
         }
         return object : CameraImageDestination {
             private var committed = false
-            override suspend fun write(bytes: ByteArray) =
-                withContext(Dispatchers.IO) { stream.write(bytes) }
+            override suspend fun write(bytes: ByteArray) = withContext(Dispatchers.IO) {
+                currentCoroutineContext().ensureActive()
+                try {
+                    stream.write(bytes)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    currentCoroutineContext().ensureActive()
+                    throw failure
+                }
+                currentCoroutineContext().ensureActive()
+            }
 
             override suspend fun commit() = withContext(NonCancellable + Dispatchers.IO) {
                 stream.close()
@@ -66,7 +79,10 @@ internal class AndroidCameraImageStore(private val context: Context) : CameraIma
 
             override suspend fun abort() = withContext(NonCancellable + Dispatchers.IO) {
                 if (!committed) try {
-                    stream.close()
+                    try {
+                        stream.close()
+                    } catch (_: Exception) {
+                    }
                 } finally {
                     resolver.delete(uri, null, null)
                 }

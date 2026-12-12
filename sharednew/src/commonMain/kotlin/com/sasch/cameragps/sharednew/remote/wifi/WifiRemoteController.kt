@@ -29,6 +29,7 @@ import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -1353,6 +1354,7 @@ class WifiRemoteController internal constructor(
                     )
                 )
             }, userDownload = true) { id, connection ->
+            currentCoroutineContext().ensureActive()
             val current = registry.get(id)?.wifiRemote
             if (current?.photoBrowser?.open != true ||
                 current.photoBrowser.browserGeneration != generation
@@ -1369,6 +1371,7 @@ class WifiRemoteController internal constructor(
                 }
                 return@photoWork
             }
+            val workJob = currentCoroutineContext()[Job]
             for ((index, download) in pending.withIndex()) {
                 currentCoroutineContext().ensureActive()
                 updateReady(id) {
@@ -1382,6 +1385,7 @@ class WifiRemoteController internal constructor(
                 }
                 val result =
                     connection.downloadPhoto(download.handle, download.format) { progress ->
+                        if (workJob?.isActive != true) return@downloadPhoto
                         updateReady(id) {
                             it.copy(
                                 imageTransfer = progress.copy(
@@ -1392,10 +1396,17 @@ class WifiRemoteController internal constructor(
                         }
                     }
                 val saved = result.status == WifiImageTransferStatus.Saved
+                if (!saved) currentCoroutineContext().ensureActive()
+                val cancelledAfterSave = saved && !currentCoroutineContext().isActive
                 updateReady(id) {
                     it.copy(
                         imageTransfer = result.copy(
-                            status = if (saved && index < pending.lastIndex) WifiImageTransferStatus.Downloading else result.status,
+                            status = when {
+                                saved && index < pending.lastIndex ->
+                                    if (cancelledAfterSave) WifiImageTransferStatus.Cancelled
+                                    else WifiImageTransferStatus.Downloading
+                                else -> result.status
+                            },
                             completedFiles = index + if (saved) 1 else 0, totalFiles = pending.size
                         ),
                         photoBrowser = it.photoBrowser.copy(
@@ -1405,6 +1416,9 @@ class WifiRemoteController internal constructor(
                     )
                 }
                 if (!saved) break
+                if (cancelledAfterSave && index < pending.lastIndex) {
+                    currentCoroutineContext().ensureActive()
+                }
             }
         }
     }
@@ -1491,20 +1505,7 @@ class WifiRemoteController internal constructor(
         registry.updateWifiRemote(id, starting(state))
         holdThumbnails()
         val work = parent.launch(start = CoroutineStart.LAZY) {
-            try {
-                action(id, connection)
-            } catch (_: TimeoutCancellationException) {
-                updateReady(id) {
-                    it.copy(
-                        photoBrowser = it.photoBrowser.copy(failed = true),
-                        imageTransfer = if (it.imageTransfer.busy) it.imageTransfer.copy(
-                            status = WifiImageTransferStatus.Failed,
-                            failureReason = WifiTransferFailureReason.Timeout
-                        ) else it.imageTransfer
-                    )
-                }
-            } catch (cancelled: CancellationException) {
-                parent.coroutineContext.ensureActive()
+            fun publishCancelled() {
                 updateReady(id) {
                     it.copy(
                         photoBrowser = it.photoBrowser.copy(failed = it.photoBrowser.loading),
@@ -1512,20 +1513,46 @@ class WifiRemoteController internal constructor(
                             it.imageTransfer.copy(status = WifiImageTransferStatus.Cancelled) else it.imageTransfer
                     )
                 }
+            }
+            try {
+                action(id, connection)
+            } catch (_: TimeoutCancellationException) {
+                if (!currentCoroutineContext().isActive) {
+                    parent.coroutineContext.ensureActive()
+                    publishCancelled()
+                } else {
+                    updateReady(id) {
+                        it.copy(
+                            photoBrowser = it.photoBrowser.copy(failed = true),
+                            imageTransfer = if (it.imageTransfer.busy) it.imageTransfer.copy(
+                                status = WifiImageTransferStatus.Failed,
+                                failureReason = WifiTransferFailureReason.Timeout
+                            ) else it.imageTransfer
+                        )
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                parent.coroutineContext.ensureActive()
+                publishCancelled()
             } catch (failure: Exception) {
                 if (failure is WifiRemoteConnectException && failure.failure == WifiRemoteFailure.InitializationTimeout) {
                     throw failure
                 }
-                // No protocol/store signal is available at this level; keep the generic cause.
-                log.w { "photo work failed: ${failure::class.simpleName}" }
-                updateReady(id) {
-                    it.copy(
-                        photoBrowser = it.photoBrowser.copy(failed = true),
-                        imageTransfer = if (it.imageTransfer.busy) it.imageTransfer.copy(
-                            status = WifiImageTransferStatus.Failed,
-                            failureReason = WifiTransferFailureReason.Unknown
-                        ) else it.imageTransfer
-                    )
+                if (!currentCoroutineContext().isActive) {
+                    parent.coroutineContext.ensureActive()
+                    publishCancelled()
+                } else {
+                    // No protocol/store signal is available at this level; keep the generic cause.
+                    log.w { "photo work failed: ${failure::class.simpleName}" }
+                    updateReady(id) {
+                        it.copy(
+                            photoBrowser = it.photoBrowser.copy(failed = true),
+                            imageTransfer = if (it.imageTransfer.busy) it.imageTransfer.copy(
+                                status = WifiImageTransferStatus.Failed,
+                                failureReason = WifiTransferFailureReason.Unknown
+                            ) else it.imageTransfer
+                        )
+                    }
                 }
             } finally {
                 updateReady(id) { it.copy(photoBrowser = it.photoBrowser.copy(loading = false)) }

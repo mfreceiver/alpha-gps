@@ -8,6 +8,9 @@ import android.database.Cursor
 import android.net.Uri
 import android.provider.MediaStore
 import androidx.test.core.app.ApplicationProvider
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -18,8 +21,11 @@ import org.robolectric.shadows.ShadowContentResolver
 import java.io.FileNotFoundException
 import java.io.IOException
 import java.io.OutputStream
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
 /** Failure paths of [AndroidCameraImageStore] against a gallery that keeps what it was asked to do. */
@@ -66,6 +72,50 @@ class AndroidCameraImageStoreTest {
         assertEquals(1, gallery.registered.size, "The entry is registered before its stream is opened")
         assertEquals(gallery.rows, gallery.removed, "An entry without a stream must be deregistered")
         assertTrue(gallery.published.isEmpty())
+    }
+
+    @Test
+    fun cancellationOverlappingWriteIoExceptionPropagatesCancellationAndRemovesPendingEntry() = runBlocking {
+        val enteredWrite = CompletableDeferred<Unit>()
+        val releaseWrite = CountDownLatch(1)
+        val stream = object : OutputStream() {
+            override fun write(buffer: ByteArray, offset: Int, length: Int) {
+                enteredWrite.complete(Unit)
+                assertTrue(releaseWrite.await(5, TimeUnit.SECONDS))
+                throw IOException("write failed: ENOSPC after cancel")
+            }
+
+            override fun write(oneByte: Int) = write(byteArrayOf(oneByte.toByte()), 0, 1)
+
+            override fun close() {
+                throw IOException("close failed after broken write")
+            }
+        }
+        val gallery = Gallery(context.contentResolver) { stream }
+        val destination = AndroidCameraImageStore(context).create(info)
+
+        var caught: Throwable? = null
+        val job = launch {
+            try {
+                destination.write(byteArrayOf(1, 2, 3, 4))
+            } catch (failure: Throwable) {
+                caught = failure
+                throw failure
+            } finally {
+                destination.abort()
+            }
+        }
+        enteredWrite.await()
+        job.cancel()
+        releaseWrite.countDown()
+        job.join()
+
+        assertIs<CancellationException>(
+            caught,
+            "write() must propagate CancellationException when cancelled before IOException",
+        )
+        assertEquals(gallery.rows, gallery.removed, "The pending gallery entry must be deleted on abort")
+        assertTrue(gallery.published.isEmpty(), "A cancelled entry must never be published")
     }
 
     /**

@@ -1,6 +1,9 @@
 package com.sasch.cameragps.sharednew.remote.wifi
 
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.Channel
@@ -8,10 +11,13 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
@@ -817,6 +823,368 @@ class SonyImageTransferTest : WifiLoggingTest() {
         assertEquals(null, odd.width)
         assertEquals(5, odd.height)
         assertEquals(SonyImageInfo.parse(withFields(0, 6000, 4000)), plain)
+    }
+
+    @Test
+    fun cancellationDuringWriteThatThrowsStillPropagatesCancellationAndAborts() = runTest {
+        for (format in WifiPhotoDownloadFormat.entries) {
+            val isJpeg = format == WifiPhotoDownloadFormat.Jpeg
+            val transport = Transport().apply {
+                metadata = mapOf(
+                    1L to info(
+                        size.toLong(),
+                        if (isJpeg) "DSC.HIF" else "DSC1.JPG",
+                        if (isJpeg) 0xb110 else 0x3801,
+                    )
+                )
+            }
+            val queue = PtpIpCommandQueue(transport, backgroundScope)
+            val enteredWrite = CompletableDeferred<Unit>()
+            val releaseWrite = CompletableDeferred<Unit>()
+            var prepared = false
+            var committed = false
+            var aborted = false
+            val output = object : CameraImageDestination {
+                override suspend fun write(bytes: ByteArray) {
+                    // Simulate a blocking storage write that ignores cancellation and throws an I/O error.
+                    withContext(NonCancellable) {
+                        enteredWrite.complete(Unit)
+                        releaseWrite.await()
+                        throw IllegalStateException("simulated write I/O error after cancel")
+                    }
+                }
+
+                override suspend fun prepare() {
+                    prepared = true
+                }
+
+                override suspend fun commit() {
+                    committed = true
+                }
+
+                override suspend fun abort() {
+                    aborted = true
+                }
+            }
+            val store = object : CameraImageStore {
+                override val canConvertHeif = isJpeg
+                override suspend fun create(info: SonyImageInfo): CameraImageDestination = output
+                override suspend fun createJpeg(info: SonyImageInfo): CameraImageDestination = output
+            }
+            val transfer = SonyImageTransfer(queue, ready(), store = store)
+            val dates = transfer.openCatalog()
+            transfer.dayPhotos(dates.single().key)
+
+            var returned: WifiImageTransferState? = null
+            var thrown: Throwable? = null
+            val job = launch {
+                try {
+                    returned = transfer.download(1L, format) {}
+                } catch (failure: Throwable) {
+                    thrown = failure
+                    throw failure
+                }
+            }
+            enteredWrite.await()
+            job.cancel()
+            runCurrent()
+            releaseWrite.complete(Unit)
+            job.join()
+            assertNull(returned, "format=$format must not return a transfer state on cancel+I/O overlap (got $returned)")
+            assertIs<CancellationException>(
+                thrown,
+                "format=$format must propagate cancellation, not storage failure",
+            )
+            assertTrue(aborted, "format=$format must abort incomplete destination")
+            assertFalse(committed, "format=$format must never commit")
+            assertFalse(prepared, "format=$format must not enter prepare after write cancel")
+            queue.close()
+        }
+    }
+
+    @Test
+    fun cancellationDuringPrepareThatThrowsStillPropagatesCancellationAndAborts() = runTest {
+        for (format in WifiPhotoDownloadFormat.entries) {
+            val isJpeg = format == WifiPhotoDownloadFormat.Jpeg
+            val transport = Transport().apply {
+                metadata = mapOf(
+                    1L to info(
+                        size.toLong(),
+                        if (isJpeg) "DSC.HIF" else "DSC1.JPG",
+                        if (isJpeg) 0xb110 else 0x3801,
+                    )
+                )
+            }
+            val queue = PtpIpCommandQueue(transport, backgroundScope)
+            val enteredPrepare = CompletableDeferred<Unit>()
+            val releasePrepare = CompletableDeferred<Unit>()
+            var committed = false
+            var aborted = false
+            val output = object : CameraImageDestination {
+                override suspend fun write(bytes: ByteArray) {}
+                override suspend fun prepare() {
+                    withContext(NonCancellable) {
+                        enteredPrepare.complete(Unit)
+                        releasePrepare.await()
+                        throw IllegalStateException("simulated prepare I/O error after cancel")
+                    }
+                }
+
+                override suspend fun commit() {
+                    committed = true
+                }
+
+                override suspend fun abort() {
+                    aborted = true
+                }
+            }
+            val store = object : CameraImageStore {
+                override val canConvertHeif = isJpeg
+                override suspend fun create(info: SonyImageInfo): CameraImageDestination = output
+                override suspend fun createJpeg(info: SonyImageInfo): CameraImageDestination = output
+            }
+            val transfer = SonyImageTransfer(queue, ready(), store = store)
+            val dates = transfer.openCatalog()
+            transfer.dayPhotos(dates.single().key)
+
+            var returned: WifiImageTransferState? = null
+            var thrown: Throwable? = null
+            val job = launch {
+                try {
+                    returned = transfer.download(1L, format) {}
+                } catch (failure: Throwable) {
+                    thrown = failure
+                    throw failure
+                }
+            }
+            enteredPrepare.await()
+            job.cancel()
+            runCurrent()
+            releasePrepare.complete(Unit)
+            job.join()
+            assertNull(returned, "format=$format must not return a transfer state on prepare cancel+I/O overlap (got $returned)")
+            assertIs<CancellationException>(
+                thrown,
+                "format=$format must propagate cancellation from prepare",
+            )
+            assertTrue(aborted, "format=$format must abort incomplete destination")
+            assertFalse(committed, "format=$format must never commit")
+            queue.close()
+        }
+    }
+
+    @Test
+    fun pureStorageFailureAcrossWritePrepareAndCommitPreservesClassificationAndAllowsRetry() = runTest {
+        for (format in WifiPhotoDownloadFormat.entries) {
+            val isJpeg = format == WifiPhotoDownloadFormat.Jpeg
+            for (stage in listOf("write", "prepare", "commit")) {
+                val transport = Transport().apply {
+                    metadata = mapOf(
+                        1L to info(
+                            size.toLong(),
+                            if (isJpeg) "DSC.HIF" else "DSC1.JPG",
+                            if (isJpeg) 0xb110 else 0x3801,
+                        )
+                    )
+                }
+                val queue = PtpIpCommandQueue(transport, backgroundScope)
+                val first = Destination().apply {
+                    failWrite = stage == "write"
+                    failPrepare = stage == "prepare"
+                    failCommit = stage == "commit"
+                }
+                val retry = Destination()
+                var attempts = 0
+                val store = object : CameraImageStore {
+                    override val canConvertHeif = isJpeg
+                    override suspend fun create(info: SonyImageInfo): CameraImageDestination =
+                        if (attempts++ == 0) first else retry
+                    override suspend fun createJpeg(info: SonyImageInfo): CameraImageDestination =
+                        if (attempts++ == 0) first else retry
+                }
+                val transfer = SonyImageTransfer(queue, ready(), store = store)
+                val dates = transfer.openCatalog()
+                transfer.dayPhotos(dates.single().key)
+
+                val failed = transfer.download(1L, format) {}
+                val expectConversionFailed = isJpeg && stage != "write"
+                assertEquals(
+                    if (expectConversionFailed) WifiImageTransferStatus.ConversionFailed else WifiImageTransferStatus.Failed,
+                    failed.status,
+                    "format=$format stage=$stage",
+                )
+                assertEquals(
+                    if (expectConversionFailed) null else WifiTransferFailureReason.Storage,
+                    failed.failureReason,
+                    "format=$format stage=$stage",
+                )
+                assertTrue(first.aborted, "format=$format stage=$stage must abort failed destination")
+                assertFalse(first.committed, "format=$format stage=$stage must not commit failed destination")
+
+                val recovered = transfer.download(1L, format) {}
+                assertEquals(WifiImageTransferStatus.Saved, recovered.status, "retry format=$format stage=$stage")
+                assertTrue(retry.committed && !retry.aborted, "retry format=$format stage=$stage")
+                queue.close()
+            }
+        }
+    }
+
+    @Test
+    fun fiveMinuteTimeoutDuringWriteOrPrepareKeepsTimeoutAndConversionFailedClassification() = runTest {
+        for (throwOnTimeout in listOf(false, true)) {
+            for (format in WifiPhotoDownloadFormat.entries) {
+                val isJpeg = format == WifiPhotoDownloadFormat.Jpeg
+                val transport = Transport().apply {
+                    metadata = mapOf(
+                        1L to info(
+                            size.toLong(),
+                            if (isJpeg) "DSC.HIF" else "DSC1.JPG",
+                            if (isJpeg) 0xb110 else 0x3801,
+                        )
+                    )
+                }
+                val queue = PtpIpCommandQueue(transport, backgroundScope)
+                val entered = CompletableDeferred<Unit>()
+                val release = CompletableDeferred<Unit>()
+                var committed = false
+                var aborted = false
+                val output = object : CameraImageDestination {
+                    override suspend fun write(bytes: ByteArray) {
+                        if (!isJpeg) {
+                            if (throwOnTimeout) {
+                                withContext(NonCancellable) {
+                                    entered.complete(Unit)
+                                    release.await()
+                                    throw IllegalStateException("simulated write I/O error on timeout")
+                                }
+                            } else {
+                                entered.complete(Unit)
+                                awaitCancellation()
+                            }
+                        }
+                    }
+
+                    override suspend fun prepare() {
+                        if (isJpeg) {
+                            if (throwOnTimeout) {
+                                withContext(NonCancellable) {
+                                    entered.complete(Unit)
+                                    release.await()
+                                    throw IllegalStateException("simulated prepare I/O error on timeout")
+                                }
+                            } else {
+                                entered.complete(Unit)
+                                awaitCancellation()
+                            }
+                        }
+                    }
+
+                    override suspend fun commit() {
+                        committed = true
+                    }
+
+                    override suspend fun abort() {
+                        aborted = true
+                    }
+                }
+                val store = object : CameraImageStore {
+                    override val canConvertHeif = isJpeg
+                    override suspend fun create(info: SonyImageInfo): CameraImageDestination = output
+                    override suspend fun createJpeg(info: SonyImageInfo): CameraImageDestination = output
+                }
+                val transfer = SonyImageTransfer(queue, ready(), store = store)
+                val dates = transfer.openCatalog()
+                transfer.dayPhotos(dates.single().key)
+
+                val result = async { transfer.download(1L, format) {} }
+                entered.await()
+                advanceTimeBy(5.minutes + 1.seconds)
+                runCurrent()
+                if (throwOnTimeout) {
+                    release.complete(Unit)
+                    runCurrent()
+                }
+                val state = result.await()
+                assertEquals(
+                    if (isJpeg) WifiImageTransferStatus.ConversionFailed else WifiImageTransferStatus.Failed,
+                    state.status,
+                    "format=$format throwOnTimeout=$throwOnTimeout",
+                )
+                assertEquals(
+                    if (isJpeg) null else WifiTransferFailureReason.Timeout,
+                    state.failureReason,
+                    "format=$format throwOnTimeout=$throwOnTimeout",
+                )
+                assertTrue(aborted, "format=$format throwOnTimeout=$throwOnTimeout must abort")
+                assertFalse(committed, "format=$format throwOnTimeout=$throwOnTimeout must not commit")
+                queue.close()
+            }
+        }
+    }
+
+    @Test
+    fun cancellationDuringCommitStillReturnsSavedWithoutAborting() = runTest {
+        for (format in WifiPhotoDownloadFormat.entries) {
+            val isJpeg = format == WifiPhotoDownloadFormat.Jpeg
+            val transport = Transport().apply {
+                metadata = mapOf(
+                    1L to info(
+                        size.toLong(),
+                        if (isJpeg) "DSC.HIF" else "DSC1.JPG",
+                        if (isJpeg) 0xb110 else 0x3801,
+                    )
+                )
+            }
+            val queue = PtpIpCommandQueue(transport, backgroundScope)
+            val enteredCommit = CompletableDeferred<Unit>()
+            val releaseCommit = CompletableDeferred<Unit>()
+            var committed = false
+            var aborted = false
+            val output = object : CameraImageDestination {
+                override suspend fun write(bytes: ByteArray) {}
+                override suspend fun prepare() {}
+                override suspend fun commit() {
+                    enteredCommit.complete(Unit)
+                    releaseCommit.await()
+                    committed = true
+                }
+
+                override suspend fun abort() {
+                    aborted = true
+                }
+            }
+            val store = object : CameraImageStore {
+                override val canConvertHeif = isJpeg
+                override suspend fun create(info: SonyImageInfo): CameraImageDestination = output
+                override suspend fun createJpeg(info: SonyImageInfo): CameraImageDestination = output
+            }
+            val transfer = SonyImageTransfer(queue, ready(), store = store)
+            val dates = transfer.openCatalog()
+            transfer.dayPhotos(dates.single().key)
+
+            var returned: WifiImageTransferState? = null
+            var thrown: Throwable? = null
+            val job = launch {
+                try {
+                    returned = transfer.download(1L, format) {}
+                } catch (failure: Throwable) {
+                    thrown = failure
+                    throw failure
+                }
+            }
+            enteredCommit.await()
+            job.cancel()
+            runCurrent()
+            releaseCommit.complete(Unit)
+            job.join()
+            assertNull(thrown, "format=$format must return Saved instead of throwing after commit")
+            val state = checkNotNull(returned)
+            assertEquals(WifiImageTransferStatus.Saved, state.status, "format=$format")
+            assertEquals(if (isJpeg) "DSC.jpg" else "DSC1.JPG", state.filename, "format=$format")
+            assertTrue(committed, "format=$format must have committed")
+            assertFalse(aborted, "format=$format must not abort after commit")
+            queue.close()
+        }
     }
 
     @Test
