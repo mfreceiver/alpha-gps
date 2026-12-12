@@ -38,6 +38,9 @@ import androidx.core.content.getSystemService
 import androidx.lifecycle.Lifecycle
 import cameragps.sharednew.generated.resources.Res
 import cameragps.sharednew.generated.resources.add_camera
+import cameragps.sharednew.generated.resources.app_settings
+import cameragps.sharednew.generated.resources.bluetooth_connect_required_title
+import cameragps.sharednew.generated.resources.device_hero_fix_permission
 import cameragps.sharednew.generated.resources.dialog_ok
 import cameragps.sharednew.generated.resources.internal_error_happened
 import cameragps.sharednew.generated.resources.no_devices_title
@@ -81,21 +84,33 @@ class DeviceReviewFeedbackTest {
     fun scanIssuesExposeOnlyTheirAvailableRecovery() {
         var retries = 0
         var guides = 0
+        var settingsOpened = 0
         var issue by mutableStateOf<ScanIssue>(ScanIssue.Quiet("The request was canceled"))
         lateinit var retry: String
         lateinit var repair: String
         lateinit var internalTitle: String
         lateinit var logHint: String
         lateinit var timeoutTitle: String
+        lateinit var permissionTitle: String
+        lateinit var permissionMessage: String
+        lateinit var appSettings: String
         compose.setContent {
             retry = stringResource(Res.string.scan_internal_error_retry)
             repair = stringResource(Res.string.scan_timeout_action)
             internalTitle = stringResource(Res.string.internal_error_happened)
             logHint = stringResource(Res.string.scan_internal_error_log_hint)
             timeoutTitle = stringResource(Res.string.scan_timeout_title)
+            permissionTitle = stringResource(Res.string.bluetooth_connect_required_title)
+            permissionMessage = stringResource(Res.string.device_hero_fix_permission)
+            appSettings = stringResource(Res.string.app_settings)
             CameraGpsTheme {
                 GlassBackground {
-                    ScanIssueResult(issue = issue, onRetry = { retries++ }, onGuide = { guides++ })
+                    ScanIssueResult(
+                        issue = issue,
+                        onRetry = { retries++ },
+                        onGuide = { guides++ },
+                        onOpenSettings = { settingsOpened++ },
+                    )
                 }
             }
         }
@@ -104,6 +119,7 @@ class DeviceReviewFeedbackTest {
         compose.onNodeWithText("The request was canceled").assertIsDisplayed()
         compose.onAllNodesWithText(retry).assertCountEquals(0)
         compose.onAllNodesWithText(repair).assertCountEquals(0)
+        compose.onAllNodesWithText(appSettings).assertCountEquals(0)
         compose.runOnIdle { issue = ScanIssue.Notice("Already associated") }
         compose.onNodeWithText("Already associated").assertIsDisplayed()
         compose.onAllNodesWithText(retry).assertCountEquals(0)
@@ -114,16 +130,31 @@ class DeviceReviewFeedbackTest {
         compose.onNodeWithText("No companion device service\n$logHint").assertIsDisplayed()
         compose.onAllNodesWithText(retry).assertCountEquals(1)
         compose.onAllNodesWithText(repair).assertCountEquals(0)
+        compose.onAllNodesWithText(appSettings).assertCountEquals(0)
         compose.onNodeWithText(retry).performClick()
         compose.runOnIdle {
             assertEquals(1, retries)
             assertEquals(0, guides)
+            assertEquals(0, settingsOpened)
         }
 
         // Without a diagnosis of its own the title is not repeated as the message.
         compose.runOnIdle { issue = ScanIssue.Internal(internalTitle) }
         compose.onAllNodesWithText(internalTitle, substring = true).assertCountEquals(1)
         compose.onNodeWithText(logHint).assertIsDisplayed()
+
+        // Missing Bluetooth permission directs the user straight to App settings.
+        compose.runOnIdle { issue = ScanIssue.PermissionMissing }
+        compose.onNodeWithText(permissionTitle).assertIsDisplayed()
+        compose.onNodeWithText(permissionMessage).assertIsDisplayed()
+        compose.onAllNodesWithText(retry).assertCountEquals(0)
+        compose.onAllNodesWithText(repair).assertCountEquals(0)
+        compose.onNodeWithText(appSettings).performClick()
+        compose.runOnIdle {
+            assertEquals(1, retries)
+            assertEquals(0, guides)
+            assertEquals(1, settingsOpened)
+        }
 
         // A timeout opens the re-pairing steps instead of a retry that would time out again.
         compose.runOnIdle { issue = ScanIssue.Timeout }
@@ -133,6 +164,7 @@ class DeviceReviewFeedbackTest {
         compose.runOnIdle {
             assertEquals(1, retries)
             assertEquals(1, guides)
+            assertEquals(1, settingsOpened)
         }
     }
 

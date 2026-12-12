@@ -194,9 +194,45 @@ private fun bondedAddresses(adapter: BluetoothAdapter): List<String>? = try {
     null
 }
 
+/** Placeholder displayed when the system cannot supply a camera name; never a valid address. */
+internal const val UNKNOWN_DEVICE_VALUE = "N/A"
+
+/**
+ * Normalizes a Bluetooth address reported by the platform, or returns null when it is missing,
+ * blank, or the `"N/A"` placeholder so a placeholder can never be treated as a camera identity.
+ */
+internal fun normalizeUsableAddress(raw: String?): String? {
+    val normalized = raw?.trim()?.uppercase(Locale.ROOT) ?: return null
+    return normalized.takeIf { it.isNotEmpty() && it != UNKNOWN_DEVICE_VALUE }
+}
+
+/** Whether [address] names a real camera rather than a blank or `"N/A"` placeholder. */
+internal fun isUsableDeviceAddress(address: String?): Boolean =
+    normalizeUsableAddress(address) != null
+
+/**
+ * Outcome of reading a camera returned by CompanionDeviceManager's `RESULT_OK` chooser callback.
+ */
+sealed interface AssociationResult {
+    /** A camera with a usable normalized identity ([AssociatedDeviceCompat.address]). */
+    data class Associated(val device: AssociatedDeviceCompat) : AssociationResult
+
+    /** The callback intent carried no association or device extra. */
+    data object Empty : AssociationResult
+
+    /** Reading the camera's identity was rejected or withheld without Bluetooth permission. */
+    data object PermissionMissing : AssociationResult
+
+    /**
+     * An association payload was present, but its identity could not be read or normalized
+     * (missing, blank, placeholder `"N/A"`, or an unexpected extra type).
+     */
+    data object UnreadableIdentity : AssociationResult
+}
+
 /** The name the Bluetooth stack cached for a device; null when there is none or it cannot be read. */
-private fun bluetoothName(adapter: BluetoothAdapter, address: String): String? = try {
-    adapter.getRemoteDevice(address).name
+internal fun bluetoothName(adapter: BluetoothAdapter, address: String): String? = try {
+    adapter.getRemoteDevice(address).name?.takeIf { it.isNotBlank() }
 } catch (e: SecurityException) {
     Timber.w(e, "The name of a camera cannot be read without the Bluetooth permission")
     null
@@ -207,28 +243,58 @@ private fun bluetoothName(adapter: BluetoothAdapter, address: String): String? =
 
 @SuppressLint("MissingPermission")
 @RequiresApi(Build.VERSION_CODES.TIRAMISU)
-internal fun AssociationInfo.toAssociatedDevice(adapter: BluetoothAdapter?): AssociatedDeviceCompat {
-    // Without the Nearby devices permission the system may give no address here; the pairing
-    // request that follows reports the missing permission from its own bond read.
-    val address = try {
-        deviceMacAddress?.toString()?.uppercase(Locale.getDefault())
+internal fun AssociationInfo.toAssociationResult(
+    adapter: BluetoothAdapter?,
+    hasBluetoothConnectPermission: Boolean = true,
+    sdkInt: Int = Build.VERSION.SDK_INT,
+): AssociationResult {
+    val rawAddress = try {
+        deviceMacAddress?.toString()
     } catch (e: SecurityException) {
         Timber.w(e, "The address of the associated camera cannot be read without the Bluetooth permission")
+        return AssociationResult.PermissionMissing
+    }
+    val address = normalizeUsableAddress(rawAddress)
+    if (address == null) {
+        return if (rawAddress == null && !hasBluetoothConnectPermission) {
+            Timber.w("The address of the associated camera was withheld without the Bluetooth permission")
+            AssociationResult.PermissionMissing
+        } else {
+            Timber.w("The associated camera returned no usable address")
+            AssociationResult.UnreadableIdentity
+        }
+    }
+
+    val displayNameText = try {
+        displayName?.toString()?.takeIf { it.isNotBlank() }
+    } catch (e: SecurityException) {
+        Timber.w(e, "The display name of the associated camera cannot be read without the Bluetooth permission")
         null
     }
     // Android 13 stores no displayName for chooser-based associations (only
     // self-managed ones get it; Android 14+ persists the chooser name), so fall
     // back to the Bluetooth stack's cached name for the bonded device.
-    val cachedName = address?.let { adapter?.let { adapter -> bluetoothName(adapter, it) } }
-    return AssociatedDeviceCompat(
-        id = id,
-        address = address ?: "N/A",
-        name = displayName?.toString()?.takeIf { it.isNotBlank() } ?: cachedName ?: "N/A",
-        device = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+    val cachedName = adapter?.let { bluetoothName(it, address) }
+    val bluetoothDevice = if (
+        sdkInt >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+    ) {
+        try {
             associatedDevice?.bleDevice?.device
-        } else {
+        } catch (e: SecurityException) {
+            Timber.w(e, "The Bluetooth device of the associated camera cannot be read without the Bluetooth permission")
             null
-        },
-        bluetoothName = cachedName,
+        }
+    } else {
+        null
+    }
+    return AssociationResult.Associated(
+        AssociatedDeviceCompat(
+            id = id,
+            address = address,
+            name = displayNameText ?: cachedName ?: UNKNOWN_DEVICE_VALUE,
+            device = bluetoothDevice,
+            bluetoothName = cachedName,
+        ),
     )
 }

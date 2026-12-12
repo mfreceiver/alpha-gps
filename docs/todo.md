@@ -19,11 +19,6 @@
 - 验收：生产与调试声明包交集为零；调试加载、缺类回退、虚拟关联与照片库接缝正常；迁移后工作树与 `--git-ref HEAD` 的严格扫描通过，对**同一份含冲突包的快照**工作树与 `--git-ref` 入口都失败；回看迁移前两棵历史树（`2322d598`、`781b4d8d`）时，依赖诊断保持 58 处 / 57 键，旧布局的混包冲突单列（历史严格模式的旧绿灯由固定旧实现复现）；1,761 项旧断言按「同一语义继续 / 由布局或编译器接手 / 归档」清点且总数一致；指定反向埋错逐项变红；`scripts/check.sh` 任务图显式出现 `:app:compileReleaseKotlin` 且末行 `check: PASS`。
 - 依据：`DECISIONS.md` D-025、D-030、D-031；`docs/audit-2026-12-plan.md` F-A07、第 8 节 B3（Wave 2）；`docs/audit-2026-12.md` S6；本机归档 `archive-20261209/dev/FA07-decision.md`、`review/B3-F-A07-astra.md`；分支 `b3-b57-inflight`（仅存档）。
 
-### 101. 配对选择器结果里未受保护的蓝牙名称与地址读取（Android 12 / 12L）
-- 做什么：`getAssociationResult` 在 API 33 以下分支直接读取 `BluetoothDevice.address` / `.name`（两类返回分支均只包了 `ClassCastException`），调用方在 `RESULT_OK` 回调的主线程也没有兜底。缺 `BLUETOOTH_CONNECT` 时读取会抛 `SecurityException`。参考 `AssociatedDeviceCompat.kt:198–226` 补齐权限与异常保护：名称不可读而身份有效时保留身份并给显示回退；身份也不可读时不以占位地址执行配对、删除或连接。
-- 验收：覆盖 `BluetoothDevice`、`ScanResult`、空 extra 与 API 33+ 四类结果；注入「名称读取被拒」不抛异常、身份保留且有可显示回退；注入「身份不可读」不进入占位地址的配对/删除/连接；后续 bond 检查缺权限时仍明确呈现「缺权限」；去掉保护时用例变红。
-- 依据：`app/src/main/java/com/saschl/cameragps/utils/DeviceAssociationUtils.kt:64–87`；`app/src/main/java/com/saschl/cameragps/ui/device/ScanForDevicesMenu.kt:106–125`；`app/src/main/java/com/saschl/cameragps/service/AssociatedDeviceCompat.kt:198–226`；#100 独立复审（2026-12-08）与 2026-12-12 整体审阅。
-
 ### 102. 移除与重复关联清理流程里系统关联管理器的拒绝没有保护
 - 做什么：`CameraDeviceManager.disassociateDevice` 与 `ScanForDevicesMenu` 处理重复关联的分支均直接调用 `DeviceAssociationUtils.disassociate(...)`（内部先停 presence 观察，再 `manager.disassociate`），缺少平台拒绝保护。保护两处调用并核对拒绝后的状态一致性，避免出现「Wi-Fi 已关、presence 已停、关联仍在，却继续误删数据库或退休新关联」以及「恢复 presence 时未核对权限、关联身份和当前启用意图就无条件重开」的问题。
 - 验收：覆盖 5 类场景——停止观察被拒、解除关联被拒、同地址关联已被替换、重复关联清理被拒、正常成功；平台拒绝时不崩溃、不误删库或不退休新关联、界面给一个可操作结果、再次移除可完成；成功路径不变；去掉保护时用例变红。

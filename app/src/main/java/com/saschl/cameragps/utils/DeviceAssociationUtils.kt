@@ -1,5 +1,6 @@
 package com.saschl.cameragps.utils
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
@@ -9,13 +10,22 @@ import android.companion.AssociationInfo
 import android.companion.AssociationRequest
 import android.companion.BluetoothLeDeviceFilter
 import android.companion.CompanionDeviceManager
+import android.content.Context
 import android.content.Intent
 import android.content.IntentSender
+import android.content.pm.PackageManager
+import android.os.BadParcelableException
 import android.os.Build
+import android.os.Parcelable
+import androidx.core.content.ContextCompat
 import com.saschl.cameragps.debug.DebugHooks
 import com.saschl.cameragps.service.AssociatedDeviceCompat
+import com.saschl.cameragps.service.AssociationResult
+import com.saschl.cameragps.service.UNKNOWN_DEVICE_VALUE
+import com.saschl.cameragps.service.bluetoothName
+import com.saschl.cameragps.service.normalizeUsableAddress
 import com.saschl.cameragps.service.stopDevicePresenceObservation
-import com.saschl.cameragps.service.toAssociatedDevice
+import com.saschl.cameragps.service.toAssociationResult
 import kotlinx.coroutines.CompletableDeferred
 import timber.log.Timber
 import java.util.concurrent.Executor
@@ -46,48 +56,136 @@ object DeviceAssociationUtils {
     }
 
     @SuppressLint("MissingPermission")
-    fun getAssociationResult(intent: Intent, adapter: BluetoothAdapter?): AssociatedDeviceCompat? {
-        var result: AssociatedDeviceCompat? = null
+    fun parseAssociationResult(
+        intent: Intent?,
+        adapter: BluetoothAdapter?,
+        context: Context? = null,
+    ): AssociationResult = parseAssociationResult(
+        intent = intent,
+        adapter = adapter,
+        hasBluetoothConnectPermission = context?.let {
+            ContextCompat.checkSelfPermission(it, Manifest.permission.BLUETOOTH_CONNECT) ==
+                PackageManager.PERMISSION_GRANTED
+        } ?: true,
+        sdkInt = Build.VERSION.SDK_INT,
+    )
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            result = intent.getParcelableExtra(
-                CompanionDeviceManager.EXTRA_ASSOCIATION,
-                AssociationInfo::class.java,
-            )?.toAssociatedDevice(adapter)
-        } else {
-            // Below Android 33 the result returns either a BLE ScanResult, a
-            // Classic BluetoothDevice or a Wifi ScanResult
-            // In our case we are looking for our BLE GATT server so we can cast directly
-            // to the BLE ScanResult
-            // FIXME for some reason it does return a BluetoothDevice so we need to handle that
-            @Suppress("DEPRECATION")
-            try {
-                val scanResult =
-                    intent.getParcelableExtra<BluetoothDevice>(CompanionDeviceManager.EXTRA_DEVICE)
-                if (scanResult != null) {
-                    result = AssociatedDeviceCompat(
-                        id = -1, //no id
-                        address = scanResult.address ?: "N/A",
-                        name = scanResult.name ?: "N/A",
-                        device = scanResult,
-                    )
-                }
-            } catch (_: ClassCastException) {
-                // Not a BLE device
-                Timber.w("API level is below 33 but it is not a BluetoothDevice. Trying with scanresult")
-                val scanResult =
-                    intent.getParcelableExtra<ScanResult>(CompanionDeviceManager.EXTRA_DEVICE)
-                result = scanResult?.let {
-                    AssociatedDeviceCompat(
-                        id = it.advertisingSid, //no id
-                        address = it.device.address ?: "N/A",
-                        name = it.device.name ?: "N/A",
-                        device = it.device,
+    @SuppressLint("MissingPermission")
+    internal fun parseAssociationResult(
+        intent: Intent?,
+        adapter: BluetoothAdapter?,
+        hasBluetoothConnectPermission: Boolean,
+        sdkInt: Int = Build.VERSION.SDK_INT,
+    ): AssociationResult {
+        if (intent == null) {
+            Timber.w("Companion device association returned RESULT_OK without an intent")
+            return AssociationResult.Empty
+        }
+
+        if (sdkInt >= Build.VERSION_CODES.TIRAMISU && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val info = try {
+                intent.getParcelableExtra(
+                    CompanionDeviceManager.EXTRA_ASSOCIATION,
+                    AssociationInfo::class.java,
+                )
+            } catch (e: SecurityException) {
+                Timber.w(e, "The associated camera extra cannot be read without the Bluetooth permission")
+                return AssociationResult.PermissionMissing
+            } catch (e: BadParcelableException) {
+                Timber.w(e, "The associated camera extra could not be unmarshalled")
+                return AssociationResult.UnreadableIdentity
+            } catch (e: ClassCastException) {
+                Timber.w(e, "The associated camera extra had an unexpected type")
+                return AssociationResult.UnreadableIdentity
+            } ?: return AssociationResult.Empty
+
+            return info.toAssociationResult(
+                adapter = adapter,
+                hasBluetoothConnectPermission = hasBluetoothConnectPermission,
+                sdkInt = sdkInt,
+            )
+        }
+
+        // Below Android 33, EXTRA_DEVICE may carry either a BluetoothDevice or a BLE ScanResult.
+        @Suppress("DEPRECATION")
+        val rawExtra = try {
+            intent.getParcelableExtra<Parcelable>(CompanionDeviceManager.EXTRA_DEVICE)
+        } catch (e: SecurityException) {
+            Timber.w(e, "The associated camera extra cannot be read without the Bluetooth permission")
+            return AssociationResult.PermissionMissing
+        } catch (e: BadParcelableException) {
+            Timber.w(e, "The associated camera extra could not be unmarshalled")
+            return AssociationResult.UnreadableIdentity
+        } catch (e: ClassCastException) {
+            Timber.w(e, "The associated camera extra had an unexpected type")
+            return AssociationResult.UnreadableIdentity
+        }
+
+        return when (rawExtra) {
+            null -> AssociationResult.Empty
+            is BluetoothDevice -> resolveBluetoothDevice(
+                device = rawExtra,
+                fallbackName = null,
+                adapter = adapter,
+            )
+            is ScanResult -> {
+                val device = rawExtra.device
+                if (device == null) {
+                    Timber.w("Associated ScanResult had no BluetoothDevice")
+                    AssociationResult.UnreadableIdentity
+                } else {
+                    val advertisedName = rawExtra.scanRecord?.deviceName?.takeIf { it.isNotBlank() }
+                    resolveBluetoothDevice(
+                        device = device,
+                        fallbackName = advertisedName,
+                        adapter = adapter,
                     )
                 }
             }
+            else -> {
+                Timber.w("Unexpected association extra type on API $sdkInt: ${rawExtra.javaClass.name}")
+                AssociationResult.UnreadableIdentity
+            }
         }
-        return result
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun resolveBluetoothDevice(
+        device: BluetoothDevice,
+        fallbackName: String?,
+        adapter: BluetoothAdapter?,
+    ): AssociationResult {
+        val rawAddress = try {
+            device.address
+        } catch (e: SecurityException) {
+            Timber.w(e, "The address of the associated camera cannot be read without the Bluetooth permission")
+            return AssociationResult.PermissionMissing
+        }
+        val address = normalizeUsableAddress(rawAddress)
+        if (address == null) {
+            Timber.w("The associated BluetoothDevice returned no usable address")
+            return AssociationResult.UnreadableIdentity
+        }
+
+        var nameDenied = false
+        val directName = try {
+            device.name?.takeIf { it.isNotBlank() }
+        } catch (e: SecurityException) {
+            nameDenied = true
+            Timber.w(e, "The name of the associated camera cannot be read without the Bluetooth permission")
+            null
+        }
+        val cachedName = directName
+            ?: if (!nameDenied) adapter?.let { bluetoothName(it, address) } else null
+        return AssociationResult.Associated(
+            AssociatedDeviceCompat(
+                id = -1,
+                address = address,
+                name = cachedName ?: fallbackName ?: UNKNOWN_DEVICE_VALUE,
+                device = device,
+                bluetoothName = cachedName,
+            ),
+        )
     }
 
     suspend fun requestDeviceAssociation(

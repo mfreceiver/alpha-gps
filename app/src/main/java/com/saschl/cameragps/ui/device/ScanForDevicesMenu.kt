@@ -3,8 +3,11 @@ package com.saschl.cameragps.ui.device
 import android.annotation.SuppressLint
 import android.bluetooth.BluetoothManager
 import android.companion.CompanionDeviceManager
+import android.content.Intent
 import android.content.IntentSender
+import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -32,8 +35,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.getSystemService
 import cameragps.sharednew.generated.resources.Res
+import cameragps.sharednew.generated.resources.app_settings
+import cameragps.sharednew.generated.resources.bluetooth_connect_required_title
 import cameragps.sharednew.generated.resources.device_already_associated
 import cameragps.sharednew.generated.resources.device_association_removed_retry
+import cameragps.sharednew.generated.resources.device_hero_fix_permission
 import cameragps.sharednew.generated.resources.internal_error_happened
 import cameragps.sharednew.generated.resources.onboarding_pair_step1
 import cameragps.sharednew.generated.resources.onboarding_pair_step1_path
@@ -61,6 +67,8 @@ import com.sasch.cameragps.sharednew.ui.theme.AlphaDimens
 import com.sasch.cameragps.sharednew.ui.theme.AlphaTheme
 import com.sasch.cameragps.sharednew.ui.theme.AlphaType
 import com.saschl.cameragps.service.AssociatedDeviceCompat
+import com.saschl.cameragps.service.AssociationResult
+import com.saschl.cameragps.service.isUsableDeviceAddress
 import com.saschl.cameragps.ui.BluetoothWarningCard
 import com.saschl.cameragps.ui.LocationWarningCard
 import com.saschl.cameragps.utils.DeviceAssociationUtils
@@ -104,28 +112,24 @@ fun ScanForDevicesMenu(
     ) {
         when (it.resultCode) {
             CompanionDeviceManager.RESULT_OK -> {
-                it.data?.let { intent ->
-                    val bluetoothManager = context.getSystemService<BluetoothManager>()
-                    val adapter = bluetoothManager?.adapter
-                    DeviceAssociationUtils.getAssociationResult(intent, adapter)?.let { device ->
-                        // A camera that is associated already is not paired a second time.
-                        if (associatedDevices.any { existingDevice -> existingDevice.address == device.address }) {
-                            Timber.i("Device ${device.name} already associated, skipping pairing")
-                            DeviceAssociationUtils.disassociate(deviceManager, device)
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                issue = ScanIssue.Notice(duplicateAssociatedText)
-                            } else {
-                                issue = ScanIssue.Notice(duplicateRemovedText)
-                            }
-                            return@let
-                        }
-                        // Whether the camera is paired is decided by the pairing flow, from the
-                        // bond store at that moment; a list snapshot is not good enough for it.
-                        Timber.i("Device ${device.name} associated, handing it to the pairing flow")
-                        onPairingRequested(device)
-                        issue = ScanIssue.None
-                    }
-                }
+                val bluetoothManager = context.getSystemService<BluetoothManager>()
+                val adapter = bluetoothManager?.adapter
+                val parsed = DeviceAssociationUtils.parseAssociationResult(
+                    intent = it.data,
+                    adapter = adapter,
+                    context = context,
+                )
+                issue = handleAssociationOkResult(
+                    result = parsed,
+                    associatedDevices = associatedDevices,
+                    duplicateAssociatedText = duplicateAssociatedText,
+                    duplicateRemovedText = duplicateRemovedText,
+                    unreadableResultText = internalErrorText,
+                    onDisassociateDuplicate = { device ->
+                        DeviceAssociationUtils.disassociate(deviceManager, device)
+                    },
+                    onPairingRequested = onPairingRequested,
+                )
             }
 
             // RESULT_CANCELED can also carry SendIntentException when launching the chooser failed.
@@ -204,6 +208,12 @@ fun ScanForDevicesMenu(
                 // A retry belongs to the result on screen: it only runs while that is still current.
                 onRetry = { if (issue == current) startAssociation() },
                 onGuide = { onTroubleshootingClick(it) },
+                onOpenSettings = {
+                    val settingsIntent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                        data = Uri.fromParts("package", context.packageName, null)
+                    }
+                    context.startActivity(settingsIntent)
+                },
             )
         }
 
@@ -231,6 +241,7 @@ internal fun ScanIssueResult(
     modifier: Modifier = Modifier,
     onRetry: () -> Unit,
     onGuide: (GuideTopic) -> Unit,
+    onOpenSettings: () -> Unit = {},
 ) {
     when (issue) {
         ScanIssue.None -> Unit
@@ -249,6 +260,16 @@ internal fun ScanIssueResult(
             tone = StatusTone.Warning,
             actionLabel = stringResource(Res.string.scan_timeout_action),
             onAction = { onGuide(GuideTopic.Repair) },
+        )
+
+        // The Nearby devices permission is missing so the associated camera identity could not be read.
+        ScanIssue.PermissionMissing -> ScanIssueCard(
+            modifier = modifier,
+            title = stringResource(Res.string.bluetooth_connect_required_title),
+            message = stringResource(Res.string.device_hero_fix_permission),
+            tone = StatusTone.Warning,
+            actionLabel = stringResource(Res.string.app_settings),
+            onAction = onOpenSettings,
         )
 
         // Something broke on this phone: say so, offer a retry and point to the activity log.
@@ -339,6 +360,58 @@ private fun FirstTimePairingGuideCard() {
     }
 }
 
+/**
+ * Processes a parsed `RESULT_OK` association callback without throwing and without ever letting
+ * an unreadable or placeholder `"N/A"` address reach duplicate cleanup, pairing, or connection.
+ */
+internal fun handleAssociationOkResult(
+    result: AssociationResult,
+    associatedDevices: List<AssociatedDeviceCompat>,
+    sdkInt: Int = Build.VERSION.SDK_INT,
+    duplicateAssociatedText: String,
+    duplicateRemovedText: String,
+    unreadableResultText: String,
+    onDisassociateDuplicate: (AssociatedDeviceCompat) -> Unit,
+    onPairingRequested: (AssociatedDeviceCompat) -> Unit,
+): ScanIssue = when (result) {
+    is AssociationResult.Associated -> {
+        val device = result.device
+        if (!isUsableDeviceAddress(device.address)) {
+            Timber.w("Refusing to process associated camera with unusable address")
+            ScanIssue.Internal(unreadableResultText)
+        } else if (associatedDevices.any { existingDevice ->
+                existingDevice.address.equals(device.address, ignoreCase = true)
+            }
+        ) {
+            Timber.i("Device ${device.name} already associated, skipping pairing")
+            onDisassociateDuplicate(device)
+            if (sdkInt >= Build.VERSION_CODES.TIRAMISU) {
+                ScanIssue.Notice(duplicateAssociatedText)
+            } else {
+                ScanIssue.Notice(duplicateRemovedText)
+            }
+        } else {
+            // Whether the camera is paired is decided by the pairing flow, from the
+            // bond store at that moment; a list snapshot is not good enough for it.
+            Timber.i("Device ${device.name} associated, handing it to the pairing flow")
+            onPairingRequested(device)
+            ScanIssue.None
+        }
+    }
+
+    AssociationResult.PermissionMissing -> {
+        Timber.w("Association result could not be read because Bluetooth permission is missing")
+        ScanIssue.PermissionMissing
+    }
+
+    AssociationResult.Empty,
+    AssociationResult.UnreadableIdentity,
+    -> {
+        Timber.w("Association result was empty or had no usable camera identity: $result")
+        ScanIssue.Internal(unreadableResultText)
+    }
+}
+
 /** Outcome of the last CompanionDeviceManager request, graded by how much the user must act. */
 internal sealed interface ScanIssue {
     data object None : ScanIssue
@@ -348,6 +421,9 @@ internal sealed interface ScanIssue {
 
     /** Discovery timed out: the camera is probably not in pairing mode. */
     data object Timeout : ScanIssue
+
+    /** Bluetooth permission is missing so the associated camera's identity could not be read. */
+    data object PermissionMissing : ScanIssue
 
     /** The request could not be started or failed for an unexpected reason. */
     data class Internal(val message: String) : ScanIssue
