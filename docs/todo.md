@@ -21,11 +21,6 @@
 
 ## P2
 
-### 105. 照片存储设备测试改为行为验收并收紧清理所有权边界
-- 做什么：`AndroidCameraImageStoreDeviceTest` 当前只断言 `extras` 含 `EXTRA_HONORED_ARGS` 键（API 35 实测该键对应列表为空，见 `GalleryRowsOfThisTest.kt:121–128`，不可硬要求列表中列出参数名）；且测试把查询返回的 URI 直接纳入清理范围，若筛选失效存在扩大删除范围的风险。改为验证可观察行为与清理所有权（复用 `GalleryRowsOfThisTest` 的既有所有权保护，兼容系统自动重命名），只改这套存储测试、不重开 HEIF 取消测试框架。
-- 验收：验证查询确实发出名称条件与 `MATCH_INCLUDE`；本次创建的待提交正对照可见；注入「返回无关名称/目录或非本例行」的替身/反例时拒收结果且不把无关行纳入清理；清理只删除已证明属于本例的行并保留独立对照；同一文件其余同类查询一并修正。
-- 依据：`sharednew/src/androidDeviceTest/kotlin/com/sasch/cameragps/sharednew/remote/wifi/AndroidCameraImageStoreDeviceTest.kt:53–59`、`:196–224`；`GalleryRowsOfThisTest.kt:121–128`；#96 第 2 轮范围外发现与 2026-12-12 整体审阅纠偏。
-
 ### 70. 真机验证连接阶段的可退出性、重试和失败卡操作
 - 做什么：主机与模拟器测试及复审已于 2026-12-10 闭合（`f3d1c3c0`、`cb28163e`、`03d8dd22`；astra 复审 PASS、0 发现；`scripts/check.sh` 在 `03d8dd22` 上 PASS）。不再重做主机测试，仅剩真机层③：真实相机连接中的权限弹窗 `ON_STOP` 行为、卡外触摸穿透与失败/不支持卡切换操作，并入 `SMOKE_TESTS.md` 五场景剧本的场景 ② / ④（顺带覆盖 B4 自动入网复核）。
 - 验收：真机按场景 ② / ④ 记录权限弹窗、取消/Back、卡外触摸、失败重试与卡高/热区现象；无复现项留证关闭，发现真实缺陷另开小项修复。
