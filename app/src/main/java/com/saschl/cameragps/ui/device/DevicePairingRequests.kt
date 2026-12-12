@@ -222,6 +222,12 @@ internal class DevicePairingRequests(
         if (open.address.equals(address, ignoreCase = true)) publish(null)
     }
 
+    /** The specific [association] was removed; a request for another association at the same address stays. */
+    fun cameraRemoved(association: PairingAssociation) {
+        val open = current() ?: return
+        if (identity.matches(open.association, association)) publish(null)
+    }
+
     /** [request] has no camera left to pair: its association is no longer there. */
     fun cameraGone(request: PendingPairingRequest) {
         if (current()?.owner == request.owner) publish(null)

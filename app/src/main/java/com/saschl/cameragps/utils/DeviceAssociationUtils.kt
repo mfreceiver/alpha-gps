@@ -19,13 +19,18 @@ import android.os.Build
 import android.os.Parcelable
 import androidx.core.content.ContextCompat
 import com.saschl.cameragps.debug.DebugHooks
+import com.saschl.cameragps.debug.DebugOverrides
 import com.saschl.cameragps.service.AssociatedDeviceCompat
 import com.saschl.cameragps.service.AssociationResult
+import com.saschl.cameragps.service.DisassociateFailureReason
+import com.saschl.cameragps.service.DisassociateResult
+import com.saschl.cameragps.service.DisassociateStage
 import com.saschl.cameragps.service.UNKNOWN_DEVICE_VALUE
 import com.saschl.cameragps.service.bluetoothName
 import com.saschl.cameragps.service.normalizeUsableAddress
 import com.saschl.cameragps.service.stopDevicePresenceObservation
 import com.saschl.cameragps.service.toAssociationResult
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import timber.log.Timber
 import java.util.concurrent.Executor
@@ -37,23 +42,79 @@ object DeviceAssociationUtils {
         manager: CompanionDeviceManager,
         device: AssociatedDeviceCompat,
         stopPresence: Boolean = false,
-    ) {
-        val overrides = DebugHooks.overrides
-        if (overrides?.virtualAssociations()?.any {
+    ): DisassociateResult = disassociate(
+        manager = manager,
+        device = device,
+        stopPresence = stopPresence,
+        sdkInt = Build.VERSION.SDK_INT,
+        virtualOverrides = DebugHooks.overrides,
+    )
+
+    @SuppressLint("MissingPermission")
+    internal fun disassociate(
+        manager: CompanionDeviceManager,
+        device: AssociatedDeviceCompat,
+        stopPresence: Boolean = false,
+        sdkInt: Int = Build.VERSION.SDK_INT,
+        virtualOverrides: DebugOverrides? = DebugHooks.overrides,
+    ): DisassociateResult {
+        if (virtualOverrides?.virtualAssociations()?.any {
                 it.id == device.id && it.address.equals(device.address, ignoreCase = true)
             } == true
         ) {
-            overrides.disassociateVirtual(device.address)
-            return
+            virtualOverrides.disassociateVirtual(device.address)
+            return DisassociateResult.Success
         }
-        if (stopPresence) stopDevicePresenceObservation(manager, device.address, device.id)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            manager.disassociate(device.id)
-        } else {
-            @Suppress("DEPRECATION")
-            manager.disassociate(device.address)
+
+        var presenceStopped = false
+        if (stopPresence) {
+            try {
+                presenceStopped = stopDevicePresenceObservation(
+                    deviceManager = manager,
+                    address = device.address,
+                    associationId = device.id,
+                    sdkInt = sdkInt,
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: RuntimeException) {
+                Timber.w(e, "Failed to stop device presence observation for %s", device.address)
+                return DisassociateResult.Rejected(
+                    stage = DisassociateStage.StopPresence,
+                    reason = classifyDisassociateFailure(e),
+                    presenceStopped = false,
+                    message = e.message?.takeIf { it.isNotBlank() },
+                )
+            }
+        }
+
+        return try {
+            if (sdkInt >= Build.VERSION_CODES.TIRAMISU && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                manager.disassociate(device.id)
+            } else {
+                @Suppress("DEPRECATION")
+                manager.disassociate(device.address)
+            }
+            DisassociateResult.Success
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: RuntimeException) {
+            Timber.w(e, "Failed to disassociate device %s (id=%d)", device.address, device.id)
+            DisassociateResult.Rejected(
+                stage = DisassociateStage.Disassociate,
+                reason = classifyDisassociateFailure(e),
+                presenceStopped = presenceStopped,
+                message = e.message?.takeIf { it.isNotBlank() },
+            )
         }
     }
+
+    private fun classifyDisassociateFailure(e: RuntimeException): DisassociateFailureReason =
+        if (e is SecurityException) {
+            DisassociateFailureReason.PermissionMissing
+        } else {
+            DisassociateFailureReason.PlatformRejected
+        }
 
     @SuppressLint("MissingPermission")
     fun parseAssociationResult(

@@ -4,10 +4,13 @@ import android.annotation.SuppressLint
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothManager
 import android.companion.CompanionDeviceManager
+import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.location.LocationManager
+import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -34,17 +37,22 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import cameragps.sharednew.generated.resources.wifi_entry_missing_camera
 import cameragps.sharednew.generated.resources.wifi_remote_blocked_heading
 import cameragps.sharednew.generated.resources.Res
+import cameragps.sharednew.generated.resources.app_settings
 import cameragps.sharednew.generated.resources.device_pairing_unavailable
+import cameragps.sharednew.generated.resources.device_remove_failed_permission_message
+import cameragps.sharednew.generated.resources.device_remove_failed_platform_message
+import cameragps.sharednew.generated.resources.device_remove_failed_title
 import cameragps.sharednew.generated.resources.dismiss_button
 import cameragps.sharednew.generated.resources.guide_open_button
 import cameragps.sharednew.generated.resources.m2_error_24px
+import cameragps.sharednew.generated.resources.m2_warning_24px
 import cameragps.sharednew.generated.resources.pairing_failed_device_message
 import cameragps.sharednew.generated.resources.pairing_failed_hint_camera_pairing
 import cameragps.sharednew.generated.resources.pairing_failed_hint_intro
 import cameragps.sharednew.generated.resources.pairing_failed_hint_pairing_mode
 import cameragps.sharednew.generated.resources.pairing_failed_hint_phone_pairing
 import cameragps.sharednew.generated.resources.pairing_failed_title
-import com.sasch.cameragps.sharednew.database.devices.CameraDevice
+import cameragps.sharednew.generated.resources.try_again
 import com.sasch.cameragps.sharednew.ui.components.glass.glassContentSource
 import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleDialog
 import com.sasch.cameragps.sharednew.ui.components.glass.DialogAction
@@ -59,10 +67,15 @@ import com.saschl.cameragps.AppServices
 import com.saschl.cameragps.service.AssociatedDeviceCompat
 import com.saschl.cameragps.service.AssociatedDevicesRead
 import com.saschl.cameragps.service.BluetoothStateBroadcastReceiver
+import com.saschl.cameragps.service.DisassociateFailureReason
 import com.saschl.cameragps.service.LocationSenderService
-import com.saschl.cameragps.service.coordinator.DeviceRemovalCoordinator
+import com.saschl.cameragps.service.coordinator.DeviceDisassociationCoordinator
+import com.saschl.cameragps.service.coordinator.DeviceRemovalOutcome
+import com.saschl.cameragps.service.coordinator.DisassociateTarget
 import com.saschl.cameragps.service.getAssociatedDevices
 import com.saschl.cameragps.service.getCompanionAssociations
+import com.saschl.cameragps.service.hasBluetoothConnectPermission
+import com.saschl.cameragps.service.inspectAssociation
 import com.saschl.cameragps.service.keepPrevious
 import com.saschl.cameragps.ui.EnhancedLocationPermissionBox
 import com.saschl.cameragps.ui.pairing.PendingPairingRequest
@@ -426,52 +439,94 @@ fun CameraDeviceManager(
             }
         }
 
+        var removalFailure by remember { mutableStateOf<RemovalFailure?>(null) }
+        val inFlightRemovals = remember { mutableSetOf<String>() }
+        val disassociationCoordinator = remember(deviceManager, services, context) {
+            DeviceDisassociationCoordinator(
+                deviceDao = services.deviceDao,
+                inspectAssociation = { address, associationId ->
+                    deviceManager.inspectAssociation(context, address, associationId)
+                },
+                hasBluetoothConnectPermission = { hasBluetoothConnectPermission(context) },
+                canObserve = { address, associationId ->
+                    services.connectionRequests.canObserveAssociation(address, associationId)
+                },
+                closeWifi = { address -> services.closeWifiIfStarted(address) },
+                disassociate = { target, stopPresence ->
+                    DeviceAssociationUtils.disassociate(
+                        manager = deviceManager,
+                        device = AssociatedDeviceCompat(
+                            id = target.associationId,
+                            address = target.address,
+                            name = target.address,
+                            device = null,
+                        ),
+                        stopPresence = stopPresence,
+                    )
+                },
+                startPresenceObservation = { address, associationId ->
+                    startDevicePresenceObservation(deviceManager, address, associationId)
+                },
+                retireAssociation = { address, associationId ->
+                    services.connectionRequests.retireAssociation(address, associationId)
+                },
+                disconnectDevice = { address ->
+                    services.transport.disconnectDevice(address)
+                },
+                requestShutdown = { address ->
+                    val serviceIntent = Intent(
+                        context.applicationContext,
+                        LocationSenderService::class.java
+                    ).apply {
+                        action =
+                            com.sasch.cameragps.sharednew.bluetooth.SonyBluetoothConstants.ACTION_REQUEST_SHUTDOWN
+                    }
+                    serviceIntent.putExtra("address", address)
+                    context.startService(serviceIntent)
+                },
+            )
+        }
+
         // Shared by the detail screen's Remove button and the device page's own removal entry
         val disassociateDevice: (AssociatedDeviceCompat) -> Unit = { device ->
-            associatedDevices.find { ass ->
+            val foundDevice = associatedDevices.find { ass ->
                 associationIdentity.matches(associationIdentity.of(device), associationIdentity.of(ass))
-            }
-                ?.let { foundDevice ->
-                    Timber.i("Disassociating device: ${foundDevice.name} (${foundDevice.address})")
-                    // A pairing waited for on this camera ends with the camera.
-                    pairingRequests.cameraRemoved(foundDevice.address)
-                    if (pickedCamera.addressMatches(foundDevice.address)) pickedCamera = null
-                    scope.launch {
-
-                        services.closeWifiIfStarted(foundDevice.address)
-                        if (!associationIdentity.isStill(associationIdentity.of(foundDevice))) return@launch
-
-                        DeviceAssociationUtils.disassociate(deviceManager, foundDevice, stopPresence = true)
-
-                        // Explicit removal retires the association's waiters and GATT before
-                        // this address can be used by a replacement association.
-                        services.connectionRequests.retireAssociation(foundDevice.address, foundDevice.id)
-                        services.transport.disconnectDevice(foundDevice.address)
-
-                        // Delete must commit before the shutdown request: the service
-                        // judges from the enabled-device count and must not see the
-                        // removed device anymore (DeviceRemovalCoordinator serializes this).
-                        DeviceRemovalCoordinator(services.deviceDao) { address ->
-                            val serviceIntent = Intent(
-                                context.applicationContext,
-                                LocationSenderService::class.java
-                            ).apply {
-                                action =
-                                    com.sasch.cameragps.sharednew.bluetooth.SonyBluetoothConstants.ACTION_REQUEST_SHUTDOWN
-                            }
-                            serviceIntent.putExtra("address", address)
-                            context.startService(serviceIntent)
-                        }.remove(CameraDevice(foundDevice.address.uppercase()))
-
-                        if (photoTransferAddress.equals(foundDevice.address, ignoreCase = true)) {
-                            onPhotoTransferRoute(null)
-                        }
-                        refreshAssociations()
+            } ?: device
+            val targetAssociation = associationIdentity.of(foundDevice)
+            val removalKey = "${targetAssociation.address.uppercase()}/${targetAssociation.associationId}"
+            if (inFlightRemovals.add(removalKey)) {
+                removalFailure = null
+                Timber.i("Disassociating device: ${foundDevice.name} (${foundDevice.address})")
+                scope.launch {
+                    try {
+                        val outcome = disassociationCoordinator.remove(
+                            DisassociateTarget(
+                                address = foundDevice.address,
+                                associationId = foundDevice.id,
+                            )
+                        )
+                        applyRemovalOutcome(
+                            outcome = outcome,
+                            foundDevice = foundDevice,
+                            targetAssociation = targetAssociation,
+                            associationIdentity = associationIdentity,
+                            pairingRequests = pairingRequests,
+                            pickedCamera = pickedCamera,
+                            clearPickedCamera = { pickedCamera = null },
+                            photoTransferAddress = photoTransferAddress,
+                            closePhotoTransfer = { onPhotoTransferRoute(null) },
+                            selectedDeviceAddress = selectedDeviceAddress,
+                            selectedDevice = selectedDevice,
+                            clearSelectedDevice = { selectedDeviceAddress = null },
+                            markAutoOpenDismissed = { autoOpenDismissed = true },
+                            refreshAssociations = refreshAssociations,
+                            showFailure = { failure -> removalFailure = failure },
+                        )
+                    } finally {
+                        inFlightRemovals.remove(removalKey)
                     }
-                    selectedDeviceAddress = null
-                    // Removing one of several cameras must not auto-open the one left over.
-                    autoOpenDismissed = true
                 }
+            }
         }
 
         val currentRoute = selectedDevice?.let { SelectedDeviceRoute(deviceRouteKey(it), it) }
@@ -660,7 +715,152 @@ fun CameraDeviceManager(
                     }
                 }
             }
+
+        removalFailure?.let { failure ->
+            RemovalFailureDialog(
+                deviceName = failure.device.name,
+                reason = failure.reason,
+                onOpenAppSettings = {
+                    removalFailure = null
+                    openRemovalAppSettings(context)
+                },
+                onRetry = {
+                    removalFailure = null
+                    disassociateDevice(failure.device)
+                },
+                onDismiss = { removalFailure = null },
+            )
+        }
     }
+}
+
+internal data class RemovalFailure(
+    val device: AssociatedDeviceCompat,
+    val reason: DisassociateFailureReason,
+)
+
+internal fun applyRemovalOutcome(
+    outcome: DeviceRemovalOutcome,
+    foundDevice: AssociatedDeviceCompat,
+    targetAssociation: PairingAssociation,
+    associationIdentity: AssociationIdentity,
+    pairingRequests: DevicePairingRequests,
+    pickedCamera: AssociatedDeviceCompat?,
+    clearPickedCamera: () -> Unit,
+    photoTransferAddress: String?,
+    closePhotoTransfer: () -> Unit,
+    selectedDeviceAddress: String?,
+    selectedDevice: AssociatedDeviceCompat?,
+    clearSelectedDevice: () -> Unit,
+    markAutoOpenDismissed: () -> Unit,
+    refreshAssociations: () -> Unit,
+    showFailure: (RemovalFailure) -> Unit,
+) {
+    when (outcome) {
+        DeviceRemovalOutcome.Removed -> {
+            // Only retire pairing/UI state for the exact removed association.
+            pairingRequests.cameraRemoved(targetAssociation)
+            if (pickedCamera?.let {
+                    associationIdentity.matches(targetAssociation, associationIdentity.of(it))
+                } == true
+            ) {
+                clearPickedCamera()
+            }
+            if (photoTransferAddress.equals(foundDevice.address, ignoreCase = true)) {
+                closePhotoTransfer()
+            }
+            if (selectedDeviceAddress.equals(foundDevice.address, ignoreCase = true) ||
+                selectedDevice?.let {
+                    associationIdentity.matches(targetAssociation, associationIdentity.of(it))
+                } == true
+            ) {
+                clearSelectedDevice()
+            }
+            // Removing one of several cameras must not auto-open the one left over.
+            markAutoOpenDismissed()
+            runCatching { refreshAssociations() }
+                .onFailure { Timber.w(it, "Could not refresh associations after removal") }
+        }
+
+        DeviceRemovalOutcome.AssociationReplaced -> {
+            // Another association owns this address now; only drop UI state if it belonged to the replaced association.
+            pairingRequests.cameraRemoved(targetAssociation)
+            if (pickedCamera?.let {
+                    associationIdentity.matches(targetAssociation, associationIdentity.of(it))
+                } == true
+            ) {
+                clearPickedCamera()
+            }
+            runCatching { refreshAssociations() }
+                .onFailure { Timber.w(it, "Could not refresh associations after replacement") }
+        }
+
+        is DeviceRemovalOutcome.Rejected -> {
+            runCatching { refreshAssociations() }
+                .onFailure { Timber.w(it, "Could not refresh associations after rejection") }
+            showFailure(
+                RemovalFailure(
+                    device = foundDevice,
+                    reason = outcome.reason,
+                )
+            )
+        }
+    }
+}
+
+internal enum class RemovalFailurePrimaryAction {
+    OpenAppSettings,
+    Retry,
+}
+
+internal fun primaryActionFor(reason: DisassociateFailureReason): RemovalFailurePrimaryAction =
+    when (reason) {
+        DisassociateFailureReason.PermissionMissing -> RemovalFailurePrimaryAction.OpenAppSettings
+        DisassociateFailureReason.PlatformRejected -> RemovalFailurePrimaryAction.Retry
+    }
+
+internal fun openRemovalAppSettings(context: Context): Boolean {
+    val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+        data = Uri.fromParts("package", context.packageName, null)
+    }
+    return try {
+        context.startActivity(intent)
+        true
+    } catch (e: RuntimeException) {
+        Timber.w(e, "Could not open app settings after removal refusal")
+        false
+    }
+}
+
+@Composable
+internal fun RemovalFailureDialog(
+    deviceName: String,
+    reason: DisassociateFailureReason,
+    onOpenAppSettings: () -> Unit,
+    onRetry: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val primaryAction = primaryActionFor(reason)
+    val isPermissionMissing = primaryAction == RemovalFailurePrimaryAction.OpenAppSettings
+    CapsuleDialog(
+        onDismissRequest = onDismiss,
+        title = stringResource(Res.string.device_remove_failed_title),
+        message = if (isPermissionMissing) {
+            stringResource(Res.string.device_remove_failed_permission_message, deviceName)
+        } else {
+            stringResource(Res.string.device_remove_failed_platform_message, deviceName)
+        },
+        icon = painterResource(
+            if (isPermissionMissing) Res.drawable.m2_warning_24px else Res.drawable.m2_error_24px
+        ),
+        iconTint = if (isPermissionMissing) AlphaTheme.colors.warningIcon else AlphaTheme.colors.danger,
+        confirm = if (isPermissionMissing) {
+            DialogAction(label = stringResource(Res.string.app_settings), onClick = onOpenAppSettings)
+        } else {
+            DialogAction(label = stringResource(Res.string.try_again), onClick = onRetry)
+        },
+        dismiss = DialogAction(label = stringResource(Res.string.dismiss_button), onClick = onDismiss),
+    )
 }
 
 /** Route key for [NavigationSlideBox]; equality uses [key] so list refreshes do not re-trigger slides. */

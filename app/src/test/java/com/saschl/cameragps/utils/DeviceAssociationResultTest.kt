@@ -20,6 +20,9 @@ import com.sasch.cameragps.sharednew.ui.theme.GlassRenderMode
 import com.saschl.cameragps.CameraGpsApplication
 import com.saschl.cameragps.service.AssociatedDeviceCompat
 import com.saschl.cameragps.service.AssociationResult
+import com.saschl.cameragps.service.DisassociateFailureReason
+import com.saschl.cameragps.service.DisassociateResult
+import com.saschl.cameragps.service.DisassociateStage
 import com.saschl.cameragps.service.HostAppRig
 import com.saschl.cameragps.service.UNKNOWN_DEVICE_VALUE
 import com.saschl.cameragps.service.isUsableDeviceAddress
@@ -151,7 +154,10 @@ class DeviceAssociationResultTest {
             duplicateAssociatedText = DUPLICATE_33,
             duplicateRemovedText = DUPLICATE_PRE_33,
             unreadableResultText = INTERNAL_ERROR,
-            onDisassociateDuplicate = { disassociated += it },
+            onDisassociateDuplicate = {
+                disassociated += it
+                DisassociateResult.Success
+            },
             onPairingRequested = { paired += it },
         )
 
@@ -184,7 +190,10 @@ class DeviceAssociationResultTest {
             duplicateAssociatedText = DUPLICATE_33,
             duplicateRemovedText = DUPLICATE_PRE_33,
             unreadableResultText = INTERNAL_ERROR,
-            onDisassociateDuplicate = { disassociated += it },
+            onDisassociateDuplicate = {
+                disassociated += it
+                DisassociateResult.Success
+            },
             onPairingRequested = { paired += it },
         )
 
@@ -221,7 +230,10 @@ class DeviceAssociationResultTest {
                 duplicateAssociatedText = DUPLICATE_33,
                 duplicateRemovedText = DUPLICATE_PRE_33,
                 unreadableResultText = INTERNAL_ERROR,
-                onDisassociateDuplicate = { disassociated += it },
+                onDisassociateDuplicate = {
+                disassociated += it
+                DisassociateResult.Success
+            },
                 onPairingRequested = { paired += it },
             )
 
@@ -335,7 +347,10 @@ class DeviceAssociationResultTest {
                 duplicateAssociatedText = DUPLICATE_33,
                 duplicateRemovedText = DUPLICATE_PRE_33,
                 unreadableResultText = INTERNAL_ERROR,
-                onDisassociateDuplicate = { disassociated += it },
+                onDisassociateDuplicate = {
+                disassociated += it
+                DisassociateResult.Success
+            },
                 onPairingRequested = { paired += it },
             ),
         )
@@ -348,7 +363,10 @@ class DeviceAssociationResultTest {
                 duplicateAssociatedText = DUPLICATE_33,
                 duplicateRemovedText = DUPLICATE_PRE_33,
                 unreadableResultText = INTERNAL_ERROR,
-                onDisassociateDuplicate = { disassociated += it },
+                onDisassociateDuplicate = {
+                disassociated += it
+                DisassociateResult.Success
+            },
                 onPairingRequested = { paired += it },
             ),
         )
@@ -416,7 +434,10 @@ class DeviceAssociationResultTest {
                 duplicateAssociatedText = DUPLICATE_33,
                 duplicateRemovedText = DUPLICATE_PRE_33,
                 unreadableResultText = INTERNAL_ERROR,
-                onDisassociateDuplicate = { disassociated += it },
+                onDisassociateDuplicate = {
+                disassociated += it
+                DisassociateResult.Success
+            },
                 onPairingRequested = { paired += it },
             )
             assertEquals(ScanIssue.Internal(INTERNAL_ERROR), issue)
@@ -608,7 +629,10 @@ class DeviceAssociationResultTest {
                 duplicateAssociatedText = DUPLICATE_33,
                 duplicateRemovedText = DUPLICATE_PRE_33,
                 unreadableResultText = INTERNAL_ERROR,
-                onDisassociateDuplicate = { disassociated += it },
+                onDisassociateDuplicate = {
+                disassociated += it
+                DisassociateResult.Success
+            },
                 onPairingRequested = { paired += it },
             ),
         )
@@ -620,7 +644,10 @@ class DeviceAssociationResultTest {
                 duplicateAssociatedText = DUPLICATE_33,
                 duplicateRemovedText = DUPLICATE_PRE_33,
                 unreadableResultText = INTERNAL_ERROR,
-                onDisassociateDuplicate = { disassociated += it },
+                onDisassociateDuplicate = {
+                disassociated += it
+                DisassociateResult.Success
+            },
                 onPairingRequested = { paired += it },
             ),
         )
@@ -651,7 +678,10 @@ class DeviceAssociationResultTest {
             duplicateAssociatedText = DUPLICATE_33,
             duplicateRemovedText = DUPLICATE_PRE_33,
             unreadableResultText = INTERNAL_ERROR,
-            onDisassociateDuplicate = { disassociated += it },
+            onDisassociateDuplicate = {
+                disassociated += it
+                DisassociateResult.Success
+            },
             onPairingRequested = { paired += it },
         )
 
@@ -673,7 +703,10 @@ class DeviceAssociationResultTest {
             duplicateAssociatedText = DUPLICATE_33,
             duplicateRemovedText = DUPLICATE_PRE_33,
             unreadableResultText = INTERNAL_ERROR,
-            onDisassociateDuplicate = { disassociated += it },
+            onDisassociateDuplicate = {
+                disassociated += it
+                DisassociateResult.Success
+            },
             onPairingRequested = { paired += it },
         )
         assertEquals(ScanIssue.Notice(DUPLICATE_33), issue33)
@@ -685,11 +718,83 @@ class DeviceAssociationResultTest {
             duplicateAssociatedText = DUPLICATE_33,
             duplicateRemovedText = DUPLICATE_PRE_33,
             unreadableResultText = INTERNAL_ERROR,
-            onDisassociateDuplicate = { disassociated += it },
+            onDisassociateDuplicate = {
+                disassociated += it
+                DisassociateResult.Success
+            },
             onPairingRequested = { paired += it },
         )
         assertEquals(ScanIssue.Notice(DUPLICATE_PRE_33), issuePre33)
         assertEquals(listOf(duplicate, duplicate), disassociated)
+        assertTrue(paired.isEmpty())
+    }
+
+    @Test
+    fun handleAssociationOkResultDuplicateCleanupRejectedReturnsActionableIssueWithoutNotice() {
+        val duplicate = existingCamera(CAMERA_UPPER)
+        val paired = mutableListOf<AssociatedDeviceCompat>()
+        val disassociated = mutableListOf<AssociatedDeviceCompat>()
+
+        val permissionIssue = handleAssociationOkResult(
+            result = AssociationResult.Associated(duplicate),
+            associatedDevices = listOf(existingCamera(CAMERA_LOWER)),
+            sdkInt = Build.VERSION_CODES.TIRAMISU,
+            duplicateAssociatedText = DUPLICATE_33,
+            duplicateRemovedText = DUPLICATE_PRE_33,
+            unreadableResultText = INTERNAL_ERROR,
+            onDisassociateDuplicate = {
+                disassociated += it
+                DisassociateResult.Rejected(
+                    stage = DisassociateStage.Disassociate,
+                    reason = DisassociateFailureReason.PermissionMissing,
+                    presenceStopped = false,
+                    message = "missing BLUETOOTH_CONNECT",
+                )
+            },
+            onPairingRequested = { paired += it },
+        )
+        assertEquals(ScanIssue.PermissionMissing, permissionIssue)
+
+        val platformIssueWithMessage = handleAssociationOkResult(
+            result = AssociationResult.Associated(duplicate),
+            associatedDevices = listOf(existingCamera(CAMERA_LOWER)),
+            sdkInt = Build.VERSION_CODES.S_V2,
+            duplicateAssociatedText = DUPLICATE_33,
+            duplicateRemovedText = DUPLICATE_PRE_33,
+            unreadableResultText = INTERNAL_ERROR,
+            onDisassociateDuplicate = {
+                disassociated += it
+                DisassociateResult.Rejected(
+                    stage = DisassociateStage.Disassociate,
+                    reason = DisassociateFailureReason.PlatformRejected,
+                    presenceStopped = false,
+                    message = "association id not found",
+                )
+            },
+            onPairingRequested = { paired += it },
+        )
+        assertEquals(ScanIssue.Internal("association id not found"), platformIssueWithMessage)
+
+        val platformIssueBlankFallback = handleAssociationOkResult(
+            result = AssociationResult.Associated(duplicate),
+            associatedDevices = listOf(existingCamera(CAMERA_LOWER)),
+            sdkInt = Build.VERSION_CODES.TIRAMISU,
+            duplicateAssociatedText = DUPLICATE_33,
+            duplicateRemovedText = DUPLICATE_PRE_33,
+            unreadableResultText = INTERNAL_ERROR,
+            onDisassociateDuplicate = {
+                disassociated += it
+                DisassociateResult.Rejected(
+                    stage = DisassociateStage.Disassociate,
+                    reason = DisassociateFailureReason.PlatformRejected,
+                    presenceStopped = false,
+                    message = null,
+                )
+            },
+            onPairingRequested = { paired += it },
+        )
+        assertEquals(ScanIssue.Internal(INTERNAL_ERROR), platformIssueBlankFallback)
+        assertEquals(3, disassociated.size)
         assertTrue(paired.isEmpty())
     }
 
@@ -764,7 +869,10 @@ class DeviceAssociationResultTest {
             duplicateAssociatedText = DUPLICATE_33,
             duplicateRemovedText = DUPLICATE_PRE_33,
             unreadableResultText = INTERNAL_ERROR,
-            onDisassociateDuplicate = { disassociated += it },
+            onDisassociateDuplicate = {
+                disassociated += it
+                DisassociateResult.Success
+            },
             onPairingRequested = { paired += it },
         )
 

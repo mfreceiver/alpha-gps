@@ -19,11 +19,6 @@
 - 验收：生产与调试声明包交集为零；调试加载、缺类回退、虚拟关联与照片库接缝正常；迁移后工作树与 `--git-ref HEAD` 的严格扫描通过，对**同一份含冲突包的快照**工作树与 `--git-ref` 入口都失败；回看迁移前两棵历史树（`2322d598`、`781b4d8d`）时，依赖诊断保持 58 处 / 57 键，旧布局的混包冲突单列（历史严格模式的旧绿灯由固定旧实现复现）；1,761 项旧断言按「同一语义继续 / 由布局或编译器接手 / 归档」清点且总数一致；指定反向埋错逐项变红；`scripts/check.sh` 任务图显式出现 `:app:compileReleaseKotlin` 且末行 `check: PASS`。
 - 依据：`DECISIONS.md` D-025、D-030、D-031；`docs/audit-2026-12-plan.md` F-A07、第 8 节 B3（Wave 2）；`docs/audit-2026-12.md` S6；本机归档 `archive-20261209/dev/FA07-decision.md`、`review/B3-F-A07-astra.md`；分支 `b3-b57-inflight`（仅存档）。
 
-### 102. 移除与重复关联清理流程里系统关联管理器的拒绝没有保护
-- 做什么：`CameraDeviceManager.disassociateDevice` 与 `ScanForDevicesMenu` 处理重复关联的分支均直接调用 `DeviceAssociationUtils.disassociate(...)`（内部先停 presence 观察，再 `manager.disassociate`），缺少平台拒绝保护。保护两处调用并核对拒绝后的状态一致性，避免出现「Wi-Fi 已关、presence 已停、关联仍在，却继续误删数据库或退休新关联」以及「恢复 presence 时未核对权限、关联身份和当前启用意图就无条件重开」的问题。
-- 验收：覆盖 5 类场景——停止观察被拒、解除关联被拒、同地址关联已被替换、重复关联清理被拒、正常成功；平台拒绝时不崩溃、不误删库或不退休新关联、界面给一个可操作结果、再次移除可完成；成功路径不变；去掉保护时用例变红。
-- 依据：`app/src/main/java/com/saschl/cameragps/ui/device/CameraDeviceManager.kt:429–470`；`app/src/main/java/com/saschl/cameragps/utils/DeviceAssociationUtils.kt:26–46`；`app/src/main/java/com/saschl/cameragps/ui/device/ScanForDevicesMenu.kt:114`；#100 独立复审（2026-12-08）与 2026-12-12 整体审阅。
-
 ## P2
 
 ### 103. 照片传输拷贝/`prepare()` 阶段的取消与 `IOException` 重叠时的归类

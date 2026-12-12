@@ -294,6 +294,14 @@ internal class DeviceConnectionRequests(
     fun canObserve(request: DeviceConnectionRequest): Boolean =
         isAssociated(request) && bondState(request.address) == PairingBondState.Bonded
 
+    /** Whether presence observation is currently allowed for this exact association. */
+    fun canObserveAssociation(address: String, associationId: Int): Boolean {
+        val normalized = address.uppercase()
+        return appEnabled() &&
+            snapshotAssociations()[normalized] == associationId &&
+            bondState(normalized) == PairingBondState.Bonded
+    }
+
     private fun isAllowedByAppSwitch(request: DeviceConnectionRequest): Boolean =
         request.source == DeviceConnectionSource.Connect || request.source == DeviceConnectionSource.Photo || appEnabled()
 

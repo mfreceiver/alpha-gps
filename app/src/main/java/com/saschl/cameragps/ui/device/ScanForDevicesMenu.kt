@@ -68,6 +68,8 @@ import com.sasch.cameragps.sharednew.ui.theme.AlphaTheme
 import com.sasch.cameragps.sharednew.ui.theme.AlphaType
 import com.saschl.cameragps.service.AssociatedDeviceCompat
 import com.saschl.cameragps.service.AssociationResult
+import com.saschl.cameragps.service.DisassociateFailureReason
+import com.saschl.cameragps.service.DisassociateResult
 import com.saschl.cameragps.service.isUsableDeviceAddress
 import com.saschl.cameragps.ui.BluetoothWarningCard
 import com.saschl.cameragps.ui.LocationWarningCard
@@ -371,7 +373,7 @@ internal fun handleAssociationOkResult(
     duplicateAssociatedText: String,
     duplicateRemovedText: String,
     unreadableResultText: String,
-    onDisassociateDuplicate: (AssociatedDeviceCompat) -> Unit,
+    onDisassociateDuplicate: (AssociatedDeviceCompat) -> DisassociateResult,
     onPairingRequested: (AssociatedDeviceCompat) -> Unit,
 ): ScanIssue = when (result) {
     is AssociationResult.Associated -> {
@@ -384,11 +386,19 @@ internal fun handleAssociationOkResult(
             }
         ) {
             Timber.i("Device ${device.name} already associated, skipping pairing")
-            onDisassociateDuplicate(device)
-            if (sdkInt >= Build.VERSION_CODES.TIRAMISU) {
-                ScanIssue.Notice(duplicateAssociatedText)
-            } else {
-                ScanIssue.Notice(duplicateRemovedText)
+            when (val cleanup = onDisassociateDuplicate(device)) {
+                DisassociateResult.Success -> if (sdkInt >= Build.VERSION_CODES.TIRAMISU) {
+                    ScanIssue.Notice(duplicateAssociatedText)
+                } else {
+                    ScanIssue.Notice(duplicateRemovedText)
+                }
+
+                is DisassociateResult.Rejected -> when (cleanup.reason) {
+                    DisassociateFailureReason.PermissionMissing -> ScanIssue.PermissionMissing
+                    DisassociateFailureReason.PlatformRejected -> ScanIssue.Internal(
+                        cleanup.message ?: unreadableResultText,
+                    )
+                }
             }
         } else {
             // Whether the camera is paired is decided by the pairing flow, from the

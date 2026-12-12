@@ -128,6 +128,114 @@ internal fun CompanionDeviceManager?.getCompanionAssociations(): List<CompanionA
 
 private fun virtualAssociations() = DebugHooks.overrides?.virtualAssociations().orEmpty()
 
+internal fun hasBluetoothConnectPermission(context: Context): Boolean =
+    ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) ==
+        PackageManager.PERMISSION_GRANTED
+
+/**
+ * Point-in-time status of one target association relative to the companion manager.
+ */
+internal enum class AssociationStatus {
+    /** Associations are readable and this exact (address, associationId) is the sole association at this address. */
+    Current,
+
+    /** Associations are readable and this exact (address, associationId) exists alongside another association at the same address. */
+    CurrentWithOther,
+
+    /** Associations are readable, the expected association is gone, and another association now owns this address. */
+    Replaced,
+
+    /** Associations are readable and no association exists for this address. */
+    Missing,
+
+    /** System associations could not be read (missing Nearby devices permission or CDM SecurityException). */
+    Unreadable,
+}
+
+/** Stage of [com.saschl.cameragps.utils.DeviceAssociationUtils.disassociate] where a platform refusal occurred. */
+enum class DisassociateStage {
+    StopPresence,
+    Disassociate,
+}
+
+/** Categorized reason why CompanionDeviceManager refused a disassociate step. */
+enum class DisassociateFailureReason {
+    /** Missing BLUETOOTH_CONNECT or another platform security refusal (`SecurityException`). */
+    PermissionMissing,
+
+    /** Platform refused with another runtime exception (`IllegalArgumentException`, `IllegalStateException`, etc.). */
+    PlatformRejected,
+}
+
+/** Result of stopping presence observation (when requested) and disassociating a camera. */
+sealed interface DisassociateResult {
+    /** The association was removed (virtual or system). */
+    data object Success : DisassociateResult
+
+    /**
+     * The platform refused either stopping presence observation or removing the association.
+     *
+     * @property stage Which step threw the platform exception.
+     * @property reason Whether the refusal was a `SecurityException` or another platform rejection.
+     * @property presenceStopped True only when a real system `stopObservingDevicePresence` call
+     *   succeeded before [DisassociateStage.Disassociate] failed.
+     * @property message Non-blank exception message, if any.
+     */
+    data class Rejected(
+        val stage: DisassociateStage,
+        val reason: DisassociateFailureReason,
+        val presenceStopped: Boolean,
+        val message: String? = null,
+    ) : DisassociateResult
+}
+
+internal fun CompanionDeviceManager?.inspectAssociation(
+    context: Context,
+    address: String,
+    expectedAssociationId: Int,
+    idsIdentify: Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU,
+): AssociationStatus = inspectAssociation(
+    address = address,
+    expectedAssociationId = expectedAssociationId,
+    idsIdentify = idsIdentify,
+    virtualAssociations = virtualAssociations(),
+    isVirtual = { DebugHooks.overrides?.isVirtual(it) == true },
+    hasBluetoothConnectPermission = hasBluetoothConnectPermission(context),
+    readSystemAssociations = { this?.readCompanionAssociations() },
+)
+
+internal fun inspectAssociation(
+    address: String,
+    expectedAssociationId: Int,
+    idsIdentify: Boolean,
+    virtualAssociations: List<VirtualAssociation>,
+    isVirtual: (String) -> Boolean,
+    hasBluetoothConnectPermission: Boolean,
+    readSystemAssociations: () -> List<CompanionAssociation>?,
+): AssociationStatus {
+    val normalized = address.uppercase(Locale.ROOT)
+    if (isVirtual(normalized)) {
+        val matches = virtualAssociations.filter { it.address.equals(normalized, ignoreCase = true) }
+        return classifyAssociationMatches(matches.map { it.id }, expectedAssociationId, idsIdentify)
+    }
+    if (!hasBluetoothConnectPermission) return AssociationStatus.Unreadable
+    val system = readSystemAssociations() ?: return AssociationStatus.Unreadable
+    val matches = system.filter { it.address.equals(normalized, ignoreCase = true) }
+    return classifyAssociationMatches(matches.map { it.id }, expectedAssociationId, idsIdentify)
+}
+
+internal fun classifyAssociationMatches(
+    matchingIds: List<Int>,
+    expectedAssociationId: Int,
+    idsIdentify: Boolean,
+): AssociationStatus = when {
+    matchingIds.isEmpty() -> AssociationStatus.Missing
+    !idsIdentify -> AssociationStatus.Current
+    matchingIds.none { it == expectedAssociationId } -> AssociationStatus.Replaced
+    matchingIds.any { it != expectedAssociationId } -> AssociationStatus.CurrentWithOther
+    else -> AssociationStatus.Current
+}
+
 /**
  * The associated cameras as the device list shows them: their identity from the companion manager
  * ([getCompanionAssociations]), and from the Bluetooth adapter how they are called and whether
