@@ -20,7 +20,8 @@
 #   S13 变异：pre-push 换成一律放行、或去掉可执行位，带命中的提交就推上去（S9–S12 的拒绝来自这个钩子和它的可执行位）
 #   S14 本检出：pre-push 以 100755 入库且可执行，按自己所在位置找得到扫描器；已在远端的历史提交放行
 #   S15 剪刀线不等于正文结束：不经过编辑器的提交流程（-F，三种 cleanup）会把剪刀线之下的尾注保存下来，同样被拒
-#   S16 推送清单逐行严格解析：缺换行、字段数不对、对象 ID 格式或长度不对、全零却不是删除行、夹空行、带回车，一律拒绝
+#   S16 推送清单逐行严格解析：缺换行、字段数不对、对象 ID 格式或长度不对、全零却不是删除行、夹空行、带回车，一律拒绝；
+#       拆字段不按当前目录展开通配符
 set -euo pipefail
 
 HERE=$(cd -- "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")" && pwd)
@@ -438,6 +439,14 @@ feed 'refs/heads/main %s refs/heads/main %s\n' "$LONG" "$ZERO"
 check S16 '两个对象 ID 长度不一致：被拒' rejected
 feed 'refs/heads/main %s refs/heads/main %s\n' "$LONG" "$LONG_ZERO"
 check S16 '64 位对象 ID 格式合法：交给扫描器，因对象不存在被拒' sh -c '[ "$1" -ne 0 ] && ! grep -q "清单" "$2" && grep -q "指纹扫描" "$2"' _ "$RC" "$SB/out"
+# 本地引用可以是任意的版本表达式，里面的通配符是它自己的字符：拆字段时不按当前目录展开，结果不随目录里有什么文件而变
+mkdir "$DIR/scratch-empty" "$DIR/scratch-two"
+: >"$DIR/scratch-two/one" : >"$DIR/scratch-two/two"
+feed_in() { local where=$1; shift; printf "$@" | (cd "$where" && "$PUSH_HOOKS/pre-push") >"$SB/out" 2>&1 && RC=0 || RC=$?; }
+feed_in "$DIR/scratch-empty" '* %s refs/heads/main %s\n' "$HEAD_OID" "$ZERO"
+check S16 '本地引用写成通配符（空目录）：算一个字段，照常交给扫描器' passed
+feed_in "$DIR/scratch-two" '* %s refs/heads/main %s\n' "$HEAD_OID" "$ZERO"
+check S16 '本地引用写成通配符（目录里有两个文件）：结果与空目录相同' passed
 check S16 '以上被拒的清单都没有改动任何提交' test "$(head_of)" = "$HEAD_OID"
 
 if [ "$FAILED" -ne 0 ]; then
