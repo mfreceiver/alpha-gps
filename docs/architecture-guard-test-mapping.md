@@ -370,3 +370,17 @@ cd /tmp/alphagps-4e7f3d20 && bash scripts/architecture_guard_test.sh
 ```
 
 单看某一条：`git show 4e7f3d20:scripts/architecture_guard_test.sh`，按第 1 节的 id 顺序数 `check` 调用即可；`enumerate_checks.py` 的展开结果（`check-ids-expanded.tsv`，含 id → 旧脚本行号）与归类结果（`mapping.tsv`）随本表的生成脚本一起留在证据目录里，没有入库。
+
+## 6. D-041 迁移补记（调试保留子树 + 明写路径）
+
+`DECISIONS.md` D-041（2026-12-13）将 R7 契约收窄为「调试保留子树 + 明写路径」：调试保留根固定为 `com.saschl.cameragps.debug` 与 `com.saschl.cameragps.ui.preview`，布局检查（`LAYOUT root:`）先于规则运行，R7 只对写出的路径做完整词段比对（星号导入登记包路径、不带 `.*`），不再收集调试顶层声明或推断生产声明前缀。`scripts/architecture_guard_test.sh` 中 R7 族的迁移去向如下：
+
+- **场景 3（`r7pkgstar`）**：星号导入目标改为登记包路径（`com.saschl.cameragps.ui.preview`，不带 `.*`）。
+- **场景 9（id 197–209 与新增 F1–F7）**：调试包统一迁入保留根（`com.saschl.cameragps.debug.*`）；嵌套类型（`r7nested` / `r7nestedtemplate`）按写出的路径登记；原依赖「调试包下生产子包合法」或「非保留根调试声明」的夹具按 D-041 改写；新增布局证伪夹具（`f7-debug-outside`、`f7-prod-inside`、`f7-prod-sibling-ancestor`）与 astra F1–F6 对照夹具（`f1-shadow-param`、`f2-overload-fqn`、`f3-upper-segment`、`f4-prop-member`、`f5-f6-star-and-ann`）。
+- **场景 10（`misappropriate-sourceset`）**：跨源集改名夹具改用 `sharednew/src/commonMain` → `sharednew/src/androidMain`（R2），避免 `app/src/debug` 声明非保留根触发 `LAYOUT root:`。
+- **场景 11（`DBGP` 与兄弟包对照）**：调试包迁入 `com.saschl.cameragps.debug.kit`，兄弟包使用 `com.saschl.cameragps.debugger.*` 验证完整词段边界；全限定名与星号导入均按写出的路径登记。
+- **场景 17 / 18 变异迁移**：
+  - 退役旧符号收集变异（变异 15、27、32）：R7 不再收集调试顶层声明。
+  - 改写变异 16（去掉保留根比对的词段边界 → 兄弟包 `debugger` 误报）、变异 16b（跳过 `debug_root_layout` → F7 越根布局漏报）、变异 24（星号导入不去掉 `.*` → 目标带 `.*`）。
+  - 保留并更新变异 101（`package_mutex` 恒无冲突）、变异 102（删除保留根比对 → R7 永不命中），新增变异 103（R7 只看首个大写段截短的 `target` → 大写段后成员链被截断）。
+- **场景 18（`s18-decl`、`s18-mixed`、`rebind`、`mutex-two`）**：`s18-decl` 按写出路径断言嵌套类型与 companion；`s18-mixed` 验证包互斥 `LAYOUT app:` 与保留根 `LAYOUT root:` 同时拒收且非保留根导入不产生 R7；`rebind` 与 `mutex-two` 的调试包迁入保留根。

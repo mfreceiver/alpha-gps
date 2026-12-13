@@ -42,7 +42,7 @@ architecture-guard: FAIL (基线外 1 处，过期键 0 条)
 
 **怎么跑。** 在仓库根运行 `scripts/architecture_guard.sh --strict`；`scripts/check.sh` 自动运行同一条命令，所以交付前不必单独跑。`--git-ref <提交>` 改读该版本的源码复算（可与审计时点的实现对照）。退出码：0 通过；1 有违规（含调试源集与生产源集撞包）或拒绝更新；2 用法、配置或扫描错误（基线不在固定位置、HEAD 里没有基线、受管源集里有 Java 源码、符号链接或子模块、源码不是 UTF-8、源码路径写不进基线、源码词法读不下去）。
 
-**查什么。** 四个生产源集（`app/src/main`、`app/src/debug`、`sharednew/src/commonMain`、`sharednew/src/androidMain`）里被 git 跟踪或新建且未被忽略的 Kotlin 源码：package、import（含 `as` 别名、`*` 星号导入、合法的换行与注释、反引号包住的名字）和代码里的全限定名（含字符串模板里的代码；多美元字符串按 Kotlin 的规则判断是否插值）。声明按轻量结构解析（嵌套类型、`companion object`、顶层函数与属性），只用来得到「只在 debug 声明的类型 / 顶层函数 / 属性 / 包」这个目标集合。注释、KDoc、字符串字面文本不读。工作区与 `--git-ref` 走同一个读取入口：严格 UTF-8（允许开头的 BOM），CR、CRLF 规范成 LF，行号与编辑器一致。一条命中记第一条符合的规则：
+**查什么。** 四个生产源集（`app/src/main`、`app/src/debug`、`sharednew/src/commonMain`、`sharednew/src/androidMain`）里被 git 跟踪或新建且未被忽略的 Kotlin 源码：package、import（含 `as` 别名、`*` 星号导入、合法的换行与注释、反引号包住的名字）和代码里的全限定名（含字符串模板里的代码；多美元字符串按 Kotlin 的规则判断是否插值）。声明按轻量结构解析，仅用于辨认同次扫描里的嵌套具名类型（供 R1–R6 按最长匹配登记嵌套类型）。注释、KDoc、字符串字面文本不读。工作区与 `--git-ref` 走同一个读取入口：严格 UTF-8（允许开头的 BOM），CR、CRLF 规范成 LF，行号与编辑器一致。一条命中记第一条符合的规则：
 
 | 规则 | 发起方 | 禁止引用 |
 |---|---|---|
@@ -52,17 +52,17 @@ architecture-guard: FAIL (基线外 1 处，过期键 0 条)
 | R4 | 公共库（全部） | 应用 |
 | R5 | 公共库 | `android.`、`java.`、`javax.`（`sharednew/src/androidMain/` 源集与 `*.android.kt` 文件豁免，只计数） |
 | R6 | 应用的 `ui` 包 | `android.bluetooth`、`android.companion` |
-| R7 | 应用的 main 源集、公共库 | 只在 `app/src/debug` 源集声明的类型、顶层函数与属性，以及只在 debug 声明的包 |
+| R7 | 应用的 main 源集、公共库 | 写出的路径命中调试保留根（`com.saschl.cameragps.debug`、`com.saschl.cameragps.ui.preview`）或其子包 |
 
-**包互斥。** 设 D 为 `app/src/debug` 里 Kotlin 文件声明的包，P 为 `app/src/main`、`sharednew/src/commonMain`、`sharednew/src/androidMain` 里声明的包：D ∩ P 非空即违规，退出 1，每个冲突包输出一行并列出两侧见证文件（各取排序最前的那个），例如 `LAYOUT app: com.example.debug.ui app/src/main/java/com/example/ui/Panel.kt ↔ app/src/debug/java/com/example/debug/ui/DebugPanel.kt`。这些行先于规则命中输出，不进基线，`--update-baseline` 与 `--init-baseline` 同样拒绝；没有冲突时不输出任何额外的行。`commonMain` 与 `androidMain` 同包合法（expect / actual），测试源集不受管。工作区与 `--git-ref` 用同一判定。接缝的写法：生产代码只经 `app/src/main` 里声明的接口（`DebugOverrides`、`CameraBleTransport`）引用调试实现，调试文件都在调试独占包里；生产文件 `import` 调试包会被 R7 在 import 行拦下。
+**包互斥与调试保留根布局（D-025、D-041）。** 两条布局约束先于规则检查执行，违反即输出 `LAYOUT` 行并退出 1，不进基线，`--update-baseline` 与 `--init-baseline` 同样拒绝；没有冲突时不输出任何额外的行。工作区与 `--git-ref` 用同一判定：
 
-- R7 按声明判断：收集 `app/src/debug` 里非 `private` 的顶层声明——类、对象、接口、类型别名、函数、属性（含扩展函数与扩展属性），以及只在 debug 声明的包。嵌套类型与 `companion object` 的成员不单独登记：`import pkg.Outer.Nested` 与全限定名 `pkg.Outer.Nested` 都记到外层类型 `Outer`。引用分三条路查，每处只记一次：
-  - 显式导入（具名、`as` 别名、`import pkg.Sym.Nested`）命中任意调试专属声明，含函数与属性；import 行已计数，正文里同一目标的别名调用不重复计。
-  - 代码里的全限定名，包括全小写的链（`com.x.debug.debugProbe()` 记到 `debugProbe`，`com.x.debug.latencyPresets.size` 记到 `latencyPresets`）。
-  - 星号导入只在 debug 声明的包：生产文件里的 `import com.x.debug.*` 在 import 行命中，目标记作 `com.x.debug.*`。星号导入作用域里的裸名不查——包互斥保证调试独占包不同时出现在生产源集里，裸名引用不到调试符号。
-  - 扩展成员只经显式导入拦：`obj.debugOnlyExtension()` 不解析接收者类型，不按 `.member` 猜。
+- **包互斥（`LAYOUT app:`）**：设 D 为 `app/src/debug` 里 Kotlin 文件声明的包，P 为 `app/src/main`、`sharednew/src/commonMain`、`sharednew/src/androidMain` 里声明的包：D ∩ P 非空即违规，每个冲突包输出一行并列出两侧见证文件（各取排序最前的那个），例如 `LAYOUT app: com.saschl.cameragps.debug.ui app/src/main/java/com/saschl/cameragps/ui/panel/Panel.kt ↔ app/src/debug/java/com/saschl/cameragps/debug/RuntimeOverrides.kt`。`commonMain` 与 `androidMain` 同包合法（expect / actual），测试源集不受管。
+- **调试保留根（`LAYOUT root:`）**：调试保留根固定为 `com.saschl.cameragps.debug` 与 `com.saschl.cameragps.ui.preview`（新增调试根须另行决定，不在守卫里默许）。`app/src/debug` 里每个 Kotlin 文件的声明包必须落在某个保留根内；生产源集（`app/src/main`、`sharednew/src/commonMain`、`sharednew/src/androidMain`）的 Kotlin 文件不得声明落在任何保留根内的包。生产祖先包与兄弟包（含与根同拼写起头的兄弟，如 `com.saschl.cameragps.debugger`）合法；生产子包落在保留根内为布局违规。
 
-  debug 声明的包的生产子包（debug 有 `com.x.feature`、main 有 `com.x.feature.prod`）不算调试专属，debug 独占包的子包算。
+接缝的写法：生产代码只经 `app/src/main` 里声明的接口（`DebugOverrides`、`CameraBleTransport`）引用调试实现，调试文件都在保留根内；生产文件引用保留根会被 R7 拦下。
+
+- **R7 判据（D-041）**：只对**写出的路径**做完整词段比对——显式导入目标、别名目标、星号导入的包、正文里的全限定点链（含全小写链与多段成员链）。路径等于保留根或落在保留根之下即命中，按写出的路径登记一行（星号导入登记包路径，不带 `.*`，确保可写进基线）；`app/src/debug` 源集自身的引用不查 R7。不再收集调试顶层声明、不再推断包归属或生产声明前缀；同形的生产声明、局部接收者、外部与生成命名空间不参与判定。
+- **R7 已知边界**：反射字符串、接收者类型未写明的扩展成员调用、星号导入作用域里的裸名不在 R7 范围内；两变体均可编译的局部改绑写法若未写出保留根路径不会由 R7 拦截。`scripts/check.sh` 的 release 变体编译门禁（`:app:compileReleaseKotlin --rerun`）继续独立承担「调试源码不进 release 变体」的实证。
 - Java 不在范围内：四个源集里出现 `.java` 时守卫直接报错退出（它不认识 Java 的引用写法，不静默跳过）；`heif/` 模块不在四个源集里，由 Gradle 依赖与编译核对。四个源集及其上级目录、目录下的任何一级里出现符号链接或子模块（gitlink）时同样直接报错退出——守卫既不跟随也不跳过，因为 kotlinc 会编译它们；请换成源集里的普通文件，或把它们移出四个受管源集。`build/` 目录下的内容照旧不扫描。
 
 **基线。** 现有命中逐条登记在 `docs/architecture-guard-baseline.txt`，每行「规则 ID | 源集 | 文件路径（相对源集） | 目标完整限定符 | 次数」。基线只按 `\n` 拆行，每一行都必须能原样读回同一组键：写不进基线的源码路径（含 `|`、反斜杠、控制字符、Unicode 行分隔符、首尾空白）在扫描入口就拒绝并退出 2，不留坏基线；写基线之前再断言新内容能原样读回同一组键，否则不写。基线只允许下降：
