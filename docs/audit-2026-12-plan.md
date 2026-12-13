@@ -1819,7 +1819,7 @@ find app/build sharednew/build heif/build -type f \( -name 'TEST-*.xml' -o -name
   - 双变体 APK（不走构建缓存，两个 Kotlin 编译任务 `--rerun`）：调试包里 `DebugHooks`、`DebugOverrides`、`VirtualAssociation` 在根包，`RuntimeOverrides` 在调试包、实现根包的 `DebugOverrides` 并保留无参构造，反射链路成立；`com.saschl.cameragps.debug` 下 92 个类定义、清单含 `VirtualCameraReceiver`、调试资源名在。发布包按 R8 mapping 的原始名：`DebugHooks`、`DebugOverrides` 保留，`com.saschl.cameragps.debug.*` 与仅调试的 `ui.preview.*` 均为 0，调试资源与清单项为 0；反射目标字面量仍在，找不到类时走 `DebugHooks.load` 的空值回退。
 - **未改**：`docs/audit-2026-12.md:243` 仍写旧路径 `AP/debug/DebugOverrides.kt`，属于历史审计报告。
 - **第 2、3 步前的规模发现与排序调整**：旧自测 1,761 条断言里有 1,180 条的夹具是「调试与生产同包」（场景 1：2、3：2、6：5、9：8、11：45、17：22、18：1096）。给守卫临时加上「同包即失败」的原型后，其中 467 条直接变红、713 条碰巧仍绿（只断言输出里有某一行）。所以先出**逐条归类提案**交所有者确认，再动旧断言；第 2 步（布局检查）的提交里就要按归类结果改写混包夹具，不能等第 3 步。归类按 astra 报告 §4 的三类：同一语义继续 / 由布局拒绝或编译器验证且有新红绿对照 / 依赖已退役的解析算法、仅归档并由所有者决定；只有前两类算新门禁的覆盖。
-- **证据**：集成者 `~/.local/share/alphagps-evidence/archive-20261213/integration/wave2-99/step0/`（基线、两棵历史树的旧实现输出、断言清单与量测 L）与 `…/step1/`（两入口输出、`check.log`、构建日志、`apk-verify.md`），均附 `SHA256SUMS`。本步没有独立复审，并入 Wave 2 批末复审。
+- **证据**：集成者 `~/.local/share/alphagps-evidence/archive-20261213/integration/wave2-99/step0/`（基线、两棵历史树的旧实现输出、断言清单与量测 L）与 `…/step1/`（两入口输出、`check.log`、构建日志、`apk-verify.md`），均附 `SHA256SUMS`。本步没有独立复审，并入 Wave 2 批末复审；复审按所有者指示用 Gemini 4 Hydrogen（`DECISIONS.md` D-037），范围另含签收之后提交、尚未复审的 `b64c58db`。
 
 ### 持续进行
 
