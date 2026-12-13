@@ -376,10 +376,9 @@ DECLARATION_MODIFIERS = ("private", "protected", "public", "internal", "abstract
 class Declarations:
     """一个文件里按结构认出来的声明。"""
 
-    __slots__ = ("top_level", "all_types")
+    __slots__ = ("all_types",)
 
     def __init__(self):
-        self.top_level = []  # [简单名]：顶层非 private 的类型、函数与属性，R7 的收集对象
         self.all_types = []  # [Outer, Outer.Nested, …]：全部具名类型（含嵌套），R1–R6 把引用链解析到这一层
 
 
@@ -1061,8 +1060,7 @@ def parse_declarations(tokens, start_index=0):
       后面紧跟 { 才把它作为类体压栈。无体类型不压栈，后面的 init 块、次构造器、lambda 里的局部类不会挂到它
       名下，也就不会和真正的嵌套类型共享一个名字。
     - companion object 记作 Outer.Companion，里面的类型是 Outer.Companion.X；枚举项 A { … } 与匿名对象是匿名块。
-    - 顶层非 private 的 class / interface / object / typealias / fun / val / var 是 R7 的收集对象；同一限定名只要
-      在别的源集也出现就不算调试专属，这由 debug_only_symbols 判断。
+    - R7 按写出路径比对，不再收集调试顶层声明；这里只保留全部具名类型供 R1–R6 把引用链解析到这一层。
     """
     found = Declarations()
     stack = []  # 具名类型体压入 (简单名, 类体 { 下标)；匿名对象与枚举项压入 (None, { 下标)；其余代码块压入 None
@@ -1080,8 +1078,6 @@ def parse_declarations(tokens, start_index=0):
         stmt_boundary_at[key] = max(stmt_boundary_at.get(key, 0), pos)
 
     def record(declared, private_declaration, is_type=False):
-        if not stack and not private_declaration:
-            found.top_level.append(declared)
         if is_type and all(owner is not None and owner[0] is not None for owner in stack):
             found.all_types.append(".".join([*[owner[0] for owner in stack], declared]))
 
@@ -1523,7 +1519,7 @@ def scan(files):
     analyzed = [analyze(source_set, path, text) for source_set, path, text in files]
     conflicts = package_mutex(analyzed)
     root_violations = debug_root_layout(analyzed)
-    if not conflicts:
+    if not conflicts and not root_violations:  # 布局违规优先报告（D-041），不被模块校验盖过
         for source in analyzed:
             check_module(source)
     all_types = {f"{source.package}.{declared}" for source in analyzed for declared in source.declarations.all_types}

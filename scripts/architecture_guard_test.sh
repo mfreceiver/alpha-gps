@@ -100,7 +100,7 @@ out_has() { grep -qF -- "$1" "$TMP/out"; }
 out_lacks() { ! grep -qF -- "$1" "$TMP/out"; }
 err_has() { grep -qF -- "$1" "$TMP/err"; }
 err_lacks() { ! grep -qF -- "$1" "$TMP/err"; }
-rc_out() { rc_is "$1" && out_has "$2"; }
+rc_out() { rc_is "$1" || return 1; shift; for l in "$@"; do out_has "$l" || return 1; done; }
 rc_err() { rc_is "$1" && err_has "$2"; }
 rc_out_err() { rc_is "$1" && out_has "$2" && err_has "$3"; }
 rc_err_lacks() { rc_is "$1" && ! grep -qF -- "$2" "$TMP/err"; }
@@ -645,7 +645,7 @@ check "未知参数 → 用法错误" rc_is 2
 guard "$R" --help
 check "--help → 0" rc_out 0 "R7"
 guard "$R" -h
-check "-h 打印头注释 → 0" rc_out 0 "声明的类型（类 / 对象 / 接口 / 类型别名，含嵌套）"
+check "-h 打印头注释 → 0" rc_out 0 "调试保留根（com.saschl.cameragps.debug、com.saschl.cameragps.ui.preview）"
 check "-h 只打印头注释" out_lacks "set -uo pipefail"
 
 echo "场景 8：Kotlin 词法（逐行对应复审报告的样例表）"
@@ -782,24 +782,6 @@ kt "$R" "$DBG" com.saschl.cameragps.debug 'val tag = "${1 + 1}"' 'val raw = $$""
 kt "$R" "$APP_MAIN/AppServices.kt" com.saschl.cameragps "import $DBG_TYPE"
 guard "$R"
 check "字符串模板（含多美元插值）之后的保留根引用照常命中" rc_out 1 "R7 $APP_MAIN/AppServices.kt:2 → $DBG_TYPE"
-python3 - <<'PY' "$HERE" && rc_decl=0 || rc_decl=1
-import importlib.util, pathlib, sys
-spec = importlib.util.spec_from_file_location("ag", pathlib.Path(sys.argv[1]) / "architecture_guard.py")
-ag = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(ag)
-source = '''package com.saschl.cameragps.debug
-val tag = "${1 + 1}"
-val raw = $$"""$${1}"""
-object RuntimeOverrides
-@Target(AnnotationTarget.TYPE) annotation class Ann
-fun @Ann String.debugThing() = 1
-val @Ann String.debugVal get() = 1
-fun (() -> Unit).debugFn() = 1
-'''
-top = set(ag.analyze("app/src/debug", "Debug.kt", source).declarations.top_level)
-sys.exit(0 if {"RuntimeOverrides", "debugThing", "debugVal", "debugFn"} <= top else 1)
-PY
-check "声明收集：字符串模板之后的顶层类型、带类型注解的扩展声明 / 扩展属性、函数类型接收者扩展都进入顶层声明表" [ "$rc_decl" -eq 0 ]
 R=$(new_repo r7nestedtemplate)
 kt "$R" "$DBG" com.saschl.cameragps.debug 'class Holder { val tag = "${1 + 1}"; class Nested }' \
   'val text = "$ tag"'
@@ -858,6 +840,29 @@ kt "$R" "$APP_MAIN/debug/prod/Stable.kt" com.saschl.cameragps.ui.preview.sub "ob
 guard "$R"
 check "F7：生产文件声明包落入第二保留根（com.saschl.cameragps.ui.preview.sub）→ LAYOUT root: 拒绝" \
   rc_out 1 "LAYOUT root: app/src/main/java/com/saschl/cameragps/debug/prod/Stable.kt package com.saschl.cameragps.ui.preview.sub"
+R=$(new_repo f7-prod-inside-lib)
+kt "$R" "$LIB_CM/debug/prod/Stable.kt" com.saschl.cameragps.debug.prod "object Stable"
+guard "$R"
+check "F7：commonMain 生产文件声明包落入保留根 → LAYOUT root: 拒绝（优先于模块校验）" \
+  rc_out 1 "LAYOUT root: $LIB_CM/debug/prod/Stable.kt package com.saschl.cameragps.debug.prod"
+kt "$R" "$LIB_CM/debug/prod/Stable.kt" com.saschl.cameragps.ui.preview.android "object Stable"
+guard "$R"
+check "F7：androidMain 之外的公共库源集落入第二保留根 → LAYOUT root: 拒绝" \
+  rc_out 1 "LAYOUT root: $LIB_CM/debug/prod/Stable.kt package com.saschl.cameragps.ui.preview.android"
+rm "$R/$LIB_CM/debug/prod/Stable.kt"
+kt "$R" "$LIB_AM/preview/Stable.kt" com.saschl.cameragps.ui.preview.android "object Stable"
+guard "$R"
+check "F7：androidMain 生产文件声明包落入保留根 → LAYOUT root: 拒绝（不被 check_module 盖过）" \
+  rc_out 1 "LAYOUT root: $LIB_AM/preview/Stable.kt package com.saschl.cameragps.ui.preview.android"
+guard "$R" --init-baseline
+check "F7：保留根布局违规时 --init-baseline 拒绝（退出 1，不写基线）" rc_out 1 "architecture-guard: FAIL (调试保留根布局：共 1 处越界)"
+check "F7：拒绝登记时不写基线文件" [ ! -e "$R/docs/architecture-guard-baseline.txt" ]
+rm "$R/$LIB_AM/preview/Stable.kt"
+R=$(new_repo f7-debug-lib-pkg)
+kt "$R" "$APP_DEBUG/debug/C.kt" com.sasch.cameragps.sharednew.debug "object C"
+guard "$R"
+check "F7：调试文件声明公共库包（不在保留根内）→ LAYOUT root: 拒绝（不被 check_module 盖过）" \
+  rc_out 1 "LAYOUT root: $APP_DEBUG/debug/C.kt package com.sasch.cameragps.sharednew.debug"
 R=$(new_repo f7-prod-sibling-ancestor)
 kt "$R" "$DBG" com.saschl.cameragps.debug "fun debugOnly() = 0"
 kt "$R" "$APP_MAIN/debugger/Stable.kt" com.saschl.cameragps.debugger "object Stable"
@@ -873,9 +878,9 @@ check "F7：生产兄弟包（debugger / ui.previewer）与祖先包（cameragps
 R=$(new_repo f1-shadow-param)
 kt "$R" "$DBG" com.saschl.cameragps.debug.feature "fun leak() = 1"
 kt "$R" "$APP_MAIN/AppServices.kt" com.saschl.cameragps \
-  'fun runIt(com: Any) = com.saschl.cameragps.debug.feature.leak()'
+  'fun runIt(): Int { val feature = 1; return com.saschl.cameragps.debug.feature.leak() + feature }'
 guard "$R"
-check "F1：正文写出保留根全限定链，即使形参名为 com 仍按明写路径命中 R7" \
+check "F1：正文写出保留根全限定链，即使同名局部变量 feature 存在仍按明写路径命中 R7" \
   rc_out 1 "R7 $APP_MAIN/AppServices.kt:2 → com.saschl.cameragps.debug.feature.leak"
 R=$(new_repo f2-overload-fqn)
 kt "$R" "$DBG" com.saschl.cameragps.debug.feature "fun pick(x: Int) = 1"
@@ -898,10 +903,14 @@ kt "$R" "$APP_MAIN/debugger/Stable.kt" com.saschl.cameragps.debugger "val shortc
 kt "$R" "$APP_MAIN/AppServices.kt" com.saschl.cameragps \
   "val ok = com.saschl.cameragps.debugger.shortcut.length" \
   "val bad = com.saschl.cameragps.debug.feature.shortcut.length"
+kt "$R" "$APP_MAIN/prod/Private.kt" com.saschl.cameragps.prod \
+  "private val shortcut = \"stable\"" \
+  "val len = com.saschl.cameragps.prod.shortcut.length"
 guard "$R"
 check "F4：兄弟包属性成员访问（.length）不误报，保留根属性成员访问按写出路径命中 R7" \
   rc_out 1 "R7 $APP_MAIN/AppServices.kt:3 → com.saschl.cameragps.debug.feature.shortcut.length"
 check "F4：兄弟包那一行不产生 R7" out_lacks "debugger.shortcut"
+check "F4：生产文件按全限定名访问本文件 private 顶层属性不误报 R7（astra 反例）" out_lacks "R7 $APP_MAIN/prod/Private.kt"
 R=$(new_repo f5-f6-star-and-ann)
 kt "$R" "$DBG" com.saschl.cameragps.debug '@Target(AnnotationTarget.TYPE) annotation class Ann' \
   'fun @Ann String.debugThing() = 1'

@@ -7,9 +7,14 @@
 #   R4 公共库（全部）             → 应用
 #   R5 公共库                    → android. / java. / javax.（androidMain 源集与 *.android.kt 不计）
 #   R6 应用的 ui 包               → android.bluetooth、android.companion
-#   R7 应用的 main 源集、公共库    → 只在 app/src/debug 源集声明的类型（类 / 对象 / 接口 / 类型别名，含嵌套）、顶层
-#                                    函数与属性，以及只在 debug 声明的包；只认显式导入（含 as 别名、* 星号）与全限定名
+#   R7 应用的 main 源集、公共库    → 调试保留根（com.saschl.cameragps.debug、com.saschl.cameragps.ui.preview）；
+#                                    只对写出的路径做完整词段比对：显式导入（含 as 别名）、星号导入（登记包路径，
+#                                    不带 .*）与全限定名。不解析绑定、不推断包归属（D-041）
 #
+# 保留根布局（D-041，先于其它检查）：app/src/debug 的文件必须声明保留根内的包；生产源集（app/src/main、
+# sharednew/src/commonMain、sharednew/src/androidMain）不得声明保留根内的包。违反时每个文件输出一行
+# 「LAYOUT root: <源集>/<文件> package <包>（<说明>）」并以退出码 1 结束，布局违规不进基线（--init-baseline /
+# --update-baseline 拒绝）。
 # 包互斥：app/src/debug 里声明的包不得出现在 app/src/main、sharednew/src/commonMain、sharednew/src/androidMain 里
 # （commonMain 与 androidMain 同包是 expect / actual，合法）。有冲突时每个包输出一行
 # 「LAYOUT app: <包> <生产侧文件> ↔ app/src/debug/<文件>」并以退出码 1 结束。包互斥成立时生产文件只能经显式导入或
