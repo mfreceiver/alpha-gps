@@ -1865,6 +1865,18 @@ find app/build sharednew/build heif/build -type f \( -name 'TEST-*.xml' -o -name
   - 过程：第一版把任务行拼成了 `> Task ::app:…`（变量已带冒号又拼了一次），S1 立刻变红并报「没有真实执行」；订正后转绿。没有删断言，也没有放宽判定。
   - 统一入口 `scripts/check.sh` 等 T2 合入后跑一次，结果记在 T2 的集成小节。
 
+### Wave 2（#99）T2 合入与反向验收（2026-12-13）
+
+- **合入**：`glm-5.4` 子会话在 `t3/arch-guard-package-mutex-lexical`（基于 `4e7f3d20`）交付两笔相邻提交 `c8dd03ca`（守卫与头注释）、`61d515f3`（自测、`ARCHITECTURE.md`、族表）；集成者按提交逐个 cherry-pick 并以仓库身份重写作者（子会话用的是占位身份 `step23 <step23@example.invalid>`），得到 `f1fe24ab`、`1e04d86e`。守卫 14,013 → 2,203 行，自测 13,814 → 2,196 行、断言 1,761 → 589 条、耗时 192 s → 22 s。
+- **反向验收**（集成者独立复跑，证据 `~/.local/share/alphagps-evidence/archive-20261213/wave2-99/step23-integration/`，附 `SHA256SUMS`）：
+  1. 两入口同一判定：`--strict` 与 `--strict --git-ref HEAD` 都是 rc=0，stdout 的 sha256 都是 `679733f9fa330a194cf7f7b94d44bd68d8437ed03ff4f56ebe019e6468040ade`（与第 0 步基线一致）；末行 `PASS (58 处 / 25 文件，基线外 0 处)`。
+  2. 混包快照双拒绝：临时克隆里加一个声明 `com.saschl.cameragps.ui` 的调试文件并提交，工作区与 `--git-ref HEAD` 入口都 rc=1、同一行 `LAYOUT app: …`，`--update-baseline` 与 `--init-baseline` 同样拒绝，基线未被改写。
+  3. 历史树差分：旧实现（`git show 4e7f3d20:scripts/architecture_guard.py`，需设 `ARCHITECTURE_GUARD_ROOT`）对 `2322d598`、`781b4d8d`、`3d6a10e9` 各 58 处命中，新实现逐行相同；两棵混包树（`2322d598`、`781b4d8d`）新实现额外 rc=1 并输出同一行 LAYOUT，`3d6a10e9` 两边都 rc=0。
+  4. 反向埋错：包互斥恒判无冲突 → 572 passed / 17 failed；`debug_reference` 恒返回 None（R7 词法检查失效）→ 523 passed / 66 failed；还原后守卫 sha256 与提交一致。
+  5. 族表对账：`docs/architecture-guard-test-mapping.md` 18 行、id 连续覆盖 1–1761 无缺口，559 + 66 + 1136 = 1,761。
+  6. 统一检查 `scripts/check.sh`：末行 `check: PASS`、rc=0；`> Task :app:compileReleaseKotlin` 不带状态后缀实际执行；测试 1,709 + 398 = 2,107；行覆盖 79.83%（22469 / 28147）；守卫自测 22 s。
+- **基线**：`docs/architecture-guard-baseline.txt` 字节不变（`git diff 4e7f3d20 -- docs/architecture-guard-baseline.txt` 为空）。未复审、复审前不签收。
+
 ### 持续进行
 
 **抽查埋错**（每次改动核心模块后；B1 首次补洞须逐项跑指定反例，以后每次挑 3–5 个，不必重复 30 个）。从此次受影响的业务规则里挑：优先一个边界、一个顺序 / 旧 owner、一个用户可观察的结果；不要挑会直接编译失败的无效改动。在干净、独立、包含待验改动的临时副本进行，所有者的编辑区保持原样。
