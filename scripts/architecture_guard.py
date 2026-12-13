@@ -31,9 +31,10 @@
 UTF-8、去掉 BOM、CRLF / CR / LF 统一成 LF，同一个文件在工作区和历史里得到同一个行号。
 
 守卫是源码层面的约束，不解析类型：R1–R7 都只看写出来的 import 与全限定名，经别的对象转发的依赖、反射与回调
-时序都不在范围内。R7 按声明的轻量结构（嵌套类型、companion、顶层函数与属性）收集只在 debug 源集出现的非
-private 顶层类型、函数、属性与包，再看 main 与公共库的引用是否落在它们之下。包互斥成立时，生产文件引用调试
-专属符号只能写显式导入或全限定名（含 as 别名与星号导入），都会在 import 行或引用处被看到。
+时序都不在范围内。R7 按调试保留子树与明写路径判定（DECISIONS.md D-041）：app/src/debug 的 Kotlin 文件必须声明在
+保留根（com.saschl.cameragps.debug、com.saschl.cameragps.ui.preview）内，生产源集不得声明落在保留根内的包
+（违反即 LAYOUT 退出 1，不进基线）；main 与公共库里写出的路径（显式导入、as 别名目标、星号导入的包、正文全限定链）
+按完整词段命中任一保留根即报 R7。
 """
 import argparse
 from collections import Counter
@@ -55,6 +56,7 @@ SOURCE_SETS = APP_SOURCE_SETS + LIB_SOURCE_SETS
 SOURCE_SET_PREFIXES = tuple(dict.fromkeys(
     "/".join(source_set.split("/")[:size]) for source_set in SOURCE_SETS for size in (1, 2, 3)))
 APP_PACKAGE = "com.saschl.cameragps"
+DEBUG_ROOTS = (APP_PACKAGE + ".debug", APP_PACKAGE + ".ui.preview")
 LIB_PACKAGE = "com.sasch.cameragps.sharednew"  # 公共库的包不在应用包之下，两者是并列的
 COMPOSE_PACKAGE = "androidx.compose"
 PLATFORM_PACKAGES = ("android.", "java.", "javax.")
@@ -79,11 +81,12 @@ RULES = (
     ("R4", "公共库（全部）", "应用"),
     ("R5", "公共库", "Android 平台 API（android.、java.、javax.）；androidMain 源集与 *.android.kt 不计"),
     ("R6", "应用的 ui 包", "android.bluetooth、android.companion"),
-    ("R7", "应用的 main 源集、公共库", "只在 app/src/debug 源集声明的类型、顶层函数与属性，以及只在 debug 声明的包"),
+    ("R7", "应用的 main 源集、公共库",
+     "写出的路径命中调试保留根（com.saschl.cameragps.debug、com.saschl.cameragps.ui.preview）及其子包"),
 )
 RULE_INDEX = {rule: index for index, (rule, _, _) in enumerate(RULES)}
 SET_INDEX = {source_set: index for index, source_set in enumerate(SOURCE_SETS)}
-# R7 收集的顶层声明：类型（类、对象、接口、类型别名）与成员（函数、属性）。嵌套在里面的声明只经外层名字引用，不单独收集。
+# 类头与嵌套类型结构解析使用的关键字（供 R1–R6 的嵌套具名类型定位）。
 DECLARATION_KEYWORDS = ("class", "interface", "object", "typealias")
 MEMBER_KEYWORDS = ("fun", "val", "var")
 # 可见性修饰符：类头里主构造器之前只有后面确实是 constructor 时才算这个类头的一部分；类型位置与表达式操作数里不出现。
@@ -1409,75 +1412,23 @@ def check_module(source):
         raise ValueError(f"{source.source_set}/{source.path}：package {package} 与所在模块不符（应以 {expected} 开头）")
 
 
-def containing_package(name, packages):
-    """name 所在的包：它的各级前缀里最长、确实有文件声明的那个；没有返回 None。"""
-    prefix = name
-    while prefix is not None:
-        if prefix in packages:
-            return prefix
-        prefix = prefix.rpartition(".")[0] if "." in prefix else None
-    return None
+def in_debug_root(name):
+    """完整词段比对：name 等于某个调试保留根，或落在某个保留根之下。"""
+    return any(under(name, root) for root in DEBUG_ROOTS)
 
 
-def _production_member(chain, package, all_types):
-    """链在已声明的生产包 package 之后是否落到该包里的生产类型：是则按生产引用解释（包优先于同名调试声明）。"""
-    remainder = chain[len(package) + 1:] if len(chain) > len(package) else ""
-    if not remainder:
-        return False
-    first = remainder.split(".")[0]
-    return f"{package}.{first}" in all_types
+def debug_reference(target, full):
+    """main 或公共库写出的路径命中调试保留根或其子包时返回要登记的目标，否则返回 None。
 
-
-def _production_subtree(name, packages):
-    """name 之下是否有已声明的生产包（含更深层的子包）：导入包前缀时编译器按包解析。"""
-    return any(not debug and under(package, name) for package, debug in packages.items())
-
-
-def debug_reference(target, full, debug_types, packages, all_types, production_symbols):
-    """main 或公共库对调试专属符号的引用：返回要登记的目标，没有返回 None。
-
-    判定顺序：
-    1. 链本身是生产侧顶层声明（函数、属性、类型）时按生产引用处理（例如 debug 包里同名函数
-       settings 与生产包 feature.settings 里的 value / shortcut 并存）。
-    2. 星号导入只可能是包导入：导入的包是生产包、或它下面有已声明的生产子包时不命中；只有调试专属包才命中。
-    3. 整条链压着调试专属声明（链本身是声明，或链更长、声明是它的前缀）时按声明命中；但如果链是已声明的
-       生产包、或链之下有已声明的生产子包、或链在声明之后继续落到生产包里的生产类型（全限定名穿过同名生产
-       子包，例如 com.x.reviewdebug.Settings.UppercaseChild），说明编译器按包解析，按生产引用处理、不命中。
-    4. 链没有压着调试声明、但所在包是调试专属包时，登记包或包内第一个成员（嵌套类型等）。
+    只按写出的路径做完整词段比对（D-041）：
+    - 星号导入登记包路径（去掉结尾 .*），确保符合基线键格式；
+    - 具名导入、as 别名目标、正文全限定链按写出的完整路径（full）登记。
     """
     star = target.endswith(".*")
-    name_ = target[:-2] if star else target
-    chain = name_ if star else full
-    if not star and chain in production_symbols:
+    written = target[:-2] if star else full
+    if not in_debug_root(written):
         return None
-    package = containing_package(chain, packages)
-    in_debug_package = package is not None and packages[package]
-    if star:
-        if package is not None and not in_debug_package:
-            return None
-        if packages.get(name_) is True:  # 调试包自己声明了：星号导入会把它的顶层声明带进来
-            return target
-        if _production_subtree(name_, packages):
-            return None
-        if in_debug_package:
-            return target
-        leaked = [declared for declared in debug_types if under(name_, declared)]
-        return max(leaked, key=len) if leaked else None
-    leaked = [declared for declared in debug_types if under(chain, declared) or under(name_, declared)]
-    if not leaked:
-        if package is None or not in_debug_package:
-            return None
-        member = chain[len(package) + 1:] if len(chain) > len(package) else ""
-        return package + "." + member.split(".")[0]
-    best = max(leaked, key=len)
-    if chain != best:
-        production_prefix = max((symbol for symbol in production_symbols if under(chain, symbol)), key=len, default=None)
-        if production_prefix is not None and len(production_prefix) > len(best):
-            return None  # 生产声明比调试声明更贴近链（例如生产属性 shortcut 后再访问 .length）
-        if package is not None and not in_debug_package:
-            if chain in packages or _production_subtree(chain, packages) or _production_member(chain, package, all_types):
-                return None
-    return best
+    return written
 
 
 def resolve_target(target, full, all_types):
@@ -1495,7 +1446,7 @@ def resolve_target(target, full, all_types):
     return target
 
 
-def rule_for(source, target, full, debug_types, packages, all_types, production_symbols):
+def rule_for(source, target, full, all_types):
     """返回 (第一条命中的规则 ID, 登记的目标)，没有返回 None。"""
     resolved = resolve_target(target, full, all_types)
     name_ = resolved[:-2] if resolved.endswith(".*") else resolved
@@ -1503,7 +1454,7 @@ def rule_for(source, target, full, debug_types, packages, all_types, production_
     app_ui = under(name_, APP_PACKAGE + ".ui")
     lib_ui = under(name_, LIB_PACKAGE + ".ui")
     if source.source_set != DEBUG_SOURCE_SET:
-        leaked = debug_reference(target, full, debug_types, packages, all_types, production_symbols)
+        leaked = debug_reference(target, full)
         if leaked is not None:
             return "R7", leaked
     if source.source_set in APP_SOURCE_SETS:
@@ -1530,23 +1481,24 @@ def is_platform(target):
     return root in PLATFORM_ROOTS or target.startswith(PLATFORM_PACKAGES)
 
 
-def debug_only_symbols(analyzed):
-    """只在 debug 源集出现的顶层声明与包，供 R7 使用。
-
-    返回 (only, packages, production_symbols)：only 是只在 debug 声明的顶层声明完整限定名（类型、函数、
-    属性）的集合；packages 是各个已声明的包 → 是否只在 debug 声明；production_symbols 是生产源集里出现过的
-    顶层声明完整限定名（同名函数 / 属性优先按生产引用解释）。同一个限定名或包在别的源集里也出现过就不算
-    调试专属。
+def debug_root_layout(analyzed):
+    """调试保留根布局检查（D-041）：
+    - app/src/debug 里的每个 Kotlin 文件声明的包必须落在某个 DEBUG_ROOTS 内；
+    - 生产源集（app/src/main、sharednew/src/commonMain、sharednew/src/androidMain）不得声明落在任何保留根内的包。
+    返回排序后的 (源集/路径, 包, 说明) 列表。
     """
-    symbols, packages = {}, {}  # 完整限定名 → {是否在 debug 源集}
-    for source in analyzed:
-        debug = source.source_set == DEBUG_SOURCE_SET
-        packages[source.package] = packages.get(source.package, True) and debug
-        for declared in source.declarations.top_level:
-            symbols.setdefault(f"{source.package}.{declared}", set()).add(debug)
-    only = {symbol for symbol, owners in symbols.items() if all(owners)}
-    production = {symbol for symbol, owners in symbols.items() if any(not debug for debug in owners)}
-    return only, packages, production
+    violations = []
+    roots = " / ".join(DEBUG_ROOTS)
+    for source in sorted(analyzed, key=lambda item: (SET_INDEX[item.source_set], item.path)):
+        in_root = in_debug_root(source.package)
+        if source.source_set == DEBUG_SOURCE_SET:
+            if not in_root:
+                violations.append((f"{source.source_set}/{source.path}", source.package,
+                                   f"调试文件声明的包不在保留根（{roots}）内"))
+        elif in_root:
+            violations.append((f"{source.source_set}/{source.path}", source.package,
+                               f"生产文件不得声明落在调试保留根（{roots}）内的包"))
+    return violations
 
 
 def package_mutex(analyzed):
@@ -1567,23 +1519,19 @@ def package_mutex(analyzed):
 
 
 def scan(files):
-    """files：[(源集, 相对路径, 文本)]；返回 (命中, R5 豁免计数, 包互斥冲突)。命中按规则、源集、路径、行号排序。
-
-    R7 的引用来自显式导入与全限定链（都在 references 里）。包互斥成立时，生产文件没有别的写法能引用到调试专属
-    符号：同包裸名与星号导入都要求两边同包。
-    """
+    """files：[(源集, 相对路径, 文本)]；返回 (命中, R5 豁免计数, 包互斥冲突, 保留根布局违规)。"""
     analyzed = [analyze(source_set, path, text) for source_set, path, text in files]
     conflicts = package_mutex(analyzed)
+    root_violations = debug_root_layout(analyzed)
     if not conflicts:
         for source in analyzed:
             check_module(source)
-    debug_types, packages, production_symbols = debug_only_symbols(analyzed)
     all_types = {f"{source.package}.{declared}" for source in analyzed for declared in source.declarations.all_types}
     hits = []
     exempt = Counter()
     for source in analyzed:
         for line, target, full in source.references:
-            found = rule_for(source, target, full, debug_types, packages, all_types, production_symbols)
+            found = rule_for(source, target, full, all_types)
             if found is None:
                 continue
             rule, listed = found
@@ -1597,7 +1545,7 @@ def scan(files):
     def order(hit):
         return (RULE_INDEX[hit[0]], SET_INDEX[hit[1]], hit[2], hit[3], hit[4])
 
-    return sorted(hits, key=order), exempt, conflicts
+    return sorted(hits, key=order), exempt, conflicts, root_violations
 def git(root, *args):
     process = subprocess.run(["git", "-C", str(root), *args], stdin=subprocess.DEVNULL,
                              stdout=subprocess.PIPE, stderr=subprocess.PIPE)
@@ -2105,14 +2053,21 @@ def run(args, root, baseline_path):
     files = load_ref(root, args.git_ref) if args.git_ref else load_working_tree(root)
     if not files:
         raise ValueError("扫描了 0 个文件（四个源集里没有可扫描的 *.kt），不能当作通过")
-    hits, exempt, conflicts = scan(files)
+    hits, exempt, conflicts, root_violations = scan(files)
     for package, production, debug in conflicts:
         print(f"LAYOUT app: {package} {production} ↔ {debug}")
+    for source_path, package, reason in root_violations:
+        print(f"LAYOUT root: {source_path} package {package}（{reason}）")
     for rule, source_set, path, line, target in hits:
         print(f"{rule} {source_set}/{path}:{line} → {target}")
     summarize(hits, len(files), exempt, args.git_ref)
-    if conflicts:  # 不进基线：登记、更新、放行都谈不上，先把包分开
-        print(f"{LABEL}: FAIL (包互斥：app/src/debug 与生产源集声明了 {len(conflicts)} 个同名的包)")
+    if conflicts or root_violations:  # 不进基线：登记、更新、放行都谈不上，先把布局修好
+        reasons = []
+        if conflicts:
+            reasons.append(f"包互斥：app/src/debug 与生产源集声明了 {len(conflicts)} 个同名的包")
+        if root_violations:
+            reasons.append(f"调试保留根布局：共 {len(root_violations)} 处越界")
+        print(f"{LABEL}: FAIL ({'；'.join(reasons)})")
         return 1
     current = Counter((rule, source_set, path, target) for rule, source_set, path, _, target in hits)
     exists = os.path.lexists(baseline_path)
@@ -2210,7 +2165,8 @@ def main(argv=None):
         epilog="规则（一条命中只记第一条符合的规则）：\n"
                + "\n".join(f"  {rule} {source} → 禁止 {forbidden}" for rule, source, forbidden in RULES)
                + "\n包互斥：app/src/debug 声明的包不得出现在 app/src/main 与公共库的两个源集里（不进基线）。"
-               + "\n退出码：0 通过；1 违规（包互斥、基线外、严格模式下的过期键、基线相对 HEAD 只增不减、疑似挪用、"
+               + "\n调试保留根：app/src/debug 的文件须声明在保留根内，生产源集不得声明落在保留根内的包（不进基线）。"
+               + "\n退出码：0 通过；1 违规（布局、基线外、严格模式下的过期键、基线相对 HEAD 只增不减、疑似挪用、"
                  "拒绝更新）；"
                  "2 用法 / 配置 / 扫描错误。")
     parser.add_argument("--strict", action="store_true",
