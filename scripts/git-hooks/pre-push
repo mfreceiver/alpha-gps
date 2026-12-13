@@ -25,21 +25,42 @@ fail() {
 
 [ -r "$scanner" ] || fail "找不到指纹扫描器：$scanner"
 
-# git 从标准输入逐行给出：<本地引用> <本地对象 ID> <远端引用> <远端对象 ID>
-roots=""
-while read -r local_ref local_oid remote_ref remote_oid; do
-    [ -n "$local_oid" ] || fail "读不到待推对象 ID（$remote_ref）"
-    # 全零表示删除远端引用：不带来任何新对象
-    zeros=$(printf '%s' "$local_oid" | tr -d '0')
-    [ -n "$zeros" ] || continue
-    case "$local_oid" in
-        *[!0-9a-f]*) fail "待推对象 ID 不是十六进制：$local_oid" ;;
-    esac
-    if [ "${#local_oid}" != 40 ] && [ "${#local_oid}" != 64 ]; then
-        fail "待推对象 ID 长度不对：$local_oid"
-    fi
-    roots="$roots $local_oid"
+# git 从标准输入逐行给出：<本地引用> <本地对象 ID> <远端引用> <远端对象 ID>（每行以换行结束）。
+# 清单虽然来自 git，仍然逐行严格解析：字段数、两个对象 ID 的格式与长度、删除行的形状；最后一行缺换行也不当成
+# 「没有要推的东西」。对象 ID 要原样交给扫描器，所以先校验、再判断是不是删除行。出错只报行号与原因，不回显那一行。
+ZERO40=0000000000000000000000000000000000000000
+ZERO64=0000000000000000000000000000000000000000000000000000000000000000
+
+valid_oid() { # valid_oid <对象 ID>：小写十六进制，40 或 64 位
+  case "$1" in
+    ''|*[!0-9a-f]*) return 1 ;;
+  esac
+  [ "${#1}" = 40 ] || [ "${#1}" = 64 ]
+}
+
+roots=''
+raw=''
+line=0
+while IFS= read -r raw; do
+  line=$((line + 1))
+  # shellcheck disable=SC2086
+  set -- $raw
+  [ "$#" -eq 4 ] || fail "推送清单第 $line 行的字段数不对（应有 4 个，读到 $# 个），拒绝推送"
+  local_ref=$1 local_oid=$2 remote_oid=$4 # 远端引用（第 3 个字段）钩子用不到，只要求它存在
+  valid_oid "$local_oid" || fail "推送清单第 $line 行的待推对象 ID 不是 40 / 64 位十六进制，拒绝推送"
+  valid_oid "$remote_oid" || fail "推送清单第 $line 行的远端对象 ID 不是 40 / 64 位十六进制，拒绝推送"
+  [ "${#local_oid}" = "${#remote_oid}" ] || fail "推送清单第 $line 行两个对象 ID 的长度不一致，拒绝推送"
+  case "$local_oid" in
+    "$ZERO40"|"$ZERO64")
+      # 删除远端引用：本地对象 ID 全零且本地引用写作 (delete)，不带来任何新对象
+      [ "$local_ref" = '(delete)' ] || fail "推送清单第 $line 行的对象 ID 全零但本地引用不是 (delete)，拒绝推送"
+      ;;
+    *)
+      roots="$roots $local_oid"
+      ;;
+  esac
 done
+[ -z "$raw" ] || fail "推送清单第 $((line + 1)) 行没有以换行结束，清单不完整，拒绝推送"
 
 [ -n "$roots" ] || exit 0
 

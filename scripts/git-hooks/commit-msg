@@ -16,9 +16,18 @@ if [ -z "$msg" ] || [ ! -f "$msg" ] || [ ! -r "$msg" ]; then
   exit 1
 fi
 
-# git commit -v 把差异附在说明下面（剪刀线之后，提交前会被去掉），那一部分不核对。
+# git commit -v 把差异附在说明下面：剪刀线之后先是状态注释，再是以 diff --git / diff --cc / diff --combined 开头的
+# 差异段，提交前 git 会把差异整段去掉。所以只有「剪刀线之后、差异段之内、以一个空格开头的上下文行」不核对。
+# 剪刀线本身不算正文的结束：git commit -F（默认只去行尾空白）、--cleanup=strip、--cleanup=scissors 都会把剪刀线
+# 之下不是差异的内容保存进提交说明，那里顶格写的尾注照样要拦。被跳过的行打成空行，报出的行号仍是文件里的行号。
+scissors='# ------------------------ >8 ------------------------'
 lines=$(
-  awk '/^# ------------------------ >8 ------------------------/ { exit } { print }' "$msg" 2>/dev/null \
+  awk -v cut="$scissors" '
+    BEGIN { after = 0; diff = 0 }
+    !after { if ($0 == cut) { after = 1; print ""; next } print; next }
+    diff { if ($0 ~ /^ /) { print ""; next } print; next }
+    { if ($0 ~ /^diff --(git|cc|combined) /) { diff = 1; print ""; next } print }
+  ' "$msg" 2>/dev/null \
     | grep -niE '^[[:space:]]*(co-authored-by|assisted-by|generated-by)[[:space:]]*:' 2>/dev/null \
     | cut -d: -f1 \
     | tr '\n' ' ' || true
