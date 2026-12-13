@@ -1,11 +1,27 @@
 package com.saschl.cameragps.ui.device
 
+import android.Manifest
+import android.companion.AssociatedDevice
+import android.companion.AssociationInfo
+import android.companion.CompanionDeviceManager
+import android.net.MacAddress
+import android.os.Build
 import android.provider.Settings
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.setContent
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import com.sasch.cameragps.sharednew.database.devices.CameraDevice
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassBackground
 import com.sasch.cameragps.sharednew.ui.theme.CameraGpsTheme
 import com.sasch.cameragps.sharednew.ui.theme.GlassRenderMode
+import com.saschl.cameragps.AppServices
 import com.saschl.cameragps.CameraGpsApplication
 import com.saschl.cameragps.service.AssociatedDeviceCompat
 import com.saschl.cameragps.service.DisassociateFailureReason
@@ -17,6 +33,7 @@ import com.saschl.cameragps.ui.pairing.PairingAssociation
 import com.saschl.cameragps.ui.pairing.PairingBondState
 import com.saschl.cameragps.ui.pairing.PairingRequestSource
 import com.saschl.cameragps.ui.pairing.PendingPairingRequest
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -24,32 +41,67 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.ExternalResource
+import org.junit.rules.RuleChain
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], application = CameraGpsApplication::class)
+@Config(
+    sdk = [35],
+    qualifiers = "w411dp-h891dp-xxhdpi",
+    application = CameraGpsApplication::class,
+    shadows = [InteractiveShadowCompanionDeviceManager::class],
+)
 class DeviceRemovalFeedbackTest {
 
     private lateinit var rig: HostAppRig
     private var activityController: ActivityController<ComponentActivity>? = null
+    private val compose = createComposeRule()
+
+    private val rigRule = object : ExternalResource() {
+        override fun before() {
+            InteractiveShadowCompanionDeviceManager.reset()
+            rig = HostAppRig(withDatabase = true)
+        }
+
+        override fun after() {
+            AutoCloseable {
+                if (::rig.isInitialized) rig.close()
+                InteractiveShadowCompanionDeviceManager.reset()
+            }.use {
+                activityController?.close()
+                activityController = null
+            }
+        }
+    }
+
+    @get:Rule
+    val ruleChain: RuleChain = RuleChain.outerRule(rigRule).around(compose)
 
     @Before
     fun setUp() {
-        rig = HostAppRig()
+        rig.grant(
+            Manifest.permission.BLUETOOTH_CONNECT,
+            Manifest.permission.ACCESS_FINE_LOCATION,
+            Manifest.permission.ACCESS_COARSE_LOCATION,
+            Manifest.permission.ACCESS_BACKGROUND_LOCATION,
+            Manifest.permission.POST_NOTIFICATIONS,
+        )
     }
 
     @After
     fun tearDown() {
-        AutoCloseable { if (::rig.isInitialized) rig.close() }.use {
-            activityController?.close()
-            activityController = null
-        }
+        activityController?.close()
+        activityController = null
     }
 
     private fun buildPairingRequests(
@@ -260,30 +312,280 @@ class DeviceRemovalFeedbackTest {
     }
 
     @Test
-    fun removalFailureDialogComposesInsideGlassBackgroundForBothFailureReasons() {
-        val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup()
-        activityController = controller
-        val activity = controller.get()
+    fun removalFailureDialogComposesInsideGlassBackgroundAndDispatchesPrimaryAndDismissClicks() {
+        var openSettingsClicks = 0
+        var retryClicks = 0
+        var dismissClicks = 0
+        var currentReason by mutableStateOf<DisassociateFailureReason?>(DisassociateFailureReason.PermissionMissing)
 
-        for (reason in DisassociateFailureReason.entries) {
-            activity.setContent {
-                CameraGpsTheme(glassRenderMode = GlassRenderMode.Solid) {
-                    GlassBackground {
+        compose.setContent {
+            CameraGpsTheme(glassRenderMode = GlassRenderMode.Solid) {
+                GlassBackground {
+                    currentReason?.let { reason ->
                         RemovalFailureDialog(
-                            deviceName = "ILCE-7M4",
+                            deviceName = CAMERA_NAME,
                             reason = reason,
-                            onOpenAppSettings = {},
-                            onRetry = {},
-                            onDismiss = {},
+                            onOpenAppSettings = { openSettingsClicks++ },
+                            onRetry = { retryClicks++ },
+                            onDismiss = { dismissClicks++ },
                         )
                     }
                 }
             }
-            rig.settle()
         }
+
+        compose.onNodeWithText("Could not remove camera").assertIsDisplayed()
+        compose.onNodeWithText("App settings").assertIsDisplayed().performClick()
+        assertEquals(1, openSettingsClicks)
+        assertEquals(0, retryClicks)
+        assertEquals(0, dismissClicks)
+
+        compose.onNodeWithText("Dismiss").assertIsDisplayed().performClick()
+        assertEquals(1, dismissClicks)
+
+        compose.runOnIdle { currentReason = DisassociateFailureReason.PlatformRejected }
+        compose.waitForIdle()
+
+        compose.onNodeWithText("Could not remove camera").assertIsDisplayed()
+        compose.onNodeWithText("Try again").assertIsDisplayed().performClick()
+        assertEquals(1, retryClicks)
+        assertEquals(1, openSettingsClicks)
+        assertEquals(1, dismissClicks)
+
+        compose.onNodeWithText("Dismiss").assertIsDisplayed().performClick()
+        assertEquals(2, dismissClicks)
+    }
+
+    @Test
+    fun listEntryPlatformRejectionRetriesOriginalAssociationIdAndRemovesCameraOnSecondAttempt() {
+        seedTwoCamerasWithFirstRemovalRejectedOnce()
+
+        compose.setContent {
+            CameraGpsTheme(glassRenderMode = GlassRenderMode.Solid) {
+                GlassBackground {
+                    CameraDeviceManager()
+                }
+            }
+        }
+        compose.waitForIdle()
+
+        // List shows both cameras (two cameras do not trigger single-camera auto-open).
+        compose.onNodeWithText("My Cameras").assertIsDisplayed()
+        compose.onNodeWithText(CAMERA_NAME).assertIsDisplayed()
+        compose.onNodeWithText(OTHER_CAMERA_NAME).assertIsDisplayed()
+
+        // Trigger removal from the list's ⓘ dialog.
+        compose.onNodeWithContentDescription("Camera info: $CAMERA_NAME").performClick()
+        compose.onNodeWithText("Remove camera").assertIsDisplayed().performClick()
+        compose.onNodeWithText("Remove this camera?").assertIsDisplayed()
+        compose.onNodeWithText("Remove").assertIsDisplayed().performClick()
+
+        // First attempt is rejected by the platform -> visible failure dialog with Try again.
+        awaitTextDisplayed("Could not remove camera")
+        compose.onNodeWithText("Try again").assertIsDisplayed()
+        assertEquals(listOf(ASSOC_TARGET), InteractiveShadowCompanionDeviceManager.disassociatedIds)
+        assertNotNull(
+            "DB row must be preserved after platform rejection",
+            runBlocking { AppServices.from(rig.app).deviceDao.findDevice(CAMERA) },
+        )
+
+        // Click primary Retry action on the visible dialog.
+        compose.onNodeWithText("Try again").performClick()
+
+        // Second attempt succeeds -> dialog dismissed, same associationId retried, camera removed from list and DB.
+        awaitTextAbsent("Could not remove camera")
+        awaitTextAbsent(CAMERA_NAME)
+        assertEquals(
+            "Retry must target the original association ID",
+            listOf(ASSOC_TARGET, ASSOC_TARGET),
+            InteractiveShadowCompanionDeviceManager.disassociatedIds,
+        )
+        compose.onNodeWithText("My Cameras").assertIsDisplayed()
+        compose.onNodeWithText(OTHER_CAMERA_NAME).assertIsDisplayed()
+        assertNull(
+            "DB row must be deleted after retry succeeds",
+            runBlocking { AppServices.from(rig.app).deviceDao.findDevice(CAMERA) },
+        )
+        assertNotNull(
+            "Other camera DB row must stay intact",
+            runBlocking { AppServices.from(rig.app).deviceDao.findDevice(OTHER_CAMERA) },
+        )
+    }
+
+    @Test
+    fun detailEntryPlatformRejectionRetriesOriginalAssociationIdAndReturnsToListOnSecondAttempt() {
+        seedTwoCamerasWithFirstRemovalRejectedOnce()
+
+        compose.setContent {
+            CameraGpsTheme(glassRenderMode = GlassRenderMode.Solid) {
+                GlassBackground {
+                    CameraDeviceManager()
+                }
+            }
+        }
+        compose.waitForIdle()
+
+        // Open target camera's detail page from the list.
+        compose.onNodeWithText(CAMERA_NAME).assertIsDisplayed().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Camera info").assertIsDisplayed()
+
+        // Trigger removal from the detail page's top-bar ⓘ dialog.
+        compose.onNodeWithContentDescription("Camera info").performClick()
+        compose.onNodeWithText("Remove camera").assertIsDisplayed().performClick()
+        compose.onNodeWithText("Remove this camera?").assertIsDisplayed()
+        compose.onNodeWithText("Remove").assertIsDisplayed().performClick()
+
+        // First attempt is rejected by the platform -> failure dialog shown while staying on detail page.
+        awaitTextDisplayed("Could not remove camera")
+        compose.onNodeWithText("Try again").assertIsDisplayed()
+        assertEquals(listOf(ASSOC_TARGET), InteractiveShadowCompanionDeviceManager.disassociatedIds)
+        assertNotNull(
+            "DB row must be preserved after platform rejection from detail entry",
+            runBlocking { AppServices.from(rig.app).deviceDao.findDevice(CAMERA) },
+        )
+
+        // Click primary Retry action on the visible dialog.
+        compose.onNodeWithText("Try again").performClick()
+
+        // Second attempt succeeds -> dialog dismissed, detail page closes back to list, target gone from list and DB.
+        awaitTextAbsent("Could not remove camera")
+        awaitTextDisplayed("My Cameras")
+        awaitTextAbsent(CAMERA_NAME)
+        assertEquals(
+            "Retry from detail entry must target the original association ID",
+            listOf(ASSOC_TARGET, ASSOC_TARGET),
+            InteractiveShadowCompanionDeviceManager.disassociatedIds,
+        )
+        compose.onNodeWithText(OTHER_CAMERA_NAME).assertIsDisplayed()
+        assertNull(
+            "DB row must be deleted after retry from detail entry succeeds",
+            runBlocking { AppServices.from(rig.app).deviceDao.findDevice(CAMERA) },
+        )
+        assertNotNull(
+            "Other camera DB row must stay intact",
+            runBlocking { AppServices.from(rig.app).deviceDao.findDevice(OTHER_CAMERA) },
+        )
+    }
+
+    private fun seedTwoCamerasWithFirstRemovalRejectedOnce() {
+        InteractiveShadowCompanionDeviceManager.associations.addAll(
+            listOf(
+                associationInfo(id = ASSOC_TARGET, address = CAMERA, displayName = CAMERA_NAME),
+                associationInfo(id = ASSOC_OTHER, address = OTHER_CAMERA, displayName = OTHER_CAMERA_NAME),
+            ),
+        )
+        InteractiveShadowCompanionDeviceManager.failuresRemainingById[ASSOC_TARGET] = 1
+        runBlocking {
+            val dao = AppServices.from(rig.app).deviceDao
+            dao.insertDevice(CameraDevice(mac = CAMERA, deviceEnabled = true))
+            dao.insertDevice(CameraDevice(mac = OTHER_CAMERA, deviceEnabled = true))
+        }
+    }
+
+    private fun awaitTextDisplayed(text: String) {
+        compose.waitUntil(timeoutMillis = 5_000) {
+            rig.settle()
+            compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText(text).assertIsDisplayed()
+    }
+
+    private fun awaitTextAbsent(text: String) {
+        compose.waitUntil(timeoutMillis = 5_000) {
+            rig.settle()
+            compose.onAllNodesWithText(text).fetchSemanticsNodes().isEmpty()
+        }
+        compose.onNodeWithText(text).assertDoesNotExist()
+    }
+
+    private fun associationInfo(id: Int, address: String, displayName: String): AssociationInfo {
+        val constructor = AssociationInfo::class.java.getConstructor(
+            Int::class.javaPrimitiveType,
+            Int::class.javaPrimitiveType,
+            String::class.java,
+            String::class.java,
+            MacAddress::class.java,
+            CharSequence::class.java,
+            String::class.java,
+            AssociatedDevice::class.java,
+            Boolean::class.javaPrimitiveType,
+            Boolean::class.javaPrimitiveType,
+            Boolean::class.javaPrimitiveType,
+            Boolean::class.javaPrimitiveType,
+            Long::class.javaPrimitiveType,
+            Long::class.javaPrimitiveType,
+            Int::class.javaPrimitiveType,
+        )
+        return constructor.newInstance(
+            id,
+            0,
+            rig.app.packageName,
+            null,
+            MacAddress.fromString(address),
+            displayName,
+            null,
+            null,
+            false,
+            false,
+            false,
+            false,
+            0L,
+            -1L,
+            0,
+        )
     }
 
     private companion object {
         const val CAMERA = "AA:BB:CC:DD:EE:01"
+        const val CAMERA_NAME = "ILCE-7M4"
+        const val ASSOC_TARGET = 42
+
+        const val OTHER_CAMERA = "AA:BB:CC:DD:EE:02"
+        const val OTHER_CAMERA_NAME = "ILCE-7CR"
+        const val ASSOC_OTHER = 77
+    }
+}
+
+@Implements(CompanionDeviceManager::class)
+class InteractiveShadowCompanionDeviceManager {
+    companion object {
+        val associations = mutableListOf<AssociationInfo>()
+        val failuresRemainingById = mutableMapOf<Int, Int>()
+        val disassociatedIds = mutableListOf<Int>()
+        val stoppedAddresses = mutableListOf<String>()
+        val startedAddresses = mutableListOf<String>()
+
+        fun reset() {
+            associations.clear()
+            failuresRemainingById.clear()
+            disassociatedIds.clear()
+            stoppedAddresses.clear()
+            startedAddresses.clear()
+        }
+    }
+
+    @Implementation(minSdk = Build.VERSION_CODES.TIRAMISU)
+    fun getMyAssociations(): List<AssociationInfo> = associations.toList()
+
+    @Implementation(minSdk = Build.VERSION_CODES.TIRAMISU)
+    fun stopObservingDevicePresence(deviceAddress: String) {
+        stoppedAddresses += deviceAddress
+    }
+
+    @Implementation(minSdk = Build.VERSION_CODES.TIRAMISU)
+    fun startObservingDevicePresence(deviceAddress: String) {
+        startedAddresses += deviceAddress
+    }
+
+    @Implementation(minSdk = Build.VERSION_CODES.TIRAMISU)
+    fun disassociate(associationId: Int) {
+        disassociatedIds += associationId
+        val remaining = failuresRemainingById[associationId] ?: 0
+        if (remaining > 0) {
+            failuresRemainingById[associationId] = remaining - 1
+            throw IllegalArgumentException("Simulated platform disassociate refusal for id=$associationId")
+        }
+        associations.removeAll { it.id == associationId }
     }
 }

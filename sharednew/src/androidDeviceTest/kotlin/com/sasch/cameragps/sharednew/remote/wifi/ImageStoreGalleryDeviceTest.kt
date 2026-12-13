@@ -16,6 +16,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -373,7 +374,68 @@ class ImageStoreGalleryDeviceTest {
     }
 
     @Test
-    fun autoRenamedRowsInTestFolderAreObservedAndCleanedUpWhileUnrelatedControlsSurvive() {
+    fun anAutoRenamedRowThatWasListedAlreadyIsSomebodyElsesAndIsNeitherObservedNorRemoved() {
+        val own = fakeRow(11, photoA)
+        val wasThereAlready = fakeRow(12, "DSC0123-$token-a (1).jpg")
+        val backing = InMemoryDeviceGallery(listOf(wasThereAlready, own))
+        val rule = GalleryRowsRule(GalleryOfTheDevice(backing))
+        val gallery = ImageStoreGallery(backing)
+
+        var seen: Pair<Set<String>, Set<String>>? = null
+        val ending = runThroughTheRule(rule) {
+            rule.reserve(photoA)
+            seen = gallery.observeEntries(rule).keys to rule.names()
+        }
+
+        assertNull(ending, "Rule teardown must succeed cleanly once the row of this test is removed")
+        assertEquals(
+            listOf(wasThereAlready),
+            backing.rows,
+            "A row of the shape of a copy the gallery makes that was listed already was not made by this test, " +
+                "so the cleaning up must leave it",
+        )
+        assertEquals(listOf(own.uri to photoA), backing.removals, "Only the row under the name of this test may be removed")
+        val (observed, names) = assertNotNull(seen)
+        assertEquals(setOf(photoA), observed, "A row this test did not make is not one of its entries")
+        assertEquals(setOf(photoA), names, "A row this test did not make is not reserved for the cleaning up")
+    }
+
+    @Test
+    fun aCopyListedBeforeTheDuplicateWriteIsLeftAloneWhileTheOneTheWriteMadeIsCleanedUp() {
+        val own = fakeRow(11, photoA)
+        val wasThereAlready = fakeRow(12, "DSC0123-$token-a (1).jpg")
+        val madeByTheWrite = fakeRow(13, "DSC0123-$token-a (2).jpg")
+        val backing = InMemoryDeviceGallery(listOf(wasThereAlready, own))
+        val rule = GalleryRowsRule(GalleryOfTheDevice(backing))
+        val gallery = ImageStoreGallery(backing)
+
+        var observed: Set<String>? = null
+        val ending = runThroughTheRule(rule) {
+            rule.reserve(photoA)
+            gallery.withADuplicateWriteOf(rule, photoA) { backing.rows += madeByTheWrite }
+            observed = gallery.observeEntries(rule).keys
+        }
+
+        assertNull(ending, "Rule teardown must succeed cleanly once all own rows are removed")
+        assertEquals(
+            setOf(photoA, madeByTheWrite.name),
+            assertNotNull(observed, "The entries must have been observed"),
+            "Only the copy that appeared while the test wrote the name again is a row of this test",
+        )
+        assertEquals(
+            listOf(own.uri to photoA, madeByTheWrite.uri to madeByTheWrite.name),
+            backing.removals,
+            "The copy made by the write is cleaned up; the one that was listed already is not",
+        )
+        assertEquals(
+            listOf(wasThereAlready),
+            backing.rows,
+            "A row of the shape of a copy the gallery makes that was listed before the write must survive it",
+        )
+    }
+
+    @Test
+    fun copiesMadeByAControlledDuplicateWriteAreObservedAndCleanedUpWhileUnrelatedControlsSurvive() {
         val own = fakeRow(11, photoA, pending = false, folder = "$FOLDER_OF_THE_ROWS_OF_A_TEST/")
         val autoRenamed1 = fakeRow(12, "DSC0123-$token-a (1).jpg", pending = true, folder = "$FOLDER_OF_THE_ROWS_OF_A_TEST/")
         val autoRenamed2 = fakeRow(13, "DSC0123-$token-a (12).jpg", pending = false, folder = FOLDER_OF_THE_ROWS_OF_A_TEST)
@@ -382,16 +444,20 @@ class ImageStoreGalleryDeviceTest {
         val otherFolderPhoto = fakeRow(23, "IMG_0001.jpg", folder = "DCIM/Camera")
         val controls = listOf(unrelatedSameToken, extraSuffix, otherFolderPhoto)
 
-        val backing = InMemoryDeviceGallery(controls + listOf(own, autoRenamed1, autoRenamed2))
+        val backing = InMemoryDeviceGallery(controls + own)
         val rule = GalleryRowsRule(GalleryOfTheDevice(backing))
         val gallery = ImageStoreGallery(backing)
 
         val ending = runThroughTheRule(rule) {
             rule.reserve(photoA)
-            val observed = gallery.observeEntries(rule)
+            assertEquals(setOf(photoA), gallery.observeEntries(rule).keys)
+            gallery.withADuplicateWriteOf(rule, photoA) { backing.rows += autoRenamed1 }
+            assertEquals(setOf(photoA, autoRenamed1.name), gallery.observeEntries(rule).keys)
+            gallery.withADuplicateWriteOf(rule, photoA) { backing.rows += autoRenamed2 }
             assertEquals(
-                setOf(photoA, "DSC0123-$token-a (1).jpg", "DSC0123-$token-a (12).jpg"),
-                observed.keys,
+                setOf(photoA, autoRenamed1.name, autoRenamed2.name),
+                gallery.observeEntries(rule).keys,
+                "The copies the controlled duplicate writes made are entries of this test",
             )
             assertTrue(gallery.listed(autoRenamed1.uri, rule.names()))
         }
@@ -404,10 +470,89 @@ class ImageStoreGalleryDeviceTest {
                 autoRenamed2.uri to "DSC0123-$token-a (12).jpg",
             ),
             backing.removals,
-            "Only the proven own row and its validated system auto-renamed copies may be removed",
+            "Only the proven own row and the copies of it that its controlled duplicate writes made may be removed",
         )
         assertTrue(backing.removalConditions.all { it == "${MediaStore.MediaColumns.DISPLAY_NAME} = ?" })
         assertEquals(controls, backing.rows, "Independent controls must remain untouched")
+    }
+
+    @Test
+    fun theCopyAFailedDuplicateWriteMadeIsStillCleanedUpAndTheFailureOfTheWriteIsWhatFailsTheTest() {
+        val own = fakeRow(11, photoA)
+        val madeByTheWrite = fakeRow(12, "DSC0123-$token-a (1).jpg")
+        val backing = InMemoryDeviceGallery(listOf(own))
+        val rule = GalleryRowsRule(GalleryOfTheDevice(backing))
+        val gallery = ImageStoreGallery(backing)
+
+        val ending = runThroughTheRule(rule) {
+            rule.reserve(photoA)
+            gallery.withADuplicateWriteOf(rule, photoA) {
+                backing.rows += madeByTheWrite
+                error("the write broke after the gallery had made its row")
+            }
+        }
+
+        val failure = assertIs<IllegalStateException>(ending, "The failure of the write must fail the test")
+        assertEquals("the write broke after the gallery had made its row", failure.message)
+        assertEquals(
+            listOf(own.uri to photoA, madeByTheWrite.uri to madeByTheWrite.name),
+            backing.removals,
+            "A copy that the gallery made must be cleaned up although the write failed afterwards",
+        )
+        assertTrue(backing.rows.isEmpty(), "Nothing of this test may stay in the gallery")
+    }
+
+    @Test
+    fun aDuplicateWriteOfANotReservedNameOrIntoAGalleryThatCannotBeReadIsRefusedBeforeAnythingIsWritten() {
+        val own = fakeRow(11, photoA)
+        val reservedCopy = "DSC0123-$token-a (1).jpg"
+        val backing = InMemoryDeviceGallery(listOf(own))
+        val rule = GalleryRowsRule(GalleryOfTheDevice(backing))
+        val gallery = ImageStoreGallery(backing)
+        rule.reserve(photoA)
+        rule.reserve(reservedCopy)
+
+        listOf(photoB, reservedCopy, "other-$token.jpg").forEach { name ->
+            var written = false
+            val failure = assertFailsWith<IllegalStateException>("Expected refusal of a duplicate write of $name") {
+                gallery.withADuplicateWriteOf(rule, name) { written = true }
+            }
+            assertContains(checkNotNull(failure.message), "not a name the test reserved to write again", message = name)
+            assertFalse(written, "$name must not be written at all")
+        }
+
+        backing.nullOnNextEntriesQuery = true
+        var written = false
+        val failure = assertFailsWith<IllegalStateException> {
+            gallery.withADuplicateWriteOf(rule, photoA) { written = true }
+        }
+        assertContains(checkNotNull(failure.message), "did not answer")
+        assertFalse(written, "Nothing may be written when the gallery cannot say what is listed already")
+        assertEquals(setOf(photoA, reservedCopy), rule.names(), "A refused duplicate write reserves nothing")
+    }
+
+    @Test
+    fun anUntrustedAnswerAfterADuplicateWriteReservesNothingAndCleanupStillRemovesOnlyTheProvenRow() {
+        val own = fakeRow(11, photoA)
+        val leaked = fakeRow(22, "other-$token.jpg")
+        val backing = InMemoryDeviceGallery(listOf(own, leaked))
+        val rule = GalleryRowsRule(GalleryOfTheDevice(backing))
+        val gallery = ImageStoreGallery(backing)
+
+        val ending = runThroughTheRule(rule) {
+            rule.reserve(photoA)
+            gallery.withADuplicateWriteOf(rule, photoA) { backing.leakAllRowsOnEntriesQuery = true }
+        }
+
+        val failure = assertIs<IllegalStateException>(ending, "The untrusted answer after the write must fail the test")
+        assertContains(checkNotNull(failure.message), "cannot be trusted")
+        assertEquals(setOf(photoA), rule.names(), "Nothing from an untrusted answer may be reserved")
+        assertEquals(
+            listOf(own.uri to photoA),
+            backing.removals,
+            "Rows leaked by the query after the write must never be fed into cleanup",
+        )
+        assertEquals(listOf(leaked), backing.rows, "The leaked foreign row must remain intact")
     }
 
     @Test

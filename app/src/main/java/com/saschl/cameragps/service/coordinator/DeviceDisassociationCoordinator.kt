@@ -26,7 +26,8 @@ internal sealed interface DeviceRemovalOutcome {
     data object AssociationReplaced : DeviceRemovalOutcome
 
     /**
-     * CompanionDeviceManager refused stopping presence observation or removing the association.
+     * CompanionDeviceManager refused stopping presence observation or removing the association,
+     * or post-removal verification could not confirm that the association is gone.
      * Local DB, GATT, and waiters were preserved unchanged.
      */
     data class Rejected(
@@ -94,24 +95,10 @@ internal class DeviceDisassociationCoordinator(
             afterWifi
         }
 
-        val stopPresence = statusBeforeDisassociate != AssociationStatus.CurrentWithOther
+        // Only allow MAC-based stopPresence when the target is verified to hold this address exclusively.
+        val stopPresence = statusBeforeDisassociate == AssociationStatus.Current
         return when (val result = disassociate(normalizedTarget, stopPresence)) {
-            DisassociateResult.Success -> {
-                retireAssociation(address, normalizedTarget.associationId)
-                val statusAfter = inspectAssociation(address, normalizedTarget.associationId)
-                if (statusAfter == AssociationStatus.Replaced) {
-                    Timber.i(
-                        "Removed stale association %s (id=%d) while a replacement exists; preserving DB and GATT",
-                        address,
-                        normalizedTarget.associationId,
-                    )
-                    DeviceRemovalOutcome.AssociationReplaced
-                } else {
-                    disconnectDevice(address)
-                    removalCoordinator.remove(CameraDevice(address))
-                    DeviceRemovalOutcome.Removed
-                }
-            }
+            DisassociateResult.Success -> finishAfterTargetRemoved(normalizedTarget)
 
             is DisassociateResult.Rejected -> {
                 val statusAfterReject = inspectAssociation(address, normalizedTarget.associationId)
@@ -140,14 +127,64 @@ internal class DeviceDisassociationCoordinator(
         }
     }
 
-    private suspend fun finishAlreadyMissing(target: DisassociateTarget): DeviceRemovalOutcome {
-        retireAssociation(target.address, target.associationId)
-        if (inspectAssociation(target.address, target.associationId) == AssociationStatus.Replaced) {
-            return DeviceRemovalOutcome.AssociationReplaced
+    private suspend fun finishAlreadyMissing(target: DisassociateTarget): DeviceRemovalOutcome =
+        finishAfterTargetRemoved(target)
+
+    private suspend fun finishAfterTargetRemoved(target: DisassociateTarget): DeviceRemovalOutcome {
+        return when (val statusAfter = inspectAssociation(target.address, target.associationId)) {
+            AssociationStatus.Missing -> {
+                retireAssociation(target.address, target.associationId)
+                disconnectDevice(target.address)
+                removalCoordinator.remove(CameraDevice(target.address))
+                DeviceRemovalOutcome.Removed
+            }
+
+            AssociationStatus.Replaced -> {
+                retireAssociation(target.address, target.associationId)
+                Timber.i(
+                    "Removed stale association %s (id=%d) while a replacement exists; preserving DB and GATT",
+                    target.address,
+                    target.associationId,
+                )
+                DeviceRemovalOutcome.AssociationReplaced
+            }
+
+            AssociationStatus.Unreadable -> {
+                val reason = if (hasBluetoothConnectPermission()) {
+                    DisassociateFailureReason.PlatformRejected
+                } else {
+                    DisassociateFailureReason.PermissionMissing
+                }
+                Timber.w(
+                    "Cannot verify associations for %s (id=%d) after removal (%s); preserving DB and GATT",
+                    target.address,
+                    target.associationId,
+                    reason,
+                )
+                DeviceRemovalOutcome.Rejected(
+                    stage = DisassociateStage.Disassociate,
+                    reason = reason,
+                    presenceRestored = false,
+                    message = "Cannot verify association status after removal",
+                )
+            }
+
+            AssociationStatus.Current,
+            AssociationStatus.CurrentWithOther -> {
+                Timber.w(
+                    "Association %s (id=%d) still reported as %s after removal; preserving DB and GATT",
+                    target.address,
+                    target.associationId,
+                    statusAfter,
+                )
+                DeviceRemovalOutcome.Rejected(
+                    stage = DisassociateStage.Disassociate,
+                    reason = DisassociateFailureReason.PlatformRejected,
+                    presenceRestored = false,
+                    message = "Association still present after removal ($statusAfter)",
+                )
+            }
         }
-        disconnectDevice(target.address)
-        removalCoordinator.remove(CameraDevice(target.address))
-        return DeviceRemovalOutcome.Removed
     }
 
     private suspend fun maybeRestorePresence(address: String, associationId: Int): Boolean {

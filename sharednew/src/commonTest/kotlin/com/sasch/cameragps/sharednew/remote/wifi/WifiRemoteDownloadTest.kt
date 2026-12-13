@@ -3238,4 +3238,77 @@ class WifiRemoteDownloadTest : WifiLoggingTest() {
             queue.close()
         }
     }
+
+    @Test
+    fun cancellationDuringTheCommitOfTheLastFileOfABatchKeepsTheSavedResult() = runTest {
+        val enteredCommit = CompletableDeferred<Unit>()
+        val releaseCommit = CompletableDeferred<Unit>()
+        val destinations = mutableListOf<Pair<BooleanArray, BooleanArray>>() // [committed], [aborted]
+        val store = object : CameraImageStore {
+            override suspend fun create(info: SonyImageInfo): CameraImageDestination {
+                val committed = booleanArrayOf(false)
+                val aborted = booleanArrayOf(false)
+                val isLast = destinations.size == 1
+                destinations += committed to aborted
+                return object : CameraImageDestination {
+                    override suspend fun write(bytes: ByteArray) {}
+                    override suspend fun commit() {
+                        // The cancel has to land in the non-cancellable window of the last file's commit.
+                        if (isLast) {
+                            enteredCommit.complete(Unit)
+                            releaseCommit.await()
+                        }
+                        committed[0] = true
+                    }
+
+                    override suspend fun abort() {
+                        aborted[0] = true
+                    }
+                }
+            }
+        }
+        val photos = listOf(
+            WifiCameraPhoto(1L, "ONE.JPG", 100L, "image/jpeg", "20240501T100000", captureId = "c1"),
+            WifiCameraPhoto(2L, "TWO.JPG", 100L, "image/jpeg", "20240501T100001", captureId = "c2"),
+        )
+        val (connection, queue) = transferConnection(photos, store, backgroundScope)
+        val registry = CameraSessionRegistry()
+        val history = mutableListOf<WifiRemoteState>()
+        val recorder = launch(start = CoroutineStart.UNDISPATCHED) {
+            registry.sessions.collect { it["CAMERA"]?.wifiRemote?.let(history::add) }
+        }
+        val controller = WifiRemoteController(backgroundScope, registry, { _, _ -> connection }, {}, {})
+        controller.connect("camera", "127.0.0.1")
+        runCurrent()
+        openFirstDay(controller)
+        history.clear()
+
+        controller.downloadPhotos("camera", listOf(originalFile(1L), originalFile(2L)))
+        enteredCommit.await()
+        controller.cancelPhotoOperation("camera")
+        runCurrent()
+        releaseCommit.complete(Unit)
+        runCurrent()
+
+        val finalState = registry.get("camera")!!.wifiRemote
+        assertEquals(2, destinations.size)
+        assertTrue(destinations.all { it.first[0] }, "Both files must remain committed")
+        assertTrue(destinations.none { it.second[0] }, "No file must be aborted")
+        // Nothing is left to cancel once the last file is saved: the batch ends as saved, not as cancelled.
+        assertEquals(WifiImageTransferStatus.Saved, finalState.imageTransfer.status)
+        assertEquals(2, finalState.imageTransfer.completedFiles)
+        assertEquals(2, finalState.imageTransfer.totalFiles)
+        assertEquals(setOf(originalFile(1L), originalFile(2L)), finalState.photoBrowser.savedDownloads)
+        assertFalse(finalState.photoBrowser.failed)
+        assertTrue(
+            history.none { it.imageTransfer.status == WifiImageTransferStatus.Cancelled },
+            "A batch cancelled while its last file is being committed must never show Cancelled: " +
+                history.map { "${it.imageTransfer.status}(${it.imageTransfer.completedFiles})" },
+        )
+        assertEquals(WifiImageTransferStatus.Saved, history.last().imageTransfer.status)
+        assertEquals("CAMERA", controller.owner.value)
+        recorder.cancel()
+        controller.closeAndJoin()
+        queue.close()
+    }
 }

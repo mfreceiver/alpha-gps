@@ -45,6 +45,10 @@ internal fun baseNamesForAutoRename(expectedNames: Set<String>): List<String> =
         expectedNames.any { other -> other != candidate && isAutoRenamedCopyOf(candidate, other) }
     }
 
+/** The display names among [rows] that are MediaStore's system auto-renamed copies of [name]. */
+internal fun copiesOf(name: String, rows: List<ImageStoreEntry>): Set<String> =
+    rows.map { it.name }.filter { isAutoRenamedCopyOf(it, name) }.toSet()
+
 /** Whether [actualName] matches one of [expectedNames] verbatim or as a valid system auto-renamed copy. */
 internal fun matchesExpectedOrAutoRenamed(actualName: String, expectedNames: Set<String>): Boolean {
     if (actualName in expectedNames) return true
@@ -136,31 +140,46 @@ internal class ImageStoreGallery(private val answers: ImageStoreGalleryAnswers) 
     }
 
     /**
-     * Queries and verifies rows for the names tracked by [galleryRows]. Only after every returned row has passed
-     * strict name and folder validation are newly observed system auto-renamed display names reserved in [galleryRows]
-     * so that [GalleryRowsRule] cleans them up through [removeWhatTheTestLeftInTheGallery].
+     * Queries and verifies rows for the names tracked by [galleryRows].
+     *
+     * A row in the system auto-renamed shape (`stem (N).ext`) that [galleryRows] does not track yet was not made
+     * under the control of this test, so it is neither returned nor reserved for cleanup. The only way such a copy
+     * becomes a row of this test is [withADuplicateWriteOf].
      */
     fun observeEntries(galleryRows: GalleryRowsRule): Map<String, ImageStoreEntry> {
         val expectedNames = galleryRows.names()
-        val observed = entries(expectedNames)
-        observed.keys
-            .filter { it !in expectedNames }
-            .forEach { galleryRows.reserve(it) }
-        return observed
+        return entries(expectedNames).filterKeys { it in expectedNames }
     }
 
     /**
-     * Queries and verifies all rows for [galleryRows] (including if a pending duplicate temporarily shares a name
-     * before commit), reserving any newly observed validated auto-renamed names in [galleryRows].
+     * Runs [write], the whole controlled duplicate write of [name] by this test, and reserves the system
+     * auto-renamed copies (`stem (N).ext`) that MediaStore made of it, so that [GalleryRowsRule] cleans them up
+     * through [removeWhatTheTestLeftInTheGallery].
+     *
+     * [write] has to cover the duplicate from its registration to its end (commit or abort): MediaStore lists a
+     * pending duplicate under the requested [name] and gives it the copy name only once it is finished. Only a
+     * copy of [name] that is listed after [write] ran and was not listed before is adopted; a row of that shape
+     * that was listed before belongs to somebody else and is left alone. [name] has to be tracked by [galleryRows]
+     * and must not be an auto-renamed copy itself, so that a second `(M)` level is never reserved: another name is
+     * refused and nothing is written. The copies that did appear are reserved even when [write] fails.
      */
-    fun observeRows(galleryRows: GalleryRowsRule): List<ImageStoreEntry> {
+    inline fun <R> withADuplicateWriteOf(galleryRows: GalleryRowsRule, name: String, write: () -> R): R {
         val expectedNames = galleryRows.names()
-        val observed = rows(expectedNames)
-        observed.map { it.name }
-            .distinct()
-            .filter { it !in expectedNames }
-            .forEach { galleryRows.reserve(it) }
-        return observed
+        check(name in baseNamesForAutoRename(expectedNames)) {
+            "$name is not a name the test reserved to write again; reserved are $expectedNames"
+        }
+        val listedBefore = copiesOf(name, rows(expectedNames))
+        val ending = runCatching { write() }
+        val failure = ending.exceptionOrNull()
+        runCatching {
+            copiesOf(name, rows(galleryRows.names()))
+                .filter { it !in listedBefore }
+                .forEach(galleryRows::reserve)
+        }.onFailure { problem ->
+            if (failure == null) throw problem
+            failure.addSuppressed(problem)
+        }
+        return ending.getOrThrow()
     }
 
     /**

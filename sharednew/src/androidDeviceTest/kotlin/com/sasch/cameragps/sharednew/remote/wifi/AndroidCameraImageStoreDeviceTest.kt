@@ -260,16 +260,27 @@ class AndroidCameraImageStoreDeviceTest {
     @Test
     fun duplicateWriteAutoRenamedByMediaStoreIsObservedAndCleanedUp() = runTest {
         val name = "DSC_0123-$token.jpg"
+        val foreignName = "DSC_0123-$token (1).jpg"
         galleryRows.reserve(name)
 
         val first = publish(name)
-        val duplicate = store.create(SonyImageInfo(photo.size.toLong(), name, "image/jpeg"))
-        var committed = false
+        // Listed before the duplicate write and made in the gallery itself, not through the product: it has the
+        // shape of a copy the gallery makes of $name, and it is somebody else's all the same.
+        val foreignUri = insertIndependentPhoto(foreignName)
+        // The gallery lists a pending duplicate under the name it was asked for and gives it the `stem (N).ext`
+        // name only once it is finished, so the controlled duplicate write runs from the registration to the commit.
+        val duplicate = storeGallery.withADuplicateWriteOf(galleryRows, name) {
+            store.create(SonyImageInfo(photo.size.toLong(), name, "image/jpeg")).also { destination ->
+                try {
+                    destination.write(photo)
+                    destination.commit()
+                } finally {
+                    // Does nothing once the photo is finished; removes it when writing or committing failed.
+                    destination.abort()
+                }
+            }
+        }
         try {
-            duplicate.write(photo)
-            duplicate.commit()
-            committed = true
-
             val observed = entries()
             assertEquals(
                 2,
@@ -285,6 +296,7 @@ class AndroidCameraImageStoreDeviceTest {
                 "Expected MediaStore auto-renamed form of $name, got ${renamedEntry.name}",
             )
             assertNotEquals(first.uri, renamedEntry.uri)
+            assertNotEquals(foreignUri, renamedEntry.uri, "The gallery gives the duplicate a row of its own")
             assertEquals(FOLDER_OF_THE_ROWS_OF_A_TEST, renamedEntry.folder)
             assertEquals(false, renamedEntry.pending)
             assertContentEquals(photo, read(renamedEntry), "The auto-renamed copy must hold the written bytes")
@@ -299,9 +311,21 @@ class AndroidCameraImageStoreDeviceTest {
             assertTrue(entries().isEmpty(), "Cleanup must remove both the original and auto-renamed rows")
             assertFalse(listed(first.uri))
             assertFalse(listed(renamedEntry.uri))
+            assertTrue(
+                storeGallery.listed(foreignUri, setOf(foreignName)),
+                "Cleanup must leave the row of the same shape that was listed already intact",
+            )
+            assertContentEquals(photo, readUri(foreignUri), "The bytes of the row that was listed already must be untouched")
         } finally {
-            if (!committed) duplicate.abort()
-            runCatching { storeGallery.observeRows(galleryRows) }
+            resolver.delete(
+                foreignUri,
+                "${MediaStore.MediaColumns.DISPLAY_NAME} = ?",
+                arrayOf(foreignName),
+            )
+            assertFalse(
+                storeGallery.listed(foreignUri, setOf(foreignName)),
+                "The row of the same shape that was listed already must be removed after verification",
+            )
         }
     }
 

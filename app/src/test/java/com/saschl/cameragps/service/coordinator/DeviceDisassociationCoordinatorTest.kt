@@ -438,10 +438,12 @@ class DeviceDisassociationCoordinatorTest {
     @Test
     fun retryAfterDisassociateRejectionCompletesRemovalCleanly() = runBlocking {
         var attempt = 0
+        var status = AssociationStatus.Current
         val env = CoordinatorHarness(
             hasPermission = true,
             canObserve = true,
             deviceRow = CameraDevice(mac = CAMERA, deviceEnabled = true),
+            inspectImpl = { _, _ -> status },
             disassociateImpl = { _, _ ->
                 attempt++
                 if (attempt == 1) {
@@ -451,6 +453,7 @@ class DeviceDisassociationCoordinatorTest {
                         presenceStopped = true,
                     )
                 } else {
+                    status = AssociationStatus.Missing
                     DisassociateResult.Success
                 }
             },
@@ -593,6 +596,168 @@ class DeviceDisassociationCoordinatorTest {
     }
 
     // -------------------------------------------------------------------------
+    // Category 4: Unreadable / unverified association status guards (A-01)
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun reviewUnreadableAfterPlatformSuccessCannotProveNoReplacement() = runBlocking {
+        for ((hasPermission, expectedReason) in listOf(
+            true to DisassociateFailureReason.PlatformRejected,
+            false to DisassociateFailureReason.PermissionMissing,
+        )) {
+            var status = AssociationStatus.Current
+            val env = CoordinatorHarness(
+                hasPermission = hasPermission,
+                inspectImpl = { _, _ -> status },
+                disassociateImpl = { _, _ ->
+                    status = AssociationStatus.Unreadable
+                    DisassociateResult.Success
+                },
+            )
+
+            val outcome = env.coordinator.remove(DisassociateTarget(CAMERA, ASSOC_OLD))
+
+            val rejected = outcome as? DeviceRemovalOutcome.Rejected
+            assertNotNull(
+                "Unreadable status after platform success must return Rejected (hasPermission=$hasPermission), got $outcome",
+                rejected,
+            )
+            assertEquals(DisassociateStage.Disassociate, rejected!!.stage)
+            assertEquals(expectedReason, rejected.reason)
+            assertFalse(rejected.presenceRestored)
+            assertNotNull("DB row must be preserved when post-removal status is Unreadable", env.dao.findDevice(CAMERA))
+            assertTrue("Must not disconnect GATT when post-removal status is Unreadable", env.disconnected.isEmpty())
+            assertTrue("Must not request service shutdown when post-removal status is Unreadable", env.shutdowns.isEmpty())
+            assertTrue("Must not retire waiters when outcome is Rejected", env.retired.isEmpty())
+            assertTrue("Must not restart presence when outcome is Unreadable", env.presenceRestarts.isEmpty())
+
+            // Once association read becomes readable as Missing, retrying completes cleanup cleanly.
+            if (hasPermission) {
+                status = AssociationStatus.Missing
+                val retryOutcome = env.coordinator.remove(DisassociateTarget(CAMERA, ASSOC_OLD))
+                assertEquals(DeviceRemovalOutcome.Removed, retryOutcome)
+                assertNull(env.dao.findDevice(CAMERA))
+                assertEquals(listOf(CAMERA to ASSOC_OLD), env.retired)
+                assertEquals(listOf(CAMERA), env.disconnected)
+                assertEquals(listOf(CAMERA), env.shutdowns)
+            }
+        }
+    }
+
+    @Test
+    fun finishAlreadyMissingReinspectionUnreadablePreservesLocalStateAndIsRetryable() = runBlocking {
+        for ((hasPermission, expectedReason) in listOf(
+            true to DisassociateFailureReason.PlatformRejected,
+            false to DisassociateFailureReason.PermissionMissing,
+        )) {
+            var reinspectStatus = AssociationStatus.Unreadable
+            var calls = 0
+            val env = CoordinatorHarness(
+                hasPermission = hasPermission,
+                inspectImpl = { _, _ ->
+                    calls++
+                    if (calls == 1) AssociationStatus.Missing else reinspectStatus
+                },
+            )
+
+            val outcome = env.coordinator.remove(DisassociateTarget(CAMERA, ASSOC_OLD))
+
+            val rejected = outcome as? DeviceRemovalOutcome.Rejected
+            assertNotNull(
+                "Unreadable reinspection in finishAlreadyMissing must return Rejected (hasPermission=$hasPermission), got $outcome",
+                rejected,
+            )
+            assertEquals(DisassociateStage.Disassociate, rejected!!.stage)
+            assertEquals(expectedReason, rejected.reason)
+            assertFalse(rejected.presenceRestored)
+            assertEquals(0, env.disassociateCalls)
+            assertNotNull("DB row must be preserved when finishAlreadyMissing reinspection is Unreadable", env.dao.findDevice(CAMERA))
+            assertTrue(env.disconnected.isEmpty())
+            assertTrue(env.shutdowns.isEmpty())
+            assertTrue(env.retired.isEmpty())
+            assertTrue(env.presenceRestarts.isEmpty())
+
+            if (hasPermission) {
+                reinspectStatus = AssociationStatus.Missing
+                val retryOutcome = env.coordinator.remove(DisassociateTarget(CAMERA, ASSOC_OLD))
+                assertEquals(DeviceRemovalOutcome.Removed, retryOutcome)
+                assertEquals(0, env.disassociateCalls)
+                assertNull(env.dao.findDevice(CAMERA))
+                assertEquals(listOf(CAMERA to ASSOC_OLD), env.retired)
+                assertEquals(listOf(CAMERA), env.disconnected)
+                assertEquals(listOf(CAMERA), env.shutdowns)
+            }
+        }
+    }
+
+    @Test
+    fun unreadableStatusBeforeDisassociateSkipsMacBasedStopPresence() = runBlocking {
+        // Case 1: initial inspect is Unreadable -> MAC-based stopPresence must be false.
+        var capturedStopInitial: Boolean? = null
+        var statusInitial = AssociationStatus.Unreadable
+        val envInitial = CoordinatorHarness(
+            inspectImpl = { _, _ -> statusInitial },
+            disassociateImpl = { _, stopPresence ->
+                capturedStopInitial = stopPresence
+                statusInitial = AssociationStatus.Missing
+                DisassociateResult.Success
+            },
+        )
+        val outcomeInitial = envInitial.coordinator.remove(DisassociateTarget(CAMERA, ASSOC_OLD))
+        assertEquals(DeviceRemovalOutcome.Removed, outcomeInitial)
+        assertEquals(false, capturedStopInitial)
+        assertEquals(listOf(CAMERA), envInitial.wifiClosed)
+
+        // Case 2: initial inspect is Current, after closeWifi becomes Unreadable -> MAC-based stopPresence must be false.
+        var capturedStopAfterWifi: Boolean? = null
+        var statusAfterWifi = AssociationStatus.Current
+        val envAfterWifi = CoordinatorHarness(
+            inspectImpl = { _, _ -> statusAfterWifi },
+            closeWifiImpl = { statusAfterWifi = AssociationStatus.Unreadable },
+            disassociateImpl = { _, stopPresence ->
+                capturedStopAfterWifi = stopPresence
+                statusAfterWifi = AssociationStatus.Missing
+                DisassociateResult.Success
+            },
+        )
+        val outcomeAfterWifi = envAfterWifi.coordinator.remove(DisassociateTarget(CAMERA, ASSOC_OLD))
+        assertEquals(DeviceRemovalOutcome.Removed, outcomeAfterWifi)
+        assertEquals(listOf(CAMERA), envAfterWifi.wifiClosed)
+        assertEquals(false, capturedStopAfterWifi)
+    }
+
+    @Test
+    fun addressStillOccupiedAfterPlatformSuccessNeverDeletesLocalState() = runBlocking {
+        for (postStatus in listOf(
+            AssociationStatus.Current,
+            AssociationStatus.CurrentWithOther,
+        )) {
+            var status = AssociationStatus.Current
+            val env = CoordinatorHarness(
+                inspectImpl = { _, _ -> status },
+                disassociateImpl = { _, _ ->
+                    status = postStatus
+                    DisassociateResult.Success
+                },
+            )
+
+            val outcome = env.coordinator.remove(DisassociateTarget(CAMERA, ASSOC_OLD))
+
+            val rejected = outcome as? DeviceRemovalOutcome.Rejected
+            assertNotNull(
+                "Post-disassociate status $postStatus must not delete local state, got $outcome",
+                rejected,
+            )
+            assertEquals(DisassociateStage.Disassociate, rejected!!.stage)
+            assertEquals(DisassociateFailureReason.PlatformRejected, rejected.reason)
+            assertNotNull("DB row must be preserved when statusAfter=$postStatus", env.dao.findDevice(CAMERA))
+            assertTrue("Must not disconnect GATT when statusAfter=$postStatus", env.disconnected.isEmpty())
+            assertTrue("Must not shutdown service when statusAfter=$postStatus", env.shutdowns.isEmpty())
+            assertTrue("Must not retire waiters when statusAfter=$postStatus", env.retired.isEmpty())
+        }
+    }
+
+    // -------------------------------------------------------------------------
     // Category 5: Normal removal success ordering & canObserveAssociation
     // -------------------------------------------------------------------------
 
@@ -601,15 +766,17 @@ class DeviceDisassociationCoordinatorTest {
         val events = mutableListOf<String>()
         val dao = FakeCameraDeviceDao()
         dao.insertDevice(CameraDevice(mac = CAMERA, deviceEnabled = true))
+        var status = AssociationStatus.Current
 
         val coordinator = DeviceDisassociationCoordinator(
             deviceDao = dao,
-            inspectAssociation = { _, _ -> AssociationStatus.Current },
+            inspectAssociation = { _, _ -> status },
             hasBluetoothConnectPermission = { true },
             canObserve = { _, _ -> true },
             closeWifi = { events += "closeWifi:$it" },
             disassociate = { target, stopPresence ->
                 events += "disassociate:${target.address}/${target.associationId}/stop=$stopPresence"
+                status = AssociationStatus.Missing
                 DisassociateResult.Success
             },
             startPresenceObservation = { _, _ -> events += "restorePresence" },
@@ -635,6 +802,77 @@ class DeviceDisassociationCoordinatorTest {
             events,
         )
         assertNull(dao.findDevice(CAMERA))
+    }
+
+    @Test
+    fun postDisassociateStatusControlsCleanupSequenceForUnreadableAndOccupiedAddress() = runBlocking {
+        suspend fun runWithPostStatus(postStatus: AssociationStatus): Triple<DeviceRemovalOutcome, List<String>, CameraDevice?> {
+            val events = mutableListOf<String>()
+            val dao = FakeCameraDeviceDao()
+            dao.insertDevice(CameraDevice(mac = CAMERA, deviceEnabled = true))
+            var status = AssociationStatus.Current
+
+            val coordinator = DeviceDisassociationCoordinator(
+                deviceDao = dao,
+                inspectAssociation = { _, _ -> status },
+                hasBluetoothConnectPermission = { true },
+                canObserve = { _, _ -> true },
+                closeWifi = { events += "closeWifi:$it" },
+                disassociate = { target, stopPresence ->
+                    events += "disassociate:${target.address}/${target.associationId}/stop=$stopPresence"
+                    status = postStatus
+                    DisassociateResult.Success
+                },
+                startPresenceObservation = { _, _ -> events += "restorePresence" },
+                retireAssociation = { address, id -> events += "retire:$address/$id" },
+                disconnectDevice = { address -> events += "disconnect:$address" },
+                requestShutdown = { address -> events += "shutdown:$address" },
+            )
+
+            val outcome = coordinator.remove(DisassociateTarget(CAMERA.lowercase(), ASSOC_OLD))
+            return Triple(outcome, events, dao.findDevice(CAMERA))
+        }
+
+        // Unreadable after platform success: stops after disassociate; local DB/GATT/service untouched.
+        val (unreadableOutcome, unreadableEvents, unreadableRow) = runWithPostStatus(AssociationStatus.Unreadable)
+        val unreadableRejected = unreadableOutcome as? DeviceRemovalOutcome.Rejected
+        assertNotNull("Expected Rejected for Unreadable, got $unreadableOutcome", unreadableRejected)
+        assertEquals(DisassociateFailureReason.PlatformRejected, unreadableRejected!!.reason)
+        assertEquals(
+            listOf(
+                "closeWifi:$CAMERA",
+                "disassociate:$CAMERA/$ASSOC_OLD/stop=true",
+            ),
+            unreadableEvents,
+        )
+        assertNotNull(unreadableRow)
+
+        // Address occupied by a replacement association: retires only the removed old association, preserves DB/GATT/service.
+        val (replacedOutcome, replacedEvents, replacedRow) = runWithPostStatus(AssociationStatus.Replaced)
+        assertEquals(DeviceRemovalOutcome.AssociationReplaced, replacedOutcome)
+        assertEquals(
+            listOf(
+                "closeWifi:$CAMERA",
+                "disassociate:$CAMERA/$ASSOC_OLD/stop=true",
+                "retire:$CAMERA/$ASSOC_OLD",
+            ),
+            replacedEvents,
+        )
+        assertNotNull(replacedRow)
+
+        // Address still occupied by target + another association: stops after disassociate, preserves DB/GATT/service.
+        val (coexistingOutcome, coexistingEvents, coexistingRow) = runWithPostStatus(AssociationStatus.CurrentWithOther)
+        val coexistingRejected = coexistingOutcome as? DeviceRemovalOutcome.Rejected
+        assertNotNull("Expected Rejected for CurrentWithOther, got $coexistingOutcome", coexistingRejected)
+        assertEquals(DisassociateFailureReason.PlatformRejected, coexistingRejected!!.reason)
+        assertEquals(
+            listOf(
+                "closeWifi:$CAMERA",
+                "disassociate:$CAMERA/$ASSOC_OLD/stop=true",
+            ),
+            coexistingEvents,
+        )
+        assertNotNull(coexistingRow)
     }
 
     @Test
