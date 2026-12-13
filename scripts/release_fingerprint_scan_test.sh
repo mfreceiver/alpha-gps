@@ -947,6 +947,28 @@ check "报告的是新增对象本身" has "blob $(git -C "$R" rev-parse HEAD:ne
 put "$R/docs/${HP}/keep.txt" 'plain' $'\n'; commit "$R" same-name-elsewhere
 scan "$SCAN" --new-only "$(rev "$R")"
 check "新提交在别的位置放进同样的路径：算新增，拦截" hit host:port tree
+# 复用旧子树、换父目录：新提交只把远端已有的目录整体挪到新位置。经过的 tree 对象都是旧的，新的只是完整路径。
+put "$R/old-place/inner/${HP}/keep.txt" 'plain' $'\n'; commit "$R" old-place
+git -C "$R" update-ref refs/remotes/origin/main "$(rev "$R")"
+mkdir -p "$R/moved-place"; git -C "$R" mv old-place/inner moved-place/inner; commit "$R" moved-subtree
+MOVED=$(rev "$R")
+check "前置：挪动只复用远端已有的子树（内层目录的 tree 对象没变）" test "$(git -C "$R" rev-parse "$MOVED:moved-place/inner")" = "$(git -C "$R" rev-parse origin/main:old-place/inner)"
+scan "$SCAN" --new-only "$MOVED"
+check "新提交把远端已有的子树原样挪到新目录下（tree 对象都是旧的）：算新增，拦截" hit host:port tree
+check "挪动子树的拦截不回显合成值" lacks "$HP"
+weak newonlypaths 'if not any(pair[0] not in old_paths for pair in tree_hits.get(oid, ()) if pair[1] == category)' \
+  'if oid not in new_ids or not any(pair[0] not in old_paths for pair in tree_hits.get(oid, ()) if pair[1] == category)'
+check "准备：变异副本已生成（旧的 tree 对象一律不算新增）" test -s "$WEAK"
+scan "$WEAK" --new-only "$MOVED"; check "变异（旧的 tree 对象一律不算新增）：被「挪动远端已有的子树：拦截」识破" ok_pass
+git -C "$R" update-ref refs/remotes/origin/main "$MOVED"
+scan "$SCAN" --new-only "$MOVED"
+check "挪动后的提交已在远端跟踪引用上：放行" ok_pass
+put "$R/plain-again.txt" 'plain' $'\n'; commit "$R" clean-again
+scan "$SCAN" --new-only "$(rev "$R")"
+check "新提交的根树原样带着挪动后的路径：放行" ok_pass
+weak newonlyhistory 'old_paths = historical_paths()' 'old_paths = set()'
+check "准备：变异副本已生成（不查远端历史里出现过的路径）" test -s "$WEAK"
+scan "$WEAK" --new-only "$MOVED"; check "变异（不查远端历史里出现过的路径）：被「挪动后的提交已在远端：放行」识破" hit host:port tree
 git -C "$R" -c user.name=fixture -c user.email=fixture@repo tag -a -m "注解里带 ${MAIL}" dirty-tag
 scan "$SCAN" --new-only "$(git -C "$R" rev-parse dirty-tag)"
 check "新增注解 tag 的消息里有命中：拦截" hit email tag
@@ -960,8 +982,6 @@ weak newonlygating 'scan_content = content_ids is None or oid in content_ids' 's
 scan "$WEAK" --new-only "$NEW_HEAD"; check "变异（只扫描历史对象、不扫描新增对象）：被「新增提交带入命中：拦截」识破" ok_pass
 weak newonlyflag 'new_only = bool(roots) and roots[0] == "--new-only"' 'new_only = False'
 scan "$WEAK" --new-only "$HISTORIC"; check "变异（不识别 --new-only）：被「已在远端则放行」识破" refused '待推送 Git 对象 ID 非法'
-weak newonlypaths 'for oid in tree_hits if oid not in new_ids' 'for oid in ()'
-scan "$WEAK" --new-only "$NEW_HEAD"; check "变异（远端已有的路径一律当作新路径）：被「新增提交干净：放行」识破" hit host:port tree
 
 build m-oa-minleft w_token_short
 weak oaminleft 'rb"(?:proj|svcacct|admin)-[A-Za-z0-9_-]{20,}T3BlbkFJ[A-Za-z0-9_-]{20,})"' 'rb"(?:proj|svcacct|admin)-[A-Za-z0-9_-]{19,}T3BlbkFJ[A-Za-z0-9_-]{20,})"'

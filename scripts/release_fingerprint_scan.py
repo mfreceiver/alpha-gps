@@ -1208,6 +1208,23 @@ def check_objects(object_ids, roots, fingerprints, content_ids=None, path_hits=N
     return findings
 
 
+def historical_paths():
+    """远端跟踪引用可达的历史里出现过的全部路径：每个文件路径和它的每一级上级目录（字节集合）。
+
+    与「新增对象」用同一组引用（--remotes）：推送钩子运行时远端跟踪引用还是推送前的状态。
+    """
+    data = subprocess.check_output(
+        ("git", "log", "--remotes", "-m", "--format=", "--name-only", "-z", "--no-renames"),
+        env=GIT_ENV, stderr=subprocess.DEVNULL,
+    )
+    paths = set()
+    for name in data.split(b"\0"):
+        while name:
+            paths.add(name)
+            name = name.rpartition(b"/")[0]
+    return paths
+
+
 def main():
     fingerprints = load_fingerprints(Path(__file__).with_name("release.fingerprints"))
     coverage = "通用模式 + 本机配置指纹" if fingerprints else "仅通用模式（未配置本机指纹文件）"
@@ -1234,16 +1251,21 @@ def main():
         new_ids if new_only else None, tree_hits,
     )
     if new_only:
-        # 树路径命中按（路径，类别）判断新旧：新提交的根树会原样带着远端已有的路径，不算新增。
-        known_paths = set().union(*(tree_hits[oid] for oid in tree_hits if oid not in new_ids))
+        # 树路径命中按完整路径判断新旧：新提交的根树会原样带着远端已有的路径，不算新增。路径以远端跟踪
+        # 引用可达的全部历史为准，不看 tree 对象的新旧——远端已有的子树被挪到新目录下时，对象还是旧的，
+        # 完整路径却是新的。对象新旧只用于 blob / commit / tag。
+        old_paths = None
 
         def is_new(finding):
+            nonlocal old_paths
             oid, kind, category = finding
-            if oid not in new_ids:
-                return False
-            return kind != b"tree" or any(
-                pair not in known_paths for pair in tree_hits.get(oid, ()) if pair[1] == category
-            )
+            if kind == b"tree":
+                if old_paths is None:
+                    old_paths = historical_paths()
+                if not any(pair[0] not in old_paths for pair in tree_hits.get(oid, ()) if pair[1] == category):
+                    return False
+                return True
+            return oid in new_ids
 
         fresh = sorted(finding for finding in findings if is_new(finding))
         known = len(findings) - len(fresh)
