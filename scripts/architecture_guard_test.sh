@@ -847,6 +847,22 @@ kt "$R" "$APP_MAIN/feature/Settings/UppercaseChild.kt" com.saschl.cameragps.feat
 kt "$R" "$APP_MAIN/AppServices.kt" com.saschl.cameragps "val child = com.saschl.cameragps.feature.Settings.UppercaseChild()"
 guard "$R"
 check "截短的全限定名穿过同名生产子包时按生产引用解释（debug 顶层属性 Settings 不误报）" rc_out 0 "$PASS"
+R=$(new_repo r7prodcallables)
+kt "$R" "$APP_DEBUG/feature/DebugFeature.kt" com.saschl.cameragps.feature "fun settings() = 2"
+kt "$R" "$APP_MAIN/feature/settings/Stable.kt" com.saschl.cameragps.feature.settings "fun value() = 8" "val shortcut = 9"
+kt "$R" "$APP_MAIN/AppServices.kt" com.saschl.cameragps \
+  "import com.saschl.cameragps.feature.settings.value" \
+  "val result = value() + com.saschl.cameragps.feature.settings.shortcut"
+guard "$R"
+check "生产子包里的顶层函数与属性：具名导入与全限定名都按生产引用解释（不误报）" rc_out 0 "$PASS"
+R=$(new_repo r7implstar)
+kt "$R" "$APP_DEBUG/feature/DebugFeature.kt" com.saschl.cameragps.feature "val rootOnly = 0"
+kt "$R" "$APP_MAIN/feature/prod/inner/Tile.kt" com.saschl.cameragps.feature.prod.inner "class Tile"
+kt "$R" "$APP_MAIN/AppServices.kt" com.saschl.cameragps \
+  "import com.saschl.cameragps.feature.prod.*" \
+  "val tile = com.saschl.cameragps.feature.prod.inner.Tile()"
+guard "$R"
+check "星号导入生产包前缀（其下有生产子包）不算调试依赖" rc_out 0 "$PASS"
 R=$(new_repo r7upperdebug)
 kt "$R" "$APP_DEBUG/UpperDebug.kt" com.saschl.cameragps.ReviewDebug "fun settings() = 0" "val shortcut = 5"
 kt "$R" "$APP_MAIN/UpperSettings/Tile.kt" com.saschl.cameragps.ReviewDebug.settings "class Tile"
@@ -863,6 +879,16 @@ kt "$R" "$DBG" com.saschl.cameragps.debug '@Target(AnnotationTarget.TYPE) annota
 kt "$R" "$APP_MAIN/AppServices.kt" com.saschl.cameragps "import com.saschl.cameragps.debug.debugThing"
 guard "$R"
 check "带类型注解的扩展声明经显式导入命中" rc_out 1 "R7 $APP_MAIN/AppServices.kt:2 → com.saschl.cameragps.debug.debugThing"
+# 索引级断言：注解装饰的扩展必须真的进了 declarations.top_level（包兜底会掩盖扫描层的同键命中）
+PYTHONDONTWRITEBYTECODE=1 python3 - "$HERE" "$R/$DBG" <<'PY2'
+import sys
+sys.path.insert(0, sys.argv[1])
+import architecture_guard as g
+source = g.analyze("debug", "UpperDebug.kt", open(sys.argv[2]).read())
+sys.exit(0 if "debugThing" in source.declarations.top_level else 1)
+PY2
+RC=$?
+check "注解装饰的扩展声明进了 declarations.top_level（索引级，去掉即变红）" rc_is 0
 R=$(new_repo r7subdecl)
 kt "$R" "$APP_DEBUG/debugonly/Only.kt" com.saschl.cameragps.debugonly "object Only"
 kt "$R" "$APP_DEBUG/debugonly/preview/Probe.kt" com.saschl.cameragps.debugonly.preview "object Probe"
@@ -1569,13 +1595,13 @@ BIN=
 check "变异 14 被发现：目标里的反引号没有去掉，规则匹配不上" rc_is 0
 R=$(new_repo mut-prodsub)
 kt "$R" "$APP_DEBUG/feature/DebugFeature.kt" com.saschl.cameragps.feature "object DebugFeature"
-kt "$R" "$APP_MAIN/feature/prod/Stable.kt" com.saschl.cameragps.feature.prod "object Stable"
-kt "$R" "$APP_MAIN/AppServices.kt" com.saschl.cameragps "import com.saschl.cameragps.feature.prod.Stable"
-check "变异 16 改动了守卫（所在包只看 debug 声明的包）" \
-  mutate "$TMP/mut16" 's/if package is None or not in_debug_package:/if package is None:/'
+kt "$R" "$APP_MAIN/feature/prod/inner/Stable.kt" com.saschl.cameragps.feature.prod.inner "object Stable"
+kt "$R" "$APP_MAIN/AppServices.kt" com.saschl.cameragps "import com.saschl.cameragps.feature.prod.*"
+check "变异 16 改动了守卫（星号导入不再看生产子包）" \
+  mutate "$TMP/mut16" 's/return any(not debug and under(package, name) for package, debug in packages.items())/return False/'
 BIN="$TMP/mut16/architecture_guard.sh" guard "$R"
 BIN=
-check "变异 16 被发现：生产子包被当成调试专属" rc_is 1
+check "变异 16 被发现：星号导入生产子包被当成调试专属" rc_is 1
 R=$(new_repo mut-outside-path)
 kt "$R" "$SVC" com.saschl.cameragps.service "import $LIB_UI"
 register "$R"

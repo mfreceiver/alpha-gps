@@ -156,9 +156,14 @@ verify_release_compiled() { # verify_release_compiled <Gradle 输出日志> <本
   if [ "${lines[0]}" != "> Task $task" ]; then
     fail_evidence "$task 没有真实执行：任务行是「${lines[0]}」，结果来自缓存或上一次运行，不能算本次通过"
   fi
-  evidence=$(find "$REPO/$RELEASE_CLASSES_DIR" -name '*.class' -newer "$2" -print -quit 2>/dev/null || true)
+  # 产物取证：普通文件、比运行起点新、时间不在未来、以 class 魔数开头。防的是合成任务行；不防范主动伪造产物，
+  # 编译器是否执行以 Gradle 自己的任务行（无 UP-TO-DATE / FROM-CACHE 后缀）为准（DECISIONS.md D-025）。
+  evidence=$(find "$REPO/$RELEASE_CLASSES_DIR" -type f -name '*.class' -newer "$2" ! -newermt "now" -print -quit 2>/dev/null || true)
   if [ -z "$evidence" ]; then
-    fail_evidence "release 编译任务行之后没有本次写出的编译产物（$RELEASE_CLASSES_DIR 下没有比运行起点更新的 .class）：任务行可能是合成的，或编译动作没有真正执行"
+    fail_evidence "release 编译任务行之后没有本次写出的编译产物（$RELEASE_CLASSES_DIR 下没有比运行起点更新、且时间不在未来的 .class）：任务行可能是合成的，或编译动作没有真正执行"
+  fi
+  if [ "$(head -c 4 -- "$evidence" | od -An -tx1 | tr -d ' \n')" != "cafebabe" ]; then
+    fail_evidence "release 编译产物不是合法的 class 文件（$evidence 开头不是 cafebabe）：取证文件可能是伪造的"
   fi
   printf '[check]   %s：本次执行，编译产物已取证（release 变体可编译）\n' "$task"
 }

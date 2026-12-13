@@ -1897,6 +1897,16 @@ find app/build sharednew/build heif/build -type f \( -name 'TEST-*.xml' -o -name
 - **C 类（所有者已授权执行）**：`scripts/check.sh` 的 release 编译取证从「任务行」加强到「任务行 + 编译产物新鲜度」：运行起点之后必须在 `app/build/intermediates/built_in_kotlinc/release/compileReleaseKotlin/classes` 写出新的 `.class`，合成任务行不再能过关；先试的 `--info` 方案因测试任务行重复打印被弃用。`scripts/check_test.sh` 同步（假 gradlew 写假 `.class`、`s6j` 改为「没有本次写出的编译产物」、变异 m16 / m13 补丁文本更新），65 项通过。`DECISIONS.md` D-025 验证入口同步。
 - **验证**：`scripts/check.sh` 末行 `check: PASS`、rc=0（含编译产物取证行；2,107 项主机测试、行覆盖 79.83%、Lint 0 错误）；`architecture_guard_test.sh` 596 通过；`check_test.sh` 65 通过；两入口 PASS（58 处 / 25 文件）。证据 `archive-20261213/integration/wave2-99/step2-r1b-fixes/`（附 `SHA256SUMS`）。修复后按 D-040 交 sol 做第二轮限范围复核，签收前不标记通过。
 
+### Wave 2（#99）sol r2 限范围复核与修复（2026-12-13）
+
+- **复审**：`gpt-6.2-sol`（D-040）第二轮限范围复核 `ddccc2fc`，结论**不通过**：A1 生产子包里的顶层函数与属性（`...feature.settings.value` / `...feature.settings.shortcut`）具名导入与全限定名各报一条 R7；A2 合法导入生产子包的隐式父包（`import ...feature.prod.*`，其下才有 `...feature.prod.inner`）被归到上一级调试包而报 R7；B 显式导入的反向证据不足（`r7annext` 在父版也通过，变异跳过 `debugThing` 后包兜底仍产生同键诊断）；C 产物新鲜度不能证明编译器执行（5 字节假文件、touch 旧 class、未来时间戳、同后缀目录四种反例均通过）。架构自测 596 通过、编排自测 65 通过、统一检查 PASS。证据 `archive-20261213/review/wave2-99-sol-r2/`（113 项，`SHA256SUMS` 自校验）。
+- **A 类修复**（`scripts/architecture_guard.py`、`scripts/architecture_guard_test.sh`）：
+  1. `debug_only_symbols` 额外返回 `production_symbols`（生产源集里出现过的顶层声明完整限定名）；`debug_reference` 先判「链本身是生产顶层声明」→ 按生产引用放行（覆盖生产子包里的函数 / 属性）。
+  2. 新增 `_production_subtree(name, packages)`：星号导入的包是生产包或它之下有已声明的生产子包时不命中；非星号链在声明之后是生产包 / 其下有生产子包 / 落到生产包里的生产类型时按生产引用解释。
+  3. 新增回归夹具：`r7prodcallables`（生产子包函数与属性，具名导入 + 全限定名，rc=0）、`r7implstar`（生产包前缀星号导入，rc=0）；`r7annext` 追加索引级断言（`debugThing` 必须进 `declarations.top_level`）；变异 16 改为破坏 `_production_subtree`（星号导入生产子包被误判调试专属）。架构自测 599 通过 / 0 失败。
+- **C 类**（`scripts/check.sh`、`scripts/check_test.sh`）：产物取证加强为普通文件、`-newer` 运行起点、时间不在未来、`cafebabe` 魔数；`check_test.sh` 假 gradlew 写合法魔数产物，新增 `s6k`（魔数不符 → 退出 4），66 通过。`DECISIONS.md` D-025 验证入口写明取证范围与残余风险（编译器执行以 Gradle 任务行无后缀为准，产物取证只防合成任务行）。`docs/architecture-guard-test-mapping.md` 559–564 行补充新夹具与索引级断言。
+- **验证**：`architecture_guard_test.sh` 599 通过；`check_test.sh` 66 通过；两入口 PASS（58 处 / 25 文件，基线外 0 处）；`scripts/check.sh` 待本轮末统一运行。修复后按 D-040 交 sol 做第三轮限范围复核，签收前不标记通过。
+
 ### 持续进行
 
 **抽查埋错**（每次改动核心模块后；B1 首次补洞须逐项跑指定反例，以后每次挑 3–5 个，不必重复 30 个）。从此次受影响的业务规则里挑：优先一个边界、一个顺序 / 旧 owner、一个用户可观察的结果；不要挑会直接编译失败的无效改动。在干净、独立、包含待验改动的临时副本进行，所有者的编辑区保持原样。

@@ -112,7 +112,11 @@ for a in "$@"; do
         if [ ! -f "$ROOT/gradlew.no-compiler-evidence" ]; then
           d="$ROOT/app/build/intermediates/built_in_kotlinc/release/compileReleaseKotlin/classes"
           mkdir -p "$d"
-          printf 'fake\n' > "$d/Fake.class"
+          if [ -f "$ROOT/gradlew.bad-class-magic" ]; then
+            printf 'fake\n' > "$d/Fake.class"
+          else
+            printf '\xca\xfe\xba\xbe\x00\x00\x00\x34' > "$d/Fake.class"
+          fi
         fi
       fi ;;
     :koverXmlReport | :koverHtmlReport)
@@ -309,6 +313,7 @@ s6g() { [ "$1" = setup ] && { scenario s6g; touch "$SCEN/gradlew.cached-release"
 s6h() { [ "$1" = setup ] && { scenario s6h; touch "$SCEN/gradlew.no-release-line"; return; }; evidence_fail && out_has '没有 release 编译任务行'; }
 s6i() { [ "$1" = setup ] && { scenario s6i; touch "$SCEN/gradlew.dup-release-line"; return; }; evidence_fail && out_has 'release 编译任务行出现了 2 次'; }
 s6j() { [ "$1" = setup ] && { scenario s6j; touch "$SCEN/gradlew.no-compiler-evidence"; return; }; evidence_fail && out_has '没有本次写出的编译产物'; }
+s6k() { [ "$1" = setup ] && { scenario s6k; touch "$SCEN/gradlew.bad-class-magic"; return; }; evidence_fail && out_has '不是合法的 class 文件'; }
 
 s7a() { [ "$1" = setup ] && { scenario s7a; touch "$SCEN/gradlew.no-xml"; return; }; evidence_fail && out_has '本次没有写出测试结果'; }
 s7b() { [ "$1" = setup ] && { scenario s7b; touch "$SCEN/gradlew.zero-app"; return; }; evidence_fail && out_has '没有测试（0 个）'; }
@@ -445,6 +450,7 @@ S6 release 编译任务 FROM-CACHE：退出 4	s6g
 S6 输出里没有 release 编译任务行：退出 4	s6h
 S6 release 编译任务行出现两次：退出 4	s6i
 S6 release 编译任务行后没有本次写出的编译产物：退出 4	s6j
+S6b release 编译产物不是合法 class 文件（魔数不符）：退出 4	s6k
 S7 本次没有结果文件：退出 4	s7a
 S7 结果里 0 个测试：退出 4	s7b
 S7 结果文件读不了：退出 4	s7c

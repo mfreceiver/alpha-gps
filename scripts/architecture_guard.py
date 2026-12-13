@@ -1428,24 +1428,37 @@ def _production_member(chain, package, all_types):
     return f"{package}.{first}" in all_types
 
 
-def debug_reference(target, full, debug_types, packages, all_types):
+def _production_subtree(name, packages):
+    """name 之下是否有已声明的生产包（含更深层的子包）：导入包前缀时编译器按包解析。"""
+    return any(not debug and under(package, name) for package, debug in packages.items())
+
+
+def debug_reference(target, full, debug_types, packages, all_types, production_symbols):
     """main 或公共库对调试专属符号的引用：返回要登记的目标，没有返回 None。
 
     判定顺序：
-    1. 星号导入只可能是包导入：目标所在包是调试专属包才命中，生产包（含只在生产侧声明的同名子包）不命中。
-    2. 整条链压着调试专属声明（链本身是声明，或链更长、声明是它的前缀）时按声明命中；但如果链在声明之后
-       继续落到一个已声明的生产包、且该包里确有生产类型（全限定名穿过同名生产子包，例如
-       com.x.reviewdebug.Settings.UppercaseChild），说明编译器按包解析，按生产引用处理、不命中。
-    3. 链没有压着调试声明、但所在包是调试专属包时，登记包或包内第一个成员（嵌套类型等）。
+    1. 链本身是生产侧顶层声明（函数、属性、类型）时按生产引用处理（例如 debug 包里同名函数
+       settings 与生产包 feature.settings 里的 value / shortcut 并存）。
+    2. 星号导入只可能是包导入：导入的包是生产包、或它下面有已声明的生产子包时不命中；只有调试专属包才命中。
+    3. 整条链压着调试专属声明（链本身是声明，或链更长、声明是它的前缀）时按声明命中；但如果链是已声明的
+       生产包、或链之下有已声明的生产子包、或链在声明之后继续落到生产包里的生产类型（全限定名穿过同名生产
+       子包，例如 com.x.reviewdebug.Settings.UppercaseChild），说明编译器按包解析，按生产引用处理、不命中。
+    4. 链没有压着调试声明、但所在包是调试专属包时，登记包或包内第一个成员（嵌套类型等）。
     """
     star = target.endswith(".*")
     name_ = target[:-2] if star else target
     chain = name_ if star else full
+    if not star and chain in production_symbols:
+        return None
     package = containing_package(chain, packages)
     in_debug_package = package is not None and packages[package]
     if star:
-        if package is not None:
-            return target if in_debug_package else None
+        if package is not None and not in_debug_package:
+            return None
+        if _production_subtree(name_, packages):
+            return None
+        if in_debug_package:
+            return target
         leaked = [declared for declared in debug_types if under(name_, declared)]
         return max(leaked, key=len) if leaked else None
     leaked = [declared for declared in debug_types if under(chain, declared) or under(name_, declared)]
@@ -1455,8 +1468,10 @@ def debug_reference(target, full, debug_types, packages, all_types):
         member = chain[len(package) + 1:] if len(chain) > len(package) else ""
         return package + "." + member.split(".")[0]
     best = max(leaked, key=len)
-    if chain != best and package is not None and not in_debug_package and _production_member(chain, package, all_types):
-        return None
+    if chain != best:
+        if package is not None and not in_debug_package:
+            if chain in packages or _production_subtree(chain, packages) or _production_member(chain, package, all_types):
+                return None
     return best
 
 
@@ -1475,7 +1490,7 @@ def resolve_target(target, full, all_types):
     return target
 
 
-def rule_for(source, target, full, debug_types, packages, all_types):
+def rule_for(source, target, full, debug_types, packages, all_types, production_symbols):
     """返回 (第一条命中的规则 ID, 登记的目标)，没有返回 None。"""
     resolved = resolve_target(target, full, all_types)
     name_ = resolved[:-2] if resolved.endswith(".*") else resolved
@@ -1483,7 +1498,7 @@ def rule_for(source, target, full, debug_types, packages, all_types):
     app_ui = under(name_, APP_PACKAGE + ".ui")
     lib_ui = under(name_, LIB_PACKAGE + ".ui")
     if source.source_set != DEBUG_SOURCE_SET:
-        leaked = debug_reference(target, full, debug_types, packages, all_types)
+        leaked = debug_reference(target, full, debug_types, packages, all_types, production_symbols)
         if leaked is not None:
             return "R7", leaked
     if source.source_set in APP_SOURCE_SETS:
@@ -1513,8 +1528,10 @@ def is_platform(target):
 def debug_only_symbols(analyzed):
     """只在 debug 源集出现的顶层声明与包，供 R7 使用。
 
-    返回 (only, packages)：only 是只在 debug 声明的顶层声明完整限定名（类型、函数、属性）的集合；packages 是
-    各个已声明的包 → 是否只在 debug 声明。同一个限定名或包在别的源集里也出现过就不算调试专属。
+    返回 (only, packages, production_symbols)：only 是只在 debug 声明的顶层声明完整限定名（类型、函数、
+    属性）的集合；packages 是各个已声明的包 → 是否只在 debug 声明；production_symbols 是生产源集里出现过的
+    顶层声明完整限定名（同名函数 / 属性优先按生产引用解释）。同一个限定名或包在别的源集里也出现过就不算
+    调试专属。
     """
     symbols, packages = {}, {}  # 完整限定名 → {是否在 debug 源集}
     for source in analyzed:
@@ -1523,7 +1540,8 @@ def debug_only_symbols(analyzed):
         for declared in source.declarations.top_level:
             symbols.setdefault(f"{source.package}.{declared}", set()).add(debug)
     only = {symbol for symbol, owners in symbols.items() if all(owners)}
-    return only, packages
+    production = {symbol for symbol, owners in symbols.items() if any(not debug for debug in owners)}
+    return only, packages, production
 
 
 def package_mutex(analyzed):
@@ -1554,13 +1572,13 @@ def scan(files):
     if not conflicts:
         for source in analyzed:
             check_module(source)
-    debug_types, packages = debug_only_symbols(analyzed)
+    debug_types, packages, production_symbols = debug_only_symbols(analyzed)
     all_types = {f"{source.package}.{declared}" for source in analyzed for declared in source.declarations.all_types}
     hits = []
     exempt = Counter()
     for source in analyzed:
         for line, target, full in source.references:
-            found = rule_for(source, target, full, debug_types, packages, all_types)
+            found = rule_for(source, target, full, debug_types, packages, all_types, production_symbols)
             if found is None:
                 continue
             rule, listed = found
