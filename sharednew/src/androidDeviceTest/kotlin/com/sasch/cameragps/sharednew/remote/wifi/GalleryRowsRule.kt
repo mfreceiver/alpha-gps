@@ -78,6 +78,17 @@ internal class GalleryRowsRule(private val gallery: GalleryBackend) : TestRule {
     }
 
     /**
+     * The gallery lists a row that is held under [name] from now on, another name than the one it was held under:
+     * the end of the test removes the row by its address and that name, and no more by the name it was held under
+     * first. A row that is not held is not taken over by this.
+     */
+    fun rename(row: HeldGalleryRow, name: String) {
+        val index = held.indexOf(row)
+        check(index >= 0) { "${row.uri} is not held by this test, so it cannot be held under another name" }
+        held[index] = HeldGalleryRow(row.uri, name)
+    }
+
+    /**
      * Makes a pending photo under [name] as [insertPending] does, and while [body] runs the gallery is not asked
      * about that name, as it is not asked about the name of anybody else's photo. From its making on the row is
      * this test's: also when [body] throws, the name is asked about again and the end of the test removes the row.

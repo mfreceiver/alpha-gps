@@ -46,9 +46,6 @@ internal fun baseNamesForAutoRename(expectedNames: Set<String>): List<String> =
     }
 
 /** The display names among [rows] that are MediaStore's system auto-renamed copies of [name]. */
-internal fun copiesOf(name: String, rows: List<ImageStoreEntry>): Set<String> =
-    rows.map { it.name }.filter { isAutoRenamedCopyOf(it, name) }.toSet()
-
 /** Whether [actualName] matches one of [expectedNames] verbatim or as a valid system auto-renamed copy. */
 internal fun matchesExpectedOrAutoRenamed(actualName: String, expectedNames: Set<String>): Boolean {
     if (actualName in expectedNames) return true
@@ -152,29 +149,54 @@ internal class ImageStoreGallery(private val answers: ImageStoreGalleryAnswers) 
     }
 
     /**
-     * Runs [write], the whole controlled duplicate write of [name] by this test, and reserves the system
-     * auto-renamed copies (`stem (N).ext`) that MediaStore made of it, so that [GalleryRowsRule] cleans them up
-     * through [removeWhatTheTestLeftInTheGallery].
+     * Runs the whole controlled duplicate write of [name] by this test, and holds the row the write made.
      *
-     * [write] has to cover the duplicate from its registration to its end (commit or abort): MediaStore lists a
-     * pending duplicate under the requested [name] and gives it the copy name only once it is finished. Only a
-     * copy of [name] that is listed after [write] ran and was not listed before is adopted; a row of that shape
-     * that was listed before belongs to somebody else and is left alone. [name] has to be tracked by [galleryRows]
-     * and must not be an auto-renamed copy itself, so that a second `(M)` level is never reserved: another name is
-     * refused and nothing is written. The copies that did appear are reserved even when [write] fails.
+     * [register] registers the duplicate the way the product under test does and gives what it registered;
+     * [finish] brings that to its end (commit or abort) and gives its own result. The gallery lists the registered
+     * duplicate as pending under the [name] it was asked for, and gives it the copy name (`stem (N).ext`) only once
+     * it is finished. So right after [register] gave, the gallery is asked about the names of this test, and the one
+     * pending row under [name] that was not listed before is held by its address, as [GalleryRowsRule.adopt] holds
+     * a row. That address is what tells the copy from every other row of that shape, never its name: a row that was
+     * listed before the write, and a row somebody else made while the write ran, is neither observed nor removed.
+     * When the gallery does not list exactly one such row, its answer cannot be trusted, nothing is held, and
+     * nothing is written.
+     *
+     * After [finish] ran, whether it held or failed, the gallery is asked for that row by its address: under a
+     * copy name it is held under that name from then on, under [name] it stays as it was held, and a row the
+     * gallery no longer keeps stays held as well. The end of the test removes the row by that address
+     * ([removeWhatTheTestLeftInTheGallery]), also when [finish] fails, and that failure is what fails the test.
+     * When [register] fails, that failure is what fails the test; nothing is held then.
+     *
+     * [name] has to be tracked by [galleryRows] and must not be an auto-renamed copy itself, so that a second
+     * `(M)` level is never held: another name is refused and nothing is registered.
      */
-    inline fun <R> withADuplicateWriteOf(galleryRows: GalleryRowsRule, name: String, write: () -> R): R {
+    inline fun <D, R> withADuplicateWriteOf(
+        galleryRows: GalleryRowsRule,
+        name: String,
+        register: () -> D,
+        finish: (registered: D) -> R,
+    ): R {
         val expectedNames = galleryRows.names()
         check(name in baseNamesForAutoRename(expectedNames)) {
             "$name is not a name the test reserved to write again; reserved are $expectedNames"
         }
-        val listedBefore = copiesOf(name, rows(expectedNames))
-        val ending = runCatching { write() }
+        val listedBefore = rows(expectedNames).map { it.uri }.toSet()
+        val registered = register()
+        val registeredRow = rows(galleryRows.names())
+            .filter { it.name == name && it.pending && it.uri !in listedBefore }
+            .singleOrNull()
+            ?: throw IllegalStateException(
+                "After $name was registered again the gallery did not list exactly one pending row under $name that " +
+                    "was not listed before, so the row the write made cannot be told from somebody else's and the " +
+                    "answer cannot be trusted",
+            )
+        val held = HeldGalleryRow(registeredRow.uri, name)
+        galleryRows.adopt(held)
+        val ending = runCatching { finish(registered) }
         val failure = ending.exceptionOrNull()
         runCatching {
-            copiesOf(name, rows(galleryRows.names()))
-                .filter { it !in listedBefore }
-                .forEach(galleryRows::reserve)
+            val listedAs = nameAt(held.uri, setOf(name))
+            if (listedAs != null && listedAs != name) galleryRows.rename(held, listedAs)
         }.onFailure { problem ->
             if (failure == null) throw problem
             failure.addSuppressed(problem)
@@ -189,7 +211,15 @@ internal class ImageStoreGallery(private val answers: ImageStoreGalleryAnswers) 
      * [MediaStore.QUERY_ARG_MATCH_PENDING] = [MediaStore.MATCH_INCLUDE], and rejects `null` cursors, rows at another
      * URI, rows with an unexpected/missing name, or rows outside [FOLDER_OF_THE_ROWS_OF_A_TEST].
      */
-    fun listed(uri: Uri, expectedNames: Set<String>): Boolean {
+    fun listed(uri: Uri, expectedNames: Set<String>): Boolean = nameAt(uri, expectedNames) != null
+
+    /**
+     * The name the gallery lists the verified row of this test at [uri] under, pending rows included, or `null`
+     * when it keeps no row there.
+     *
+     * Asks as [listed] does and rejects the same answers.
+     */
+    fun nameAt(uri: Uri, expectedNames: Set<String>): String? {
         check(expectedNames.isNotEmpty()) { "There are no names to verify $uri against" }
         val id = runCatching { ContentUris.parseId(uri) }.getOrElse { -1L }
         check(id >= 0L && ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id) == uri) {
@@ -202,10 +232,10 @@ internal class ImageStoreGallery(private val answers: ImageStoreGalleryAnswers) 
         }
         val cursor = answers.query(ADDRESS_PROJECTION, question)
             ?: throw IllegalStateException("The gallery did not answer the query by address for $uri")
-        var found = false
+        var listedAs: String? = null
         cursor.use {
             while (it.moveToNext()) {
-                check(!found) {
+                check(listedAs == null) {
                     "The gallery returned more than one row for $uri, so its answer cannot be trusted"
                 }
                 check(!it.isNull(0)) {
@@ -224,10 +254,10 @@ internal class ImageStoreGallery(private val answers: ImageStoreGalleryAnswers) 
                     "The gallery listed $uri in ${folder ?: "a folder the gallery did not name"}, " +
                         "not in $FOLDER_OF_THE_ROWS_OF_A_TEST, so its answer cannot be trusted"
                 }
-                found = true
+                listedAs = name
             }
         }
-        return found
+        return listedAs
     }
 
     private fun entriesQuestion(expectedNames: Set<String>): Bundle {

@@ -261,6 +261,7 @@ class AndroidCameraImageStoreDeviceTest {
     fun duplicateWriteAutoRenamedByMediaStoreIsObservedAndCleanedUp() = runTest {
         val name = "DSC_0123-$token.jpg"
         val foreignName = "DSC_0123-$token (1).jpg"
+        val madeWhileTheWriteRan = "DSC_0123-$token (3).jpg"
         galleryRows.reserve(name)
 
         val first = publish(name)
@@ -269,9 +270,22 @@ class AndroidCameraImageStoreDeviceTest {
         val foreignUri = insertIndependentPhoto(foreignName)
         // The gallery lists a pending duplicate under the name it was asked for and gives it the `stem (N).ext`
         // name only once it is finished, so the controlled duplicate write runs from the registration to the commit.
-        val duplicate = storeGallery.withADuplicateWriteOf(galleryRows, name) {
-            store.create(SonyImageInfo(photo.size.toLong(), name, "image/jpeg")).also { destination ->
+        var madeWhileTheWriteRanUri: Uri? = null
+
+        /** The rows of the shape of a copy of $name that this test made in the gallery itself, and holds nothing of. */
+        fun somebodyElses(): List<Pair<String, Uri>> =
+            listOfNotNull(foreignName to foreignUri, madeWhileTheWriteRanUri?.let { madeWhileTheWriteRan to it })
+
+        try {
+            storeGallery.withADuplicateWriteOf(
+                galleryRows,
+                name,
+                register = { store.create(SonyImageInfo(photo.size.toLong(), name, "image/jpeg")) },
+            ) { destination ->
                 try {
+                    // Of the shape of a copy the gallery makes of $name, and not listed before the write: it is made
+                    // in the gallery itself while the write runs, and it is somebody else's all the same.
+                    madeWhileTheWriteRanUri = insertIndependentPhoto(madeWhileTheWriteRan)
                     destination.write(photo)
                     destination.commit()
                 } finally {
@@ -279,8 +293,6 @@ class AndroidCameraImageStoreDeviceTest {
                     destination.abort()
                 }
             }
-        }
-        try {
             val observed = entries()
             assertEquals(
                 2,
@@ -296,7 +308,10 @@ class AndroidCameraImageStoreDeviceTest {
                 "Expected MediaStore auto-renamed form of $name, got ${renamedEntry.name}",
             )
             assertNotEquals(first.uri, renamedEntry.uri)
-            assertNotEquals(foreignUri, renamedEntry.uri, "The gallery gives the duplicate a row of its own")
+            assertTrue(
+                somebodyElses().none { it.second == renamedEntry.uri },
+                "The gallery gives the duplicate a row of its own",
+            )
             assertEquals(FOLDER_OF_THE_ROWS_OF_A_TEST, renamedEntry.folder)
             assertEquals(false, renamedEntry.pending)
             assertContentEquals(photo, read(renamedEntry), "The auto-renamed copy must hold the written bytes")
@@ -311,21 +326,26 @@ class AndroidCameraImageStoreDeviceTest {
             assertTrue(entries().isEmpty(), "Cleanup must remove both the original and auto-renamed rows")
             assertFalse(listed(first.uri))
             assertFalse(listed(renamedEntry.uri))
-            assertTrue(
-                storeGallery.listed(foreignUri, setOf(foreignName)),
-                "Cleanup must leave the row of the same shape that was listed already intact",
-            )
-            assertContentEquals(photo, readUri(foreignUri), "The bytes of the row that was listed already must be untouched")
+            assertEquals(2, somebodyElses().size, "Both rows that are somebody else's were made while the test ran")
+            somebodyElses().forEach { (listedAs, uri) ->
+                assertTrue(
+                    storeGallery.listed(uri, setOf(listedAs)),
+                    "Cleanup must leave the row of the same shape $listedAs intact",
+                )
+                assertContentEquals(photo, readUri(uri), "The bytes of $listedAs must be untouched")
+            }
         } finally {
-            resolver.delete(
-                foreignUri,
-                "${MediaStore.MediaColumns.DISPLAY_NAME} = ?",
-                arrayOf(foreignName),
-            )
-            assertFalse(
-                storeGallery.listed(foreignUri, setOf(foreignName)),
-                "The row of the same shape that was listed already must be removed after verification",
-            )
+            somebodyElses().reversed().forEach { (listedAs, uri) ->
+                resolver.delete(
+                    uri,
+                    "${MediaStore.MediaColumns.DISPLAY_NAME} = ?",
+                    arrayOf(listedAs),
+                )
+                assertFalse(
+                    storeGallery.listed(uri, setOf(listedAs)),
+                    "The row of the same shape $listedAs must be removed after verification",
+                )
+            }
         }
     }
 
