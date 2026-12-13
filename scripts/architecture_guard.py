@@ -1419,36 +1419,45 @@ def containing_package(name, packages):
     return None
 
 
-def debug_reference(target, full, debug_types, packages):
+def _production_member(chain, package, all_types):
+    """链在已声明的生产包 package 之后是否落到该包里的生产类型：是则按生产引用解释（包优先于同名调试声明）。"""
+    remainder = chain[len(package) + 1:] if len(chain) > len(package) else ""
+    if not remainder:
+        return False
+    first = remainder.split(".")[0]
+    return f"{package}.{first}" in all_types
+
+
+def debug_reference(target, full, debug_types, packages, all_types):
     """main 或公共库对调试专属符号的引用：返回要登记的目标，没有返回 None。
 
-    目标（import，或截到类的全限定名）落在调试专属符号之下即命中，登记的是这个符号的完整限定名；全限定名被截短时
-    （…DebugOnly.preview.Probe 截成 …DebugOnly）再看整条链，链上同时压着调试专属的容器与成员时记最长的那个。
-    目标落在只在 debug 声明的包里也算：所在包取整条链最长的、确实有文件声明的包前缀（在所有源集里找，不只看
-    debug 的），所以 debug 包的生产子包（com.x.feature.prod）不算。
-
-    调试顶层函数 / 属性与生产子包同名时（debug 声明 com.x.feature.settings()，生产声明包 com.x.feature.settings），
-    生产侧的 com.x.feature.settings.View 只是子包引用：按声明匹配只在目标恰好等于该声明、或目标落在调试专属包里时
-    生效，否则同名声明的前缀会把生产子包误报成调试依赖。
+    判定顺序：
+    1. 星号导入只可能是包导入：目标所在包是调试专属包才命中，生产包（含只在生产侧声明的同名子包）不命中。
+    2. 整条链压着调试专属声明（链本身是声明，或链更长、声明是它的前缀）时按声明命中；但如果链在声明之后
+       继续落到一个已声明的生产包、且该包里确有生产类型（全限定名穿过同名生产子包，例如
+       com.x.reviewdebug.Settings.UppercaseChild），说明编译器按包解析，按生产引用处理、不命中。
+    3. 链没有压着调试声明、但所在包是调试专属包时，登记包或包内第一个成员（嵌套类型等）。
     """
     star = target.endswith(".*")
     name_ = target[:-2] if star else target
     chain = name_ if star else full
     package = containing_package(chain, packages)
     in_debug_package = package is not None and packages[package]
-    leaked = [
-        declared
-        for declared in debug_types
-        if (name_ == declared or in_debug_package) and (under(name_, declared) or under(chain, declared))
-    ]
-    if leaked:
-        return max(leaked, key=len)
-    if package is None or not packages[package]:
+    if star:
+        if package is not None:
+            return target if in_debug_package else None
+        leaked = [declared for declared in debug_types if under(name_, declared)]
+        return max(leaked, key=len) if leaked else None
+    leaked = [declared for declared in debug_types if under(chain, declared) or under(name_, declared)]
+    if not leaked:
+        if package is None or not in_debug_package:
+            return None
+        member = chain[len(package) + 1:] if len(chain) > len(package) else ""
+        return package + "." + member.split(".")[0]
+    best = max(leaked, key=len)
+    if chain != best and package is not None and not in_debug_package and _production_member(chain, package, all_types):
         return None
-    member = chain[len(package) + 1:] if len(chain) > len(package) else ""
-    if star or not member:
-        return target if star else package
-    return package + "." + member.split(".")[0]
+    return best
 
 
 def resolve_target(target, full, all_types):
@@ -1474,7 +1483,7 @@ def rule_for(source, target, full, debug_types, packages, all_types):
     app_ui = under(name_, APP_PACKAGE + ".ui")
     lib_ui = under(name_, LIB_PACKAGE + ".ui")
     if source.source_set != DEBUG_SOURCE_SET:
-        leaked = debug_reference(target, full, debug_types, packages)
+        leaked = debug_reference(target, full, debug_types, packages, all_types)
         if leaked is not None:
             return "R7", leaked
     if source.source_set in APP_SOURCE_SETS:

@@ -136,11 +136,16 @@ sum_tests() { # sum_tests <XML 文件…>：汇总每个文件里 <testsuite …
 
 # release 变体必须真的编译一次（DECISIONS.md D-025）：调试源码不进 release 变体，只在调试包里被引用的接缝
 # 在 release 下能不能编译，只有执行这个任务才知道。--rerun 保证不从缓存取结果，下面再按任务行核对。
+# 任务行本身可以是合成的（假 gradlew 打印一行就退出），所以还要编译器动作级证据：本次运行（运行起点之后）
+# 必须在 release Kotlin 编译产物目录里写出新的 .class；产物目录随 AGP / Kotlin 插件版本固定，路径变了会
+# 在这里失败（fail-closed），升级插件时一并核对。
 RELEASE_COMPILE_TASK=':app:compileReleaseKotlin'
+RELEASE_CLASSES_DIR='app/build/intermediates/built_in_kotlinc/release/compileReleaseKotlin/classes'
 
-verify_release_compiled() { # verify_release_compiled <Gradle 输出日志>
+verify_release_compiled() { # verify_release_compiled <Gradle 输出日志> <本次运行起点标记文件>
   local log=$1 task=$RELEASE_COMPILE_TASK
   local -a lines=()
+  local evidence
   mapfile -t lines < <(grep -E "^> Task $task( |$)" "$log" || true)
   if [ "${#lines[@]}" -ne 1 ]; then
     if [ "${#lines[@]}" -eq 0 ]; then
@@ -151,7 +156,11 @@ verify_release_compiled() { # verify_release_compiled <Gradle 输出日志>
   if [ "${lines[0]}" != "> Task $task" ]; then
     fail_evidence "$task 没有真实执行：任务行是「${lines[0]}」，结果来自缓存或上一次运行，不能算本次通过"
   fi
-  printf '[check]   %s：本次执行（release 变体可编译）\n' "$task"
+  evidence=$(find "$REPO/$RELEASE_CLASSES_DIR" -name '*.class' -newer "$2" -print -quit 2>/dev/null || true)
+  if [ -z "$evidence" ]; then
+    fail_evidence "release 编译任务行之后没有本次写出的编译产物（$RELEASE_CLASSES_DIR 下没有比运行起点更新的 .class）：任务行可能是合成的，或编译动作没有真正执行"
+  fi
+  printf '[check]   %s：本次执行，编译产物已取证（release 变体可编译）\n' "$task"
 }
 
 verify_tests_ran() { # verify_tests_ran <Gradle 输出日志>
@@ -249,9 +258,10 @@ for t in "${RELEASE_SELF_TESTS[@]}"; do
 done
 FAIL_HINT='测试报告：app/build/reports/tests/testDebugUnitTest/index.html、sharednew/build/reports/tests/testAndroidHostTest/index.html；覆盖率报告：build/reports/kover/html/index.html'
 clear_old_evidence
+touch "$LOG_DIR/gradle-start"
 run_step gradle-tests ./gradlew "${GRADLE_ARGS[@]}"
 verify_tests_ran "$LOG_DIR/gradle-tests.log"
-verify_release_compiled "$LOG_DIR/gradle-tests.log"
+verify_release_compiled "$LOG_DIR/gradle-tests.log" "$LOG_DIR/gradle-start"
 FAIL_HINT='Lint 报告：app/build/reports/lint-results-debug.xml、sharednew/build/reports/lint-results-androidMain.xml'
 run_step lint-gate bash "$HERE/lint_gate.sh"
 

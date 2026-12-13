@@ -1888,6 +1888,15 @@ find app/build sharednew/build heif/build -type f \( -name 'TEST-*.xml' -o -name
 - **C 类（未做，待所有者授权）**：合成 Gradle 任务在停止动作前仍可输出无后缀任务行；加强到编译器动作级取证、追踪间接反射都超出本次冻结范围。
 - **验证**：`architecture_guard_test.sh` 592 通过；`check_test.sh` 63 通过；复审的两个变异脚本均以 `FAIL` 收尾（变异被发现）；复审的 R7 复现夹具在新实现下生产子包引用 rc=0、直接调用 2 处 R7；`scripts/check.sh` 见提交记录。修复后按 D-040 交 sol 限范围复核，签收前不标记通过。
 
+### Wave 2（#99）sol r1b 限范围复核与修复（2026-12-13）
+
+- **复审**：`gpt-6.2-sol`（D-040）对修复后的守卫与自测限范围复核，结论**不通过**：A1 同名生产子包的星号导入与含大写路径段的全限定名仍误拦；A2 截短全限定名新增漏报（`...ReviewDebug.settings()` / `...ReviewDebug.shortcut` 两个真实调试引用）；A3 族表 559–564 覆盖说明仍不符（去掉 `debugFn` 声明后 592 项仍全绿、带注解扩展的显式导入夹具缺失且注解缺 `@Target(TYPE)` 编译不过）。B 类已复核通过；C 类属范围外（所有者已授权执行）。证据 `archive-20261213/review/wave2-99-sol-r1b/`（181 文件，`SHA256SUMS` 校验通过）。
+- **A 类修复**（集成者，`scripts/architecture_guard.py`、`scripts/architecture_guard_test.sh`、`docs/architecture-guard-test-mapping.md`）：
+  1. `debug_reference` 重写：星号导入只按包判定（生产包含同名生产子包一律放行）；声明匹配改为「整条链压着调试声明」，链在声明之后继续落到已声明生产包且该包确有生产类型时按生产引用解释（`_production_member`），修掉 A1 的两种误报；大写路径段调试包的截短全限定名重新命中（A2）。新增回归夹具：生产子包星号导入与截短全限定名穿过同名生产子包 rc=0；`com.saschl.cameragps.ReviewDebug.settings()` / `...ReviewDebug.shortcut` 两处 R7。
+  2. 注解夹具改为 Kotlin 可编译的 `@Target(AnnotationTarget.TYPE)`；族样本加入函数类型接收者扩展 `fun (() -> Unit).debugFn()` 并断言其进入 `declarations.top_level`（去掉即变红）；新增带类型注解扩展声明的显式导入 R7 断言；族表 559–564 行改写为实际覆盖。
+- **C 类（所有者已授权执行）**：`scripts/check.sh` 的 release 编译取证从「任务行」加强到「任务行 + 编译产物新鲜度」：运行起点之后必须在 `app/build/intermediates/built_in_kotlinc/release/compileReleaseKotlin/classes` 写出新的 `.class`，合成任务行不再能过关；先试的 `--info` 方案因测试任务行重复打印被弃用。`scripts/check_test.sh` 同步（假 gradlew 写假 `.class`、`s6j` 改为「没有本次写出的编译产物」、变异 m16 / m13 补丁文本更新），65 项通过。`DECISIONS.md` D-025 验证入口同步。
+- **验证**：`scripts/check.sh` 末行 `check: PASS`、rc=0（含编译产物取证行；2,107 项主机测试、行覆盖 79.83%、Lint 0 错误）；`architecture_guard_test.sh` 596 通过；`check_test.sh` 65 通过；两入口 PASS（58 处 / 25 文件）。证据 `archive-20261213/integration/wave2-99/step2-r1b-fixes/`（附 `SHA256SUMS`）。修复后按 D-040 交 sol 做第二轮限范围复核，签收前不标记通过。
+
 ### 持续进行
 
 **抽查埋错**（每次改动核心模块后；B1 首次补洞须逐项跑指定反例，以后每次挑 3–5 个，不必重复 30 个）。从此次受影响的业务规则里挑：优先一个边界、一个顺序 / 旧 owner、一个用户可观察的结果；不要挑会直接编译失败的无效改动。在干净、独立、包含待验改动的临时副本进行，所有者的编辑区保持原样。
