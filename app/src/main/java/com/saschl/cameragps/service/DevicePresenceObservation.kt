@@ -5,7 +5,7 @@ import android.companion.CompanionDeviceManager
 import android.companion.ObservingDevicePresenceRequest
 import android.os.Build
 import androidx.annotation.RequiresPermission
-import com.saschl.cameragps.debug.DebugHooks
+import com.saschl.cameragps.DebugHooks
 import timber.log.Timber
 
 /**

@@ -8,8 +8,8 @@ import androidx.compose.runtime.Composable
 import com.sasch.cameragps.sharednew.bluetooth.session.CameraSessionOrchestrator
 import com.sasch.cameragps.sharednew.database.devices.CameraDevice
 import com.saschl.cameragps.CameraGpsApplication
-import com.saschl.cameragps.debug.DebugOverrides
-import com.saschl.cameragps.debug.VirtualAssociation
+import com.saschl.cameragps.DebugOverrides
+import com.saschl.cameragps.VirtualAssociation
 import com.saschl.cameragps.service.AssociatedDeviceCompat
 import com.saschl.cameragps.service.AssociationStatus
 import com.saschl.cameragps.service.CompanionAssociation

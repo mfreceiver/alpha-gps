@@ -11,8 +11,8 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat
-import com.saschl.cameragps.debug.DebugHooks
-import com.saschl.cameragps.debug.VirtualAssociation
+import com.saschl.cameragps.DebugHooks
+import com.saschl.cameragps.VirtualAssociation
 import timber.log.Timber
 import java.util.Locale
 

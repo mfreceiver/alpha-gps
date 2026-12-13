@@ -26,7 +26,7 @@ import androidx.core.content.IntentCompat
 import androidx.core.content.getSystemService
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import com.saschl.cameragps.debug.DebugHooks
+import com.saschl.cameragps.DebugHooks
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay

@@ -18,8 +18,8 @@ import android.os.BadParcelableException
 import android.os.Build
 import android.os.Parcelable
 import androidx.core.content.ContextCompat
-import com.saschl.cameragps.debug.DebugHooks
-import com.saschl.cameragps.debug.DebugOverrides
+import com.saschl.cameragps.DebugHooks
+import com.saschl.cameragps.DebugOverrides
 import com.saschl.cameragps.service.AssociatedDeviceCompat
 import com.saschl.cameragps.service.AssociationResult
 import com.saschl.cameragps.service.DisassociateFailureReason

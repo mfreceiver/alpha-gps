@@ -19,7 +19,7 @@ import android.os.SystemClock
 import androidx.core.content.getSystemService
 import com.saschl.cameragps.AppServices
 import com.saschl.cameragps.CameraGpsApplication
-import com.saschl.cameragps.debug.DebugHooks
+import com.saschl.cameragps.DebugHooks
 import com.saschl.cameragps.debug.GeneratedPhotoLibrary
 import com.saschl.cameragps.debug.PhotoLibrarySize
 import com.saschl.cameragps.debug.RuntimeOverrides

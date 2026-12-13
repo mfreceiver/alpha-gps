@@ -1,4 +1,4 @@
-package com.saschl.cameragps.debug
+package com.saschl.cameragps
 
 import android.bluetooth.BluetoothManager
 import android.content.Context

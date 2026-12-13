@@ -1,5 +1,6 @@
 package com.saschl.cameragps.debug
 
+import com.saschl.cameragps.VirtualAssociation
 import com.saschl.cameragps.service.CompanionAssociation
 import com.saschl.cameragps.service.mergeCompanionAssociations
 import org.junit.Assert.assertEquals

@@ -8,7 +8,7 @@ import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import androidx.test.core.app.ApplicationProvider
 import com.saschl.cameragps.AppServices
 import com.saschl.cameragps.CameraGpsApplication
-import com.saschl.cameragps.debug.DebugHooks
+import com.saschl.cameragps.DebugHooks
 import com.saschl.cameragps.debug.RuntimeOverrides
 import com.sasch.cameragps.sharednew.database.LogDatabase
 import com.sasch.cameragps.sharednew.database.getDatabaseBuilder

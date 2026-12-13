@@ -8,7 +8,7 @@
 | 部分 | 位置 | 职责 |
 |---|---|---|
 | 装配与 Android 服务 | `app/src/main/java/com/saschl/cameragps/` | `AppServices` 把各部件接起来，`MainActivity` 是入口。`service/` 承载前台定位服务 `LocationSenderService`、系统的伴随设备服务 `CameraDeviceCompanionService`、连接 / 断开 / 退出的裁决（`service/coordinator/`）和真正打开蓝牙的传输实现（`service/transport/`）。`ui/` 是设备页、配对、设置、关于与导航。 |
-| 调试注入（仅调试包） | `app/src/debug/` | 虚拟相机与虚拟照片库，经主代码的两个接缝接入：`debug/DebugOverrides.kt` 里的 `DebugOverrides` 与 `service/transport/CameraBleTransport.kt` 里的 `CameraBleTransport`。release 包不编译这个源集，接缝加载不到实现。见 `docs/debug-virtual-camera.md`。 |
+| 调试注入（仅调试包） | `app/src/debug/` | 虚拟相机与虚拟照片库，经主代码的两个接缝接入：根包 `DebugOverrides.kt` 里的 `DebugOverrides`（声明在应用根包 `com.saschl.cameragps`，与调试源集的声明包不相交，见 D-025）与 `service/transport/CameraBleTransport.kt` 里的 `CameraBleTransport`。release 包不编译这个源集，接缝加载不到实现。见 `docs/debug-virtual-camera.md`。 |
 | 业务与共享界面 | `sharednew/src/commonMain/kotlin/com/sasch/cameragps/sharednew/`（Android 专有部分在 `sharednew/src/androidMain/`） | `bluetooth/`：会话编排（连接 → 握手 → 认证 → 对时 → 写位置）、蓝牙遥控、定位包编码、状态汇集。`remote/wifi/`：索尼 Wi-Fi 协议（HTTP、PTP/IP）、连接与页面状态机、浏览、下载、取景。`database/`：Room 相机表与内存运行日志。`ui/`：共享的页面与组件（设备详情、照片浏览与遥控、设置、帮助、玻璃控件库、动效库）；应用自己的页面（设备总览、配对、关于、导航）在 `app/…/ui/`。 |
 | 照片解码 | `heif/` | `HeifDecoder.java` 加自写 C++（`heif_jni.cpp`、`heif_decoder.cpp`），调用 git 子模块 libheif / libde265，把索尼 HEIF 照片解码成位图（入口是 `sharednew/src/androidMain/` 里的 `convertAndroidHeifToJpeg`）。ARW 不走这里：`sharednew/…/remote/wifi/SonyArwPreview.kt` 直接取出 ARW 文件里内嵌的 JPEG 预览。 |
 
@@ -99,7 +99,7 @@ architecture-guard: FAIL (基线外 1 处，过期键 0 条)
 | `LocationSource` | `sharednew/…/bluetooth/location/LocationSource.kt` | `app/…/service/location/PlatformLocationSource.kt` | 平台无关的定位来源，新鲜度按单调时钟判断 |
 | `BlePeripheralTransport`、`CameraBleTransport` | `sharednew/…/bluetooth/transport/BlePeripheralTransport.kt`；`app/…/service/transport/CameraBleTransport.kt` | `AndroidBleTransport`；调试包可换成 `VirtualCameraTransport` | 真正收发蓝牙字节。`DebugOverrides.createTransport` 决定用哪一个 |
 | `CameraImageStore` | `sharednew/…/remote/wifi/SonyImageTransfer.kt` | `sharednew/src/androidMain/…/remote/wifi/AndroidCameraImageStore.kt` | 照片落盘与格式转换 |
-| `DebugOverrides` | `app/…/debug/DebugOverrides.kt` | `app/src/debug/…/debug/RuntimeOverrides.kt` | 调试包的替换入口；release 里为空 |
+| `DebugOverrides` | `app/…/DebugOverrides.kt` | `app/src/debug/…/debug/RuntimeOverrides.kt` | 调试包的替换入口（声明在应用根包 `com.saschl.cameragps`，与调试源集的声明包不相交，D-025）；release 里为空 |
 | `AppExitGate` | `app/…/service/coordinator/AppExitGate.kt` | — | 退出清理的 owner / epoch 守卫；反例测试 `AppExitGateTest` |
 
 其它文档（都在仓库里，点开即可）：

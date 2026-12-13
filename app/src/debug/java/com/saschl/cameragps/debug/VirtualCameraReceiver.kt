@@ -6,6 +6,7 @@ import android.content.Intent
 import com.sasch.cameragps.sharednew.bluetooth.SonyBluetoothConstants
 import com.sasch.cameragps.sharednew.database.devices.CameraDevice
 import com.saschl.cameragps.AppServices
+import com.saschl.cameragps.DebugHooks
 import com.saschl.cameragps.service.LocationSenderService
 import com.saschl.cameragps.service.coordinator.DeviceRemovalCoordinator
 import kotlinx.coroutines.CancellationException

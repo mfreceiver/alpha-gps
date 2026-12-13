@@ -16,7 +16,6 @@ import com.sasch.cameragps.sharednew.remote.wifi.createAndroidWifiRemoteControll
 import com.sasch.cameragps.sharednew.ui.components.motion.BackdropClock
 import com.sasch.cameragps.sharednew.ui.components.motion.BackdropFrameReport
 import com.sasch.cameragps.sharednew.ui.components.motion.BackdropPerfMonitor
-import com.saschl.cameragps.debug.DebugHooks
 import com.saschl.cameragps.service.coordinator.AppExitCoordinator
 import com.saschl.cameragps.service.coordinator.AppExitGate
 import com.saschl.cameragps.service.coordinator.DeviceConnectionRequests
