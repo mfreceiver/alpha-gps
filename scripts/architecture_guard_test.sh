@@ -882,17 +882,19 @@ guard "$R" --git-ref HEAD
 check "F7：--git-ref HEAD 检出历史提交里生产文件落入保留根 → LAYOUT root: 拒绝" \
   rc_out 1 "LAYOUT root: $APP_MAIN/debug/prod/Stable.kt package com.saschl.cameragps.debug.prod"
 R=$(new_repo f7-prod-inside-update)
-kt "$R" "$APP_MAIN/AppServices.kt" com.saschl.cameragps "object AppServices"
-commit "$R" clean-head
+# 先做一份含可清理旧键、且已提交到 HEAD 的基线：R1 命中登记后删除来源文件，基线留下过期键
+kt "$R" "$SVC" com.saschl.cameragps.service "import com.saschl.cameragps.ui.Receipt"
 guard "$R" --init-baseline
-check "F7：干净仓库初始登记基线通过" rc_out 0 "architecture-guard: 基线已首次建立（0 条 / 共 0 处）"
+commit "$R" baseline-with-stale-key
+rm "$R/$SVC"
+before=$(sha256sum "$R/docs/architecture-guard-baseline.txt" | cut -d' ' -f1)
 kt "$R" "$APP_MAIN/debug/prod/Stable.kt" com.saschl.cameragps.debug.prod "object Stable"
 guard "$R" --update-baseline
-check "F7：仅有保留根布局违规时 --update-baseline 拒绝（不把越根布局写进基线）" \
-  rc_out 1 "architecture-guard: FAIL (调试保留根布局：共 1 处越界)"
-before=$(sha256sum "$R/docs/architecture-guard-baseline.txt" | cut -d' ' -f1)
-guard "$R" --update-baseline
-check "F7：--update-baseline 拒绝时基线字节未变" [ "$(sha256sum "$R/docs/architecture-guard-baseline.txt" | cut -d' ' -f1)" = "$before" ]
+check "F7：仅有保留根布局违规时 --update-baseline 拒绝（同一调用核对退出码与诊断）" \
+  rc_out 1 "LAYOUT root: $APP_MAIN/debug/prod/Stable.kt package com.saschl.cameragps.debug.prod" \
+  "architecture-guard: FAIL (调试保留根布局：共 1 处越界)"
+check "F7：--update-baseline 拒绝时基线字节未变（旧键未被清理）" \
+  [ "$(sha256sum "$R/docs/architecture-guard-baseline.txt" | cut -d' ' -f1)" = "$before" ]
 R=$(new_repo f7-prod-sibling-ancestor)
 kt "$R" "$DBG" com.saschl.cameragps.debug "fun debugOnly() = 0"
 kt "$R" "$APP_MAIN/debugger/Stable.kt" com.saschl.cameragps.debugger "object Stable"
