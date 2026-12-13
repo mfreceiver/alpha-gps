@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -2823,6 +2824,18 @@ class WifiRemoteDownloadTest : WifiLoggingTest() {
         controller.closeAndJoin()
     }
 
+    /**
+     * Records every state the registry publishes. Launched on the plain test dispatcher this collector would run only
+     * once the controller yields, back-to-back updates collapse to the last one, and a "never emitted" assertion
+     * would see a sample instead of the sequence.
+     */
+    private fun TestScope.recordWifiRemoteStates(
+        registry: CameraSessionRegistry,
+        history: MutableList<WifiRemoteState>,
+    ) = launch(start = CoroutineStart.UNDISPATCHED, context = UnconfinedTestDispatcher(testScheduler)) {
+        registry.sessions.collect { it["CAMERA"]?.wifiRemote?.let(history::add) }
+    }
+
     private fun transferConnection(
         photos: List<WifiCameraPhoto>,
         store: CameraImageStore,
@@ -2947,9 +2960,7 @@ class WifiRemoteDownloadTest : WifiLoggingTest() {
             }
             val registry = CameraSessionRegistry()
             val history = mutableListOf<WifiRemoteState>()
-            val recorder = launch(start = CoroutineStart.UNDISPATCHED) {
-                registry.sessions.collect { it["CAMERA"]?.wifiRemote?.let(history::add) }
-            }
+            val recorder = recordWifiRemoteStates(registry, history)
             val controller = WifiRemoteController(backgroundScope, registry, { _, _ -> connection }, {}, {})
             controller.connect("camera", "127.0.0.1")
             runCurrent()
@@ -3028,9 +3039,7 @@ class WifiRemoteDownloadTest : WifiLoggingTest() {
             val (connection, queue) = transferConnection(photos, store, backgroundScope)
             val registry = CameraSessionRegistry()
             val history = mutableListOf<WifiRemoteState>()
-            val recorder = launch(start = CoroutineStart.UNDISPATCHED) {
-                registry.sessions.collect { it["CAMERA"]?.wifiRemote?.let(history::add) }
-            }
+            val recorder = recordWifiRemoteStates(registry, history)
             val controller = WifiRemoteController(backgroundScope, registry, { _, _ -> connection }, {}, {})
             controller.connect("camera", "127.0.0.1")
             runCurrent()
@@ -3178,9 +3187,7 @@ class WifiRemoteDownloadTest : WifiLoggingTest() {
             val (connection, queue) = transferConnection(photos, store, backgroundScope)
             val registry = CameraSessionRegistry()
             val history = mutableListOf<WifiRemoteState>()
-            val recorder = launch(start = CoroutineStart.UNDISPATCHED) {
-                registry.sessions.collect { it["CAMERA"]?.wifiRemote?.let(history::add) }
-            }
+            val recorder = recordWifiRemoteStates(registry, history)
             val controller = WifiRemoteController(backgroundScope, registry, { _, _ -> connection }, {}, {})
             controller.connect("camera", "127.0.0.1")
             runCurrent()
@@ -3274,9 +3281,7 @@ class WifiRemoteDownloadTest : WifiLoggingTest() {
         val (connection, queue) = transferConnection(photos, store, backgroundScope)
         val registry = CameraSessionRegistry()
         val history = mutableListOf<WifiRemoteState>()
-        val recorder = launch(start = CoroutineStart.UNDISPATCHED) {
-            registry.sessions.collect { it["CAMERA"]?.wifiRemote?.let(history::add) }
-        }
+        val recorder = recordWifiRemoteStates(registry, history)
         val controller = WifiRemoteController(backgroundScope, registry, { _, _ -> connection }, {}, {})
         controller.connect("camera", "127.0.0.1")
         runCurrent()
