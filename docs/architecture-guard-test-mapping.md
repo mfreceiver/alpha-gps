@@ -383,6 +383,8 @@ cd /tmp/alphagps-4e7f3d20 && bash scripts/architecture_guard_test.sh
   - 退役旧符号收集变异（变异 15、27、32）：R7 不再收集调试顶层声明。
   - 改写变异 16（去掉保留根比对的词段边界 → 兄弟包 `debugger` 误报）、变异 16b（跳过 `debug_root_layout` → F7 越根布局漏报）、变异 24（星号导入不去掉 `.*` → 目标带 `.*`）。
   - 保留并更新变异 101（`package_mutex` 恒无冲突）、变异 102（删除保留根比对 → R7 永不命中），新增变异 103（R7 只看首个大写段截短的 `target` → 大写段后成员链被截断）、变异 104（`DEBUG_ROOTS` 丢掉 `ui.preview` 第二个保留根 → `ui.preview` 调试文件报 `LAYOUT root:`）。
-  - `rc_out` 断言改为逐条检查全部期望诊断（此前只查第一条，F3 与 F5/F6 的第二条诊断会被忽略）；F1 样例改为可编译的同名局部变量版本，F2 声明 `Int` / `Long` 两个重载使 `pick(1L)` 可编译，F4 增加生产文件按全限定名访问本文件 `private` 顶层属性（astra 反例）。
+  - `rc_out` 断言改为逐条检查全部期望诊断（此前只查第一条，F3 与 F5/F6 的第二条诊断会被忽略），规则命中行（`R*` 开头）按整行比对，避免 `→ com.saschl.cameragps.debug` 被 `→ …debug.*` 子串命中（sol r5 A-02）；F1 样例改为可编译的同名局部变量版本，F2 声明 `Int` / `Long` 两个重载使 `pick(1L)` 可编译，F4 增加生产文件按全限定名访问本文件 `private` 顶层属性（astra 反例）。
   - F7 增补公共库源集落入保留根（`commonMain` / `androidMain`）、调试文件声明公共库包与 `--init-baseline` 拒绝且不写基线文件；保留根布局违规优先于 `check_module` 报告（D-041）。
+  - F7 另补历史入口与更新模式：`f7-prod-inside-history`（提交里生产文件落入保留根、工作区干净时通过、`--git-ref HEAD` 拒绝）与 `f7-prod-inside-update`（干净仓库初始登记后新增越根布局，`--update-baseline` 拒绝且基线字节不变）。
+  - F1 / F2 的样例按设计引用调试专属符号，因此只能在 debug 变体编译；release 变体无法编译是 D-041 的既定后果（这类代码本就不该出现在生产源集），不作为夹具缺陷。
 - **场景 18（`s18-decl`、`s18-mixed`、`rebind`、`mutex-two`）**：`s18-decl` 按写出路径断言嵌套类型与 companion；`s18-mixed` 验证包互斥 `LAYOUT app:` 与保留根 `LAYOUT root:` 同时拒收且非保留根导入不产生 R7；`rebind` 与 `mutex-two` 的调试包迁入保留根。

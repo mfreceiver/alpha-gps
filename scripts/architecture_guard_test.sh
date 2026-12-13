@@ -97,10 +97,19 @@ guard() { # guard <仓库根> [参数…]：退出码 → RC，stdout → $TMP/o
 }
 rc_is() { [ "$RC" -eq "$1" ]; }
 out_has() { grep -qF -- "$1" "$TMP/out"; }
+out_line() { grep -qxF -- "$1" "$TMP/out"; }
 out_lacks() { ! grep -qF -- "$1" "$TMP/out"; }
 err_has() { grep -qF -- "$1" "$TMP/err"; }
 err_lacks() { ! grep -qF -- "$1" "$TMP/err"; }
-rc_out() { rc_is "$1" || return 1; shift; for l in "$@"; do out_has "$l" || return 1; done; }
+rc_out() { # 规则命中行（R*/LAYOUT 开头）按整行比对，其余（汇总行、头注释片段）按子串比对
+  rc_is "$1" || return 1; shift
+  for l in "$@"; do
+    case $l in
+      R[0-9]*" "*) out_line "$l" || return 1 ;;
+      *) out_has "$l" || return 1 ;;
+    esac
+  done
+}
 rc_err() { rc_is "$1" && err_has "$2"; }
 rc_out_err() { rc_is "$1" && out_has "$2" && err_has "$3"; }
 rc_err_lacks() { rc_is "$1" && ! grep -qF -- "$2" "$TMP/err"; }
@@ -863,6 +872,27 @@ kt "$R" "$APP_DEBUG/debug/C.kt" com.sasch.cameragps.sharednew.debug "object C"
 guard "$R"
 check "F7：调试文件声明公共库包（不在保留根内）→ LAYOUT root: 拒绝（不被 check_module 盖过）" \
   rc_out 1 "LAYOUT root: $APP_DEBUG/debug/C.kt package com.sasch.cameragps.sharednew.debug"
+R=$(new_repo f7-prod-inside-history)
+kt "$R" "$APP_MAIN/debug/prod/Stable.kt" com.saschl.cameragps.debug.prod "object Stable"
+commit "$R" root-violation
+rm "$R/$APP_MAIN/debug/prod/Stable.kt"
+guard "$R"
+check "F7：工作区干净时通过（历史违规只在提交里）" rc_out 0 "$PASS"
+guard "$R" --git-ref HEAD
+check "F7：--git-ref HEAD 检出历史提交里生产文件落入保留根 → LAYOUT root: 拒绝" \
+  rc_out 1 "LAYOUT root: $APP_MAIN/debug/prod/Stable.kt package com.saschl.cameragps.debug.prod"
+R=$(new_repo f7-prod-inside-update)
+kt "$R" "$APP_MAIN/AppServices.kt" com.saschl.cameragps "object AppServices"
+commit "$R" clean-head
+guard "$R" --init-baseline
+check "F7：干净仓库初始登记基线通过" rc_out 0 "architecture-guard: 基线已首次建立（0 条 / 共 0 处）"
+kt "$R" "$APP_MAIN/debug/prod/Stable.kt" com.saschl.cameragps.debug.prod "object Stable"
+guard "$R" --update-baseline
+check "F7：仅有保留根布局违规时 --update-baseline 拒绝（不把越根布局写进基线）" \
+  rc_out 1 "architecture-guard: FAIL (调试保留根布局：共 1 处越界)"
+before=$(sha256sum "$R/docs/architecture-guard-baseline.txt" | cut -d' ' -f1)
+guard "$R" --update-baseline
+check "F7：--update-baseline 拒绝时基线字节未变" [ "$(sha256sum "$R/docs/architecture-guard-baseline.txt" | cut -d' ' -f1)" = "$before" ]
 R=$(new_repo f7-prod-sibling-ancestor)
 kt "$R" "$DBG" com.saschl.cameragps.debug "fun debugOnly() = 0"
 kt "$R" "$APP_MAIN/debugger/Stable.kt" com.saschl.cameragps.debugger "object Stable"
@@ -883,7 +913,7 @@ guard "$R"
 check "F1：正文写出保留根全限定链，即使同名局部变量 feature 存在仍按明写路径命中 R7" \
   rc_out 1 "R7 $APP_MAIN/AppServices.kt:2 → com.saschl.cameragps.debug.feature.leak"
 R=$(new_repo f2-overload-fqn)
-kt "$R" "$DBG" com.saschl.cameragps.debug.feature "fun pick(x: Int) = 1"
+kt "$R" "$DBG" com.saschl.cameragps.debug.feature "fun pick(x: Int) = 1" "fun pick(x: Long) = 2L"
 kt "$R" "$APP_MAIN/AppServices.kt" com.saschl.cameragps \
   'val chosen = com.saschl.cameragps.debug.feature.pick(1L)'
 guard "$R"
