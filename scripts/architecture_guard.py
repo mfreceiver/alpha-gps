@@ -1426,14 +1426,23 @@ def debug_reference(target, full, debug_types, packages):
     （…DebugOnly.preview.Probe 截成 …DebugOnly）再看整条链，链上同时压着调试专属的容器与成员时记最长的那个。
     目标落在只在 debug 声明的包里也算：所在包取整条链最长的、确实有文件声明的包前缀（在所有源集里找，不只看
     debug 的），所以 debug 包的生产子包（com.x.feature.prod）不算。
+
+    调试顶层函数 / 属性与生产子包同名时（debug 声明 com.x.feature.settings()，生产声明包 com.x.feature.settings），
+    生产侧的 com.x.feature.settings.View 只是子包引用：按声明匹配只在目标恰好等于该声明、或目标落在调试专属包里时
+    生效，否则同名声明的前缀会把生产子包误报成调试依赖。
     """
     star = target.endswith(".*")
     name_ = target[:-2] if star else target
     chain = name_ if star else full
-    leaked = [declared for declared in debug_types if under(name_, declared) or under(chain, declared)]
+    package = containing_package(chain, packages)
+    in_debug_package = package is not None and packages[package]
+    leaked = [
+        declared
+        for declared in debug_types
+        if (name_ == declared or in_debug_package) and (under(name_, declared) or under(chain, declared))
+    ]
     if leaked:
         return max(leaked, key=len)
-    package = containing_package(chain, packages)
     if package is None or not packages[package]:
         return None
     member = chain[len(package) + 1:] if len(chain) > len(package) else ""

@@ -1877,6 +1877,17 @@ find app/build sharednew/build heif/build -type f \( -name 'TEST-*.xml' -o -name
   6. 统一检查 `scripts/check.sh`：末行 `check: PASS`、rc=0；`> Task :app:compileReleaseKotlin` 不带状态后缀实际执行；测试 1,709 + 398 = 2,107；行覆盖 79.83%（22469 / 28147）；守卫自测 22 s。
 - **基线**：`docs/architecture-guard-baseline.txt` 字节不变（`git diff 4e7f3d20 -- docs/architecture-guard-baseline.txt` 为空）。未复审、复审前不签收。
 
+### Wave 2（#99）T3 sol 复审与 A 类修复（2026-12-13）
+
+- **复审**：`gpt-6.2-sol`（D-040，`reasoningEffort=high`）对 `2bcc0eb5`、`f1fe24ab`、`1e04d86e`、`b64c58db` 实跑取证，结论**不通过**：3 项 A 类必修、1 项 B 类建议、1 项 C 类范围外增强。独立重跑的统一检查 `check: PASS`（2,107 项主机测试、`:app:compileReleaseKotlin` 实际执行、行覆盖 79.83%、Lint 0 错误）；两入口 rc=0 且 stdout 逐字节相同；混包快照两入口与两种基线写入模式均 rc=1、基线字节不变；三棵历史树新旧诊断各 58 处 / 57 键逐行一致；`architecture_guard_test.sh` 布局变异 588 / 1、还原后 589 通过；族表编号连续、559 + 66 + 1,136 = 1,761；`check_test.sh` 61 项、`git_hooks_test.sh` 121 项、`release_fingerprint_scan_test.sh` 355 项通过。证据 `archive-20261213/review/wave2-99-sol-r1/`（72 文件，`SHA256SUMS` 校验通过）。
+- **A 类必修与修复**（集成者实现，`scripts/architecture_guard.py`、`scripts/architecture_guard_test.sh`、`docs/architecture-guard-test-mapping.md`）：
+  1. **R7 误报合法生产子包引用**：调试顶层函数 / 属性与生产子包同名时（debug 声明 `com.x.debug.settings()`，生产声明包 `com.x.debug.settings`），`debug_reference` 先按声明前缀匹配，把 `com.x.debug.settings.View` 报成调试依赖；旧实现同样如此。修复：声明匹配只在目标恰好等于该声明、或目标所在最长已声明包是调试专属包时生效（`in_debug_package`），生产子包引用放行；对调试函数 / 属性的直接引用仍命中。自测新增同名碰撞夹具（子包导入与全限定名 rc=0，直接调用 2 处 R7），并用复审脚本复核两种 Kotlin 变体编译通过、两入口结论符合契约。
+  2. **族表 id 199 断言无法验证声明收集**：解析器漏收字符串模板之后的类型时，R7 的包兜底仍产生同一诊断，589 条自测全绿。修复：新增直接读 `declarations.top_level` 的断言（模板之后的顶层类型必须进入声明表），不经 R7 兜底；复审的变异脚本现在翻红。
+  3. **族表 id 559–564 去向与实际覆盖不符**：同包裸名现由包互斥拒绝，带类型注解的扩展声明 / 扩展属性缺少等价断言，解析器漏收它们时自测仍全绿。修复：同一断言覆盖 `fun @Ann String.debugThing()`、`val @Ann String.debugVal`（复审的注解接收者变异现在翻红），族表两行备注改为指向新断言。
+- **B 类（已补）**：`scripts/check_test.sh` 增加场景 `s6i`（release 编译任务行出现两次 → 退出 4）与变异 `m15`（放行重复行 → `s6i` 必须失败），编排自测 61 → 63 项。
+- **C 类（未做，待所有者授权）**：合成 Gradle 任务在停止动作前仍可输出无后缀任务行；加强到编译器动作级取证、追踪间接反射都超出本次冻结范围。
+- **验证**：`architecture_guard_test.sh` 592 通过；`check_test.sh` 63 通过；复审的两个变异脚本均以 `FAIL` 收尾（变异被发现）；复审的 R7 复现夹具在新实现下生产子包引用 rc=0、直接调用 2 处 R7；`scripts/check.sh` 见提交记录。修复后按 D-040 交 sol 限范围复核，签收前不标记通过。
+
 ### 持续进行
 
 **抽查埋错**（每次改动核心模块后；B1 首次补洞须逐项跑指定反例，以后每次挑 3–5 个，不必重复 30 个）。从此次受影响的业务规则里挑：优先一个边界、一个顺序 / 旧 owner、一个用户可观察的结果；不要挑会直接编译失败的无效改动。在干净、独立、包含待验改动的临时副本进行，所有者的编辑区保持原样。

@@ -778,6 +778,23 @@ kt "$R" "$DBG" com.saschl.cameragps.debug 'val tag = "${1 + 1}"' 'val raw = $$""
 kt "$R" "$APP_MAIN/AppServices.kt" com.saschl.cameragps "import $DBG_TYPE"
 guard "$R"
 check "字符串模板（含多美元插值）之后的顶层声明照常收集" rc_out 1 "R7 $APP_MAIN/AppServices.kt:2 → $DBG_TYPE"
+python3 - <<'PY' "$HERE" && rc_decl=0 || rc_decl=1
+import importlib.util, pathlib, sys
+spec = importlib.util.spec_from_file_location("ag", pathlib.Path(sys.argv[1]) / "architecture_guard.py")
+ag = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(ag)
+source = '''package com.saschl.cameragps.debug
+val tag = "${1 + 1}"
+val raw = $$"""$${1}"""
+object RuntimeOverrides
+annotation class Ann
+fun @Ann String.debugThing() = 1
+val @Ann String.debugVal get() = 1
+'''
+top = set(ag.analyze("app/src/debug", "Debug.kt", source).declarations.top_level)
+sys.exit(0 if {"RuntimeOverrides", "debugThing", "debugVal"} <= top else 1)
+PY
+check "声明收集：字符串模板之后的顶层类型、带类型注解的扩展声明与扩展属性都进入顶层声明表（直接读 declarations，不经 R7 的包兜底）" [ "$rc_decl" -eq 0 ]
 R=$(new_repo r7nestedtemplate)
 kt "$R" "$DBG" com.saschl.cameragps.debug 'class Holder { val tag = "${1 + 1}"; class Nested }' \
   'val text = "$ tag"'
@@ -1056,7 +1073,17 @@ check "生产文件自己声明同名函数、裸名调用 → 不命中" rc_out
 kt "$R" "$APP_MAIN/debugkit/sub/Child.kt" "$DBGP.sub" "val child = 1"
 guard "$R"
 check "调试独占包的生产子包不因前缀被当成调试专属 → 不命中" rc_out 0 "$PASS"
+kt "$R" "$DBG" "$DBGP" "fun settings() = 0" "val shortcut = 5"
+kt "$R" "$APP_MAIN/debugkit/settings/View.kt" "$DBGP.settings" "class View"
+kt "$R" "$APP_MAIN/debugkit/shortcut/Tile.kt" "$DBGP.shortcut" "class Tile"
+kt "$R" "$USE" com.saschl.cameragps "import $DBGP.settings.View" "val imported = View()" "val qualified = $DBGP.shortcut.Tile()"
+guard "$R"
+check "调试顶层函数 / 属性与生产子包同名：生产子包的导入与全限定名不算调试依赖" rc_out 0 "$PASS"
+kt "$R" "$USE" com.saschl.cameragps "fun call() = $DBGP.settings() + $DBGP.shortcut"
+guard "$R"
+check "同一夹具里对调试函数 / 属性的直接引用仍然命中" rc_out 1 "FAIL (基线外 2 处，过期键 0 条)"
 quiet "$R"
+kt "$R" "$APP_MAIN/debugkit/sub/Child.kt" "$DBGP.sub" "val child = 1"
 kt "$R" "$USE" com.saschl.cameragps "val size = $DBGP.latencyPresets.size"
 guard "$R"
 check "全小写链后面的成员访问不改变登记的目标" rc_out 1 "R7 $USE:2 → $DBGP.latencyPresets"
