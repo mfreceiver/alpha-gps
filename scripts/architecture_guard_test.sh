@@ -2288,5 +2288,13 @@ kt "$R" "$APP_MAIN/AppServices.kt" com.saschl.cameragps "val read = com.saschl.c
 BIN="$TMP/mut103/architecture_guard.sh" guard "$R"
 BIN=
 check "变异 103 被发现：大写段后的成员被截断，不再按写出路径登记 settings" out_lacks "→ com.saschl.cameragps.debug.ReviewDebug.settings"
+check "变异 104 改动了守卫（DEBUG_ROOTS 丢掉 ui.preview 第二个保留根）" \
+  mutate "$TMP/mut104" 's/(APP_PACKAGE + ".debug", APP_PACKAGE + ".ui.preview")/(APP_PACKAGE + ".debug",)/'
+R=$(new_repo mut-r7-preview)
+kt "$R" "$PREVIEW" "$PREVIEW_PKG"
+kt "$R" "$APP_MAIN/AppServices.kt" com.saschl.cameragps "import $PREVIEW_PKG.GlassComponentsPreview"
+BIN="$TMP/mut104/architecture_guard.sh" guard "$R"
+BIN=
+check "变异 104 被发现：ui.preview 调试文件被当成越界布局（LAYOUT root:）" rc_out 1 "LAYOUT root: $PREVIEW"
 echo "architecture_guard_test: $PASSED passed, $FAILED failed"
 [ "$FAILED" -eq 0 ]
