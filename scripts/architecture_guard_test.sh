@@ -163,7 +163,11 @@ mutate() { # mutate <目录> <sed 表达式>…：复制守卫并改坏一处；
     expressions+=(-e "$expression")
   done
   sed -i "${expressions[@]}" "$dir/architecture_guard.py"
-  ! cmp -s "$dir/architecture_guard.py" "$HERE/architecture_guard.py"
+  ! cmp -s "$dir/architecture_guard.py" "$HERE/architecture_guard.py" || return 1
+  # 变异后的守卫必须能被解释器加载：语法错误会让守卫以 rc=1 退出，与被守住的违规退出码重合，
+  # 不能把「解释器启动失败」当成「变异被用例发现」（sol r3 B-1 / astra 分析）。
+  python3 -c 'import sys; compile(open(sys.argv[1], encoding="utf-8").read(), sys.argv[1], "exec")' \
+    "$dir/architecture_guard.py"
 }
 
 echo "场景 1：真实仓库"
@@ -874,7 +878,7 @@ check "调试包自身声明时，星号导入调试包仍命中（即使它下�
   rc_out 1 "R7 $APP_MAIN/AppServices.kt:2 → com.saschl.cameragps.feature.*"
 R=$(new_repo r7propmember)
 kt "$R" "$APP_DEBUG/feature/DebugFeature.kt" com.saschl.cameragps.feature "fun settings() = 0"
-kt "$R" "$APP_MAIN/feature/settings/Stable.kt" com.saschl.cameragps.feature.settings "val shortcut = 9"
+kt "$R" "$APP_MAIN/feature/settings/Stable.kt" com.saschl.cameragps.feature.settings "val shortcut = \"stable\""
 kt "$R" "$APP_MAIN/AppServices.kt" com.saschl.cameragps "val n = com.saschl.cameragps.feature.settings.shortcut.length"
 guard "$R"
 check "生产属性后面继续访问成员（.length）按生产引用解释（不误报）" rc_out 0 "$PASS"
@@ -1631,10 +1635,10 @@ kt "$R" "$DBG" com.saschl.cameragps.debug '@Target(AnnotationTarget.TYPE) annota
 kt "$R" "$APP_MAIN/debug/debugThing/Tile.kt" com.saschl.cameragps.debug.debugThing "class Tile"
 kt "$R" "$APP_MAIN/AppServices.kt" com.saschl.cameragps "import com.saschl.cameragps.debug.debugThing"
 check "变异 16b 改动了守卫（R7 收集顶层声明时跳过注解装饰的扩展）" \
-  mutate "$TMP/mut16b" 's/for declared in source.declarations.top_level:/for declared in source.declarations.top_level if declared != "debugThing":/'
+  mutate "$TMP/mut16b" 's/for declared in source.declarations.top_level:/for declared in []:/'
 BIN="$TMP/mut16b/architecture_guard.sh" guard "$R"
 BIN=
-check "变异 16b 被发现：同名生产包夹具在跳过声明后漏报" rc_is 1
+check "变异 16b 被发现：同名生产包夹具在跳过声明后漏报（守卫正常执行并放行）" rc_out 0 "$PASS"
 R=$(new_repo mut-outside-path)
 kt "$R" "$SVC" com.saschl.cameragps.service "import $LIB_UI"
 register "$R"
