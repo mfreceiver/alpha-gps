@@ -1907,6 +1907,13 @@ find app/build sharednew/build heif/build -type f \( -name 'TEST-*.xml' -o -name
 - **C 类**（`scripts/check.sh`、`scripts/check_test.sh`）：产物取证加强为普通文件、`-newer` 运行起点、时间不在未来、`cafebabe` 魔数；`check_test.sh` 假 gradlew 写合法魔数产物，新增 `s6k`（魔数不符 → 退出 4），66 通过。`DECISIONS.md` D-025 验证入口写明取证范围与残余风险（编译器执行以 Gradle 任务行无后缀为准，产物取证只防合成任务行）。`docs/architecture-guard-test-mapping.md` 559–564 行补充新夹具与索引级断言。
 - **验证**：`architecture_guard_test.sh` 599 通过；`check_test.sh` 66 通过；两入口 PASS（58 处 / 25 文件，基线外 0 处）；`scripts/check.sh` 待本轮末统一运行。修复后按 D-040 交 sol 做第三轮限范围复核，签收前不标记通过。
 
+### Wave 2（#99）sol r3 限范围复核与修复（2026-12-13）
+
+- **复审**：`gpt-6.2-sol`（D-040）第三轮限范围复核 `66505e37`，结论**不通过**：A-1 漏报（`deep-debug-star-with-production-child`：调试包 `a.b` 自身有 `leak()`，星号导入 `a.b.*` 且调用它，生产子包 `a.b.c.d` 把导入掩盖成生产引用；debug 字节码确认调用调试函数）；A-2 误报（`prod-property-member-suffix`：生产属性 `...feature.settings.shortcut.length` 仍报 R7）；B-1 下游索引证据不足（`drop-annotation-from-r7` 变异全套仍绿，独立同名包夹具才能检出）；C-1 `touch` 已有真实 class 仍通过（D-025 已写明依赖可信 Gradle 任务行）。上轮 A1/A2 原样夹具两入口已转绿。架构自测 599 通过；编排自测首次 64/2（S2，复跑 66/0，原因未确认）；统一检查 PASS。证据 `archive-20261213/review/wave2-99-sol-r3/`（127 份，SHA-256 校验通过）。
+- **A 类修复**（`scripts/architecture_guard.py`）：星号导入判定改为「导入的包本身是调试包声明（`packages.get(name_) is True`）→ 命中」优先于生产子树检查（修复 A-1；导入隐式生产父包的 `r7implstar` 仍放行）；非星号链新增「生产声明前缀比调试声明更贴近链」的放行（`production_prefix` 长度大于 `best` 即按生产引用，修复 A-2，同时保留 `back-into-debug` 类调试声明更贴近链时的命中）。
+- **回归夹具**（`scripts/architecture_guard_test.sh`）：新增 `r7deepdebugstar`（调试包星号导入命中）、`r7propmember`（生产属性后 `.length` 放行）、`r7anncollide`（注解扩展与已声明生产包同名、显式导入按声明命中——索引决定性），并新增变异 16b（R7 收集时跳过 `debugThing`，`r7anncollide` 漏报）。架构自测 604 通过 / 0 失败。
+- **验证**：两入口 PASS（58 处 / 25 文件，基线外 0 处）；`check_test.sh` 66 通过；`scripts/check.sh` 待本轮末统一运行。修复后按 D-040 交 sol 做第四轮限范围复核，签收前不标记通过。
+
 ### 持续进行
 
 **抽查埋错**（每次改动核心模块后；B1 首次补洞须逐项跑指定反例，以后每次挑 3–5 个，不必重复 30 个）。从此次受影响的业务规则里挑：优先一个边界、一个顺序 / 旧 owner、一个用户可观察的结果；不要挑会直接编译失败的无效改动。在干净、独立、包含待验改动的临时副本进行，所有者的编辑区保持原样。

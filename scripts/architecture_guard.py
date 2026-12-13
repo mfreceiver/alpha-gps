@@ -1455,6 +1455,8 @@ def debug_reference(target, full, debug_types, packages, all_types, production_s
     if star:
         if package is not None and not in_debug_package:
             return None
+        if packages.get(name_) is True:  # 调试包自己声明了：星号导入会把它的顶层声明带进来
+            return target
         if _production_subtree(name_, packages):
             return None
         if in_debug_package:
@@ -1469,6 +1471,9 @@ def debug_reference(target, full, debug_types, packages, all_types, production_s
         return package + "." + member.split(".")[0]
     best = max(leaked, key=len)
     if chain != best:
+        production_prefix = max((symbol for symbol in production_symbols if under(chain, symbol)), key=len, default=None)
+        if production_prefix is not None and len(production_prefix) > len(best):
+            return None  # 生产声明比调试声明更贴近链（例如生产属性 shortcut 后再访问 .length）
         if package is not None and not in_debug_package:
             if chain in packages or _production_subtree(chain, packages) or _production_member(chain, package, all_types):
                 return None

@@ -863,6 +863,29 @@ kt "$R" "$APP_MAIN/AppServices.kt" com.saschl.cameragps \
   "val tile = com.saschl.cameragps.feature.prod.inner.Tile()"
 guard "$R"
 check "星号导入生产包前缀（其下有生产子包）不算调试依赖" rc_out 0 "$PASS"
+R=$(new_repo r7deepdebugstar)
+kt "$R" "$APP_DEBUG/feature/DebugFeature.kt" com.saschl.cameragps.feature "fun leak() = 3"
+kt "$R" "$APP_MAIN/feature/c/d/Prod.kt" com.saschl.cameragps.feature.c.d "object Prod"
+kt "$R" "$APP_MAIN/AppServices.kt" com.saschl.cameragps \
+  "import com.saschl.cameragps.feature.*" \
+  "val leaked = leak()"
+guard "$R"
+check "调试包自身声明时，星号导入调试包仍命中（即使它下面有生产子包）" \
+  rc_out 1 "R7 $APP_MAIN/AppServices.kt:2 → com.saschl.cameragps.feature.*"
+R=$(new_repo r7propmember)
+kt "$R" "$APP_DEBUG/feature/DebugFeature.kt" com.saschl.cameragps.feature "fun settings() = 0"
+kt "$R" "$APP_MAIN/feature/settings/Stable.kt" com.saschl.cameragps.feature.settings "val shortcut = 9"
+kt "$R" "$APP_MAIN/AppServices.kt" com.saschl.cameragps "val n = com.saschl.cameragps.feature.settings.shortcut.length"
+guard "$R"
+check "生产属性后面继续访问成员（.length）按生产引用解释（不误报）" rc_out 0 "$PASS"
+R=$(new_repo r7anncollide)
+kt "$R" "$DBG" com.saschl.cameragps.debug '@Target(AnnotationTarget.TYPE) annotation class Ann' \
+  'fun @Ann String.debugThing() = 1'
+kt "$R" "$APP_MAIN/debug/debugThing/Tile.kt" com.saschl.cameragps.debug.debugThing "class Tile"
+kt "$R" "$APP_MAIN/AppServices.kt" com.saschl.cameragps "import com.saschl.cameragps.debug.debugThing"
+guard "$R"
+check "注解装饰的扩展与已声明生产包同名时，显式导入按声明命中（索引决定性夹具）" \
+  rc_out 1 "R7 $APP_MAIN/AppServices.kt:2 → com.saschl.cameragps.debug.debugThing"
 R=$(new_repo r7upperdebug)
 kt "$R" "$APP_DEBUG/UpperDebug.kt" com.saschl.cameragps.ReviewDebug "fun settings() = 0" "val shortcut = 5"
 kt "$R" "$APP_MAIN/UpperSettings/Tile.kt" com.saschl.cameragps.ReviewDebug.settings "class Tile"
@@ -1602,6 +1625,16 @@ check "变异 16 改动了守卫（星号导入不再看生产子包）" \
 BIN="$TMP/mut16/architecture_guard.sh" guard "$R"
 BIN=
 check "变异 16 被发现：星号导入生产子包被当成调试专属" rc_is 1
+R=$(new_repo mut-drop-annotation)
+kt "$R" "$DBG" com.saschl.cameragps.debug '@Target(AnnotationTarget.TYPE) annotation class Ann' \
+  'fun @Ann String.debugThing() = 1'
+kt "$R" "$APP_MAIN/debug/debugThing/Tile.kt" com.saschl.cameragps.debug.debugThing "class Tile"
+kt "$R" "$APP_MAIN/AppServices.kt" com.saschl.cameragps "import com.saschl.cameragps.debug.debugThing"
+check "变异 16b 改动了守卫（R7 收集顶层声明时跳过注解装饰的扩展）" \
+  mutate "$TMP/mut16b" 's/for declared in source.declarations.top_level:/for declared in source.declarations.top_level if declared != "debugThing":/'
+BIN="$TMP/mut16b/architecture_guard.sh" guard "$R"
+BIN=
+check "变异 16b 被发现：同名生产包夹具在跳过声明后漏报" rc_is 1
 R=$(new_repo mut-outside-path)
 kt "$R" "$SVC" com.saschl.cameragps.service "import $LIB_UI"
 register "$R"
