@@ -1722,7 +1722,7 @@ find app/build sharednew/build heif/build -type f \( -name 'TEST-*.xml' -o -name
 - **更新后的波次路线（单路顺序推进）**：
   - **Wave 0（已完成于本批）**：落定 D-025 / D-030 / D-031、提前单独提交 B8（`a9c375f8`）、校准 `docs/todo.md` 全部引用并删除 #107/#109、补齐 `README.md` 钩子前置与 `SMOKE_TESTS.md` 五场景真机合并索引。
   - **Wave 1（优先清零确定性缺陷与假红风险）**：依次完成 #101（Android 12/12L 选择器权限保护）→ #102（移除与重复关联平台拒绝保护）→ #103（拷贝/`prepare()` 取消与 I/O 重叠归类）→ #105（存储设备测试行为验收与清理所有权边界）；按需跟进 #75 代码核查与 #110（#96 两处构造修正）。四项已于 2026-12-13 合入（`08b7cf74`、`f24ff354`、`f8cab355`、`534738bb`）；批末复审不通过，必修项与处置见下方「Wave 1 批末复审与处置」（#114 已随 `bd7fc178` 完成并移出待办），原 #111（`ae28a781` 独立复审）并入之后的限范围复核。限范围复核第二轮不通过（四项必修）；第三轮改由 Gemini 4 Hydrogen 执行（D-036）并通过，**Wave 1 已于 2026-12-13 签收**，范围、遗留观察与签收之后的一处小修见下方「Wave 1 限范围复核（第三轮）与签收」。
-  - **Wave 2（B3 / F-A07 正式收口）**：按 D-025 冻结清单迁 `DebugOverrides` 接缝、加包互斥与 `:app:compileReleaseKotlin` 接入、清点 1,761 项并退役手写绑定解析，汇总 B3 分项证据完成 B3 签收。
+  - **Wave 2（B3 / F-A07 正式收口）**：按 D-025 冻结清单迁 `DebugOverrides` 接缝、加包互斥与 `:app:compileReleaseKotlin` 接入、清点 1,761 项并退役手写绑定解析，汇总 B3 分项证据完成 B3 签收。第 1 步已于 2026-12-13 合入（`3d6a10e9`），验收、旧断言规模发现与排序调整见下方「Wave 2（#99）第 1 步」。
   - **Wave 3（B4 低风险清理）**：按 D-014 与 D-030 授权依次完成 F-A01、F-E10、F-A02 + F-T11（苹果 6 组 59 项精确对账）、F-A03、F-E08、F-E09（Material3 升级单独拆出）与 #97（四角可辨 HEIF 方向样本）。
   - **Wave 4（B5 一致性收拢）**：依次完成 F-A04、F-A05、F-A06、F-E11 / F-T13，在 B5 候选提交上冻结准备自动 2（五场景集中真机测试已由所有者决定不做，D-032）。
   - **Wave 5（B6 硬门槛与结构整改；2026-12-13 起暂不实施，D-032）**：满足全部硬门槛（自动 2 零失败、真机 6/7 通过，F-A09 配对/删设备另需真机 3/5）并设计好不扩散 `ImageBitmap` 的契约后，按 F-A08 → F-A09 → F-A10 → F-A11 推进。
@@ -1806,6 +1806,20 @@ find app/build sharednew/build heif/build -type f \( -name 'TEST-*.xml' -o -name
 - **状态**：Wave 1 **签收**（`b64c58db` 除外，未复审）。按 D-035 推送主仓库：`d30ad96b` 及更早已在主仓库，这次推 `1d7e97b3` 起到本记录所在的提交，结果记在本机归档 `integration/wave1-r3/push.log`。
 - **遗留待办**：#118（P2），#116、#117、#119（P3）。#99 进入 Wave 2。
 - **证据**：复审方 `~/.local/share/alphagps-evidence/archive-20261213/review/wave1-hydrogen-r3/`（附 `SHA256SUMS`）；集成者 `~/.local/share/alphagps-evidence/archive-20261213/integration/wave1-r3/`（附 `SHA256SUMS`）。
+
+### Wave 2（#99）第 1 步：调试接缝迁到应用根包（2026-12-13）
+
+- **合入**：`3d6a10e9`（`git cherry-pick -x` 子任务提交 `780064b0`，独立检出，`glm-5.4`）。`app/src/main/java/com/saschl/cameragps/debug/DebugOverrides.kt`（含 `DebugHooks`、`VirtualAssociation`）迁到 `app/src/main/java/com/saschl/cameragps/DebugOverrides.kt`，文件只改 `package` 行；14 个 Kotlin 文件改导入（主代码 6、调试源集 2、`app/src/test` 5、`app/src/testDebug` 1）；`ARCHITECTURE.md` 两处路径。反射目标 `com.saschl.cameragps.debug.RuntimeOverrides`、调试实现与调试资源不变。
+- **任务前声明**：目标是让四个受管源集的调试与生产声明包交集为零（第 2 步布局检查的前置）；归属应用模块的调试接缝；跨 `app/src/main`、`app/src/debug` 与 `ARCHITECTURE.md`；守卫、自测与基线不动。
+- **集成者验收（`3d6a10e9`）**：
+  - 包交集由 1 降为 0（调试 2 个包、生产 46 个包，全部是已跟踪文件）。
+  - 守卫工作树与 `--git-ref HEAD` 两入口均 `PASS (58 处 / 25 文件，基线外 0 处)`，两份输出与迁移前（`72c18c2e`）逐字节相同（SHA-256 前 8 位 `679733f9`）；自测 1761 / 0；基线文件未变。
+  - G：`check: PASS`；主机测试 1709 + 398 = 2107；行覆盖 79.83%；Lint 0 错误。
+  - 接缝测试（本次执行、0 失败）：`DebugHooksTest` 3、`RuntimeOverridesTest` 1、`VirtualAssociationMergeTest` 2、`RuntimeOverridesScopeTest` 2、`HostAppRigTest` 11、`LocationSenderServiceLifecycleTest` 8。
+  - 双变体 APK（不走构建缓存，两个 Kotlin 编译任务 `--rerun`）：调试包里 `DebugHooks`、`DebugOverrides`、`VirtualAssociation` 在根包，`RuntimeOverrides` 在调试包、实现根包的 `DebugOverrides` 并保留无参构造，反射链路成立；`com.saschl.cameragps.debug` 下 92 个类定义、清单含 `VirtualCameraReceiver`、调试资源名在。发布包按 R8 mapping 的原始名：`DebugHooks`、`DebugOverrides` 保留，`com.saschl.cameragps.debug.*` 与仅调试的 `ui.preview.*` 均为 0，调试资源与清单项为 0；反射目标字面量仍在，找不到类时走 `DebugHooks.load` 的空值回退。
+- **未改**：`docs/audit-2026-12.md:243` 仍写旧路径 `AP/debug/DebugOverrides.kt`，属于历史审计报告。
+- **第 2、3 步前的规模发现与排序调整**：旧自测 1,761 条断言里有 1,180 条的夹具是「调试与生产同包」（场景 1：2、3：2、6：5、9：8、11：45、17：22、18：1096）。给守卫临时加上「同包即失败」的原型后，其中 467 条直接变红、713 条碰巧仍绿（只断言输出里有某一行）。所以先出**逐条归类提案**交所有者确认，再动旧断言；第 2 步（布局检查）的提交里就要按归类结果改写混包夹具，不能等第 3 步。归类按 astra 报告 §4 的三类：同一语义继续 / 由布局拒绝或编译器验证且有新红绿对照 / 依赖已退役的解析算法、仅归档并由所有者决定；只有前两类算新门禁的覆盖。
+- **证据**：集成者 `~/.local/share/alphagps-evidence/archive-20261213/integration/wave2-99/step0/`（基线、两棵历史树的旧实现输出、断言清单与量测 L）与 `…/step1/`（两入口输出、`check.log`、构建日志、`apk-verify.md`），均附 `SHA256SUMS`。本步没有独立复审，并入 Wave 2 批末复审。
 
 ### 持续进行
 
