@@ -8,11 +8,20 @@
 > 5. 按优先级排序（P1 > P2 > P3），同级按紧迫程度。每次编辑后检查是否有已过期条目。
 > 6. 流程与背景说明不放这里（放 README 或 docs/ 下对应文档）；这里只放“还没做的事”。
 
-最后整理：2026-12-12
+最后整理：2026-12-13
 
-> 前端与动效的架构背景、逐条核查和完整转场规格表见 `docs/ui-architecture-plan-2026-12.md`（§0 为所有者决定与修订，与正文冲突时以 §0 为准）。阶段 1a、1b、2、3、4、5 与调试基建（调试包 x86_64、虚拟相机与虚拟照片库）已合入，落地状态见方案 §0.4，跨页反馈的逐组结论见方案 §0.5；剩余 #85（真机确认）。下文 `app/.../ui/` 指 `app/src/main/java/com/saschl/cameragps/ui/`，`sharednew/.../ui/` 指 `sharednew/src/commonMain/kotlin/com/sasch/cameragps/sharednew/ui/`。
+> 前端与动效的架构背景、逐条核查和完整转场规格表见 `docs/ui-architecture-plan-2026-12.md`（§0 为所有者决定与修订，与正文冲突时以 §0 为准）。阶段 1a、1b、2、3、4、5 与调试基建（调试包 x86_64、虚拟相机与虚拟照片库）已合入，落地状态见方案 §0.4，跨页反馈的逐组结论见方案 §0.5；原 #85 的真机确认已由所有者决定不做（`DECISIONS.md` D-032）。下文 `app/.../ui/` 指 `app/src/main/java/com/saschl/cameragps/ui/`，`sharednew/.../ui/` 指 `sharednew/src/commonMain/kotlin/com/sasch/cameragps/sharednew/ui/`。
 
 ## P1
+
+### 114. Wave 1 复审必修项：移除设备读不到关联时保留本地设备，并补两处会漏掉错误的测试
+- 做什么：按 `DECISIONS.md` D-034 处理 Wave 1 批末复审（`gpt-6.2-sol`，2026-12-13）的必修项，不改其它行为。
+  ① **A-01（产品行为）**：`DeviceDisassociationCoordinator` 在平台解除成功后读取关联，读到 `Unreadable` 仍返回 `Removed`，并按地址删库、断开连接、请求服务停机。改为只有可靠读到「关联已不存在」才做按地址清理；读不到时保留本地设备，返回可重试或缺权限的结果（`finishAlreadyMissing()` 的二次读取同样只排除 `Replaced`，一并改）。按 MAC 停止观察之前先确认目标仍独占该地址。
+  ② **A-02（测试）**：`removalFailureDialogComposesInsideGlassBackgroundForBothFailureReasons` 只装配不点击，三个回调都是空函数（把「重试」接到关闭回调后仍 5/5 通过）。改为从列表与详情两个入口各注入一次平台拒绝，找到可见对话框后点击主操作，核对重试的是原来的关联 ID，第二次成功后核对列表与状态。`normalRemovalRunsFullSequenceInOrder` 的成功对照由「解除后关联仍在」改为「已不存在」，另跑 `Unreadable` 与「地址被别的设备占用」两种。
+  ③ **A-04（测试）**：`ImageStoreGallery.observeEntries` 把查询结果里所有同目录、形如 `stem (N).ext` 的行都登记进 `GalleryRowsRule`，随后清理会删掉并非本次创建的行。改为只接纳有本次创建证据的行（受控的重复写入流程），并用独立插入的同形名称行做反例。
+  ④ **A-03（不改产品代码）**：批量下载最后一张已保存、收尾时取消，终态保持 `Saved`（所有者裁决，行为说明已写入方案第 8 节）。加一条末张取消的用例守住它（现有用例只取消批量里的第一张，且 `StateFlow` 采样看不到中间值）。
+- 验收：每条先有红灯再修（A-01 用复审留下的反例 `reviewUnreadableAfterPlatformSuccessCannotProveNoReplacement`，A-04 用「独立插入的同形行」反例）。① 读到 `Unreadable` 时不删库、不断开、不停服务，结果可重试；读到已不存在时流程与现在一致。② 把「重试」按钮接到关闭回调时测试变红。③ 独立插入的行在清理后仍在，本次写入的行被清理。④ 末张取消用例断言终态 `Saved`、两个文件都在 `savedDownloads`、`completedFiles = 2`。`scripts/check.sh` 末行 `check: PASS`；A-04 在共用模拟器上逐类跑 `ImageStoreGalleryDeviceTest`、`AndroidCameraImageStoreDeviceTest`、`GalleryCleanupDeviceTest`、`GalleryCleanupMatrixDeviceTest`，核对 XML 为本次新写、`tests > 0`、零失败（#113 落地前人工核对）。修完交 `gpt-6.2-sol` 限范围复核（只看这四条与直接回归），通过后 Wave 1 签收并记入 `docs/audit-2026-12-plan.md` 第 8 节。
+- 依据：`DECISIONS.md` D-034；`docs/audit-2026-12-plan.md` 第 8 节「Wave 1 批末复审与处置」；`app/src/main/java/com/saschl/cameragps/service/coordinator/DeviceDisassociationCoordinator.kt:76-97`、`app/src/main/java/com/saschl/cameragps/ui/device/CameraDeviceManager.kt:719`、`app/src/test/java/com/saschl/cameragps/ui/device/DeviceRemovalFeedbackTest.kt:263`、`app/src/test/java/com/saschl/cameragps/service/coordinator/DeviceDisassociationCoordinatorTest.kt:600`、`sharednew/src/androidDeviceTest/kotlin/com/sasch/cameragps/sharednew/remote/wifi/ImageStoreGallery.kt:138`、`sharednew/src/androidDeviceTest/kotlin/com/sasch/cameragps/sharednew/remote/wifi/ImageStoreGalleryDeviceTest.kt:159`、`sharednew/src/commonMain/kotlin/com/sasch/cameragps/sharednew/remote/wifi/WifiRemoteController.kt:1398`、`sharednew/src/commonTest/kotlin/com/sasch/cameragps/sharednew/remote/wifi/WifiRemoteDownloadTest.kt:3147`；复审证据在本机归档 `archive-20261213/review/wave1-sol/`。
 
 ### 99. B3 / F-A07：依赖方向守卫按已批准的 D-025 收口
 - 做什么：D-025 已于 2026-12-12 获所有者批准（见 `DECISIONS.md` D-025、D-030），旧解析器路线终止、`b3-b57-inflight`（`45605936`）只存档不续修。按冻结清单三步收口：① 把主代码的 `DebugOverrides.kt`（含 `DebugHooks`、`VirtualAssociation`）迁到应用根包（14 个 Kotlin 文件改导入，调试实现与反射目标不变）；② 增加「调试与生产声明包互斥」检查，并将 `:app:compileReleaseKotlin` 显式写进 `scripts/check.sh`（同时保留两组测试各自的 `--rerun`）；③ 逐项归类旧的 1,761 项自测后退役手写绑定解析，保留词法规则、单键基线与整文件改名校验，汇总 B3 已有分项证据并补齐 B3 整批签收。
@@ -21,40 +30,15 @@
 
 ## P2
 
-### 70. 真机验证连接阶段的可退出性、重试和失败卡操作
-- 做什么：主机与模拟器测试及复审已于 2026-12-10 闭合（`f3d1c3c0`、`cb28163e`、`03d8dd22`；astra 复审 PASS、0 发现；`scripts/check.sh` 在 `03d8dd22` 上 PASS）。不再重做主机测试，仅剩真机层③：真实相机连接中的权限弹窗 `ON_STOP` 行为、卡外触摸穿透与失败/不支持卡切换操作，并入 `SMOKE_TESTS.md` 五场景剧本的场景 ② / ④（顺带覆盖 B4 自动入网复核）。
-- 验收：真机按场景 ② / ④ 记录权限弹窗、取消/Back、卡外触摸、失败重试与卡高/热区现象；无复现项留证关闭，发现真实缺陷另开小项修复。
-- 依据：`WifiConnectionOverlay`、`WifiRemoteScreen`、`WifiRemoteController.closeAndJoin`、`WifiEntry`、`docs/wifi-architecture.md`；`docs/ui-review-2026-12-m4.md` §5.4 第 5、6、13、14、15 行（第 341–351 行，含失败/不支持视觉与布局细节）。
-
-### 72. 真机验证配对等待与交接失败的真实归属
-- 做什么：R2/R3 主机测试与复审已闭合（`PairingAttemptTest`、`PairingHandoffEndToEndTest`，含 `bbb06c23` 旧 handoff 撤不回新配对行）。不再重做主机测试，仅剩真机层③：真实 60 s 重读、late bond、离页/新关联与真实 handoff，并入 `SMOKE_TESTS.md` 五场景剧本的场景 ①（真机 3），同时作为后续 F-A09 配对迁移的回归基线。
-- 验收：真机记录首次正常建联及受控等待/重读/重试结果；任一失败只显示一个可操作结果，重试不重复启用、写库或观察 presence。
-- 依据：`PairingAttempt`、`PairingManager`、`CameraDeviceManager`、`PairingAttemptTest`、`PairingHandoffEndToEndTest`；`docs/ui-review-2026-12-m4.md` §5.2 第 20 行（第 317 行）、§5.10 第 8、9 行（第 453–454 行）。
-
-### 71. 真机验证遥控读屏/快门/EV 与照片详情手势回归
-- 做什么：照片详情抽屉重组、还焦与重开已由 `ViewerDetailsDrawerComposeTest` 覆盖；当前抽屉为阈值触发关闭（`WifiPhotoViewer.kt:1361`），未做连续跟手位移。本项聚焦 P2 真机回归（并入 `SMOKE_TESTS.md` 场景 ② / ③）：抽屉拖拽/取消/重开不误退 viewer、缩放不冲突、读屏文件名重复与单项识别、快门长按不可重拍、拨盘关闭还焦、各机型 EV 原始/格式化值；抽屉是否改为连续跟手位移属体验选择（P3 评估，不作本次必改）。标准取景栏与电量只作现行基线。
-- 验收：真机记录场景 ② / ③ 实测现象与 EV 原始/显示值；读屏单项可识别、按住快门不重拍、EV 单位不误裁；仅对复现缺陷改动。
-- 依据：`WifiPhotoViewer`、`GlassShutterButton`、`WifiRemoteControlScreen`、`WifiRemoteParametersSheet`、`ViewerDetailsDrawerComposeTest`；`docs/ui-review-2026-12-m4.md` §5.9.1 第 2 行（抽屉手势）、第 9 行（文件名与胶片条朗读，第 411、418 行），§5.9.2 第 8、9、12 行（第 433–437 行）。
-
-### 85. arm64 真机确认全页侧边切换、单次背景宿主与照片飞行
-- 做什么：架构方案各阶段只在模拟器（软件渲染）上验证了链路，在 arm64 真机合并场景 ② / ③（连同 #76 帧成本、#77 大字号与关于页）一次确认三类表现：① 统一后的全页侧边切换（清单 ↔ 设备页、设备页 ↔ 照片传输 / 遥控、设置总览 ↔ 子页、帮助 ↔ 关于）的帧耗时、下层裁剪与观感；② 窗口根单次背景宿主后各脚手架页卡片与顶栏岛的 Haze 取样，以及转场中的非模态提示层级；③ 照片网格 ↔ 预览飞行的手感（前进 280 ms、返回 200 ms）与缩略图 → 清晰预览叠图。
-- 验收：每项一段短录屏加一句结论；`AlphaScene` 日志无预期之外的 `phase=fallback` / `phase=cancel`；发现的问题按项记录；确认后删去 `docs/design/motion/README.md` §9 对应条目。
-- 依据：`docs/design/motion/README.md` §4、§6、§9、§10；`docs/ui-architecture-plan-2026-12.md` §0.1、§0.4；`MainActivity.kt:101–110`、`GlassBackground`、`NavigationSlide`、`WifiPhotoViewer`。
-
-### 104. arm64 真机确认蓝牙权限运行时撤回后的进程内保护
-- 做什么：#100 的三处保护（连接优先级、握手完成、连接回调）已在主机测试验证（`707c7291`），模拟器走虚拟相机且撤权常直接杀进程。在真机场景 ⑤ 连接真实相机（或已配对设备）并传输，去系统设置关闭再开启「附近的设备」权限，核对进程内断开、退休与手动重连（不重开 #100）。
-- 验收：撤权当刻无 `FATAL EXCEPTION`（若系统直接结束进程，照实记为系统行为并附 logcat，进程内保护另记待验）；重新授权后从设备页能重连并恢复传输；运行日志记录一次断开原因，无重复退休或残留前台服务。
-- 依据：`AndroidBleTransport.kt`（`relaxConnection`、`onConnectionStateChange`）、`LocationSenderService.kt:308–317`、`AndroidBleTransportPermissionRevokedTest`；#100 独立复审（2026-12-08）。
-
-### 108. B2 / F-T08：真实相机最小协议片段采集与本机 ARW 样本
-- 做什么：授权已由 `DECISIONS.md` D-011 明确（脱敏最小协议片段可入库，ARW 原始照片仅存本机、不入库）。拆成两项交付、互不阻塞且不阻塞 B3–B5：① 在后续真机联机时择机录制并脱敏最小蓝牙/Wi-Fi 协议片段，补可独立重放的主机测试；② 所有者提供一张真实相机 ARW 样本存本机后，补本机 ARW 预览回归验证。
-- 验收：入库的协议片段逐个带来源与脱敏说明且主机测试可独立重放；ARW 样本不入库、仅本机验证；未到位前在 B2 签收记录里保持「待验」。
-- 依据：`DECISIONS.md` D-011、D-030；`docs/audit-2026-12-plan.md` 5.1 第 4–5 项、5.4、F-T08、第 8 节 B2；`docs/audit-2026-12.md` T6、T11。
+### 115. 指纹防线前移：入库 `pre-push` 钩子，推送前扫描新增的 Git 对象
+- 做什么：按 `DECISIONS.md` D-035 第 3 项，新增入库的 `scripts/git-hooks/pre-push`（POSIX sh，权限 100755）：读取 `git pre-push` 标准输入的 `<本地引用> <本地提交> <远端引用> <远端提交>`，删除引用的推送（本地提交全零）直接放行；其余对每个待推提交调用 `scripts/release_fingerprint_scan.py`，只把落在新增 Git 对象（从待推提交可达、但不可从任何远端跟踪引用到达）上的命中算数，路径放行判断仍按完整的树。扫描器增加对应选项；命中时退出非零并打印类别与对象 ID；已经在远端的历史命中只打印一行说明。扫描器或 Git 读取出错时拒绝推送。没有格式特征的私有词（主机名、仓库路径、产品名、本机远端名）不在钩子范围内，由集成者提交前对照本机配置 `git grep` 核对。
+- 验收：`scripts/git_hooks_test.sh` 新增场景——新增提交带入合成指纹时推送被拒（输出含类别，不含合成值本身）；同一命中只存在于远端已有历史时放行并带说明；删除引用的推送不触发扫描；扫描器缺失或不可读时拒绝推送；把钩子换成一律放行后，「推送被拒」的正例必须失败（变异能被识破）；主检出里 `git ls-files -s` 显示 `pre-push` 为 `100755`。`scripts/release_fingerprint_scan_test.sh` 为新选项补正反例（新对象命中 → 拒绝；仅旧对象命中 → 放行；去掉「新增对象」过滤的变异被识破）。自测仍登记在 `scripts/check.sh`，末行 `check: PASS`。在真实仓库上对本次待推提交实跑一次钩子并记录耗时。复审并入 #114 之后的 `gpt-6.2-sol` 限范围复核，同一轮覆盖 `ae28a781`（原 #111：提交说明去署名钩子与自测尚未独立复审）。
+- 依据：`DECISIONS.md` D-035、D-029、D-030；`AGENTS.md` 构建与发版要点；`scripts/git-hooks/commit-msg`（写法参照）；`scripts/git_hooks_test.sh`；`scripts/release_fingerprint_scan.py`；`scripts/release_fingerprint_scan_test.sh`。
 
 ## P3
 
 ### 97. 为 HEIF 方向用例准备四角可辨的样本
-- 做什么：`generateHeifTestFixtures` 生成的样本目前只是包装纯红图，旋转样本只能证明转正尺寸，分不清正反 90° 转向。准备一张四角颜色互不相同的确定性样本，覆盖 90° / 180° / 270° 三种方向并核对转正后的像素位置（在原生解码库升级 #112 前可提高优先级）。
+- 做什么：`generateHeifTestFixtures` 生成的样本目前只是包装纯红图，旋转样本只能证明转正尺寸，分不清正反 90° 转向。准备一张四角颜色互不相同的确定性样本，覆盖 90° / 180° / 270° 三种方向并核对转正后的像素位置。
 - 验收：设备测试对 90° / 180° / 270° 三种方向各核对至少两个角的像素颜色；把样本的方向标记改错时用例变红。
 - 依据：`sharednew/build.gradle.kts`（第 206–224 行）的 `generateHeifTestFixtures`；`AndroidHeifConverterDeviceTest.kt:100–119`；第 2 批第一对独立复审。
 
@@ -63,42 +47,27 @@
 - 验收：带 `"; job=..."` 分号的完整输出用例通过，截去任一层 job 或交换两层结局时变红；正、零、负三种时差用同一条有决断的观察记录核对首尾，注入「未调用」须变红，无请求对照保持通过；仅改该诊断用例，最多一次针对性复核。
 - 依据：`sharednew/src/androidDeviceTest/kotlin/com/sasch/cameragps/sharednew/remote/wifi/AndroidHeifConverterDeviceTest.kt:488–629`；`DECISIONS.md` D-028、D-030；`docs/audit-2026-12-plan.md` 第 8 节 #96 第 4 轮复审第 1、2 项。
 
-### 111. 补 `ae28a781` 提交说明去署名钩子提交的限范围独立复审
-- 做什么：`ae28a781`（入库 `scripts/git-hooks/commit-msg`、自测 `scripts/git_hooks_test.sh`、`scripts/check.sh` 登记与 D-029）在发版当日由集成者落地，尚未经过独立复审。按 D-031 交由 `gpt-6.2-sol` 做一次限定范围的独立复审（`README.md` 新检出启用说明已于 Wave 0 补齐），并把结果记入 `docs/audit-2026-12-plan.md` 第 8 节。
-- 验收：复审覆盖提交差异、钩子权限与启用校验、真实提交说明与剪刀线处理、自测与统一入口登记；不扩大为通用提交内容分析器；复审结论记入方案第 8 节。
-- 依据：提交 `ae28a781`；`scripts/git-hooks/commit-msg`、`scripts/git_hooks_test.sh`；`DECISIONS.md` D-029、D-030、D-031；`docs/audit-2026-12-plan.md` 第 8 节发版收尾记录。
-
-### 112. 原生照片解码库（`libheif` / `libde265`）升级独立项
-- 做什么：按 `docs/dependency-review.md` §5 与 §7 先复核最新候选版本与公告（此前盘点建议 `libheif` 升至 v1.23.7 消除 5 条可达的资源耗尽类公告，`libde265` 等含 GHSA-gcwv-rhgp-4mpm 修复的新 tag），待 arm64 手机与实拍照片样本就绪后再实施 gitlink 升级并完成真机签收，不与 B3–B5 清理/收拢混做。
-- 验收：`./gradlew :app:assembleDebug`、`scripts/check.sh`、`scripts/release_assert_apk.sh` 通过；公告复核确认目标公告变为已含且无新可达漏洞；#97 方向测试通过；arm64 真机完成 HEIF 浏览/下载/转码对比、ARW 回归与异常样本不崩溃验证。
-- 依据：`docs/dependency-review.md` §5、§7；`DECISIONS.md` D-030。
-
 ### 113. 设备测试结果守卫：退出码 0 不等于测试执行过
 - 做什么：设备测试在 instrumentation 没能启动时仍然成功退出（`am instrument` 报 `INSTRUMENTATION_FAILED`，Gradle 照样 `BUILD SUCCESSFUL`、退出 0，本轮 XML 是 `tests="0"`）；按类筛选时 `-Pandroid.testInstrumentationRunnerArguments.class=A,B` 只执行 A，其余类被静默丢弃，同样退出 0（推断是 AGP 把该属性值里的逗号当作多个 runner 参数的分隔符，实施时核实）。主机测试已有同类守卫（`scripts/check.sh` 退出码 4），设备测试没有。增加一个设备测试结果守卫脚本：读取本轮 `TEST-*.xml`，要求报告是本次运行新写的、`tests > 0`、`failures = errors = 0`，按类筛选时逐类核对都出现在报告里；接入 `SMOKE_TESTS.md` 自动 2 的操作，并写明同一台设备同一时刻只跑一个设备测试、退出 0 之后仍须过守卫。
 - 验收：守卫自测覆盖四种反例并全部拒绝——`tests="0"` 的报告、上一次运行遗留的旧报告、含 `failure` / `error` 的报告、筛选了两个类但报告里只有一个；`534738bb` 的真实全量报告（1,214 项 0 败）通过；自测登记进 `scripts/check.sh`；`SMOKE_TESTS.md` 自动 2 的操作与可观察结果同步。
 - 依据：2026-12-13 集成 #105 时在共用模拟器（API 35 / x86_64）实测——主检出与 worktree 同时跑 `:sharednew:connectedAndroidDeviceTest`，日志出现 `android.util.AndroidException: INSTRUMENTATION_FAILED: com.sasch.cameragps.sharednew.test/androidx.test.runner.AndroidJUnitRunner` 后两个检出都退出 0 且 `sharednew/build/outputs/androidTest-results/connected/androidMain/TEST-*.xml` 为 `tests="0"`；逗号分隔的 4 个类只跑了第一个（10 项），不带筛选的全量运行为 1,214 项。`SMOKE_TESTS.md` 自动 2（第 41–53 行）；`scripts/check.sh` 的退出码 4。
 
 ### 75. 核对设备清单时钟、未保存设备路径与缺硬件状态
-- 做什么：拆成两部分：① 纯代码核查（可并入 Wave 1 / B4）：`SharedDeviceList.kt:367` 的 30 s 分钟时钟边界与精确唤醒，`AssociatedDevicesList.kt:75–97` 恒传 `isSaved = true` 后 `SharedDeviceList` 未保存分支是否仍有其他平台或测试调用；② 缺硬件分支（`CameraDeviceManager.kt:291` 的 CDM/蓝牙不可用）优先用可控系统替身在主机/模拟器验证，真机场景 ① 顺带观察。
+- 做什么：拆成两部分：① 纯代码核查（可并入后续批次）：`SharedDeviceList.kt:367` 的 30 s 分钟时钟边界与精确唤醒，`AssociatedDevicesList.kt:75–97` 恒传 `isSaved = true` 后 `SharedDeviceList` 未保存分支是否仍有其他平台或测试调用；② 缺硬件分支（`CameraDeviceManager.kt:291` 的 CDM/蓝牙不可用）用可控系统替身在主机/模拟器验证（真机观察已由所有者决定不做，`DECISIONS.md` D-032）。
 - 验收：用固定时钟验证分钟跳变边界；删改任何未保存路径前找全各平台与测试调用；缺硬件与权限缺失可清晰区分。
 - 依据：`SharedDeviceList.kt:367`、`AssociatedDevicesList.kt:75–97`、`DeviceListViewModel`、`CameraDeviceManager.kt:291`、`DeviceListLayoutTest`；`docs/ui-review-2026-12-m4.md` §5.1 第 2、11 行（第 278、287 行）、§5.2 第 18 行（第 315 行）。
 
-### 65. 核实触感门控与新增振动/声音场景
-- 做什么：统一触感入口 `LocalAlphaHaptics` 已合入（`059060b9`，`MainActivity.kt:461` 映射，`AlphaHapticsTest` 覆盖门控）。先在真机场景 ③ / ④ 核实既有门控（关时零触感、连续点击与后台下载完成不重复通知）；快门按下、失败/完成、危险确认与设置开关是否新增振动/声音只作试触/试听观察记录，按个人体感决定是否改动。
-- 验收：同一真机核对开关两态、连续点击与后台下载完成；关时零触感，完成不重复通知。
-- 依据：`docs/design/ui-v5/README.md` §11（第 247 行）；`MainActivity.kt:461`、`AlphaHapticsTest`、`WifiPhotoBrowser`、`BleShutterScreen`、`WifiRemoteParametersSheet`、`CapsuleDialog`；`docs/ui-review-2026-12-m4.md` S2（触感扩展部分，第 73 行）、§5.3 第 8 行（第 331 行）、§5.9.1 第 10 行（第 419 行）、§5.9.2 第 7 行（第 432 行）。
-
 ### 73. 核对长内容滚动、滚动条与焦点恢复
-- 做什么：先在模拟器/自动 2 跑 2× 中英文、矮窗与焦点恢复矩阵，再在真机场景 ② / ③ 抽查。分开核对可聚焦列表、只读文章与带嵌套滚动的高面板（`CapsuleDialog.kt:321` 已有焦点层，不盲目批量替换 `verticalScroll` 以免引入滚动争抢回归），仅对复现问题处补滚动条/焦点层。
+- 做什么：在模拟器/自动 2 跑 2× 中英文、矮窗与焦点恢复矩阵（真机抽查已由所有者决定不做，`DECISIONS.md` D-032）。分开核对可聚焦列表、只读文章与带嵌套滚动的高面板（`CapsuleDialog.kt:321` 已有焦点层，不盲目批量替换 `verticalScroll` 以免引入滚动争抢回归），仅对复现问题处补滚动条/焦点层。
 - 验收：2× 中英、矮窗、键盘/读屏下能到末项，弹出菜单关闭回到原按钮，Viewer 滚动与拖动不争抢。
 - 依据：`CapsuleDialog.kt:321`、`GlassBottomSheet`、`WifiPhotoViewer`、`WifiConnectionOverlay`、`SharedWelcomeScreen`；`docs/ui-components-cheatsheet.md` §4；`docs/ui-review-2026-12-m4.md` S20（无滚动条 `verticalScroll` 部分，第 257 行）、§5.3 第 8 行（第 331 行）、§5.4 第 14 行（卡内滚动，第 350 行）、§5.9.1 第 7 行（第 416 行）。
 
-### 76. 实测状态卡、背景降档与拨盘帧成本
-- 做什么：低内存标志已在 `AppServices.kt:74–78` 读取并传入 `BackdropFrameMetrics.kt:59`（原 `setLowRam` 接线要求已过期，不再重复接线）。并入 #85 真机场景 ③，按设备档位实测背景降档（普通设备 20 → 12 → 0，低内存设备 12 → 0）下的顶栏采样/折叠、状态卡多行替换、拨盘测字与小窗长文可见性。
-- 验收：记录机型、档位、帧统计与可复现案例；必要时逐项修，不降低对比度、不延迟真实状态。
-- 依据：`AppServices.kt:74–78`、`BackdropFrameMetrics.kt:59`、`BackdropClock`、`BackdropPerfPolicy`、`DeviceHeroContent`、`WifiRemoteParametersSheet`、`WifiPhotoViewer`、`docs/design/motion/README.md` §7.4；`docs/ui-review-2026-12-m4.md` §5.2 第 7、14 行（第 304、311 行）、§5.9.2 第 13 行（第 438 行）、§6.1 第 16 项（第 484 行）。
+### 116. 移除设备时关 Wi-Fi 之后才发现关联被替换，页面没有可见提示（复审 C-01）
+- 做什么：`DeviceDisassociationCoordinator` 首次读取已看到替换时会跳过 Wi-Fi 关闭；如果是关闭之后复查才看到替换，旧会话已进入关闭流程，页面只刷新关联、保留路由并写日志，用户不知道发生了什么。拟补一个可见提示（文案走 `values/` 与 `values-zh-rCN/`，提示用页内叠层组件）；动手前先确认替换场景下页面应停留的位置。
+- 验收：先有红灯：构造「首次读取为当前、复查为替换」的序列，断言出现提示；两种语言各一条；不提示的反例（复查仍为当前）保持通过。`scripts/check.sh` 末行 `check: PASS`，UI 守卫基线不升。
+- 依据：`DECISIONS.md` D-034；`docs/audit-2026-12-plan.md` 第 8 节「Wave 1 批末复审与处置」C-01；`app/src/main/java/com/saschl/cameragps/service/coordinator/DeviceDisassociationCoordinator.kt:76`、`app/src/main/java/com/saschl/cameragps/ui/device/CameraDeviceManager.kt:785`。
 
-### 77. 验证 2× 字号下的两行标题、侧滑返回与关于页分组
-- 做什么：整页标题飞行已于 `034a2c78` 改为全页侧滑（`AppTransitions.kt:11–29`），两行省略已由 `AdaptiveLayoutTest.kt:145` 覆盖，不再验证已退休的标题飞行回退。并入 #85 真机场景 ③：核对双语、标准 / 2× 字号及窄窗下的两行标题可读性与侧滑返回目标，以及关于页隐私与许可入口的可发现性（是否合并分组按实际观感决定）。
-- 验收：双语 2× 字号与窄窗标题可读无硬切、返回目标正确，隐私与许可均可独立打开。
-- 依据：`GlassTopBar`、`SharedDeviceList`、`SettingsScreen`、`AboutScreen`、`AppTransitions.kt:11–29`、`AdaptiveLayoutTest.kt:145`；`docs/ui-review-2026-12-m4.md` §5.3 第 7 行（第 330 行）、§5.7 第 2 行（第 381 行）；`docs/ui-architecture-plan-2026-12.md` §6 Q4。
+### 117. 下载取消时清理临时文件出错会盖掉原来的取消或 I/O 分类（复审 B-01）
+- 做什么：`SonyImageTransfer.abort()` 已隔离流关闭的次生异常，随后仍执行删除；删除本身（`AndroidCameraImageStore`）抛异常时，`finally` 可能覆盖原先的取消或 I/O 分类。拟改为清理失败只记诊断，不改变已经定下的结果分类；动手前先用替身复现现状。
+- 验收：先有红灯：注入「流关闭成功、删除抛异常」的替身，核对对外结果仍是原来的取消 / I/O 分类，并带有清理失败的诊断；清理正常时行为不变。`scripts/check.sh` 末行 `check: PASS`。
+- 依据：`DECISIONS.md` D-034；`docs/audit-2026-12-plan.md` 第 8 节「Wave 1 批末复审与处置」B-01；`sharednew/src/commonMain/kotlin/com/sasch/cameragps/sharednew/remote/wifi/SonyImageTransfer.kt:447`、`sharednew/src/androidMain/kotlin/com/sasch/cameragps/sharednew/remote/wifi/AndroidCameraImageStore.kt:80`。
