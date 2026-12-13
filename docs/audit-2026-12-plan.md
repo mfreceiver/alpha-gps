@@ -1732,7 +1732,7 @@ find app/build sharednew/build heif/build -type f \( -name 'TEST-*.xml' -o -name
 
 - **范围与结论**：`gpt-6.2-sol` 按冻结清单复审 `bfc3ac9c..d30ad96b`（#101 `08b7cf74`、#102 `f24ff354`、#103 `f8cab355`、#105 `534738bb`、#113 `d30ad96b`），**结论：不通过**。三项契约内缺陷（关联归属不明时的删库与断开、批量末张提交后的取消状态、照片测试误删独立对照行），移除失败对话框另有一处已证实的测试缺口。**Wave 1 未签收。**
 - **本轮验证（复审者独立执行）**：`scripts/check.sh` 在埋错前与全部还原后各通过一次（`sharednew:testAndroidHostTest` 1,708 项、`app:testDebugUnitTest` 391 项，零失败；行覆盖 77.02%，21,663 / 28,126；Lint 零错误，警告 app 40 / sharednew 15）。共用模拟器（API 35 / x86_64）逐类核对本次新写的 XML：`AndroidCameraImageStoreDeviceTest` 10/10、`ImageStoreGalleryDeviceTest` 16/16、`GalleryCleanupDeviceTest` 34/34、`GalleryCleanupMatrixDeviceTest` 60/60；`DeviceReviewFeedbackTest#scanIssuesExposeOnlyTheirAvailableRecovery` 1/1。
-- **抽查埋错：5 个里检出 3 个**。#101 去掉广播名回退（`DeviceAssociationResultTest` 0/20 → 2/20）；#102 并存关联仍停止 presence（`DeviceDisassociationCoordinatorTest` 0/19 → 1/19）；#105 放行同一 URI 的第二条游标记录（`ImageStoreGalleryDeviceTest` 0/16 → 1/16）。**未检出 2 个**：#102 把「重试」按钮接到关闭回调（`DeviceRemovalFeedbackTest` 0/5 → 0/5）；#103 取消后先发布 `Downloading(1/2)`（`WifiRemoteDownloadTest` 0/89 → 0/89）。
+- **抽查埋错：5 个里检出 3 个**。#101 去掉广播名回退（`DeviceAssociationResultTest` 0/20 → 2/20）；#102 并存关联仍停止 presence（`DeviceDisassociationCoordinatorTest` 0/19 → 1/19）；#105 放行同一 URI 的第二条游标记录（`ImageStoreGalleryDeviceTest` 0/16 → 1/16）。**未检出 2 个**：#102 把「重试」按钮接到关闭回调（`DeviceRemovalFeedbackTest` 0/5 → 0/5）；#103 取消后先发布 `Downloading(1/2)`（`WifiRemoteDownloadTest` 0/89 → 0/89）。这两个在集成必修项时重放并处置，见下一节「#114 集成与反向验收」。
 - **发现**（路径相对仓库根）：
   - A-01（#102，必修）：平台解除成功后读关联得 `Unreadable`，仍返回 `Removed` 并按地址删库、断开、请求服务停机（`app/src/main/java/com/saschl/cameragps/service/coordinator/DeviceDisassociationCoordinator.kt:97`；反例 `reviewUnreadableAfterPlatformSuccessCannotProveNoReplacement`）。
   - A-02（#102，必修）：失败对话框的反馈测试只装配不点击，三个回调为空函数，按钮接错仍通过（`app/src/test/java/com/saschl/cameragps/ui/device/DeviceRemovalFeedbackTest.kt:263`）；`normalRemovalRunsFullSequenceInOrder` 的替身在解除成功后仍给 `Current`，测试却期待删库（`app/src/test/java/com/saschl/cameragps/service/coordinator/DeviceDisassociationCoordinatorTest.kt:600`）。
@@ -1741,9 +1741,25 @@ find app/build sharednew/build heif/build -type f \( -name 'TEST-*.xml' -o -name
   - B-01（#103，不阻塞）：`abort()` 里删除临时文件抛异常时，`finally` 可能盖掉原取消或 I/O 分类（`sharednew/src/commonMain/kotlin/com/sasch/cameragps/sharednew/remote/wifi/SonyImageTransfer.kt:447`、`sharednew/src/androidMain/kotlin/com/sasch/cameragps/sharednew/remote/wifi/AndroidCameraImageStore.kt:80`）。
   - C-01（#102，不阻塞）：关 Wi-Fi 之后复查才发现替换时，页面只刷新关联、保留路由并写日志，没有可见提示（`DeviceDisassociationCoordinator.kt:76`、`app/src/main/java/com/saschl/cameragps/ui/device/CameraDeviceManager.kt:785`）。
 - **对实现者声明的订正**：#102 的实现报告提到 `startPresenceSafely`、`stopPresenceSafely`、`AssociatedDeviceSnapshot`，源码里没有这三个名字；实际流程是先读身份、再关 Wi-Fi；集中在平台调用附近的 `RuntimeException` 捕获会把该处的编程错误归为平台拒绝。#103「批量末张也进入取消态」不属实（见 A-03）。#105「对任意合法改名与所有权都有保证」不属实（见 A-04）。
-- **所有者处置（D-034）**：A-01 改为读不到关联时保留本地设备并给出可重试或缺权限的结果；A-02、A-04 补测试与清理所有权；A-03 的终态**保持 `Saved`**（两个文件留在 `savedDownloads`、计数不丢），产品代码不改，只补末张取消用例；B-01、C-01 登记 P3（待办 #117、#116）。修完由 `gpt-6.2-sol` 限范围复核，通过后才签收（待办 #114）。
+- **所有者处置（D-034）**：A-01 改为读不到关联时保留本地设备并给出可重试或缺权限的结果；A-02、A-04 补测试与清理所有权；A-03 的终态**保持 `Saved`**（两个文件留在 `savedDownloads`、计数不丢），产品代码不改，只补末张取消用例；B-01、C-01 登记 P3（待办 #117、#116）。必修项已修（`bd7fc178`、`6d1a611b`），`gpt-6.2-sol` 限范围复核进行中，通过后才签收（待办 #114 已完成并移出）。
 - **未验证项**：真实 Android 12/12L 选择器载荷与撤权行为、CDM 真实拒绝原因与移除弹层的设备级点击、真实相机 Wi-Fi 取消 / 后台下载释放 / 划卡 / 根页 Back、其它 MediaProvider 版本的改名行为——所有者决定不做真机验证（D-032）。
 - **证据**：本机归档 `~/.local/share/alphagps-evidence/archive-20261213/review/wave1-sol/`（埋错前后日志、逐类设备测试 XML、三个定向反例的 XML、提交差异，附 `SHA256SUMS`）。
+
+### Wave 1 #114 集成与反向验收（2026-12-13）
+
+- **合入**：`bd7fc178`（`fix(device): #114 Wave 1 复审必修项：读不到关联时保留本地设备并补三处测试`）来自独立检出的子任务，只含复审范围内的文件，冲突为零，随提交移除待办 #114。
+  - A-01（`app/src/main/java/com/saschl/cameragps/service/coordinator/DeviceDisassociationCoordinator.kt`）：平台解除成功后与「目标本就不存在」走同一个 `finishAfterTargetRemoved`，按复查结果分四路——`Missing` 才删库、断开；`Replaced` 只退掉旧关联；`Unreadable` 与 `Current` / `CurrentWithOther` 保留本地设备与连接，返回 `Rejected(stage = Disassociate)`，读不到时按有无蓝牙连接权限给 `PermissionMissing` 或 `PlatformRejected`。`stopPresence` 只在解除前确认目标独占该地址（`Current`）时才按 MAC 停驻留。
+  - A-02：失败对话框的测试真点三个按钮并逐个核对回调（`app/src/test/java/com/saschl/cameragps/ui/device/DeviceRemovalFeedbackTest.kt`）；`normalRemovalRunsFullSequenceInOrder` 的替身在解除成功后给 `Missing`。app 单元测试为此补上 Compose 测试依赖（`app/build.gradle.kts` 两行 `testImplementation`）。
+  - A-04（`sharednew/src/androidDeviceTest/kotlin/com/sasch/cameragps/sharednew/remote/wifi/ImageStoreGallery.kt`）：`observeEntries` 只登记本次目标名下的行；`withADuplicateWriteOf` 重新取写入前的快照。
+  - A-03：补末张提交时取消的用例，产品代码不改，终态保持 `Saved`。
+- **验收**（`bd7fc178`，集成者在主检出重跑）：`scripts/check.sh` 末行 `check: PASS`，`sharednew:testAndroidHostTest` 1,709 项、`app:testDebugUnitTest` 398 项，零失败；行覆盖 79.83%（22,469 / 28,147）；Lint 零错误（警告 app 40 / sharednew 15）。模拟器逐类核对本次新写的 XML：`AndroidCameraImageStoreDeviceTest` 10/10、`ImageStoreGalleryDeviceTest` 21/21、`GalleryCleanupDeviceTest` 34/34、`GalleryCleanupMatrixDeviceTest` 60/60。
+- **反向验收（抽 10 个埋错，全部检出；其中 2 个是补了测试之后才检出）**：
+  - 交付的树上检出 8 个。协调器 4 处（`DeviceDisassociationCoordinatorTest`，24 项）：`Missing` 与 `Unreadable` 一起清理 3 败；读不到也按 MAC 停驻留 1 败；`Missing` 与 `Current` 一起清理 1 败；`Unreadable` 分支里退守等待 3 败。上一轮未检出的「重试」接到关闭回调：`DeviceRemovalFeedbackTest` 3/7 败。末张提交后终态改 `Cancelled`：`WifiRemoteDownloadTest` 10/90 败。照片两处（模拟器）：去掉目标名过滤 `ImageStoreGalleryDeviceTest` 2/21 败；写入前快照置空 `AndroidCameraImageStoreDeviceTest` 1/10、`ImageStoreGalleryDeviceTest` 2/21 败。
+  - **原样重放上一轮未检出的 #103 埋错（非末张提交后取消，先发布 `Downloading(1/2)`）：在 `bd7fc178` 上仍然 90/90 通过。** 原因在测试：用例里本来就有 `history.none { … }` 断言（「must move straight to Cancelled without emitting Downloading(1/2)」），但四处记录器跑在测试调度器上，`StateFlow` 背靠背的两次更新被合并，断言看到的是抽样值，一直空转。终态没有差别（随后的 `publishCancelled()` 会把忙碌状态改成 `Cancelled`），所以界面上至多闪一帧。
+  - 处置：`6d1a611b`（只改 `sharednew/src/commonTest/kotlin/com/sasch/cameragps/sharednew/remote/wifi/WifiRemoteDownloadTest.kt`）把四处记录器换成 `UnconfinedTestDispatcher` 逐次记录（`recordWifiRemoteStates`），断言不动。重放后 90 项 1 败；另核对一个只在两次更新之间闪现 `Cancelled` 的埋错，改前 90/90 通过、改后 2/90 败。不带埋错 90/90 通过。全仓库只有这一个文件用「`sessions.collect` 加 `history.none`」的写法。
+- **订正**：上一节未检出的两个埋错里，#103 那个不是没写断言，而是断言被调度器合并掉了；#102 那个由 A-02 补的点击测试检出。
+- **状态**：限范围复核进行中（`gpt-6.2-sol`，范围 = `bd7fc178` + `6d1a611b` + `31acc79a` + `ae28a781`），结果出来前**未复审、未签收**。
+- **证据**：本机归档 `~/.local/share/alphagps-evidence/archive-20261213/integration/114/`（统一检查日志、每个埋错的结果与还原核对、设备测试 XML，附 `SHA256SUMS`）。
 
 ### 指纹防线前移：入库 `pre-push` 钩子（2026-12-13，D-035）
 
