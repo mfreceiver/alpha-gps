@@ -89,7 +89,7 @@ find app/build/outputs/apk/debug -name '*.apk'     # app-debug.apk
 首次构建需要联网：下载 Gradle 发行版、JetBrains Runtime 21、公开的 Maven 依赖，以及缺失的 SDK 组件。
 调试包用自动生成的 debug keystore 签名，不需要发布签名凭据。
 
-交付前在仓库根目录运行 `scripts/check.sh`（UI 守卫、架构守卫、离线自测、单元测试与构建、Lint 零错误门禁，末行应为 `check: PASS`）；新检出首次运行前须先启用入库提交钩子（`git config core.hooksPath scripts/git-hooks`，否则 `git_hooks_test` 会失败）；
+交付前在仓库根目录运行 `scripts/check.sh`（UI 守卫、架构守卫、离线自测、单元测试与构建、Lint 零错误门禁，末行应为 `check: PASS`）；新检出首次运行前须先启用入库钩子（提交说明检查与推送前指纹扫描；`git config core.hooksPath scripts/git-hooks`，否则 `git_hooks_test` 会失败）；
 涉及设备的改动按 [SMOKE_TESTS.md](SMOKE_TESTS.md) 做真机冒烟。
 构建与发版细节见 [AGENTS.md](AGENTS.md) 的「构建与发版要点」与 `scripts/release_build.sh`。发版是手动确认的步骤。
 

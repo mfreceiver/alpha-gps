@@ -1,4 +1,9 @@
-"""Scan the Git objects selected for a GitHub release. Uses only local Git plumbing."""
+"""Scan the Git objects selected for a GitHub release. Uses only local Git plumbing.
+
+用法：
+    release_fingerprint_scan.py <对象 ID>...            发版用：全部可达对象上的命中都拦截
+    release_fingerprint_scan.py --new-only <对象 ID>...  推送钩子用：只拦截新增 Git 对象上的命中
+"""
 
 import os
 from pathlib import Path
@@ -1051,9 +1056,13 @@ def published_identity(data, header_end, offset):
     )
 
 
-def check_objects(object_ids, roots, fingerprints):
+def check_objects(object_ids, roots, fingerprints, content_ids=None, path_hits=None):
+    # content_ids 给定时只对这些对象的内容跑模式（推送钩子用：历史对象上的命中已在远端，
+    # 只报新增对象）。树仍全部展开，路径放行判断与完整性核对不变。
+    # path_hits 给定时写入 {tree 对象 ID: {(路径, 类别)}}，供调用方判断树路径命中是不是新增的。
     public_commits = set(git_output("rev-list", PUBLISHED_V070)) if PUBLISHED_V070 in object_ids else set()
     trees = {}
+    tree_hits = {}
     root_trees = set()
     blob_candidates = {}
     findings = set()
@@ -1082,12 +1091,13 @@ def check_objects(object_ids, roots, fingerprints):
                 elif kind != b"blob":
                     raise ScanError("未知 Git 对象类型")
 
-                lowered = data.lower() if fingerprints else b""
+                scan_content = content_ids is None or oid in content_ids
+                lowered = (data.lower() if fingerprints else b"") if scan_content else b""
                 if any(value in lowered for value in fingerprints):
                     findings.add((oid, kind, "配置指纹"))
                 identity_end = data.find(b"\n\n") if oid in public_commits else -1
                 md_spans = None
-                for category, value, offset in generic_matches(data):
+                for category, value, offset in generic_matches(data) if scan_content else ():
                     if category == "email" and identity_end >= 0 and published_identity(
                         data, identity_end, offset
                     ):
@@ -1168,8 +1178,10 @@ def check_objects(object_ids, roots, fingerprints):
                 lowered = path.lower() if fingerprints else b""
                 if any(value in lowered for value in fingerprints):
                     findings.add((oid, b"tree", "配置指纹"))
+                    tree_hits.setdefault(oid, set()).add((path, "配置指纹"))
                 for category, _, _ in generic_matches(path):
                     findings.add((oid, b"tree", category))
+                    tree_hits.setdefault(oid, set()).add((path, category))
             if mode == b"40000":
                 if first or child in reference_trees:
                     stack.append((child, path + b"/", root))
@@ -1191,6 +1203,8 @@ def check_objects(object_ids, roots, fingerprints):
             findings.add((oid, b"blob", category))
     if {oid for oid, _, _ in seen} != trees.keys():
         raise ScanError("可达 Git tree 路径枚举不完整")
+    if path_hits is not None:
+        path_hits.update(tree_hits)
     return findings
 
 
@@ -1201,10 +1215,46 @@ def main():
     if git_output("rev-parse", "--is-shallow-repository") != [b"false"]:
         raise ScanError("浅克隆无法扫描全部可达历史")
     roots = sys.argv[1:]
+    new_only = bool(roots) and roots[0] == "--new-only"
+    if new_only:
+        roots = roots[1:]
+        print(">>> 只把新增 Git 对象上的命中算数（推送钩子；历史命中已在远端，只给说明）", flush=True)
     if not roots or any(not re.fullmatch(r"[a-f0-9]{40}|[a-f0-9]{64}", oid) for oid in roots):
         raise ScanError("待推送 Git 对象 ID 非法")
-    object_ids = git_output("rev-list", "--objects", "--no-object-names", "--missing=error", *roots)
-    findings = check_objects(object_ids, {oid.encode() for oid in roots}, fingerprints)
+    rev_list = ("rev-list", "--objects", "--no-object-names", "--missing=error", *roots)
+    object_ids = git_output(*rev_list)
+    # 新增对象：从待推提交可达、但不可从任何远端跟踪引用到达。推送钩子运行时远端跟踪引用
+    # 仍是推送前的状态。
+    new_ids = set(git_output(*rev_list, "--not", "--remotes")) if new_only else set()
+    if not new_ids <= set(object_ids):
+        raise ScanError("新增对象不在可达范围内")
+    tree_hits = {}
+    findings = check_objects(
+        object_ids, {oid.encode() for oid in roots}, fingerprints,
+        new_ids if new_only else None, tree_hits,
+    )
+    if new_only:
+        # 树路径命中按（路径，类别）判断新旧：新提交的根树会原样带着远端已有的路径，不算新增。
+        known_paths = set().union(*(tree_hits[oid] for oid in tree_hits if oid not in new_ids))
+
+        def is_new(finding):
+            oid, kind, category = finding
+            if oid not in new_ids:
+                return False
+            return kind != b"tree" or any(
+                pair not in known_paths for pair in tree_hits.get(oid, ()) if pair[1] == category
+            )
+
+        fresh = sorted(finding for finding in findings if is_new(finding))
+        known = len(findings) - len(fresh)
+        for oid, kind, category in fresh[:20]:
+            print(f"FAIL GitHub 指纹扫描：{category} 命中 ({kind.decode()} {oid.decode()})", file=sys.stderr)
+        if fresh:
+            raise ScanError(f"发现 {len(fresh)} 处新增对象类别命中，拒绝推送")
+        print(f"OK   GitHub 指纹扫描通过（{len(object_ids)} 个可达对象，其中 {len(new_ids)} 个新增对象）")
+        if known:
+            print(f"NOTE GitHub 指纹扫描：历史对象里另有 {known} 处命中已在远端，本次不重复报告")
+        return
     if findings:
         for oid, kind, category in sorted(findings)[:20]:
             print(f"FAIL GitHub 指纹扫描：{category} 命中 ({kind.decode()} {oid.decode()})", file=sys.stderr)

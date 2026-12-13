@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # release_fingerprint_scan_test.sh —— GitHub 推送前指纹扫描器（release_fingerprint_scan.py）自测。
 #
-# 纯离线：只在 mktemp 出来的临时 git 仓库上运行扫描器的副本，不访问网络，不读写本仓库的
-# 工作树，也不读取本机真实指纹文件（副本放在临时目录，默认指纹文件路径随之落在那里）。
+# 覆盖发版用的默认模式（全部可达对象）与推送钩子用的 --new-only（只把新增 Git 对象上的命中
+# 算数，场景 10）。纯离线：只在 mktemp 出来的临时 git 仓库上运行扫描器的副本，不访问网络，
+# 不读写本仓库的工作树，也不读取本机真实指纹文件（副本放在临时目录，默认指纹文件路径随之落在那里）。
 # 合成的敏感值全部由变量拼接而成：本文件的原始字节里没有完整的主机端口、邮箱、私钥头或
 # token 字面量，也没有带新后缀的「路径冒号行号」字面量，否则真实仓库的扫描会命中本自测。
 #
@@ -914,6 +915,53 @@ build m-no-ghinst-us w_token_boundary_inst
 weak noghinstus '"github-installation-token": b"abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ_",' '"github-installation-token": b"abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ",'
 scan "$SCAN" "$(rev "$R")"; check "强扫描器：新版 GitHub 安装 token 前导紧贴下划线时不匹配" ok_pass
 scan "$WEAK" "$(rev "$R")"; check "变异（新版 GitHub 安装 token 前导边界去掉下划线）：被下划线粘连回归识破" hit github-installation-token blob
+
+echo "== 场景 10: --new-only 只把新增 Git 对象上的命中算数（推送钩子用）=="
+R=$TMP/new-only; newrepo "$R"
+put "$R/secret.txt" "地址 ${HP}。" $'\n'
+put "$R/${HP}/keep.txt" 'plain' $'\n'    # 目录名本身像主机端口：树路径上的命中
+commit "$R" hit-in-history
+HISTORIC=$(rev "$R")
+scan "$SCAN" --new-only "$HISTORIC"
+check "没有任何远端跟踪引用时全部对象都算新增：文件内容命中拦截" hit host:port blob
+check "树路径上的命中同样拦截" hit host:port tree
+check "--new-only 拦截时不回显合成值" lacks "$HP"
+check "--new-only 标明只算新增对象" has '只把新增 Git 对象上的命中算数'
+git -C "$R" update-ref refs/remotes/origin/main "$HISTORIC"
+scan "$SCAN" --new-only "$HISTORIC"
+check "同一提交已在远端跟踪引用上：放行" ok_pass
+check "报出的新增对象数为 0" has '其中 0 个新增对象'
+check "已在远端的树路径命中只给一行说明" has '命中已在远端，本次不重复报告'
+scan "$SCAN" "$HISTORIC"
+check "不带 --new-only 的发版模式照常拦截历史命中" hit host:port blob
+put "$R/clean.txt" 'a fresh file' $'\n'; commit "$R" clean-on-top
+scan "$SCAN" --new-only "$(rev "$R")"
+check "新增提交干净（新根树原样带着远端已有的路径）：放行" ok_pass
+check "新增对象数不含远端已有的历史" has '其中 3 个新增对象'
+put "$R/next.txt" "联系 ${MAIL}" $'\n'; commit "$R" new-hit
+NEW_HEAD=$(rev "$R")
+scan "$SCAN" --new-only "$NEW_HEAD"
+check "新增提交带入命中：拦截" hit email blob
+check "新增命中不回显合成值" lacks "$MAIL"
+check "报告的是新增对象本身" has "blob $(git -C "$R" rev-parse HEAD:next.txt)"
+put "$R/docs/${HP}/keep.txt" 'plain' $'\n'; commit "$R" same-name-elsewhere
+scan "$SCAN" --new-only "$(rev "$R")"
+check "新提交在别的位置放进同样的路径：算新增，拦截" hit host:port tree
+git -C "$R" -c user.name=fixture -c user.email=fixture@repo tag -a -m "注解里带 ${MAIL}" dirty-tag
+scan "$SCAN" --new-only "$(git -C "$R" rev-parse dirty-tag)"
+check "新增注解 tag 的消息里有命中：拦截" hit email tag
+scan "$SCAN" --new-only
+check "--new-only 后面没有对象 ID：拒绝运行" refused '待推送 Git 对象 ID 非法'
+scan "$SCAN" --new-only "${HISTORIC:0:8}"
+check "--new-only 后面是短哈希：拒绝运行" refused '待推送 Git 对象 ID 非法'
+weak newonlyfilter 'if is_new(finding)' 'if True'
+scan "$WEAK" --new-only "$HISTORIC"; check "变异（新增过滤去掉，历史命中也当新增）：被「已在远端则放行」识破" refused '发现 2 处新增对象类别命中'
+weak newonlygating 'scan_content = content_ids is None or oid in content_ids' 'scan_content = content_ids is None or oid not in content_ids'
+scan "$WEAK" --new-only "$NEW_HEAD"; check "变异（只扫描历史对象、不扫描新增对象）：被「新增提交带入命中：拦截」识破" ok_pass
+weak newonlyflag 'new_only = bool(roots) and roots[0] == "--new-only"' 'new_only = False'
+scan "$WEAK" --new-only "$HISTORIC"; check "变异（不识别 --new-only）：被「已在远端则放行」识破" refused '待推送 Git 对象 ID 非法'
+weak newonlypaths 'for oid in tree_hits if oid not in new_ids' 'for oid in ()'
+scan "$WEAK" --new-only "$NEW_HEAD"; check "变异（远端已有的路径一律当作新路径）：被「新增提交干净：放行」识破" hit host:port tree
 
 build m-oa-minleft w_token_short
 weak oaminleft 'rb"(?:proj|svcacct|admin)-[A-Za-z0-9_-]{20,}T3BlbkFJ[A-Za-z0-9_-]{20,})"' 'rb"(?:proj|svcacct|admin)-[A-Za-z0-9_-]{19,}T3BlbkFJ[A-Za-z0-9_-]{20,})"'

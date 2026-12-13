@@ -28,13 +28,6 @@
 - 验收：生产与调试声明包交集为零；调试加载、缺类回退、虚拟关联与照片库接缝正常；迁移后工作树与 `--git-ref HEAD` 的严格扫描通过，对**同一份含冲突包的快照**工作树与 `--git-ref` 入口都失败；回看迁移前两棵历史树（`2322d598`、`781b4d8d`）时，依赖诊断保持 58 处 / 57 键，旧布局的混包冲突单列（历史严格模式的旧绿灯由固定旧实现复现）；1,761 项旧断言按「同一语义继续 / 由布局或编译器接手 / 归档」清点且总数一致；指定反向埋错逐项变红；`scripts/check.sh` 任务图显式出现 `:app:compileReleaseKotlin` 且末行 `check: PASS`。
 - 依据：`DECISIONS.md` D-025、D-030、D-031；`docs/audit-2026-12-plan.md` F-A07、第 8 节 B3（Wave 2）；`docs/audit-2026-12.md` S6；本机归档 `archive-20261209/dev/FA07-decision.md`、`review/B3-F-A07-astra.md`；分支 `b3-b57-inflight`（仅存档）。
 
-## P2
-
-### 115. 指纹防线前移：入库 `pre-push` 钩子，推送前扫描新增的 Git 对象
-- 做什么：按 `DECISIONS.md` D-035 第 3 项，新增入库的 `scripts/git-hooks/pre-push`（POSIX sh，权限 100755）：读取 `git pre-push` 标准输入的 `<本地引用> <本地提交> <远端引用> <远端提交>`，删除引用的推送（本地提交全零）直接放行；其余对每个待推提交调用 `scripts/release_fingerprint_scan.py`，只把落在新增 Git 对象（从待推提交可达、但不可从任何远端跟踪引用到达）上的命中算数，路径放行判断仍按完整的树。扫描器增加对应选项；命中时退出非零并打印类别与对象 ID；已经在远端的历史命中只打印一行说明。扫描器或 Git 读取出错时拒绝推送。没有格式特征的私有词（主机名、仓库路径、产品名、本机远端名）不在钩子范围内，由集成者提交前对照本机配置 `git grep` 核对。
-- 验收：`scripts/git_hooks_test.sh` 新增场景——新增提交带入合成指纹时推送被拒（输出含类别，不含合成值本身）；同一命中只存在于远端已有历史时放行并带说明；删除引用的推送不触发扫描；扫描器缺失或不可读时拒绝推送；把钩子换成一律放行后，「推送被拒」的正例必须失败（变异能被识破）；主检出里 `git ls-files -s` 显示 `pre-push` 为 `100755`。`scripts/release_fingerprint_scan_test.sh` 为新选项补正反例（新对象命中 → 拒绝；仅旧对象命中 → 放行；去掉「新增对象」过滤的变异被识破）。自测仍登记在 `scripts/check.sh`，末行 `check: PASS`。在真实仓库上对本次待推提交实跑一次钩子并记录耗时。复审并入 #114 之后的 `gpt-6.2-sol` 限范围复核，同一轮覆盖 `ae28a781`（原 #111：提交说明去署名钩子与自测尚未独立复审）。
-- 依据：`DECISIONS.md` D-035、D-029、D-030；`AGENTS.md` 构建与发版要点；`scripts/git-hooks/commit-msg`（写法参照）；`scripts/git_hooks_test.sh`；`scripts/release_fingerprint_scan.py`；`scripts/release_fingerprint_scan_test.sh`。
-
 ## P3
 
 ### 97. 为 HEIF 方向用例准备四角可辨的样本
