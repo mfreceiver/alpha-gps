@@ -7,11 +7,11 @@
 #   2. ui-guards           scripts/verify_ui.sh（两个严格守卫 + 两个守卫自测）
 #   3. architecture-guard  scripts/architecture_guard.sh --strict（依赖方向守卫：与已提交的基线比，只降不升）
 #   4. *-test              逐个运行的离线自测（架构守卫、Lint 验收、发版脚本、设备测试前置脚本、提交钩子；下面显式列名）
-#   5. gradle-tests        一次 Gradle 调用：两个测试任务各带任务选项 --rerun，其余任务可增量；
+#   5. gradle-tests        一次 Gradle 调用：两个测试任务与 release 变体的 Kotlin 编译各带任务选项 --rerun，其余任务可增量；
 #                          同时生成覆盖率报告（只记录，不设门槛，DECISIONS.md D-009）
 #   6. lint-gate           scripts/lint_gate.sh（:app:lintDebug 与 :sharednew:lint 零错误门禁）
-# 之后核对两件事，都只认本次运行写出的文件：两个测试任务本次确实执行（不是从缓存或上次结果恢复）
-# 且结果 XML 里有测试；覆盖率报告是本次新生成的。
+# 之后核对三件事，都只认本次运行写出的：两个测试任务本次确实执行（不是从缓存或上次结果恢复）
+# 且结果 XML 里有测试；release 变体的 Kotlin 编译本次确实执行（DECISIONS.md D-025）；覆盖率报告是本次新生成的。
 #
 # 只做本机检查：不发布、不改版本、不读取签名口令、不需要手机。
 # 未包含：设备测试、真机冒烟（见 SMOKE_TESTS.md）。
@@ -55,12 +55,13 @@ TEST_SPECS=(
 # 覆盖率报告（根项目聚合；生成它的两个任务写在下面的 Gradle 参数里）。
 COVERAGE_XML=build/reports/kover/report.xml
 COVERAGE_HTML=build/reports/kover/html/index.html
-# 第 5 段的 Gradle 参数：--rerun 是任务选项，只作用于紧挨在它前面的那个任务，所以每个测试任务后面各写一个；
-# 写在整条命令末尾会让测试被静默跳过。编排自测会核对这些参数。
+# 第 5 段的 Gradle 参数：--rerun 是任务选项，只作用于紧挨在它前面的那个任务，所以每个测试任务和 release 编译任务
+# 后面各写一个；写在整条命令末尾会让测试被静默跳过。编排自测会核对这些参数。
 GRADLE_ARGS=(
   --no-daemon --console=plain
   :sharednew:testAndroidHostTest --rerun
   :app:testDebugUnitTest --rerun
+  :app:compileReleaseKotlin --rerun
   :app:compileDebugAndroidTestKotlin :app:assembleDebug
   :koverXmlReport :koverHtmlReport
 )
@@ -131,6 +132,26 @@ sum_tests() { # sum_tests <XML 文件…>：汇总每个文件里 <testsuite …
       if (match(head, / tests="[0-9]*"/)) { v = substr(head, RSTART, RLENGTH); gsub(/[^0-9]/, "", v); n += v }
     }
     print n + 0 }'
+}
+
+# release 变体必须真的编译一次（DECISIONS.md D-025）：调试源码不进 release 变体，只在调试包里被引用的接缝
+# 在 release 下能不能编译，只有执行这个任务才知道。--rerun 保证不从缓存取结果，下面再按任务行核对。
+RELEASE_COMPILE_TASK=':app:compileReleaseKotlin'
+
+verify_release_compiled() { # verify_release_compiled <Gradle 输出日志>
+  local log=$1 task=$RELEASE_COMPILE_TASK
+  local -a lines=()
+  mapfile -t lines < <(grep -E "^> Task $task( |$)" "$log" || true)
+  if [ "${#lines[@]}" -ne 1 ]; then
+    if [ "${#lines[@]}" -eq 0 ]; then
+      fail_evidence "Gradle 输出里没有 release 编译任务行：$task"
+    fi
+    fail_evidence "Gradle 输出里 release 编译任务行出现了 ${#lines[@]} 次（应恰好 1 次）：$task"
+  fi
+  if [ "${lines[0]}" != "> Task $task" ]; then
+    fail_evidence "$task 没有真实执行：任务行是「${lines[0]}」，结果来自缓存或上一次运行，不能算本次通过"
+  fi
+  printf '[check]   %s：本次执行（release 变体可编译）\n' "$task"
 }
 
 verify_tests_ran() { # verify_tests_ran <Gradle 输出日志>
@@ -230,6 +251,7 @@ FAIL_HINT='测试报告：app/build/reports/tests/testDebugUnitTest/index.html�
 clear_old_evidence
 run_step gradle-tests ./gradlew "${GRADLE_ARGS[@]}"
 verify_tests_ran "$LOG_DIR/gradle-tests.log"
+verify_release_compiled "$LOG_DIR/gradle-tests.log"
 FAIL_HINT='Lint 报告：app/build/reports/lint-results-debug.xml、sharednew/build/reports/lint-results-androidMain.xml'
 run_step lint-gate bash "$HERE/lint_gate.sh"
 

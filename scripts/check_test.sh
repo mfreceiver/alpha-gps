@@ -8,12 +8,13 @@
 #   S3   上一次留下的旧结果文件：入口运行前先清掉，本次没写出结果仍然失败
 #   S4   某个发版自测退出 17：入口退出 17，后面的步骤不再运行，日志目录保留且里面有该段输出
 #   S5   verify_ui.sh 退出 2 / architecture_guard.sh 退出 1 / check_test.sh 退出 9 / gradlew 退出 17：原样返回，末行标明是哪一段
-#   S6   测试任务带状态后缀（FROM-CACHE、UP-TO-DATE、SKIPPED、NO-SOURCE）或任务行缺失/重复：退出 4
+#   S6   测试任务带状态后缀（FROM-CACHE、UP-TO-DATE、SKIPPED、NO-SOURCE）或任务行缺失/重复：退出 4；
+#        release 编译任务（:app:compileReleaseKotlin）FROM-CACHE 或任务行缺失：退出 4
 #   S7   本次没有结果文件、结果里 0 个测试、结果文件读不了：退出 4
 #   S8   本次没有覆盖率报告（第一次就没生成；或第二次沿用上一次的）：退出 4
 #   S9   自测对账：多出没登记的自测、登记的自测不存在、未登记或失效的符号链接、scripts 目录读不了、缺 verify_ui.sh、architecture_guard.sh 或 gradlew：退出 3
 #   S10  日志写不进去：命令成功也算失败（退出 5）；命令失败时先报命令的退出码，同时说明日志不完整
-#   变异 m1–m8：把入口副本改坏一处，对应的场景必须变成失败（证明这些场景真的在守着）
+#   变异 m1–m14：把入口副本改坏一处，对应的场景必须变成失败（证明这些场景真的在守着）
 # 运行：bash scripts/check_test.sh。设置 CHECK_TEST_KEEP=1 可保留现场（路径在输出末尾）。
 set -uo pipefail
 
@@ -73,6 +74,8 @@ suffix() {
     :app:testDebugUnitTest)
       [ ! -f "$ROOT/gradlew.stale-app" ] || { echo ' UP-TO-DATE'; return; }
       [ ! -f "$ROOT/gradlew.nosource-app" ] || { echo ' NO-SOURCE'; return; } ;;
+    :app:compileReleaseKotlin)
+      [ ! -f "$ROOT/gradlew.cached-release" ] || { echo ' FROM-CACHE'; return; } ;;
   esac
   echo ''
 }
@@ -100,6 +103,10 @@ for a in "$@"; do
         f="$d/TEST-fake.xml"
         printf '<testsuite name="fake" tests="%s" skipped="0" failures="0" errors="0">\n<testcase name="a" classname="fake"/>\n</testsuite>\n' "$(tests "$a")" > "$f"
         if [ "$a" = :app:testDebugUnitTest ] && [ -f "$ROOT/gradlew.unreadable-app" ]; then chmod 000 "$f"; fi
+      fi ;;
+    :app:compileReleaseKotlin)
+      if [ ! -f "$ROOT/gradlew.no-release-line" ]; then
+        echo "> Task :${a#:}$(suffix "$a")"
       fi ;;
     :koverXmlReport | :koverHtmlReport)
       if [ ! -f "$ROOT/gradlew.no-kover" ] && { [ "$ran" -eq 0 ] || [ ! -f "$ROOT/gradlew.stale-kover-second-run" ]; }; then
@@ -181,6 +188,7 @@ arg_followed_by() { # arg_followed_by <任务> <选项>：该任务在 gradlew �
 }
 gradle_args_ok() {
   gradle_args && arg_followed_by :sharednew:testAndroidHostTest --rerun && arg_followed_by :app:testDebugUnitTest --rerun \
+    && arg_followed_by :app:compileReleaseKotlin --rerun \
     && has_arg :app:assembleDebug && has_arg :app:compileDebugAndroidTestKotlin \
     && has_arg :koverXmlReport && has_arg :koverHtmlReport
 }
@@ -202,6 +210,7 @@ s1() {
     && out_has '^\[check\]   sharednew:testAndroidHostTest：3 个测试（本次执行）$' \
     && out_has '^\[check\]   app:testDebugUnitTest：2 个测试（本次执行）$' \
     && out_has '^\[check\]   合计：5 个测试$' \
+    && out_has '^\[check\]   :app:compileReleaseKotlin：本次执行（release 变体可编译）$' \
     && out_has '^\[check\]   行覆盖：72\.34%（19962 / 27596 行）$' \
     && record_order_is $ORDER && record_count gradlew 1 && gradle_args_ok && tmp_empty
 }
@@ -289,6 +298,8 @@ s6c() { [ "$1" = setup ] && { scenario s6c; touch "$SCEN/gradlew.skipped-shared"
 s6d() { [ "$1" = setup ] && { scenario s6d; touch "$SCEN/gradlew.nosource-app"; return; }; evidence_fail && out_has '没有真实执行：任务行是「> Task :app:testDebugUnitTest NO-SOURCE」'; }
 s6e() { [ "$1" = setup ] && { scenario s6e; touch "$SCEN/gradlew.no-task-line"; return; }; evidence_fail && out_has '没有测试任务行'; }
 s6f() { [ "$1" = setup ] && { scenario s6f; touch "$SCEN/gradlew.dup-task-line"; return; }; evidence_fail && out_has '出现了 2 次'; }
+s6g() { [ "$1" = setup ] && { scenario s6g; touch "$SCEN/gradlew.cached-release"; return; }; evidence_fail && out_has '没有真实执行：任务行是「> Task :app:compileReleaseKotlin FROM-CACHE」'; }
+s6h() { [ "$1" = setup ] && { scenario s6h; touch "$SCEN/gradlew.no-release-line"; return; }; evidence_fail && out_has '没有 release 编译任务行'; }
 
 s7a() { [ "$1" = setup ] && { scenario s7a; touch "$SCEN/gradlew.no-xml"; return; }; evidence_fail && out_has '本次没有写出测试结果'; }
 s7b() { [ "$1" = setup ] && { scenario s7b; touch "$SCEN/gradlew.zero-app"; return; }; evidence_fail && out_has '没有测试（0 个）'; }
@@ -391,6 +402,11 @@ run_step ui-guards '; }
 m_keep_old_results() { patch_entry 'clear_old_evidence
 ' ''; }
 m_last_task_line_only() { patch_entry 'mapfile -t lines < <(grep -E "^> Task :$task( |$)" "$log" || true)' 'mapfile -t lines < <(grep -E "^> Task :$task( |$)" "$log" | tail -n 1 || true)'; }
+m_drop_release_compile() { patch_entry '  :app:compileReleaseKotlin --rerun
+' ''; }
+m_no_release_verify() { patch_entry 'verify_release_compiled "$LOG_DIR/gradle-tests.log"
+' ''; }
+m_release_no_rerun() { patch_entry ':app:compileReleaseKotlin --rerun' ':app:compileReleaseKotlin'; }
 
 # ---------- 运行 ----------
 
@@ -414,6 +430,8 @@ S6 测试任务 SKIPPED：退出 4	s6c
 S6 测试任务 NO-SOURCE：退出 4	s6d
 S6 输出里没有任务行：退出 4	s6e
 S6 任务行出现两次：退出 4	s6f
+S6 release 编译任务 FROM-CACHE：退出 4	s6g
+S6 输出里没有 release 编译任务行：退出 4	s6h
 S7 本次没有结果文件：退出 4	s7a
 S7 结果里 0 个测试：退出 4	s7b
 S7 结果文件读不了：退出 4	s7c
@@ -475,6 +493,9 @@ mutated 'm8 测试任务带任何状态后缀都放行' m_any_suffix_ok s6a s6b 
 mutated 'm9 日志目录路径写错' m_log_dir_typo s1
 mutated 'm10 运行前不清旧结果' m_keep_old_results s3
 mutated 'm11 任务行只看最后一个' m_last_task_line_only s6f
+mutated 'm12 从 gradlew 参数里删掉 release 编译任务' m_drop_release_compile s1
+mutated 'm13 不核对 release 编译任务行' m_no_release_verify s6g s6h
+mutated 'm14 release 编译任务不带 --rerun' m_release_no_rerun s1
 
 echo "check_test: $PASS passed, $FAILED failed"
 [ "$FAILED" -eq 0 ]

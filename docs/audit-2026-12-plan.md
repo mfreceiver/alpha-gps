@@ -1853,6 +1853,17 @@ find app/build sharednew/build heif/build -type f \( -name 'TEST-*.xml' -o -name
   2. 是否批准第 2、3 步合流，撤销「第 2 步先改写混包夹具」的要求。
   3. 少量借混包裸名观察效果、本身不依赖类型推断的边界变异（约 20 个）：只把场景 17 没覆盖的（如 `mut53` 模板）改挂到显式全限定名夹具，其余随第 3 类归档；还是逐个改挂。
 - **集成者订正**：给审阅者的任务书把 astra 报告的原顺序写成「先退役解析器、再归类、最后布局检查」，与报告 §6 不符。§6 的顺序就是迁接缝 → 布局检查 → 退役解析器，第 1 步先行与它一致，不存在「排序调整」；有问题的是我加的那条要求（F-01）。审阅者这次构建里两个 Kotlin 编译任务都是 `FROM-CACHE`（按输入命中缓存），所以它的独立核对是 APK 与 mapping，不是重新执行的编译。
+- **所有者决定（2026-12-13 16:02，原文「全部同意，希望尽快合入并发版。」）**：三项待决全部批准，记入 `DECISIONS.md` D-038；合入并通过复审后发布 `0.16.4`，记入 D-039。D-023 的派发暂停随之解除。执行拆成 T1（集成者，见下一小节）、T2（`glm-5.4`，16:06 派发：包互斥、退役绑定解析、按族清理自测，任务书与证据在 `archive-20261213/wave2-99/step23-dev/`）、T3（Hydrogen 复审 T1、T2 与 `b64c58db`）。
+
+### Wave 2（#99）第 2 步 T1：统一入口显式编译 release 变体（2026-12-13）
+
+- **范围与结论**：集成者实现，没有派发。`scripts/check.sh` 的 Gradle 调用加入 `:app:compileReleaseKotlin --rerun`，并新增 `verify_release_compiled`：该任务行必须恰好出现一次且不带状态后缀，否则退出 4（与两个测试任务同一口径）。此前这个任务只作为 `:koverXmlReport` 的依赖出现，`step1` 的 `check.log` 里是 `FROM-CACHE`（上文 F-03 的勘误），冻结清单第 2 项要的「实际执行行」没有保证。
+- **自测**（`scripts/check_test.sh`，55 → 61 个 check，全部通过）：新增「release 编译任务 FROM-CACHE」「输出里没有 release 编译任务行」两个场景（都退出 4）；S1 增加参数与输出行的断言；变异 m12（删掉任务）、m13（不核对任务行，挂在两个新场景上）、m14（任务不带 `--rerun`）都被发现。真实入口里这个任务带 `--rerun` 重跑约 14 秒（`gradle-release-compile.log`：`BUILD SUCCESSFUL in 14s`，36 个任务里 2 个执行）。
+- **证据**（`~/.local/share/alphagps-evidence/archive-20261213/wave2-99/t1/`，附 `SHA256SUMS`）：
+  - `selftest-red.log`：新自测对旧入口（`git show 4e7f3d20:scripts/check.sh`）→ `check_test: 49 passed, 12 failed`。失败的正是 S1、两个新场景，以及以它们为基线的 5 个变异检查。
+  - `selftest-green.log`：对本次入口 → `check_test: 61 passed, 0 failed`。
+  - 过程：第一版把任务行拼成了 `> Task ::app:…`（变量已带冒号又拼了一次），S1 立刻变红并报「没有真实执行」；订正后转绿。没有删断言，也没有放宽判定。
+  - 统一入口 `scripts/check.sh` 等 T2 合入后跑一次，结果记在 T2 的集成小节。
 
 ### 持续进行
 
