@@ -19,6 +19,13 @@
 - 验收：生产与调试声明包交集为零；调试加载、缺类回退、虚拟关联与照片库接缝正常；迁移后工作树与 `--git-ref HEAD` 的严格扫描通过，对**同一份含冲突包的快照**工作树与 `--git-ref` 入口都失败；回看迁移前两棵历史树（`2322d598`、`781b4d8d`）时，依赖诊断保持 58 处 / 57 键，旧布局的混包冲突单列（历史严格模式的旧绿灯由固定旧实现复现）；1,761 项旧断言按「同一语义继续 / 由布局或编译器接手 / 归档」清点且总数一致；指定反向埋错逐项变红；`scripts/check.sh` 任务图显式出现 `:app:compileReleaseKotlin` 且末行 `check: PASS`。
 - 依据：`DECISIONS.md` D-025、D-030、D-031；`docs/audit-2026-12-plan.md` F-A07、第 8 节 B3（Wave 2）；`docs/audit-2026-12.md` S6；本机归档 `archive-20261209/dev/FA07-decision.md`、`review/B3-F-A07-astra.md`；分支 `b3-b57-inflight`（仅存档）。
 
+## P2
+
+### 118. 其它「历史里从未出现某状态」断言可能被调度器合并抽样（复审 R2-05）
+- 做什么：`BleAttemptSummaryTest` 第 575 行附近与 `CameraLocationLinkingTest` 第 1256 行附近的用例，用普通测试调度器把 `orchestrator.sessions` 收进列表，再断言阶段序列；与 `WifiRemoteDownloadTest` 在 `6d1a611b` 修之前是同一种写法，`StateFlow` 背靠背的两次更新会被合并，断言看到的是抽样值。按同一做法换成逐次记录（`UnconfinedTestDispatcher`），断言不动；动手时 `git grep` 找全同类写法，不限于这两处。
+- 验收：每处先埋一个「只在两次更新之间闪现该状态」的错确认变红、还原后通过；同类写法清零；`scripts/check.sh` 末行 `check: PASS`。
+- 依据：`DECISIONS.md` D-034；`docs/audit-2026-12-plan.md` 第 8 节「Wave 1 限范围复核（第二轮）与处置」R2-05；`sharednew/src/commonTest/kotlin/com/sasch/cameragps/sharednew/bluetooth/session/BleAttemptSummaryTest.kt:575`、`sharednew/src/commonTest/kotlin/com/sasch/cameragps/sharednew/bluetooth/session/CameraLocationLinkingTest.kt:1256`；`sharednew/src/commonTest/kotlin/com/sasch/cameragps/sharednew/remote/wifi/WifiRemoteDownloadTest.kt`（`recordWifiRemoteStates`）。
+
 ## P3
 
 ### 97. 为 HEIF 方向用例准备四角可辨的样本
@@ -55,3 +62,8 @@
 - 做什么：`SonyImageTransfer.abort()` 已隔离流关闭的次生异常，随后仍执行删除；删除本身（`AndroidCameraImageStore`）抛异常时，`finally` 可能覆盖原先的取消或 I/O 分类。拟改为清理失败只记诊断，不改变已经定下的结果分类；动手前先用替身复现现状。
 - 验收：先有红灯：注入「流关闭成功、删除抛异常」的替身，核对对外结果仍是原来的取消 / I/O 分类，并带有清理失败的诊断；清理正常时行为不变。`scripts/check.sh` 末行 `check: PASS`。
 - 依据：`DECISIONS.md` D-034；`docs/audit-2026-12-plan.md` 第 8 节「Wave 1 批末复审与处置」B-01；`sharednew/src/commonMain/kotlin/com/sasch/cameragps/sharednew/remote/wifi/SonyImageTransfer.kt:447`、`sharednew/src/androidMain/kotlin/com/sasch/cameragps/sharednew/remote/wifi/AndroidCameraImageStore.kt:80`。
+
+### 119. 移除设备被拒时不恢复已经停掉的驻留（复审 R2 集成声明核对）
+- 做什么：解除前确认目标独占该地址（`Current`）时，平台调用带着按 MAC 停驻留；如果平台最终复读仍是 `Current` 并返回拒绝（目标没有被移除），驻留已经停掉且不恢复，平台最终的驻留状态也没有验证。先用替身复现「解除前 `Current` → 平台解除 → 复读 `Current` → 拒绝」这条序列，核对驻留之后是否保持运行；确需恢复时在拒绝分支恢复，并确认恢复不会与新的关联归属冲突。
+- 验收：先有红灯：该序列下断言驻留仍在运行（或由所有者决定明确记为不恢复）；反例 `Missing` 照常停驻留、不恢复；`DeviceDisassociationCoordinatorTest` 与 `scripts/check.sh` 末行 `check: PASS`。
+- 依据：`DECISIONS.md` D-034；`docs/audit-2026-12-plan.md` 第 8 节「Wave 1 限范围复核（第二轮）与处置」；`app/src/main/java/com/saschl/cameragps/service/coordinator/DeviceDisassociationCoordinator.kt:98-100`、`app/src/test/java/com/saschl/cameragps/service/coordinator/DeviceDisassociationCoordinatorTest.kt`。

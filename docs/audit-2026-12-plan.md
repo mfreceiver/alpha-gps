@@ -1741,7 +1741,7 @@ find app/build sharednew/build heif/build -type f \( -name 'TEST-*.xml' -o -name
   - B-01（#103，不阻塞）：`abort()` 里删除临时文件抛异常时，`finally` 可能盖掉原取消或 I/O 分类（`sharednew/src/commonMain/kotlin/com/sasch/cameragps/sharednew/remote/wifi/SonyImageTransfer.kt:447`、`sharednew/src/androidMain/kotlin/com/sasch/cameragps/sharednew/remote/wifi/AndroidCameraImageStore.kt:80`）。
   - C-01（#102，不阻塞）：关 Wi-Fi 之后复查才发现替换时，页面只刷新关联、保留路由并写日志，没有可见提示（`DeviceDisassociationCoordinator.kt:76`、`app/src/main/java/com/saschl/cameragps/ui/device/CameraDeviceManager.kt:785`）。
 - **对实现者声明的订正**：#102 的实现报告提到 `startPresenceSafely`、`stopPresenceSafely`、`AssociatedDeviceSnapshot`，源码里没有这三个名字；实际流程是先读身份、再关 Wi-Fi；集中在平台调用附近的 `RuntimeException` 捕获会把该处的编程错误归为平台拒绝。#103「批量末张也进入取消态」不属实（见 A-03）。#105「对任意合法改名与所有权都有保证」不属实（见 A-04）。
-- **所有者处置（D-034）**：A-01 改为读不到关联时保留本地设备并给出可重试或缺权限的结果；A-02、A-04 补测试与清理所有权；A-03 的终态**保持 `Saved`**（两个文件留在 `savedDownloads`、计数不丢），产品代码不改，只补末张取消用例；B-01、C-01 登记 P3（待办 #117、#116）。必修项已修（`bd7fc178`、`6d1a611b`），`gpt-6.2-sol` 限范围复核进行中，通过后才签收（待办 #114 已完成并移出）。
+- **所有者处置（D-034）**：A-01 改为读不到关联时保留本地设备并给出可重试或缺权限的结果；A-02、A-04 补测试与清理所有权；A-03 的终态**保持 `Saved`**（两个文件留在 `savedDownloads`、计数不丢），产品代码不改，只补末张取消用例；B-01、C-01 登记 P3（待办 #117、#116）。必修项已修（`bd7fc178`、`6d1a611b`）；`gpt-6.2-sol` 限范围复核第二轮**仍不通过**（A-04 未收口，另有三处钩子与扫描器的缺口），处置见下文「Wave 1 限范围复核（第二轮）与处置」，通过后才签收（待办 #114 已完成并移出）。
 - **未验证项**：真实 Android 12/12L 选择器载荷与撤权行为、CDM 真实拒绝原因与移除弹层的设备级点击、真实相机 Wi-Fi 取消 / 后台下载释放 / 划卡 / 根页 Back、其它 MediaProvider 版本的改名行为——所有者决定不做真机验证（D-032）。
 - **证据**：本机归档 `~/.local/share/alphagps-evidence/archive-20261213/review/wave1-sol/`（埋错前后日志、逐类设备测试 XML、三个定向反例的 XML、提交差异，附 `SHA256SUMS`）。
 
@@ -1750,7 +1750,7 @@ find app/build sharednew/build heif/build -type f \( -name 'TEST-*.xml' -o -name
 - **合入**：`bd7fc178`（`fix(device): #114 Wave 1 复审必修项：读不到关联时保留本地设备并补三处测试`）来自独立检出的子任务，只含复审范围内的文件，冲突为零，随提交移除待办 #114。
   - A-01（`app/src/main/java/com/saschl/cameragps/service/coordinator/DeviceDisassociationCoordinator.kt`）：平台解除成功后与「目标本就不存在」走同一个 `finishAfterTargetRemoved`，按复查结果分四路——`Missing` 才删库、断开；`Replaced` 只退掉旧关联；`Unreadable` 与 `Current` / `CurrentWithOther` 保留本地设备与连接，返回 `Rejected(stage = Disassociate)`，读不到时按有无蓝牙连接权限给 `PermissionMissing` 或 `PlatformRejected`。`stopPresence` 只在解除前确认目标独占该地址（`Current`）时才按 MAC 停驻留。
   - A-02：失败对话框的测试真点三个按钮并逐个核对回调（`app/src/test/java/com/saschl/cameragps/ui/device/DeviceRemovalFeedbackTest.kt`）；`normalRemovalRunsFullSequenceInOrder` 的替身在解除成功后给 `Missing`。app 单元测试为此补上 Compose 测试依赖（`app/build.gradle.kts` 两行 `testImplementation`）。
-  - A-04（`sharednew/src/androidDeviceTest/kotlin/com/sasch/cameragps/sharednew/remote/wifi/ImageStoreGallery.kt`）：`observeEntries` 只登记本次目标名下的行；`withADuplicateWriteOf` 重新取写入前的快照。
+  - A-04（`sharednew/src/androidDeviceTest/kotlin/com/sasch/cameragps/sharednew/remote/wifi/ImageStoreGallery.kt`）：`observeEntries` 只登记本次目标名下的行；`withADuplicateWriteOf` 重新取写入前的快照。（第二轮复核证明按名称差集认领仍会删掉写入窗口内别处插入的行，已改为按地址持有，订正见下文。）
   - A-03：补末张提交时取消的用例，产品代码不改，终态保持 `Saved`。
 - **验收**（`bd7fc178`，集成者在主检出重跑）：`scripts/check.sh` 末行 `check: PASS`，`sharednew:testAndroidHostTest` 1,709 项、`app:testDebugUnitTest` 398 项，零失败；行覆盖 79.83%（22,469 / 28,147）；Lint 零错误（警告 app 40 / sharednew 15）。模拟器逐类核对本次新写的 XML：`AndroidCameraImageStoreDeviceTest` 10/10、`ImageStoreGalleryDeviceTest` 21/21、`GalleryCleanupDeviceTest` 34/34、`GalleryCleanupMatrixDeviceTest` 60/60。
 - **反向验收（抽 10 个埋错，全部检出；其中 2 个是补了测试之后才检出）**：
@@ -1758,18 +1758,37 @@ find app/build sharednew/build heif/build -type f \( -name 'TEST-*.xml' -o -name
   - **原样重放上一轮未检出的 #103 埋错（非末张提交后取消，先发布 `Downloading(1/2)`）：在 `bd7fc178` 上仍然 90/90 通过。** 原因在测试：用例里本来就有 `history.none { … }` 断言（「must move straight to Cancelled without emitting Downloading(1/2)」），但四处记录器跑在测试调度器上，`StateFlow` 背靠背的两次更新被合并，断言看到的是抽样值，一直空转。终态没有差别（随后的 `publishCancelled()` 会把忙碌状态改成 `Cancelled`），所以界面上至多闪一帧。
   - 处置：`6d1a611b`（只改 `sharednew/src/commonTest/kotlin/com/sasch/cameragps/sharednew/remote/wifi/WifiRemoteDownloadTest.kt`）把四处记录器换成 `UnconfinedTestDispatcher` 逐次记录（`recordWifiRemoteStates`），断言不动。重放后 90 项 1 败；另核对一个只在两次更新之间闪现 `Cancelled` 的埋错，改前 90/90 通过、改后 2/90 败。不带埋错 90/90 通过。全仓库只有这一个文件用「`sessions.collect` 加 `history.none`」的写法。
 - **订正**：上一节未检出的两个埋错里，#103 那个不是没写断言，而是断言被调度器合并掉了；#102 那个由 A-02 补的点击测试检出。
-- **状态**：限范围复核进行中（`gpt-6.2-sol`，范围 = `bd7fc178` + `6d1a611b` + `31acc79a` + `ae28a781`），结果出来前**未复审、未签收**。
+- **状态**：限范围复核（`gpt-6.2-sol`，范围 = `bd7fc178` + `6d1a611b` + `31acc79a` + `ae28a781`）第二轮**不通过**，见下文；**未签收**。
 - **证据**：本机归档 `~/.local/share/alphagps-evidence/archive-20261213/integration/114/`（统一检查日志、每个埋错的结果与还原核对、设备测试 XML，附 `SHA256SUMS`）。
 
 ### 指纹防线前移：入库 `pre-push` 钩子（2026-12-13，D-035）
 
 - **范围**：`scripts/git-hooks/pre-push`（新，POSIX sh，入库权限 100755）、`scripts/release_fingerprint_scan.py`（新增 `--new-only`）、`scripts/git_hooks_test.sh`（原 #115，同批并入 #111 的 `commit-msg` 钩子范围）、`scripts/release_fingerprint_scan_test.sh`、`AGENTS.md` 与 `README.md` 的钩子说明、`DECISIONS.md` D-035。生产代码零改动。
-- **行为**：钩子读取 `git pre-push` 标准输入的待推引用清单，只删除远端引用的推送直接放行；其余把待推对象交给扫描器的 `--new-only`，只把**新增 Git 对象**（从待推提交可达、但不可从任何远端跟踪引用到达）上的命中算数，命中即拒绝并打印类别与对象 ID（不回显命中值本身）；已在远端的历史命中只给一行说明。扫描器缺失、扫描器自己出错、对象 ID 读不到或格式不对，一律拒绝。树路径命中按（路径，类别）判断新旧：新提交的根树会原样带着远端已有的路径，不算新增，否则之后每一次推送都会被拒。
-- **红 → 绿**：`scripts/git_hooks_test.sh` 由 8 场景 / 49 断言扩到 14 场景 / 87 断言，`scripts/release_fingerprint_scan_test.sh` 由 9 场景扩到 10 场景 / 347 断言，全部通过。实现过程中自测抓到两个真问题：钩子里一个 `fi` 误写成 `esac`（dash 报语法错误，所有推送被拒），由「干净提交照常推送」抓到；夹具把假扫描器放在了钩子目录而不是它的上一级（由「扫描器自己出错时报出退出码」抓到，属夹具问题）。
-- **变异**：`pre-push` 换成一律放行、去掉可执行位 → 带命中的提交推送成功（S13 两条，说明 S9 的拒绝确实来自这个钩子）；扫描器去掉新增对象过滤、去掉内容读取门控、去掉 `--new-only` 识别、把历史树路径当新增 → 对应断言变红（`newonlyfilter` / `newonlygating` / `newonlyflag` / `newonlypaths`）。
+- **行为**：钩子读取 `git pre-push` 标准输入的待推引用清单，只删除远端引用的推送直接放行；其余把待推对象交给扫描器的 `--new-only`，只把**新增 Git 对象**（从待推提交可达、但不可从任何远端跟踪引用到达）上的命中算数，命中即拒绝并打印类别与对象 ID（不回显命中值本身）；已在远端的历史命中只给一行说明。扫描器缺失、扫描器自己出错，一律拒绝。推送清单逐行严格解析（字段数、两个对象 ID 的格式与长度、删除行的形状、末行换行），不合形状一律拒绝。树路径命中按**完整路径**判断新旧：路径在远端跟踪引用可达的历史里出现过的不算新增（新提交的根树会原样带着远端已有的路径，否则之后每一次推送都会被拒）；远端已有的子树被挪到新目录下时完整路径是新的，算新增。
+- **红 → 绿**：`scripts/git_hooks_test.sh` 由 8 场景 / 49 断言扩到 14 场景 / 87 断言，`scripts/release_fingerprint_scan_test.sh` 由 9 场景扩到 10 场景 / 347 断言，全部通过（第二轮复核补上 S15、S16 与「挪动子树」之后是 16 场景 / 119 断言与 10 场景 / 355 断言）。实现过程中自测抓到两个真问题：钩子里一个 `fi` 误写成 `esac`（dash 报语法错误，所有推送被拒），由「干净提交照常推送」抓到；夹具把假扫描器放在了钩子目录而不是它的上一级（由「扫描器自己出错时报出退出码」抓到，属夹具问题）。
+- **变异**：`pre-push` 换成一律放行、去掉可执行位 → 带命中的提交推送成功（S13 两条，说明 S9 的拒绝确实来自这个钩子）；扫描器去掉新增对象过滤、去掉内容读取门控、去掉 `--new-only` 识别、把历史对象里的树路径也当新增 → 对应断言变红（`newonlyfilter` / `newonlygating` / `newonlyflag` / `newonlypaths`）；第二轮复核后 `newonlypaths` 换成「旧的 tree 对象一律不算新增」，另加「不查远端历史里出现过的路径」→ 对应断言变红（`newonlypaths`、`newonlyhistory`）。
 - **真实仓库实跑**：对当时唯一未推送的提交（`1d7e97b3`）喂推送清单，钩子放行，输出 `26508 个可达对象，其中 9 个新增对象`，墙钟约 1.2 秒；同一仓库不带 `--new-only` 的全量扫描约 11.6 秒。
 - **边界**：钩子只拦有格式特征的类别；没有格式特征的私有词仍靠集成者提交前对照本机配置 `git grep`。新增对象按**本检出的远端跟踪引用**判断，跟踪引用落后于远端实际状态时只会多扫。
-- **复审**：并入 #114 之后的 `gpt-6.2-sol` 限范围复核（同轮覆盖 `ae28a781`）；在此之前标「未复审」。
+- **复审**：并入 #114 之后的 `gpt-6.2-sol` 限范围复核（同轮覆盖 `ae28a781`），第二轮结论与处置见下一节。
+- **订正（第二轮复核后）**：本节初版写的是「树路径命中按（路径，类别）判断新旧」，按 tree 对象新旧推断，会漏掉「旧子树挪到新目录」的新路径；上面的行为、数量与变异已按修复后的实现改写，决定文本的订正在 `DECISIONS.md` D-035 末尾。
+
+### Wave 1 限范围复核（第二轮）与处置（2026-12-13）
+
+- **范围与结论**：`gpt-6.2-sol` 复核 `bd7fc178`（A-01 至 A-04 的修复）、`6d1a611b`（F-D04）、`31acc79a`（#115 推送指纹钩子）与 `ae28a781`（D-029 提交说明钩子），并核对了 `626dcb88` 的集成声明。结论：**不通过**。`6d1a611b` 通过；照片清理、推送指纹扫描、提交说明钩子各有一处可复现的缺口。必修四项（R2-01 至 R2-04），另有一项不阻塞的观察（R2-05）与一处驻留边界。
+- **本轮验证（复审者独立执行）**：定向主机测试 121/121；API 35 模拟器 `ImageStoreGalleryDeviceTest` 21/21、`AndroidCameraImageStoreDeviceTest` 10/10；三套脚本的原套件 87/87、347/347、55/55；复审方自扩的钩子套件 88/91，三处失败对应 R2-03、R2-04。埋错：A-01 把服务关闭埋进 `Unreadable` 分支，协调器测试 24/24 → 21/24；A-02 / A-03 三个按钮全接空回调，反馈测试 7/7 → 4/7（单独置空关闭回调 7/7 → 6/7）；A-03 末张取消错发 `Cancelled`，下载测试 90/90 → 88/90；`6d1a611b` 的同一处瞬态埋错，旧记录器 90/90、新记录器 89/90；A-04 在写入窗口内同时加入本次行与独立行，21/21 → 20/21。合成对象对照：复用旧子树但改父目录时推送 `rc=0`、0 个树路径命中，同一新路径在全量扫描下 `rc=1`、2 个命中。`git commit -F` 的沙箱消息里剪刀线之后的尾注被保存，`git interpret-trailers` 读到 1 条。截短的全零对象 ID 与缺换行的非删除行 `rc=0` 放行。只读核对了集成归档的 `check: PASS`、主机测试 1709 + 398、行覆盖 79.83% 与四份设备 XML；没有重跑完整 `scripts/check.sh`，也没有做真机验证（所有者按 D-032 不做）。
+- **发现**（路径相对仓库根）：
+  - R2-01（#114，必修）：`sharednew/src/androidDeviceTest/kotlin/com/sasch/cameragps/sharednew/remote/wifi/ImageStoreGallery.kt:171` 把写入前后新增的同形名称都归给本次写入；原有反例只覆盖写入前已经存在的行，区分不了写入窗口内独立插入的行。
+  - R2-02（#115，必修）：`scripts/release_fingerprint_scan.py:1238` 由旧 tree 对象 ID 推断旧路径。同一子树出现在不同父目录时子树 ID 不变、完整路径变了，会漏报；场景 10 把命中目录挪到别处时父 tree 也是新的，覆盖不到共享父 tree 的情况。
+  - R2-03（#115，必修）：`scripts/git-hooks/pre-push:30` 先按全零跳过删除行、再校验对象 ID，`read` 又会丢弃缺换行的最后一行，畸形的推送清单可能返回成功。
+  - R2-04（D-029，必修）：`scripts/git-hooks/commit-msg:21` 只要看到剪刀线就无条件忽略之后的内容；不经编辑器的提交流程（`git commit -F`）会把剪刀线之下不是差异的内容保存进提交说明，那里顶格写的尾注漏过。
+  - R2-05（不阻塞，待办 #118）：`sharednew/src/commonTest/kotlin/com/sasch/cameragps/sharednew/bluetooth/session/BleAttemptSummaryTest.kt:575` 的两个用例、`CameraLocationLinkingTest.kt:1256` 的同类计数断言，用普通测试调度器记录 `sessions` 再断言阶段里从未出现 `Error`，可能抽样漏掉紧接下一次发布的瞬态 `Error`。只做了静态核对，未埋错。
+  - A-01 附带（待办 #119）：解除前为 `Current` 时可能已调用平台停驻留，最终复读仍是 `Current` 并返回拒绝时不恢复；平台最终的驻留状态未验证。
+  - 钩子边界（已有记录，不另处置）：跟踪引用落后时，可能把远端已经含有的对象也列入本地扫描，按任何远端跟踪引用扣除对象是 D-035 的明确口径；`--no-verify` 与启用 `core.hooksPath` 的要求已有记录；把 `core.hooksPath` 覆盖到别处会改变 Git 实际执行的钩子，自测会核对有效配置。
+- **集成者处置**：必修四项分成三笔提交。`0db8daea`（R2-01）：受控重复写入的助手拆成登记与收尾两步，名字不再用来认领任何行。登记之后向相册问一次，目标名下恰好有一行写入前没有列出的待定行，才按地址持有；多一行或少一行都拒绝，什么都不写。收尾之后按地址问这一行现在列在哪个名字下，是改名副本就改按那个名字持有，测试结束按地址删除。假相册与模拟器各补一条「写入期间别处插入同形行」的用例。`c94084fe`（R2-02）：`--new-only` 的树路径命中改按完整路径对照远端跟踪引用可达的全部历史（每个路径及其每一级上级目录），不再看 tree 对象新旧；blob、commit、tag 仍按对象新旧。场景 10 补「挪动子树」与两处变异。`44491d9e`（R2-03、R2-04）：`pre-push` 逐行严格解析推送清单——字段数必须是 4，两个对象 ID 都是 40 或 64 位小写十六进制且等长，删除行的本地引用必须是 `(delete)`，末行缺换行即拒绝，出错只报行号与原因；`commit-msg` 只跳过剪刀线之后、差异段之内、以空格开头的上下文行。自测补 S15、S16 与 S6 的两条断言。`DECISIONS.md` D-035 追加订正（决定不变）；R2-05 登记为待办 #118，驻留边界登记为待办 #119。
+- **统一检查 / 验收**：三笔提交的内容在提交前的工作区里跑 `scripts/check.sh`，末行 `check: PASS`，主机测试 1709 + 398，行覆盖 79.84%，Lint 零错误；提交后的树与被检查的树相同。集成者反向验收（本机归档 `~/.local/share/alphagps-evidence/archive-20261213/integration/wave1-r2/`，`reverse-acceptance.md` 有埋错清单，附 `SHA256SUMS`）：把助手换回名称差集，假相册 25 项 2 败、模拟器 10 项 1 败；`--new-only` 的两处变异各被对应断言识破；修复后的钩子自测对着修复前的钩子运行，119 断言 97 通过 / 22 失败；修复后的扫描器自测对着修复前的扫描器运行，355 断言 350 通过 / 5 失败，其中真正的红灯 1 条，另 4 条是两份变异副本在旧扫描器里找不到锚点的连带失败。还原后假相册 25/25，模拟器逐类 10/10、25/25、34/34、60/60（均为本次新写的 XML），钩子 119/0，扫描器 355/0。修复后的扫描器对真实仓库 `--new-only` 放行（26,587 个可达对象，88 个新增对象）；全量扫描的 4 处 `email` 命中都在远端已有的历史对象里（`ae28a781`、`bfc3ac9c` 的旧版文档，`1d7e97b3` 起树里没有），与 D-035 背景一致，不是本轮引入。
+- **未验证项**：`--new-only` 对真实远端的拦截只在合成仓库上验证，没有对真实远端做过带命中的推送；畸形清单的拒绝只在自测的沙箱里验证。本轮三笔修复尚未经独立复核。
+- **状态**：必修四项已修，**待第三轮限范围复核**（范围 = 三笔修复与本记录）；通过前不签收、不推送。
+- **证据**：复审方 `~/.local/share/alphagps-evidence/archive-20261213/review/wave1-sol-r2/`（42 份，已校验）；集成者 `~/.local/share/alphagps-evidence/archive-20261213/integration/wave1-r2/`（23 份 + `SHA256SUMS`）。
 
 ### 持续进行
 
