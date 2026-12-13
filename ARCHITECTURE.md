@@ -26,7 +26,7 @@ app ──► sharednew ──► heif
   2. `app/service` 引用界面里的数据类型：`DeviceConnectionRequests`、`ServiceConnectionRequests`、`LocationSenderService` 从 `app/ui/` 与 `sharednew/ui/` 取连接回执、配对结果等类型。
   3. `remote/wifi` 引用界面的 `ImageBitmap`（取景帧）：commonMain 里有 8 个文件，`sharednew/src/androidMain/` 里还有 `AndroidCameraThumbnailDecoder.kt`。
 - 审计时点的完整现状图与模块职责表见 `docs/audit-2026-12.md` 第 4 节；目标分层与依赖规则表见 `docs/audit-2026-12-plan.md` 第 3 节。
-- 上述偏离由架构守卫守住（`scripts/architecture_guard.sh`，实现 `scripts/architecture_guard.py`，自测 `scripts/architecture_guard_test.sh`）。它是源码文本的启发式检查，不解析类型；下面的边界要与规则一起读。
+- 上述偏离由架构守卫守住（`scripts/architecture_guard.sh`，实现 `scripts/architecture_guard.py`，自测 `scripts/architecture_guard_test.sh`）。它先查包互斥，再对源码文本做词法检查，不解析类型、不解析绑定；下面的边界要与规则一起读。旧自测断言按场景 / 夹具 / 变异的去向见 `docs/architecture-guard-test-mapping.md`。
 
 ### 2.1 架构守卫
 
@@ -40,9 +40,9 @@ architecture-guard: FAIL (基线外 1 处，过期键 0 条)
 
 也就是 `LocationSenderService.kt` 第 44 行引用了应用 `ui` 包的类型，触犯 R1，而基线里没有这一行。
 
-**怎么跑。** 在仓库根运行 `scripts/architecture_guard.sh --strict`；`scripts/check.sh` 自动运行同一条命令，所以交付前不必单独跑。`--git-ref <提交>` 改读该版本的源码复算（可与审计时点的实现对照）。退出码：0 通过；1 有违规或拒绝更新；2 用法、配置或扫描错误（基线不在固定位置、HEAD 里没有基线、受管源集里有 Java 源码、符号链接或子模块、源码不是 UTF-8、源码路径写不进基线、源码词法读不下去）。
+**怎么跑。** 在仓库根运行 `scripts/architecture_guard.sh --strict`；`scripts/check.sh` 自动运行同一条命令，所以交付前不必单独跑。`--git-ref <提交>` 改读该版本的源码复算（可与审计时点的实现对照）。退出码：0 通过；1 有违规（含调试源集与生产源集撞包）或拒绝更新；2 用法、配置或扫描错误（基线不在固定位置、HEAD 里没有基线、受管源集里有 Java 源码、符号链接或子模块、源码不是 UTF-8、源码路径写不进基线、源码词法读不下去）。
 
-**查什么。** 四个生产源集（`app/src/main`、`app/src/debug`、`sharednew/src/commonMain`、`sharednew/src/androidMain`）里被 git 跟踪或新建且未被忽略的 Kotlin 源码：package、import（含 `as` 别名、`*` 星号导入、合法的换行与注释、反引号包住的名字）和代码里的全限定名（含字符串模板里的代码；多美元字符串按 Kotlin 的规则判断是否插值）。声明按类头结构解析（嵌套类型、`companion object`、顶层函数与属性），R7 另读星号导入与同包作用域里的裸名引用。注释、KDoc、字符串字面文本不读。工作区与 `--git-ref` 走同一个读取入口：严格 UTF-8（允许开头的 BOM），CR、CRLF 规范成 LF，行号与编辑器一致。一条命中记第一条符合的规则：
+**查什么。** 四个生产源集（`app/src/main`、`app/src/debug`、`sharednew/src/commonMain`、`sharednew/src/androidMain`）里被 git 跟踪或新建且未被忽略的 Kotlin 源码：package、import（含 `as` 别名、`*` 星号导入、合法的换行与注释、反引号包住的名字）和代码里的全限定名（含字符串模板里的代码；多美元字符串按 Kotlin 的规则判断是否插值）。声明按轻量结构解析（嵌套类型、`companion object`、顶层函数与属性），只用来得到「只在 debug 声明的类型 / 顶层函数 / 属性 / 包」这个目标集合。注释、KDoc、字符串字面文本不读。工作区与 `--git-ref` 走同一个读取入口：严格 UTF-8（允许开头的 BOM），CR、CRLF 规范成 LF，行号与编辑器一致。一条命中记第一条符合的规则：
 
 | 规则 | 发起方 | 禁止引用 |
 |---|---|---|
@@ -54,10 +54,12 @@ architecture-guard: FAIL (基线外 1 处，过期键 0 条)
 | R6 | 应用的 `ui` 包 | `android.bluetooth`、`android.companion` |
 | R7 | 应用的 main 源集、公共库 | 只在 `app/src/debug` 源集声明的类型、顶层函数与属性，以及只在 debug 声明的包 |
 
-- R7 按声明判断：收集 `app/src/debug` 里非 `private` 的顶层声明——类、对象、接口、类型别名、函数、属性（含扩展函数与扩展属性），以及只在 debug 声明的包。嵌套类型经外层名字引用、按 `Outer.Nested` 登记，`companion object` 里的记到 `Outer.Companion`。引用分四条路查，每处只记一次：
+**包互斥。** 设 D 为 `app/src/debug` 里 Kotlin 文件声明的包，P 为 `app/src/main`、`sharednew/src/commonMain`、`sharednew/src/androidMain` 里声明的包：D ∩ P 非空即违规，退出 1，每个冲突包输出一行并列出两侧见证文件（各取排序最前的那个），例如 `LAYOUT app: com.example.debug.ui app/src/main/java/com/example/ui/Panel.kt ↔ app/src/debug/java/com/example/debug/ui/DebugPanel.kt`。这些行先于规则命中输出，不进基线，`--update-baseline` 与 `--init-baseline` 同样拒绝；没有冲突时不输出任何额外的行。`commonMain` 与 `androidMain` 同包合法（expect / actual），测试源集不受管。工作区与 `--git-ref` 用同一判定。接缝的写法：生产代码只经 `app/src/main` 里声明的接口（`DebugOverrides`、`CameraBleTransport`）引用调试实现，调试文件都在调试独占包里；生产文件 `import` 调试包会被 R7 在 import 行拦下。
+
+- R7 按声明判断：收集 `app/src/debug` 里非 `private` 的顶层声明——类、对象、接口、类型别名、函数、属性（含扩展函数与扩展属性），以及只在 debug 声明的包。嵌套类型与 `companion object` 的成员不单独登记：`import pkg.Outer.Nested` 与全限定名 `pkg.Outer.Nested` 都记到外层类型 `Outer`。引用分三条路查，每处只记一次：
   - 显式导入（具名、`as` 别名、`import pkg.Sym.Nested`）命中任意调试专属声明，含函数与属性；import 行已计数，正文里同一目标的别名调用不重复计。
   - 代码里的全限定名，包括全小写的链（`com.x.debug.debugProbe()` 记到 `debugProbe`，`com.x.debug.latencyPresets.size` 记到 `latencyPresets`）。
-  - 星号导入与同包作用域里对调试专属类型、函数、属性的裸名引用（含 `::sym`、`$sym` 与多美元插值）。参数名、命名实参、`for` 循环变量、lambda 参数仅在各自作用域内遮蔽（含文件顶层与对应类体成员），不跨顶层函数或独立代码块遮蔽别的裸名引用。
+  - 星号导入只在 debug 声明的包：生产文件里的 `import com.x.debug.*` 在 import 行命中，目标记作 `com.x.debug.*`。星号导入作用域里的裸名不查——包互斥保证调试独占包不同时出现在生产源集里，裸名引用不到调试符号。
   - 扩展成员只经显式导入拦：`obj.debugOnlyExtension()` 不解析接收者类型，不按 `.member` 猜。
 
   debug 声明的包的生产子包（debug 有 `com.x.feature`、main 有 `com.x.feature.prod`）不算调试专属，debug 独占包的子包算。
@@ -76,11 +78,11 @@ architecture-guard: FAIL (基线外 1 处，过期键 0 条)
 **查不到什么。** 检查只针对显式写出来的源码引用；下面这些由别的手段（单元测试、真机冒烟、代码复审）验证：
 
 - 反射（含 `Class.forName("…")` 这类字符串）、依赖注入与 `ServiceLoader` 之类的运行时装配；经别的对象转发的依赖（页面经协调器拿到的东西，守卫看不到协调器背后是谁）。
-- 同包与星号导入作用域里，接收者类型没有写出来的扩展成员调用（`obj.canDisconnect()`）：守卫不解析类型，只有显式 `import` 才命中。
-- 作用域局部遮蔽与按限定名归并重载：同一词法作用域内的同名声明（顶层声明、对应类体成员、主/次构造器参数在各自可用范围、函数/lambda 参数、`for` 循环变量与局部变量）会在各自实际生效的词法作用域内遮蔽裸名引用（不包含局部变量自身的初始化式与 lambda 参数的类型标注），但不跨顶层函数或独立块遮蔽；另外 R7 按完整限定名归并来源，若生产源集与 `debug` 在同包声明了同名但参数签名不同的重载，守卫不做静态类型推断，视作共有符号放行（显式导入、别名导入与全限定引用均沿此按 FQN 归并规则放行）。
+- 星号导入作用域里，接收者类型没有写出来的扩展成员调用（`obj.canDisconnect()`）：守卫不解析类型，只有显式 `import` 才命中。
+- 裸名与重载选择：生产源集与调试源集不得同包（包互斥），同包裸名、作用域遮蔽与同名重载的选择只发生在一个源集内部，由编译器验证。守卫不做绑定解析与类型推断，只认显式 `import`、`as` 别名、星号导入与全限定名；经中间属性或别名对象转写的引用看不到。
 - 回调时序、线程与生命周期：守卫只看引用方向，不看调用顺序。
 - 已知的词法误报：定义一个局部对象 `com` 并逐层提供属性时，`fun read() = com.saschl.cameragps.ui.Receipt` 是属性访问，守卫仍会报 R1；处置方式是避免构造与受管包名同形的局部属性链（改名或拆开即可消除命中），确实无法避免时需专门调整守卫规则并提交复审——**不能通过手加基线行或行尾注释绕过**（相对 HEAD 新增的键会被严格模式拒绝，且基线行只允许整行 `#` 注释，次数后加 `#` 会解析失败）。
-- `docs/audit-2026-12-plan.md` 第 3 节规则表里这些边现在不查：页面里执行删除事务、解析协议字段（R6 只查 `android.bluetooth`、`android.companion`）；`sharednew/bluetooth` 调用页面（`sharednew/bluetooth` → `sharednew/ui`）；`sharednew/database`、`sharednew/camera` 引用界面与两个传输实现（→ 应用由 R4 覆盖）；`remote/wifi` 的 Android API 与「跨传输装配仅限工厂」（R5 豁免整个 `androidMain`）；`heif` 对 app、sharednew 的方向。R7 的已知限制如上：反射字符串、接收者类型未写明的扩展成员调用、同作用域遮蔽与同名跨源集重载归并；受管源集里有符号链接或子模块时守卫拒绝运行（见上），不跳过它们。
+- `docs/audit-2026-12-plan.md` 第 3 节规则表里这些边现在不查：页面里执行删除事务、解析协议字段（R6 只查 `android.bluetooth`、`android.companion`）；`sharednew/bluetooth` 调用页面（`sharednew/bluetooth` → `sharednew/ui`）；`sharednew/database`、`sharednew/camera` 引用界面与两个传输实现（→ 应用由 R4 覆盖）；`remote/wifi` 的 Android API 与「跨传输装配仅限工厂」（R5 豁免整个 `androidMain`）；`heif` 对 app、sharednew 的方向。R7 的已知限制如上：反射字符串、接收者类型未写明的扩展成员调用、星号导入作用域里的裸名；受管源集里有符号链接或子模块时守卫拒绝运行（见上），不跳过它们。
 
 ## 3. 资源归谁管
 
