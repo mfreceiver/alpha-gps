@@ -4,6 +4,8 @@ import android.app.Service
 import android.content.Intent
 import android.os.IBinder
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.lifecycle.LifecycleService
+import androidx.lifecycle.lifecycleScope
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import androidx.test.core.app.ApplicationProvider
 import com.saschl.cameragps.AppServices
@@ -163,6 +165,41 @@ class HostAppRigTest {
             assertTrue("the graph had not stopped before close returned", work.isCompleted)
             assertTrue("the database was closed before the graph's cancellation cleanup finished", querySucceededInsideCleanup.get())
             assertTrue("the database remained open after the graph stopped", closed(handedOut))
+        }
+    }
+
+    @Test
+    fun `closing waits for a service's lifecycle work before closing the database`() {
+        withClosedRig(cancelTimeoutMs = 2_000) { rig ->
+            val handedOut = checkNotNull(rig.database())
+            val running = CountDownLatch(1)
+            val queryStarted = CountDownLatch(1)
+            val querySucceededBeforeClose = AtomicBoolean(false)
+            val queryFinished = CompletableDeferred<Unit>()
+            LifecycleScopeWorkService.work = {
+                withContext(Dispatchers.IO) {
+                    running.countDown()
+                    queryStarted.countDown()
+                    // Hold the query open briefly so an unwaited close() would close the DB underneath it.
+                    Thread.sleep(60)
+                    handedOut.cameraDeviceDao().findDevice(ADDRESS)
+                    querySucceededBeforeClose.set(true)
+                    queryFinished.complete(Unit)
+                }
+            }
+            try {
+                rig.startService(LifecycleScopeWorkService::class.java, null)
+                assertTrue("the service coroutine never started before close", running.await(1, TimeUnit.SECONDS))
+
+                rig.close()
+
+                assertTrue("the service's query never started", queryStarted.await(1, TimeUnit.SECONDS))
+                assertTrue("the service's query did not finish before close returned", queryFinished.isCompleted)
+                assertTrue("the database was closed before the service's query finished", querySucceededBeforeClose.get())
+                assertTrue("the database remained open after the service stopped", closed(handedOut))
+            } finally {
+                LifecycleScopeWorkService.work = null
+            }
         }
     }
 
@@ -400,6 +437,18 @@ class HostAppRigTest {
             block(rig)
         } finally {
             rig.close()
+        }
+    }
+
+    private class LifecycleScopeWorkService : LifecycleService() {
+        override fun onCreate() {
+            super.onCreate()
+            val work = checkNotNull(work)
+            lifecycleScope.launch(Dispatchers.Default) { work() }
+        }
+
+        companion object {
+            var work: (suspend () -> Unit)? = null
         }
     }
 

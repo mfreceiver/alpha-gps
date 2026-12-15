@@ -12,13 +12,6 @@
 
 > 前端与动效的架构背景、逐条核查和完整转场规格表见 `docs/ui-architecture-plan-2026-12.md`（§0 为所有者决定与修订，与正文冲突时以 §0 为准）。阶段 1a、1b、2、3、4、5 与调试基建（调试包 x86_64、虚拟相机与虚拟照片库）已合入，落地状态见方案 §0.4，跨页反馈的逐组结论见方案 §0.5；原 #85 的真机确认已由所有者决定不做（`DECISIONS.md` D-032）。下文 `app/.../ui/` 指 `app/src/main/java/com/saschl/cameragps/ui/`，`sharednew/.../ui/` 指 `sharednew/src/commonMain/kotlin/com/sasch/cameragps/sharednew/ui/`。
 
-## P2
-
-### 120. 单元测试进程偶发原生崩溃：数据库关闭后仍有协程在查询设备表
-- 做什么：`:app:testDebugUnitTest` 的测试进程在 `BundledSQLiteStatementKt.nativeBindText` 里 SIGSEGV（退出码 134），调用来自 Default 调度器上一个不在测试调用栈上的协程（`CameraDeviceDAO_Impl.findDevice`）。`HostAppRig.close()` 只等到 `AppServices.scope` 的 Job 完成就关数据库，注释写明不等「图自己另起、scope 的 Job 覆盖不到的工作」。找出是哪一个被测组件在 scope 之外另起工作并读设备表（先查 `CameraDeviceCompanionServiceTest`、`HostAppRigTest`、`AssociatedDeviceReadTest` 这三个用真实 Room 的测试类），把这份工作归到 rig 会等的 Job 下，或让 rig 在关库前等它结束；不改断言。
-- 验收：先做出能重复出现的红灯（关库时后台查询仍在途的用例，或连续 `--rerun` 的崩溃统计），修后转绿；`:app:testDebugUnitTest --rerun` 连续 10 次没有进程崩溃、不产生 `app/hs_err_pid*.log`；`scripts/check.sh` 末行 `check: PASS`。
-- 依据：`docs/audit-2026-12-plan.md` 第 8 节「历史清理、GitHub 恢复与分工调整」的统一检查记录（2026-12-15 第一次失败、第二次通过）；`app/src/test/java/com/saschl/cameragps/service/HostAppRig.kt:221-238`（`cancelAndWait` 不等的范围）。
-
 ## P3
 
 ### 122. 发版脚本的 GitHub 步骤日志里夹一组 grafts 过时提示

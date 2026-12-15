@@ -12,12 +12,15 @@ import android.os.Looper
 import android.util.Log
 import androidx.core.content.ContextCompat
 import androidx.core.content.getSystemService
+import androidx.lifecycle.LifecycleService
+import androidx.lifecycle.lifecycleScope
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import androidx.test.core.app.ApplicationProvider
 import com.saschl.cameragps.AppServices
 import com.saschl.cameragps.CameraGpsApplication
 import com.sasch.cameragps.sharednew.database.LogDatabase
 import com.sasch.cameragps.sharednew.database.getDatabaseBuilder
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
@@ -45,9 +48,10 @@ import java.util.IdentityHashMap
  *
  * What the rig hands out, it takes back in [close], whether the test ended normally or with a
  * failure: the services started through [startService] are destroyed, the app's graphs — the ones
- * a test registered with [ownGraph] and the app's own, once it has one — are cancelled and waited
- * for, every database instance the app was handed meanwhile is closed, and what the accessor held
- * before the rig came is put back. [endProcess] is the end of a process in between: the database
+ * a test registered with [ownGraph] and the app's own, once it has one — and the lifecycle scopes
+ * of lifecycle services are cancelled and waited for, every database instance the app was handed
+ * meanwhile is closed, and what the accessor held before the rig came is put back. [endProcess] is
+ * the end of a process in between: the database
  * the app has is closed and forgotten, and whatever runs next (see [database]) opens the file
  * again; that next instance is closed by [close] as well.
  *
@@ -81,6 +85,9 @@ internal class HostAppRig(
 
     private val started = ArrayList<ServiceController<*>>()
 
+    /** Lifecycle scopes of the lifecycle services in [started], to be cancelled and waited for by [close]. */
+    private val serviceScopes = ArrayList<CoroutineScope>()
+
     /** Services among [started] whose [ServiceController.destroy] completed. */
     private val destroyedServices = Collections.newSetFromMap(IdentityHashMap<ServiceController<*>, Boolean>())
 
@@ -105,7 +112,9 @@ internal class HostAppRig(
     fun <T : Service> startService(type: Class<T>, intent: Intent?): T {
         val controller = Robolectric.buildService(type, intent).create()
         started += controller
-        return controller.get()
+        val service = controller.get()
+        if (service is LifecycleService) serviceScopes += service.lifecycleScope
+        return service
     }
 
     /** The database instance the app shares right now, or `null` when this process has none. */
@@ -201,7 +210,7 @@ internal class HostAppRig(
                     addAll(ownedGraphs)
                     app.initializedServicesOrNull()?.let(::add)
                 }
-                cancelAndWait(graphs)
+                cancelAndWait(graphs, serviceScopes)
             }
             step { LocationSenderService.isRunning = false }
             if (withDatabase) {
@@ -219,19 +228,24 @@ internal class HostAppRig(
     }
 
     /**
-     * Cancels the scopes of [graphs] and waits — running the main thread as it goes, because
-     * their work is confined to it — until the scopes' own jobs have completed. Not waited for:
-     * work a graph launched on its own, which its scope's job does not cover.
+     * Cancels the scopes of [graphs], the [serviceScopes], and waits — running the main thread as
+     * it goes, because their work is confined to it — until the scopes' own jobs have completed.
+     * Not waited for: work launched on a scope of its own that is neither a graph nor a service's
+     * lifecycle scope.
      */
-    private fun cancelAndWait(graphs: List<AppServices>) {
-        val scopes = graphs.distinct().map { it.scope }
+    private fun cancelAndWait(
+        graphs: List<AppServices>,
+        serviceScopes: List<CoroutineScope> = emptyList(),
+    ) {
+        val scopes = graphs.distinct().map { it.scope } + serviceScopes
         val jobs = scopes.mapNotNull { it.coroutineContext[Job] }
         scopes.forEach { it.cancel() }
         main.idle()
         if (jobs.isNotEmpty()) {
             val stopped = await(timeoutMs = cancelTimeoutMs) { jobs.all { it.isCompleted } }
             check(stopped) {
-                "AppServices scopes did not finish cancelling within $cancelTimeoutMs ms"
+                val label = if (serviceScopes.isEmpty()) "AppServices scopes" else "AppServices and service scopes"
+                "$label did not finish cancelling within $cancelTimeoutMs ms"
             }
         }
         main.idle()
