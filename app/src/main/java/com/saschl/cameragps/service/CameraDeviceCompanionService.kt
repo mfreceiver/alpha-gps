@@ -41,6 +41,9 @@ class CameraDeviceCompanionService : CompanionDeviceService() {
     /** The presence request in flight for the association, or `null` when there is none. Observation only. */
     internal fun presenceRequest(associationId: Int): Job? = presenceStarts.pending(associationId)
 
+    /** The scope the service's presence callbacks and requests run in. Observation only. */
+    internal fun serviceScope(): CoroutineScope = scope
+
     @SuppressLint("MissingPermission")
     private fun requestLocationSenderStart(address: String?, associationId: Int? = null) {
         address ?: return

@@ -61,6 +61,12 @@ internal class HostAppRig(
     private val withDatabase: Boolean = false,
     private val cancelTimeoutMs: Long = 2_000,
     private val closeDatabase: (LogDatabase) -> Unit = LogDatabase::close,
+    /**
+     * How long service jobs that outlived [cancelTimeoutMs] are still waited for before [close]
+     * leaves the databases they might use open. Default is twice the cancel deadline (at least
+     * 500 ms, so a lowered test deadline still leaves room for controlled work to finish).
+     */
+    private val serviceGraceMs: Long = maxOf(cancelTimeoutMs * 2, 500),
 ) {
     val app: CameraGpsApplication = ApplicationProvider.getApplicationContext()
 
@@ -85,7 +91,7 @@ internal class HostAppRig(
 
     private val started = ArrayList<ServiceController<*>>()
 
-    /** Lifecycle scopes of the lifecycle services in [started], to be cancelled and waited for by [close]. */
+    /** Work scopes of the services in [started], to be cancelled and waited for by [close]. */
     private val serviceScopes = ArrayList<CoroutineScope>()
 
     /** Services among [started] whose [ServiceController.destroy] completed. */
@@ -114,6 +120,7 @@ internal class HostAppRig(
         started += controller
         val service = controller.get()
         if (service is LifecycleService) serviceScopes += service.lifecycleScope
+        if (service is CameraDeviceCompanionService) serviceScopes += service.serviceScope()
         return service
     }
 
@@ -139,7 +146,7 @@ internal class HostAppRig(
      */
     fun endProcess(vararg endingGraphs: AppServices) {
         check(withDatabase) { "only a rig created with `withDatabase` has a process database to end" }
-        cancelAndWait(endingGraphs.toList())
+        cancelAndWait(endingGraphs.toList()).failureMessage?.let { throw IllegalStateException(it) }
         var firstFailure: Throwable? = null
         try {
             runCatching { remember(database()) }.onFailure { firstFailure = it }
@@ -193,6 +200,7 @@ internal class HostAppRig(
      */
     fun close() {
         var firstFailure: Throwable? = null
+        var leaveDatabasesOpen = false
         fun step(block: () -> Unit) {
             runCatching(block).onFailure { if (firstFailure == null) firstFailure = it }
         }
@@ -205,18 +213,36 @@ internal class HostAppRig(
                     }
                 }
             }
+            if (withDatabase) remember(database())
             step {
                 val graphs = buildList {
                     addAll(ownedGraphs)
                     app.initializedServicesOrNull()?.let(::add)
                 }
-                cancelAndWait(graphs, serviceScopes)
+                val result = cancelAndWait(graphs, serviceScopes) {
+                    if (withDatabase) databaseField.set(null, previousDatabase)
+                }
+                if (result.serviceJobsStillRunning) leaveDatabasesOpen = true
+                val failure = result.failureMessage ?: return@step
+                if (leaveDatabasesOpen) {
+                    if (withDatabase) remember(database())
+                    val skipped = trackedDatabases
+                        .filter { it !== previousDatabase && it !in closedDatabases }
+                    val names = skipped.joinToString { "LogDatabase@${Integer.toHexString(System.identityHashCode(it))}" }
+                    throw IllegalStateException(
+                        "$failure; left ${skipped.size} database instance(s) open because service jobs " +
+                            "did not finish within the $serviceGraceMs ms grace period: $names",
+                    )
+                }
+                throw IllegalStateException(failure)
             }
             step { LocationSenderService.isRunning = false }
             if (withDatabase) {
                 step { remember(database()) }
-                trackedDatabases.toList().forEach { instance ->
-                    step { closeOnce(instance) }
+                if (!leaveDatabasesOpen) {
+                    trackedDatabases.toList().forEach { instance ->
+                        step { closeOnce(instance) }
+                    }
                 }
             }
         } finally {
@@ -227,28 +253,52 @@ internal class HostAppRig(
         firstFailure?.let { throw it }
     }
 
+    private data class CancellationResult(
+        val failureMessage: String? = null,
+        val serviceJobsStillRunning: Boolean = false,
+    )
+
     /**
-     * Cancels the scopes of [graphs], the [serviceScopes], and waits — running the main thread as
-     * it goes, because their work is confined to it — until the scopes' own jobs have completed.
-     * Not waited for: work launched on a scope of its own that is neither a graph nor a service's
-     * lifecycle scope.
+     * Cancels the scopes of [graphs] and the [serviceScopes], and waits — running the main thread
+     * as it goes, because their work is confined to it — until the scopes' own jobs have completed.
+     * When service jobs outlive [cancelTimeoutMs], calls [onServiceTimeout] before waiting up to
+     * [serviceGraceMs] more for those jobs; reports whether they are still running after that.
+     * Not waited for: work launched on a scope of its own that is neither a graph nor a service
+     * work scope.
      */
     private fun cancelAndWait(
         graphs: List<AppServices>,
         serviceScopes: List<CoroutineScope> = emptyList(),
-    ) {
+        onServiceTimeout: () -> Unit = {},
+    ): CancellationResult {
         val scopes = graphs.distinct().map { it.scope } + serviceScopes
         val jobs = scopes.mapNotNull { it.coroutineContext[Job] }
+        val serviceJobs = serviceScopes.mapNotNull { it.coroutineContext[Job] }
         scopes.forEach { it.cancel() }
         main.idle()
-        if (jobs.isNotEmpty()) {
-            val stopped = await(timeoutMs = cancelTimeoutMs) { jobs.all { it.isCompleted } }
-            check(stopped) {
-                val label = if (serviceScopes.isEmpty()) "AppServices scopes" else "AppServices and service scopes"
-                "$label did not finish cancelling within $cancelTimeoutMs ms"
-            }
+        if (jobs.isEmpty()) {
+            main.idle()
+            return CancellationResult()
         }
+        val stopped = await(timeoutMs = cancelTimeoutMs) { jobs.all { it.isCompleted } }
+        if (stopped) {
+            main.idle()
+            return CancellationResult()
+        }
+        val label = if (serviceScopes.isEmpty()) "AppServices scopes" else "AppServices and service scopes"
+        val failure = "$label did not finish cancelling within $cancelTimeoutMs ms"
+        val pendingServices = serviceJobs.filterNot { it.isCompleted }
+        if (pendingServices.isEmpty()) {
+            main.idle()
+            return CancellationResult(failureMessage = failure)
+        }
+        onServiceTimeout()
+        val graceStopped = await(timeoutMs = serviceGraceMs) { pendingServices.all { it.isCompleted } }
         main.idle()
+        return CancellationResult(
+            failureMessage = failure,
+            serviceJobsStillRunning = !graceStopped,
+        )
     }
 
     /** Notes a database instance the app was handed, to be closed by [close] or [endProcess]. */

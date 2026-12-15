@@ -3,6 +3,7 @@ package com.saschl.cameragps.service
 import android.app.Service
 import android.content.Intent
 import android.os.IBinder
+import android.os.Looper
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.lifecycle.LifecycleService
 import androidx.lifecycle.lifecycleScope
@@ -21,6 +22,8 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -33,6 +36,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -170,35 +174,177 @@ class HostAppRigTest {
 
     @Test
     fun `closing waits for a service's lifecycle work before closing the database`() {
-        withClosedRig(cancelTimeoutMs = 2_000) { rig ->
-            val handedOut = checkNotNull(rig.database())
-            val running = CountDownLatch(1)
-            val queryStarted = CountDownLatch(1)
-            val querySucceededBeforeClose = AtomicBoolean(false)
-            val queryFinished = CompletableDeferred<Unit>()
+        val gate = DeviceQueryGate()
+        lateinit var gated: LogDatabase
+        var observation: CloseObservation? = null
+        var closedGated = false
+        lateinit var workJob: Job
+        var rigClosed = false
+        val rig = HostAppRig(
+            withDatabase = true,
+            closeDatabase = { db ->
+                if (db === gated) {
+                    val seen = CloseObservation(
+                        queryEntered = gate.queryEntered.count == 0L,
+                        queryFinished = gate.queryFinished.count == 0L,
+                        jobsCompleted = workJob.isCompleted,
+                    )
+                    observation = seen
+                    if (seen.queryFinished && seen.jobsCompleted) {
+                        db.close()
+                        closedGated = true
+                    }
+                } else {
+                    db.close()
+                }
+            },
+        )
+        try {
+            gated = gate.install(rig)
+            val querySucceeded = AtomicBoolean(false)
             LifecycleScopeWorkService.work = {
-                withContext(Dispatchers.IO) {
-                    running.countDown()
-                    queryStarted.countDown()
-                    // Hold the query open briefly so an unwaited close() would close the DB underneath it.
-                    Thread.sleep(60)
-                    handedOut.cameraDeviceDao().findDevice(ADDRESS)
-                    querySucceededBeforeClose.set(true)
-                    queryFinished.complete(Unit)
+                workJob = checkNotNull(currentCoroutineContext()[Job])
+                withContext(NonCancellable) {
+                    gated.cameraDeviceDao().findDevice(ADDRESS)
+                    querySucceeded.set(true)
                 }
             }
+            gate.arm()
+            gate.releaseAfter(250)
+            rig.startService(LifecycleScopeWorkService::class.java, null)
+            assertTrue("the service's query never started", gate.queryEntered.await(2, TimeUnit.SECONDS))
+
+            rig.close()
+            rigClosed = true
+
+            val seen = checkNotNull(observation) { "closeDatabase was never called for the gated database" }
+            assertTrue("closeDatabase saw the database before the query started: $seen", seen.queryEntered)
+            assertTrue("closeDatabase ran before the service query finished: $seen", seen.queryFinished)
+            assertTrue("closeDatabase ran before the service job completed: $seen", seen.jobsCompleted)
+            assertTrue("the service query did not succeed before the database closed", querySucceeded.get())
+            assertTrue("the database remained open after the service stopped", closed(gated))
+        } finally {
+            gate.release()
+            gate.queryFinished.await(2, TimeUnit.SECONDS)
+            shadowOf(Looper.getMainLooper()).idle()
+            LifecycleScopeWorkService.work = null
+            if (!rigClosed) runCatching { rig.close() }
+            if (!closedGated) runCatching { gated.close() }
+        }
+    }
+
+    @Test
+    fun `a service that outlives the cancel deadline finishes within the grace period before closing the database`() {
+        val gate = DeviceQueryGate()
+        lateinit var gated: LogDatabase
+        var observation: CloseObservation? = null
+        var closedGated = false
+        lateinit var workJob: Job
+        var rigClosed = false
+        val rig = HostAppRig(
+            withDatabase = true,
+            cancelTimeoutMs = 1,
+            closeDatabase = { db ->
+                if (db === gated) {
+                    val seen = CloseObservation(
+                        queryEntered = gate.queryEntered.count == 0L,
+                        queryFinished = gate.queryFinished.count == 0L,
+                        jobsCompleted = workJob.isCompleted,
+                    )
+                    observation = seen
+                    if (seen.queryFinished && seen.jobsCompleted) {
+                        db.close()
+                        closedGated = true
+                    }
+                } else {
+                    db.close()
+                }
+            },
+        )
+        try {
+            gated = gate.install(rig)
+            LifecycleScopeWorkService.work = {
+                workJob = checkNotNull(currentCoroutineContext()[Job])
+                gated.cameraDeviceDao().findDevice(ADDRESS)
+            }
+            gate.arm()
+            gate.releaseAfter(100)
+            rig.startService(LifecycleScopeWorkService::class.java, null)
+            assertTrue("the service's query never started", gate.queryEntered.await(2, TimeUnit.SECONDS))
+
+            val outcome = runCatching { rig.close() }
+            rigClosed = true
+
+            val failure = outcome.exceptionOrNull()
+            assertTrue("close did not report the cancel deadline failure: $failure", failure is IllegalStateException)
+            assertEquals(
+                "AppServices and service scopes did not finish cancelling within 1 ms",
+                failure?.message,
+            )
+            val seen = checkNotNull(observation) { "closeDatabase was never called for the gated database" }
+            assertTrue("closeDatabase saw the database before the query started: $seen", seen.queryEntered)
+            assertTrue("closeDatabase ran before the delayed service query finished: $seen", seen.queryFinished)
+            assertTrue("closeDatabase ran before the delayed service job completed: $seen", seen.jobsCompleted)
+            assertTrue("the database was not closed after the delayed service stopped", closed(gated))
+        } finally {
+            gate.release()
+            gate.queryFinished.await(2, TimeUnit.SECONDS)
+            shadowOf(Looper.getMainLooper()).idle()
+            LifecycleScopeWorkService.work = null
+            if (!rigClosed) runCatching { rig.close() }
+            if (!closedGated) runCatching { gated.close() }
+        }
+    }
+
+    @Test
+    fun `a service that outlives the grace period leaves its database open and names it in the failure`() {
+        forEverySharedDatabaseBefore { before ->
+            val releaseHang = CountDownLatch(1)
+            val running = CountDownLatch(1)
+            val cleanupEntered = CountDownLatch(1)
+            val cleanupFinished = CountDownLatch(1)
+            val rig = HostAppRig(withDatabase = true, cancelTimeoutMs = 1)
+            var rigClosed = false
             try {
+                val handedOut = checkNotNull(rig.database())
+                LifecycleScopeWorkService.work = {
+                    running.countDown()
+                    try {
+                        awaitCancellation()
+                    } finally {
+                        withContext(NonCancellable) {
+                            cleanupEntered.countDown()
+                            releaseHang.await(5, TimeUnit.SECONDS)
+                            cleanupFinished.countDown()
+                        }
+                    }
+                }
                 rig.startService(LifecycleScopeWorkService::class.java, null)
-                assertTrue("the service coroutine never started before close", running.await(1, TimeUnit.SECONDS))
+                assertTrue("the service work never started", running.await(1, TimeUnit.SECONDS))
 
-                rig.close()
+                val outcome = runCatching { rig.close() }
+                rigClosed = true
 
-                assertTrue("the service's query never started", queryStarted.await(1, TimeUnit.SECONDS))
-                assertTrue("the service's query did not finish before close returned", queryFinished.isCompleted)
-                assertTrue("the database was closed before the service's query finished", querySucceededBeforeClose.get())
-                assertTrue("the database remained open after the service stopped", closed(handedOut))
+                val failure = outcome.exceptionOrNull()
+                assertTrue("close did not report the grace period failure: $failure", failure is IllegalStateException)
+                val message = failure?.message.orEmpty()
+                assertTrue(
+                    "the original cancel deadline failure is missing: $message",
+                    message.startsWith("AppServices and service scopes did not finish cancelling within 1 ms"),
+                )
+                val databaseName = "LogDatabase@${Integer.toHexString(System.identityHashCode(handedOut))}"
+                assertTrue("the failure did not say the database was left open: $message", message.contains("left 1 database instance(s) open"))
+                assertTrue("the failure did not mention the grace period: $message", message.contains("did not finish within the 500 ms grace period"))
+                assertTrue("the failure did not name the open database: $message", message.contains(databaseName))
+                assertTrue("the service cleanup never started", cleanupEntered.await(1, TimeUnit.SECONDS))
+                assertFalse("the database was closed although the service job was still running", closed(handedOut))
+                assertSame(label(before), before, sharedDatabase())
             } finally {
+                releaseHang.countDown()
+                cleanupFinished.await(2, TimeUnit.SECONDS)
+                shadowOf(Looper.getMainLooper()).idle()
                 LifecycleScopeWorkService.work = null
+                runCatching { rig.close() }
             }
         }
     }
