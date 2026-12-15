@@ -24,11 +24,13 @@ import com.sasch.cameragps.sharednew.ui.device.PendingConnection
 import com.sasch.cameragps.sharednew.ui.device.devicePagePresentation
 import com.sasch.cameragps.sharednew.ui.help.GuideTopic
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -1252,7 +1254,11 @@ class CameraLocationLinkingTest {
         for ((uuid, phase) in steps) {
             val f = Fixture(backgroundScope)
             val phases = mutableListOf<BleSessionPhase?>()
-            val collector = backgroundScope.launch {
+            // Collect unconfined so back-to-back StateFlow updates are recorded, not conflated.
+            val collector = backgroundScope.launch(
+                start = CoroutineStart.UNDISPATCHED,
+                context = UnconfinedTestDispatcher(testScheduler),
+            ) {
                 f.orchestrator.sessions.collect { sessions -> phases += sessions["A"]?.phase }
             }
             f.transport.heldSetup = "A" to uuid

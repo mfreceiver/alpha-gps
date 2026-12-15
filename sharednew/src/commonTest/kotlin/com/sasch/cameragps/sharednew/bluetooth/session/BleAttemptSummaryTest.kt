@@ -22,6 +22,7 @@ import com.sasch.cameragps.sharednew.remote.wifi.WifiRemoteVisit
 import com.sasch.cameragps.sharednew.remote.wifi.WifiSessionPurpose
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
@@ -568,11 +569,15 @@ class BleAttemptSummaryTest {
 
     /**
      * The phases the registry shows [id]'s session in, as a collector of the sessions sees
-     * them. The collector is running once this returns.
+     * them. The collector is running once this returns, and collects unconfined so back-to-back
+     * updates are recorded one by one instead of being conflated to the last value.
      */
     private fun TestScope.observedPhases(f: Fixture, id: String): List<BleSessionPhase> {
         val phases = mutableListOf<BleSessionPhase>()
-        backgroundScope.launch { f.orchestrator.sessions.collect { sessions -> sessions[id]?.let { phases += it.phase } } }
+        backgroundScope.launch(
+            start = CoroutineStart.UNDISPATCHED,
+            context = UnconfinedTestDispatcher(testScheduler),
+        ) { f.orchestrator.sessions.collect { sessions -> sessions[id]?.let { phases += it.phase } } }
         runCurrent()
         return phases
     }
