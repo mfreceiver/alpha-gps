@@ -19,11 +19,6 @@
 - 验收：每处先埋一个「只在两次更新之间闪现该状态」的错确认变红、还原后通过；同类写法清零；`scripts/check.sh` 末行 `check: PASS`。
 - 依据：`DECISIONS.md` D-034；`docs/audit-2026-12-plan.md` 第 8 节「Wave 1 限范围复核（第二轮）与处置」R2-05；`sharednew/src/commonTest/kotlin/com/sasch/cameragps/sharednew/bluetooth/session/BleAttemptSummaryTest.kt:575`、`sharednew/src/commonTest/kotlin/com/sasch/cameragps/sharednew/bluetooth/session/CameraLocationLinkingTest.kt:1256`；`sharednew/src/commonTest/kotlin/com/sasch/cameragps/sharednew/remote/wifi/WifiRemoteDownloadTest.kt`（`recordWifiRemoteStates`）。
 
-### 126. 路由器按 SNI 把主仓库域名分流到不通的线路，标准 git 连不上主仓库
-- 做什么：2026-12-15 下午起，本机 `git`（GnuTLS）连主仓库时 TLS 握手被对端断开（`GnuTLS, handshake failed`）。握手首包带主仓库域名 SNI 的连接都被断开、不带 SNI 的都能握手成功，判断是路由器的代理核心按 SNI 把该域名分到了一条不通的线路。所有者在路由器上给该域名加 DIRECT 规则（或修好那条节点）；修好之前，主仓库的推送与 `scripts/release_build.sh --publish-only` 都只能靠不入库的一次性回环中继（2026-12-15 强推时用过一次，所有者批准）。
-- 验收：不借助中继，本机 `git ls-remote`（主仓库，远端名取自 `scripts/release.local.env`）成功；`openssl s_client -groups X25519`（握手首包不超过一个 TCP 段、带真实 SNI）连主仓库主机握手成功。
-- 依据：`docs/audit-2026-12-plan.md` 第 8 节「历史清理、GitHub 恢复与分工调整」的「强推执行」一条；`DECISIONS.md` D-035。
-
 ## P2
 
 ### 120. 单元测试进程偶发原生崩溃：数据库关闭后仍有协程在查询设备表
