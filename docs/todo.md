@@ -8,20 +8,11 @@
 > 5. 按优先级排序（P1 > P2 > P3），同级按紧迫程度。每次编辑后检查是否有已过期条目。
 > 6. 流程与背景说明不放这里（放 README 或 docs/ 下对应文档）；这里只放“还没做的事”。
 
-最后整理：2026-12-13
+最后整理：2026-12-15
 
 > 前端与动效的架构背景、逐条核查和完整转场规格表见 `docs/ui-architecture-plan-2026-12.md`（§0 为所有者决定与修订，与正文冲突时以 §0 为准）。阶段 1a、1b、2、3、4、5 与调试基建（调试包 x86_64、虚拟相机与虚拟照片库）已合入，落地状态见方案 §0.4，跨页反馈的逐组结论见方案 §0.5；原 #85 的真机确认已由所有者决定不做（`DECISIONS.md` D-032）。下文 `app/.../ui/` 指 `app/src/main/java/com/saschl/cameragps/ui/`，`sharednew/.../ui/` 指 `sharednew/src/commonMain/kotlin/com/sasch/cameragps/sharednew/ui/`。
 
 ## P1
-
-### 121. GitHub 令牌不能推送：补发 v0.16.3 / v0.16.4 并同步 main（D-043 收尾）
-- 做什么：本机 `git credential fill`（github.com）返回的细粒度令牌能读仓库，但 `git push` 被 GitHub 拒绝（HTTP 403，`Permission to mfreceiver/alpha-gps.git denied to mfreceiver`）；按 D-044，`--publish` 默认执行 GitHub 步骤，令牌修好之前每次发版都会在主仓库发布成功之后以 40 退出（要跳过须明说 `--no-github`）。所有者在 GitHub 上给这枚令牌加上 Contents 读写权限，或换一枚有该权限的令牌存进凭据库；然后按顺序补做，全程不加 `--no-verify`：
-  1. 主检出里先跑全量扫描 `python3 scripts/release_fingerprint_scan.py $(git rev-parse main v0.16.3 v0.16.4)`，再 `git push github main`（可快进，不用强推）与 `git push github v0.16.3 v0.16.4`（`v0.16.3` 的检出里没有 `pre-push` 钩子，标签要从主检出推）。
-  2. `git worktree add --detach /tmp/opencode/wt-v0.16.4 v0.16.4`，放入 `release/alpha-gps-0.16.4.apk` 与 `release/SHA256SUMS`（这两个文件被忽略，不会弄脏检出），拷入 `scripts/release.local.env` 与 `scripts/release.fingerprints`，在该检出里跑 `scripts/release_build.sh 0.16.4 --publish-github-only`。
-  3. `v0.16.3` 同理：APK 从主仓库 `v0.16.3` 的 release 资产下载（10,296,994 字节，sha256 `b7fc3912…e15737`），`SHA256SUMS` 只写这一行，再跑 `scripts/release_build.sh 0.16.3 --publish-github-only`。
-  4. 结果记进 `docs/audit-2026-12-plan.md` 第 8 节「历史清理、GitHub 恢复与分工调整」，同一个提交里删除本条。
-- 验收：GitHub 上 `main` 与本检出的 `main` 是同一提交，`v0.16.3`、`v0.16.4` 分别指向 `15f4d2f3`、`652b7772`；两个 release 各有一份 APK，脚本末尾「GitHub 资产对账通过」，`v0.16.4` 的 sha256 为 `9454083e…6f75b`、`v0.16.3` 的为第 3 步写的那一个；之后的 `--publish` 不需要任何人工处理。
-- 依据：`DECISIONS.md` D-043、D-044；`docs/audit-2026-12-plan.md` 第 8 节「历史清理、GitHub 恢复与分工调整」里的 GitHub 补发一条（含完整的 sha256 与诊断）；`docs/history-rewrites.md`。
 
 ### 118. 其它「历史里从未出现某状态」断言可能被调度器合并抽样（复审 R2-05）
 - 做什么：`BleAttemptSummaryTest` 第 575 行附近与 `CameraLocationLinkingTest` 第 1256 行附近的用例，用普通测试调度器把 `orchestrator.sessions` 收进列表，再断言阶段序列；与 `WifiRemoteDownloadTest` 在 `6a567564` 修之前是同一种写法，`StateFlow` 背靠背的两次更新会被合并，断言看到的是抽样值。按同一做法换成逐次记录（`UnconfinedTestDispatcher`），断言不动；动手时 `git grep` 找全同类写法，不限于这两处。
@@ -36,6 +27,11 @@
 - 依据：`docs/audit-2026-12-plan.md` 第 8 节「历史清理、GitHub 恢复与分工调整」的统一检查记录（2026-12-15 第一次失败、第二次通过）；`app/src/test/java/com/saschl/cameragps/service/HostAppRig.kt:221-238`（`cancelAndWait` 不等的范围）。
 
 ## P3
+
+### 122. 发版脚本的 GitHub 步骤每次 git 调用都打印一行 grafts 过时提示
+- 做什么：`scripts/release_build.sh:436` 为了固定待扫对象导出 `GIT_GRAFT_FILE=/dev/null`，git 2.47 对非默认的 graft 文件每次调用都打印「提示： 对 …/info/grafts 的支持已过时…」，`--publish-github-only` 的日志里夹了 8 行（仓库里并没有 grafts 文件），混在真正的结果行之间。只对需要固定对象的那几条命令临时设置这个变量，或用 `git -c advice.graftFileDeprecated=false` 包住；核对 `scripts/release_fingerprint_scan.py:71` 的同类设置有没有同样输出。
+- 验收：`scripts/release_build.sh 0.16.4 --publish-github-only`（幂等：同 tag 同名同 sha256 的资产跳过）的日志里没有「提示」行，指纹扫描报告的可达对象数不变；`scripts/check.sh` 末行 `check: PASS`（发版脚本自测同步）。
+- 依据：`docs/audit-2026-12-plan.md` 第 8 节「历史清理、GitHub 恢复与分工调整」的 GitHub 补发（完成）一条；`scripts/release_build.sh:436`；`scripts/release_fingerprint_scan.py:71`。
 
 ### 97. 为 HEIF 方向用例准备四角可辨的样本
 - 做什么：`generateHeifTestFixtures` 生成的样本目前只是包装纯红图，旋转样本只能证明转正尺寸，分不清正反 90° 转向。准备一张四角颜色互不相同的确定性样本，覆盖 90° / 180° / 270° 三种方向并核对转正后的像素位置。
