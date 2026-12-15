@@ -34,13 +34,13 @@
 - 依据：`docs/audit-2026-12-plan.md` 第 8 节「历史清理、GitHub 恢复与分工调整」的 GitHub 补发（完成）一条；`scripts/release_build.sh:436`；`scripts/release_fingerprint_scan.py:71`。
 
 ### 123. 本机 T3 检查点引用仍指着已作废的旧链，保留期限待定
-- 做什么：2026-12-15 两次定点改写（`DECISIONS.md` D-043、D-046）之后，本机 5 个 T3 检查点引用仍指着改写前的提交，`git rev-list --all` 仍可达这些旧提交（旧版本文档里还带着已经清掉的两处字面量）。它们是 T3 Code 的线程检查点，删除前由所有者定保留期限；到期后删掉指向旧链的检查点引用并回收对象，在此之前不要把任何本机引用推到远端。
-- 验收：所有者给出保留期限并记在 `DECISIONS.md`；到期后 `git rev-list --all` 不再可达 `7baf8b0c` 之后两条旧链上的提交，`git log -S --all` 对已清除的两个字面量为 0。
-- 依据：`docs/audit-2026-12-plan.md` 第 8 节「历史清理、GitHub 恢复与分工调整」的复审 B-01；`docs/history-rewrites.md`；复审证据本机归档 `archive-20261215/review/history-github-sol-r1/old-chain-refs.log`。
+- 做什么：2026-12-15 两次定点改写（`DECISIONS.md` D-043、D-046）之后，本机的 T3 检查点引用仍指着改写前的提交，`git rev-list --all` 仍可达这些旧提交（旧版本文档里还带着已经清掉的两处字面量）。盘点（2026-12-15 强推之前，`git for-each-ref --contains <旧链首提交> refs/t3`）：指着第一条旧链（第一次改写前，首提交 `ae28a781`）的 5 个，分布在两个线程；指着第二条旧链（第一次改写后，首提交 `15f4d2f3`，已作废）的 8 个，也分布在两个线程；两组没有重叠，合计 13 个。另有 3 个远端跟踪引用的链顶还停在第二条旧链上，强推之后随 fetch 换到新链。它们是 T3 Code 的线程检查点，删除前由所有者定保留期限；到期后删掉指向旧链的检查点引用并回收对象，在此之前不要把任何本机引用推到远端。订正（sol 第二轮复审 B-02）：原先只记了 5 个，漏了第二条旧链的 8 个。
+- 验收：所有者给出保留期限并记在 `DECISIONS.md`；到期后 `git for-each-ref --contains ae28a781 refs/t3` 与 `git for-each-ref --contains 15f4d2f3 refs/t3`（两个都是已作废的旧链首提交）都为空，`git rev-list --all` 不再可达 `7baf8b0c` 之后两条旧链上的提交，`git log -S --all` 对已清除的两个字面量为 0。
+- 依据：`docs/audit-2026-12-plan.md` 第 8 节「历史清理、GitHub 恢复与分工调整」的复审 B-01 与第二轮复审 B-02；`docs/history-rewrites.md`；复审证据本机归档 `archive-20261215/review/history-github-sol-r1/old-chain-refs.log`、`archive-20261215/review/history-github-sol-r2/t3-checkpoint-overlap.log`。
 
 ### 124. 钩子自测 S14 的前置条件在「历史已改写、尚未强推」的检出里不成立
-- 做什么：`scripts/git_hooks_test.sh` 的 S14 取「最新且是 `HEAD` 祖先的远端跟踪引用的链顶」当样本提交；本检出改写了历史、还没强推的时候，远端跟踪引用的链顶都在已作废的链上，样本找不到，统一检查在 `git_hooks_test` 这一段就停（2026-12-15 第二次改写之后实测：119 通过、1 失败，S14 的放行断言被跳过）。由所有者决定：保持现状（强推并 fetch 之后再跑统一检查，`docs/audit-2026-12-plan.md` 第 8 节照实记两次结果），或者把样本改成 `git merge-base HEAD <远端跟踪引用>`（同样「已在远端且在 `HEAD` 历史上」，断言不变）并在自测里加一个「远端链顶不是 `HEAD` 祖先」的夹具。未经决定不改自测。
-- 验收：选后者时 `bash scripts/git_hooks_test.sh` 在「本地改写、未推送」的检出里 120 项全过，新夹具在样本选择退回只认链顶时变红；选前者时在 `DECISIONS.md` 记一笔，`docs/audit-2026-12-plan.md` 留着两次结果的记录。
+- 做什么：`scripts/git_hooks_test.sh` 的 S14 取「最新且是 `HEAD` 祖先的远端跟踪引用的链顶」当样本提交；本检出改写了历史、还没强推的时候，远端跟踪引用的链顶都在已作废的链上，样本找不到，统一检查在 `git_hooks_test` 这一段就停（2026-12-15 第二次改写之后实测：主检出 119 通过、1 失败，S14 的放行断言被跳过；sol 第二轮复审在新检出里实测 121 项全过，并在另一个副本里把远端跟踪引用指到旧链，复现同样的 119 / 1——订正：原先的验收数量写 120，那是主检出里实际执行到的断言数，S14 的前置条件成立时是 121）。由所有者决定：保持现状（强推并 fetch 之后再跑统一检查，`docs/audit-2026-12-plan.md` 第 8 节照实记各次结果），或者把样本改成 `git merge-base HEAD <远端跟踪引用>`（同样「已在远端且在 `HEAD` 历史上」，放行断言不变，没有样本时仍然失败；复审者用两边的共同祖先直接重放钩子，返回 0、报告新增对象 0）并在自测里加一个「远端链顶不是 `HEAD` 祖先」的夹具；通过数按启用的断言与新增夹具记。未经决定不改自测。
+- 验收：选后者时 `bash scripts/git_hooks_test.sh` 在「本地改写、未推送」的检出里全过（S14 的放行断言不再被跳过，加上新夹具的断言，数量按实际启用的断言记），新夹具在样本选择退回只认链顶时变红；选前者时在 `DECISIONS.md` 记一笔，`docs/audit-2026-12-plan.md` 留着各次结果的记录。
 - 依据：`scripts/git_hooks_test.sh:375-386`；`scripts/check.sh` 第 4 段；`DECISIONS.md` D-046；`docs/audit-2026-12-plan.md` 第 8 节「第二次定点改写」的统一检查记录。
 
 ### 97. 为 HEIF 方向用例准备四角可辨的样本
