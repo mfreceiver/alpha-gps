@@ -14,6 +14,15 @@
 
 ## P1
 
+### 121. GitHub 令牌不能推送：补发 v0.16.3 / v0.16.4 并同步 main（D-043 收尾）
+- 做什么：本机 `git credential fill`（github.com）返回的细粒度令牌能读仓库，但 `git push` 被 GitHub 拒绝（HTTP 403，`Permission to mfreceiver/alpha-gps.git denied to mfreceiver`）；按 D-044，`--publish` 默认执行 GitHub 步骤，令牌修好之前每次发版都会在主仓库发布成功之后以 40 退出（要跳过须明说 `--no-github`）。所有者在 GitHub 上给这枚令牌加上 Contents 读写权限，或换一枚有该权限的令牌存进凭据库；然后按顺序补做，全程不加 `--no-verify`：
+  1. 主检出里先跑全量扫描 `python3 scripts/release_fingerprint_scan.py $(git rev-parse main v0.16.3 v0.16.4)`，再 `git push github main`（可快进，不用强推）与 `git push github v0.16.3 v0.16.4`（`v0.16.3` 的检出里没有 `pre-push` 钩子，标签要从主检出推）。
+  2. `git worktree add --detach /tmp/opencode/wt-v0.16.4 v0.16.4`，放入 `release/alpha-gps-0.16.4.apk` 与 `release/SHA256SUMS`（这两个文件被忽略，不会弄脏检出），拷入 `scripts/release.local.env` 与 `scripts/release.fingerprints`，在该检出里跑 `scripts/release_build.sh 0.16.4 --publish-github-only`。
+  3. `v0.16.3` 同理：APK 从主仓库 `v0.16.3` 的 release 资产下载（10,296,994 字节，sha256 `b7fc3912…e15737`），`SHA256SUMS` 只写这一行，再跑 `scripts/release_build.sh 0.16.3 --publish-github-only`。
+  4. 结果记进 `docs/audit-2026-12-plan.md` 第 8 节「历史清理、GitHub 恢复与分工调整」，同一个提交里删除本条。
+- 验收：GitHub 上 `main` 与本检出的 `main` 是同一提交，`v0.16.3`、`v0.16.4` 分别指向 `15f4d2f3`、`652b7772`；两个 release 各有一份 APK，脚本末尾「GitHub 资产对账通过」，`v0.16.4` 的 sha256 为 `9454083e…6f75b`、`v0.16.3` 的为第 3 步写的那一个；之后的 `--publish` 不需要任何人工处理。
+- 依据：`DECISIONS.md` D-043、D-044；`docs/audit-2026-12-plan.md` 第 8 节「历史清理、GitHub 恢复与分工调整」里的 GitHub 补发一条（含完整的 sha256 与诊断）；`docs/history-rewrites.md`。
+
 ### 118. 其它「历史里从未出现某状态」断言可能被调度器合并抽样（复审 R2-05）
 - 做什么：`BleAttemptSummaryTest` 第 575 行附近与 `CameraLocationLinkingTest` 第 1256 行附近的用例，用普通测试调度器把 `orchestrator.sessions` 收进列表，再断言阶段序列；与 `WifiRemoteDownloadTest` 在 `6a567564` 修之前是同一种写法，`StateFlow` 背靠背的两次更新会被合并，断言看到的是抽样值。按同一做法换成逐次记录（`UnconfinedTestDispatcher`），断言不动；动手时 `git grep` 找全同类写法，不限于这两处。
 - 验收：每处先埋一个「只在两次更新之间闪现该状态」的错确认变红、还原后通过；同类写法清零；`scripts/check.sh` 末行 `check: PASS`。
