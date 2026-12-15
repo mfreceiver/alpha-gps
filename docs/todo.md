@@ -38,11 +38,6 @@
 - 验收：所有者给出保留期限并记在 `DECISIONS.md`；到期后 `git for-each-ref --contains ae28a781 refs/t3` 与 `git for-each-ref --contains 15f4d2f3 refs/t3`（两个都是已作废的旧链首提交）都为空，`git rev-list --all` 不再可达 `7baf8b0c` 之后两条旧链上的提交，`git log -S --all` 对已清除的两个字面量为 0。
 - 依据：`docs/audit-2026-12-plan.md` 第 8 节「历史清理、GitHub 恢复与分工调整」的复审 B-01 与第二轮复审 B-02；`docs/history-rewrites.md`；复审证据本机归档 `archive-20261215/review/history-github-sol-r1/old-chain-refs.log`、`archive-20261215/review/history-github-sol-r2/t3-checkpoint-overlap.log`。
 
-### 124. 钩子自测 S14 的前置条件在「历史已改写、尚未强推」的检出里不成立
-- 做什么：`scripts/git_hooks_test.sh` 的 S14 取「最新且是 `HEAD` 祖先的远端跟踪引用的链顶」当样本提交；本检出改写了历史、还没强推的时候，远端跟踪引用的链顶都在已作废的链上，样本找不到，统一检查在 `git_hooks_test` 这一段就停（2026-12-15 第二次改写之后实测：主检出 119 通过、1 失败，S14 的放行断言被跳过；sol 第二轮复审在新检出里实测 121 项全过，并在另一个副本里把远端跟踪引用指到旧链，复现同样的 119 / 1——订正：原先的验收数量写 120，那是主检出里实际执行到的断言数，S14 的前置条件成立时是 121）。由所有者决定：保持现状（强推并 fetch 之后再跑统一检查，`docs/audit-2026-12-plan.md` 第 8 节照实记各次结果），或者把样本改成 `git merge-base HEAD <远端跟踪引用>`（同样「已在远端且在 `HEAD` 历史上」，放行断言不变，没有样本时仍然失败；复审者用两边的共同祖先直接重放钩子，返回 0、报告新增对象 0）并在自测里加一个「远端链顶不是 `HEAD` 祖先」的夹具；通过数按启用的断言与新增夹具记。未经决定不改自测。
-- 验收：选后者时 `bash scripts/git_hooks_test.sh` 在「本地改写、未推送」的检出里全过（S14 的放行断言不再被跳过，加上新夹具的断言，数量按实际启用的断言记），新夹具在样本选择退回只认链顶时变红；选前者时在 `DECISIONS.md` 记一笔，`docs/audit-2026-12-plan.md` 留着各次结果的记录。
-- 依据：`scripts/git_hooks_test.sh:375-386`；`scripts/check.sh` 第 4 段；`DECISIONS.md` D-046；`docs/audit-2026-12-plan.md` 第 8 节「第二次定点改写」的统一检查记录。
-
 ### 125. 对应表表前说明的「只出现在」未涵盖第二次改写之后仍引用旧号的归档复审报告（复审 B-01）
 - 做什么：`docs/history-rewrites.md` 对应表前说明写「『第一次改写后（已作废）』一列的号只出现在两次改写之间写下的复审证据、日志与提交说明里，以及第二次改写之后仍引用旧号的提交说明里」，没有涵盖第二次改写之后写下的归档复审报告（例如 `archive-20261215/review/history-github-sol-r3/report.md` 等引用的旧号）。要么把归档复审报告补进这句的范围，要么说明报告属本机归档、不在可达历史里所以不计入；只改表述，不改表体。
 - 验收：该句范围与实际出现旧号的位置一致（按 52 号清单 `git grep` 表外命中逐行核对）；`scripts/check.sh` 末行 `check: PASS`。
