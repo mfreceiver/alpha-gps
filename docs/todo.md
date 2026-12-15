@@ -15,7 +15,7 @@
 ## P1
 
 ### 118. 其它「历史里从未出现某状态」断言可能被调度器合并抽样（复审 R2-05）
-- 做什么：`BleAttemptSummaryTest` 第 575 行附近与 `CameraLocationLinkingTest` 第 1256 行附近的用例，用普通测试调度器把 `orchestrator.sessions` 收进列表，再断言阶段序列；与 `WifiRemoteDownloadTest` 在 `6a567564` 修之前是同一种写法，`StateFlow` 背靠背的两次更新会被合并，断言看到的是抽样值。按同一做法换成逐次记录（`UnconfinedTestDispatcher`），断言不动；动手时 `git grep` 找全同类写法，不限于这两处。
+- 做什么：`BleAttemptSummaryTest` 第 575 行附近与 `CameraLocationLinkingTest` 第 1256 行附近的用例，用普通测试调度器把 `orchestrator.sessions` 收进列表，再断言阶段序列；与 `WifiRemoteDownloadTest` 在 `450f253c` 修之前是同一种写法，`StateFlow` 背靠背的两次更新会被合并，断言看到的是抽样值。按同一做法换成逐次记录（`UnconfinedTestDispatcher`），断言不动；动手时 `git grep` 找全同类写法，不限于这两处。
 - 验收：每处先埋一个「只在两次更新之间闪现该状态」的错确认变红、还原后通过；同类写法清零；`scripts/check.sh` 末行 `check: PASS`。
 - 依据：`DECISIONS.md` D-034；`docs/audit-2026-12-plan.md` 第 8 节「Wave 1 限范围复核（第二轮）与处置」R2-05；`sharednew/src/commonTest/kotlin/com/sasch/cameragps/sharednew/bluetooth/session/BleAttemptSummaryTest.kt:575`、`sharednew/src/commonTest/kotlin/com/sasch/cameragps/sharednew/bluetooth/session/CameraLocationLinkingTest.kt:1256`；`sharednew/src/commonTest/kotlin/com/sasch/cameragps/sharednew/remote/wifi/WifiRemoteDownloadTest.kt`（`recordWifiRemoteStates`）。
 
@@ -28,10 +28,20 @@
 
 ## P3
 
-### 122. 发版脚本的 GitHub 步骤每次 git 调用都打印一行 grafts 过时提示
-- 做什么：`scripts/release_build.sh:436` 为了固定待扫对象导出 `GIT_GRAFT_FILE=/dev/null`，git 2.47 对非默认的 graft 文件每次调用都打印「提示： 对 …/info/grafts 的支持已过时…」，`--publish-github-only` 的日志里夹了 8 行（仓库里并没有 grafts 文件），混在真正的结果行之间。只对需要固定对象的那几条命令临时设置这个变量，或用 `git -c advice.graftFileDeprecated=false` 包住；核对 `scripts/release_fingerprint_scan.py:71` 的同类设置有没有同样输出。
+### 122. 发版脚本的 GitHub 步骤日志里夹一组 grafts 过时提示
+- 做什么：`scripts/release_build.sh:436` 为了固定待扫对象导出 `GIT_GRAFT_FILE=/dev/null`，git 2.47 对非默认的 graft 文件会打印「提示： 对 …/info/grafts 的支持已过时…」；两份 `--publish-github-only` 日志（`v0.16.3`、`v0.16.4`）各夹了一组 8 行（仓库里并没有 grafts 文件），混在真正的结果行之间，出现在哪一次 git 调用还没有定位。先找出触发它的调用，再只对需要固定对象的那几条命令临时设置这个变量，或用 `git -c advice.graftFileDeprecated=false` 包住；核对 `scripts/release_fingerprint_scan.py:71` 的同类设置有没有同样输出。
 - 验收：`scripts/release_build.sh 0.16.4 --publish-github-only`（幂等：同 tag 同名同 sha256 的资产跳过）的日志里没有「提示」行，指纹扫描报告的可达对象数不变；`scripts/check.sh` 末行 `check: PASS`（发版脚本自测同步）。
 - 依据：`docs/audit-2026-12-plan.md` 第 8 节「历史清理、GitHub 恢复与分工调整」的 GitHub 补发（完成）一条；`scripts/release_build.sh:436`；`scripts/release_fingerprint_scan.py:71`。
+
+### 123. 本机 T3 检查点引用仍指着已作废的旧链，保留期限待定
+- 做什么：2026-12-15 两次定点改写（`DECISIONS.md` D-043、D-046）之后，本机 5 个 T3 检查点引用仍指着改写前的提交，`git rev-list --all` 仍可达这些旧提交（旧版本文档里还带着已经清掉的两处字面量）。它们是 T3 Code 的线程检查点，删除前由所有者定保留期限；到期后删掉指向旧链的检查点引用并回收对象，在此之前不要把任何本机引用推到远端。
+- 验收：所有者给出保留期限并记在 `DECISIONS.md`；到期后 `git rev-list --all` 不再可达 `7baf8b0c` 之后两条旧链上的提交，`git log -S --all` 对已清除的两个字面量为 0。
+- 依据：`docs/audit-2026-12-plan.md` 第 8 节「历史清理、GitHub 恢复与分工调整」的复审 B-01；`docs/history-rewrites.md`；复审证据本机归档 `archive-20261215/review/history-github-sol-r1/old-chain-refs.log`。
+
+### 124. 钩子自测 S14 的前置条件在「历史已改写、尚未强推」的检出里不成立
+- 做什么：`scripts/git_hooks_test.sh` 的 S14 取「最新且是 `HEAD` 祖先的远端跟踪引用的链顶」当样本提交；本检出改写了历史、还没强推的时候，远端跟踪引用的链顶都在已作废的链上，样本找不到，统一检查在 `git_hooks_test` 这一段就停（2026-12-15 第二次改写之后实测：119 通过、1 失败，S14 的放行断言被跳过）。由所有者决定：保持现状（强推并 fetch 之后再跑统一检查，`docs/audit-2026-12-plan.md` 第 8 节照实记两次结果），或者把样本改成 `git merge-base HEAD <远端跟踪引用>`（同样「已在远端且在 `HEAD` 历史上」，断言不变）并在自测里加一个「远端链顶不是 `HEAD` 祖先」的夹具。未经决定不改自测。
+- 验收：选后者时 `bash scripts/git_hooks_test.sh` 在「本地改写、未推送」的检出里 120 项全过，新夹具在样本选择退回只认链顶时变红；选前者时在 `DECISIONS.md` 记一笔，`docs/audit-2026-12-plan.md` 留着两次结果的记录。
+- 依据：`scripts/git_hooks_test.sh:375-386`；`scripts/check.sh` 第 4 段；`DECISIONS.md` D-046；`docs/audit-2026-12-plan.md` 第 8 节「第二次定点改写」的统一检查记录。
 
 ### 97. 为 HEIF 方向用例准备四角可辨的样本
 - 做什么：`generateHeifTestFixtures` 生成的样本目前只是包装纯红图，旋转样本只能证明转正尺寸，分不清正反 90° 转向。准备一张四角颜色互不相同的确定性样本，覆盖 90° / 180° / 270° 三种方向并核对转正后的像素位置。
@@ -45,7 +55,7 @@
 
 ### 113. 设备测试结果守卫：退出码 0 不等于测试执行过
 - 做什么：设备测试在 instrumentation 没能启动时仍然成功退出（`am instrument` 报 `INSTRUMENTATION_FAILED`，Gradle 照样 `BUILD SUCCESSFUL`、退出 0，本轮 XML 是 `tests="0"`）；按类筛选时 `-Pandroid.testInstrumentationRunnerArguments.class=A,B` 只执行 A，其余类被静默丢弃，同样退出 0（推断是 AGP 把该属性值里的逗号当作多个 runner 参数的分隔符，实施时核实）。主机测试已有同类守卫（`scripts/check.sh` 退出码 4），设备测试没有。增加一个设备测试结果守卫脚本：读取本轮 `TEST-*.xml`，要求报告是本次运行新写的、`tests > 0`、`failures = errors = 0`，按类筛选时逐类核对都出现在报告里；接入 `SMOKE_TESTS.md` 自动 2 的操作，并写明同一台设备同一时刻只跑一个设备测试、退出 0 之后仍须过守卫。
-- 验收：守卫自测覆盖四种反例并全部拒绝——`tests="0"` 的报告、上一次运行遗留的旧报告、含 `failure` / `error` 的报告、筛选了两个类但报告里只有一个；`197d5a04` 的真实全量报告（1,214 项 0 败）通过；自测登记进 `scripts/check.sh`；`SMOKE_TESTS.md` 自动 2 的操作与可观察结果同步。
+- 验收：守卫自测覆盖四种反例并全部拒绝——`tests="0"` 的报告、上一次运行遗留的旧报告、含 `failure` / `error` 的报告、筛选了两个类但报告里只有一个；`4adede0c` 的真实全量报告（1,214 项 0 败）通过；自测登记进 `scripts/check.sh`；`SMOKE_TESTS.md` 自动 2 的操作与可观察结果同步。
 - 依据：2026-12-13 集成 #105 时在共用模拟器（API 35 / x86_64）实测——主检出与 worktree 同时跑 `:sharednew:connectedAndroidDeviceTest`，日志出现 `android.util.AndroidException: INSTRUMENTATION_FAILED: com.sasch.cameragps.sharednew.test/androidx.test.runner.AndroidJUnitRunner` 后两个检出都退出 0 且 `sharednew/build/outputs/androidTest-results/connected/androidMain/TEST-*.xml` 为 `tests="0"`；逗号分隔的 4 个类只跑了第一个（10 项），不带筛选的全量运行为 1,214 项。`SMOKE_TESTS.md` 自动 2（第 41–53 行）；`scripts/check.sh` 的退出码 4。
 
 ### 75. 核对设备清单时钟、未保存设备路径与缺硬件状态
