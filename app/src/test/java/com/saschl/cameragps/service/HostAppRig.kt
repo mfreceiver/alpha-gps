@@ -313,8 +313,9 @@ internal class HostAppRig(
         }
         val label = if (serviceScopes.isEmpty()) "AppServices scopes" else "AppServices and service scopes"
         val failure = "$label did not finish cancelling within $cancelTimeoutMs ms"
+        // The graph jobs' deadline ends the wait where it stands, as it did before service scopes
+        // were waited for: nothing more is run on the main thread past it.
         if (serviceJobs.all { it.isCompleted }) {
-            main.idle()
             return CancelOutcome(failureMessage = failure)
         }
         onServiceTimeout()
