@@ -33,11 +33,6 @@
 - 验收：`scripts/release_build.sh 0.16.4 --publish-github-only`（幂等：同 tag 同名同 sha256 的资产跳过）的日志里没有「提示」行，指纹扫描报告的可达对象数不变；`scripts/check.sh` 末行 `check: PASS`（发版脚本自测同步）。
 - 依据：`docs/audit-2026-12-plan.md` 第 8 节「历史清理、GitHub 恢复与分工调整」的 GitHub 补发（完成）一条；`scripts/release_build.sh:436`；`scripts/release_fingerprint_scan.py:71`。
 
-### 123. 本机 T3 检查点引用仍指着已作废的旧链，保留期限待定
-- 做什么：2026-12-15 两次定点改写（`DECISIONS.md` D-043、D-046）之后，本机的 T3 检查点引用仍指着改写前的提交，`git rev-list --all` 仍可达这些旧提交（旧版本文档里还带着已经清掉的两处字面量）。盘点（2026-12-15 强推之前，`git for-each-ref --contains <旧链首提交> refs/t3`）：指着第一条旧链（第一次改写前，首提交 `ae28a781`）的 5 个，分布在两个线程；指着第二条旧链（第一次改写后，首提交 `15f4d2f3`，已作废）的 8 个，也分布在两个线程；两组没有重叠，合计 13 个。另有 3 个远端跟踪引用的链顶还停在第二条旧链上，强推之后随 fetch 换到新链。它们是 T3 Code 的线程检查点，删除前由所有者定保留期限；到期后删掉指向旧链的检查点引用并回收对象，在此之前不要把任何本机引用推到远端。订正（sol 第二轮复审 B-02）：原先只记了 5 个，漏了第二条旧链的 8 个。
-- 验收：所有者给出保留期限并记在 `DECISIONS.md`；到期后 `git for-each-ref --contains ae28a781 refs/t3` 与 `git for-each-ref --contains 15f4d2f3 refs/t3`（两个都是已作废的旧链首提交）都为空，`git rev-list --all` 不再可达 `7baf8b0c` 之后两条旧链上的提交，`git log -S --all` 对已清除的两个字面量为 0。
-- 依据：`docs/audit-2026-12-plan.md` 第 8 节「历史清理、GitHub 恢复与分工调整」的复审 B-01 与第二轮复审 B-02；`docs/history-rewrites.md`；复审证据本机归档 `archive-20261215/review/history-github-sol-r1/old-chain-refs.log`、`archive-20261215/review/history-github-sol-r2/t3-checkpoint-overlap.log`。
-
 ### 125. 对应表表前说明的「只出现在」未涵盖第二次改写之后仍引用旧号的归档复审报告（复审 B-01）
 - 做什么：`docs/history-rewrites.md` 对应表前说明写「『第一次改写后（已作废）』一列的号只出现在两次改写之间写下的复审证据、日志与提交说明里，以及第二次改写之后仍引用旧号的提交说明里」，没有涵盖第二次改写之后写下的归档复审报告（例如 `archive-20261215/review/history-github-sol-r3/report.md` 等引用的旧号）。要么把归档复审报告补进这句的范围，要么说明报告属本机归档、不在可达历史里所以不计入；只改表述，不改表体。
 - 验收：该句范围与实际出现旧号的位置一致（按 52 号清单 `git grep` 表外命中逐行核对）；`scripts/check.sh` 末行 `check: PASS`。
