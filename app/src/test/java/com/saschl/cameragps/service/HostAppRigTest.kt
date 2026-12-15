@@ -2,6 +2,7 @@ package com.saschl.cameragps.service
 
 import android.app.Service
 import android.content.Intent
+import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import androidx.compose.ui.graphics.ImageBitmap
@@ -42,6 +43,10 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
+
+/** Marks a value that a Handler task was to record and has not recorded yet. */
+private object NotObserved
 
 /**
  * What [HostAppRig] leaves behind when a test ends: nothing of its own. Whatever the app's
@@ -174,106 +179,58 @@ class HostAppRigTest {
 
     @Test
     fun `closing waits for a service's lifecycle work before closing the database`() {
-        val gate = DeviceQueryGate()
-        lateinit var gated: LogDatabase
-        var observation: CloseObservation? = null
-        var closedGated = false
-        lateinit var workJob: Job
-        var rigClosed = false
-        val rig = HostAppRig(
-            withDatabase = true,
-            closeDatabase = { db ->
-                if (db === gated) {
-                    val seen = CloseObservation(
-                        queryEntered = gate.queryEntered.count == 0L,
-                        queryFinished = gate.queryFinished.count == 0L,
-                        jobsCompleted = workJob.isCompleted,
-                    )
-                    observation = seen
-                    if (seen.queryFinished && seen.jobsCompleted) {
-                        db.close()
-                        closedGated = true
-                    }
-                } else {
-                    db.close()
-                }
-            },
-        )
+        val seam = GatedClose()
+        val rig = HostAppRig(withDatabase = true, closeDatabase = seam)
         try {
-            gated = gate.install(rig)
+            val gated = seam.install(rig)
             val querySucceeded = AtomicBoolean(false)
             LifecycleScopeWorkService.work = {
-                workJob = checkNotNull(currentCoroutineContext()[Job])
+                seam.work += checkNotNull(currentCoroutineContext()[Job])
                 withContext(NonCancellable) {
                     gated.cameraDeviceDao().findDevice(ADDRESS)
                     querySucceeded.set(true)
                 }
             }
-            gate.arm()
-            gate.releaseAfter(250)
+            seam.gate.arm()
+            seam.gate.releaseAfter(250)
             rig.startService(LifecycleScopeWorkService::class.java, null)
-            assertTrue("the service's query never started", gate.queryEntered.await(2, TimeUnit.SECONDS))
+            assertTrue("the service's query never started", seam.gate.queryEntered.await(2, TimeUnit.SECONDS))
 
             rig.close()
-            rigClosed = true
 
-            val seen = checkNotNull(observation) { "closeDatabase was never called for the gated database" }
+            val seen = checkNotNull(seam.observation) { "closeDatabase was never called for the gated database" }
             assertTrue("closeDatabase saw the database before the query started: $seen", seen.queryEntered)
             assertTrue("closeDatabase ran before the service query finished: $seen", seen.queryFinished)
             assertTrue("closeDatabase ran before the service job completed: $seen", seen.jobsCompleted)
             assertTrue("the service query did not succeed before the database closed", querySucceeded.get())
             assertTrue("the database remained open after the service stopped", closed(gated))
         } finally {
-            gate.release()
-            gate.queryFinished.await(2, TimeUnit.SECONDS)
-            shadowOf(Looper.getMainLooper()).idle()
-            LifecycleScopeWorkService.work = null
-            if (!rigClosed) runCatching { rig.close() }
-            if (!closedGated) runCatching { gated.close() }
+            seam.finish(rig)
         }
     }
 
     @Test
     fun `a service that outlives the cancel deadline finishes within the grace period before closing the database`() {
-        val gate = DeviceQueryGate()
-        lateinit var gated: LogDatabase
-        var observation: CloseObservation? = null
-        var closedGated = false
-        lateinit var workJob: Job
-        var rigClosed = false
-        val rig = HostAppRig(
-            withDatabase = true,
-            cancelTimeoutMs = 1,
-            closeDatabase = { db ->
-                if (db === gated) {
-                    val seen = CloseObservation(
-                        queryEntered = gate.queryEntered.count == 0L,
-                        queryFinished = gate.queryFinished.count == 0L,
-                        jobsCompleted = workJob.isCompleted,
-                    )
-                    observation = seen
-                    if (seen.queryFinished && seen.jobsCompleted) {
-                        db.close()
-                        closedGated = true
-                    }
-                } else {
-                    db.close()
-                }
-            },
-        )
+        val seam = GatedClose()
+        val rig = HostAppRig(withDatabase = true, cancelTimeoutMs = 1, closeDatabase = seam)
         try {
-            gated = gate.install(rig)
+            val gated = seam.install(rig)
             LifecycleScopeWorkService.work = {
-                workJob = checkNotNull(currentCoroutineContext()[Job])
+                seam.work += checkNotNull(currentCoroutineContext()[Job])
                 gated.cameraDeviceDao().findDevice(ADDRESS)
             }
-            gate.arm()
-            gate.releaseAfter(100)
+            seam.gate.arm()
+            seam.gate.releaseAfter(100)
             rig.startService(LifecycleScopeWorkService::class.java, null)
-            assertTrue("the service's query never started", gate.queryEntered.await(2, TimeUnit.SECONDS))
+            assertTrue("the service's query never started", seam.gate.queryEntered.await(2, TimeUnit.SECONDS))
+
+            // Read while close() is in its grace wait — the main thread's clock only moves then, and
+            // the read is released at +100 ms — so that the shared slot has to be back to what it
+            // was before that wait, not only once close() has returned.
+            val sharedDuringGrace = AtomicReference<Any>(NotObserved)
+            Handler(Looper.getMainLooper()).postDelayed({ sharedDuringGrace.set(sharedDatabase()) }, 75)
 
             val outcome = runCatching { rig.close() }
-            rigClosed = true
 
             val failure = outcome.exceptionOrNull()
             assertTrue("close did not report the cancel deadline failure: $failure", failure is IllegalStateException)
@@ -281,18 +238,22 @@ class HostAppRigTest {
                 "AppServices and service scopes did not finish cancelling within 1 ms",
                 failure?.message,
             )
-            val seen = checkNotNull(observation) { "closeDatabase was never called for the gated database" }
+            val seen = checkNotNull(seam.observation) { "closeDatabase was never called for the gated database" }
             assertTrue("closeDatabase saw the database before the query started: $seen", seen.queryEntered)
             assertTrue("closeDatabase ran before the delayed service query finished: $seen", seen.queryFinished)
             assertTrue("closeDatabase ran before the delayed service job completed: $seen", seen.jobsCompleted)
             assertTrue("the database was not closed after the delayed service stopped", closed(gated))
+            assertTrue(
+                "the shared slot was not read during the grace wait",
+                sharedDuringGrace.get() !== NotObserved,
+            )
+            assertSame(
+                "the shared slot was not put back before the grace wait",
+                rig.databaseSharedBefore(),
+                sharedDuringGrace.get(),
+            )
         } finally {
-            gate.release()
-            gate.queryFinished.await(2, TimeUnit.SECONDS)
-            shadowOf(Looper.getMainLooper()).idle()
-            LifecycleScopeWorkService.work = null
-            if (!rigClosed) runCatching { rig.close() }
-            if (!closedGated) runCatching { gated.close() }
+            seam.finish(rig)
         }
     }
 
@@ -321,6 +282,11 @@ class HostAppRigTest {
                 }
                 rig.startService(LifecycleScopeWorkService::class.java, null)
                 assertTrue("the service work never started", running.await(1, TimeUnit.SECONDS))
+                // Read while close() is in its grace wait — the main thread's clock only moves then —
+                // so that the shared slot has to be back to what it was before that wait, not only
+                // once close() has returned.
+                val sharedDuringGrace = AtomicReference<Any>(NotObserved)
+                Handler(Looper.getMainLooper()).postDelayed({ sharedDuringGrace.set(sharedDatabase()) }, 250)
 
                 val outcome = runCatching { rig.close() }
                 rigClosed = true
@@ -339,7 +305,81 @@ class HostAppRigTest {
                 assertTrue("the service cleanup never started", cleanupEntered.await(1, TimeUnit.SECONDS))
                 assertFalse("the database was closed although the service job was still running", closed(handedOut))
                 assertSame(label(before), before, sharedDatabase())
+                assertTrue(
+                    label(before) + "the shared slot was not read during the grace wait",
+                    sharedDuringGrace.get() !== NotObserved,
+                )
+                assertSame(
+                    label(before) + "the shared slot was not put back before the grace wait",
+                    before,
+                    sharedDuringGrace.get(),
+                )
             } finally {
+                releaseHang.countDown()
+                cleanupFinished.await(2, TimeUnit.SECONDS)
+                shadowOf(Looper.getMainLooper()).idle()
+                LifecycleScopeWorkService.work = null
+                runCatching { rig.close() }
+            }
+        }
+    }
+
+    @Test
+    fun `a grace wait that is cut short by a failing main task still leaves the database open and names it`() {
+        forEverySharedDatabaseBefore { before ->
+            val releaseHang = CountDownLatch(1)
+            val running = CountDownLatch(1)
+            val cleanupEntered = CountDownLatch(1)
+            val cleanupFinished = CountDownLatch(1)
+            val rig = HostAppRig(withDatabase = true, cancelTimeoutMs = 1)
+            var rigClosed = false
+            val failingTask = object : Runnable {
+                var ran = false
+                override fun run() {
+                    ran = true
+                    throw IllegalStateException("injected main task failure")
+                }
+            }
+            try {
+                val handedOut = checkNotNull(rig.database())
+                LifecycleScopeWorkService.work = {
+                    running.countDown()
+                    try {
+                        awaitCancellation()
+                    } finally {
+                        withContext(NonCancellable) {
+                            cleanupEntered.countDown()
+                            releaseHang.await(5, TimeUnit.SECONDS)
+                            cleanupFinished.countDown()
+                        }
+                    }
+                }
+                rig.startService(LifecycleScopeWorkService::class.java, null)
+                assertTrue("the service work never started", running.await(1, TimeUnit.SECONDS))
+                // Posted on the main thread's clock, which close() only moves while it waits: the
+                // task runs in the grace wait, after the cancel deadline was missed.
+                Handler(Looper.getMainLooper()).postDelayed(failingTask, 250)
+
+                val outcome = runCatching { rig.close() }
+                rigClosed = true
+
+                assertTrue("the failing task never ran during close", failingTask.ran)
+                val failure = outcome.exceptionOrNull()
+                assertTrue("close did not report the grace period failure: $failure", failure is IllegalStateException)
+                val message = failure?.message.orEmpty()
+                assertTrue(
+                    "the original cancel deadline failure is missing: $message",
+                    message.startsWith("AppServices and service scopes did not finish cancelling within 1 ms"),
+                )
+                val databaseName = "LogDatabase@${Integer.toHexString(System.identityHashCode(handedOut))}"
+                assertTrue("the failure did not say the database was left open: $message", message.contains("left 1 database instance(s) open"))
+                assertTrue("the failure did not name the open database: $message", message.contains(databaseName))
+                assertTrue("the failure did not say what ended the wait: $message", message.contains("injected main task failure"))
+                assertTrue("the service cleanup never started", cleanupEntered.await(1, TimeUnit.SECONDS))
+                assertFalse("the database was closed although the service job was still running", closed(handedOut))
+                assertSame(label(before), before, sharedDatabase())
+            } finally {
+                Handler(Looper.getMainLooper()).removeCallbacks(failingTask)
                 releaseHang.countDown()
                 cleanupFinished.await(2, TimeUnit.SECONDS)
                 shadowOf(Looper.getMainLooper()).idle()
@@ -583,6 +623,51 @@ class HostAppRigTest {
             block(rig)
         } finally {
             rig.close()
+        }
+    }
+
+    /**
+     * The closeDatabase seam of the tests that hold a service's device read at [DeviceQueryGate]:
+     * it records what it saw for the gated database, with [work] the jobs responsible for the
+     * held read, and closes that database only behind finished work. Other instances it closes.
+     */
+    private class GatedClose : (LogDatabase) -> Unit {
+        val gate = DeviceQueryGate()
+        val work = ArrayList<Job>()
+        lateinit var gated: LogDatabase
+        var observation: CloseObservation? = null
+            private set
+        var closed = false
+            private set
+
+        /** Builds the gated database and installs it as the process-wide app database. */
+        fun install(rig: HostAppRig): LogDatabase = gate.install(rig).also { gated = it }
+
+        override fun invoke(db: LogDatabase) {
+            if (db !== gated) {
+                db.close()
+                return
+            }
+            val seen = gate.observation(work)
+            observation = seen
+            if (seen.queryFinished && seen.jobsCompleted) {
+                db.close()
+                closed = true
+            }
+        }
+
+        /**
+         * What the `finally` of such a test does: the gate is released and the rig closed if it
+         * is still open; the released read is given time to return to the main thread, so that
+         * its job can end; the gated database is closed only once no job is held on it any more,
+         * because closing it underneath a read is what these tests are about.
+         */
+        fun finish(rig: HostAppRig) {
+            gate.release()
+            runCatching { rig.close() }
+            val workEnded = work.all { it.isCompleted } || rig.await(2_000) { work.all { it.isCompleted } }
+            LifecycleScopeWorkService.work = null
+            if (workEnded && !closed) runCatching { gated.close() }
         }
     }
 

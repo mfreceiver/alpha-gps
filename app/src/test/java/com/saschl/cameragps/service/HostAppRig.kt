@@ -197,10 +197,14 @@ internal class HostAppRig(
      * steps run one after the other even when one of them throws, so that a service that will not
      * be destroyed does not keep the databases open or the accessor from being restored; the first
      * failure is thrown at the end.
+     *
+     * A database that a service job may still use stays open, and the failure says so and names
+     * the instances. That is read off the jobs themselves once the wait for them is over, whether
+     * the wait ended by its grace deadline or because something threw on the main thread, so a
+     * wait that did not run its course does not get the databases closed underneath the jobs.
      */
     fun close() {
         var firstFailure: Throwable? = null
-        var leaveDatabasesOpen = false
         fun step(block: () -> Unit) {
             runCatching(block).onFailure { if (firstFailure == null) firstFailure = it }
         }
@@ -214,35 +218,37 @@ internal class HostAppRig(
                 }
             }
             if (withDatabase) remember(database())
+            var cancel = CancelOutcome()
+            val failedBefore = firstFailure
             step {
                 val graphs = buildList {
                     addAll(ownedGraphs)
                     app.initializedServicesOrNull()?.let(::add)
                 }
-                val result = cancelAndWait(graphs, serviceScopes) {
+                cancel = cancelAndWait(graphs, serviceScopes) {
                     if (withDatabase) databaseField.set(null, previousDatabase)
                 }
-                if (result.serviceJobsStillRunning) leaveDatabasesOpen = true
-                val failure = result.failureMessage ?: return@step
-                if (leaveDatabasesOpen) {
-                    if (withDatabase) remember(database())
-                    val skipped = trackedDatabases
-                        .filter { it !== previousDatabase && it !in closedDatabases }
-                    val names = skipped.joinToString { "LogDatabase@${Integer.toHexString(System.identityHashCode(it))}" }
-                    throw IllegalStateException(
-                        "$failure; left ${skipped.size} database instance(s) open because service jobs " +
-                            "did not finish within the $serviceGraceMs ms grace period: $names",
-                    )
+            }
+            if (withDatabase) step { remember(database()) }
+            // Read off the jobs themselves once the wait for them is over, however it ended: the
+            // failure the wait reported, or the one the step threw with before it could report.
+            val stepFailure = firstFailure.takeIf { it !== failedBefore }
+            val cause = cancel.waitFailure ?: stepFailure
+            val running = serviceJobs().filterNot { it.isCompleted }
+            val failure = cancelFailureMessage(cancel.failureMessage, running, cause)
+            if (failure != null) {
+                val reported = IllegalStateException(failure, cause)
+                when {
+                    // The first failure, or the one already held as the cause: reported as one.
+                    firstFailure == null || firstFailure === cause -> firstFailure = reported
+                    // After an earlier failure: hung off it, so that neither is lost.
+                    else -> firstFailure.addSuppressed(reported)
                 }
-                throw IllegalStateException(failure)
             }
             step { LocationSenderService.isRunning = false }
-            if (withDatabase) {
-                step { remember(database()) }
-                if (!leaveDatabasesOpen) {
-                    trackedDatabases.toList().forEach { instance ->
-                        step { closeOnce(instance) }
-                    }
+            if (withDatabase && running.isEmpty()) {
+                trackedDatabases.toList().forEach { instance ->
+                    step { closeOnce(instance) }
                 }
             }
         } finally {
@@ -253,24 +259,44 @@ internal class HostAppRig(
         firstFailure?.let { throw it }
     }
 
-    private data class CancellationResult(
-        val failureMessage: String? = null,
-        val serviceJobsStillRunning: Boolean = false,
-    )
+    /** What [close] knows about its cancel step once [cancelAndWait] has returned or thrown. */
+    private class CancelOutcome(val failureMessage: String? = null, val waitFailure: Throwable? = null)
+
+    private fun serviceJobs(): List<Job> = serviceScopes.mapNotNull { it.coroutineContext[Job] }
+
+    /**
+     * The failure [close] reports for its cancel step. Service jobs still running are what keeps
+     * their databases open, so they are named; [cause] is what ended the wait for them when that
+     * was not its deadline.
+     */
+    private fun cancelFailureMessage(cancelFailure: String?, running: List<Job>, cause: Throwable?): String? {
+        if (running.isEmpty()) return cancelFailure
+        val skipped = trackedDatabases.filter { it !== previousDatabase && it !in closedDatabases }
+        val names = skipped.joinToString { "LogDatabase@${Integer.toHexString(System.identityHashCode(it))}" }
+        val why = if (cause == null) {
+            "did not finish within the $serviceGraceMs ms grace period"
+        } else {
+            "were still running when the wait for them failed: $cause"
+        }
+        val leftOpen = "left ${skipped.size} database instance(s) open because service jobs $why: $names"
+        return if (cancelFailure == null) leftOpen else "$cancelFailure; $leftOpen"
+    }
 
     /**
      * Cancels the scopes of [graphs] and the [serviceScopes], and waits — running the main thread
      * as it goes, because their work is confined to it — until the scopes' own jobs have completed.
      * When service jobs outlive [cancelTimeoutMs], calls [onServiceTimeout] before waiting up to
-     * [serviceGraceMs] more for those jobs; reports whether they are still running after that.
-     * Not waited for: work launched on a scope of its own that is neither a graph nor a service
-     * work scope.
+     * [serviceGraceMs] more for those jobs; reports the deadline either way, and — when something
+     * threw on the main thread during that grace wait — the jobs are left as they are and the
+     * thrower is reported instead of the wait's outcome. What the jobs are up to after the wait is
+     * for the caller to read off them. Not waited for: work launched on a scope of its own that is
+     * neither a graph nor a service work scope.
      */
     private fun cancelAndWait(
         graphs: List<AppServices>,
         serviceScopes: List<CoroutineScope> = emptyList(),
         onServiceTimeout: () -> Unit = {},
-    ): CancellationResult {
+    ): CancelOutcome {
         val scopes = graphs.distinct().map { it.scope } + serviceScopes
         val jobs = scopes.mapNotNull { it.coroutineContext[Job] }
         val serviceJobs = serviceScopes.mapNotNull { it.coroutineContext[Job] }
@@ -278,27 +304,25 @@ internal class HostAppRig(
         main.idle()
         if (jobs.isEmpty()) {
             main.idle()
-            return CancellationResult()
+            return CancelOutcome()
         }
         val stopped = await(timeoutMs = cancelTimeoutMs) { jobs.all { it.isCompleted } }
         if (stopped) {
             main.idle()
-            return CancellationResult()
+            return CancelOutcome()
         }
         val label = if (serviceScopes.isEmpty()) "AppServices scopes" else "AppServices and service scopes"
         val failure = "$label did not finish cancelling within $cancelTimeoutMs ms"
-        val pendingServices = serviceJobs.filterNot { it.isCompleted }
-        if (pendingServices.isEmpty()) {
+        if (serviceJobs.all { it.isCompleted }) {
             main.idle()
-            return CancellationResult(failureMessage = failure)
+            return CancelOutcome(failureMessage = failure)
         }
         onServiceTimeout()
-        val graceStopped = await(timeoutMs = serviceGraceMs) { pendingServices.all { it.isCompleted } }
+        val graceFailure = runCatching {
+            await(timeoutMs = serviceGraceMs) { serviceJobs.all { it.isCompleted } }
+        }.exceptionOrNull()
         main.idle()
-        return CancellationResult(
-            failureMessage = failure,
-            serviceJobsStillRunning = !graceStopped,
-        )
+        return CancelOutcome(failureMessage = failure, waitFailure = graceFailure)
     }
 
     /** Notes a database instance the app was handed, to be closed by [close] or [endProcess]. */

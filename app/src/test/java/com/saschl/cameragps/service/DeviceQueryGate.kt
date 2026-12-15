@@ -14,6 +14,7 @@ import com.sasch.cameragps.sharednew.database.LogDatabase
 import com.sasch.cameragps.sharednew.database.getDatabaseBuilder
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import org.robolectric.Shadows.shadowOf
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -69,6 +70,25 @@ internal class DeviceQueryGate {
     /** Schedules the release when the main looper's clock has advanced by [delayMs]. */
     fun releaseAfter(delayMs: Long) {
         Handler(Looper.getMainLooper()).postDelayed({ release() }, delayMs)
+    }
+
+    /**
+     * What the closeDatabase seam is to see for the gated database, with [jobs] the jobs
+     * responsible for the held read. The read is over once those jobs have completed — it ends
+     * before the coroutine can return to its caller — while [queryFinished] is this gate's own
+     * bookkeeping, kept by the wrapper after it handed the read's continuation back; that trails
+     * the jobs by a scheduler slice, so for completed jobs it is waited for briefly instead of
+     * being read on the spot. For a job still running, or when no job was given, nothing is
+     * waited for: the read may not be over.
+     */
+    fun observation(jobs: List<Job>): CloseObservation {
+        val jobsCompleted = jobs.isNotEmpty() && jobs.all { it.isCompleted }
+        val readFinished = queryFinished.count == 0L || (jobsCompleted && queryFinished.await(1, TimeUnit.SECONDS))
+        return CloseObservation(
+            queryEntered = queryEntered.count == 0L,
+            queryFinished = readFinished,
+            jobsCompleted = jobsCompleted,
+        )
     }
 
     fun release() {
