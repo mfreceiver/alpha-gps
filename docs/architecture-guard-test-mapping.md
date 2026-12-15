@@ -1,10 +1,10 @@
 # 架构守卫自测族表（#99 第 2、3 步）
 
-守卫契约改为「包互斥 + 词法检查」（`DECISIONS.md` D-025；所有者对本步合流的批准记为 D-038）之后，旧自测里的断言按场景 / 夹具 / 变异成族处置。本表记录旧自测 `4e7f3d20:scripts/architecture_guard_test.sh`（13,814 行，1,761 条断言）每一条断言的去向，供复核与回放；**不逐条分析断言语义**，同一夹具 / 同一变异的断言整族处理。新自测的断言以 `scripts/architecture_guard_test.sh` 为准，本表只做对照。
+守卫契约改为「包互斥 + 词法检查」（`DECISIONS.md` D-025；所有者对本步合流的批准记为 D-038）之后，旧自测里的断言按场景 / 夹具 / 变异成族处置。本表记录旧自测 `0b04b1dd:scripts/architecture_guard_test.sh`（13,814 行，1,761 条断言）每一条断言的去向，供复核与回放；**不逐条分析断言语义**，同一夹具 / 同一变异的断言整族处理。新自测的断言以 `scripts/architecture_guard_test.sh` 为准，本表只做对照。
 
 ## 1. 编号与归类办法
 
-- **id**：旧自测里 `check` 调用按执行顺序编号 1–1761。顶层 `check`、`lex_case`（调 1 次 `check`）、`all_modes_reject`（4 种模式各 2 次）以及循环次数固定、循环体里有 `check` 的 `for` 循环都展开计数。由一次性脚本静态展开（`enumerate_checks.py`，只读 `git show 4e7f3d20:scripts/architecture_guard_test.sh`，不执行旧脚本）。
+- **id**：旧自测里 `check` 调用按执行顺序编号 1–1761。顶层 `check`、`lex_case`（调 1 次 `check`）、`all_modes_reject`（4 种模式各 2 次）以及循环次数固定、循环体里有 `check` 的 `for` 循环都展开计数。由一次性脚本静态展开（`enumerate_checks.py`，只读 `git show 0b04b1dd:scripts/architecture_guard_test.sh`，不执行旧脚本）。
 - **夹具**：`new_repo <名字>` 建出来的临时仓库；没有经过 `new_repo` 的散例记为「散例」。**变异**：`mutate` 改坏守卫的一处，编号沿用旧脚本里的「变异 N」。
 - **†**：夹具原来是 main 与 debug 混在同一个包里；保留时把调试文件挪进调试独占包、生产文件改成显式导入或全限定名，断言里的包名随之改写（多数只是换了 `$DBGP` 之类变量的值）。
 - 三个类别：
@@ -361,15 +361,15 @@
 
 ## 5. 回放办法
 
-第 3 类只归档、不迁移；要看旧断言的原文或重跑，在 `4e7f3d20` 的独立检出里运行旧自测（本表定稿时实测 1761 通过、0 失败，192 秒）：
+第 3 类只归档、不迁移；要看旧断言的原文或重跑，在 `0b04b1dd` 的独立检出里运行旧自测（本表定稿时实测 1761 通过、0 失败，192 秒）：
 
 ```sh
-git clone --no-hardlinks <仓库> /tmp/alphagps-4e7f3d20 && git -C /tmp/alphagps-4e7f3d20 checkout --detach 4e7f3d20
-cd /tmp/alphagps-4e7f3d20 && bash scripts/architecture_guard_test.sh
+git clone --no-hardlinks <仓库> /tmp/alphagps-0b04b1dd && git -C /tmp/alphagps-0b04b1dd checkout --detach 0b04b1dd
+cd /tmp/alphagps-0b04b1dd && bash scripts/architecture_guard_test.sh
 # 末行：architecture_guard_test: 1761 passed, 0 failed
 ```
 
-单看某一条：`git show 4e7f3d20:scripts/architecture_guard_test.sh`，按第 1 节的 id 顺序数 `check` 调用即可；`enumerate_checks.py` 的展开结果（`check-ids-expanded.tsv`，含 id → 旧脚本行号）与归类结果（`mapping.tsv`）随本表的生成脚本一起留在证据目录里，没有入库。
+单看某一条：`git show 0b04b1dd:scripts/architecture_guard_test.sh`，按第 1 节的 id 顺序数 `check` 调用即可；`enumerate_checks.py` 的展开结果（`check-ids-expanded.tsv`，含 id → 旧脚本行号）与归类结果（`mapping.tsv`）随本表的生成脚本一起留在证据目录里，没有入库。
 
 ## 6. D-041 迁移补记（调试保留子树 + 明写路径）
 

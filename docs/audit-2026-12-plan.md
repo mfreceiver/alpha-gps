@@ -400,7 +400,7 @@ app 入口 MainActivity / AppServices                 创建对象、注入真�
 | 问题 | 所有者的回答 | 带来的变化 |
 |---|---|---|
 | D-025（#99，F-A07 三项拟议决定） | 同意 | 正式批准 D-025：迁 `DebugOverrides` 接缝到应用根包、加调试/生产包互斥与 `:app:compileReleaseKotlin` 接入、清点 1,761 项后退役手写绑定解析，`b3-b57-inflight` 仅存档（D-030） |
-| #96 第 4 轮诊断用例两处构造、`ae28a781` 复审与 README | 同意 | 保持 D-028 关闭，两处构造单立限范围小项 #110；`ae28a781` 单立 #111 择机补审，`README.md` 补新检出启用钩子说明（D-030） |
+| #96 第 4 轮诊断用例两处构造、`15f4d2f3` 复审与 README | 同意 | 保持 D-028 关闭，两处构造单立限范围小项 #110；`15f4d2f3` 单立 #111 择机补审，`README.md` 补新检出启用钩子说明（D-030） |
 | #109 本机指纹名单与 `v0.16.3` 补发 GitHub | 个人项目无需过度考虑，放弃本机名单、不补发 | 删除 #109，仅用通用指纹扫描（脚本不变）；`v0.16.3` 保留主仓库发布，下一版按需双源发布（D-030） |
 | #108、B4 删除组、B8、原生解码库升级 | 全部同意 | #108 沿用 D-011 不阻塞 B3–B5；B4 沿用 D-014 三组并批准 F-A01 核实组；B8 提前单独提交；原生库升级单立 #112 待真机与样本到位后做（D-030） |
 | 分工、并发与派发状态 | 用 glm 开发、sol 审阅、astra 只作 3 轮未通过熔断审阅者；暂时只允许 1 个 glm 并行；暂不启动派发 | 记入 D-031（取代 D-027）；同时引入冻结清单、发现三级分类（A/B/C）与跨语义层停手，待所有者指示后再启动派发 |
@@ -420,6 +420,17 @@ app 入口 MainActivity / AppServices                 创建对象、注入真�
 | GitHub | 不用；并要求保证本仓库后续也不带指纹 | D-035：GitHub 暂不使用、`v0.16.3` 不补发；新增入库的 `pre-push` 钩子扫描新增 Git 对象（`scripts/git-hooks/pre-push`，见第 8 节） |
 | 体验取舍 #71、#65、#77 | 从待办删除 | 日常使用中觉得不顺再提 |
 | 文档卫生：#111、D-029 的远端名、一页纸过期措辞、复审证据在临时目录 | 一并处理 | #111 并入 #114 之后的限范围复审；订正 D-029 与一页纸；复审证据搬到本机归档 |
+
+**补充（2026-12-15，历史清理、GitHub 恢复与分工调整）**
+
+| 问题 | 所有者的回答 | 带来的变化 |
+|---|---|---|
+| 历史里 4 个命中的指纹对象怎么处理 | 执行，映射表入库 | 只重写 `7baf8b0c` 之后的 46 个提交，`v0.16.3` / `v0.16.4` 随之迁移；对应表入库 `docs/history-rewrites.md`（D-043） |
+| 推送范围 | 同时补发 GitHub Release | 推 `main` 与两个标签到 GitHub，两版各补一次 `--publish-github-only`；其余标签与 `int/pre-r9` 不推（D-043） |
+| 后续发版默认带不带 GitHub 步骤 | 恢复为默认执行 | 取消 D-042 的逐次授权与默认 `--no-github`；要跳过须所有者明说（D-044） |
+| `b3-b57-inflight` 怎么处理 | 本地与远端都删 | 取代 D-030 第 1 点的只存档 |
+| 本机指纹名单 | 创建并自检 | 取代 D-030 第 3 点的放弃；`scripts/release.fingerprints` 不入库，零命中自检与反向对照都做了（D-043） |
+| 分工与熔断 | 「同意，使用1个glm和最多1个mmdsf开发，sol high审阅，3轮不通过用neon medium决策」 | glm 1 路 + mmdsf 最多 1 路；审阅 sol（high）；三轮未通过由 neon（medium）决策（D-045，取代 D-040 的并行上限与 D-031 的熔断模型） |
 
 <a id="s6"></a>
 
@@ -1594,9 +1605,9 @@ find app/build sharednew/build heif/build -type f \( -name 'TEST-*.xml' -o -name
 - **规模**：1 个提交、1 个文件（`.gitignore` 加一行）。若决定第 14 项选 B（改附注标签），另开提交并单独测试发版脚本。
 - **放行**：密钥路径未被跟踪且被忽略；G。
 
-**提前完成记录（2026-12-12，提交 `a9c375f8`，按 D-018 / D-030）**
+**提前完成记录（2026-12-12，提交 `80230478`，按 D-018 / D-030）**
 
-- **做了什么**：单独提交 `a9c375f8`，仅修改 `.gitignore` 1 个文件，增加锚定规则 `/app/keystore.jks`；保持轻量标签不变（D-018），未改动任何 tag 或远端。
+- **做了什么**：单独提交 `80230478`，仅修改 `.gitignore` 1 个文件，增加锚定规则 `/app/keystore.jks`；保持轻量标签不变（D-018），未改动任何 tag 或远端。
 - **正反验收**：改前 `git check-ignore -v app/keystore.jks` 退出码 1（无匹配）；改后输出 `.gitignore:11:/app/keystore.jks	app/keystore.jks`（退出码 0），`git ls-files -- app/keystore.jks` 无输出。
 - **检查与复审状态**：随本批 Wave 0 文档提交一起运行 `scripts/check.sh` 取得 `check: PASS`；未单独独立复审（个人项目小提交，留待下一轮顺带核对，不代签）。
 
@@ -1713,16 +1724,16 @@ find app/build sharednew/build heif/build -type f \( -name 'TEST-*.xml' -o -name
 - **检查**：`scripts/check.sh` 在 `7baf8b0c`（旧 `fa024519`，树相同）上末行 `check: PASS`，行覆盖 76.84%（21,252 / 27,656 行）；自动 2 四条全过：app 67、sharednew 1,185、heif 5、带索尼样本的 sharednew 1,187 项，都是 0 败。本项提交之后的统一检查结果记在发版记录里。
 - **未验证**：真机 3–8（所有者的手机与相机），发版记录里记 `待真机验证`（2026-12-13 起所有者决定不做真机验证，这类记录改记 `所有者豁免`，`DECISIONS.md` D-032）。
 - **独立复审**：未复审。本项在发版当天由集成者完成，没有交给独立模型审阅，不代签（2026-12-12 记为待办 #111，待按 D-031 由 `gpt-6.2-sol` 限范围补审；2026-12-13 起并入待办 #114 之后的限范围复核，不再单列）。
-- **发布结论（2026-12-12 核清，D-030）**：`v0.16.3`（`ae28a781`，versionCode 46）主仓库已发布成功，GitHub 当次以 `--no-github` 跳过。所有者决定个人项目不再配置本机指纹名单（删除 #109，仅用通用扫描），`v0.16.3` 不补发 GitHub，下一版再按需双源发布。
+- **发布结论（2026-12-12 核清，D-030）**：`v0.16.3`（`15f4d2f3`，versionCode 46）主仓库已发布成功，GitHub 当次以 `--no-github` 跳过。所有者决定个人项目不再配置本机指纹名单（删除 #109，仅用通用扫描），`v0.16.3` 不补发 GitHub，下一版再按需双源发布。
 
 ### 待办整体审阅与精简执行路线（2026-12-12，D-030 / D-031）
 
-- **背景与定位**：`gpt-6.3-astra` 在 `ae28a781` 上完成只读整体审阅后，所有者结合个人自用定位拍板（`DECISIONS.md` D-025、D-030、D-031）：开发用 `glm-5.4`（**暂时最多 1 路并行**，顺序推进）、批末复审改回 `gpt-6.2-sol`、`gpt-6.3-astra` 只作同一问题 3 轮未通过（熔断）或复杂疑难时的审阅/分析者；**当前暂不启动派发**，待所有者指示后按单路顺序启动（2026-12-13 已指示恢复，仍为单路顺序）。
+- **背景与定位**：`gpt-6.3-astra` 在 `15f4d2f3` 上完成只读整体审阅后，所有者结合个人自用定位拍板（`DECISIONS.md` D-025、D-030、D-031）：开发用 `glm-5.4`（**暂时最多 1 路并行**，顺序推进）、批末复审改回 `gpt-6.2-sol`、`gpt-6.3-astra` 只作同一问题 3 轮未通过（熔断）或复杂疑难时的审阅/分析者；**当前暂不启动派发**，待所有者指示后按单路顺序启动（2026-12-13 已指示恢复，仍为单路顺序）。
 - **防失控收口规则**：一版一份冻结清单；发现分三级（A 契约内缺陷必修 / B 新发现进待办 / C 更高层语义或工具增强不阻塞签收、须先获授权）；跨语义层立即停手；同机理三轮熔断；修复后只复核原发现与直接回归。
 - **更新后的波次路线（单路顺序推进）**：
-  - **Wave 0（已完成于本批）**：落定 D-025 / D-030 / D-031、提前单独提交 B8（`a9c375f8`）、校准 `docs/todo.md` 全部引用并删除 #107/#109、补齐 `README.md` 钩子前置与 `SMOKE_TESTS.md` 五场景真机合并索引。
-  - **Wave 1（优先清零确定性缺陷与假红风险）**：依次完成 #101（Android 12/12L 选择器权限保护）→ #102（移除与重复关联平台拒绝保护）→ #103（拷贝/`prepare()` 取消与 I/O 重叠归类）→ #105（存储设备测试行为验收与清理所有权边界）；按需跟进 #75 代码核查与 #110（#96 两处构造修正）。四项已于 2026-12-13 合入（`08b7cf74`、`f24ff354`、`f8cab355`、`534738bb`）；批末复审不通过，必修项与处置见下方「Wave 1 批末复审与处置」（#114 已随 `bd7fc178` 完成并移出待办），原 #111（`ae28a781` 独立复审）并入之后的限范围复核。限范围复核第二轮不通过（四项必修）；第三轮改由 Gemini 4 Hydrogen 执行（D-036）并通过，**Wave 1 已于 2026-12-13 签收**，范围、遗留观察与签收之后的一处小修见下方「Wave 1 限范围复核（第三轮）与签收」。
-  - **Wave 2（B3 / F-A07 正式收口）**：按 D-025 冻结清单迁 `DebugOverrides` 接缝、加包互斥与 `:app:compileReleaseKotlin` 接入、清点 1,761 项并退役手写绑定解析，汇总 B3 分项证据完成 B3 签收。第 1 步已于 2026-12-13 合入（`3d6a10e9`），验收、旧断言规模发现与排序调整见下方「Wave 2（#99）第 1 步」。
+  - **Wave 0（已完成于本批）**：落定 D-025 / D-030 / D-031、提前单独提交 B8（`80230478`）、校准 `docs/todo.md` 全部引用并删除 #107/#109、补齐 `README.md` 钩子前置与 `SMOKE_TESTS.md` 五场景真机合并索引。
+  - **Wave 1（优先清零确定性缺陷与假红风险）**：依次完成 #101（Android 12/12L 选择器权限保护）→ #102（移除与重复关联平台拒绝保护）→ #103（拷贝/`prepare()` 取消与 I/O 重叠归类）→ #105（存储设备测试行为验收与清理所有权边界）；按需跟进 #75 代码核查与 #110（#96 两处构造修正）。四项已于 2026-12-13 合入（`ba4d55e9`、`acf96fd0`、`fcaa67b7`、`197d5a04`）；批末复审不通过，必修项与处置见下方「Wave 1 批末复审与处置」（#114 已随 `51897848` 完成并移出待办），原 #111（`15f4d2f3` 独立复审）并入之后的限范围复核。限范围复核第二轮不通过（四项必修）；第三轮改由 Gemini 4 Hydrogen 执行（D-036）并通过，**Wave 1 已于 2026-12-13 签收**，范围、遗留观察与签收之后的一处小修见下方「Wave 1 限范围复核（第三轮）与签收」。
+  - **Wave 2（B3 / F-A07 正式收口）**：按 D-025 冻结清单迁 `DebugOverrides` 接缝、加包互斥与 `:app:compileReleaseKotlin` 接入、清点 1,761 项并退役手写绑定解析，汇总 B3 分项证据完成 B3 签收。第 1 步已于 2026-12-13 合入（`83c28dde`），验收、旧断言规模发现与排序调整见下方「Wave 2（#99）第 1 步」。
   - **Wave 3（B4 低风险清理）**：按 D-014 与 D-030 授权依次完成 F-A01、F-E10、F-A02 + F-T11（苹果 6 组 59 项精确对账）、F-A03、F-E08、F-E09（Material3 升级单独拆出）与 #97（四角可辨 HEIF 方向样本）。
   - **Wave 4（B5 一致性收拢）**：依次完成 F-A04、F-A05、F-A06、F-E11 / F-T13，在 B5 候选提交上冻结准备自动 2（五场景集中真机测试已由所有者决定不做，D-032）。
   - **Wave 5（B6 硬门槛与结构整改；2026-12-13 起暂不实施，D-032）**：满足全部硬门槛（自动 2 零失败、真机 6/7 通过，F-A09 配对/删设备另需真机 3/5）并设计好不扩散 `ImageBitmap` 的契约后，按 F-A08 → F-A09 → F-A10 → F-A11 推进。
@@ -1730,7 +1741,7 @@ find app/build sharednew/build heif/build -type f \( -name 'TEST-*.xml' -o -name
 
 ### Wave 1 批末复审与处置（2026-12-13，D-034）
 
-- **范围与结论**：`gpt-6.2-sol` 按冻结清单复审 `bfc3ac9c..d30ad96b`（#101 `08b7cf74`、#102 `f24ff354`、#103 `f8cab355`、#105 `534738bb`、#113 `d30ad96b`），**结论：不通过**。三项契约内缺陷（关联归属不明时的删库与断开、批量末张提交后的取消状态、照片测试误删独立对照行），移除失败对话框另有一处已证实的测试缺口。**Wave 1 未签收。**
+- **范围与结论**：`gpt-6.2-sol` 按冻结清单复审 `6ca73453..5557ba60`（#101 `ba4d55e9`、#102 `acf96fd0`、#103 `fcaa67b7`、#105 `197d5a04`、#113 `5557ba60`），**结论：不通过**。三项契约内缺陷（关联归属不明时的删库与断开、批量末张提交后的取消状态、照片测试误删独立对照行），移除失败对话框另有一处已证实的测试缺口。**Wave 1 未签收。**
 - **本轮验证（复审者独立执行）**：`scripts/check.sh` 在埋错前与全部还原后各通过一次（`sharednew:testAndroidHostTest` 1,708 项、`app:testDebugUnitTest` 391 项，零失败；行覆盖 77.02%，21,663 / 28,126；Lint 零错误，警告 app 40 / sharednew 15）。共用模拟器（API 35 / x86_64）逐类核对本次新写的 XML：`AndroidCameraImageStoreDeviceTest` 10/10、`ImageStoreGalleryDeviceTest` 16/16、`GalleryCleanupDeviceTest` 34/34、`GalleryCleanupMatrixDeviceTest` 60/60；`DeviceReviewFeedbackTest#scanIssuesExposeOnlyTheirAvailableRecovery` 1/1。
 - **抽查埋错：5 个里检出 3 个**。#101 去掉广播名回退（`DeviceAssociationResultTest` 0/20 → 2/20）；#102 并存关联仍停止 presence（`DeviceDisassociationCoordinatorTest` 0/19 → 1/19）；#105 放行同一 URI 的第二条游标记录（`ImageStoreGalleryDeviceTest` 0/16 → 1/16）。**未检出 2 个**：#102 把「重试」按钮接到关闭回调（`DeviceRemovalFeedbackTest` 0/5 → 0/5）；#103 取消后先发布 `Downloading(1/2)`（`WifiRemoteDownloadTest` 0/89 → 0/89）。这两个在集成必修项时重放并处置，见下一节「#114 集成与反向验收」。
 - **发现**（路径相对仓库根）：
@@ -1741,24 +1752,24 @@ find app/build sharednew/build heif/build -type f \( -name 'TEST-*.xml' -o -name
   - B-01（#103，不阻塞）：`abort()` 里删除临时文件抛异常时，`finally` 可能盖掉原取消或 I/O 分类（`sharednew/src/commonMain/kotlin/com/sasch/cameragps/sharednew/remote/wifi/SonyImageTransfer.kt:447`、`sharednew/src/androidMain/kotlin/com/sasch/cameragps/sharednew/remote/wifi/AndroidCameraImageStore.kt:80`）。
   - C-01（#102，不阻塞）：关 Wi-Fi 之后复查才发现替换时，页面只刷新关联、保留路由并写日志，没有可见提示（`DeviceDisassociationCoordinator.kt:76`、`app/src/main/java/com/saschl/cameragps/ui/device/CameraDeviceManager.kt:785`）。
 - **对实现者声明的订正**：#102 的实现报告提到 `startPresenceSafely`、`stopPresenceSafely`、`AssociatedDeviceSnapshot`，源码里没有这三个名字；实际流程是先读身份、再关 Wi-Fi；集中在平台调用附近的 `RuntimeException` 捕获会把该处的编程错误归为平台拒绝。#103「批量末张也进入取消态」不属实（见 A-03）。#105「对任意合法改名与所有权都有保证」不属实（见 A-04）。
-- **所有者处置（D-034）**：A-01 改为读不到关联时保留本地设备并给出可重试或缺权限的结果；A-02、A-04 补测试与清理所有权；A-03 的终态**保持 `Saved`**（两个文件留在 `savedDownloads`、计数不丢），产品代码不改，只补末张取消用例；B-01、C-01 登记 P3（待办 #117、#116）。必修项已修（`bd7fc178`、`6d1a611b`）；`gpt-6.2-sol` 限范围复核第二轮**仍不通过**（A-04 未收口，另有三处钩子与扫描器的缺口），处置见下文「Wave 1 限范围复核（第二轮）与处置」，通过后才签收（待办 #114 已完成并移出）。
+- **所有者处置（D-034）**：A-01 改为读不到关联时保留本地设备并给出可重试或缺权限的结果；A-02、A-04 补测试与清理所有权；A-03 的终态**保持 `Saved`**（两个文件留在 `savedDownloads`、计数不丢），产品代码不改，只补末张取消用例；B-01、C-01 登记 P3（待办 #117、#116）。必修项已修（`51897848`、`6a567564`）；`gpt-6.2-sol` 限范围复核第二轮**仍不通过**（A-04 未收口，另有三处钩子与扫描器的缺口），处置见下文「Wave 1 限范围复核（第二轮）与处置」，通过后才签收（待办 #114 已完成并移出）。
 - **未验证项**：真实 Android 12/12L 选择器载荷与撤权行为、CDM 真实拒绝原因与移除弹层的设备级点击、真实相机 Wi-Fi 取消 / 后台下载释放 / 划卡 / 根页 Back、其它 MediaProvider 版本的改名行为——所有者决定不做真机验证（D-032）。
 - **证据**：本机归档 `~/.local/share/alphagps-evidence/archive-20261213/review/wave1-sol/`（埋错前后日志、逐类设备测试 XML、三个定向反例的 XML、提交差异，附 `SHA256SUMS`）。
 
 ### Wave 1 #114 集成与反向验收（2026-12-13）
 
-- **合入**：`bd7fc178`（`fix(device): #114 Wave 1 复审必修项：读不到关联时保留本地设备并补三处测试`）来自独立检出的子任务，只含复审范围内的文件，冲突为零，随提交移除待办 #114。
+- **合入**：`51897848`（`fix(device): #114 Wave 1 复审必修项：读不到关联时保留本地设备并补三处测试`）来自独立检出的子任务，只含复审范围内的文件，冲突为零，随提交移除待办 #114。
   - A-01（`app/src/main/java/com/saschl/cameragps/service/coordinator/DeviceDisassociationCoordinator.kt`）：平台解除成功后与「目标本就不存在」走同一个 `finishAfterTargetRemoved`，按复查结果分四路——`Missing` 才删库、断开；`Replaced` 只退掉旧关联；`Unreadable` 与 `Current` / `CurrentWithOther` 保留本地设备与连接，返回 `Rejected(stage = Disassociate)`，读不到时按有无蓝牙连接权限给 `PermissionMissing` 或 `PlatformRejected`。`stopPresence` 只在解除前确认目标独占该地址（`Current`）时才按 MAC 停驻留。
   - A-02：失败对话框的测试真点三个按钮并逐个核对回调（`app/src/test/java/com/saschl/cameragps/ui/device/DeviceRemovalFeedbackTest.kt`）；`normalRemovalRunsFullSequenceInOrder` 的替身在解除成功后给 `Missing`。app 单元测试为此补上 Compose 测试依赖（`app/build.gradle.kts` 两行 `testImplementation`）。
   - A-04（`sharednew/src/androidDeviceTest/kotlin/com/sasch/cameragps/sharednew/remote/wifi/ImageStoreGallery.kt`）：`observeEntries` 只登记本次目标名下的行；`withADuplicateWriteOf` 重新取写入前的快照。（第二轮复核证明按名称差集认领仍会删掉写入窗口内别处插入的行，已改为按地址持有，订正见下文。）
   - A-03：补末张提交时取消的用例，产品代码不改，终态保持 `Saved`。
-- **验收**（`bd7fc178`，集成者在主检出重跑）：`scripts/check.sh` 末行 `check: PASS`，`sharednew:testAndroidHostTest` 1,709 项、`app:testDebugUnitTest` 398 项，零失败；行覆盖 79.83%（22,469 / 28,147）；Lint 零错误（警告 app 40 / sharednew 15）。模拟器逐类核对本次新写的 XML：`AndroidCameraImageStoreDeviceTest` 10/10、`ImageStoreGalleryDeviceTest` 21/21、`GalleryCleanupDeviceTest` 34/34、`GalleryCleanupMatrixDeviceTest` 60/60。
+- **验收**（`51897848`，集成者在主检出重跑）：`scripts/check.sh` 末行 `check: PASS`，`sharednew:testAndroidHostTest` 1,709 项、`app:testDebugUnitTest` 398 项，零失败；行覆盖 79.83%（22,469 / 28,147）；Lint 零错误（警告 app 40 / sharednew 15）。模拟器逐类核对本次新写的 XML：`AndroidCameraImageStoreDeviceTest` 10/10、`ImageStoreGalleryDeviceTest` 21/21、`GalleryCleanupDeviceTest` 34/34、`GalleryCleanupMatrixDeviceTest` 60/60。
 - **反向验收（抽 10 个埋错，全部检出；其中 2 个是补了测试之后才检出）**：
   - 交付的树上检出 8 个。协调器 4 处（`DeviceDisassociationCoordinatorTest`，24 项）：`Missing` 与 `Unreadable` 一起清理 3 败；读不到也按 MAC 停驻留 1 败；`Missing` 与 `Current` 一起清理 1 败；`Unreadable` 分支里退守等待 3 败。上一轮未检出的「重试」接到关闭回调：`DeviceRemovalFeedbackTest` 3/7 败。末张提交后终态改 `Cancelled`：`WifiRemoteDownloadTest` 10/90 败。照片两处（模拟器）：去掉目标名过滤 `ImageStoreGalleryDeviceTest` 2/21 败；写入前快照置空 `AndroidCameraImageStoreDeviceTest` 1/10、`ImageStoreGalleryDeviceTest` 2/21 败。
-  - **原样重放上一轮未检出的 #103 埋错（非末张提交后取消，先发布 `Downloading(1/2)`）：在 `bd7fc178` 上仍然 90/90 通过。** 原因在测试：用例里本来就有 `history.none { … }` 断言（「must move straight to Cancelled without emitting Downloading(1/2)」），但四处记录器跑在测试调度器上，`StateFlow` 背靠背的两次更新被合并，断言看到的是抽样值，一直空转。终态没有差别（随后的 `publishCancelled()` 会把忙碌状态改成 `Cancelled`），所以界面上至多闪一帧。
-  - 处置：`6d1a611b`（只改 `sharednew/src/commonTest/kotlin/com/sasch/cameragps/sharednew/remote/wifi/WifiRemoteDownloadTest.kt`）把四处记录器换成 `UnconfinedTestDispatcher` 逐次记录（`recordWifiRemoteStates`），断言不动。重放后 90 项 1 败；另核对一个只在两次更新之间闪现 `Cancelled` 的埋错，改前 90/90 通过、改后 2/90 败。不带埋错 90/90 通过。全仓库只有这一个文件用「`sessions.collect` 加 `history.none`」的写法。
+  - **原样重放上一轮未检出的 #103 埋错（非末张提交后取消，先发布 `Downloading(1/2)`）：在 `51897848` 上仍然 90/90 通过。** 原因在测试：用例里本来就有 `history.none { … }` 断言（「must move straight to Cancelled without emitting Downloading(1/2)」），但四处记录器跑在测试调度器上，`StateFlow` 背靠背的两次更新被合并，断言看到的是抽样值，一直空转。终态没有差别（随后的 `publishCancelled()` 会把忙碌状态改成 `Cancelled`），所以界面上至多闪一帧。
+  - 处置：`6a567564`（只改 `sharednew/src/commonTest/kotlin/com/sasch/cameragps/sharednew/remote/wifi/WifiRemoteDownloadTest.kt`）把四处记录器换成 `UnconfinedTestDispatcher` 逐次记录（`recordWifiRemoteStates`），断言不动。重放后 90 项 1 败；另核对一个只在两次更新之间闪现 `Cancelled` 的埋错，改前 90/90 通过、改后 2/90 败。不带埋错 90/90 通过。全仓库只有这一个文件用「`sessions.collect` 加 `history.none`」的写法。
 - **订正**：上一节未检出的两个埋错里，#103 那个不是没写断言，而是断言被调度器合并掉了；#102 那个由 A-02 补的点击测试检出。
-- **状态**：限范围复核（`gpt-6.2-sol`，范围 = `bd7fc178` + `6d1a611b` + `31acc79a` + `ae28a781`）第二轮**不通过**，见下文；**未签收**。
+- **状态**：限范围复核（`gpt-6.2-sol`，范围 = `51897848` + `6a567564` + `ea0430c9` + `15f4d2f3`）第二轮**不通过**，见下文；**未签收**。
 - **证据**：本机归档 `~/.local/share/alphagps-evidence/archive-20261213/integration/114/`（统一检查日志、每个埋错的结果与还原核对、设备测试 XML，附 `SHA256SUMS`）。
 
 ### 指纹防线前移：入库 `pre-push` 钩子（2026-12-13，D-035）
@@ -1767,15 +1778,15 @@ find app/build sharednew/build heif/build -type f \( -name 'TEST-*.xml' -o -name
 - **行为**：钩子读取 `git pre-push` 标准输入的待推引用清单，只删除远端引用的推送直接放行；其余把待推对象交给扫描器的 `--new-only`，只把**新增 Git 对象**（从待推提交可达、但不可从任何远端跟踪引用到达）上的命中算数，命中即拒绝并打印类别与对象 ID（不回显命中值本身）；已在远端的历史命中只给一行说明。扫描器缺失、扫描器自己出错，一律拒绝。推送清单逐行严格解析（字段数、两个对象 ID 的格式与长度、删除行的形状、末行换行），不合形状一律拒绝。树路径命中按**完整路径**判断新旧：路径在远端跟踪引用可达的历史里出现过的不算新增（新提交的根树会原样带着远端已有的路径，否则之后每一次推送都会被拒）；远端已有的子树被挪到新目录下时完整路径是新的，算新增。
 - **红 → 绿**：`scripts/git_hooks_test.sh` 由 8 场景 / 49 断言扩到 14 场景 / 87 断言，`scripts/release_fingerprint_scan_test.sh` 由 9 场景扩到 10 场景 / 347 断言，全部通过（第二轮复核补上 S15、S16 与「挪动子树」之后是 16 场景 / 119 断言与 10 场景 / 355 断言）。实现过程中自测抓到两个真问题：钩子里一个 `fi` 误写成 `esac`（dash 报语法错误，所有推送被拒），由「干净提交照常推送」抓到；夹具把假扫描器放在了钩子目录而不是它的上一级（由「扫描器自己出错时报出退出码」抓到，属夹具问题）。
 - **变异**：`pre-push` 换成一律放行、去掉可执行位 → 带命中的提交推送成功（S13 两条，说明 S9 的拒绝确实来自这个钩子）；扫描器去掉新增对象过滤、去掉内容读取门控、去掉 `--new-only` 识别、把历史对象里的树路径也当新增 → 对应断言变红（`newonlyfilter` / `newonlygating` / `newonlyflag` / `newonlypaths`）；第二轮复核后 `newonlypaths` 换成「旧的 tree 对象一律不算新增」，另加「不查远端历史里出现过的路径」→ 对应断言变红（`newonlypaths`、`newonlyhistory`）。
-- **真实仓库实跑**：对当时唯一未推送的提交（`1d7e97b3`）喂推送清单，钩子放行，输出 `26508 个可达对象，其中 9 个新增对象`，墙钟约 1.2 秒；同一仓库不带 `--new-only` 的全量扫描约 11.6 秒。
+- **真实仓库实跑**：对当时唯一未推送的提交（`73c66144`）喂推送清单，钩子放行，输出 `26508 个可达对象，其中 9 个新增对象`，墙钟约 1.2 秒；同一仓库不带 `--new-only` 的全量扫描约 11.6 秒。
 - **边界**：钩子只拦有格式特征的类别；没有格式特征的私有词仍靠集成者提交前对照本机配置 `git grep`。新增对象按**本检出的远端跟踪引用**判断，跟踪引用落后于远端实际状态时只会多扫。
-- **复审**：并入 #114 之后的 `gpt-6.2-sol` 限范围复核（同轮覆盖 `ae28a781`），第二轮结论与处置见下一节。
+- **复审**：并入 #114 之后的 `gpt-6.2-sol` 限范围复核（同轮覆盖 `15f4d2f3`），第二轮结论与处置见下一节。
 - **订正（第二轮复核后）**：本节初版写的是「树路径命中按（路径，类别）判断新旧」，按 tree 对象新旧推断，会漏掉「旧子树挪到新目录」的新路径；上面的行为、数量与变异已按修复后的实现改写，决定文本的订正在 `DECISIONS.md` D-035 末尾。
 
 ### Wave 1 限范围复核（第二轮）与处置（2026-12-13）
 
-- **范围与结论**：`gpt-6.2-sol` 复核 `bd7fc178`（A-01 至 A-04 的修复）、`6d1a611b`（F-D04）、`31acc79a`（#115 推送指纹钩子）与 `ae28a781`（D-029 提交说明钩子），并核对了 `626dcb88` 的集成声明。结论：**不通过**。`6d1a611b` 通过；照片清理、推送指纹扫描、提交说明钩子各有一处可复现的缺口。必修四项（R2-01 至 R2-04），另有一项不阻塞的观察（R2-05）与一处驻留边界。
-- **本轮验证（复审者独立执行）**：定向主机测试 121/121；API 35 模拟器 `ImageStoreGalleryDeviceTest` 21/21、`AndroidCameraImageStoreDeviceTest` 10/10；三套脚本的原套件 87/87、347/347、55/55；复审方自扩的钩子套件 88/91，三处失败对应 R2-03、R2-04。埋错：A-01 把服务关闭埋进 `Unreadable` 分支，协调器测试 24/24 → 21/24；A-02 / A-03 三个按钮全接空回调，反馈测试 7/7 → 4/7（单独置空关闭回调 7/7 → 6/7）；A-03 末张取消错发 `Cancelled`，下载测试 90/90 → 88/90；`6d1a611b` 的同一处瞬态埋错，旧记录器 90/90、新记录器 89/90；A-04 在写入窗口内同时加入本次行与独立行，21/21 → 20/21。合成对象对照：复用旧子树但改父目录时推送 `rc=0`、0 个树路径命中，同一新路径在全量扫描下 `rc=1`、2 个命中。`git commit -F` 的沙箱消息里剪刀线之后的尾注被保存，`git interpret-trailers` 读到 1 条。截短的全零对象 ID 与缺换行的非删除行 `rc=0` 放行。只读核对了集成归档的 `check: PASS`、主机测试 1709 + 398、行覆盖 79.83% 与四份设备 XML；没有重跑完整 `scripts/check.sh`，也没有做真机验证（所有者按 D-032 不做）。
+- **范围与结论**：`gpt-6.2-sol` 复核 `51897848`（A-01 至 A-04 的修复）、`6a567564`（F-D04）、`ea0430c9`（#115 推送指纹钩子）与 `15f4d2f3`（D-029 提交说明钩子），并核对了 `e913ae9f` 的集成声明。结论：**不通过**。`6a567564` 通过；照片清理、推送指纹扫描、提交说明钩子各有一处可复现的缺口。必修四项（R2-01 至 R2-04），另有一项不阻塞的观察（R2-05）与一处驻留边界。
+- **本轮验证（复审者独立执行）**：定向主机测试 121/121；API 35 模拟器 `ImageStoreGalleryDeviceTest` 21/21、`AndroidCameraImageStoreDeviceTest` 10/10；三套脚本的原套件 87/87、347/347、55/55；复审方自扩的钩子套件 88/91，三处失败对应 R2-03、R2-04。埋错：A-01 把服务关闭埋进 `Unreadable` 分支，协调器测试 24/24 → 21/24；A-02 / A-03 三个按钮全接空回调，反馈测试 7/7 → 4/7（单独置空关闭回调 7/7 → 6/7）；A-03 末张取消错发 `Cancelled`，下载测试 90/90 → 88/90；`6a567564` 的同一处瞬态埋错，旧记录器 90/90、新记录器 89/90；A-04 在写入窗口内同时加入本次行与独立行，21/21 → 20/21。合成对象对照：复用旧子树但改父目录时推送 `rc=0`、0 个树路径命中，同一新路径在全量扫描下 `rc=1`、2 个命中。`git commit -F` 的沙箱消息里剪刀线之后的尾注被保存，`git interpret-trailers` 读到 1 条。截短的全零对象 ID 与缺换行的非删除行 `rc=0` 放行。只读核对了集成归档的 `check: PASS`、主机测试 1709 + 398、行覆盖 79.83% 与四份设备 XML；没有重跑完整 `scripts/check.sh`，也没有做真机验证（所有者按 D-032 不做）。
 - **发现**（路径相对仓库根）：
   - R2-01（#114，必修）：`sharednew/src/androidDeviceTest/kotlin/com/sasch/cameragps/sharednew/remote/wifi/ImageStoreGallery.kt:171` 把写入前后新增的同形名称都归给本次写入；原有反例只覆盖写入前已经存在的行，区分不了写入窗口内独立插入的行。
   - R2-02（#115，必修）：`scripts/release_fingerprint_scan.py:1238` 由旧 tree 对象 ID 推断旧路径。同一子树出现在不同父目录时子树 ID 不变、完整路径变了，会漏报；场景 10 把命中目录挪到别处时父 tree 也是新的，覆盖不到共享父 tree 的情况。
@@ -1784,8 +1795,8 @@ find app/build sharednew/build heif/build -type f \( -name 'TEST-*.xml' -o -name
   - R2-05（不阻塞，待办 #118）：`sharednew/src/commonTest/kotlin/com/sasch/cameragps/sharednew/bluetooth/session/BleAttemptSummaryTest.kt:575` 的两个用例、`CameraLocationLinkingTest.kt:1256` 的同类计数断言，用普通测试调度器记录 `sessions` 再断言阶段里从未出现 `Error`，可能抽样漏掉紧接下一次发布的瞬态 `Error`。只做了静态核对，未埋错。
   - A-01 附带（待办 #119）：解除前为 `Current` 时可能已调用平台停驻留，最终复读仍是 `Current` 并返回拒绝时不恢复；平台最终的驻留状态未验证。
   - 钩子边界（已有记录，不另处置）：跟踪引用落后时，可能把远端已经含有的对象也列入本地扫描，按任何远端跟踪引用扣除对象是 D-035 的明确口径；`--no-verify` 与启用 `core.hooksPath` 的要求已有记录；把 `core.hooksPath` 覆盖到别处会改变 Git 实际执行的钩子，自测会核对有效配置。
-- **集成者处置**：必修四项分成三笔提交。`0db8daea`（R2-01）：受控重复写入的助手拆成登记与收尾两步，名字不再用来认领任何行。登记之后向相册问一次，目标名下恰好有一行写入前没有列出的待定行，才按地址持有；多一行或少一行都拒绝，什么都不写。收尾之后按地址问这一行现在列在哪个名字下，是改名副本就改按那个名字持有，测试结束按地址删除。假相册与模拟器各补一条「写入期间别处插入同形行」的用例。`c94084fe`（R2-02）：`--new-only` 的树路径命中改按完整路径对照远端跟踪引用可达的全部历史（每个路径及其每一级上级目录），不再看 tree 对象新旧；blob、commit、tag 仍按对象新旧。场景 10 补「挪动子树」与两处变异。`44491d9e`（R2-03、R2-04）：`pre-push` 逐行严格解析推送清单——字段数必须是 4，两个对象 ID 都是 40 或 64 位小写十六进制且等长，删除行的本地引用必须是 `(delete)`，末行缺换行即拒绝，出错只报行号与原因；`commit-msg` 只跳过剪刀线之后、差异段之内、以空格开头的上下文行。自测补 S15、S16 与 S6 的两条断言。`DECISIONS.md` D-035 追加订正（决定不变）；R2-05 登记为待办 #118，驻留边界登记为待办 #119。
-- **统一检查 / 验收**：三笔提交的内容在提交前的工作区里跑 `scripts/check.sh`，末行 `check: PASS`，主机测试 1709 + 398，行覆盖 79.84%，Lint 零错误；提交后的树与被检查的树相同。集成者反向验收（本机归档 `~/.local/share/alphagps-evidence/archive-20261213/integration/wave1-r2/`，`reverse-acceptance.md` 有埋错清单，附 `SHA256SUMS`）：把助手换回名称差集，假相册 25 项 2 败、模拟器 10 项 1 败；`--new-only` 的两处变异各被对应断言识破；修复后的钩子自测对着修复前的钩子运行，119 断言 97 通过 / 22 失败；修复后的扫描器自测对着修复前的扫描器运行，355 断言 350 通过 / 5 失败，其中真正的红灯 1 条，另 4 条是两份变异副本在旧扫描器里找不到锚点的连带失败。还原后假相册 25/25，模拟器逐类 10/10、25/25、34/34、60/60（均为本次新写的 XML），钩子 119/0，扫描器 355/0。修复后的扫描器对真实仓库 `--new-only` 放行（26,587 个可达对象，88 个新增对象）；全量扫描的 4 处 `email` 命中都在远端已有的历史对象里（`ae28a781`、`bfc3ac9c` 的旧版文档，`1d7e97b3` 起树里没有），与 D-035 背景一致，不是本轮引入。
+- **集成者处置**：必修四项分成三笔提交。`4be32b03`（R2-01）：受控重复写入的助手拆成登记与收尾两步，名字不再用来认领任何行。登记之后向相册问一次，目标名下恰好有一行写入前没有列出的待定行，才按地址持有；多一行或少一行都拒绝，什么都不写。收尾之后按地址问这一行现在列在哪个名字下，是改名副本就改按那个名字持有，测试结束按地址删除。假相册与模拟器各补一条「写入期间别处插入同形行」的用例。`4badb74b`（R2-02）：`--new-only` 的树路径命中改按完整路径对照远端跟踪引用可达的全部历史（每个路径及其每一级上级目录），不再看 tree 对象新旧；blob、commit、tag 仍按对象新旧。场景 10 补「挪动子树」与两处变异。`3748c4eb`（R2-03、R2-04）：`pre-push` 逐行严格解析推送清单——字段数必须是 4，两个对象 ID 都是 40 或 64 位小写十六进制且等长，删除行的本地引用必须是 `(delete)`，末行缺换行即拒绝，出错只报行号与原因；`commit-msg` 只跳过剪刀线之后、差异段之内、以空格开头的上下文行。自测补 S15、S16 与 S6 的两条断言。`DECISIONS.md` D-035 追加订正（决定不变）；R2-05 登记为待办 #118，驻留边界登记为待办 #119。
+- **统一检查 / 验收**：三笔提交的内容在提交前的工作区里跑 `scripts/check.sh`，末行 `check: PASS`，主机测试 1709 + 398，行覆盖 79.84%，Lint 零错误；提交后的树与被检查的树相同。集成者反向验收（本机归档 `~/.local/share/alphagps-evidence/archive-20261213/integration/wave1-r2/`，`reverse-acceptance.md` 有埋错清单，附 `SHA256SUMS`）：把助手换回名称差集，假相册 25 项 2 败、模拟器 10 项 1 败；`--new-only` 的两处变异各被对应断言识破；修复后的钩子自测对着修复前的钩子运行，119 断言 97 通过 / 22 失败；修复后的扫描器自测对着修复前的扫描器运行，355 断言 350 通过 / 5 失败，其中真正的红灯 1 条，另 4 条是两份变异副本在旧扫描器里找不到锚点的连带失败。还原后假相册 25/25，模拟器逐类 10/10、25/25、34/34、60/60（均为本次新写的 XML），钩子 119/0，扫描器 355/0。修复后的扫描器对真实仓库 `--new-only` 放行（26,587 个可达对象，88 个新增对象）；全量扫描的 4 处 `email` 命中都在远端已有的历史对象里（`15f4d2f3`、`6ca73453` 的旧版文档，`73c66144` 起树里没有），与 D-035 背景一致，不是本轮引入。
 - **未验证项**：`--new-only` 对真实远端的拦截只在合成仓库上验证，没有对真实远端做过带命中的推送；畸形清单的拒绝只在自测的沙箱里验证。本轮三笔修复尚未经独立复核。
 - **状态**：必修四项已修，**待第三轮限范围复核**（范围 = 三笔修复与本记录）；通过前不签收、不推送。
 - **证据**：复审方 `~/.local/share/alphagps-evidence/archive-20261213/review/wave1-sol-r2/`（42 份，已校验）；集成者 `~/.local/share/alphagps-evidence/archive-20261213/integration/wave1-r2/`（23 份 + `SHA256SUMS`）。
@@ -1793,42 +1804,42 @@ find app/build sharednew/build heif/build -type f \( -name 'TEST-*.xml' -o -name
 ### Wave 1 限范围复核（第三轮）与签收（2026-12-13，D-036）
 
 - **复审者的更换**：第三轮先按 D-031 派给 `gpt-6.2-sol`，返回的结论是「未验证」：四项必修一项都没有核对，没有执行脚本测试、主机或模拟器测试、埋错和只读证据核对，也没有留下证据。集成者按 D-023 暂停派发，请所有者定夺；所有者指示改为 Gemini 4 Hydrogen 复核（D-036）。集成者没有自行换模型。
-- **范围与结论**：Hydrogen 复核 `44491d9e`（R2-03 / R2-04）、`c94084fe`（R2-02）、`0db8daea`（R2-01）与 `72c18c2e`（上一小节的记录）。结论：**通过**。四项必修收口，没有发现新的回归或假绿；另记四条不阻塞的观察（R3-01 至 R3-04）。
-- **复审者实跑**（`72c18c2e`）：完整 `scripts/check.sh` 末行 `check: PASS`，主机测试 1709 + 398，行覆盖 79.82%，Lint 零错误；钩子自测 119/119，扫描器自测 355/355，编排自测 55/55；模拟器四类设备测试 25/25、10/10、34/34、60/60。埋错与回归重放：把 `withADuplicateWriteOf` 换回名称差集认领，`ImageStoreGalleryDeviceTest` 25 项 6 败、`AndroidCameraImageStoreDeviceTest` 10 项 1 败；应用第二轮的主机埋错，协调器测试 24 项 3 败、反馈测试 7 项 3 败、下载测试 90 项 1 败；还原后全绿。新钩子自测对旧钩子 97/119，新扫描器自测对旧扫描器 350/355，第二轮的 91 断言套件对新钩子 89/90（唯一失败是旧夹具里没有 `diff --git` 的伪造剪刀线，属预期）。合成对抗探测覆盖 `commit-msg` 的三种 cleanup、`--amend`、merge、`-v`、CRLF，`pre-push` 的制表符、大写十六进制、选项注入，`--new-only` 的前缀隔离、同 tree 复用、gitlink、空 tree、注解 tag 与浅克隆。只读核对并校验了集成归档 `wave1-r2`（23 份）与复审归档 `wave1-sol-r2`（42 份）的 `SHA256SUMS`。真机验证未执行（D-032）。
+- **范围与结论**：Hydrogen 复核 `3748c4eb`（R2-03 / R2-04）、`4badb74b`（R2-02）、`4be32b03`（R2-01）与 `f25658fb`（上一小节的记录）。结论：**通过**。四项必修收口，没有发现新的回归或假绿；另记四条不阻塞的观察（R3-01 至 R3-04）。
+- **复审者实跑**（`f25658fb`）：完整 `scripts/check.sh` 末行 `check: PASS`，主机测试 1709 + 398，行覆盖 79.82%，Lint 零错误；钩子自测 119/119，扫描器自测 355/355，编排自测 55/55；模拟器四类设备测试 25/25、10/10、34/34、60/60。埋错与回归重放：把 `withADuplicateWriteOf` 换回名称差集认领，`ImageStoreGalleryDeviceTest` 25 项 6 败、`AndroidCameraImageStoreDeviceTest` 10 项 1 败；应用第二轮的主机埋错，协调器测试 24 项 3 败、反馈测试 7 项 3 败、下载测试 90 项 1 败；还原后全绿。新钩子自测对旧钩子 97/119，新扫描器自测对旧扫描器 350/355，第二轮的 91 断言套件对新钩子 89/90（唯一失败是旧夹具里没有 `diff --git` 的伪造剪刀线，属预期）。合成对抗探测覆盖 `commit-msg` 的三种 cleanup、`--amend`、merge、`-v`、CRLF，`pre-push` 的制表符、大写十六进制、选项注入，`--new-only` 的前缀隔离、同 tree 复用、gitlink、空 tree、注解 tag 与浅克隆。只读核对并校验了集成归档 `wave1-r2`（23 份）与复审归档 `wave1-sol-r2`（42 份）的 `SHA256SUMS`。真机验证未执行（D-032）。
 - **四条观察与处置**：
   - R3-01（不修）：`git commit -F` 的说明里手写剪刀线与 `diff --git` 头，其下以空格开头的尾注会保存下来，`commit-msg` 放行。集成者现场核对（本机归档 `integration/wave1-r3/r301-forged-scissors.log`）：git 自己也不把它当尾注，`git interpret-trailers --parse` 读不到；尾注邮箱与提交者身份不同时，推送被 `pre-push` 的指纹扫描以 `email` 命中拒绝，远端不动；相同时放行，属于扫描器既有的「已公开身份」豁免（同一个邮箱本来就写在提交头里）。走到这条路要手写伪造的差异头，git 的任何流程都不会自动产生，新邮箱也进不了远端，所以不立待办。
-  - R3-02（已修，`b64c58db`）：`pre-push` 用 `set -- $raw` 拆字段时没有关掉通配符展开，本地引用里的 `*` 会按当前目录的文件展开，结果随目录而变。扫描器始终只接收校验过的对象 ID，绕不过扫描。修复是钩子开头加 `set -f`。自测补两条断言：同一行带 `*` 的清单在空目录与有两个文件的目录里结果相同；修复前 120/121（两个文件的目录里被当成 5 个字段拒绝），修复后 121/121。`DECISIONS.md` D-035 追加订正（决定不变）。这一笔在复核之后提交，**未复审**，并入 Wave 2 批末复审的范围。
+  - R3-02（已修，`e3024c55`）：`pre-push` 用 `set -- $raw` 拆字段时没有关掉通配符展开，本地引用里的 `*` 会按当前目录的文件展开，结果随目录而变。扫描器始终只接收校验过的对象 ID，绕不过扫描。修复是钩子开头加 `set -f`。自测补两条断言：同一行带 `*` 的清单在空目录与有两个文件的目录里结果相同；修复前 120/121（两个文件的目录里被当成 5 个字段拒绝），修复后 121/121。`DECISIONS.md` D-035 追加订正（决定不变）。这一笔在复核之后提交，**未复审**，并入 Wave 2 批末复审的范围。
   - R3-03（不修）：`--new-only` 判断路径是否出现在历史里时读的是 `git log --name-only`，历史里经底层命令（`git mktree`）造出的空目录名不在输出里，其后的干净提交会被保守地重报，方向是拒放。普通 Git 流程不产生空目录条目，所以不立待办。
   - R3-04（已勘误）：集成归档 `integration/wave1-r2/reverse-acceptance.md` 第 9 行把假相册那一条写成了主机任务名，实际执行的是模拟器上的 `:sharednew:connectedAndroidDeviceTest`（归档日志第 120 行）。原文与原 `SHA256SUMS` 是被复审的对象，保持原样；另加 `reverse-acceptance.errata.md` 与 `SHA256SUMS.addendum`。入库的记录里没有写错任务名，数字来自同目录的 XML。
-- **集成者对 `b64c58db` 的反向验收与统一检查**：红灯按「修复后的自测对修复前的钩子」取得（本机归档 `integration/wave1-r3/hooks-red.log`，120/121，失败的正是新增的一条）；修复后 `hooks-green.log` 121/121。提交前在工作区上跑完整 `scripts/check.sh`，末行 `check: PASS`：钩子自测 121/0，守卫自测 1761/0，编排自测 55/0，主机测试 1709 + 398，行覆盖 79.83%，Lint 零错误；检查期间工作区只另改了 `DECISIONS.md` 与本文件。R3-01 的沙箱复现用的钩子已含这一处修复。
-- **签收范围**：`08b7cf74`、`f24ff354`、`f8cab355`、`534738bb`、`d30ad96b`（#101、#102、#103、#105、#113；批末复审不通过，必修项由其后的 #114 等修复）、`1d7e97b3`、`31acc79a`（#115）、`bd7fc178`（#114）、`6d1a611b`（F-D04）、`626dcb88`、`44491d9e`、`c94084fe`、`0db8daea`、`72c18c2e`，共 14 笔；另有签收之后的一笔 `b64c58db`（R3-02，未复审）。`ae28a781`（提交说明钩子，原 #111）随第二轮、第三轮复核。
+- **集成者对 `e3024c55` 的反向验收与统一检查**：红灯按「修复后的自测对修复前的钩子」取得（本机归档 `integration/wave1-r3/hooks-red.log`，120/121，失败的正是新增的一条）；修复后 `hooks-green.log` 121/121。提交前在工作区上跑完整 `scripts/check.sh`，末行 `check: PASS`：钩子自测 121/0，守卫自测 1761/0，编排自测 55/0，主机测试 1709 + 398，行覆盖 79.83%，Lint 零错误；检查期间工作区只另改了 `DECISIONS.md` 与本文件。R3-01 的沙箱复现用的钩子已含这一处修复。
+- **签收范围**：`ba4d55e9`、`acf96fd0`、`fcaa67b7`、`197d5a04`、`5557ba60`（#101、#102、#103、#105、#113；批末复审不通过，必修项由其后的 #114 等修复）、`73c66144`、`ea0430c9`（#115）、`51897848`（#114）、`6a567564`（F-D04）、`e913ae9f`、`3748c4eb`、`4badb74b`、`4be32b03`、`f25658fb`，共 14 笔；另有签收之后的一笔 `e3024c55`（R3-02，未复审）。`15f4d2f3`（提交说明钩子，原 #111）随第二轮、第三轮复核。
 - **未验证项**：`--new-only` 对真实远端的拦截只在合成仓库上验证，没有对真实远端做过带命中的推送；畸形清单的拒绝只在自测的沙箱里验证。真机项按 D-032 不做。
-- **状态**：Wave 1 **签收**（`b64c58db` 除外，未复审）。按 D-035 推送主仓库：`d30ad96b` 及更早已在主仓库，这次推 `1d7e97b3` 起到本记录所在的提交，结果记在本机归档 `integration/wave1-r3/push.log`。
+- **状态**：Wave 1 **签收**（`e3024c55` 除外，未复审）。按 D-035 推送主仓库：`5557ba60` 及更早已在主仓库，这次推 `73c66144` 起到本记录所在的提交，结果记在本机归档 `integration/wave1-r3/push.log`。
 - **遗留待办**：#118（P2），#116、#117、#119（P3）。#99 进入 Wave 2。
 - **证据**：复审方 `~/.local/share/alphagps-evidence/archive-20261213/review/wave1-hydrogen-r3/`（附 `SHA256SUMS`）；集成者 `~/.local/share/alphagps-evidence/archive-20261213/integration/wave1-r3/`（附 `SHA256SUMS`）。
 
 ### Wave 2（#99）第 1 步：调试接缝迁到应用根包（2026-12-13）
 
-- **合入**：`3d6a10e9`（`git cherry-pick -x` 子任务提交 `780064b0`，独立检出，`glm-5.4`）。`app/src/main/java/com/saschl/cameragps/debug/DebugOverrides.kt`（含 `DebugHooks`、`VirtualAssociation`）迁到 `app/src/main/java/com/saschl/cameragps/DebugOverrides.kt`，文件只改 `package` 行；14 个 Kotlin 文件改导入（主代码 6、调试源集 2、`app/src/test` 5、`app/src/testDebug` 1）；`ARCHITECTURE.md` 两处路径。反射目标 `com.saschl.cameragps.debug.RuntimeOverrides`、调试实现与调试资源不变。
+- **合入**：`83c28dde`（`git cherry-pick -x` 子任务提交 `780064b0`，独立检出，`glm-5.4`）。`app/src/main/java/com/saschl/cameragps/debug/DebugOverrides.kt`（含 `DebugHooks`、`VirtualAssociation`）迁到 `app/src/main/java/com/saschl/cameragps/DebugOverrides.kt`，文件只改 `package` 行；14 个 Kotlin 文件改导入（主代码 6、调试源集 2、`app/src/test` 5、`app/src/testDebug` 1）；`ARCHITECTURE.md` 两处路径。反射目标 `com.saschl.cameragps.debug.RuntimeOverrides`、调试实现与调试资源不变。
 - **任务前声明**：目标是让四个受管源集的调试与生产声明包交集为零（第 2 步布局检查的前置）；归属应用模块的调试接缝；跨 `app/src/main`、`app/src/debug` 与 `ARCHITECTURE.md`；守卫、自测与基线不动。
-- **集成者验收（`3d6a10e9`）**：
+- **集成者验收（`83c28dde`）**：
   - 包交集由 1 降为 0（调试 2 个包、生产 46 个包，全部是已跟踪文件）。
-  - 守卫工作树与 `--git-ref HEAD` 两入口均 `PASS (58 处 / 25 文件，基线外 0 处)`，两份输出与迁移前（`72c18c2e`）逐字节相同（SHA-256 前 8 位 `679733f9`）；自测 1761 / 0；基线文件未变。
+  - 守卫工作树与 `--git-ref HEAD` 两入口均 `PASS (58 处 / 25 文件，基线外 0 处)`，两份输出与迁移前（`f25658fb`）逐字节相同（SHA-256 前 8 位 `679733f9`）；自测 1761 / 0；基线文件未变。
   - G：`check: PASS`；主机测试 1709 + 398 = 2107；行覆盖 79.83%；Lint 0 错误。
   - 接缝测试（本次执行、0 失败）：`DebugHooksTest` 3、`RuntimeOverridesTest` 1、`VirtualAssociationMergeTest` 2、`RuntimeOverridesScopeTest` 2、`HostAppRigTest` 11、`LocationSenderServiceLifecycleTest` 8。
   - 双变体 APK（不走构建缓存，两个 Kotlin 编译任务 `--rerun`）：调试包里 `DebugHooks`、`DebugOverrides`、`VirtualAssociation` 在根包，`RuntimeOverrides` 在调试包、实现根包的 `DebugOverrides` 并保留无参构造，反射链路成立；`com.saschl.cameragps.debug` 下 92 个类定义、清单含 `VirtualCameraReceiver`、调试资源名在。发布包按 R8 mapping 的原始名：`DebugHooks`、`DebugOverrides` 保留，`com.saschl.cameragps.debug.*` 与仅调试的 `ui.preview.*` 均为 0，调试资源与清单项为 0；反射目标字面量仍在，找不到类时走 `DebugHooks.load` 的空值回退。
 - **未改**：`docs/audit-2026-12.md:243` 仍写旧路径 `AP/debug/DebugOverrides.kt`，属于历史审计报告。
 - **第 2、3 步前的规模发现与排序调整**：旧自测 1,761 条断言里有 1,180 条的夹具是「调试与生产同包」（场景 1：2、3：2、6：5、9：8、11：45、17：22、18：1096）。给守卫临时加上「同包即失败」的原型后，其中 467 条直接变红、713 条碰巧仍绿（只断言输出里有某一行）。所以先出**逐条归类提案**交所有者确认，再动旧断言；第 2 步（布局检查）的提交里就要按归类结果改写混包夹具，不能等第 3 步。归类按 astra 报告 §4 的三类：同一语义继续 / 由布局拒绝或编译器验证且有新红绿对照 / 依赖已退役的解析算法、仅归档并由所有者决定；只有前两类算新门禁的覆盖。（2026-12-13 Hydrogen 审阅 F-01：这条「先出逐条提案、第 2 步就改写混包夹具」的要求是归类子任务没有收敛的直接诱因，是否撤销见下一节「待所有者决定」。量测 L 的 713 条「仍绿」不是兼容，c=1 另多算了 7 条真实仓库断言，见下一节「诊断」。）
-- **证据**：集成者 `~/.local/share/alphagps-evidence/archive-20261213/integration/wave2-99/step0/`（基线、两棵历史树的旧实现输出、断言清单与量测 L）与 `…/step1/`（两入口输出、`check.log`、构建日志、`apk-verify.md`），均附 `SHA256SUMS`。本步没有独立复审，并入 Wave 2 批末复审；复审按所有者指示用 Gemini 4 Hydrogen（`DECISIONS.md` D-037，Wave 3 同），范围另含签收之后提交、尚未复审的 `b64c58db`。
+- **证据**：集成者 `~/.local/share/alphagps-evidence/archive-20261213/integration/wave2-99/step0/`（基线、两棵历史树的旧实现输出、断言清单与量测 L）与 `…/step1/`（两入口输出、`check.log`、构建日志、`apk-verify.md`），均附 `SHA256SUMS`。本步没有独立复审，并入 Wave 2 批末复审；复审按所有者指示用 Gemini 4 Hydrogen（`DECISIONS.md` D-037，Wave 3 同），范围另含签收之后提交、尚未复审的 `e3024c55`。
 
 ### Wave 2（#99）归类子任务中止与 Hydrogen 审阅（2026-12-13）
 
 - **中止**：所有者 15:42 指示「#99 单个任务持续太久 可能存在问题」，15:43 中止「旧自测 1,761 条断言的归类提案」子任务（`glm-5.4`，只读分析，12:43 派发）。它没有交付：第 1 轮运行 74 分钟后失败（原因未查），第 3 轮又运行约 1 小时 40 分钟；量测从 1 套扩到 6 套，归类程序没有写出。草稿与量测补丁原样归档在 `~/.local/share/alphagps-evidence/archive-20261213/wave2-99/classification/aborted-draft/`（未经验证，不是提案）。按 D-023 暂停派发开发子任务，等所有者确认。
-- **审阅**（所有者指示，Gemini 4 Hydrogen，检出 `08e35311`；`~/.local/share/alphagps-evidence/archive-20261213/review/wave2-99-hydrogen-r1/`，附 `SHA256SUMS`）：
+- **审阅**（所有者指示，Gemini 4 Hydrogen，检出 `55b2f1b8`；`~/.local/share/alphagps-evidence/archive-20261213/review/wave2-99-hydrogen-r1/`，附 `SHA256SUMS`）：
 
   | 对象 | 结论 |
   |---|---|
-  | `3d6a10e9` | 通过：包交集 1 → 0；两入口输出的 SHA-256 与迁移前相同；自测 1761 / 0（3 分 20 秒）；双变体 APK 的类、清单、资源与 `step1/apk-verify.md` 一致 |
+  | `83c28dde` | 通过：包交集 1 → 0；两入口输出的 SHA-256 与迁移前相同；自测 1761 / 0（3 分 20 秒）；双变体 APK 的类、清单、资源与 `step1/apk-verify.md` 一致 |
   | 集成者验收 | 有条件通过：依赖第 2 步合入包互斥；`apk-verify.md` 混入一条脚本报错 |
   | 第 1 步小节里「先出逐条归类提案、第 2 步就改写混包夹具」 | 不通过：迫使在退役前改造约 1,180 条即将退役的用例，是归类子任务没有收敛的直接诱因 |
   | 归类子任务与量测 L / F | 诊断明确；数据可作族级参考，不能作逐条签收基准 |
@@ -1853,33 +1864,33 @@ find app/build sharednew/build heif/build -type f \( -name 'TEST-*.xml' -o -name
   2. 是否批准第 2、3 步合流，撤销「第 2 步先改写混包夹具」的要求。
   3. 少量借混包裸名观察效果、本身不依赖类型推断的边界变异（约 20 个）：只把场景 17 没覆盖的（如 `mut53` 模板）改挂到显式全限定名夹具，其余随第 3 类归档；还是逐个改挂。
 - **集成者订正**：给审阅者的任务书把 astra 报告的原顺序写成「先退役解析器、再归类、最后布局检查」，与报告 §6 不符。§6 的顺序就是迁接缝 → 布局检查 → 退役解析器，第 1 步先行与它一致，不存在「排序调整」；有问题的是我加的那条要求（F-01）。审阅者这次构建里两个 Kotlin 编译任务都是 `FROM-CACHE`（按输入命中缓存），所以它的独立核对是 APK 与 mapping，不是重新执行的编译。
-- **所有者决定（2026-12-13 16:02，原文「全部同意，希望尽快合入并发版。」）**：三项待决全部批准，记入 `DECISIONS.md` D-038；合入并通过复审后发布 `0.16.4`，记入 D-039。D-023 的派发暂停随之解除。执行拆成 T1（集成者，见下一小节）、T2（`glm-5.4`，16:06 派发：包互斥、退役绑定解析、按族清理自测，任务书与证据在 `archive-20261213/wave2-99/step23-dev/`）、T3（sol 复审 T1、T2 与 `b64c58db`，D-040）。
+- **所有者决定（2026-12-13 16:02，原文「全部同意，希望尽快合入并发版。」）**：三项待决全部批准，记入 `DECISIONS.md` D-038；合入并通过复审后发布 `0.16.4`，记入 D-039。D-023 的派发暂停随之解除。执行拆成 T1（集成者，见下一小节）、T2（`glm-5.4`，16:06 派发：包互斥、退役绑定解析、按族清理自测，任务书与证据在 `archive-20261213/wave2-99/step23-dev/`）、T3（sol 复审 T1、T2 与 `e3024c55`，D-040）。
 
 ### Wave 2（#99）第 2 步 T1：统一入口显式编译 release 变体（2026-12-13）
 
 - **范围与结论**：集成者实现，没有派发。`scripts/check.sh` 的 Gradle 调用加入 `:app:compileReleaseKotlin --rerun`，并新增 `verify_release_compiled`：该任务行必须恰好出现一次且不带状态后缀，否则退出 4（与两个测试任务同一口径）。此前这个任务只作为 `:koverXmlReport` 的依赖出现，`step1` 的 `check.log` 里是 `FROM-CACHE`（上文 F-03 的勘误），冻结清单第 2 项要的「实际执行行」没有保证。
 - **自测**（`scripts/check_test.sh`，55 → 61 个 check，全部通过）：新增「release 编译任务 FROM-CACHE」「输出里没有 release 编译任务行」两个场景（都退出 4）；S1 增加参数与输出行的断言；变异 m12（删掉任务）、m13（不核对任务行，挂在两个新场景上）、m14（任务不带 `--rerun`）都被发现。真实入口里这个任务带 `--rerun` 重跑约 14 秒（`gradle-release-compile.log`：`BUILD SUCCESSFUL in 14s`，36 个任务里 2 个执行）。
 - **证据**（`~/.local/share/alphagps-evidence/archive-20261213/wave2-99/t1/`，附 `SHA256SUMS`）：
-  - `selftest-red.log`：新自测对旧入口（`git show 4e7f3d20:scripts/check.sh`）→ `check_test: 49 passed, 12 failed`。失败的正是 S1、两个新场景，以及以它们为基线的 5 个变异检查。
+  - `selftest-red.log`：新自测对旧入口（`git show 0b04b1dd:scripts/check.sh`）→ `check_test: 49 passed, 12 failed`。失败的正是 S1、两个新场景，以及以它们为基线的 5 个变异检查。
   - `selftest-green.log`：对本次入口 → `check_test: 61 passed, 0 failed`。
   - 过程：第一版把任务行拼成了 `> Task ::app:…`（变量已带冒号又拼了一次），S1 立刻变红并报「没有真实执行」；订正后转绿。没有删断言，也没有放宽判定。
   - 统一入口 `scripts/check.sh` 等 T2 合入后跑一次，结果记在 T2 的集成小节。
 
 ### Wave 2（#99）T2 合入与反向验收（2026-12-13）
 
-- **合入**：`glm-5.4` 子会话在 `t3/arch-guard-package-mutex-lexical`（基于 `4e7f3d20`）交付两笔相邻提交 `c8dd03ca`（守卫与头注释）、`61d515f3`（自测、`ARCHITECTURE.md`、族表）；集成者按提交逐个 cherry-pick 并以仓库身份重写作者（子会话用的是占位身份（作者名 `step23`，邮箱为保留示例域下的占位地址）），得到 `f1fe24ab`、`1e04d86e`。守卫 14,013 → 2,203 行，自测 13,814 → 2,196 行、断言 1,761 → 589 条、耗时 192 s → 22 s。
+- **合入**：`glm-5.4` 子会话在 `t3/arch-guard-package-mutex-lexical`（基于 `0b04b1dd`）交付两笔相邻提交 `c8dd03ca`（守卫与头注释）、`61d515f3`（自测、`ARCHITECTURE.md`、族表）；集成者按提交逐个 cherry-pick 并以仓库身份重写作者（子会话用的是占位身份（作者名 `step23`，邮箱为保留示例域下的占位地址）），得到 `a03f9bd9`、`50f2059f`。守卫 14,013 → 2,203 行，自测 13,814 → 2,196 行、断言 1,761 → 589 条、耗时 192 s → 22 s。
 - **反向验收**（集成者独立复跑，证据 `~/.local/share/alphagps-evidence/archive-20261213/wave2-99/step23-integration/`，附 `SHA256SUMS`）：
   1. 两入口同一判定：`--strict` 与 `--strict --git-ref HEAD` 都是 rc=0，stdout 的 sha256 都是 `679733f9fa330a194cf7f7b94d44bd68d8437ed03ff4f56ebe019e6468040ade`（与第 0 步基线一致）；末行 `PASS (58 处 / 25 文件，基线外 0 处)`。
   2. 混包快照双拒绝：临时克隆里加一个声明 `com.saschl.cameragps.ui` 的调试文件并提交，工作区与 `--git-ref HEAD` 入口都 rc=1、同一行 `LAYOUT app: …`，`--update-baseline` 与 `--init-baseline` 同样拒绝，基线未被改写。
-  3. 历史树差分：旧实现（`git show 4e7f3d20:scripts/architecture_guard.py`，需设 `ARCHITECTURE_GUARD_ROOT`）对 `2322d598`、`781b4d8d`、`3d6a10e9` 各 58 处命中，新实现逐行相同；两棵混包树（`2322d598`、`781b4d8d`）新实现额外 rc=1 并输出同一行 LAYOUT，`3d6a10e9` 两边都 rc=0。
+  3. 历史树差分：旧实现（`git show 0b04b1dd:scripts/architecture_guard.py`，需设 `ARCHITECTURE_GUARD_ROOT`）对 `2322d598`、`781b4d8d`、`83c28dde` 各 58 处命中，新实现逐行相同；两棵混包树（`2322d598`、`781b4d8d`）新实现额外 rc=1 并输出同一行 LAYOUT，`83c28dde` 两边都 rc=0。
   4. 反向埋错：包互斥恒判无冲突 → 572 passed / 17 failed；`debug_reference` 恒返回 None（R7 词法检查失效）→ 523 passed / 66 failed；还原后守卫 sha256 与提交一致。
   5. 族表对账：`docs/architecture-guard-test-mapping.md` 18 行、id 连续覆盖 1–1761 无缺口，559 + 66 + 1136 = 1,761。
   6. 统一检查 `scripts/check.sh`：末行 `check: PASS`、rc=0；`> Task :app:compileReleaseKotlin` 不带状态后缀实际执行；测试 1,709 + 398 = 2,107；行覆盖 79.83%（22469 / 28147）；守卫自测 22 s。
-- **基线**：`docs/architecture-guard-baseline.txt` 字节不变（`git diff 4e7f3d20 -- docs/architecture-guard-baseline.txt` 为空）。未复审、复审前不签收。
+- **基线**：`docs/architecture-guard-baseline.txt` 字节不变（`git diff 0b04b1dd -- docs/architecture-guard-baseline.txt` 为空）。未复审、复审前不签收。
 
 ### Wave 2（#99）T3 sol 复审与 A 类修复（2026-12-13）
 
-- **复审**：`gpt-6.2-sol`（D-040，`reasoningEffort=high`）对 `2bcc0eb5`、`f1fe24ab`、`1e04d86e`、`b64c58db` 实跑取证，结论**不通过**：3 项 A 类必修、1 项 B 类建议、1 项 C 类范围外增强。独立重跑的统一检查 `check: PASS`（2,107 项主机测试、`:app:compileReleaseKotlin` 实际执行、行覆盖 79.83%、Lint 0 错误）；两入口 rc=0 且 stdout 逐字节相同；混包快照两入口与两种基线写入模式均 rc=1、基线字节不变；三棵历史树新旧诊断各 58 处 / 57 键逐行一致；`architecture_guard_test.sh` 布局变异 588 / 1、还原后 589 通过；族表编号连续、559 + 66 + 1,136 = 1,761；`check_test.sh` 61 项、`git_hooks_test.sh` 121 项、`release_fingerprint_scan_test.sh` 355 项通过。证据 `archive-20261213/review/wave2-99-sol-r1/`（72 文件，`SHA256SUMS` 校验通过）。
+- **复审**：`gpt-6.2-sol`（D-040，`reasoningEffort=high`）对 `ab02f1b0`、`a03f9bd9`、`50f2059f`、`e3024c55` 实跑取证，结论**不通过**：3 项 A 类必修、1 项 B 类建议、1 项 C 类范围外增强。独立重跑的统一检查 `check: PASS`（2,107 项主机测试、`:app:compileReleaseKotlin` 实际执行、行覆盖 79.83%、Lint 0 错误）；两入口 rc=0 且 stdout 逐字节相同；混包快照两入口与两种基线写入模式均 rc=1、基线字节不变；三棵历史树新旧诊断各 58 处 / 57 键逐行一致；`architecture_guard_test.sh` 布局变异 588 / 1、还原后 589 通过；族表编号连续、559 + 66 + 1,136 = 1,761；`check_test.sh` 61 项、`git_hooks_test.sh` 121 项、`release_fingerprint_scan_test.sh` 355 项通过。证据 `archive-20261213/review/wave2-99-sol-r1/`（72 文件，`SHA256SUMS` 校验通过）。
 - **A 类必修与修复**（集成者实现，`scripts/architecture_guard.py`、`scripts/architecture_guard_test.sh`、`docs/architecture-guard-test-mapping.md`）：
   1. **R7 误报合法生产子包引用**：调试顶层函数 / 属性与生产子包同名时（debug 声明 `com.x.debug.settings()`，生产声明包 `com.x.debug.settings`），`debug_reference` 先按声明前缀匹配，把 `com.x.debug.settings.View` 报成调试依赖；旧实现同样如此。修复：声明匹配只在目标恰好等于该声明、或目标所在最长已声明包是调试专属包时生效（`in_debug_package`），生产子包引用放行；对调试函数 / 属性的直接引用仍命中。自测新增同名碰撞夹具（子包导入与全限定名 rc=0，直接调用 2 处 R7），并用复审脚本复核两种 Kotlin 变体编译通过、两入口结论符合契约。
   2. **族表 id 199 断言无法验证声明收集**：解析器漏收字符串模板之后的类型时，R7 的包兜底仍产生同一诊断，589 条自测全绿。修复：新增直接读 `declarations.top_level` 的断言（模板之后的顶层类型必须进入声明表），不经 R7 兜底；复审的变异脚本现在翻红。
@@ -1899,7 +1910,7 @@ find app/build sharednew/build heif/build -type f \( -name 'TEST-*.xml' -o -name
 
 ### Wave 2（#99）sol r2 限范围复核与修复（2026-12-13）
 
-- **复审**：`gpt-6.2-sol`（D-040）第二轮限范围复核 `ddccc2fc`，结论**不通过**：A1 生产子包里的顶层函数与属性（`...feature.settings.value` / `...feature.settings.shortcut`）具名导入与全限定名各报一条 R7；A2 合法导入生产子包的隐式父包（`import ...feature.prod.*`，其下才有 `...feature.prod.inner`）被归到上一级调试包而报 R7；B 显式导入的反向证据不足（`r7annext` 在父版也通过，变异跳过 `debugThing` 后包兜底仍产生同键诊断）；C 产物新鲜度不能证明编译器执行（5 字节假文件、touch 旧 class、未来时间戳、同后缀目录四种反例均通过）。架构自测 596 通过、编排自测 65 通过、统一检查 PASS。证据 `archive-20261213/review/wave2-99-sol-r2/`（113 项，`SHA256SUMS` 自校验）。
+- **复审**：`gpt-6.2-sol`（D-040）第二轮限范围复核 `5212c668`，结论**不通过**：A1 生产子包里的顶层函数与属性（`...feature.settings.value` / `...feature.settings.shortcut`）具名导入与全限定名各报一条 R7；A2 合法导入生产子包的隐式父包（`import ...feature.prod.*`，其下才有 `...feature.prod.inner`）被归到上一级调试包而报 R7；B 显式导入的反向证据不足（`r7annext` 在父版也通过，变异跳过 `debugThing` 后包兜底仍产生同键诊断）；C 产物新鲜度不能证明编译器执行（5 字节假文件、touch 旧 class、未来时间戳、同后缀目录四种反例均通过）。架构自测 596 通过、编排自测 65 通过、统一检查 PASS。证据 `archive-20261213/review/wave2-99-sol-r2/`（113 项，`SHA256SUMS` 自校验）。
 - **A 类修复**（`scripts/architecture_guard.py`、`scripts/architecture_guard_test.sh`）：
   1. `debug_only_symbols` 额外返回 `production_symbols`（生产源集里出现过的顶层声明完整限定名）；`debug_reference` 先判「链本身是生产顶层声明」→ 按生产引用放行（覆盖生产子包里的函数 / 属性）。
   2. 新增 `_production_subtree(name, packages)`：星号导入的包是生产包或它之下有已声明的生产子包时不命中；非星号链在声明之后是生产包 / 其下有生产子包 / 落到生产包里的生产类型时按生产引用解释。
@@ -1909,27 +1920,40 @@ find app/build sharednew/build heif/build -type f \( -name 'TEST-*.xml' -o -name
 
 ### Wave 2（#99）sol r3 限范围复核与修复（2026-12-13）
 
-- **复审**：`gpt-6.2-sol`（D-040）第三轮限范围复核 `66505e37`，结论**不通过**：A-1 漏报（`deep-debug-star-with-production-child`：调试包 `a.b` 自身有 `leak()`，星号导入 `a.b.*` 且调用它，生产子包 `a.b.c.d` 把导入掩盖成生产引用；debug 字节码确认调用调试函数）；A-2 误报（`prod-property-member-suffix`：生产属性 `...feature.settings.shortcut.length` 仍报 R7）；B-1 下游索引证据不足（`drop-annotation-from-r7` 变异全套仍绿，独立同名包夹具才能检出）；C-1 `touch` 已有真实 class 仍通过（D-025 已写明依赖可信 Gradle 任务行）。上轮 A1/A2 原样夹具两入口已转绿。架构自测 599 通过；编排自测首次 64/2（S2，复跑 66/0，原因未确认）；统一检查 PASS。证据 `archive-20261213/review/wave2-99-sol-r3/`（127 份，SHA-256 校验通过）。
+- **复审**：`gpt-6.2-sol`（D-040）第三轮限范围复核 `627c8aa5`，结论**不通过**：A-1 漏报（`deep-debug-star-with-production-child`：调试包 `a.b` 自身有 `leak()`，星号导入 `a.b.*` 且调用它，生产子包 `a.b.c.d` 把导入掩盖成生产引用；debug 字节码确认调用调试函数）；A-2 误报（`prod-property-member-suffix`：生产属性 `...feature.settings.shortcut.length` 仍报 R7）；B-1 下游索引证据不足（`drop-annotation-from-r7` 变异全套仍绿，独立同名包夹具才能检出）；C-1 `touch` 已有真实 class 仍通过（D-025 已写明依赖可信 Gradle 任务行）。上轮 A1/A2 原样夹具两入口已转绿。架构自测 599 通过；编排自测首次 64/2（S2，复跑 66/0，原因未确认）；统一检查 PASS。证据 `archive-20261213/review/wave2-99-sol-r3/`（127 份，SHA-256 校验通过）。
 - **A 类修复**（`scripts/architecture_guard.py`）：星号导入判定改为「导入的包本身是调试包声明（`packages.get(name_) is True`）→ 命中」优先于生产子树检查（修复 A-1；导入隐式生产父包的 `r7implstar` 仍放行）；非星号链新增「生产声明前缀比调试声明更贴近链」的放行（`production_prefix` 长度大于 `best` 即按生产引用，修复 A-2，同时保留 `back-into-debug` 类调试声明更贴近链时的命中）。
 - **回归夹具**（`scripts/architecture_guard_test.sh`）：新增 `r7deepdebugstar`（调试包星号导入命中）、`r7propmember`（生产属性后 `.length` 放行）、`r7anncollide`（注解扩展与已声明生产包同名、显式导入按声明命中——索引决定性），并新增变异 16b（R7 收集时跳过 `debugThing`，`r7anncollide` 漏报）。架构自测 604 通过 / 0 失败。
 - **验证**：两入口 PASS（58 处 / 25 文件，基线外 0 处）；`check_test.sh` 66 通过；`scripts/check.sh` 待本轮末统一运行。- **取证修正（astra 分析发现）**：`r7propmember` 原来用 `val shortcut = 9` 读 `.length`，K2 两个变体都编译不过（改成 `"stable"`，`.length` 合法）；变异 16b 的 sed 生成非法 Python（`for … if …:`），解释器启动失败 rc=1 被 `rc_is 1` 当成「变异被守住」。修正：`mutate()` 增加变异后 `compile()` 检查，语法错误直接判定变异无效；16b 改为 `for declared in []:`（可执行、守卫正常执行并放行），断言改为 `rc_out 0 "$PASS"`。架构自测 604 通过 / 0 失败。
-- **熔断（AGENTS.md「熔断」）**：同一验收问题（#99 的 R7 契约）连续三轮限范围复核未通过（r1b / r2 / r3）。现象：每轮修复都能让当轮夹具转绿，下一轮又出现同类新误报或漏报——r1b 同名生产子包与截短全限定名、r2 生产子包顶层函数/属性与隐式生产父包星号导入、r3 调试包自身星号导入被生产子包掩盖与生产属性成员后缀。三轮改动分别为 `ddccc2fc`、`66505e37`、`a0c496e8`（均在 `main`，可回退到任一提交；`23af2c82` 为三轮前的起点）。已排除的假设：包互斥本身失效（真实仓库与夹具均 PASS）；真实仓库存在同类误报（两入口始终 PASS）；自测数量不足（596 → 604）。共同前提待重新检验：R7 用字符串前缀与包名启发式推断 Kotlin 的解析结果，而导入目标、包名、类型名、函数名、属性名共用同一命名空间，词法信息可能不足以区分。按 D-024 / D-031 已交 `gpt-6.2-astra` 做独立原因分析并给出建议（证据目录 `archive-20261213/review/wave2-99-astra-breaker/`）；下一步按建议写出可证伪的实验再继续，签收前不标记通过。
+- **熔断（AGENTS.md「熔断」）**：同一验收问题（#99 的 R7 契约）连续三轮限范围复核未通过（r1b / r2 / r3）。现象：每轮修复都能让当轮夹具转绿，下一轮又出现同类新误报或漏报——r1b 同名生产子包与截短全限定名、r2 生产子包顶层函数/属性与隐式生产父包星号导入、r3 调试包自身星号导入被生产子包掩盖与生产属性成员后缀。三轮改动分别为 `5212c668`、`627c8aa5`、`2d28e30f`（均在 `main`，可回退到任一提交；`128a75b9` 为三轮前的起点）。已排除的假设：包互斥本身失效（真实仓库与夹具均 PASS）；真实仓库存在同类误报（两入口始终 PASS）；自测数量不足（596 → 604）。共同前提待重新检验：R7 用字符串前缀与包名启发式推断 Kotlin 的解析结果，而导入目标、包名、类型名、函数名、属性名共用同一命名空间，词法信息可能不足以区分。按 D-024 / D-031 已交 `gpt-6.2-astra` 做独立原因分析并给出建议（证据目录 `archive-20261213/review/wave2-99-astra-breaker/`）；下一步按建议写出可证伪的实验再继续，签收前不标记通过。
 
 - **D-041 契约落地（2026-12-13）**：按所有者批准的 D-041（路线 B：调试保留子树 + 明写路径）重写 R7 守卫与自测，不改真实仓库基线（R7 仍为 0）。
   - **守卫改动**（`scripts/architecture_guard.py`）：新增 `DEBUG_ROOTS = (APP_PACKAGE + ".debug", APP_PACKAGE + ".ui.preview")` 与 `debug_root_layout()` 布局检查（`app/src/debug` 必须在保留根内，生产源集不得落入保留根，违反输出 `LAYOUT root:`、退出 1、不进基线、`--update-baseline` / `--init-baseline` 拒绝，工作区与 `--git-ref` 一致）；`debug_reference(target, full)` 改为对写出的路径做完整词段比对（星号导入登记包路径、不带 `.*`）；删除 `debug_only_symbols`、`_production_subtree`、`_production_member`、`production_symbols`、`containing_package` 及仅服务于旧机制的死代码；包互斥、`check_module`、R1–R6 保持不变。
   - **F1–F7 对应夹具**（`scripts/architecture_guard_test.sh`）：F1 `f1-shadow-param`（参数 `com` 遮蔽但写出保留根仍命中）；F2 `f2-overload-fqn`（debug 变体可编译的同形全限定名按写出路径命中；release 无法解析调试符号是 D-041 的既定后果）；F3 `f3-upper-segment`（保留根下大写段 `ReviewDebug.settings()` 按写出路径登记）；F4 `f4-prop-member`（生产属性 `.length` 合法放行）；F5/F6 `f5-f6-star-and-ann`（保留根星号导入登记包路径、注解不干扰）；F7 `f7-debug-outside` / `f7-prod-inside` / `f7-prod-sibling-ancestor`（调试移出保留根与生产落入保留根在工作区 / `--init-baseline` / `--git-ref HEAD` 均触发 `LAYOUT root:`，生产兄弟包 `debugger` / `ui.previewer` 与祖先包合法）。
   - **变异清单**：退役旧符号收集变异 15/27/32；改写变异 16（保留根词段边界）、16b（跳过 `debug_root_layout`）、24（星号导入不去掉 `.*`）；更新变异 101（`package_mutex`）、102（删除保留根比对，R7 永不命中）；新增变异 103（R7 只看首个大写段截短的 `target`）。
   - **文档与证据**：同步更新 `ARCHITECTURE.md` 第 2 节、`docs/architecture-guard-test-mapping.md` 第 6 节；实跑证据归档于 `archive-20261213/integration/wave2-99/step2-r4-contract/`（含 `README.md` 与 `SHA256SUMS`）。
-  - **集成与反向验收（集成者）**：子会话两笔提交 `b3608a16`（守卫）、`0c27e467`（文档）快进合入 `main`（`4c1cdad3` 之上），差异 5 文件 +255/−302。反向验收用独立夹具复跑（`ARCHITECTURE_GUARD_ROOT` 指向临时仓库）：生产显式导入调试类型 → R7 命中；星号导入保留根 → 登记包路径不带 `.*`；`as` 别名与全限定名 → 按写出目标命中；生产兄弟包 `debugger`、祖先包 `ui` → PASS；调试文件移出保留根 → `LAYOUT root:` 且 `--init-baseline` 拒绝（rc 1）；`ui.preview` 根内合法；生产文件声明 `com.saschl.cameragps.debug` → `LAYOUT root:`；星号导入调试子包 → 子包路径；链等于保留根 → 根路径；公共库导入 → R7。全部符合 D-041。补一条反向变异 104（`DEBUG_ROOTS` 丢掉 `ui.preview` 第二个保留根 → `ui.preview` 调试文件报 `LAYOUT root:`），架构自测 604 通过 / 0 失败。
-  - **sol r4 限范围复核（`66a1d8dd`，D-040）**：结论**不通过**。A-01 保留根布局被 `check_module` 盖过：公共库源集声明落入保留根的包、调试文件声明公共库包时，工作区与 `--git-ref` 入口返回 2 而不是 `LAYOUT root:` / 1，两种基线写入模式也未拒绝；A-02 F3 与 F5/F6 的第二条期望诊断被 `rc_out` 忽略（漏报 `ReviewDebug.shortcut`、缺少星号诊断或保留 `.*` 时自测仍 604/604）；A-03 退役的顶层声明收集仍在运行（`Declarations.top_level` 唯一读取者是旧自测）。B 类：F1 / F2 样例两种 K2 编译均失败、F4 未覆盖 astra 的同文件 `private` 反例、`--help` 仍描述旧 R7、迁移表漏列变异 104、计划记录高估 F7 对生产越根的入口覆盖。C 类确认：两对 Kotlin 绑定反例按明写路径得到预期结果，独立执行的变异 16、16b、24、101–104 均产生预期变化，十组反向验收复跑一致，两入口 58 处 / 25 文件、R7 为 0、R1–R6 历史诊断逐行一致。证据 `archive-20261213/review/wave2-99-sol-r4/`（含 `probe.py`、`k2-probe.py` 与各日志）。
+  - **集成与反向验收（集成者）**：子会话两笔提交 `08bb5ebf`（守卫）、`5f020ce8`（文档）快进合入 `main`（`9eb23c2a` 之上），差异 5 文件 +255/−302。反向验收用独立夹具复跑（`ARCHITECTURE_GUARD_ROOT` 指向临时仓库）：生产显式导入调试类型 → R7 命中；星号导入保留根 → 登记包路径不带 `.*`；`as` 别名与全限定名 → 按写出目标命中；生产兄弟包 `debugger`、祖先包 `ui` → PASS；调试文件移出保留根 → `LAYOUT root:` 且 `--init-baseline` 拒绝（rc 1）；`ui.preview` 根内合法；生产文件声明 `com.saschl.cameragps.debug` → `LAYOUT root:`；星号导入调试子包 → 子包路径；链等于保留根 → 根路径；公共库导入 → R7。全部符合 D-041。补一条反向变异 104（`DEBUG_ROOTS` 丢掉 `ui.preview` 第二个保留根 → `ui.preview` 调试文件报 `LAYOUT root:`），架构自测 604 通过 / 0 失败。
+  - **sol r4 限范围复核（`e4764192`，D-040）**：结论**不通过**。A-01 保留根布局被 `check_module` 盖过：公共库源集声明落入保留根的包、调试文件声明公共库包时，工作区与 `--git-ref` 入口返回 2 而不是 `LAYOUT root:` / 1，两种基线写入模式也未拒绝；A-02 F3 与 F5/F6 的第二条期望诊断被 `rc_out` 忽略（漏报 `ReviewDebug.shortcut`、缺少星号诊断或保留 `.*` 时自测仍 604/604）；A-03 退役的顶层声明收集仍在运行（`Declarations.top_level` 唯一读取者是旧自测）。B 类：F1 / F2 样例两种 K2 编译均失败、F4 未覆盖 astra 的同文件 `private` 反例、`--help` 仍描述旧 R7、迁移表漏列变异 104、计划记录高估 F7 对生产越根的入口覆盖。C 类确认：两对 Kotlin 绑定反例按明写路径得到预期结果，独立执行的变异 16、16b、24、101–104 均产生预期变化，十组反向验收复跑一致，两入口 58 处 / 25 文件、R7 为 0、R1–R6 历史诊断逐行一致。证据 `archive-20261213/review/wave2-99-sol-r4/`（含 `probe.py`、`k2-probe.py` 与各日志）。
   - **A 类修复**（`scripts/architecture_guard.py`、`scripts/architecture_guard_test.sh`）：`scan` 在存在保留根布局违规时跳过 `check_module`，布局违规按 D-041 优先输出 `LAYOUT root:` 并退出 1；删除 `Declarations.top_level` 与对应写入；`rc_out` 改为逐条断言全部期望诊断；F1 改为可编译的同名局部变量样例，F2 声明 `Int` / `Long` 两个重载使 `pick(1L)` 可编译，F4 增加生产文件按全限定名访问本文件 `private` 顶层属性；新增 `f7-prod-inside-lib`（`commonMain` / `androidMain` 落入保留根、`--init-baseline` 拒绝且不写基线）与 `f7-debug-lib-pkg`（调试文件声明公共库包）。B 类同步：`scripts/architecture_guard.sh` 头注释与 `--help` 改写为 D-041 语义，迁移表补变异 104 与上述夹具变更，计划记录订正 F7 覆盖说明。架构自测 610 通过 / 0 失败。
-  - **sol r5 限范围复核（`15fdebec`，D-040）**：结论**不通过**。A-01、A-03 已关闭（布局拒绝在工作区 / `--git-ref` / 两种基线写入模式均退出 1；无布局违规时模块错误仍退出 2；`Declarations.top_level` 已移除且具名类型索引正常）。A-02 仍有残留：移除 `ReviewDebug.shortcut` 或整条星号诊断会让自测转红，但仅让 F5/F6 的星号目标保留 `.*` 时自测仍 610 / 0——`grep -qF` 把正确包名当成错误诊断的子串。B 类：F1 / F2 样例在 release 变体编译失败、F2 仍只有 `Int` 重载、计划记录仍高估 F7 生产侧历史入口与更新模式覆盖。C 类：独立重跑 610 / 0，两入口 58 处 / 25 文件、R7 为 0，R1–R6 历史诊断逐行一致，变异 16、16b、24、101–104 均被检出。证据 `archive-20261213/review/wave2-99-sol-r5/`（52 项校验通过）。
+  - **sol r5 限范围复核（`065923e4`，D-040）**：结论**不通过**。A-01、A-03 已关闭（布局拒绝在工作区 / `--git-ref` / 两种基线写入模式均退出 1；无布局违规时模块错误仍退出 2；`Declarations.top_level` 已移除且具名类型索引正常）。A-02 仍有残留：移除 `ReviewDebug.shortcut` 或整条星号诊断会让自测转红，但仅让 F5/F6 的星号目标保留 `.*` 时自测仍 610 / 0——`grep -qF` 把正确包名当成错误诊断的子串。B 类：F1 / F2 样例在 release 变体编译失败、F2 仍只有 `Int` 重载、计划记录仍高估 F7 生产侧历史入口与更新模式覆盖。C 类：独立重跑 610 / 0，两入口 58 处 / 25 文件、R7 为 0，R1–R6 历史诊断逐行一致，变异 16、16b、24、101–104 均被检出。证据 `archive-20261213/review/wave2-99-sol-r5/`（52 项校验通过）。
   - **r5 修复**：`rc_out` 的规则命中行（`R*` 开头）改为整行比对（`LAYOUT` 与汇总行仍按子串），保留 `.*` 的变异现在让 F5/F6 与「真实仓库」断言转红；F2 补 `Long` 重载（K2 字节码确认调用 `pick(Long)`，debug 变体编译通过；release 无法解析调试符号是 D-041 的既定后果，引用调试专属符号的生产代码本就不该存在，已在迁移表记录）；F7 补 `f7-prod-inside-history`（提交里越根布局 + `--git-ref HEAD` 拒绝）与 `f7-prod-inside-update`（基线含可清理旧键且已提交，同一 `--update-baseline` 调用核对退出码、诊断与基线字节不变）。架构自测 615 通过 / 0 失败。
-  - **sol r6 限范围复核（`384a62cd`，D-040）**：结论**不通过**。A-02 已关闭（仅保留星号 `.*` 时目标断言转红）；F7 历史入口可检出指定变异。阻塞项：`f7-prod-inside-update` 未把基线提交到 HEAD、首次更新后才取哈希，绕过布局拒绝时因基线未提交而退出 2，无法捕获「先清理旧键再报布局违规」的回归。B 类：F1/F2 经 K2 验证为 debug 编译成功、release 无法解析调试符号，迁移表记录正确，但计划仍称 F2 两变体可编译；星号变异归档里 7 个失败由临时目录找不到 Git 仓库引起，被误归给变异。C 类：原版自测 615 / 0，两入口 58 处 / 25 文件、R7 为 0，R1–R6 历史诊断逐行一致，包互斥、无布局违规时模块检查退出 2、基线锁定与指定变异均复核。证据 `archive-20261213/review/wave2-99-sol-r6/`（49 项校验通过）。
-  - **r6 修复（`1e4332be`）**：`f7-prod-inside-update` 改为「基线含可清理旧键并提交到 HEAD → 删除来源 → 首次调用前取哈希 → 同一 `--update-baseline` 调用核对退出码 1、`LAYOUT root:` 诊断与基线字节不变」；把守卫改成「只在包互斥时拒绝」的变异会让该夹具与其余 21 条断言转红。计划记录订正 F2 的 K2 结论；星号变异证据改用干净检出里的重跑日志（608 通过 / 6 失败，全部为变异相关断言），旧归档日志标注为运行位置导致的 7 条无关失败。架构自测 614 通过 / 0 失败；`scripts/check.sh` 末行 `check: PASS`、rc=0。
-  - **sol r7 限范围复核（`1e4332be`，D-040）：通过**。A 类阻塞关闭：独立夹具确认旧 R1 键已提交到 HEAD，原版报告 `LAYOUT root:`、退出 1、基线字节不变；「先删旧键再拒绝」的精确变异只让基线字节断言转红（613 通过 / 1 失败）；移除越界文件后原版正常清理旧键。B 类记录问题已处理：计划中最后一处 F2「两变体可编译」改为 debug 编译成功、release 无法解析调试符号；r6 修复改记在本轮名下；星号变异干净重跑 608 / 6、更新拒绝归档干净重跑 599 / 15，均已注明。C 类：自测 614 / 0、两入口 58 处 / 25 文件（R7 0）、R1–R6 历史诊断一致、包互斥、无布局违规时模块检查退出 2、基线锁定与 `--git-ref`、变异 16/16b/24/101–104 逐项检出、A-02 窄星号变异只使 F5/F6 转红；`check.sh` 末行 `check: PASS`（2,107 项主机测试、行覆盖 79.83%）。证据 `archive-20261213/review/wave2-99-sol-r7/`（`SHA256SUMS` 校验通过）。
-  - **发布 `0.16.4`（2026-12-13，D-039）**：versionCode 47；APK 仅 arm64-v8a、签名与钉定证书一致、语言资源合规；归档 `release/alpha-gps-0.16.4.apk` + `SHA256SUMS`；tag `v0.16.4` → `a3cd2b28` 已推主仓库并建 release、资产上传与下载对账通过。GitHub 步骤按 D-042 不做（首次 `--publish` 默认带 GitHub 步骤被指纹扫描拦下，命中为历史 blob 中的 T3 署名邮箱字面引用，主仓库未受影响）。
+  - **sol r6 限范围复核（`2915a174`，D-040）**：结论**不通过**。A-02 已关闭（仅保留星号 `.*` 时目标断言转红）；F7 历史入口可检出指定变异。阻塞项：`f7-prod-inside-update` 未把基线提交到 HEAD、首次更新后才取哈希，绕过布局拒绝时因基线未提交而退出 2，无法捕获「先清理旧键再报布局违规」的回归。B 类：F1/F2 经 K2 验证为 debug 编译成功、release 无法解析调试符号，迁移表记录正确，但计划仍称 F2 两变体可编译；星号变异归档里 7 个失败由临时目录找不到 Git 仓库引起，被误归给变异。C 类：原版自测 615 / 0，两入口 58 处 / 25 文件、R7 为 0，R1–R6 历史诊断逐行一致，包互斥、无布局违规时模块检查退出 2、基线锁定与指定变异均复核。证据 `archive-20261213/review/wave2-99-sol-r6/`（49 项校验通过）。
+  - **r6 修复（`74401903`）**：`f7-prod-inside-update` 改为「基线含可清理旧键并提交到 HEAD → 删除来源 → 首次调用前取哈希 → 同一 `--update-baseline` 调用核对退出码 1、`LAYOUT root:` 诊断与基线字节不变」；把守卫改成「只在包互斥时拒绝」的变异会让该夹具与其余 21 条断言转红。计划记录订正 F2 的 K2 结论；星号变异证据改用干净检出里的重跑日志（608 通过 / 6 失败，全部为变异相关断言），旧归档日志标注为运行位置导致的 7 条无关失败。架构自测 614 通过 / 0 失败；`scripts/check.sh` 末行 `check: PASS`、rc=0。
+  - **sol r7 限范围复核（`74401903`，D-040）：通过**。A 类阻塞关闭：独立夹具确认旧 R1 键已提交到 HEAD，原版报告 `LAYOUT root:`、退出 1、基线字节不变；「先删旧键再拒绝」的精确变异只让基线字节断言转红（613 通过 / 1 失败）；移除越界文件后原版正常清理旧键。B 类记录问题已处理：计划中最后一处 F2「两变体可编译」改为 debug 编译成功、release 无法解析调试符号；r6 修复改记在本轮名下；星号变异干净重跑 608 / 6、更新拒绝归档干净重跑 599 / 15，均已注明。C 类：自测 614 / 0、两入口 58 处 / 25 文件（R7 0）、R1–R6 历史诊断一致、包互斥、无布局违规时模块检查退出 2、基线锁定与 `--git-ref`、变异 16/16b/24/101–104 逐项检出、A-02 窄星号变异只使 F5/F6 转红；`check.sh` 末行 `check: PASS`（2,107 项主机测试、行覆盖 79.83%）。证据 `archive-20261213/review/wave2-99-sol-r7/`（`SHA256SUMS` 校验通过）。
+  - **发布 `0.16.4`（2026-12-13，D-039）**：versionCode 47；APK 仅 arm64-v8a、签名与钉定证书一致、语言资源合规；归档 `release/alpha-gps-0.16.4.apk` + `SHA256SUMS`；tag `v0.16.4` → `652b7772` 已推主仓库并建 release、资产上传与下载对账通过。GitHub 步骤按 D-042 不做（首次 `--publish` 默认带 GitHub 步骤被指纹扫描拦下，命中为历史 blob 中的 T3 署名邮箱字面引用，主仓库未受影响）。
   - **签收（2026-12-13，独立复审 sol r7 通过后）**：#99 按 D-038 / D-040 / D-041 完成——旧断言按族清点（559–564 族表三类之和等于 1,761）、调试与生产声明包互斥、R7 改为保留子树 + 明写路径、手写绑定解析退役；`:app:compileReleaseKotlin --rerun` 作为统一入口的编译动作级证据；限范围复核 r4 → r7 四轮全部记录在案，最终 r7 通过。待办条目移出 `docs/todo.md`，按 D-039 发布 `0.16.4`。子会话自查提到的「`sharednew/src/androidMain` 落入保留根」用例原先被 `check_module` 盖过（sol r4 A-01），已改为保留根布局优先报告，并补 `f7-prod-inside-lib` / `f7-debug-lib-pkg` 夹具与 `--init-baseline` 拒绝断言。`scripts/check.sh` 末行 `check: PASS`、rc=0。
+
+### 历史清理、GitHub 恢复与分工调整（2026-12-15，D-043 / D-044 / D-045）
+
+- **起因与排查**：`0.16.4` 发版时 GitHub 步骤被指纹扫描拦下（见上一条「发布 `0.16.4`」）。所有者要求清理，并让之后的 GitHub 推送不再需要人工处理。排查：GitHub 上的 `main` 停在 `40265607`（`v0.6.3`），不是分叉，是 `v0.6.3` 之后从未推送；对 `main`、`v0.16.3`、`v0.16.4` 的全量扫描只有 4 个历史对象命中——`DECISIONS.md` 与本文件的旧版本里引用的一处署名尾注邮箱字面量（D-029 改写去掉了提交说明里的尾注，文档里的字面引用留了下来），全部落在 `7baf8b0c` 之后的 46 个提交里。第一次尝试 `git filter-repo --refs main v0.16.3 v0.16.4` 在临时克隆里把更早的 1,987 个提交也换了哈希，作废、没有推送。
+- **所有者的回答**（五项，见第 5 节 2026-12-15 补充表）：历史清理「执行，映射表入库」；推送范围「同时补发 GitHub Release」；后续发版「恢复为默认执行」；`b3-b57-inflight`「本地与远端都删」；本机指纹名单「创建并自检」。分工：「同意，使用1个glm和最多1个mmdsf开发，sol high审阅，3轮不通过用neon medium决策」。
+- **定点改写**：46 个提交（`7baf8b0c..57a08449`）逐个取原始字节，只换 `tree` / `parent` 行；4 个 blob 里的邮箱字面量换成 `noreply@example.invalid`，每个 1 处。`main`：`57a08449` → `c03c3cca`；`v0.16.3`：`ae28a781` → `15f4d2f3`；`v0.16.4`：`a3cd2b28` → `652b7772`。两版的 APK 与主仓库上的 release 资产不变，主仓库的 release 记录仍指向旧提交号。完整对应表入库 `docs/history-rewrites.md`。
+- **核对**：`main~46` 仍是 `7baf8b0c`；链顶的树与改写前逐字节相同；46 个提交的作者、提交者、时间、说明逐项相同；新旧两条链的对象差异只有 4 个 blob、46 个提交、15 个树（新旧各一份），其中 8 个提交的树有变化、差异只在上述两份文档；对邮箱字面量的 pickaxe 在 `main` 与两个标签上为 0；`python3 scripts/release_fingerprint_scan.py $(git rev-parse main v0.16.3 v0.16.4)` 通过（26,847 个可达对象，通用模式；配置本机名单之后「通用模式 + 本机配置指纹」同样通过）。没有格式特征的私有词按 `AGENTS.md` 逐个核对：主机名三种写法、签名文件路径及其文件名在入库内容里为 0；主仓库路径与公开的 GitHub 路径相同，本机远端名只出现在保留下来的包名里。
+- **推送与同步**：`--force-with-lease`（三个引用都钉在旧哈希）强推主仓库成功，`pre-push` 钩子对新链全量扫描通过（其中 517 个新增对象）；本检出的 `main` 与两个标签换到新哈希（树相同，工作区无变化）。`b3-b57-inflight`（`45605936`，2 个未合入提交）本地与主仓库都已删除。
+- **本机指纹名单**：`scripts/release.fingerprints`（不入库，0600）3 条，都是主仓库主机名的写法（带端口 / 不带端口 / 裸域名）。自检：`HEAD` 与全部本地分支、标签零命中；反向对照用一条必然命中的条目（`FINGERPRINT=alpha-gps`）确认名单确实被读取（609 处命中、rc=1）。
+- **引用换算**：入库文件里引用这 46 个旧提交号的 127 处（`DECISIONS.md` 10、`docs/architecture-guard-test-mapping.md` 8、本文件 106、`docs/todo.md` 2、`scripts/architecture_guard_test.sh` 1）已按对应表换成新号；提交说明里的旧号不改。
+- **统一检查**：两次运行，第二次通过。第一次（09:13）在 gradle-tests 段失败：`:app:testDebugUnitTest` 的测试进程在原生代码里崩溃（SIGSEGV，退出码 134），只跑完 60 个用例；崩溃栈是 Default 调度器上的协程 → `RoomDatabase.useConnection` → `CameraDeviceDAO_Impl.findDevice` → `BundledSQLiteStatementKt.nativeBindText` → `libc.so.6`，不是断言失败。本批只改文档与 `scripts/architecture_guard_test.sh` 的一处提交号引用，没有改应用代码；`HostAppRig.cancelAndWait` 的注释写明它不等「图自己另起、scope 的 Job 覆盖不到的工作」，关库时这种工作可能还在途，判断为既有的测试隔离缺口，记为待办 #120。第二次（09:19）末行 `check: PASS`：`sharednew` 1709 + `app` 398 = 2107 个测试本次执行、零失败，`:app:compileReleaseKotlin` 本次执行，行覆盖 79.82%（22468 / 28147）。通过之后工作区只补了本条与待办 #120（纯文档），没有重跑。
+- **复审**：**未复审**（本批由集成者完成，尚未交 sol 复审）。
+- **GitHub 补发**：进行中，结果记在下一条。
 
 ### 持续进行
 
@@ -1938,7 +1962,7 @@ find app/build sharednew/build heif/build -type f \( -name 'TEST-*.xml' -o -name
 1. 记录待验提交号、受影响规则、基线命令与结果 XML。先跑目标测试确认是绿；写清范围，例如「位置包：G2 / G3 / G1 / G7 / G8，`s '*LocationPacket*Test'`」「数据库：D1 / D2 / 错 owner，`s '*CameraDeviceIntentDaoTest'`」。
 2. 一次只改变一个判定并保存 diff；用该行的命令重新执行，记录结果属于哪一种：指定断言失败、别的断言失败、编译 / 环境失败、未发现。只有触发相关行为断言才算有效检出。
 3. 在该副本用 `git diff -- <本例文件>` 确认只含此次埋错，反向应用补丁或只还原该文件；不得整仓 reset。`git diff --exit-code` 无差异后重跑同一测试转绿，再开始下一例。
-4. 全部还原后跑 G；记录「提交 / 规则 / 改动 / 命令 / 原始与错误结果 / 实际捕获用例 / 恢复后结果」。如漏网：先解释后果，补最小断言，再重做同一单点；同一个漏网补了三轮还没被检出，按 D-021 / D-031 停手、请 astra 分析原因。保留本机简短记录，公开摘要去掉机器绝对路径。审核者按字段独立复核，特别核对「期望值来自哪里」。
+4. 全部还原后跑 G；记录「提交 / 规则 / 改动 / 命令 / 原始与错误结果 / 实际捕获用例 / 恢复后结果」。如漏网：先解释后果，补最小断言，再重做同一单点；同一个漏网补了三轮还没被检出，按 D-021 / D-045 停手、请 neon（推理档 medium）分析原因。保留本机简短记录，公开摘要去掉机器绝对路径。审核者按字段独立复核，特别核对「期望值来自哪里」。
 5. 只能报告「本次抽的 N 个中有 M 个被检出」。全量变异工具（PIT / Descartes）的接入会增加 Android / KMP / JVM 字节码适配、Robolectric 与协程状态机噪声、等价变异筛查和多次执行成本；对当前项目，手挑更容易说明与用户故障的关系。若今后核心 JVM 类变多并反复出现同类漏网，可在单个纯逻辑包限时试点，记录耗时、可解释变异、等价项和新增发现，再决定是否扩展。没有全量得分时标「未测」。
 
 **待办的登记规则。** `docs/todo.md` 一次只加入已启动批次的可执行小步，按现有最高编号向后分配空号，不复用 #67 / #74 等旧号；F 编号是方案里的稳定标识，独立于日常待办数字。并行进行的当期待办（例如已发现影响发版的缺陷）按当日纪律登记，不能以「未来批次」拖延；遵循 P1 > P2 > P3。条目写法：做什么写对象和边界，验收写命令、期望输出和反例，依据写批准方案的 F 编号、`docs/audit-2026-12.md` 对应条目、源码路径及符号；标题示例「编号 N · B3 / F-E04：修正 Wi-Fi 库的普通权限声明」。不要把全部计划项一次复制进去。

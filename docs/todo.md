@@ -15,9 +15,16 @@
 ## P1
 
 ### 118. 其它「历史里从未出现某状态」断言可能被调度器合并抽样（复审 R2-05）
-- 做什么：`BleAttemptSummaryTest` 第 575 行附近与 `CameraLocationLinkingTest` 第 1256 行附近的用例，用普通测试调度器把 `orchestrator.sessions` 收进列表，再断言阶段序列；与 `WifiRemoteDownloadTest` 在 `6d1a611b` 修之前是同一种写法，`StateFlow` 背靠背的两次更新会被合并，断言看到的是抽样值。按同一做法换成逐次记录（`UnconfinedTestDispatcher`），断言不动；动手时 `git grep` 找全同类写法，不限于这两处。
+- 做什么：`BleAttemptSummaryTest` 第 575 行附近与 `CameraLocationLinkingTest` 第 1256 行附近的用例，用普通测试调度器把 `orchestrator.sessions` 收进列表，再断言阶段序列；与 `WifiRemoteDownloadTest` 在 `6a567564` 修之前是同一种写法，`StateFlow` 背靠背的两次更新会被合并，断言看到的是抽样值。按同一做法换成逐次记录（`UnconfinedTestDispatcher`），断言不动；动手时 `git grep` 找全同类写法，不限于这两处。
 - 验收：每处先埋一个「只在两次更新之间闪现该状态」的错确认变红、还原后通过；同类写法清零；`scripts/check.sh` 末行 `check: PASS`。
 - 依据：`DECISIONS.md` D-034；`docs/audit-2026-12-plan.md` 第 8 节「Wave 1 限范围复核（第二轮）与处置」R2-05；`sharednew/src/commonTest/kotlin/com/sasch/cameragps/sharednew/bluetooth/session/BleAttemptSummaryTest.kt:575`、`sharednew/src/commonTest/kotlin/com/sasch/cameragps/sharednew/bluetooth/session/CameraLocationLinkingTest.kt:1256`；`sharednew/src/commonTest/kotlin/com/sasch/cameragps/sharednew/remote/wifi/WifiRemoteDownloadTest.kt`（`recordWifiRemoteStates`）。
+
+## P2
+
+### 120. 单元测试进程偶发原生崩溃：数据库关闭后仍有协程在查询设备表
+- 做什么：`:app:testDebugUnitTest` 的测试进程在 `BundledSQLiteStatementKt.nativeBindText` 里 SIGSEGV（退出码 134），调用来自 Default 调度器上一个不在测试调用栈上的协程（`CameraDeviceDAO_Impl.findDevice`）。`HostAppRig.close()` 只等到 `AppServices.scope` 的 Job 完成就关数据库，注释写明不等「图自己另起、scope 的 Job 覆盖不到的工作」。找出是哪一个被测组件在 scope 之外另起工作并读设备表（先查 `CameraDeviceCompanionServiceTest`、`HostAppRigTest`、`AssociatedDeviceReadTest` 这三个用真实 Room 的测试类），把这份工作归到 rig 会等的 Job 下，或让 rig 在关库前等它结束；不改断言。
+- 验收：先做出能重复出现的红灯（关库时后台查询仍在途的用例，或连续 `--rerun` 的崩溃统计），修后转绿；`:app:testDebugUnitTest --rerun` 连续 10 次没有进程崩溃、不产生 `app/hs_err_pid*.log`；`scripts/check.sh` 末行 `check: PASS`。
+- 依据：`docs/audit-2026-12-plan.md` 第 8 节「历史清理、GitHub 恢复与分工调整」的统一检查记录（2026-12-15 第一次失败、第二次通过）；`app/src/test/java/com/saschl/cameragps/service/HostAppRig.kt:221-238`（`cancelAndWait` 不等的范围）。
 
 ## P3
 
@@ -33,7 +40,7 @@
 
 ### 113. 设备测试结果守卫：退出码 0 不等于测试执行过
 - 做什么：设备测试在 instrumentation 没能启动时仍然成功退出（`am instrument` 报 `INSTRUMENTATION_FAILED`，Gradle 照样 `BUILD SUCCESSFUL`、退出 0，本轮 XML 是 `tests="0"`）；按类筛选时 `-Pandroid.testInstrumentationRunnerArguments.class=A,B` 只执行 A，其余类被静默丢弃，同样退出 0（推断是 AGP 把该属性值里的逗号当作多个 runner 参数的分隔符，实施时核实）。主机测试已有同类守卫（`scripts/check.sh` 退出码 4），设备测试没有。增加一个设备测试结果守卫脚本：读取本轮 `TEST-*.xml`，要求报告是本次运行新写的、`tests > 0`、`failures = errors = 0`，按类筛选时逐类核对都出现在报告里；接入 `SMOKE_TESTS.md` 自动 2 的操作，并写明同一台设备同一时刻只跑一个设备测试、退出 0 之后仍须过守卫。
-- 验收：守卫自测覆盖四种反例并全部拒绝——`tests="0"` 的报告、上一次运行遗留的旧报告、含 `failure` / `error` 的报告、筛选了两个类但报告里只有一个；`534738bb` 的真实全量报告（1,214 项 0 败）通过；自测登记进 `scripts/check.sh`；`SMOKE_TESTS.md` 自动 2 的操作与可观察结果同步。
+- 验收：守卫自测覆盖四种反例并全部拒绝——`tests="0"` 的报告、上一次运行遗留的旧报告、含 `failure` / `error` 的报告、筛选了两个类但报告里只有一个；`197d5a04` 的真实全量报告（1,214 项 0 败）通过；自测登记进 `scripts/check.sh`；`SMOKE_TESTS.md` 自动 2 的操作与可观察结果同步。
 - 依据：2026-12-13 集成 #105 时在共用模拟器（API 35 / x86_64）实测——主检出与 worktree 同时跑 `:sharednew:connectedAndroidDeviceTest`，日志出现 `android.util.AndroidException: INSTRUMENTATION_FAILED: com.sasch.cameragps.sharednew.test/androidx.test.runner.AndroidJUnitRunner` 后两个检出都退出 0 且 `sharednew/build/outputs/androidTest-results/connected/androidMain/TEST-*.xml` 为 `tests="0"`；逗号分隔的 4 个类只跑了第一个（10 项），不带筛选的全量运行为 1,214 项。`SMOKE_TESTS.md` 自动 2（第 41–53 行）；`scripts/check.sh` 的退出码 4。
 
 ### 75. 核对设备清单时钟、未保存设备路径与缺硬件状态
