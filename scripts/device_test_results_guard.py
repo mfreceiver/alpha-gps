@@ -12,7 +12,10 @@ This script validates the XML files produced in ``--results`` after a run:
 - Every XML file must parse cleanly as JUnit XML (``<testsuites>`` or ``<testsuite>`` root) with
   ``tests > 0``, ``failures = 0``, ``errors = 0``, and exact consistency between integer attributes
   and child elements (``<testcase>``, ``<failure>``, ``<error>``; and ``<testsuites>`` totals when
-  present).
+  present). Elements the guard does not count are rejected instead of ignored: children of
+  ``<testsuites>`` must be ``<testsuite>``, children of ``<testsuite>`` must be ``<properties>`` or
+  ``<testcase>``, and the other elements (``<property>``, ``<failure>``, ``<error>``, ``<skipped>``,
+  ``<system-out>``, ``<system-err>``) must not contain elements.
 - Every ``--class`` argument must appear as ``classname`` on at least one ``<testcase>``.
 - When ``--serial`` is given, every ``<testsuite>`` must declare ``<property name="device">`` with
   that exact value.
@@ -165,6 +168,33 @@ def list_result_xmls(results_dir):
     return matched
 
 
+# 守卫只统计 <testsuites>/<testsuite> 的直接 <testsuite> 与 <testcase>、<testcase> 内的
+# <failure>/<error>/<skipped>。这张表之外的元素不参与统计：留在文件里就会「属性说 0、
+# 文件里另有结果」，所以出现即拒绝，保证整份文件的计数一致。
+ALLOWED_CHILDREN = {
+    "testsuites": ("testsuite",),
+    "testsuite": ("properties", "testcase"),
+    "properties": ("property",),
+    "testcase": ("failure", "error", "skipped", "system-out", "system-err"),
+}
+
+
+def reject_uncounted_elements(node, filename):
+    allowed = ALLOWED_CHILDREN.get(node.tag, ())
+    for child in node:
+        if not (isinstance(child.tag, str) and child.tag in allowed):
+            allowed_text = (
+                ", ".join(f"<{tag}>" for tag in allowed) if allowed else "不包含子元素"
+            )
+            raise GuardError(
+                1,
+                f"module={CURRENT_MODULE}, rule=unexpected-element, file={filename}, "
+                f"detail=<{node.tag}> 下出现未纳入统计的元素 <{child.tag}>"
+                f"（只统计 {allowed_text}）",
+            )
+        reject_uncounted_elements(child, filename)
+
+
 def validate_xml_file(entry, since_mtime_ns, now_ns, expected_serial):
     filename = entry.name
     path = entry.path
@@ -208,7 +238,7 @@ def validate_xml_file(entry, since_mtime_ns, now_ns, expected_serial):
 
     try:
         root = ET.fromstring(raw)
-    except (ET.ParseError, ValueError, UnicodeError) as exc:
+    except (ET.ParseError, ValueError, UnicodeError, LookupError) as exc:
         raise GuardError(
             1,
             f"module={CURRENT_MODULE}, rule=invalid-xml, file={filename}, "
@@ -231,6 +261,8 @@ def validate_xml_file(entry, since_mtime_ns, now_ns, expected_serial):
             f"module={CURRENT_MODULE}, rule=unexpected-root, file={filename}, "
             f"detail=根元素为 <{root.tag}>，期望 <testsuites> 或 <testsuite>",
         )
+
+    reject_uncounted_elements(root, filename)
 
     file_tests = 0
     file_failures = 0

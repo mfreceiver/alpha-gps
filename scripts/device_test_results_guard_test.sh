@@ -9,6 +9,8 @@
 #   6. 反例 读不到与解析失败：无 TEST-*.xml、目录不存在、XML 截断、非 XML、tests 非整数、不可读/断链（退出 1 一行，无 traceback）
 #   7. 用法错误：缺 --results / --since / --module、--since 不存在或为目录、未知参数（退出 2）
 #   8. 可选 --serial：device 属性不符/缺失时拒绝，相符时通过
+#   9. 反例 未纳入统计的元素：<testsuites> 下并列的 <failure/>、<testsuite> 里再嵌 <testsuite>、<testcase> 里再嵌 <testcase>（都退出 1 并点名文件）；
+#      XML 声明未知编码按解析失败点名文件；<testcase> 里的 <system-out>/<skipped> 是允许的文本节点
 set -uo pipefail
 
 HERE=$(cd -- "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")" && pwd)
@@ -76,6 +78,10 @@ is_single_line() {
   local lines
   lines=$(combined_lines | wc -l)
   [ "$lines" -eq 1 ] && ! grep -qi "Traceback" "$OUT" "$ERR"
+}
+
+single_line_with_text() { # single_line_with_text <文本>：含指定文本且恰好一行无 traceback（作为 check 的命令，失败才计数）
+  has_text "$1" && is_single_line
 }
 
 has_text() {
@@ -330,7 +336,7 @@ printf '<dummy/>\n' > "$RESULTS/other.xml"
 touch -d "2026-12-16 10:00:05" -- "$RESULTS/other.xml"
 run_guard --module sharednew --results "$RESULTS" --since "$SINCE"
 check "反例 6a：目录无 TEST-*.xml 退出 1" [ "$RC" -eq 1 ]
-check "反例 6a：一行原因无 traceback 且点明 TEST-*.xml" bash -c 'grep -qF "TEST-*.xml" "$1"' _ "$OUT" && is_single_line
+check "反例 6a：一行原因无 traceback 且点明 TEST-*.xml" single_line_with_text "TEST-*.xml"
 
 reset_case
 rm -rf -- "$RESULTS"
@@ -343,14 +349,14 @@ printf "<?xml version='1.0' encoding='UTF-8' ?>\n<testsuites tests=\"1\"><testsu
 touch -d "2026-12-16 10:00:05" -- "$RESULTS/TEST-trunc.xml"
 run_guard --module sharednew --results "$RESULTS" --since "$SINCE"
 check "反例 6c：XML 截断 退出 1" [ "$RC" -eq 1 ]
-check "反例 6c：一行原因无 traceback 且点名文件" has_text "TEST-trunc.xml" && is_single_line
+check "反例 6c：一行原因无 traceback 且点名文件" single_line_with_text "TEST-trunc.xml"
 
 reset_case
 printf 'plain garbage not xml\n' > "$RESULTS/TEST-notxml.xml"
 touch -d "2026-12-16 10:00:05" -- "$RESULTS/TEST-notxml.xml"
 run_guard --module sharednew --results "$RESULTS" --since "$SINCE"
 check "反例 6d：不是 XML 退出 1" [ "$RC" -eq 1 ]
-check "反例 6d：一行原因无 traceback 且点名文件" has_text "TEST-notxml.xml" && is_single_line
+check "反例 6d：一行原因无 traceback 且点名文件" single_line_with_text "TEST-notxml.xml"
 
 reset_case
 {
@@ -364,13 +370,13 @@ reset_case
 touch -d "2026-12-16 10:00:05" -- "$RESULTS/TEST-nonint.xml"
 run_guard --module sharednew --results "$RESULTS" --since "$SINCE"
 check "反例 6e：tests 属性不是整数 退出 1" [ "$RC" -eq 1 ]
-check "反例 6e：一行原因无 traceback 且点明文件" has_text "TEST-nonint.xml" && is_single_line
+check "反例 6e：一行原因无 traceback 且点明文件" single_line_with_text "TEST-nonint.xml"
 
 reset_case
 ln -s /nonexistent-target "$RESULTS/TEST-broken.xml"
 run_guard --module sharednew --results "$RESULTS" --since "$SINCE"
 check "反例 6f：失效符号链接 TEST-broken.xml 退出 1" [ "$RC" -eq 1 ]
-check "反例 6f：一行原因无 traceback 且点名文件" has_text "TEST-broken.xml" && is_single_line
+check "反例 6f：一行原因无 traceback 且点名文件" single_line_with_text "TEST-broken.xml"
 
 echo "== 场景 7: 用法错误 =="
 reset_case
@@ -388,7 +394,7 @@ check "用法 7c：单行输出无 traceback" is_single_line
 
 run_guard --module sharednew --results "$RESULTS" --since "$CASE_DIR/no-such-stamp"
 check "用法 7d：--since 指向不存在的文件 退出 2" [ "$RC" -eq 2 ]
-check "用法 7d：单行输出且点明标记文件" has_text "no-such-stamp" && is_single_line
+check "用法 7d：单行输出且点明标记文件" single_line_with_text "no-such-stamp"
 
 run_guard --module sharednew --results "$RESULTS" --since "$RESULTS"
 check "用法 7e：--since 指向目录 退出 2" [ "$RC" -eq 2 ]
@@ -436,6 +442,88 @@ write_valid_xml "$RESULTS/TEST-serial-ok.xml" "com.example.TestA" 5 "emulator-55
 run_guard --module sharednew --results "$RESULTS" --since "$SINCE" --serial emulator-5554
 check "正例 8c：device 属性相符 退出 0" [ "$RC" -eq 0 ]
 check "正例 8c：单行摘要含串号" bash -c 'grep -qF "PASS" "$1" && grep -qF "emulator-5554" "$1"' _ "$OUT"
+
+echo "== 场景 9: 反例 未纳入统计的元素与未知编码 =="
+reset_case
+{
+  printf "<?xml version='1.0' encoding='UTF-8' ?>\n"
+  printf '<testsuites tests="1" failures="0" errors="0">\n'
+  printf '  <testsuite name="com.example.TestA" tests="1" failures="0" errors="0">\n'
+  printf '    <properties><property name="device" value="emulator-5554" /></properties>\n'
+  printf '    <testcase name="t1" classname="com.example.TestA" />\n'
+  printf '  </testsuite>\n'
+  printf '  <failure message="outside any suite" />\n'
+  printf '</testsuites>\n'
+} > "$RESULTS/TEST-outer-failure.xml"
+touch -d "2026-12-16 10:00:05" -- "$RESULTS/TEST-outer-failure.xml"
+run_guard --module sharednew --results "$RESULTS" --since "$SINCE"
+check "反例 9a：<testsuites> 下与 <testsuite> 并列的 <failure/>（属性说 0）退出 1" [ "$RC" -eq 1 ]
+check "反例 9a：点名文件" single_line_with_text "TEST-outer-failure.xml"
+check "反例 9a：诊断为 unexpected-element" has_text "rule=unexpected-element"
+
+reset_case
+{
+  printf "<?xml version='1.0' encoding='UTF-8' ?>\n"
+  printf '<testsuites tests="1" failures="0" errors="0">\n'
+  printf '  <testsuite name="outer" tests="1" failures="0" errors="0">\n'
+  printf '    <properties><property name="device" value="emulator-5554" /></properties>\n'
+  printf '    <testcase name="t1" classname="com.example.TestA" />\n'
+  printf '    <testsuite name="inner" tests="1" failures="0" errors="0">\n'
+  printf '      <testcase name="t2" classname="com.example.TestB" />\n'
+  printf '    </testsuite>\n'
+  printf '  </testsuite>\n'
+  printf '</testsuites>\n'
+} > "$RESULTS/TEST-nested-suite.xml"
+touch -d "2026-12-16 10:00:05" -- "$RESULTS/TEST-nested-suite.xml"
+run_guard --module sharednew --results "$RESULTS" --since "$SINCE" --serial emulator-5554
+check "反例 9b：<testsuite> 里再嵌 <testsuite>（内层用例与串号都没被统计）退出 1" [ "$RC" -eq 1 ]
+check "反例 9b：点名文件" single_line_with_text "TEST-nested-suite.xml"
+check "反例 9b：诊断为 unexpected-element" has_text "rule=unexpected-element"
+
+reset_case
+{
+  printf "<?xml version='1.0' encoding='UTF-8' ?>\n"
+  printf '<testsuites tests="1" failures="0" errors="0">\n'
+  printf '  <testsuite name="com.example.TestA" tests="1" failures="0" errors="0">\n'
+  printf '    <properties><property name="device" value="emulator-5554" /></properties>\n'
+  printf '    <testcase name="t1" classname="com.example.TestA"><testcase name="t2" classname="com.example.TestB" /></testcase>\n'
+  printf '  </testsuite>\n'
+  printf '</testsuites>\n'
+} > "$RESULTS/TEST-nested-case.xml"
+touch -d "2026-12-16 10:00:05" -- "$RESULTS/TEST-nested-case.xml"
+run_guard --module sharednew --results "$RESULTS" --since "$SINCE"
+check "反例 9c：<testcase> 里再嵌 <testcase>（内层没被统计）退出 1" [ "$RC" -eq 1 ]
+check "反例 9c：点名文件且诊断为 unexpected-element" bash -c 'grep -qF "TEST-nested-case.xml" "$1" && grep -qF "rule=unexpected-element" "$1"' _ "$OUT"
+
+reset_case
+{
+  printf "<?xml version='1.0' encoding='unknown-encoding' ?>\n"
+  printf '<testsuites tests="1" failures="0" errors="0">\n'
+  printf '  <testsuite name="com.example.TestA" tests="1" failures="0" errors="0">\n'
+  printf '    <testcase name="t1" classname="com.example.TestA" />\n'
+  printf '  </testsuite>\n'
+  printf '</testsuites>\n'
+} > "$RESULTS/TEST-encoding.xml"
+touch -d "2026-12-16 10:00:05" -- "$RESULTS/TEST-encoding.xml"
+run_guard --module sharednew --results "$RESULTS" --since "$SINCE"
+check "反例 9d：XML 声明了未知编码 退出 1" [ "$RC" -eq 1 ]
+check "反例 9d：按解析失败点名文件（不是 internal-error）" single_line_with_text "TEST-encoding.xml"
+check "反例 9d：诊断为 invalid-xml" has_text "rule=invalid-xml"
+
+reset_case
+{
+  printf "<?xml version='1.0' encoding='UTF-8' ?>\n"
+  printf '<testsuites tests="2" failures="0" errors="0" skipped="1">\n'
+  printf '  <testsuite name="com.example.TestA" tests="2" failures="0" errors="0" skipped="1">\n'
+  printf '    <properties><property name="device" value="emulator-5554" /></properties>\n'
+  printf '    <testcase name="t1" classname="com.example.TestA" time="0.1"><system-out>log line</system-out></testcase>\n'
+  printf '    <testcase name="t2" classname="com.example.TestA" time="0.0"><skipped /></testcase>\n'
+  printf '  </testsuite>\n'
+  printf '</testsuites>\n'
+} > "$RESULTS/TEST-text-nodes.xml"
+touch -d "2026-12-16 10:00:05" -- "$RESULTS/TEST-text-nodes.xml"
+run_guard --module sharednew --results "$RESULTS" --since "$SINCE"
+check "正例 9e：<testcase> 里的 <system-out> 与 <skipped> 不算未统计的结果节点 退出 0" [ "$RC" -eq 0 ]
 
 echo
 echo "device_test_results_guard_test: PASS=$PASS FAIL=$FAILED"
