@@ -23,6 +23,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.test.fail
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
@@ -1213,6 +1214,7 @@ class SonyImageTransferTest : WifiLoggingTest() {
             IllegalStateException("delete failed: /private/secret-partial.jpg"),
             CancellationException("cleanup cancelled: /private/secret-partial.jpg"),
             SecurityException("delete failed: /private/secret-partial.jpg"),
+            Exception("delete failed: /private/secret-partial.jpg"),
         )
         for (cleanupFailure in cleanupFailures) {
             val cleanupName = cleanupFailure::class.simpleName
@@ -1227,7 +1229,9 @@ class SonyImageTransferTest : WifiLoggingTest() {
             val dates = transfer.openCatalog()
             transfer.dayPhotos(dates.single().key)
 
-            val result = transfer.download(1L) {}
+            val result = runCatching { transfer.download(1L) {} }.getOrElse { failure ->
+                fail("cleanup=$cleanupName must not let the cleanup exception escape: $failure")
+            }
 
             assertEquals(
                 WifiImageTransferStatus.Failed, result.status,
