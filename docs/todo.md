@@ -14,11 +14,6 @@
 
 ## P3
 
-### 135. 下载用例没有「调用者仍活跃、下层自己抛取消异常」的样本（复审 B1）
-- 做什么：`SonyImageTransferTest` 的取消用例都是取消调用方（`result.cancel()`），所以删掉 `SonyImageTransfer.kt:426-431` 的取消分支后，`:437` 的 `ensureActive()` 会替它抛出取消异常，整类仍然全绿。新增一个用例：调用方不被取消，替身 `Destination` 的 `write` 直接抛 `CancellationException`（替身加一个开关，不改既有用例），断言 `download()` 原样抛出这个取消异常、`abort` 恰好一次、没有 `download failed` 诊断。
-- 验收：先有红灯——删掉 `:426-431` 整个取消分支时新用例变红（取消异常被当成失败分类），提交版本单类全绿；`scripts/check.sh` 末行 `check: PASS`。
-- 依据：`docs/audit-2026-12-plan.md` 第 8 节「待办批次」#131 / #132 B1；`sharednew/src/commonMain/kotlin/com/sasch/cameragps/sharednew/remote/wifi/SonyImageTransfer.kt:426`、`:437`；`sharednew/src/commonTest/kotlin/com/sasch/cameragps/sharednew/remote/wifi/SonyImageTransferTest.kt:120`（替身 `Destination`）。
-
 ### 136. 下载清理在取消后能否做完没有用例守住（复审 B2）
 - 做什么：`CameraImageDestination.abort()` 是挂起函数（`SonyImageTransfer.kt:26`），生产把清理包在 `withContext(NonCancellable)` 里（`:448`）；替身的 `abort()` 既不挂起也不检查取消，去掉这层包装整类仍然全绿。新增用例：替身的 `abort()` 先做一次取消检查（`currentCoroutineContext().ensureActive()` 或等价写法）再记录完成，取消下载后断言清理记录到位、`abort` 恰好一次、没有 `download cleanup failed` 诊断。
 - 验收：先有红灯——去掉 `withContext(NonCancellable)` 时新用例变红，提交版本单类全绿；`scripts/check.sh` 末行 `check: PASS`。

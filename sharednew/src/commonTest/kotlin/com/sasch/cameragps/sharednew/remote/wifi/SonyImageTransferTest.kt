@@ -123,6 +123,7 @@ class SonyImageTransferTest : WifiLoggingTest() {
         var aborted = false
         var abortAttempts = 0
         var abortFailure: Throwable? = null
+        var cancelWrite: CancellationException? = null
         var blockWrite = false
         var failWrite = false
         var failCommit = false
@@ -130,6 +131,7 @@ class SonyImageTransferTest : WifiLoggingTest() {
         var blockPrepare = false
         var prepared = false
         override suspend fun write(bytes: ByteArray) {
+            cancelWrite?.let { throw it }
             if (blockWrite) awaitCancellation()
             check(!failWrite)
             bytes.forEachIndexed { index, byte ->
@@ -513,6 +515,34 @@ class SonyImageTransferTest : WifiLoggingTest() {
         assertTrue(output.aborted)
         assertFalse(output.committed)
         assertEquals(0x9211, transport.operations.last().first)
+        queue.close()
+    }
+
+    @Test
+    fun lowerLayerCancellationDuringWritePropagatesUnchangedAndAborts() = runTest {
+        val logger = RecordingLogger().also { KmLogging.setLoggers(it) }
+        val transport = Transport()
+        val queue = PtpIpCommandQueue(transport, backgroundScope)
+        val signal = CancellationException("simulated lower-layer cancellation")
+        val output = Destination().apply { cancelWrite = signal }
+        val transfer = SonyImageTransfer(queue, ready()) { output }
+        val dates = transfer.openCatalog()
+        transfer.dayPhotos(dates.single().key)
+
+        val thrown = runCatching { transfer.download(1L) {} }.exceptionOrNull()
+
+        // 栈恢复可能复制异常，原实例在 cause 上。
+        assertTrue(thrown is CancellationException, "lower-layer cancellation must propagate: $thrown")
+        assertEquals(signal.message, thrown?.message, "lower-layer cancellation message must match")
+        assertTrue(
+            thrown === signal || thrown?.cause === signal,
+            "lower-layer cancellation must keep original signal or wrap it directly as cause",
+        )
+        assertTrue(output.aborted)
+        assertEquals(1, output.abortAttempts)
+        assertFalse(output.committed)
+        assertEquals(emptyList(), logger.warnings)
+        assertNull(logger.warnThrowable)
         queue.close()
     }
 
