@@ -9,6 +9,8 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -123,6 +125,7 @@ class SonyImageTransferTest : WifiLoggingTest() {
         var aborted = false
         var abortAttempts = 0
         var abortFailure: Throwable? = null
+        var checkCancellationInAbort = false
         var cancelWrite: CancellationException? = null
         var blockWrite = false
         var failWrite = false
@@ -154,6 +157,7 @@ class SonyImageTransferTest : WifiLoggingTest() {
         }
 
         override suspend fun abort() {
+            if (checkCancellationInAbort) currentCoroutineContext().ensureActive()
             aborted = true
             abortAttempts++
             abortFailure?.let { throw it }
@@ -538,6 +542,32 @@ class SonyImageTransferTest : WifiLoggingTest() {
             thrown === signal || thrown?.cause === signal,
             "lower-layer cancellation must keep original signal or wrap it directly as cause",
         )
+        assertTrue(output.aborted)
+        assertEquals(1, output.abortAttempts)
+        assertFalse(output.committed)
+        assertEquals(emptyList(), logger.warnings)
+        assertNull(logger.warnThrowable)
+        queue.close()
+    }
+
+    @Test
+    fun cancellationStillRunsCleanupThatChecksForCancellation() = runTest {
+        val logger = RecordingLogger().also { KmLogging.setLoggers(it) }
+        val transport = Transport()
+        val queue = PtpIpCommandQueue(transport, backgroundScope)
+        val output = Destination().apply {
+            blockWrite = true
+            checkCancellationInAbort = true
+        }
+        val transfer = SonyImageTransfer(queue, ready()) { output }
+        val dates = transfer.openCatalog()
+        transfer.dayPhotos(dates.single().key)
+
+        val job = launch { transfer.download(1L) {} }
+        runCurrent()
+        job.cancel()
+        job.join()
+
         assertTrue(output.aborted)
         assertEquals(1, output.abortAttempts)
         assertFalse(output.committed)

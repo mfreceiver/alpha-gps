@@ -14,11 +14,6 @@
 
 ## P3
 
-### 136. 下载清理在取消后能否做完没有用例守住（复审 B2）
-- 做什么：`CameraImageDestination.abort()` 是挂起函数（`SonyImageTransfer.kt:26`），生产把清理包在 `withContext(NonCancellable)` 里（`:448`）；替身的 `abort()` 既不挂起也不检查取消，去掉这层包装整类仍然全绿。新增用例：替身的 `abort()` 先做一次取消检查（`currentCoroutineContext().ensureActive()` 或等价写法）再记录完成，取消下载后断言清理记录到位、`abort` 恰好一次、没有 `download cleanup failed` 诊断。
-- 验收：先有红灯——去掉 `withContext(NonCancellable)` 时新用例变红，提交版本单类全绿；`scripts/check.sh` 末行 `check: PASS`。
-- 依据：`docs/audit-2026-12-plan.md` 第 8 节「待办批次」#131 / #132 B2；`sharednew/src/commonMain/kotlin/com/sasch/cameragps/sharednew/remote/wifi/SonyImageTransfer.kt:26`、`:447`；`sharednew/src/commonTest/kotlin/com/sasch/cameragps/sharednew/remote/wifi/SonyImageTransferTest.kt:154`。
-
 ### 137. 清理异常样本抓不出「捕获收窄到 `RuntimeException`」（复审 B3）
 - 做什么：`SonyImageTransferTest` 分类用例的三个清理异常样本（`IllegalStateException`、`CancellationException`、`SecurityException`）都是 `RuntimeException` 的子类，把 `SonyImageTransfer.kt:451` 的 `catch (cleanup: Exception)` 改成 `catch (cleanup: RuntimeException)` 整类仍然全绿。在样本表加一个普通 `Exception`（消息带一个像路径的串），循环体对每个样本的断言不变。
 - 验收：先有红灯——收窄到 `RuntimeException` 的变异让分类用例变红并指向新样本，提交版本单类全绿，放宽到 `Throwable` 仍全绿；`scripts/check.sh` 末行 `check: PASS`。
