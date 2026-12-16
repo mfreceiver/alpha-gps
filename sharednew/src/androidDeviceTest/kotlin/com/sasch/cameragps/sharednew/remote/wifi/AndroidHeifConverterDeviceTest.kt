@@ -119,6 +119,64 @@ class AndroidHeifConverterDeviceTest {
     }
 
     @Test
+    fun quadrantsWithoutRotationDecodesWithStoredCorners() = runTest {
+        assertQuadrantCorners(
+            fixture = HeifTestFixtures.quadrants,
+            fileName = "DSC04120_Q0",
+            expectedWidth = 128,
+            expectedHeight = 64,
+            topLeft = QuadrantColor.RED,
+            topRight = QuadrantColor.GREEN,
+            bottomLeft = QuadrantColor.BLUE,
+            bottomRight = QuadrantColor.WHITE,
+        )
+    }
+
+    @Test
+    fun quadrantsRotated90CounterClockwiseTurnsPixelsUpright() = runTest {
+        assertQuadrantCorners(
+            fixture = HeifTestFixtures.quadrantsRot90,
+            fileName = "DSC04120_Q90",
+            expectedWidth = 64,
+            expectedHeight = 128,
+            topLeft = QuadrantColor.GREEN,
+            topRight = QuadrantColor.WHITE,
+            bottomLeft = QuadrantColor.RED,
+            bottomRight = QuadrantColor.BLUE,
+            checkPixelDimensions = true,
+        )
+    }
+
+    @Test
+    fun quadrantsRotated180TurnsPixelsUpright() = runTest {
+        assertQuadrantCorners(
+            fixture = HeifTestFixtures.quadrantsRot180,
+            fileName = "DSC04120_Q180",
+            expectedWidth = 128,
+            expectedHeight = 64,
+            topLeft = QuadrantColor.WHITE,
+            topRight = QuadrantColor.BLUE,
+            bottomLeft = QuadrantColor.GREEN,
+            bottomRight = QuadrantColor.RED,
+        )
+    }
+
+    @Test
+    fun quadrantsRotated270CounterClockwiseTurnsPixelsUpright() = runTest {
+        assertQuadrantCorners(
+            fixture = HeifTestFixtures.quadrantsRot270,
+            fileName = "DSC04120_Q270",
+            expectedWidth = 64,
+            expectedHeight = 128,
+            topLeft = QuadrantColor.BLUE,
+            topRight = QuadrantColor.RED,
+            bottomLeft = QuadrantColor.WHITE,
+            bottomRight = QuadrantColor.GREEN,
+            checkPixelDimensions = true,
+        )
+    }
+
+    @Test
     fun aFileThatIsNotAPhotoProducesNoJpeg() = runTest {
         val folder = newFolder()
         val target = File(folder, "DSC04121.jpg")
@@ -1881,8 +1939,78 @@ class AndroidHeifConverterDeviceTest {
     private fun isRed(pixel: Int): Boolean =
         Color.red(pixel) > 240 && Color.green(pixel) < 15 && Color.blue(pixel) < 15
 
+    private suspend fun assertQuadrantCorners(
+        fixture: ByteArray,
+        fileName: String,
+        expectedWidth: Int,
+        expectedHeight: Int,
+        topLeft: QuadrantColor,
+        topRight: QuadrantColor,
+        bottomLeft: QuadrantColor,
+        bottomRight: QuadrantColor,
+        checkPixelDimensions: Boolean = false,
+    ) {
+        val folder = newFolder()
+        val source = fixture.writeTo(File(folder, "$fileName.HIF"))
+        val target = File(folder, "$fileName.jpg")
+
+        convertAndroidHeifToJpeg(source, target)
+
+        assertEquals("image/jpeg", typeOf(target), "The copy is a JPEG, whatever the camera's file was named")
+        val image = BitmapFactory.decodeFile(target.path)
+        assertEquals(expectedWidth, image.width, "$fileName width")
+        assertEquals(expectedHeight, image.height, "$fileName height")
+        val copy = ExifInterface(target.path)
+        assertEquals(
+            ExifInterface.ORIENTATION_NORMAL.toString(),
+            copy.getAttribute(ExifInterface.TAG_ORIENTATION),
+            "Applying the rotation to the pixels must not leave one for the viewer",
+        )
+        if (checkPixelDimensions) {
+            assertEquals(expectedWidth, copy.getAttributeInt(ExifInterface.TAG_PIXEL_X_DIMENSION, 0))
+            assertEquals(expectedHeight, copy.getAttributeInt(ExifInterface.TAG_PIXEL_Y_DIMENSION, 0))
+        }
+
+        val inset = 8
+        val corners = listOf(
+            Triple("top-left", inset to inset, topLeft),
+            Triple("top-right", (expectedWidth - 1 - inset) to inset, topRight),
+            Triple("bottom-left", inset to (expectedHeight - 1 - inset), bottomLeft),
+            Triple("bottom-right", (expectedWidth - 1 - inset) to (expectedHeight - 1 - inset), bottomRight),
+        )
+        val sampled = corners.joinToString(", ") { (label, coords, _) ->
+            val px = image.getPixel(coords.first, coords.second)
+            "$label@(${coords.first},${coords.second})=rgb(${Color.red(px)},${Color.green(px)},${Color.blue(px)})"
+        }
+        Log.i(TAG, "$fileName: $sampled")
+        for ((label, coords, expected) in corners) {
+            val pixel = image.getPixel(coords.first, coords.second)
+            val r = Color.red(pixel)
+            val g = Color.green(pixel)
+            val b = Color.blue(pixel)
+            assertTrue(
+                expected.matches(r, g, b),
+                "$fileName $label at (${coords.first},${coords.second}): expected $expected, actual rgb($r,$g,$b)",
+            )
+        }
+    }
+
+    private enum class QuadrantColor(val wantRed: Boolean, val wantGreen: Boolean, val wantBlue: Boolean) {
+        RED(true, false, false),
+        GREEN(false, true, false),
+        BLUE(false, false, true),
+        WHITE(true, true, true);
+
+        fun matches(r: Int, g: Int, b: Int): Boolean =
+            (if (wantRed) r > QUADRANT_HIGH else r < QUADRANT_LOW) &&
+                (if (wantGreen) g > QUADRANT_HIGH else g < QUADRANT_LOW) &&
+                (if (wantBlue) b > QUADRANT_HIGH else b < QUADRANT_LOW)
+    }
+
     private companion object {
         const val TAG = "HeifConverterTest"
+        const val QUADRANT_HIGH = 220
+        const val QUADRANT_LOW = 35
 
         /** The photo with gaps: a grid of so many tiles across and so many down. */
         const val TILES_ACROSS = 8

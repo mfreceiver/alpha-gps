@@ -1,7 +1,16 @@
-"""Generate synthetic HEVC 10-bit 4:2:2 HEIF fixtures; requires ffmpeg with libx265.
+"""Generate synthetic HEVC 10-bit 4:2:2 HEIF fixtures.
 
---grid needs no ffmpeg: it tiles the picture stored in red-422-10bit.hif into a 2x2 grid, the
-kind of image libheif asks about cancellation for while it is decoding."""
+Tools required:
+  ``ffmpeg`` with ``libx265`` on ``PATH`` (needed for all modes except ``--grid``).
+
+Usage (from anywhere, writes into ``heif/src/androidTest/assets/``):
+  python3 heif/src/test/generate_fixture.py              # red-422-10bit.hif & red-422-10bit-rotated.hif
+  python3 heif/src/test/generate_fixture.py --preview    # red-422-preview.hif (2400x1200)
+  python3 heif/src/test/generate_fixture.py --grid       # red-422-grid.hif (2x2 grid, no ffmpeg needed)
+  python3 heif/src/test/generate_fixture.py --quadrants  # quadrants-422-10bit*.hif (0/90/180/270 deg CCW)
+
+Do NOT regenerate already-checked-in fixtures unless intentionally replacing them: different
+libx265/ffmpeg versions produce different bitstream bytes for identical pixels, even under lossless=1."""
 import struct
 import argparse
 import subprocess
@@ -66,44 +75,41 @@ def grid(tile, rows, columns):
     return ftyp + metadata(len(ftyp) + len(metadata(0)) + 8) + box('mdat', sample + header)
 
 
-parser = argparse.ArgumentParser()
-parser.add_argument('--preview', action='store_true', help='Generate a 2400x1200 screen-preview fixture')
-parser.add_argument('--grid', action='store_true',
-                    help='Tile the picture of red-422-10bit.hif into a 2x2 grid; needs no ffmpeg')
-args = parser.parse_args()
-assets = Path(__file__).parent.parent / 'androidTest' / 'assets'
-if args.grid:
-    (assets / 'red-422-grid.hif').write_bytes(grid(assets / 'red-422-10bit.hif', 2, 2))
-    raise SystemExit
-width, height = (2400, 1200) if args.preview else (128, 64)
+def encode_hevc_sample(ffmpeg_input_args, width, height):
+    """Encode one 10-bit 4:2:2 HEVC frame with lossless x265 and extract (mdat_sample, hvcC)."""
+    with tempfile.TemporaryDirectory() as tmp:
+        mp4 = Path(tmp) / 'frame.mp4'
+        subprocess.run([
+            'ffmpeg', '-hide_banner', '-loglevel', 'error',
+            *ffmpeg_input_args,
+            '-frames:v', '1', '-pix_fmt', 'yuv422p10le',
+            '-c:v', 'libx265', '-x265-params', 'lossless=1:log-level=error:repeat-headers=0',
+            '-tag:v', 'hvc1', str(mp4),
+        ], check=True)
+        data = mp4.read_bytes()
+        sample = child(data, b'mdat')
+        node = data
+        for kind in (b'moov', b'trak', b'mdia', b'minf', b'stbl', b'stsd'):
+            node = child(node, kind)
+        hvc1 = child(node[8:], b'hvc1')
+        hvcc = child(hvc1[78:], b'hvcC')
+        assert hvcc[16] & 3 == 2  # chroma_format_idc = 4:2:2
+        assert hvcc[17] & 7 == 2  # bit_depth_luma_minus8 = 2
+        assert hvcc[18] & 7 == 2
+        return sample, hvcc
 
-with tempfile.TemporaryDirectory() as tmp:
-    mp4 = Path(tmp) / 'red.mp4'
-    subprocess.run(['ffmpeg', '-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i',
-                    f'color=c=red:s={width}x{height}:d=1', '-frames:v', '1', '-pix_fmt', 'yuv422p10le',
-                    '-c:v', 'libx265', '-x265-params', 'lossless=1:log-level=error:repeat-headers=0',
-                    '-tag:v', 'hvc1', str(mp4)], check=True)
-    data = mp4.read_bytes()
-    sample = child(data, b'mdat')
-    node = data
-    for kind in (b'moov', b'trak', b'mdia', b'minf', b'stbl', b'stsd'):
-        node = child(node, kind)
-    hvc1 = child(node[8:], b'hvc1')
-    hvcc = child(hvc1[78:], b'hvcC')
-    assert hvcc[16] & 3 == 2  # chroma_format_idc = 4:2:2
-    assert hvcc[17] & 7 == 2  # bit_depth_luma_minus8 = 2
-    assert hvcc[18] & 7 == 2
 
-make = b'Alpha GPS test\0'
-tiff = b'II' + struct.pack('<HIH', 42, 8, 1) + struct.pack('<HHII', 271, 2, len(make), 26) + bytes(4) + make
-exif = bytes(4) + tiff
-ftyp = box('ftyp', b'heic' + bytes(4) + b'mif1heic')
-for rotation in ((False,) if args.preview else (False, True)):
+def build_heif(sample, hvcc, width, height, irot_angle=None):
+    """Wrap an HEVC sample and hvcC into a single-item HEIF container with optional irot angle (1/2/3 CCW)."""
+    make = b'Alpha GPS test\0'
+    tiff = b'II' + struct.pack('<HIH', 42, 8, 1) + struct.pack('<HHII', 271, 2, len(make), 26) + bytes(4) + make
+    exif = bytes(4) + tiff
+    ftyp = box('ftyp', b'heic' + bytes(4) + b'mif1heic')
     properties = [box('hvcC', hvcc), full('ispe', struct.pack('>II', width, height)),
                   full('pixi', bytes([3, 10, 10, 10])),
                   box('colr', b'nclx' + struct.pack('>HHHB', 1, 13, 6, 0))]
-    if rotation:
-        properties.append(box('irot', bytes([1])))
+    if irot_angle is not None:
+        properties.append(box('irot', bytes([irot_angle])))
     iprp = box('iprp', box('ipco', b''.join(properties)) +
                full('ipma', struct.pack('>IHB', 1, 1, len(properties)) +
                     bytes(0x80 | i for i in range(1, len(properties) + 1))))
@@ -118,6 +124,55 @@ for rotation in ((False,) if args.preview else (False, True)):
                          full('infe', struct.pack('>HH', 2, 0) + b'Exifmetadata\0', 2)) +
                     full('iref', box('cdsc', struct.pack('>HHH', 2, 1, 1))) + iprp)
 
-    image = ftyp + metadata(len(ftyp) + len(metadata(0)) + 8) + box('mdat', sample + exif)
-    name = 'red-422-preview.hif' if args.preview else ('red-422-10bit-rotated.hif' if rotation else 'red-422-10bit.hif')
-    (assets / name).write_bytes(image)
+    return ftyp + metadata(len(ftyp) + len(metadata(0)) + 8) + box('mdat', sample + exif)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--preview', action='store_true', help='Generate a 2400x1200 screen-preview fixture')
+    mode.add_argument('--grid', action='store_true',
+                      help='Tile the picture of red-422-10bit.hif into a 2x2 grid; needs no ffmpeg')
+    mode.add_argument('--quadrants', action='store_true',
+                      help='Generate 128x64 four-quadrant (TL=red, TR=green, BL=blue, BR=white) fixtures for irot 0/90/180/270 CCW')
+    args = parser.parse_args()
+    assets = Path(__file__).parent.parent / 'androidTest' / 'assets'
+    if args.grid:
+        (assets / 'red-422-grid.hif').write_bytes(grid(assets / 'red-422-10bit.hif', 2, 2))
+        return
+
+    if args.quadrants:
+        width, height = 128, 64
+        qw, qh = width // 2, height // 2
+        filter_graph = (
+            f'color=c=0xFF0000:s={qw}x{qh}:d=1[tl];'
+            f'color=c=0x00FF00:s={qw}x{qh}:d=1[tr];'
+            f'color=c=0x0000FF:s={qw}x{qh}:d=1[bl];'
+            f'color=c=0xFFFFFF:s={qw}x{qh}:d=1[br];'
+            '[tl][tr]hstack=inputs=2[top];'
+            '[bl][br]hstack=inputs=2[bot];'
+            '[top][bot]vstack=inputs=2,format=yuv422p10le[v]'
+        )
+        sample, hvcc = encode_hevc_sample(['-filter_complex', filter_graph, '-map', '[v]'], width, height)
+        outputs = [
+            ('quadrants-422-10bit.hif', None),
+            ('quadrants-422-10bit-rot90.hif', 1),
+            ('quadrants-422-10bit-rot180.hif', 2),
+            ('quadrants-422-10bit-rot270.hif', 3),
+        ]
+        for name, angle in outputs:
+            (assets / name).write_bytes(build_heif(sample, hvcc, width, height, angle))
+        return
+
+    width, height = (2400, 1200) if args.preview else (128, 64)
+    sample, hvcc = encode_hevc_sample(['-f', 'lavfi', '-i', f'color=c=red:s={width}x{height}:d=1'], width, height)
+    outputs = [('red-422-preview.hif', None)] if args.preview else [
+        ('red-422-10bit.hif', None),
+        ('red-422-10bit-rotated.hif', 1),
+    ]
+    for name, angle in outputs:
+        (assets / name).write_bytes(build_heif(sample, hvcc, width, height, angle))
+
+
+if __name__ == '__main__':
+    main()
