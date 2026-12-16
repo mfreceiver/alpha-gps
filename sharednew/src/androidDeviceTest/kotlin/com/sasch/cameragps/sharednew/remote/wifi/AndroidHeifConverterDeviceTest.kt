@@ -546,8 +546,8 @@ class AndroidHeifConverterDeviceTest {
         val reading = TheReadingOfThePhoto(photo, Policy.NEVER) {}.watching(null)
         // Two cancellations that no line can tell apart unless it names each under the label of its own, so
         // that the ending of the `prepare()` told as the ending of the transfer, or the other way round, is caught.
-        val prepareCancelled = CancellationException("prepare() was cancelled: prepare-marker")
-        val transferCancelled = CancellationException("the transfer was cancelled: transfer-marker")
+        val prepareCancelled = CancellationException("DeferredCoroutine was cancelled; job=prepare-marker")
+        val transferCancelled = CancellationException("DeferredCoroutine was cancelled; job=transfer-marker")
         val overAt = 1_000_000_000L
         val askedHalfWay = HowTheTransferEnded.WHILE_READING
 
@@ -572,11 +572,37 @@ class AndroidHeifConverterDeviceTest {
         fun whatItSays(one: Attempt): String =
             assertFailsWith<AssertionError> { one.assertHowItEnded(askedHalfWay, one.described(photo)) }.message ?: ""
 
-        /** What follows [label], up to the semicolon, in the one part of [said] that begins with the label. */
+        // Boundaries of the fixed sections emitted by `Attempt.described`, so values containing "; " (such
+        // as `CancellationException("...; job=...")`) are read whole instead of being split at the semicolon.
+        val sectionBoundary = Regex(
+            "; (?:" + listOf(
+                "the decoder ",
+                "the watcher ",
+                "the look at ",
+                "request started ",
+                "cancel\\(\\) took ",
+                "first and last ",
+                "\\d+ observations, ",
+                "the conversion ",
+                "the store asked to register the copy: ",
+                "prepare\\(\\) ",
+                "the transfer ",
+                "before the abort ",
+                "after the abort ",
+                "the kernel could not be asked: ",
+            ).joinToString("|") + ")",
+        )
+
+        /** What follows `; [label]` up to the next section boundary in [said], without splitting on `; ` inside the value. */
         fun toldUnder(label: String, said: String): String {
-            val parts = said.split("; ").filter { it.startsWith(label) }
-            assertEquals(1, parts.size, "'$label' begins ${parts.size} parts of the line, one expected; $said")
-            return parts.single().removePrefix(label)
+            val token = "; $label"
+            val hits = generateSequence(said.indexOf(token)) { prev ->
+                said.indexOf(token, prev + token.length).takeIf { it >= 0 }
+            }.toList()
+            assertEquals(1, hits.size, "'$label' begins ${hits.size} parts of the line, one expected; $said")
+            val valueStart = hits.single() + token.length
+            val valueEnd = sectionBoundary.find(said, valueStart)?.range?.first ?: said.length
+            return said.substring(valueStart, valueEnd)
         }
 
         /** The ending of `prepare()` and of the transfer is told under its own label, the whole of it. */
@@ -609,48 +635,6 @@ class AndroidHeifConverterDeviceTest {
         val sameTimeRequest = WatcherCancellation(overAt, overAt + 1_000_000L)
         val earlyRequest = WatcherCancellation(overAt - 30_000_000L, overAt - 29_000_000L)
 
-        // Called, and it returned a copy; the request came strictly after the time recorded once the
-        // conversion had returned, so after the return itself: too late.
-        val late = whatItSays(attempt(made, lateRequest))
-        assertTrue(
-            late.startsWith(
-                "The conversion ended as a success, the request coming 3.407 ms after the time recorded once " +
-                    "the conversion had returned: too late for this attempt to say anything about the decoder, " +
-                    "not as cancelled; ",
-            ),
-            late,
-        )
-        namesBothEndings(late)
-        assertTrue(late.endsWith(endingsTold("a success")), late)
-
-        // The request at the very time recorded: said to be the same tick, and not called late or in time.
-        val sameTick = whatItSays(attempt(made, sameTimeRequest))
-        assertTrue(
-            sameTick.startsWith(
-                "The conversion ended as a success, the request coming at the very time recorded once the " +
-                    "conversion had returned, which does not tell which came first, not as cancelled; ",
-            ),
-            sameTick,
-        )
-        namesBothEndings(sameTick)
-        assertTrue(sameTick.endsWith(endingsTold("a success")), sameTick)
-        assertFalse("too late" in sameTick, sameTick)
-
-        // The request before the time recorded: said to be that, and not called late or in time. Whether the
-        // conversion was still running when the request came, the record does not tell.
-        val beforeIt = whatItSays(attempt(made, earlyRequest))
-        assertTrue(
-            beforeIt.startsWith(
-                "The conversion ended as a success, the request coming 30.000 ms before the time recorded once " +
-                    "the conversion had returned, which does not tell whether the conversion was still running " +
-                    "when the request came, not as cancelled; ",
-            ),
-            beforeIt,
-        )
-        namesBothEndings(beforeIt)
-        assertTrue(beforeIt.endsWith(endingsTold("a success")), beforeIt)
-        assertFalse("too late" in beforeIt, beforeIt)
-
         // The same line tells the distance of the request from the time recorded, and from nothing that it
         // does not measure. It tells of a request only when the watcher chose to cancel, so a watcher that
         // chose to is made here, from one look of the test's own making at the first tile it cancels at.
@@ -663,6 +647,7 @@ class AndroidHeifConverterDeviceTest {
 
         /** All the line says of the request of the watcher, each part under its own label and whole. */
         fun tellsTheRequest(said: String, afterObservation: String, fromTheTimeRecorded: String, took: String) {
+            assertFalse("the watcher did not call cancel()" in said, said)
             assertEquals(
                 "${photo.placeOf(lookedAt)} prompted cancel()",
                 toldUnder("the look at ", said),
@@ -679,12 +664,50 @@ class AndroidHeifConverterDeviceTest {
             )
         }
 
-        val toldLate = whatItSays(attempt(made, lateRequest, seen = choosing))
-        val toldSameTime = whatItSays(attempt(made, sameTimeRequest, seen = choosing))
-        val toldEarly = whatItSays(attempt(made, earlyRequest, seen = choosing))
-        tellsTheRequest(toldLate, "53.407", "3.407", "0.093")
-        tellsTheRequest(toldSameTime, "50.000", "0.000", "1.000")
-        tellsTheRequest(toldEarly, "20.000", "-30.000", "1.000")
+        // Called, and it returned a copy; the request came strictly after the time recorded once the
+        // conversion had returned, so after the return itself: too late.
+        val late = whatItSays(attempt(made, lateRequest, seen = choosing))
+        assertTrue(
+            late.startsWith(
+                "The conversion ended as a success, the request coming 3.407 ms after the time recorded once " +
+                    "the conversion had returned: too late for this attempt to say anything about the decoder, " +
+                    "not as cancelled; ",
+            ),
+            late,
+        )
+        tellsTheRequest(late, "53.407", "3.407", "0.093")
+        namesBothEndings(late)
+        assertTrue(late.endsWith(endingsTold("a success")), late)
+
+        // The request at the very time recorded: said to be the same tick, and not called late or in time.
+        val sameTick = whatItSays(attempt(made, sameTimeRequest, seen = choosing))
+        assertTrue(
+            sameTick.startsWith(
+                "The conversion ended as a success, the request coming at the very time recorded once the " +
+                    "conversion had returned, which does not tell which came first, not as cancelled; ",
+            ),
+            sameTick,
+        )
+        tellsTheRequest(sameTick, "50.000", "0.000", "1.000")
+        namesBothEndings(sameTick)
+        assertTrue(sameTick.endsWith(endingsTold("a success")), sameTick)
+        assertFalse("too late" in sameTick, sameTick)
+
+        // The request before the time recorded: said to be that, and not called late or in time. Whether the
+        // conversion was still running when the request came, the record does not tell.
+        val beforeIt = whatItSays(attempt(made, earlyRequest, seen = choosing))
+        assertTrue(
+            beforeIt.startsWith(
+                "The conversion ended as a success, the request coming 30.000 ms before the time recorded once " +
+                    "the conversion had returned, which does not tell whether the conversion was still running " +
+                    "when the request came, not as cancelled; ",
+            ),
+            beforeIt,
+        )
+        tellsTheRequest(beforeIt, "20.000", "-30.000", "1.000")
+        namesBothEndings(beforeIt)
+        assertTrue(beforeIt.endsWith(endingsTold("a success")), beforeIt)
+        assertFalse("too late" in beforeIt, beforeIt)
 
         // Called, and it ended with another exception: told as that one, not as late and not as a success.
         val failedOtherwise = IOException("conversion-marker")
@@ -739,8 +762,7 @@ class AndroidHeifConverterDeviceTest {
         assertTrue(leftBehind.endsWith(endingsTold("$prepareCancelled", left)), leftBehind)
 
         // No line measures the request against the completion of the conversion, which no clock has seen.
-        val everyLine =
-            listOf(notCalled, late, sameTick, beforeIt, toldLate, toldSameTime, toldEarly, failed, noRequest, leftBehind)
+        val everyLine = listOf(notCalled, late, sameTick, beforeIt, failed, noRequest, leftBehind)
         for (line in everyLine) {
             assertFalse("conversion completion" in line, line)
         }
