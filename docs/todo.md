@@ -14,12 +14,6 @@
 
 ## P2
 
-### 141. 进度回调里取消调用者并抛普通异常的样本（复审 B-01，#135 + #136 + #137）
-
-- 做什么：`download()` 用 `SonyImageTransfer.kt:437` 的 `currentCoroutineContext().ensureActive()` 兜住「调用者的作业在普通异常传播的同一时刻被取消」这一交叠；但只删这一行时整类全绿（开发与复审者各自实测），既有的两条「取消 + I/O 交叠」用例（`SonyImageTransferTest.kt:915`、`:992`）守不住它。复审者的临时探针（`review/135-137-r1/independent/probe.py`）证明经 `:377` 的进度回调可以绕过 `:370-373`、`:393-396` 的局部取消检查：回调里先取消调用者的 Job，再立即抛 `IllegalStateException`。原版抛取消异常、没有警告日志、清理一次；删掉 `:437` 后 `download()` 返回 `Failed` 并留下 `download failed: IllegalStateException reason=Unknown`。把这条探针固化成回归用例：在 `launch` 里记录返回值与异常（不能只看外层 Job 的取消状态），断言不返回状态、抛出的是取消异常、`logger.warnings` 为空、`abortAttempts == 1`、`committed` 为假。
-- 验收：新用例在提交版本通过；删掉 `SonyImageTransfer.kt:437` 的 `ensureActive()` 后整类只有这一条变红；`scripts/check.sh` 末行 `check: PASS`。
-- 依据：`docs/audit-2026-12-plan.md` 第 8 节「待办批次」#135 + #136 + #137 B-01；`sharednew/src/commonMain/kotlin/com/sasch/cameragps/sharednew/remote/wifi/SonyImageTransfer.kt:377`、`:432-445`；`sharednew/src/commonTest/kotlin/com/sasch/cameragps/sharednew/remote/wifi/SonyImageTransferTest.kt:915`、`:992`。
-
 ### 142. 替换提示的两个调度交错用例：整表清理与去掉批次键（复审 B-01，#140）
 
 - 做什么：`CameraDeviceManager.kt:325` 的已读清理是前缀清理（`subList(0, consumedCount).clear()`），`:321` 的 `LaunchedEffect` 带批次键；换成整表 `clear()` 或去掉批次键，整类 16 项仍然全绿（#140 的用例只守住「上一批提示已消失后再替换」）。复审者用现有挂起点构造出两种能区分的交错，不需要新增生产接缝：① 前缀清理——先挂起第二台的替换结果，再移除第一台，在 `CameraDeviceManager` 之前注册条件 `DisposableEffect`，提交组合时释放第二台，让恢复任务排在 effect 之前：整表清理会吞掉刚追加的那条，用例等不到新提示；② 同名批次——`concurrentSameNameReplacementsDeduplicateToSingleNotice` 里先挂起第一台，让第二台先完成，组件之后的 `SideEffect` 再释放第一台，使清理之后、下一次读到空列表之前写回相同文本；再把第二台的替换结果改成不同名称，首条消失后再替换一次：去掉批次键会跳过同名消费，下一批重播旧文本。把这两组探针固化成回归用例。

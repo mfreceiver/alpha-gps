@@ -5,6 +5,7 @@ import com.diamondedge.logging.Logger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
@@ -574,6 +575,40 @@ class SonyImageTransferTest : WifiLoggingTest() {
         assertFalse(output.committed)
         assertEquals(emptyList(), logger.warnings)
         assertNull(logger.warnThrowable)
+        queue.close()
+    }
+
+    @Test
+    fun callerCancelledInsideProgressCallbackBeforePlainFailureStillCancels() = runTest {
+        val logger = RecordingLogger().also { KmLogging.setLoggers(it) }
+        val transport = Transport()
+        val queue = PtpIpCommandQueue(transport, backgroundScope)
+        val output = Destination()
+        val transfer = SonyImageTransfer(queue, ready()) { output }
+        val dates = transfer.openCatalog()
+        transfer.dayPhotos(dates.single().key)
+        var returned: WifiImageTransferState? = null
+        var thrown: Throwable? = null
+        val job = launch {
+            val owner = currentCoroutineContext()[Job]!!
+            try {
+                returned = transfer.download(1L) {
+                    owner.cancel()
+                    error("progress failed")
+                }
+            } catch (failure: Throwable) {
+                thrown = failure
+            }
+        }
+        job.join()
+
+        // 只看外层 Job 的取消状态不够：download() 自己必须抛取消，不能把普通异常归类成失败后返回状态。
+        assertNull(returned, "download must not return a state: thrown=$thrown warnings=${logger.warnings}")
+        assertTrue(thrown is CancellationException, "caller cancellation must win: $thrown")
+        assertEquals(emptyList(), logger.warnings, "caller cancellation must not log failure warnings")
+        assertTrue(output.aborted, "caller cancellation must abort incomplete destination")
+        assertEquals(1, output.abortAttempts, "caller cancellation must abort destination exactly once")
+        assertFalse(output.committed, "caller cancellation must never commit destination")
         queue.close()
     }
 
