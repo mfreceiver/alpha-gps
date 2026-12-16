@@ -1152,6 +1152,7 @@ class SonyImageTransferTest : WifiLoggingTest() {
         val cleanupFailures = listOf<Throwable>(
             IllegalStateException("delete failed: /private/secret-partial.jpg"),
             CancellationException("cleanup cancelled: /private/secret-partial.jpg"),
+            SecurityException("delete failed: /private/secret-partial.jpg"),
         )
         for (cleanupFailure in cleanupFailures) {
             val cleanupName = cleanupFailure::class.simpleName

@@ -14,11 +14,6 @@
 
 ## P3
 
-### 132. 下载清理异常的样本只覆盖同一继承分支（复审 B-02）
-- 做什么：`SonyImageTransferTest` 的清理异常样本只有 `IllegalStateException` 与 `CancellationException`（JVM 上后者是前者的子类），把 `SonyImageTransfer.kt` 清理处的捕获收窄到 `IllegalStateException` 仍然全绿。保留现有样本，补一个 `SecurityException`（对应 `AndroidCameraImageStore.kt:87` 删除时权限被拒）。
-- 验收：先有红灯——收窄捕获的变异让带新样本的分类用例变红；提交版本单类全绿；`scripts/check.sh` 末行 `check: PASS`。
-- 依据：`docs/audit-2026-12-plan.md` 第 8 节「待办批次」#117 B-02；`sharednew/src/commonTest/kotlin/com/sasch/cameragps/sharednew/remote/wifi/SonyImageTransferTest.kt:1152`；`sharednew/src/androidMain/kotlin/com/sasch/cameragps/sharednew/remote/wifi/AndroidCameraImageStore.kt:80`。
-
 ### 133. 详情入口的替换提示没有回归用例（复审 B-01）
 - 做什么：`DeviceRemovalFeedbackTest` 里从详情（`Camera info`）进入的用例只走拒绝重试，替换正例只从清单进入；把 `CameraDeviceManager.kt:750` 的提示宿主限制为只在未选中详情时挂载，整类 13 项仍然全绿。按复审者临时用例 `reviewDetailReplacementVisible` 的做法（详情入口 `:519–541` + 替换样本 `:691–695`）补一条详情入口的替换正例，断言英文提示可见、`Camera info` 仍显示、清单标题不在语义树中、平台解除记录只有目标关联。
 - 验收：先有红灯——宿主只在清单挂载时新用例变红、清单正例仍通过；提交版本单类全绿；`scripts/check.sh` 末行 `check: PASS`。
