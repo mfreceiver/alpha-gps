@@ -98,7 +98,10 @@ internal class DeviceDisassociationCoordinator(
         // Only allow MAC-based stopPresence when the target is verified to hold this address exclusively.
         val stopPresence = statusBeforeDisassociate == AssociationStatus.Current
         return when (val result = disassociate(normalizedTarget, stopPresence)) {
-            DisassociateResult.Success -> finishAfterTargetRemoved(normalizedTarget)
+            DisassociateResult.Success -> finishAfterTargetRemoved(
+                target = normalizedTarget,
+                stopPresenceRequested = stopPresence,
+            )
 
             is DisassociateResult.Rejected -> {
                 val statusAfterReject = inspectAssociation(address, normalizedTarget.associationId)
@@ -128,9 +131,12 @@ internal class DeviceDisassociationCoordinator(
     }
 
     private suspend fun finishAlreadyMissing(target: DisassociateTarget): DeviceRemovalOutcome =
-        finishAfterTargetRemoved(target)
+        finishAfterTargetRemoved(target, stopPresenceRequested = false)
 
-    private suspend fun finishAfterTargetRemoved(target: DisassociateTarget): DeviceRemovalOutcome {
+    private suspend fun finishAfterTargetRemoved(
+        target: DisassociateTarget,
+        stopPresenceRequested: Boolean,
+    ): DeviceRemovalOutcome {
         return when (val statusAfter = inspectAssociation(target.address, target.associationId)) {
             AssociationStatus.Missing -> {
                 retireAssociation(target.address, target.associationId)
@@ -169,7 +175,26 @@ internal class DeviceDisassociationCoordinator(
                 )
             }
 
-            AssociationStatus.Current,
+            AssociationStatus.Current -> {
+                val presenceRestored = if (stopPresenceRequested) {
+                    maybeRestorePresence(target.address, target.associationId)
+                } else {
+                    false
+                }
+                Timber.w(
+                    "Association %s (id=%d) still reported as %s after removal; preserving DB and GATT",
+                    target.address,
+                    target.associationId,
+                    statusAfter,
+                )
+                DeviceRemovalOutcome.Rejected(
+                    stage = DisassociateStage.Disassociate,
+                    reason = DisassociateFailureReason.PlatformRejected,
+                    presenceRestored = presenceRestored,
+                    message = "Association still present after removal ($statusAfter)",
+                )
+            }
+
             AssociationStatus.CurrentWithOther -> {
                 Timber.w(
                     "Association %s (id=%d) still reported as %s after removal; preserving DB and GATT",

@@ -903,6 +903,439 @@ class DeviceDisassociationCoordinatorTest {
     }
 
     // -------------------------------------------------------------------------
+    // Category 6: platform success but association still Current (#119)
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun postSuccessCurrentRestoresStoppedPresenceAndPreservesLocalState() = runBlocking {
+        var capturedStopPresence: Boolean? = null
+        val env = CoordinatorHarness(
+            hasPermission = true,
+            canObserve = true,
+            deviceRow = CameraDevice(mac = CAMERA, deviceEnabled = true, pairingIntentOwner = "$ASSOC_OLD/1"),
+            inspectImpl = { _, _ -> AssociationStatus.Current },
+            disassociateImpl = { _, stopPresence ->
+                capturedStopPresence = stopPresence
+                DisassociateResult.Success
+            },
+        )
+
+        val outcome = env.coordinator.remove(DisassociateTarget(CAMERA.lowercase(), ASSOC_OLD))
+
+        assertEquals(true, capturedStopPresence)
+        assertEquals(1, env.disassociateCalls)
+        assertEquals(listOf(CAMERA), env.wifiClosed)
+        assertEquals(
+            DeviceRemovalOutcome.Rejected(
+                stage = DisassociateStage.Disassociate,
+                reason = DisassociateFailureReason.PlatformRejected,
+                presenceRestored = true,
+                message = "Association still present after removal (Current)",
+            ),
+            outcome,
+        )
+        assertEquals(listOf(CAMERA to ASSOC_OLD), env.presenceRestarts)
+        assertNotNull("DB row must remain intact", env.dao.findDevice(CAMERA))
+        assertTrue("waiters must not be retired", env.retired.isEmpty())
+        assertTrue("GATT must not be disconnected", env.disconnected.isEmpty())
+        assertTrue("service must not be shut down", env.shutdowns.isEmpty())
+    }
+
+    @Test
+    fun postSuccessCurrentDoesNotRestorePresenceWhenPermissionMissing() = runBlocking {
+        val env = CoordinatorHarness(
+            hasPermission = false,
+            canObserve = true,
+            deviceRow = CameraDevice(mac = CAMERA, deviceEnabled = true),
+            inspectImpl = { _, _ -> AssociationStatus.Current },
+            disassociateImpl = { _, _ -> DisassociateResult.Success },
+        )
+
+        val outcome = env.coordinator.remove(DisassociateTarget(CAMERA, ASSOC_OLD))
+
+        assertEquals(
+            DeviceRemovalOutcome.Rejected(
+                stage = DisassociateStage.Disassociate,
+                reason = DisassociateFailureReason.PlatformRejected,
+                presenceRestored = false,
+                message = "Association still present after removal (Current)",
+            ),
+            outcome,
+        )
+        assertTrue(env.presenceRestarts.isEmpty())
+        assertNotNull(env.dao.findDevice(CAMERA))
+        assertTrue(env.retired.isEmpty())
+        assertTrue(env.disconnected.isEmpty())
+        assertTrue(env.shutdowns.isEmpty())
+    }
+
+    @Test
+    fun postSuccessCurrentDoesNotRestorePresenceWhenDeviceRowMissingOrDisabled() = runBlocking {
+        val cases = listOf<Pair<CameraDevice?, String>>(
+            null to "missing DB row",
+            CameraDevice(mac = CAMERA, deviceEnabled = false) to "device disabled",
+        )
+        for ((row, label) in cases) {
+            val env = CoordinatorHarness(
+                hasPermission = true,
+                canObserve = true,
+                deviceRow = row,
+                inspectImpl = { _, _ -> AssociationStatus.Current },
+                disassociateImpl = { _, _ -> DisassociateResult.Success },
+            )
+
+            val outcome = env.coordinator.remove(DisassociateTarget(CAMERA, ASSOC_OLD))
+
+            assertEquals(
+                "must not restore presence for case: $label",
+                DeviceRemovalOutcome.Rejected(
+                    stage = DisassociateStage.Disassociate,
+                    reason = DisassociateFailureReason.PlatformRejected,
+                    presenceRestored = false,
+                    message = "Association still present after removal (Current)",
+                ),
+                outcome,
+            )
+            assertTrue("presenceRestarts must be empty for case: $label", env.presenceRestarts.isEmpty())
+            if (row == null) {
+                assertNull(env.dao.findDevice(CAMERA))
+            } else {
+                assertNotNull(env.dao.findDevice(CAMERA))
+            }
+            assertTrue(env.retired.isEmpty())
+            assertTrue(env.disconnected.isEmpty())
+            assertTrue(env.shutdowns.isEmpty())
+        }
+    }
+
+    @Test
+    fun postSuccessCurrentDoesNotRestorePresenceWhenPairingIntentOwnedByOtherAssociation() = runBlocking {
+        val env = CoordinatorHarness(
+            hasPermission = true,
+            canObserve = true,
+            deviceRow = CameraDevice(mac = CAMERA, deviceEnabled = true, pairingIntentOwner = "$ASSOC_NEW/1"),
+            inspectImpl = { _, _ -> AssociationStatus.Current },
+            disassociateImpl = { _, _ -> DisassociateResult.Success },
+        )
+
+        val outcome = env.coordinator.remove(DisassociateTarget(CAMERA, ASSOC_OLD))
+
+        assertEquals(
+            DeviceRemovalOutcome.Rejected(
+                stage = DisassociateStage.Disassociate,
+                reason = DisassociateFailureReason.PlatformRejected,
+                presenceRestored = false,
+                message = "Association still present after removal (Current)",
+            ),
+            outcome,
+        )
+        assertTrue(env.presenceRestarts.isEmpty())
+        assertNotNull(env.dao.findDevice(CAMERA))
+        assertTrue(env.retired.isEmpty())
+        assertTrue(env.disconnected.isEmpty())
+        assertTrue(env.shutdowns.isEmpty())
+    }
+
+    @Test
+    fun postSuccessCurrentDoesNotRestorePresenceWhenCanObserveIsFalse() = runBlocking {
+        val env = CoordinatorHarness(
+            hasPermission = true,
+            canObserve = false,
+            deviceRow = CameraDevice(mac = CAMERA, deviceEnabled = true),
+            inspectImpl = { _, _ -> AssociationStatus.Current },
+            disassociateImpl = { _, _ -> DisassociateResult.Success },
+        )
+
+        val outcome = env.coordinator.remove(DisassociateTarget(CAMERA, ASSOC_OLD))
+
+        assertEquals(
+            DeviceRemovalOutcome.Rejected(
+                stage = DisassociateStage.Disassociate,
+                reason = DisassociateFailureReason.PlatformRejected,
+                presenceRestored = false,
+                message = "Association still present after removal (Current)",
+            ),
+            outcome,
+        )
+        assertTrue(env.presenceRestarts.isEmpty())
+        assertNotNull(env.dao.findDevice(CAMERA))
+        assertTrue(env.retired.isEmpty())
+        assertTrue(env.disconnected.isEmpty())
+        assertTrue(env.shutdowns.isEmpty())
+    }
+
+    @Test
+    fun postSuccessCurrentDoesNotRestorePresenceWhenAssociationChangesDuringRestore() = runBlocking {
+        for (changeAfter in listOf(3, 4)) {
+            var inspectCalls = 0
+            val env = CoordinatorHarness(
+                hasPermission = true,
+                canObserve = true,
+                deviceRow = CameraDevice(mac = CAMERA, deviceEnabled = true),
+                inspectImpl = { _, _ ->
+                    inspectCalls++
+                    if (inspectCalls <= changeAfter) AssociationStatus.Current else AssociationStatus.Missing
+                },
+                disassociateImpl = { _, _ -> DisassociateResult.Success },
+            )
+
+            val outcome = env.coordinator.remove(DisassociateTarget(CAMERA, ASSOC_OLD))
+
+            assertEquals(
+                "association change after inspect #$changeAfter must keep presenceRestored=false",
+                DeviceRemovalOutcome.Rejected(
+                    stage = DisassociateStage.Disassociate,
+                    reason = DisassociateFailureReason.PlatformRejected,
+                    presenceRestored = false,
+                    message = "Association still present after removal (Current)",
+                ),
+                outcome,
+            )
+            assertTrue(env.presenceRestarts.isEmpty())
+            assertNotNull(env.dao.findDevice(CAMERA))
+            assertTrue(env.retired.isEmpty())
+            assertTrue(env.disconnected.isEmpty())
+            assertTrue(env.shutdowns.isEmpty())
+        }
+    }
+
+    @Test
+    fun postSuccessCurrentCatchesExceptionFromPresenceRestoreWithoutRestoring() = runBlocking {
+        var startAttempts = 0
+        val env = CoordinatorHarness(
+            hasPermission = true,
+            canObserve = true,
+            deviceRow = CameraDevice(mac = CAMERA, deviceEnabled = true),
+            inspectImpl = { _, _ -> AssociationStatus.Current },
+            disassociateImpl = { _, _ -> DisassociateResult.Success },
+            startPresenceImpl = { _, _ ->
+                startAttempts++
+                throw SecurityException("revoked mid-restore")
+            },
+        )
+
+        val outcome = env.coordinator.remove(DisassociateTarget(CAMERA, ASSOC_OLD))
+
+        assertEquals(
+            DeviceRemovalOutcome.Rejected(
+                stage = DisassociateStage.Disassociate,
+                reason = DisassociateFailureReason.PlatformRejected,
+                presenceRestored = false,
+                message = "Association still present after removal (Current)",
+            ),
+            outcome,
+        )
+        assertEquals(1, startAttempts)
+        assertTrue(env.presenceRestarts.isEmpty())
+        assertNotNull(env.dao.findDevice(CAMERA))
+        assertTrue(env.retired.isEmpty())
+        assertTrue(env.disconnected.isEmpty())
+        assertTrue(env.shutdowns.isEmpty())
+    }
+
+    @Test
+    fun postSuccessMissingKeepsNormalRemovalWithoutRestore() = runBlocking {
+        var status = AssociationStatus.Current
+        var capturedStopPresence: Boolean? = null
+        val env = CoordinatorHarness(
+            inspectImpl = { _, _ -> status },
+            disassociateImpl = { _, stopPresence ->
+                capturedStopPresence = stopPresence
+                status = AssociationStatus.Missing
+                DisassociateResult.Success
+            },
+        )
+
+        val outcome = env.coordinator.remove(DisassociateTarget(CAMERA, ASSOC_OLD))
+
+        assertEquals(DeviceRemovalOutcome.Removed, outcome)
+        assertEquals(true, capturedStopPresence)
+        assertTrue(env.presenceRestarts.isEmpty())
+        assertNull(env.dao.findDevice(CAMERA))
+        assertEquals(listOf(CAMERA to ASSOC_OLD), env.retired)
+        assertEquals(listOf(CAMERA), env.disconnected)
+        assertEquals(listOf(CAMERA), env.shutdowns)
+    }
+
+    @Test
+    fun postSuccessCurrentWithOtherDoesNotRestorePresenceEvenWhenStopRequested() = runBlocking {
+        var status = AssociationStatus.Current
+        var inspectCalls = 0
+        var capturedStopPresence: Boolean? = null
+        val env = CoordinatorHarness(
+            inspectImpl = { _, _ ->
+                inspectCalls++
+                status
+            },
+            disassociateImpl = { _, stopPresence ->
+                capturedStopPresence = stopPresence
+                status = AssociationStatus.CurrentWithOther
+                DisassociateResult.Success
+            },
+        )
+
+        val outcome = env.coordinator.remove(DisassociateTarget(CAMERA, ASSOC_OLD))
+
+        assertEquals(true, capturedStopPresence)
+        assertEquals(
+            DeviceRemovalOutcome.Rejected(
+                stage = DisassociateStage.Disassociate,
+                reason = DisassociateFailureReason.PlatformRejected,
+                presenceRestored = false,
+                message = "Association still present after removal (CurrentWithOther)",
+            ),
+            outcome,
+        )
+        assertEquals("CurrentWithOther must not attempt presence restoration", 3, inspectCalls)
+        assertTrue(env.presenceRestarts.isEmpty())
+        assertNotNull(env.dao.findDevice(CAMERA))
+        assertTrue(env.retired.isEmpty())
+        assertTrue(env.disconnected.isEmpty())
+        assertTrue(env.shutdowns.isEmpty())
+    }
+
+    @Test
+    fun postSuccessUnreadableDoesNotRestorePresence() = runBlocking {
+        var status = AssociationStatus.Current
+        var inspectCalls = 0
+        var capturedStopPresence: Boolean? = null
+        val env = CoordinatorHarness(
+            inspectImpl = { _, _ ->
+                inspectCalls++
+                status
+            },
+            disassociateImpl = { _, stopPresence ->
+                capturedStopPresence = stopPresence
+                status = AssociationStatus.Unreadable
+                DisassociateResult.Success
+            },
+        )
+
+        val outcome = env.coordinator.remove(DisassociateTarget(CAMERA, ASSOC_OLD))
+
+        assertEquals(true, capturedStopPresence)
+        assertEquals(
+            DeviceRemovalOutcome.Rejected(
+                stage = DisassociateStage.Disassociate,
+                reason = DisassociateFailureReason.PlatformRejected,
+                presenceRestored = false,
+                message = "Cannot verify association status after removal",
+            ),
+            outcome,
+        )
+        assertEquals("Unreadable must not attempt presence restoration", 3, inspectCalls)
+        assertTrue(env.presenceRestarts.isEmpty())
+        assertNotNull(env.dao.findDevice(CAMERA))
+        assertTrue(env.retired.isEmpty())
+        assertTrue(env.disconnected.isEmpty())
+        assertTrue(env.shutdowns.isEmpty())
+    }
+
+    @Test
+    fun postSuccessReplacedRetiresOnlyOldAssociationWithoutRestore() = runBlocking {
+        var status = AssociationStatus.Current
+        var inspectCalls = 0
+        var capturedStopPresence: Boolean? = null
+        val env = CoordinatorHarness(
+            inspectImpl = { _, _ ->
+                inspectCalls++
+                status
+            },
+            disassociateImpl = { _, stopPresence ->
+                capturedStopPresence = stopPresence
+                status = AssociationStatus.Replaced
+                DisassociateResult.Success
+            },
+        )
+
+        val outcome = env.coordinator.remove(DisassociateTarget(CAMERA, ASSOC_OLD))
+
+        assertEquals(true, capturedStopPresence)
+        assertEquals(DeviceRemovalOutcome.AssociationReplaced, outcome)
+        assertEquals("Replaced must not attempt presence restoration", 3, inspectCalls)
+        assertTrue(env.presenceRestarts.isEmpty())
+        assertNotNull(env.dao.findDevice(CAMERA))
+        assertEquals(listOf(CAMERA to ASSOC_OLD), env.retired)
+        assertTrue(env.disconnected.isEmpty())
+        assertTrue(env.shutdowns.isEmpty())
+    }
+
+    @Test
+    fun initialMissingThenReinspectionCurrentDoesNotRestorePresence() = runBlocking {
+        var inspectCalls = 0
+        val env = CoordinatorHarness(
+            hasPermission = true,
+            canObserve = true,
+            deviceRow = CameraDevice(mac = CAMERA, deviceEnabled = true),
+            inspectImpl = { _, _ ->
+                inspectCalls++
+                if (inspectCalls == 1) AssociationStatus.Missing else AssociationStatus.Current
+            },
+        )
+
+        val outcome = env.coordinator.remove(DisassociateTarget(CAMERA, ASSOC_OLD))
+
+        assertEquals(
+            DeviceRemovalOutcome.Rejected(
+                stage = DisassociateStage.Disassociate,
+                reason = DisassociateFailureReason.PlatformRejected,
+                presenceRestored = false,
+                message = "Association still present after removal (Current)",
+            ),
+            outcome,
+        )
+        assertEquals(0, env.disassociateCalls)
+        assertEquals("initial Missing must not attempt presence restoration", 2, inspectCalls)
+        assertTrue(env.wifiClosed.isEmpty())
+        assertTrue(env.presenceRestarts.isEmpty())
+        assertNotNull(env.dao.findDevice(CAMERA))
+        assertTrue(env.retired.isEmpty())
+        assertTrue(env.disconnected.isEmpty())
+        assertTrue(env.shutdowns.isEmpty())
+    }
+
+    @Test
+    fun initialCurrentWithOtherThenReinspectionCurrentDoesNotRestorePresence() = runBlocking {
+        var status = AssociationStatus.CurrentWithOther
+        var inspectCalls = 0
+        var capturedStopPresence: Boolean? = null
+        val env = CoordinatorHarness(
+            hasPermission = true,
+            canObserve = true,
+            deviceRow = CameraDevice(mac = CAMERA, deviceEnabled = true),
+            inspectImpl = { _, _ ->
+                inspectCalls++
+                status
+            },
+            disassociateImpl = { _, stopPresence ->
+                capturedStopPresence = stopPresence
+                status = AssociationStatus.Current
+                DisassociateResult.Success
+            },
+        )
+
+        val outcome = env.coordinator.remove(DisassociateTarget(CAMERA, ASSOC_OLD))
+
+        assertEquals(false, capturedStopPresence)
+        assertEquals(
+            DeviceRemovalOutcome.Rejected(
+                stage = DisassociateStage.Disassociate,
+                reason = DisassociateFailureReason.PlatformRejected,
+                presenceRestored = false,
+                message = "Association still present after removal (Current)",
+            ),
+            outcome,
+        )
+        assertEquals("stopPresence=false must not attempt presence restoration", 2, inspectCalls)
+        assertTrue(env.wifiClosed.isEmpty())
+        assertTrue(env.presenceRestarts.isEmpty())
+        assertNotNull(env.dao.findDevice(CAMERA))
+        assertTrue(env.retired.isEmpty())
+        assertTrue(env.disconnected.isEmpty())
+        assertTrue(env.shutdowns.isEmpty())
+    }
+
+    // -------------------------------------------------------------------------
     // Helpers
     // -------------------------------------------------------------------------
 
