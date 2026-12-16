@@ -317,3 +317,21 @@ fun relativeAge(atMillis: Long?, nowMillis: Long): RelativeAge {
         else -> RelativeAge.Days(age / 1.days.inWholeMilliseconds)
     }
 }
+
+/**
+ * The exact wall-clock time when [relativeAge] next changes for [atMillis], or null when there is
+ * no write timestamp to age. [nowMillis] on a boundary returns the following boundary.
+ */
+internal fun nextAgeChangeMillis(atMillis: Long?, nowMillis: Long): Long? {
+    if (atMillis == null) return null
+    val age = (nowMillis - atMillis).coerceAtLeast(0)
+    val minute = 1.minutes.inWholeMilliseconds
+    val hour = 1.hours.inWholeMilliseconds
+    val day = 1.days.inWholeMilliseconds
+    return when {
+        age < minute -> atMillis + minute
+        age < hour -> atMillis + (age / minute + 1) * minute
+        age < day -> atMillis + (age / hour + 1) * hour
+        else -> atMillis + (age / day + 1) * day
+    }
+}

@@ -69,6 +69,7 @@ import com.sasch.cameragps.sharednew.ui.components.glass.InfoTag
 import com.sasch.cameragps.sharednew.ui.components.glass.StatusLine
 import com.sasch.cameragps.sharednew.ui.components.glass.StatusTone
 import com.sasch.cameragps.sharednew.ui.device.ageText
+import com.sasch.cameragps.sharednew.ui.device.nextAgeChangeMillis
 import com.sasch.cameragps.sharednew.ui.device.relativeAge
 import com.sasch.cameragps.sharednew.ui.components.motion.MotionEnter
 import com.sasch.cameragps.sharednew.ui.components.motion.motionReplacement
@@ -108,6 +109,7 @@ fun SharedDeviceList(
      */
     statusReady: Boolean = true,
     onOpenTroubleshooting: () -> Unit,
+    wallClock: () -> Long = { Clock.System.now().toEpochMilliseconds() },
 ) {
     var deviceToPair by remember { mutableStateOf<BluetoothDeviceInfo?>(null) }
 
@@ -153,6 +155,7 @@ fun SharedDeviceList(
                     onOpenInfo = { onOpenInfo(device) },
                     statusReady = statusReady,
                     onOpenTroubleshooting = onOpenTroubleshooting,
+                    wallClock = wallClock,
                 )
             }
         }
@@ -173,6 +176,7 @@ fun SharedDeviceList(
                     onOpenDetails = { onOpenDetails(device) },
                     onOpenInfo = null,
                     onOpenTroubleshooting = onOpenTroubleshooting,
+                    wallClock = wallClock,
                 )
             }
         }
@@ -253,6 +257,7 @@ internal fun DeviceCard(
     titleSceneKey: Any? = null,
     /** False while [item] is still unknown: a saved row then shows no status dot or line. */
     statusReady: Boolean = true,
+    wallClock: () -> Long = { Clock.System.now().toEpochMilliseconds() },
 ) {
     val endpoint = rememberSceneTitleEndpoint(
         titleSceneKey, device.name, enabled = !device.name.equals(device.identifier, ignoreCase = true),
@@ -291,7 +296,9 @@ internal fun DeviceCard(
                     overflow = TextOverflow.Ellipsis,
                 )
                 val now = rememberMinuteClock(
+                    atMillis = item?.lastWriteAtMillis,
                     enabled = device.isConnected && item?.lastWriteAtMillis != null,
+                    wallClock = wallClock,
                 )
                 val writeAge = ageText(relativeAge(item?.lastWriteAtMillis, now))
                 // "Sending" / "inactive" is read from the item alone. While the items are still
@@ -362,16 +369,21 @@ internal fun DeviceCard(
     }
 }
 
-/** Wall clock refreshed every 30 s while [enabled] (relative write age); static otherwise. */
+/**
+ * Wall clock refreshed at the row's next relative-age boundary (capped at 30 s so a clock jump is
+ * picked up) while [enabled]; static otherwise.
+ */
 @Composable
-private fun rememberMinuteClock(enabled: Boolean): Long {
-    var now by remember { mutableLongStateOf(Clock.System.now().toEpochMilliseconds()) }
-    LaunchedEffect(enabled) {
+private fun rememberMinuteClock(atMillis: Long?, enabled: Boolean, wallClock: () -> Long): Long {
+    var now by remember { mutableLongStateOf(wallClock()) }
+    LaunchedEffect(enabled, atMillis) {
         if (enabled) {
-            now = Clock.System.now().toEpochMilliseconds()
+            now = wallClock()
             while (true) {
-                delay(30_000L)
-                now = Clock.System.now().toEpochMilliseconds()
+                val nextChange = nextAgeChangeMillis(atMillis, now) ?: break
+                val wait = nextChange - now
+                delay(minOf(wait, 30_000L))
+                now = wallClock()
             }
         }
     }

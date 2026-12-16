@@ -195,6 +195,32 @@ class DevicePageTest : WifiLoggingTest() {
     }
 
     @Test
+    fun relativeAgeAtExactBoundaries() {
+        val at = 1_000_000L
+        assertEquals(RelativeAge.JustNow, relativeAge(at, at + 59_999L))
+        assertEquals(RelativeAge.Minutes(1), relativeAge(at, at + 60_000L))
+        assertEquals(RelativeAge.Minutes(59), relativeAge(at, at + 3_599_999L))
+        assertEquals(RelativeAge.Hours(1), relativeAge(at, at + 3_600_000L))
+        assertEquals(RelativeAge.Hours(23), relativeAge(at, at + 86_399_999L))
+        assertEquals(RelativeAge.Days(1), relativeAge(at, at + 86_400_000L))
+        assertEquals(RelativeAge.JustNow, relativeAge(at, at - 1L))
+    }
+
+    @Test
+    fun nextAgeChangeIsExactAtEveryBoundary() {
+        val at = 1_000_000L
+        assertNull(nextAgeChangeMillis(null, at))
+        assertEquals(at + 60_000L, nextAgeChangeMillis(at, at + 1L))
+        assertEquals(at + 120_000L, nextAgeChangeMillis(at, at + 60_000L))
+        assertEquals(at + 120_000L, nextAgeChangeMillis(at, at + 119_999L))
+        assertEquals(at + 3_600_000L, nextAgeChangeMillis(at, at + 3_599_999L))
+        assertEquals(at + 7_200_000L, nextAgeChangeMillis(at, at + 3_600_000L))
+        assertEquals(at + 86_400_000L, nextAgeChangeMillis(at, at + 86_399_999L))
+        assertEquals(at + 2 * 86_400_000L, nextAgeChangeMillis(at, at + 86_400_000L))
+        assertEquals(at + 60_000L, nextAgeChangeMillis(at, at - 1L))
+    }
+
+    @Test
     fun locationWritingIsActiveOnlyWhileTransmitting() {
         assertFalse(locationWritingActive(null))
         assertFalse(locationWritingActive(session(BleSessionPhase.SyncingTime)))
