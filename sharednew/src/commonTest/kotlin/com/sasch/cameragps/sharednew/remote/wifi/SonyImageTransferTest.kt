@@ -1,5 +1,7 @@
 package com.sasch.cameragps.sharednew.remote.wifi
 
+import com.diamondedge.logging.KmLogging
+import com.diamondedge.logging.Logger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -119,6 +121,8 @@ class SonyImageTransferTest : WifiLoggingTest() {
         var received = 0
         var committed = false
         var aborted = false
+        var abortAttempts = 0
+        var abortFailure: Throwable? = null
         var blockWrite = false
         var failWrite = false
         var failCommit = false
@@ -149,7 +153,28 @@ class SonyImageTransferTest : WifiLoggingTest() {
 
         override suspend fun abort() {
             aborted = true
+            abortAttempts++
+            abortFailure?.let { throw it }
         }
+    }
+
+    private class RecordingLogger : Logger {
+        val warnings = mutableListOf<Pair<String, String>>()
+        var warnThrowable: Throwable? = null
+        override fun verbose(tag: String, msg: String) = Unit
+        override fun debug(tag: String, msg: String) = Unit
+        override fun info(tag: String, msg: String) = Unit
+        override fun warn(tag: String, msg: String, t: Throwable?) {
+            warnings += tag to msg
+            if (t != null) warnThrowable = t
+        }
+
+        override fun error(tag: String, msg: String, t: Throwable?) = Unit
+        override fun isLoggingVerbose() = false
+        override fun isLoggingDebug() = false
+        override fun isLoggingInfo() = false
+        override fun isLoggingWarning() = true
+        override fun isLoggingError() = true
     }
 
     @Test
@@ -1120,6 +1145,107 @@ class SonyImageTransferTest : WifiLoggingTest() {
                 queue.close()
             }
         }
+    }
+
+    @Test
+    fun abortFailureNeverReplacesClassifiedDownloadFailureAndLogsCategoryOnly() = runTest {
+        val cleanupFailures = listOf<Throwable>(
+            IllegalStateException("delete failed: /private/secret-partial.jpg"),
+            CancellationException("cleanup cancelled: /private/secret-partial.jpg"),
+        )
+        for (cleanupFailure in cleanupFailures) {
+            val cleanupName = cleanupFailure::class.simpleName
+            val logger = RecordingLogger().also { KmLogging.setLoggers(it) }
+            val transport = Transport()
+            val queue = PtpIpCommandQueue(transport, backgroundScope)
+            val output = Destination().apply {
+                failWrite = true
+                abortFailure = cleanupFailure
+            }
+            val transfer = SonyImageTransfer(queue, ready()) { output }
+            val dates = transfer.openCatalog()
+            transfer.dayPhotos(dates.single().key)
+
+            val result = transfer.download(1L) {}
+
+            assertEquals(
+                WifiImageTransferStatus.Failed, result.status,
+                "cleanup=$cleanupName must not replace the classified failure",
+            )
+            assertEquals(
+                WifiTransferFailureReason.Storage, result.failureReason,
+                "cleanup=$cleanupName must not replace the failure reason",
+            )
+            assertTrue(output.aborted, "cleanup=$cleanupName must still call abort")
+            assertEquals(1, output.abortAttempts, "cleanup=$cleanupName must abort exactly once")
+            assertFalse(output.committed, "cleanup=$cleanupName must not commit")
+            assertEquals(
+                listOf(
+                    "SonyImageTransfer" to "download failed: IllegalStateException reason=Storage",
+                    "SonyImageTransfer" to "download cleanup failed: $cleanupName",
+                ),
+                logger.warnings,
+                "cleanup=$cleanupName must log one category-only diagnostic without payload",
+            )
+            assertNull(logger.warnThrowable, "cleanup=$cleanupName diagnostic must not attach the exception")
+            queue.close()
+        }
+    }
+
+    @Test
+    fun abortFailureDuringCancellationStillPropagatesCancellation() = runTest {
+        val logger = RecordingLogger().also { KmLogging.setLoggers(it) }
+        val transport = Transport()
+        val queue = PtpIpCommandQueue(transport, backgroundScope)
+        val output = Destination().apply {
+            blockWrite = true
+            abortFailure = IllegalStateException("delete failed: /private/secret-partial.jpg")
+        }
+        val transfer = SonyImageTransfer(queue, ready()) { output }
+        val dates = transfer.openCatalog()
+        transfer.dayPhotos(dates.single().key)
+
+        val result = async { transfer.download(1L) {} }
+        runCurrent()
+        result.cancel()
+        assertFailsWith<CancellationException> { result.await() }
+
+        assertTrue(output.aborted, "cleanup failure must still call abort")
+        assertEquals(1, output.abortAttempts, "cleanup failure must abort exactly once")
+        assertFalse(output.committed, "cleanup failure must not commit")
+        assertEquals(
+            listOf("SonyImageTransfer" to "download cleanup failed: IllegalStateException"),
+            logger.warnings,
+            "cleanup failure must log one category-only diagnostic without payload",
+        )
+        assertNull(logger.warnThrowable, "cleanup diagnostic must not attach the exception")
+        queue.close()
+    }
+
+    @Test
+    fun normalCleanupKeepsFailureResultWithoutCleanupDiagnostic() = runTest {
+        val logger = RecordingLogger().also { KmLogging.setLoggers(it) }
+        val transport = Transport()
+        val queue = PtpIpCommandQueue(transport, backgroundScope)
+        val output = Destination().apply { failWrite = true }
+        val transfer = SonyImageTransfer(queue, ready()) { output }
+        val dates = transfer.openCatalog()
+        transfer.dayPhotos(dates.single().key)
+
+        val result = transfer.download(1L) {}
+
+        assertEquals(WifiImageTransferStatus.Failed, result.status)
+        assertEquals(WifiTransferFailureReason.Storage, result.failureReason)
+        assertTrue(output.aborted)
+        assertEquals(1, output.abortAttempts)
+        assertFalse(output.committed)
+        assertEquals(
+            listOf("SonyImageTransfer" to "download failed: IllegalStateException reason=Storage"),
+            logger.warnings,
+            "cleanup success must not add a cleanup diagnostic",
+        )
+        assertNull(logger.warnThrowable)
+        queue.close()
     }
 
     @Test

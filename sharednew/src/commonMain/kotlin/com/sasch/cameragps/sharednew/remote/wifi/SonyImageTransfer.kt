@@ -445,7 +445,14 @@ internal class SonyImageTransfer(
                 failureReason = if (converting) null else failureReason
             )
         } finally {
-            withContext(NonCancellable) { destination?.abort() }
+            withContext(NonCancellable) {
+                try {
+                    destination?.abort()
+                } catch (cleanup: Exception) {
+                    // Keep the classified download result; diagnostics carry only the exception category.
+                    log.w { "download cleanup failed: ${cleanup::class.simpleName}" }
+                }
+            }
         }
     }
 
