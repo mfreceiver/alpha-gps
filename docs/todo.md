@@ -29,6 +29,11 @@
 - 验收：守卫自测覆盖四种反例并全部拒绝——`tests="0"` 的报告、上一次运行遗留的旧报告、含 `failure` / `error` 的报告、筛选了两个类但报告里只有一个；`4adede0c` 的真实全量报告（1,214 项 0 败）通过；自测登记进 `scripts/check.sh`；`SMOKE_TESTS.md` 自动 2 的操作与可观察结果同步。
 - 依据：2026-12-13 集成 #105 时在共用模拟器（API 35 / x86_64）实测——主检出与 worktree 同时跑 `:sharednew:connectedAndroidDeviceTest`，日志出现 `android.util.AndroidException: INSTRUMENTATION_FAILED: com.sasch.cameragps.sharednew.test/androidx.test.runner.AndroidJUnitRunner` 后两个检出都退出 0 且 `sharednew/build/outputs/androidTest-results/connected/androidMain/TEST-*.xml` 为 `tests="0"`；逗号分隔的 4 个类只跑了第一个（10 项），不带筛选的全量运行为 1,214 项。`SMOKE_TESTS.md` 自动 2（第 41–53 行）；`scripts/check.sh` 的退出码 4。
 
+### 129. `release_github_test` 场景 25 的样本缺一条「普通日志行含 `info/grafts`」的负例（复审 B1）
+- 做什么：`has_grafts_advice`（`scripts/release_github_test.sh:1207-1209`）要求「提示行前缀 + grafts 特征」在同一行；不带提示前缀的负例只有「参数回显含 `advice.graftFileDeprecated=false`」一条（`:1299`），它只带 advice 特征。把匹配改成非对称的 `info/grafts|^[[:space:]]*(提示：|hint:).*advice\.graftFileDeprecated`（普通日志里单出现 `info/grafts` 就命中）时，现有 11 条样本检查全绿。补一条负例：只有一行普通日志、含 `info/grafts`（例如 `>>> checking .git/info/grafts`），作为独立 `check` 要求不命中。
+- 验收：当前实现通过；只做上述非对称放宽时，仅新增的这条负例变红（`FAIL=1`），其余断言不变；在不打印 grafts 提示的 git 上（场景 25 `SKIP`）这条样本检查仍执行，断言数相应加 1；`bash scripts/release_github_test.sh` 零失败，`scripts/check.sh` 末行 `check: PASS`。
+- 依据：`docs/audit-2026-12-plan.md` 第 8 节 #128 第 1 轮复审 B1；`scripts/release_github_test.sh:1207-1209`、`:1289-1299`。
+
 ### 75. 核对设备清单时钟、未保存设备路径与缺硬件状态
 - 做什么：拆成两部分：① 纯代码核查（可并入后续批次）：`SharedDeviceList.kt:367` 的 30 s 分钟时钟边界与精确唤醒，`AssociatedDevicesList.kt:75–97` 恒传 `isSaved = true` 后 `SharedDeviceList` 未保存分支是否仍有其他平台或测试调用；② 缺硬件分支（`CameraDeviceManager.kt:291` 的 CDM/蓝牙不可用）用可控系统替身在主机/模拟器验证（真机观察已由所有者决定不做，`DECISIONS.md` D-032）。
 - 验收：用固定时钟验证分钟跳变边界；删改任何未保存路径前找全各平台与测试调用；缺硬件与权限缺失可清晰区分。
