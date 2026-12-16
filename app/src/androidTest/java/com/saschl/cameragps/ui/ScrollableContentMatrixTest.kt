@@ -33,6 +33,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.InputModeManager
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -65,7 +66,9 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import kotlin.math.abs
 import androidx.test.platform.app.InstrumentationRegistry
 import cameragps.sharednew.generated.resources.Res
 import cameragps.sharednew.generated.resources.cancel_button
@@ -176,6 +179,37 @@ class ScrollableContentMatrixTest {
         LocaleList.setDefault(previousLocaleList)
     }
 
+    /** What the composed viewport actually received (A2 self-proof), recorded from inside the provider. */
+    private data class ViewportProof(
+        val cell: MatrixCell,
+        val fontScale: Float,
+        val density: Float,
+        val sizePx: IntSize,
+    )
+
+    private var viewportProof: ViewportProof? = null
+
+    /**
+     * A2 self-proof, independent of what each test asserts: the matrix configuration (font scale,
+     * window size) reached the content of every cell, so a 2x / W2 cell cannot silently run as 1x / W1.
+     */
+    @After
+    fun assertViewportConfigurationReachedTheContent() {
+        val proof = checkNotNull(viewportProof) { "No matrix viewport was composed in this test" }
+        viewportProof = null
+        val cell = proof.cell
+        assertEquals("Font scale reaching the viewport in ${cell.fileTag}", cell.fontScale, proof.fontScale, 0.0001f)
+        val expected = with(Density(proof.density)) {
+            IntSize(cell.window.widthDp.roundToPx(), cell.window.heightDp.roundToPx())
+        }
+        assertTrue(
+            "Viewport size in ${cell.fileTag}: expected ${expected.width}x${expected.height} px " +
+                "(${cell.window.widthDp} x ${cell.window.heightDp} dp at density ${proof.density}), " +
+                "got ${proof.sizePx.width}x${proof.sizePx.height}",
+            abs(proof.sizePx.width - expected.width) <= 1 && abs(proof.sizePx.height - expected.height) <= 1,
+        )
+    }
+
     enum class MatrixLang(
         val tag: String,
         val expectedGeneral: String,
@@ -255,8 +289,15 @@ class ScrollableContentMatrixTest {
             LocalContext provides localizedContext,
             LocalDensity provides Density(density, cell.fontScale),
         ) {
+            val providedDensity = LocalDensity.current
             CameraGpsTheme {
-                Box(Modifier.size(cell.window.widthDp, cell.window.heightDp).testTag("matrix-viewport")) {
+                Box(
+                    Modifier.size(cell.window.widthDp, cell.window.heightDp)
+                        .testTag("matrix-viewport")
+                        .onSizeChanged { size ->
+                            viewportProof = ViewportProof(cell, providedDensity.fontScale, providedDensity.density, size)
+                        },
+                ) {
                     content()
                 }
             }
@@ -275,6 +316,12 @@ class ScrollableContentMatrixTest {
         assertTrue("Expected content to overflow in $cellLabel, maxScroll=$maxScroll", maxScroll > 0f)
     }
 
+    /**
+     * "Nothing cut off" for a text: no line taller or wider than the box, no ellipsis.
+     * [TextLayoutResult.hasVisualOverflow] is deliberately not used here (DECISIONS.md D-053): it
+     * reports width overflow for every single-line text that is narrower than the width it was
+     * measured with, whether or not anything is cut.
+     */
     private fun assertNoVisualOverflow(node: SemanticsNodeInteraction, label: String) {
         val results = mutableListOf<TextLayoutResult>()
         node.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(results) }
