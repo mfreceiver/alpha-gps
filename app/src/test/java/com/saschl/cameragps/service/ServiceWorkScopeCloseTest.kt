@@ -45,6 +45,7 @@ class ServiceWorkScopeCloseTest {
         var observation: CloseObservation? = null
         var closedGated = false
         var serviceJob: Job? = null
+        var serviceStarted = false
         val rig = HostAppRig(
             withDatabase = true,
             closeDatabase = { db ->
@@ -78,6 +79,7 @@ class ServiceWorkScopeCloseTest {
             gate.releaseAfter(250)
 
             val service = rig.startService(LocationSenderService::class.java, null)
+            serviceStarted = true
             serviceJob = service.lifecycleScope.coroutineContext[Job]
             val intent = Intent(rig.app, LocationSenderService::class.java)
                 .putExtra("address", camera.uppercase())
@@ -96,7 +98,7 @@ class ServiceWorkScopeCloseTest {
             assertTrue("closeDatabase ran before the sender's lifecycle job completed: $seen", seen.jobsCompleted)
             assertTrue("the database was not closed after the sender stopped", closed(gated))
         } finally {
-            closeAfterReleasing(rig, gate, { gated }, { closedGated }, listOfNotNull(serviceJob))
+            closeAfterReleasing(rig, gate, { gated }, { closedGated }, listOfNotNull(serviceJob), serviceStarted)
         }
     }
 
@@ -108,6 +110,7 @@ class ServiceWorkScopeCloseTest {
         var closedGated = false
         var scopeJob: Job? = null
         var requestJob: Job? = null
+        var serviceStarted = false
         val rig = HostAppRig(
             withDatabase = true,
             closeDatabase = { db ->
@@ -132,6 +135,7 @@ class ServiceWorkScopeCloseTest {
                 gated.cameraDeviceDao().insertDevice(CameraDevice(mac = camera.uppercase(), deviceEnabled = false))
             }
             val service = rig.startService(CameraDeviceCompanionService::class.java, null)
+            serviceStarted = true
             service.awaitPreferencesLoaded = {}
             scopeJob = service.serviceScope().coroutineContext[Job]
             gate.arm()
@@ -150,7 +154,7 @@ class ServiceWorkScopeCloseTest {
             assertTrue("closeDatabase ran before the companion's presence work completed: $seen", seen.jobsCompleted)
             assertTrue("the database was not closed after the companion stopped", closed(gated))
         } finally {
-            closeAfterReleasing(rig, gate, { gated }, { closedGated }, listOfNotNull(scopeJob, requestJob))
+            closeAfterReleasing(rig, gate, { gated }, { closedGated }, listOfNotNull(scopeJob, requestJob), serviceStarted)
         }
     }
 
@@ -193,7 +197,8 @@ class ServiceWorkScopeCloseTest {
      * What a test's `finally` does with a gated database: the gate is released and the rig is
      * closed if it is still open; the read is given time to return to the main thread; and the
      * database is closed only once no job is held on it any more — closing it underneath a read
-     * is what these tests are about.
+     * is what these tests are about. A started service whose job list is still empty counts as
+     * not finished, so an empty list cannot let the database close underneath in-flight work.
      */
     private fun closeAfterReleasing(
         rig: HostAppRig,
@@ -201,11 +206,23 @@ class ServiceWorkScopeCloseTest {
         database: () -> LogDatabase,
         closed: () -> Boolean,
         jobs: List<Job>,
+        serviceStarted: Boolean,
     ) {
-        gate.release()
-        runCatching { rig.close() }
-        val workEnded = jobs.all { it.isCompleted } || rig.await(2_000) { jobs.all { it.isCompleted } }
-        if (workEnded && !closed()) runCatching { database().close() }
+        try {
+            gate.release()
+            runCatching { rig.close() }
+            val workEnded = if (!serviceStarted) {
+                true
+            } else {
+                jobs.isNotEmpty() && (
+                    jobs.all { it.isCompleted } ||
+                        runCatching { rig.await(2_000) { jobs.all { it.isCompleted } } }.getOrDefault(false)
+                    )
+            }
+            if (workEnded && !closed()) runCatching { database().close() }
+        } finally {
+            gate.release()
+        }
     }
 
     private fun closed(instance: LogDatabase): Boolean =

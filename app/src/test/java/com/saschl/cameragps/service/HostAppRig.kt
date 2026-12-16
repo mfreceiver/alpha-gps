@@ -217,10 +217,10 @@ internal class HostAppRig(
                     }
                 }
             }
-            if (withDatabase) remember(database())
+            if (withDatabase) step { remember(database()) }
             var cancel = CancelOutcome()
-            val failedBefore = firstFailure
-            step {
+            var cancelStepFailure: Throwable? = null
+            runCatching {
                 val graphs = buildList {
                     addAll(ownedGraphs)
                     app.initializedServicesOrNull()?.let(::add)
@@ -228,21 +228,27 @@ internal class HostAppRig(
                 cancel = cancelAndWait(graphs, serviceScopes) {
                     if (withDatabase) databaseField.set(null, previousDatabase)
                 }
-            }
+            }.onFailure { cancelStepFailure = it }
             if (withDatabase) step { remember(database()) }
             // Read off the jobs themselves once the wait for them is over, however it ended: the
-            // failure the wait reported, or the one the step threw with before it could report.
-            val stepFailure = firstFailure.takeIf { it !== failedBefore }
-            val cause = cancel.waitFailure ?: stepFailure
+            // failure the wait reported, or the one its step threw with before it could report.
+            val cause = cancel.waitFailure ?: cancelStepFailure
             val running = serviceJobs().filterNot { it.isCompleted }
             val failure = cancelFailureMessage(cancel.failureMessage, running, cause)
+            val earlierFailure = firstFailure
             if (failure != null) {
                 val reported = IllegalStateException(failure, cause)
-                when {
-                    // The first failure, or the one already held as the cause: reported as one.
-                    firstFailure == null || firstFailure === cause -> firstFailure = reported
+                if (earlierFailure == null) {
+                    firstFailure = reported
+                } else {
                     // After an earlier failure: hung off it, so that neither is lost.
-                    else -> firstFailure.addSuppressed(reported)
+                    earlierFailure.addSuppressed(reported)
+                }
+            } else if (cancelStepFailure != null) {
+                if (earlierFailure == null) {
+                    firstFailure = cancelStepFailure
+                } else {
+                    earlierFailure.addSuppressed(cancelStepFailure)
                 }
             }
             step { LocationSenderService.isRunning = false }
@@ -303,7 +309,6 @@ internal class HostAppRig(
         scopes.forEach { it.cancel() }
         main.idle()
         if (jobs.isEmpty()) {
-            main.idle()
             return CancelOutcome()
         }
         val stopped = await(timeoutMs = cancelTimeoutMs) { jobs.all { it.isCompleted } }
@@ -318,11 +323,10 @@ internal class HostAppRig(
         if (serviceJobs.all { it.isCompleted }) {
             return CancelOutcome(failureMessage = failure)
         }
-        onServiceTimeout()
         val graceFailure = runCatching {
+            onServiceTimeout()
             await(timeoutMs = serviceGraceMs) { serviceJobs.all { it.isCompleted } }
         }.exceptionOrNull()
-        main.idle()
         return CancelOutcome(failureMessage = failure, waitFailure = graceFailure)
     }
 
