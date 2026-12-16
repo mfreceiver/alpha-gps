@@ -21,6 +21,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -312,14 +313,18 @@ fun CameraDeviceManager(
         )
     } else {
         val removalNoticeHostState = rememberGlassSnackbarHostState()
-        var replacementNoticeDevice by remember { mutableStateOf<String?>(null) }
-        val replacementNoticeText = replacementNoticeDevice?.let { deviceName ->
+        val pendingReplacementNotices = remember { mutableStateListOf<String>() }
+        var replacementNoticeBatch by remember { mutableIntStateOf(0) }
+        val pendingReplacementTexts = pendingReplacementNotices.map { deviceName ->
             stringResource(Res.string.device_remove_replaced_message, deviceName)
         }
-        LaunchedEffect(replacementNoticeText) {
-            val text = replacementNoticeText ?: return@LaunchedEffect
-            replacementNoticeDevice = null
-            removalNoticeHostState.show(text)
+        LaunchedEffect(pendingReplacementTexts, replacementNoticeBatch) {
+            if (pendingReplacementTexts.isEmpty()) return@LaunchedEffect
+            val consumedCount = minOf(pendingReplacementTexts.size, pendingReplacementNotices.size)
+            if (consumedCount > 0) {
+                pendingReplacementNotices.subList(0, consumedCount).clear()
+            }
+            pendingReplacementTexts.forEach { removalNoticeHostState.show(it) }
         }
 
         val refreshAssociations: () -> Unit = {
@@ -535,7 +540,10 @@ fun CameraDeviceManager(
                             markAutoOpenDismissed = { autoOpenDismissed = true },
                             refreshAssociations = refreshAssociations,
                             showFailure = { failure -> removalFailure = failure },
-                            onAssociationReplaced = { deviceName -> replacementNoticeDevice = deviceName },
+                            onAssociationReplaced = { deviceName ->
+                                pendingReplacementNotices += deviceName
+                                replacementNoticeBatch += 1
+                            },
                         )
                     } finally {
                         inFlightRemovals.remove(removalKey)

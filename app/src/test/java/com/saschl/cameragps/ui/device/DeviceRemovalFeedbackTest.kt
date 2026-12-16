@@ -11,14 +11,17 @@ import androidx.activity.ComponentActivity
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import com.sasch.cameragps.sharednew.database.devices.CameraDevice
+import com.sasch.cameragps.sharednew.remote.wifi.WifiRemoteController
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassBackground
 import com.sasch.cameragps.sharednew.ui.theme.CameraGpsTheme
 import com.sasch.cameragps.sharednew.ui.theme.GlassRenderMode
@@ -34,6 +37,7 @@ import com.saschl.cameragps.ui.pairing.PairingAssociation
 import com.saschl.cameragps.ui.pairing.PairingBondState
 import com.saschl.cameragps.ui.pairing.PairingRequestSource
 import com.saschl.cameragps.ui.pairing.PendingPairingRequest
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -645,6 +649,150 @@ class DeviceRemovalFeedbackTest {
     }
 
     @Test
+    @Config(shadows = [InteractiveShadowCompanionDeviceManager::class, SuspendableCloseWifiShadow::class])
+    fun concurrentDifferentNameReplacementsBeforeRecompositionShowBothNotices() {
+        SuspendableCloseWifiShadow.reset()
+        try {
+            seedTwoCamerasWithReplacementOnRemoval()
+            InteractiveShadowCompanionDeviceManager.replacementsOnDisassociate[ASSOC_OTHER] =
+                associationInfo(id = 100, address = OTHER_CAMERA, displayName = OTHER_CAMERA_NAME)
+
+            val services = AppServices.from(rig.app)
+            // Touch wifiRemote so AppServices.closeWifiIfStarted routes through WifiRemoteController.closeAndJoin.
+            services.wifiRemote
+            val closeFirstGate = CompletableDeferred<Unit>()
+            SuspendableCloseWifiShadow.gatesByAddress[CAMERA] = closeFirstGate
+
+            compose.setContent {
+                CameraGpsTheme(glassRenderMode = GlassRenderMode.Solid) {
+                    GlassBackground {
+                        CameraDeviceManager()
+                    }
+                }
+            }
+            compose.waitForIdle()
+
+            // Start removing CAMERA; it suspends inside closeWifi(CAMERA).
+            compose.onNodeWithContentDescription("Camera info: $CAMERA_NAME").performClick()
+            compose.onNodeWithText("Remove camera").assertIsDisplayed().performClick()
+            compose.onNodeWithText("Remove this camera?").assertIsDisplayed()
+            compose.onNodeWithText("Remove").assertIsDisplayed().performClick()
+
+            assertTrue(rig.await { CAMERA in SuspendableCloseWifiShadow.reachedAddresses })
+            assertTrue(InteractiveShadowCompanionDeviceManager.disassociatedIds.isEmpty())
+
+            // While CAMERA is suspended in closeWifi, open OTHER_CAMERA's confirmation dialog and grab its Remove node.
+            compose.onNodeWithContentDescription("Camera info: $OTHER_CAMERA_NAME").performClick()
+            compose.onNodeWithText("Remove camera").assertIsDisplayed().performClick()
+            compose.onNodeWithText("Remove this camera?").assertIsDisplayed()
+            val removeOtherNode = compose.onNodeWithText("Remove").assertIsDisplayed().fetchSemanticsNode()
+
+            // On the main thread without running any frame in between:
+            // 1. Resume CAMERA's closeWifi continuation (queues CAMERA's rest onto AndroidUiDispatcher).
+            // 2. Invoke OTHER_CAMERA's Remove OnClick action (queues OTHER_CAMERA's removal coroutine onto AndroidUiDispatcher).
+            compose.runOnUiThread {
+                closeFirstGate.complete(Unit)
+                removeOtherNode.config[SemanticsActions.OnClick].action?.invoke()
+            }
+
+            // Drain one frame: both removals execute in order before the single recomposition reads the notice state.
+            compose.waitForIdle()
+            assertEquals(
+                listOf(ASSOC_TARGET, ASSOC_OTHER),
+                InteractiveShadowCompanionDeviceManager.disassociatedIds,
+            )
+
+            // Both notices must be shown in return order; on baseline, CAMERA_NAME was overwritten by OTHER_CAMERA_NAME.
+            awaitTextDisplayed(replacementNoticeEnglish(CAMERA_NAME))
+            compose.mainClock.advanceTimeBy(3_500L)
+            compose.waitForIdle()
+            awaitTextDisplayed(replacementNoticeEnglish(OTHER_CAMERA_NAME))
+            compose.mainClock.advanceTimeBy(3_500L)
+            compose.waitForIdle()
+            compose.onAllNodesWithText(replacementNoticeEnglish(CAMERA_NAME)).assertCountEquals(0)
+            compose.onAllNodesWithText(replacementNoticeEnglish(OTHER_CAMERA_NAME)).assertCountEquals(0)
+
+            // An ordinary recomposition (opening and closing info dialog) must not replay either notice.
+            compose.onNodeWithContentDescription("Camera info: $CAMERA_NAME").performClick()
+            compose.onNodeWithContentDescription("Close").assertIsDisplayed().performClick()
+            compose.waitForIdle()
+            compose.onAllNodesWithText(replacementNoticeEnglish(CAMERA_NAME)).assertCountEquals(0)
+            compose.onAllNodesWithText(replacementNoticeEnglish(OTHER_CAMERA_NAME)).assertCountEquals(0)
+        } finally {
+            SuspendableCloseWifiShadow.reset()
+        }
+    }
+
+    @Test
+    @Config(shadows = [InteractiveShadowCompanionDeviceManager::class, SuspendableCloseWifiShadow::class])
+    fun concurrentSameNameReplacementsDeduplicateToSingleNotice() {
+        SuspendableCloseWifiShadow.reset()
+        try {
+            InteractiveShadowCompanionDeviceManager.associations.addAll(
+                listOf(
+                    associationInfo(id = ASSOC_TARGET, address = CAMERA, displayName = CAMERA_NAME),
+                    associationInfo(id = ASSOC_OTHER, address = OTHER_CAMERA, displayName = CAMERA_NAME),
+                ),
+            )
+            InteractiveShadowCompanionDeviceManager.replacementsOnDisassociate[ASSOC_TARGET] =
+                associationInfo(id = ASSOC_REPLACEMENT, address = CAMERA, displayName = CAMERA_NAME)
+            InteractiveShadowCompanionDeviceManager.replacementsOnDisassociate[ASSOC_OTHER] =
+                associationInfo(id = 100, address = OTHER_CAMERA, displayName = CAMERA_NAME)
+            runBlocking {
+                val dao = AppServices.from(rig.app).deviceDao
+                dao.insertDevice(CameraDevice(mac = CAMERA, deviceEnabled = true))
+                dao.insertDevice(CameraDevice(mac = OTHER_CAMERA, deviceEnabled = true))
+            }
+
+            val services = AppServices.from(rig.app)
+            services.wifiRemote
+            val closeFirstGate = CompletableDeferred<Unit>()
+            SuspendableCloseWifiShadow.gatesByAddress[CAMERA] = closeFirstGate
+
+            compose.setContent {
+                CameraGpsTheme(glassRenderMode = GlassRenderMode.Solid) {
+                    GlassBackground {
+                        CameraDeviceManager()
+                    }
+                }
+            }
+            compose.waitForIdle()
+
+            // Both rows share CAMERA_NAME; trigger removal on the first row via its unique content description.
+            compose.onAllNodesWithContentDescription("Camera info: $CAMERA_NAME")[0].performClick()
+            compose.onNodeWithText("Remove camera").assertIsDisplayed().performClick()
+            compose.onNodeWithText("Remove this camera?").assertIsDisplayed()
+            compose.onNodeWithText("Remove").assertIsDisplayed().performClick()
+
+            assertTrue(rig.await { CAMERA in SuspendableCloseWifiShadow.reachedAddresses })
+            assertTrue(InteractiveShadowCompanionDeviceManager.disassociatedIds.isEmpty())
+
+            compose.onAllNodesWithContentDescription("Camera info: $CAMERA_NAME")[1].performClick()
+            compose.onNodeWithText("Remove camera").assertIsDisplayed().performClick()
+            compose.onNodeWithText("Remove this camera?").assertIsDisplayed()
+            val removeSecondNode = compose.onNodeWithText("Remove").assertIsDisplayed().fetchSemanticsNode()
+
+            compose.runOnUiThread {
+                closeFirstGate.complete(Unit)
+                removeSecondNode.config[SemanticsActions.OnClick].action?.invoke()
+            }
+            compose.waitForIdle()
+            assertEquals(
+                listOf(ASSOC_TARGET, ASSOC_OTHER),
+                InteractiveShadowCompanionDeviceManager.disassociatedIds,
+            )
+
+            // Same-name notices must be deduplicated by SnackbarQueue.enqueue and shown only once.
+            awaitTextDisplayed(replacementNoticeEnglish(CAMERA_NAME))
+            compose.mainClock.advanceTimeBy(3_500L)
+            compose.waitForIdle()
+            compose.onAllNodesWithText(replacementNoticeEnglish(CAMERA_NAME)).assertCountEquals(0)
+        } finally {
+            SuspendableCloseWifiShadow.reset()
+        }
+    }
+
+    @Test
     @Config(qualifiers = "zh-rCN-w411dp-h891dp-xxhdpi")
     fun listEntryReplacementShowsVisibleNoticeInSimplifiedChinese() {
         seedTwoCamerasWithReplacementOnRemoval()
@@ -865,5 +1013,30 @@ class InteractiveShadowCompanionDeviceManager {
         }
         associations.removeAll { it.id == associationId }
         replacementsOnDisassociate[associationId]?.let { associations.add(it) }
+    }
+}
+
+@Implements(WifiRemoteController::class)
+class SuspendableCloseWifiShadow {
+    companion object {
+        val gatesByAddress = mutableMapOf<String, CompletableDeferred<Unit>>()
+        val reachedAddresses = mutableSetOf<String>()
+
+        fun reset() {
+            gatesByAddress.clear()
+            reachedAddresses.clear()
+        }
+    }
+
+    @Implementation
+    suspend fun closeAndJoin(identifier: String?) {
+        val key = identifier?.uppercase()
+        if (key != null) {
+            val gate = gatesByAddress[key]
+            if (gate != null) {
+                reachedAddresses += key
+                gate.await()
+            }
+        }
     }
 }

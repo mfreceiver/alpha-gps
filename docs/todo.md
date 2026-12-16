@@ -28,8 +28,3 @@
 - 做什么：`SonyImageTransferTest` 分类用例的三个清理异常样本（`IllegalStateException`、`CancellationException`、`SecurityException`）都是 `RuntimeException` 的子类，把 `SonyImageTransfer.kt:451` 的 `catch (cleanup: Exception)` 改成 `catch (cleanup: RuntimeException)` 整类仍然全绿。在样本表加一个普通 `Exception`（消息带一个像路径的串），循环体对每个样本的断言不变。
 - 验收：先有红灯——收窄到 `RuntimeException` 的变异让分类用例变红并指向新样本，提交版本单类全绿，放宽到 `Throwable` 仍全绿；`scripts/check.sh` 末行 `check: PASS`。
 - 依据：`docs/audit-2026-12-plan.md` 第 8 节「待办批次」#131 / #132 B3；`sharednew/src/commonMain/kotlin/com/sasch/cameragps/sharednew/remote/wifi/SonyImageTransfer.kt:451`；`sharednew/src/commonTest/kotlin/com/sasch/cameragps/sharednew/remote/wifi/SonyImageTransferTest.kt:1152`。
-
-### 134. 两台设备的移除结果在同一次重组前返回时丢失前一条提示（复审 B-02）
-- 做什么：`CameraDeviceManager.kt:314–323` 的待显示提示只有一个值，`:510–514` 的在途集合只限制同一台设备；一台的 Wi-Fi 关闭挂起时另一台可以提交，两个不同名的替换结果在下一次组合读取之前先后写回，只有后一条进入 `GlassSnackbar` 的队列（静态推演，未实测）。把提示改成按结果入队（至少不覆盖尚未显示的值），并用可控的关闭等待与组合时钟写出复现：同一轮读取前完成的两个不同名替换都按返回顺序各显示一次，普通重组不重播。
-- 验收：先有红灯——新用例在现状下变红（丢前一条）；提交版本单类全绿；同名合并（`GlassSnackbar.kt:91–106` 的去重）行为不变；`scripts/check.sh` 末行 `check: PASS`。
-- 依据：`docs/audit-2026-12-plan.md` 第 8 节「待办批次」#116 B-02；`app/src/main/java/com/saschl/cameragps/ui/device/CameraDeviceManager.kt:314`、`:510`；`sharednew/src/commonMain/kotlin/com/sasch/cameragps/sharednew/ui/components/glass/GlassSnackbar.kt:91`；`sharednew/src/commonMain/kotlin/com/sasch/cameragps/sharednew/ui/device/DeviceInfoDialogs.kt:238`。
