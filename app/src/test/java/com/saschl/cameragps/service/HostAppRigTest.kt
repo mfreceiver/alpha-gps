@@ -949,8 +949,12 @@ class HostAppRigTest {
                 assertTrue("the failure did not mention the grace period: $message", message.contains("did not finish within the 500 ms grace period"))
                 val firstName = "LogDatabase@${Integer.toHexString(System.identityHashCode(firstProcess))}"
                 val secondName = "LogDatabase@${Integer.toHexString(System.identityHashCode(secondProcess))}"
-                assertTrue("the failure did not name the first open database: $message", message.contains(firstName))
-                assertTrue("the failure did not name the second open database: $message", message.contains(secondName))
+                val listed = openDatabaseNames(message)
+                assertEquals(
+                    "the failure must name each open database instance exactly once: $message",
+                    listOf(firstName, secondName).sorted(),
+                    listed.sorted(),
+                )
                 assertTrue("the service cleanup never started", cleanupEntered.await(1, TimeUnit.SECONDS))
                 assertFalse("the first database was closed although the service job was still running", closed(firstProcess))
                 assertFalse("the second database was closed although the service job was still running", closed(secondProcess))
@@ -1425,6 +1429,14 @@ class HostAppRigTest {
 
     private fun label(before: LogDatabase?): String =
         if (before == null) "(nothing shared before) " else "(a database shared before) "
+
+    /**
+     * The database instances `cancelFailureMessage` names after `open because service jobs`, in the
+     * order printed and with repeats kept, so a caller can require each of them exactly once.
+     */
+    private fun openDatabaseNames(message: String): List<String> =
+        message.substringAfter(" open because service jobs ")
+            .let { Regex("LogDatabase@[0-9a-f]+").findAll(it).map(MatchResult::value).toList() }
 
     /** Whether [instance] refuses a query the way a closed one does. */
     private fun closed(instance: LogDatabase): Boolean =
