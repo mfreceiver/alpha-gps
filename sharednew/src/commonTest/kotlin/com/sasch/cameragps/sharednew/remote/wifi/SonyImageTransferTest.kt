@@ -580,6 +580,29 @@ class SonyImageTransferTest : WifiLoggingTest() {
     }
 
     @Test
+    fun cancelledProgressMustNotIssueSecondRead() = runTest {
+        val transport = Transport()
+        // Dispatch commands eagerly so a second read enqueued after cancellation is sent right away.
+        val workerScope = kotlinx.coroutines.CoroutineScope(
+            backgroundScope.coroutineContext + kotlinx.coroutines.test.UnconfinedTestDispatcher(testScheduler)
+        )
+        val queue = PtpIpCommandQueue(transport, workerScope)
+        val output = Destination()
+        val transfer = SonyImageTransfer(queue, ready()) { output }
+        val dates = transfer.openCatalog()
+        transfer.dayPhotos(dates.single().key)
+        val job = launch {
+            val owner = currentCoroutineContext()[Job]!!
+            transfer.download(1L) { owner.cancel() }
+        }
+        job.join()
+        queue.close()
+        assertTrue(job.isCancelled)
+        assertTrue(output.aborted)
+        assertEquals(1, transport.operations.count { it.first == 0x9211 }, "reads after cancellation")
+    }
+
+    @Test
     fun callerCancelledInsideProgressCallbackBeforePlainFailureStillCancels() = runTest {
         val logger = RecordingLogger().also { KmLogging.setLoggers(it) }
         val transport = Transport()

@@ -33,9 +33,3 @@
 - 做什么：`CameraDeviceManager.kt:325` 的已读清理只删第一条（`removeAt(0)`）时整类 18 项全绿——同批两条逐条提交后列表里还留着一条，下一批会再提交一次；`GlassSnackbar.kt:103-108` 的队列按文案判重，把多余的提交丢掉，现有用例只看展示（`DeviceRemovalFeedbackTest.kt:716-723`），所以看不出。补一条用例，记录去重之前的提交调用序列（或让残项再次入队时原提示已经离开队列），断言同批每条提示只提交一次。
 - 验收：把 `:325` 改成只删第一条后，只有新用例变红；提交版本整类全绿；生产代码零改动（确实需要测试缝时先在本条写明再做）；`scripts/check.sh` 末行 `check: PASS`。
 - 依据：`docs/audit-2026-12-plan.md` 第 8 节「待办批次」#142 B-01；`app/src/main/java/com/saschl/cameragps/ui/device/CameraDeviceManager.kt:325`；`sharednew/src/commonMain/kotlin/com/sasch/cameragps/sharednew/ui/components/glass/GlassSnackbar.kt:103-108`；`app/src/test/java/com/saschl/cameragps/ui/device/DeviceRemovalFeedbackTest.kt:716-723`。
-
-### 147. 多块下载：进度回调里取消调用者后，循环顶的取消检查没有回归用例（复审 B-01）
-
-- 做什么：`SonyImageTransfer.kt:350`（每块读取之前的 `currentCoroutineContext().ensureActive()`）单独删掉后整类 43 项全绿。多块下载里首块的进度回调（`:377-385`）取消调用者并正常返回后，循环回到顶部时若没有这一行，`:493` 的 `read` 会再发一次 `0x9211` 读请求（`PtpIpCommandQueue.kt:151` 的 `trySend` 先于 `:153` 的 `await` 感知取消）。补一条用例：让命令队列的工作协程用 `UnconfinedTestDispatcher`（复审者的探针这样安排；实现可以不同，只要取消后队列还能收到请求），在首块进度回调里取消调用者并正常返回，断言 `0x9211` 请求恰好一次、作业已取消、目标已中止。
-- 验收：删掉 `:350` 后只有新用例变红（读请求期望 1 次、实际 2 次）；提交版本整类全绿；生产代码零改动（确实需要测试缝时先在本条写明再做）；`scripts/check.sh` 末行 `check: PASS`。
-- 依据：`docs/audit-2026-12-plan.md` 第 8 节「待办批次」#146 B-01；`sharednew/src/commonMain/kotlin/com/sasch/cameragps/sharednew/remote/wifi/SonyImageTransfer.kt:350`、`:377-385`、`:493`；`sharednew/src/commonMain/kotlin/com/sasch/cameragps/sharednew/remote/wifi/PtpIpCommandQueue.kt:151`；用例放在 `sharednew/src/commonTest/kotlin/com/sasch/cameragps/sharednew/remote/wifi/SonyImageTransferTest.kt`。
