@@ -7,6 +7,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.Channel
@@ -662,6 +663,7 @@ class SonyImageTransferTest : WifiLoggingTest() {
         val queue = PtpIpCommandQueue(transport, backgroundScope)
         val output = Destination()
         lateinit var caller: Job
+        val callerSignal = CancellationException("caller cancelled while the timeout unwound")
         // write() suspends until it is cancelled and cancels the caller in finally: when the
         // five-minute timeout fires, the caller's cancellation overlaps the timeout.
         val destination = object : CameraImageDestination by output {
@@ -669,7 +671,7 @@ class SonyImageTransferTest : WifiLoggingTest() {
                 try {
                     awaitCancellation()
                 } finally {
-                    caller.cancel()
+                    caller.cancel(callerSignal)
                 }
             }
         }
@@ -698,6 +700,14 @@ class SonyImageTransferTest : WifiLoggingTest() {
             "download must not return a state when the caller is cancelled during the timeout: returned=$returned"
         )
         assertTrue(thrown is CancellationException, "caller cancellation must win over the timeout: $thrown")
+        // The timeout caught by download() is a CancellationException too, so that check alone cannot
+        // tell the caller's cancellation from the timeout escaping as it: the signal must come back.
+        assertEquals(
+            callerSignal.message,
+            thrown?.message,
+            "the cancellation must be the caller's signal, not the timeout: $thrown"
+        )
+        assertFalse(thrown is TimeoutCancellationException, "the timeout must not escape as the cancellation: $thrown")
         assertEquals(emptyList(), logger.warnings, "caller cancellation must not log failure warnings")
         assertTrue(output.aborted, "caller cancellation must abort incomplete destination")
         assertEquals(1, output.abortAttempts, "caller cancellation must abort destination exactly once")
