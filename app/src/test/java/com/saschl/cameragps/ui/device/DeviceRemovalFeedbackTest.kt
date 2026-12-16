@@ -573,6 +573,48 @@ class DeviceRemovalFeedbackTest {
     }
 
     @Test
+    fun detailEntryReplacementShowsVisibleNoticeAndReturnsToList() {
+        seedTwoCamerasWithReplacementOnRemoval()
+
+        compose.setContent {
+            CameraGpsTheme(glassRenderMode = GlassRenderMode.Solid) {
+                GlassBackground {
+                    CameraDeviceManager()
+                }
+            }
+        }
+        compose.waitForIdle()
+
+        // Open target camera's detail page from the list.
+        compose.onNodeWithText(CAMERA_NAME).assertIsDisplayed().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Camera info").assertIsDisplayed()
+
+        // Trigger removal from the detail page's top-bar ⓘ dialog.
+        compose.onNodeWithContentDescription("Camera info").performClick()
+        compose.onNodeWithText("Remove camera").assertIsDisplayed().performClick()
+        compose.onNodeWithText("Remove this camera?").assertIsDisplayed()
+        compose.onNodeWithText("Remove").assertIsDisplayed().performClick()
+
+        // Replacement keeps the camera open on the detail page and shows the notice there.
+        awaitTextDisplayed(replacementNoticeEnglish(CAMERA_NAME))
+        compose.onNodeWithContentDescription("Camera info").assertIsDisplayed()
+        compose.onAllNodesWithText("My Cameras").assertCountEquals(0)
+
+        // Navigate back to the list and confirm both cameras remain listed and DB row is kept.
+        compose.onNodeWithContentDescription("Back").assertIsDisplayed().performClick()
+        awaitTextDisplayed("My Cameras")
+        compose.onNodeWithContentDescription("Camera info").assertDoesNotExist()
+        compose.onNodeWithText(CAMERA_NAME).assertIsDisplayed()
+        compose.onNodeWithText(OTHER_CAMERA_NAME).assertIsDisplayed()
+        assertEquals(listOf(ASSOC_TARGET), InteractiveShadowCompanionDeviceManager.disassociatedIds)
+        assertNotNull(
+            "Replacement must preserve the camera record",
+            runBlocking { AppServices.from(rig.app).deviceDao.findDevice(CAMERA) },
+        )
+    }
+
+    @Test
     fun listEntryReplacementShowsVisibleNoticeAndKeepsReplacementListed() {
         seedTwoCamerasWithReplacementOnRemoval()
 
