@@ -22,6 +22,18 @@
 
 ## P3
 
+### 143. 写入成功返回前取消调用者的样本（复审 B-01，#141）
+
+- 做什么：`SonyImageTransfer.kt:375` 的取消检查在 `write` 返回之后、进度通知之前；删掉这一行，整类 41 项仍然全绿（#141 的样本只在进度回调里取消）。补一个用例：`write` 写完一块后取消调用者并正常返回，断言进度回调一次都没被调用、没有返回状态、抛出 `CancellationException`、中止一次、未提交。
+- 验收：提交版本整类全绿；删掉 `:375` 只有这个用例变红（失败在进度次数，期望 0、实际 1）；重复两次结果相同；`scripts/check.sh` 末行 `check: PASS`。
+- 依据：`docs/audit-2026-12-plan.md` 第 8 节「待办批次」#141 B-01；`sharednew/src/commonMain/kotlin/com/sasch/cameragps/sharednew/remote/wifi/SonyImageTransfer.kt:367-377`；复审者探针 `review/141-r1/reviewer/probe.py`（本机证据目录 `todo-batch-20261215/`，不入库）。
+
+### 144. 超时与调用者取消交叠的样本（复审 B-02，#141）
+
+- 做什么：`SonyImageTransfer.kt:420` 的取消检查在超时分支里（`:414-425`）；删掉这一行，整类 41 项仍然全绿，超时与调用者取消同时发生时会返回 `Failed(Timeout)`。补一个用例：`write` 里挂起到取消并在 `finally` 里取消调用者，测试时钟推进 5 分钟，断言不返回状态、抛出 `CancellationException`、中止一次、未提交。
+- 验收：提交版本整类全绿；删掉 `:420` 只有这个用例变红（失败在「不应返回状态」，实际 `Failed(Timeout)`）；重复两次结果相同；`scripts/check.sh` 末行 `check: PASS`。
+- 依据：`docs/audit-2026-12-plan.md` 第 8 节「待办批次」#141 B-02；`sharednew/src/commonMain/kotlin/com/sasch/cameragps/sharednew/remote/wifi/SonyImageTransfer.kt:312`、`:414-425`；复审者探针 `review/141-r1/reviewer/probe.py`（本机证据目录 `todo-batch-20261215/`，不入库）。
+
 ### 138. 设备矩阵截图用固定文件名先删后插，按原名拉图可能拿到旧文件（复审 B-01）
 
 - 做什么：`ScrollableContentMatrixTest.saveScreenshot`（`ScrollableContentMatrixTest.kt:351`）用固定文件名先删除再插入，MediaStore 会把后来的文件存成带 `(1)`、`(2)`、`(3)` 后缀的名字；复审者连跑整类后 `adb shell ls -lt` 看到同一格原图时间 20:28、后缀 (1) 20:30、(2) 20:37、(3) 20:38，原名仍是第一次的图。改成每次运行写进带运行标识的子目录（或文件名带时间戳），把实际写入的 URI 打到测试输出里，取图脚本按 URI 拉，并核对文件大小大于 0、时间戳属于本次运行。
