@@ -33,3 +33,9 @@
 - 做什么：`CameraDeviceManager.kt:325` 的已读清理只删第一条（`removeAt(0)`）时整类 18 项全绿——同批两条逐条提交后列表里还留着一条，下一批会再提交一次；`GlassSnackbar.kt:103-108` 的队列按文案判重，把多余的提交丢掉，现有用例只看展示（`DeviceRemovalFeedbackTest.kt:716-723`），所以看不出。补一条用例，记录去重之前的提交调用序列（或让残项再次入队时原提示已经离开队列），断言同批每条提示只提交一次。
 - 验收：把 `:325` 改成只删第一条后，只有新用例变红；提交版本整类全绿；生产代码零改动（确实需要测试缝时先在本条写明再做）；`scripts/check.sh` 末行 `check: PASS`。
 - 依据：`docs/audit-2026-12-plan.md` 第 8 节「待办批次」#142 B-01；`app/src/main/java/com/saschl/cameragps/ui/device/CameraDeviceManager.kt:325`；`sharednew/src/commonMain/kotlin/com/sasch/cameragps/sharednew/ui/components/glass/GlassSnackbar.kt:103-108`；`app/src/test/java/com/saschl/cameragps/ui/device/DeviceRemovalFeedbackTest.kt:716-723`。
+
+### 146. 取消样本 #144 分不清调用者取消与超时分支自己抛出的超时异常（复审 B-01）
+
+- 做什么：`SonyImageTransferTest.kt:700` 的 `thrown is CancellationException` 对 `TimeoutCancellationException` 也成立。把 `SonyImageTransfer.kt:420` 改成「调用者已取消时重抛刚捕获的超时」（普通超时仍返回 `Failed(Timeout)`）后整类 43 项全绿——#144 分不清「调用者取消」与「超时分支自己抛出的超时异常」。收紧 #144：取消处用明确的调用者取消信号，断言处验证异常来源，至少排除 `TimeoutCancellationException`。
+- 验收：应用上面的变异后只有 #144 变红；还原后整类全绿；生产代码零改动；`scripts/check.sh` 末行 `check: PASS`。
+- 依据：`docs/audit-2026-12-plan.md` 第 8 节「待办批次」#143 + #144 B-01；`sharednew/src/commonTest/kotlin/com/sasch/cameragps/sharednew/remote/wifi/SonyImageTransferTest.kt:700`；`sharednew/src/commonMain/kotlin/com/sasch/cameragps/sharednew/remote/wifi/SonyImageTransfer.kt:420`。
