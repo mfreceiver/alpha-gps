@@ -84,6 +84,10 @@ single_line_with_text() { # single_line_with_text <文本>：含指定文本且�
   has_text "$1" && is_single_line
 }
 
+single_line_with_stdout_text() { # single_line_with_stdout_text <文本>：只看 stdout（同 has_text 之前 6a 的口径）含指定文本且恰好一行无 traceback
+  grep -qF -- "$1" "$OUT" && is_single_line
+}
+
 has_text() {
   grep -qF -- "$1" "$OUT" "$ERR"
 }
@@ -336,7 +340,7 @@ printf '<dummy/>\n' > "$RESULTS/other.xml"
 touch -d "2026-12-16 10:00:05" -- "$RESULTS/other.xml"
 run_guard --module sharednew --results "$RESULTS" --since "$SINCE"
 check "反例 6a：目录无 TEST-*.xml 退出 1" [ "$RC" -eq 1 ]
-check "反例 6a：一行原因无 traceback 且点明 TEST-*.xml" single_line_with_text "TEST-*.xml"
+check "反例 6a：一行原因无 traceback 且点明 TEST-*.xml" single_line_with_stdout_text "TEST-*.xml"
 
 reset_case
 rm -rf -- "$RESULTS"
