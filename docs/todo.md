@@ -19,11 +19,6 @@
 - 验收：守卫自测覆盖四种反例并全部拒绝——`tests="0"` 的报告、上一次运行遗留的旧报告、含 `failure` / `error` 的报告、筛选了两个类但报告里只有一个；`4adede0c` 的真实全量报告（1,214 项 0 败）通过；自测登记进 `scripts/check.sh`；`SMOKE_TESTS.md` 自动 2 的操作与可观察结果同步。
 - 依据：2026-12-13 集成 #105 时在共用模拟器（API 35 / x86_64）实测——主检出与 worktree 同时跑 `:sharednew:connectedAndroidDeviceTest`，日志出现 `android.util.AndroidException: INSTRUMENTATION_FAILED: com.sasch.cameragps.sharednew.test/androidx.test.runner.AndroidJUnitRunner` 后两个检出都退出 0 且 `sharednew/build/outputs/androidTest-results/connected/androidMain/TEST-*.xml` 为 `tests="0"`；逗号分隔的 4 个类只跑了第一个（10 项），不带筛选的全量运行为 1,214 项。`SMOKE_TESTS.md` 自动 2（第 41–53 行）；`scripts/check.sh` 的退出码 4。
 
-### 129. `release_github_test` 场景 25 的样本缺一条「普通日志行含 `info/grafts`」的负例（复审 B1）
-- 做什么：`has_grafts_advice`（`scripts/release_github_test.sh:1207-1209`）要求「提示行前缀 + grafts 特征」在同一行；不带提示前缀的负例只有「参数回显含 `advice.graftFileDeprecated=false`」一条（`:1299`），它只带 advice 特征。把匹配改成非对称的 `info/grafts|^[[:space:]]*(提示：|hint:).*advice\.graftFileDeprecated`（普通日志里单出现 `info/grafts` 就命中）时，现有 11 条样本检查全绿。补一条负例：只有一行普通日志、含 `info/grafts`（例如 `>>> checking .git/info/grafts`），作为独立 `check` 要求不命中。
-- 验收：当前实现通过；只做上述非对称放宽时，仅新增的这条负例变红（`FAIL=1`），其余断言不变；在不打印 grafts 提示的 git 上（场景 25 `SKIP`）这条样本检查仍执行，断言数相应加 1；`bash scripts/release_github_test.sh` 零失败，`scripts/check.sh` 末行 `check: PASS`。
-- 依据：`docs/audit-2026-12-plan.md` 第 8 节 #128 第 1 轮复审 B1；`scripts/release_github_test.sh:1207-1209`、`:1289-1299`。
-
 ### 130. `toldUnder()` 在标签缺失时把 `indexOf` 的 -1 算作一次命中（复审 B1）
 - 做什么：`AndroidHeifConverterDeviceTest.kt:599-601` 的 `generateSequence(said.indexOf(token)) { … }` 保留首个值，标签缺失时 `-1` 也进 `hits`，`hits.size == 1` 的断言通过，取值从 `token.length - 1` 起截出一段错位的文本（例如从 `n ended as a success, …` 开始），失败信息写成「begins 1 parts of the line」。首个索引也过滤负值，标签缺失直接报告零次命中。
 - 验收：缺失标签 → 断言信息写明零次命中（`0 parts`），不再取错位的值；重复标签仍报 2；三条成功时差线、无请求对照与分号样本照常通过；整类 25 项在模拟器全绿。

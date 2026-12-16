@@ -1286,6 +1286,9 @@ EOF
 cat > "$TMP/s25_sample_arg_echo" <<'EOF'
 >>> git -c advice.graftFileDeprecated=false rev-parse --verify refs/tags/v0.1.2
 EOF
+cat > "$TMP/s25_sample_plain_grafts" <<'EOF'
+>>> checking .git/info/grafts
+EOF
 check "s25 样本命中（英文原文 8 行）" has_grafts_advice "$TMP/s25_sample_en_full"
 check "s25 样本命中（中文原文 8 行）" has_grafts_advice "$TMP/s25_sample_zh_full"
 check "s25 样本命中（仅英文第 1 行）" has_grafts_advice "$TMP/s25_sample_en_line1"
@@ -1297,6 +1300,7 @@ check "s25 样本不命中（无关 git 提示）" no_grafts_advice "$TMP/s25_sa
 check "s25 样本不命中（空文件）" no_grafts_advice "$TMP/s25_sample_empty"
 check "s25 样本不命中（仅普通日志行）" no_grafts_advice "$TMP/s25_sample_normal_log"
 check "s25 样本不命中（仅参数回显含 advice.graftFileDeprecated=false）" no_grafts_advice "$TMP/s25_sample_arg_echo"
+check "s25 样本不命中（仅普通日志行含 info/grafts）" no_grafts_advice "$TMP/s25_sample_plain_grafts"
 PROBE_REV=$(git -C "$TMP/s25" rev-parse --verify "refs/tags/$TAGV")
 ( cd "$TMP/s25" && HOME="$TMP/s25/home" GIT_GRAFT_FILE=/dev/null "$REAL_GIT" rev-parse --verify "$PROBE_REV^{commit}" ) >/dev/null 2>"$TMP/s25_probe.err"
 PROBE_LINES=$(wc -l < "$TMP/s25_probe.err" | tr -d ' ')
