@@ -312,6 +312,18 @@ check "反例 5：--class A --class B 但报告只有 A 退出 1" [ "$RC" -eq 1 
 check "反例 5：输出点名缺的是 com.example.ClassB" has_text "com.example.ClassB"
 check "反例 5：不误报 com.example.ClassA 缺失" lacks_text "com.example.ClassA"
 
+reset_case
+write_valid_xml "$RESULTS/TEST-only-a.xml" "com.example.ClassA" 10
+run_guard --module sharednew --results "$RESULTS" --since "$SINCE" --class com.example.Class
+check "反例 5：--class 只是报告中类名的前缀（不是相等）退出 1" [ "$RC" -eq 1 ]
+check "反例 5：点名缺的是 com.example.Class（按完整类名核对）" has_text "报告中缺少指定测试类：com.example.Class)"
+
+reset_case
+write_valid_xml "$RESULTS/TEST-only-a.xml" "com.example.ClassA" 10
+run_guard --module sharednew --results "$RESULTS" --since "$SINCE" --class com.example.ClassAExtra
+check "反例 5：--class 比报告中的类名更长（不是相等）退出 1" [ "$RC" -eq 1 ]
+check "反例 5：点名缺的是 com.example.ClassAExtra" has_text "报告中缺少指定测试类：com.example.ClassAExtra)"
+
 echo "== 场景 6: 反例 读不到与不可解析 =="
 reset_case
 printf '<dummy/>\n' > "$RESULTS/other.xml"
@@ -392,6 +404,18 @@ write_valid_xml "$RESULTS/TEST-serial.xml" "com.example.TestA" 5 "emulator-5554"
 run_guard --module sharednew --results "$RESULTS" --since "$SINCE" --serial emulator-5556
 check "反例 8a：device 属性不符 退出 1" [ "$RC" -eq 1 ]
 check "反例 8a：输出点名期望与实际串号" bash -c 'grep -qF "emulator-5556" "$1" && grep -qF "emulator-5554" "$1"' _ "$OUT"
+
+reset_case
+write_valid_xml "$RESULTS/TEST-serial-short.xml" "com.example.TestA" 5 "emulator-555"
+run_guard --module sharednew --results "$RESULTS" --since "$SINCE" --serial emulator-5554
+check "反例 8a：device 属性只是期望串号的前缀（不是相等）退出 1" [ "$RC" -eq 1 ]
+check "反例 8a：点名实际串号 emulator-555" has_text "实际 'emulator-555')"
+
+reset_case
+write_valid_xml "$RESULTS/TEST-serial-long.xml" "com.example.TestA" 5 "emulator-55540"
+run_guard --module sharednew --results "$RESULTS" --since "$SINCE" --serial emulator-5554
+check "反例 8a：device 属性以期望串号开头（不是相等）退出 1" [ "$RC" -eq 1 ]
+check "反例 8a：点名实际串号 emulator-55540" has_text "实际 'emulator-55540')"
 
 reset_case
 {
