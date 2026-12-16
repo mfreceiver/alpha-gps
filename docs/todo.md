@@ -14,11 +14,6 @@
 
 ## P3
 
-### 128. `release_github_test` 场景 25 的环境断言只覆盖推送路径，提示匹配正则过宽（#122 复审 B 类）
-- 做什么：只改 `scripts/release_github_test.sh`。① 场景 25c 只检查推送路径的记录 `s25_push.env`（`:1228`），幂等路径的 `s25_idem.env`（`:1220`）记下后没有检查——默认的幂等路径单独丢掉 `GIT_NO_LAZY_FETCH`（或另两个固定对象变量之一）时自测仍全绿。对两份记录分别断言三个变量，并按路径区分必须出现的子命令（幂等路径没有 `push` 与 `symbolic-ref`）。② `has_grafts_advice`（`:1208`）与两条内联断言（`:1218`、`:1222`）把任意行首的 `hint:` / `提示：` 都当作 grafts 提示，日志里出现一条无关的 git 提示就会误报。抽成一个要求 grafts 特征（`info/grafts`、中英文原文或 `advice.graftFileDeprecated`）的匹配函数，三处共用。
-- 验收：① 只在默认路径丢掉一个变量时仅 25c 变红，正常幂等路径全绿；② 只含一行无关 `hint:` 的样本不命中，中英文 grafts 提示样本都命中，零提示仍明确 `SKIP`；`bash scripts/release_github_test.sh` 零失败，`scripts/check.sh` 末行 `check: PASS`。
-- 依据：`docs/audit-2026-12-plan.md` 第 8 节「待办批次」#122；`scripts/release_github_test.sh:1207-1209`、`:1218`、`:1220`、`:1222`、`:1227-1238`；复审证据本机归档 `todo-batch-20261215/review/122-r1/`（`idem.log`、`other`）。
-
 ### 97. 为 HEIF 方向用例准备四角可辨的样本
 - 做什么：`generateHeifTestFixtures` 生成的样本目前只是包装纯红图，旋转样本只能证明转正尺寸，分不清正反 90° 转向。准备一张四角颜色互不相同的确定性样本，覆盖 90° / 180° / 270° 三种方向并核对转正后的像素位置。
 - 验收：设备测试对 90° / 180° / 270° 三种方向各核对至少两个角的像素颜色；把样本的方向标记改错时用例变红。

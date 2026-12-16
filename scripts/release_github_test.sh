@@ -1205,37 +1205,119 @@ fp_blocked fp_markdown 'host:port 命中 (blob'
 echo "== 场景 25: grafts 过时提示回归（控制探针 + 实推/跳推无提示 + 固定对象三变量保留） =="
 make_sb s25; fake_reset; fake_clear_env
 has_grafts_advice() {
-  grep -Eq '^[[:space:]]*(提示：|hint:)|info/grafts|Support for <GIT_DIR>/info/grafts|对 <GIT_DIR>/info/grafts 的支持|advice\.graftFileDeprecated' "$1"
+  grep -Eq '^[[:space:]]*(提示：|hint:).*(info/grafts|advice\.graftFileDeprecated)' "$1"
 }
+no_grafts_advice() {
+  ! has_grafts_advice "$1"
+}
+check_s25_env() {
+  local env_file=$1 req_csv=$2 forbid_csv=$3
+  python3 - "$env_file" "$req_csv" "$forbid_csv" <<'PY'
+import sys
+rows = [line.rstrip("\n").split("\t") for line in open(sys.argv[1])]
+req = {s for s in sys.argv[2].split(",") if s}
+forbid = {s for s in sys.argv[3].split(",") if s}
+# publish_github 先调用一次 rl_gh_verify_remote（最后一次 config）；之后的 git 调用全部属于扫描 + 推送阶段
+last_cfg = max(i for i, r in enumerate(rows) if r[0] == "config")
+tail = rows[last_cfg + 1:]
+subs = {r[0] for r in tail}
+missing = req - subs
+assert not missing, f"missing subcmds: {sorted(missing)} in {subs}"
+unexpected = forbid & subs
+assert not unexpected, f"unexpected subcmds: {sorted(unexpected)} in {subs}"
+bad = [r for r in tail if r[1:] != ["1", "1", "/dev/null"]]
+assert not bad, f"env lost on git calls: {bad}"
+PY
+}
+cat > "$TMP/s25_sample_en_full" <<'EOF'
+hint: Support for <GIT_DIR>/info/grafts is deprecated
+hint: and will be removed in a future Git version.
+hint:
+hint: Please use "git replace --convert-graft-file"
+hint: to convert the grafts into replace refs.
+hint:
+hint: Turn this message off by running
+hint: "git config advice.graftFileDeprecated false"
+EOF
+cat > "$TMP/s25_sample_zh_full" <<'EOF'
+提示： 对 <GIT_DIR>/info/grafts 的支持已过时，并将在
+提示： 未来的Git版本中被移除。
+提示：
+提示： 请使用 "git replace --convert-graft-file" 将
+提示： grafts 转换为替换引用。
+提示：
+提示： 设置 "git config advice.graftFileDeprecated false"
+提示： 可关闭本消息
+EOF
+cat > "$TMP/s25_sample_en_line1" <<'EOF'
+hint: Support for <GIT_DIR>/info/grafts is deprecated
+EOF
+cat > "$TMP/s25_sample_zh_line1" <<'EOF'
+提示： 对 <GIT_DIR>/info/grafts 的支持已过时，并将在
+EOF
+cat > "$TMP/s25_sample_en_last" <<'EOF'
+hint: "git config advice.graftFileDeprecated false"
+EOF
+cat > "$TMP/s25_sample_en_interleaved" <<'EOF'
+>>> GitHub 步骤: 推送 tag v0.1.2 + 当前分支 到远端 github（github.com/mfreceiver/alpha-gps）
+hint: Support for <GIT_DIR>/info/grafts is deprecated
+hint: and will be removed in a future Git version.
+hint:
+hint: Please use "git replace --convert-graft-file"
+hint: to convert the grafts into replace refs.
+hint:
+hint: Turn this message off by running
+hint: "git config advice.graftFileDeprecated false"
+OK   GitHub 指纹扫描通过（23 个可达对象）
+EOF
+cat > "$TMP/s25_sample_unrelated_short" <<'EOF'
+hint: unrelated
+EOF
+cat > "$TMP/s25_sample_unrelated_git" <<'EOF'
+hint: Using 'master' as the name for the initial branch.
+EOF
+cat > "$TMP/s25_sample_empty" <<'EOF'
+EOF
+cat > "$TMP/s25_sample_normal_log" <<'EOF'
+>>> GitHub 步骤: 推送 tag v0.1.2 到远端 github（github.com/mfreceiver/alpha-gps）
+OK   GitHub 指纹扫描通过（23 个可达对象）
+>>> GitHub 远端 tag v0.1.2 已存在且同 commit → 跳过 tag push
+EOF
+cat > "$TMP/s25_sample_arg_echo" <<'EOF'
+>>> git -c advice.graftFileDeprecated=false rev-parse --verify refs/tags/v0.1.2
+EOF
+check "s25 样本命中（英文原文 8 行）" has_grafts_advice "$TMP/s25_sample_en_full"
+check "s25 样本命中（中文原文 8 行）" has_grafts_advice "$TMP/s25_sample_zh_full"
+check "s25 样本命中（仅英文第 1 行）" has_grafts_advice "$TMP/s25_sample_en_line1"
+check "s25 样本命中（仅中文第 1 行）" has_grafts_advice "$TMP/s25_sample_zh_line1"
+check "s25 样本命中（仅英文最后一行）" has_grafts_advice "$TMP/s25_sample_en_last"
+check "s25 样本命中（日志行夹杂英文 8 行）" has_grafts_advice "$TMP/s25_sample_en_interleaved"
+check "s25 样本不命中（仅一行 hint: unrelated）" no_grafts_advice "$TMP/s25_sample_unrelated_short"
+check "s25 样本不命中（无关 git 提示）" no_grafts_advice "$TMP/s25_sample_unrelated_git"
+check "s25 样本不命中（空文件）" no_grafts_advice "$TMP/s25_sample_empty"
+check "s25 样本不命中（仅普通日志行）" no_grafts_advice "$TMP/s25_sample_normal_log"
+check "s25 样本不命中（仅参数回显含 advice.graftFileDeprecated=false）" no_grafts_advice "$TMP/s25_sample_arg_echo"
 PROBE_REV=$(git -C "$TMP/s25" rev-parse --verify "refs/tags/$TAGV")
 ( cd "$TMP/s25" && HOME="$TMP/s25/home" GIT_GRAFT_FILE=/dev/null "$REAL_GIT" rev-parse --verify "$PROBE_REV^{commit}" ) >/dev/null 2>"$TMP/s25_probe.err"
 PROBE_LINES=$(wc -l < "$TMP/s25_probe.err" | tr -d ' ')
 echo "控制探针: GIT_GRAFT_FILE=/dev/null git rev-parse <rev>^{commit} → stderr=${PROBE_LINES} 行 (git=$("$REAL_GIT" --version))"
 if (( PROBE_LINES > 0 )) && has_grafts_advice "$TMP/s25_probe.err"; then
-  # 25a: 未推送过 tag + --github-push-branch（覆盖 :439/:443/:462/:466 全部会触发提示的调用）
+  # 25a: 未推送过 tag + --github-push-branch（覆盖 :440/:444/:463/:467 全部会触发提示的调用）
   FAKE_GIT_ENV_LOG="$TMP/s25_push.env" NOPRIMARY=1 rb "$TMP/s25" "$TMP/s25_push.log" --publish-github-only --github-push-branch; RC=$?
   check "s25a（推 tag+分支）：退出码 0" test "$RC" -eq 0
-  check "s25a（推 tag+分支）：日志无 grafts 过时提示（默认 locale）" bash -c '! grep -Eq "^[[:space:]]*(提示：|hint:)|info/grafts|Support for <GIT_DIR>/info/grafts|对 <GIT_DIR>/info/grafts 的支持|advice\.graftFileDeprecated" "$1"' _ "$TMP/s25_push.log"
-  # 25b: 幂等重跑（tag 已在远端，跳过 tag push，仅走 :439；固定 LC_ALL=C 覆盖英文提示）
+  check "s25a（推 tag+分支）：日志无 grafts 过时提示（默认 locale）" no_grafts_advice "$TMP/s25_push.log"
+  # 25b: 幂等重跑（tag 已在远端，跳过 tag push，仅走 :440；固定 LC_ALL=C 覆盖英文提示）
   FAKE_GIT_ENV_LOG="$TMP/s25_idem.env" LC_ALL=C NOPRIMARY=1 rb "$TMP/s25" "$TMP/s25_idem.log" --publish-github-only; RC=$?
   check "s25b（幂等跳推，LC_ALL=C）：退出码 0 且跳过 tag push" bash -c '[[ "$1" -eq 0 ]] && grep -q "跳过 tag push" "$2"' _ "$RC" "$TMP/s25_idem.log"
-  check "s25b（幂等跳推，LC_ALL=C）：日志无 grafts 过时提示" bash -c '! grep -Eq "^[[:space:]]*(提示：|hint:)|info/grafts|Support for <GIT_DIR>/info/grafts|对 <GIT_DIR>/info/grafts 的支持|advice\.graftFileDeprecated" "$1"' _ "$TMP/s25_idem.log"
+  check "s25b（幂等跳推，LC_ALL=C）：日志无 grafts 过时提示" no_grafts_advice "$TMP/s25_idem.log"
   OBJ_PUSH=$(sed -nE 's/^OK   GitHub 指纹扫描通过（([0-9]+) 个可达对象）$/\1/p' "$TMP/s25_push.log")
   OBJ_IDEM=$(sed -nE 's/^OK   GitHub 指纹扫描通过（([0-9]+) 个可达对象）$/\1/p' "$TMP/s25_idem.log")
   check "s25：扫描可达对象数非空且前后一致" test -n "$OBJ_PUSH" -a "$OBJ_PUSH" = "$OBJ_IDEM"
-  # 25c: 核对 publish_github 内进入扫描与推送后的全部 git 调用均带着三个固定对象变量
-  check "s25c：扫描与推送全部 git 调用仍带 GIT_NO_REPLACE_OBJECTS=1 GIT_NO_LAZY_FETCH=1 GIT_GRAFT_FILE=/dev/null" \
-    python3 - "$TMP/s25_push.env" <<'PY'
-import sys
-rows = [line.rstrip("\n").split("\t") for line in open(sys.argv[1])]
-# publish_github 先调用一次 rl_gh_verify_remote（最后一次 config）；之后的 git 调用全部属于扫描 + 推送阶段
-last_cfg = max(i for i, r in enumerate(rows) if r[0] == "config")
-tail = rows[last_cfg + 1:]
-subs = {r[0] for r in tail}
-assert {"rev-parse", "symbolic-ref", "rev-list", "cat-file", "ls-remote", "push"} <= subs, f"missing subcmds: {subs}"
-bad = [r for r in tail if r[1:] != ["1", "1", "/dev/null"]]
-assert not bad, f"env lost on git calls: {bad}"
-PY
+  # 25c: 核对 publish_github 内进入扫描与推送后的全部 git 调用均带着三个固定对象变量（推送路径与幂等路径分别检查）
+  check "s25c（推送路径）：扫描与推送全部 git 调用仍带 GIT_NO_REPLACE_OBJECTS=1 GIT_NO_LAZY_FETCH=1 GIT_GRAFT_FILE=/dev/null" \
+    check_s25_env "$TMP/s25_push.env" "rev-parse,symbolic-ref,rev-list,cat-file,ls-remote,push" ""
+  check "s25c（幂等路径）：扫描与远端查询全部 git 调用仍带 GIT_NO_REPLACE_OBJECTS=1 GIT_NO_LAZY_FETCH=1 GIT_GRAFT_FILE=/dev/null" \
+    check_s25_env "$TMP/s25_idem.env" "rev-parse,rev-list,cat-file,ls-remote" "push,symbolic-ref"
 else
   echo "SKIP - 场景 25: 当前 git 未对 GIT_GRAFT_FILE=/dev/null 打印 grafts 过时提示（控制探针 stderr=${PROBE_LINES} 行），跳过 grafts 回归断言"
 fi
