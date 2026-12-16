@@ -14,12 +14,6 @@
 
 ## P2
 
-### 140. 替换提示补「上一批结束后再替换」的回归用例（复审 B-01）
-
-- 做什么：#134 的用例只覆盖同一批里的先后替换、同名合并与普通重组不重播，没有覆盖「一批提示显示并消失之后再做一次替换」。复审者的临时探针显示：删掉 `CameraDeviceManager.kt:325` 按已消费数量清理的那一行（`pendingReplacementNotices.subList(0, consumedCount).clear()`）后，现有用例整类仍然全绿。在 `concurrentDifferentNameReplacementsBeforeRecompositionShowBothNotices` 的两条提示都消失之后接着做跨批场景：把关联 100 的替换结果改成关联 101（同一地址、同名），再走一次 OTHER_CAMERA 的移除，断言解除顺序为 `[ASSOC_TARGET, ASSOC_OTHER, 100]`、旧的第一台提示节点数为 0、新提示可见。
-- 验收：新场景在提交版本通过；删掉 `CameraDeviceManager.kt:325` 的清理行后整类只有这一条变红；`scripts/check.sh` 末行 `check: PASS`。
-- 依据：`docs/audit-2026-12-plan.md` 第 8 节「待办批次」#134 B-01；`app/src/main/java/com/saschl/cameragps/ui/device/CameraDeviceManager.kt:321-328`；`app/src/test/java/com/saschl/cameragps/ui/device/DeviceRemovalFeedbackTest.kt:651-720`。
-
 ### 141. 进度回调里取消调用者并抛普通异常的样本（复审 B-01，#135 + #136 + #137）
 
 - 做什么：`download()` 用 `SonyImageTransfer.kt:437` 的 `currentCoroutineContext().ensureActive()` 兜住「调用者的作业在普通异常传播的同一时刻被取消」这一交叠；但只删这一行时整类全绿（开发与复审者各自实测），既有的两条「取消 + I/O 交叠」用例（`SonyImageTransferTest.kt:915`、`:992`）守不住它。复审者的临时探针（`review/135-137-r1/independent/probe.py`）证明经 `:377` 的进度回调可以绕过 `:370-373`、`:393-396` 的局部取消检查：回调里先取消调用者的 Job，再立即抛 `IllegalStateException`。原版抛取消异常、没有警告日志、清理一次；删掉 `:437` 后 `download()` 返回 `Failed` 并留下 `download failed: IllegalStateException reason=Unknown`。把这条探针固化成回归用例：在 `launch` 里记录返回值与异常（不能只看外层 Job 的取消状态），断言不返回状态、抛出的是取消异常、`logger.warnings` 为空、`abortAttempts == 1`、`committed` 为假。

@@ -726,6 +726,27 @@ class DeviceRemovalFeedbackTest {
             compose.waitForIdle()
             compose.onAllNodesWithText(replacementNoticeEnglish(CAMERA_NAME)).assertCountEquals(0)
             compose.onAllNodesWithText(replacementNoticeEnglish(OTHER_CAMERA_NAME)).assertCountEquals(0)
+
+            // A replacement after the earlier batch of notices was shown and dismissed must show only the new notice.
+            // Without the consumed-count cleanup in CameraDeviceManager, the first batch would be shown again.
+            InteractiveShadowCompanionDeviceManager.replacementsOnDisassociate[100] =
+                associationInfo(id = 101, address = OTHER_CAMERA, displayName = OTHER_CAMERA_NAME)
+            compose.onNodeWithContentDescription("Camera info: $OTHER_CAMERA_NAME").assertIsDisplayed().performClick()
+            compose.onNodeWithText("Remove camera").assertIsDisplayed().performClick()
+            compose.onNodeWithText("Remove this camera?").assertIsDisplayed()
+            compose.onNodeWithText("Remove").assertIsDisplayed().performClick()
+            compose.waitForIdle()
+            assertEquals(
+                "Cross-batch replacement must disassociate the earlier replacement association 100",
+                listOf(ASSOC_TARGET, ASSOC_OTHER, 100),
+                InteractiveShadowCompanionDeviceManager.disassociatedIds,
+            )
+            assertEquals(
+                "Previous batch notice for $CAMERA_NAME must not replay on a subsequent replacement",
+                0,
+                compose.onAllNodesWithText(replacementNoticeEnglish(CAMERA_NAME)).fetchSemanticsNodes().size,
+            )
+            awaitTextDisplayed(replacementNoticeEnglish(OTHER_CAMERA_NAME))
         } finally {
             SuspendableCloseWifiShadow.reset()
         }
