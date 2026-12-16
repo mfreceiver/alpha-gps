@@ -1205,10 +1205,24 @@ class SonyImageTransferTest : WifiLoggingTest() {
         val dates = transfer.openCatalog()
         transfer.dayPhotos(dates.single().key)
 
-        val result = async { transfer.download(1L) {} }
+        var returned: WifiImageTransferState? = null
+        var thrown: Throwable? = null
+        val result = async {
+            try {
+                returned = transfer.download(1L) {}
+            } catch (t: Throwable) {
+                thrown = t
+                throw t
+            }
+        }
         runCurrent()
         result.cancel()
         assertFailsWith<CancellationException> { result.await() }
+        assertNull(returned, "download must not return a state after cancellation")
+        assertTrue(
+            thrown is CancellationException,
+            "download must throw CancellationException, got: $thrown",
+        )
 
         assertTrue(output.aborted, "cleanup failure must still call abort")
         assertEquals(1, output.abortAttempts, "cleanup failure must abort exactly once")
