@@ -67,6 +67,8 @@ internal class HostAppRig(
      * 500 ms, so a lowered test deadline still leaves room for controlled work to finish).
      */
     private val serviceGraceMs: Long = maxOf(cancelTimeoutMs * 2, 500),
+    /** Test-only hook invoked when [close] enters the service grace wait after [cancelTimeoutMs]. */
+    private val onServiceTimeout: () -> Unit = {},
 ) {
     val app: CameraGpsApplication = ApplicationProvider.getApplicationContext()
 
@@ -227,6 +229,7 @@ internal class HostAppRig(
                 }
                 cancel = cancelAndWait(graphs, serviceScopes) {
                     if (withDatabase) databaseField.set(null, previousDatabase)
+                    onServiceTimeout()
                 }
             }.onFailure { cancelStepFailure = it }
             if (withDatabase) step { remember(database()) }

@@ -14,11 +14,6 @@
 
 ## P3
 
-### 127. `HostAppRig` 测试夹具的残余出口没有专门用例（#120 第 3、4 轮复审 B 类）
-- 做什么：只改 `app/src/test`。① 出口表 #15（服务作业已全部完成、`running.isEmpty()`，而取消步骤 `cancelAndWait` 直接抛错）没有用例：删掉 `close()` 里保留该异常的 `else if (cancelStepFailure != null)` 整段后，`HostAppRigTest` + `ServiceWorkScopeCloseTest` 24 条仍全绿。补确定性用例，并顺带覆盖 `onServiceTimeout()` 抛错与宽限等待里被中断。② `HostAppRigTest` 5 条挂起服务用例把 `running.countDown()` 放在 `try` 之前，移进 `try` 首行（与同文件其余 4 处一致）。③ 补「留存 2 个各自受跟踪的未关库实例」的诊断用例，核对计数与全部实例名。④ `GatedClose.finish` 的关库条件加 `&& ::gated.isInitialized`（集成者核对：`gated.close()` 已在 `runCatching` 内，不会抛出，这一条只是整洁性）。
-- 验收：① 删掉该分支或把 `onServiceTimeout()` 移出 `runCatching` 时仅新增用例变红，其余全绿；② 改后定向 20 轮全绿；③ 把计数硬编码成 1 时仅该用例变红；`scripts/check.sh` 末行 `check: PASS`。
-- 依据：`docs/audit-2026-12-plan.md` 第 8 节「待办批次」#120；`app/src/test/java/com/saschl/cameragps/service/HostAppRig.kt:247-253`、`:326-330`；`app/src/test/java/com/saschl/cameragps/service/HostAppRigTest.kt:309`、`:383`、`:456`、`:513`、`:574`、`:999`；复审证据本机归档 `todo-batch-20261215/review/120-r4/`、`review/120-r3/`。
-
 ### 128. `release_github_test` 场景 25 的环境断言只覆盖推送路径，提示匹配正则过宽（#122 复审 B 类）
 - 做什么：只改 `scripts/release_github_test.sh`。① 场景 25c 只检查推送路径的记录 `s25_push.env`（`:1228`），幂等路径的 `s25_idem.env`（`:1220`）记下后没有检查——默认的幂等路径单独丢掉 `GIT_NO_LAZY_FETCH`（或另两个固定对象变量之一）时自测仍全绿。对两份记录分别断言三个变量，并按路径区分必须出现的子命令（幂等路径没有 `push` 与 `symbolic-ref`）。② `has_grafts_advice`（`:1208`）与两条内联断言（`:1218`、`:1222`）把任意行首的 `hint:` / `提示：` 都当作 grafts 提示，日志里出现一条无关的 git 提示就会误报。抽成一个要求 grafts 特征（`info/grafts`、中英文原文或 `advice.graftFileDeprecated`）的匹配函数，三处共用。
 - 验收：① 只在默认路径丢掉一个变量时仅 25c 变红，正常幂等路径全绿；② 只含一行无关 `hint:` 的样本不命中，中英文 grafts 提示样本都命中，零提示仍明确 `SKIP`；`bash scripts/release_github_test.sh` 零失败，`scripts/check.sh` 末行 `check: PASS`。

@@ -306,8 +306,8 @@ class HostAppRigTest {
             try {
                 val handedOut = checkNotNull(rig.database())
                 LifecycleScopeWorkService.work = {
-                    running.countDown()
                     try {
+                        running.countDown()
                         awaitCancellation()
                     } finally {
                         withContext(NonCancellable) {
@@ -380,8 +380,8 @@ class HostAppRigTest {
             try {
                 val handedOut = checkNotNull(rig.database())
                 LifecycleScopeWorkService.work = {
-                    running.countDown()
                     try {
+                        running.countDown()
                         awaitCancellation()
                     } finally {
                         withContext(NonCancellable) {
@@ -453,8 +453,8 @@ class HostAppRigTest {
             try {
                 val handedOut = checkNotNull(rig.database())
                 LifecycleScopeWorkService.work = {
-                    running.countDown()
                     try {
+                        running.countDown()
                         awaitCancellation()
                     } finally {
                         withContext(NonCancellable) {
@@ -510,8 +510,8 @@ class HostAppRigTest {
             try {
                 val handedOut = checkNotNull(rig.database())
                 LifecycleScopeWorkService.work = {
-                    running.countDown()
                     try {
+                        running.countDown()
                         awaitCancellation()
                     } finally {
                         withContext(NonCancellable) {
@@ -571,8 +571,8 @@ class HostAppRigTest {
                 val handedOut = checkNotNull(rig.database())
                 FailingDestroyLifecycleService.destroyed.set(0)
                 FailingDestroyLifecycleService.work = {
-                    running.countDown()
                     try {
+                        running.countDown()
                         awaitCancellation()
                     } finally {
                         withContext(NonCancellable) {
@@ -618,6 +618,349 @@ class HostAppRigTest {
                 shadowOf(Looper.getMainLooper()).idle()
                 FailingDestroyLifecycleService.work = null
                 FailingDestroyLifecycleService.destroyed.set(0)
+                runCatching { rig.close() }
+            }
+        }
+    }
+
+    /**
+     * Exercises exit #15 (`else if (cancelStepFailure != null)` with `earlierFailure == null` and
+     * `running.isEmpty()`): no service scopes are registered so `running` stays empty, a hanging
+     * `ownGraph` cleanup keeps `await` inside its wait loop, and the default `cancelTimeoutMs`
+     * (2,000 ms) guarantees `await` reaches `Thread.sleep(5)` and throws `InterruptedException`
+     * directly from `cancelAndWait` before the deadline expires.
+     */
+    @Test
+    fun `an interrupted close wait with no live service jobs closes the database and reports the interruption`() {
+        forEverySharedDatabaseBefore { before ->
+            val releaseHang = CountDownLatch(1)
+            val running = CountDownLatch(1)
+            val cleanupEntered = CountDownLatch(1)
+            val cleanupFinished = CountDownLatch(1)
+            val rig = HostAppRig(withDatabase = true)
+            try {
+                val handedOut = checkNotNull(rig.database())
+                val ownGraph = rig.ownGraph(AppServices(rig.app))
+                ownGraph.scope.launch(Dispatchers.Default) {
+                    try {
+                        running.countDown()
+                        awaitCancellation()
+                    } finally {
+                        withContext(NonCancellable) {
+                            cleanupEntered.countDown()
+                            releaseHang.await(5, TimeUnit.SECONDS)
+                            cleanupFinished.countDown()
+                        }
+                    }
+                }
+                assertTrue("the graph coroutine never started", running.await(1, TimeUnit.SECONDS))
+
+                val outcome = runCatching {
+                    Thread.currentThread().interrupt()
+                    rig.close()
+                }
+                Thread.interrupted()
+
+                val failure = outcome.exceptionOrNull()
+                assertTrue("close did not report the interrupted cancel wait: $failure", failure is InterruptedException)
+                assertTrue("the graph cleanup never started", cleanupEntered.await(1, TimeUnit.SECONDS))
+                assertTrue("the database was left open although no service job was running", closed(handedOut))
+                assertSame(label(before), before, sharedDatabase())
+            } finally {
+                Thread.interrupted()
+                releaseHang.countDown()
+                cleanupFinished.await(2, TimeUnit.SECONDS)
+                shadowOf(Looper.getMainLooper()).idle()
+                runCatching { rig.close() }
+            }
+        }
+    }
+
+    /**
+     * Exercises exit #15 with an earlier failure (`earlierFailure.addSuppressed(cancelStepFailure)`
+     * when `running.isEmpty()`): `FailingDestroyService` throws in `onDestroy()` without adding
+     * a service scope (`running` stays empty), while a hanging `ownGraph` cleanup + default
+     * `cancelTimeoutMs` (2,000 ms) + pre-interruption guarantees `cancelAndWait` throws
+     * `InterruptedException` directly out of `await`'s `Thread.sleep(5)` before the deadline.
+     */
+    @Test
+    fun `a destroy failure followed by an interrupted cancel wait with no live service jobs preserves the interruption as suppressed and closes the database`() {
+        forEverySharedDatabaseBefore { before ->
+            val releaseHang = CountDownLatch(1)
+            val running = CountDownLatch(1)
+            val cleanupEntered = CountDownLatch(1)
+            val cleanupFinished = CountDownLatch(1)
+            FailingDestroyService.destroyed.set(0)
+            val rig = HostAppRig(withDatabase = true)
+            try {
+                val handedOut = checkNotNull(rig.database())
+                rig.startService(FailingDestroyService::class.java, null)
+                val ownGraph = rig.ownGraph(AppServices(rig.app))
+                ownGraph.scope.launch(Dispatchers.Default) {
+                    try {
+                        running.countDown()
+                        awaitCancellation()
+                    } finally {
+                        withContext(NonCancellable) {
+                            cleanupEntered.countDown()
+                            releaseHang.await(5, TimeUnit.SECONDS)
+                            cleanupFinished.countDown()
+                        }
+                    }
+                }
+                assertTrue("the graph coroutine never started", running.await(1, TimeUnit.SECONDS))
+
+                val outcome = runCatching {
+                    Thread.currentThread().interrupt()
+                    rig.close()
+                }
+                Thread.interrupted()
+
+                val failure = outcome.exceptionOrNull()
+                assertTrue("close did not report the destroy failure: $failure", failure is IllegalStateException)
+                assertEquals("injected service destroy failure", failure?.message)
+                assertEquals(1, FailingDestroyService.destroyed.get())
+                val suppressed = failure?.suppressed?.toList().orEmpty()
+                assertTrue(
+                    "the interrupted cancel wait was not kept as a suppressed failure: $suppressed",
+                    suppressed.any { it is InterruptedException },
+                )
+                assertTrue("the graph cleanup never started", cleanupEntered.await(1, TimeUnit.SECONDS))
+                assertTrue("the database was left open although no service job was running", closed(handedOut))
+                assertSame(label(before), before, sharedDatabase())
+            } finally {
+                Thread.interrupted()
+                releaseHang.countDown()
+                cleanupFinished.await(2, TimeUnit.SECONDS)
+                shadowOf(Looper.getMainLooper()).idle()
+                FailingDestroyService.destroyed.set(0)
+                runCatching { rig.close() }
+            }
+        }
+    }
+
+    /**
+     * Exercises `onServiceTimeout()` throwing inside `cancelAndWait`'s grace `runCatching`
+     * (`CancelOutcome(failureMessage, waitFailure)`): `cancelTimeoutMs = 1` with a hanging
+     * `LifecycleScopeWorkService` ensures the cancel deadline expires and enters the grace
+     * `runCatching` after restoring `previousDatabase`, preserving both the original cancel
+     * deadline prefix and the callback exception as `cause` while keeping the database open.
+     */
+    @Test
+    fun `a failing service timeout callback keeps the cancel deadline, leaves the live service database open, and restores the shared slot`() {
+        forEverySharedDatabaseBefore { before ->
+            val releaseHang = CountDownLatch(1)
+            val running = CountDownLatch(1)
+            val cleanupEntered = CountDownLatch(1)
+            val cleanupFinished = CountDownLatch(1)
+            var sharedAtTimeout: Any? = NotObserved
+            val rig = HostAppRig(
+                withDatabase = true,
+                cancelTimeoutMs = 1,
+                onServiceTimeout = {
+                    sharedAtTimeout = sharedDatabase()
+                    throw IllegalStateException("injected service timeout failure")
+                },
+            )
+            try {
+                val handedOut = checkNotNull(rig.database())
+                LifecycleScopeWorkService.work = {
+                    try {
+                        running.countDown()
+                        awaitCancellation()
+                    } finally {
+                        withContext(NonCancellable) {
+                            cleanupEntered.countDown()
+                            releaseHang.await(5, TimeUnit.SECONDS)
+                            cleanupFinished.countDown()
+                        }
+                    }
+                }
+                rig.startService(LifecycleScopeWorkService::class.java, null)
+                assertTrue("the service work never started", running.await(1, TimeUnit.SECONDS))
+
+                val outcome = runCatching { rig.close() }
+
+                val failure = outcome.exceptionOrNull()
+                assertTrue("close did not report the service timeout failure: $failure", failure is IllegalStateException)
+                val message = failure?.message.orEmpty()
+                assertTrue(
+                    "the original cancel deadline failure is missing: $message",
+                    message.startsWith("AppServices and service scopes did not finish cancelling within 1 ms"),
+                )
+                assertTrue("the failure did not say the database was left open: $message", message.contains("left 1 database instance(s) open"))
+                val databaseName = "LogDatabase@${Integer.toHexString(System.identityHashCode(handedOut))}"
+                assertTrue("the failure did not name the open database: $message", message.contains(databaseName))
+                assertTrue("the failure did not say what ended the wait: $message", message.contains("injected service timeout failure"))
+                assertFalse("the diagnostic misreported the grace period: $message", message.contains("grace period"))
+                val cause = failure?.cause
+                assertTrue(
+                    "the service timeout failure was not kept as the cause: $cause",
+                    cause is IllegalStateException && cause.message == "injected service timeout failure",
+                )
+                assertTrue("the service cleanup never started", cleanupEntered.await(1, TimeUnit.SECONDS))
+                assertFalse("the database was closed although the service job was still running", closed(handedOut))
+                assertTrue("onServiceTimeout was not invoked", sharedAtTimeout !== NotObserved)
+                assertSame(label(before) + "the shared slot was not put back before onServiceTimeout", before, sharedAtTimeout)
+                assertSame(label(before), before, sharedDatabase())
+            } finally {
+                releaseHang.countDown()
+                cleanupFinished.await(2, TimeUnit.SECONDS)
+                shadowOf(Looper.getMainLooper()).idle()
+                LifecycleScopeWorkService.work = null
+                runCatching { rig.close() }
+            }
+        }
+    }
+
+    /**
+     * Exercises `InterruptedException` thrown by `await` inside `cancelAndWait`'s grace
+     * `runCatching` (`CancelOutcome(failureMessage, waitFailure)`): `cancelTimeoutMs = 1` expires
+     * before the +250 ms main-thread task runs, so `interruptTask` interrupts the calling thread
+     * inside the 500 ms `serviceGraceMs` wait, preserving the original 1 ms cancel deadline prefix
+     * and `InterruptedException` as `cause` while keeping the live service database open.
+     */
+    @Test
+    fun `an interruption during the grace wait keeps the cancel deadline, leaves the live service database open, and restores the shared slot`() {
+        forEverySharedDatabaseBefore { before ->
+            val releaseHang = CountDownLatch(1)
+            val running = CountDownLatch(1)
+            val cleanupEntered = CountDownLatch(1)
+            val cleanupFinished = CountDownLatch(1)
+            val rig = HostAppRig(withDatabase = true, cancelTimeoutMs = 1)
+            val handler = Handler(Looper.getMainLooper())
+            val interruptTask = object : Runnable {
+                var ran = false
+                override fun run() {
+                    ran = true
+                    Thread.currentThread().interrupt()
+                }
+            }
+            try {
+                val handedOut = checkNotNull(rig.database())
+                LifecycleScopeWorkService.work = {
+                    try {
+                        running.countDown()
+                        awaitCancellation()
+                    } finally {
+                        withContext(NonCancellable) {
+                            cleanupEntered.countDown()
+                            releaseHang.await(5, TimeUnit.SECONDS)
+                            cleanupFinished.countDown()
+                        }
+                    }
+                }
+                rig.startService(LifecycleScopeWorkService::class.java, null)
+                assertTrue("the service work never started", running.await(1, TimeUnit.SECONDS))
+                handler.postDelayed(interruptTask, 250)
+
+                val outcome = runCatching { rig.close() }
+                Thread.interrupted()
+
+                assertTrue("the grace-wait interrupt task never ran during close", interruptTask.ran)
+                val failure = outcome.exceptionOrNull()
+                assertTrue("close did not report the interrupted grace wait: $failure", failure is IllegalStateException)
+                val message = failure?.message.orEmpty()
+                assertTrue(
+                    "the original cancel deadline failure is missing: $message",
+                    message.startsWith("AppServices and service scopes did not finish cancelling within 1 ms"),
+                )
+                assertTrue("the failure did not say the database was left open: $message", message.contains("left 1 database instance(s) open"))
+                val databaseName = "LogDatabase@${Integer.toHexString(System.identityHashCode(handedOut))}"
+                assertTrue("the failure did not name the open database: $message", message.contains(databaseName))
+                assertTrue("the failure did not report the interruption: $message", message.contains("InterruptedException"))
+                assertFalse("the diagnostic misreported the grace period: $message", message.contains("grace period"))
+                assertTrue("the interruption was not the cause of the failure: ${failure?.cause}", failure?.cause is InterruptedException)
+                assertTrue("the service cleanup never started", cleanupEntered.await(1, TimeUnit.SECONDS))
+                assertFalse("the database was closed although the service job was still running", closed(handedOut))
+                assertSame(label(before), before, sharedDatabase())
+            } finally {
+                Thread.interrupted()
+                handler.removeCallbacks(interruptTask)
+                releaseHang.countDown()
+                cleanupFinished.await(2, TimeUnit.SECONDS)
+                shadowOf(Looper.getMainLooper()).idle()
+                LifecycleScopeWorkService.work = null
+                runCatching { rig.close() }
+            }
+        }
+    }
+
+    /**
+     * Exercises `cancelFailureMessage` formatting `skipped.size` and `names` across multiple
+     * unclosed tracked database instances: failing `closeDatabase` during `endProcess()` leaves
+     * the first instance out of `closedDatabases`, reopening creates a second tracked instance,
+     * and a service hanging past the 500 ms grace period keeps both open and named in the error.
+     */
+    @Test
+    fun `a service that outlives the grace period names all open tracked databases and reports the exact count`() {
+        forEverySharedDatabaseBefore { before ->
+            val releaseHang = CountDownLatch(1)
+            val running = CountDownLatch(1)
+            val cleanupEntered = CountDownLatch(1)
+            val cleanupFinished = CountDownLatch(1)
+            var failFirstClose = true
+            val rig = HostAppRig(
+                withDatabase = true,
+                cancelTimeoutMs = 1,
+                closeDatabase = { db ->
+                    if (failFirstClose) {
+                        throw IllegalStateException("injected database close failure")
+                    }
+                    db.close()
+                },
+            )
+            try {
+                val firstProcess = checkNotNull(rig.database())
+                val endOutcome = runCatching { rig.endProcess() }
+                assertTrue("endProcess swallowed the database close failure", endOutcome.exceptionOrNull() is IllegalStateException)
+                assertFalse("firstProcess closed unexpectedly", closed(firstProcess))
+                failFirstClose = false
+
+                val secondProcess = LogDatabase.getRoomDatabase(getDatabaseBuilder(rig.app))
+                assertNotSame("reopening after endProcess reused the first instance", firstProcess, secondProcess)
+                assertSame(secondProcess, rig.database())
+
+                LifecycleScopeWorkService.work = {
+                    try {
+                        running.countDown()
+                        awaitCancellation()
+                    } finally {
+                        withContext(NonCancellable) {
+                            cleanupEntered.countDown()
+                            releaseHang.await(5, TimeUnit.SECONDS)
+                            cleanupFinished.countDown()
+                        }
+                    }
+                }
+                rig.startService(LifecycleScopeWorkService::class.java, null)
+                assertTrue("the service work never started", running.await(1, TimeUnit.SECONDS))
+
+                val outcome = runCatching { rig.close() }
+
+                val failure = outcome.exceptionOrNull()
+                assertTrue("close did not report the grace period failure: $failure", failure is IllegalStateException)
+                val message = failure?.message.orEmpty()
+                assertTrue(
+                    "the original cancel deadline failure is missing: $message",
+                    message.startsWith("AppServices and service scopes did not finish cancelling within 1 ms"),
+                )
+                assertTrue("the failure did not report 2 open databases: $message", message.contains("left 2 database instance(s) open"))
+                assertTrue("the failure did not mention the grace period: $message", message.contains("did not finish within the 500 ms grace period"))
+                val firstName = "LogDatabase@${Integer.toHexString(System.identityHashCode(firstProcess))}"
+                val secondName = "LogDatabase@${Integer.toHexString(System.identityHashCode(secondProcess))}"
+                assertTrue("the failure did not name the first open database: $message", message.contains(firstName))
+                assertTrue("the failure did not name the second open database: $message", message.contains(secondName))
+                assertTrue("the service cleanup never started", cleanupEntered.await(1, TimeUnit.SECONDS))
+                assertFalse("the first database was closed although the service job was still running", closed(firstProcess))
+                assertFalse("the second database was closed although the service job was still running", closed(secondProcess))
+                assertSame(label(before), before, sharedDatabase())
+            } finally {
+                failFirstClose = false
+                releaseHang.countDown()
+                cleanupFinished.await(2, TimeUnit.SECONDS)
+                shadowOf(Looper.getMainLooper()).idle()
+                LifecycleScopeWorkService.work = null
                 runCatching { rig.close() }
             }
         }
@@ -996,7 +1339,7 @@ class HostAppRigTest {
                             runCatching { rig.await(2_000) { work.all { it.isCompleted } } }.getOrDefault(false)
                         )
                 }
-                if (workEnded && !closed) runCatching { gated.close() }
+                if (workEnded && !closed && ::gated.isInitialized) runCatching { gated.close() }
             } finally {
                 LifecycleScopeWorkService.work = null
             }
