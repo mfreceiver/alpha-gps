@@ -37,6 +37,7 @@
 #   场景 23 GitHub 推送前指纹扫描：历史、注解 tag、分支、路径例外及配置不可用
 #   场景 24 指纹扫描失败：不推送、不创建也不改动远端已有的 tag / 分支 / release（私钥头规则）；
 #           Markdown 源码引用（新后缀）照常发布，同一行出现敏感地址仍拦截
+#   场景 25 grafts 过时提示回归：控制探针（诚实跳过）、--publish-github-only（推分支+幂等跳推、双语）无提示、固定对象三变量不丢
 set -uo pipefail
 
 HERE=$(cd "$(dirname "$(readlink -f -- "${BASH_SOURCE[0]}")")" && pwd)
@@ -418,6 +419,9 @@ case "$sub" in
       fi
     fi ;;
 esac
+if [[ -n "${FAKE_GIT_ENV_LOG:-}" ]]; then
+  printf '%s\t%s\t%s\t%s\n' "${sub:-_}" "${GIT_NO_REPLACE_OBJECTS:-}" "${GIT_NO_LAZY_FETCH:-}" "${GIT_GRAFT_FILE:-}" >> "$FAKE_GIT_ENV_LOG"
+fi
 exec "$real" "${args[@]}"
 GITSHIM
 chmod +x "$SHIM/git"
@@ -924,7 +928,7 @@ wire_pinned_ok() { # 所有指向 GitHub 的传输调用都是 钉定字面量 +
   ! grep -q BLOCKED "$w" \
   && ! grep -F "$CANON" "$w" | grep -q -E '(^| )(-f|--force|--mirror|--delete|--all|--prune)( |$)| \+refs/' \
   && [[ "$(grep -F "$CANON" "$w" | grep -c ' push ')" -ge 1 ]] \
-  && ! grep -F "$CANON" "$w" | grep ' push ' | grep -v -q -E "^ARGV: -c push\.followTags=false push --no-recurse-submodules $CANON_RE [0-9a-f]{40,64}:refs/(tags|heads)/[^ :]+\$" \
+  && ! grep -F "$CANON" "$w" | grep ' push ' | grep -v -q -E "^ARGV: -c advice\.graftFileDeprecated=false -c push\.followTags=false push --no-recurse-submodules $CANON_RE [0-9a-f]{40,64}:refs/(tags|heads)/[^ :]+\$" \
   && ! grep -F "$CANON" "$w" | grep ' ls-remote ' | grep -v -q -E "^ARGV: ls-remote --tags $CANON_RE refs/tags/[^ ]+ refs/tags/[^ ]+\^\{\}\$"
 }
 make_sb s20; fake_reset; fake_clear_env
@@ -940,7 +944,7 @@ check "s20：GitHub 远端只收到发布 tag（followTags/远端级 push 配置
 check "s20：分支 push 只推当前分支" test "$(gh_heads "$TMP/s20-github.git")" == "refs/heads/$(git -C "$TMP/s20" rev-parse --abbrev-ref HEAD)"
 # 变异：去掉 followTags=false → 注解 tag 被顺带推上去（证明上面的断言有效）
 make_sb mf; fake_reset; fake_clear_env
-sed -i 's/git -c push.followTags=false push /git push /' "$TMP/mf/scripts/release_build.sh"
+sed -i 's/ -c push\.followTags=false push / push /' "$TMP/mf/scripts/release_build.sh"
 check "变异F 前置：sed 确实改动了脚本" bash -c '! diff -q "$1" "$2" >/dev/null' _ "$HERE/release_build.sh" "$TMP/mf/scripts/release_build.sh"
 git -C "$TMP/mf" config push.followTags true; git -C "$TMP/mf" tag -a extra-annotated -m extra; retag "$TMP/mf"
 NOPRIMARY=1 rb "$TMP/mf" "$TMP/mf.log" --publish-github-only --github-push-branch; RC=$?
@@ -1197,6 +1201,44 @@ retag "$TMP/fp_markdown"
 git -C "$TMP/fp_markdown-github.git" update-ref -d "refs/tags/$TAGV"
 fake_reset
 fp_blocked fp_markdown 'host:port 命中 (blob'
+
+echo "== 场景 25: grafts 过时提示回归（控制探针 + 实推/跳推无提示 + 固定对象三变量保留） =="
+make_sb s25; fake_reset; fake_clear_env
+has_grafts_advice() {
+  grep -Eq '^[[:space:]]*(提示：|hint:)|info/grafts|Support for <GIT_DIR>/info/grafts|对 <GIT_DIR>/info/grafts 的支持|advice\.graftFileDeprecated' "$1"
+}
+PROBE_REV=$(git -C "$TMP/s25" rev-parse --verify "refs/tags/$TAGV")
+( cd "$TMP/s25" && HOME="$TMP/s25/home" GIT_GRAFT_FILE=/dev/null "$REAL_GIT" rev-parse --verify "$PROBE_REV^{commit}" ) >/dev/null 2>"$TMP/s25_probe.err"
+PROBE_LINES=$(wc -l < "$TMP/s25_probe.err" | tr -d ' ')
+echo "控制探针: GIT_GRAFT_FILE=/dev/null git rev-parse <rev>^{commit} → stderr=${PROBE_LINES} 行 (git=$("$REAL_GIT" --version))"
+if (( PROBE_LINES > 0 )) && has_grafts_advice "$TMP/s25_probe.err"; then
+  # 25a: 未推送过 tag + --github-push-branch（覆盖 :439/:443/:462/:466 全部会触发提示的调用）
+  FAKE_GIT_ENV_LOG="$TMP/s25_push.env" NOPRIMARY=1 rb "$TMP/s25" "$TMP/s25_push.log" --publish-github-only --github-push-branch; RC=$?
+  check "s25a（推 tag+分支）：退出码 0" test "$RC" -eq 0
+  check "s25a（推 tag+分支）：日志无 grafts 过时提示（默认 locale）" bash -c '! grep -Eq "^[[:space:]]*(提示：|hint:)|info/grafts|Support for <GIT_DIR>/info/grafts|对 <GIT_DIR>/info/grafts 的支持|advice\.graftFileDeprecated" "$1"' _ "$TMP/s25_push.log"
+  # 25b: 幂等重跑（tag 已在远端，跳过 tag push，仅走 :439；固定 LC_ALL=C 覆盖英文提示）
+  FAKE_GIT_ENV_LOG="$TMP/s25_idem.env" LC_ALL=C NOPRIMARY=1 rb "$TMP/s25" "$TMP/s25_idem.log" --publish-github-only; RC=$?
+  check "s25b（幂等跳推，LC_ALL=C）：退出码 0 且跳过 tag push" bash -c '[[ "$1" -eq 0 ]] && grep -q "跳过 tag push" "$2"' _ "$RC" "$TMP/s25_idem.log"
+  check "s25b（幂等跳推，LC_ALL=C）：日志无 grafts 过时提示" bash -c '! grep -Eq "^[[:space:]]*(提示：|hint:)|info/grafts|Support for <GIT_DIR>/info/grafts|对 <GIT_DIR>/info/grafts 的支持|advice\.graftFileDeprecated" "$1"' _ "$TMP/s25_idem.log"
+  OBJ_PUSH=$(sed -nE 's/^OK   GitHub 指纹扫描通过（([0-9]+) 个可达对象）$/\1/p' "$TMP/s25_push.log")
+  OBJ_IDEM=$(sed -nE 's/^OK   GitHub 指纹扫描通过（([0-9]+) 个可达对象）$/\1/p' "$TMP/s25_idem.log")
+  check "s25：扫描可达对象数非空且前后一致" test -n "$OBJ_PUSH" -a "$OBJ_PUSH" = "$OBJ_IDEM"
+  # 25c: 核对 publish_github 内进入扫描与推送后的全部 git 调用均带着三个固定对象变量
+  check "s25c：扫描与推送全部 git 调用仍带 GIT_NO_REPLACE_OBJECTS=1 GIT_NO_LAZY_FETCH=1 GIT_GRAFT_FILE=/dev/null" \
+    python3 - "$TMP/s25_push.env" <<'PY'
+import sys
+rows = [line.rstrip("\n").split("\t") for line in open(sys.argv[1])]
+# publish_github 先调用一次 rl_gh_verify_remote（最后一次 config）；之后的 git 调用全部属于扫描 + 推送阶段
+last_cfg = max(i for i, r in enumerate(rows) if r[0] == "config")
+tail = rows[last_cfg + 1:]
+subs = {r[0] for r in tail}
+assert {"rev-parse", "symbolic-ref", "rev-list", "cat-file", "ls-remote", "push"} <= subs, f"missing subcmds: {subs}"
+bad = [r for r in tail if r[1:] != ["1", "1", "/dev/null"]]
+assert not bad, f"env lost on git calls: {bad}"
+PY
+else
+  echo "SKIP - 场景 25: 当前 git 未对 GIT_GRAFT_FILE=/dev/null 打印 grafts 过时提示（控制探针 stderr=${PROBE_LINES} 行），跳过 grafts 回归断言"
+fi
 
 echo
 SCENARIOS=$(grep -c '^echo "== 场景' -- "$0")

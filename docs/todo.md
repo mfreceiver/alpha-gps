@@ -14,11 +14,6 @@
 
 ## P3
 
-### 122. 发版脚本的 GitHub 步骤日志里夹一组 grafts 过时提示
-- 做什么：`scripts/release_build.sh:436` 为了固定待扫对象导出 `GIT_GRAFT_FILE=/dev/null`，git 2.47 对非默认的 graft 文件会打印「提示： 对 …/info/grafts 的支持已过时…」；两份 `--publish-github-only` 日志（`v0.16.3`、`v0.16.4`）各夹了一组 8 行（仓库里并没有 grafts 文件），混在真正的结果行之间，出现在哪一次 git 调用还没有定位。先找出触发它的调用，再只对需要固定对象的那几条命令临时设置这个变量，或用 `git -c advice.graftFileDeprecated=false` 包住；核对 `scripts/release_fingerprint_scan.py:71` 的同类设置有没有同样输出。
-- 验收：`scripts/release_build.sh 0.16.4 --publish-github-only`（幂等：同 tag 同名同 sha256 的资产跳过）的日志里没有「提示」行，指纹扫描报告的可达对象数不变；`scripts/check.sh` 末行 `check: PASS`（发版脚本自测同步）。
-- 依据：`docs/audit-2026-12-plan.md` 第 8 节「历史清理、GitHub 恢复与分工调整」的 GitHub 补发（完成）一条；`scripts/release_build.sh:436`；`scripts/release_fingerprint_scan.py:71`。
-
 ### 125. 对应表表前说明的「只出现在」未涵盖第二次改写之后仍引用旧号的归档复审报告（复审 B-01）
 - 做什么：`docs/history-rewrites.md` 对应表前说明写「『第一次改写后（已作废）』一列的号只出现在两次改写之间写下的复审证据、日志与提交说明里，以及第二次改写之后仍引用旧号的提交说明里」，没有涵盖第二次改写之后写下的归档复审报告（例如 `archive-20261215/review/history-github-sol-r3/report.md` 等引用的旧号）。要么把归档复审报告补进这句的范围，要么说明报告属本机归档、不在可达历史里所以不计入；只改表述，不改表体。
 - 验收：该句范围与实际出现旧号的位置一致（按 52 号清单 `git grep` 表外命中逐行核对）；`scripts/check.sh` 末行 `check: PASS`。

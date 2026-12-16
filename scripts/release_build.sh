@@ -433,14 +433,15 @@ publish_github() {
   lsize="$(wc -c < "$RELEASE_DIR/$APK_NAME" | tr -d ' ')"
 
   # 先固定待推送对象（含 annotated tag 本体），扫描与推送使用同一批对象 ID。
+  # 保留三个固定环境变量不变；对会解析 commit/pack 对象并触发 git 2.47+ grafts 过时提示的调用关闭 advice.graftFileDeprecated。
   export GIT_NO_REPLACE_OBJECTS=1 GIT_NO_LAZY_FETCH=1 GIT_GRAFT_FILE=/dev/null
   tag_ref="refs/tags/$TAG_NAME"
   tag_oid="$(git rev-parse --verify "$tag_ref")" || fail "本地 tag $TAG_NAME 不可解析"
-  LOCAL_SHA="$(git rev-parse --verify "$tag_oid^{commit}")" || fail "本地 tag $TAG_NAME 未指向 commit"
+  LOCAL_SHA="$(git -c advice.graftFileDeprecated=false rev-parse --verify "$tag_oid^{commit}")" || fail "本地 tag $TAG_NAME 未指向 commit"
   local -a scan_roots=("$tag_oid")
   if (( GH_PUSH_BRANCH )); then
     branch_ref="$(git symbolic-ref --quiet HEAD)" || fail "--github-push-branch：当前是游离 HEAD，无分支可推"
-    branch_oid="$(git rev-parse --verify "$branch_ref^{commit}")" || fail "当前分支不可解析"
+    branch_oid="$(git -c advice.graftFileDeprecated=false rev-parse --verify "$branch_ref^{commit}")" || fail "当前分支不可解析"
     scan_roots+=("$branch_oid")
   fi
   timeout 120 python3 "$REPO_ROOT/scripts/release_fingerprint_scan.py" "${scan_roots[@]}" \
@@ -459,11 +460,11 @@ publish_github() {
       || fail "GitHub 远端 tag $TAG_NAME 指向 $REMOTE_SHA ≠ 本地 $LOCAL_SHA（禁止移动已发布 tag）"
     log "GitHub 远端 tag $TAG_NAME 已存在且同 commit → 跳过 tag push"
   else
-    timeout 120 git -c push.followTags=false push --no-recurse-submodules "$GH_URL" "$tag_oid:$tag_ref" \
+    timeout 120 git -c advice.graftFileDeprecated=false -c push.followTags=false push --no-recurse-submodules "$GH_URL" "$tag_oid:$tag_ref" \
       || fail "git push $GITHUB_REMOTE $TAG_NAME 失败"
   fi
   if (( GH_PUSH_BRANCH )); then
-    timeout 120 git -c push.followTags=false push --no-recurse-submodules "$GH_URL" "$branch_oid:$branch_ref" \
+    timeout 120 git -c advice.graftFileDeprecated=false -c push.followTags=false push --no-recurse-submodules "$GH_URL" "$branch_oid:$branch_ref" \
       || fail "git push $GITHUB_REMOTE $branch_ref 失败"
   fi
 
