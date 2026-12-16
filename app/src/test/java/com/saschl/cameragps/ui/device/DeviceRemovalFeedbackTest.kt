@@ -8,6 +8,8 @@ import android.net.MacAddress
 import android.os.Build
 import android.provider.Settings
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -754,6 +756,86 @@ class DeviceRemovalFeedbackTest {
 
     @Test
     @Config(shadows = [InteractiveShadowCompanionDeviceManager::class, SuspendableCloseWifiShadow::class])
+    fun removalResumedByAFrameKeepsTheNoticeAppendedAfterIt() {
+        SuspendableCloseWifiShadow.reset()
+        var releaseOther by mutableStateOf(false)
+        try {
+            seedTwoCamerasWithReplacementOnRemoval()
+            InteractiveShadowCompanionDeviceManager.replacementsOnDisassociate[ASSOC_OTHER] =
+                associationInfo(id = 100, address = OTHER_CAMERA, displayName = OTHER_CAMERA_NAME)
+
+            val services = AppServices.from(rig.app)
+            // Touch wifiRemote so AppServices.closeWifiIfStarted routes through WifiRemoteController.closeAndJoin.
+            services.wifiRemote
+            val closeFirstGate = CompletableDeferred<Unit>()
+            SuspendableCloseWifiShadow.gatesByAddress[OTHER_CAMERA] = closeFirstGate
+
+            compose.setContent {
+                CameraGpsTheme(glassRenderMode = GlassRenderMode.Solid) {
+                    GlassBackground {
+                        // The gate opens from an effect, i.e. after a recomposition, not from the test thread: the
+                        // notice list has been read by that recomposition when the gated removal resumes and appends.
+                        if (releaseOther) {
+                            DisposableEffect(Unit) {
+                                closeFirstGate.complete(Unit)
+                                onDispose { }
+                            }
+                        }
+                        CameraDeviceManager()
+                    }
+                }
+            }
+            compose.waitForIdle()
+
+            // Start removing OTHER_CAMERA; it suspends inside closeWifi(OTHER_CAMERA).
+            compose.onNodeWithContentDescription("Camera info: $OTHER_CAMERA_NAME").performClick()
+            compose.onNodeWithText("Remove camera").assertIsDisplayed().performClick()
+            compose.onNodeWithText("Remove this camera?").assertIsDisplayed()
+            compose.onNodeWithText("Remove").assertIsDisplayed().performClick()
+            assertTrue(rig.await { OTHER_CAMERA in SuspendableCloseWifiShadow.reachedAddresses })
+            assertTrue(InteractiveShadowCompanionDeviceManager.disassociatedIds.isEmpty())
+
+            // Open CAMERA's confirmation dialog and grab its Remove node without removing yet.
+            compose.onNodeWithContentDescription("Camera info: $CAMERA_NAME").performClick()
+            compose.onNodeWithText("Remove camera").assertIsDisplayed().performClick()
+            compose.onNodeWithText("Remove this camera?").assertIsDisplayed()
+            val removeCameraNode = compose.onNodeWithText("Remove").assertIsDisplayed().fetchSemanticsNode()
+
+            // On the main thread, without a frame in between: arm the gate release, then queue CAMERA's removal,
+            // which is not gated and appends its notice at once. The recomposition caused by releaseOther is the
+            // first one after that append: CameraDeviceManager composes with the one-entry notice list and only
+            // then opens the gate, so the resumed removal appends its notice before the effect body runs. Under the
+            // current scheduling the effect therefore holds a one-entry list while the state list has two entries.
+            // Should scheduling ever run the effect body before the resumed removal, the second notice would land in
+            // an emptied list and this test would pass without proving the prefix cleanup.
+            compose.runOnUiThread {
+                releaseOther = true
+                removeCameraNode.config[SemanticsActions.OnClick].action?.invoke()
+            }
+            compose.waitForIdle()
+            assertEquals(
+                "Both removals must return, CAMERA before OTHER_CAMERA",
+                listOf(ASSOC_TARGET, ASSOC_OTHER),
+                InteractiveShadowCompanionDeviceManager.disassociatedIds,
+            )
+
+            // Both notices must be shown, in return order. With a whole-list clear() in CameraDeviceManager the
+            // notice appended by the resumed removal is dropped together with the one the effect consumed.
+            awaitTextDisplayed(replacementNoticeEnglish(CAMERA_NAME))
+            compose.mainClock.advanceTimeBy(3_500L)
+            compose.waitForIdle()
+            awaitTextDisplayed(replacementNoticeEnglish(OTHER_CAMERA_NAME))
+            compose.mainClock.advanceTimeBy(3_500L)
+            compose.waitForIdle()
+            compose.onAllNodesWithText(replacementNoticeEnglish(CAMERA_NAME)).assertCountEquals(0)
+            compose.onAllNodesWithText(replacementNoticeEnglish(OTHER_CAMERA_NAME)).assertCountEquals(0)
+        } finally {
+            SuspendableCloseWifiShadow.reset()
+        }
+    }
+
+    @Test
+    @Config(shadows = [InteractiveShadowCompanionDeviceManager::class, SuspendableCloseWifiShadow::class])
     fun concurrentSameNameReplacementsDeduplicateToSingleNotice() {
         SuspendableCloseWifiShadow.reset()
         try {
@@ -816,6 +898,108 @@ class DeviceRemovalFeedbackTest {
             compose.mainClock.advanceTimeBy(3_500L)
             compose.waitForIdle()
             compose.onAllNodesWithText(replacementNoticeEnglish(CAMERA_NAME)).assertCountEquals(0)
+        } finally {
+            SuspendableCloseWifiShadow.reset()
+        }
+    }
+
+    @Test
+    @Config(shadows = [InteractiveShadowCompanionDeviceManager::class, SuspendableCloseWifiShadow::class])
+    fun sameNameReplacementBeforeConsumptionIsComposedDoesNotReplayLater() {
+        SuspendableCloseWifiShadow.reset()
+        var releaseCamera by mutableStateOf(false)
+        try {
+            InteractiveShadowCompanionDeviceManager.associations.addAll(
+                listOf(
+                    associationInfo(id = ASSOC_TARGET, address = CAMERA, displayName = CAMERA_NAME),
+                    associationInfo(id = ASSOC_OTHER, address = OTHER_CAMERA, displayName = CAMERA_NAME),
+                ),
+            )
+            InteractiveShadowCompanionDeviceManager.replacementsOnDisassociate[ASSOC_TARGET] =
+                associationInfo(id = ASSOC_REPLACEMENT, address = CAMERA, displayName = CAMERA_NAME)
+            InteractiveShadowCompanionDeviceManager.replacementsOnDisassociate[ASSOC_OTHER] =
+                associationInfo(id = 100, address = OTHER_CAMERA, displayName = OTHER_CAMERA_NAME)
+            runBlocking {
+                val dao = AppServices.from(rig.app).deviceDao
+                dao.insertDevice(CameraDevice(mac = CAMERA, deviceEnabled = true))
+                dao.insertDevice(CameraDevice(mac = OTHER_CAMERA, deviceEnabled = true))
+            }
+
+            val services = AppServices.from(rig.app)
+            // Touch wifiRemote so AppServices.closeWifiIfStarted routes through WifiRemoteController.closeAndJoin.
+            services.wifiRemote
+            val closeFirstGate = CompletableDeferred<Unit>()
+            SuspendableCloseWifiShadow.gatesByAddress[CAMERA] = closeFirstGate
+
+            compose.setContent {
+                CameraGpsTheme(glassRenderMode = GlassRenderMode.Solid) {
+                    GlassBackground {
+                        CameraDeviceManager()
+                        // The gate opens from a side effect: in the frame that composed the first notice, so the
+                        // resumed removal appends the second one before the consumed, empty list is composed.
+                        if (releaseCamera) {
+                            SideEffect { closeFirstGate.complete(Unit) }
+                        }
+                    }
+                }
+            }
+            compose.waitForIdle()
+
+            // Start removing the first row; it suspends inside closeWifi(CAMERA).
+            compose.onAllNodesWithContentDescription("Camera info: $CAMERA_NAME")[0].performClick()
+            compose.onNodeWithText("Remove camera").assertIsDisplayed().performClick()
+            compose.onNodeWithText("Remove this camera?").assertIsDisplayed()
+            compose.onNodeWithText("Remove").assertIsDisplayed().performClick()
+            assertTrue(rig.await { CAMERA in SuspendableCloseWifiShadow.reachedAddresses })
+            assertTrue(InteractiveShadowCompanionDeviceManager.disassociatedIds.isEmpty())
+
+            compose.onAllNodesWithContentDescription("Camera info: $CAMERA_NAME")[1].performClick()
+            compose.onNodeWithText("Remove camera").assertIsDisplayed().performClick()
+            compose.onNodeWithText("Remove this camera?").assertIsDisplayed()
+            val removeSecondNode = compose.onNodeWithText("Remove").assertIsDisplayed().fetchSemanticsNode()
+
+            // On the main thread, without a frame in between: arm the gate release, then remove the second row,
+            // which is not gated and appends a notice with the same text as the first row's.
+            compose.runOnUiThread {
+                releaseCamera = true
+                removeSecondNode.config[SemanticsActions.OnClick].action?.invoke()
+            }
+            compose.waitForIdle()
+            assertEquals(
+                "Both removals must return, the second row before the first",
+                listOf(ASSOC_OTHER, ASSOC_TARGET),
+                InteractiveShadowCompanionDeviceManager.disassociatedIds,
+            )
+
+            // One notice is shown: the second same-name one is enqueued while the first is up and is dropped by
+            // SnackbarQueue.enqueue.
+            awaitTextDisplayed(replacementNoticeEnglish(CAMERA_NAME))
+            compose.mainClock.advanceTimeBy(3_500L)
+            compose.waitForIdle()
+            compose.onAllNodesWithText(replacementNoticeEnglish(CAMERA_NAME)).assertCountEquals(0)
+
+            // A replacement with another name afterwards must show only its own notice. Without the batch counter
+            // among the effect keys in CameraDeviceManager, the recomposition after the second append sees the same
+            // notice list as the one the effect has just consumed, the effect does not run again, and that earlier
+            // notice stays in the list until the next batch shows it again.
+            InteractiveShadowCompanionDeviceManager.replacementsOnDisassociate[100] =
+                associationInfo(id = 101, address = OTHER_CAMERA, displayName = OTHER_CAMERA_NAME)
+            compose.onNodeWithContentDescription("Camera info: $OTHER_CAMERA_NAME").assertIsDisplayed().performClick()
+            compose.onNodeWithText("Remove camera").assertIsDisplayed().performClick()
+            compose.onNodeWithText("Remove this camera?").assertIsDisplayed()
+            compose.onNodeWithText("Remove").assertIsDisplayed().performClick()
+            compose.waitForIdle()
+            assertEquals(
+                "Cross-batch replacement must disassociate the earlier replacement association 100",
+                listOf(ASSOC_OTHER, ASSOC_TARGET, 100),
+                InteractiveShadowCompanionDeviceManager.disassociatedIds,
+            )
+            assertEquals(
+                "Notice of an earlier batch must not replay on a subsequent replacement",
+                0,
+                compose.onAllNodesWithText(replacementNoticeEnglish(CAMERA_NAME)).fetchSemanticsNodes().size,
+            )
+            awaitTextDisplayed(replacementNoticeEnglish(OTHER_CAMERA_NAME))
         } finally {
             SuspendableCloseWifiShadow.reset()
         }

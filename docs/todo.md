@@ -14,12 +14,6 @@
 
 ## P2
 
-### 142. 替换提示的两个调度交错用例：整表清理与去掉批次键（复审 B-01，#140）
-
-- 做什么：`CameraDeviceManager.kt:325` 的已读清理是前缀清理（`subList(0, consumedCount).clear()`），`:321` 的 `LaunchedEffect` 带批次键；换成整表 `clear()` 或去掉批次键，整类 16 项仍然全绿（#140 的用例只守住「上一批提示已消失后再替换」）。复审者用现有挂起点构造出两种能区分的交错，不需要新增生产接缝：① 前缀清理——先挂起第二台的替换结果，再移除第一台，在 `CameraDeviceManager` 之前注册条件 `DisposableEffect`，提交组合时释放第二台，让恢复任务排在 effect 之前：整表清理会吞掉刚追加的那条，用例等不到新提示；② 同名批次——`concurrentSameNameReplacementsDeduplicateToSingleNotice` 里先挂起第一台，让第二台先完成，组件之后的 `SideEffect` 再释放第一台，使清理之后、下一次读到空列表之前写回相同文本；再把第二台的替换结果改成不同名称，首条消失后再替换一次：去掉批次键会跳过同名消费，下一批重播旧文本。把这两组探针固化成回归用例。
-- 验收：两个用例在提交版本全绿；把 `:325` 换成整表 `clear()` 只有第一个变红；去掉 `:321` 的批次键只有第二个变红；各重复两次结果相同；`scripts/check.sh` 末行 `check: PASS`。
-- 依据：`docs/audit-2026-12-plan.md` 第 8 节「待办批次」#140 B-01；`app/src/main/java/com/saschl/cameragps/ui/device/CameraDeviceManager.kt:321`、`:325`；`app/src/test/java/com/saschl/cameragps/ui/device/DeviceRemovalFeedbackTest.kt:651`、`:757`；复审者探针 `review/140-r1/independent/probe.sh`（本机证据目录 `todo-batch-20261215/`，不入库）。
-
 ## P3
 
 ### 143. 写入成功返回前取消调用者的样本（复审 B-01，#141）
