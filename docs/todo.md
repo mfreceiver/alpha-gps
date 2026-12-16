@@ -14,11 +14,6 @@
 
 ## P3
 
-### 125. 对应表表前说明的「只出现在」未涵盖第二次改写之后仍引用旧号的归档复审报告（复审 B-01）
-- 做什么：`docs/history-rewrites.md` 对应表前说明写「『第一次改写后（已作废）』一列的号只出现在两次改写之间写下的复审证据、日志与提交说明里，以及第二次改写之后仍引用旧号的提交说明里」，没有涵盖第二次改写之后写下的归档复审报告（例如 `archive-20261215/review/history-github-sol-r3/report.md` 等引用的旧号）。要么把归档复审报告补进这句的范围，要么说明报告属本机归档、不在可达历史里所以不计入；只改表述，不改表体。
-- 验收：该句范围与实际出现旧号的位置一致（按 52 号清单 `git grep` 表外命中逐行核对）；`scripts/check.sh` 末行 `check: PASS`。
-- 依据：`docs/audit-2026-12-plan.md` 第 8 节「历史清理批次：第二轮至第六轮复审、熔断与签收」；`docs/history-rewrites.md` 对应表前说明；复审证据本机归档 `archive-20261215/review/history-github-sol-r6/report.md`。
-
 ### 127. `HostAppRig` 测试夹具的残余出口没有专门用例（#120 第 3、4 轮复审 B 类）
 - 做什么：只改 `app/src/test`。① 出口表 #15（服务作业已全部完成、`running.isEmpty()`，而取消步骤 `cancelAndWait` 直接抛错）没有用例：删掉 `close()` 里保留该异常的 `else if (cancelStepFailure != null)` 整段后，`HostAppRigTest` + `ServiceWorkScopeCloseTest` 24 条仍全绿。补确定性用例，并顺带覆盖 `onServiceTimeout()` 抛错与宽限等待里被中断。② `HostAppRigTest` 5 条挂起服务用例把 `running.countDown()` 放在 `try` 之前，移进 `try` 首行（与同文件其余 4 处一致）。③ 补「留存 2 个各自受跟踪的未关库实例」的诊断用例，核对计数与全部实例名。④ `GatedClose.finish` 的关库条件加 `&& ::gated.isInitialized`（集成者核对：`gated.close()` 已在 `runCatching` 内，不会抛出，这一条只是整洁性）。
 - 验收：① 删掉该分支或把 `onServiceTimeout()` 移出 `runCatching` 时仅新增用例变红，其余全绿；② 改后定向 20 轮全绿；③ 把计数硬编码成 1 时仅该用例变红；`scripts/check.sh` 末行 `check: PASS`。
