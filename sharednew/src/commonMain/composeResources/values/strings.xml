@@ -205,6 +205,7 @@
     <string name="device_remove_failed_title">Could not remove camera</string>
     <string name="device_remove_failed_permission_message">“%1$s” could not be removed because the Nearby devices permission is missing. Open App settings to grant it, then try again.</string>
     <string name="device_remove_failed_platform_message">The system refused to remove “%1$s”. Your camera settings were kept unchanged. You can try again.</string>
+    <string name="device_remove_replaced_message">The association for “%1$s” was replaced while removing it. The new association was kept.</string>
     <string name="device_info_title">Camera info</string>
     <string name="device_info_bluetooth_name">Bluetooth name</string>
     <string name="device_info_model">Model</string>

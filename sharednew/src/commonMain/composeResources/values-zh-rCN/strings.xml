@@ -177,6 +177,7 @@
     <string name="device_remove_failed_title">无法移除相机</string>
     <string name="device_remove_failed_permission_message">缺少附近设备权限，无法移除“%1$s”。请打开应用设置授予权限后再试。</string>
     <string name="device_remove_failed_platform_message">系统拒绝移除“%1$s”，相机记录已保持不变。你可以稍后重试。</string>
+    <string name="device_remove_replaced_message">移除“%1$s”时关联已被替换，新的关联已保留。</string>
     <string name="device_info_title">相机信息</string>
     <string name="device_info_bluetooth_name">蓝牙名称</string>
     <string name="device_info_model">型号</string>

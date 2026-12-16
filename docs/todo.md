@@ -24,11 +24,6 @@
 - 验收：2× 中英、矮窗、键盘/读屏下能到末项，弹出菜单关闭回到原按钮，Viewer 滚动与拖动不争抢。
 - 依据：`CapsuleDialog.kt:321`、`GlassBottomSheet`、`WifiPhotoViewer`、`WifiConnectionOverlay`、`SharedWelcomeScreen`；`docs/ui-components-cheatsheet.md` §4；`docs/ui-review-2026-12-m4.md` S20（无滚动条 `verticalScroll` 部分，第 257 行）、§5.3 第 8 行（第 331 行）、§5.4 第 14 行（卡内滚动，第 350 行）、§5.9.1 第 7 行（第 416 行）。
 
-### 116. 移除设备时关 Wi-Fi 之后才发现关联被替换，页面没有可见提示（复审 C-01）
-- 做什么：`DeviceDisassociationCoordinator` 首次读取已看到替换时会跳过 Wi-Fi 关闭；如果是关闭之后复查才看到替换，旧会话已进入关闭流程，页面只刷新关联、保留路由并写日志，用户不知道发生了什么。拟补一个可见提示（文案走 `values/` 与 `values-zh-rCN/`，提示用页内叠层组件）；动手前先确认替换场景下页面应停留的位置。
-- 验收：先有红灯：构造「首次读取为当前、复查为替换」的序列，断言出现提示；两种语言各一条；不提示的反例（复查仍为当前）保持通过。`scripts/check.sh` 末行 `check: PASS`，UI 守卫基线不升。
-- 依据：`DECISIONS.md` D-034；`docs/audit-2026-12-plan.md` 第 8 节「Wave 1 批末复审与处置」C-01；`app/src/main/java/com/saschl/cameragps/service/coordinator/DeviceDisassociationCoordinator.kt:76`、`app/src/main/java/com/saschl/cameragps/ui/device/CameraDeviceManager.kt:785`。
-
 ### 131. 下载的取消用例无法单独识别 `download()` 吞掉取消（复审 B-01）
 - 做什么：`SonyImageTransferTest` 新增的取消用例只观测已取消的 `Deferred.await()` 抛出的异常；把 `SonyImageTransfer.kt` 的 `throw cancelled` 改成返回 `Failed` 后这条用例仍然通过（目前由既有的两个用例抓到）。在 `async` 里记录 `download()` 的直接返回或异常并原样重抛，任务结束后断言没有返回状态且直接异常是 `CancellationException`，保留原来的 `await` 与日志断言。
 - 验收：先有红灯——上述变异让这条用例自身变红；恢复生产代码后单类全绿；`scripts/check.sh` 末行 `check: PASS`。

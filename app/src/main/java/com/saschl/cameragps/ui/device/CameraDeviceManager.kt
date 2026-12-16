@@ -42,6 +42,7 @@ import cameragps.sharednew.generated.resources.device_pairing_unavailable
 import cameragps.sharednew.generated.resources.device_remove_failed_permission_message
 import cameragps.sharednew.generated.resources.device_remove_failed_platform_message
 import cameragps.sharednew.generated.resources.device_remove_failed_title
+import cameragps.sharednew.generated.resources.device_remove_replaced_message
 import cameragps.sharednew.generated.resources.dismiss_button
 import cameragps.sharednew.generated.resources.guide_open_button
 import cameragps.sharednew.generated.resources.m2_error_24px
@@ -56,6 +57,8 @@ import cameragps.sharednew.generated.resources.try_again
 import com.sasch.cameragps.sharednew.ui.components.glass.glassContentSource
 import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleDialog
 import com.sasch.cameragps.sharednew.ui.components.glass.DialogAction
+import com.sasch.cameragps.sharednew.ui.components.glass.GlassSnackbarHost
+import com.sasch.cameragps.sharednew.ui.components.glass.rememberGlassSnackbarHostState
 import com.sasch.cameragps.sharednew.ui.components.motion.NavigationSlideBox
 import com.sasch.cameragps.sharednew.ui.components.motion.NavigationSlideDirection
 import com.sasch.cameragps.sharednew.ui.components.motion.hostedContentReplacement
@@ -308,6 +311,17 @@ fun CameraDeviceManager(
             color = AlphaTheme.colors.textSecondary,
         )
     } else {
+        val removalNoticeHostState = rememberGlassSnackbarHostState()
+        var replacementNoticeDevice by remember { mutableStateOf<String?>(null) }
+        val replacementNoticeText = replacementNoticeDevice?.let { deviceName ->
+            stringResource(Res.string.device_remove_replaced_message, deviceName)
+        }
+        LaunchedEffect(replacementNoticeText) {
+            val text = replacementNoticeText ?: return@LaunchedEffect
+            replacementNoticeDevice = null
+            removalNoticeHostState.show(text)
+        }
+
         val refreshAssociations: () -> Unit = {
             val read = deviceManager.getAssociatedDevices(context, adapter)
             associationsUnreadable = read.systemUnreadable
@@ -521,6 +535,7 @@ fun CameraDeviceManager(
                             markAutoOpenDismissed = { autoOpenDismissed = true },
                             refreshAssociations = refreshAssociations,
                             showFailure = { failure -> removalFailure = failure },
+                            onAssociationReplaced = { deviceName -> replacementNoticeDevice = deviceName },
                         )
                     } finally {
                         inFlightRemovals.remove(removalKey)
@@ -731,6 +746,8 @@ fun CameraDeviceManager(
                 onDismiss = { removalFailure = null },
             )
         }
+
+        GlassSnackbarHost(state = removalNoticeHostState)
     }
 }
 
@@ -755,6 +772,7 @@ internal fun applyRemovalOutcome(
     markAutoOpenDismissed: () -> Unit,
     refreshAssociations: () -> Unit,
     showFailure: (RemovalFailure) -> Unit,
+    onAssociationReplaced: (String) -> Unit = {},
 ) {
     when (outcome) {
         DeviceRemovalOutcome.Removed -> {
@@ -793,6 +811,7 @@ internal fun applyRemovalOutcome(
             }
             runCatching { refreshAssociations() }
                 .onFailure { Timber.w(it, "Could not refresh associations after replacement") }
+            onAssociationReplaced(foundDevice.name)
         }
 
         is DeviceRemovalOutcome.Rejected -> {

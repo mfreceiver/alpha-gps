@@ -11,6 +11,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -251,6 +252,109 @@ class DeviceRemovalFeedbackTest {
     }
 
     @Test
+    fun replacedOutcomeNotifiesOnceWithDeviceNameAfterExistingCleanupAndRefresh() {
+        val device = AssociatedDeviceCompat(id = 42, address = CAMERA, name = CAMERA_NAME, device = null)
+        var pending: PendingPairingRequest? = PendingPairingRequest(
+            address = CAMERA,
+            source = PairingRequestSource.DeviceConnect,
+            attempt = 1,
+            associationId = 42,
+        )
+        val (identity, pairingRequests) = buildPairingRequests(
+            systemAssociation = PairingAssociation(CAMERA, 42),
+            current = { pending },
+            publish = { pending = it },
+        )
+        val events = mutableListOf<String>()
+        var surfaced: RemovalFailure? = null
+
+        applyRemovalOutcome(
+            outcome = DeviceRemovalOutcome.AssociationReplaced,
+            foundDevice = device,
+            targetAssociation = identity.of(device),
+            associationIdentity = identity,
+            pairingRequests = pairingRequests,
+            pickedCamera = device,
+            clearPickedCamera = { events += "picked" },
+            photoTransferAddress = CAMERA,
+            closePhotoTransfer = { events += "photo" },
+            selectedDeviceAddress = CAMERA,
+            selectedDevice = device,
+            clearSelectedDevice = { events += "detail" },
+            markAutoOpenDismissed = { error("Must not mark autoOpenDismissed on replacement") },
+            refreshAssociations = { events += "refresh" },
+            showFailure = { surfaced = it },
+            onAssociationReplaced = { events += "notice:$it" },
+        )
+
+        assertNull("Replaced association's pending pairing must be cleared", pending)
+        assertEquals(listOf("picked", "refresh", "notice:$CAMERA_NAME"), events)
+        assertNull("Replacement is not an error dialog", surfaced)
+    }
+
+    @Test
+    fun removedAndRejectedOutcomesDoNotNotifyAssociationReplaced() {
+        val device = AssociatedDeviceCompat(id = 42, address = CAMERA, name = CAMERA_NAME, device = null)
+        var pending: PendingPairingRequest? = PendingPairingRequest(
+            address = CAMERA,
+            source = PairingRequestSource.DeviceConnect,
+            attempt = 1,
+            associationId = 42,
+        )
+        val (identity, pairingRequests) = buildPairingRequests(
+            systemAssociation = null,
+            current = { pending },
+            publish = { pending = it },
+        )
+        var notices = 0
+        val onReplaced: (String) -> Unit = { notices++ }
+
+        applyRemovalOutcome(
+            outcome = DeviceRemovalOutcome.Removed,
+            foundDevice = device,
+            targetAssociation = identity.of(device),
+            associationIdentity = identity,
+            pairingRequests = pairingRequests,
+            pickedCamera = null,
+            clearPickedCamera = {},
+            photoTransferAddress = null,
+            closePhotoTransfer = {},
+            selectedDeviceAddress = null,
+            selectedDevice = null,
+            clearSelectedDevice = {},
+            markAutoOpenDismissed = {},
+            refreshAssociations = {},
+            showFailure = {},
+            onAssociationReplaced = onReplaced,
+        )
+        applyRemovalOutcome(
+            outcome = DeviceRemovalOutcome.Rejected(
+                stage = DisassociateStage.Disassociate,
+                reason = DisassociateFailureReason.PlatformRejected,
+                presenceRestored = false,
+                message = "still present",
+            ),
+            foundDevice = device,
+            targetAssociation = identity.of(device),
+            associationIdentity = identity,
+            pairingRequests = pairingRequests,
+            pickedCamera = null,
+            clearPickedCamera = {},
+            photoTransferAddress = null,
+            closePhotoTransfer = {},
+            selectedDeviceAddress = null,
+            selectedDevice = null,
+            clearSelectedDevice = {},
+            markAutoOpenDismissed = {},
+            refreshAssociations = {},
+            showFailure = {},
+            onAssociationReplaced = onReplaced,
+        )
+
+        assertEquals("Only AssociationReplaced may notify", 0, notices)
+    }
+
+    @Test
     fun removedOutcomeClearsRemovedAssociationUiStateAndRefreshes() {
         val device = AssociatedDeviceCompat(id = 42, address = CAMERA, name = "ILCE-7M4", device = null)
         var pending: PendingPairingRequest? = PendingPairingRequest(
@@ -468,6 +572,128 @@ class DeviceRemovalFeedbackTest {
         )
     }
 
+    @Test
+    fun listEntryReplacementShowsVisibleNoticeAndKeepsReplacementListed() {
+        seedTwoCamerasWithReplacementOnRemoval()
+
+        compose.setContent {
+            CameraGpsTheme(glassRenderMode = GlassRenderMode.Solid) {
+                GlassBackground {
+                    CameraDeviceManager()
+                }
+            }
+        }
+        compose.waitForIdle()
+
+        compose.onNodeWithText("My Cameras").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Camera info: $CAMERA_NAME").performClick()
+        compose.onNodeWithText("Remove camera").assertIsDisplayed().performClick()
+        compose.onNodeWithText("Remove this camera?").assertIsDisplayed()
+        compose.onNodeWithText("Remove").assertIsDisplayed().performClick()
+
+        awaitTextDisplayed(replacementNoticeEnglish(CAMERA_NAME))
+        compose.onNodeWithText("My Cameras").assertIsDisplayed()
+        compose.onNodeWithText(CAMERA_NAME).assertIsDisplayed()
+        compose.onNodeWithText(OTHER_CAMERA_NAME).assertIsDisplayed()
+        assertEquals(listOf(ASSOC_TARGET), InteractiveShadowCompanionDeviceManager.disassociatedIds)
+        assertNotNull(
+            "Replacement must preserve the camera record",
+            runBlocking { AppServices.from(rig.app).deviceDao.findDevice(CAMERA) },
+        )
+    }
+
+    @Test
+    @Config(qualifiers = "zh-rCN-w411dp-h891dp-xxhdpi")
+    fun listEntryReplacementShowsVisibleNoticeInSimplifiedChinese() {
+        seedTwoCamerasWithReplacementOnRemoval()
+
+        compose.setContent {
+            CameraGpsTheme(glassRenderMode = GlassRenderMode.Solid) {
+                GlassBackground {
+                    CameraDeviceManager()
+                }
+            }
+        }
+        compose.waitForIdle()
+
+        compose.onNodeWithContentDescription("相机信息：$CAMERA_NAME").performClick()
+        compose.onNodeWithText("移除相机").assertIsDisplayed().performClick()
+        compose.onNodeWithText("移除此相机？").assertIsDisplayed()
+        compose.onNodeWithText("移除").assertIsDisplayed().performClick()
+
+        awaitTextDisplayed(replacementNoticeChinese(CAMERA_NAME))
+        assertEquals(listOf(ASSOC_TARGET), InteractiveShadowCompanionDeviceManager.disassociatedIds)
+    }
+
+    @Test
+    fun removedOutcomeDoesNotShowReplacementNotice() {
+        seedTwoCameras()
+
+        compose.setContent {
+            CameraGpsTheme(glassRenderMode = GlassRenderMode.Solid) {
+                GlassBackground {
+                    CameraDeviceManager()
+                }
+            }
+        }
+        compose.waitForIdle()
+
+        compose.onNodeWithContentDescription("Camera info: $CAMERA_NAME").performClick()
+        compose.onNodeWithText("Remove camera").assertIsDisplayed().performClick()
+        compose.onNodeWithText("Remove this camera?").assertIsDisplayed()
+        compose.onNodeWithText("Remove").assertIsDisplayed().performClick()
+
+        awaitTextAbsent(CAMERA_NAME)
+        compose.waitForIdle()
+        compose.onAllNodesWithText(replacementNoticeEnglish(CAMERA_NAME)).assertCountEquals(0)
+        assertEquals(listOf(ASSOC_TARGET), InteractiveShadowCompanionDeviceManager.disassociatedIds)
+    }
+
+    @Test
+    fun rejectedOutcomeShowsFailureDialogWithoutReplacementNotice() {
+        seedTwoCameras()
+        InteractiveShadowCompanionDeviceManager.failuresRemainingById[ASSOC_TARGET] = 1
+
+        compose.setContent {
+            CameraGpsTheme(glassRenderMode = GlassRenderMode.Solid) {
+                GlassBackground {
+                    CameraDeviceManager()
+                }
+            }
+        }
+        compose.waitForIdle()
+
+        compose.onNodeWithContentDescription("Camera info: $CAMERA_NAME").performClick()
+        compose.onNodeWithText("Remove camera").assertIsDisplayed().performClick()
+        compose.onNodeWithText("Remove this camera?").assertIsDisplayed()
+        compose.onNodeWithText("Remove").assertIsDisplayed().performClick()
+
+        awaitTextDisplayed("Could not remove camera")
+        compose.onNodeWithText("Try again").assertIsDisplayed()
+        compose.onAllNodesWithText(replacementNoticeEnglish(CAMERA_NAME)).assertCountEquals(0)
+        assertEquals(listOf(ASSOC_TARGET), InteractiveShadowCompanionDeviceManager.disassociatedIds)
+    }
+
+    private fun seedTwoCameras() {
+        InteractiveShadowCompanionDeviceManager.associations.addAll(
+            listOf(
+                associationInfo(id = ASSOC_TARGET, address = CAMERA, displayName = CAMERA_NAME),
+                associationInfo(id = ASSOC_OTHER, address = OTHER_CAMERA, displayName = OTHER_CAMERA_NAME),
+            ),
+        )
+        runBlocking {
+            val dao = AppServices.from(rig.app).deviceDao
+            dao.insertDevice(CameraDevice(mac = CAMERA, deviceEnabled = true))
+            dao.insertDevice(CameraDevice(mac = OTHER_CAMERA, deviceEnabled = true))
+        }
+    }
+
+    private fun seedTwoCamerasWithReplacementOnRemoval() {
+        seedTwoCameras()
+        InteractiveShadowCompanionDeviceManager.replacementsOnDisassociate[ASSOC_TARGET] =
+            associationInfo(id = ASSOC_REPLACEMENT, address = CAMERA, displayName = CAMERA_NAME)
+    }
+
     private fun seedTwoCamerasWithFirstRemovalRejectedOnce() {
         InteractiveShadowCompanionDeviceManager.associations.addAll(
             listOf(
@@ -482,6 +708,12 @@ class DeviceRemovalFeedbackTest {
             dao.insertDevice(CameraDevice(mac = OTHER_CAMERA, deviceEnabled = true))
         }
     }
+
+    private fun replacementNoticeEnglish(deviceName: String): String =
+        "The association for “$deviceName” was replaced while removing it. The new association was kept."
+
+    private fun replacementNoticeChinese(deviceName: String): String =
+        "移除“$deviceName”时关联已被替换，新的关联已保留。"
 
     private fun awaitTextDisplayed(text: String) {
         compose.waitUntil(timeoutMillis = 5_000) {
@@ -544,6 +776,7 @@ class DeviceRemovalFeedbackTest {
         const val OTHER_CAMERA = "AA:BB:CC:DD:EE:02"
         const val OTHER_CAMERA_NAME = "ILCE-7CR"
         const val ASSOC_OTHER = 77
+        const val ASSOC_REPLACEMENT = 99
     }
 }
 
@@ -552,6 +785,7 @@ class InteractiveShadowCompanionDeviceManager {
     companion object {
         val associations = mutableListOf<AssociationInfo>()
         val failuresRemainingById = mutableMapOf<Int, Int>()
+        val replacementsOnDisassociate = mutableMapOf<Int, AssociationInfo>()
         val disassociatedIds = mutableListOf<Int>()
         val stoppedAddresses = mutableListOf<String>()
         val startedAddresses = mutableListOf<String>()
@@ -559,6 +793,7 @@ class InteractiveShadowCompanionDeviceManager {
         fun reset() {
             associations.clear()
             failuresRemainingById.clear()
+            replacementsOnDisassociate.clear()
             disassociatedIds.clear()
             stoppedAddresses.clear()
             startedAddresses.clear()
@@ -587,5 +822,6 @@ class InteractiveShadowCompanionDeviceManager {
             throw IllegalArgumentException("Simulated platform disassociate refusal for id=$associationId")
         }
         associations.removeAll { it.id == associationId }
+        replacementsOnDisassociate[associationId]?.let { associations.add(it) }
     }
 }
