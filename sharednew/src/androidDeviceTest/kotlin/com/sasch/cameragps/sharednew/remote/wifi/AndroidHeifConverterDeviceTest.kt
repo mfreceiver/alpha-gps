@@ -596,7 +596,7 @@ class AndroidHeifConverterDeviceTest {
         /** What follows `; [label]` up to the next section boundary in [said], without splitting on `; ` inside the value. */
         fun toldUnder(label: String, said: String): String {
             val token = "; $label"
-            val hits = generateSequence(said.indexOf(token)) { prev ->
+            val hits = generateSequence(said.indexOf(token).takeIf { it >= 0 }) { prev ->
                 said.indexOf(token, prev + token.length).takeIf { it >= 0 }
             }.toList()
             assertEquals(1, hits.size, "'$label' begins ${hits.size} parts of the line, one expected; $said")
@@ -766,6 +766,23 @@ class AndroidHeifConverterDeviceTest {
         for (line in everyLine) {
             assertFalse("conversion completion" in line, line)
         }
+
+        // Self-check: a missing label must fail with zero hits, and a repeated label must fail with its count.
+        val repeatedMessage = assertFailsWith<AssertionError> {
+            toldUnder("prepare() ", "$notCalled; prepare() $prepareCancelled")
+        }.message ?: ""
+        assertTrue("2 parts" in repeatedMessage, repeatedMessage)
+
+        val missingOutcome = runCatching { toldUnder("the look at ", notCalled) }
+        val missingFailure = missingOutcome.exceptionOrNull()
+        assertTrue(
+            missingFailure is AssertionError,
+            "expected AssertionError for missing label, got ${
+                missingOutcome.fold(onSuccess = { "returned '$it'" }, onFailure = { it.toString() })
+            }",
+        )
+        val missingMessage = missingFailure?.message ?: ""
+        assertTrue("0 parts" in missingMessage, missingMessage)
     }
 
     /**

@@ -19,11 +19,6 @@
 - 验收：守卫自测覆盖四种反例并全部拒绝——`tests="0"` 的报告、上一次运行遗留的旧报告、含 `failure` / `error` 的报告、筛选了两个类但报告里只有一个；`4adede0c` 的真实全量报告（1,214 项 0 败）通过；自测登记进 `scripts/check.sh`；`SMOKE_TESTS.md` 自动 2 的操作与可观察结果同步。
 - 依据：2026-12-13 集成 #105 时在共用模拟器（API 35 / x86_64）实测——主检出与 worktree 同时跑 `:sharednew:connectedAndroidDeviceTest`，日志出现 `android.util.AndroidException: INSTRUMENTATION_FAILED: com.sasch.cameragps.sharednew.test/androidx.test.runner.AndroidJUnitRunner` 后两个检出都退出 0 且 `sharednew/build/outputs/androidTest-results/connected/androidMain/TEST-*.xml` 为 `tests="0"`；逗号分隔的 4 个类只跑了第一个（10 项），不带筛选的全量运行为 1,214 项。`SMOKE_TESTS.md` 自动 2（第 41–53 行）；`scripts/check.sh` 的退出码 4。
 
-### 130. `toldUnder()` 在标签缺失时把 `indexOf` 的 -1 算作一次命中（复审 B1）
-- 做什么：`AndroidHeifConverterDeviceTest.kt:599-601` 的 `generateSequence(said.indexOf(token)) { … }` 保留首个值，标签缺失时 `-1` 也进 `hits`，`hits.size == 1` 的断言通过，取值从 `token.length - 1` 起截出一段错位的文本（例如从 `n ended as a success, …` 开始），失败信息写成「begins 1 parts of the line」。首个索引也过滤负值，标签缺失直接报告零次命中。
-- 验收：缺失标签 → 断言信息写明零次命中（`0 parts`），不再取错位的值；重复标签仍报 2；三条成功时差线、无请求对照与分号样本照常通过；整类 25 项在模拟器全绿。
-- 依据：`docs/audit-2026-12-plan.md` 第 8 节 #110 第 1 轮复审 B1；`sharednew/src/androidDeviceTest/kotlin/com/sasch/cameragps/sharednew/remote/wifi/AndroidHeifConverterDeviceTest.kt:599-601`。
-
 ### 75. 核对设备清单时钟、未保存设备路径与缺硬件状态
 - 做什么：拆成两部分：① 纯代码核查（可并入后续批次）：`SharedDeviceList.kt:367` 的 30 s 分钟时钟边界与精确唤醒，`AssociatedDevicesList.kt:75–97` 恒传 `isSaved = true` 后 `SharedDeviceList` 未保存分支是否仍有其他平台或测试调用；② 缺硬件分支（`CameraDeviceManager.kt:291` 的 CDM/蓝牙不可用）用可控系统替身在主机/模拟器验证（真机观察已由所有者决定不做，`DECISIONS.md` D-032）。
 - 验收：用固定时钟验证分钟跳变边界；删改任何未保存路径前找全各平台与测试调用；缺硬件与权限缺失可清晰区分。
