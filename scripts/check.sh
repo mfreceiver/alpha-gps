@@ -29,6 +29,7 @@ cd "$REPO"
 # 逐个运行的离线自测：显式列名。目录里出现没登记的 *_test.sh 时，下面的对账会失败。
 RELEASE_SELF_TESTS=(
   architecture_guard_test.sh
+  device_test_results_guard_test.sh
   git_hooks_test.sh
   lint_gate_test.sh
   release_assert_apk_test.sh
