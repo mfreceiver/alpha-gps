@@ -613,6 +613,99 @@ class SonyImageTransferTest : WifiLoggingTest() {
     }
 
     @Test
+    fun callerCancelledByACompletedWriteBeforeProgressStillCancels() = runTest {
+        val logger = RecordingLogger().also { KmLogging.setLoggers(it) }
+        val transport = Transport()
+        val queue = PtpIpCommandQueue(transport, backgroundScope)
+        val output = Destination()
+        lateinit var caller: Job
+        // The caller is cancelled after write() has stored this chunk and returned normally: the
+        // cancellation lands between the write returning and the progress report.
+        val destination = object : CameraImageDestination by output {
+            override suspend fun write(bytes: ByteArray) {
+                output.write(bytes)
+                caller.cancel()
+            }
+        }
+        val transfer = SonyImageTransfer(queue, ready()) { destination }
+        val dates = transfer.openCatalog()
+        transfer.dayPhotos(dates.single().key)
+        var returned: WifiImageTransferState? = null
+        var thrown: Throwable? = null
+        var progressCalls = 0
+        val job = launch {
+            caller = currentCoroutineContext()[Job]!!
+            try {
+                returned = transfer.download(1L) { progressCalls++ }
+            } catch (failure: Throwable) {
+                thrown = failure
+            }
+        }
+        job.join()
+
+        // The caller is cancelled: no progress for this chunk, and download() must not classify the
+        // cancellation as a failure.
+        assertEquals(0, progressCalls, "progress must not be reported after the caller was cancelled")
+        assertNull(returned, "download must not return a state: thrown=$thrown warnings=${logger.warnings}")
+        assertTrue(thrown is CancellationException, "caller cancellation must win: $thrown")
+        assertEquals(emptyList(), logger.warnings, "caller cancellation must not log failure warnings")
+        assertTrue(output.aborted, "caller cancellation must abort incomplete destination")
+        assertEquals(1, output.abortAttempts, "caller cancellation must abort destination exactly once")
+        assertFalse(output.committed, "caller cancellation must never commit destination")
+        queue.close()
+    }
+
+    @Test
+    fun callerCancelledWhileTheTimeoutUnwindsStillCancelsInsteadOfTimingOut() = runTest {
+        val logger = RecordingLogger().also { KmLogging.setLoggers(it) }
+        val transport = Transport()
+        val queue = PtpIpCommandQueue(transport, backgroundScope)
+        val output = Destination()
+        lateinit var caller: Job
+        // write() suspends until it is cancelled and cancels the caller in finally: when the
+        // five-minute timeout fires, the caller's cancellation overlaps the timeout.
+        val destination = object : CameraImageDestination by output {
+            override suspend fun write(bytes: ByteArray) {
+                try {
+                    awaitCancellation()
+                } finally {
+                    caller.cancel()
+                }
+            }
+        }
+        val transfer = SonyImageTransfer(queue, ready()) { destination }
+        val dates = transfer.openCatalog()
+        transfer.dayPhotos(dates.single().key)
+        var returned: WifiImageTransferState? = null
+        var thrown: Throwable? = null
+        val job = launch {
+            caller = currentCoroutineContext()[Job]!!
+            try {
+                returned = transfer.download(1L) {}
+            } catch (failure: Throwable) {
+                thrown = failure
+            }
+        }
+        runCurrent()
+        advanceTimeBy(5.minutes + 1.seconds)
+        runCurrent()
+        job.join()
+
+        // Timeout and caller cancellation overlap: download() must throw the cancellation instead of
+        // returning Failed(Timeout).
+        assertNull(
+            returned,
+            "download must not return a state when the caller is cancelled during the timeout: returned=$returned"
+        )
+        assertTrue(thrown is CancellationException, "caller cancellation must win over the timeout: $thrown")
+        assertEquals(emptyList(), logger.warnings, "caller cancellation must not log failure warnings")
+        assertTrue(output.aborted, "caller cancellation must abort incomplete destination")
+        assertEquals(1, output.abortAttempts, "caller cancellation must abort destination exactly once")
+        assertFalse(output.committed, "caller cancellation must never commit destination")
+        queue.close()
+    }
+
+    @Test
     fun storageFailureNeverClaimsSuccessOrRetriesAnImage() = runTest {
         for (commitFailure in listOf(false, true)) {
             val transport = Transport()
