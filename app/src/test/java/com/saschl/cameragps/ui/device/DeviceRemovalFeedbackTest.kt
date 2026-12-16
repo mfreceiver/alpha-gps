@@ -687,15 +687,23 @@ class DeviceRemovalFeedbackTest {
             compose.onNodeWithText("Remove this camera?").assertIsDisplayed()
             val removeOtherNode = compose.onNodeWithText("Remove").assertIsDisplayed().fetchSemanticsNode()
 
-            // On the main thread without running any frame in between:
-            // 1. Resume CAMERA's closeWifi continuation (queues CAMERA's rest onto AndroidUiDispatcher).
-            // 2. Invoke OTHER_CAMERA's Remove OnClick action (queues OTHER_CAMERA's removal coroutine onto AndroidUiDispatcher).
+            // On the main thread, without a frame, a recomposition or a scheduler drain in between, queue both
+            // removals. The order of the two queue entries is what this test relies on:
+            // 1. Resume CAMERA's closeWifi continuation. Its remainder is queued on the dispatcher that carried the
+            //    suspended continuation, which under the Compose test rule is the test interceptor, not
+            //    AndroidUiDispatcher.Main.
+            // 2. Invoke OTHER_CAMERA's Remove OnClick action. Its removal coroutine is queued behind CAMERA's on
+            //    the same dispatcher.
             compose.runOnUiThread {
                 closeFirstGate.complete(Unit)
                 removeOtherNode.config[SemanticsActions.OnClick].action?.invoke()
             }
 
-            // Drain one frame: both removals execute in order before the single recomposition reads the notice state.
+            // waitForIdle drains the test scheduler and then idles the Recomposer. It does not promise exactly one
+            // frame. What holds under the current scheduling: both queued removals run, in queue order, and each
+            // writes its notice before the effect keyed on the notice list reads it, so one read sees both names.
+            // Should scheduling ever recompose after each write instead, a single-slot state would also show both
+            // notices and this test would pass without proving the fix.
             compose.waitForIdle()
             assertEquals(
                 listOf(ASSOC_TARGET, ASSOC_OTHER),

@@ -12,6 +12,14 @@
 
 > 前端与动效的架构背景、逐条核查和完整转场规格表见 `docs/ui-architecture-plan-2026-12.md`（§0 为所有者决定与修订，与正文冲突时以 §0 为准）。阶段 1a、1b、2、3、4、5 与调试基建（调试包 x86_64、虚拟相机与虚拟照片库）已合入，落地状态见方案 §0.4，跨页反馈的逐组结论见方案 §0.5；原 #85 的真机确认已由所有者决定不做（`DECISIONS.md` D-032）。下文 `app/.../ui/` 指 `app/src/main/java/com/saschl/cameragps/ui/`，`sharednew/.../ui/` 指 `sharednew/src/commonMain/kotlin/com/sasch/cameragps/sharednew/ui/`。
 
+## P2
+
+### 140. 替换提示补「上一批结束后再替换」的回归用例（复审 B-01）
+
+- 做什么：#134 的用例只覆盖同一批里的先后替换、同名合并与普通重组不重播，没有覆盖「一批提示显示并消失之后再做一次替换」。复审者的临时探针显示：删掉 `CameraDeviceManager.kt:325` 按已消费数量清理的那一行（`pendingReplacementNotices.subList(0, consumedCount).clear()`）后，现有用例整类仍然全绿。在 `concurrentDifferentNameReplacementsBeforeRecompositionShowBothNotices` 的两条提示都消失之后接着做跨批场景：把关联 100 的替换结果改成关联 101（同一地址、同名），再走一次 OTHER_CAMERA 的移除，断言解除顺序为 `[ASSOC_TARGET, ASSOC_OTHER, 100]`、旧的第一台提示节点数为 0、新提示可见。
+- 验收：新场景在提交版本通过；删掉 `CameraDeviceManager.kt:325` 的清理行后整类只有这一条变红；`scripts/check.sh` 末行 `check: PASS`。
+- 依据：`docs/audit-2026-12-plan.md` 第 8 节「待办批次」#134 B-01；`app/src/main/java/com/saschl/cameragps/ui/device/CameraDeviceManager.kt:321-328`；`app/src/test/java/com/saschl/cameragps/ui/device/DeviceRemovalFeedbackTest.kt:651-720`。
+
 ## P3
 
 ### 138. 设备矩阵截图用固定文件名先删后插，按原名拉图可能拿到旧文件（复审 B-01）
