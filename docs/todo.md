@@ -14,11 +14,6 @@
 
 ## P3
 
-### 73. 核对长内容滚动、滚动条与焦点恢复
-- 做什么：在模拟器/自动 2 跑 2× 中英文、矮窗与焦点恢复矩阵（真机抽查已由所有者决定不做，`DECISIONS.md` D-032）。分开核对可聚焦列表、只读文章与带嵌套滚动的高面板（`CapsuleDialog.kt:321` 已有焦点层，不盲目批量替换 `verticalScroll` 以免引入滚动争抢回归），仅对复现问题处补滚动条/焦点层。
-- 验收：2× 中英、矮窗、键盘/读屏下能到末项，弹出菜单关闭回到原按钮，Viewer 滚动与拖动不争抢。
-- 依据：`CapsuleDialog.kt:321`、`GlassBottomSheet`、`WifiPhotoViewer`、`WifiConnectionOverlay`、`SharedWelcomeScreen`；`docs/ui-components-cheatsheet.md` §4；`docs/ui-review-2026-12-m4.md` S20（无滚动条 `verticalScroll` 部分，第 257 行）、§5.3 第 8 行（第 331 行）、§5.4 第 14 行（卡内滚动，第 350 行）、§5.9.1 第 7 行（第 416 行）。
-
 ### 131. 下载的取消用例无法单独识别 `download()` 吞掉取消（复审 B-01）
 - 做什么：`SonyImageTransferTest` 新增的取消用例只观测已取消的 `Deferred.await()` 抛出的异常；把 `SonyImageTransfer.kt` 的 `throw cancelled` 改成返回 `Failed` 后这条用例仍然通过（目前由既有的两个用例抓到）。在 `async` 里记录 `download()` 的直接返回或异常并原样重抛，任务结束后断言没有返回状态且直接异常是 `CancellationException`，保留原来的 `await` 与日志断言。
 - 验收：先有红灯——上述变异让这条用例自身变红；恢复生产代码后单类全绿；`scripts/check.sh` 末行 `check: PASS`。

@@ -34,6 +34,7 @@ import cameragps.sharednew.generated.resources.remote_need_bluetooth
 import cameragps.sharednew.generated.resources.remote_start_ble
 import cameragps.sharednew.generated.resources.remote_start_wifi
 import com.sasch.cameragps.sharednew.ui.components.ScreenContent
+import com.sasch.cameragps.sharednew.ui.components.verticalScrollbar
 import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleButton
 import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleRole
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassBackground
@@ -89,6 +90,7 @@ fun RemoteControlChooserScreen(
             ScreenContent(
                 modifier = Modifier.fillMaxSize()
                     .padding(padding)
+                    .verticalScrollbar(scroll.scrollIndicatorState)
                     .verticalScroll(scroll)
                     .padding(horizontal = AlphaDimens.screenMargin, vertical = 8.dp),
                 maxWidth = 560.dp,

@@ -52,6 +52,7 @@ import com.diamondedge.logging.logging
 import com.sasch.cameragps.sharednew.ui.components.motion.DialogAnchorDistance
 import com.sasch.cameragps.sharednew.ui.components.motion.DialogShift
 import com.sasch.cameragps.sharednew.ui.components.motion.dialogPanelMotion
+import com.sasch.cameragps.sharednew.ui.components.verticalScrollbar
 import com.sasch.cameragps.sharednew.ui.theme.AlphaDimens
 import com.sasch.cameragps.sharednew.ui.theme.AlphaShapes
 import com.sasch.cameragps.sharednew.ui.theme.AlphaSpacing
@@ -316,9 +317,14 @@ private fun CapsuleDialogPanel(
                 }
                 Spacer(Modifier.height(8.dp))
             }
+            val bodyScroll = rememberScrollState()
             Column(
                 // Own focus level: a focus return reaches the element inside the scrolling content.
-                modifier = Modifier.weight(1f, fill = false).overlayFocusLevel().verticalScroll(rememberScrollState()),
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .verticalScrollbar(bodyScroll.scrollIndicatorState)
+                    .overlayFocusLevel()
+                    .verticalScroll(bodyScroll),
                 horizontalAlignment = horizontal,
             ) {
                 if (icon != null) {

@@ -64,6 +64,7 @@ import com.sasch.cameragps.sharednew.bluetooth.status.CameraLiveStatus
 import com.sasch.cameragps.sharednew.ui.components.feedback.HapticCue
 import com.sasch.cameragps.sharednew.ui.components.feedback.LocalAlphaHaptics
 import com.sasch.cameragps.sharednew.ui.components.ScreenContent
+import com.sasch.cameragps.sharednew.ui.components.verticalScrollbar
 import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleButton
 import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleDialog
 import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleRole
@@ -200,6 +201,7 @@ fun BleShutterScreen(
                 val viewportHeight = maxHeight
                 ScreenContent(
                     modifier = Modifier.fillMaxSize()
+                        .verticalScrollbar(scroll.scrollIndicatorState)
                         .verticalScroll(scroll)
                         .padding(horizontal = AlphaDimens.screenMargin),
                     maxWidth = 560.dp,

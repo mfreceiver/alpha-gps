@@ -15,6 +15,7 @@ import com.sasch.cameragps.sharednew.ui.components.glass.GlassSnackbarHost
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassSnackbarHostState
 import com.sasch.cameragps.sharednew.ui.components.glass.WindowTopEdge
 import com.sasch.cameragps.sharednew.ui.components.glass.windowTopEdge
+import com.sasch.cameragps.sharednew.ui.components.verticalScrollbar
 import com.sasch.cameragps.sharednew.ui.theme.AlphaDimens
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.runtime.Immutable
@@ -1335,8 +1336,11 @@ private fun ViewerDetailsDrawer(
                             container = GlassLevel.Viewer,
                         )
                     }
+                    val detailsScroll = rememberScrollState()
                     Column(
-                        Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
+                        Modifier.fillMaxWidth()
+                            .verticalScrollbar(detailsScroll.scrollIndicatorState)
+                            .verticalScroll(detailsScroll)
                             .padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 20.dp),
                         verticalArrangement = Arrangement.spacedBy(DetailsSpacing),
                     ) {

@@ -51,6 +51,7 @@ import com.sasch.cameragps.sharednew.ui.components.glass.StatusTone
 import com.sasch.cameragps.sharednew.ui.components.motion.MotionEnter
 import com.sasch.cameragps.sharednew.ui.components.motion.motionReplacement
 import com.sasch.cameragps.sharednew.ui.components.motion.rememberCompositionSettled
+import com.sasch.cameragps.sharednew.ui.components.verticalScrollbar
 import com.sasch.cameragps.sharednew.ui.theme.AlphaDimens
 import com.sasch.cameragps.sharednew.ui.theme.AlphaTheme
 import com.sasch.cameragps.sharednew.ui.theme.AlphaType
@@ -187,12 +188,14 @@ fun SharedBluetoothPermissionContent(
 /** Width-limited permission page using the surrounding window backdrop. */
 @Composable
 private fun PermissionPage(title: String, content: @Composable ColumnScope.() -> Unit) {
+    val scrollState = rememberScrollState()
     GlassBackground(Modifier.fillMaxSize(), contentIsBackdropSource = false) {
         Box(Modifier.fillMaxSize().safeDrawingPadding(), contentAlignment = Alignment.Center) {
             Column(
                 modifier = Modifier.widthIn(max = 560.dp)
                     .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
+                    .verticalScrollbar(scrollState.scrollIndicatorState)
+                    .verticalScroll(scrollState)
                     .padding(AlphaDimens.screenMargin),
                 verticalArrangement = Arrangement.spacedBy(AlphaDimens.cardGap),
                 horizontalAlignment = Alignment.CenterHorizontally,

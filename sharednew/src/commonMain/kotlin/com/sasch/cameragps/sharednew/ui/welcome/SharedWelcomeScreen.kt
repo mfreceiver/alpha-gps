@@ -61,6 +61,7 @@ import com.sasch.cameragps.sharednew.ui.components.glass.GlassIconTile
 import com.sasch.cameragps.sharednew.ui.components.glass.StatusTone
 import com.sasch.cameragps.sharednew.ui.components.motion.LocalMotionPolicy
 import com.sasch.cameragps.sharednew.ui.components.motion.rememberMotionFloat
+import com.sasch.cameragps.sharednew.ui.components.verticalScrollbar
 import com.sasch.cameragps.sharednew.ui.theme.AlphaTheme
 import com.sasch.cameragps.sharednew.ui.theme.AlphaType
 import com.sasch.cameragps.sharednew.ui.theme.MotionTokens.Pace
@@ -210,8 +211,11 @@ internal fun WelcomeDot(selected: Boolean, modifier: Modifier = Modifier) {
 @Composable
 private fun WelcomeSlide(page: WelcomePage) {
     val colors = AlphaTheme.colors
+    val scrollState = rememberScrollState()
     Column(
-        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+        modifier = Modifier.fillMaxSize()
+            .verticalScrollbar(scrollState.scrollIndicatorState)
+            .verticalScroll(scrollState)
             .padding(horizontal = 24.dp, vertical = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,

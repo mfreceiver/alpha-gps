@@ -39,6 +39,10 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import com.sasch.cameragps.sharednew.bluetooth.session.CameraSessionRegistry
@@ -59,7 +63,9 @@ import com.sasch.cameragps.sharednew.remote.wifi.WifiRemoteState
 import com.sasch.cameragps.sharednew.remote.wifi.groupCameraPhotos
 import com.sasch.cameragps.sharednew.remote.wifi.toBasicMetadata
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassBackground
+import com.sasch.cameragps.sharednew.ui.components.motion.LocalSceneTransitionHost
 import com.sasch.cameragps.sharednew.ui.components.motion.ProvideAlphaMotion
+import com.sasch.cameragps.sharednew.ui.components.motion.SceneTransitionHost
 import com.sasch.cameragps.sharednew.ui.theme.CameraGpsTheme
 import com.sasch.cameragps.sharednew.ui.theme.WindowClass
 import java.util.Collections
@@ -687,5 +693,124 @@ class ViewerDetailsDrawerComposeTest : WifiLoggingTest() {
             nodes[index].performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(results) }
         }
         return results
+    }
+
+    // ---- S4: drawer scroll vs photo drag at 2x text size and short portrait windows ----------------
+
+    @Config(qualifiers = "w320dp-h480dp")
+    @Test
+    fun s4_drawerScrollDoesNotFightPhotoDragAtNarrowShortWindowDoubleText() {
+        runS4DrawerScrollAndPhotoDrag(fontScale = 2f)
+    }
+
+    @Config(qualifiers = "w360dp-h480dp")
+    @Test
+    fun s4_drawerScrollDoesNotFightPhotoDragAtMediumShortWindowDoubleText() {
+        runS4DrawerScrollAndPhotoDrag(fontScale = 2f)
+    }
+
+    private fun runS4DrawerScrollAndPhotoDrag(fontScale: Float) {
+        val previewBitmap = ImageBitmap(64, 64)
+        val connection = object : WifiRemoteConnection {
+            override val cameraName = "Test camera"
+            override val canCapture = false
+            override val canTransferImages = true
+            override val hasLiveViewStream = false
+            private val snapshot by lazy { CatalogSnapshot.of(groupCameraPhotos(photos)) }
+            override suspend fun openCatalog() = snapshot.dates
+            override suspend fun dayPhotos(dateKey: String) = snapshot.day(dateKey)
+            override suspend fun photoPreview(handle: Long): ImageBitmap = previewBitmap
+            override suspend fun photoMetadataHead(handle: Long, length: Int): ByteArray =
+                ExifTestData.jpeg(ExifTestData.sampleExif())
+            override val images: Flow<ImageBitmap> = emptyFlow()
+            override val lost: Flow<Unit> = flow { awaitCancellation() }
+            override suspend fun capture() = error("unused")
+            override suspend fun close() {}
+        }
+        val controller = WifiRemoteController(scope, CameraSessionRegistry(), { _, _ -> connection }, {}, {})
+        val model = WifiRemoteViewModel("camera", controller)
+        controller.connect("camera", "127.0.0.1")
+        compose.waitUntil(5_000) { controller.sessions.value["CAMERA"]?.wifiRemote?.phase == WifiRemotePhase.Ready }
+        controller.browseDates("camera")
+        compose.waitUntil(5_000) {
+            controller.sessions.value["CAMERA"]?.wifiRemote?.photoBrowser?.dates?.isNotEmpty() == true
+        }
+        controller.browseDate("camera", "2026-01-01")
+        compose.waitUntil(5_000) {
+            controller.sessions.value["CAMERA"]?.wifiRemote?.photoBrowser?.photos?.isNotEmpty() == true
+        }
+        compose.runOnIdle { model.previewPhoto("a") }
+
+        var closeCalls = 0
+        var sceneHost: SceneTransitionHost? = null
+        compose.setContent {
+            val sessions by controller.sessions.collectAsState()
+            val state = sessions["CAMERA"]?.wifiRemote ?: WifiRemoteState()
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
+                CameraGpsTheme(darkTheme = true) {
+                    GlassBackground(contentIsBackdropSource = false) {
+                        sceneHost = LocalSceneTransitionHost.current
+                        if (model.viewedPhotoIndex != null) {
+                            WifiPhotoViewer(
+                                state = state,
+                                viewModel = model,
+                                onDownload = {},
+                                downloadFormat = WifiDownloadFormatSetting.JpgRaw,
+                                onClose = { closeCalls++ },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        compose.waitUntil(5_000) {
+            (controller.metadata.value as? PhotoMetadataState.Ready)?.metadata?.extendedRead == true
+        }
+        compose.waitForIdle()
+
+        // Open the portrait details drawer from the EXIF bar.
+        compose.onNodeWithTag(VIEWER_EXIF_HUD_TAG).performClick()
+        compose.waitForIdle()
+        compose.onNode(pane()).assertExists()
+
+        // Confirm the drawer's scroll container overflows at 2x text size and short height.
+        val drawerScroll = SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange) and hasAnyAncestor(pane())
+        val scrollNode = compose.onNode(drawerScroll, useUnmergedTree = true).fetchSemanticsNode()
+        val scrollRange = scrollNode.config[SemanticsProperties.VerticalScrollAxisRange]
+        assertTrue("Expected drawer content to overflow: max=${scrollRange.maxValue()}", scrollRange.maxValue() > 0f)
+
+        // Swipe up inside the drawer to bring the last detail item (histogram) into view.
+        val histogram = compose.onNodeWithContentDescription("Histogram", useUnmergedTree = true)
+        repeat(4) {
+            compose.onNode(drawerScroll, useUnmergedTree = true).performTouchInput { swipeUp() }
+            compose.waitForIdle()
+        }
+        histogram.assertIsDisplayed()
+        compose.onNode(pane()).assertExists()
+        assertEquals("Viewer must remain open while scrolling drawer", 0, closeCalls)
+        assertEquals("No photo flight while scrolling drawer", null, sceneHost?.active?.value)
+        assertEquals("No pending photo flight while scrolling drawer", null, sceneHost?.pending?.value)
+
+        // Dragging down on the drawer title row closes the drawer without closing the viewer.
+        compose.onNode(pane()).performTouchInput {
+            swipeDown(startY = top + 24f, endY = top + 180f)
+        }
+        compose.waitForIdle()
+        compose.onAllNodes(pane()).assertCountEquals(0)
+        assertEquals("Viewer must remain open after drawer swipe-down close", 0, closeCalls)
+
+        // Outside the drawer (when closed), vertical swipe-up in the lower photo zone still opens it.
+        val photoPager = compose.onNode(
+            SemanticsMatcher.keyIsDefined(SemanticsProperties.HorizontalScrollAxisRange) and
+                SemanticsMatcher.keyIsDefined(SemanticsActions.PageLeft),
+        )
+        photoPager.performTouchInput {
+            val startY = bottom - (height * 0.1f)
+            val endY = top + (height * 0.25f)
+            swipeUp(startY = startY, endY = endY)
+        }
+        compose.waitForIdle()
+        compose.onNode(pane()).assertExists()
+        assertEquals("Opening drawer via photo swipe must not close viewer", 0, closeCalls)
     }
 }

@@ -57,6 +57,7 @@ import com.sasch.cameragps.sharednew.ui.components.motion.PopoverEnterShift
 import com.sasch.cameragps.sharednew.ui.components.motion.PopoverExitShift
 import com.sasch.cameragps.sharednew.ui.components.motion.overlayPressAnchor
 import com.sasch.cameragps.sharednew.ui.components.motion.popoverPanelMotion
+import com.sasch.cameragps.sharednew.ui.components.verticalScrollbar
 import com.sasch.cameragps.sharednew.ui.theme.AlphaShapes
 import com.sasch.cameragps.sharednew.ui.theme.AlphaTheme
 import com.sasch.cameragps.sharednew.ui.theme.AlphaType
@@ -252,8 +253,13 @@ fun GlassPopover(
                         level = GlassLevel.Modal,
                         shape = AlphaShapes.popover,
                     ) {
+                        val scrollState = rememberScrollState()
                         Column(
-                            Modifier.heightIn(max = 420.dp).overlayFocusLevel().verticalScroll(rememberScrollState()).padding(vertical = 8.dp),
+                            Modifier.heightIn(max = 420.dp)
+                                .verticalScrollbar(scrollState.scrollIndicatorState)
+                                .overlayFocusLevel()
+                                .verticalScroll(scrollState)
+                                .padding(vertical = 8.dp),
                             content = content,
                         )
                     }

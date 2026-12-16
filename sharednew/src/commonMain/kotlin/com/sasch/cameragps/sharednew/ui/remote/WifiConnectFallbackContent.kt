@@ -50,6 +50,7 @@ import com.sasch.cameragps.sharednew.remote.wifi.WifiRemotePhase
 import com.sasch.cameragps.sharednew.remote.wifi.WifiRemoteState
 import com.sasch.cameragps.sharednew.remote.wifi.isCameraIpv4Literal
 import com.sasch.cameragps.sharednew.ui.components.ScreenContent
+import com.sasch.cameragps.sharednew.ui.components.verticalScrollbar
 import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleButton
 import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleRole
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassCard
@@ -100,7 +101,11 @@ internal fun WifiConnectFallbackContent(
     val busy = state.phase != WifiRemotePhase.Idle && state.phase != WifiRemotePhase.Failed
     val supportsGuidedSetup = supportsAutomaticConnection || supportsManualSetup
     ScreenContent(
-        modifier = modifier.overlayFocusLevel().verticalScroll(scrollState).padding(contentPadding)
+        modifier = modifier
+            .verticalScrollbar(scrollState.scrollIndicatorState)
+            .overlayFocusLevel()
+            .verticalScroll(scrollState)
+            .padding(contentPadding)
             .padding(horizontal = AlphaDimens.screenMargin, vertical = 12.dp),
         maxWidth = 560.dp,
     ) {

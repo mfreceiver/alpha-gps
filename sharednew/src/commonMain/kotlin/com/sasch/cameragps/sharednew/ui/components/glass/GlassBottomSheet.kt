@@ -36,6 +36,7 @@ import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
 import cameragps.sharednew.generated.resources.Res
 import cameragps.sharednew.generated.resources.m0_dialog_close
+import com.sasch.cameragps.sharednew.ui.components.verticalScrollbar
 import com.sasch.cameragps.sharednew.ui.theme.AlphaShapes
 import com.sasch.cameragps.sharednew.ui.theme.AlphaSpacing
 import com.sasch.cameragps.sharednew.ui.theme.AlphaTheme
@@ -127,10 +128,12 @@ fun GlassBottomSheet(
                                     .background(if (opaque) colors.onPhotoMuted else colors.textMuted, AlphaShapes.capsule),
                             )
                         }
-                        val scroll = if (opaque) Modifier else Modifier.verticalScroll(rememberScrollState())
+                        val scrollState = if (opaque) null else rememberScrollState()
                         Column(
-                            Modifier.overlayFocusLevel()
-                                .then(scroll)
+                            Modifier
+                                .then(if (scrollState != null) Modifier.verticalScrollbar(scrollState.scrollIndicatorState) else Modifier)
+                                .overlayFocusLevel()
+                                .then(if (scrollState != null) Modifier.verticalScroll(scrollState) else Modifier)
                                 .padding(horizontal = AlphaSpacing.sheetContentPadding)
                                 .padding(bottom = AlphaSpacing.sheetContentPadding),
                             content = content,
