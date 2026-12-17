@@ -28,8 +28,8 @@
 - 验收：四处各有结论（要改 / 不改及理由）；要改的先有红灯——撤掉滚动条的变异让新测试变红，提交版本全绿；`scripts/check.sh` 末行 `check: PASS`。
 - 依据：`docs/audit-2026-12-plan.md` 第 8 节「待办批次」#73 B-02；`sharednew/src/commonMain/kotlin/com/sasch/cameragps/sharednew/ui/device/DeviceHeroLayout.kt:145`、`:197`；`sharednew/src/commonMain/kotlin/com/sasch/cameragps/sharednew/ui/remote/WifiPhotoViewer.kt:1568`；`sharednew/src/commonMain/kotlin/com/sasch/cameragps/sharednew/ui/remote/WifiConnectionOverlay.kt:345`；`sharednew/src/commonMain/kotlin/com/sasch/cameragps/sharednew/ui/theme/WindowClass.kt:24`。
 
-### 145. 替换提示：补「一批两条提示各提交一次」的用例（复审 B-01）
+### 148. 恢复系统驻留后，关联才消失或同址换主时没有补停路径（复审 C 类，须所有者授权）
 
-- 做什么：`CameraDeviceManager.kt:325` 的已读清理只删第一条（`removeAt(0)`）时整类 18 项全绿——同批两条逐条提交后列表里还留着一条，下一批会再提交一次；`GlassSnackbar.kt:103-108` 的队列按文案判重，把多余的提交丢掉，现有用例只看展示（`DeviceRemovalFeedbackTest.kt:716-723`），所以看不出。补一条用例，记录去重之前的提交调用序列（或让残项再次入队时原提示已经离开队列），断言同批每条提示只提交一次。
-- 验收：把 `:325` 改成只删第一条后，只有新用例变红；提交版本整类全绿；生产代码零改动（确实需要测试缝时先在本条写明再做）；`scripts/check.sh` 末行 `check: PASS`。
-- 依据：`docs/audit-2026-12-plan.md` 第 8 节「待办批次」#142 B-01；`app/src/main/java/com/saschl/cameragps/ui/device/CameraDeviceManager.kt:325`；`sharednew/src/commonMain/kotlin/com/sasch/cameragps/sharednew/ui/components/glass/GlassSnackbar.kt:103-108`；`app/src/test/java/com/saschl/cameragps/ui/device/DeviceRemovalFeedbackTest.kt:716-723`。
+- 做什么：`DeviceDisassociationCoordinator.kt` 在移除设备被拒后恢复已经停掉的系统驻留，只拿到「启动入口正常返回」，应用不登记这次恢复（`presenceRestored` 只在该文件内使用，`AssociatedDeviceCompat.kt:156-190` 的结果类型里没有「恢复后关联是否仍在」）。若关联在恢复之后才真正消失，没有自动补停的路径；同址换主时按地址启动也可能赶上新的关联；平台是否自行撤销无法从代码确定。经所有者授权后，用主机替身覆盖「启动后关联消失」与「同址换主」两种情形，明确由谁清理（或为什么不清理）并写下理由。`presenceRestored` 不改变任何提示，不得向用户承诺「已恢复系统唤醒」。
+- 验收：两种情形各有主机用例——要处理的先有红灯（撤掉处理的变异让新用例变红），不处理的写明依据与反证；清理责任落在哪个对象写进 `ARCHITECTURE.md` 对应段落；`scripts/check.sh` 末行 `check: PASS`。
+- 依据：`docs/audit-2026-12-plan.md` 第 8 节「待办批次」#119 的 C 类与「批次收尾与交接」；`app/src/main/java/com/saschl/cameragps/service/coordinator/DeviceDisassociationCoordinator.kt:36`、`:179`；`app/src/main/java/com/saschl/cameragps/service/AssociatedDeviceCompat.kt:156`；`app/src/test/java/com/saschl/cameragps/service/coordinator/DeviceDisassociationCoordinatorTest.kt:302`。
