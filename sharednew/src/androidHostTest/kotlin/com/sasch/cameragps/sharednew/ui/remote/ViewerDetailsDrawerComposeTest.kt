@@ -15,7 +15,10 @@ import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.InputModeManager
 import androidx.compose.ui.input.key.Key
@@ -26,17 +29,25 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotFocused
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.performTouchInput
@@ -45,6 +56,7 @@ import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import com.sasch.cameragps.sharednew.bluetooth.session.CameraSessionRegistry
 import com.sasch.cameragps.sharednew.remote.wifi.CatalogSnapshot
 import com.sasch.cameragps.sharednew.remote.wifi.ExifTestData
@@ -66,9 +78,14 @@ import com.sasch.cameragps.sharednew.ui.components.glass.GlassBackground
 import com.sasch.cameragps.sharednew.ui.components.motion.LocalSceneTransitionHost
 import com.sasch.cameragps.sharednew.ui.components.motion.ProvideAlphaMotion
 import com.sasch.cameragps.sharednew.ui.components.motion.SceneTransitionHost
+import com.sasch.cameragps.sharednew.ui.theme.AlphaTheme
 import com.sasch.cameragps.sharednew.ui.theme.CameraGpsTheme
+import com.sasch.cameragps.sharednew.ui.theme.GlassLevel
+import com.sasch.cameragps.sharednew.ui.theme.GlassRenderMode
+import com.sasch.cameragps.sharednew.ui.theme.GlassTokens
 import com.sasch.cameragps.sharednew.ui.theme.WindowClass
 import java.util.Collections
+import kotlin.math.abs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -812,5 +829,186 @@ class ViewerDetailsDrawerComposeTest : WifiLoggingTest() {
         compose.waitForIdle()
         compose.onNode(pane()).assertExists()
         assertEquals("Opening drawer via photo swipe must not close viewer", 0, closeCalls)
+    }
+
+    // ---- landscape EXIF side panel scrollbar and action reachability ---------------------------------
+
+    @Config(qualifiers = "w640dp-h360dp")
+    @Test
+    fun landscapeDetailsPanelDrawsScrollbarAndKeepsActionsClickable() {
+        verifyLandscapeDetailsPanelScrollbarAndActions()
+    }
+
+    @Config(qualifiers = "w600dp-h240dp")
+    @Test
+    fun shortLandscapeDetailsPanelDrawsScrollbarAndKeepsActionsClickable() {
+        verifyLandscapeDetailsPanelScrollbarAndActions()
+    }
+
+    private fun verifyLandscapeDetailsPanelScrollbarAndActions() {
+        val capture = WifiCameraCapture("a", photos.take(2))
+        val preview = ImageBitmap(64, 64)
+        val ready = PhotoMetadataState.Ready(
+            capture.preview.toBasicMetadata().copy(
+                exif = PhotoExif(
+                    cameraModel = "ILCE-7M4",
+                    lensModel = "FE 24-70mm F2.8 GM II",
+                    focalLengthMm = 35.0,
+                    focalLength35mm = 35,
+                    apertureF = 2.8,
+                    exposureTimeSeconds = 1.0 / 250,
+                    iso = 400,
+                    exposureBiasEv = -0.3,
+                ),
+                extendedRead = true,
+            ),
+        )
+        var downloadClicks = 0
+        var selectionToggles = 0
+        val parts = ViewerParts(
+            title = "A.JPG",
+            capturedAt = "12:00",
+            position = "1 / 2",
+            selectedCount = 0,
+            info = viewerInfoStrip(capture, WifiFormatPolicy.Original),
+            capture = capture,
+            image = preview,
+            metadata = MutableStateFlow(ready),
+            download = viewerDownloadState(capture, WifiFormatPolicy.Original, emptySet(), WifiImageTransferState(), browserLoading = false),
+            transfer = WifiImageTransferState(),
+            selected = false,
+            selectEnabled = true,
+            onBack = {},
+            onToggleSelected = { selectionToggles++ },
+            onDownload = { downloadClicks++ },
+            onCancel = {},
+            onOpenDetails = null,
+        )
+        val drawer = ViewerDrawerState(initiallyOpen = false)
+        var expectedThumbColor = Color.Unspecified
+        var minThumbPx = 0
+
+        compose.setContent {
+            val stripFocus = remember { FocusRequester() }
+            CameraGpsTheme(darkTheme = true, glassRenderMode = GlassRenderMode.Solid) {
+                val panelBg = GlassTokens.of(GlassLevel.Viewer, dark = true).solidFill
+                    .compositeOver(AlphaTheme.colors.backdropBase)
+                expectedThumbColor = AlphaTheme.colors.textSecondary.copy(alpha = 0.5f).compositeOver(panelBg)
+                minThumbPx = with(LocalDensity.current) { 24.dp.roundToPx() }
+                GlassBackground(contentIsBackdropSource = false) {
+                    ViewerBody(
+                        WindowClass.Landscape,
+                        parts,
+                        drawer,
+                        stripFocus,
+                        photo = { Box(it.fillMaxSize()) },
+                        strip = {},
+                        film = {},
+                    )
+                }
+            }
+        }
+        compose.waitUntil(5_000) {
+            compose.onAllNodes(hasContentDescription("Histogram")).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.waitForIdle()
+
+        val scrollMatcher = SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange)
+        val scrollNode = compose.onNode(scrollMatcher).fetchSemanticsNode()
+        val range = scrollNode.config[SemanticsProperties.VerticalScrollAxisRange]
+        assertTrue("Expected landscape EXIF panel to overflow: max=${range.maxValue()}", range.maxValue() > 0f)
+
+        val sampleX = with(compose.density) { (scrollNode.size.width - 3.5.dp.toPx()).toInt() }
+        fun longestThumbRun(): IntRange? {
+            val pixels = compose.onNode(scrollMatcher).captureToImage()
+            val map = IntArray(pixels.width * pixels.height)
+            pixels.readPixels(map)
+            var bestStart = -1
+            var bestLen = 0
+            var curStart = -1
+            var curLen = 0
+            for (y in 0 until pixels.height) {
+                val c = Color(map[y * pixels.width + sampleX])
+                val close = abs(c.red - expectedThumbColor.red) < 0.08f &&
+                    abs(c.green - expectedThumbColor.green) < 0.08f &&
+                    abs(c.blue - expectedThumbColor.blue) < 0.08f
+                if (close) {
+                    if (curLen == 0) curStart = y
+                    curLen++
+                    if (curLen > bestLen) {
+                        bestStart = curStart
+                        bestLen = curLen
+                    }
+                } else {
+                    curLen = 0
+                }
+            }
+            return if (bestLen >= minThumbPx - 2) bestStart until (bestStart + bestLen) else null
+        }
+
+        val initialRun = longestThumbRun()
+        assertTrue("Expected scrollbar thumb run >= $minThumbPx px in EXIF panel (x=$sampleX)", initialRun != null)
+
+        swipeToBottom(scrollMatcher)
+
+        val scrollViewport = compose.onNode(scrollMatcher)
+        assertFullyInViewport(compose.onNodeWithContentDescription("Histogram"), scrollViewport)
+
+        val scrolledRun = longestThumbRun()
+        assertTrue("Expected scrollbar thumb run after scrolling EXIF panel", scrolledRun != null)
+        assertTrue(
+            "Expected thumb to move downward: before=${initialRun!!.first} after=${scrolledRun!!.first}",
+            scrolledRun.first > initialRun.first,
+        )
+
+        val rootViewport = compose.onRoot()
+        val downloadButton = compose.onNode(hasClickAction() and hasAnyAncestor(hasTestTag(VIEWER_DOWNLOAD_SLOT_TAG)))
+        assertFullyInViewport(downloadButton, rootViewport)
+        downloadButton.performTouchInput { click() }
+
+        val selectToggle = compose.onNodeWithContentDescription("Select this photo")
+        assertFullyInViewport(selectToggle, rootViewport)
+        selectToggle.performTouchInput { click() }
+        compose.runOnIdle {
+            assertEquals(1, downloadClicks)
+            assertEquals(1, selectionToggles)
+        }
+    }
+
+    private fun swipeToBottom(scrollMatcher: SemanticsMatcher) {
+        repeat(10) {
+            val range = compose.onNode(scrollMatcher).fetchSemanticsNode()
+                .config[SemanticsProperties.VerticalScrollAxisRange]
+            if (range.value() >= range.maxValue() - 1f) return@repeat
+            compose.onNode(scrollMatcher).performTouchInput {
+                swipeUp(startY = bottom - (height * 0.15f), endY = top + (height * 0.15f))
+            }
+            compose.waitForIdle()
+        }
+        val finalRange = compose.onNode(scrollMatcher).fetchSemanticsNode()
+            .config[SemanticsProperties.VerticalScrollAxisRange]
+        assertTrue(
+            "Expected EXIF panel scroll container to reach bottom: value=${finalRange.value()} max=${finalRange.maxValue()}",
+            finalRange.value() >= finalRange.maxValue() - 1f,
+        )
+    }
+
+    private fun assertFullyInViewport(target: SemanticsNodeInteraction, viewport: SemanticsNodeInteraction) {
+        val container = viewport.fetchSemanticsNode().boundsInWindow
+        val node = target.assertIsDisplayed().fetchSemanticsNode()
+        val full = with(node.positionInWindow) { Rect(x, y, x + node.size.width, y + node.size.height) }
+        assertTrue(
+            "Expected $full to fit completely inside viewport $container",
+            full.left >= container.left - 1f &&
+                full.top >= container.top - 1f &&
+                full.right <= container.right + 1f &&
+                full.bottom <= container.bottom + 1f &&
+                full.width > 0f &&
+                full.height > 0f,
+        )
+        assertTrue(
+            "Expected node not to be clipped by scroll viewport: clipped=${node.boundsInWindow} full=$full",
+            node.boundsInWindow.height >= node.size.height - 1f,
+        )
     }
 }

@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
 import com.sasch.cameragps.sharednew.ui.components.glass.overlayFocusLevel
+import com.sasch.cameragps.sharednew.ui.components.verticalScrollbar
 import com.sasch.cameragps.sharednew.ui.components.motion.LocalBackdropClock
 import com.sasch.cameragps.sharednew.ui.components.motion.LocalMotionPolicy
 import com.sasch.cameragps.sharednew.ui.components.motion.rememberMotionFloat
@@ -156,7 +157,10 @@ private fun DevicePageColumn(
             // In a short split window, scroll the whole page so even the last action is reachable.
             val combined = subcompose(PageSlot.CompactBody) {
                 Column(
-                    Modifier.fillMaxWidth().overlayFocusLevel().verticalScroll(scrollState)
+                    Modifier.fillMaxWidth()
+                        .verticalScrollbar(scrollState.scrollIndicatorState)
+                        .overlayFocusLevel()
+                        .verticalScroll(scrollState)
                         .padding(top = topInset + 8.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
@@ -194,7 +198,11 @@ private fun DeviceScrollableBody(
     camera: (@Composable () -> Unit)?,
     indicators: @Composable () -> Unit,
 ) {
-    SubcomposeLayout(Modifier.overlayFocusLevel().verticalScroll(scrollState)) { constraints ->
+    SubcomposeLayout(
+        Modifier.verticalScrollbar(scrollState.scrollIndicatorState)
+            .overlayFocusLevel()
+            .verticalScroll(scrollState),
+    ) { constraints ->
         val width = constraints.maxWidth
         val natural = Constraints.fixedWidth(width)
         val header = subcompose(PageSlot.Status) { Box { status() } }.single().measure(natural)

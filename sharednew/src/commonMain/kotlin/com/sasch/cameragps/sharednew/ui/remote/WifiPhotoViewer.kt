@@ -1564,8 +1564,12 @@ private fun ViewerDetailsPanel(parts: ViewerParts, modifier: Modifier) {
         contentPadding = PaddingValues(16.dp),
     ) {
         Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            val detailsScroll = rememberScrollState()
             Column(
-                Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
+                Modifier.weight(1f).fillMaxWidth()
+                    .verticalScrollbar(detailsScroll.scrollIndicatorState)
+                    .verticalScroll(detailsScroll)
+                    .padding(end = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(DetailsSpacing),
             ) {
                 parts.capture?.let { ViewerDetailsContent(it, parts.metadata, parts.image) }

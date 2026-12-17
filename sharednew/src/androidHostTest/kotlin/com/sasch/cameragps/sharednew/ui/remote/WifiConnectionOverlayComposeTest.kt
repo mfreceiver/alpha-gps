@@ -4,15 +4,23 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.TouchInjectionScope
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
@@ -23,6 +31,8 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.unit.dp
 import com.sasch.cameragps.sharednew.bluetooth.session.CameraSessionRegistry
 import com.sasch.cameragps.sharednew.remote.wifi.WifiAutomaticConnector
 import com.sasch.cameragps.sharednew.remote.wifi.WifiCaptureStatus
@@ -33,8 +43,13 @@ import com.sasch.cameragps.sharednew.remote.wifi.WifiRemotePhase
 import com.sasch.cameragps.sharednew.remote.wifi.WifiRemoteState
 import com.sasch.cameragps.sharednew.remote.wifi.WifiSessionPurpose
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassBackground
+import com.sasch.cameragps.sharednew.ui.theme.AlphaTheme
 import com.sasch.cameragps.sharednew.ui.theme.CameraGpsTheme
+import com.sasch.cameragps.sharednew.ui.theme.GlassLevel
+import com.sasch.cameragps.sharednew.ui.theme.GlassRenderMode
+import com.sasch.cameragps.sharednew.ui.theme.GlassTokens
 import kotlin.coroutines.EmptyCoroutineContext
+import kotlin.math.abs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -43,6 +58,7 @@ import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -302,6 +318,179 @@ class WifiConnectionOverlayComposeTest {
             assertEquals(1, appSettingsOpened)
             assertEquals(0, dismissed)
         }
+    }
+
+    @Test
+    @Config(qualifiers = "w640dp-h360dp")
+    fun landscapeFailureCardDrawsUnclippedScrollbarAndReachesBottomActions() {
+        verifyLandscapeFailureScrollbarAndActions()
+    }
+
+    @Test
+    @Config(qualifiers = "w600dp-h240dp")
+    fun shortLandscapeFailureCardDrawsUnclippedScrollbarAndReachesBottomActions() {
+        verifyLandscapeFailureScrollbarAndActions()
+    }
+
+    private fun verifyLandscapeFailureScrollbarAndActions() {
+        frame = WifiConnectionFrame.Failed(WifiRemoteFailure.InvalidAddress)
+        var retried = 0
+        var fallbackClicked = 0
+        var sampleX = 0
+        var verticalInsetPx = 0
+        var minThumbPx = 0
+        var expectedThumbColor = Color.Unspecified
+
+        compose.setContent {
+            CameraGpsTheme(darkTheme = false, glassRenderMode = GlassRenderMode.Solid) {
+                val density = LocalDensity.current
+                val cardBg = GlassTokens.of(GlassLevel.Modal, dark = false).solidFill
+                    .compositeOver(AlphaTheme.colors.backdropBase)
+                expectedThumbColor = AlphaTheme.colors.textSecondary.copy(alpha = 0.5f).compositeOver(cardBg)
+                verticalInsetPx = with(density) { 20.dp.roundToPx() }
+                minThumbPx = with(density) { 24.dp.roundToPx() }
+                GlassBackground(contentIsBackdropSource = false) {
+                    WifiConnectionOverlay(
+                        frame = frame,
+                        networkPermissionMessage = "Nearby devices permission is needed.",
+                        onCancel = { cancelled++ },
+                        onDismiss = { dismissed++ },
+                        onAppSettings = { appSettingsOpened++ },
+                        fallbackActionLabel = "Use Bluetooth shutter instead",
+                        onFallbackAction = { fallbackClicked++ },
+                        dismissLabel = "Return to camera page",
+                        retryLabel = "Edit address and retry",
+                        onRetry = { retried++ },
+                        totalSteps = WifiConnectStep.entries.size,
+                    )
+                }
+            }
+        }
+        compose.waitForIdle()
+
+        val scrollNodeMatcher = SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange)
+        val scrollNode = compose.onNode(scrollNodeMatcher).fetchSemanticsNode()
+        val scrollRange = scrollNode.config[SemanticsProperties.VerticalScrollAxisRange]
+        assertTrue("Expected failure card to overflow: max=${scrollRange.maxValue()}", scrollRange.maxValue() > 0f)
+
+        val density = compose.density
+        sampleX = with(density) { (scrollNode.size.width - 3.5.dp.toPx()).toInt() }
+        fun thumbYs(): List<Int> {
+            val pixels = compose.onNode(scrollNodeMatcher).captureToImage()
+            val map = IntArray(pixels.width * pixels.height)
+            pixels.readPixels(map)
+            val ys = mutableListOf<Int>()
+            for (y in 0 until pixels.height) {
+                val c = Color(map[y * pixels.width + sampleX])
+                val close = abs(c.red - expectedThumbColor.red) < 0.08f &&
+                    abs(c.green - expectedThumbColor.green) < 0.08f &&
+                    abs(c.blue - expectedThumbColor.blue) < 0.08f
+                if (close) ys += y
+            }
+            return ys
+        }
+
+        val initialYs = thumbYs()
+        assertTrue("Expected scrollbar thumb pixels on overflowing card (x=$sampleX)", initialYs.isNotEmpty())
+        assertTrue(
+            "Expected thumb top (${initialYs.first()}) >= verticalInset ($verticalInsetPx) so rounded corner does not clip it",
+            initialYs.first() >= verticalInsetPx - 2,
+        )
+        assertTrue(
+            "Expected unclipped thumb height (${initialYs.size}) >= minThumbPx ($minThumbPx)",
+            initialYs.size >= minThumbPx - 2,
+        )
+
+        // Touch-scroll to the bottom-most actions and verify the thumb moves down without corner clipping.
+        swipeToBottom(scrollNodeMatcher)
+
+        val cardHeight = compose.onNode(scrollNodeMatcher).fetchSemanticsNode().size.height
+        val scrolledYs = thumbYs()
+        assertTrue("Expected scrollbar thumb pixels after scrolling", scrolledYs.isNotEmpty())
+        assertTrue(
+            "Expected thumb to move downward: before=${initialYs.first()} after=${scrolledYs.first()}",
+            scrolledYs.first() > initialYs.first(),
+        )
+        assertTrue(
+            "Expected thumb bottom (${scrolledYs.last()}) <= height-verticalInset (${cardHeight - verticalInsetPx})",
+            scrolledYs.last() <= cardHeight - verticalInsetPx + 2,
+        )
+
+        val cardViewport = compose.onNode(scrollNodeMatcher)
+        val retryButton = compose.onNodeWithText("Edit address and retry")
+        val fallbackButton = compose.onNodeWithText("Use Bluetooth shutter instead")
+        val dismissButton = compose.onNodeWithText("Return to camera page")
+
+        assertFullyInViewport(retryButton, cardViewport)
+        retryButton.performTouchInput { click() }
+        compose.runOnIdle {
+            assertEquals(1, retried)
+            assertEquals(0, fallbackClicked)
+            assertEquals(0, dismissed)
+        }
+
+        assertFullyInViewport(fallbackButton, cardViewport)
+        fallbackButton.performTouchInput { click() }
+        compose.runOnIdle {
+            assertEquals(1, retried)
+            assertEquals(1, fallbackClicked)
+            assertEquals(0, dismissed)
+        }
+
+        // Tapping inside the card's horizontal padding must be consumed by the card viewport, not the backdrop scrim.
+        cardViewport.performTouchInput {
+            click(androidx.compose.ui.geometry.Offset(4f, centerY))
+        }
+        compose.runOnIdle {
+            assertEquals(1, retried)
+            assertEquals(1, fallbackClicked)
+            assertEquals(0, dismissed)
+        }
+
+        assertFullyInViewport(dismissButton, cardViewport)
+        dismissButton.performTouchInput { click() }
+        compose.runOnIdle {
+            assertEquals(1, retried)
+            assertEquals(1, fallbackClicked)
+            assertEquals(1, dismissed)
+        }
+    }
+
+    private fun swipeToBottom(scrollMatcher: SemanticsMatcher) {
+        repeat(10) {
+            val range = compose.onNode(scrollMatcher).fetchSemanticsNode()
+                .config[SemanticsProperties.VerticalScrollAxisRange]
+            if (range.value() >= range.maxValue() - 1f) return@repeat
+            compose.onNode(scrollMatcher).performTouchInput {
+                swipeUp(startY = bottom - (height * 0.15f), endY = top + (height * 0.15f))
+            }
+            compose.waitForIdle()
+        }
+        val finalRange = compose.onNode(scrollMatcher).fetchSemanticsNode()
+            .config[SemanticsProperties.VerticalScrollAxisRange]
+        assertTrue(
+            "Expected scroll container to reach bottom: value=${finalRange.value()} max=${finalRange.maxValue()}",
+            finalRange.value() >= finalRange.maxValue() - 1f,
+        )
+    }
+
+    private fun assertFullyInViewport(target: SemanticsNodeInteraction, viewport: SemanticsNodeInteraction) {
+        val container = viewport.fetchSemanticsNode().boundsInWindow
+        val node = target.assertIsDisplayed().fetchSemanticsNode()
+        val full = with(node.positionInWindow) { Rect(x, y, x + node.size.width, y + node.size.height) }
+        assertTrue(
+            "Expected $full to fit completely inside viewport $container",
+            full.left >= container.left - 1f &&
+                full.top >= container.top - 1f &&
+                full.right <= container.right + 1f &&
+                full.bottom <= container.bottom + 1f &&
+                full.width > 0f &&
+                full.height > 0f,
+        )
+        assertTrue(
+            "Expected node not to be clipped by scroll viewport: clipped=${node.boundsInWindow} full=$full",
+            node.boundsInWindow.height >= node.size.height - 1f,
+        )
     }
 
     @Test

@@ -53,28 +53,32 @@ fun ScrollbarLazyColumn(
 
 /** Apply before verticalScroll so the indicator is drawn within the viewport. */
 @Composable
-fun Modifier.verticalScrollbar(state: ScrollIndicatorState?): Modifier {
+fun Modifier.verticalScrollbar(
+    state: ScrollIndicatorState?,
+    verticalInset: Dp = 2.dp,
+): Modifier {
     val color = AlphaTheme.colors.textSecondary.copy(alpha = 0.5f)
     return drawWithContent {
         drawContent()
         if (state == null) return@drawWithContent
-        val inset = 2.dp.toPx()
+        val horizontalInset = 2.dp.toPx()
+        val topBottomInset = verticalInset.toPx()
         val thumb = scrollbarThumb(
             scrollOffset = state.scrollOffset,
             contentSize = state.contentSize,
             viewportSize = state.viewportSize,
-            trackSize = size.height - inset * 2,
+            trackSize = size.height - topBottomInset * 2,
             minThumbSize = 24.dp.toPx(),
         ) ?: return@drawWithContent
         val width = 3.dp.toPx().coerceAtMost(size.width)
         val x = if (layoutDirection == LayoutDirection.Ltr) {
-            (size.width - width - inset).coerceAtLeast(0f)
+            (size.width - width - horizontalInset).coerceAtLeast(0f)
         } else {
-            inset.coerceAtMost(size.width - width)
+            horizontalInset.coerceAtMost(size.width - width)
         }
         drawRoundRect(
             color = color,
-            topLeft = Offset(x, inset + thumb.offset),
+            topLeft = Offset(x, topBottomInset + thumb.offset),
             size = Size(width, thumb.size),
             cornerRadius = CornerRadius(width / 2),
         )

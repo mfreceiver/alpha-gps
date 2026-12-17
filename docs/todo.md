@@ -12,12 +12,6 @@
 
 ## P3
 
-### 139. 常用手机横屏下 `WifiConnectionOverlay` 失败卡片与 `WifiPhotoViewer` EXIF 侧栏的滚动发现性与操作可达性
-
-- 做什么：检查常用手机横屏下 `WifiConnectionOverlay` 失败卡片（`WifiConnectionOverlay.kt:345`）与 `WifiPhotoViewer` EXIF 侧栏（`WifiPhotoViewer.kt:1568`）的滚动发现性与操作可达性，确认末项及操作按钮在真实横屏下是否可达、是否需要补 `verticalScrollbar` 或微调布局交互，并补对应主机测试（不做 4 站点像素差分与 2× 英文强制矩阵检查）。
-- 验收：两处容器在常用手机横屏下可发现可滚动且末项操作可达；对应主机测试通过；批次交付前 `scripts/check.sh` 末行 `check: PASS`。
-- 依据：`docs/audit-2026-12-plan.md` 第 8 节「待办批次」#73 B-02；`sharednew/src/commonMain/kotlin/com/sasch/cameragps/sharednew/ui/remote/WifiConnectionOverlay.kt:345`；`sharednew/src/commonMain/kotlin/com/sasch/cameragps/sharednew/ui/remote/WifiPhotoViewer.kt:1568`。
-
 ### 138. 设备矩阵截图在下次设备验证时改用唯一 URI（低优先级）
 
 - 做什么：下次需要跑设备截图时，顺手将 `ScrollableContentMatrixTest.saveScreenshot`（`ScrollableContentMatrixTest.kt:351`）从固定文件名先删后插改为写入带运行标识/时间戳的唯一路径并打印实际写入的 URI，避免 MediaStore 生成 `(1)` 后缀导致按原名拉取旧图。

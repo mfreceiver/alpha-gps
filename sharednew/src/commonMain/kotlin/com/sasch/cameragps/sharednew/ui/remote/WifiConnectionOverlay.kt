@@ -105,6 +105,8 @@ import com.sasch.cameragps.sharednew.ui.components.glass.GlassSurface
 import com.sasch.cameragps.sharednew.ui.components.glass.LocalGlassDepth
 import com.sasch.cameragps.sharednew.ui.components.glass.glassContentColor
 import com.sasch.cameragps.sharednew.ui.components.glass.glassProgressColors
+import com.sasch.cameragps.sharednew.ui.components.glass.overlayFocusLevel
+import com.sasch.cameragps.sharednew.ui.components.verticalScrollbar
 import com.sasch.cameragps.sharednew.ui.components.motion.ActivityIndicator
 import com.sasch.cameragps.sharednew.ui.components.motion.HostedPageEnter
 import com.sasch.cameragps.sharednew.ui.components.motion.LocalSceneTransitionHost
@@ -340,9 +342,12 @@ internal fun WifiConnectionOverlay(
             ConnectionCard(shellKey) {
                 // The scroll viewport covers the card, including its padding, and owns hit-testing
                 // there. The sibling behind it can only receive taps outside the card.
+                val cardScroll = rememberScrollState()
                 Column(
                     Modifier.fillMaxWidth().sceneShellContent(shellKey).clip(AlphaShapes.dialog)
-                        .verticalScroll(rememberScrollState())
+                        .verticalScrollbar(cardScroll.scrollIndicatorState, verticalInset = 20.dp)
+                        .overlayFocusLevel()
+                        .verticalScroll(cardScroll)
                         .heightIn(min = CardHeight)
                         .padding(horizontal = 20.dp, vertical = 16.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,

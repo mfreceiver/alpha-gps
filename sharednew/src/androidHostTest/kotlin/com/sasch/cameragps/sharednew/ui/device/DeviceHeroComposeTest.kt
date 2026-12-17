@@ -13,7 +13,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
@@ -21,10 +23,12 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
@@ -40,6 +44,8 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
@@ -63,7 +69,9 @@ import com.sasch.cameragps.sharednew.ui.components.glass.GlassIconButton
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassScrollingScaffold
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassTopBar
 import com.sasch.cameragps.sharednew.ui.help.GuideTopic
+import com.sasch.cameragps.sharednew.ui.theme.AlphaTheme
 import com.sasch.cameragps.sharednew.ui.theme.CameraGpsTheme
+import com.sasch.cameragps.sharednew.ui.theme.GlassRenderMode
 import com.sasch.cameragps.sharednew.ui.theme.LightAlphaColors
 import java.io.File
 import kotlin.math.abs
@@ -102,6 +110,7 @@ class DeviceHeroComposeTest {
     private var dark by mutableStateOf(false)
     private var photoEntry by mutableStateOf(PhotoTransferEntry.Idle)
     private val recoveryClicks = mutableListOf<DeviceRecoveryAction>()
+    private var remoteClicks = 0
 
     private fun presentation(
         camera: CameraSession? = session,
@@ -110,11 +119,11 @@ class DeviceHeroComposeTest {
         pending: PendingConnection = PendingConnection.None,
     ) = devicePagePresentation(camera, pending, status, PhoneLocationFix(4.0, now), now, bond)
 
-    private fun render(scale: Float = 1f) {
+    private fun render(scale: Float = 1f, glassRenderMode: GlassRenderMode = GlassRenderMode.Blur) {
         compose.setContent {
             val density = LocalDensity.current
             CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = scale)) {
-                CameraGpsTheme(darkTheme = dark) {
+                CameraGpsTheme(darkTheme = dark, glassRenderMode = glassRenderMode) {
                     GlassBackground(contentIsBackdropSource = false, modifier = Modifier.testTag("device_page")) {
                         val scroll = rememberScrollState()
                         GlassScrollingScaffold(
@@ -138,7 +147,7 @@ class DeviceHeroComposeTest {
                                     camera = { CameraBody(page.state) },
                                     indicators = { DeviceIndicatorStrip(page, now) { recoveryClicks += it } },
                                     entries = {
-                                        DeviceTaskEntries(photoEntry, page.connected, false, page.photoRole, {}, {})
+                                        DeviceTaskEntries(photoEntry, page.connected, false, page.photoRole, {}, { remoteClicks++ })
                                     },
                                 )
                             }
@@ -150,18 +159,28 @@ class DeviceHeroComposeTest {
     }
 
     /** Renders the page at an exact window size so split-screen boundaries stay deterministic. */
-    private fun renderInBox(width: Dp, height: Dp, topInset: Dp, scale: Float = 1f) {
+    private fun renderInBox(
+        width: Dp,
+        height: Dp,
+        topInset: Dp,
+        scale: Float = 1f,
+        glassRenderMode: GlassRenderMode = GlassRenderMode.Blur,
+    ) {
         boxWidth = width
         boxHeight = height
-        renderInResizableBox(topInset, scale)
+        renderInResizableBox(topInset, scale, glassRenderMode)
     }
 
     /** The same page in a window whose size can change while it is on screen. */
-    private fun renderInResizableBox(topInset: Dp = 88.dp, scale: Float = 1f) {
+    private fun renderInResizableBox(
+        topInset: Dp = 88.dp,
+        scale: Float = 1f,
+        glassRenderMode: GlassRenderMode = GlassRenderMode.Blur,
+    ) {
         compose.setContent {
             val density = LocalDensity.current
             CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = scale)) {
-                CameraGpsTheme(darkTheme = dark) {
+                CameraGpsTheme(darkTheme = dark, glassRenderMode = glassRenderMode) {
                     GlassBackground(contentIsBackdropSource = false) {
                         Box(Modifier.size(boxWidth, boxHeight).testTag("device_page")) {
                             DeviceHeroLayout(
@@ -171,7 +190,7 @@ class DeviceHeroComposeTest {
                                 camera = { CameraBody(page.state) },
                                 indicators = { DeviceIndicatorStrip(page, now) { recoveryClicks += it } },
                                 entries = {
-                                    DeviceTaskEntries(photoEntry, page.connected, false, page.photoRole, {}, {})
+                                    DeviceTaskEntries(photoEntry, page.connected, false, page.photoRole, {}, { remoteClicks++ })
                                 },
                             )
                         }
@@ -1005,6 +1024,147 @@ class DeviceHeroComposeTest {
             assertEquals(2, opens)
             assertEquals(0, actions.requests)
         }
+    }
+
+    @Test
+    @Config(qualifiers = "en-w600dp-h240dp-land-mdpi")
+    fun shortLandscapeWholePageScrollDrawsScrollbarAndReachesBottomTaskEntry() {
+        render(glassRenderMode = GlassRenderMode.Solid)
+        compose.waitForIdle()
+
+        val scrollMatcher = SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange)
+        val scrollNode = compose.onNode(scrollMatcher).fetchSemanticsNode()
+        val range = scrollNode.config[SemanticsProperties.VerticalScrollAxisRange]
+        assertTrue("Expected short landscape whole-page scroll to overflow: max=${range.maxValue()}", range.maxValue() > 0f)
+
+        val initialYs = scrollbarThumbYs(scrollMatcher, scrollNode.size.width)
+        assertTrue("Expected scrollbar thumb pixels in short landscape whole-page scroll", initialYs.isNotEmpty())
+
+        swipeToBottom(scrollMatcher)
+
+        val scrolledYs = scrollbarThumbYs(scrollMatcher, scrollNode.size.width)
+        assertTrue("Expected scrollbar thumb pixels after scrolling", scrolledYs.isNotEmpty())
+        assertTrue(
+            "Expected thumb to move downward: before=${initialYs.first()} after=${scrolledYs.first()}",
+            scrolledYs.first() > initialYs.first(),
+        )
+
+        val remoteButton = compose.onNodeWithText("Remote shooting")
+        assertFullyInViewport(remoteButton, compose.onNode(scrollMatcher))
+        remoteButton.performTouchInput { click() }
+        compose.runOnIdle { assertEquals(1, remoteClicks) }
+    }
+
+    @Test
+    @Config(qualifiers = "en-w640dp-h360dp-land-mdpi")
+    fun landscapeBodyScrollDrawsScrollbarAndReachesBottomIndicatorAction() {
+        page = presentation(
+            camera = session.copy(locationDisabledByCamera = true),
+            status = live.copy(
+                timeSync = TimeSyncStatus(TimeSyncOutcome.Rejected, now),
+                rssiDbm = -90,
+                gps = live.gps.copy(failedCount = 1, lastFailureAtMillis = now),
+            ),
+        )
+        renderInBox(width = 640.dp, height = 360.dp, topInset = 0.dp, scale = 2f, glassRenderMode = GlassRenderMode.Solid)
+        compose.waitForIdle()
+
+        val scrollMatcher = SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange)
+        val scrollNode = compose.onNode(scrollMatcher).fetchSemanticsNode()
+        val range = scrollNode.config[SemanticsProperties.VerticalScrollAxisRange]
+        assertTrue("Expected landscape body scroll to overflow at 2x text: max=${range.maxValue()}", range.maxValue() > 0f)
+
+        val initialYs = scrollbarThumbYs(scrollMatcher, scrollNode.size.width)
+        assertTrue("Expected scrollbar thumb pixels in landscape body scroll", initialYs.isNotEmpty())
+
+        swipeToBottom(scrollMatcher)
+
+        val scrolledYs = scrollbarThumbYs(scrollMatcher, scrollNode.size.width)
+        assertTrue("Expected scrollbar thumb pixels after scrolling body", scrolledYs.isNotEmpty())
+        assertTrue(
+            "Expected thumb to move downward: before=${initialYs.first()} after=${scrolledYs.first()}",
+            scrolledYs.first() > initialYs.first(),
+        )
+
+        val fixStepsButton = compose.onNodeWithText("Fix steps")
+        assertFullyInViewport(fixStepsButton, compose.onNode(scrollMatcher))
+        fixStepsButton.performTouchInput { click() }
+
+        val remoteButton = compose.onNodeWithText("Remote shooting")
+        assertFullyInViewport(remoteButton, compose.onNodeWithTag("device_page"))
+        remoteButton.performTouchInput { click() }
+        compose.runOnIdle {
+            assertEquals(listOf<DeviceRecoveryAction>(DeviceRecoveryAction.Troubleshoot(GuideTopic.LocationLink)), recoveryClicks)
+            assertEquals(1, remoteClicks)
+        }
+    }
+
+    private fun swipeToBottom(scrollMatcher: SemanticsMatcher) {
+        repeat(10) {
+            val range = compose.onNode(scrollMatcher).fetchSemanticsNode()
+                .config[SemanticsProperties.VerticalScrollAxisRange]
+            if (range.value() >= range.maxValue() - 1f) return@repeat
+            compose.onNode(scrollMatcher).performTouchInput {
+                swipeUp(startY = bottom - (height * 0.15f), endY = top + (height * 0.15f))
+            }
+            compose.waitForIdle()
+        }
+        val finalRange = compose.onNode(scrollMatcher).fetchSemanticsNode()
+            .config[SemanticsProperties.VerticalScrollAxisRange]
+        assertTrue(
+            "Expected scroll container to reach bottom: value=${finalRange.value()} max=${finalRange.maxValue()}",
+            finalRange.value() >= finalRange.maxValue() - 1f,
+        )
+    }
+
+    private fun assertFullyInViewport(target: SemanticsNodeInteraction, viewport: SemanticsNodeInteraction) {
+        val container = viewport.fetchSemanticsNode().boundsInWindow
+        val node = target.assertIsDisplayed().fetchSemanticsNode()
+        val full = layoutBounds(node)
+        assertTrue(
+            "Expected $full to fit completely inside viewport $container",
+            full.left >= container.left - 1f &&
+                full.top >= container.top - 1f &&
+                full.right <= container.right + 1f &&
+                full.bottom <= container.bottom + 1f &&
+                full.width > 0f &&
+                full.height > 0f,
+        )
+        assertTrue(
+            "Expected node not to be clipped by scroll viewport: clipped=${node.boundsInWindow} full=$full",
+            node.boundsInWindow.height >= node.size.height - 1f,
+        )
+    }
+
+    private fun scrollbarThumbYs(scrollMatcher: SemanticsMatcher, widthPx: Int): List<Int> {
+        val sampleX = with(compose.density) { (widthPx - 3.5.dp.toPx()).toInt() }
+        val expectedThumb = LightAlphaColors.textSecondary.copy(alpha = 0.5f)
+            .compositeOver(LightAlphaColors.backdropBase)
+        val minThumbPx = with(compose.density) { 24.dp.roundToPx() }
+        val pixels = compose.onNode(scrollMatcher).captureToImage()
+        val map = IntArray(pixels.width * pixels.height)
+        pixels.readPixels(map)
+        var bestStart = -1
+        var bestLen = 0
+        var curStart = -1
+        var curLen = 0
+        for (y in 0 until pixels.height) {
+            val c = Color(map[y * pixels.width + sampleX])
+            val close = abs(c.red - expectedThumb.red) < 0.10f &&
+                abs(c.green - expectedThumb.green) < 0.10f &&
+                abs(c.blue - expectedThumb.blue) < 0.10f
+            if (close) {
+                if (curLen == 0) curStart = y
+                curLen++
+                if (curLen > bestLen) {
+                    bestStart = curStart
+                    bestLen = curLen
+                }
+            } else {
+                curLen = 0
+            }
+        }
+        return if (bestLen >= minThumbPx - 2) (bestStart until bestStart + bestLen).toList() else emptyList()
     }
 
     /**
