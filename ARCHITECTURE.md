@@ -92,6 +92,8 @@ architecture-guard: FAIL (基线外 1 处，过期键 0 条)
 
 **退出。** `AppExitGate` 给每次退出清理盖上有归属（owner）与代纪（epoch）的戳：旧 Activity 的迟到回调、已退休的退出流的迟到回调都被拒绝，新的连接请求可以取消尚未执行的退出。完整规则见 `AGENTS.md`「Android 后台与退出语义」。
 
+**移除设备与系统驻留。** `DeviceDisassociationCoordinator` 协调设备解绑：无论是平台直接拒绝解绑且此前已停掉驻留（`presenceStopped`），还是解绑调用返回 `Success` 但随后复查仍发现原关联存在（`stopPresenceRequested`）并尝试恢复驻留，两种情况下 `DeviceRemovalOutcome.Rejected.presenceRestored` 均仅代表向系统恢复驻留观察的启动入口（`startPresenceObservation`）正常返回，不承诺系统之后持续有效，也不改变任何用户提示；不引入长期轮询或恢复登记表，也不按地址盲目补停，以避免误伤同址重新配对的新关联。
+
 ## 4. 关键接缝与文档指针
 
 下表路径里的省略号各代表一段固定的目录：`app/…/` 指 `app/src/main/java/com/saschl/cameragps/`，`app/src/debug/…/` 指 `app/src/debug/java/com/sasch/cameragps/`，`sharednew/…/` 指 `sharednew/src/commonMain/kotlin/com/sasch/cameragps/sharednew/`，`sharednew/src/androidMain/…/` 指 `sharednew/src/androidMain/kotlin/com/sasch/cameragps/sharednew/`。
