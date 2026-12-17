@@ -51,4 +51,33 @@ class LogRepositoryTest {
         assertTrue(repository.getRecentLogs().first().isEmpty())
         assertTrue(LogRepository().getRecentLogs().first().isEmpty())
     }
+
+    @Test
+    fun storesTheMessageAndTheExceptionWithDeviceIdentifiersRedacted() = runTest {
+        val repository = LogRepository()
+        repository.insertLog(
+            1,
+            6,
+            "AndroidBleTransport",
+            "SecurityException while connecting to device AA:BB:CC:DD:EE:FF",
+            "java.lang.SecurityException: no permission for CC:DD:EE:FF:00:11 (id=7)\n" +
+                "\tat com.example.Foo.bar(Foo.kt:1)"
+        )
+        repository.insertLog(2, 4, null, "Connected with status 0 at 12:34:56, attempt=3", null)
+
+        val redacted = repository.getRecentLogs().first().single { it.timestamp == 1L }
+        assertEquals(
+            "SecurityException while connecting to device ••:••:••:••:••:FF",
+            redacted.message
+        )
+        assertEquals(
+            "java.lang.SecurityException: no permission for ••:••:••:••:••:11 (id=•••)\n" +
+                "\tat com.example.Foo.bar(Foo.kt:1)",
+            redacted.exception
+        )
+
+        val plain = repository.getRecentLogs().first().single { it.timestamp == 2L }
+        assertEquals("Connected with status 0 at 12:34:56, attempt=3", plain.message)
+        assertEquals(null, plain.exception)
+    }
 }

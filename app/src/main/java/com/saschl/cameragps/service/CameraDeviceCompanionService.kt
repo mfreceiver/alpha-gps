@@ -92,7 +92,7 @@ class CameraDeviceCompanionService : CompanionDeviceService() {
         super.onDeviceAppeared(associationInfo)
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && Build.VERSION.SDK_INT < Build.VERSION_CODES.BAKLAVA) {
-            Timber.i("Device appeared old API: ${associationInfo.id}")
+            Timber.i("Device appeared old API (id=${associationInfo.id})")
 
             val address = associationInfo.deviceMacAddress?.toString() ?: return
 
@@ -161,7 +161,7 @@ class CameraDeviceCompanionService : CompanionDeviceService() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && Build.VERSION.SDK_INT < Build.VERSION_CODES.BAKLAVA) {
             presenceStarts.disappeared(associationInfo.id)
             super.onDeviceDisappeared(associationInfo)
-            Timber.i("Device disappeared old API: ${associationInfo.id}")
+            Timber.i("Device disappeared old API (id=${associationInfo.id})")
             val address = associationInfo.deviceMacAddress?.toString() ?: return
             reportDeviceDisappeared(address, associationInfo.id)
         }

@@ -17,7 +17,15 @@ class LogRepository {
         message: String,
         exception: String?
     ) {
-        val entry = LogEntry(timestamp = timestamp, priority = priority, tag = tag, message = message, exception = exception)
+        // Device identifiers never reach the stored entry: the log page and the clipboard text
+        // are built from these entries and rely on the pipeline having redacted them.
+        val entry = LogEntry(
+            timestamp = timestamp,
+            priority = priority,
+            tag = tag,
+            message = redactDeviceIdentifiers(message),
+            exception = exception?.let(::redactDeviceIdentifiers),
+        )
         logs.update { current ->
             // Insert after existing entries with the same timestamp, even for out-of-order input.
             var low = 0

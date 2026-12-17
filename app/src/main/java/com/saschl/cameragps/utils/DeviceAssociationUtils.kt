@@ -270,7 +270,7 @@ object DeviceAssociationUtils {
 
             override fun onAssociationCreated(associationInfo: AssociationInfo) {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    Timber.i("Association created: ${associationInfo.displayName} (${associationInfo.id})")
+                    Timber.i("Association created: ${associationInfo.displayName} (id=${associationInfo.id})")
                 }
             }
 
