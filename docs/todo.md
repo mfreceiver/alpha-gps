@@ -28,8 +28,26 @@
 - 验收：四处各有结论（要改 / 不改及理由）；要改的先有红灯——撤掉滚动条的变异让新测试变红，提交版本全绿；`scripts/check.sh` 末行 `check: PASS`。
 - 依据：`docs/audit-2026-12-plan.md` 第 8 节「待办批次」#73 B-02；`sharednew/src/commonMain/kotlin/com/sasch/cameragps/sharednew/ui/device/DeviceHeroLayout.kt:145`、`:197`；`sharednew/src/commonMain/kotlin/com/sasch/cameragps/sharednew/ui/remote/WifiPhotoViewer.kt:1568`；`sharednew/src/commonMain/kotlin/com/sasch/cameragps/sharednew/ui/remote/WifiConnectionOverlay.kt:345`；`sharednew/src/commonMain/kotlin/com/sasch/cameragps/sharednew/ui/theme/WindowClass.kt:24`。
 
-### 148. 恢复系统驻留后，关联才消失或同址换主时没有补停路径（复审 C 类，须所有者授权）
+### 148. 恢复系统驻留后，关联才消失或同址换主时没有补停路径（复审 C 类）
 
-- 做什么：`DeviceDisassociationCoordinator.kt` 在移除设备被拒后恢复已经停掉的系统驻留，只拿到「启动入口正常返回」，应用不登记这次恢复（`presenceRestored` 只在该文件内使用，`AssociatedDeviceCompat.kt:156-190` 的结果类型里没有「恢复后关联是否仍在」）。若关联在恢复之后才真正消失，没有自动补停的路径；同址换主时按地址启动也可能赶上新的关联；平台是否自行撤销无法从代码确定。经所有者授权后，用主机替身覆盖「启动后关联消失」与「同址换主」两种情形，明确由谁清理（或为什么不清理）并写下理由。`presenceRestored` 不改变任何提示，不得向用户承诺「已恢复系统唤醒」。
+- 做什么：`DeviceDisassociationCoordinator.kt` 在移除设备被拒后恢复已经停掉的系统驻留，只拿到「启动入口正常返回」，应用不登记这次恢复（`presenceRestored` 只在该文件内使用，`AssociatedDeviceCompat.kt:156-190` 的结果类型里没有「恢复后关联是否仍在」）。若关联在恢复之后才真正消失，没有自动补停的路径；同址换主时按地址启动也可能赶上新的关联；平台是否自行撤销无法从代码确定。用主机替身覆盖「启动后关联消失」与「同址换主」两种情形，明确由谁清理（或为什么不清理）并写下理由。`presenceRestored` 不改变任何提示，不得向用户承诺「已恢复系统唤醒」。
 - 验收：两种情形各有主机用例——要处理的先有红灯（撤掉处理的变异让新用例变红），不处理的写明依据与反证；清理责任落在哪个对象写进 `ARCHITECTURE.md` 对应段落；`scripts/check.sh` 末行 `check: PASS`。
-- 依据：`docs/audit-2026-12-plan.md` 第 8 节「待办批次」#119 的 C 类与「批次收尾与交接」；`app/src/main/java/com/saschl/cameragps/service/coordinator/DeviceDisassociationCoordinator.kt:36`、`:179`；`app/src/main/java/com/saschl/cameragps/service/AssociatedDeviceCompat.kt:156`；`app/src/test/java/com/saschl/cameragps/service/coordinator/DeviceDisassociationCoordinatorTest.kt:302`。
+- 依据：`docs/audit-2026-12-plan.md` 第 8 节「待办批次」#119 的 C 类与「批次收尾与交接」（所有者 2026-12-17 指示放入待办）；`app/src/main/java/com/saschl/cameragps/service/coordinator/DeviceDisassociationCoordinator.kt:36`、`:179`；`app/src/main/java/com/saschl/cameragps/service/AssociatedDeviceCompat.kt:156`；`app/src/test/java/com/saschl/cameragps/service/coordinator/DeviceDisassociationCoordinatorTest.kt:302`。
+
+### 149. 滚动矩阵的截图补站点差分与多内容比例检查（#73 复审 C-01）
+
+- 做什么：#73 的自动化只核对溢出标志并截公共列 D；复审者的两个变异表明「只在一个站点撤掉滚动条」和「改动滚动条几何」都不会让测试变红，公共列 D 只采一种内容比例（缩略图约 38.7 dp，碰不到 24 dp 下限）。给每个站点补两类检查：① 站点差分——同一格、同一轮里各截「有滚动条 / 没有滚动条」两张，两张的像素差必须落在该站点滚动条的位置；② 多内容比例——同一站点换几种内容长度截图，量出的缩略图长度不低于 `minThumbSize`（`ScrollbarLazyColumn.kt:67`，24 dp）。关闭滚动条的开关属于测试缝，需要时先在本条写明再加；截图文件名按 #138 的做法带运行标识。
+- 验收：单站撤条的变异让对应站点的差分检查变红；把 24 dp 改小的变异让比例检查变红；提交版本全绿；`scripts/check.sh` 末行 `check: PASS`。
+- 依据：`docs/audit-2026-12-plan.md` 第 8 节「待办批次」#73 的 C-01 与「批次收尾与交接」（所有者 2026-12-17 指示放入待办）；`app/src/androidTest/java/com/saschl/cameragps/ui/ScrollableContentMatrixTest.kt:351`；`sharednew/src/commonMain/kotlin/com/saschl/cameragps/sharednew/ui/components/ScrollbarLazyColumn.kt:67`。
+
+### 150. 取消信号的来源约束：#144 的用例不靠测试常量认出调用者的取消信号（#146 复审 C-01）
+
+- 做什么：`SonyImageTransferTest.kt:689` 给调用者的取消信号写了一句固定的文案，#144 的用例（`:683`）按「类型加 `message`」认它；把 `SonyImageTransfer.kt:420` 换成「只在调用者已取消时抛出一句文案照抄的普通 `CancellationException`」整类全绿（集成者数据点 x5、复审者的 ec）。让用例不依赖预先知道的常量：调用者信号每次运行带唯一标识，或按异常身份断言；两种写法都先在提交版本上确认是绿的，再对上述变异确认变红。冻结清单里「比较类型加 `message`」的口径（#146 的 C2）相应改写，先改口径再改用例；需要生产代码保证重抛的是同一个异常对象时，先在本条写明再做。
+- 验收：上述变异只让 #144 变红；提交版本整类全绿；生产代码没有改动（确需改动时先在本条写明）；`scripts/check.sh` 末行 `check: PASS`。
+- 依据：`docs/audit-2026-12-plan.md` 第 8 节「待办批次」#146 的 C-01 与「批次收尾与交接」（所有者 2026-12-17 指示放入待办）；`sharednew/src/commonMain/kotlin/com/saschl/cameragps/sharednew/remote/wifi/SonyImageTransfer.kt:420`；`sharednew/src/commonTest/kotlin/com/saschl/cameragps/sharednew/remote/wifi/SonyImageTransferTest.kt:683`、`:689`。
+
+### 151. 把本批总结的流程调整定下来，写进工作规则
+
+- 做什么：逐条决定并记录：① 复审的 B 类发现先进待办积压，是否派发、何时派发由所有者决定，不自动接着派发；② 编排期间每完成 3–4 项向所有者汇报一次再继续；③ 按风险裁剪流程——纯补测试、不改行为的条目可以省掉反向验收里的设备变异等环节，行为改动仍走全套；④ 会话连续运行超过一天，集成者主动提议换新会话；⑤ 该请示所有者的地方（换模型、扩大批次范围、一项引出下一项）先停下来问。顺序按 `AGENTS.md`「检查与决定」：先在 `DECISIONS.md` 追加动机、替代方案、影响与所有者结论，再改 `AGENTS.md`「分工与复审」。
+- 验收：`DECISIONS.md` 新增一条，写明五点各自的取舍与理由；`AGENTS.md` 对应段落与新决定一致；`scripts/check.sh` 末行 `check: PASS`。
+- 依据：`docs/audit-2026-12-plan.md` 第 8 节「批次收尾与交接」（集成者自评与建议；所有者 2026-12-17 指示「都放入待办」）。
