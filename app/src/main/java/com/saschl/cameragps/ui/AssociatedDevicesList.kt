@@ -1,6 +1,7 @@
 package com.saschl.cameragps.ui
 
 import android.companion.CompanionDeviceManager
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
@@ -12,6 +13,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.sasch.cameragps.sharednew.bluetooth.BluetoothDeviceInfo
 import com.sasch.cameragps.sharednew.ui.device.DeviceDialogRoute
@@ -49,6 +51,7 @@ fun AssociatedDevicesList(
     onInfoAddressChange: (String?) -> Unit = {},
     onConnectRequested: ((address: String) -> Unit)? = null,
     listState: LazyListState = rememberLazyListState(),
+    contentPadding: PaddingValues = PaddingValues(top = 8.dp, bottom = 16.dp),
 ) {
     val context = LocalContext.current
     val viewModel: DeviceListViewModel = viewModel {
@@ -91,6 +94,7 @@ fun AssociatedDevicesList(
         SharedDeviceList(
             devices = devices,
             items = items,
+            contentPadding = contentPadding,
             listState = listState,
             statusReady = statusReady,
             onConnect = { }, // tap-to-pair path: Android never lists unsaved devices

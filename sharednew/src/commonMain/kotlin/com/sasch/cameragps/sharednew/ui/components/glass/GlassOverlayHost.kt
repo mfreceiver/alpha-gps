@@ -68,6 +68,20 @@ class GlassOverlayHost internal constructor() {
     /** Focus group of the page content below the overlays (see GlassOverlayFocus.kt). */
     internal val pageFocus = OverlayFocusHandle()
 
+    /** Active page owners that opted into modal depth blur (e.g. [GlassPageScaffold]). */
+    private val depthEligiblePages = mutableStateListOf<Any>()
+
+    /** True while at least one active navigation-target page opts into modal depth blur. */
+    internal val hasDepthEligiblePage: Boolean get() = depthEligiblePages.isNotEmpty()
+
+    internal fun setPageDepthEligible(owner: Any, eligible: Boolean) {
+        if (eligible) {
+            if (owner !in depthEligiblePages) depthEligiblePages.add(owner)
+        } else {
+            depthEligiblePages.remove(owner)
+        }
+    }
+
     /** Layer-by-layer focus returns of the modal overlays. */
     internal val focusMemory = OverlayFocusMemory()
 
@@ -97,13 +111,14 @@ class GlassOverlayHost internal constructor() {
         anchor: IntRect? = null,
         exitWithContent: Boolean = false,
         pause: OverlayPauseTicket? = null,
+        depthRole: OverlayDepthRole = OverlayDepthRole.None,
     ): GlassOverlayEntry {
         val retired = entries.lastOrNull { it.key == key && it.phase == OverlayPhase.Exiting }
         val entry = retired ?: GlassOverlayEntry(
-            content, locals, modal, returnFocus, key, tall, animate, scrim,
+            content, locals, modal, returnFocus, key, tall, animate, scrim, depthRole,
         ).also(::register)
         entry.lease = lease
-        entry.update(content, locals, scrim, returnFocus, shellFill, exitWithContent, pause)
+        entry.update(content, locals, scrim, returnFocus, shellFill, exitWithContent, pause, depthRole)
         if (retired != null) {
             // The recorded shell belongs to the panel that was next to the previous anchor. Reusing
             // it would both keep the old exit frame on screen and seed the new entrance with the old
@@ -138,6 +153,7 @@ class GlassOverlayHost internal constructor() {
     }
 
     internal fun retirePage(owner: Any) {
+        depthEligiblePages.remove(owner)
         entries.filter { it.pageOwner === owner }.asReversed().forEach { entry ->
             remove(entry)
             focusMemory.onLayerClosed(entry)
@@ -145,6 +161,7 @@ class GlassOverlayHost internal constructor() {
     }
 
     internal fun dispose() {
+        depthEligiblePages.clear()
         entries.toList().forEach(::remove)
         focusMemory.clear()
     }
@@ -235,10 +252,12 @@ internal class GlassOverlayEntry(
     val tall: Boolean = false,
     animate: Boolean = false,
     scrim: Color = Color.Transparent,
+    depthRole: OverlayDepthRole = OverlayDepthRole.None,
 ) {
     var content by mutableStateOf<(@Composable (GlassOverlayEntry) -> Unit)?>(content)
     var locals by mutableStateOf(locals)
     var scrim by mutableStateOf(scrim)
+    var depthRole by mutableStateOf(depthRole)
     var phase by mutableStateOf(OverlayPhase.Removed)
     var pageOwner: Any? = null
     var lease by mutableStateOf<Any?>(null)
@@ -284,6 +303,7 @@ internal class GlassOverlayEntry(
         shellFill: Color? = null,
         exitWithContent: Boolean = false,
         pause: OverlayPauseTicket? = null,
+        depthRole: OverlayDepthRole = this.depthRole,
     ) {
         this.content = content
         this.locals = locals
@@ -291,6 +311,7 @@ internal class GlassOverlayEntry(
         this.returnFocus = returnFocus
         this.shellFill = shellFill
         this.exitWithContent = exitWithContent
+        this.depthRole = depthRole
         syncPause(pause)
     }
 }
@@ -361,6 +382,7 @@ internal fun GlassOverlay(
     shellFill: Color? = null,
     anchor: IntRect? = null,
     exitWithContent: Boolean = false,
+    depthRole: OverlayDepthRole = OverlayDepthRole.None,
     content: @Composable (GlassOverlayEntry) -> Unit,
 ) {
     if (!LocalGlassNavigationTarget.current) return
@@ -379,7 +401,7 @@ internal fun GlassOverlay(
     DisposableEffect(host, lease) {
         val entry = host.show(
             overlayKey, lease, modal, tall, animate, scrim, returnFocus, locals, content, shellFill, anchor, exitWithContent,
-            pause,
+            pause, depthRole,
         )
         entry.pageOwner = pageOwner
         onDispose {
@@ -388,7 +410,7 @@ internal fun GlassOverlay(
     }
     SideEffect {
         host.entries.firstOrNull { it.lease === lease && it.phase == OverlayPhase.Showing }
-            ?.update(content, locals, scrim, returnFocus, shellFill, exitWithContent, pause)
+            ?.update(content, locals, scrim, returnFocus, shellFill, exitWithContent, pause, depthRole)
     }
 }
 

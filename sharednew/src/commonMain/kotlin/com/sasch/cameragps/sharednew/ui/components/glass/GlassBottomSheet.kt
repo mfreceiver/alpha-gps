@@ -73,7 +73,15 @@ fun GlassBottomSheet(
     val host = LocalGlassOverlayHost.current ?: return
     if (!visible) return
     val shellFill = if (opaque) AlphaTheme.colors.viewerSheet else null
-    GlassOverlay(host, tall = true, scrim = AlphaTheme.colors.scrim, returnFocus = anchor?.focusHandle, shellFill = shellFill) { entry ->
+    val depthRole = if (opaque) OverlayDepthRole.None else OverlayDepthRole.Modal
+    GlassOverlay(
+        host,
+        tall = true,
+        scrim = AlphaTheme.colors.scrim,
+        returnFocus = anchor?.focusHandle,
+        shellFill = shellFill,
+        depthRole = depthRole,
+    ) { entry ->
         val onDismissRequest = host.guardAction(entry, onDismissRequest)
         NavigationBackHandler(
             state = rememberNavigationEventState(NavigationEventInfo.None),

@@ -2,6 +2,12 @@ package com.sasch.cameragps.sharednew.ui.components.page
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.remember
+import com.sasch.cameragps.sharednew.ui.components.glass.LocalGlassNavigationTarget
+import com.sasch.cameragps.sharednew.ui.components.glass.LocalGlassOverlayHost
+import com.sasch.cameragps.sharednew.ui.components.glass.LocalPageDepthEligible
 import com.sasch.cameragps.sharednew.ui.components.glass.OverlayPageScope
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassSnackbarHost
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassSnackbarHostState
@@ -53,30 +59,39 @@ fun GlassPageScaffold(
 ) {
     val toolbarState = collapsedState ?: rememberUpdatedState(scrolled)
     OverlayPageScope {
-        Box(modifier.fillMaxSize()) {
-            GlassScrollingScaffold(
-                topBar = {
-                    ScreenContent {
-                        GlassTopBar(
-                            title = title,
-                            navigationIcon = {
-                                GlassIconButton(
-                                    icon = painterResource(Res.drawable.arrow_back_24px),
-                                    contentDescription = stringResource(Res.string.back),
-                                    onClick = onBackClick,
-                                )
-                            },
-                            actions = actions,
-                            titleModifier = Modifier.sceneTitleEndpoint(titleEndpoint),
-                            titleOnTextLayout = titleEndpoint?.onTextLayout,
-                            collapsedState = toolbarState,
-                        )
-                    }
-                },
-            ) { padding ->
-                ScreenContent { content(padding) }
+        val host = LocalGlassOverlayHost.current
+        val target = LocalGlassNavigationTarget.current
+        val depthOwner = remember { Any() }
+        DisposableEffect(host, depthOwner, target) {
+            if (target) host?.setPageDepthEligible(depthOwner, true)
+            onDispose { host?.setPageDepthEligible(depthOwner, false) }
+        }
+        CompositionLocalProvider(LocalPageDepthEligible provides true) {
+            Box(modifier.fillMaxSize()) {
+                GlassScrollingScaffold(
+                    topBar = {
+                        ScreenContent {
+                            GlassTopBar(
+                                title = title,
+                                navigationIcon = {
+                                    GlassIconButton(
+                                        icon = painterResource(Res.drawable.arrow_back_24px),
+                                        contentDescription = stringResource(Res.string.back),
+                                        onClick = onBackClick,
+                                    )
+                                },
+                                actions = actions,
+                                titleModifier = Modifier.sceneTitleEndpoint(titleEndpoint),
+                                titleOnTextLayout = titleEndpoint?.onTextLayout,
+                                collapsedState = toolbarState,
+                            )
+                        }
+                    },
+                ) { padding ->
+                    ScreenContent { content(padding) }
+                }
+                if (snackbar != null) GlassSnackbarHost(snackbar, snackbarModifier)
             }
-            if (snackbar != null) GlassSnackbarHost(snackbar, snackbarModifier)
         }
     }
 }

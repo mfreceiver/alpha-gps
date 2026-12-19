@@ -20,6 +20,7 @@ import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.hideFromAccessibility
 import com.sasch.cameragps.sharednew.ui.components.motion.LocalBackdropPhase
@@ -97,6 +98,25 @@ fun GlassBackground(
             val sourceModifier = if (contentIsBackdropSource && !navigationInProgress) {
                 Modifier.glassSource(backdrop, zIndex = 1f)
             } else Modifier
+            val depthEligible = LocalPageDepthEligible.current || overlayHost.hasDepthEligiblePage
+            val depthBudget = LocalModalDepthBudget.current
+            val layerBudgetAvailable = isModalDepthBudgetAvailable(
+                renderMode = AlphaTheme.glassRenderMode,
+                lowRam = depthBudget.lowRam,
+                powerSave = depthBudget.powerSave,
+                budgetAvailable = depthBudget.layerBudgetAvailable,
+                navigationInProgress = navigationInProgress,
+            )
+            val depthActive = shouldShowModalDepth(
+                entries = overlayHost.entries,
+                pageEligible = depthEligible,
+                layerBudgetAvailable = layerBudgetAvailable,
+            )
+            val depthProgress = rememberModalDepthProgress(
+                active = depthActive,
+                allowAnimation = layerBudgetAvailable,
+            )
+            val maxDepthPx = with(LocalDensity.current) { resolveModalDepthRadiusDp().toPx() }
             // While a modal overlay is up, the page below is hidden from accessibility services and
             // refuses keyboard / D-pad focus — the same layer gate every covered overlay gets
             // (GlassOverlayFocus.kt); the top-most modal panel takes focus.
@@ -104,6 +124,7 @@ fun GlassBackground(
                 modifier = Modifier
                     .fillMaxSize()
                     .then(sourceModifier)
+                    .glassPageDepth { maxDepthPx * depthProgress.value }
                     .overlayLayerGate(overlayHost.pageFocus) { overlayHost.isCovered(null) },
                 content = content,
             )
