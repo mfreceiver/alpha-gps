@@ -268,7 +268,7 @@ gh_git_query() {
   local stage=$1 secs=$2 out=$3 rc=0; shift 3
   [[ "$secs" =~ ^[0-9]+$ && -n "$out" ]] || { gh_err "gh_git_query: 参数错误（内部错误）"; return 97; }
   { timeout "$secs" git "$@" > "$out" 2> "$out.stderr"; } || rc=$?
-  (( rc == 0 )) || gh_err "git 网络查询失败（阶段: $stage；git rc=$rc；$(gh_git_diag "$out.stderr")；git 与远端的原始输出不回显）"
+  (( rc == 0 )) || { gh_err "git 网络查询失败（阶段: $stage；git rc=$rc；$(gh_git_diag "$out.stderr")；git 与远端的原始输出不回显）"; return "$rc"; }
   local n
   n="$(wc -l < "$out.stderr" 2>/dev/null || true)"; [[ "$n" =~ ^[0-9]+$ ]] || n='?'
   echo ">>> git 网络查询成功（阶段: $stage；git 的 stderr $n 行已落一次性文件，不回显）" >&2
@@ -662,8 +662,7 @@ pass "gradle.properties versionCode=$EXPECT_CODE（独立预期来源 + 单调�
 # 无论如何（成功/失败/中断经 EXIT trap）还原备份；父层 trap 仅在 inject 成功、
 # 还原责任交接完成后激活。备份/还原的 fail-closed 语义
 # （备份完整校验后才激活恢复责任；还原失败保留备份并终止）在
-# scripts/release_version_inject.sh 中实现并由 scripts/release_version_inject_test.sh
-# 做故障注入自测。
+# scripts/release_version_inject.sh 中实现，由 scripts/release_test.sh 回归。
 log "版本注入: versionName → $EMBED_NAME（构建后还原）"
 VERSION_INJECT="$REPO_ROOT/scripts/release_version_inject.sh"
 BUILD_GRADLE="$REPO_ROOT/app/build.gradle.kts"

@@ -90,7 +90,7 @@ find app/build/outputs/apk/debug -name '*.apk'     # app-debug.apk
 调试包用自动生成的 debug keystore 签名，不需要发布签名凭据。
 
 交付前在仓库根目录运行 `scripts/check.sh`（UI 守卫、架构守卫、离线自测、单元测试与 release Kotlin 编译、Lint 零错误门禁，末行应为 `check: PASS`；发版前加 `--full` 另含调试包、仪器测试编译与覆盖率报告）；新检出首次运行前须先启用入库钩子（提交说明检查与推送前指纹扫描；`git config core.hooksPath scripts/git-hooks`，否则 `git_hooks_test` 会失败）；
-涉及设备的改动按 [SMOKE_TESTS.md](SMOKE_TESTS.md) 做真机冒烟。
+涉及设备的改动按 [SMOKE_TESTS.md](SMOKE_TESTS.md) 跑设备自动测试（真机冒烟不做，`DECISIONS.md` D-032）。
 构建与发版细节见 [AGENTS.md](AGENTS.md) 的「构建与发版要点」与 `scripts/release_build.sh`。发版是手动确认的步骤。
 
 ## 来源与致谢

@@ -15,3 +15,5 @@
 *.aab
 *.apk
 .kotlin
+# Python 字节码（导入 scripts/ 下的模块时生成，内含检出绝对路径）
+__pycache__/

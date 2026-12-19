@@ -133,6 +133,8 @@ HISTORICAL_BLOBS = {
 HOME_PLACEHOLDER = b"/home/" + b"user"
 EXAMPLE_DOMAIN = re.compile(rb"(?:^|\.)(?:example\.(?:com|net|org)|example|invalid)$")
 GITHUB_TEST_HOSTS = {
+    # [2001:db8::1] 是 RFC 3849 文档地址，只出现在已删除的旧发版自测的历史 blob 里
+    (b"[2001:db8::1]", b"8443"),
     (b"api.github.com", b"443"), (b"api.github.com", b"8443"),
     (b"github.com", b"443"), (b"release-assets.githubusercontent.com", b"8443"),
 }

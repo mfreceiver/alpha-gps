@@ -842,6 +842,7 @@ D-001 到 D-007 在本次记录之前就已经生效，散落在 `AGENTS.md`、`
   3. **流程规则**：`AGENTS.md`「工作规则」改写为单人版，旧「工作规则」里的任务前声明、三级风险、熔断后强制第三方分析、强制独立复审与签收、逐批指定模型等条自本条起由新版 `AGENTS.md` 取代。
   4. **审计记录**：`docs/audit-2026-12-plan.md` 自 2026-12-20 起封存停更，不再写按轮次的复核记录。
   5. **门禁组成**：`scripts/check.sh` 默认跑编排自测、`scripts/verify_ui.sh`、`scripts/architecture_guard.sh --strict`、登记的离线自测、`:sharednew:testAndroidHostTest :app:testDebugUnitTest :app:compileReleaseKotlin` 与 `scripts/lint_gate.sh`；`scripts/check.sh --full` 另加 `assembleDebug`、仪器测试编译与 Kover 报告，发版前跑一次。
+- **落地记录（2026-12-20，`a3ae4cf1` 至 `6dedab54`）**：7 个旧发版自测与 `sandbox_git_hermetic_test.sh`（共 8 个文件、4,851 行）合并为 `scripts/release_test.sh`（419 行、38 条断言），保留 `scripts/release_test_pass_stub.sh`；7 个守卫与入口自测 5,064 行减到 579 行，`scripts/check_test.sh` 522 行减到 91 行；`scripts/*_test.sh` 合计 10,437 行减到 1,089 行。同批修掉 `scripts/release_build.sh` 的一个缺陷：构建模式查询远端同名 tag 时把 git 的 stderr 与 stdout 合在一起判断，结果恒为「不存在」，现在只按 stdout 判断、远端已有同名 tag 时构建前就拒绝。D-009 里「每次 `scripts/check.sh` 重算并打印行覆盖」自本条起改为仅 `scripts/check.sh --full` 生成。
 - **依据与代价**：放弃的保护包括：发版脚本与守卫的回归检出会变晚；独立复审不再默认执行；按轮次的审计记录停更，不再保留逐轮签收材料。换取的是日常改动与交付回到单人可维护的成本。
 - **放弃方案**：维持现状（重流程与约 1 万行自测）；只瘦身测试不改编流程（文档规则仍会要求已拆除的复审与签收动作）。
 - **验证入口**：`AGENTS.md`「工作规则」与「构建与发版要点」；`scripts/check.sh`；`docs/audit-2026-12-plan.md`；`DECISIONS.md` D-057。

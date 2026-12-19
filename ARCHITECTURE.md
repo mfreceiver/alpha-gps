@@ -26,7 +26,7 @@ app ──► sharednew ──► heif
   2. `app/service` 引用界面里的数据类型：`DeviceConnectionRequests`、`ServiceConnectionRequests`、`LocationSenderService` 从 `app/ui/` 与 `sharednew/ui/` 取连接回执、配对结果等类型。
   3. `remote/wifi` 引用界面的 `ImageBitmap`（取景帧）：commonMain 里有 8 个文件，`sharednew/src/androidMain/` 里还有 `AndroidCameraThumbnailDecoder.kt`。
 - 审计时点的完整现状图与模块职责表见 `docs/audit-2026-12.md` 第 4 节；目标分层与依赖规则表见 `docs/audit-2026-12-plan.md` 第 3 节。
-- 上述偏离由架构守卫守住（`scripts/architecture_guard.sh`，实现 `scripts/architecture_guard.py`，自测 `scripts/architecture_guard_test.sh`）。它先查包互斥，再对源码文本做词法检查，不解析类型、不解析绑定；下面的边界要与规则一起读。旧自测断言按场景 / 夹具 / 变异的去向见 `docs/architecture-guard-test-mapping.md`。
+- 上述偏离由架构守卫守住（`scripts/architecture_guard.sh`，实现 `scripts/architecture_guard.py`，自测 `scripts/architecture_guard_test.sh`）。它先查包互斥，再对源码文本做词法检查，不解析类型、不解析绑定；下面的边界要与规则一起读。旧自测断言按场景 / 夹具 / 变异的去向见 `docs/architecture-guard-test-mapping.md`（该表自 2026-12-20 起仅作历史归档，`DECISIONS.md` D-058）。
 
 ### 2.1 架构守卫
 
