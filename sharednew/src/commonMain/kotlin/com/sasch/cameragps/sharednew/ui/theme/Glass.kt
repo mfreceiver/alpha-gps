@@ -82,10 +82,10 @@ object GlassTokens {
     )
     val LightFloat = GlassToken(
         blurRadius = 28.dp,
-        fill = Color(0xFFFAF8FE).copy(alpha = 0.74f),
+        fill = Color(0xFFFAF8FE).copy(alpha = 0.78f),
         solidFill = Color(0xFFF8F6FD).copy(alpha = 0.97f),
         rimTop = 0.95f, rimBottom = 0.36f, rimShade = LightShadow.copy(alpha = 0.10f), rimWidth = 1.5.dp,
-        sheen = 0.11f,
+        sheen = 0.13f,
         innerHighlight = White.copy(alpha = 0.80f), innerShadow = LightShadow.copy(alpha = 0.06f), bandHeight = 6.dp,
         noise = 0.05f,
         ambientShadow = GlassShadowToken(10.dp, 28.dp, LightShadow.copy(alpha = 0.14f)),

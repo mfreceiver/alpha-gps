@@ -319,7 +319,18 @@ fun GlassFloatingBar(
     horizontalArrangement: Arrangement.Horizontal = Arrangement.spacedBy(8.dp),
     content: @Composable RowScope.() -> Unit,
 ) {
-    GlassSurface(modifier = modifier, level = level, shape = shape, contentPadding = contentPadding) {
+    val opticalRole = when (level) {
+        GlassLevel.Float -> GlassOpticalRole.FloatingBar
+        GlassLevel.Viewer -> GlassOpticalRole.ViewerChrome
+        GlassLevel.Card, GlassLevel.Modal -> GlassOpticalRole.None
+    }
+    GlassSurface(
+        modifier = modifier,
+        level = level,
+        shape = shape,
+        contentPadding = contentPadding,
+        opticalRole = opticalRole,
+    ) {
         Row(
             horizontalArrangement = horizontalArrangement,
             verticalAlignment = Alignment.CenterVertically,

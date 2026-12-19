@@ -64,6 +64,7 @@ import com.sasch.cameragps.sharednew.ui.theme.AlphaShapes
 import com.sasch.cameragps.sharednew.ui.theme.AlphaTheme
 import com.sasch.cameragps.sharednew.ui.theme.AlphaType
 import com.sasch.cameragps.sharednew.ui.theme.GlassLevel
+import com.sasch.cameragps.sharednew.ui.theme.GlassTokens
 import com.sasch.cameragps.sharednew.ui.theme.MotionTokens.Pace
 import com.sasch.cameragps.sharednew.ui.theme.glassBlurActive
 
@@ -167,9 +168,9 @@ private val ScrollEdgeHeight = 60.dp
 private val ScrollEdgeHoldHeight = 12.dp
 private val ScrollEdgeMidHeight = 40.dp
 private val ScrollEdgeLowHeight = 50.dp
-private const val ScrollEdgeAlpha = 0.68f
-private const val ScrollEdgeMidAlphaFactor = 0.92f
-private const val ScrollEdgeLowAlphaFactor = 0.78f
+private val ScrollEdgeAlpha get() = GlassTokens.scrollEdge.peakAlpha
+private val ScrollEdgeMidAlphaFactor get() = GlassTokens.scrollEdge.midAlphaFactor
+private val ScrollEdgeLowAlphaFactor get() = GlassTokens.scrollEdge.lowAlphaFactor
 private const val IslandAppearanceStart = 0.25f
 private const val IslandInitialScale = 0.94f
 private const val ButtonAppearanceStart = 0.15f

@@ -15,7 +15,7 @@ import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.unit.Constraints
 
 actual fun Modifier.glassRefraction(spec: GlassOpticalSpec): Modifier =
-    glassRefractionInternal(spec = spec, onFailure = null)
+    this.glassRefractionInternal(spec = spec, onFailure = null)
 
 internal actual fun glassRefractionShaderSupported(): Boolean =
     isRuntimeShaderApiAvailable()

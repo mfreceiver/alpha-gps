@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import cameragps.sharednew.generated.resources.Res
 import cameragps.sharednew.generated.resources.m0_button_loading
+import com.sasch.cameragps.sharednew.ui.components.motion.glassPressFeedback
 import com.sasch.cameragps.sharednew.ui.components.motion.motionPress
 import com.sasch.cameragps.sharednew.ui.components.motion.motionReplacement
 import com.sasch.cameragps.sharednew.ui.theme.AlphaColors
@@ -289,6 +290,7 @@ fun CapsuleButton(
                 },
             )
             .then(borderModifier)
+            .glassPressFeedback(interaction, clickable, viewer = glassLevel == GlassLevel.Viewer)
             .then(if (onClick != null) Modifier.indication(interaction, ripple(color = c.content)) else Modifier)
             .padding(horizontal = size.horizontalPadding, vertical = verticalPadding),
         horizontalArrangement = Arrangement.Center,

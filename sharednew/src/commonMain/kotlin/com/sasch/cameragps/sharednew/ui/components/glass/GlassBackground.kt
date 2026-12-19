@@ -100,11 +100,13 @@ fun GlassBackground(
             } else Modifier
             val depthEligible = LocalPageDepthEligible.current || overlayHost.hasDepthEligiblePage
             val depthBudget = LocalModalDepthBudget.current
+            val capabilities = LocalGlassCapabilities.current
+            val enhancementPolicy = LocalGlassEnhancementPolicy.current
             val layerBudgetAvailable = isModalDepthBudgetAvailable(
                 renderMode = AlphaTheme.glassRenderMode,
-                lowRam = depthBudget.lowRam,
-                powerSave = depthBudget.powerSave,
-                budgetAvailable = depthBudget.layerBudgetAvailable,
+                lowRam = depthBudget.lowRam || capabilities.lowRam,
+                powerSave = depthBudget.powerSave || capabilities.powerSave,
+                budgetAvailable = depthBudget.layerBudgetAvailable && enhancementPolicy.modalDepth,
                 navigationInProgress = navigationInProgress,
             )
             val depthActive = shouldShowModalDepth(

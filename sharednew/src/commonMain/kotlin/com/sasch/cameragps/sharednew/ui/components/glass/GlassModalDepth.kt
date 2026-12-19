@@ -12,6 +12,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.sasch.cameragps.sharednew.ui.components.motion.LocalMotionPolicy
 import com.sasch.cameragps.sharednew.ui.theme.GlassRenderMode
+import com.sasch.cameragps.sharednew.ui.theme.GlassTokens
 import com.sasch.cameragps.sharednew.ui.theme.MotionTokens
 import com.sasch.cameragps.sharednew.ui.theme.MotionTokens.Pace
 import kotlin.math.abs
@@ -22,8 +23,9 @@ import kotlin.math.abs
  */
 enum class OverlayDepthRole { None, Modal }
 
-/** Temporary Lane 4 modal depth radius; Wave 2 aligns this with `GlassTokens.modalDepth`. */
-internal val DefaultModalDepthRadius: Dp = 6.dp
+/** Modal depth blur radius backed by [GlassTokens.modalDepth]. */
+internal val DefaultModalDepthRadius: Dp
+    get() = GlassTokens.modalDepth.radius
 
 /** Hard ceiling for modal depth blur radius. */
 internal val MaxModalDepthRadius: Dp = 8.dp

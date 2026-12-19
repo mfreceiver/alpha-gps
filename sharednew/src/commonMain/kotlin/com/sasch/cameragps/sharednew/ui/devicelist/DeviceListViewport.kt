@@ -180,7 +180,9 @@ internal fun DeviceListViewport(
             }
 
             val listPlaceable = subcompose(DeviceListSlot.List) {
-                list(listPadding)
+                Box(Modifier.fillMaxWidth()) {
+                    list(listPadding)
+                }
             }.single().measure(
                 Constraints(
                     minWidth = 0,

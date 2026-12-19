@@ -258,6 +258,7 @@ import com.sasch.cameragps.sharednew.ui.theme.HistogramBlue
 import com.sasch.cameragps.sharednew.ui.theme.AlphaTheme
 import com.sasch.cameragps.sharednew.ui.theme.CameraGpsTheme
 import com.sasch.cameragps.sharednew.ui.theme.GlassLevel
+import com.sasch.cameragps.sharednew.ui.theme.GlassOpticalRole
 import com.sasch.cameragps.sharednew.ui.theme.LocalGlassRenderMode
 import com.sasch.cameragps.sharednew.ui.theme.MotionTokens
 import com.sasch.cameragps.sharednew.ui.theme.MotionTokens.Pace
@@ -721,6 +722,7 @@ private fun ViewerExifHud(parts: ViewerParts, modifier: Modifier = Modifier, str
             .then(if (cells.isEmpty()) Modifier.width(IntrinsicSize.Max) else Modifier.fillMaxWidth())
             .testTag(VIEWER_EXIF_HUD_TAG),
         level = GlassLevel.Viewer, shape = AlphaShapes.capsule,
+        opticalRole = GlassOpticalRole.ViewerChrome,
         onClick = parts.onOpenDetails,
         onClickLabel = parts.onOpenDetails?.let { stringResource(Res.string.b1_details_open) },
         // The glyph alone keeps the line at 32 dp: a 20 dp glyph with 6 dp above and below.
@@ -1892,6 +1894,7 @@ private fun DownloadProgressCapsule(transfer: WifiImageTransferState, onCancel: 
     val fraction = viewerTransferFraction(transfer)
     GlassSurface(
         modifier = modifier, level = GlassLevel.Viewer, shape = AlphaShapes.capsule,
+        opticalRole = GlassOpticalRole.ViewerChrome,
         contentPadding = PaddingValues(start = 14.dp),
         contentAlignment = Alignment.CenterStart,
     ) {

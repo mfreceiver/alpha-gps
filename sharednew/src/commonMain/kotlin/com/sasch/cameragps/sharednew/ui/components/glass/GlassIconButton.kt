@@ -25,6 +25,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
+import com.sasch.cameragps.sharednew.ui.components.motion.glassPressFeedback
 import com.sasch.cameragps.sharednew.ui.components.motion.motionPress
 import com.sasch.cameragps.sharednew.ui.theme.AlphaColors
 import com.sasch.cameragps.sharednew.ui.theme.AlphaDimens
@@ -107,6 +108,7 @@ fun GlassIconButton(
             )
             .motionPress(interaction, enabled)
             .then(if (container != null) Modifier.glass(container, CircleShape) else Modifier.clip(CircleShape))
+            .glassPressFeedback(interaction, enabled, viewer = container == GlassLevel.Viewer)
             .indication(interaction, ripple(bounded = true)),
         contentAlignment = Alignment.Center,
     ) {
