@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# alpha-gps 发版脚本（精简移植自另一个内部项目的发版脚本，保留 fail-closed 精神）：
+# alpha-gps 发版脚本（fail-closed）：
 #   - 版本注入：app/build.gradle.kts 的 versionName 硬编码（无 v 前缀，如 "0.1.0"），构建前
 #     sed 改写、构建后（含失败）自动还原；versionCode 实际值来自产物 manifest，
 #     预期值来自仓库根 gradle.properties 的 alphagps.versionCode（平面文件严格解析，
@@ -7,17 +7,15 @@
 #   - 产物 app/build/outputs/apk/release/app-release.apk（签名可用时）归档为
 #     release/alpha-gps-<版本>.apk；release/ 只留最新版，SHA256SUMS 每次全量重生成
 #   - 断言：构建后必须调用 scripts/release_assert_apk.sh（签名者/证书钉定/包名/版本/权限）
-#   - 发布（--publish / --publish-only）两步：①主仓库：push 当前分支+tag 到主仓库 git 远端
-#     （PRIMARY_REMOTE）→ 主仓库 /api/v1 REST 建 release（按 tag 查询复用/404 新建）→ 上传本次
-#     APK 单文件资产 → 资产对账；失败即中止。②**主仓库成功后**才做 GitHub 步骤（M10 双源发布，
-#     可 --no-github 跳过；--publish-github-only 单独重跑）：推 tag（默认不推分支）到本机 GitHub
-#     远端 → api.github.com 建/复用 release → uploads.github.com 上传 → 手动走一跳重定向下载
-#     重算 sha256 对账。GitHub 失败**不回滚**主仓库，退出码 40（区别于主仓库失败的 1）。
-#   - 主仓库参数（host/repo/本机远端名）不入库：scripts/release.local.env 或 ALPHAGPS_PRIMARY_*
-#     环境变量（见 scripts/release.local.env.example）；缺失 fail-closed
+#   - 发布（--publish / --publish-only）只有一个目的地：公开仓库 github.com/mfreceiver/alpha-gps
+#     （常量，见 release_lib.sh RL_GH_*）。步骤：推送前扫描可达 Git 对象指纹 → 推 tag（默认连同
+#     当前分支）到本机 GitHub 远端 → api.github.com 建/复用 release → uploads.github.com 上传 →
+#     手动走一跳重定向下载重算 sha256 对账。任一步失败即中止、不回滚；幂等，排查后用
+#     --publish-only 重跑（同 tag 同 commit 跳过推送，同名同 sha256 资产跳过上传）。
+#   - 本机配置不入库：scripts/release.local.env（或同名环境变量，见 scripts/release.local.env.example）
+#     只含可选键——GitHub 远端名、签名 keystore 路径/alias；文件缺失时全部取默认值
 #   - 签名凭据来自 pass android/release-shared/*；keystore 路径/alias 可由
-#     scripts/release.local.env（或环境变量）的 ALPHAGPS_SIGNING_KEYSTORE / ALPHAGPS_SIGNING_ALIAS 覆盖
-#     （值校验见 release_lib.sh；口令仅经 env 传递）
+#     ALPHAGPS_SIGNING_KEYSTORE / ALPHAGPS_SIGNING_ALIAS 覆盖（值校验见 release_lib.sh；口令仅经 env 传递）
 #   - 硬红线：release 资产只上传本次 APK；任何 *.jks/*.keystore/*.p12/*.pass/*.key
 #     绝不上传；签名口令经环境变量传递、发布凭据经 stdin/curl 配置流传递，绝不进 argv/日志
 #   - GitHub 推送目的地：验证远端的**全部**有效目的地（fetch 与 push 两侧、含 insteadOf/pushurl/
@@ -52,76 +50,64 @@ SIGNING_KEYSTORE_PATH=""
 SIGNING_KEY_ALIAS=""
 PINNED_CERT_SHA256="a29cedb9af4ff4bbb80704cf60f476539281a3aeb30d3aa2adbcd660a83b0498"
 # 本仓库 versionName 硬编码无 v 前缀（如 "0.1.0"），产物内嵌 versionName = v$VERSION_NAME
-# 主发布仓库参数（PRIMARY_HOST / PRIMARY_REPO / PRIMARY_REMOTE）不内置于仓库：从不入库的
-# scripts/release.local.env 或环境变量 ALPHAGPS_PRIMARY_HOST/REPO/REMOTE 读取（见
-# scripts/release_lib.sh rl_load_release_config；缺失 fail-closed 并打印占位示例）。
+# 本机可选配置（GitHub 远端名、签名 keystore/alias 覆盖）从不入库：见 scripts/release_lib.sh
+# rl_load_release_config；文件缺失取默认值，文件存在但非法 fail-closed。
 LOCAL_ENV_FILE="$REPO_ROOT/scripts/release.local.env"
 
 # ─── 参数解析 ────────────────────────────────────────────────────────────
 usage() {
-  cat <<'USAGE'
-用法: scripts/release_build.sh <X.Y.Z> [模式] [GitHub 选项]
+  cat <<USAGE
+用法: scripts/release_build.sh <X.Y.Z> [模式] [选项]
 模式（互斥；缺省=构建+归档+打 tag，不对外发布）:
-  --allow-dirty          仅构建验证（跳过归档/tag/发布；不要求干净树）
-  --publish              构建+归档+tag 后立即发布：主仓库 → 成功后 GitHub（要求干净树）
-  --publish-only         不构建：校验 HEAD 对应 tag 与 release/ 归档完整后发布：主仓库 → GitHub（幂等重试）
-  --publish-github-only  不构建、不碰主仓库：同上校验后只做 GitHub 步骤（同 tag 同名同 sha256 资产跳过；同名不同 sha 中止）。
-                        HEAD 可以领先 tag，但领先部分只能改 scripts/（发版脚本自身的修正）
-GitHub 选项（仅在会执行 GitHub 步骤的模式下有效）:
-  --no-github            （仅 --publish/--publish-only）跳过 GitHub 步骤
-  --github-tag-only      只推 tag 不推分支（默认行为，显式写出）
-  --github-push-branch   同时推当前分支到 GitHub 远端（默认不推）
-说明: GitHub 步骤推送 tag（可选再加当前分支），tag/分支可达的全部提交历史对公开可见。
-退出码: 0 成功 | 1 失败（用法/配置/前置校验/构建/主仓库发布） | 40 GitHub 步骤失败（若在主仓库成功之后则
-        主仓库已成功且不回滚，用 --publish-github-only 重跑）
-配置: 主仓库 host/repo/远端名见 scripts/release.local.env（不入库）；GitHub 远端名默认 github，需先
-      git remote add github https://github.com/mfreceiver/alpha-gps.git
+  --allow-dirty          仅构建验证（跳过归档/tag/发布；不要求干净树；不联网）
+  --publish              构建+归档+tag 后立即发布到 GitHub（要求干净树）
+  --publish-only         不构建：校验 tag 与 release/ 归档完整后发布到 GitHub（幂等重试）。
+                         HEAD 可以领先 tag，但领先部分只能改 scripts/（发版脚本自身的修正）
+选项:
+  --tag-only             只推 tag，不推当前分支（默认同时推当前分支）
+说明: 发布会推送 tag（默认连同当前分支），其可达的全部提交历史对公开可见。
+退出码: 0 成功 | 1 失败（用法/配置/前置校验/构建/发布任一步骤；发布中途失败不回滚，用 --publish-only 重跑）
+配置: GitHub 远端名默认 github，需先 git remote add github https://github.com/mfreceiver/alpha-gps.git；
+      可在 scripts/release.local.env（不入库）用 ALPHAGPS_GITHUB_REMOTE 改远端名
       签名凭据从 pass android/release-shared/* 读取；keystore / alias 如需覆盖，在
       scripts/release.local.env 设 ALPHAGPS_SIGNING_KEYSTORE（绝对路径或 ~/ 开头）/ ALPHAGPS_SIGNING_ALIAS
       （格式见 scripts/release.local.env.example；同名环境变量优先）
       GitHub 推送前扫描可达 Git 对象。可在 scripts/release.fingerprints 添加本机精确指纹
       （格式见 scripts/release.fingerprints.example；ALPHAGPS_FINGERPRINTS_FILE 可指定其它文件）。
+$RL_CFG_EXAMPLE
 USAGE
 }
-ALLOW_DIRTY=0; PUBLISH=0; PUBLISH_ONLY=0; PUBLISH_GH_ONLY=0
-NO_GITHUB=0; GH_TAG_ONLY=0; GH_PUSH_BRANCH=0; VERSION_NAME=""
+ALLOW_DIRTY=0; PUBLISH=0; PUBLISH_ONLY=0; TAG_ONLY=0; VERSION_NAME=""
 for arg in "$@"; do
   case "$arg" in
     --allow-dirty)          ALLOW_DIRTY=1 ;;
     --publish)              PUBLISH=1 ;;
     --publish-only)         PUBLISH_ONLY=1 ;;
-    --publish-github-only)  PUBLISH_GH_ONLY=1 ;;
-    --no-github)            NO_GITHUB=1 ;;
-    --github-tag-only)      GH_TAG_ONLY=1 ;;
-    --github-push-branch)   GH_PUSH_BRANCH=1 ;;
+    --tag-only)             TAG_ONLY=1 ;;
     -h|--help)              usage; exit 0 ;;
     *)
       if [[ -z "$VERSION_NAME" ]]; then VERSION_NAME=$arg
       else fail "无法识别的参数: $arg（见 $0 --help）"; fi ;;
   esac
 done
-[[ -n "$VERSION_NAME" ]] || { echo "用法: $0 <X.Y.Z> [--allow-dirty|--publish|--publish-only|--publish-github-only] （详见 --help）" >&2; exit 1; }
-(( PUBLISH + PUBLISH_ONLY + PUBLISH_GH_ONLY <= 1 )) || fail "--publish / --publish-only / --publish-github-only 互斥"
-(( ALLOW_DIRTY + PUBLISH + PUBLISH_ONLY + PUBLISH_GH_ONLY <= 1 )) || fail "--allow-dirty 仅限构建验证，不能与发布模式组合"
-(( ! NO_GITHUB || PUBLISH || PUBLISH_ONLY )) || fail "--no-github 仅可与 --publish / --publish-only 组合"
-(( ! (GH_TAG_ONLY && GH_PUSH_BRANCH) )) || fail "--github-tag-only 与 --github-push-branch 互斥"
-# GitHub 步骤是否会执行：--publish-github-only，或发布模式且未 --no-github
-GITHUB_STEP=0
-if (( PUBLISH_GH_ONLY )) || { (( PUBLISH || PUBLISH_ONLY )) && (( ! NO_GITHUB )); }; then GITHUB_STEP=1; fi
-(( GITHUB_STEP || ( ! GH_TAG_ONLY && ! GH_PUSH_BRANCH ) )) \
-  || fail "--github-tag-only / --github-push-branch 仅在会执行 GitHub 步骤的发布模式下有效"
-# 不构建、只校验既有归档的模式
-ARCHIVE_ONLY=0; MODE_FLAG=""
-if (( PUBLISH_ONLY )); then ARCHIVE_ONLY=1; MODE_FLAG=--publish-only; fi
-if (( PUBLISH_GH_ONLY )); then ARCHIVE_ONLY=1; MODE_FLAG=--publish-github-only; fi
+[[ -n "$VERSION_NAME" ]] || { echo "用法: $0 <X.Y.Z> [--allow-dirty|--publish|--publish-only] （详见 --help）" >&2; exit 1; }
+(( PUBLISH + PUBLISH_ONLY <= 1 )) || fail "--publish / --publish-only 互斥"
+(( ALLOW_DIRTY + PUBLISH + PUBLISH_ONLY <= 1 )) || fail "--allow-dirty 仅限构建验证，不能与发布模式组合"
+(( ! TAG_ONLY || PUBLISH || PUBLISH_ONLY )) || fail "--tag-only 仅可与 --publish / --publish-only 组合"
 [[ "$VERSION_NAME" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] \
   || fail "版本号必须是 X.Y.Z 语义化格式（如 1.7.3），当前: '${VERSION_NAME}'"
 
-# 主仓库参数外置：本机配置/环境变量，缺失或非法 fail-closed（除 --publish-github-only 外所有
-# 模式都需要主仓库远端做版本唯一性/发布；-h/--help 已在上面提前退出，不受影响）。
-# GITHUB_REMOTE（本机 GitHub 远端名，默认 github）同在此解析。
-if (( PUBLISH_GH_ONLY )); then rl_load_release_config "$LOCAL_ENV_FILE" 0 || exit 1
-else rl_load_release_config "$LOCAL_ENV_FILE" 1 || exit 1; fi
+# 本机可选配置：文件缺失取默认值，文件存在或环境变量非法则 fail-closed（-h/--help 已在上面
+# 提前退出）。GITHUB_REMOTE（本机 GitHub 远端名，默认 github）同在此解析。
+rl_load_release_config "$LOCAL_ENV_FILE" || exit 1
+
+# GitHub 发布常量（公开仓库，见 release_lib.sh RL_GH_*）
+GITHUB_REPO=$RL_GH_REPO
+GH_WEB_HOST=github.com
+GH_API="https://api.github.com/repos/$GITHUB_REPO"
+GH_UPLOAD="https://uploads.github.com/repos/$GITHUB_REPO"
+GH_TOKEN=""
+GH_WORK=""
 
 EMBED_NAME="v$VERSION_NAME"          # 产物 manifest 期望 versionName（仓库惯例带 v）
 TAG_NAME="v$VERSION_NAME"
@@ -148,191 +134,7 @@ find_aapt() {
 apk_version_name() { sed -nE "s/^package: name='[^']+'.*versionName='([^']+)'.*$/\1/p" <<< "$(head -1 < <("$AAPT" dump badging "$1" 2>/dev/null))"; }
 apk_version_code() { sed -nE "s/^package:.*versionCode='([0-9]+)'.*$/\1/p" <<< "$(head -1 < <("$AAPT" dump badging "$1" 2>/dev/null))"; }
 
-# ─── 对外发布（--publish / --publish-only 公共出口）──────────────────────
-publish_release() {
-  { set +x; } 2>/dev/null
-  # 上传白名单（硬红线）：只允许本次版本 APK；逐条自检排除密钥/证书形态
-  local -a UPLOAD_ASSETS=("$RELEASE_DIR/$APK_NAME")
-  local u
-  for u in "${UPLOAD_ASSETS[@]}"; do
-    [[ "$(basename "$u")" == "$APK_NAME" ]] || fail "上传白名单异常: $u"
-    case "$(basename "$u")" in
-      *.p12|*.pass|*.crt|*.key|*.jks|*.keystore|*.pem)
-        fail "上传集合包含证书/私钥材料（硬红线，绝不上传）: $u" ;;
-    esac
-  done
-  log "上传白名单: $APK_NAME（仅 APK；密钥/证书/口令文件绝不上传）"
-
-  # 凭据预取（口令只经 stdin/配置流，绝不进 argv/环境）
-  log "主仓库 凭据预取"
-  local CRED GU GP
-  CRED="$(printf 'protocol=https\nhost=%s\n\n' "$PRIMARY_HOST" | timeout 15 git credential fill)" \
-    || fail "主仓库 凭据缺失/超时（git credential fill 15s 内未非交互返回 $PRIMARY_HOST 凭据）"
-  GU="$(printf '%s' "$CRED" | sed -n 's/^username=//p')"
-  GP="$(printf '%s' "$CRED" | sed -n 's/^password=//p')"
-  [[ -n "$GU" && -n "$GP" ]] || fail '主仓库 凭据不完整（username/password 缺失）'
-  local API="https://$PRIMARY_HOST/api/v1/repos/$PRIMARY_REPO"
-  curl_config() {
-    printf '%s\0%s\0' "$GU" "$GP" | python3 -c '
-import json, sys
-user, password, _ = sys.stdin.buffer.read().decode().split("\0", 2)
-print("user = " + json.dumps(user + ":" + password))'
-  }
-  parse_assets() {
-    python3 - "$1" <<'PY'
-import json, sys
-try:
-    rel = json.load(open(sys.argv[1], encoding="utf-8"))
-    assets = rel.get("assets", [])
-    if not isinstance(assets, list):
-        raise ValueError(f"assets 字段非列表: {type(assets).__name__}")
-    for a in assets:
-        print("\t".join([
-            str(a.get("name", "")), str(a.get("size", -1)),
-            str(a.get("sha256") or "-"), str(a.get("browser_download_url") or "")]))
-except Exception as e:
-    sys.stderr.write(f"资产表解析失败: {e}\n")
-    sys.exit(1)
-PY
-  }
-  # 兼容不回传资产 sha256 的主仓库 forge：size 弱校验 + 全量下载重算 sha256 强校验（~20MB 可接受）
-  verify_asset_by_download() {
-    local vname="$1" vsize="$2" vdurl="$3" vlsha="$4"
-    local dl="$WORK_DIR/asset_verify.bin" dsha lsize HTTP_CODE RC
-    lsize="$(wc -c < "$RELEASE_DIR/$APK_NAME" | tr -d ' ')"
-    [[ -n "$vdurl" ]] || fail "资产强校验：$vname 远端 sha256 缺失且无下载 URL（fail-closed）"
-    [[ "$vsize" != "-1" && "$vsize" == "$lsize" ]] \
-      || fail "资产强校验：$vname 远端 size($vsize) ≠ 本地字节数($lsize)（fail-closed）"
-    log "远端未回传 sha256，改用 size + 全量下载重算哈希: $vname"
-    # 同源硬校验（fail-closed）：下载 URL 必须与 PRIMARY_HOST/PRIMARY_REPO/TAG_NAME/资产名
-    # 精确同源（见 scripts/release_lib.sh assert_asset_url_trusted），防止资产表被
-    # 篡改后带凭据 curl 指向任意主机。
-    assert_asset_url_trusted "$vdurl" "$PRIMARY_HOST" "$PRIMARY_REPO" "$TAG_NAME" "$vname" \
-      || fail "资产 URL 未通过同源校验: $vname → $vdurl（fail-closed）"
-    RC=0
-    # -q 必须是首参：忽略 ~/.curlrc（防本机配置注入 -L/代理改写目标）；--no-location
-    # 显式不跟随重定向（3xx 表现为非 200 → fail-closed）；--proto 双保险确保即使被
-    # 重定向也只允许 https。主仓库 browser_download_url 直接返回附件字节，无 302 到
-    # 对象存储的场景，无需跟随。-K - 配置流只携带 user，不受 -q 影响。
-    HTTP_CODE="$(curl_config | curl -q -K - -sS -m 300 --no-location --proto '=https' --proto-redir '=https' -o "$dl" -w '%{http_code}' "$vdurl")" || RC=$?
-    [[ "$RC" -eq 0 && "$HTTP_CODE" == "200" ]] \
-      || { rm -f "$dl"; fail "资产强校验：$vname 下载失败 HTTP ${HTTP_CODE:-n/a}（fail-closed）"; }
-    dsha="$(sha256sum "$dl" | awk '{print $1}')"
-    rm -f "$dl"
-    [[ "$dsha" == "$vlsha" ]] || fail "资产强校验：$vname 下载重算 sha256 不一致（$dsha ≠ 本地 $vlsha）"
-  }
-  local WORK_DIR; WORK_DIR=$(mktemp -d)
-  # 注：不用 trap RETURN——它会在本函数内每个嵌套函数（curl_config 等）返回时误触发；
-  # 正常路径结尾显式清理，失败路径泄漏一个 /tmp 临时目录（可接受，fail-closed 优先）。
-
-  # 远端 tag 校验（幂等重试基础）：已存在且同 commit → 跳过 tag push；不一致 → 拒
-  log "远端 tag 校验 + push 当前分支"
-  local BRANCH REMOTE_OUT REMOTE_SHA LOCAL_SHA SKIP_TAG_PUSH=0
-  BRANCH=$(git rev-parse --abbrev-ref HEAD)
-  if ! REMOTE_OUT="$(timeout 30 git ls-remote --tags "$PRIMARY_REMOTE" "refs/tags/$TAG_NAME" "refs/tags/$TAG_NAME^{}" 2>&1)"; then
-    fail "远端 tag 查询失败（$PRIMARY_REMOTE 不可达/网络错误，fail-closed）"
-  fi
-  REMOTE_SHA="$(awk -v t="refs/tags/$TAG_NAME" -v p="refs/tags/$TAG_NAME^{}" '
-    $2 == p { peeled = $1 }
-    $2 == t { plain = $1 }
-    END { if (peeled != "") print peeled; else if (plain != "") print plain }' <<<"$REMOTE_OUT")"
-  if [[ -n "$REMOTE_SHA" ]]; then
-    LOCAL_SHA="$(git rev-parse "$TAG_NAME^{commit}")"
-    if [[ "$PUBLISH_ONLY" -eq 1 && "$REMOTE_SHA" == "$LOCAL_SHA" ]]; then
-      log "远端 tag $TAG_NAME 已存在且与本地同 commit → 跳过 tag push（幂等重试）"
-      SKIP_TAG_PUSH=1
-    elif [[ "$PUBLISH_ONLY" -eq 1 ]]; then
-      fail "远端 tag $TAG_NAME 指向 $REMOTE_SHA ≠ 本地 $LOCAL_SHA（禁止移动已发布 tag）"
-    else
-      fail "远端已存在 tag $TAG_NAME（构建型模式禁止同版本重出）"
-    fi
-  fi
-  timeout 120 git push "$PRIMARY_REMOTE" "$BRANCH" || fail "git push $PRIMARY_REMOTE $BRANCH 失败"
-  [[ "$SKIP_TAG_PUSH" -eq 1 ]] || { timeout 120 git push "$PRIMARY_REMOTE" "$TAG_NAME" || fail "git push $PRIMARY_REMOTE $TAG_NAME 失败"; }
-
-  # 主仓库 release：publish-only 先按 tag 查询——200 复用 / 404 新建 / 其他 fail
-  log "主仓库 release"
-  local REL_ID="" GETF RC HTTP
-  if [[ "$PUBLISH_ONLY" -eq 1 ]]; then
-    GETF="$WORK_DIR/rel_get.json"; RC=0
-    HTTP="$(curl_config | curl -K - -sS -m 30 -o "$GETF" -w '%{http_code}' "$API/releases/tags/$TAG_NAME")" || RC=$?
-    if [[ "$RC" -ne 0 ]]; then fail "主仓库 release 查询失败（curl rc=$RC, HTTP=${HTTP:-n/a}）"; fi
-    if [[ "$HTTP" == "200" ]]; then
-      REL_ID="$(python3 -c 'import json; print(json.load(open("'"$GETF"'")).get("id",""))' 2>/dev/null || true)"
-      [[ -n "$REL_ID" ]] || fail "主仓库 release 查询响应无 id"
-      log "主仓库 已有 tag $TAG_NAME 的 release（id=$REL_ID）→ 复用并做资产对账"
-    elif [[ "$HTTP" != "404" ]]; then
-      fail "主仓库 release 查询失败: HTTP $HTTP"
-    else
-      log "主仓库 无 tag $TAG_NAME 的 release → 新建"
-    fi
-  fi
-  if [[ -z "$REL_ID" ]]; then
-    local BODYF="$WORK_DIR/rel_body.json" RESPF="$WORK_DIR/rel_resp.json"
-    python3 -c "
-import json
-print(json.dumps({'tag_name': '$TAG_NAME', 'name': '$TAG_NAME', 'body': 'alpha-gps $TAG_NAME'}))
-" > "$BODYF"
-    RC=0
-    HTTP="$(curl_config | curl -K - -sS -m 30 -o "$RESPF" -w '%{http_code}' \
-      -X POST -H 'Content-Type: application/json' -d @"$BODYF" "$API/releases")" || RC=$?
-    if [[ "$RC" -ne 0 ]]; then head -c 300 "$RESPF" >&2 2>/dev/null || true; fail "主仓库 release 创建失败（curl rc=$RC, HTTP=${HTTP:-n/a}）"; fi
-    [[ "$HTTP" =~ ^2 ]] || { head -c 300 "$RESPF" >&2 2>/dev/null || true; fail "主仓库 release 创建失败: HTTP $HTTP"; }
-    REL_ID="$(python3 -c 'import json; print(json.load(open("'"$RESPF"'")).get("id",""))' 2>/dev/null || true)"
-    [[ -n "$REL_ID" ]] || fail "主仓库 release 响应无 id（解析失败）"
-  fi
-
-  # 资产上传（幂等）：先查现有资产表；缺失 → 上传确认 2xx；同名 sha 一致 → 跳过
-  local VF="$WORK_DIR/rel_assets.json" ASSET_LIST name lsha HTTP_CODE
-  RC=0
-  HTTP="$(curl_config | curl -K - -sS -m 30 -o "$VF" -w '%{http_code}' "$API/releases/$REL_ID")" || RC=$?
-  [[ "$RC" -eq 0 && "$HTTP" == "200" ]] || fail "主仓库 release 资产表查询失败: HTTP ${HTTP:-n/a}"
-  ASSET_LIST="$(parse_assets "$VF")" || fail "主仓库 release 资产表解析失败（fail-closed）"
-  lsha="$(awk -v f="release/$APK_NAME" '$2==f{print $1}' "$RELEASE_DIR/SHA256SUMS")"
-  [[ -n "$lsha" ]] || fail "资产对账：release/$APK_NAME 无本地 SHA256SUMS 条目（fail-closed）"
-  name="$APK_NAME"
-  rsha="$(awk -F'\t' -v n="$name" '$1==n{print $3}' <<<"$ASSET_LIST")"
-  if [[ -n "$rsha" ]]; then
-    if [[ "$rsha" != "-" ]]; then
-      [[ "$rsha" == "$lsha" ]] || fail "远端资产同名但内容不一致: $name（远端 $rsha ≠ 本地 $lsha）"
-      pass "资产已存在且 sha256 一致: $name → 跳过上传"
-    else
-      verify_asset_by_download "$name" \
-        "$(awk -F'\t' -v n="$name" '$1==n{print $2}' <<<"$ASSET_LIST")" \
-        "$(awk -F'\t' -v n="$name" '$1==n{print $4}' <<<"$ASSET_LIST")" "$lsha"
-      pass "资产已存在（远端 sha256 缺失，已下载强校验一致）: $name → 跳过上传"
-    fi
-  else
-    RC=0
-    HTTP_CODE="$(curl_config | curl -K - -sS -m 300 -o "$WORK_DIR/asset_resp" -w '%{http_code}' \
-      -X POST "$API/releases/$REL_ID/assets?name=$name" \
-      -F "attachment=@$RELEASE_DIR/$APK_NAME")" || RC=$?
-    [[ "$RC" -eq 0 && "$HTTP_CODE" =~ ^2 ]] \
-      || { head -c 300 "$WORK_DIR/asset_resp" >&2 2>/dev/null || true; fail "资产上传失败: $name HTTP ${HTTP_CODE:-n/a}"; }
-    pass "资产上传 OK: $name（HTTP $HTTP_CODE）"
-  fi
-
-  # 发布后对账：重新枚举，同名资产 sha256 必须与本地 SHA256SUMS 一致
-  RC=0
-  HTTP="$(curl_config | curl -K - -sS -m 30 -o "$VF" -w '%{http_code}' "$API/releases/$REL_ID")" || RC=$?
-  [[ "$RC" -eq 0 && "$HTTP" == "200" ]] || fail "发布后资产核验：release 查询失败: HTTP ${HTTP:-n/a}"
-  ASSET_FINAL="$(parse_assets "$VF")" || fail "发布后资产核验：资产表解析失败（fail-closed）"
-  rsha="$(awk -F'\t' -v n="$name" '$1==n{print $3}' <<<"$ASSET_FINAL")"
-  [[ -n "$rsha" ]] || fail "发布后资产核验：$name 不在远端资产表中（fail-closed）"
-  if [[ "$rsha" != "-" ]]; then
-    [[ "$rsha" == "$lsha" ]] || fail "发布后资产核验：$name 哈希不一致（远端 $rsha ≠ 本地 $lsha）"
-    pass "资产对账通过: $name sha256 一致"
-  else
-    verify_asset_by_download "$name" \
-      "$(awk -F'\t' -v n="$name" '$1==n{print $2}' <<<"$ASSET_FINAL")" \
-      "$(awk -F'\t' -v n="$name" '$1==n{print $4}' <<<"$ASSET_FINAL")" "$lsha"
-    pass "资产对账通过: $name（远端 sha256 缺失，已下载重算一致）"
-  fi
-  rm -rf -- "$WORK_DIR"
-  log "主仓库 release: https://$PRIMARY_HOST/$PRIMARY_REPO/releases/tag/$TAG_NAME"
-}
-
-# ─── GitHub 步骤（M10 双源发布；主仓库成功后才执行）─────────────────────────────
+# ─── GitHub 发布步骤（唯一发布目的地）────────────────────────────────────────
 # 公开仓库 github.com/mfreceiver/alpha-gps（常量，见 release_lib.sh RL_GH_*）。
 # 凭据：git credential fill（protocol=https host=github.com，15s 超时），token 只存在于 shell
 # 变量 GH_TOKEN（不 export），经 stdin→curl -K - 配置流传递，绝不进 argv/日志；整个步骤在
@@ -341,25 +143,15 @@ print(json.dumps({'tag_name': '$TAG_NAME', 'name': '$TAG_NAME', 'body': 'alpha-g
 # 对账下载是匿名的（release 公开）：首跳 browser_download_url（先过 assert_asset_url_trusted
 # 同源校验）不跟随、读 Location，须 https 且主机在下载白名单；第二跳（无凭据、仍不跟随）必须
 # 直接 200，再遇重定向或主机不在白名单 → 中止。绝不放开 --proto-redir / -L。
-# 失败语义：整个 publish_github 跑在子 shell，任何失败 → 子 shell 非零 → 脚本以 40 退出。
-GITHUB_REPO=$RL_GH_REPO
-GH_WEB_HOST=github.com
-GH_API="https://api.github.com/repos/$GITHUB_REPO"
-GH_UPLOAD="https://uploads.github.com/repos/$GITHUB_REPO"
-EXIT_GITHUB_FAIL=40
-GH_TOKEN=""
-GH_AFTER_PRIMARY=0
-
+# 失败语义：整个 publish_release 跑在子 shell，任何失败 → 子 shell 非零 → 脚本以 1 退出（不回滚）。
 gh_err() { echo "FAIL $1" >&2; }
 
-# gh_preflight：本地前置检查（在构建/任何对外动作之前执行；失败 → 普通失败 exit 1，尚未发布任何东西）
+# gh_preflight：本地前置检查（在构建/任何对外动作之前执行；失败 = 尚未发布任何东西的普通失败）
 gh_preflight() {
   { set +x; } 2>/dev/null
   local CRED
   # 校验远端的全部有效目的地（fetch+push、含重写，各恰好一个且等于公开 URL）；错误信息由库净化后输出
   rl_gh_verify_remote "$GITHUB_REMOTE" || exit 1
-  [[ "$GITHUB_REMOTE" != "${PRIMARY_REMOTE:-}" ]] \
-    || fail "GitHub 远端名不能与主仓库远端名相同（$GITHUB_REMOTE）"
   CRED="$(printf 'protocol=https\nhost=github.com\n\n' | timeout 15 git credential fill)" \
     || fail "GitHub 凭据缺失/超时（git credential fill 15s 内未非交互返回 github.com 凭据）"
   GH_TOKEN="$(printf '%s' "$CRED" | sed -n 's/^password=//p')"
@@ -416,16 +208,17 @@ gh_remote_sha256() {
   rm -f "$dl"
 }
 
-publish_github() {
+publish_release() {
   { set +x; } 2>/dev/null
   GH_WORK=$(mktemp -d)
   trap 'rm -rf -- "$GH_WORK"' EXIT
   [[ -n "$GH_TOKEN" ]] || fail "GitHub token 未就绪（内部错误）"
-  # 推送前（主仓库发布之后）重新验证并钉定目的地：后续 ls-remote/push 只对该 URL 字面量执行
+  # 推送前重新验证并钉定目的地：后续 ls-remote/push 只对该 URL 字面量执行
   rl_gh_verify_remote "$GITHUB_REMOTE" || exit 1
   local GH_URL=$RL_GH_PINNED_URL
-  log "GitHub 步骤: 推送 tag $TAG_NAME$( (( GH_PUSH_BRANCH )) && echo ' + 当前分支' ) 到远端 $GITHUB_REMOTE（github.com/$GITHUB_REPO）"
-  warn "GitHub 步骤会推送 tag$( (( GH_PUSH_BRANCH )) && echo ' 与当前分支' )，其可达的全部提交历史对公开可见"
+  local PUSH_BRANCH=$(( ! TAG_ONLY ))
+  log "GitHub 步骤: 推送 tag $TAG_NAME$( (( PUSH_BRANCH )) && echo ' + 当前分支' ) 到远端 $GITHUB_REMOTE（github.com/$GITHUB_REPO）"
+  warn "GitHub 步骤会推送 tag$( (( PUSH_BRANCH )) && echo ' 与当前分支' )，其可达的全部提交历史对公开可见"
 
   local lsha lsize branch_ref branch_oid tag_ref tag_oid LOCAL_SHA REMOTE_OUT REMOTE_SHA
   lsha="$(awk -v f="release/$APK_NAME" '$2==f{print $1}' "$RELEASE_DIR/SHA256SUMS")"
@@ -439,8 +232,8 @@ publish_github() {
   tag_oid="$(git rev-parse --verify "$tag_ref")" || fail "本地 tag $TAG_NAME 不可解析"
   LOCAL_SHA="$(git -c advice.graftFileDeprecated=false rev-parse --verify "$tag_oid^{commit}")" || fail "本地 tag $TAG_NAME 未指向 commit"
   local -a scan_roots=("$tag_oid")
-  if (( GH_PUSH_BRANCH )); then
-    branch_ref="$(git symbolic-ref --quiet HEAD)" || fail "--github-push-branch：当前是游离 HEAD，无分支可推"
+  if (( PUSH_BRANCH )); then
+    branch_ref="$(git symbolic-ref --quiet HEAD)" || fail "当前是游离 HEAD，无分支可推（只发 tag 请加 --tag-only）"
     branch_oid="$(git -c advice.graftFileDeprecated=false rev-parse --verify "$branch_ref^{commit}")" || fail "当前分支不可解析"
     scan_roots+=("$branch_oid")
   fi
@@ -463,9 +256,17 @@ publish_github() {
     timeout 120 git -c advice.graftFileDeprecated=false -c push.followTags=false push --no-recurse-submodules "$GH_URL" "$tag_oid:$tag_ref" \
       || fail "git push $GITHUB_REMOTE $TAG_NAME 失败"
   fi
-  if (( GH_PUSH_BRANCH )); then
-    timeout 120 git -c advice.graftFileDeprecated=false -c push.followTags=false push --no-recurse-submodules "$GH_URL" "$branch_oid:$branch_ref" \
-      || fail "git push $GITHUB_REMOTE $branch_ref 失败"
+  if (( PUSH_BRANCH )); then
+    # 幂等重跑：远端分支已在目标 commit（上次推送成功、后续步骤失败）就不再 push。
+    local REMOTE_BRANCH=""
+    REMOTE_BRANCH="$(timeout 120 git ls-remote "$GH_URL" "$branch_ref" 2>/dev/null | awk '{print $1}')" \
+      || fail "git ls-remote $GITHUB_REMOTE $branch_ref 失败"
+    if [[ "$REMOTE_BRANCH" == "$branch_oid" ]]; then
+      log "GitHub 远端分支 ${branch_ref#refs/heads/} 已同 commit → 跳过分支 push"
+    else
+      timeout 120 git -c advice.graftFileDeprecated=false -c push.followTags=false push --no-recurse-submodules "$GH_URL" "$branch_oid:$branch_ref" \
+        || fail "git push $GITHUB_REMOTE $branch_ref 失败"
+    fi
   fi
 
   # ② release：按 tag 查询——200 复用 / 404 新建 / 其它 fail-closed
@@ -539,17 +340,13 @@ print(json.dumps({'tag_name': '$TAG_NAME', 'name': '$TAG_NAME', 'body': 'alpha-g
   log "GitHub release: https://github.com/$GITHUB_REPO/releases/tag/$TAG_NAME"
 }
 
-# run_github_step：子 shell 隔离执行；任何失败 → 以 EXIT_GITHUB_FAIL(40) 退出并明确报告
-run_github_step() {
+# run_publish_step：子 shell 隔离执行；任何失败 → 以 1 退出并明确报告（已完成的子步骤不回滚）
+run_publish_step() {
   local rc=0
-  ( publish_github ) || rc=$?
+  ( publish_release ) || rc=$?
   if (( rc != 0 )); then
-    if (( GH_AFTER_PRIMARY )); then
-      echo "FATAL release_build: 主仓库发布已成功，但 GitHub 步骤失败（子步骤 rc=$rc；脚本退出码 $EXIT_GITHUB_FAIL；主仓库不回滚）。排查后单独重跑: scripts/release_build.sh $VERSION_NAME --publish-github-only" >&2
-    else
-      echo "FATAL release_build: GitHub 步骤失败（子步骤 rc=$rc；脚本退出码 $EXIT_GITHUB_FAIL；本次未涉及主仓库）" >&2
-    fi
-    exit "$EXIT_GITHUB_FAIL"
+    echo "FATAL release_build: GitHub 发布步骤失败（子步骤 rc=$rc；已完成的推送/release/资产不回滚）。排查后重跑: scripts/release_build.sh $VERSION_NAME --publish-only（幂等）" >&2
+    exit 1
   fi
 }
 
@@ -600,9 +397,9 @@ pass "keystore 可读、alias=$SIGNING_KEY_ALIAS、证书 SHA256 与钉定值一
 log "git 门禁"
 BRANCH=$(git rev-parse --abbrev-ref HEAD)
 GIT_STATUS=$(git status --porcelain)
-if [[ -n "$GIT_STATUS" ]] && (( PUBLISH || PUBLISH_ONLY || PUBLISH_GH_ONLY )); then
+if [[ -n "$GIT_STATUS" ]] && (( PUBLISH || PUBLISH_ONLY )); then
   echo "$GIT_STATUS" | head -5 >&2
-  fail "工作树不干净：发布（--publish/--publish-only/--publish-github-only）不允许脏树（--allow-dirty 仅限构建验证）"
+  fail "工作树不干净：发布（--publish/--publish-only）不允许脏树（--allow-dirty 仅限构建验证）"
 fi
 if [[ -n "$GIT_STATUS" ]] && (( ! ALLOW_DIRTY )); then
   echo "$GIT_STATUS" | head -5 >&2
@@ -614,44 +411,49 @@ fi
 pass "分支 $BRANCH${GIT_STATUS:+（脏树，--allow-dirty）}"
 
 # ─── GitHub 前置检查（先于构建与一切对外动作；失败 = 尚未发布任何东西的普通失败）────
-if (( GITHUB_STEP )); then
-  log "GitHub 前置检查（远端/凭据；GitHub 步骤会推送 tag$( (( GH_PUSH_BRANCH )) && echo ' 与当前分支' )，其可达历史对公开可见）"
+if (( ALLOW_DIRTY )); then
+  :   # 仅构建验证：不联网，不需要 GitHub 远端
+elif (( PUBLISH || PUBLISH_ONLY )); then
+  log "GitHub 前置检查（远端/凭据；发布会推送 tag$( (( TAG_ONLY )) || echo ' 与当前分支' )，其可达历史对公开可见）"
   gh_preflight
+else
+  # 构建+归档+打 tag：版本唯一性要查远端 tag，只需要远端配置（不需要凭据）
+  rl_gh_verify_remote "$GITHUB_REMOTE" || exit 1
 fi
 
-# ─── 版本唯一性（fail-closed；--publish-only / --publish-github-only 不出新版本，跳过）──
-if (( ! ARCHIVE_ONLY )); then
+# ─── 版本唯一性（fail-closed；--publish-only 不出新版本、--allow-dirty 不打 tag，均跳过）──
+if (( ! PUBLISH_ONLY && ! ALLOW_DIRTY )); then
   log "版本唯一性检查: $VERSION_NAME"
   git rev-parse -q --verify "refs/tags/$TAG_NAME" > /dev/null \
     && fail "本地 tag $TAG_NAME 已存在（重发已归档版本用 --publish-only）"
-  REMOTE_TAGS=$(timeout 30 git ls-remote --tags "$PRIMARY_REMOTE" "refs/tags/$TAG_NAME") \
+  REMOTE_TAGS=$(timeout 30 git ls-remote --tags "$RL_GH_PINNED_URL" "refs/tags/$TAG_NAME") \
     || fail "查询远端 tag 失败（网络/权限），fail-closed 拒绝发版"
   [[ -z "$REMOTE_TAGS" ]] || fail "远端已存在 tag $TAG_NAME"
   [[ -e "$RELEASE_DIR/$APK_NAME" ]] && fail "release/ 已有该版本产物: $APK_NAME"
   pass "tag $TAG_NAME 本地/远端均不存在，release/ 无该版本产物"
 fi
 
-# ─── --publish-only：不构建，校验 HEAD 对应 tag 与 release/ 归档完整后仅发布 ──
-if (( ARCHIVE_ONLY )); then
+# ─── --publish-only：不构建，校验 tag 与 release/ 归档完整后发布 ────────────
+if (( PUBLISH_ONLY )); then
+  MODE_FLAG=--publish-only
   log "$MODE_FLAG：校验归档完整性（不构建）"
   git rev-parse -q --verify "refs/tags/$TAG_NAME" > /dev/null \
     || fail "$MODE_FLAG：本地 tag $TAG_NAME 不存在。发版产物由 release_build.sh 归档时创建，勿手工造 tag 绕门禁"
   TAG_COMMIT=$(git rev-parse --verify "$TAG_NAME^{commit}") \
     || fail "$MODE_FLAG：本地 tag $TAG_NAME 未指向 commit"
   if [[ "$TAG_COMMIT" != "$(git rev-parse HEAD)" ]]; then
-    # --publish-github-only 只推 tag、不推分支：HEAD 可以领先 tag，但领先部分只能改 scripts/
-    # （发版工具自身，例如指纹扫描规则的修正）；应用源码与 tag 不一致时照旧拒绝。
-    (( PUBLISH_GH_ONLY )) \
-      || fail "$MODE_FLAG：tag $TAG_NAME 不在 HEAD 上（HEAD 版本与归档不符；在干净树重跑 release_build.sh 出该版本）"
+    # 只按 tag 发布：HEAD 可以领先 tag，但领先部分只能改 scripts/（发版工具自身，例如指纹
+    # 扫描规则的修正；发布中途失败后修脚本再重跑的情形）；应用源码与 tag 不一致时照旧拒绝。
+    # 推当前分支时，分支扫描与推送用的是分支当前提交，这些 scripts/ 提交随之公开。
     git merge-base --is-ancestor "$TAG_COMMIT" HEAD \
-      || fail "$MODE_FLAG：tag $TAG_NAME 不在 HEAD 的历史上（HEAD 版本与归档不符；切回 tag 所在提交重跑）"
+      || fail "$MODE_FLAG：tag $TAG_NAME 不在 HEAD 的历史上（切回 tag 所在提交重跑）"
     beyond=()
     mapfile -t beyond < <(git diff --name-only "$TAG_COMMIT" HEAD)
     for path in "${beyond[@]}"; do
       [[ "$path" == scripts/* ]] \
-        || fail "$MODE_FLAG：tag $TAG_NAME 之后的提交改了 scripts/ 之外的文件（$path）；只补 GitHub 时 HEAD 只能领先发版脚本"
+        || fail "$MODE_FLAG：tag $TAG_NAME 之后的提交改了 scripts/ 之外的文件（$path）；HEAD 只能领先发版脚本"
     done
-    log "tag $TAG_NAME 之后只有 scripts/ 的提交（$(git rev-list --count "$TAG_COMMIT"..HEAD) 个），HEAD 领先 tag 仍只补 GitHub"
+    log "tag $TAG_NAME 之后只有 scripts/ 的提交（$(git rev-list --count "$TAG_COMMIT"..HEAD) 个），HEAD 领先 tag 仍按 tag 发布"
   fi
   [[ -f "$RELEASE_DIR/$APK_NAME" ]] || fail "$MODE_FLAG：归档缺失 release/$APK_NAME"
   [[ -f "$RELEASE_DIR/SHA256SUMS" ]] || fail "$MODE_FLAG：release/SHA256SUMS 缺失"
@@ -659,9 +461,9 @@ if (( ARCHIVE_ONLY )); then
     || fail "$MODE_FLAG：SHA256SUMS 缺当前版本条目: release/$APK_NAME"
   sha256sum -c "$RELEASE_DIR/SHA256SUMS" > /dev/null \
     || fail "$MODE_FLAG：SHA256SUMS 校验失败（归档损坏）"
-  # 预期 versionCode 独立来源：被发布 tag 提交的 gradle.properties（上方门禁已确认
-  # tag 在 HEAD 上；LEGACY 表中的历史 tag 用表值——其提交的 gradle.properties 尚无该 key），
-  # 不信任归档 APK 自读值（否则等于自比，APK code 错也会 PASS）。
+  # 预期 versionCode 独立来源：被发布 tag 提交的 gradle.properties（LEGACY 表中的历史
+  # tag 用表值——其提交的 gradle.properties 尚无该 key），不信任归档 APK 自读值
+  # （否则等于自比，APK code 错也会 PASS）。
   # git show 原始字节经临时文件直入 parser（不经 bash 变量——NUL 会被丢弃仅留 warning）。
   EXPECT_CODE=$(expected_code_for_tag "$TAG_NAME") \
     || fail "$MODE_FLAG：无法读取/解析 tag 提交的 gradle.properties 的 versionCode（fail-closed）: $TAG_NAME"
@@ -676,8 +478,7 @@ if (( ARCHIVE_ONLY )); then
   "$REPO_ROOT/scripts/release_assert_apk.sh" "$RELEASE_DIR/$APK_NAME" "$EMBED_NAME" "$EXPECT_CODE" "$PINNED_CERT_SHA256" \
     || fail "$MODE_FLAG：归档 APK 断言失败（含 versionCode 与 tag 提交 gradle.properties 期望值比对）"
   pass "归档完整（APK+SHA256SUMS+断言）"
-  if (( PUBLISH_ONLY )); then publish_release; fi
-  if (( GITHUB_STEP )); then GH_AFTER_PRIMARY=$PUBLISH_ONLY; run_github_step; fi
+  run_publish_step
   echo
   echo "$MODE_FLAG 完成: $VERSION_NAME (versionCode $VERSION_CODE)  tag: $TAG_NAME"
   exit 0
@@ -812,8 +613,7 @@ git tag "$TAG_NAME" || fail "git tag $TAG_NAME 失败"
 pass "tag $TAG_NAME → $(git rev-parse --short HEAD)"
 
 if (( PUBLISH )); then
-  publish_release
-  if (( GITHUB_STEP )); then GH_AFTER_PRIMARY=1; run_github_step; fi
+  run_publish_step
   echo
   echo "========================================================================="
   echo "  发版完成: $EMBED_NAME (code $VERSION_CODE)  tag: $TAG_NAME"
@@ -823,4 +623,4 @@ fi
 
 echo
 echo "构建+归档+tag 完成: $EMBED_NAME (code $VERSION_CODE)  tag: $TAG_NAME"
-echo "对外发布: scripts/release_build.sh $VERSION_NAME --publish-only（主仓库→GitHub；可加 --no-github；只补 GitHub 用 --publish-github-only）"
+echo "对外发布: scripts/release_build.sh $VERSION_NAME --publish-only"

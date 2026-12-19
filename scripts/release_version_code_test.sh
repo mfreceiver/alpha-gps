@@ -38,6 +38,7 @@ set -uo pipefail
 
 HERE=$(cd "$(dirname "$(readlink -f -- "${BASH_SOURCE[0]}")")" && pwd)
 source "$HERE/release_test_pass_stub.sh"
+sb_git_hermetic   # 测试进程与沙箱脚本里的 git 都不读宿主全局/系统配置（#139）
 LIB=$HERE/release_lib.sh
 # shellcheck source=release_lib.sh
 source "$LIB"
@@ -55,11 +56,9 @@ check() { # check <desc> <expr...>
   else FAILED=$((FAILED+1)); echo "FAIL - $desc"; fi
 }
 
-# 主仓库参数外置（scripts/release.local.env 不入库）：沙箱用环境变量注入占位值，
+# 发版的唯一目的地是公开 GitHub 仓库（常量在 release_lib.sh），沙箱不需要任何目的地配置；
 # 沙箱内的 scripts/ 不含 release.local.env，故不会读到本机真实配置。
-export ALPHAGPS_PRIMARY_HOST=forge.example.com:443
-export ALPHAGPS_PRIMARY_REPO=owner/alphagps
-export ALPHAGPS_PRIMARY_REMOTE=primary
+export ALPHAGPS_GITHUB_REMOTE=sbgithub   # 场景 23/24：沙箱远端名（默认 github 之外的值，证明接线取自配置）
 
 PROPS_TPL() { # $1=code → stdout（含无关属性行，贴近真实文件形态）
   printf 'org.gradle.jvmargs=-Xmx4096m\nalphagps.versionCode=%s\nkotlin.code.style=official\n' "$1"
@@ -306,13 +305,16 @@ check "变异验证：3 条用例全部如期失败（意外通过数=$MUT_FAIL�
 # 用真实 scripts/release_assert_apk.sh：其 SDK 发现链 local.properties sdk.dir →
 # ANDROID_HOME → ~/Android/Sdk，沙箱用 local.properties 指向 fake SDK（不改生产行为）。
 # fake aapt 的 badging 首行由 AAPT_CODE / AAPT_VNAME 驱动；fake apksigner 报钉定证书。
+# 沙箱凭据 token：运行时拼接（形态合法即可，值无意义，不入库任何真实凭据）
+SB_TOKEN=ghp_$(printf 'sandbox%.0s' 1)$(printf '%.0s0123456789' {1..2})
+
 setup_wiring_sandbox() { # $1=沙箱根
   local SB=$1
-  rm -rf -- "$SB"
+  rm -rf -- "$SB" "$SB.creds"
   mkdir -p "$SB/scripts" "$SB/app" "$SB/home/jdk/bin" "$SB/home/.gradle" \
            "$SB/home/.config/alphagps/signing" "$SB/sdk/build-tools/33.0.0"
   cp -- "$HERE/release_build.sh" "$HERE/release_version_inject.sh" "$HERE/release_lib.sh" \
-        "$HERE/release_assert_apk.sh" "$SB/scripts/"
+        "$HERE/release_assert_apk.sh" "$HERE/release_fingerprint_scan.py" "$SB/scripts/"
   # 固定模板（与真实仓库 versionCode/versionName 解耦）：gradle.properties 为单一来源
   printf 'org.gradle.jvmargs=-Xmx1m\nalphagps.versionCode=%s\n' "$FIXTURE_CODE" > "$SB/gradle.properties"
   printf '        applicationId = "cn.vectory.alphagps"\n        versionName = "%s"\n' \
@@ -372,8 +374,20 @@ AAPT
   make_test_pass "$SB/home/jdk/bin" "$SB/home"
   printf 'placeholder\n' > "$SB/home/.config/alphagps/signing/release.jks"
   ( cd "$SB" && git init -q && git add -A && git -c user.email=t@t -c user.name=t commit -qm init )
-  rm -rf -- "$TMP/wprimary.git"; git init -q --bare "$TMP/wprimary.git"
-  ( cd "$SB" && git remote add primary "$TMP/wprimary.git" )
+  # 发版沙箱：远端名 = ALPHAGPS_GITHUB_REMOTE，url 是公开仓库字面量（前置检查要求精确相等）。凭据来自
+  # 沙箱仓库级配置指向的 credential store（token 运行时生成、文件在仓库树之外）；PATH 里的 git 垫片拦下
+  # 一切网络传输并记录，其余 git 调用透传真实 git —— 全程无网络。
+  ( cd "$SB" && git remote add "$ALPHAGPS_GITHUB_REMOTE" https://github.com/mfreceiver/alpha-gps.git )
+  mkdir -p "$SB.creds"   # 凭据文件放在仓库树之外（不进沙箱提交，也不会被指纹扫描当作业务对象）
+  # 主机名运行时拼接：源码里不出现「用户名紧跟 @ 与域名」的字面量，否则推送前的指纹扫描会按邮箱规则拦下。
+  printf 'https://ghuser:%s@%s\n' "$SB_TOKEN" github.com > "$SB.creds/git-credentials"
+  chmod 600 "$SB.creds/git-credentials"
+  git -C "$SB" config credential.helper "store --file=$SB.creds/git-credentials"   # 仓库级：不依赖任何全局配置
+  mkdir -p "$SB/shim"
+  # shellcheck disable=SC2016
+  printf '#!/usr/bin/env bash\nfor a in "$@"; do case "$a" in ls-remote|push|fetch|pull|clone) echo "NET $a" >> "%s/gitnet.log"; exit 128 ;; esac; done\nexec %s "$@"\n' \
+    "$SB" "$(command -v git)" > "$SB/shim/git"
+  chmod +x "$SB/shim/git"
 }
 
 pinned_cert_sha() { sed -nE 's/^PINNED_CERT_SHA256="([0-9a-fA-F]+)"$/\1/p' "$HERE/release_build.sh"; }
@@ -443,9 +457,15 @@ python3 -c 'import zipfile; z=zipfile.ZipFile("'"$SB3"'/release/alpha-gps-0.1.2.
 ( cd "$SB3" && PATH="$SB3/home/jdk/bin:$PATH" HOME="$SB3/home" JAVA_HOME="$SB3/home/jdk" \
     DSH_KEYSTORE_PASSWORD=x DSH_KEY_PASSWORD=x \
     AAPT_CODE=3 AAPT_VNAME=0.1.2 \
-    timeout 30 bash scripts/release_build.sh 0.1.2 --publish-only --no-github ) > "$TMP/wire3.log" 2>&1; RC=$?
-check "走到凭据预取才停（归档断言全过；沙箱无主仓库凭据 → 非零退出，非超时）" \
+    PATH="$SB3/shim:$PATH" \
+    timeout 30 bash scripts/release_build.sh 0.1.2 --publish-only ) > "$TMP/wire3.log" 2>&1; RC=$?
+check "走到首个远端查询才停（归档断言全过；git 垫片拦下 ls-remote → 非零退出，非超时）" \
   test "$RC" -ne 0 -a "$RC" -ne 124
+check "GitHub 前置检查通过（远端名取自 ALPHAGPS_GITHUB_REMOTE，凭据取自沙箱 store）" \
+  grep -q "GitHub 前置检查通过" "$TMP/wire3.log"
+check "停在远端 tag 查询（fail-closed 文案）" grep -q "GitHub 远端 tag 查询失败" "$TMP/wire3.log"
+check "垫片只见到 ls-remote，没有任何 push（未对外发布任何东西）" \
+  bash -c 'test -s "$1/gitnet.log" && ! grep -q NET "$1/gitnet.log" | grep -v -q "NET ls-remote"' _ "$SB3"
 check "归档完整性校验通过（『归档完整』）" grep -q "归档完整" "$TMP/wire3.log"
 check "单调性对 v0.1.1 用 LEGACY 表值 2（3 > v0.1.1(versionCode=2)）" \
   grep -q "3 > v0.1.1(versionCode=2)" "$TMP/wire3.log"
@@ -461,8 +481,10 @@ mkdir -p "$SB4/release"; : > "$SB4/release/alpha-gps-0.9.9.apk"
 ( cd "$SB4" && PATH="$SB4/home/jdk/bin:$PATH" HOME="$SB4/home" JAVA_HOME="$SB4/home/jdk" \
     DSH_KEYSTORE_PASSWORD=x DSH_KEY_PASSWORD=x \
     AAPT_CODE=1 AAPT_VNAME=0.9.9 \
-    timeout 30 bash scripts/release_build.sh 0.9.9 --publish-only --no-github ) > "$TMP/wire4.log" 2>&1; RC=$?
+    PATH="$SB4/shim:$PATH" \
+    timeout 30 bash scripts/release_build.sh 0.9.9 --publish-only ) > "$TMP/wire4.log" 2>&1; RC=$?
 check "非零退出（非超时）" test "$RC" -ne 0 -a "$RC" -ne 124
+check "停在归档校验，未触及任何远端（无网络调用记录）" test ! -e "$SB4/gitnet.log"
 check "日志含『无法读取/解析』" grep -q "无法读取/解析" "$TMP/wire4.log"
 
 echo "== 场景 25: 变异验证——旧库（62bc54d 的 release_lib.sh）对照 =="

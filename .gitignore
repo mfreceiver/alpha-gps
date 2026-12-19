@@ -5,7 +5,7 @@
 .DS_Store
 /build
 /release
-# 发版脚本的本机私有配置（主仓库地址等，绝不入库）
+# 发版脚本的本机私有配置（GitHub 远端名、签名 keystore 覆盖等，绝不入库）
 /scripts/release.local.env
 /scripts/release.fingerprints
 /app/keystore.jks

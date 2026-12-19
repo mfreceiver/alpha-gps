@@ -17,6 +17,7 @@ set -uo pipefail
 
 HERE=$(cd "$(dirname "$(readlink -f -- "${BASH_SOURCE[0]}")")" && pwd)
 source "$HERE/release_test_pass_stub.sh"
+sb_git_hermetic   # 测试进程与沙箱脚本里的 git 都不读宿主全局/系统配置（#139）
 INJECT=$HERE/release_version_inject.sh
 BUILD=$HERE/../app/build.gradle.kts
 
@@ -27,10 +28,8 @@ mkdir -p "$TMP/shim" "$TMP/work"
 mkdir -p "$TMP/home/.gradle" "$TMP/home/.config/alphagps/signing"
 printf 'placeholder\n' > "$TMP/home/.config/alphagps/signing/release.jks"
 
-# 主仓库参数外置（scripts/release.local.env 不入库）：沙箱用环境变量注入占位值。
-export ALPHAGPS_PRIMARY_HOST=forge.example.com:443
-export ALPHAGPS_PRIMARY_REPO=owner/alphagps
-export ALPHAGPS_PRIMARY_REMOTE=primary
+# 发版的唯一目的地是公开 GitHub 仓库（常量在 release_lib.sh），沙箱不需要任何目的地配置；
+# 沙箱内的 scripts/ 不含 release.local.env，故不会读到本机真实配置。
 
 PASS=0; FAILED=0
 check() { # check <desc> <expr...>
@@ -146,10 +145,6 @@ setup_sandbox() { # $1=gradlew-body
   make_test_pass "$SB/home/jdk/bin" "$SB/home"
   printf 'placeholder\n' > "$SB/home/.config/alphagps/signing/release.jks"
   ( cd "$SB" && git init -q && git add -A && git -c user.email=t@t -c user.name=t commit -qm init )
-  # 本地 bare 仓库充当主仓库远端 "primary"，ls-remote 走本地路径，无网络
-  rm -rf -- "$TMP/primary.git"
-  git init -q --bare "$TMP/primary.git"
-  ( cd "$SB" && git remote add primary "$TMP/primary.git" )
   echo "$SB"
 }
 

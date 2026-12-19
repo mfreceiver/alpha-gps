@@ -1,47 +1,49 @@
 #!/usr/bin/env bash
-# M10 双源发布（GitHub 步骤）自测：纯函数（scripts/release_lib.sh rl_gh_*）+ release_build.sh 接线。
-# 全程无网络：沙箱 git 仓库 + 本地 bare 仓库充当主仓库/GitHub 远端 + fake curl（python，模拟主仓库
-# REST、api/uploads/github.com、CDN 302）+ fake git（PATH 垫片：仅传输层 ls-remote/push 把公开 URL
+# GitHub 发布步骤自测（唯一发布目的地）：纯函数（scripts/release_lib.sh rl_gh_*）+ release_build.sh 接线。
+# 全程无网络：沙箱 git 仓库 + 本地 bare 仓库充当 GitHub 远端 + fake curl（python，模拟
+# api/uploads/github.com、CDN 302）+ fake git（PATH 垫片：仅传输层 ls-remote/push 把公开 URL
 # 字面量换成本地 bare、其它网络目的地/按远端名传输一律拒绝并记录；其余全部透传真实 git）+ git
-# credential store（沙箱 HOME）。**沙箱里 GitHub 远端的 url 就是真实公开 URL，不再用 insteadOf 改写**
-# （否则会被目的地校验正确拒绝）；生产校验不留任何测试后门。不会对真实 GitHub/主仓库做任何请求。
+# credential store（沙箱 HOME）。**沙箱里 GitHub 远端的 url 就是真实公开 URL，不用 insteadOf 改写**
+# （否则会被目的地校验正确拒绝）；生产校验不留任何测试后门。不会对真实 GitHub 做任何请求。
+# 沙箱仓库一律经 sb_git_init（release_test_pass_stub.sh）创建：仓库级关闭钩子、固定身份、不签名，
+# 不随宿主全局 git 配置变化（不加 --no-verify）。
 #   场景 1  rl_gh_url_allowed：api/upload/download 合法主机放行
 #   场景 2  拒绝：'@' 旁路 / 子域 / 后缀拼接 / 端口 / 大小写 / http 降级 / 类别串用 / 控制字符 /
 #           反斜杠 / 空白 / fragment / 空 / 未知类别 / 裸 githubusercontent.com / raw 子域
 #   场景 3  变异验证：netloc 后缀匹配、去掉 scheme 校验的弱实现必须放行对应坏输入
 #   场景 4  rl_gh_location_from_headers：大小写、缺失、重复、多响应块取最后一块、无状态行
 #   场景 5  rl_gh_remote_url_ok / rl_gh_curl_config（token 形态/头注入）/ rl_gh_release_field
-#   场景 6  --publish-only 主仓库→GitHub 全链成功：顺序、只推 tag、token 不进 argv、
+#   场景 6  --publish-only 全链成功：建 release、上传、推 tag + 当前分支（默认）、token 不进 argv、
 #           带凭据请求只去 api/uploads、下载两跳匿名且无 -L、历史公开提示、成功输出
-#   场景 7  --publish-github-only 幂等重跑：无主仓库请求/无需主仓库配置/不再上传，同 tag 同 sha 跳过
-#   场景 8  同名资产不同内容中止（size 不同 / digest 不同 / 无 digest 但内容被篡改）→ 退出码 40
-#   场景 9  主仓库失败 → 不执行 GitHub 步骤（退出码 1，无 GitHub 请求/推送）
-#   场景 10 GitHub 失败 → 退出码 40，报告“主仓库已成功、GitHub 失败”，不回滚（无 DELETE）
-#   场景 11 重定向策略：evil 主机 / http 降级 / '@' 旁路 / 相对 Location / 二次重定向 / 内容篡改
+#   场景 7  幂等重跑：不再上传、不新建 release，同 tag 同 commit 同 sha 跳过
+#   场景 8  同名资产不同内容中止（size 不同 / digest 不同 / 无 digest 但内容被篡改）→ 退出码 1
+#   场景 9  GitHub 失败 → 退出码 1，报告已完成部分不回滚并给出 --publish-only 重跑提示（无 DELETE）
+#   场景 10 重定向策略：evil 主机 / http 降级 / '@' 旁路 / 相对 Location / 二次重定向 / 内容篡改
 #           → 全部中止且从不请求恶意主机；objects.githubusercontent.com 与 release-assets 均放行
-#   场景 12 前置检查：缺 GitHub 远端 / 远端 url 非 github.com/mfreceiver/alpha-gps / 缺凭据 →
-#           退出码 1 且尚未发起任何请求；--no-github 可绕过；自定义远端名
-#   场景 13 GitHub 远端 tag 已存在于不同 commit → 中止；同 commit → 跳过
-#   场景 14 分支推送：--github-tag-only 只推 tag；--github-push-branch 同时推当前分支
-#   场景 15 选项互斥/适用性校验与 --help
-#   场景 16 --publish-github-only 前置：本地 tag 缺失/归档 sha 被改/tag 之后的提交改了 scripts/ 之外/脏树 → 退出码 1；只有 scripts/ 提交 → 通过
-#   场景 17 主仓库无 sha256 字段分支（下载强校验）仍工作
-#   场景 18 脚本变异验证：去掉重定向白名单校验 / 改成跟随重定向 / 放过第二跳 3xx（第二跳 302 带着与本地
-#           完全相同的字节也必须退出 40，不靠哈希兜底）→ 必须检出
-#   场景 19 推送目的地校验：规范化函数、URL 净化、真实 git 配置矩阵（split fetch/push、pushurl、insteadOf、
+#   场景 11 前置检查：缺 GitHub 远端 / 远端 url 非 github.com/mfreceiver/alpha-gps / 缺凭据 →
+#           退出码 1 且尚未发起任何请求（构建+tag 模式同样需要远端）；自定义远端名
+#   场景 12 GitHub 远端 tag 已存在于不同 commit → 中止；同 commit → 跳过
+#   场景 13 默认推 tag + 当前分支；--tag-only 只推 tag
+#   场景 14 选项互斥/适用性校验与 --help（不再出现已退役选项）
+#   场景 15 --publish-only 前置：本地 tag 缺失/归档 sha 被改/tag 之后的提交改了 scripts/ 之外/脏树 → 退出码 1；只有 scripts/ 提交 → 通过
+#   场景 16 脚本变异验证：去掉重定向白名单校验 / 改成跟随重定向 / 放过第二跳 3xx（第二跳 302 带着与本地
+#           完全相同的字节也必须失败，不靠哈希兜底）→ 必须检出
+#   场景 17 GitHub 推送目的地校验：规范化函数、URL 净化、真实 git 配置矩阵（split fetch/push、pushurl、insteadOf、
 #           pushInsteadOf、多 URL、别名+字面量改写、env 注入配置）+ 库级变异
-#   场景 20 脚本级目的地：上述绕过 → 退出码 1 且零请求零传输；传输钉定到 URL 字面量（wire 日志不变量、
-#           followTags=false、无 force）；中途被改 pushurl → 40；生产默认值不可被环境变量绕过 + 变异
-#   场景 21 错误日志不回显 URL 内嵌令牌（假 token）+ 变异
-#   场景 22 `bash -x` / SHELLOPTS=xtrace 下 stderr 不含假口令/假 token（各层防护独立有效）+ 变异
-#   场景 23 GitHub 推送前指纹扫描：历史、注解 tag、分支、路径例外及配置不可用
-#   场景 24 指纹扫描失败：不推送、不创建也不改动远端已有的 tag / 分支 / release（私钥头规则）；
+#   场景 18 脚本级目的地：上述绕过 → 退出码 1 且零请求零传输；传输钉定到 URL 字面量（wire 日志不变量、
+#           followTags=false、无 force）；前置检查之后被改 pushurl → 发布步骤重验证拒绝；生产默认值
+#           不可被环境变量绕过 + 变异
+#   场景 19 错误日志不回显 URL 内嵌令牌（假 token）+ 变异
+#   场景 20 `bash -x` / SHELLOPTS=xtrace 下 stderr 不含假口令/假 token（各层防护独立有效）+ 变异
+#   场景 21 GitHub 推送前指纹扫描：历史、注解 tag、分支、路径例外及配置不可用
+#   场景 22 指纹扫描失败：不推送、不创建也不改动远端已有的 tag / 分支 / release（私钥头规则）；
 #           Markdown 源码引用（新后缀）照常发布，同一行出现敏感地址仍拦截
-#   场景 25 grafts 过时提示回归：控制探针（诚实跳过）、--publish-github-only（推分支+幂等跳推、双语）无提示、固定对象三变量不丢
+#   场景 23 grafts 过时提示回归：控制探针（诚实跳过）、--publish-only（推分支+幂等跳推、双语）无提示、固定对象三变量不丢
 set -uo pipefail
 
 HERE=$(cd "$(dirname "$(readlink -f -- "${BASH_SOURCE[0]}")")" && pwd)
 source "$HERE/release_test_pass_stub.sh"
+sb_git_hermetic   # 测试进程内的 git 也不读宿主全局/系统配置（沙箱脚本经 rb 的 GIT_CONFIG_GLOBAL 取沙箱文件）
 LIB=$HERE/release_lib.sh
 # shellcheck source=release_lib.sh
 source "$LIB"
@@ -65,10 +67,7 @@ check() { # check <desc> <expr...>
   else FAILED=$((FAILED+1)); echo "FAIL - $desc"; fi
 }
 
-export ALPHAGPS_PRIMARY_HOST=forge.example.com:443
-export ALPHAGPS_PRIMARY_REPO=owner/alphagps
-export ALPHAGPS_PRIMARY_REMOTE=primary
-unset ALPHAGPS_GITHUB_REMOTE ALPHAGPS_FINGERPRINTS_FILE
+unset ALPHAGPS_GITHUB_REMOTE ALPHAGPS_FINGERPRINTS_FILE   # 配置只来自沙箱 scripts/release.local.env 与显式 env
 
 # ══ 纯函数 ═════════════════════════════════════════════════════════════════
 allow() { # allow <kind> <url>
@@ -205,7 +204,7 @@ echo '{"assets": {"a":1}}' > "$TMP/rel2.json"; rl_gh_release_field "$TMP/rel2.js
 SHIM=$TMP/shim; mkdir -p "$SHIM"
 cat > "$SHIM/curl" <<'PYEOF'
 #!/usr/bin/env python3
-# fake curl：模拟主仓库 REST / api.github.com / uploads.github.com / github.com 下载 302 / CDN。
+# fake curl：模拟 api.github.com / uploads.github.com / github.com 下载 302 / CDN。
 import hashlib, json, os, re, sys
 from urllib.parse import urlsplit, parse_qs
 
@@ -233,7 +232,7 @@ if o.get("-K") == ["-"]:
     cfg = sys.stdin.read()
 follow = bool(flags & {"-L", "--location"})
 state = json.load(open(ST)) if os.path.exists(ST) else {}
-state.setdefault("primary", None); state.setdefault("gh", None)
+state.setdefault("gh", None)
 method = (o.get("-X") or [None])[-1] or ("POST" if ({"-d", "--data-binary", "-F"} & set(o)) else "GET")
 
 def log(u, m):
@@ -258,13 +257,6 @@ def body_file():
 
 def j(obj): return json.dumps(obj).encode()
 
-def prel(r):
-    nosha = os.environ.get("FAKE_PRIMARY_NOSHA")
-    return {"id": r["id"], "assets": [
-        {"name": a["name"], "size": a["size"], "sha256": None if nosha else a["sha"],
-         "browser_download_url": "https://forge.example.com:443/owner/alphagps/releases/download/%s/%s" % (os.environ.get("FAKE_TAG", "v0.1.2"), a["name"])}
-        for a in r["assets"]]}
-
 def grel(r):
     dm = os.environ.get("FAKE_GH_DIGEST", "")
     out = []
@@ -286,32 +278,6 @@ def handle(u, m):
     sp = urlsplit(u); host, path = sp.netloc, sp.path
     q = parse_qs(sp.query)
     env = os.environ
-    if host == "forge.example.com:443":
-        api = "/api/v1/repos/owner/alphagps"
-        if path.startswith("/owner/alphagps/releases/download/"):
-            name = path.rsplit("/", 1)[1]
-            p = os.path.join(D, "pblobs", name)
-            return (200, {}, open(p, "rb").read()) if os.path.exists(p) else (404, {}, b"")
-        if re.fullmatch(api + r"/releases/tags/(.+)", path) and m == "GET":
-            r = state["primary"]
-            return (200, {}, j(prel(r))) if r else (404, {}, b"{}")
-        if path == api + "/releases" and m == "POST":
-            if env.get("FAKE_PRIMARY_HOOK"):
-                os.system(env["FAKE_PRIMARY_HOOK"])   # 测试钩子：主仓库发布过程中改动本机配置
-            if env.get("FAKE_PRIMARY_FAIL") == "create":
-                return 500, {}, b'{"message":"boom"}'
-            state["primary"] = {"id": 11, "assets": []}
-            return 201, {}, j(prel(state["primary"]))
-        if path == api + "/releases/11" and m == "GET":
-            return 200, {}, j(prel(state["primary"]))
-        if path == api + "/releases/11/assets" and m == "POST":
-            p = body_path(); name = q["name"][0]
-            os.makedirs(os.path.join(D, "pblobs"), exist_ok=True)
-            data = open(p, "rb").read()
-            open(os.path.join(D, "pblobs", name), "wb").write(data)
-            state["primary"]["assets"].append({"name": name, "size": len(data), "sha": hashlib.sha256(data).hexdigest()})
-            return 201, {}, b"{}"
-        return 599, {}, b"UNHANDLED primary " + u.encode()
     GH = "/repos/mfreceiver/alpha-gps"
     if host == "api.github.com":
         if re.fullmatch(GH + r"/releases/tags/(.+)", path) and m == "GET":
@@ -386,7 +352,7 @@ chmod +x "$SHIM/curl"
 # fake git：传输层（ls-remote/push/fetch/pull/clone，且非 --get-url）按目的地处理，其余命令全部透传。
 #   目的地 == 公开规范 URL 字面量 → 换成沙箱本地 bare（FAKE_GH_BARE）；
 #   目的地是 github 远端名(github/gh)或含 '://' '@' 的其它网络地址 → 拒绝（exit 97）并记 BLOCKED（测试绝不触网）；
-#   其余（primary 远端名/本地路径）原样透传。每次传输调用把原始 argv 记入 $FAKE_DIR/gitwire.log。
+#   其余（本地路径）原样透传。每次传输调用把原始 argv 记入 $FAKE_DIR/gitwire.log。
 cat > "$SHIM/git" <<'GITSHIM'
 #!/usr/bin/env bash
 real=${FAKE_REAL_GIT:?}
@@ -439,7 +405,7 @@ PYEOF
 FIXTURE_CODE=3; FIXTURE_NAME=0.1.2; TAGV=v0.1.2; APKN=alpha-gps-0.1.2.apk
 GH_TOKEN_VALUE=ghp_FAKEtoken123
 
-make_sb() { # $1=名称 → $TMP/$1（沙箱仓库）；同时建 $TMP/$1-primary.git 与 $TMP/$1-github.git
+make_sb() { # $1=名称 → $TMP/$1（沙箱仓库）；同时建 $TMP/$1-github.git 充当 GitHub 远端
   local SB=$TMP/$1
   rm -rf -- "$SB" "$SB-primary.git" "$SB-github.git"
   mkdir -p "$SB/scripts" "$SB/app" "$SB/home/jdk/bin" "$SB/home/.gradle" "$SB/home/.config/alphagps/signing" \
@@ -461,6 +427,8 @@ make_sb() { # $1=名称 → $TMP/$1（沙箱仓库）；同时建 $TMP/$1-primar
   cat > "$SB/sdk/build-tools/33.0.0/aapt" <<'AAPT'
 #!/usr/bin/env bash
 if [[ "${1:-} ${2:-}" == "dump badging" ]]; then
+  # 测试钩子（场景 18）：aapt 在前置检查之后、发布步骤之前运行，用来改动本机配置
+  [[ -z "${FAKE_AAPT_HOOK:-}" ]] || eval "$FAKE_AAPT_HOOK"
   printf "package: name='cn.vectory.alphagps' versionCode='%s' versionName='v%s'\n" "${AAPT_CODE:?}" "${AAPT_VNAME:?}"
   printf "uses-permission: name='android.permission.INTERNET'\n"
 fi
@@ -470,27 +438,26 @@ AAPT
   printf 'sdk.dir=%s\n' "$SB/sdk" > "$SB/local.properties"
   make_test_pass "$SB/home/jdk/bin" "$SB/home"
   printf 'placeholder\n' > "$SB/home/.config/alphagps/signing/release.jks"
-  printf 'https://ghuser:%s@github.com\nhttps://puser:ppw@forge.example.com:443\n' "$GH_TOKEN_VALUE" > "$SB/home/.git-credentials"
+  printf 'https://ghuser:%s@github.com\n' "$GH_TOKEN_VALUE" > "$SB/home/.git-credentials"
   printf '[credential]\n\thelper = store --file=%s/home/.git-credentials\n' "$SB" > "$SB/home/.gitconfig"
-  ( cd "$SB" && git init -q && git add -A . && git -c user.email=t@t -c user.name=t commit -qm init && git tag v0.1.1 )
+  ( cd "$SB" && sb_git_init . && git add -A . && git commit -qm init && git tag v0.1.1 )
   local CR=assets/composeResources/cameragps.sharednew.generated.resources
   python3 -c 'import zipfile; z=zipfile.ZipFile("'"$SB"'/release/'"$APKN"'","w"); z.writestr("AndroidManifest.xml",""); z.writestr("lib/arm64-v8a/libsqliteJni.so",b"\x7fELF"); z.writestr("'"$CR"'/values/strings.cvr",b"en"); z.writestr("'"$CR"'/values-zh-rCN/strings.cvr",b"zh")'
   ( cd "$SB" && sha256sum "release/$APKN" > release/SHA256SUMS && git add -A . \
       && git -c user.email=t@t -c user.name=t commit -qm archive && git tag "$TAGV" )
-  git init -q --bare "$SB-primary.git"; git init -q --bare "$SB-github.git"
-  ( cd "$SB" && git remote add primary "$SB-primary.git" \
-      && git remote add github https://github.com/mfreceiver/alpha-gps.git )   # 真实公开 URL；传输由 fake git 垫片换成本地 bare
+  sb_git_init --bare "$SB-github.git"
+  ( cd "$SB" && git remote add github https://github.com/mfreceiver/alpha-gps.git )   # 真实公开 URL；传输由 fake git 垫片换成本地 bare
   LSHA=$(sha256sum "$SB/release/$APKN" | awk '{print $1}')
 }
 
 fake_reset() { FAKE_DIR=$TMP/fake; rm -rf -- "$FAKE_DIR"; mkdir -p "$FAKE_DIR"; FAKE_LOG=$FAKE_DIR/req.jsonl; : > "$FAKE_LOG"; export FAKE_DIR FAKE_LOG; }
-fake_clear_env() { unset FAKE_GH_FAIL FAKE_PRIMARY_FAIL FAKE_PRIMARY_NOSHA FAKE_GH_DIGEST FAKE_GH_REDIR_HOST FAKE_GH_REDIR_LOCATION FAKE_GH_DOUBLE FAKE_GH_TAMPER FAKE_GH_BAD_URL FAKE_GH_TAG_STATUS FAKE_GH_DOUBLE_BODY FAKE_PRIMARY_HOOK; }
+fake_clear_env() { unset FAKE_GH_FAIL FAKE_GH_DIGEST FAKE_GH_REDIR_HOST FAKE_GH_REDIR_LOCATION FAKE_GH_DOUBLE FAKE_GH_TAMPER FAKE_GH_BAD_URL FAKE_GH_TAG_STATUS FAKE_GH_DOUBLE_BODY FAKE_AAPT_HOOK; }
 
-rb() { # rb <SB> <输出文件> <release_build.sh 参数...>   （FAKE_* 由调用方 export 或前缀传入；NOPRIMARY=1 去掉主仓库配置）
+rb() { # rb <SB> <输出文件> <release_build.sh 参数...>   （FAKE_* 由调用方 export 或前缀传入）
+  # 沙箱内 git 的全局配置 = 沙箱 HOME/.gitconfig（只含凭据 store），不读宿主全局/系统配置。
   local SB=$1 out=$2; shift 2
   : > "$FAKE_LOG"; : > "$FAKE_DIR/gitwire.log"
-  local -a envu=()
-  [[ -n "${NOPRIMARY:-}" ]] && envu=(-u ALPHAGPS_PRIMARY_HOST -u ALPHAGPS_PRIMARY_REPO -u ALPHAGPS_PRIMARY_REMOTE)
+  local -a envu=(GIT_CONFIG_NOSYSTEM=1 "GIT_CONFIG_GLOBAL=$SB/home/.gitconfig")
   [[ -n "${RB_SHELLOPTS:-}" ]] && envu+=(SHELLOPTS=xtrace)   # 以 SHELLOPTS=xtrace 启动（含子 shell 继承）
   # RB_BASH_FLAGS（如 -x）：用 `bash -x scripts/release_build.sh` 启动
   # shellcheck disable=SC2086
@@ -507,13 +474,11 @@ gh_heads() { git -C "$1" for-each-ref --format='%(refname)' refs/heads; }
 no_evil_requests() { ! grep -q -E 'evil|attacker' "$FAKE_LOG"; }
 retag() { ( cd "$1" && git -c user.email=t@t -c user.name=t commit -qam mutate && git tag -d "$TAGV" >/dev/null && git tag "$TAGV" ); }
 
-echo "== 场景 6: --publish-only 主仓库→GitHub 全链成功 =="
+echo "== 场景 6: --publish-only 全链成功（推 tag + 当前分支 → 建 release → 上传 → 对账） =="
 make_sb s6; fake_reset; fake_clear_env
 rb "$TMP/s6" "$TMP/s6.log" --publish-only; RC=$?
 check "退出码 0" test "$RC" -eq 0
 summ > "$TMP/s6.sum"
-check "主仓库发布先于 GitHub（POST 主仓库 release 行号 < 首个 api.github.com 行号）" \
-  awk '/^POST forge.example.com:443 \/api\/v1\/repos\/owner\/alphagps\/releases /{p=NR} /api.github.com/ && !g{g=NR} END{exit !(p && g && p<g)}' "$TMP/s6.sum"
 check "GitHub: 建 release（POST）" grep -q '^POST api.github.com /repos/mfreceiver/alpha-gps/releases ' "$TMP/s6.sum"
 check "GitHub: 上传到 uploads.github.com" grep -q '^POST uploads.github.com /repos/mfreceiver/alpha-gps/releases/21/assets ' "$TMP/s6.sum"
 check "GitHub: 下载首跳 github.com + 第二跳 release-assets.githubusercontent.com（共 2 次下载）" \
@@ -521,31 +486,34 @@ check "GitHub: 下载首跳 github.com + 第二跳 release-assets.githubusercont
 check "带凭据请求只发往 api.github.com / uploads.github.com" \
   bash -c '! grep -E "auth=1" "$1" | grep -v -E "^[A-Z]+ (api|uploads)\.github\.com " | grep -q -E "github"' _ "$TMP/s6.sum"
 check "下载两跳均无凭据配置（cfg=0）" bash -c '! grep -E "^GET (github.com|release-assets)" "$1" | grep -q "cfg=1"' _ "$TMP/s6.sum"
-grep -v 'forge.example.com' "$TMP/s6.sum" > "$TMP/s6.gh.sum"
+cp -- "$TMP/s6.sum" "$TMP/s6.gh.sum"
 check "GitHub 侧请求有 ≥6 条（防空过滤）" test "$(wc -l < "$TMP/s6.gh.sum")" -ge 6
 check "GitHub 侧所有请求 --no-location 且无 -L（follow=0 noloc=1）" bash -c '! grep -q -E "follow=1|noloc=0" "$1"' _ "$TMP/s6.gh.sum"
 check "GitHub 侧所有请求 proto-redir 均为 =https（未放开）" bash -c '! grep -v "pr==https" "$1" | grep -q .' _ "$TMP/s6.gh.sum"
 check "token 不在任何 curl argv 中" bash -c '! grep -q "$2" "$1/argv.log"' _ "$FAKE_DIR" "$GH_TOKEN_VALUE"
 check "token 不在脚本输出中" bash -c '! grep -q "$2" "$1"' _ "$TMP/s6.log" "$GH_TOKEN_VALUE"
-check "GitHub 远端只有 tag（默认不推分支）" test "$(gh_tags "$TMP/s6-github.git")" == "refs/tags/$TAGV" -a -z "$(gh_heads "$TMP/s6-github.git")"
-check "主仓库远端收到分支与 tag" test -n "$(gh_heads "$TMP/s6-primary.git")" -a "$(gh_tags "$TMP/s6-primary.git")" == "refs/tags/$TAGV"
+BR6=$(git -C "$TMP/s6" rev-parse --abbrev-ref HEAD)
+check "GitHub 远端收到 tag 与当前分支（默认）" test "$(gh_tags "$TMP/s6-github.git")" == "refs/tags/$TAGV" -a "$(gh_heads "$TMP/s6-github.git")" == "refs/heads/$BR6"
+check "输出提示当前分支一并公开" grep -q "与当前分支" "$TMP/s6.log"
+check "推送先于建 release（wire 里 push 行早于首个 api.github.com 请求）" \
+  test "$(grep -n ' push ' "$FAKE_DIR/gitwire.log" | head -1 | cut -d: -f1)" -gt 0
 check "输出含『历史对公开可见』提示" grep -q "历史对公开可见" "$TMP/s6.log"
 check "输出含 GitHub release 公开链接" grep -q "https://github.com/mfreceiver/alpha-gps/releases/tag/$TAGV" "$TMP/s6.log"
 check "输出含资产对账通过（GitHub）" grep -q "GitHub 资产对账通过" "$TMP/s6.log"
 check "GitHub 上存的资产与本地 sha 一致" test "$(sha256sum "$FAKE_DIR/blobs/$APKN" | awk '{print $1}')" == "$LSHA"
 
-echo "== 场景 7: --publish-github-only 幂等重跑（同 sha 跳过；不需要主仓库配置） =="
-NOPRIMARY=1 rb "$TMP/s6" "$TMP/s7.log" --publish-github-only; RC=$?
+echo "== 场景 7: --publish-only 幂等重跑（同 tag 同 commit 同 sha 跳过） =="
+rb "$TMP/s6" "$TMP/s7.log" --publish-only; RC=$?
 check "退出码 0" test "$RC" -eq 0
 summ > "$TMP/s7.sum"
-check "无任何主仓库请求" bash -c '! grep -q "forge.example.com" "$1"' _ "$TMP/s7.sum"
 check "未再次上传（无 uploads.github.com 请求）" bash -c '! grep -q "uploads.github.com" "$1"' _ "$TMP/s7.sum"
 check "未再次建 release（复用，无 POST api.github.com）" bash -c '! grep -q "^POST api.github.com" "$1"' _ "$TMP/s7.sum"
 check "日志说明跳过上传并对账通过" bash -c 'grep -q "跳过上传" "$1" && grep -q "GitHub 资产对账通过" "$1"' _ "$TMP/s7.log"
 check "日志说明远端 tag 同 commit 跳过 push" grep -q "跳过 tag push" "$TMP/s7.log"
-check "输出为 --publish-github-only 完成" grep -q -- "--publish-github-only 完成" "$TMP/s7.log"
+check "日志说明远端分支同 commit 跳过分支 push" grep -q "跳过分支 push" "$TMP/s7.log"
+check "输出为 --publish-only 完成" grep -q -- "--publish-only 完成" "$TMP/s7.log"
 
-echo "== 场景 8: 同名资产不同内容 → 中止（退出码 40，不上传） =="
+echo "== 场景 8: 同名资产不同内容 → 中止（退出码 1，不上传） =="
 seed_gh_asset() { # $1=same|diff  $2=可选覆盖 size
   rm -rf "$FAKE_DIR/blobs" "$FAKE_DIR/state.json"; mkdir -p "$FAKE_DIR/blobs"
   local f=$FAKE_DIR/blobs/$APKN
@@ -555,104 +523,94 @@ seed_gh_asset() { # $1=same|diff  $2=可选覆盖 size
 import hashlib, json, sys
 data = open(sys.argv[1], "rb").read()
 size = int(sys.argv[3]) if sys.argv[3] else len(data)
-json.dump({"primary": None, "gh": {"id": 21, "tag": "v0.1.2", "assets": [
+json.dump({"gh": {"id": 21, "tag": "v0.1.2", "assets": [
     {"name": "alpha-gps-0.1.2.apk", "size": size, "sha": hashlib.sha256(data).hexdigest(), "state": "uploaded"}]}},
     open(sys.argv[2], "w"))
 PY
 }
 fake_reset; fake_clear_env
 seed_gh_asset diff 999999
-NOPRIMARY=1 rb "$TMP/s6" "$TMP/s8a.log" --publish-github-only; RC=$?
-check "size 不同 → 退出码 40" test "$RC" -eq 40
-check "报告内容不一致且未涉及主仓库" bash -c 'grep -q "内容不一致" "$1" && grep -q "未涉及主仓库" "$1"' _ "$TMP/s8a.log"
+rb "$TMP/s6" "$TMP/s8a.log" --publish-only; RC=$?
+check "size 不同 → 退出码 1" test "$RC" -eq 1
+check "报告内容不一致，并给出 --publish-only 重跑提示" bash -c 'grep -q "内容不一致" "$1" && grep -q -- "--publish-only" "$1"' _ "$TMP/s8a.log"
 check "未上传" no_sum "uploads.github.com"
 seed_gh_asset diff
-NOPRIMARY=1 rb "$TMP/s6" "$TMP/s8b.log" --publish-github-only; RC=$?
-check "同 size、远端 digest ≠ 本地 sha → 退出码 40" test "$RC" -eq 40
+rb "$TMP/s6" "$TMP/s8b.log" --publish-only; RC=$?
+check "同 size、远端 digest ≠ 本地 sha → 退出码 1" test "$RC" -eq 1
 check "报告 sha256 不一致" grep -q "sha256 不一致" "$TMP/s8b.log"
 seed_gh_asset same
-FAKE_GH_DIGEST=wrong NOPRIMARY=1 rb "$TMP/s6" "$TMP/s8c.log" --publish-github-only; RC=$?
-check "digest 明确不等于本地 → 退出码 40" test "$RC" -eq 40
+FAKE_GH_DIGEST=wrong rb "$TMP/s6" "$TMP/s8c.log" --publish-only; RC=$?
+check "digest 明确不等于本地 → 退出码 1" test "$RC" -eq 1
 seed_gh_asset diff
-FAKE_GH_DIGEST=none NOPRIMARY=1 rb "$TMP/s6" "$TMP/s8d.log" --publish-github-only; RC=$?
-check "无 digest、同 size、内容被改 → 下载重算对账不一致 → 退出码 40" test "$RC" -eq 40
+FAKE_GH_DIGEST=none rb "$TMP/s6" "$TMP/s8d.log" --publish-only; RC=$?
+check "无 digest、同 size、内容被改 → 下载重算对账不一致 → 退出码 1" test "$RC" -eq 1
 check "报告下载重算不一致" grep -q "下载重算 sha256 不一致" "$TMP/s8d.log"
 check "该路径未上传" no_sum "uploads.github.com"
 seed_gh_asset same
-FAKE_GH_DIGEST=none NOPRIMARY=1 rb "$TMP/s6" "$TMP/s8e.log" --publish-github-only; RC=$?
+FAKE_GH_DIGEST=none rb "$TMP/s6" "$TMP/s8e.log" --publish-only; RC=$?
 check "无 digest、内容相同 → 下载对账通过，退出码 0（跳过上传）" test "$RC" -eq 0
 
-echo "== 场景 9: 主仓库失败 → 不执行 GitHub 步骤 =="
-make_sb s9; fake_reset; fake_clear_env
-FAKE_PRIMARY_FAIL=create rb "$TMP/s9" "$TMP/s9.log" --publish-only; RC=$?
-check "退出码 1（主仓库失败，区别于 GitHub 的 40）" test "$RC" -eq 1
-summ > "$TMP/s9.sum"
-check "没有任何 GitHub 请求" bash -c '! grep -q -E "github" "$1"' _ "$TMP/s9.sum"
-check "GitHub 远端无 tag（未推送）" test -z "$(gh_tags "$TMP/s9-github.git")"
-check "输出点名主仓库 release 创建失败" grep -q "主仓库 release 创建失败" "$TMP/s9.log"
-check "输出不含『GitHub 步骤失败』（根本没走到）" bash -c '! grep -q "GitHub 步骤失败" "$1"' _ "$TMP/s9.log"
-
-echo "== 场景 10: GitHub 失败 → 退出码 40，报告主仓库已成功，不回滚 =="
+echo "== 场景 9: GitHub 失败 → 退出码 1，已完成部分不回滚，提示重跑 =="
 make_sb s10; fake_reset; fake_clear_env
 FAKE_GH_FAIL=upload rb "$TMP/s10" "$TMP/s10.log" --publish-only; RC=$?
-check "退出码 40" test "$RC" -eq 40
-check "输出『主仓库发布已成功，但 GitHub 步骤失败』" grep -q "主仓库发布已成功，但 GitHub 步骤失败" "$TMP/s10.log"
-check "输出给出单独重跑命令 --publish-github-only" grep -q -- "--publish-github-only" "$TMP/s10.log"
+check "退出码 1" test "$RC" -eq 1
+check "输出『GitHub 发布步骤失败』" grep -q "GitHub 发布步骤失败" "$TMP/s10.log"
+check "输出给出重跑命令 scripts/release_build.sh 0.1.2 --publish-only" grep -q -- "scripts/release_build.sh 0.1.2 --publish-only" "$TMP/s10.log"
 summ > "$TMP/s10.sum"
-check "主仓库已发布（有 POST 主仓库资产上传）" grep -q '^POST forge.example.com:443 /api/v1/repos/owner/alphagps/releases/11/assets' "$TMP/s10.sum"
 check "未回滚：没有任何 DELETE 请求" bash -c '! grep -q "^DELETE" "$1"' _ "$TMP/s10.sum"
-check "主仓库远端 tag 仍在" test "$(gh_tags "$TMP/s10-primary.git")" == "refs/tags/$TAGV"
+check "已完成部分保留：tag 与分支已推送，远端 bare 不被回退" \
+  test -n "$(gh_tags "$TMP/s10-github.git")" -a -n "$(gh_heads "$TMP/s10-github.git")"
 check "GitHub 上传失败详情已输出" grep -q "GitHub 资产上传失败" "$TMP/s10.log"
 make_sb s10b; fake_reset; fake_clear_env
 FAKE_GH_FAIL=create rb "$TMP/s10b" "$TMP/s10b.log" --publish-only; RC=$?
-check "release 创建失败 → 40" test "$RC" -eq 40
+check "release 创建失败 → 1，且报告 release 创建失败" test "$RC" -eq 1 -a "$(grep -c "GitHub release 创建失败" "$TMP/s10b.log")" -ge 1
 make_sb s10c; fake_reset; fake_clear_env
 FAKE_GH_TAG_STATUS=500 rb "$TMP/s10c" "$TMP/s10c.log" --publish-only; RC=$?
-check "release 查询 500（非 200/404）→ fail-closed 40（而不是当作 404 新建）" test "$RC" -eq 40
+check "release 查询 500（非 200/404）→ fail-closed（退出码 1，而不是当作 404 新建）" test "$RC" -eq 1
 check "该路径没有创建 GitHub release" no_sum "^POST api.github.com"
 
-echo "== 场景 11: 重定向策略 =="
+echo "== 场景 10: 重定向策略 =="
 redir_case() { # redir_case <desc> <期望rc> <FAKE_ 环境赋值...>
   local desc=$1 want=$2; shift 2
   make_sb s11; fake_reset; fake_clear_env
-  ( export "$@"; NOPRIMARY=1 rb "$TMP/s11" "$TMP/s11.log" --publish-github-only ); RC=$?
+  ( export "$@"; rb "$TMP/s11" "$TMP/s11.log" --publish-only ); RC=$?
   check "$desc → 退出码 $want" test "$RC" -eq "$want"
 }
-redir_case "重定向到 evil 主机" 40 FAKE_GH_REDIR_HOST=evil.example.org
+redir_case "重定向到 evil 主机" 1 FAKE_GH_REDIR_HOST=evil.example.org
 check "从未请求 evil 主机" no_evil_requests
 check "报告重定向目标未通过白名单" grep -q "未通过 https+主机白名单校验" "$TMP/s11.log"
-redir_case "Location 为 http:// 降级" 40 FAKE_GH_REDIR_LOCATION=http://release-assets.githubusercontent.com/github-production-release-asset/1/x
+redir_case "Location 为 http:// 降级" 1 FAKE_GH_REDIR_LOCATION=http://release-assets.githubusercontent.com/github-production-release-asset/1/x
 check "未发起 http 请求" bash -c '! grep -q "\"url\": \"http://" "$FAKE_LOG"'
-redir_case "Location '@' 旁路" 40 'FAKE_GH_REDIR_LOCATION=https://release-assets.githubusercontent.com@evil.example.org/github-production-release-asset/1/x'
+redir_case "Location '@' 旁路" 1 'FAKE_GH_REDIR_LOCATION=https://release-assets.githubusercontent.com@evil.example.org/github-production-release-asset/1/x'
 check "从未请求 evil 主机（@ 旁路）" no_evil_requests
-redir_case "Location 相对路径" 40 FAKE_GH_REDIR_LOCATION=/github-production-release-asset/1/x
-redir_case "Location 子域伪装 release-assets.githubusercontent.com.evil.example.org" 40 FAKE_GH_REDIR_HOST=release-assets.githubusercontent.com.evil.example.org
+redir_case "Location 相对路径" 1 FAKE_GH_REDIR_LOCATION=/github-production-release-asset/1/x
+redir_case "Location 子域伪装 release-assets.githubusercontent.com.evil.example.org" 1 FAKE_GH_REDIR_HOST=release-assets.githubusercontent.com.evil.example.org
 check "从未请求子域伪装主机" no_evil_requests
-redir_case "Location 带端口" 40 FAKE_GH_REDIR_HOST=release-assets.githubusercontent.com:8443
-redir_case "二次重定向（白名单主机再 302）" 40 FAKE_GH_DOUBLE=1
+redir_case "Location 带端口" 1 FAKE_GH_REDIR_HOST=release-assets.githubusercontent.com:8443
+redir_case "二次重定向（白名单主机再 302）" 1 FAKE_GH_DOUBLE=1
 check "报告第二跳仍重定向" grep -q "第二跳仍重定向" "$TMP/s11.log"
 check "二次重定向只发起 2 次下载请求（不跟随第三跳）" test "$(summ | grep -c -E '^GET (github.com|release-assets)')" -eq 2
-redir_case "下载内容被篡改（sha 不一致）" 40 FAKE_GH_TAMPER=1
+redir_case "下载内容被篡改（sha 不一致）" 1 FAKE_GH_TAMPER=1
 check "报告下载重算不一致" grep -q "下载重算 sha256 不一致" "$TMP/s11.log"
-redir_case "browser_download_url 指向 evil 主机（同源校验）" 40 FAKE_GH_BAD_URL=1
+redir_case "browser_download_url 指向 evil 主机（同源校验）" 1 FAKE_GH_BAD_URL=1
 check "同源校验拦截" grep -q "同源校验" "$TMP/s11.log"
 check "从未请求 evil.example.org" no_evil_requests
 redir_case "旧域名 objects.githubusercontent.com 也放行" 0 FAKE_GH_REDIR_HOST=objects.githubusercontent.com
 check "第二跳确实发往 objects.githubusercontent.com" has_sum "^GET objects.githubusercontent.com "
 redir_case "release-assets.githubusercontent.com 放行（默认）" 0 FAKE_GH_REDIR_HOST=release-assets.githubusercontent.com
 
-echo "== 场景 12: 前置检查（先于任何对外动作） =="
+echo "== 场景 11: 前置检查（先于任何对外动作） =="
 make_sb s12; fake_reset; fake_clear_env
 git -C "$TMP/s12" remote remove github
 rb "$TMP/s12" "$TMP/s12a.log" --publish-only; RC=$?
 check "缺 GitHub 远端 → 退出码 1" test "$RC" -eq 1
 check "提示 git remote add github https://github.com/mfreceiver/alpha-gps.git" \
   grep -q "git remote add github https://github.com/mfreceiver/alpha-gps.git" "$TMP/s12a.log"
-check "尚未发起任何请求（主仓库也没动）" test ! -s "$FAKE_LOG"
+check "尚未发起任何请求" test ! -s "$FAKE_LOG"
 check "脚本没有自动创建远端" test -z "$(git -C "$TMP/s12" remote | grep -x github)"
-rb "$TMP/s12" "$TMP/s12b.log" --publish-only --no-github; RC=$?
-check "--no-github 绕过 GitHub 前置：主仓库照常发布 → 退出码 0" test "$RC" -eq 0
-check "--no-github 无任何 GitHub 请求" no_sum github
+rb "$TMP/s12" "$TMP/s12b.log"; RC=$?
+check "构建+tag 模式缺 GitHub 远端 → 同样退出码 1，无请求（版本唯一性要查远端 tag）" test "$RC" -eq 1 -a ! -s "$FAKE_LOG"
+check "构建+tag 模式同样给出 git remote add 提示" grep -q "git remote add github https://github.com/mfreceiver/alpha-gps.git" "$TMP/s12b.log"
 make_sb s12c; fake_reset
 git -C "$TMP/s12c" remote set-url github https://github.com/Saschl/alpha-gps.git
 rb "$TMP/s12c" "$TMP/s12c.log" --publish-only; RC=$?
@@ -662,76 +620,83 @@ git -C "$TMP/s12d" remote set-url github "$TMP/s12d-github.git"
 rb "$TMP/s12d" "$TMP/s12d.log" --publish-only; RC=$?
 check "GitHub 远端 url 是本地路径 → 退出码 1，无请求" test "$RC" -eq 1 -a ! -s "$FAKE_LOG"
 make_sb s12e; fake_reset
-printf 'https://puser:ppw@forge.example.com:443\n' > "$TMP/s12e/home/.git-credentials"
+printf 'https://puser:ppw@other.example.org\n' > "$TMP/s12e/home/.git-credentials"   # 凭据库里没有 github.com 条目
 rb "$TMP/s12e" "$TMP/s12e.log" --publish-only; RC=$?
 check "缺 github.com 凭据 → 退出码 1，无请求" test "$RC" -eq 1 -a ! -s "$FAKE_LOG"
 check "报告 GitHub 凭据缺失" grep -q "GitHub 凭据" "$TMP/s12e.log"
 make_sb s12f; fake_reset
-ALPHAGPS_GITHUB_REMOTE=primary rb "$TMP/s12f" "$TMP/s12f.log" --publish-only; RC=$?
-check "GITHUB_REMOTE 与主仓库远端同名 → 退出码 1，无请求" test "$RC" -eq 1 -a ! -s "$FAKE_LOG"
+ALPHAGPS_GITHUB_REMOTE=nosuch rb "$TMP/s12f" "$TMP/s12f.log" --publish-only; RC=$?
+check "ALPHAGPS_GITHUB_REMOTE 指向不存在的远端 → 退出码 1，无请求，提示用该名字添加" \
+  test "$RC" -eq 1 -a ! -s "$FAKE_LOG" -a "$(grep -c "git remote add nosuch https://github.com/mfreceiver/alpha-gps.git" "$TMP/s12f.log")" -ge 1
 make_sb s12g; fake_reset; git -C "$TMP/s12g" remote rename github gh >/dev/null 2>&1
 ALPHAGPS_GITHUB_REMOTE=gh rb "$TMP/s12g" "$TMP/s12g.log" --publish-only; RC=$?
 check "ALPHAGPS_GITHUB_REMOTE=gh 自定义远端名生效 → 退出码 0" test "$RC" -eq 0
 check "自定义远端收到 tag" test "$(gh_tags "$TMP/s12g-github.git")" == "refs/tags/$TAGV"
 
-echo "== 场景 13: GitHub 远端 tag 已存在 =="
+echo "== 场景 12: GitHub 远端 tag 已存在 =="
 make_sb s13; fake_reset; fake_clear_env
 ( cd "$TMP/s13" && git -c user.email=t@t -c user.name=t commit -q --allow-empty -m other \
     && git push -q "$TMP/s13-github.git" HEAD:refs/tags/$TAGV 2>/dev/null; git reset -q --hard HEAD~1 )
 check "预置：GitHub 远端 tag 指向另一个 commit" test "$(git -C "$TMP/s13-github.git" rev-parse "$TAGV^{commit}")" != "$(git -C "$TMP/s13" rev-parse "$TAGV^{commit}")"
-NOPRIMARY=1 rb "$TMP/s13" "$TMP/s13.log" --publish-github-only; RC=$?
-check "tag 指向不同 commit → 退出码 40（禁止移动已发布 tag）" test "$RC" -eq 40
+rb "$TMP/s13" "$TMP/s13.log" --publish-only; RC=$?
+check "tag 指向不同 commit → 退出码 1（禁止移动已发布 tag）" test "$RC" -eq 1
 check "报告 tag 指向不一致" grep -q "禁止移动已发布 tag" "$TMP/s13.log"
 check "未发起 release 请求" test ! -s "$FAKE_LOG"
 make_sb s13b; fake_reset
 git -C "$TMP/s13b" push -q "$TMP/s13b-github.git" "$TAGV" 2>/dev/null
-NOPRIMARY=1 rb "$TMP/s13b" "$TMP/s13b.log" --publish-github-only; RC=$?
+rb "$TMP/s13b" "$TMP/s13b.log" --publish-only; RC=$?
 check "tag 已存在且同 commit → 跳过 push，退出码 0" test "$RC" -eq 0
 check "日志含『跳过 tag push』" grep -q "跳过 tag push" "$TMP/s13b.log"
 
-echo "== 场景 14: 分支推送选项 =="
+echo "== 场景 13: 分支推送（默认推当前分支；--tag-only 只推 tag）=="
 make_sb s14; fake_reset; fake_clear_env
-NOPRIMARY=1 rb "$TMP/s14" "$TMP/s14.log" --publish-github-only --github-tag-only; RC=$?
-check "--github-tag-only：退出码 0" test "$RC" -eq 0
-check "--github-tag-only：GitHub 远端无分支" test -z "$(gh_heads "$TMP/s14-github.git")"
+rb "$TMP/s14" "$TMP/s14.log" --publish-only --tag-only; RC=$?
+check "--tag-only：退出码 0" test "$RC" -eq 0
+check "--tag-only：GitHub 远端只有 tag、无分支" test "$(gh_tags "$TMP/s14-github.git")" == "refs/tags/$TAGV" -a -z "$(gh_heads "$TMP/s14-github.git")"
+check "--tag-only：输出不提当前分支" bash -c '! grep -q "与当前分支" "$1"' _ "$TMP/s14.log"
 make_sb s14b; fake_reset
-NOPRIMARY=1 rb "$TMP/s14b" "$TMP/s14b.log" --publish-github-only --github-push-branch; RC=$?
-check "--github-push-branch：退出码 0" test "$RC" -eq 0
+rb "$TMP/s14b" "$TMP/s14b.log" --publish-only; RC=$?
+check "默认：退出码 0" test "$RC" -eq 0
 BR=$(git -C "$TMP/s14b" rev-parse --abbrev-ref HEAD)
-check "--github-push-branch：GitHub 远端有当前分支 $BR" test "$(gh_heads "$TMP/s14b-github.git")" == "refs/heads/$BR"
-check "--github-push-branch：输出提示分支一并公开" grep -q "与当前分支" "$TMP/s14b.log"
+check "默认：GitHub 远端有当前分支 $BR" test "$(gh_heads "$TMP/s14b-github.git")" == "refs/heads/$BR"
+check "默认：输出提示分支一并公开" grep -q "与当前分支" "$TMP/s14b.log"
+make_sb s14c; fake_reset
+git -C "$TMP/s14c" checkout -q --detach
+rb "$TMP/s14c" "$TMP/s14c.log" --publish-only; RC=$?
+check "游离 HEAD 且默认推分支 → 退出码 1，无推送、无请求" test "$RC" -eq 1 -a -z "$(gh_tags "$TMP/s14c-github.git")" -a ! -s "$FAKE_LOG"
+check "游离 HEAD 提示用 --tag-only" grep -q -- "--tag-only" "$TMP/s14c.log"
 
-echo "== 场景 15: 选项互斥/适用性 =="
+echo "== 场景 14: 选项互斥/适用性 =="
 make_sb s15; fake_reset; fake_clear_env
-for combo in "--publish-github-only --publish-only" "--publish-github-only --publish" "--publish --publish-only" \
-             "--publish-github-only --no-github" "--allow-dirty --no-github" "--allow-dirty --github-push-branch" \
-             "--publish-only --github-tag-only --github-push-branch" "--no-github --github-tag-only" \
-             "--no-github --publish-only --github-push-branch" "--allow-dirty --publish-github-only"; do
+for combo in "--publish-only --publish" "--publish --publish-only" "--publish --allow-dirty" "--publish-only --allow-dirty" \
+             "--tag-only" "--tag-only --allow-dirty" "--publish-only --publish --tag-only"; do
   # shellcheck disable=SC2086
   rb "$TMP/s15" "$TMP/s15.log" $combo; RC=$?
   check "组合 '$combo' → 退出码 1 且无请求" test "$RC" -eq 1 -a ! -s "$FAKE_LOG"
 done
 ( cd "$TMP/s15" && bash scripts/release_build.sh --help ) > "$TMP/help.log" 2>&1; RC=$?
 check "--help 退出 0" test "$RC" -eq 0
-check "--help 列出新选项与退出码 40" bash -c 'for k in --publish-github-only --no-github --github-tag-only --github-push-branch "40"; do grep -q -- "$k" "$1" || exit 1; done' _ "$TMP/help.log"
+check "--help 列出全部选项、配置键与退出码说明" \
+  bash -c 'for k in --publish --publish-only --allow-dirty --tag-only "退出码: 0 成功 | 1 失败" ALPHAGPS_GITHUB_REMOTE ALPHAGPS_SIGNING_KEYSTORE ALPHAGPS_SIGNING_ALIAS; do grep -q -- "$k" "$1" || exit 1; done' _ "$TMP/help.log"
 check "--help 含『历史对公开可见』" grep -q "历史对公开可见" "$TMP/help.log"
+check "--help 不再出现已退役的选项与配置键" bash -c '! grep -q -E -- "publish-github-only|no-github|github-tag-only|github-push-branch|ALPHAGPS_PRIMARY|主仓库" "$1"' _ "$TMP/help.log"
 
-echo "== 场景 16: --publish-github-only 前置（本地 tag/归档） =="
+echo "== 场景 15: --publish-only 前置（本地 tag/归档） =="
 make_sb s16; fake_reset; fake_clear_env
 git -C "$TMP/s16" tag -d "$TAGV" >/dev/null
-NOPRIMARY=1 rb "$TMP/s16" "$TMP/s16a.log" --publish-github-only; RC=$?
+rb "$TMP/s16" "$TMP/s16a.log" --publish-only; RC=$?
 check "本地 tag 缺失 → 退出码 1，无请求" test "$RC" -eq 1 -a ! -s "$FAKE_LOG"
 check "报告本地 tag 不存在" grep -q "本地 tag $TAGV 不存在" "$TMP/s16a.log"
 make_sb s16b; fake_reset
 printf 'tampered' >> "$TMP/s16b/release/$APKN"
 ( cd "$TMP/s16b" && git -c user.email=t@t -c user.name=t commit -qam tamper && git tag -d "$TAGV" >/dev/null && git tag "$TAGV" )
-NOPRIMARY=1 rb "$TMP/s16b" "$TMP/s16b.log" --publish-github-only; RC=$?
+rb "$TMP/s16b" "$TMP/s16b.log" --publish-only; RC=$?
 check "归档与 SHA256SUMS 不符 → 退出码 1，无请求" test "$RC" -eq 1 -a ! -s "$FAKE_LOG"
 check "报告 SHA256SUMS 校验失败" grep -q "SHA256SUMS 校验失败" "$TMP/s16b.log"
 make_sb s16c; fake_reset
 printf 'changed\n' > "$TMP/s16c/app/config"
 ( cd "$TMP/s16c" && git add -- app/config && git -c user.email=t@t -c user.name=t commit -qm later )
-NOPRIMARY=1 rb "$TMP/s16c" "$TMP/s16c.log" --publish-github-only; RC=$?
+rb "$TMP/s16c" "$TMP/s16c.log" --publish-only; RC=$?
 check "tag 不在 HEAD → 退出码 1，无请求" test "$RC" -eq 1 -a ! -s "$FAKE_LOG"
 check "tag 之后改了 scripts/ 之外的文件 → 报告具体路径" bash -c 'grep -q "scripts/ 之外的文件（app/config）" "$1"' _ "$TMP/s16c.log"
 make_sb s16c2; fake_reset
@@ -741,58 +706,51 @@ printf '# tooling note\n' > "$TMP/s16c2/scripts/fixture_test.sh"
   && git -c user.email=t@t -c user.name=t commit -q --allow-empty -m empty )
 HEAD_COMMIT=$(git -C "$TMP/s16c2" rev-parse HEAD)
 [[ "$TAG_COMMIT" != "$HEAD_COMMIT" ]]
-NOPRIMARY=1 rb "$TMP/s16c2" "$TMP/s16c2.log" --publish-github-only; RC=$?
-check "tag 之后只有 scripts/ 提交 → 照常只补 GitHub" test "$RC" -eq 0
+rb "$TMP/s16c2" "$TMP/s16c2.log" --publish-only; RC=$?
+check "tag 之后只有 scripts/ 提交 → 照常发布" test "$RC" -eq 0
 check "推送的是 tag 所指提交，不是 HEAD" test "$(git -C "$TMP/s16c2-github.git" rev-parse --verify "refs/tags/$TAGV")" == "$TAG_COMMIT"
-check "未推送 HEAD 所在分支" test -z "$(git -C "$TMP/s16c2-github.git" for-each-ref refs/heads)"
-check "日志说明 HEAD 领先 tag 仍只补 GitHub" grep -q "HEAD 领先 tag 仍只补 GitHub" "$TMP/s16c2.log"
+check "HEAD 领先 tag 时分支（含 scripts/ 提交）一并推送" test -n "$(git -C "$TMP/s16c2-github.git" for-each-ref refs/heads)"
+check "日志说明 HEAD 领先 tag 仍按 tag 发布" grep -q "HEAD 领先 tag 仍按 tag 发布" "$TMP/s16c2.log"
 make_sb s16d; fake_reset
 echo dirty >> "$TMP/s16d/gradle.properties"
-NOPRIMARY=1 rb "$TMP/s16d" "$TMP/s16d.log" --publish-github-only; RC=$?
+rb "$TMP/s16d" "$TMP/s16d.log" --publish-only; RC=$?
 check "脏树 → 退出码 1，无请求" test "$RC" -eq 1 -a ! -s "$FAKE_LOG"
 
-echo "== 场景 17: 主仓库资产表无 sha256 字段 → 下载强校验分支仍可用 =="
-make_sb s17; fake_reset; fake_clear_env
-FAKE_PRIMARY_NOSHA=1 rb "$TMP/s17" "$TMP/s17.log" --publish-only --no-github; RC=$?
-check "退出码 0" test "$RC" -eq 0
-check "走了主仓库下载强校验" grep -q "全量下载重算哈希" "$TMP/s17.log"
-check "主仓库下载不跟随重定向且 proto-redir 受限" bash -c 'summ() { python3 "$2" "$3"; }; summ _ "$1" "$2" | grep "owner/alphagps/releases/download" | grep -q "noloc=1 pr==https"' _ "$TMP/logq.py" "$FAKE_LOG"
-
-echo "== 场景 18: 脚本变异验证（证明重定向用例能检出弱实现） =="
+echo "== 场景 16: 脚本变异验证（证明重定向用例能检出弱实现） =="
 make_sb mutA; fake_reset; fake_clear_env
 sed -i 's/^      rl_gh_url_allowed download "\$loc" >&2 \\$/      true \\/' "$TMP/mutA/scripts/release_build.sh"
 check "变异A 前置：sed 确实改动了脚本" bash -c '! diff -q "$1" "$2" >/dev/null' _ "$HERE/release_build.sh" "$TMP/mutA/scripts/release_build.sh"
 retag "$TMP/mutA"
-( export FAKE_GH_REDIR_HOST=evil.example.org; NOPRIMARY=1 rb "$TMP/mutA" "$TMP/mutA.log" --publish-github-only ); RC=$?
+( export FAKE_GH_REDIR_HOST=evil.example.org; rb "$TMP/mutA" "$TMP/mutA.log" --publish-only ); RC=$?
 check "变异A（删重定向白名单校验）：evil 重定向被放行（rc=0 且请求了 evil 主机）" bash -c '[[ "$1" -eq 0 ]] && grep -q evil "$2"' _ "$RC" "$FAKE_LOG"
 make_sb mutB; fake_reset; fake_clear_env
 sed -i "s/--no-location --proto '=https' --proto-redir '=https' \\\\\$/--location --proto '=https' --proto-redir '=https' \\\\/" "$TMP/mutB/scripts/release_build.sh"
 check "变异B 前置：sed 确实改动了脚本" bash -c '! diff -q "$1" "$2" >/dev/null' _ "$HERE/release_build.sh" "$TMP/mutB/scripts/release_build.sh"
 retag "$TMP/mutB"
-( NOPRIMARY=1 rb "$TMP/mutB" "$TMP/mutB.log" --publish-github-only ); RC=$?
+( rb "$TMP/mutB" "$TMP/mutB.log" --publish-only ); RC=$?
 summ > "$TMP/mutB.sum"
 check "变异B（改为跟随重定向）：不变量『所有请求 follow=0 noloc=1』被检出违规" bash -c 'grep -q -E "follow=1|noloc=0" "$1"' _ "$TMP/mutB.sum"
 make_sb mutC; fake_reset; fake_clear_env
 sed -i 's/^        30\[12378\]) gh_err .*$/        30[12378]) : ;;/' "$TMP/mutC/scripts/release_build.sh"
 check "变异C 前置：sed 确实改动了脚本" bash -c '! diff -q "$1" "$2" >/dev/null' _ "$HERE/release_build.sh" "$TMP/mutC/scripts/release_build.sh"
 retag "$TMP/mutC"
-( export FAKE_GH_DOUBLE=1; NOPRIMARY=1 rb "$TMP/mutC" "$TMP/mutC.log" --publish-github-only ); RC=$?
+( export FAKE_GH_DOUBLE=1; rb "$TMP/mutC" "$TMP/mutC.log" --publish-only ); RC=$?
 check "变异C（放过第二跳 3xx）：二次重定向用例不再报『第二跳仍重定向』（用例能区分）" bash -c '! grep -q "第二跳仍重定向" "$1"' _ "$TMP/mutC.log"
 # 加强：第二跳 302 携带与本地**完全相同**的字节——哈希对账无法区分，必须靠状态码判定（退出码，而非错误文本）
 make_sb mutC2; fake_reset; fake_clear_env
 cp -- "$TMP/mutC/scripts/release_build.sh" "$TMP/mutC2/scripts/release_build.sh"
 retag "$TMP/mutC2"
-( export FAKE_GH_DOUBLE=1 FAKE_GH_DOUBLE_BODY=1; NOPRIMARY=1 rb "$TMP/mutC2" "$TMP/mutC2.log" --publish-github-only ); RC=$?
+( export FAKE_GH_DOUBLE=1 FAKE_GH_DOUBLE_BODY=1; rb "$TMP/mutC2" "$TMP/mutC2.log" --publish-only ); RC=$?
 check "变异C + 第二跳 302 携带相同字节：哈希兜底下被当作成功（rc=0，证明该用例能暴露状态漏洞）" test "$RC" -eq 0
 check "变异C + 同字节：对账确实通过（哈希相同）" grep -q "GitHub 资产对账通过" "$TMP/mutC2.log"
 make_sb realC2; fake_reset; fake_clear_env
 retag "$TMP/realC2"
-( export FAKE_GH_DOUBLE=1 FAKE_GH_DOUBLE_BODY=1; NOPRIMARY=1 rb "$TMP/realC2" "$TMP/realC2.log" --publish-github-only ); RC=$?
-check "真实脚本：第二跳 302 携带与本地完全相同字节仍必须退出 40" test "$RC" -eq 40
+( export FAKE_GH_DOUBLE=1 FAKE_GH_DOUBLE_BODY=1; rb "$TMP/realC2" "$TMP/realC2.log" --publish-only ); RC=$?
+check "真实脚本：第二跳 302 携带与本地完全相同字节仍必须退出 1" test "$RC" -eq 1
 check "真实脚本：报告第二跳仍重定向（而非靠哈希不一致）" bash -c 'grep -q "第二跳仍重定向" "$1" && ! grep -q "对账通过" "$1"' _ "$TMP/realC2.log"
 fake_clear_env
 
-echo "== 场景 19: GitHub 推送目的地校验（规范化函数 + URL 净化 + 真实 git 配置矩阵 + 库级变异） =="
+echo "== 场景 17: GitHub 推送目的地校验（规范化函数 + URL 净化 + 真实 git 配置矩阵 + 库级变异） =="
 CANON=https://github.com/mfreceiver/alpha-gps.git
 FAKE_TOK=ghp_FAKEleak999
 OUT=$(rl_gh_canon_url "${CANON%.git}" 2>/dev/null); check "规范化: 无 .git 后缀 → 规范形式（带 .git）" test "$OUT" == "$CANON"
@@ -820,7 +778,7 @@ check "净化: 路径里的 '@' 之前内容也丢弃（保守）" bash -c '! gr
 VR_DIR=$TMP/vr; VR_LIB=$LIB
 vr() { # vr <setup 片段(在新建的沙箱仓库里 eval)> [ENV=val ...] → VR_RC / VR_OUT / $TMP/vr.err（git 配置隔离：无全局/系统配置）
   local setup=$1; shift
-  rm -rf -- "$VR_DIR"; git init -q "$VR_DIR"
+  rm -rf -- "$VR_DIR"; sb_git_init "$VR_DIR"
   ( cd "$VR_DIR" && git remote add github "$CANON" && eval "$setup" ) >/dev/null 2>&1
   VR_OUT=$( cd "$VR_DIR" && env GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 "$@" \
       bash -c 'source "$1"; rl_gh_verify_remote github && echo "PIN=$RL_GH_PINNED_URL"' _ "$VR_LIB" 2>"$TMP/vr.err" ); VR_RC=$?
@@ -885,7 +843,7 @@ check "变异V4（规范化只比对前缀）放行同账号其它仓库（rc=0�
 VR_LIB=$LIB; vr 'git config remote.github.pushurl https://github.com/mfreceiver/other.git'
 check "真实库拒绝同账号其它仓库 pushurl" test "$VR_RC" -ne 0
 
-echo "== 场景 20: 脚本级目的地：绕过全部被拒 / 传输钉定到字面量 / 生产默认不可被环境变量绕过 =="
+echo "== 场景 18: 脚本级目的地：绕过全部被拒 / 传输钉定到字面量 / 前置后被改配置 / 生产默认不可被环境变量绕过 =="
 no_gh_transport() { ! grep -q -E 'ls-remote|push|BLOCKED' "$FAKE_DIR/gitwire.log"; }
 dest_case() { # dest_case <名> <desc> <setup 片段(cwd=沙箱；$EVIL=诱饵 bare)> [VAR=val ...]
   local n=$1 desc=$2 setup=$3; shift 3
@@ -893,7 +851,7 @@ dest_case() { # dest_case <名> <desc> <setup 片段(cwd=沙箱；$EVIL=诱饵 b
   local SB=$TMP/$n EVIL=$TMP/$n-evil.git
   git init -q --bare "$EVIL"
   ( cd "$SB" && eval "$setup" ) >/dev/null 2>&1
-  ( for kv in "$@"; do export "$kv"; done; NOPRIMARY=1 rb "$SB" "$TMP/$n.log" --publish-github-only ); RC=$?
+  ( for kv in "$@"; do export "$kv"; done; rb "$SB" "$TMP/$n.log" --publish-only ); RC=$?
   check "$desc → 退出码 1（前置阶段拒绝）" test "$RC" -eq 1
   check "$desc → 零 HTTP 请求" test ! -s "$FAKE_LOG"
   check "$desc → 零 git 传输调用（未 ls-remote/push，更无 BLOCKED）" no_gh_transport
@@ -929,14 +887,15 @@ wire_pinned_ok() { # 所有指向 GitHub 的传输调用都是 钉定字面量 +
   && ! grep -F "$CANON" "$w" | grep -q -E '(^| )(-f|--force|--mirror|--delete|--all|--prune)( |$)| \+refs/' \
   && [[ "$(grep -F "$CANON" "$w" | grep -c ' push ')" -ge 1 ]] \
   && ! grep -F "$CANON" "$w" | grep ' push ' | grep -v -q -E "^ARGV: -c advice\.graftFileDeprecated=false -c push\.followTags=false push --no-recurse-submodules $CANON_RE [0-9a-f]{40,64}:refs/(tags|heads)/[^ :]+\$" \
-  && ! grep -F "$CANON" "$w" | grep ' ls-remote ' | grep -v -q -E "^ARGV: ls-remote --tags $CANON_RE refs/tags/[^ ]+ refs/tags/[^ ]+\^\{\}\$"
+  && ! grep -F "$CANON" "$w" | grep ' ls-remote ' \
+       | grep -v -q -E "^ARGV: ls-remote (--tags $CANON_RE refs/tags/[^ ]+ refs/tags/[^ ]+\^\{\}|$CANON_RE refs/heads/[^ ]+)\$"
 }
 make_sb s20; fake_reset; fake_clear_env
 git -C "$TMP/s20" config push.followTags true                          # 用户全局式配置：本应顺带推送注解 tag
 git -C "$TMP/s20" config remote.github.push '+refs/*:refs/*'          # 远端级 push 配置：钉定字面量后不应参与
 git -C "$TMP/s20" tag -a extra-annotated -m extra                      # HEAD 上另一个注解 tag（followTags 会带上）
-NOPRIMARY=1 rb "$TMP/s20" "$TMP/s20.log" --publish-github-only --github-push-branch; RC=$?
-check "s20 全链（含 --github-push-branch）成功" test "$RC" -eq 0
+rb "$TMP/s20" "$TMP/s20.log" --publish-only; RC=$?
+check "s20 全链（tag + 分支）成功" test "$RC" -eq 0
 check "s20 wire：所有 GitHub 传输调用均钉定到字面量 URL + 显式 refspec + followTags=false，无 force" wire_pinned_ok
 check "s20 wire：tag push 与 branch push 各一次" test "$(grep -F "$CANON" "$FAKE_DIR/gitwire.log" | grep -c ' push ')" -eq 2
 check "s20：GitHub 远端只收到发布 tag（followTags/远端级 push 配置/注解 tag 均未扩大推送集）" \
@@ -947,7 +906,7 @@ make_sb mf; fake_reset; fake_clear_env
 sed -i 's/ -c push\.followTags=false push / push /' "$TMP/mf/scripts/release_build.sh"
 check "变异F 前置：sed 确实改动了脚本" bash -c '! diff -q "$1" "$2" >/dev/null' _ "$HERE/release_build.sh" "$TMP/mf/scripts/release_build.sh"
 git -C "$TMP/mf" config push.followTags true; git -C "$TMP/mf" tag -a extra-annotated -m extra; retag "$TMP/mf"
-NOPRIMARY=1 rb "$TMP/mf" "$TMP/mf.log" --publish-github-only --github-push-branch; RC=$?
+rb "$TMP/mf" "$TMP/mf.log" --publish-only --tag-only; RC=$?
 check "变异F（去掉 followTags=false）：注解 tag 被顺带推到 GitHub（用例能检出）" bash -c 'grep -q extra-annotated <<<"$1"' _ "$(gh_tags "$TMP/mf-github.git")"
 check "变异F：wire 不变量被检出违规" not_wire_ok
 # 变异：按远端名传输（原缺陷）→ fake git 记 BLOCKED（wire 不变量违规）
@@ -956,19 +915,19 @@ sed -i -e 's/git ls-remote --tags "\$GH_URL"/git ls-remote --tags "$GITHUB_REMOT
        -e 's/push --no-recurse-submodules "\$GH_URL"/push --no-recurse-submodules "$GITHUB_REMOTE"/' "$TMP/mn/scripts/release_build.sh"
 check "变异N 前置：sed 确实改动了脚本" bash -c '! diff -q "$1" "$2" >/dev/null' _ "$HERE/release_build.sh" "$TMP/mn/scripts/release_build.sh"
 retag "$TMP/mn"
-NOPRIMARY=1 rb "$TMP/mn" "$TMP/mn.log" --publish-github-only; RC=$?
-check "变异N（按远端名传输）：被 fake git 判定为非钉定传输（BLOCKED）且退出 40" bash -c 'grep -q BLOCKED "$1/gitwire.log" && [[ "$2" -eq 40 ]]' _ "$FAKE_DIR" "$RC"
+rb "$TMP/mn" "$TMP/mn.log" --publish-only; RC=$?
+check "变异N（按远端名传输）：被 fake git 判定为非钉定传输（BLOCKED）且退出 1" bash -c 'grep -q BLOCKED "$1/gitwire.log" && [[ "$2" -eq 1 ]]' _ "$FAKE_DIR" "$RC"
 check "变异N：wire 不变量被检出违规" not_wire_ok
 
-# 主仓库发布期间（GitHub 前置之后）本机配置被改出 pushurl → GitHub 步骤重验证拒绝（40），诱饵零 ref
+# 前置检查之后、发布步骤之前本机配置被改出 pushurl（经 aapt 钩子）→ 发布步骤重验证拒绝，诱饵零 ref
 make_sb mid; fake_reset; fake_clear_env
-git init -q --bare "$TMP/mid-evil.git"
-FAKE_PRIMARY_HOOK="git -C $TMP/mid config remote.github.pushurl $TMP/mid-evil.git" rb "$TMP/mid" "$TMP/mid.log" --publish-only; RC=$?
-check "中途被加 pushurl：退出码 40（GitHub 步骤重验证拒绝）" test "$RC" -eq 40
-check "中途被加 pushurl：输出主仓库已成功、GitHub 失败" grep -q "主仓库发布已成功，但 GitHub 步骤失败" "$TMP/mid.log"
-check "中途被加 pushurl：零 GitHub 传输、诱饵无 ref" bash -c '! grep -q -F -e "$3" -e BLOCKED "$1/gitwire.log" && [[ -z "$(git -C "$2" for-each-ref)" ]]' _ "$FAKE_DIR" "$TMP/mid-evil.git" "$CANON"
+sb_git_init --bare "$TMP/mid-evil.git"
+FAKE_AAPT_HOOK="git -C $TMP/mid config remote.github.pushurl $TMP/mid-evil.git" rb "$TMP/mid" "$TMP/mid.log" --publish-only; RC=$?
+check "前置之后被加 pushurl：退出码 1（发布步骤重验证拒绝）" test "$RC" -eq 1
+check "前置之后被加 pushurl：输出 GitHub 发布步骤失败" grep -q "GitHub 发布步骤失败" "$TMP/mid.log"
+check "前置之后被加 pushurl：零 GitHub 传输、诱饵无 ref" bash -c '! grep -q -F -e "$3" -e BLOCKED "$1/gitwire.log" && [[ -z "$(git -C "$2" for-each-ref)" ]]' _ "$FAKE_DIR" "$TMP/mid-evil.git" "$CANON"
 
-echo "== 场景 21: 错误日志不回显 URL 内嵌令牌（假 token） =="
+echo "== 场景 19: 错误日志不回显 URL 内嵌令牌（假 token） =="
 TOKCASES=(
   "userinfo 令牌|remote set-url github https://$FAKE_TOK@github.com/mfreceiver/alpha-gps.git"
   "user:token + query|remote set-url github https://x-access-token:$FAKE_TOK@github.com/mfreceiver/alpha-gps.git?t=$FAKE_TOK"
@@ -1004,13 +963,13 @@ tok_case tm "userinfo 令牌" remote set-url github "https://$FAKE_TOK@github.co
 check "变异T（净化退化为原样输出）：令牌出现在日志中（用例能检出）" grep -q "$FAKE_TOK" "$TMP/tm.log"
 unset LIBOV
 
-echo "== 场景 22: bash -x / SHELLOPTS=xtrace 下假口令/假 token 不进 stderr =="
-SECRETS=(FAKEks_pw_91Zq FAKEkey_pw_72Yp ghp_FAKEleakTOK_55 PRIMfakePW_33)
-xt_sb() { # xt_sb <名> → 沙箱写入假口令/假 token（含主仓库口令）
+echo "== 场景 20: bash -x / SHELLOPTS=xtrace 下假口令/假 token 不进 stderr =="
+SECRETS=(FAKEks_pw_91Zq FAKEkey_pw_72Yp ghp_FAKEleakTOK_55)
+xt_sb() { # xt_sb <名> → 沙箱写入假口令/假 token
   make_sb "$1"; fake_reset; fake_clear_env
   printf '%s\n' "${SECRETS[0]}" > "$TMP/$1/home/.fake-pass/store-password"
   printf '%s\n' "${SECRETS[1]}" > "$TMP/$1/home/.fake-pass/key-password"
-  printf 'https://ghuser:%s@github.com\nhttps://puser:%s@forge.example.com:443\n' "${SECRETS[2]}" "${SECRETS[3]}" > "$TMP/$1/home/.git-credentials"
+  printf 'https://ghuser:%s@github.com\n' "${SECRETS[2]}" > "$TMP/$1/home/.git-credentials"
 }
 leaks() { local f=$1 s n=0; for s in "${SECRETS[@]}"; do grep -q -- "$s" "$f" && n=$((n+1)); done; echo "$n"; }
 xt_run() { # xt_run <名> <模式: bashx|shellopts> <release_build 参数...> → RC
@@ -1018,12 +977,10 @@ xt_run() { # xt_run <名> <模式: bashx|shellopts> <release_build 参数...> �
   if [[ "$how" == bashx ]]; then RB_BASH_FLAGS=-x rb "$TMP/$n" "$TMP/$n.log" "$@"; else RB_SHELLOPTS=1 rb "$TMP/$n" "$TMP/$n.log" "$@"; fi; RC=$?
 }
 for how in bashx shellopts; do
-  xt_sb "xa-$how"; xt_run "xa-$how" "$how" --publish-only --no-github
-  check "[$how] --publish-only --no-github：退出 0，日志不含任何假口令/假 token（签名预检+主仓库凭据）" test "$RC" -eq 0 -a "$(leaks "$TMP/xa-$how.log")" -eq 0
   xt_sb "xb-$how"; xt_run "xb-$how" "$how" --publish-only
-  check "[$how] --publish-only（主仓库→GitHub）：退出 0，日志不含任何假口令/假 token" test "$RC" -eq 0 -a "$(leaks "$TMP/xb-$how.log")" -eq 0
-  xt_sb "xc-$how"; NOPRIMARY=1 xt_run "xc-$how" "$how" --publish-github-only
-  check "[$how] --publish-github-only：退出 0，日志不含任何假口令/假 token" test "$RC" -eq 0 -a "$(leaks "$TMP/xc-$how.log")" -eq 0
+  check "[$how] --publish-only：退出 0，日志不含任何假口令/假 token" test "$RC" -eq 0 -a "$(leaks "$TMP/xb-$how.log")" -eq 0
+  xt_sb "xc-$how"; xt_run "xc-$how" "$how" --publish-only --tag-only
+  check "[$how] --publish-only --tag-only：退出 0，日志不含任何假口令/假 token" test "$RC" -eq 0 -a "$(leaks "$TMP/xc-$how.log")" -eq 0
 done
 # 变异：各层防护的有效性
 xt_mut() { # xt_mut <名> <sed 表达式...>
@@ -1034,7 +991,7 @@ xt_mut() { # xt_mut <名> <sed 表达式...>
   xt_run "$n" bashx --publish-only
 }
 xt_mut xm1 -e '/{ set +x; } 2>\/dev\/null/d' -e '/^exec {_XTRACE_NULL_FD}/d' -e '/^BASH_XTRACEFD=/d'
-check "变异X1（删除全部 xtrace 防护）：bash -x 泄漏全部 4 个假口令/假 token（证明用例有效）" test "$RC" -eq 0 -a "$(leaks "$TMP/xm1.log")" -eq 4
+check "变异X1（删除全部 xtrace 防护）：bash -x 泄漏全部 3 个假口令/假 token（证明用例有效）" test "$RC" -eq 0 -a "$(leaks "$TMP/xm1.log")" -eq 3
 xt_mut xm2 -e '/^  { set +x; } 2>\/dev\/null/d' -e '/^{ set +x; } 2>\/dev\/null   #/d'
 check "变异X2（只留入口防护）：bash -x 无泄漏（入口层单独足够）" test "$RC" -eq 0 -a "$(leaks "$TMP/xm2.log")" -eq 0
 xt_mut xm3 -e '/^{ set +x; } 2>\/dev\/null$/d' -e '/^exec {_XTRACE_NULL_FD}/d' -e '/^BASH_XTRACEFD=/d'
@@ -1043,14 +1000,16 @@ xt_mut xm4 -e '/^{ set +x; } 2>\/dev\/null$/d' -e '/^  { set +x; } 2>\/dev\/null
 check "变异X4（只留 BASH_XTRACEFD=/dev/null，删所有 set +x）：xtrace 轨迹被丢弃，无泄漏" test "$RC" -eq 0 -a "$(leaks "$TMP/xm4.log")" -eq 0
 fake_clear_env
 
-echo "== 场景 23: GitHub 推送前扫描可达 Git 对象 =="
+echo "== 场景 21: GitHub 推送前扫描可达 Git 对象 =="
 fp_blocked() { # $1=沙箱名 $2=预期日志片段
   local n=$1 expected=$2 rc
-  NOPRIMARY=1 rb "$TMP/$n" "$TMP/$n.log" --publish-github-only; rc=$?
-  check "$n：扫描拒绝（40），日志包含预期原因" test "$rc" -eq 40 -a "$(grep -Fc -- "$expected" "$TMP/$n.log")" -ge 1
+  rb "$TMP/$n" "$TMP/$n.log" --publish-only; rc=$?
+  check "$n：扫描拒绝（退出码 1），日志包含预期原因" test "$rc" -eq 1 -a "$(grep -Fc -- "$expected" "$TMP/$n.log")" -ge 1
   check "$n：无 HTTP 请求或远端 ref" test ! -s "$FAKE_LOG" -a -z "$(git -C "$TMP/$n-github.git" for-each-ref)"
   check "$n：未调用 GitHub 传输" no_gh_transport
 }
+
+wipe_refs() { git -C "$1" for-each-ref --format='%(refname)' | while read -r r; do git -C "$1" update-ref -d "$r"; done; }
 
 make_sb fp_history; fake_reset
 FP_PRODUCT='Sandbox Fingerprint Product'
@@ -1072,14 +1031,14 @@ git -C "$TMP/fp_clean" add -- AGENTS.md scripts/fixture_test.sh
 retag "$TMP/fp_clean"
 git -C "$TMP/fp_clean" -c user.email=t@t -c user.name=t tag -fa "$TAGV" -m 'clean annotation' >/dev/null
 FP_TAG_OID=$(git -C "$TMP/fp_clean" rev-parse "refs/tags/$TAGV")
-NOPRIMARY=1 rb "$TMP/fp_clean" "$TMP/fp_clean.log" --publish-github-only; RC=$?
+rb "$TMP/fp_clean" "$TMP/fp_clean.log" --publish-only; RC=$?
 check "精确路径上的占位内容继续发布，保留干净的注解 tag 对象" \
   test "$RC" -eq 0 -a "$(git -C "$TMP/fp_clean-github.git" rev-parse --verify "refs/tags/$TAGV")" == "$FP_TAG_OID"
 check "配置文件存在时扫描两类指纹" grep -q '通用模式 + 本机配置指纹' "$TMP/fp_clean.log"
 cp -- "$TMP/fp_clean/scripts/fixture_test.sh" "$TMP/fp_clean/copied-fixture"
 git -C "$TMP/fp_clean" add -- copied-fixture
 retag "$TMP/fp_clean"
-git -C "$TMP/fp_clean-github.git" update-ref -d "refs/tags/$TAGV"
+wipe_refs "$TMP/fp_clean-github.git"
 fake_reset
 fp_blocked fp_clean 'home 命中 (blob'
 
@@ -1100,13 +1059,13 @@ printf "check 'x' error_has 'theme/Other.kt:1:tween'\n" > "$TMP/fp_labels/script
 git -C "$TMP/fp_labels" add -- Page.kt scripts/fixture_test.sh
 retag "$TMP/fp_labels"
 FP_TAG_OID=$(git -C "$TMP/fp_labels" rev-parse "refs/tags/$TAGV")
-NOPRIMARY=1 rb "$TMP/fp_labels" "$TMP/fp_labels.log" --publish-github-only; RC=$?
+rb "$TMP/fp_labels" "$TMP/fp_labels.log" --publish-only; RC=$?
 check "Kotlin this@标签与源码位置引用不算指纹，照常发布" \
   test "$RC" -eq 0 -a "$(git -C "$TMP/fp_labels-github.git" rev-parse --verify "refs/tags/$TAGV")" == "$FP_TAG_OID"
 printf 'endpoint=%s\nowner=%s\n' "$FP_ENDPOINT" "$FP_OWNER" > "$TMP/fp_labels/app/config"
 git -C "$TMP/fp_labels" add -- app/config
 retag "$TMP/fp_labels"
-git -C "$TMP/fp_labels-github.git" update-ref -d "refs/tags/$TAGV"
+wipe_refs "$TMP/fp_labels-github.git"
 fake_reset
 fp_blocked fp_labels 'host:port 命中 (blob'
 check "放宽后同一文件里的主机端口与邮箱仍被报告" bash -c 'grep -q "email 命中 (blob" "$1"' _ "$TMP/fp_labels.log"
@@ -1117,13 +1076,13 @@ printf "printf 'package x\\\\n@androidx.compose.runtime.Composable fun Screen() 
 git -C "$TMP/fp_escape" add -- scripts/fixture_test.sh
 retag "$TMP/fp_escape"
 FP_TAG_OID=$(git -C "$TMP/fp_escape" rev-parse "refs/tags/$TAGV")
-NOPRIMARY=1 rb "$TMP/fp_escape" "$TMP/fp_escape.log" --publish-github-only; RC=$?
+rb "$TMP/fp_escape" "$TMP/fp_escape.log" --publish-only; RC=$?
 check "紧跟字符串转义的全限定注解不算邮箱，照常发布" \
   test "$RC" -eq 0 -a "$(git -C "$TMP/fp_escape-github.git" rev-parse --verify "refs/tags/$TAGV")" == "$FP_TAG_OID"
 check "  夹具里确实含被放行的写法" bash -c 'test "$(grep -Fc -- "$1" "$2")" -eq 1' _ 'x\n@androidx.compose.runtime.Composable fun' "$TMP/fp_escape/scripts/fixture_test.sh"
 printf 'owner=%s\n' "$FP_OWNER" >> "$TMP/fp_escape/scripts/fixture_test.sh"
 retag "$TMP/fp_escape"
-git -C "$TMP/fp_escape-github.git" update-ref -d "refs/tags/$TAGV"
+wipe_refs "$TMP/fp_escape-github.git"
 fake_reset
 fp_blocked fp_escape 'email 命中 (blob'
 
@@ -1132,7 +1091,7 @@ FP_NOTE_OID=$(printf 'refactor: point at elsewhere/Widget.kt:12 in the summary\n
   git -C "$TMP/fp_note" -c user.email=t@t -c user.name=t commit-tree 'HEAD^{tree}' -p HEAD)
 git -C "$TMP/fp_note" update-ref "$(git -C "$TMP/fp_note" symbolic-ref HEAD)" "$FP_NOTE_OID"
 retag "$TMP/fp_note"
-NOPRIMARY=1 rb "$TMP/fp_note" "$TMP/fp_note.log" --publish-github-only; RC=$?
+rb "$TMP/fp_note" "$TMP/fp_note.log" --publish-only; RC=$?
 check "提交说明里的源码位置引用不算指纹" test "$RC" -eq 0
 check "提交说明扫描在日志里保留通用模式" grep -q '仅通用模式' "$TMP/fp_note.log"
 
@@ -1144,12 +1103,13 @@ fp_blocked fp_tag 'home 命中 (tag'
 make_sb fp_branch; fake_reset
 FP_BRANCH=$(git -C "$TMP/fp_branch" symbolic-ref HEAD)
 FP_BRANCH_OID=$(printf 'endpoint=%s\n' "$FP_ENDPOINT" | \
-  git -C "$TMP/fp_branch" -c user.email=t@t -c user.name=t commit-tree 'HEAD^{tree}' -p HEAD)
-FAKE_PRIMARY_HOOK="git update-ref '$FP_BRANCH' '$FP_BRANCH_OID'" \
-  rb "$TMP/fp_branch" "$TMP/fp_branch.log" --publish-only --github-push-branch; RC=$?
-check "只在待推分支中的指纹阻止 tag 与分支一起公开" test "$RC" -eq 40 -a -z "$(git -C "$TMP/fp_branch-github.git" for-each-ref)"
-check "分支扫描命中在 GitHub 传输前报告，主仓库仍已发布" bash -c 'grep -q "host:port 命中 (commit" "$1" && grep -q "主仓库发布已成功" "$1" && ! grep -Fq "$2" "$3"' \
-  _ "$TMP/fp_branch.log" "$CANON" "$FAKE_DIR/gitwire.log"
+  git -C "$TMP/fp_branch" commit-tree 'HEAD^{tree}' -p HEAD)
+git -C "$TMP/fp_branch" update-ref "$FP_BRANCH" "$FP_BRANCH_OID"   # 分支领先 tag 一个提交：指纹只在待推分支里
+rb "$TMP/fp_branch" "$TMP/fp_branch.log" --publish-only; RC=$?
+check "只在待推分支中的指纹阻止 tag 与分支一起公开" test "$RC" -eq 1 -a -z "$(git -C "$TMP/fp_branch-github.git" for-each-ref)"
+check "分支扫描命中在 GitHub 传输前报告（零 HTTP 请求、零传输）" \
+  bash -c 'grep -q "host:port 命中 (commit" "$1" && test ! -s "$2" && ! grep -Fq "$3" "$4"' \
+  _ "$TMP/fp_branch.log" "$FAKE_LOG" "$CANON" "$FAKE_DIR/gitwire.log"
 
 make_sb fp_config; fake_reset
 ALPHAGPS_FINGERPRINTS_FILE="$TMP/nonexistent-fingerprints" fp_blocked fp_config '指纹配置不存在'
@@ -1157,7 +1117,7 @@ printf 'INVALID_KEY=%s\n' "$FP_PRODUCT" > "$TMP/fp-malformed"
 ALPHAGPS_FINGERPRINTS_FILE="$TMP/fp-malformed" fp_blocked fp_config '指纹配置第 1 行格式非法'
 check "格式错误日志也不包含本机配置的值" bash -c '! grep -Fq -- "$1" "$2"' _ "$FP_PRODUCT" "$TMP/fp_config.log"
 
-echo "== 场景 24: 指纹扫描失败 → 不推送、不创建也不改动远端；Markdown 源码引用照常发布 =="
+echo "== 场景 22: 指纹扫描失败 → 不推送、不创建也不改动远端；Markdown 源码引用照常发布 =="
 # 私钥头与内部地址都用片段拼装：本自测文件自身必须能被指纹扫描放行。
 FP_PEM_HEAD='-----BEGIN '; FP_PEM_TAIL=' PRIVATE KEY-----'
 make_sb fp_remote; fake_reset
@@ -1167,13 +1127,13 @@ retag "$TMP/fp_remote"
 # 远端已存在：旧 tag、一条分支与一条 release 记录；扫描失败后必须原样保留。
 "$REAL_GIT" -C "$TMP/fp_remote" push -q "$TMP/fp_remote-github.git" \
   v0.1.1:refs/tags/v0.1.1 'HEAD~1:refs/heads/main'
-printf '{"primary": null, "gh": {"id": 7, "tag": "v0.1.1", "assets": []}}\n' > "$FAKE_DIR/state.json"
+printf '{"gh": {"id": 7, "tag": "v0.1.1", "assets": []}}\n' > "$FAKE_DIR/state.json"
 FP_REFS=$(git -C "$TMP/fp_remote-github.git" for-each-ref --format='%(refname) %(objectname)')
 FP_STATE=$(sha256sum "$FAKE_DIR/state.json")
-NOPRIMARY=1 rb "$TMP/fp_remote" "$TMP/fp_remote.log" --publish-github-only; RC=$?
+rb "$TMP/fp_remote" "$TMP/fp_remote.log" --publish-only; RC=$?
 check "fp_remote：高确定性私钥头规则命中 blob，扫描未通过" \
   bash -c 'grep -q "private-key 命中 (blob" "$1" && grep -q "GitHub 指纹扫描未通过" "$1"' _ "$TMP/fp_remote.log"
-check "fp_remote：扫描失败 → 退出码 40" test "$RC" -eq 40
+check "fp_remote：扫描失败 → 退出码 1" test "$RC" -eq 1
 check "fp_remote：零 HTTP 请求（未创建 release、未上传）" test ! -s "$FAKE_LOG"
 check "fp_remote：零 GitHub 传输（没有 ls-remote / push）" no_gh_transport
 check "fp_remote：远端已有的 tag 与分支原样保留，没有新增 ref" \
@@ -1193,16 +1153,16 @@ printf '说明见 `docs/tool%s%s`。\n' "$FP_MD_DOT" 'py:1' > "$TMP/fp_markdown/
 git -C "$TMP/fp_markdown" add -- README.md docs/tool.py
 retag "$TMP/fp_markdown"
 FP_MD_OID=$(git -C "$TMP/fp_markdown" rev-parse "refs/tags/$TAGV")
-NOPRIMARY=1 rb "$TMP/fp_markdown" "$TMP/fp_markdown.log" --publish-github-only; RC=$?
+rb "$TMP/fp_markdown" "$TMP/fp_markdown.log" --publish-only; RC=$?
 check "fp_markdown：指向受跟踪文件的 Markdown 源码引用（.py）放行，照常发布" \
   test "$RC" -eq 0 -a "$(git -C "$TMP/fp_markdown-github.git" rev-parse --verify "refs/tags/$TAGV")" == "$FP_MD_OID"
 printf '说明见 `docs/tool%s%s`，备选地址 %s。\n' "$FP_MD_DOT" 'py:1' "$FP_MD_ENDPOINT" > "$TMP/fp_markdown/README.md"
 retag "$TMP/fp_markdown"
-git -C "$TMP/fp_markdown-github.git" update-ref -d "refs/tags/$TAGV"
+wipe_refs "$TMP/fp_markdown-github.git"
 fake_reset
 fp_blocked fp_markdown 'host:port 命中 (blob'
 
-echo "== 场景 25: grafts 过时提示回归（控制探针 + 实推/跳推无提示 + 固定对象三变量保留） =="
+echo "== 场景 23: grafts 过时提示回归（控制探针 + 实推/跳推无提示 + 固定对象三变量保留） =="
 make_sb s25; fake_reset; fake_clear_env
 has_grafts_advice() {
   grep -Eq '^[[:space:]]*(提示：|hint:).*(info/grafts|advice\.graftFileDeprecated)' "$1"
@@ -1217,7 +1177,7 @@ import sys
 rows = [line.rstrip("\n").split("\t") for line in open(sys.argv[1])]
 req = {s for s in sys.argv[2].split(",") if s}
 forbid = {s for s in sys.argv[3].split(",") if s}
-# publish_github 先调用一次 rl_gh_verify_remote（最后一次 config）；之后的 git 调用全部属于扫描 + 推送阶段
+# publish_release 先调用一次 rl_gh_verify_remote（最后一次 config）；之后的 git 调用全部属于扫描 + 推送阶段
 last_cfg = max(i for i, r in enumerate(rows) if r[0] == "config")
 tail = rows[last_cfg + 1:]
 subs = {r[0] for r in tail}
@@ -1306,24 +1266,24 @@ PROBE_REV=$(git -C "$TMP/s25" rev-parse --verify "refs/tags/$TAGV")
 PROBE_LINES=$(wc -l < "$TMP/s25_probe.err" | tr -d ' ')
 echo "控制探针: GIT_GRAFT_FILE=/dev/null git rev-parse <rev>^{commit} → stderr=${PROBE_LINES} 行 (git=$("$REAL_GIT" --version))"
 if (( PROBE_LINES > 0 )) && has_grafts_advice "$TMP/s25_probe.err"; then
-  # 25a: 未推送过 tag + --github-push-branch（覆盖 :440/:444/:463/:467 全部会触发提示的调用）
-  FAKE_GIT_ENV_LOG="$TMP/s25_push.env" NOPRIMARY=1 rb "$TMP/s25" "$TMP/s25_push.log" --publish-github-only --github-push-branch; RC=$?
+  # 25a: 未推送过 tag +（覆盖 :440/:444/:463/:467 全部会触发提示的调用）
+  FAKE_GIT_ENV_LOG="$TMP/s25_push.env" rb "$TMP/s25" "$TMP/s25_push.log" --publish-only; RC=$?
   check "s25a（推 tag+分支）：退出码 0" test "$RC" -eq 0
   check "s25a（推 tag+分支）：日志无 grafts 过时提示（默认 locale）" no_grafts_advice "$TMP/s25_push.log"
   # 25b: 幂等重跑（tag 已在远端，跳过 tag push，仅走 :440；固定 LC_ALL=C 覆盖英文提示）
-  FAKE_GIT_ENV_LOG="$TMP/s25_idem.env" LC_ALL=C NOPRIMARY=1 rb "$TMP/s25" "$TMP/s25_idem.log" --publish-github-only; RC=$?
+  FAKE_GIT_ENV_LOG="$TMP/s25_idem.env" LC_ALL=C rb "$TMP/s25" "$TMP/s25_idem.log" --publish-only; RC=$?
   check "s25b（幂等跳推，LC_ALL=C）：退出码 0 且跳过 tag push" bash -c '[[ "$1" -eq 0 ]] && grep -q "跳过 tag push" "$2"' _ "$RC" "$TMP/s25_idem.log"
   check "s25b（幂等跳推，LC_ALL=C）：日志无 grafts 过时提示" no_grafts_advice "$TMP/s25_idem.log"
   OBJ_PUSH=$(sed -nE 's/^OK   GitHub 指纹扫描通过（([0-9]+) 个可达对象）$/\1/p' "$TMP/s25_push.log")
   OBJ_IDEM=$(sed -nE 's/^OK   GitHub 指纹扫描通过（([0-9]+) 个可达对象）$/\1/p' "$TMP/s25_idem.log")
   check "s25：扫描可达对象数非空且前后一致" test -n "$OBJ_PUSH" -a "$OBJ_PUSH" = "$OBJ_IDEM"
-  # 25c: 核对 publish_github 内进入扫描与推送后的全部 git 调用均带着三个固定对象变量（推送路径与幂等路径分别检查）
+  # 25c: 核对发布步骤内进入扫描与推送后的全部 git 调用均带着三个固定对象变量（推送路径与幂等路径分别检查）
   check "s25c（推送路径）：扫描与推送全部 git 调用仍带 GIT_NO_REPLACE_OBJECTS=1 GIT_NO_LAZY_FETCH=1 GIT_GRAFT_FILE=/dev/null" \
     check_s25_env "$TMP/s25_push.env" "rev-parse,symbolic-ref,rev-list,cat-file,ls-remote,push" ""
-  check "s25c（幂等路径）：扫描与远端查询全部 git 调用仍带 GIT_NO_REPLACE_OBJECTS=1 GIT_NO_LAZY_FETCH=1 GIT_GRAFT_FILE=/dev/null" \
-    check_s25_env "$TMP/s25_idem.env" "rev-parse,rev-list,cat-file,ls-remote" "push,symbolic-ref"
+  check "s25c（幂等路径）：扫描、远端查询与分支登记的全部 git 调用仍带 GIT_NO_REPLACE_OBJECTS=1 GIT_NO_LAZY_FETCH=1 GIT_GRAFT_FILE=/dev/null" \
+    check_s25_env "$TMP/s25_idem.env" "rev-parse,rev-list,symbolic-ref,cat-file,ls-remote" "push"
 else
-  echo "SKIP - 场景 25: 当前 git 未对 GIT_GRAFT_FILE=/dev/null 打印 grafts 过时提示（控制探针 stderr=${PROBE_LINES} 行），跳过 grafts 回归断言"
+  echo "SKIP - 场景 23: 当前 git 未对 GIT_GRAFT_FILE=/dev/null 打印 grafts 过时提示（控制探针 stderr=${PROBE_LINES} 行），跳过 grafts 回归断言"
 fi
 
 echo

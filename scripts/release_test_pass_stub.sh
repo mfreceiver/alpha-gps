@@ -17,3 +17,41 @@ exec cat "$HOME/.fake-pass/$name"
 STUB
   chmod +x "$bin/pass"
 }
+
+# 仅供离线自测：新建自带隔离配置的沙箱 git 仓库，不随宿主全局/系统 git 配置变化。
+#   sb_git_init [--bare] [-b <分支>] <目录>
+# 等价于 git init（未给 -b 时分支固定 main），随后写入仓库级配置：core.hooksPath=/dev/null
+# （不跑任何钩子，包括宿主全局 hooksPath 指向的 pre-commit；不加 --no-verify）、
+# commit/tag/push.gpgsign=false、user.name/user.email（提交不依赖宿主身份）。
+sb_git_init() {
+  local bare=() branch=main dir=""
+  while (( $# )); do
+    case "$1" in
+      --bare) bare=(--bare) ;;
+      -b) branch=$2; shift ;;
+      *) dir=$1 ;;
+    esac
+    shift
+  done
+  [[ -n "$dir" ]] || { echo "sb_git_init: 缺目录" >&2; return 2; }
+  git -c init.defaultBranch="$branch" init -q "${bare[@]}" "$dir" || return 1
+  (( ${#bare[@]} )) && return 0
+  git -C "$dir" config core.hooksPath /dev/null || return 1
+  git -C "$dir" config commit.gpgsign false || return 1
+  git -C "$dir" config tag.gpgsign false || return 1
+  git -C "$dir" config push.gpgsign false || return 1
+  git -C "$dir" config user.name t || return 1
+  git -C "$dir" config user.email t@t || return 1
+}
+
+# sb_git_hermetic：让当前测试进程及其启动的沙箱脚本里的 git 不读宿主全局/系统配置（钩子、忽略规则、
+# insteadOf 改写、凭据助手、签名设置都只来自沙箱自己），并显式给出提交/打 tag 身份。沙箱里需要「全局」
+# 配置时（如 credential store）由调用方显式传 GIT_CONFIG_GLOBAL=<沙箱文件> 或写仓库级配置。
+sb_git_hermetic() {
+  export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+  # 全局忽略规则还有一个与配置无关的默认来源（$XDG_CONFIG_HOME/git/ignore），显式指到 /dev/null 关掉
+  export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.excludesFile GIT_CONFIG_VALUE_0=/dev/null
+  # 身份与 sb_git_init 一致（t <t@t>）：不带域名后缀的占位邮箱不会被指纹扫描器的通用邮箱模式命中
+  export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t
+  export GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
+}

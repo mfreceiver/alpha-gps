@@ -2123,6 +2123,29 @@ find app/build sharednew/build heif/build -type f \( -name 'TEST-*.xml' -o -name
   - **所有者 08:05 的答复**（原文）：「1 都放入待办。2 模型选项由我在派发时决定。3 暂时不推github」。集成者的解读：三件悬而未决的事（流程建议、#73 的 C-01、#146 的 C-01）都进待办（#149、#150、#151）；模型人选不预先指定，派发时由所有者定（同 D-049 的原则，D-052 的人选不自动沿用）；GitHub 在所有者另行指示前不推。
   - 交接材料（本机证据目录，不入库）：新会话先读 `HANDOVER.md`（现状、剩余待办、待所有者决定的事项、开工顺序），再读 `STATE.md` 末尾几节（时间线）、`RUNBOOK.md`（派发与工具用法）、`dev/brief-common.md`（开发公共简报）；样例：冻结清单 `review/147-acceptance.md`、开发简报 `dev/brief-147.md`、复审简报 `review/147-r1/brief.md`、集成者数据点与反向验收脚本 `review/147-r1/integrator-notes.md`、`review/147-r1/integrator/`。
 
+### 液态玻璃批次与 `0.17.1` 发版（2026-12-17 至 2026-12-19，`v0.17.0..v0.17.1`；原待办 #140）
+
+- **起因与分工**：所有者要求对比另一项目的液态玻璃实现，由 4 位只读审查员分别审查两个仓库的架构与覆盖度，指出本项目的 1 个亮色对比度缺陷（遥控参数抽屉）与下载浮条材质等级突变等问题，并决定三阶段都做。按当批指令：设计 astra（推理档 high），开发最多 4 条车道的 rev（推理档 high，各自独立检出），复审 sol（推理档 high），通过后发 patch 版。本条的提交号已按 `docs/history-rewrites.md` 的 2026-12-19 对应表换成现行号。
+- **Wave 1（四条车道，零文件冲突，octopus 合并 `04c5535b`）**：Lane 1 `ae5feaab` 材质光学 Token、API 33+ AGSL 折射层与低版本降级；Lane 2 `3c5ddeda` 遥控参数块亮色对比度（白字浅底 → 统一 `GlassLevel.Viewer`，实测 `2.30:1 → 18.04:1`）与浏览下载浮条统一 `GlassLevel.Float`；Lane 3 `648d1585` 顶栏护边 `.68 / .92 / .78` 与设备清单正文取样、视口；Lane 4 `a73d6646` G3 模态景深模糊与按压位置动态高光。
+- **Wave 2 接线 `870698d0`**：光学 Token 对齐、悬浮控件 `opticalRole`、按压高光接线；集成修复三处——`DeviceListViewport` 空列表 `.single()` 崩溃、`LightFloat` 回到 `.78 / .13`（`GlassTopBarIslandComposeTest` 的上沿色差断言）、`GlassRefraction.android.kt` 的 Lint 错误。
+- **复审（sol，四轮）**：
+  - 第一轮（`v0.17.0..870698d0`，冻结的 8 项高风险清单）：**不通过**，A 类 6 项。A1 `DeviceListViewport` 用 `Box` 包 `header()`，缺权限时权限卡与扫描菜单重叠；A2 滚到顶栏下的相机卡在标题岛侧边仍可误触；A3 `ModalDepthBudget.layerBudgetAvailable` 默认放行，G1+G2+G3 同屏出现第四层模糊；A4 窗口级 `GlassBackground` 读不到导航过渡，弹层卸载后残留景深；A5 `GlassRuntimeShader` 的进程级降级开关连坐其它实例；A6 顶栏 / 图标按钮 / 分段控件仍走基础 `.glass()`。
+  - 修复 `0715eb54`：A1 改 `Column`；A2 补 `TopBarTouchGuard`（命中闸覆盖 `0..safeTop`，像素仍供取样）；A3 默认拒绝、显式开启；A4 在 `GlassOverlayHost` / `NavigationSlide` 上报过渡态，无存活模态条目或过渡中直接归零；A5 改单实例降级；A6 接入 `GlassSurface` 与对应 `GlassOpticalRole`。
+  - 第二轮（`870698d0..0715eb54`）：A1、A2、A3、A5 通过；A4 还缺场景飞行过渡上报、景深资格按页面所有者绑定、测试显式开启预算；A6 缺 `GlassPopover` 内 `GlassSegmented` 嵌套降级的说明与守护。修复 `9b6909c7`。
+  - 第三轮（`0715eb54..9b6909c7`）：A1、A2、A3、A5、A6 通过；A4 剩 1 行——`GlassPageScaffold` 用独立的 `Any()` 登记景深资格，与 `OverlayPageScope` 写入的 `pageOwner` 不相等。修复 `84faaa7f`（复用 `LocalOverlayPageOwner`，补同 `pageOwner` 的回归测试）。
+  - 第四轮（`9b6909c7..84faaa7f`）：**通过**，A1–A6 闭环。
+- **发版前检查（如实记录）**：`0715eb54` 上完整 `scripts/check.sh` 为 `check: PASS`（`:app:testDebugUnitTest` 443、`:sharednew:testAndroidHostTest` 1801，Lint 0 错误）。之后的 `9b6909c7`、`84faaa7f` 只跑了定向测试、`verify_ui.sh` 与 `architecture_guard.sh --strict`；版本码提交 `77117eaa` 上两次完整检查都停在 `release_github_test exit=1`（宿主全局 `core.hooksPath` 的 gitleaks 钩子拦下沙箱里的合成令牌，记为待办 #139），Gradle 段与 Lint 段没有跑到。所有者看过这个状态后决定直接发版。
+- **发布 `0.17.1`（2026-12-19，versionCode 49）**：第一次 `--publish-only` 被入库的 `pre-push` 钩子拒绝（Lane 1 新测试的合成异常消息写成了主目录形式的路径，指纹扫描的 `home` 类命中）；按钩子要求改夹具并定点改写 10 个未推送的提交（对应表入库 `docs/history-rewrites.md`），没有用 `--no-verify`。重跑 `--publish-only` 退出码 0：当时的主仓库与 GitHub 都完成（指纹扫描 28,164 个可达对象、其中 398 个新增对象零命中 → 推送 → 新建 release → APK 上传 → 下载重算 sha256 一致）。tag `v0.17.1` → `2862014a`。
+- **发版后补跑**：已发布树上 `--rerun` 主机测试 1805 + 443 全绿；`:app:compileReleaseKotlin --rerun`、仪器测试编译、`assembleDebug`、Kover 报告通过；`lint: PASS (errors=0, warnings=app 43 / sharednew 17)`。真机验证按 `DECISIONS.md` D-032 不做。
+- **待办**：本批复审的发现没有立新的待办；#139、#140 来自发版当天的检查缺口与记录缺口。
+
+### 发版脚本改为 GitHub 唯一目的地（2026-12-19，`DECISIONS.md` D-055；原待办 #139）
+
+- **范围**：所有者要求把发布脚本的主仓库改成 GitHub，并修好发版自测。改动：`scripts/release_build.sh`（删主仓库步骤、`--no-github` / `--publish-github-only` / `--github-tag-only` / `--github-push-branch` 与退出码 40；默认同时推 tag 与当前分支，`--tag-only` 只推 tag；`--publish-only` 幂等重跑时远端分支已在目标提交就跳过）、`scripts/release_lib.sh`（配置只剩三个可选键，多出的参数与未知键 fail-closed）、`scripts/release.local.env.example`、五个发版自测与 `scripts/release_test_pass_stub.sh`（新增 `sb_git_init` / `sb_git_hermetic`）、`AGENTS.md`、`.gitignore` 与 `scripts/release.fingerprints.example` 的注释。
+- **#139 的根因与修复**：会新建临时仓库的发版自测继承了宿主配置——设有全局 `core.hooksPath` 时，沙箱提交被宿主的 pre-commit 钩子拦下；换成没有全局配置的环境后，沙箱里的忽略规则、身份与钩子路径又变了。修复是让每个沙箱仓库自洽（仓库级 `core.hooksPath=/dev/null`、关闭签名、固定身份、`GIT_CONFIG_NOSYSTEM=1`、`GIT_CONFIG_GLOBAL=/dev/null`、全局 excludesFile 指向空文件，凭据文件放在仓库树之外），不改宿主配置、不加 `--no-verify`、不跳过测试。
+- **验收**：15 个离线自测在宿主环境与 `GIT_CONFIG_GLOBAL=/dev/null` 下各跑一遍，全部通过（发版相关：`release_github_test` 23 场景 / 499 断言、`release_version_code_test` 36 / 126、`release_local_env_test` 16 / 224、`release_version_inject_test` 10 / 40、`release_url_guard_test` 15 / 66）。完整 `scripts/check.sh` 的结果记在提交说明里。
+- **复审**：未复审（所有者没有为本批指定复审人）。
+
 ### 持续进行
 
 **抽查埋错**（每次改动核心模块后；B1 首次补洞须逐项跑指定反例，以后每次挑 3–5 个，不必重复 30 个）。从此次受影响的业务规则里挑：优先一个边界、一个顺序 / 旧 owner、一个用户可观察的结果；不要挑会直接编译失败的无效改动。在干净、独立、包含待验改动的临时副本进行，所有者的编辑区保持原样。

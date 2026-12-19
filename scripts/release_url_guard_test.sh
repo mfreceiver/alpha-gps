@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # assert_asset_url_trusted（scripts/release_lib.sh）自测：纯离线、无网络、
-# 无 git 仓库依赖。校验主仓库资产下载 URL 的同源约束（astra P2-1）；
-# 主机/仓库用占位 forge.example.com:443 / owner/alphagps（真实值不入库）。
+# 无 git 仓库依赖。校验资产下载 URL 的同源约束（astra P2-1）：release_build.sh 在 GitHub release
+# 资产对账下载的首跳之前调用它；函数按参数通用，这里的主机/仓库用占位
+# forge.example.com:443 / owner/alphagps（纯占位，不对应任何真实仓库）。
 #   场景 1  合法 URL（精确 host:port / repo / tag / 资产名）→ 放行
 #   场景 2  http scheme → 拒绝
 #   场景 3  错误 host（缺端口 / 期望无端口却带 :443）→ 拒绝
@@ -36,8 +37,8 @@ check() { # check <desc> <expr...>
   else FAILED=$((FAILED+1)); echo "FAIL - $desc"; fi
 }
 
-H=forge.example.com:443          # 占位，对应 release_build.sh 的 PRIMARY_HOST
-RP=owner/alphagps                # 占位，对应 PRIMARY_REPO
+H=forge.example.com:443          # 占位主机（期望 netloc）
+RP=owner/alphagps                # 占位仓库路径
 TAG=v0.1.2
 ASSET=alpha-gps-0.1.2.apk
 P="/$RP/releases/download/$TAG/$ASSET"
