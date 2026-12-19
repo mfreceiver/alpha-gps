@@ -47,6 +47,7 @@ FIXTURE_CODE=3      # wiring 沙箱模板 gradle.properties 的 versionCode（�
 FIXTURE_NAME=0.1.2  # 同上，versionName
 
 TMP=$(mktemp -d)
+sb_git_root "$TMP"   # 可信夹具根：sb_git_init 只在本次 mktemp 的目录之下建仓库
 trap 'rm -rf -- "$TMP"' EXIT
 
 PASS=0; FAILED=0
@@ -373,7 +374,7 @@ AAPT
   printf 'sdk.dir=%s\n' "$SB/sdk" > "$SB/local.properties"
   make_test_pass "$SB/home/jdk/bin" "$SB/home"
   printf 'placeholder\n' > "$SB/home/.config/alphagps/signing/release.jks"
-  ( cd "$SB" && git init -q && git add -A && git -c user.email=t@t -c user.name=t commit -qm init )
+  ( cd "$SB" && sb_git_init . && git add -A && git commit -qm init )
   # 发版沙箱：远端名 = ALPHAGPS_GITHUB_REMOTE，url 是公开仓库字面量（前置检查要求精确相等）。凭据来自
   # 沙箱仓库级配置指向的 credential store（token 运行时生成、文件在仓库树之外）；PATH 里的 git 垫片拦下
   # 一切网络传输并记录，其余 git 调用透传真实 git —— 全程无网络。

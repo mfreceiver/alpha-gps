@@ -108,7 +108,12 @@ if "@" in url:
     fail("URL 含 '@'（userinfo 旁路）")
 if not url.startswith("https://"):
     fail("URL 必须以小写 'https://' 开头（scheme 大小写严格）")
-p = urlsplit(url)
+try:
+    p = urlsplit(url)
+except ValueError as e:
+    # 畸形 netloc（不配对的方括号、NFKC 归一化后变形的字符等）会让 urlsplit 抛 ValueError，
+    # 异常文本可能原样带着 URL 的主机段：只报异常类型，不回显 URL
+    fail(f"URL 无法解析（{type(e).__name__}）")
 if p.scheme != "https":
     fail("scheme 必须是 https")
 if p.username is not None or p.password is not None:
@@ -555,17 +560,21 @@ for c in url:
         fail(f"URL 含控制字符/空白/反斜杠（ord={ord(c):#x}）")
 if "@" in url:
     fail("URL 含 '@'（userinfo 旁路）")
+# URL 可能来自服务端（下载重定向的 Location）：失败说明不回显 URL 的任何片段，只报长度与白名单
 if not url.startswith("https://"):
-    fail(f"必须以小写 'https://' 开头（拒绝 http 降级/大小写 scheme），实际开头 {url[:12]!r}")
-p = urlsplit(url)
+    fail(f"必须以小写 'https://' 开头（拒绝 http 降级/大小写 scheme；实际开头不回显，长度 {len(url)}）")
+try:
+    p = urlsplit(url)
+except ValueError as e:
+    fail(f"URL 无法解析（{type(e).__name__}）")
 if p.scheme != "https":
-    fail(f"scheme 必须是 https，实际 '{p.scheme}'")
+    fail("scheme 必须是 https（实际值不回显）")
 if p.username is not None or p.password is not None:
     fail("URL 含 userinfo")
 if p.fragment:
     fail("URL 含 fragment")
 if p.netloc not in hosts:
-    fail(f"主机 '{p.netloc}' 不在白名单 {hosts}")
+    fail(f"主机不在白名单 {hosts}（实际主机不回显，长度 {len(p.netloc)}）")
 sys.exit(0)
 PY
 }
@@ -593,6 +602,94 @@ if len(locs) != 1 or not locs[0]:
     sys.stderr.write(f"FAIL 重定向头: Location 头须恰好 1 个（实际 {len(locs)}），fail-closed\n"); sys.exit(1)
 print(locs[0])
 PY
+}
+
+# rl_log_filter   stdin=发版脚本的 stderr 流 → stdout（接回真正的 stderr）。发版脚本的统一日志出口：
+#   脚本里所有程序（git / python / curl / keytool …）的 stderr 与脚本自己的 FAIL / WARN 都经这里再出去。
+#   两条打码规则，只删不加（行数、行序、非 UTF-8 字节原样保留）：
+#     ① URL 记号（scheme://…）：主机在白名单内 → 只留 https://<主机>/[…]（路径与 query 可能带着服务端
+#        选定的内容）；其余一律换成 [url]；
+#     ② 紧跟在网络提示词（host / hostname / netloc / server / proxy / connect / resolve / 主机 / 服务器）
+#        后面的域名形态记号（curl 的 "Could not resolve host: X"、"Connected to X"、Python 的
+#        "netloc 'X' contains …"）：不在白名单内换成 [host]。没有这些提示词的文件名、包名、版本号
+#        （gradle.properties / x.apk / release.jks）不受影响。
+#   白名单 = GitHub 步骤会接触的公开主机（与 RL_GH_* 一致）。逐块读、逐行写出（不积压）：脚本退出前
+#   出口进程必须已经把最后几行写到真正的 stderr（release_build.sh 的 EXIT trap 会等它排空）。
+rl_log_filter() {
+  python3 -c '
+import os, re, sys
+from urllib.parse import urlsplit
+
+SAFE_HOSTS = {"api.github.com", "uploads.github.com", "github.com",
+             "objects.githubusercontent.com", "release-assets.githubusercontent.com"}
+URL = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://[^\s\"\x27<>\\)\]}]+")
+CUE = re.compile(
+    r"(?i)(host(?:name)?|netloc|server|proxy|connect(?:ed|ing)?|resolve|主机|服务器)"
+    r"(\s*[:：=]\s*|\s+)([\x27\"\u300c\u300e(\[]?)((?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,})")
+ELIDED = "/[…]"          # 白名单主机只留主机，路径与 query 换成它
+HOST_MARK = "[host]"
+URL_MARK = "[url]"
+
+def url_sub(m):
+    u = m.group(0)
+    try:
+        h = urlsplit(u).netloc.rpartition("@")[2].lower()
+    except ValueError:
+        return URL_MARK
+    if h not in SAFE_HOSTS:
+        return URL_MARK
+    # 白名单主机上，凭据与签名只会出现在 userinfo / query / fragment 里；三样都没有的 URL 是公开地址
+    # （脚本自己的提示里就有 https://github.com/<仓库>.git），原样保留，便于排查。
+    return "https://" + h + ELIDED if ("?" in u or "#" in u or "@" in u) else u
+
+def cue_sub(m):
+    return m.group(0) if m.group(4).lower() in SAFE_HOSTS else m.group(1) + m.group(2) + m.group(3) + HOST_MARK
+
+def fix(text):
+    return CUE.sub(cue_sub, URL.sub(url_sub, text))
+
+out = sys.stdout.buffer
+pending = b""
+while True:
+    chunk = os.read(0, 65536)
+    if not chunk:
+        break
+    pending += chunk
+    *lines, pending = pending.split(b"\n")
+    if lines:
+        out.write(fix((b"\n".join(lines) + b"\n").decode("utf-8", "surrogateescape"))
+                  .encode("utf-8", "surrogateescape"))
+        out.flush()
+if pending:
+    out.write(fix(pending.decode("utf-8", "surrogateescape")).encode("utf-8", "surrogateescape"))
+    out.flush()'
+}
+
+
+# rl_log_filter_start   把当前 shell 的 stderr 接到统一日志出口：原 stderr 留在 fd 9；出口用 coproc 起在子进程里
+#   （读 stdin = 从此以后所有程序的 stderr，写 fd 9；它自己的 stdout 是一条只传一行「done」的通知管道）。
+#   起不来时 rc=1（调用方 fail-closed）。调用方必须在退出前调 rl_log_filter_stop。
+rl_log_filter_start() {
+  exec 9>&2
+  if ! coproc LOG_FILTER { rl_log_filter >&9; echo done; }; then
+    exec 2>&9 9>&-
+    echo "FATAL release_lib: 统一日志出口启动失败（coproc），不再继续" >&2
+    return 1
+  fi
+  exec 2>&"${LOG_FILTER[1]}"
+}
+
+# rl_log_filter_stop   收回原 stderr、关掉本进程手里的写端，等出口写完手里最后几行后发出的通知，至多 5 秒：
+#   后台子进程（如 Gradle 守护进程）若继承了这条管道，EOF 会迟迟不来，不能卡住退出（出口进程留给它，
+#   等它关闭 stderr 后自行退出）。不能用 `wait` 包在管道里计时：管道左侧是子 shell，等不到父 shell 的子进程。
+#   没有启动过出口（或已经收回）时什么都不做；不改调用方的退出码。
+rl_log_filter_stop() {
+  [[ -n "${LOG_FILTER_PID:-}" ]] || return 0
+  LOG_FILTER_PID=""
+  exec 2>&9 9>&-
+  eval "exec ${LOG_FILTER[1]}>&-" 2>/dev/null || true
+  IFS= read -r -t 5 -u "${LOG_FILTER[0]}" _ || true
+  return 0
 }
 
 # ── GitHub 推送目的地校验（P2-1：验证 push 的**全部有效目的地**，并把传输钉死在已验证 URL）──
@@ -750,7 +847,7 @@ def die(m):
 try:
     rel = json.load(open(sys.argv[1], encoding="utf-8"))
 except Exception as e:
-    die(f"解析失败: {e}")
+    die(f"解析失败（{type(e).__name__}）")
 if not isinstance(rel, dict):
     die("顶层不是对象")
 mode = sys.argv[2]

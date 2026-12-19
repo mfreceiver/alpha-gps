@@ -19,16 +19,47 @@ STUB
 }
 
 # 仅供离线自测：新建自带隔离配置的沙箱 git 仓库，不随宿主全局/系统 git 配置变化。
+#   sb_git_root <目录>              登记本次测试的可信夹具根（自己 mktemp -d 出来的那个目录），导出给子 shell
 #   sb_git_init [--bare] [-b <分支>] <目录>
 # 等价于 git init（未给 -b 时分支固定 main），随后写入仓库级配置：core.hooksPath=/dev/null
 # （不跑任何钩子，包括宿主全局 hooksPath 指向的 pre-commit；不加 --no-verify）、
 # commit/tag/push.gpgsign=false、user.name/user.email（提交不依赖宿主身份）。
-# 仓库必须建在 <目录> 里，分两道：① 动 git 之前先看环境——只要还有名单之外的 GIT_*（定位类 GIT_DIR /
-# GIT_WORK_TREE / GIT_INDEX_FILE / GIT_OBJECT_DIRECTORY…、命令级配置等宿主注入的变量）就以 1 失败，
-# 夹具之外一个字节都不写（没先调 sb_git_hermetic 时 git init 会把仓库建到别处并返回 0；夹具里已有旧 .git
-# 时事后只看文件是否存在会被骗过；夹具里的 .git 是指向别处的 gitfile 时也在这里拒绝）；② init 之后用
-# rev-parse --absolute-git-dir 核对实际 git 目录就是夹具里的那个。名单 = sb_git_hermetic 自己设的那一组。调用方先调
-# sb_git_hermetic。
+# 契约：仓库只能新建在可信夹具根之下，被拒时夹具之外一个字节都不写。git 自己解析符号链接与 gitfile，
+# 写入发生在任何事后核对之前，所以保证全部放在动 git 之前——下面任一条不成立就以 1 失败，且一次 git 都不调用：
+#   ① 环境里没有名单之外的 GIT_*（定位类 GIT_DIR / GIT_WORK_TREE / GIT_INDEX_FILE / GIT_OBJECT_DIRECTORY…、
+#      命令级配置等宿主注入的变量）；
+#   ② 目标在 sb_git_root 登记的夹具根之下，且从根到目标的每一级都不是符号链接（夹具路径本身是链接时
+#      git 会把仓库建到链接指向的地方并返回 0）；
+#   ③ 目标之下没有任何符号链接（.git 或 .git/objects 是链接时，git 顺着链接往夹具之外写）；
+#   ④ 普通仓库：夹具里不得已有 .git（目录、文件、悬空链接都算；只新建、不接管旧仓库，旧配置里的
+#      hooksPath / fsmonitor 也就进不来）；bare 仓库：目标必须是新的，或是夹具建好的空目录
+#      （bare 仓库本身就是 git 目录，只看「有没有 .git」会接管一个现成的仓库）。
+# init 之后再核对 rev-parse --absolute-git-dir 就是夹具里的那个目录（查询失败或位置不符以 1 失败，
+# 不写任何配置）。名单 = sb_git_hermetic 自己设的那一组。调用方先调 sb_git_root 与 sb_git_hermetic。
+# 可信边界 = 本次测试自己建的那棵夹具树（没有别的写入者）。
+sb_git_root() { # sb_git_root <目录>：登记可信夹具根
+  [[ $# == 1 && -n "$1" && -d "$1" ]] \
+    || { echo "sb_git_root: 可信夹具根不是一个目录（用法：sb_git_root <本次 mktemp 的目录>）" >&2; return 2; }
+  SB_ROOT=$1
+  export SB_ROOT
+}
+
+sb_normpath() { # <绝对路径> → 去掉空段与「.」的规范形式；遇到「..」返回 3（夹具路径不跨目录回溯）
+  [[ $1 == /* ]] || return 3
+  local -a parts; local c out=''
+  IFS=/ read -r -a parts <<< "$1"
+  for c in "${parts[@]}"; do
+    [[ -z "$c" || "$c" == . ]] && continue
+    [[ "$c" == .. ]] && return 3
+    out+="/$c"
+  done
+  printf '%s\n' "${out:-/}"
+}
+
+sb_git_refuse() { # sb_git_refuse <目录> <原因>：统一的拒绝说明（一次 git 都没有调用）
+  echo "sb_git_init: 仓库没有建在夹具目录 $1 里：$2（一次 git 都没有调用；先调 sb_git_hermetic 清掉宿主注入的变量，仓库只能新建在 sb_git_root 登记的夹具根之下）" >&2
+}
+
 sb_git_init() {
   local bare=() branch=main dir=""
   while (( $# )); do
@@ -40,33 +71,63 @@ sb_git_init() {
     shift
   done
   [[ -n "$dir" ]] || { echo "sb_git_init: 缺目录" >&2; return 2; }
+  # ① 环境：名单之外的 GIT_* 一律先拒绝
   local v stray=''
   while IFS= read -r v; do stray=$v; done < <(compgen -e | grep '^GIT_' \
     | grep -vE '^GIT_(CONFIG_NOSYSTEM|CONFIG_GLOBAL|ATTR_NOSYSTEM|CONFIG_COUNT|CONFIG_KEY_[0-9]+|CONFIG_VALUE_[0-9]+|NO_REPLACE_OBJECTS|NO_LAZY_FETCH|GRAFT_FILE|TERMINAL_PROMPT|MERGE_AUTOEDIT|AUTHOR_NAME|AUTHOR_EMAIL|COMMITTER_NAME|COMMITTER_EMAIL)$' \
     || true)
   if [[ -n "$stray" ]]; then
-    echo "sb_git_init: 仓库没有建在夹具目录 $dir 里就先被拦下：环境里还有名单之外的 GIT_*（$stray），先调 sb_git_hermetic 清掉宿主注入的变量" >&2
+    sb_git_refuse "$dir" "环境里还有名单之外的 GIT_*（$stray）"
     return 1
   fi
-  # 夹具里的 .git 是一个文件（gitfile）时，init 会去重新初始化它指向的那个别处的仓库：同样在动 git 之前拒绝
-  if [[ -f "$dir/.git" ]]; then
-    echo "sb_git_init: 仓库没有建在夹具目录 $dir 里：夹具里的 .git 是指向别处的文件（gitfile），不是本目录自己的仓库" >&2
-    return 1
+  # ② 目标在登记的夹具根之下，且从根到目标的每一级都不是符号链接
+  [[ -n "${SB_ROOT:-}" ]] || { sb_git_refuse "$dir" "没有登记可信夹具根（先调 sb_git_root <本次 mktemp 的目录>）"; return 1; }
+  local root target rel=''
+  root=$(sb_normpath "${SB_ROOT:?}") || { sb_git_refuse "$dir" "夹具根路径无法规范化"; return 1; }
+  if [[ "$dir" == /* ]]; then target=$(sb_normpath "$dir") || { sb_git_refuse "$dir" "目标路径无法规范化（路径里不要用 ..）"; return 1; }
+  else target=$(sb_normpath "$PWD/$dir") || { sb_git_refuse "$dir" "目标路径无法规范化（路径里不要用 ..）"; return 1; }
   fi
-  git -c init.defaultBranch="$branch" init -q "${bare[@]}" "$dir" || return 1
+  if [[ "$target" != "$root" ]]; then
+    [[ "$target" == "$root"/* ]] || { sb_git_refuse "$dir" "目标不在登记的夹具根之下"; return 1; }
+    rel=${target#"$root"/}
+  fi
+  local -a comps; local c p=$root
+  IFS=/ read -r -a comps <<< "$rel"
+  for c in "${comps[@]}"; do
+    p=$p/$c
+    [[ -L "$p" ]] && { sb_git_refuse "$dir" "夹具路径里有一级是符号链接（$c）"; return 1; }
+  done
+  # ③ 目标之下没有任何符号链接；④ 已有仓库只新建、不接管
+  local links=''
+  if [[ -e "$target" || -L "$target" ]]; then
+    [[ -d "$target" && ! -L "$target" ]] || { sb_git_refuse "$dir" "目标不是目录"; return 1; }
+    links=$(find "$target" -type l -print 2>/dev/null) || { sb_git_refuse "$dir" "无法检查目标目录"; return 1; }
+    [[ -z "$links" ]] || { local l1=${links%%$'\n'*}; sb_git_refuse "$dir" "夹具里有符号链接（${l1#"$target"/}）"; return 1; }
+  fi
+  if (( ${#bare[@]} )); then
+    if [[ -e "$target" ]]; then
+      [[ -d "$target" && -z "$(ls -A -- "$target" 2>/dev/null)" ]] \
+        || { sb_git_refuse "$dir" "bare 夹具不是新建的空目录（已有仓库或已有内容；只新建、不接管旧仓库）"; return 1; }
+    fi
+  else
+    [[ ! -e "$target/.git" && ! -L "$target/.git" ]] \
+      || { sb_git_refuse "$dir" "夹具里已经有 .git（文件、目录或悬空链接都算；只新建、不接管旧仓库）"; return 1; }
+  fi
+  git -c init.defaultBranch="$branch" init -q "${bare[@]}" "$target" || { sb_git_refuse "$dir" "git init 失败"; return 1; }
+  # 事后核对：实际 git 目录就是夹具里的那个（查询失败或位置不符 → 不写任何配置）
   local want got=''
-  want="$(cd "$dir" && pwd -P)" || return 1
+  want="$(cd -- "$target" && pwd -P)" || { sb_git_refuse "$dir" "init 之后进不去夹具目录"; return 1; }
   (( ${#bare[@]} )) || want="$want/.git"
-  got="$(git -C "$dir" rev-parse --absolute-git-dir 2>/dev/null)" || got=''
-  [[ "$got" == "$want" ]] \
-    || { echo "sb_git_init: 仓库没有建在夹具目录 $dir 里（实际 git 目录在别处；先调 sb_git_hermetic，并检查夹具里的 .git 不是指向别处的文件）" >&2; return 1; }
+  got="$(git -C "$target" rev-parse --absolute-git-dir 2>/dev/null)" || got=''
+  [[ -n "$got" && "$got" == "$want" ]] \
+    || { sb_git_refuse "$dir" "init 之后核对，实际 git 目录不在夹具里（查询失败或位置不符），不写任何配置"; return 1; }
   (( ${#bare[@]} )) && return 0
-  git -C "$dir" config core.hooksPath /dev/null || return 1
-  git -C "$dir" config commit.gpgsign false || return 1
-  git -C "$dir" config tag.gpgsign false || return 1
-  git -C "$dir" config push.gpgsign false || return 1
-  git -C "$dir" config user.name t || return 1
-  git -C "$dir" config user.email t@t || return 1
+  git -C "$target" config core.hooksPath /dev/null || return 1
+  git -C "$target" config commit.gpgsign false || return 1
+  git -C "$target" config tag.gpgsign false || return 1
+  git -C "$target" config push.gpgsign false || return 1
+  git -C "$target" config user.name t || return 1
+  git -C "$target" config user.email t@t || return 1
 }
 
 # sb_git_hermetic：让当前测试进程及其启动的沙箱脚本里的 git 不读宿主全局/系统配置（钩子、忽略规则、
@@ -93,4 +154,14 @@ sb_git_hermetic() {
   # 身份与 sb_git_init 一致（t <t@t>）：不带域名后缀的占位邮箱不会被指纹扫描器的通用邮箱模式命中
   export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t
   export GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
+}
+
+# sb_tree_snapshot <目录>：目录树的完整快照（每一项的相对路径 + 类型 + 链接目标，普通文件另带内容摘要），
+# 目录与空文件也算；目录不存在输出 ABSENT。用来证明「被拒的输入没有往夹具之外写任何东西」——只比对
+# 文件内容的摘要证明不了（新建两个空目录前后摘要不变）。
+sb_tree_snapshot() {
+  local d=$1
+  [[ -d "$d" ]] || { printf 'ABSENT\n'; return 0; }
+  ( cd -- "$d" && find . -mindepth 1 -printf '%y %p %l\n' | LC_ALL=C sort \
+      && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum | LC_ALL=C sort )
 }

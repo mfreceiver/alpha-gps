@@ -22,6 +22,7 @@ INJECT=$HERE/release_version_inject.sh
 BUILD=$HERE/../app/build.gradle.kts
 
 TMP=$(mktemp -d)
+sb_git_root "$TMP"   # 可信夹具根：sb_git_init 只在本次 mktemp 的目录之下建仓库
 trap 'rm -rf -- "$TMP"' EXIT
 mkdir -p "$TMP/shim" "$TMP/work"
 # 沙箱 HOME：keystore 占位（keytool 已被 shim，只需文件存在）
@@ -144,7 +145,7 @@ setup_sandbox() { # $1=gradlew-body
   # 沙箱 HOME：keystore 占位（keytool 已被 shim，只需文件存在）
   make_test_pass "$SB/home/jdk/bin" "$SB/home"
   printf 'placeholder\n' > "$SB/home/.config/alphagps/signing/release.jks"
-  ( cd "$SB" && git init -q && git add -A && git -c user.email=t@t -c user.name=t commit -qm init )
+  ( cd "$SB" && sb_git_init . && git add -A && git commit -qm init )
   echo "$SB"
 }
 

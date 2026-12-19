@@ -13,8 +13,12 @@
 set -uo pipefail
 
 HERE=$(cd "$(dirname "$(readlink -f -- "${BASH_SOURCE[0]}")")" && pwd)
+# shellcheck source=release_test_pass_stub.sh
+source "$HERE/release_test_pass_stub.sh"
+sb_git_hermetic   # 测试进程内的 git 也不读宿主全局/系统配置（钩子、忽略规则、签名设置只来自夹具自己）
 SCAN_SRC=$HERE/release_fingerprint_scan.py
 TMP=$(mktemp -d)
+sb_git_root "$TMP"   # 可信夹具根：sb_git_init 只在本次 mktemp 的目录之下建仓库
 trap 'rm -rf -- "$TMP"' EXIT
 
 PASS=0; FAILED=0
@@ -64,7 +68,7 @@ FP_OTHER='Other Placeholder Product'
 PATH_FP=placeholder-product-x
 
 # ---- 夹具与扫描助手 ----
-newrepo() { git init -q -b main "$1"; }
+newrepo() { sb_git_init -b main "$1"; }
 rev() { git -C "$1" rev-parse "${2:-HEAD}"; }
 commit() {  # commit <仓库> <说明>
   git -C "$1" add -A

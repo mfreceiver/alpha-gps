@@ -20,6 +20,11 @@
 #   场景 15 变异验证：弱实现（netloc 后缀匹配 / path 前缀匹配）必须被子域 host、
 #           path 前缀拼接等用例区分——这些输入不含 '@'，能穿过其余守卫，
 #           仅被“精确 netloc/path 匹配”拦截
+#   场景 16  拒绝说明不回显 URL 里的主机 / 路径
+#   场景 17  统一日志出口 rl_log_filter（release_build.sh 的全部 stderr 经它出去）
+#   场景 18  rl_gh_url_allowed 的拒绝说明不回显 URL 片段；畸形 netloc 不抛异常
+#   场景 19  rl_log_filter_start / rl_log_filter_stop：收回时日志已排空；后台子进程攥着 stderr 时至多等 5 秒
+#   （场景 16–19 与 release_github_test.sh 场景 26–29 是同一份修复的单元面与接线面）
 set -uo pipefail
 
 HERE=$(cd "$(dirname "$(readlink -f -- "${BASH_SOURCE[0]}")")" && pwd)
@@ -145,6 +150,97 @@ check "拒绝说明点名 host 一项，且不含主机标记" bash -c 'grep -q 
 out=$(assert_asset_url_trusted "HTTP-MARKER-9c1e://$H$P" "$H" "$RP" "$TAG" "$ASSET" 2>"$TMP/err"); rc=$?
 check "拒绝: scheme 不是 https" test "$rc" -ne 0
 check "拒绝说明不含 URL 开头的原文" bash -c '! grep -q "MARKER" "$1"' _ "$TMP/err"
+
+
+echo "== 场景 17: 统一日志出口 rl_log_filter（stderr 里的 URL / 网络主机打码；行数、文件名、字节原样） =="
+# release_build.sh 把自己的全部 stderr（含 git / python / curl 的原样输出）接到这里再出去。合成标记一律以
+# MARKER 命名：输出里出现任何一个即失败。
+lf() { bash -c "source '$LIB'; rl_log_filter"; }              # stdin → stdout
+printf '%s\n' 'curl: (6) Could not resolve host: HOST-MARKER-9c1e.example.org' \
+  'Connected to release-assets.githubusercontent.com port 443' \
+  "netloc 'NFKC-MARKER-9c1e.example.org' contains invalid characters under NFKC normalization" \
+  "fatal: unable to access 'https://URL-MARKER-9c1e.example.org/a/b?token=TOKEN-MARKER-9c1e'" \
+  'GET https://github.com/mfreceiver/alpha-gps/releases/download/PATH-MARKER-9c1e/x.apk?X-Amz-Signature=QUERY-MARKER-9c1e -> 200' \
+  'FAIL 读取 gradle.properties 失败: app-release.apk release.jks local.env v0.17.1' \
+  'plain line without anything' \
+  'FAIL GitHub 远端不存在：git remote add github https://github.com/mfreceiver/alpha-gps.git' > "$TMP/lf.in"
+lf < "$TMP/lf.in" > "$TMP/lf.out"; rc=$?
+check "退出码 0" test "$rc" -eq 0
+check "行数不变" test "$(wc -l < "$TMP/lf.in")" -eq "$(wc -l < "$TMP/lf.out")"
+check "输出不含任何标记" bash -c '! grep -q "MARKER" "$1"' _ "$TMP/lf.out"
+check "curl 的 resolve host 行：主机换成 [host]" grep -qxF 'curl: (6) Could not resolve host: [host]' "$TMP/lf.out"
+check "白名单主机的 Connected to 行原样" grep -qxF 'Connected to release-assets.githubusercontent.com port 443' "$TMP/lf.out"
+check "Python 的 netloc 行：主机换成 [host]，其余文字保留" grep -qF "netloc '[host]' contains invalid characters under NFKC normalization" "$TMP/lf.out"
+check "非白名单 URL 整个换成 [url]（query 里的 token 一并消失）" grep -qxF "fatal: unable to access '[url]'" "$TMP/lf.out"
+check "白名单主机的 URL 只留主机，路径与 query 换成省略号" grep -qxF 'GET https://github.com/[…] -> 200' "$TMP/lf.out"
+check "没有网络提示词的文件名、版本号原样" grep -qxF 'FAIL 读取 gradle.properties 失败: app-release.apk release.jks local.env v0.17.1' "$TMP/lf.out"
+check "普通行原样" grep -qxF 'plain line without anything' "$TMP/lf.out"
+check "白名单主机上没有 userinfo / query / fragment 的 URL（脚本自己的提示）原样保留" \
+  grep -qxF 'FAIL GitHub 远端不存在：git remote add github https://github.com/mfreceiver/alpha-gps.git' "$TMP/lf.out"
+printf 'no trailing newline, host: TRAIL-MARKER-9c1e.example.org' | lf > "$TMP/lf.out"
+check "末尾没有换行的输入：输出也没有换行" test "$(wc -c < "$TMP/lf.out")" -eq "$(printf 'no trailing newline, host: [host]' | wc -c)"
+printf '' | lf > "$TMP/lf.out"; rc=$?
+check "空输入 → 空输出，退出码 0" bash -c 'test "$1" -eq 0 && [[ ! -s "$2" ]]' _ "$rc" "$TMP/lf.out"
+printf 'bin\xff\xfe line\nnext\n' | lf > "$TMP/lf.out"; rc=$?
+check "非 UTF-8 字节原样保留" bash -c 'cmp -s <(printf "bin\xff\xfe line\nnext\n") "$1"' _ "$TMP/lf.out"
+# 一块里塞 3000 行、每行都带标记：逐块处理不丢行、不串行
+{ for i in $(seq 1 3000); do printf 'host: H-MARKER-%d.example.org | tail %d\n' "$i" "$i"; done; } > "$TMP/lf.in"
+lf < "$TMP/lf.in" > "$TMP/lf.out"; rc=$?
+check "3000 行：行数不变、无标记、每行的尾部对应同一行号" bash -c '[[ "$(wc -l < "$1")" -eq 3000 ]] && ! grep -q MARKER "$1" && [[ "$(sed -n 1500p "$1")" == "host: [host] | tail 1500" ]]' _ "$TMP/lf.out"
+
+echo "== 场景 18: rl_gh_url_allowed / assert_asset_url_trusted 的拒绝说明不回显 URL 片段；畸形 URL 不抛异常 =="
+# URL 来自服务端（下载重定向的 Location / 资产表的 browser_download_url）。
+ua() { rl_gh_url_allowed "$1" "$2" > "$TMP/out" 2> "$TMP/err"; }   # ua <类别> <URL> → rc
+HOST_MARK_URL_NETLOC="HOST-MARKER-9c1e.example.org"
+ua download "https://$HOST_MARK_URL_NETLOC/x"; rc=$?
+check "白名单外主机 → 拒绝" test "$rc" -ne 0
+check "拒绝说明不含主机标记" bash -c '! grep -q "MARKER" "$1"' _ "$TMP/err"
+NETLOC_LEN=${#HOST_MARK_URL_NETLOC}
+check "拒绝说明点名白名单（本地常量）与实际 netloc 的长度（不回显 netloc 本身）" \
+  bash -c 'grep -q "主机不在白名单" "$1" && grep -q "长度 $2" "$1"' _ "$TMP/err" "$NETLOC_LEN"
+ua download "SCHEME-MARKER-9c1e://github.com/x"; rc=$?
+check "不以小写 https:// 开头 → 拒绝" test "$rc" -ne 0
+check "拒绝说明不含 scheme 标记" bash -c '! grep -q "MARKER" "$1"' _ "$TMP/err"
+ua download "https://[BRACKET-MARKER-9c1e/x"; rc=$?
+check "方括号不配对的 netloc → 拒绝（不抛异常）" test "$rc" -ne 0
+check "拒绝说明只报无法解析与异常类型，不含 Traceback 与标记" bash -c 'grep -q "URL 无法解析（ValueError）" "$1" && ! grep -q -E "MARKER|Traceback" "$1"' _ "$TMP/err"
+ua download "https://github.com$(printf '\uff20')NFKC-MARKER-9c1e.example.org/x"; rc=$?
+check "NFKC 归一化后变形的 netloc → 拒绝（不抛异常）" test "$rc" -ne 0
+check "拒绝说明不含 Traceback 与标记" bash -c '! grep -q -E "MARKER|Traceback" "$1"' _ "$TMP/err"
+out=$(assert_asset_url_trusted "https://[BRACKET-MARKER-9c1e$P" "$H" "$RP" "$TAG" "$ASSET" 2>"$TMP/err"); rc=$?
+check "资产 URL 校验：方括号不配对 → 拒绝（不抛异常）" test "$rc" -ne 0
+check "资产 URL 校验：说明不含 Traceback 与标记" bash -c 'grep -q "URL 无法解析（ValueError）" "$1" && ! grep -q -E "MARKER|Traceback" "$1"' _ "$TMP/err"
+out=$(assert_asset_url_trusted "https://$H$(printf '\uff20')NFKC-MARKER-9c1e.example.org$P" "$H" "$RP" "$TAG" "$ASSET" 2>"$TMP/err"); rc=$?
+check "资产 URL 校验：NFKC 归一化后变形 → 拒绝（不抛异常）" test "$rc" -ne 0
+check "资产 URL 校验：说明不含 Traceback 与标记" bash -c '! grep -q -E "MARKER|Traceback" "$1"' _ "$TMP/err"
+
+
+echo "== 场景 19: rl_log_filter_start / rl_log_filter_stop：收回时日志已排空；后台子进程攥着 stderr 时至多等 5 秒 =="
+# 小脚本：起出口 → 一个继承 stderr 的后台子进程（holder）→ 脚本自己与外部程序各写一行带主机的 stderr → 收回 → 退出
+cat > "$TMP/mini.sh" <<'MINI'
+set -uo pipefail
+source "$1"; holder=$2; rc_want=$3
+rl_log_filter_start || exit 9
+bash -c "$holder" &
+echo "script: could not resolve host: MINI-MARKER-9c1e.example.org" >&2
+bash -c 'echo "child: Could not resolve host: MINI-MARKER-9c1e.example.org" >&2'
+rl_log_filter_stop
+exit "$rc_want"
+MINI
+run_mini() { # run_mini <desc> <holder 命令> <期望退出码> <用时上限（秒）>
+  local t0=$SECONDS rc
+  bash "$TMP/mini.sh" "$LIB" "$2" "$3" > "$TMP/mini.out" 2>&1; rc=$?
+  check "mini（$1）: 退出码 $3（收回出口不改退出码）" test "$rc" -eq "$3"
+  check "mini（$1）: 用时不超过 $4 秒（实际 $(( SECONDS - t0 )) 秒）" test $(( SECONDS - t0 )) -le "$4"
+  check "mini（$1）: 脚本自己与外部程序的两行 stderr 都在输出里" \
+    bash -c 'grep -qxF "script: could not resolve host: [host]" "$1" && grep -qxF "child: Could not resolve host: [host]" "$1"' _ "$TMP/mini.out"
+  check "mini（$1）: 输出不含主机标记" bash -c '! grep -q MARKER "$1"' _ "$TMP/mini.out"
+}
+run_mini "后台子进程立刻退出 → 出口读到 EOF" 'exit 0' 0 4
+run_mini "后台子进程攥着 stderr 不放（sleep 8）→ 等 5 秒后照常退出" 'sleep 8' 0 7
+run_mini "非 0 退出码原样传出" 'exit 0' 7 4
+( source "$LIB"; rl_log_filter_stop ); rc=$?
+check "没有启动过出口时 rl_log_filter_stop 什么都不做（rc=0）" test "$rc" -eq 0
 
 echo
 SCENARIOS=$(grep -c '^echo "== 场景' -- "$0")

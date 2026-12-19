@@ -44,6 +44,8 @@ on_exit() {
   EXIT_RESTORE=""
   [[ -z "$restore" ]] || "$restore"
   (( rc == 0 || rc == 1 )) || rc=1
+  # 收回统一日志出口（见下）：日志在脚本进程结束前排空，至多等 5 秒。不改退出码。
+  rl_log_filter_stop
   exit "$rc"
 }
 trap on_exit EXIT
@@ -52,23 +54,43 @@ trap on_exit EXIT
 # （refs/replace、宿主另设的 GIT_REPLACE_REF_BASE）与 grafts（info/grafts、GIT_GRAFT_FILE）都能把
 # 「改了又改回去」的提交从 rev-list / diff-tree 里藏掉，让核对对着被改写的历史放行、推送却发真实对象。
 # 两个变量对之后的每条 git 命令（含扫描器的子进程）生效。
-export GIT_NO_REPLACE_OBJECTS=1 GIT_NO_LAZY_FETCH=1 GIT_GRAFT_FILE=/dev/null
-# 新版 git 只要读到 grafts 文件（包括上面的 /dev/null，仓库自己没有 grafts 时也一样）就往 stderr 打过时提示，
-# 每条解析提交的命令都会打一遍。用命令级配置全局关掉，不在每次调用上散落 -c advice.graftFileDeprecated=false；
-# 宿主已有的 GIT_CONFIG_COUNT 成对配置原样保留，这里只追加一条（只影响这一个 advice 键）。
-if [[ -n "${GIT_CONFIG_COUNT:-}" && ! "${GIT_CONFIG_COUNT}" =~ ^[0-9]+$ ]]; then
-  echo "FATAL release_build: 环境变量 GIT_CONFIG_COUNT 不是整数，无法追加命令级配置" >&2
-  exit 1
-fi
-# git 把这个值按十进制读（08 = 已有 8 对）；bash 算术展开会把带前导零的数当八进制，所以强制按十进制
-GCC_IDX=$(( 10#${GIT_CONFIG_COUNT:-0} ))
-export "GIT_CONFIG_KEY_${GCC_IDX}=advice.graftFileDeprecated" "GIT_CONFIG_VALUE_${GCC_IDX}=false" GIT_CONFIG_COUNT=$(( GCC_IDX + 1 ))
-
 SCRIPT_REAL=$(readlink -f -- "${BASH_SOURCE[0]}")
 REPO_ROOT=$(cd "$(dirname "$SCRIPT_REAL")/.." && pwd)
 cd "$REPO_ROOT"
 
-source "$REPO_ROOT/scripts/release_lib.sh"   # parse_version_code_props / expected_code_for_tag / assert_code_monotonic（纯函数）
+source "$REPO_ROOT/scripts/release_lib.sh"   # rl_log_filter / parse_version_code_props / expected_code_for_tag / assert_code_monotonic
+
+# 统一日志出口：从这一行起，脚本自己和它启动的每个程序（git / python / curl / keytool …）的 stderr 都先经
+# rl_log_filter 再到真正的 stderr（原 stderr 留在 fd 9，出口进程写回它）。失败说明只由脚本自己的固定文案
+# 与本地已知值组成；程序原样打出的 URL / 主机在这里打码，任何单条调用点都不必再各自记得「先净化再打印」。
+# 出口起在子进程里（rl_log_filter_start），EXIT trap（on_exit）退出前收回（rl_log_filter_stop）。
+rl_log_filter_start || exit 1
+
+export GIT_NO_REPLACE_OBJECTS=1 GIT_NO_LAZY_FETCH=1 GIT_GRAFT_FILE=/dev/null
+# 新版 git 只要读到 grafts 文件（包括上面的 /dev/null，仓库自己没有 grafts 时也一样）就往 stderr 打过时提示，
+# 每条解析提交的命令都会打一遍。用命令级配置全局关掉，不在每次调用上散落 -c advice.graftFileDeprecated=false；
+# 宿主已有的 GIT_CONFIG_COUNT 成对配置原样保留，这里只追加一条（只影响这一个 advice 键）。
+# 范围与成对完整性先于一切 git 调用核对（这是本脚本的第一条 git 命令之前）：值按十进制读（08 = 已有 8 对；
+# bash 算术展开会把带前导零的数当八进制，数太大时还会溢出回绕），已有的 0..n-1 每一对键名与值都必须在——
+# 只缺一半时 git 对所有子命令报错并以 128 退出，会被当成「不是 git 工作区」；这里用自己的话说明，键名与值不回显。
+GCC_IDX=$(python3 - "${GIT_CONFIG_COUNT:-0}" <<'PY'
+import os, sys
+raw = sys.argv[1]
+def die(msg):
+    sys.stderr.write(f"FATAL release_build: {msg}\n"); sys.exit(1)
+if not (raw.isascii() and raw.isdigit()):
+    die("环境变量 GIT_CONFIG_COUNT 不是十进制非负整数，无法追加命令级配置")
+n = int(raw)
+if n > 1000000:
+    die(f"环境变量 GIT_CONFIG_COUNT={n} 超出支持范围（上限 1000000），无法追加命令级配置")
+for i in range(n):
+    for side in ("KEY", "VALUE"):
+        if f"GIT_CONFIG_{side}_{i}" not in os.environ:
+            die(f"环境变量 GIT_CONFIG_COUNT={n} 但 GIT_CONFIG_{side}_{i} 未设置（成对配置不完整，键名与值不回显）")
+print(n)
+PY
+) || exit 1
+export "GIT_CONFIG_KEY_${GCC_IDX}=advice.graftFileDeprecated" "GIT_CONFIG_VALUE_${GCC_IDX}=false" GIT_CONFIG_COUNT=$(( GCC_IDX + 1 ))
 
 RELEASE_DIR="$REPO_ROOT/release"
 REPO_PROPS="$REPO_ROOT/gradle.properties"
@@ -188,11 +210,16 @@ gh_http_note() { [[ "${1:-}" =~ ^[0-9]{3}$ ]] && printf '%s' "$1" || printf 'n/a
 # gh_preflight：本地前置检查（在构建/任何对外动作之前执行；失败 = 尚未发布任何东西的普通失败）
 gh_preflight() {
   { set +x; } 2>/dev/null
-  local CRED
+  local CRED rc=0
   # 校验远端的全部有效目的地（fetch+push、含重写，各恰好一个且等于公开 URL）；错误信息由库净化后输出
   rl_gh_verify_remote "$GITHUB_REMOTE" || exit 1
-  CRED="$(printf 'protocol=https\nhost=github.com\n\n' | timeout 15 git credential fill)" \
-    || fail "GitHub 凭据缺失/超时（git credential fill 15s 内未非交互返回 github.com 凭据）"
+  # git 与凭据助手的 stderr 写进一次性临时文件（子 shell 内 trap 清理），不进日志；失败只留固定类别
+  CRED="$( tmp=$(mktemp "${TMPDIR:-/tmp}/rlcred.XXXXXX") || exit 97; trap 'rm -f -- "$tmp"' EXIT
+          printf 'protocol=https\nhost=github.com\n\n' | timeout 15 git credential fill 2> "$tmp" )" || rc=$?
+  if (( rc != 0 )); then
+    gh_err "git credential fill 失败（git rc=$rc；git 与凭据助手的原始输出不回显）"
+    fail "GitHub 凭据缺失/超时（git credential fill 15s 内未非交互返回 github.com 凭据）"
+  fi
   GH_TOKEN="$(printf '%s' "$CRED" | sed -n 's/^password=//p')"
   CRED=""
   [[ -n "$GH_TOKEN" ]] || fail "GitHub 凭据不完整（password/token 缺失）"
@@ -203,17 +230,62 @@ gh_preflight() {
 # gh_api <api|upload> <输出文件> <curl 参数...> <URL>  → stdout=HTTP 码；rc=curl/白名单失败
 gh_api() {
   local kind=$1 out=$2; shift 2
-  local url=${!#}
+  local url=${!#} rc=0 http
   rl_gh_url_allowed "$kind" "$url" || return 97
-  printf '%s' "$GH_TOKEN" | rl_gh_curl_config \
+  # curl 的 stderr（-sS 下只有失败诊断，可能带着服务端选定的主机/URL）写进 GH_WORK 里的文件，不进日志；
+  # 失败时由 gh_curl_diag 留下阶段 / 退出码 / HTTP 码 / 响应体字节数。HTTP 码即使 curl 失败也原样带回
+  # （连接失败时 curl 打印 000），调用方用 gh_http_note 只放行三位数字。
+  http="$(printf '%s' "$GH_TOKEN" | rl_gh_curl_config \
     | curl -q -K - -sS -m 60 --no-location --proto '=https' --proto-redir '=https' \
-        -o "$out" -w '%{http_code}' "$@"
+        -o "$out" -w '%{http_code}' "$@" 2> "$GH_WORK/last_curl.stderr")" || rc=$?
+  printf '%s' "$http"
+  (( rc == 0 )) || gh_curl_diag "$kind 请求" "$rc" "$http" "$out"
+  return "$rc"
 }
 
-# gh_fetch_noredirect <url> <输出文件> <头文件> → stdout=HTTP 码。匿名、不跟随重定向。
+# gh_curl_diag <阶段> <curl 退出码> <HTTP 码输出> <响应体文件>：curl 失败时的唯一诊断行——
+# 阶段、curl 退出码、HTTP 码（只放行三位数字，其余 n/a）、响应体字节数；curl 的 stderr 与响应体都不回显。
+gh_curl_diag() {
+  gh_err "GitHub curl 请求失败（阶段: $1；curl rc=$2；HTTP $(gh_http_note "${3:-}")；$(gh_resp_note "${4:-}")；curl 的 stderr 不回显）"
+}
+
+# gh_git_net <阶段> <秒> <输出文件> <git 参数...>：网络类 git 命令（ls-remote / push）的唯一出口。git 与远端的
+# 原始输出（远端返回的 remote: 文本、凭据助手的提示、git 自己的诊断）整段写进 <输出文件>，不进日志；失败时
+# 只留阶段、git 退出码（timeout 的 124 原样带回）与固定类别（gh_git_diag）。stdout 是 git 的 stdout。
+gh_git_net() {
+  local stage=$1 secs=$2 out=$3 rc=0; shift 3
+  [[ "$secs" =~ ^[0-9]+$ && -n "$out" ]] || { gh_err "gh_git_net: 参数错误（内部错误）"; return 97; }
+  { timeout "$secs" git "$@" > "$out" 2>&1; } || rc=$?
+  (( rc == 0 )) || gh_err "git 网络命令失败（阶段: $stage；git rc=$rc；$(gh_git_diag "$out")；git 与远端的原始输出不回显）"
+  return "$rc"
+}
+
+# gh_git_diag <输出文件>：git 失败时的固定类别——只按关键字归类并数远端消息的行数，不回显原文。
+gh_git_diag() {
+  local c
+  c="$(grep -c '^remote:' "$1" 2>/dev/null || true)"
+  [[ "$c" =~ ^[0-9]+$ ]] || c=0
+  if grep -qiE 'authentication failed|access denied|could not read (username|password)|[[:space:]]40[13]([[:space:]]|$)' "$1" 2>/dev/null; then
+    printf '类别: 认证/权限被拒'
+  elif grep -qiE 'non-fast-forward|fetch first|\[(remote )?rejected\]|protected (branch|tag)|pre-receive hook' "$1" 2>/dev/null; then
+    printf '类别: 远端拒绝（非快进或受保护）'
+  elif grep -qiE 'could not resolve host|connection (refused|reset|timed out)|timed out|network is unreachable|unable to access|ssl' "$1" 2>/dev/null; then
+    printf '类别: 网络/连接失败'
+  else
+    printf '类别: 其它'
+  fi
+  printf '；远端消息 %s 行' "$c"
+}
+
+# gh_fetch_noredirect <阶段> <url> <输出文件> <头文件> → stdout=HTTP 码。匿名、不跟随重定向。
+# curl 的 stderr 落在 GH_WORK/last_curl.stderr（GH_WORK 内，退出时一并删除），不进日志。
 gh_fetch_noredirect() {
-  curl -q -sS -m 300 --max-filesize 209715200 --no-location --proto '=https' --proto-redir '=https' \
-    -D "$3" -o "$2" -w '%{http_code}' --url "$1"
+  local stage=$1 url=$2 out=$3 hdr=$4 rc=0 http
+  http="$(curl -q -sS -m 300 --max-filesize 209715200 --no-location --proto '=https' --proto-redir '=https' \
+    -D "$hdr" -o "$out" -w '%{http_code}' --url "$url" 2> "$GH_WORK/last_curl.stderr")" || rc=$?
+  printf '%s' "$http"
+  (( rc == 0 )) || gh_curl_diag "$stage" "$rc" "$http" "$out"
+  return "$rc"
 }
 
 # gh_remote_sha256 <资产名> <browser_download_url> → stdout=下载内容 sha256（手动走一跳重定向）
@@ -221,8 +293,8 @@ gh_remote_sha256() {
   local name=$1 url=$2 dl="$GH_WORK/asset_dl.bin" code loc lochost
   assert_asset_url_trusted "$url" "$GH_WEB_HOST" "$GITHUB_REPO" "$TAG_NAME" "$name" >&2 \
     || { gh_err "GitHub 资产 URL 未通过同源校验: $name"; return 1; }
-  rm -f "$dl" "$GH_WORK/hop1.hdr" "$GH_WORK/hop2.hdr"
-  code="$(gh_fetch_noredirect "$url" "$dl" "$GH_WORK/hop1.hdr")" \
+  rm -f "$dl" "$GH_WORK/hop1.hdr" "$GH_WORK/hop2.hdr" "$GH_WORK/hop1.hdr.stderr" "$GH_WORK/hop2.hdr.stderr"
+  code="$(gh_fetch_noredirect "资产下载首跳" "$url" "$dl" "$GH_WORK/hop1.hdr")" \
     || { gh_err "GitHub 资产下载首跳失败（curl 错误）: $name"; return 1; }
   case "$code" in
     200) ;;   # 无重定向直接返回字节（不预期，但安全：来源是 assert_asset_url_trusted 通过的 github.com URL）
@@ -234,7 +306,7 @@ gh_remote_sha256() {
       lochost=${loc#https://}; lochost=${lochost%%[/?#]*}
       echo ">>> 资产下载重定向一跳 → $lochost（白名单内；第二跳匿名、不跟随）" >&2
       rm -f "$dl"
-      code="$(gh_fetch_noredirect "$loc" "$dl" "$GH_WORK/hop2.hdr")" \
+      code="$(gh_fetch_noredirect "资产下载第二跳" "$loc" "$dl" "$GH_WORK/hop2.hdr")" \
         || { gh_err "GitHub 资产下载第二跳失败（curl 错误）: $lochost"; return 1; }
       case "$code" in
         200) ;;
@@ -295,7 +367,8 @@ publish_release() {
       || fail "GitHub 远端 tag $TAG_NAME 指向别的提交（本地 $LOCAL_SHA；远端值不回显；禁止移动已发布 tag）"
     log "GitHub 远端 tag $TAG_NAME 已存在且同 commit → 跳过 tag push"
   else
-    timeout 120 git -c advice.graftFileDeprecated=false -c push.followTags=false push --no-recurse-submodules "$GH_URL" "$tag_oid:$tag_ref" \
+    gh_git_net "推 tag" 120 "$GH_WORK/push_tag.out" -c advice.graftFileDeprecated=false -c push.followTags=false \
+        push --no-recurse-submodules "$GH_URL" "$tag_oid:$tag_ref" \
       || fail "git push $GITHUB_REMOTE $TAG_NAME 失败"
   fi
   if (( PUSH_BRANCH )); then
@@ -306,7 +379,8 @@ publish_release() {
     if [[ "$REMOTE_BRANCH" == "$branch_oid" ]]; then
       log "GitHub 远端分支 ${branch_ref#refs/heads/} 已同 commit → 跳过分支 push"
     else
-      timeout 120 git -c advice.graftFileDeprecated=false -c push.followTags=false push --no-recurse-submodules "$GH_URL" "$branch_oid:$branch_ref" \
+      gh_git_net "推分支" 120 "$GH_WORK/push_branch.out" -c advice.graftFileDeprecated=false -c push.followTags=false \
+          push --no-recurse-submodules "$GH_URL" "$branch_oid:$branch_ref" \
         || fail "git push $GITHUB_REMOTE $branch_ref 失败"
     fi
   fi
@@ -443,8 +517,12 @@ pass "keystore 可读、alias=$SIGNING_KEY_ALIAS、证书 SHA256 与钉定值一
 
 # ─── git 门禁 ────────────────────────────────────────────────────────────
 log "git 门禁"
-git rev-parse --is-inside-work-tree > /dev/null 2>&1 \
-  || fail "当前目录不是 git 工作区（$REPO_ROOT）：发版必须在仓库检出内执行"
+# git 的报错按 LC_ALL=C 取固定英文：不是仓库（not a git repository）才说「不是 git 工作区」；仓库在但 git
+# 自己出错（环境里的 GIT_CONFIG_* 成对配置不完整、GIT_DIR 指向别处等）另说，不冒充缺少仓库，也不回显 git 的原始报错
+WS_ERR=$(LC_ALL=C git rev-parse --is-inside-work-tree 2>&1 >/dev/null) \
+  || { grep -q "not a git repository" <<<"$WS_ERR" \
+        && fail "当前目录不是 git 工作区（$REPO_ROOT）：发版必须在仓库检出内执行"
+     fail "git 无法读取当前工作区（仓库在 $REPO_ROOT，但 git 自身出错：常见原因是环境里的 git 配置有误，如 GIT_CONFIG_* 成对配置不完整；git 的原始报错不回显）"; }
 BRANCH=$(git rev-parse --abbrev-ref HEAD)
 GIT_STATUS=$(git status --porcelain)
 if [[ -n "$GIT_STATUS" ]] && (( PUBLISH || PUBLISH_ONLY )); then
@@ -476,7 +554,10 @@ if (( ! PUBLISH_ONLY && ! ALLOW_DIRTY )); then
   log "版本唯一性检查: $VERSION_NAME"
   git rev-parse -q --verify "refs/tags/$TAG_NAME" > /dev/null \
     && fail "本地 tag $TAG_NAME 已存在（重发已归档版本用 --publish-only）"
-  REMOTE_TAGS=$(timeout 30 git ls-remote --tags "$RL_GH_PINNED_URL" "refs/tags/$TAG_NAME") \
+  # git 的 stderr 不继承到日志（远端文本可能夹带服务端细节）：写进一次性临时文件（子 shell 内 trap 清理），
+  # 失败只留阶段 / git 退出码 / 固定类别
+  REMOTE_TAGS="$( tmp=$(mktemp "${TMPDIR:-/tmp}/rlgitnet.XXXXXX") || exit 97; trap 'rm -f -- "$tmp"' EXIT
+                  gh_git_net "版本唯一性：查询远端 tag" 30 "$tmp" ls-remote --tags "$RL_GH_PINNED_URL" "refs/tags/$TAG_NAME" )" \
     || fail "查询远端 tag 失败（网络/权限），fail-closed 拒绝发版"
   [[ -z "$REMOTE_TAGS" ]] || fail "远端已存在 tag $TAG_NAME"
   [[ -e "$RELEASE_DIR/$APK_NAME" ]] && fail "release/ 已有该版本产物: $APK_NAME"

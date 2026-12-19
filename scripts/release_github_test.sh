@@ -56,6 +56,7 @@ LIB=$HERE/release_lib.sh
 source "$LIB"
 
 TMP=$(mktemp -d)
+sb_git_root "$TMP"   # 可信夹具根：sb_git_init 只在本次 mktemp 的目录之下建仓库
 # 兜底：镜像本脚本自身的 stderr（结束时原样回显，不吞）。shell 展开错误（bad substitution 等）
 # 发生在 check 的参数展开阶段，不进 PASS/FAILED 计数，脚本会假绿（2026-11 曾出现
 # ${#"$(...)"} 写法导致断言静默丢失）。退出前核对镜像文件，发现此类错误一律判失败。
@@ -285,6 +286,10 @@ def grel(r):
         # 拒绝，且不把路径写进日志）
         if os.environ.get("FAKE_GH_URL_PATH_MARK"):
             d["browser_download_url"] = "https://github.com/mfreceiver/alpha-gps/releases/download/%s/URLPATH-MARKER-7f3a" % (r["tag"])
+        # FAKE_GH_BAD_URL=nfkc：browser_download_url 的主机段带全角 '@'（ASCII 的 '@' 检查拦不住），urlsplit 对它做
+        # NFKC 归一化时抛 ValueError，异常文本原样带着主机段。脚本只报「无法解析」，不回显。
+        if os.environ.get("FAKE_GH_BAD_URL") == "nfkc":
+            d["browser_download_url"] = "https://github.com\uff20NFKC-MARKER-5d2e.example.org/mfreceiver/alpha-gps/releases/download/%s/%s" % (r["tag"], a["name"])
         # FAKE_GH_ASSET_ECHO：往资产表的服务端字段里塞合成标记——state / size 对全部资产生效；
         # after 只作用于本次运行新建的 release（上传后复查资产表那一步）。脚本不得把这些字段写进日志。
         echo = os.environ.get("FAKE_GH_ASSET_ECHO", "")
@@ -363,8 +368,15 @@ log(cur, m)
 def curl_rc_hit(c):
     st = os.environ.get("FAKE_GH_CURL_RC", "")
     return (st == "assets" and c.startswith("https://api.github.com/") and re.search(r"/releases/21(\?|$)", c) is not None) \
-        or (st == "download" and c.startswith("https://github.com/mfreceiver/alpha-gps/releases/download/"))
+        or (st == "download" and c.startswith("https://github.com/mfreceiver/alpha-gps/releases/download/")) \
+        or (st == "download2" and "/github-production-release-asset/" in c and not c.startswith("https://github.com/"))
 if curl_rc_hit(cur):
+    # FAKE_GH_CURL_STDERR=1：像真的 curl 一样把失败诊断写到 stderr（带着本次请求的主机与整条 URL）；
+    # FAKE_GH_CURL_W000=1 时再把 -w 的结果打成 000（连接失败时 curl 仍写 http_code=000）。脚本不得把 stderr 原样进日志。
+    if os.environ.get("FAKE_GH_CURL_STDERR"):
+        sys.stderr.write("curl: (6) Could not resolve host: %s STDERR-MARKER-5d2e %s\n" % (urlsplit(cur).netloc, cur))
+    if os.environ.get("FAKE_GH_CURL_W000") and "-w" in o and "%{http_code}" in o["-w"][-1]:
+        sys.stdout.write("000")
     sys.exit(6)
 code, hdrs, body = handle(cur, m)
 hops = 0
@@ -436,9 +448,24 @@ if [[ -n "${FAKE_GIT_ENV_LOG:-}" ]]; then
 fi
 # FAKE_GIT_FAIL_SUB=<子命令>：该子命令一律以 42 失败（验证脚本把 git 命令失败当作「读不到」而不是「没有改动」）
 if [[ -n "${FAKE_GIT_FAIL_SUB:-}" && "$sub" == "$FAKE_GIT_FAIL_SUB" ]]; then
+  # FAKE_GIT_FAIL_STDERR：命中时先写到 stderr 的原文（模拟 git / 远端的原始诊断：诱饵主机、账号、remote: 行）
+  [[ -z "${FAKE_GIT_FAIL_STDERR:-}" ]] || printf '%s\n' "$FAKE_GIT_FAIL_STDERR" >&2
   echo "fake git: 模拟 git $sub 失败（rc=42）" >&2; exit 42
 fi
-exec "$real" "${args[@]}"
+# FAKE_GIT_CRED_FAIL=<诱饵账号>：credential fill 以 128 失败，stderr 带凭据助手的提示
+if [[ "$sub" == credential && -n "${FAKE_GIT_CRED_FAIL:-}" ]]; then
+  printf '%s\n' "fatal: could not read Password from '/dev/tty': No such device or address" \
+    "helper: pass show github.com/${FAKE_GIT_CRED_FAIL}: gpg: decryption failed: No secret key" >&2
+  exit 128
+fi
+# FAKE_GIT_PUSH_STDERR / FAKE_GIT_LSREMOTE_STDERR：push / ls-remote 成功时追加到 stderr 的原文（git 的进度、remote: 行）
+if [[ -z "${FAKE_GIT_PUSH_STDERR:-}${FAKE_GIT_LSREMOTE_STDERR:-}" ]]; then exec "$real" "${args[@]}"; fi
+"$real" "${args[@]}"; rc=$?
+if (( rc == 0 )); then
+  [[ "$sub" != push || -z "${FAKE_GIT_PUSH_STDERR:-}" ]] || printf '%s\n' "$FAKE_GIT_PUSH_STDERR" >&2
+  [[ "$sub" != ls-remote || -z "${FAKE_GIT_LSREMOTE_STDERR:-}" ]] || printf '%s\n' "$FAKE_GIT_LSREMOTE_STDERR" >&2
+fi
+exit "$rc"
 GITSHIM
 chmod +x "$SHIM/git"
 REAL_GIT=$(command -v git)
@@ -532,7 +559,7 @@ AAPT
 
 fake_reset() { FAKE_DIR=$TMP/fake; rm -rf -- "$FAKE_DIR"; mkdir -p "$FAKE_DIR"; FAKE_LOG=$FAKE_DIR/req.jsonl; : > "$FAKE_LOG"; export FAKE_DIR FAKE_LOG; }
 fake_clear_env() { unset FAKE_GH_FAIL FAKE_GH_DIGEST FAKE_GH_REDIR_HOST FAKE_GH_REDIR_LOCATION FAKE_GH_DOUBLE FAKE_GH_TAMPER FAKE_GH_BAD_URL FAKE_GH_URL_PATH_MARK FAKE_GH_CURL_RC FAKE_GH_TAG_STATUS FAKE_GH_DOUBLE_BODY FAKE_GH_ERR_BODY FAKE_AAPT_HOOK FAKE_GIT_FAIL_SUB FAKE_MKTEMP_FAIL \
-  FAKE_GH_ASSET_ECHO FAKE_GIT_LSREMOTE_RAW FAKE_AWK_FAIL_TAG; }
+  FAKE_GH_ASSET_ECHO FAKE_GIT_LSREMOTE_RAW FAKE_AWK_FAIL_TAG FAKE_GIT_FAIL_STDERR FAKE_GIT_CRED_FAIL FAKE_GIT_PUSH_STDERR FAKE_GIT_LSREMOTE_STDERR; }
 
 rb() { # rb <SB> <输出文件> <release_build.sh 参数...>   （FAKE_* 由调用方 export 或前缀传入）
   # 沙箱内 git 的全局配置 = 沙箱 HOME/.gitconfig（只含凭据 store），不读宿主全局/系统配置。
@@ -544,7 +571,11 @@ rb() { # rb <SB> <输出文件> <release_build.sh 参数...>   （FAKE_* 由调�
   # 旧脚本会漏检），不能让夹具的环境替它补上。
   # RB_BASH_FLAGS（如 -x）：用 `bash -x scripts/release_build.sh` 启动
   # shellcheck disable=SC2086
-  ( cd "$SB" && env -u GIT_NO_REPLACE_OBJECTS -u GIT_NO_LAZY_FETCH -u GIT_GRAFT_FILE "${envu[@]}" \
+  # RB_ENVU：调用方点名去掉的其它变量（空格分隔），如夹具经 sb_git_hermetic 导出的 GIT_CONFIG_VALUE_0
+  local -a unsets=(GIT_NO_REPLACE_OBJECTS GIT_NO_LAZY_FETCH GIT_GRAFT_FILE)
+  local v; for v in ${RB_ENVU:-}; do unsets+=("$v"); done
+  local -a uopts=(); for v in "${unsets[@]}"; do uopts+=(-u "$v"); done
+  ( cd "$SB" && env "${uopts[@]}" "${envu[@]}" \
       PATH="$SHIM:$SB/home/jdk/bin:$PATH" HOME="$SB/home" JAVA_HOME="$SB/home/jdk" \
       FAKE_GH_BARE="$SB-github.git" FAKE_REAL_GIT="$REAL_GIT" FAKE_REAL_MKTEMP="$REAL_MKTEMP" FAKE_REAL_AWK="$REAL_AWK" \
       DSH_KEYSTORE_PASSWORD=x DSH_KEY_PASSWORD=x AAPT_CODE=$FIXTURE_CODE AAPT_VNAME=$FIXTURE_NAME \
@@ -1155,7 +1186,7 @@ dest_case() { # dest_case <名> <desc> <setup 片段(cwd=沙箱；$EVIL=诱饵 b
   local n=$1 desc=$2 setup=$3; shift 3
   make_sb "$n"; fake_reset; fake_clear_env
   local SB=$TMP/$n EVIL=$TMP/$n-evil.git
-  git init -q --bare "$EVIL"
+  sb_git_init --bare "$EVIL"
   ( cd "$SB" && eval "$setup" ) >/dev/null 2>&1
   ( for kv in "$@"; do export "$kv"; done; rb "$SB" "$TMP/$n.log" --publish-only ); RC=$?
   check "$desc → 退出码 1（前置阶段拒绝）" test "$RC" -eq 1
@@ -1209,7 +1240,7 @@ check "s20：GitHub 远端只收到发布 tag（followTags/远端级 push 配置
 check "s20：分支 push 只推当前分支" test "$(gh_heads "$TMP/s20-github.git")" == "refs/heads/$(git -C "$TMP/s20" rev-parse --abbrev-ref HEAD)"
 # 变异：去掉 followTags=false → 注解 tag 被顺带推上去（证明上面的断言有效）
 make_sb mf; fake_reset; fake_clear_env
-sed -i 's/ -c push\.followTags=false push / push /' "$TMP/mf/scripts/release_build.sh"
+sed -i 's/ -c push\.followTags=false//' "$TMP/mf/scripts/release_build.sh"   # 推 tag 与推分支两处各去掉这个命令级配置
 check "变异F 前置：sed 确实改动了脚本" bash -c '! diff -q "$1" "$2" >/dev/null' _ "$HERE/release_build.sh" "$TMP/mf/scripts/release_build.sh"
 git -C "$TMP/mf" config push.followTags true; git -C "$TMP/mf" tag -a extra-annotated -m extra; retag "$TMP/mf"
 rb "$TMP/mf" "$TMP/mf.log" --publish-only --tag-only; RC=$?
@@ -1263,10 +1294,16 @@ for tc in "${TOKCASES[@]}"; do
 done
 check "令牌用例: 错误里的 URL 已净化（仍能看到 github.com 主机，便于排查）" grep -q "https://github.com/mfreceiver/alpha-gps.git" "$TMP/t1.log"
 check "入库脚本不再打印未净化的 \$raw" bash -c '! grep -n -E "实际: \$raw|\$raw" "$1"' _ "$HERE/release_build.sh"
-# 变异：净化函数退化为原样输出 → 令牌泄漏（证明用例有效）
+# 变异：净化函数退化为原样输出。日志有两层：rl_gh_url_display（调用点）与统一日志出口 rl_log_filter（stderr 总出口）。
+# 只砍第一层 → 出口仍把带 userinfo 的 URL 换成 https://github.com/[…]，日志里看不到令牌（第一层的用例此时挡不住，
+# 但结果仍是安全的）；两层都砍 → 令牌出现在日志中（证明「不含令牌」的断言在两层都失效时能检出）。
 LIBOV='rl_gh_url_display() { cat; }'
-tok_case tm "userinfo 令牌" remote set-url github "https://$FAKE_TOK@github.com/mfreceiver/alpha-gps.git"
-check "变异T（净化退化为原样输出）：令牌出现在日志中（用例能检出）" grep -q "$FAKE_TOK" "$TMP/tm.log"
+tok_case tm1 "userinfo 令牌" remote set-url github "https://$FAKE_TOK@github.com/mfreceiver/alpha-gps.git"
+check "变异T1（只砍调用点的净化）：统一日志出口仍把令牌换成 https://github.com/[…]" \
+  bash -c '! grep -q "$2" "$1" && grep -qF "https://github.com/[…]" "$1"' _ "$TMP/tm1.log" "$FAKE_TOK"
+LIBOV='rl_gh_url_display() { cat; }; rl_log_filter() { cat; }'
+tok_case tm2 "userinfo 令牌" remote set-url github "https://$FAKE_TOK@github.com/mfreceiver/alpha-gps.git"
+check "变异T2（两层都砍）：令牌出现在日志中（用例能检出）" grep -q "$FAKE_TOK" "$TMP/tm2.log"
 unset LIBOV
 
 echo "== 场景 20: bash -x / SHELLOPTS=xtrace 下假口令/假 token 不进 stderr =="
@@ -1650,6 +1687,205 @@ GIT_CONFIG_COUNT=08 GIT_CONFIG_KEY_2=x.k2 GIT_CONFIG_VALUE_2=v2 GIT_CONFIG_KEY_3
 check "GIT_CONFIG_COUNT=08 → 正常发布，退出码 0" test "$RC" -eq 0
 check "子进程 git 看到 GIT_CONFIG_COUNT=9 且第 8 项是 advice.graftFileDeprecated（08 按十进制）" \
   awk -F'\t' '$5 != "9" || $6 != "advice.graftFileDeprecated" { bad = 1 } END { exit (bad || NR == 0) }' "$TMP/s26.env"
+
+
+echo "== 场景 26: 失败诊断的四个来源都不回显服务端字段（熔断后 Astra 前提 2：统一日志出口） =="
+# 第四轮复核证伪的入口：① urlsplit() 对畸形 netloc 抛的 ValueError 文本带着主机段；② 重定向目标的白名单
+# 拒绝说明回显了主机；③ curl 的 stderr 原样进日志（-sS 下失败诊断带着本次请求的主机与 URL）；④ 下载失败的
+# 诊断丢了 curl 退出码与 HTTP 码。合成的服务端标记一律以 MARKER 命名，日志里出现任何一个即失败。
+no_mark() { ! grep -q -E 'MARKER|Traceback' -- "$1"; }      # no_mark <日志文件>
+has_diag() { grep -q -E -- "$2" -- "$1"; }                  # has_diag <日志文件> <正则>
+
+# ① 畸形资产 URL：主机段带全角 '@'（ASCII '@' 检查拦不住），urlsplit 做 NFKC 归一化时抛 ValueError
+make_sb s26a; fake_reset; fake_clear_env
+FAKE_GH_BAD_URL=nfkc rb "$TMP/s26a" "$TMP/s26a.log" --publish-only; RC=$?
+check "① 畸形资产 URL → 退出码 1" test "$RC" -eq 1
+check "① 日志点名资产 URL 校验失败" has_diag "$TMP/s26a.log" "资产 URL 校验失败"
+check "① 日志没有异常文本里的主机标记，也没有 Traceback" no_mark "$TMP/s26a.log"
+
+# ② 重定向目标落在白名单外的主机：拒绝说明只说「不在白名单」
+make_sb s26b; fake_reset; fake_clear_env
+FAKE_GH_REDIR_HOST=REDIR-MARKER-5d2e.example.org rb "$TMP/s26b" "$TMP/s26b.log" --publish-only; RC=$?
+check "② 重定向到白名单外主机 → 退出码 1" test "$RC" -eq 1
+check "② 日志点名重定向目标未通过白名单校验" grep -qF "未通过 https+主机白名单校验" "$TMP/s26b.log"
+check "② 日志不含重定向主机标记" no_mark "$TMP/s26b.log"
+
+# ③④ 下载首跳连接失败：curl 退出码 6，stderr 里带着主机与整条 URL；-w 的结果在连接失败时是 000
+make_sb s26c; fake_reset; fake_clear_env
+FAKE_GH_CURL_RC=download FAKE_GH_CURL_STDERR=1 FAKE_GH_CURL_W000=1 rb "$TMP/s26c" "$TMP/s26c.log" --publish-only; RC=$?
+check "③ 下载首跳 curl 失败 → 退出码 1" test "$RC" -eq 1
+check "④ 首跳诊断给出阶段、curl 退出码与 HTTP 000" bash -c 'grep -q "阶段: 资产下载首跳" "$1" && grep -q "curl rc=6" "$1" && grep -q "HTTP 000" "$1"' _ "$TMP/s26c.log"
+check "③ curl 的 stderr 没有原样进日志" no_mark "$TMP/s26c.log"
+check "③ 这一轮没有第二跳请求" no_sum "github-production-release-asset"
+
+# ③④ 下载第二跳连接失败（最靠近成功的一步：tag 已推、release 已建、资产已上传）
+make_sb s26d; fake_reset; fake_clear_env
+FAKE_GH_CURL_RC=download2 FAKE_GH_CURL_STDERR=1 FAKE_GH_CURL_W000=1 rb "$TMP/s26d" "$TMP/s26d.log" --publish-only; RC=$?
+check "③ 下载第二跳 curl 失败 → 退出码 1" test "$RC" -eq 1
+check "④ 第二跳诊断给出阶段、curl 退出码与 HTTP 000" bash -c 'grep -q "阶段: 资产下载第二跳" "$1" && grep -q "curl rc=6" "$1" && grep -q "HTTP 000" "$1"' _ "$TMP/s26d.log"
+check "③ curl 的 stderr（含第二跳的整条 URL）没有进日志" no_mark "$TMP/s26d.log"
+check "失败发生在上传之后（tag 已推、资产已上传，不回滚）" bash -c 'grep -q "git push" "$1" && grep -q "POST uploads.github.com" "$1"' _ "$FAKE_DIR/events.log"
+check "提示用 --publish-only 重跑" has_diag "$TMP/s26d.log" "--publish-only"
+
+# ③ 资产表查询连接失败：原有的退出码 / HTTP 诊断保持，另加 curl 的 stderr 不回显
+make_sb s26e; fake_reset; fake_clear_env
+FAKE_GH_CURL_RC=assets FAKE_GH_CURL_STDERR=1 rb "$TMP/s26e" "$TMP/s26e.log" --publish-only; RC=$?
+check "③ 资产表查询 curl 失败 → 退出码 1" test "$RC" -eq 1
+check "④ 诊断保持 curl 退出码 6 与 HTTP n/a" has_diag "$TMP/s26e.log" "资产表查询失败.*rc=6.*HTTP=n/a"
+check "③ curl 的 stderr 没有进日志" no_mark "$TMP/s26e.log"
+
+# 反向：重定向目标在白名单主机上、路径与 query 带标记——照常下载成功，日志只出现主机
+make_sb s26f; fake_reset; fake_clear_env
+FAKE_GH_REDIR_LOCATION="https://release-assets.githubusercontent.com/github-production-release-asset/PATH-MARKER-5d2e/$APKN?X-Amz-Signature=QUERY-MARKER-5d2e" \
+  rb "$TMP/s26f" "$TMP/s26f.log" --publish-only; RC=$?
+check "白名单主机上的重定向目标 → 退出码 0" test "$RC" -eq 0
+check "日志记录了重定向一跳的主机" has_diag "$TMP/s26f.log" "资产下载重定向一跳 → release-assets.githubusercontent.com"
+check "日志没有重定向目标的路径 / query 标记" no_mark "$TMP/s26f.log"
+
+echo "== 场景 27: 全流程日志扫描（stdout 与 stderr 分开落盘）=="
+# rb_split：两条流分开写（rb 是合并的）。夹具里所有服务端可控的字段同时带标记，失败落在最后一步（对账下载）：
+# 从发布前检查到失败为止的全部输出里不得出现任何标记，也不得出现 Traceback。
+rb_split() { # rb_split <SB> <stdout 文件> <stderr 文件> <release_build.sh 参数...>
+  local SB=$1 so=$2 se=$3; shift 3
+  : > "$FAKE_LOG"; : > "$FAKE_DIR/gitwire.log"; : > "$FAKE_DIR/events.log"
+  ( cd "$SB" && env -u GIT_NO_REPLACE_OBJECTS -u GIT_NO_LAZY_FETCH -u GIT_GRAFT_FILE \
+      GIT_CONFIG_NOSYSTEM=1 "GIT_CONFIG_GLOBAL=$SB/home/.gitconfig" \
+      PATH="$SHIM:$SB/home/jdk/bin:$PATH" HOME="$SB/home" JAVA_HOME="$SB/home/jdk" \
+      FAKE_GH_BARE="$SB-github.git" FAKE_REAL_GIT="$REAL_GIT" FAKE_REAL_MKTEMP="$REAL_MKTEMP" FAKE_REAL_AWK="$REAL_AWK" \
+      DSH_KEYSTORE_PASSWORD=x DSH_KEY_PASSWORD=x AAPT_CODE=$FIXTURE_CODE AAPT_VNAME=$FIXTURE_NAME \
+      timeout 120 bash scripts/release_build.sh 0.1.2 "$@" ) > "$so" 2> "$se"
+}
+make_sb s27; fake_reset; fake_clear_env
+FAKE_GH_CURL_RC=download2 FAKE_GH_CURL_STDERR=1 FAKE_GH_CURL_W000=1 FAKE_GH_ERR_BODY=BODY-MARKER-5d2e \
+FAKE_GH_REDIR_LOCATION="https://release-assets.githubusercontent.com/github-production-release-asset/PATH-MARKER-5d2e/$APKN?X-Amz-Signature=QUERY-MARKER-5d2e" \
+  rb_split "$TMP/s27" "$TMP/s27.out" "$TMP/s27.err" --publish-only; RC=$?
+check "全流程在最后一步失败 → 退出码 1" test "$RC" -eq 1
+check "stdout 走完了发布前置检查（远端与凭据）" grep -q "GitHub 前置检查通过" "$TMP/s27.out"
+check "stdout 没有任何标记与 Traceback" no_mark "$TMP/s27.out"
+check "stderr 带着阶段、curl 退出码与 HTTP 000 的诊断" bash -c 'grep -q "阶段: 资产下载第二跳" "$1" && grep -q "curl rc=6" "$1" && grep -q "HTTP 000" "$1"' _ "$TMP/s27.err"
+check "stderr 没有任何标记与 Traceback" no_mark "$TMP/s27.err"
+check "失败诊断写在 stderr，stdout 只有进度行" bash -c 'grep -q "^FAIL" "$1" && ! grep -q "^FAIL" "$2"' _ "$TMP/s27.err" "$TMP/s27.out"
+check "脚本的最后几行诊断在进程退出前已经落盘（出口进程排空）" grep -q "FATAL release_build: GitHub 发布步骤失败" "$TMP/s27.err"
+
+echo "== 场景 28: GIT_CONFIG_* 成对配置不完整 / 超范围：第一条 git 命令之前就拒绝 =="
+# 宿主的 GIT_CONFIG_COUNT 与实际存在的键值对不一致时，git 对所有子命令以 128 退出；旧版脚本会把它
+# 说成「GitHub 远端不存在」或「不是 git 工作区」。现在只缺一半就在动 git 之前拒绝，并点名缺的那一项。
+no_git_ran() { [[ ! -s "$1" ]]; }                              # no_git_ran <FAKE_GIT_ENV_LOG 文件>
+make_sb s28a; fake_reset; fake_clear_env
+GIT_CONFIG_COUNT=3 GIT_CONFIG_KEY_0=x.k0 GIT_CONFIG_VALUE_0=v0 GIT_CONFIG_KEY_1=x.k1 GIT_CONFIG_VALUE_1=v1 GIT_CONFIG_VALUE_2=v2 \
+  FAKE_GIT_ENV_LOG="$TMP/s28a.env" rb "$TMP/s28a" "$TMP/s28a.log" --publish-only; RC=$?
+check "缺 GIT_CONFIG_KEY_2 → 退出码 1" test "$RC" -eq 1
+check "点名缺的键名" has_diag "$TMP/s28a.log" "GIT_CONFIG_KEY_2 未设置"
+check "没有执行任何 git 命令（没有传输、没有查询远端）" no_git_ran "$TMP/s28a.env"
+check "不再冒充「远端不存在」或「不是 git 工作区」" bash -c '! grep -q -E "远端.*不存在|不是 git 工作区" "$1"' _ "$TMP/s28a.log"
+check "没有发任何请求" no_sum "."
+make_sb s28b; fake_reset; fake_clear_env
+GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=x.k0 FAKE_GIT_ENV_LOG="$TMP/s28b.env" RB_ENVU=GIT_CONFIG_VALUE_0 \
+  rb "$TMP/s28b" "$TMP/s28b.log" --publish-only; RC=$?
+check "缺 GIT_CONFIG_VALUE_0 → 退出码 1" test "$RC" -eq 1
+check "点名缺的值项" has_diag "$TMP/s28b.log" "GIT_CONFIG_VALUE_0 未设置"
+check "没有执行任何 git 命令" no_git_ran "$TMP/s28b.env"
+make_sb s28c; fake_reset; fake_clear_env
+GIT_CONFIG_COUNT=99999999 FAKE_GIT_ENV_LOG="$TMP/s28c.env" rb "$TMP/s28c" "$TMP/s28c.log" --publish-only; RC=$?
+check "GIT_CONFIG_COUNT 超出支持范围 → 退出码 1" test "$RC" -eq 1
+check "点名超出支持范围（不算术展开：不溢出回绕成小数）" has_diag "$TMP/s28c.log" "GIT_CONFIG_COUNT=99999999 超出支持范围"
+check "没有执行任何 git 命令" no_git_ran "$TMP/s28c.env"
+make_sb s28d; fake_reset; fake_clear_env
+GIT_CONFIG_COUNT=18446744073709551616 FAKE_GIT_ENV_LOG="$TMP/s28d.env" rb "$TMP/s28d" "$TMP/s28d.log" --publish-only; RC=$?
+check "GIT_CONFIG_COUNT 超过 64 位 → 退出码 1" test "$RC" -eq 1
+check "点名超出支持范围" has_diag "$TMP/s28d.log" "超出支持范围"
+make_sb s28e; fake_reset; fake_clear_env
+GIT_CONFIG_COUNT=-1 FAKE_GIT_ENV_LOG="$TMP/s28e.env" rb "$TMP/s28e" "$TMP/s28e.log" --publish-only; RC=$?
+check "GIT_CONFIG_COUNT 不是十进制非负整数 → 退出码 1" test "$RC" -eq 1
+check "点名不是十进制非负整数" has_diag "$TMP/s28e.log" "GIT_CONFIG_COUNT 不是十进制非负整数"
+check "没有执行任何 git 命令" no_git_ran "$TMP/s28e.env"
+# 合法形态照常发布：值为空的一对（git 允许）——08 按十进制是 8 对，追加的是第 8 对
+make_sb s28f; fake_reset; fake_clear_env
+GIT_CONFIG_COUNT=08 GIT_CONFIG_KEY_2=x.k2 GIT_CONFIG_VALUE_2=v2 GIT_CONFIG_KEY_3=x.k3 GIT_CONFIG_VALUE_3=v3 \
+  GIT_CONFIG_KEY_4=x.k4 GIT_CONFIG_VALUE_4=v4 GIT_CONFIG_KEY_5=x.k5 GIT_CONFIG_VALUE_5=v5 GIT_CONFIG_KEY_6=x.k6 GIT_CONFIG_VALUE_6=v6 \
+  GIT_CONFIG_KEY_7=advice.detachedHead GIT_CONFIG_VALUE_7= FAKE_GIT_ENV_LOG="$TMP/s28f.env" FAKE_GIT_ENV_GCC=1 \
+  rb "$TMP/s28f" "$TMP/s28f.log" --publish-only; RC=$?
+check "第 7 对的值为空 → 正常发布，退出码 0" test "$RC" -eq 0
+check "子进程 git 看到 COUNT=9，追加的是第 8 对" \
+  awk -F'\t' '$5 != "9" || $6 != "advice.graftFileDeprecated" { bad = 1 } END { exit (bad || NR == 0) }' "$TMP/s28f.env"
+make_sb s28g; fake_reset; fake_clear_env
+GIT_CONFIG_COUNT= rb "$TMP/s28g" "$TMP/s28g.log" --publish-only; RC=$?
+check "GIT_CONFIG_COUNT 为空串 → 当作没有配置，正常发布" test "$RC" -eq 0
+
+echo "== 场景 29: 「不是 git 工作区」只用于真的不在仓库里 =="
+make_sb s29a; fake_reset; fake_clear_env
+rm -rf -- "$TMP/s29a/.git"
+GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=x.k0 GIT_CONFIG_VALUE_0=v0 rb "$TMP/s29a" "$TMP/s29a.log" --allow-dirty; RC=$?
+check "不在仓库里（带着合法的命令级配置）→ 退出码 1" test "$RC" -eq 1
+check "仍报告不是 git 工作区" has_diag "$TMP/s29a.log" "不是 git 工作区"
+make_sb s29b; fake_reset; fake_clear_env
+echo 'this is not a config line' >> "$TMP/s29b/home/.gitconfig"      # 仓库在，但 git 自己读配置就出错
+rb "$TMP/s29b" "$TMP/s29b.log" --allow-dirty; RC=$?
+check "仓库在、git 配置损坏 → 退出码 1" test "$RC" -eq 1
+check "报告 git 无法读取当前工作区，不冒充不是 git 工作区" bash -c 'grep -q "git 无法读取当前工作区" "$1" && ! grep -q "不是 git 工作区" "$1"' _ "$TMP/s29b.log"
+check "退出码归一为 1（不泄漏 git 的 128）" test "$RC" -eq 1
+
+echo "== 场景 30: git 网络命令与凭据助手的原始诊断不进日志 =="
+# git / 远端 / 凭据助手的 stderr 可能夹带服务端文本、主机、账号（remote: …、helper 提示、进度行）。发版脚本把它们
+# 整段写进一次性文件：失败只留阶段 / git 退出码 / 固定类别 / 远端消息行数，成功时也不继承 git 的进度输出。
+ACCT=srv-acct-9Qx7; EVH=git.internal.example.org
+gn_diag() { grep -qF "git 网络命令失败（阶段: $1；git rc=$2；类别: $3；远端消息 $4 行" "$5"; }   # gn_diag <阶段> <rc> <类别> <行数> <日志>
+no_raw() { ! grep -q -F -e "remote:" -e "$ACCT" -e "$EVH" -e "could not read" -e "[new tag]" "$1"; }   # no_raw <日志>
+push_fail="To https://github.com/mfreceiver/alpha-gps.git"$'\n'"remote: Permission to mfreceiver/alpha-gps.git denied to $ACCT."$'\n'"fatal: unable to access 'https://$EVH/repos/x/y.git/': The requested URL returned error: 403"
+make_sb s30a; fake_reset; fake_clear_env
+FAKE_GIT_FAIL_SUB=push FAKE_GIT_FAIL_STDERR=$push_fail rb "$TMP/s30a" "$TMP/s30a.log" --publish-only; RC=$?
+check "push 失败（认证/权限）：退出码 1" test "$RC" -eq 1
+check "push 失败：日志不含 remote: 文本 / 账号 / 诱饵主机（stdout+stderr）" no_raw "$TMP/s30a.log"
+check "push 失败：只留阶段 / git 退出码 / 固定类别 / 远端消息行数" gn_diag "推 tag" 42 "认证/权限被拒" 1 "$TMP/s30a.log"
+check "push 失败：脚本自己的失败说明仍在" grep -q "FAIL git push github $TAGV 失败" "$TMP/s30a.log"
+check "push 失败：零 API 请求、未上传（GitHub 步骤在推送处中止）" test ! -s "$FAKE_LOG" -a ! -e "$FAKE_DIR/blobs/$APKN"
+net_fail="fatal: unable to access 'https://$EVH/repos/x/y.git/': Could not resolve host: $EVH"
+make_sb s30b; fake_reset; fake_clear_env
+FAKE_GIT_FAIL_SUB=push FAKE_GIT_FAIL_STDERR=$net_fail rb "$TMP/s30b" "$TMP/s30b.log" --publish-only; RC=$?
+check "push 失败（解析不了主机）：退出码 1，原文不进日志" test "$RC" -eq 1 && no_raw "$TMP/s30b.log"
+check "push 失败（解析不了主机）：类别 网络/连接失败，远端消息 0 行" gn_diag "推 tag" 42 "网络/连接失败" 0 "$TMP/s30b.log"
+rej_fail="To https://github.com/mfreceiver/alpha-gps.git"$'\n'" ! [remote rejected] $TAGV -> $TAGV (protected tag"$'\n'"remote: error: GH008: block"$'\n'"error: failed to push some refs to 'https://$EVH/x.git'"
+make_sb s30c; fake_reset; fake_clear_env
+FAKE_GIT_FAIL_SUB=push FAKE_GIT_FAIL_STDERR=$rej_fail rb "$TMP/s30c" "$TMP/s30c.log" --publish-only; RC=$?
+check "push 失败（远端拒绝）：退出码 1，原文不进日志" test "$RC" -eq 1 && no_raw "$TMP/s30c.log"
+check "push 失败（远端拒绝）：类别 远端拒绝，远端消息 1 行" gn_diag "推 tag" 42 "远端拒绝（非快进或受保护）" 1 "$TMP/s30c.log"
+odd_fail="fatal: weird thing happened near https://$EVH/zzz"$'\n'"remote: a"$'\n'"remote: b"
+make_sb s30d; fake_reset; fake_clear_env
+FAKE_GIT_FAIL_SUB=push FAKE_GIT_FAIL_STDERR=$odd_fail rb "$TMP/s30d" "$TMP/s30d.log" --publish-only; RC=$?
+check "push 失败（类别未知）：退出码 1，原文不进日志" test "$RC" -eq 1 && no_raw "$TMP/s30d.log"
+check "push 失败（类别未知）：类别 其它，远端消息 2 行" gn_diag "推 tag" 42 "其它" 2 "$TMP/s30d.log"
+push_ok="To https://github.com/mfreceiver/alpha-gps.git"$'\n'" * [new tag]         $TAGV -> $TAGV"$'\n'"remote: Support for password authentication was removed on August 13, 2021."$'\n'"remote: hello $ACCT"
+make_sb s30e; fake_reset; fake_clear_env
+FAKE_GIT_PUSH_STDERR=$push_ok rb "$TMP/s30e" "$TMP/s30e.log" --publish-only; RC=$?
+check "push 成功：退出码 0，git 的进度与 remote: 文本不进日志" test "$RC" -eq 0 && no_raw "$TMP/s30e.log"
+check "push 成功：推送确实发生、资产已上传（断言不是因为没走到推送）" bash -c 'grep -q "git push $2" "$1/events.log" && test -s "$1/blobs/$3"' _ "$FAKE_DIR" "$CANON" "$APKN"
+# 版本唯一性的远端 tag 查询（构建 + tag 模式）：ls-remote 的 stderr 同样不继承
+lsr_fail="remote: GH008: whisper $ACCT"$'\n'"fatal: unable to access 'https://$EVH/x.git/': The requested URL returned error: 503"
+make_sb s30f; fake_reset; fake_clear_env; make_build_sb s30f
+FAKE_GIT_FAIL_SUB=ls-remote FAKE_GIT_FAIL_STDERR=$lsr_fail rb "$TMP/s30f" "$TMP/s30f.log"; RC=$?
+check "构建 + tag 模式查询远端 tag 失败：退出码 1，原文不进日志" test "$RC" -eq 1 && no_raw "$TMP/s30f.log"
+check "查询远端 tag 失败：固定说明 + 类别 网络/连接失败 + 远端消息 1 行" bash -c 'grep -q "FAIL 查询远端 tag 失败（网络/权限），fail-closed 拒绝发版" "$1" && grep -qF "阶段: 版本唯一性：查询远端 tag；git rc=42；类别: 网络/连接失败；远端消息 1 行" "$1"' _ "$TMP/s30f.log"
+check "查询远端 tag 失败：没有构建、零 API 请求" bash -c '! grep -q gradlew "$1/events.log" && [[ ! -s "$2" ]]' _ "$FAKE_DIR" "$FAKE_LOG"
+# 凭据助手：credential fill 失败时 git / 助手的 stderr 不进日志（固定说明仍在）
+make_sb s30g; fake_reset; fake_clear_env
+FAKE_GIT_CRED_FAIL=$ACCT rb "$TMP/s30g" "$TMP/s30g.log" --publish-only; RC=$?
+check "credential fill 失败：退出码 1，零 API 请求、零传输" test "$RC" -eq 1 -a ! -s "$FAKE_LOG" && no_gh_transport
+check "credential fill 失败：助手提示（账号、tty 行）不进日志，固定说明仍在" bash -c 'no_raw() { ! grep -q -F -e "$2" -e "could not read" -e "pass show" "$1"; }; no_raw "$1" "$2" && grep -q "FAIL GitHub 凭据缺失/超时" "$1" && grep -qF "git 与凭据助手的原始输出不回显" "$1"' _ "$TMP/s30g.log" "$ACCT"
+# 变异：gh_git_net 改回继承 git 的 stderr（> "$out" 2>&1 → 2>&1）→ 诱饵出现在日志里（断言能检出）
+make_sb s30m; fake_reset; fake_clear_env
+sed -i 's|{ timeout "$secs" git "$@" > "$out" 2>\&1; } \|\| rc=$?|{ timeout "$secs" git "$@" 2>\&1; } \|\| rc=$?|' "$TMP/s30m/scripts/release_build.sh"
+check "变异G 前置：sed 确实改动了脚本" bash -c '! diff -q "$1" "$2" >/dev/null' _ "$HERE/release_build.sh" "$TMP/s30m/scripts/release_build.sh"
+retag "$TMP/s30m"
+FAKE_GIT_FAIL_SUB=push FAKE_GIT_FAIL_STDERR=$push_fail rb "$TMP/s30m" "$TMP/s30m.log" --publish-only; RC=$?
+check "变异G（git 网络命令的 stderr 重新继承）：远端文本 / 账号 / 诱饵主机出现在日志里（用例能检出）" bash -c 'grep -q -F -e "remote:" -e "$2" -e "$3" "$1"' _ "$TMP/s30m.log" "$ACCT" "$EVH"
+# 变异：credential fill 重新继承 stderr（去掉 2> "$tmp"）→ 助手提示出现在日志里
+make_sb s30n; fake_reset; fake_clear_env
+sed -i 's#| timeout 15 git credential fill 2> "$tmp" )"#| timeout 15 git credential fill )"#' "$TMP/s30n/scripts/release_build.sh"
+check "变异H 前置：sed 确实改动了脚本" bash -c '! diff -q "$1" "$2" >/dev/null' _ "$HERE/release_build.sh" "$TMP/s30n/scripts/release_build.sh"
+retag "$TMP/s30n"
+FAKE_GIT_CRED_FAIL=$ACCT rb "$TMP/s30n" "$TMP/s30n.log" --publish-only; RC=$?
+check "变异H（credential fill 重新继承 stderr）：助手提示出现在日志里（用例能检出）" grep -q "pass show github.com/$ACCT" "$TMP/s30n.log"
+unset ACCT EVH
 
 echo
 SCENARIOS=$(grep -c '^echo "== 场景' -- "$0")

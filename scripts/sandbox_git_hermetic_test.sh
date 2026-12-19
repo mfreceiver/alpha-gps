@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# 离线自测：发版自测共用的沙箱 git 隔离（scripts/release_test_pass_stub.sh 的 sb_git_hermetic / sb_git_init）。
+# 离线自测：发版自测共用的沙箱 git 隔离（scripts/release_test_pass_stub.sh 的 sb_git_root / sb_git_hermetic /
+# sb_git_init）。两件事分开守：沙箱不被宿主改写（环境隔离），夹具之外不被写入（位置契约：仓库只能新建在登记的
+# 夹具根之下，符号链接 / gitfile / 已有仓库 / 名单外的 GIT_* 一律在动 git 之前拒绝）。
 # 宿主环境里的命令级配置（GIT_CONFIG_PARAMETERS）、配置文件覆盖（GIT_CONFIG）、模板目录（GIT_TEMPLATE_DIR）
 # 与成对的环境配置（GIT_CONFIG_KEY_n / VALUE_n）会压过或绕开夹具写进沙箱仓库的配置；定位类变量（GIT_DIR、
 # GIT_WORK_TREE、GIT_INDEX_FILE、GIT_OBJECT_DIRECTORY…）会让 git 把仓库建到夹具之外；宿主另设的 grafts
@@ -12,7 +14,33 @@ HERE=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 # shellcheck source=release_test_pass_stub.sh
 source "$HERE/release_test_pass_stub.sh"
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/alphagps-sandbox-git-test.XXXXXX") || { echo "sandbox_git_hermetic_test: 无法创建临时目录" >&2; exit 2; }
-trap 'rm -rf -- "$TMP"' EXIT
+trap 'rm -rf -- "$TMP" "${OTHER:-}"' EXIT
+sb_git_root "$TMP"   # 可信夹具根：本次 mktemp 的目录；sb_git_init 只在它之下建仓库
+OTHER=$(mktemp -d "${TMPDIR:-/tmp}/alphagps-sandbox-git-other.XXXXXX")   # 夹具根之外的目录（登记之外的目标必须被拒）
+sb_git_hermetic   # 测试进程里的 git 也不读宿主全局/系统配置；宿主注入的变量由各场景在子 shell 里再显式导出
+CALLS=$TMP/git-calls.log
+# count_git：给测试进程里的 git 调用计数（替身函数记一行再透传真实 git）；git_calls：读计数
+count_git() { : > "$CALLS"; git() { echo "$*" >> "$CALLS"; command git "$@"; }; }
+git_calls() { if [[ -f "$CALLS" ]]; then wc -l < "$CALLS"; else echo 0; fi; }
+# run_case <日志> [VAR=val ...] -- <sb_git_init 参数...>：子 shell 里先 count_git、导出环境，再调 sb_git_init
+run_case() {
+  local log=$1; shift
+  ( count_git
+    while (( $# )) && [[ "$1" != -- ]]; do export "$1"; shift; done
+    [[ "${1:-}" == -- ]] && shift
+    sb_git_init "$@" ) >"$log" 2>&1
+}
+# refused <日志> <夹具外目录>：一次 git 都没有调用、失败说明点名「没有建在夹具目录」、夹具外目录树完整快照与 $BEFORE 一致
+refused() {
+  [[ $(git_calls) -eq 0 ]] || { echo "    git 被调用了 $(git_calls) 次" >&2; return 1; }
+  grep -q '没有建在夹具目录' "$1" || { echo "    失败说明没有点名夹具目录" >&2; return 1; }
+  [[ "${BEFORE:-}" == "$(sb_tree_snapshot "$2")" ]] || { echo "    夹具外的目录树变了" >&2; return 1; }
+}
+sb_digest() { find "$1" -type f -print0 | sort -z | xargs -0 cat | sha256sum | cut -d' ' -f1; }   # 旧观察者：只比对文件内容
+# same_tree <目录> <之前的快照>：目录树完整快照前后一致；empty_dir <目录>：目录不存在或为空
+same_tree() { [[ "$(sb_tree_snapshot "$1")" == "$2" ]]; }
+empty_dir() { [[ ! -e "$1" || -z "$(ls -A -- "$1" 2>/dev/null)" ]]; }
+no_local_hooks_path() { local d; for d in "$@"; do [[ -z "$(git -C "$d" config --local --get core.hooksPath)" ]] || return 1; done; }
 
 PASS=0; FAILED=0
 check() { # check <描述> <命令...>
@@ -23,6 +51,7 @@ check() { # check <描述> <命令...>
 
 # 合成的宿主来源：全局忽略规则、指定给 git config 的文件、带钩子的模板目录
 HOST=$TMP/host
+EXT=$HOST/elsewhere   # 场景 7 起：被链接或变量指向的「夹具之外」
 mkdir -p "$HOST/tpl/hooks"
 printf 'leak-*\n' > "$HOST/ignore"
 : > "$HOST/gitconfig"
@@ -79,29 +108,96 @@ check "没先隔离：GIT_DIR 指向夹具之外时 sb_git_init 以 1 失败" te
 check "没先隔离：失败说明点名夹具目录与 sb_git_hermetic" grep -q '没有建在夹具目录.*sb_git_hermetic' "$TMP/stray.out"
 check "没先隔离：夹具之外没有被建出任何东西（动 git 之前就拒绝）" test ! -e "$HOST/elsewhere/stray.git"
 rm -rf -- "$HOST/elsewhere"
-# 夹具目录里已经有一个旧 .git 时，只看「.git/HEAD 存在」的核对会被骗过（git init 返回 0）：合成一个夹具外的
-# 裸仓库，夹具里放一个只有 HEAD / objects 的旧 .git，再只设 GIT_DIR 调 sb_git_init → 必须失败，裸仓库前后摘要一致
-sb_digest() { find "$1" -type f -print0 | sort -z | xargs -0 cat | sha256sum | cut -d' ' -f1; }
-( sb_git_hermetic; git init -q --bare "$HOST/elsewhere/stray.git" )
-STALE_BEFORE=$(sb_digest "$HOST/elsewhere")
-mkdir -p "$TMP/repo-stale/.git/objects"; echo 'ref: refs/heads/main' > "$TMP/repo-stale/.git/HEAD"
-( export "GIT_DIR=$HOST/elsewhere/stray.git"; sb_git_init "$TMP/repo-stale" ) >"$TMP/stale.out" 2>&1; STALE_RC=$?
-check "夹具里已有旧 .git + 宿主 GIT_DIR：sb_git_init 以 1 失败并点名 sb_git_hermetic" \
-  bash -c '[[ "$1" -eq 1 ]] && grep -q "没有建在夹具目录.*sb_git_hermetic" "$2"' _ "$STALE_RC" "$TMP/stale.out"
-check "夹具外的裸仓库没有被写入（前后摘要一致）" test "$STALE_BEFORE" = "$(sb_digest "$HOST/elsewhere")"
-# 环境干净、但夹具里的 .git 是指向别处的 gitfile：init 之后核对实际 git 目录不在夹具里 → 以 1 失败
-mkdir -p "$TMP/repo-gitfile"; printf 'gitdir: %s\n' "$HOST/elsewhere/stray.git" > "$TMP/repo-gitfile/.git"
-( sb_git_hermetic; sb_git_init "$TMP/repo-gitfile" ) >"$TMP/gitfile.out" 2>&1; GITFILE_RC=$?
-check "夹具里的 .git 文件指向夹具之外：sb_git_init 以 1 失败并点名夹具目录" \
-  bash -c '[[ "$1" -eq 1 ]] && grep -q "没有建在夹具目录" "$2"' _ "$GITFILE_RC" "$TMP/gitfile.out"
-check "裸仓库仍未被写入" test "$STALE_BEFORE" = "$(sb_digest "$HOST/elsewhere")"
-rm -rf -- "$HOST/elsewhere"
-in_hostile loc "GIT_DIR=$HOST/elsewhere/.git" "GIT_WORK_TREE=$HOST/elsewhere" "GIT_INDEX_FILE=$HOST/elsewhere/index" \
-  "GIT_OBJECT_DIRECTORY=$HOST/elsewhere/objects" "GIT_ALTERNATE_OBJECT_DIRECTORIES=$HOST/elsewhere/objs2" \
-  "GIT_COMMON_DIR=$HOST/elsewhere/common" "GIT_NAMESPACE=hostns" >"$TMP/loc.out" 2>&1
-check "定位类变量同时指向夹具之外：沙箱仓库仍建在夹具目录里且自洽" test $? -eq 0
+# 以下各条都是「动 git 之前就拒绝」：rc=1、一次 git 都不调用、被指向的夹具外目录树完整快照前后一致。
+# EXT = 「夹具之外」：模拟被链接、被变量指向的别处目录（仍在本次 mktemp 的临时根里，结束时一并删除）。
+# OLD = 夹具里的 .git 是指向别处的 gitfile（环境干净）：夹具里已经有 .git 就只新建、不接管 → 拒绝
+mkdir -p "$EXT/gitfile-target"; ( sb_git_hermetic; sb_git_init --bare "$EXT/gitfile-target" )
+mkdir -p "$TMP/repo-gitfile"; printf 'gitdir: %s\n' "$EXT/gitfile-target" > "$TMP/repo-gitfile/.git"
+BEFORE=$(sb_tree_snapshot "$EXT/gitfile-target")
+run_case "$TMP/gitfile.out" -- "$TMP/repo-gitfile"; RC=$?
+check "夹具里的 .git 是指向夹具外的 gitfile：sb_git_init 以 1 失败" test "$RC" -eq 1
+check "gitfile：失败说明点名夹具目录与 sb_git_hermetic" grep -q '没有建在夹具目录.*sb_git_hermetic' "$TMP/gitfile.out"
+check "gitfile：一次 git 都没有调用，夹具外的裸仓库没有被写入" refused "$TMP/gitfile.out" "$EXT/gitfile-target"
+# 第四轮复核的三个样本：.git 是目录符号链接 / .git/objects 是符号链接 / bare 夹具路径本身是符号链接。
+# git 顺着链接往夹具之外写，而且是在任何事后核对之前写——旧的「init 之后核对位置」拦不住前两个的写入、
+# 第三个根本不报错。
+mkdir -p "$EXT/a/target" "$TMP/repo-link"; ln -s "$EXT/a/target" "$TMP/repo-link/.git"
+BEFORE=$(sb_tree_snapshot "$EXT/a"); run_case "$TMP/link.out" -- "$TMP/repo-link"; RC=$?
+check "样本 1（.git 是指向夹具外的符号链接）：以 1 失败" test "$RC" -eq 1
+check "样本 1：零 git 调用，夹具外的目标目录没有被写入" refused "$TMP/link.out" "$EXT/a"
+check "样本 1：失败说明点名符号链接" grep -q '符号链接' "$TMP/link.out"
+mkdir -p "$TMP/repo-obj/.git" "$EXT/b"; ln -s "$EXT/b" "$TMP/repo-obj/.git/objects"
+BEFORE=$(sb_tree_snapshot "$EXT/b"); run_case "$TMP/obj.out" -- "$TMP/repo-obj"; RC=$?
+check "样本 2（.git/objects 是指向夹具外的符号链接）：以 1 失败、零 git 调用、夹具外没有被写入" bash -c \
+  '[[ "$1" -eq 1 ]] && grep -q "没有建在夹具目录" "$2"' _ "$RC" "$TMP/obj.out"
+check "样本 2：链接指向的目录仍然是空的" empty_dir "$EXT/b"
+check "样本 2：失败说明点名符号链接" grep -q '符号链接' "$TMP/obj.out"
+mkdir -p "$EXT/c"; ln -s "$EXT/c" "$TMP/repo-c.git"
+BEFORE=$(sb_tree_snapshot "$EXT/c"); run_case "$TMP/barelink.out" -- --bare "$TMP/repo-c.git"; RC=$?
+check "样本 3（bare 夹具路径本身是符号链接）：以 1 失败、零 git 调用、链接指向的目录没有被写入" bash -c \
+  '[[ "$1" -eq 1 ]] && grep -q "没有建在夹具目录" "$2"' _ "$RC" "$TMP/barelink.out"
+check "样本 3：链接指向的目录仍然是空的" empty_dir "$EXT/c"
+check "样本 3：失败说明点名符号链接" grep -q '符号链接' "$TMP/barelink.out"
+# bare 的悬空链接：git 会顺着链接把目标目录建出来
+ln -s "$EXT/missing" "$TMP/repo-c2.git"
+BEFORE=$(sb_tree_snapshot "$EXT"); run_case "$TMP/dangling.out" -- --bare "$TMP/repo-c2.git"; RC=$?
+check "bare 夹具是指向不存在路径的悬空链接：以 1 失败、零 git 调用、目标没有被建出来" bash -c \
+  '[[ "$1" -eq 1 ]] && [[ ! -e "$2" ]]' _ "$RC" "$EXT/missing"
+check "悬空链接：整棵夹具外目录树与拒绝前一致" same_tree "$EXT" "$BEFORE"
+# 夹具路径的中间一级是符号链接：绝对路径与「cd 进去再 init .」（逻辑路径 ≠ 物理路径）两种写法都拒绝
+mkdir -p "$EXT/d"; ln -s "$EXT/d" "$TMP/alias-d"
+BEFORE=$(sb_tree_snapshot "$EXT/d"); run_case "$TMP/alias1.out" -- "$TMP/alias-d/repo"; RC=$?
+check "夹具路径的中间一级是符号链接（绝对路径写法）：以 1 失败、零 git 调用、链接指向的目录里没有被建出仓库" bash -c \
+  '[[ "$1" -eq 1 ]] && [[ ! -e "$2/repo" ]]' _ "$RC" "$EXT/d"
+check "中间符号链接（绝对路径写法）：链接目标目录树不变" test "$BEFORE" = "$(sb_tree_snapshot "$EXT/d")"
+( cd "$TMP/alias-d" && count_git && sb_git_init . ) >"$TMP/alias2.out" 2>&1; RC=$?
+check "中间一级是符号链接（cd 进去再 init .）：以 1 失败、零 git 调用、链接目标目录树不变" bash -c \
+  '[[ "$1" -eq 1 ]] && grep -q "没有建在夹具目录.*符号链接" "$2"' _ "$RC" "$TMP/alias2.out" \
+  && same_tree "$EXT/d" "$BEFORE"
+# 别名指向夹具根之内、但别名本身在夹具根之外：从别名进去之后逻辑路径不在夹具根之下 → 拒绝
+mkdir -p "$TMP/real-e"; ln -s "$TMP/real-e" "$OTHER/alias-e"
+( cd "$OTHER/alias-e" && count_git && sb_git_init . ) >"$TMP/alias3.out" 2>&1; RC=$?
+check "从夹具根之外的别名目录进去 init .：以 1 失败、零 git 调用、没有被建出任何东西" bash -c \
+  '[[ "$1" -eq 1 ]] && [[ -z "$2" ]]' _ "$RC" "$(ls -A -- "$TMP/real-e")"
+# 目标在登记的夹具根之外（绝对路径、bare 两种写法）：拒绝，夹具根之外的目录树不变
+BEFORE=$(sb_tree_snapshot "$OTHER")
+run_case "$TMP/outside1.out" -- "$OTHER/direct"; RC1=$?
+run_case "$TMP/outside2.out" -- --bare "$OTHER/direct.git"; RC2=$?
+check "目标在登记的夹具根之外（普通 / bare）：都以 1 失败" test "$RC1" -eq 1 -a "$RC2" -eq 1
+check "夹具根之外：两份失败说明都点名夹具根" bash -c \
+  'grep -q "没有建在夹具目录.*夹具根" "$1" && grep -q "没有建在夹具目录.*夹具根" "$2"' _ "$TMP/outside1.out" "$TMP/outside2.out"
+check "夹具根之外：零 git 调用、整棵目录树与之前一致" same_tree "$OTHER" "$BEFORE"
+check "夹具根之外：最近一次 run_case 没有调用 git" test "$(git_calls)" -eq 0
+( unset SB_ROOT; count_git; sb_git_init "$TMP/repo-noroot" ) >"$TMP/noroot.out" 2>&1; RC=$?
+check "没有登记夹具根（忘了调 sb_git_root）：以 1 失败、零 git 调用、没有建出任何东西" bash -c \
+  '[[ "$1" -eq 1 ]] && grep -q "没有建在夹具目录.*sb_git_root" "$2" && [[ ! -e "$3" ]]' _ "$RC" "$TMP/noroot.out" "$TMP/repo-noroot"
+# 路径里带 ..：规范化后可能落到夹具根之外，一律拒绝（夹具路径不跨目录回溯）
+run_case "$TMP/dotdot.out" -- "$TMP/repo-x/../repo-dotdot"; RC=$?
+check "路径里带 ..：以 1 失败、零 git 调用、没有建出任何东西" bash -c \
+  '[[ "$1" -eq 1 ]] && [[ ! -e "$2" ]]' _ "$RC" "$TMP/repo-dotdot"
+# 已有仓库只新建、不接管（环境干净）：普通仓库、bare 仓库各初始化一次之后再调 → 以 1 失败，仓库树一个字节不变。
+# bare 仓库本身就是 git 目录——只检查「有没有 .git」会把一个现成的 bare 仓库接管掉。
+sb_git_hermetic; sb_git_init "$TMP/repo-again" && sb_git_init --bare "$TMP/repo-again.git" || { echo "test-setup: 正常初始化失败" >&2; exit 2; }
+BEFORE=$(sb_tree_snapshot "$TMP/repo-again"); run_case "$TMP/again.out" -- "$TMP/repo-again"; RC1=$?
+BEFORE2=$(sb_tree_snapshot "$TMP/repo-again.git"); run_case "$TMP/again-bare.out" -- --bare "$TMP/repo-again.git"; RC2=$?
+check "已有的普通仓库 / bare 仓库再初始化：都以 1 失败、零 git 调用" test "$RC1" -eq 1 -a "$RC2" -eq 1
+check "已有仓库：两棵仓库树完整快照不变" same_tree "$TMP/repo-again" "$BEFORE" \
+  && same_tree "$TMP/repo-again.git" "$BEFORE2"
+# 事后核对留着兜底（用替身让 rev-parse 报错位置 / 查询失败，模拟没被事前检查覆盖到的定位异常）：不写任何配置
+( git() { [[ "$*" == *"rev-parse --absolute-git-dir" ]] && { echo "$EXT/elsewhere/.git"; return 0; }; command git "$@"; }
+  sb_git_init "$TMP/repo-post1" ) >"$TMP/post1.out" 2>&1; RC=$?
+( git() { [[ "$*" == *"rev-parse --absolute-git-dir" ]] && return 128; command git "$@"; }
+  sb_git_init "$TMP/repo-post2" ) >"$TMP/post2.out" 2>&1; RC2=$?
+check "init 之后核对：实际 git 目录在别处 / 查询失败 → 都以 1 失败并点名夹具目录" bash -c \
+  '[[ "$1" -eq 1 && "$2" -eq 1 ]] && grep -q "没有建在夹具目录" "$3" && grep -q "没有建在夹具目录" "$4"' _ "$RC" "$RC2" "$TMP/post1.out" "$TMP/post2.out"
+check "事后核对失败时不写任何配置（仓库级 core.hooksPath 为空）" no_local_hooks_path "$TMP/repo-post1" "$TMP/repo-post2"
+LOC=$HOST/loc-target   # 定位类变量指向的目录（事先不存在）
+in_hostile loc "GIT_DIR=$LOC/.git" "GIT_WORK_TREE=$LOC" "GIT_INDEX_FILE=$LOC/index" \
+  "GIT_OBJECT_DIRECTORY=$LOC/objects" "GIT_ALTERNATE_OBJECT_DIRECTORIES=$LOC/objs2" \
+  "GIT_COMMON_DIR=$LOC/common" "GIT_NAMESPACE=hostns" >"$TMP/loc.out" 2>&1
+check "定位类变量同时指向夹具之外（先 sb_git_hermetic 清掉）：沙箱仓库仍建在夹具目录里且自洽" test $? -eq 0
 sed 's/^/       /' "$TMP/loc.out" | grep -v '^ok' | head -n 3
-check "定位类变量指向的宿主目录没有被写入任何东西" test ! -e "$HOST/elsewhere"
+check "定位类变量指向的宿主目录没有被写入任何东西" test ! -e "$LOC"
 echo "== 场景 8: 宿主另设的 grafts 与替换引用（GIT_GRAFT_FILE / GIT_REPLACE_REF_BASE / 仓库里的 info/grafts 与 refs/replace） =="
 view_case() { # view_case <环境赋值...>：三提交历史 T → X（加 note）→ Y（删 note），四条改写历史的渠道都布下，
   # 沙箱隔离后 rev-list / diff-tree 仍看到真实历史（X 的改动可见）
@@ -131,6 +227,26 @@ view_case() { # view_case <环境赋值...>：三提交历史 T → X（加 note
 check "仓库里的 info/grafts 与 refs/replace：沙箱仍看到真实历史" view_case
 check "宿主的 GIT_GRAFT_FILE 与 GIT_REPLACE_REF_BASE：沙箱仍看到真实历史" \
   view_case "GIT_GRAFT_FILE=$HOST/elsewhere/graftfile" "GIT_REPLACE_REF_BASE=refs/replace-host"
+echo "== 场景 9: 正常用法不被误拒（非空夹具 / 新 bare 与预建空目录 / 相对路径与尾斜杠 / 指定分支） =="
+# sb_git_init 的调用方都先往夹具里放脚本、配置、SDK 替身再 init（夹具非空是常态），不能要求空目录
+mkdir -p "$TMP/ok1/scripts" "$TMP/ok1/app"; echo 'placeholder' > "$TMP/ok1/app/build.gradle.kts"; echo '/home/' > "$TMP/ok1/.gitignore"
+BEFORE=$(sb_tree_snapshot "$EXT"); sb_git_hermetic
+( cd "$TMP/ok1" && sb_git_init . && git add -A && git commit -qm init ) >"$TMP/ok1.out" 2>&1; RC=$?
+check "非空夹具 + cd 进去 init .：rc=0，能直接提交" test "$RC" -eq 0
+check "非空夹具：仓库级配置写进了夹具里的仓库，实际 git 目录就是夹具里的 .git" bash -c \
+  '[[ "$(git -C "$1" config --get core.hooksPath)" == /dev/null && "$(git -C "$1" rev-parse --absolute-git-dir)" == "$(cd "$1" && pwd -P)/.git" ]]' _ "$TMP/ok1"
+sb_git_init --bare "$TMP/ok2.git" && sb_git_init --bare "$TMP/ok3.git" && sb_git_init -b other "$TMP/ok4"; RC=$?
+check "新建 bare / 预建的空目录 bare / 指定分支：rc=0，bare 仓库的 git 目录就是夹具目录本身" bash -c \
+  '[[ "$1" -eq 0 && "$(git -C "$2" rev-parse --absolute-git-dir)" == "$(cd "$2" && pwd -P)" && "$(git -C "$3" symbolic-ref HEAD)" == refs/heads/other ]]' _ \
+  "$RC" "$TMP/ok2.git" "$TMP/ok4"
+check "正常初始化只写夹具之内：夹具外目录树不变" test "$BEFORE" = "$(sb_tree_snapshot "$EXT")"
+( export "SB_ROOT=$TMP/" SB=$TMP/ok5; mkdir -p "$SB/sub"; cd "$SB" && sb_git_init sub/./ok5 && git -C sub/ok5 rev-parse --is-inside-work-tree ) >"$TMP/ok5.out" 2>&1
+check "夹具根带尾斜杠登记 + 相对路径 sub/./ok5：rc=0" grep -qx true "$TMP/ok5.out"
+echo "== 场景 10: 观察者自检（目录树完整快照能看出只新建空目录；旧的文件内容摘要看不出） =="
+mkdir -p "$EXT/o"; BEFORE=$(sb_tree_snapshot "$EXT/o"); OLD_BEFORE=$(sb_digest "$EXT/o")
+mkdir -p "$EXT/o/a" "$EXT/o/a/b"; : > "$EXT/o/empty"
+check "只新建空目录与空文件：完整快照前后不同" test "$BEFORE" != "$(sb_tree_snapshot "$EXT/o")"
+check "同一种改动，旧的文件内容摘要前后相同（只比对文件内容证明不了没有写入）" test "$OLD_BEFORE" = "$(sb_digest "$EXT/o")"
 
 echo
 SCENARIOS=$(grep -c '^echo "== 场景' -- "$0")
