@@ -7,8 +7,8 @@
 
 - **每一条都有八个字段**：编号、业务承诺、前置（机型 / 系统 / 相机）、操作、可观察结果、是否可用虚拟设备、失败证据位置、什么时候跑。
 - **结果写法**：`通过`、`失败`、`未运行`（写原因）；真机项由所有者豁免（`DECISIONS.md` D-032），结果栏写 `所有者豁免`（不再写 `待真机验证`）。做了但系统没有真的触发（例如进程没有被回收）另标 `系统回收待验`。编译成功、零用例、设备离线都不算通过。
-- **什么时候跑**（`DECISIONS.md` D-008、D-032、D-054）：
-  - **自动 1**：批次交付前与发版前（开发过程中按 D-054 跑定向测试）。
+- **什么时候跑**（`DECISIONS.md` D-008、D-032、D-054、D-058）：
+  - **自动 1**：批次交付前跑 `scripts/check.sh`，发版前跑 `scripts/check.sh --full`（开发过程中跑定向测试）。
   - **自动 2**：改到 Android 系统接缝、原生解码库、资源、测试运行器、相关核心功能，以及发版候选时，跑对应的设备自动测试。
   - **真机 3 到 8（所有者豁免）**：2026-12-13 起所有者决定不做真机验证（`DECISIONS.md` D-032，取代 D-020）。真机 3 到 8 不再执行，记录统一写 `所有者豁免`；下表（原功能对应关系）与文末五场景索引仅保留备查，改到相关功能时跑自动 2 与对应的自动测试（批末再统一跑自动 1）。
 - **执行者不得为了让结果变成通过而修改所有者给的期望**（文末「所有者的验收样例」）。
@@ -28,11 +28,11 @@
 - **业务承诺**：电脑上能跑的测试都真实执行并通过，调试包能构建，设备测试能编译，界面、架构与 Lint 零错误守卫均通过。
 - **前置**：JDK 21、Android SDK、NDK 与 CMake。具体版本与安装步骤排在《改进方案》F-E07（补 README 的前置条件）；在那之前以 `gradle/gradle-daemon-jvm.properties`、`app/build.gradle.kts` 与 `heif/build.gradle.kts` 里写的为准。不需要设备。
 - **操作**：在仓库根目录运行 `scripts/check.sh`。
-- **可观察结果**：末行是 `check: PASS (...)`（含 `architecture-guard` 与 `lint-gate`）；输出里有 `sharednew:testAndroidHostTest：N 个测试（本次执行）` 和 `app:testDebugUnitTest：N 个测试（本次执行）`（2026-12-05 的基线是 1,582 与 259），`verify_ui: PASS (2 guards, 2 self-tests)`，`architecture-guard: PASS (...)`，以及 `lint: PASS (errors=0, warnings=app N / sharednew M)`（2026-12-06 的告警基线为 app 40 / sharednew 15）。测试数应当只随测试的增减而变化；明显不对时要查原因。Gradle 测试后还会打印一行 `行覆盖：NN.NN%（a / b 行）`（只记录，见下面「覆盖率报告」）。
+- **可观察结果**：末行是 `check: PASS (...)`（含 `architecture-guard` 与 `lint-gate`）；输出里有 `sharednew:testAndroidHostTest：N 个测试（本次执行）` 和 `app:testDebugUnitTest：N 个测试（本次执行）`（2026-12-05 的基线是 1,582 与 259），`verify_ui: PASS (2 guards, 2 self-tests)`，`architecture-guard: PASS (...)`，以及 `lint: PASS (errors=0, warnings=app N / sharednew M)`（2026-12-06 的告警基线为 app 40 / sharednew 15）。测试数应当只随测试的增减而变化；明显不对时要查原因。`scripts/check.sh --full` 另跑 `assembleDebug`、仪器测试编译与 Kover 覆盖率报告，并打印 `行覆盖：NN.NN%（a / b 行）`（只记录，见下面「覆盖率报告」）。
 - **是否可用虚拟设备**：不需要设备。
 - **失败证据位置**：失败时末行是 `check: FAIL (<哪一段> exit=<退出码>)`，输出里有该段的 `FAILED exit=N` 行，以及它打印的日志目录（名字以 `alphagps-check.` 开头；成功时自动删除，失败时保留）。退出码的含义：某一段自己失败时原样返回它的退出码；3 = 入口配置有误（例如有自测没登记）；4 = 测试证据不对（测试没有真实执行，或结果读不到、个数为 0）；5 = 命令成功了但日志没写进去（同时出现 `RECORD-FAILED`）。
-- **什么时候跑**：批次交付前与发版前（开发过程中按 D-054 跑定向测试）。
-- **覆盖率报告（只记录，不设门槛，`DECISIONS.md` D-009）**：由同一条命令一起生成，每次都重算。报告在 `build/reports/kover/`（`report.xml` 与 `html/index.html`，不入库）。用它找「哪里还没被测到」，不追分数；基线数字见 `docs/audit-2026-12-plan.md` 第 10 节。
+- **什么时候跑**：批次交付前跑 `scripts/check.sh`，发版前跑 `scripts/check.sh --full`（开发过程中跑定向测试，见 D-058）。
+- **覆盖率报告（只记录，不设门槛，`DECISIONS.md` D-009）**：由 `scripts/check.sh --full` 一起生成。报告在 `build/reports/kover/`（`report.xml` 与 `html/index.html`，不入库）。用它找「哪里还没被测到」，不追分数；基线数字见 `docs/audit-2026-12-plan.md` 第 10 节。
 
 ### 自动 2　设备自动测试
 
