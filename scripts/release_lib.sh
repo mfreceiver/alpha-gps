@@ -609,10 +609,11 @@ PY
 #   脚本里所有程序（git / python / curl / keytool …）的 stderr 与脚本自己的 FAIL / WARN 都经这里再出去。
 #   两条打码规则，只删不加（行数、行序、非 UTF-8 字节原样保留）：
 #     ① URL 记号（scheme://…）：主机在白名单内 → 只留 https://<主机>/[…]（路径、query 与 fragment 可能带着
-#        服务端选定的内容，不管有没有 query / fragment / userinfo，一律不留）；其余一律换成 [url]；
+#        服务端选定的内容，不管有没有 query / fragment / userinfo，一律不留）；其余一律换成 [url]。
+#        路径中间的右括号（后面还跟着路径字符）算 URL 的一部分，句子末尾括住的右括号不算；
 #     ② 紧跟在网络提示词（host / hostname / netloc / server / proxy / connect / resolve / 主机 / 服务器）
-#        后面的域名形态记号（curl 的 "Could not resolve host: X"、"Connected to X"、Python 的
-#        "netloc 'X' contains …"）：不在白名单内换成 [host]。没有这些提示词的文件名、包名、版本号
+#        后面（中间可跟 to / from / via）的域名形态记号（curl 的 "Could not resolve host: X"、
+#        "Connected to X"、Python 的 "netloc 'X' contains …"）：不在白名单内换成 [host]。没有这些提示词的文件名、包名、版本号
 #        （gradle.properties / x.apk / release.jks）不受影响。
 #   白名单 = GitHub 步骤会接触的公开主机（与 RL_GH_* 一致）。逐块读、逐行写出（不积压）：脚本退出前
 #   出口进程必须已经把最后几行写到真正的 stderr（release_build.sh 的 EXIT trap 会等它排空）。
@@ -623,10 +624,10 @@ from urllib.parse import urlsplit
 
 SAFE_HOSTS = {"api.github.com", "uploads.github.com", "github.com",
              "objects.githubusercontent.com", "release-assets.githubusercontent.com"}
-URL = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://[^\s\"\x27<>\\)\]}]+")
+URL = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://(?:[^\s\"\x27<>\\)\]}]|\)(?=[^\s\"\x27<>\\)\]}]))+")
 CUE = re.compile(
     r"(?i)(host(?:name)?|netloc|server|proxy|connect(?:ed|ing)?|resolve|主机|服务器)"
-    r"(\s*[:：=]\s*|\s+)([\x27\"\u300c\u300e(\[]?)((?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,})")
+    r"(\s*[:：=]\s*|\s+)((?:(?:to|from|via)\s+)?[\x27\"\u300c\u300e(\[]?)((?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,})")
 ELIDED = "/[…]"          # 白名单主机只留主机，路径与 query 换成它
 HOST_MARK = "[host]"
 URL_MARK = "[url]"
@@ -643,7 +644,7 @@ def url_sub(m):
     # 脚本自己要给人看的公开地址（release 页、git remote add 提示）走 stdout 的 log，不经过这里。
     return "https://" + h + ELIDED
 
-def cue_sub(m):
+def cue_sub(m):   # 组：1 提示词、2 分隔与连接词、3 引号或括号、4 域名
     return m.group(0) if m.group(4).lower() in SAFE_HOSTS else m.group(1) + m.group(2) + m.group(3) + HOST_MARK
 
 def fix(text):
@@ -748,24 +749,27 @@ rl_gh_urls_describe() {
   printf '%s' "$out"
 }
 
-# rl_gh_url_host_display   （stdin: URL）→ stdout 只留 scheme 与主机：stderr 上的说明不带路径、userinfo 与 query
+# rl_gh_url_host_display   （stdin: URL 或远端地址）→ stdout 只留能确认的主机：stderr 上的说明不带路径、userinfo 与
+#   query。按地址形态取主机：<scheme>://…、scp 形态 user@host:path、无 scheme 的主机[:端口][/路径]；其余
+#   （相对路径、本地路径、认不出的形态）一律是固定占位「非网络地址」，不回显原值。
 rl_gh_url_host_display() {
   python3 -c '
-import sys
-u = sys.stdin.read()
-scheme, rest = "", u
-if "://" in u:
-    scheme, _, rest = u.partition("://")
-    if not scheme.isalnum():
-        scheme = "?"
-if "@" in rest:
-    rest = rest[rest.rindex("@") + 1:]
-for sep in "/?#":
-    if sep in rest:
-        rest = rest.split(sep, 1)[0]
-host = "".join(c if 0x20 <= ord(c) < 0x7F else "?" for c in rest)
-host = host if len(host) <= 60 else host[:60] + "..."
-sys.stdout.write((scheme + "://" if scheme else "") + host)'
+import re, sys
+u = sys.stdin.read().strip()
+def clean(s, n=60):
+    s = "".join(c if 0x20 <= ord(c) < 0x7F else "?" for c in s)
+    return s if len(s) <= n else s[:n] + "..."
+UNKNOWN = "非网络地址"
+m = re.match(r"^([A-Za-z][A-Za-z0-9+.-]*)://(\[[^\]]*\]|[^/?#]*)(.*)$", u, re.S)
+if m:
+    scheme, netloc = m.group(1), m.group(2).rpartition("@")[2]
+    host = netloc.partition("]")[0] + "]" if netloc.startswith("[") else netloc.partition(":")[0]
+    sys.stdout.write(((scheme if scheme.isalnum() else "?") + "://" + clean(host)) if host else UNKNOWN)
+else:
+    m = re.match(r"^[^/:@]+@(\[[^\]]*\]|[^/:]+):", u)                                   # scp 形态 user@host:path
+    if not m:
+        m = re.match(r"^(\[[^\]]*\]|(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,})(:\d+)?(?=[/?#]|$)", u)   # 无 scheme 的主机
+    sys.stdout.write(clean(m.group(1)) if m else UNKNOWN)'
 }
 
 # rl_gh_urls_hosts <换行分隔的 URL 列表>   → stdout 只列主机的逗号分隔展示（最多 3 条）
@@ -819,7 +823,8 @@ for ent in r.stdout.split(b"\0"):
     if url.startswith(val):
         kind = "pushInsteadOf" if key.lower().endswith(b".pushinsteadof") else "insteadOf"
         # 说明里只列规则值的主机（去掉 userinfo 与路径）：stderr 上不出现 URL 路径
-        shown = "".join(chr(c) if 0x20 <= c < 0x7F else "?" for c in val.split(b"@")[-1].split(b"/")[0].split(b"?")[0][:60])
+        v = val.rpartition(b"://")[2] if b"://" in val else val   # 带 scheme 的规则值：取 scheme 之后的主机
+        shown = "".join(chr(c) if 0x20 <= c < 0x7F else "?" for c in v.split(b"@")[-1].split(b"/")[0].split(b"?")[0][:60])
         bad.append(f"{kind}(值的主机 '{shown}')")
 if bad:
     sys.stderr.write("FAIL GitHub 目的地: 存在会改写公开 URL 的 url.<base>.insteadOf/pushInsteadOf 规则 "
@@ -901,14 +906,21 @@ elif mode == "assets":
     for a in assets:
         if not isinstance(a, dict):
             die("assets 元素非对象")
-        name = str(a.get("name", ""))
-        url = str(a.get("browser_download_url") or "")
+        def text(v):   # 字段必须是能按 UTF-8 写出的文本：服务端塞进孤立代理项时走固定的失败说明，不抛异常
+            t = str(v)
+            try:
+                t.encode("utf-8")
+            except UnicodeEncodeError:
+                die("资产字段不是合法的 UTF-8 文本")
+            return t
+        name = text(a.get("name", ""))
+        url = text(a.get("browser_download_url") or "")
         if not name or any(c in name + url for c in "\t\n\r"):
             die("资产名/URL 为空或含 TAB/换行")
         d = a.get("digest") or ""
         m = re.fullmatch(r"sha256:([0-9a-fA-F]{64})", d) if isinstance(d, str) else None
-        print("\t".join([name, str(a.get("size", -1)), m.group(1).lower() if m else "-",
-                         str(a.get("state", "")), url]))
+        print("\t".join([name, text(a.get("size", -1)), m.group(1).lower() if m else "-",
+                         text(a.get("state", "")), url]))
 else:
     die(f"未知模式 {mode}")
 PY

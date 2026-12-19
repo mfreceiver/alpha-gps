@@ -260,6 +260,17 @@ gh_git_net() {
   return "$rc"
 }
 
+# gh_git_query <阶段> <秒> <stdout 文件> <git 参数...>：只读的网络查询（ls-remote）。git 的 stdout 写进 <stdout 文件>
+# 供调用方解析，stderr 整段写进 <stdout 文件>.stderr（GH_WORK 内，退出时一并删除），不进日志；失败说明同 gh_git_net。
+# 引用解析只读 stdout：git 或远端写到 stderr 的诊断（形似引用记录也一样）不参与解析。
+gh_git_query() {
+  local stage=$1 secs=$2 out=$3 rc=0; shift 3
+  [[ "$secs" =~ ^[0-9]+$ && -n "$out" ]] || { gh_err "gh_git_query: 参数错误（内部错误）"; return 97; }
+  { timeout "$secs" git "$@" > "$out" 2> "$out.stderr"; } || rc=$?
+  (( rc == 0 )) || gh_err "git 网络查询失败（阶段: $stage；git rc=$rc；$(gh_git_diag "$out.stderr")；git 与远端的原始输出不回显）"
+  return "$rc"
+}
+
 # gh_git_diag <输出文件>：git 失败时的固定类别——只按关键字归类并数远端消息的行数，不回显原文。
 gh_git_diag() {
   local c
@@ -353,9 +364,9 @@ publish_release() {
     || fail "GitHub 指纹扫描未通过"
 
   # ① 远端 tag：已存在且同 commit → 跳过 push；不一致 → 中止（禁止移动已发布 tag）
-  if ! REMOTE_OUT="$(timeout 30 git ls-remote --tags "$GH_URL" "refs/tags/$TAG_NAME" "refs/tags/$TAG_NAME^{}" 2>&1)"; then
-    fail "GitHub 远端 tag 查询失败（$GITHUB_REMOTE 不可达/网络错误，fail-closed）"
-  fi
+  gh_git_query "远端 tag 查询" 30 "$GH_WORK/ls_tag.out" ls-remote --tags "$GH_URL" "refs/tags/$TAG_NAME" "refs/tags/$TAG_NAME^{}" \
+    || fail "GitHub 远端 tag 查询失败（$GITHUB_REMOTE 不可达/网络错误，fail-closed）"
+  REMOTE_OUT="$(cat "$GH_WORK/ls_tag.out")"
   REMOTE_SHA="$(awk -v t="refs/tags/$TAG_NAME" -v p="refs/tags/$TAG_NAME^{}" '
     $2 == p { peeled = $1 }
     $2 == t { plain = $1 }
@@ -374,8 +385,9 @@ publish_release() {
   if (( PUSH_BRANCH )); then
     # 幂等重跑：远端分支已在目标 commit（上次推送成功、后续步骤失败）就不再 push。
     local REMOTE_BRANCH=""
-    REMOTE_BRANCH="$(timeout 120 git ls-remote "$GH_URL" "$branch_ref" 2>/dev/null | awk '{print $1}')" \
+    gh_git_query "远端分支查询" 120 "$GH_WORK/ls_branch.out" ls-remote "$GH_URL" "$branch_ref" \
       || fail "git ls-remote $GITHUB_REMOTE $branch_ref 失败"
+    REMOTE_BRANCH="$(awk '{print $1}' "$GH_WORK/ls_branch.out")"
     if [[ "$REMOTE_BRANCH" == "$branch_oid" ]]; then
       log "GitHub 远端分支 ${branch_ref#refs/heads/} 已同 commit → 跳过分支 push"
     else

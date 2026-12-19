@@ -2183,6 +2183,19 @@ find app/build sharednew/build heif/build -type f \( -name 'TEST-*.xml' -o -name
   - 结果（开发机）：`release_github_test` 718 / 718、`release_version_inject_test` 51 / 51、`sandbox_git_hermetic_test` 21 / 21、`release_url_guard_test` 121 / 121，全部通过；`sandbox_git_hermetic_test` 另在三种宿主环境（宿主原样、`GIT_CONFIG_GLOBAL=/dev/null`、注入敌对配置）下各通过一遍。变异（每次只改一处）：不清 `GIT_*`（7 条）、不设全局与系统配置的隔离（1 条）、接管已有仓库（4 条）、不写仓库级 `hooksPath`（1 条）、提示改回 stderr（5 条）、只留主机退化为原样输出（15 条）、fetch 侧被拒时去掉提示（12 条）、规则说明恢复打印规则值（1 条）、场景 31 的旧断言（0 条，已改）、白名单豁免恢复（3 条）、删除构建日志清理（1 条），各自触发对应的红灯。
   - 验收：完整 `scripts/check.sh` 末行 `check: PASS (check-selftest,ui-guards,architecture-guard,architecture_guard_test,device_test_results_guard_test,git_hooks_test,lint_gate_test,release_assert_apk_test,release_fingerprint_scan_test,release_github_test,release_local_env_test,release_url_guard_test,release_version_code_test,release_version_inject_test,revoke_background_location_for_device_tests_test,sandbox_git_hermetic_test,gradle-tests,lint-gate)`，lint `errors=0`。三种宿主环境的整表没有重跑（所有者要求检查只跑一次）。真机验证按 `DECISIONS.md` D-032 不做。
   - 范围外：夹具路径上的符号链接与 gitfile、隔离之后又被改动的环境、子进程继承的描述符集合（D-056 决定不再立项）；零传输断言的覆盖面（B 类，待所有者决定）；`XDG_CONFIG_HOME/git/attributes`（C 类，未立项）；`architecture_guard_test.sh` 仍直接调用 `git init`。
+- **第七轮复核**（sol，`gpt-6.2-sol`，high，`008f39e6..aec8843b`，单轮）：沙箱隔离验收通过；日志契约有四处不符，结论**不通过**。
+  - A1（`rl_log_filter`）：curl 的 `Connected to <主机>` 不在提示词的连接词里，主机原样保留；URL 路径中间的右括号把匹配截断，`GET https://<非白名单主机>/part)PATH-MARKER/resource` 变成 `GET [url])PATH-MARKER/resource`。
+  - A2（发布步骤的两次 `ls-remote`）：tag 查询把 stderr 并进待解析的 stdout，分支查询直接丢弃 stderr；远端在成功查询时写到 stderr 的一条形似引用记录的诊断行让发布从退出 0 变成退出 1（「不是对象 ID」）。
+  - A3（`rl_gh_url_host_display`）：scp 形态的地址被拒时 stderr 留下 `[host]:PATH-MARKER`，相对路径的原值被回显。
+  - A4（`rl_gh_release_field`）：资产 `state` 是孤立代理项时，固定的解析失败说明之前先打出 `Traceback` 与 `UnicodeEncodeError`。
+  - B：`sandbox_git_hermetic_test.sh` 只核对仓库级身份，环境里的固定作者身份被删也不红；场景 30 没有覆盖发布阶段的分支查询 stderr。C：改写规则的说明把 `https://…` 规则值的 scheme 标成「值的主机」。
+- **第八轮（集成者；复核见下一条）**：只修上面四处与两条测试缺口，不扩范围。
+  - `release_lib.sh`：`rl_log_filter` 的 URL 匹配允许路径中间的右括号（后面还有路径字符时属于 URL，句子末尾括住的不属于），提示词的连接词增加 `to` / `from` / `via`；`rl_gh_url_host_display` 按地址形态取主机（带 scheme、scp、无 scheme 的主机），取不到主机的一律写固定占位「非网络地址」；改写规则的说明对带 scheme 的规则值取 scheme 之后的主机；资产表的每个文本字段先确认能按 UTF-8 写出，写不出的走固定的「资产字段不是合法的 UTF-8 文本」。
+  - `release_build.sh`：新增 `gh_git_query`（只读的网络查询：stdout 与 stderr 分开写进一次性文件，失败只报阶段、退出码与固定类别），发布步骤的 tag 查询与分支查询都改走它，引用解析只读 stdout。
+  - 测试：`release_url_guard_test.sh` 增加连接词与路径内右括号的 6 条；`sandbox_git_hermetic_test.sh` 增加环境身份 1 条；`release_github_test.sh` 增加资产字段孤立代理项（场景 8i）、scp 与相对路径的目的地拒绝、发布阶段两次 `ls-remote` 的 stderr（场景 30h：分支查询的 stderr 是一条 oid 真实的形似分支记录，tag 查询的 stderr 是一条带标记的形似 tag 记录；解析参与任何一条都会少一次 push，进日志则带出标记）、改写规则说明 1 条。假 git 的 stderr 开关按是否带 `--tags` 分成两个变量。
+  - 结果（开发机）：修复前的脚本配新测试红 9 条（URL 出口 4 条、发布自测 5 条），修复后 `release_github_test` 738 / 738、`release_url_guard_test` 127 / 127、`sandbox_git_hermetic_test` 22 / 22、`release_version_inject_test` 51 / 51，全部通过。变异（每次只改一处）：查询的 stderr 并进解析输入（5 条；只并分支查询 1 条，只并 tag 查询 2 条）、查询的 stderr 直接进日志（1 条）、规则说明恢复旧算法（1 条）、资产字段不再校验编码（1 条）、认不出的地址回显原值（1 条）、去掉环境里的固定身份（1 条）、URL 在右括号处截断与去掉连接词（出口自测各 25 条），各自触发红灯。
+  - 验收：完整 `scripts/check.sh` 末行 `check: PASS (check-selftest,ui-guards,architecture-guard,architecture_guard_test,device_test_results_guard_test,git_hooks_test,lint_gate_test,release_assert_apk_test,release_fingerprint_scan_test,release_github_test,release_local_env_test,release_url_guard_test,release_version_code_test,release_version_inject_test,revoke_background_location_for_device_tests_test,sandbox_git_hermetic_test,gradle-tests,lint-gate)`，lint `errors=0`。三种宿主环境的整表没有重跑。真机验证按 `DECISIONS.md` D-032 不做。
+  - 范围外：零传输断言的覆盖面（B 类，待所有者决定）；`XDG_CONFIG_HOME/git/attributes`（C 类，未立项）；`architecture_guard_test.sh` 仍直接调用 `git init`。
 
 ### 持续进行
 

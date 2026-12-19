@@ -182,6 +182,19 @@ check "白名单主机上没有 userinfo / query / fragment 的 URL：同样只�
   grep -qxF 'FAIL GitHub 远端不存在：git remote add github https://github.com/[…]' "$TMP/lf.out"
 check "白名单主机、只有路径没有 query 的 URL：路径换成省略号" grep -qxF 'GET https://github.com/[…] -> 200' "$TMP/lf.out"
 check "uploads 主机只有路径的 URL：同样只留主机" grep -qxF 'x https://uploads.github.com/[…]' "$TMP/lf.out"
+# 网络提示词后跟 to / from / via（curl 的 "Connected to X"）：非白名单主机换成 [host]，白名单主机原样；
+# URL 路径中间的右括号（后面还有路径字符）属于 URL，句子末尾括住的右括号不属于 URL
+printf '%s\n' 'Connected to CONNECT-MARKER-9c1e.example.org port 443' \
+  'Connected to uploads.github.com port 443' \
+  'GET https://PAREN-MARKER-9c1e.example.org/part)PATH-MARKER-9c1e/resource' \
+  'GET https://api.github.com/part)PATH-MARKER-9c1e/resource' \
+  'see (https://PAREN-MARKER-9c1e.example.org/a) end' | lf > "$TMP/lf.out"
+check "Connected to 的非白名单主机换成 [host]" grep -qxF 'Connected to [host] port 443' "$TMP/lf.out"
+check "Connected to 的白名单主机原样" grep -qxF 'Connected to uploads.github.com port 443' "$TMP/lf.out"
+check "路径中间带右括号的非白名单 URL 整个换成 [url]" grep -qxF 'GET [url]' "$TMP/lf.out"
+check "路径中间带右括号的白名单 URL 只留主机" grep -qxF 'GET https://api.github.com/[…]' "$TMP/lf.out"
+check "句子末尾括住的右括号不属于 URL" grep -qxF 'see ([url]) end' "$TMP/lf.out"
+check "本组输出不含任何标记" bash -c '! grep -q "MARKER" "$1"' _ "$TMP/lf.out"
 printf 'no trailing newline, host: TRAIL-MARKER-9c1e.example.org' | lf > "$TMP/lf.out"
 check "末尾没有换行的输入：输出也没有换行" test "$(wc -c < "$TMP/lf.out")" -eq "$(printf 'no trailing newline, host: [host]' | wc -c)"
 printf '' | lf > "$TMP/lf.out"; rc=$?

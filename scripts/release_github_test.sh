@@ -297,6 +297,8 @@ def grel(r):
         echo = os.environ.get("FAKE_GH_ASSET_ECHO", "")
         if echo == "state" or (echo == "after" and r.get("fresh")):
             d["state"] = "STATE-MARKER-7f3a"
+        elif echo == "surrogate":
+            d["state"] = "\ud800"   # 孤立代理项：JSON 文本合法，却写不成 UTF-8（脚本只报固定说明，不抛异常）
         elif echo == "size":
             d["size"] = "SIZE-MARKER-7f3a"
         if dm == "none":
@@ -462,12 +464,16 @@ if [[ "$sub" == credential && -n "${FAKE_GIT_CRED_FAIL:-}" ]]; then
     "helper: pass show github.com/${FAKE_GIT_CRED_FAIL}: gpg: decryption failed: No secret key" >&2
   exit 128
 fi
-# FAKE_GIT_PUSH_STDERR / FAKE_GIT_LSREMOTE_STDERR：push / ls-remote 成功时追加到 stderr 的原文（git 的进度、remote: 行）
-if [[ -z "${FAKE_GIT_PUSH_STDERR:-}${FAKE_GIT_LSREMOTE_STDERR:-}" ]]; then exec "$real" "${args[@]}"; fi
+# FAKE_GIT_PUSH_STDERR / FAKE_GIT_LSREMOTE_STDERR / FAKE_GIT_LSREMOTE_STDERR_TAG：push / ls-remote 成功时追加到 stderr 的原文
+# （git 的进度、remote: 行）；带 _TAG 的只给带 --tags 的那次 ls-remote（发布步骤的远端 tag 查询）
+if [[ -z "${FAKE_GIT_PUSH_STDERR:-}${FAKE_GIT_LSREMOTE_STDERR:-}${FAKE_GIT_LSREMOTE_STDERR_TAG:-}" ]]; then exec "$real" "${args[@]}"; fi
 "$real" "${args[@]}"; rc=$?
 if (( rc == 0 )); then
   [[ "$sub" != push || -z "${FAKE_GIT_PUSH_STDERR:-}" ]] || printf '%s\n' "$FAKE_GIT_PUSH_STDERR" >&2
-  [[ "$sub" != ls-remote || -z "${FAKE_GIT_LSREMOTE_STDERR:-}" ]] || printf '%s\n' "$FAKE_GIT_LSREMOTE_STDERR" >&2
+  if [[ "$sub" == ls-remote ]]; then
+    [[ " ${args[*]} " != *" --tags "* || -z "${FAKE_GIT_LSREMOTE_STDERR_TAG:-}" ]] || printf '%s\n' "$FAKE_GIT_LSREMOTE_STDERR_TAG" >&2
+    [[   " ${args[*]} " == *" --tags "* || -z "${FAKE_GIT_LSREMOTE_STDERR:-}"   ]] || printf '%s\n' "$FAKE_GIT_LSREMOTE_STDERR" >&2
+  fi
 fi
 exit "$rc"
 GITSHIM
@@ -563,7 +569,7 @@ AAPT
 
 fake_reset() { FAKE_DIR=$TMP/fake; rm -rf -- "$FAKE_DIR"; mkdir -p "$FAKE_DIR"; FAKE_LOG=$FAKE_DIR/req.jsonl; : > "$FAKE_LOG"; export FAKE_DIR FAKE_LOG; }
 fake_clear_env() { unset FAKE_GH_FAIL FAKE_GH_DIGEST FAKE_GH_REDIR_HOST FAKE_GH_REDIR_LOCATION FAKE_GH_DOUBLE FAKE_GH_TAMPER FAKE_GH_BAD_URL FAKE_GH_URL_PATH_MARK FAKE_GH_CURL_RC FAKE_GH_TAG_STATUS FAKE_GH_DOUBLE_BODY FAKE_GH_ERR_BODY FAKE_AAPT_HOOK FAKE_GIT_FAIL_SUB FAKE_MKTEMP_FAIL \
-  FAKE_GH_ASSET_ECHO FAKE_GIT_LSREMOTE_RAW FAKE_AWK_FAIL_TAG FAKE_GIT_FAIL_STDERR FAKE_GIT_CRED_FAIL FAKE_GIT_PUSH_STDERR FAKE_GIT_LSREMOTE_STDERR; }
+  FAKE_GH_ASSET_ECHO FAKE_GIT_LSREMOTE_RAW FAKE_AWK_FAIL_TAG FAKE_GIT_FAIL_STDERR FAKE_GIT_CRED_FAIL FAKE_GIT_PUSH_STDERR FAKE_GIT_LSREMOTE_STDERR FAKE_GIT_LSREMOTE_STDERR_TAG; }
 
 rb() { # rb <SB> <输出文件> <release_build.sh 参数...>   （FAKE_* 由调用方 export 或前缀传入）
   # 沙箱内 git 的全局配置 = 沙箱 HOME/.gitconfig（只含凭据 store），不读宿主全局/系统配置。
@@ -706,6 +712,11 @@ seed_gh_asset same
 FAKE_GH_ASSET_ECHO=size rb "$TMP/s6" "$TMP/s8g.log" --publish-only; RC=$?
 check "远端资产 size 与本地不同 → 退出码 1，且不回显服务端 size" \
   bash -c '[[ "$1" -eq 1 ]] && grep -q "内容不一致" "$2" && ! grep -q "MARKER" "$2"' _ "$RC" "$TMP/s8g.log"
+check "该路径未上传" no_sum "uploads.github.com"
+seed_gh_asset same
+FAKE_GH_ASSET_ECHO=surrogate rb "$TMP/s6" "$TMP/s8i.log" --publish-only; RC=$?
+check "资产字段是孤立代理项（写不成 UTF-8）→ 退出码 1，只有固定的解析失败说明，没有 Traceback" \
+  bash -c '[[ "$1" -eq 1 ]] && grep -q "FAIL GitHub release JSON: 资产字段不是合法的 UTF-8 文本" "$2" && ! grep -q -e Traceback -e UnicodeEncodeError "$2"' _ "$RC" "$TMP/s8i.log"
 check "该路径未上传" no_sum "uploads.github.com"
 make_sb s8h; fake_reset; fake_clear_env   # 新建 release + 上传后的资产表复查
 FAKE_GH_ASSET_ECHO=after rb "$TMP/s8h" "$TMP/s8h.log" --publish-only; RC=$?
@@ -1146,6 +1157,10 @@ vr_bad "split：fetch=公开，pushurl=别的主机" 'git config remote.github.p
 vr_bad "split：pushurl=本地 bare 路径" 'git config remote.github.pushurl "$TMP/evil.git"' 'push\(github\).*必须精确为'
 vr_bad "split：pushurl http 降级" 'git config remote.github.pushurl http://github.com/mfreceiver/alpha-gps.git' 'push\(github\).*必须精确为'
 vr_bad "split：pushurl ssh" 'git config remote.github.pushurl git@github.com:mfreceiver/alpha-gps.git' 'push\(github\).*必须精确为'
+vr_bad "scp 形态的地址：stderr 只列主机" 'git config remote.github.pushurl "git@remote.fixture.invalid:PATH-MARKER-7b2/repo.git"' 'push\(github\).*实际只列主机: remote\.fixture\.invalid'
+check "目的地拒绝: scp 形态 → stderr 不含路径与账号" bash -c '! grep -q -e PATH-MARKER-7b2 -e "git@" "$1"' _ "$TMP/vr.err"
+vr_bad "相对路径的地址：原值不进 stderr" 'git config remote.github.pushurl "RELMARK-7b2/repo.git"' 'push\(github\).*必须精确为'
+check "目的地拒绝: 相对路径 → stderr 不含原值，只写固定占位" bash -c 'grep -q "非网络地址" "$1" && ! grep -q RELMARK-7b2 "$1"' _ "$TMP/vr.err"
 vr_bad "split：fetch=别处，pushurl=公开" 'git config remote.github.url https://example.invalid/x.git; git config remote.github.pushurl "$CANON"' 'fetch\(github\).*必须精确为'
 vr_bad "多 fetch URL（第二个是别处）" 'git config --add remote.github.url https://example.invalid/x.git' '2 个'
 vr_bad "多 fetch URL（两个都是公开 URL，仍拒绝：必须恰好一个）" 'git config --add remote.github.url "$CANON"' '2 个'
@@ -1156,6 +1171,8 @@ vr_bad "insteadOf 前缀整站改写" 'git config url.https://example.invalid/.i
 vr_bad "pushInsteadOf 只改写 push 侧（fetch 侧仍是公开 URL）" 'git config "url.$TMP/evil.git.pushInsteadOf" "$CANON"' 'push\(github\)'
 vr_bad "别名 url + insteadOf→公开，另有 pushInsteadOf 会改写公开 URL 字面量" \
   'git config remote.github.url gh:x; git config "url.$CANON.insteadOf" gh:x; git config url.https://example.invalid/.pushInsteadOf https://github.com/' '改写公开 URL'
+check "改写规则的说明写的是规则值的主机（带 scheme 的规则值取 scheme 之后），不写 scheme、不带路径" \
+  bash -c 'grep -q "pushInsteadOf(值的主机 .github.com.)" "$1" && ! grep -q -e "值的主机 .https:" -e "github.com/" "$1"' _ "$TMP/vr.err"
 vr_bad "别名 url + 值为空的 insteadOf 规则（保守拒绝）" \
   'git config remote.github.url gh:x; git config "url.$CANON.insteadOf" gh:x; git config url.https://example.invalid/.insteadOf ""' '改写公开 URL'
 vr_bad "环境变量注入 GIT_CONFIG_COUNT insteadOf" ':' 'fetch\(github\)' GIT_CONFIG_COUNT=1 "GIT_CONFIG_KEY_0=url.$TMP/evil.git.insteadOf" "GIT_CONFIG_VALUE_0=$CANON"
@@ -1880,6 +1897,15 @@ FAKE_GIT_FAIL_SUB=ls-remote FAKE_GIT_FAIL_STDERR=$lsr_fail rb "$TMP/s30f" "$TMP/
 check "构建 + tag 模式查询远端 tag 失败：退出码 1，原文不进日志" rc_no_raw "$RC" 1 "$TMP/s30f.log"
 check "查询远端 tag 失败：固定说明 + 类别 网络/连接失败 + 远端消息 1 行" bash -c 'grep -q "FAIL 查询远端 tag 失败（网络/权限），fail-closed 拒绝发版" "$1" && grep -qF "阶段: 版本唯一性：查询远端 tag；git rc=42；类别: 网络/连接失败；远端消息 1 行" "$1"' _ "$TMP/s30f.log"
 check "查询远端 tag 失败：没有构建、零 API 请求" bash -c '! grep -q gradlew "$1/events.log" && [[ ! -s "$2" ]]' _ "$FAKE_DIR" "$FAKE_LOG"
+# ls-remote 成功时 git / 远端写到 stderr 的诊断：不参与引用解析（形似引用记录也一样），也不进日志
+make_sb s30h; fake_reset; fake_clear_env
+# 分支查询的 stderr 是一条形似分支的引用记录（oid 取当前分支的真实值）：参与解析就会误判「远端分支已同 commit」而不推送；
+# tag 查询的 stderr 是一条带标记、形似 tag 的引用记录：并进解析输入会把标记行当成远端 tag，直接进日志则会泄漏
+FAKE_GIT_LSREMOTE_STDERR="$(git -C "$TMP/s30h" rev-parse HEAD)	refs/heads/main" \
+  FAKE_GIT_LSREMOTE_STDERR_TAG="MARKER-LSREMOTE-5e1	refs/tags/$TAGV" rb "$TMP/s30h" "$TMP/s30h.log" --publish-only; RC=$?
+check "ls-remote 的 stderr 形似引用记录：不参与解析，发布成功（退出码 0）" test "$RC" -eq 0
+check "ls-remote 的 stderr 诊断不进日志" bash -c '! grep -q MARKER-LSREMOTE "$1"' _ "$TMP/s30h.log"
+check "tag 与分支都按正常流程推送" bash -c '[[ "$(grep -c "^git push " "$1/events.log")" -eq 2 ]]' _ "$FAKE_DIR"
 # 凭据助手：credential fill 失败时 git / 助手的 stderr 不进日志（固定说明仍在）
 make_sb s30g; fake_reset; fake_clear_env
 FAKE_GIT_CRED_FAIL=$ACCT rb "$TMP/s30g" "$TMP/s30g.log" --publish-only; RC=$?
