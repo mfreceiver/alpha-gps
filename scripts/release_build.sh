@@ -570,10 +570,11 @@ if (( ! PUBLISH_ONLY && ! ALLOW_DIRTY )); then
   log "版本唯一性检查: $VERSION_NAME"
   git rev-parse -q --verify "refs/tags/$TAG_NAME" > /dev/null \
     && fail "本地 tag $TAG_NAME 已存在（重发已归档版本用 --publish-only）"
-  # git 的 stderr 不继承到日志（远端文本可能夹带服务端细节）：写进一次性临时文件（子 shell 内 trap 清理），
-  # 失败只留阶段 / git 退出码 / 固定类别
-  REMOTE_TAGS="$( tmp=$(mktemp "${TMPDIR:-/tmp}/rlgitnet.XXXXXX") || exit 97; trap 'rm -f -- "$tmp"' EXIT
-                  gh_git_net "版本唯一性：查询远端 tag" 30 "$tmp" ls-remote --tags "$RL_GH_PINNED_URL" "refs/tags/$TAG_NAME" )" \
+  # git 的 stdout 与 stderr 分开落一次性临时目录（子 shell 内 trap 清理）：只按 stdout 判断 tag 是否存在，
+  # stderr 上形似引用记录的诊断不参与判断；失败只留阶段 / git 退出码 / 固定类别
+  REMOTE_TAGS="$( tmpd=$(mktemp -d "${TMPDIR:-/tmp}/rluniq.XXXXXX") || exit 97; trap 'rm -rf -- "$tmpd"' EXIT
+                  gh_git_query "版本唯一性：查询远端 tag" 30 "$tmpd/ls_tag.out" ls-remote --tags "$RL_GH_PINNED_URL" "refs/tags/$TAG_NAME" || exit $?
+                  cat "$tmpd/ls_tag.out" || exit $? )" \
     || fail "查询远端 tag 失败（网络/权限），fail-closed 拒绝发版"
   [[ -z "$REMOTE_TAGS" ]] || fail "远端已存在 tag $TAG_NAME"
   [[ -e "$RELEASE_DIR/$APK_NAME" ]] && fail "release/ 已有该版本产物: $APK_NAME"
