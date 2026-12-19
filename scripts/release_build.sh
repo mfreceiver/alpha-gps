@@ -263,11 +263,15 @@ gh_git_net() {
 # gh_git_query <阶段> <秒> <stdout 文件> <git 参数...>：只读的网络查询（ls-remote）。git 的 stdout 写进 <stdout 文件>
 # 供调用方解析，stderr 整段写进 <stdout 文件>.stderr（GH_WORK 内，退出时一并删除），不进日志；失败说明同 gh_git_net。
 # 引用解析只读 stdout：git 或远端写到 stderr 的诊断（形似引用记录也一样）不参与解析。
+# 成功时在 stderr 上记一行固定说明与落盘的 stderr 行数（只有本地已知值）。
 gh_git_query() {
   local stage=$1 secs=$2 out=$3 rc=0; shift 3
   [[ "$secs" =~ ^[0-9]+$ && -n "$out" ]] || { gh_err "gh_git_query: 参数错误（内部错误）"; return 97; }
   { timeout "$secs" git "$@" > "$out" 2> "$out.stderr"; } || rc=$?
   (( rc == 0 )) || gh_err "git 网络查询失败（阶段: $stage；git rc=$rc；$(gh_git_diag "$out.stderr")；git 与远端的原始输出不回显）"
+  local n
+  n="$(wc -l < "$out.stderr" 2>/dev/null || true)"; [[ "$n" =~ ^[0-9]+$ ]] || n='?'
+  echo ">>> git 网络查询成功（阶段: $stage；git 的 stderr $n 行已落一次性文件，不回显）" >&2
   return "$rc"
 }
 

@@ -1161,6 +1161,25 @@ vr_bad "scp 形态的地址：stderr 只列主机" 'git config remote.github.pus
 check "目的地拒绝: scp 形态 → stderr 不含路径与账号" bash -c '! grep -q -e PATH-MARKER-7b2 -e "git@" "$1"' _ "$TMP/vr.err"
 vr_bad "相对路径的地址：原值不进 stderr" 'git config remote.github.pushurl "RELMARK-7b2/repo.git"' 'push\(github\).*必须精确为'
 check "目的地拒绝: 相对路径 → stderr 不含原值，只写固定占位" bash -c 'grep -q "非网络地址" "$1" && ! grep -q RELMARK-7b2 "$1"' _ "$TMP/vr.err"
+# 按 Git 的地址语法取主机（第八轮复核 A3）：第一个冒号之前没有斜杠、没有 scheme 的都是本地路径——首段带点也不例外；
+# 主机只认主机名形态与方括号里的 IPv6 字面量，认不出的授权部分不回显
+vr_bad "首段带点的相对路径：不是网络地址" 'git config remote.github.pushurl "RELMARK-7b2.invalid/repo.git"' 'push\(github\).*必须精确为'
+check "目的地拒绝: 首段带点的相对路径 → 只写固定占位，不当作主机" bash -c 'grep -q "非网络地址" "$1" && ! grep -q RELMARK-7b2 "$1"' _ "$TMP/vr.err"
+vr_bad "授权部分认不出主机的 URL" 'git config remote.github.pushurl "https://[AUTH-MARKER-7b2 x]/PATH-MARKER-7b2/repo.git"' 'push\(github\).*必须精确为'
+check "目的地拒绝: 认不出主机的 URL → 只写固定占位，不回显任何片段" bash -c 'grep -q "非网络地址" "$1" && ! grep -q -e AUTH-MARKER-7b2 -e "PATH-MARKER-7b2" "$1"' _ "$TMP/vr.err"
+hd() { printf '%s' "$1" | rl_gh_url_host_display; }   # hd <地址> → stdout 只留能确认的主机
+check "主机展示: scp 形态只列主机" test "$(hd 'git@remote.fixture.invalid:PATH-MARKER-7b2/repo.git')" = "remote.fixture.invalid"
+check "主机展示: 不带 user 的 scp 形态" test "$(hd 'github.com:owner/repo.git')" = "github.com"
+check "主机展示: 首段带点的相对路径不是网络地址" test "$(hd 'RELMARK-7b2.invalid/repo.git')" = "非网络地址"
+check "主机展示: 盘符路径不是网络地址" test "$(hd 'C:\Users\x')" = "非网络地址"
+check "主机展示: 绝对路径不是网络地址" test "$(hd '/srv/x.git')" = "非网络地址"
+check "主机展示: file:// 是本地路径" test "$(hd 'file:///srv/x.git')" = "非网络地址"
+check "主机展示: 方括号里不是 IPv6 的授权部分" test "$(hd 'https://[AUTH-MARKER-7b2 x]/p')" = "非网络地址"
+check "主机展示: IPv6 字面量（带端口）" test "$(hd 'https://[2001:db8::1]:8443/p')" = "https://[2001:db8::1]"
+check "主机展示: scp 形态的 IPv6" test "$(hd 'git@[2001:db8::1]:p')" = "[2001:db8::1]"
+check "主机展示: 带端口与 userinfo 的授权部分" test "$(hd 'ssh://user:pw@host.example:22/p')" = "ssh://host.example"
+check "主机展示: 端口不是数字" test "$(hd 'https://github.com:abc/x')" = "非网络地址"
+check "主机展示: 主机里有空格" test "$(hd 'https://auth marker.github.com/x')" = "非网络地址"
 vr_bad "split：fetch=别处，pushurl=公开" 'git config remote.github.url https://example.invalid/x.git; git config remote.github.pushurl "$CANON"' 'fetch\(github\).*必须精确为'
 vr_bad "多 fetch URL（第二个是别处）" 'git config --add remote.github.url https://example.invalid/x.git' '2 个'
 vr_bad "多 fetch URL（两个都是公开 URL，仍拒绝：必须恰好一个）" 'git config --add remote.github.url "$CANON"' '2 个'
@@ -1905,6 +1924,21 @@ FAKE_GIT_LSREMOTE_STDERR="$(git -C "$TMP/s30h" rev-parse HEAD)	refs/heads/main" 
   FAKE_GIT_LSREMOTE_STDERR_TAG="MARKER-LSREMOTE-5e1	refs/tags/$TAGV" rb "$TMP/s30h" "$TMP/s30h.log" --publish-only; RC=$?
 check "ls-remote 的 stderr 形似引用记录：不参与解析，发布成功（退出码 0）" test "$RC" -eq 0
 check "ls-remote 的 stderr 诊断不进日志" bash -c '! grep -q MARKER-LSREMOTE "$1"' _ "$TMP/s30h.log"
+check "ls-remote 的 stderr 确实落进一次性文件（两次查询各 1 行，说明里只有行数）" bash -c '[[ "$(grep -c "^>>> git 网络查询成功（阶段: .*；git 的 stderr 1 行已落一次性文件，不回显）$" "$1")" -eq 2 ]]' _ "$TMP/s30h.log"
+# 变异：gh_git_query 把 git 的 stderr 丢到 /dev/null → 落盘行数变 0（上面的断言在代码明显有错时会红）
+make_sb s30i; fake_reset; fake_clear_env
+python3 - "$TMP/s30i/scripts/release_build.sh" <<'PYM'
+import sys
+p = sys.argv[1]; s = open(p, encoding="utf-8").read()
+a = '2> "$out.stderr"; } || rc=$?'                      # gh_git_query 里的落盘重定向（恰好一处）
+assert s.count(a) == 1
+open(p, "w", encoding="utf-8").write(s.replace(a, "2> /dev/null; } || rc=$?"))
+PYM
+check "变异H 前置：sed 确实改动了脚本" bash -c '! diff -q "$1" "$2" >/dev/null' _ "$HERE/release_build.sh" "$TMP/s30i/scripts/release_build.sh"
+retag "$TMP/s30i"
+FAKE_GIT_LSREMOTE_STDERR="$(git -C "$TMP/s30i" rev-parse HEAD)	refs/heads/main" \
+  FAKE_GIT_LSREMOTE_STDERR_TAG="MARKER-LSREMOTE-5e1	refs/tags/$TAGV" rb "$TMP/s30i" "$TMP/s30i.log" --publish-only; RC=$?
+check "变异H（查询的 stderr 被丢弃）：发布照常成功，但落盘行数不再是 1" bash -c '[[ "$1" -eq 0 && "$(grep -c "git 的 stderr 1 行已落一次性文件" "$2")" -eq 0 ]]' _ "$RC" "$TMP/s30i.log"
 check "tag 与分支都按正常流程推送" bash -c '[[ "$(grep -c "^git push " "$1/events.log")" -eq 2 ]]' _ "$FAKE_DIR"
 # 凭据助手：credential fill 失败时 git / 助手的 stderr 不进日志（固定说明仍在）
 make_sb s30g; fake_reset; fake_clear_env

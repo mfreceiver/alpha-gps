@@ -2196,6 +2196,20 @@ find app/build sharednew/build heif/build -type f \( -name 'TEST-*.xml' -o -name
   - 结果（开发机）：修复前的脚本配新测试红 9 条（URL 出口 4 条、发布自测 5 条），修复后 `release_github_test` 738 / 738、`release_url_guard_test` 127 / 127、`sandbox_git_hermetic_test` 22 / 22、`release_version_inject_test` 51 / 51，全部通过。变异（每次只改一处）：查询的 stderr 并进解析输入（5 条；只并分支查询 1 条，只并 tag 查询 2 条）、查询的 stderr 直接进日志（1 条）、规则说明恢复旧算法（1 条）、资产字段不再校验编码（1 条）、认不出的地址回显原值（1 条）、去掉环境里的固定身份（1 条）、URL 在右括号处截断与去掉连接词（出口自测各 25 条），各自触发红灯。
   - 验收：完整 `scripts/check.sh` 末行 `check: PASS (check-selftest,ui-guards,architecture-guard,architecture_guard_test,device_test_results_guard_test,git_hooks_test,lint_gate_test,release_assert_apk_test,release_fingerprint_scan_test,release_github_test,release_local_env_test,release_url_guard_test,release_version_code_test,release_version_inject_test,revoke_background_location_for_device_tests_test,sandbox_git_hermetic_test,gradle-tests,lint-gate)`，lint `errors=0`。三种宿主环境的整表没有重跑。真机验证按 `DECISIONS.md` D-032 不做。
   - 范围外：零传输断言的覆盖面（B 类，待所有者决定）；`XDG_CONFIG_HOME/git/attributes`（C 类，未立项）；`architecture_guard_test.sh` 仍直接调用 `git init`。
+- **第八轮复核**（sol，`gpt-6.2-sol`，high，`aec8843b..dfed33a1`，限范围复核）：A2、A4、B1、C 闭环；A1 与 A3 未闭环，B2 未完全闭环，结论**不通过**。
+  - A1（`rl_log_filter`）：URL 记号在连续右括号处截断，`GET https://<非白名单主机>/(x(y))PATH-MARKER?value=QUERY-MARKER` 输出成 `GET [url]))PATH-MARKER?value=QUERY-MARKER`（白名单主机上同样残留后缀）；`see (https://…/a).` 变成 `see ([url]`，句末的右括号与句点丢失。
+  - A2（`gh_git_query`）：闭环。两次查询的 stderr 注入形似引用的记录，发布退出 0、两次预期推送；查询退出 42 时发布退出 1，原文写入一次性文件并在退出后清理。
+  - A3（`rl_gh_url_host_display`）：`LOCAL-MARKER.invalid/repo.git` 被当成主机（git 把它当本地路径）；`https://[AUTHORITY MARKER]/PATH-MARKER/repo.git` 在 stderr 留下 `[url] MARKER]`。
+  - A4（`rl_gh_release_field`）：闭环。state / name / browser_download_url / size 的孤立代理项都只有固定说明。
+  - B：B1 闭环（环境作者身份的变异触发断言失败）；B2 未完全闭环——场景 30h 覆盖了 stderr 混进解析输入，但把查询 stderr 丢到 `/dev/null` 时自测仍全绿。C 闭环。
+- **第九轮（集成者；复核见下一条）**：换前提，不再给字符类打补丁。
+  - `release_lib.sh`：`rl_log_filter` 的 URL 记号改为从 `scheme://` 起的一整段——引号开头的延长到同一种闭合引号（没有就到行尾，空白也在段内），裸露的到空白 / 引号 / 尖括号 / 反斜杠 / 控制字符为止；段内不找结尾，括号、问号与 query 都跟着走；只把段末尾的句末标点与段内配不平的右括号 / 右方括号 / 右花括号还回句子（旧版 `see ([url]).` 的行为保留）。`rl_gh_url_host_display` 按 Git 的地址语法取主机：`scheme://` 取授权部分（`file://` 算本地路径），scp 形态要求第一个冒号之前没有斜杠；主机只认主机名形态与方括号里的 IPv6 字面量，端口只认 1–5 位数字，认不出一律写「非网络地址」。
+  - `release_build.sh`：`gh_git_query` 成功时在 stderr 记一行落盘的 stderr 行数（只有本地已知值）。
+  - 测试：`release_url_guard_test.sh` 增加 9 条（连续右括号、引号里含空白的 URL、到行尾的未闭合引号、句末标点保留）；`release_github_test.sh` 增加主机识别 25 条（两条 `rl_gh_verify_remote` 场景 14 条、函数级 11 条）与变异 H（`gh_git_query` 把 stderr 丢到 `/dev/null` → 落盘行数不再是 1）。`AGENTS.md` 两条纪律说明同步。
+  - 结果（开发机）：修复前的脚本配新测试红 18 条（URL 出口 9、发布自测 9）；修复后 `release_github_test` 767 / 767、`release_url_guard_test` 136 / 136、`sandbox_git_hermetic_test` 22 / 22、`release_version_inject_test` 51 / 51、`release_version_code_test` 129 / 129、`release_fingerprint_scan_test` 355 / 355。单点变异 7 个各自触发对应红灯：不剥尾巴 3 条、按右括号截断 8 条、去掉引号分支 5 条、首段带点当作主机 2 条、方括号不校验 2 条、端口不校验 1 条、主机名不校验 1 条（加自测内置的变异 H）。
+  - 验收：完整 `scripts/check.sh` 末行 `check: PASS (check-selftest,ui-guards,architecture-guard,architecture_guard_test,device_test_results_guard_test,git_hooks_test,lint_gate_test,release_assert_apk_test,release_fingerprint_scan_test,release_github_test,release_local_env_test,release_url_guard_test,release_version_code_test,release_version_inject_test,revoke_background_location_for_device_tests_test,sandbox_git_hermetic_test,gradle-tests,lint-gate)`，`lint: PASS (errors=0, warnings=app 43 / sharednew 17)`。
+  - 熔断计数：A1 与 A3 是第七轮提出的同一验收问题，已连续两轮修复后未通过；下一轮复核再不通过即到三轮，按 `AGENTS.md` 停手。
+  - 范围外：零传输断言的覆盖面（B 类，待所有者决定）；`XDG_CONFIG_HOME/git/attributes`（C 类，未立项）；`architecture_guard_test.sh` 仍直接调用 `git init`。
 
 ### 持续进行
 

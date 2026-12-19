@@ -195,6 +195,27 @@ check "路径中间带右括号的非白名单 URL 整个换成 [url]" grep -qxF
 check "路径中间带右括号的白名单 URL 只留主机" grep -qxF 'GET https://api.github.com/[…]' "$TMP/lf.out"
 check "句子末尾括住的右括号不属于 URL" grep -qxF 'see ([url]) end' "$TMP/lf.out"
 check "本组输出不含任何标记" bash -c '! grep -q "MARKER" "$1"' _ "$TMP/lf.out"
+# URL 段在段内不找结尾：连续右括号、问号与 query 都跟着 URL 一起打码（不在段内找结尾就不存在「截断点之后泄漏」）；
+# 引号开头的 URL 延长到同一种闭合引号（空白也在段内），没有闭合引号就到行尾；段末尾不属于 URL 的句末标点与
+# 配不平的右括号还回句子（旧版 `see ([url]).` 的行为保留）
+printf '%s\n' \
+  'GET https://PAREN-MARKER-9c1e.example.org/(x(y))PATH-MARKER-9c1e?value=QUERY-MARKER-9c1e' \
+  'GET https://api.github.com/(x(y))PATH-MARKER-9c1e?value=QUERY-MARKER-9c1e' \
+  'see (https://PAREN-MARKER-9c1e.example.org/a).' \
+  "fatal: unable to access 'https://PAREN-MARKER-9c1e.example.org/a b?x=QUERY-MARKER-9c1e': The requested URL returned error: 404" \
+  "y 'https://github.com/a b?x=QUERY-MARKER-9c1e'." \
+  'x https://api.github.com/(x(y))p?q=1).' \
+  'w "https://PAREN-MARKER-9c1e.example.org/a'"'"'b' \
+  "u 'https://PAREN-MARKER-9c1e.example.org/x y" | lf > "$TMP/lf.out"
+check "连续右括号与其后的路径、query 跟着 URL 一起打码" grep -qxF 'GET [url]' "$TMP/lf.out"
+check "白名单主机上同样的后缀也只留主机" grep -qxF 'GET https://api.github.com/[…]' "$TMP/lf.out"
+check "句末的右括号与句点不属于 URL（旧版行为保留）" grep -qxF 'see ([url]).' "$TMP/lf.out"
+check "引号里的 URL 含空白：整段打码，闭合引号与其后的文字保留" grep -qxF "fatal: unable to access '[url]': The requested URL returned error: 404" "$TMP/lf.out"
+check "引号里的白名单 URL 含空白：只留主机，闭合引号与句点保留" grep -qxF "y 'https://github.com/[…]'." "$TMP/lf.out"
+check "段末尾配不平的右括号与句点还回句子" grep -qxF 'x https://api.github.com/[…]).' "$TMP/lf.out"
+check "双引号开头、没有闭合引号的 URL 打码到行尾" grep -qxF 'w "[url]' "$TMP/lf.out"
+check "单引号开头、没有闭合引号的 URL 打码到行尾" grep -qxF "u '[url]" "$TMP/lf.out"
+check "本组输出不含任何标记" bash -c '! grep -q "MARKER" "$1"' _ "$TMP/lf.out"
 printf 'no trailing newline, host: TRAIL-MARKER-9c1e.example.org' | lf > "$TMP/lf.out"
 check "末尾没有换行的输入：输出也没有换行" test "$(wc -c < "$TMP/lf.out")" -eq "$(printf 'no trailing newline, host: [host]' | wc -c)"
 printf '' | lf > "$TMP/lf.out"; rc=$?

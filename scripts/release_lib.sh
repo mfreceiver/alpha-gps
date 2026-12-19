@@ -608,9 +608,12 @@ PY
 # rl_log_filter   stdin=发版脚本的 stderr 流 → stdout（接回真正的 stderr）。发版脚本的统一日志出口：
 #   脚本里所有程序（git / python / curl / keytool …）的 stderr 与脚本自己的 FAIL / WARN 都经这里再出去。
 #   两条打码规则，只删不加（行数、行序、非 UTF-8 字节原样保留）：
-#     ① URL 记号（scheme://…）：主机在白名单内 → 只留 https://<主机>/[…]（路径、query 与 fragment 可能带着
-#        服务端选定的内容，不管有没有 query / fragment / userinfo，一律不留）；其余一律换成 [url]。
-#        路径中间的右括号（后面还跟着路径字符）算 URL 的一部分，句子末尾括住的右括号不算；
+#     ① URL 记号：从 scheme:// 起的一整段，到空白 / 引号 / 尖括号 / 反斜杠 / 控制字符为止（路径、query 与
+#        fragment 都在段内，里面的括号、问号一律跟着走，不在段内找结尾）；URL 前紧挨着一个引号时（git 的
+#        "fatal: unable to access '<URL>': …"），段延长到配对的闭合引号，空白也算段内。段末尾不属于 URL 的
+#        字符还回句子：句末标点，以及段内配不上左括号的右括号 / 右方括号 / 右花括号（see (https://h/a). 的 ).，
+#        而 (x(y))p 里的右括号在段内配平，属于 URL）。主机在白名单内 → 只留 https://<主机>/[…]（路径、query 与
+#        fragment 可能带着服务端选定的内容，不管有没有 query / fragment / userinfo，一律不留）；其余一律换成 [url]；
 #     ② 紧跟在网络提示词（host / hostname / netloc / server / proxy / connect / resolve / 主机 / 服务器）
 #        后面（中间可跟 to / from / via）的域名形态记号（curl 的 "Could not resolve host: X"、
 #        "Connected to X"、Python 的 "netloc 'X' contains …"）：不在白名单内换成 [host]。没有这些提示词的文件名、包名、版本号
@@ -624,25 +627,53 @@ from urllib.parse import urlsplit
 
 SAFE_HOSTS = {"api.github.com", "uploads.github.com", "github.com",
              "objects.githubusercontent.com", "release-assets.githubusercontent.com"}
-URL = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://(?:[^\s\"\x27<>\\)\]}]|\)(?=[^\s\"\x27<>\\)\]}]))+")
+# URL 记号：从 scheme:// 起的一整段，三种开头（二选一引号开头 → 到同一种闭合引号，没有闭合引号就到行尾，空白也算
+# 段内；裸露 → 到空白 / 引号 / 尖括号 / 反斜杠 / 控制字符为止）。段内不找结尾：括号、问号都跟着走。
+URL = re.compile(
+    r"\x27[A-Za-z][A-Za-z0-9+.-]*://[^\x27\n]*?(?:\x27|$)"
+    r"|\"[A-Za-z][A-Za-z0-9+.-]*://[^\"\n]*?(?:\"|$)"
+    r"|[A-Za-z][A-Za-z0-9+.-]*://[^\s\x27\"<>\\\x00-\x1f\x7f]*", re.M)
 CUE = re.compile(
     r"(?i)(host(?:name)?|netloc|server|proxy|connect(?:ed|ing)?|resolve|主机|服务器)"
     r"(\s*[:：=]\s*|\s+)((?:(?:to|from|via)\s+)?[\x27\"\u300c\u300e(\[]?)((?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,})")
 ELIDED = "/[…]"          # 白名单主机只留主机，路径与 query 换成它
 HOST_MARK = "[host]"
 URL_MARK = "[url]"
+PAIR = {")": "(", "]": "[", "}": "{"}
+
+def trail(u):
+    """段末尾不属于 URL 的字符：句末标点，以及段内配不上左括号的右括号 / 右方括号 / 右花括号。
+    返回 (URL, 要还回句子的尾巴)。"""
+    tail = ""
+    while u:
+        c = u[-1]
+        if c in ".,:;!?\x27\"":
+            tail = c + tail; u = u[:-1]
+        elif c in ")]}" and u.count(PAIR[c]) < u.count(c):
+            tail = c + tail; u = u[:-1]
+        else:
+            break
+    return u, tail
 
 def url_sub(m):
-    u = m.group(0)
+    tok = m.group(0)
+    q = tok[0] if tok[0] in "\x27\"" else ""   # URL 前的引号是句子的，原样还回
+    u = tok[len(q):]
+    close = ""
+    if q and u.endswith(q):           # 配对的闭合引号同样是句子的（没有闭合引号就是到行尾）
+        u, close = u[:-1], q
+    tail = ""
+    if not q:                         # 引号里的全部是 URL，不剥尾巴
+        u, tail = trail(u)
     try:
         h = urlsplit(u).netloc.rpartition("@")[2].lower()
     except ValueError:
-        return URL_MARK
+        return q + URL_MARK + close + tail
     if h not in SAFE_HOSTS:
-        return URL_MARK
+        return q + URL_MARK + close + tail
     # 白名单主机也只留主机：stderr 上的 URL 来自外部程序与失败说明，路径同样可能是服务端选定的内容。
     # 脚本自己要给人看的公开地址（release 页、git remote add 提示）走 stdout 的 log，不经过这里。
-    return "https://" + h + ELIDED
+    return q + "https://" + h + ELIDED + close + tail
 
 def cue_sub(m):   # 组：1 提示词、2 分隔与连接词、3 引号或括号、4 域名
     return m.group(0) if m.group(4).lower() in SAFE_HOSTS else m.group(1) + m.group(2) + m.group(3) + HOST_MARK
@@ -750,26 +781,55 @@ rl_gh_urls_describe() {
 }
 
 # rl_gh_url_host_display   （stdin: URL 或远端地址）→ stdout 只留能确认的主机：stderr 上的说明不带路径、userinfo 与
-#   query。按地址形态取主机：<scheme>://…、scp 形态 user@host:path、无 scheme 的主机[:端口][/路径]；其余
-#   （相对路径、本地路径、认不出的形态）一律是固定占位「非网络地址」，不回显原值。
+#   query。按 Git 的地址语法取主机：<scheme>://<授权部分>/…（授权部分 = [user@]主机[:端口] 或 [IPv6][:端口]）、
+#   scp 形态 [user@]主机:路径（第一个冒号之前没有斜杠）。主机只认主机名形态与方括号里的 IPv6 字面量；其余
+#   （相对路径、本地路径、file://、认不出主机的畸形地址）一律是固定占位「非网络地址」，不回显原值。
 rl_gh_url_host_display() {
   python3 -c '
-import re, sys
+import ipaddress, re, sys
 u = sys.stdin.read().strip()
+UNKNOWN = "非网络地址"
+HOSTNAME = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?")     # 主机名形态：字母数字、点、连字符
 def clean(s, n=60):
     s = "".join(c if 0x20 <= ord(c) < 0x7F else "?" for c in s)
     return s if len(s) <= n else s[:n] + "..."
-UNKNOWN = "非网络地址"
-m = re.match(r"^([A-Za-z][A-Za-z0-9+.-]*)://(\[[^\]]*\]|[^/?#]*)(.*)$", u, re.S)
+def bracket_host(s):                    # [ … ]：只认 IPv6 字面量（不规范化，原样返回）
+    try:
+        ipaddress.IPv6Address(s[1:-1].split("%", 1)[0])
+    except ValueError:
+        return None
+    return s
+def authority_host(netloc):             # 授权部分 [user@]主机[:端口] / [IPv6][:端口] → 主机；认不出 → None
+    netloc = netloc.rpartition("@")[2]
+    if netloc.startswith("["):
+        close = netloc.find("]")
+        if close < 0:
+            return None
+        host = bracket_host(netloc[:close + 1])
+        rest = netloc[close + 1:]
+        if rest and not re.fullmatch(r":[0-9]{1,5}", rest):
+            return None
+        return host
+    host, sep, port = netloc.partition(":")
+    if sep and not re.fullmatch(r"[0-9]{1,5}", port):
+        return None
+    return host.lower() if HOSTNAME.fullmatch(host) else None
+m = re.match(r"^([A-Za-z][A-Za-z0-9+.-]*)://(.*)$", u, re.S)
 if m:
-    scheme, netloc = m.group(1), m.group(2).rpartition("@")[2]
-    host = netloc.partition("]")[0] + "]" if netloc.startswith("[") else netloc.partition(":")[0]
+    scheme, rest = m.groups()
+    host = authority_host(re.split(r"[/?#]", rest, maxsplit=1)[0]) if scheme.lower() != "file" else None   # file:// 是本地路径
     sys.stdout.write(((scheme if scheme.isalnum() else "?") + "://" + clean(host)) if host else UNKNOWN)
 else:
-    m = re.match(r"^[^/:@]+@(\[[^\]]*\]|[^/:]+):", u)                                   # scp 形态 user@host:path
-    if not m:
-        m = re.match(r"^(\[[^\]]*\]|(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,})(:\d+)?(?=[/?#]|$)", u)   # 无 scheme 的主机
-    sys.stdout.write(clean(m.group(1)) if m else UNKNOWN)'
+    user, at, rest = u.rpartition("@")  # scp 形态 [user@]主机:路径：第一个冒号之前没有斜杠、没有 scheme
+    if rest.startswith("["):            # 主机是方括号里的 IPv6 字面量
+        close = rest.find("]")
+        host = bracket_host(rest[:close + 1]) if close > 0 else None
+        sys.stdout.write(host if host and rest[close + 1:close + 2] == ":" else UNKNOWN)
+    else:
+        head, sep, _ = rest.partition(":")
+        # 不带 user@ 的形态主机必须带点：C:\path 这类本地路径不算网络地址；带 user@ 的形态由 @ 指明
+        ok = bool(sep) and "/" not in head and HOSTNAME.fullmatch(head) and (at or "." in head)
+        sys.stdout.write(clean(head) if ok else UNKNOWN)'
 }
 
 # rl_gh_urls_hosts <换行分隔的 URL 列表>   → stdout 只列主机的逗号分隔展示（最多 3 条）
