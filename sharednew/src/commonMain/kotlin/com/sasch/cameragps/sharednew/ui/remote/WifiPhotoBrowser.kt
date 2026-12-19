@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.navigationBars
@@ -159,6 +160,7 @@ import com.sasch.cameragps.sharednew.ui.components.motion.rememberCompositionSet
 import com.sasch.cameragps.sharednew.ui.components.motion.rememberReplacementProgress
 import com.sasch.cameragps.sharednew.ui.components.verticalScrollbar
 import com.sasch.cameragps.sharednew.ui.components.glass.overlayFocusLevel
+import com.sasch.cameragps.sharednew.ui.theme.AlphaColors
 import com.sasch.cameragps.sharednew.ui.theme.AlphaShapes
 import com.sasch.cameragps.sharednew.ui.theme.AlphaTheme
 import com.sasch.cameragps.sharednew.ui.theme.AlphaType
@@ -510,11 +512,7 @@ internal fun WifiPhotoBrowser(
             when {
                 showTransfer && summary == null -> {
                     val retryable = if (!transfer.busy) viewModel.retryableBatchDownloads(state) else emptyList()
-                    GlassFloatingBar(
-                        transferMotion.widthIn(max = 480.dp).fillMaxWidth(),
-                        shape = AlphaShapes.row,
-                        contentPadding = PaddingValues(start = 20.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
-                    ) {
+                    TransferFloatingBar(transferMotion) {
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             PhotoTransferStatus(transfer)
                             if (retryable.isNotEmpty()) {
@@ -537,12 +535,7 @@ internal fun WifiPhotoBrowser(
                         )
                     }
                 }
-                summary != null -> GlassFloatingBar(
-                    transferMotion.widthIn(max = 480.dp).fillMaxWidth(),
-                    level = GlassLevel.Viewer,
-                    shape = AlphaShapes.row,
-                    contentPadding = PaddingValues(start = 20.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
-                ) {
+                summary != null -> TransferFloatingBar(transferMotion) {
                     Text(
                         if (summary.skippedCount == 0) stringResource(
                             Res.string.wifi_remote_batch_summary_no_skip, summary.downloaded
@@ -551,14 +544,13 @@ internal fun WifiPhotoBrowser(
                             summary.skippedCount, skipReasonsText(summary.skipped)
                         ),
                         style = AlphaType.Body,
-                        color = AlphaTheme.colors.onPhoto,
+                        color = AlphaTheme.colors.textPrimary,
                         modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
                     )
                     GlassIconButton(
                         painterResource(Res.drawable.close_24px),
                         contentDescription = stringResource(Res.string.dismiss_button),
                         onClick = dismissResult,
-                        tint = AlphaTheme.colors.onPhoto,
                     )
                 }
             }
@@ -903,16 +895,40 @@ private fun PhotoTile(
     }
 }
 
+/** Glass level shared by the transfer progress bar and batch completion summary bar. */
+internal val TransferFloatingBarLevel: GlassLevel = GlassLevel.Float
+
+/** Unified floating bar shell for transfer progress and batch completion summary states. */
+@Composable
+private fun TransferFloatingBar(
+    modifier: Modifier = Modifier,
+    content: @Composable RowScope.() -> Unit,
+) {
+    GlassFloatingBar(
+        modifier = modifier.widthIn(max = 480.dp).fillMaxWidth(),
+        level = TransferFloatingBarLevel,
+        shape = AlphaShapes.row,
+        contentPadding = PaddingValues(start = 20.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
+        content = content,
+    )
+}
+
+/** Semantic status text colour rendered inside [TransferFloatingBar]. */
+internal fun transferStatusColor(status: WifiImageTransferStatus, colors: AlphaColors): Color = when (status) {
+    WifiImageTransferStatus.Saved -> colors.success
+    WifiImageTransferStatus.Failed,
+    WifiImageTransferStatus.ConversionFailed,
+    WifiImageTransferStatus.PermissionDenied -> colors.danger
+    WifiImageTransferStatus.Downloading,
+    WifiImageTransferStatus.Converting,
+    WifiImageTransferStatus.Cancelled,
+    WifiImageTransferStatus.Idle -> colors.textSecondary
+}
+
 @Composable
 private fun PhotoTransferStatus(transfer: WifiImageTransferState) {
     val colors = AlphaTheme.colors
-    val statusColor = when (transfer.status) {
-        WifiImageTransferStatus.Saved -> colors.success
-        WifiImageTransferStatus.Failed,
-        WifiImageTransferStatus.ConversionFailed,
-        WifiImageTransferStatus.PermissionDenied -> colors.danger
-        else -> colors.textSecondary
-    }
+    val statusColor = transferStatusColor(transfer.status, colors)
     Column(
         Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
         verticalArrangement = Arrangement.spacedBy(6.dp),

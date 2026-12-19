@@ -11,7 +11,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.InputModeManager
 import androidx.compose.ui.platform.LocalInputModeManager
@@ -33,6 +35,8 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToIndex
@@ -66,6 +70,9 @@ import com.sasch.cameragps.sharednew.ui.components.feedback.LocalAlphaHaptics
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassBackground
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassSnackbarHostState
 import com.sasch.cameragps.sharednew.ui.theme.CameraGpsTheme
+import com.sasch.cameragps.sharednew.ui.theme.Contrast
+import com.sasch.cameragps.sharednew.ui.theme.DarkAlphaColors
+import com.sasch.cameragps.sharednew.ui.theme.LightAlphaColors
 import com.sasch.cameragps.sharednew.ui.theme.WindowClass
 import com.sasch.cameragps.sharednew.ui.theme.windowClassOf
 import kotlin.time.AbstractLongTimeSource
@@ -122,6 +129,7 @@ class WifiPhotoBrowserComposeTest {
         format: WifiDownloadFormatSetting = WifiDownloadFormatSetting.Default,
         dateKey: String? = "2026-11-27",
         showTopBar: Boolean = false,
+        darkTheme: Boolean = false,
         onDownload: (List<WifiPhotoDownload>) -> Unit = { error("No camera download expected") },
     ) {
         registry.upsert(cameraId) {
@@ -136,7 +144,7 @@ class WifiPhotoBrowserComposeTest {
         compose.setContent {
             val sessions by controller.sessions.collectAsState()
             CompositionLocalProvider(LocalAlphaHaptics provides haptics) {
-                CameraGpsTheme {
+                CameraGpsTheme(darkTheme = darkTheme) {
                     GlassBackground(contentIsBackdropSource = false) {
                         Column {
                             val state = sessions.getValue(cameraId).wifiRemote
@@ -970,5 +978,123 @@ class WifiPhotoBrowserComposeTest {
         compose.waitForIdle()
         compose.onNodeWithText("Queued behind the dialog").assertExists()
         assertEquals(0, closed)
+    }
+
+    private fun sampleMedianPixel(image: ImageBitmap, x: Int, y: Int): Color {
+        val map = image.toPixelMap()
+        val rs = mutableListOf<Float>()
+        val gs = mutableListOf<Float>()
+        val bs = mutableListOf<Float>()
+        for (dy in -1..1) {
+            for (dx in -1..1) {
+                val px = (x + dx).coerceIn(0, map.width - 1)
+                val py = (y + dy).coerceIn(0, map.height - 1)
+                val c = map[px, py]
+                rs += c.red
+                gs += c.green
+                bs += c.blue
+            }
+        }
+        rs.sort()
+        gs.sort()
+        bs.sort()
+        return Color(rs[4], gs[4], bs[4], 1f)
+    }
+
+    private fun assertTransferAndSummaryBarsMatch(darkTheme: Boolean) {
+        val colors = if (darkTheme) DarkAlphaColors else LightAlphaColors
+        val jpeg = raw.copy(filename = "A.JPG", mimeType = "image/jpeg")
+        compose.mainClock.autoAdvance = false
+        showBrowser(
+            WifiPhotoBrowserState(photos = listOf(jpeg)),
+            format = WifiDownloadFormatSetting.JpgRaw,
+            darkTheme = darkTheme,
+            onDownload = { downloads ->
+                registry.updateIfPresent(cameraId) {
+                    it.copy(wifiRemote = it.wifiRemote.copy(
+                        imageTransfer = WifiImageTransferState(
+                            WifiImageTransferStatus.Saved, completedFiles = 1, totalFiles = 1,
+                        ),
+                        photoBrowser = it.wifiRemote.photoBrowser.copy(savedDownloads = downloads.toSet()),
+                    ))
+                }
+            },
+        )
+        compose.mainClock.advanceTimeBy(400)
+        compose.runOnIdle {
+            viewModel.togglePhotoSelection("a")
+            registry.updateIfPresent(cameraId) {
+                it.copy(wifiRemote = it.wifiRemote.copy(
+                    imageTransfer = WifiImageTransferState(
+                        WifiImageTransferStatus.Downloading,
+                        filename = jpeg.filename,
+                        bytesReceived = 1024,
+                        totalBytes = 4096,
+                        totalFiles = 1,
+                    ),
+                ))
+            }
+        }
+        compose.mainClock.advanceTimeBy(400)
+        val downloadingText = compose.onNodeWithText("Saving A.JPG…").fetchSemanticsNode().boundsInRoot
+        val downloadingImage = compose.onRoot().captureToImage()
+        // Sample inside the bar's 20 dp leading padding, clear of text glyphs.
+        val sampleX = (downloadingText.left - with(compose.density) { 10.dp.toPx() }).toInt()
+        val downloadingBg = sampleMedianPixel(downloadingImage, sampleX, downloadingText.center.y.toInt())
+
+        // Reset transfer and finish a real batch so the completion summary bar replaces the progress bar.
+        compose.runOnIdle {
+            registry.updateIfPresent(cameraId) {
+                it.copy(wifiRemote = it.wifiRemote.copy(imageTransfer = WifiImageTransferState()))
+            }
+            viewModel.requestBatchDownload(
+                com.sasch.cameragps.sharednew.remote.wifi.WifiFormatPolicy.Original,
+                controller.sessions.value.getValue(cameraId).wifiRemote,
+                onDownload = { downloads ->
+                    registry.updateIfPresent(cameraId) {
+                        it.copy(wifiRemote = it.wifiRemote.copy(
+                            imageTransfer = WifiImageTransferState(
+                                WifiImageTransferStatus.Saved, completedFiles = 1, totalFiles = 1,
+                            ),
+                            photoBrowser = it.wifiRemote.photoBrowser.copy(savedDownloads = downloads.toSet()),
+                        ))
+                    }
+                },
+            )
+        }
+        compose.mainClock.advanceTimeBy(400)
+        val summaryNode = compose.onNodeWithText("Downloaded 1")
+        summaryNode.assert(liveRegion)
+        val summaryText = summaryNode.fetchSemanticsNode().boundsInRoot
+        val summaryImage = compose.onRoot().captureToImage()
+        val summaryX = (summaryText.left - with(compose.density) { 10.dp.toPx() }).toInt()
+        val summaryBg = sampleMedianPixel(summaryImage, summaryX, summaryText.center.y.toInt())
+
+        val dlLum = Contrast.luminance(downloadingBg)
+        val sumLum = Contrast.luminance(summaryBg)
+        assertTrue(
+            "dark=$darkTheme transfer bar ($downloadingBg, lum=$dlLum) and summary bar ($summaryBg, lum=$sumLum) must share glass level",
+            kotlin.math.abs(dlLum - sumLum) < 0.10,
+        )
+        val textContrast = Contrast.ratio(Contrast.over(colors.textPrimary, summaryBg), summaryBg)
+        assertTrue(
+            "dark=$darkTheme summary textPrimary on $summaryBg contrast=$textContrast < 4.5",
+            textContrast >= Contrast.AA_TEXT,
+        )
+        val dismissContrast = Contrast.ratio(Contrast.over(colors.textSecondary, summaryBg), summaryBg)
+        assertTrue(
+            "dark=$darkTheme summary dismiss icon on $summaryBg contrast=$dismissContrast < 3.0",
+            dismissContrast >= Contrast.AA_LARGE,
+        )
+    }
+
+    @Test
+    fun lightThemeTransferAndSummaryFloatingBarsShareSurfaceBrightness() {
+        assertTransferAndSummaryBarsMatch(darkTheme = false)
+    }
+
+    @Test
+    fun darkThemeTransferAndSummaryFloatingBarsShareSurfaceBrightness() {
+        assertTransferAndSummaryBarsMatch(darkTheme = true)
     }
 }

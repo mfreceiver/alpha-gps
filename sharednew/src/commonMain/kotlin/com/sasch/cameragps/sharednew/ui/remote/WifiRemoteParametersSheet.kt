@@ -1005,6 +1005,9 @@ private fun RemoteMoreSettingsSheet(
     }
 }
 
+/** Glass level for low-frequency property blocks inside the opaque dark viewer sheet. */
+internal val LowFreqPropertyBlockLevel: GlassLevel = GlassLevel.Viewer
+
 @Composable
 private fun LowFreqPropertyBlock(
     property: CameraShootingProperty,
@@ -1018,7 +1021,7 @@ private fun LowFreqPropertyBlock(
     val currentText = localizedPropertyValue(property.key, property.rawValue, property.displayValue)
     GlassSurface(
         modifier = Modifier.fillMaxWidth(),
-        level = GlassLevel.Card,
+        level = LowFreqPropertyBlockLevel,
         shape = AlphaShapes.card,
         contentPadding = PaddingValues(14.dp),
     ) {
