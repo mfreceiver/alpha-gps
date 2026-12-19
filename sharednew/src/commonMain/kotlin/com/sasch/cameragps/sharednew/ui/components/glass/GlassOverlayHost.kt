@@ -87,6 +87,10 @@ class GlassOverlayHost internal constructor() {
     /** True while at least one active navigation-target page opts into modal depth blur. */
     internal val hasDepthEligiblePage: Boolean get() = depthEligiblePages.isNotEmpty()
 
+    /** True when the given page [owner] currently opts into modal depth blur. */
+    internal fun isPageDepthEligible(owner: Any?): Boolean =
+        owner != null && owner in depthEligiblePages
+
     internal fun setPageDepthEligible(owner: Any, eligible: Boolean) {
         if (eligible) {
             if (owner !in depthEligiblePages) depthEligiblePages.add(owner)

@@ -123,7 +123,7 @@ if p.query or p.fragment:
 sys.exit(0)
 PY
   then
-    rl_fail "资产 URL 校验失败: $url（fail-closed）"
+    rl_fail "资产 URL 校验失败: $(printf '%s' "$url" | rl_gh_url_display)（fail-closed）"
     return 1
   fi
 }

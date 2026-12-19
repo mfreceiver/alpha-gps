@@ -82,10 +82,20 @@ internal fun shouldShowModalDepth(
     entries: List<GlassOverlayEntry>,
     pageEligible: Boolean,
     layerBudgetAvailable: Boolean,
+    isPageOwnerEligible: ((Any?) -> Boolean)? = null,
 ): Boolean {
-    if (!pageEligible || !layerBudgetAvailable) return false
+    if (!layerBudgetAvailable) return false
+    if (isPageOwnerEligible == null && !pageEligible) return false
     return entries.any { entry ->
-        entry.phase == OverlayPhase.Showing &&
+        val ownerAllowed = if (isPageOwnerEligible == null) {
+            true
+        } else if (entry.pageOwner != null) {
+            isPageOwnerEligible(entry.pageOwner)
+        } else {
+            pageEligible
+        }
+        ownerAllowed &&
+            entry.phase == OverlayPhase.Showing &&
             entry.modal &&
             entry.depthRole == OverlayDepthRole.Modal
     }

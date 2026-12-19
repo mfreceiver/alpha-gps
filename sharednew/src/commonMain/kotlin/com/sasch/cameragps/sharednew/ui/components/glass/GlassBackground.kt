@@ -80,7 +80,9 @@ fun GlassBackground(
     ObserveSceneOverlay(sceneHost, overlayHost)
     val colors = AlphaTheme.colors
     val sharedPhase = LocalBackdropPhase.current
-    val navigationInProgress = LocalGlassNavigationInProgress.current || overlayHost.hasActiveNavigationTransition
+    val sceneInProgress = sceneHost.active.value != null || sceneHost.pending.value != null
+    val navigationInProgress =
+        LocalGlassNavigationInProgress.current || overlayHost.hasActiveNavigationTransition || sceneInProgress
     val navigationTarget = LocalGlassNavigationTarget.current
     val drawPhase = phase ?: remember(sharedPhase) { { sharedPhase?.value ?: 0.0 } }
     val backdropDrawing = remember(colors, drawPhase) { Modifier.drawGlassBackdrop(colors, drawPhase) }
@@ -98,7 +100,8 @@ fun GlassBackground(
             val sourceModifier = if (contentIsBackdropSource && !navigationInProgress) {
                 Modifier.glassSource(backdrop, zIndex = 1f)
             } else Modifier
-            val depthEligible = LocalPageDepthEligible.current || overlayHost.hasDepthEligiblePage
+            val localDepthEligible = LocalPageDepthEligible.current
+            val isOwnerEligible: (Any?) -> Boolean = { owner -> overlayHost.isPageDepthEligible(owner) }
             val depthBudget = LocalModalDepthBudget.current
             val capabilities = LocalGlassCapabilities.current
             val enhancementPolicy = LocalGlassEnhancementPolicy.current
@@ -109,13 +112,19 @@ fun GlassBackground(
                 budgetAvailable = depthBudget.layerBudgetAvailable && enhancementPolicy.modalDepth,
                 navigationInProgress = navigationInProgress,
             )
-            val hasLiveModalDepthEntry = overlayHost.entries.any {
-                it.modal && it.depthRole == OverlayDepthRole.Modal
+            val hasLiveModalDepthEntry = overlayHost.entries.any { entry ->
+                val ownerAllowed = if (entry.pageOwner != null) {
+                    isOwnerEligible(entry.pageOwner)
+                } else {
+                    localDepthEligible
+                }
+                ownerAllowed && entry.modal && entry.depthRole == OverlayDepthRole.Modal
             }
             val depthActive = shouldShowModalDepth(
                 entries = overlayHost.entries,
-                pageEligible = depthEligible,
+                pageEligible = localDepthEligible,
                 layerBudgetAvailable = layerBudgetAvailable,
+                isPageOwnerEligible = isOwnerEligible,
             )
             val depthProgress = rememberModalDepthProgress(
                 active = depthActive,

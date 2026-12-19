@@ -16,6 +16,7 @@ class GlassModalDepthPolicyTest {
         key: Any = Any(),
         modal: Boolean = true,
         depthRole: OverlayDepthRole = OverlayDepthRole.None,
+        pageOwner: Any? = null,
     ): GlassOverlayEntry = GlassOverlayEntry(
         content = {},
         locals = null,
@@ -23,7 +24,7 @@ class GlassModalDepthPolicyTest {
         returnFocus = null,
         key = key,
         depthRole = depthRole,
-    )
+    ).also { it.pageOwner = pageOwner }
 
     private fun shouldShow(
         pageEligible: Boolean = true,
@@ -193,5 +194,29 @@ class GlassModalDepthPolicyTest {
     @Test
     fun defaultModalDepthBudgetDeniesExtraBlurLayerUntilOptedIn() {
         assertFalse(ModalDepthBudget().layerBudgetAvailable)
+    }
+
+    @Test
+    fun ownerBoundEligibilityRejectsModalFromIneligiblePage() {
+        val eligibleOwner = Any()
+        val ineligibleOwner = Any()
+        host.register(entry(pageOwner = ineligibleOwner, depthRole = OverlayDepthRole.Modal))
+        assertFalse(
+            shouldShowModalDepth(
+                entries = host.entries,
+                pageEligible = true,
+                layerBudgetAvailable = true,
+                isPageOwnerEligible = { owner -> owner === eligibleOwner },
+            ),
+        )
+        host.register(entry(pageOwner = eligibleOwner, depthRole = OverlayDepthRole.Modal))
+        assertTrue(
+            shouldShowModalDepth(
+                entries = host.entries,
+                pageEligible = false,
+                layerBudgetAvailable = true,
+                isPageOwnerEligible = { owner -> owner === eligibleOwner },
+            ),
+        )
     }
 }

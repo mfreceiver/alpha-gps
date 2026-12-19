@@ -60,7 +60,10 @@ class GlassModalDepthComposeTest {
         compose.setContent {
             ProvideAlphaMotion(visible = true, platformScale = 1f) {
                 CameraGpsTheme(glassRenderMode = GlassRenderMode.Blur) {
-                    CompositionLocalProvider(LocalPageDepthEligible provides true) {
+                    CompositionLocalProvider(
+                        LocalPageDepthEligible provides true,
+                        LocalModalDepthBudget provides ModalDepthBudget(layerBudgetAvailable = true),
+                    ) {
                         GlassBackground(Modifier.testTag("root")) {
                             host = checkNotNull(LocalGlassOverlayHost.current)
                             StripedBackdrop()
@@ -114,7 +117,10 @@ class GlassModalDepthComposeTest {
         compose.setContent {
             ProvideAlphaMotion(visible = true, platformScale = 1f) {
                 CameraGpsTheme(glassRenderMode = GlassRenderMode.Blur) {
-                    CompositionLocalProvider(LocalPageDepthEligible provides true) {
+                    CompositionLocalProvider(
+                        LocalPageDepthEligible provides true,
+                        LocalModalDepthBudget provides ModalDepthBudget(layerBudgetAvailable = true),
+                    ) {
                         GlassBackground(Modifier.testTag("root")) {
                             host = checkNotNull(LocalGlassOverlayHost.current)
                             StripedBackdrop()
@@ -157,7 +163,10 @@ class GlassModalDepthComposeTest {
         compose.setContent {
             ProvideAlphaMotion(visible = true, platformScale = 1f) {
                 CameraGpsTheme(glassRenderMode = GlassRenderMode.Blur) {
-                    CompositionLocalProvider(LocalPageDepthEligible provides true) {
+                    CompositionLocalProvider(
+                        LocalPageDepthEligible provides true,
+                        LocalModalDepthBudget provides ModalDepthBudget(layerBudgetAvailable = true),
+                    ) {
                         GlassBackground(Modifier.testTag("root")) {
                             host = checkNotNull(LocalGlassOverlayHost.current)
                             StripedBackdrop()
