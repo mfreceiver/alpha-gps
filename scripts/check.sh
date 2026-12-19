@@ -40,6 +40,7 @@ RELEASE_SELF_TESTS=(
   release_version_code_test.sh
   release_version_inject_test.sh
   revoke_background_location_for_device_tests_test.sh
+  sandbox_git_hermetic_test.sh
 )
 # 不在本入口直接运行的自测：check_test.sh 由第 1 段运行，两个界面守卫自测由 verify_ui.sh 运行（第 2 段）。
 SELF_TESTS_ELSEWHERE=(

@@ -47,8 +47,18 @@ sb_git_init() {
 # sb_git_hermetic：让当前测试进程及其启动的沙箱脚本里的 git 不读宿主全局/系统配置（钩子、忽略规则、
 # insteadOf 改写、凭据助手、签名设置都只来自沙箱自己），并显式给出提交/打 tag 身份。沙箱里需要「全局」
 # 配置时（如 credential store）由调用方显式传 GIT_CONFIG_GLOBAL=<沙箱文件> 或写仓库级配置。
+# 顺序是「先清掉宿主注入的来源，再设夹具自己的变量」：命令级与配置文件覆盖会压过仓库级配置，
+# 不清掉的话夹具写的 hooksPath / excludesFile 会被宿主环境改写。
 sb_git_hermetic() {
+  # GIT_CONFIG_PARAMETERS 是 git -c 在子进程间传参的内部变量：宿主若导出过，就等于给沙箱里的每条
+  # git 命令附加了参数（例如换掉 core.excludesFile）。GIT_CONFIG 让不带 --file 的 git config 读写
+  # 别的文件（sb_git_init 的仓库级配置会写进宿主文件，而仓库里什么都没有）。
+  unset GIT_CONFIG_PARAMETERS GIT_CONFIG
+  # 模板目录只用 git 自带的默认值：宿主自定义的模板会把它的钩子/配置样本复制进每个沙箱仓库
+  unset GIT_TEMPLATE_DIR
   export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+  # 系统级 gitattributes（如 /etc/gitattributes）同样不属于沙箱
+  export GIT_ATTR_NOSYSTEM=1
   # 全局忽略规则还有一个与配置无关的默认来源（$XDG_CONFIG_HOME/git/ignore），显式指到 /dev/null 关掉
   export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.excludesFile GIT_CONFIG_VALUE_0=/dev/null
   # 身份与 sb_git_init 一致（t <t@t>）：不带域名后缀的占位邮箱不会被指纹扫描器的通用邮箱模式命中

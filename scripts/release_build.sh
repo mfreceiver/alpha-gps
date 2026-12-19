@@ -35,6 +35,19 @@ log()  { echo ">>> $1"; }
 warn() { echo "WARN $1" >&2; }
 pass() { echo "OK   $1"; }
 
+# 退出码只有 0 / 1（见 --help）。未受保护的命令失败时，set -e 会带着那条命令自己的状态退出
+# （git 128、timeout 124 等）；EXIT trap 把 0 / 1 以外的状态一律归一为 1。版本注入的还原责任
+# 也挂在这里：EXIT_RESTORE 非空时先还原再按原状态退出（还原失败由还原函数自己以 1 终止）。
+EXIT_RESTORE=""
+on_exit() {
+  local rc=$? restore=$EXIT_RESTORE
+  EXIT_RESTORE=""
+  [[ -z "$restore" ]] || "$restore"
+  (( rc == 0 || rc == 1 )) || rc=1
+  exit "$rc"
+}
+trap on_exit EXIT
+
 SCRIPT_REAL=$(readlink -f -- "${BASH_SOURCE[0]}")
 REPO_ROOT=$(cd "$(dirname "$SCRIPT_REAL")/.." && pwd)
 cd "$REPO_ROOT"
@@ -143,8 +156,15 @@ apk_version_code() { sed -nE "s/^package:.*versionCode='([0-9]+)'.*$/\1/p" <<< "
 # 对账下载是匿名的（release 公开）：首跳 browser_download_url（先过 assert_asset_url_trusted
 # 同源校验）不跟随、读 Location，须 https 且主机在下载白名单；第二跳（无凭据、仍不跟随）必须
 # 直接 200，再遇重定向或主机不在白名单 → 中止。绝不放开 --proto-redir / -L。
-# 失败语义：整个 publish_release 跑在子 shell，任何失败 → 子 shell 非零 → 脚本以 1 退出（不回滚）。
+# 失败语义：整个 publish_release 跑在开启 errexit 的子 shell，任何失败 → 子 shell 非零 → 脚本以 1 退出（不回滚）。
+# 失败诊断只含阶段 / HTTP 码 / curl 退出码 / 响应体字节数；响应体本身不打印（服务端返回的内容可能
+# 回显请求细节，不进日志）。
 gh_err() { echo "FAIL $1" >&2; }
+gh_resp_note() { # <响应体文件>：替代响应体本身的摘要（只报字节数）
+  local n='?'
+  [[ -f "$1" ]] && n=$(wc -c < "$1")
+  printf '响应体 %s 字节，不打印' "$n"
+}
 
 # gh_preflight：本地前置检查（在构建/任何对外动作之前执行；失败 = 尚未发布任何东西的普通失败）
 gh_preflight() {
@@ -210,7 +230,7 @@ gh_remote_sha256() {
 
 publish_release() {
   { set +x; } 2>/dev/null
-  GH_WORK=$(mktemp -d)
+  GH_WORK=$(mktemp -d) || fail "无法创建 GitHub 步骤的临时目录（mktemp -d 失败）"
   trap 'rm -rf -- "$GH_WORK"' EXIT
   [[ -n "$GH_TOKEN" ]] || fail "GitHub token 未就绪（内部错误）"
   # 推送前重新验证并钉定目的地：后续 ls-remote/push 只对该 URL 字面量执行
@@ -221,9 +241,11 @@ publish_release() {
   warn "GitHub 步骤会推送 tag$( (( PUSH_BRANCH )) && echo ' 与当前分支' )，其可达的全部提交历史对公开可见"
 
   local lsha lsize branch_ref branch_oid tag_ref tag_oid LOCAL_SHA REMOTE_OUT REMOTE_SHA
-  lsha="$(awk -v f="release/$APK_NAME" '$2==f{print $1}' "$RELEASE_DIR/SHA256SUMS")"
+  lsha="$(awk -v f="release/$APK_NAME" '$2==f{print $1}' "$RELEASE_DIR/SHA256SUMS")" \
+    || fail "GitHub 对账：读取 release/SHA256SUMS 失败"
   [[ -n "$lsha" ]] || fail "GitHub 对账：release/$APK_NAME 无本地 SHA256SUMS 条目（fail-closed）"
-  lsize="$(wc -c < "$RELEASE_DIR/$APK_NAME" | tr -d ' ')"
+  lsize="$(wc -c < "$RELEASE_DIR/$APK_NAME" | tr -d ' ')" \
+    || fail "GitHub 对账：读取 release/$APK_NAME 大小失败"
 
   # 先固定待推送对象（含 annotated tag 本体），扫描与推送使用同一批对象 ID。
   # 保留三个固定环境变量不变；对会解析 commit/pack 对象并触发 git 2.47+ grafts 过时提示的调用关闭 advice.graftFileDeprecated。
@@ -278,18 +300,17 @@ publish_release() {
     REL_ID="$(rl_gh_release_field "$GETF" id)" || fail "GitHub release 查询响应无有效 id"
     log "GitHub 已有 tag $TAG_NAME 的 release（id=$REL_ID）→ 复用并做资产对账"
   elif [[ "$HTTP" != "404" ]]; then
-    head -c 300 "$GETF" >&2 2>/dev/null || true
-    fail "GitHub release 查询失败: HTTP $HTTP"
+    fail "GitHub release 查询失败: HTTP $HTTP（$(gh_resp_note "$GETF")）"
   else
     log "GitHub 无 tag $TAG_NAME 的 release → 新建"
     python3 -c "
 import json
 print(json.dumps({'tag_name': '$TAG_NAME', 'name': '$TAG_NAME', 'body': 'alpha-gps $TAG_NAME'}))
-" > "$BODYF"
+" > "$BODYF" || fail "GitHub release 请求体生成失败"
     RC=0
     HTTP="$(gh_api api "$RESPF" -X POST -H 'Content-Type: application/json' -d @"$BODYF" "$GH_API/releases")" || RC=$?
     [[ "$RC" -eq 0 && "$HTTP" == "201" ]] \
-      || { head -c 300 "$RESPF" >&2 2>/dev/null || true; fail "GitHub release 创建失败（rc=$RC, HTTP=${HTTP:-n/a}）"; }
+      || fail "GitHub release 创建失败（rc=$RC, HTTP=${HTTP:-n/a}；$(gh_resp_note "$RESPF")）"
     REL_ID="$(rl_gh_release_field "$RESPF" id)" || fail "GitHub release 创建响应无有效 id"
   fi
 
@@ -321,7 +342,7 @@ print(json.dumps({'tag_name': '$TAG_NAME', 'name': '$TAG_NAME', 'body': 'alpha-g
     HTTP="$(gh_api upload "$UPF" -m 600 -X POST -H 'Content-Type: application/vnd.android.package-archive' \
       --data-binary @"$RELEASE_DIR/$APK_NAME" "$GH_UPLOAD/releases/$REL_ID/assets?name=$APK_NAME")" || RC=$?
     [[ "$RC" -eq 0 && "$HTTP" == "201" ]] \
-      || { head -c 300 "$UPF" >&2 2>/dev/null || true; fail "GitHub 资产上传失败: $APK_NAME（rc=$RC, HTTP=${HTTP:-n/a}）"; }
+      || fail "GitHub 资产上传失败: $APK_NAME（rc=$RC, HTTP=${HTTP:-n/a}；$(gh_resp_note "$UPF")）"
     pass "GitHub 资产上传 OK: $APK_NAME（HTTP $HTTP）"
     ASSET_LINE="$(fetch_asset_line)" || fail "GitHub 上传后资产枚举失败（fail-closed）"
     [[ -n "$ASSET_LINE" ]] || fail "GitHub 上传后资产表中找不到 $APK_NAME（fail-closed）"
@@ -340,10 +361,16 @@ print(json.dumps({'tag_name': '$TAG_NAME', 'name': '$TAG_NAME', 'body': 'alpha-g
   log "GitHub release: https://github.com/$GITHUB_REPO/releases/tag/$TAG_NAME"
 }
 
-# run_publish_step：子 shell 隔离执行；任何失败 → 以 1 退出并明确报告（已完成的子步骤不回滚）
+# run_publish_step：子 shell 隔离执行；任何失败 → 以 1 退出并明确报告（已完成的子步骤不回滚）。
+# 子 shell 不写成 `( … ) || rc=$?`：作为 || 列表的一部分时，函数体内的 errexit 会被整体抑制，
+# 未受保护的命令失败后会带着空变量继续往下走。这里先关掉外层 errexit 再启动子 shell、用 $? 取回
+# 状态；子 shell 内重新 set -e，任何未受保护的失败都立即中止它。
 run_publish_step() {
   local rc=0
-  ( publish_release ) || rc=$?
+  set +e
+  ( set -e; publish_release )
+  rc=$?
+  set -e
   if (( rc != 0 )); then
     echo "FATAL release_build: GitHub 发布步骤失败（子步骤 rc=$rc；已完成的推送/release/资产不回滚）。排查后重跑: scripts/release_build.sh $VERSION_NAME --publish-only（幂等）" >&2
     exit 1
@@ -395,6 +422,8 @@ pass "keystore 可读、alias=$SIGNING_KEY_ALIAS、证书 SHA256 与钉定值一
 
 # ─── git 门禁 ────────────────────────────────────────────────────────────
 log "git 门禁"
+git rev-parse --is-inside-work-tree > /dev/null 2>&1 \
+  || fail "当前目录不是 git 工作区（$REPO_ROOT）：发版必须在仓库检出内执行"
 BRANCH=$(git rev-parse --abbrev-ref HEAD)
 GIT_STATUS=$(git status --porcelain)
 if [[ -n "$GIT_STATUS" ]] && (( PUBLISH || PUBLISH_ONLY )); then
@@ -441,17 +470,32 @@ if (( PUBLISH_ONLY )); then
     || fail "$MODE_FLAG：本地 tag $TAG_NAME 不存在。发版产物由 release_build.sh 归档时创建，勿手工造 tag 绕门禁"
   TAG_COMMIT=$(git rev-parse --verify "$TAG_NAME^{commit}") \
     || fail "$MODE_FLAG：本地 tag $TAG_NAME 未指向 commit"
-  if [[ "$TAG_COMMIT" != "$(git rev-parse HEAD)" ]]; then
+  HEAD_COMMIT=$(git rev-parse HEAD) || fail "$MODE_FLAG：HEAD 不可解析"
+  if [[ "$TAG_COMMIT" != "$HEAD_COMMIT" ]]; then
     # 只按 tag 发布：HEAD 可以领先 tag，但领先部分只能改 scripts/（发版工具自身，例如指纹
     # 扫描规则的修正；发布中途失败后修脚本再重跑的情形）；应用源码与 tag 不一致时照旧拒绝。
     # 推当前分支时，分支扫描与推送用的是分支当前提交，这些 scripts/ 提交随之公开。
+    # 逐个核对领先提交（tag..HEAD 的每一个提交，相对它的每个父提交）：
+    #   - 只比 tag 与 HEAD 两端的树会漏掉「改了再改回去」的提交，而这些提交同样会被推出去；
+    #   - --no-renames：scripts/ 外的文件挪进 scripts/ 时，被删掉的旧路径也要被拦下；
+    #   - -m：合并提交相对任一父提交的改动都算数（默认不显示合并提交的差异）；
+    #   - git 命令失败 ≠ 没有改动：读不到改动清单就拒绝（fail-closed）。
     git merge-base --is-ancestor "$TAG_COMMIT" HEAD \
       || fail "$MODE_FLAG：tag $TAG_NAME 不在 HEAD 的历史上（切回 tag 所在提交重跑）"
-    beyond=()
-    mapfile -t beyond < <(git diff --name-only "$TAG_COMMIT" HEAD)
-    for path in "${beyond[@]}"; do
-      [[ "$path" == scripts/* ]] \
-        || fail "$MODE_FLAG：tag $TAG_NAME 之后的提交改了 scripts/ 之外的文件（$path）；HEAD 只能领先发版脚本"
+    AHEAD_COMMITS=$(git rev-list "$TAG_COMMIT..HEAD") \
+      || fail "$MODE_FLAG：列不出 tag $TAG_NAME 之后的提交（git rev-list 失败）"
+    for c in $AHEAD_COMMITS; do
+      AHEAD_RC=0
+      AHEAD_PATHS="$(git -c core.quotePath=false diff-tree --no-commit-id --name-only --no-renames -r -m "$c")" \
+        || AHEAD_RC=$?
+      [[ "$AHEAD_RC" -eq 0 ]] \
+        || fail "$MODE_FLAG：读取 tag $TAG_NAME 之后提交 ${c:0:8} 的改动清单失败（git diff-tree rc=$AHEAD_RC），fail-closed"
+      # 清单按行核对：含换行的异常路径被拆开后至少有一段不以 scripts/ 开头而被拒绝，不会放过
+      while IFS= read -r path; do
+        [[ -n "$path" ]] || continue
+        [[ "$path" == scripts/* ]] \
+          || fail "$MODE_FLAG：tag $TAG_NAME 之后的提交 ${c:0:8} 改了 scripts/ 之外的文件（$path）；HEAD 只能领先发版脚本"
+      done <<< "$AHEAD_PATHS"
     done
     log "tag $TAG_NAME 之后只有 scripts/ 的提交（$(git rev-list --count "$TAG_COMMIT"..HEAD) 个），HEAD 领先 tag 仍按 tag 发布"
   fi
@@ -515,7 +559,7 @@ restore_gradle() {
 # 绝不 mv 未知/残留备份去覆盖源文件——helper 自身的 cp+cmp 门槛与 trap 已保证
 # 源文件未被改动或已自动还原。
 bash "$VERSION_INJECT" inject "$BUILD_GRADLE" "$EMBED_NAME" || fail "版本注入失败（源文件已还原或未改动；父层不接管残留备份）"
-trap restore_gradle EXIT
+EXIT_RESTORE=restore_gradle   # 还原责任交给 EXIT trap（见 on_exit）
 
 # ─── compose 资源生成残留清理（构建前；只删生成/中间产物，绝不碰源码目录）────
 # 增量构建会把已删除语言的 Compose 资源（values-de 等 .cvr）残留在下列生成/中间
@@ -554,7 +598,7 @@ export SIGNING_KEY_PASSWORD=$DSH_KEY_PASSWORD
 export SIGNING_STORE_PASSWORD=$DSH_KEYSTORE_PASSWORD
 ./gradlew --no-daemon :app:assembleRelease --console=plain || fail "构建失败"
 restore_gradle || fail "构建成功但版本注入还原失败（备份保留在 $GRADLE_BAK，请人工恢复）"
-trap - EXIT
+EXIT_RESTORE=""   # 已还原，EXIT trap 不再负责
 # 注入 helper 只注入 versionName；还原后 gradle.properties 的 code 必须与注入前一致
 # （构建不改该文件，断言纯防意外改动），否则 fail-closed
 EXPECT_CODE_AFTER=$(parse_version_code_props "$REPO_PROPS") \

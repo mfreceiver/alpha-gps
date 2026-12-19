@@ -84,13 +84,16 @@ rejects "export 前缀" 'export ALPHAGPS_GITHUB_REMOTE=github\n'
 rejects "小写键" 'alphagps_github_remote=github\n'
 rejects "键后空白 KEY =v" 'ALPHAGPS_GITHUB_REMOTE =github\n'
 rejects "等号后空白 KEY= v" 'ALPHAGPS_GITHUB_REMOTE= github\n'
+# 退役键的错误要点名该键（便于所有者清理本机文件）：每条都在对应用例返回后立即断言它自己的 stderr
+# （夹具的 stderr 会被下一个用例覆盖，事后统一 grep 读到的是别的用例）
 rejects "已退役的主仓库键 ALPHAGPS_PRIMARY_HOST（不再接受，须从本机文件删除）" 'ALPHAGPS_PRIMARY_HOST=forge.example.com:443\n'
+check "退役键的错误点名该键 ALPHAGPS_PRIMARY_HOST" grep -q "ALPHAGPS_PRIMARY_HOST" "$TMP/err"
 rejects "已退役的主仓库键 ALPHAGPS_PRIMARY_REPO" 'ALPHAGPS_PRIMARY_REPO=owner/alphagps\n'
+check "退役键的错误点名该键 ALPHAGPS_PRIMARY_REPO" grep -q "ALPHAGPS_PRIMARY_REPO" "$TMP/err"
 rejects "已退役的主仓库键 ALPHAGPS_PRIMARY_REMOTE" 'ALPHAGPS_PRIMARY_REMOTE=origin\n'
+check "退役键的错误点名该键 ALPHAGPS_PRIMARY_REMOTE" grep -q "ALPHAGPS_PRIMARY_REMOTE" "$TMP/err"
 rejects "无等号行" 'ALPHAGPS_GITHUB_REMOTE\n'
 rejects "行首空白" ' ALPHAGPS_GITHUB_REMOTE=github\n'
-grep -q "ALPHAGPS_PRIMARY_HOST" "$TMP/err"
-check "退役键的错误点名该键（便于所有者清理本机文件）" test $? -eq 1 -o "$("$LIB" 2>/dev/null; echo)" = ""
 
 echo "== 场景 4: 非法值字符 → fail-closed =="
 rejects "值含空格" 'ALPHAGPS_GITHUB_REMOTE=git hub\n'

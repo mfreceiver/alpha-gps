@@ -18,6 +18,7 @@
 #   场景 7  幂等重跑：不再上传、不新建 release，同 tag 同 commit 同 sha 跳过
 #   场景 8  同名资产不同内容中止（size 不同 / digest 不同 / 无 digest 但内容被篡改）→ 退出码 1
 #   场景 9  GitHub 失败 → 退出码 1，报告已完成部分不回滚并给出 --publish-only 重跑提示（无 DELETE）
+#   场景 9b GitHub 错误响应体（含合成敏感标记）不写进日志：查询 500 / 创建 422 / 上传 500
 #   场景 10 重定向策略：evil 主机 / http 降级 / '@' 旁路 / 相对 Location / 二次重定向 / 内容篡改
 #           → 全部中止且从不请求恶意主机；objects.githubusercontent.com 与 release-assets 均放行
 #   场景 11 前置检查：缺 GitHub 远端 / 远端 url 非 github.com/mfreceiver/alpha-gps / 缺凭据 →
@@ -26,6 +27,10 @@
 #   场景 13 默认推 tag + 当前分支；--tag-only 只推 tag
 #   场景 14 选项互斥/适用性校验与 --help（不再出现已退役选项）
 #   场景 15 --publish-only 前置：本地 tag 缺失/归档 sha 被改/tag 之后的提交改了 scripts/ 之外/脏树 → 退出码 1；只有 scripts/ 提交 → 通过
+#   场景 15b HEAD 领先 tag 的门禁逐提交核对：scripts/ 外的文件挪进 scripts/、加了又删、合并提交夹带的
+#           scripts/ 外改动、git diff-tree 失败 → 退出码 1 且零请求零传输；scripts/ 上的正常合并 → 通过
+#   场景 15c 退出码只有 0 / 1：不在 git 工作区、未受保护的 git 命令以 42 失败、发布临时目录建不出来
+#           （mktemp -d 失败 → 零传输零请求）
 #   场景 16 脚本变异验证：去掉重定向白名单校验 / 改成跟随重定向 / 放过第二跳 3xx（第二跳 302 带着与本地
 #           完全相同的字节也必须失败，不靠哈希兜底）→ 必须检出
 #   场景 17 GitHub 推送目的地校验：规范化函数、URL 净化、真实 git 配置矩阵（split fetch/push、pushurl、insteadOf、
@@ -39,6 +44,8 @@
 #   场景 22 指纹扫描失败：不推送、不创建也不改动远端已有的 tag / 分支 / release（私钥头规则）；
 #           Markdown 源码引用（新后缀）照常发布，同一行出现敏感地址仍拦截
 #   场景 23 grafts 过时提示回归：控制探针（诚实跳过）、--publish-only（推分支+幂等跳推、双语）无提示、固定对象三变量不丢
+#   场景 24 --publish 从构建走到发布：假 gradlew 产出 APK，同一事件流里 构建 → 推 tag → 推分支 → 建 release → 上传
+#   场景 24b 脚本变异：砍掉 --publish 的发布调用 / 分支 push 挪到建 release 之后，两条断言都必须检出
 set -uo pipefail
 
 HERE=$(cd "$(dirname "$(readlink -f -- "${BASH_SOURCE[0]}")")" && pwd)
@@ -240,6 +247,10 @@ def log(u, m):
         f.write(json.dumps({"method": m, "url": u, "cfg": bool(cfg), "auth": "Authorization: Bearer" in cfg,
                             "follow": follow, "no_location": "--no-location" in flags,
                             "proto_redir": (o.get("--proto-redir") or [""])[-1]}) + "\n")
+    # 与 fake git / 假 gradlew 共用的事件流：追加写短行（O_APPEND），行序即真实调用顺序
+    with open(os.path.join(D, "events.log"), "a") as f:
+        uu = urlsplit(u)
+        f.write("curl %s %s%s\n" % (m, uu.netloc, uu.path))
 
 def body_path():
     for k in ("--data-binary", "-F"):
@@ -256,6 +267,11 @@ def body_file():
     raise SystemExit("no body")
 
 def j(obj): return json.dumps(obj).encode()
+
+def err_body(default):
+    # FAKE_GH_ERR_BODY：错误响应体（模拟服务端回显请求细节的任意内容；脚本不得把它写进日志）
+    v = os.environ.get("FAKE_GH_ERR_BODY")
+    return v.encode() if v else default
 
 def grel(r):
     dm = os.environ.get("FAKE_GH_DIGEST", "")
@@ -282,12 +298,12 @@ def handle(u, m):
     if host == "api.github.com":
         if re.fullmatch(GH + r"/releases/tags/(.+)", path) and m == "GET":
             if env.get("FAKE_GH_TAG_STATUS"):
-                return int(env["FAKE_GH_TAG_STATUS"]), {}, b'{"message":"x"}'
+                return int(env["FAKE_GH_TAG_STATUS"]), {}, err_body(b'{"message":"x"}')
             r = state["gh"]
             return (200, {}, j(grel(r))) if r else (404, {}, b'{"message":"Not Found"}')
         if path == GH + "/releases" and m == "POST":
             if env.get("FAKE_GH_FAIL") == "create":
-                return 422, {}, b'{"message":"Validation Failed"}'
+                return 422, {}, err_body(b'{"message":"Validation Failed"}')
             state["gh"] = {"id": 21, "tag": json.loads(open(body_file(), "rb").read())["tag_name"], "assets": []}
             return 201, {}, j(grel(state["gh"]))
         if path == GH + "/releases/21" and m == "GET":
@@ -296,7 +312,7 @@ def handle(u, m):
     if host == "uploads.github.com":
         if path == GH + "/releases/21/assets" and m == "POST":
             if env.get("FAKE_GH_FAIL") == "upload":
-                return 500, {}, b'{"message":"upload boom"}'
+                return 500, {}, err_body(b'{"message":"upload boom"}')
             p = body_path(); name = q["name"][0]
             os.makedirs(os.path.join(D, "blobs"), exist_ok=True)
             data = open(p, "rb").read()
@@ -376,7 +392,9 @@ case "$sub" in
       done
       dest=""; (( di >= 0 )) && dest=${args[di]}
       echo "ARGV: $*" >> "${FAKE_DIR:?}/gitwire.log"
-      if [[ "$dest" == "$CANON" ]]; then args[di]=${FAKE_GH_BARE:?}
+      if [[ "$dest" == "$CANON" ]]; then
+        echo "git $sub $dest ${args[di+1]:-}" >> "$FAKE_DIR/events.log"   # 共用事件流（见 fake curl）
+        args[di]=${FAKE_GH_BARE:?}
       else
         case "$dest" in
           github|gh|*://*|*@*) echo "BLOCKED $sub dest=$dest" >> "$FAKE_DIR/gitwire.log"
@@ -388,10 +406,26 @@ esac
 if [[ -n "${FAKE_GIT_ENV_LOG:-}" ]]; then
   printf '%s\t%s\t%s\t%s\n' "${sub:-_}" "${GIT_NO_REPLACE_OBJECTS:-}" "${GIT_NO_LAZY_FETCH:-}" "${GIT_GRAFT_FILE:-}" >> "$FAKE_GIT_ENV_LOG"
 fi
+# FAKE_GIT_FAIL_SUB=<子命令>：该子命令一律以 42 失败（验证脚本把 git 命令失败当作「读不到」而不是「没有改动」）
+if [[ -n "${FAKE_GIT_FAIL_SUB:-}" && "$sub" == "$FAKE_GIT_FAIL_SUB" ]]; then
+  echo "fake git: 模拟 git $sub 失败（rc=42）" >&2; exit 42
+fi
 exec "$real" "${args[@]}"
 GITSHIM
 chmod +x "$SHIM/git"
 REAL_GIT=$(command -v git)
+
+# fake mktemp：FAKE_MKTEMP_FAIL=1 时让 `mktemp -d` 以 73 失败，其余调用透传——验证发布临时目录建不出来时
+# 脚本以 1 退出、零传输、零 API 请求（不带着空变量继续往下走）。
+REAL_MKTEMP=$(command -v mktemp)
+cat > "$SHIM/mktemp" <<'MKSHIM'
+#!/usr/bin/env bash
+if [[ "${FAKE_MKTEMP_FAIL:-}" == 1 && "${1:-}" == -d ]]; then
+  echo "fake mktemp: 模拟 mktemp -d 失败" >&2; exit 73
+fi
+exec "${FAKE_REAL_MKTEMP:?}" "$@"
+MKSHIM
+chmod +x "$SHIM/mktemp"
 
 cat > "$TMP/logq.py" <<'PYEOF'
 import json, sys
@@ -451,18 +485,18 @@ AAPT
 }
 
 fake_reset() { FAKE_DIR=$TMP/fake; rm -rf -- "$FAKE_DIR"; mkdir -p "$FAKE_DIR"; FAKE_LOG=$FAKE_DIR/req.jsonl; : > "$FAKE_LOG"; export FAKE_DIR FAKE_LOG; }
-fake_clear_env() { unset FAKE_GH_FAIL FAKE_GH_DIGEST FAKE_GH_REDIR_HOST FAKE_GH_REDIR_LOCATION FAKE_GH_DOUBLE FAKE_GH_TAMPER FAKE_GH_BAD_URL FAKE_GH_TAG_STATUS FAKE_GH_DOUBLE_BODY FAKE_AAPT_HOOK; }
+fake_clear_env() { unset FAKE_GH_FAIL FAKE_GH_DIGEST FAKE_GH_REDIR_HOST FAKE_GH_REDIR_LOCATION FAKE_GH_DOUBLE FAKE_GH_TAMPER FAKE_GH_BAD_URL FAKE_GH_TAG_STATUS FAKE_GH_DOUBLE_BODY FAKE_GH_ERR_BODY FAKE_AAPT_HOOK FAKE_GIT_FAIL_SUB FAKE_MKTEMP_FAIL; }
 
 rb() { # rb <SB> <输出文件> <release_build.sh 参数...>   （FAKE_* 由调用方 export 或前缀传入）
   # 沙箱内 git 的全局配置 = 沙箱 HOME/.gitconfig（只含凭据 store），不读宿主全局/系统配置。
   local SB=$1 out=$2; shift 2
-  : > "$FAKE_LOG"; : > "$FAKE_DIR/gitwire.log"
+  : > "$FAKE_LOG"; : > "$FAKE_DIR/gitwire.log"; : > "$FAKE_DIR/events.log"
   local -a envu=(GIT_CONFIG_NOSYSTEM=1 "GIT_CONFIG_GLOBAL=$SB/home/.gitconfig")
   [[ -n "${RB_SHELLOPTS:-}" ]] && envu+=(SHELLOPTS=xtrace)   # 以 SHELLOPTS=xtrace 启动（含子 shell 继承）
   # RB_BASH_FLAGS（如 -x）：用 `bash -x scripts/release_build.sh` 启动
   # shellcheck disable=SC2086
   ( cd "$SB" && env "${envu[@]}" PATH="$SHIM:$SB/home/jdk/bin:$PATH" HOME="$SB/home" JAVA_HOME="$SB/home/jdk" \
-      FAKE_GH_BARE="$SB-github.git" FAKE_REAL_GIT="$REAL_GIT" \
+      FAKE_GH_BARE="$SB-github.git" FAKE_REAL_GIT="$REAL_GIT" FAKE_REAL_MKTEMP="$REAL_MKTEMP" \
       DSH_KEYSTORE_PASSWORD=x DSH_KEY_PASSWORD=x AAPT_CODE=$FIXTURE_CODE AAPT_VNAME=$FIXTURE_NAME \
       timeout 120 bash ${RB_BASH_FLAGS:-} scripts/release_build.sh 0.1.2 "$@" ) > "$out" 2>&1
 }
@@ -473,6 +507,34 @@ gh_tags() { git -C "$1" for-each-ref --format='%(refname)' refs/tags; }
 gh_heads() { git -C "$1" for-each-ref --format='%(refname)' refs/heads; }
 no_evil_requests() { ! grep -q -E 'evil|attacker' "$FAKE_LOG"; }
 retag() { ( cd "$1" && git -c user.email=t@t -c user.name=t commit -qam mutate && git tag -d "$TAGV" >/dev/null && git tag "$TAGV" ); }
+# 事件流 $FAKE_DIR/events.log：fake git 的传输、fake curl 的请求、假 gradlew 的构建按真实调用顺序各记一行。
+# order_is <events.log> <正则...>：各模式首次出现的行号严格递增（缺任何一条也算不成立）。
+order_is() {
+  local f=$1; shift
+  local prev=0 n pat
+  for pat in "$@"; do
+    n=$(grep -n -m1 -E -- "$pat" "$f" | cut -d: -f1); [[ -n "$n" ]] || return 1
+    (( n > prev )) || return 1
+    prev=$n
+  done
+}
+order_broken() { ! order_is "$@"; }
+ORDER_PATS=( 'gradlew assembleRelease' 'git push .*:refs/tags/v0\.1\.2$' 'git push .*:refs/heads/main$' \
+             '^curl POST api\.github\.com/repos/mfreceiver/alpha-gps/releases$' '^curl POST uploads\.github\.com/' )
+make_build_sb() { # make_build_sb <名>：把归档夹具退回到「还没构建」（去掉 release/ 产物与 tag），装上假 gradlew
+  local SB=$TMP/$1
+  ( cd "$SB" && git tag -d "$TAGV" > /dev/null && git rm -q -- "release/$APKN" release/SHA256SUMS \
+      && git -c user.email=t@t -c user.name=t commit -qm unarchive ) || { echo "test-setup: make_build_sb 失败" >&2; exit 2; }
+  # 假 gradlew：不构建，只产出与归档夹具同内容的 APK（产物断言照常跑），并在事件流里记一笔
+  cat > "$SB/gradlew" <<GRADLEW
+#!/usr/bin/env bash
+echo "gradlew assembleRelease" >> "\${FAKE_DIR:?}/events.log"
+mkdir -p "$SB/app/build/outputs/apk/release"
+python3 -c 'import zipfile; z=zipfile.ZipFile("$SB/app/build/outputs/apk/release/app-release.apk","w"); z.writestr("AndroidManifest.xml",""); z.writestr("lib/arm64-v8a/libsqliteJni.so",b"\\x7fELF"); z.writestr("assets/composeResources/cameragps.sharednew.generated.resources/values/strings.cvr",b"en"); z.writestr("assets/composeResources/cameragps.sharednew.generated.resources/values-zh-rCN/strings.cvr",b"zh")'
+GRADLEW
+  chmod +x "$SB/gradlew"
+  ( cd "$SB" && git add -- gradlew && git -c user.email=t@t -c user.name=t commit -qm gradlew )
+}
 
 echo "== 场景 6: --publish-only 全链成功（推 tag + 当前分支 → 建 release → 上传 → 对账） =="
 make_sb s6; fake_reset; fake_clear_env
@@ -495,8 +557,8 @@ check "token 不在脚本输出中" bash -c '! grep -q "$2" "$1"' _ "$TMP/s6.log
 BR6=$(git -C "$TMP/s6" rev-parse --abbrev-ref HEAD)
 check "GitHub 远端收到 tag 与当前分支（默认）" test "$(gh_tags "$TMP/s6-github.git")" == "refs/tags/$TAGV" -a "$(gh_heads "$TMP/s6-github.git")" == "refs/heads/$BR6"
 check "输出提示当前分支一并公开" grep -q "与当前分支" "$TMP/s6.log"
-check "推送先于建 release（wire 里 push 行早于首个 api.github.com 请求）" \
-  test "$(grep -n ' push ' "$FAKE_DIR/gitwire.log" | head -1 | cut -d: -f1)" -gt 0
+check "推送先于建 release：同一事件流里 推 tag → 推分支 → 建 release → 上传 顺序成立" \
+  order_is "$FAKE_DIR/events.log" "${ORDER_PATS[@]:1}"
 check "输出含『历史对公开可见』提示" grep -q "历史对公开可见" "$TMP/s6.log"
 check "输出含 GitHub release 公开链接" grep -q "https://github.com/mfreceiver/alpha-gps/releases/tag/$TAGV" "$TMP/s6.log"
 check "输出含资产对账通过（GitHub）" grep -q "GitHub 资产对账通过" "$TMP/s6.log"
@@ -568,6 +630,20 @@ make_sb s10c; fake_reset; fake_clear_env
 FAKE_GH_TAG_STATUS=500 rb "$TMP/s10c" "$TMP/s10c.log" --publish-only; RC=$?
 check "release 查询 500（非 200/404）→ fail-closed（退出码 1，而不是当作 404 新建）" test "$RC" -eq 1
 check "该路径没有创建 GitHub release" no_sum "^POST api.github.com"
+
+echo "== 场景 9b: GitHub 错误响应体不进日志（服务端返回的内容可能回显请求细节） =="
+ERR_MARK='SYNTH-SECRET-7b1f0c-reflected-request-details'   # 合成标记：只放进假服务端的错误响应体
+a4_case() { # a4_case <名> <应出现的失败文案> <使哪一步失败的 FAKE_ 赋值...>
+  local name=$1 want=$2; shift 2
+  make_sb "s9b-$name"; fake_reset; fake_clear_env
+  ( export "$@" FAKE_GH_ERR_BODY="$ERR_MARK"; rb "$TMP/s9b-$name" "$TMP/s9b-$name.log" --publish-only ); RC=$?
+  check "$name：退出码 1 且仍报告失败阶段" test "$RC" -eq 1 -a "$(grep -c -- "$want" "$TMP/s9b-$name.log")" -ge 1
+  check "$name：输出注明响应体不打印" grep -q "不打印" "$TMP/s9b-$name.log"
+  check "$name：错误响应体里的合成敏感标记没有写进输出" bash -c '! grep -q -- "$2" "$1"' _ "$TMP/s9b-$name.log" "$ERR_MARK"
+}
+a4_case query "GitHub release 查询失败: HTTP 500" FAKE_GH_TAG_STATUS=500
+a4_case create "GitHub release 创建失败" FAKE_GH_FAIL=create
+a4_case upload "GitHub 资产上传失败" FAKE_GH_FAIL=upload
 
 echo "== 场景 10: 重定向策略 =="
 redir_case() { # redir_case <desc> <期望rc> <FAKE_ 环境赋值...>
@@ -715,6 +791,69 @@ make_sb s16d; fake_reset
 echo dirty >> "$TMP/s16d/gradle.properties"
 rb "$TMP/s16d" "$TMP/s16d.log" --publish-only; RC=$?
 check "脏树 → 退出码 1，无请求" test "$RC" -eq 1 -a ! -s "$FAKE_LOG"
+
+sb_commit() { ( cd "$1" && shift && git -c user.email=t@t -c user.name=t "$@" ); }   # 沙箱仓库内提交（固定身份）
+fail_closed() { # fail_closed <rc>：退出码 1、零 git 传输、零 API 请求
+  [[ "$1" -eq 1 ]] && ! grep -q -E 'ls-remote|push|BLOCKED' "$FAKE_DIR/gitwire.log" && test ! -s "$FAKE_LOG"
+}
+
+echo "== 场景 15b: HEAD 领先 tag 的门禁逐提交核对（挪动 / 加了又删 / 合并 / git 失败） =="
+make_sb s16e; fake_reset; fake_clear_env
+# scripts/ 外的文件挪进 scripts/：重命名折叠后两端树只剩 scripts/ 下的新路径，被删掉的旧路径也必须拦下
+( cd "$TMP/s16e" && git mv app/build.gradle.kts scripts/sandbox-build.gradle.kts && git -c user.email=t@t -c user.name=t commit -qm move )
+rb "$TMP/s16e" "$TMP/s16e.log" --publish-only; RC=$?
+check "scripts/ 外的文件挪进 scripts/ → 退出码 1，零请求零传输" fail_closed "$RC"
+check "报告被挪走的旧路径（app/build.gradle.kts）" bash -c 'grep -q "scripts/ 之外的文件（app/build.gradle.kts）" "$1"' _ "$TMP/s16e.log"
+make_sb s16f; fake_reset; fake_clear_env
+# 加了又删：tag 与 HEAD 两端的树没有差异，但中间那笔提交同样会被推出去
+printf 'note\n' > "$TMP/s16f/root-note.txt"
+sb_commit "$TMP/s16f" add -- root-note.txt && sb_commit "$TMP/s16f" commit -qm add-note \
+  && sb_commit "$TMP/s16f" rm -q -- root-note.txt && sb_commit "$TMP/s16f" commit -qm drop-note
+rb "$TMP/s16f" "$TMP/s16f.log" --publish-only; RC=$?
+check "根目录文件加了又删（两端树无差异）→ 退出码 1，零请求零传输" fail_closed "$RC"
+check "报告中途提交触碰的根目录文件（root-note.txt）" bash -c 'grep -q "scripts/ 之外的文件（root-note.txt）" "$1"' _ "$TMP/s16f.log"
+merge_sides() { # merge_sides <沙箱> <evil|空>：从 tag 拉两条只改 scripts/ 的分支并做 --no-ff 合并；evil 时合并提交夹带 scripts/ 外的改动
+  local SB=$1 evil=$2
+  ( cd "$SB" && git checkout -q -b side "$TAGV" && printf '# side\n' > scripts/side_tool.sh && git add -- scripts/side_tool.sh \
+      && git -c user.email=t@t -c user.name=t commit -qm side \
+    && git checkout -q main && printf '# main\n' > scripts/main_tool.sh && git add -- scripts/main_tool.sh \
+      && git -c user.email=t@t -c user.name=t commit -qm main \
+    && git -c user.email=t@t -c user.name=t merge -q --no-ff --no-commit side \
+    && { [[ -z "$evil" ]] || { printf 'smuggled\n' > app/smuggled.txt && git add -- app/smuggled.txt; }; } \
+    && git -c user.email=t@t -c user.name=t commit -qm merge-side )
+}
+make_sb s16g; fake_reset; fake_clear_env
+merge_sides "$TMP/s16g" evil   # 合并提交自己夹带 scripts/ 外的改动（git 默认不显示合并提交的差异）
+rb "$TMP/s16g" "$TMP/s16g.log" --publish-only; RC=$?
+check "合并提交夹带 scripts/ 外的改动 → 退出码 1，零请求零传输" fail_closed "$RC"
+check "报告合并提交夹带的路径（app/smuggled.txt）" bash -c 'grep -q "scripts/ 之外的文件（app/smuggled.txt）" "$1"' _ "$TMP/s16g.log"
+make_sb s16h; fake_reset; fake_clear_env
+merge_sides "$TMP/s16h" ""     # 只在 scripts/ 上的正常合并：相对两个父提交都只动 scripts/
+rb "$TMP/s16h" "$TMP/s16h.log" --publish-only; RC=$?
+check "scripts/ 上的正常合并 → 照常发布（退出码 0）" test "$RC" -eq 0
+check "合并后的分支已推送" test -n "$(gh_heads "$TMP/s16h-github.git")"
+make_sb s16i; fake_reset; fake_clear_env
+printf '# tooling note\n' > "$TMP/s16i/scripts/fixture_tool.sh"
+sb_commit "$TMP/s16i" add -- scripts/fixture_tool.sh && sb_commit "$TMP/s16i" commit -qm tooling
+FAKE_GIT_FAIL_SUB=diff-tree rb "$TMP/s16i" "$TMP/s16i.log" --publish-only; RC=$?
+check "读不到领先提交的改动清单（git diff-tree 失败）→ 退出码 1，零请求零传输" fail_closed "$RC"
+check "报告改动清单读取失败（fail-closed）" grep -q "改动清单失败" "$TMP/s16i.log"
+
+echo "== 场景 15c: 退出码只有 0 / 1 =="
+make_sb s16j; fake_reset; fake_clear_env
+rm -rf -- "$TMP/s16j/.git"
+rb "$TMP/s16j" "$TMP/s16j.log" --allow-dirty; RC=$?
+check "不在 git 工作区（--allow-dirty）→ 退出码 1，不泄漏 git 的 128" test "$RC" -eq 1
+check "报告不是 git 工作区" grep -q "不是 git 工作区" "$TMP/s16j.log"
+make_sb s16k; fake_reset; fake_clear_env
+FAKE_GIT_FAIL_SUB=status rb "$TMP/s16k" "$TMP/s16k.log" --publish-only; RC=$?
+check "未受保护的 git 命令以 42 失败 → 退出码仍是 1" test "$RC" -eq 1
+check "该失败零传输零请求" fail_closed "$RC"
+make_sb s16m; fake_reset; fake_clear_env
+FAKE_MKTEMP_FAIL=1 rb "$TMP/s16m" "$TMP/s16m.log" --publish-only; RC=$?
+check "发布临时目录建不出来（mktemp -d 失败）→ 退出码 1" test "$RC" -eq 1
+check "输出『GitHub 发布步骤失败』" grep -q "GitHub 发布步骤失败" "$TMP/s16m.log"
+check "临时目录失败时零传输零请求" fail_closed "$RC"
 
 echo "== 场景 16: 脚本变异验证（证明重定向用例能检出弱实现） =="
 make_sb mutA; fake_reset; fake_clear_env
@@ -1285,6 +1424,49 @@ if (( PROBE_LINES > 0 )) && has_grafts_advice "$TMP/s25_probe.err"; then
 else
   echo "SKIP - 场景 23: 当前 git 未对 GIT_GRAFT_FILE=/dev/null 打印 grafts 过时提示（控制探针 stderr=${PROBE_LINES} 行），跳过 grafts 回归断言"
 fi
+
+echo "== 场景 24: --publish 从构建走到发布（接线 + 同一事件流里的顺序） =="
+make_sb s24; fake_reset; fake_clear_env; make_build_sb s24
+rb "$TMP/s24" "$TMP/s24.log" --publish; RC=$?
+check "--publish 构建后确实走到发布：退出码 0" test "$RC" -eq 0
+check "输出『发版完成』（不是只构建归档的提示）" grep -q "发版完成" "$TMP/s24.log"
+check "同一事件流里的顺序：构建 → 推 tag → 推分支 → 建 release → 上传" order_is "$FAKE_DIR/events.log" "${ORDER_PATS[@]}"
+check "构建产物已归档并打 tag" bash -c 'test -s "$1/release/$2" && git -C "$1" rev-parse -q --verify "refs/tags/$3" > /dev/null' _ "$TMP/s24" "$APKN" "$TAGV"
+check "上传到 GitHub 的就是归档的那份 APK" test "$(sha256sum "$FAKE_DIR/blobs/$APKN" | awk '{print $1}')" == "$(sha256sum "$TMP/s24/release/$APKN" | awk '{print $1}')"
+
+echo "== 场景 24b: 脚本变异验证（证明接线与顺序断言能检出弱实现） =="
+# 变异 W：--publish 构建后不再调用发布步骤（接线被砍，构建归档照常成功）
+make_sb s24w; fake_reset; fake_clear_env; make_build_sb s24w
+sed 's/^if (( PUBLISH )); then$/if (( 0 )); then  # MUTANT: 发布接线被砍/' "$TMP/s24w/scripts/release_build.sh" > "$TMP/s24w/scripts/release_build.sh.mut" \
+  && mv "$TMP/s24w/scripts/release_build.sh.mut" "$TMP/s24w/scripts/release_build.sh"
+cmp -s -- "$HERE/release_build.sh" "$TMP/s24w/scripts/release_build.sh" && { echo "test-setup: 变异 W 没有生效"; exit 2; }
+sb_commit "$TMP/s24w" commit -qam mutant   # 变异后的脚本要进提交，否则过不了干净树门禁
+rb "$TMP/s24w" "$TMP/s24w.log" --publish; RC=$?
+check "变异W（砍掉 --publish 的发布调用）：构建归档仍成功（退出码 0）" test "$RC" -eq 0
+check "变异W 被检出：顺序断言失败（没有任何推送）" order_broken "$FAKE_DIR/events.log" "${ORDER_PATS[@]}"
+check "变异W 确实一次都没推" bash -c '! grep -q "git push" "$1"' _ "$FAKE_DIR/events.log"
+# 变异 O：分支 push 挪到 release 查询/创建之后（其余步骤不变，功能上仍全部完成）
+make_sb s24o; fake_reset; fake_clear_env
+python3 - "$TMP/s24o/scripts/release_build.sh" <<'PYMUT'
+import sys
+p = sys.argv[1]; s = open(p, encoding="utf-8").read()
+a = s.index("  if (( PUSH_BRANCH )); then\n    # 幂等重跑")
+b = s.index("\n  fi\n", a) + len("\n  fi\n")
+block = s[a:b]; s = s[:a] + s[b:]
+c = s.index("  # ④ 对账")
+s = s[:c] + block + "\n" + s[c:]
+open(p, "w", encoding="utf-8").write(s)
+PYMUT
+cmp -s -- "$HERE/release_build.sh" "$TMP/s24o/scripts/release_build.sh" && { echo "test-setup: 变异 O 没有生效"; exit 2; }
+sb_commit "$TMP/s24o" commit -qam mutant
+rb "$TMP/s24o" "$TMP/s24o.log" --publish-only; RC=$?
+check "变异O（分支 push 挪到建 release 之后）：其余步骤照常完成（退出码 0）" test "$RC" -eq 0
+check "变异O 确实推了 tag 与分支两次" test "$(grep -c 'git push' "$FAKE_DIR/events.log")" -eq 2
+check "变异O 被检出：顺序断言失败（推分支晚于建 release）" order_broken "$FAKE_DIR/events.log" "${ORDER_PATS[@]:1}"
+# 反向锚点：真实脚本在同一断言下成立
+make_sb s24r; fake_reset; fake_clear_env
+rb "$TMP/s24r" "$TMP/s24r.log" --publish-only; RC=$?
+check "真实脚本：退出码 0 且顺序断言成立" bash -c 'test "$1" -eq 0' _ "$RC" && order_is "$FAKE_DIR/events.log" "${ORDER_PATS[@]:1}"
 
 echo
 SCENARIOS=$(grep -c '^echo "== 场景' -- "$0")

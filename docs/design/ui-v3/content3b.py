@@ -588,6 +588,7 @@ def build():
   <h2>W2 代码线</h2>
   {tbl(["项", "主题", "内容", "依赖"], ms, "xd", ["7%", "22%", "50%", "21%"])}
   <div class="box b xs"><b>M10 双源发布：设计要点（只写设计，不改脚本）</b>
+  <div class="note"><b>历史记录（2026-12 起已被取代）：</b>下面是 2026-11 设计定稿的原文。主仓库发布已退役（<code>DECISIONS.md</code> D-055）：GitHub（mfreceiver/alpha-gps）是唯一的发布目的地，<code>--publish</code> 默认推送 tag 与当前分支，<code>--publish-github-only</code> / <code>--no-github</code> / <code>--github-tag-only</code> 等旧开关已移除。现行流程以 <code>AGENTS.md</code>「构建与发版要点」为准，本节只作历史留存。</div>
   {ul(["<b>主次</b>：主仓库（私有部署，<b>地址仅存本机配置、不入库</b>）为主。现有主仓库发布（上传 + 资产对账，失败即中止）不变；<b>成功后</b>才执行 GitHub 步骤（mfreceiver/alpha-gps）。",
        "<b>参数外置</b>：主仓库的主机、仓库路径、远端名等放到不入库的 <code>scripts/release.local.env</code>（加入 .gitignore）；脚本、文档与应用里不出现私有地址，缺该文件时主仓库步骤直接中止并提示。",
        "<b>失败语义</b>：GitHub 失败不回滚主仓库；脚本非零退出并报告“主仓库已成功、GitHub 失败”。",

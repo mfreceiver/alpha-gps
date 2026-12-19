@@ -56,8 +56,9 @@ check() { # check <场景> <描述> <命令…>：通过计数，失败也计数
   fi
 }
 
-g() { # 沙箱里的 git：不读本机的全局与系统配置，不交互
-  GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 git "$@"
+g() { # 沙箱里的 git：不读本机的全局与系统配置，也不受宿主的命令级配置（GIT_CONFIG_PARAMETERS）与配置文件覆盖
+      # （GIT_CONFIG）影响（两者都会压过沙箱仓库自己的 core.hooksPath），不交互
+  env -u GIT_CONFIG_PARAMETERS -u GIT_CONFIG GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 git "$@"
 }
 
 DIR=''
