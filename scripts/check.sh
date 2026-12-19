@@ -1,22 +1,23 @@
 #!/usr/bin/env bash
 # 本机统一检查入口（docs/audit-2026-12-plan.md F-E01）。
 #
-# 从仓库根或任意目录运行：scripts/check.sh。依次运行下面六段，任一段失败立即以该段的退出码结束；
+# 从仓库根或任意目录运行：scripts/check.sh [--full]。依次运行下面六段，任一段失败立即以该段的退出码结束；
 # 全部成功时末行是 "check: PASS (…)"，括号里列出本次实际运行的阶段；失败时末行是 "check: FAIL (…)"。
 #   1. check-selftest      本入口的编排自测 scripts/check_test.sh（临时目录夹具，不跑真实检查）
 #   2. ui-guards           scripts/verify_ui.sh（两个严格守卫 + 两个守卫自测）
 #   3. architecture-guard  scripts/architecture_guard.sh --strict（依赖方向守卫：与已提交的基线比，只降不升）
-#   4. *-test              逐个运行的离线自测（架构守卫、Lint 验收、发版脚本、设备测试前置脚本、提交钩子；下面显式列名）
-#   5. gradle-tests        一次 Gradle 调用：两个测试任务与 release 变体的 Kotlin 编译各带任务选项 --rerun，其余任务可增量；
-#                          同时生成覆盖率报告（只记录，不设门槛，DECISIONS.md D-009）
+#   4. *-test              逐个运行的离线自测（架构守卫、设备测试前置/结果、提交钩子、Lint 验收、发版脚本；下面显式列名）
+#   5. gradle-tests        一次 Gradle 调用：默认跑两个测试任务与 release 变体的 Kotlin 编译（各带任务选项 --rerun）；
+#                          --full（发版前）另追加 :app:compileDebugAndroidTestKotlin、:app:assembleDebug 与覆盖率报告
+#                          （只记录，不设门槛，DECISIONS.md D-009）
 #   6. lint-gate           scripts/lint_gate.sh（:app:lintDebug 与 :sharednew:lint 零错误门禁）
-# 之后核对三件事，都只认本次运行写出的：两个测试任务本次确实执行（不是从缓存或上次结果恢复）
-# 且结果 XML 里有测试；release 变体的 Kotlin 编译本次确实执行（DECISIONS.md D-025）；覆盖率报告是本次新生成的。
+# 之后核对本次运行写出的证据：两个测试任务本次确实执行（不是从缓存或上次结果恢复）且结果 XML 里有测试；
+# release 变体的 Kotlin 编译本次确实执行（DECISIONS.md D-025）；--full 另核对覆盖率报告是本次新生成的。
 #
 # 只做本机检查：不发布、不改版本、不读取签名口令、不需要手机。
 # 未包含：设备测试、真机冒烟（见 SMOKE_TESTS.md）。
-# 退出码：某段失败 = 该段的退出码；3 = 入口配置有误（缺脚本、自测未登记）；
-#         4 = 测试证据不对（被静默跳过、没有本次的结果、没有覆盖率报告）；5 = 某段的日志没能写入。
+# 退出码：某段失败 = 该段的退出码；3 = 入口配置有误（未知参数、缺脚本、自测未登记）；
+#         4 = 测试证据不对（被静默跳过、没有本次的结果、--full 缺覆盖率报告）；5 = 某段的日志没能写入。
 # 改动本脚本后运行：bash scripts/check_test.sh
 set -euo pipefail
 shopt -s nullglob
@@ -32,15 +33,8 @@ RELEASE_SELF_TESTS=(
   device_test_results_guard_test.sh
   git_hooks_test.sh
   lint_gate_test.sh
-  release_assert_apk_test.sh
-  release_fingerprint_scan_test.sh
-  release_github_test.sh
-  release_local_env_test.sh
-  release_url_guard_test.sh
-  release_version_code_test.sh
-  release_version_inject_test.sh
+  release_test.sh
   revoke_background_location_for_device_tests_test.sh
-  sandbox_git_hermetic_test.sh
 )
 # 不在本入口直接运行的自测：check_test.sh 由第 1 段运行，两个界面守卫自测由 verify_ui.sh 运行（第 2 段）。
 SELF_TESTS_ELSEWHERE=(
@@ -59,13 +53,12 @@ COVERAGE_XML=build/reports/kover/report.xml
 COVERAGE_HTML=build/reports/kover/html/index.html
 # 第 5 段的 Gradle 参数：--rerun 是任务选项，只作用于紧挨在它前面的那个任务，所以每个测试任务和 release 编译任务
 # 后面各写一个；写在整条命令末尾会让测试被静默跳过。编排自测会核对这些参数。
+FULL=0
 GRADLE_ARGS=(
   --no-daemon --console=plain
   :sharednew:testAndroidHostTest --rerun
   :app:testDebugUnitTest --rerun
   :app:compileReleaseKotlin --rerun
-  :app:compileDebugAndroidTestKotlin :app:assembleDebug
-  :koverXmlReport :koverHtmlReport
 )
 
 LOG_DIR=''
@@ -122,7 +115,9 @@ clear_old_evidence() { # 运行前清掉上一次的测试结果与覆盖率报�
       rm -f -- "$f" || fail_evidence "无法清理上一次的测试结果：$f"
     done
   done
-  rm -f -- "$COVERAGE_XML" "$COVERAGE_HTML" || fail_evidence "无法清理上一次的覆盖率报告：$COVERAGE_XML"
+  if [ "$FULL" -eq 1 ]; then
+    rm -f -- "$COVERAGE_XML" "$COVERAGE_HTML" || fail_evidence "无法清理上一次的覆盖率报告：$COVERAGE_XML"
+  fi
 }
 
 sum_tests() { # sum_tests <XML 文件…>：汇总每个文件里 <testsuite … tests="N"> 的 N
@@ -201,20 +196,22 @@ verify_tests_ran() { # verify_tests_ran <Gradle 输出日志>
     total=$((total + count))
   done
   printf '[check]   合计：%s 个测试\n' "$total"
-  if [ ! -s "$COVERAGE_XML" ] || [ ! -s "$COVERAGE_HTML" ]; then
-    fail_evidence "本次没有生成覆盖率报告：$COVERAGE_XML、$COVERAGE_HTML"
+  if [ "$FULL" -eq 1 ]; then
+    if [ ! -s "$COVERAGE_XML" ] || [ ! -s "$COVERAGE_HTML" ]; then
+      fail_evidence "本次没有生成覆盖率报告：$COVERAGE_XML、$COVERAGE_HTML"
+    fi
+    local counters
+    # 报告级（整个项目合计）的计数排在 XML 最后，取最后一个 LINE 计数。
+    counters=$(grep -o '<counter type="LINE" missed="[0-9]*" covered="[0-9]*"/>' "$COVERAGE_XML" | tail -n 1 || true)
+    if [ -z "$counters" ]; then fail_evidence "覆盖率报告里没有行覆盖计数：$COVERAGE_XML"; fi
+    printf '[check]   覆盖率报告（只记录，不设门槛）：%s\n' "$COVERAGE_XML"
+    printf '[check]   行覆盖：%s\n' "$(printf '%s' "$counters" | awk '{
+      missed = $0; covered = $0
+      sub(/.*missed="/, "", missed); sub(/".*/, "", missed)
+      sub(/.*covered="/, "", covered); sub(/".*/, "", covered)
+      if (missed + covered > 0) printf "%.2f%%（%s / %s 行）", 100 * covered / (missed + covered), covered, missed + covered
+      else print "无法计算（没有可统计的行）" }')"
   fi
-  local counters
-  # 报告级（整个项目合计）的计数排在 XML 最后，取最后一个 LINE 计数。
-  counters=$(grep -o '<counter type="LINE" missed="[0-9]*" covered="[0-9]*"/>' "$COVERAGE_XML" | tail -n 1 || true)
-  if [ -z "$counters" ]; then fail_evidence "覆盖率报告里没有行覆盖计数：$COVERAGE_XML"; fi
-  printf '[check]   覆盖率报告（只记录，不设门槛）：%s\n' "$COVERAGE_XML"
-  printf '[check]   行覆盖：%s\n' "$(printf '%s' "$counters" | awk '{
-    missed = $0; covered = $0
-    sub(/.*missed="/, "", missed); sub(/".*/, "", missed)
-    sub(/.*covered="/, "", covered); sub(/".*/, "", covered)
-    if (missed + covered > 0) printf "%.2f%%（%s / %s 行）", 100 * covered / (missed + covered), covered, missed + covered
-    else print "无法计算（没有可统计的行）" }')"
 }
 
 run_step() { # run_step <名称> <命令> [参数…]：失败时立即以同一退出码结束；日志写不进去也算失败（退出码 5）
@@ -254,6 +251,16 @@ run_step() { # run_step <名称> <命令> [参数…]：失败时立即以同一
   printf '[check] %s: OK (%ss)\n' "$name" "$((end - start))"
 }
 
+for arg in "$@"; do
+  case "$arg" in
+    --full) FULL=1 ;;
+    *) fail_setup "未知参数：$arg（只支持无参数或 --full）" ;;
+  esac
+done
+if [ "$FULL" -eq 1 ]; then
+  GRADLE_ARGS+=(:app:compileDebugAndroidTestKotlin :app:assembleDebug :koverXmlReport :koverHtmlReport)
+fi
+
 reconcile_self_tests
 LOG_DIR=$(mktemp -d "${TMPDIR:-/tmp}/alphagps-check.XXXXXX")
 
@@ -263,7 +270,10 @@ run_step architecture-guard bash "$HERE/architecture_guard.sh" --strict
 for t in "${RELEASE_SELF_TESTS[@]}"; do
   run_step "${t%.sh}" bash "$HERE/$t"
 done
-FAIL_HINT='测试报告：app/build/reports/tests/testDebugUnitTest/index.html、sharednew/build/reports/tests/testAndroidHostTest/index.html；覆盖率报告：build/reports/kover/html/index.html'
+FAIL_HINT='测试报告：app/build/reports/tests/testDebugUnitTest/index.html、sharednew/build/reports/tests/testAndroidHostTest/index.html'
+if [ "$FULL" -eq 1 ]; then
+  FAIL_HINT+='；覆盖率报告：build/reports/kover/html/index.html'
+fi
 clear_old_evidence
 touch "$LOG_DIR/gradle-start"
 run_step gradle-tests ./gradlew "${GRADLE_ARGS[@]}"
