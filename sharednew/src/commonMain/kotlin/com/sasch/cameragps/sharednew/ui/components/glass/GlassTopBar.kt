@@ -133,6 +133,7 @@ internal fun topBarBackdrop(): GlassBackdrop? = LocalTopBarBackdrop.current ?: L
 fun GlassScrollingScaffold(
     topBar: @Composable () -> Unit,
     contentIsBackdropSource: Boolean = true,
+    snackbarHost: @Composable () -> Unit = {},
     content: @Composable (PaddingValues) -> Unit,
 ) {
     val hasPageBackdrop = LocalGlassBackdrop.current != null
@@ -142,6 +143,7 @@ fun GlassScrollingScaffold(
     } else null
     Scaffold(
         containerColor = Color.Transparent,
+        snackbarHost = snackbarHost,
         topBar = {
             CompositionLocalProvider(LocalTopBarBackdrop provides backdrop, content = topBar)
         },
@@ -165,9 +167,9 @@ private val ScrollEdgeHeight = 60.dp
 private val ScrollEdgeHoldHeight = 12.dp
 private val ScrollEdgeMidHeight = 40.dp
 private val ScrollEdgeLowHeight = 50.dp
-private const val ScrollEdgeAlpha = 0.82f
-private const val ScrollEdgeMidAlphaFactor = 0.88f
-private const val ScrollEdgeLowAlphaFactor = 0.7f
+private const val ScrollEdgeAlpha = 0.68f
+private const val ScrollEdgeMidAlphaFactor = 0.92f
+private const val ScrollEdgeLowAlphaFactor = 0.78f
 private const val IslandAppearanceStart = 0.25f
 private const val IslandInitialScale = 0.94f
 private const val ButtonAppearanceStart = 0.15f

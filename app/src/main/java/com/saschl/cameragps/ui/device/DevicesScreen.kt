@@ -50,6 +50,7 @@ import com.sasch.cameragps.sharednew.ui.device.SharedDevicesScreen
 import com.sasch.cameragps.sharednew.ui.components.motion.HostedPageEnter
 import com.sasch.cameragps.sharednew.ui.components.motion.rememberHostedPageSettled
 import com.sasch.cameragps.sharednew.ui.devicelist.DeviceListLayout
+import com.sasch.cameragps.sharednew.ui.devicelist.shouldUseScrollingDeviceList
 import com.sasch.cameragps.sharednew.ui.theme.AlphaDimens
 import com.sasch.cameragps.sharednew.ui.theme.AlphaTheme
 import com.sasch.cameragps.sharednew.ui.theme.AlphaType
@@ -112,12 +113,20 @@ fun DevicesScreen(
     }
 
     val settled = rememberHostedPageSettled()
+    val scrollUnderTopBar = shouldUseScrollingDeviceList(
+        hasDevices = associatedDevices.isNotEmpty(),
+        missingPermissions = missingPermissions.isNotEmpty(),
+        associationsUnreadable = associationsUnreadable,
+        isBluetoothEnabled = isBluetoothEnabled,
+        isLocationEnabled = isLocationEnabled,
+    )
     // The top bar folds over the saved cameras. With none it reads a list that never moved, so an
     // offset left over from cameras that were just removed cannot keep it folded.
     val emptyListState = rememberLazyListState()
     SharedDevicesScreen(
         title = stringResource(Res.string.header_device_list),
         listState = if (associatedDevices.isNotEmpty()) listState else emptyListState,
+        scrollUnderTopBar = scrollUnderTopBar,
         topBarActions = {
             // Help and the activity log are reached from Settings; only the settings icon stays here.
             GlassIconButton(
@@ -126,10 +135,12 @@ fun DevicesScreen(
                 onClick = onSettingsClick,
             )
         }
-    ) {
+    ) { innerPadding ->
 
         DeviceListLayout(
             onNeedHelp = { onTroubleshootingClick(null) },
+            topInset = innerPadding.calculateTopPadding(),
+            scrollUnderTopBar = scrollUnderTopBar,
             header = {
                 if (missingPermissions.isNotEmpty()) {
                     val missingPermissionNames = missingPermissions
@@ -166,11 +177,12 @@ fun DevicesScreen(
                     onTroubleshootingClick = onTroubleshootingClick
                 )
             },
-        ) {
+        ) { listPadding ->
             AssociatedDevicesList(
                 associatedDevices = associatedDevices,
                 deviceManager = deviceManager,
                 listState = listState,
+                contentPadding = listPadding,
                 onConnect = onConnect,
                 onDisassociate = onDisassociate,
                 onOpenTroubleshooting = { onTroubleshootingClick(null) },

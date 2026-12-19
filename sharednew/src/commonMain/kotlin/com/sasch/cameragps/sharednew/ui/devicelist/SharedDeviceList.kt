@@ -19,6 +19,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableLongStateOf
@@ -29,6 +30,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
@@ -143,7 +145,10 @@ fun SharedDeviceList(
     ) {
         if (savedDevices.isNotEmpty()) {
             item(key = "header_saved") {
-                SectionHeader(title = stringResource(Res.string.m2_list_section_paired))
+                SectionHeader(
+                    title = stringResource(Res.string.m2_list_section_paired),
+                    modifier = Modifier.hideSemanticsAboveHeader(listState, "header_saved"),
+                )
             }
             items(savedDevices, key = { it.identifier }) { device ->
                 DeviceCard(
@@ -156,6 +161,7 @@ fun SharedDeviceList(
                     statusReady = statusReady,
                     onOpenTroubleshooting = onOpenTroubleshooting,
                     wallClock = wallClock,
+                    modifier = Modifier.hideSemanticsAboveHeader(listState, device.identifier),
                 )
             }
         }
@@ -165,7 +171,8 @@ fun SharedDeviceList(
                 // Spacing instead of a divider between the sections.
                 SectionHeader(
                     title = stringResource(Res.string.nearby_cameras),
-                    modifier = if (savedDevices.isNotEmpty()) Modifier.padding(top = 12.dp) else Modifier,
+                    modifier = (if (savedDevices.isNotEmpty()) Modifier.padding(top = 12.dp) else Modifier)
+                        .hideSemanticsAboveHeader(listState, "header_nearby"),
                 )
             }
             items(nearbyDevices, key = { it.identifier }) { device ->
@@ -177,6 +184,7 @@ fun SharedDeviceList(
                     onOpenInfo = null,
                     onOpenTroubleshooting = onOpenTroubleshooting,
                     wallClock = wallClock,
+                    modifier = Modifier.hideSemanticsAboveHeader(listState, device.identifier),
                 )
             }
         }
@@ -258,6 +266,7 @@ internal fun DeviceCard(
     /** False while [item] is still unknown: a saved row then shows no status dot or line. */
     statusReady: Boolean = true,
     wallClock: () -> Long = { Clock.System.now().toEpochMilliseconds() },
+    modifier: Modifier = Modifier,
 ) {
     val endpoint = rememberSceneTitleEndpoint(
         titleSceneKey, device.name, enabled = !device.name.equals(device.identifier, ignoreCase = true),
@@ -268,7 +277,7 @@ internal fun DeviceCard(
     val hasProblem = !device.isPaired || locationDisabled
     val settled = rememberCompositionSettled()
     GlassSurface(
-        modifier = Modifier.fillMaxWidth().heightIn(min = 80.dp),
+        modifier = modifier.fillMaxWidth().heightIn(min = 80.dp),
         shape = AlphaShapes.row,
         // Saved devices connect automatically; a tap opens their page. Unsaved devices keep tap-to-pair.
         onClick = { if (device.isSaved) onOpenDetails() else onConnect() },
@@ -408,3 +417,27 @@ internal fun withScreenMargin(padding: PaddingValues, layoutDirection: LayoutDir
         end = padding.calculateEndPadding(layoutDirection) + AlphaDimens.screenMargin,
         bottom = padding.calculateBottomPadding(),
     )
+
+/**
+ * Clears semantics for a row that has scrolled completely above the pinned header's bottom edge
+ * while leaving its pixels drawn for the floating top bar's backdrop source.
+ */
+@Composable
+private fun Modifier.hideSemanticsAboveHeader(
+    listState: LazyListState,
+    itemKey: Any,
+): Modifier {
+    val readHeaderBottom = LocalDeviceListHeaderBottomPx.current
+    val occluded by remember(listState, itemKey, readHeaderBottom) {
+        derivedStateOf {
+            val threshold = readHeaderBottom()
+            if (threshold <= 0) return@derivedStateOf false
+            val layoutInfo = listState.layoutInfo
+            val itemInfo = layoutInfo.visibleItemsInfo.firstOrNull { it.key == itemKey }
+                ?: return@derivedStateOf false
+            val bottomInViewport = (itemInfo.offset + itemInfo.size) - layoutInfo.viewportStartOffset
+            bottomInViewport <= threshold
+        }
+    }
+    return if (occluded) clearAndSetSemantics {} else this
+}
