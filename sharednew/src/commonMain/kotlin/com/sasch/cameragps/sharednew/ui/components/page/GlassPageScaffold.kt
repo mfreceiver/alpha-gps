@@ -7,6 +7,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
 import com.sasch.cameragps.sharednew.ui.components.glass.LocalGlassNavigationTarget
 import com.sasch.cameragps.sharednew.ui.components.glass.LocalGlassOverlayHost
+import com.sasch.cameragps.sharednew.ui.components.glass.LocalOverlayPageOwner
 import com.sasch.cameragps.sharednew.ui.components.glass.LocalPageDepthEligible
 import com.sasch.cameragps.sharednew.ui.components.glass.OverlayPageScope
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassSnackbarHost
@@ -61,7 +62,7 @@ fun GlassPageScaffold(
     OverlayPageScope {
         val host = LocalGlassOverlayHost.current
         val target = LocalGlassNavigationTarget.current
-        val depthOwner = remember { Any() }
+        val depthOwner = LocalOverlayPageOwner.current ?: remember { Any() }
         DisposableEffect(host, depthOwner, target) {
             if (target) host?.setPageDepthEligible(depthOwner, true)
             onDispose { host?.setPageDepthEligible(depthOwner, false) }

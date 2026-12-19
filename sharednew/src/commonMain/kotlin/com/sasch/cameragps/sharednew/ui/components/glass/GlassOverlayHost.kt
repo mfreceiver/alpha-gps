@@ -352,7 +352,7 @@ private data class OverlayKey(val slot: Long, val modal: Boolean, val tall: Bool
 /** Overlay host of the nearest [GlassBackground]. */
 val LocalGlassOverlayHost = staticCompositionLocalOf<GlassOverlayHost?> { null }
 
-private val LocalOverlayPageOwner = staticCompositionLocalOf<Any?> { null }
+internal val LocalOverlayPageOwner = staticCompositionLocalOf<Any?> { null }
 
 /** Scopes overlays to a page even though their visuals live in the window layer. */
 @Composable

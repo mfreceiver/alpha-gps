@@ -311,6 +311,7 @@ class GlassModalDepthComposeTest {
     @Test
     fun pageScaffoldRegistersDepthEligibilityWhileTargetAndClearsOnDispose() {
         var showScaffold by mutableStateOf(true)
+        var showDialog by mutableStateOf(false)
         var innerEligible by mutableStateOf(false)
         lateinit var host: GlassOverlayHost
         compose.mainClock.autoAdvance = false
@@ -323,6 +324,16 @@ class GlassModalDepthComposeTest {
                             GlassPageScaffold("Settings", onBackClick = {}) {
                                 val eligible = LocalPageDepthEligible.current
                                 SideEffect { innerEligible = eligible }
+                                if (showDialog) {
+                                    CapsuleDialog(
+                                        onDismissRequest = { showDialog = false },
+                                        confirm = null,
+                                        dismiss = DialogAction("Close", { showDialog = false }),
+                                        title = "Depth",
+                                    ) {
+                                        Text("Body", style = AlphaType.Body)
+                                    }
+                                }
                             }
                         }
                     }
@@ -335,9 +346,28 @@ class GlassModalDepthComposeTest {
             assertTrue(host.hasDepthEligiblePage)
         }
 
+        commit { showDialog = true }
+        startTransition()
+        compose.runOnIdle {
+            val dialogEntry = host.entries.single()
+            assertTrue(
+                "GlassPageScaffold must register the same pageOwner used by its overlays",
+                host.isPageDepthEligible(dialogEntry.pageOwner),
+            )
+            assertTrue(
+                shouldShowModalDepth(
+                    entries = host.entries,
+                    pageEligible = false,
+                    layerBudgetAvailable = true,
+                    isPageOwnerEligible = host::isPageDepthEligible,
+                ),
+            )
+        }
+
         commit { showScaffold = false }
         compose.runOnIdle {
             assertFalse(host.hasDepthEligiblePage)
+            assertTrue(host.entries.isEmpty())
         }
     }
 
