@@ -37,6 +37,7 @@ import androidx.navigationevent.compose.rememberNavigationEventDispatcherOwner
 import androidx.navigationevent.compose.rememberNavigationEventState
 import com.sasch.cameragps.sharednew.ui.components.glass.LocalGlassNavigationInProgress
 import com.sasch.cameragps.sharednew.ui.components.glass.LocalGlassNavigationTarget
+import com.sasch.cameragps.sharednew.ui.components.glass.LocalGlassOverlayHost
 import com.sasch.cameragps.sharednew.ui.components.glass.navigationInputGate
 import com.sasch.cameragps.sharednew.ui.theme.MotionTokens
 import com.sasch.cameragps.sharednew.ui.theme.MotionTokens.Pace
@@ -111,6 +112,12 @@ fun NavigationSlideEntry(
 
     val isTarget = LocalGlassNavigationTarget.current && active
     val inProgress = LocalGlassNavigationInProgress.current || moving || phase.active
+    val overlayHost = LocalGlassOverlayHost.current
+    val navToken = remember { Any() }
+    DisposableEffect(overlayHost, navToken, inProgress) {
+        overlayHost?.setNavigationTransitionActive(navToken, inProgress)
+        onDispose { overlayHost?.setNavigationTransitionActive(navToken, false) }
+    }
     val owner = rememberNavigationEventDispatcherOwner()
     SideEffect { owner.navigationEventDispatcher.isEnabled = isTarget }
     CompositionLocalProvider(

@@ -2,6 +2,7 @@ package com.sasch.cameragps.sharednew.ui.devicelist
 
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -137,7 +138,7 @@ internal fun DeviceListViewport(
                 } else {
                     Modifier
                 }
-                Box(
+                Column(
                     Modifier
                         .fillMaxWidth()
                         .then(touchBlocker)
@@ -192,8 +193,21 @@ internal fun DeviceListViewport(
                 ),
             )
 
+            val topBarGuardPlaceable = if (scrollUnderTopBar && safeTop > 0) {
+                subcompose(DeviceListSlot.TopBarTouchGuard) {
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .pointerInput(Unit) { detectTapGestures { } },
+                    )
+                }.single().measure(Constraints.fixed(width, safeTop))
+            } else {
+                null
+            }
+
             layout(width, height) {
                 listPlaceable.placeRelative(0, listY)
+                topBarGuardPlaceable?.placeRelative(0, 0)
                 headerPlaceable.placeRelative(0, safeTop.coerceAtMost(availableAboveFooter))
                 footerPlaceable.placeRelative(0, availableAboveFooter)
             }
@@ -201,4 +215,4 @@ internal fun DeviceListViewport(
     }
 }
 
-private enum class DeviceListSlot { Footer, Header, List }
+private enum class DeviceListSlot { Footer, Header, List, TopBarTouchGuard }

@@ -64,6 +64,7 @@ import com.sasch.cameragps.sharednew.ui.theme.AlphaShapes
 import com.sasch.cameragps.sharednew.ui.theme.AlphaTheme
 import com.sasch.cameragps.sharednew.ui.theme.AlphaType
 import com.sasch.cameragps.sharednew.ui.theme.GlassLevel
+import com.sasch.cameragps.sharednew.ui.theme.GlassOpticalRole
 import com.sasch.cameragps.sharednew.ui.theme.GlassTokens
 import com.sasch.cameragps.sharednew.ui.theme.MotionTokens.Pace
 import com.sasch.cameragps.sharednew.ui.theme.glassBlurActive
@@ -617,15 +618,17 @@ private fun TopBarGlass(
     initialScale: Float,
 ) {
     CompositionLocalProvider(LocalGlassBackdrop provides backdrop) {
-        Box(
-            Modifier
-                .graphicsLayer {
-                    val appearance = ((progress() - appearanceStart) / (1f - appearanceStart)).coerceIn(0f, 1f)
-                    alpha = appearance
-                    scaleX = lerp(initialScale, 1f, appearance)
-                    scaleY = scaleX
-                }
-                .glass(GlassLevel.Float, AlphaShapes.capsule),
-        )
+        GlassSurface(
+            modifier = Modifier.graphicsLayer {
+                val appearance = ((progress() - appearanceStart) / (1f - appearanceStart)).coerceIn(0f, 1f)
+                alpha = appearance
+                scaleX = lerp(initialScale, 1f, appearance)
+                scaleY = scaleX
+            },
+            level = GlassLevel.Float,
+            shape = AlphaShapes.capsule,
+            opticalRole = GlassOpticalRole.TopBar,
+            contentPadding = PaddingValues(0.dp),
+        ) {}
     }
 }

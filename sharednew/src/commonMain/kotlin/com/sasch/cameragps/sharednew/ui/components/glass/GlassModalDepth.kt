@@ -45,7 +45,7 @@ val LocalPageDepthEligible = compositionLocalOf { false }
 data class ModalDepthBudget(
     val lowRam: Boolean = false,
     val powerSave: Boolean = false,
-    val layerBudgetAvailable: Boolean = true,
+    val layerBudgetAvailable: Boolean = false,
 )
 
 val LocalModalDepthBudget = compositionLocalOf { ModalDepthBudget() }
@@ -101,12 +101,13 @@ internal fun shouldShowModalDepth(
 internal fun rememberModalDepthProgress(
     active: Boolean,
     allowAnimation: Boolean = true,
+    snapToZero: Boolean = false,
 ): State<Float> {
     val animate = allowAnimation && LocalMotionPolicy.current.animate
-    val progress = remember { Animatable(if (active && !animate) 1f else 0f) }
-    LaunchedEffect(active, animate) {
-        val target = if (active) 1f else 0f
-        if (!animate) {
+    val progress = remember { Animatable(if (active && !animate && !snapToZero) 1f else 0f) }
+    LaunchedEffect(active, animate, snapToZero) {
+        val target = if (active && !snapToZero) 1f else 0f
+        if (snapToZero || !animate) {
             progress.snapTo(target)
         } else if (progress.value != target) {
             val remaining = abs(target - progress.value)

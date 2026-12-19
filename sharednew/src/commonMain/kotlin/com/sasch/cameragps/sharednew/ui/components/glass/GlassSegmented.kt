@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -31,6 +32,7 @@ import com.sasch.cameragps.sharednew.ui.theme.AlphaShapes
 import com.sasch.cameragps.sharednew.ui.theme.AlphaTheme
 import com.sasch.cameragps.sharednew.ui.theme.AlphaType
 import com.sasch.cameragps.sharednew.ui.theme.GlassLevel
+import com.sasch.cameragps.sharednew.ui.theme.GlassOpticalRole
 import com.sasch.cameragps.sharednew.ui.theme.GlassTintRole
 import com.sasch.cameragps.sharednew.ui.theme.GlassTints
 import com.sasch.cameragps.sharednew.ui.theme.MotionTokens.Pace
@@ -85,23 +87,28 @@ fun GlassSegmented(
             val position = key(count, width, direction) {
                 rememberMotionFloat(selected.toFloat(), Pace.Medium, label = "segmented")
             }
-            val slider = if (enabled) {
-                Modifier.glass(GlassLevel.Float, AlphaShapes.capsule, shadow = false, tint = tint.tint)
+            val sliderModifier = Modifier
+                .align(Alignment.TopStart)
+                .padding(start = SegmentPadding, top = SegmentPadding, bottom = SegmentPadding)
+                .width(width.dp)
+                .fillMaxHeight()
+                .graphicsLayer {
+                    val distance = position.value.coerceIn(0f, count - 1f) * width.dp.toPx()
+                    translationX = if (direction == LayoutDirection.Rtl) -distance else distance
+                }
+            if (enabled) {
+                GlassSurface(
+                    modifier = sliderModifier,
+                    level = GlassLevel.Float,
+                    shape = AlphaShapes.capsule,
+                    opticalRole = GlassOpticalRole.SegmentedThumb,
+                    shadow = false,
+                    tint = tint.tint,
+                    contentPadding = PaddingValues(0.dp),
+                ) {}
             } else {
-                Modifier.border(1.dp, colors.textMuted, AlphaShapes.capsule)
+                Box(sliderModifier.border(1.dp, colors.textMuted, AlphaShapes.capsule))
             }
-            Box(
-                Modifier
-                    .align(Alignment.TopStart)
-                    .padding(start = SegmentPadding, top = SegmentPadding, bottom = SegmentPadding)
-                    .width(width.dp)
-                    .fillMaxHeight()
-                    .graphicsLayer {
-                        val distance = position.value.coerceIn(0f, count - 1f) * width.dp.toPx()
-                        translationX = if (direction == LayoutDirection.Rtl) -distance else distance
-                    }
-                    .then(slider),
-            )
         }
         Row(Modifier.fillMaxWidth().fillMaxHeight().padding(SegmentPadding).selectableGroup()) {
             options.forEachIndexed { i, label ->

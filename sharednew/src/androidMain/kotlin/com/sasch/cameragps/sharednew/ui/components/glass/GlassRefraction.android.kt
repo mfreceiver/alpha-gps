@@ -99,7 +99,12 @@ private class GlassRefractionNode(
     }
 
     private fun MeasureScope.resolveEffect(widthPx: Float, heightPx: Float): ComposeRenderEffect? {
-        if (failed || !isRuntimeShaderApiAvailable()) return null
+        if (failed) return null
+        if (!isRuntimeShaderApiAvailable()) {
+            failed = true
+            onFailure?.invoke()
+            return null
+        }
         if (widthPx <= 0f || heightPx <= 0f) return null
         val density = this
         val cornerRadiusPx = resolveUniformCornerRadiusPx(

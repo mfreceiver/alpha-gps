@@ -80,7 +80,7 @@ fun GlassBackground(
     ObserveSceneOverlay(sceneHost, overlayHost)
     val colors = AlphaTheme.colors
     val sharedPhase = LocalBackdropPhase.current
-    val navigationInProgress = LocalGlassNavigationInProgress.current
+    val navigationInProgress = LocalGlassNavigationInProgress.current || overlayHost.hasActiveNavigationTransition
     val navigationTarget = LocalGlassNavigationTarget.current
     val drawPhase = phase ?: remember(sharedPhase) { { sharedPhase?.value ?: 0.0 } }
     val backdropDrawing = remember(colors, drawPhase) { Modifier.drawGlassBackdrop(colors, drawPhase) }
@@ -109,6 +109,9 @@ fun GlassBackground(
                 budgetAvailable = depthBudget.layerBudgetAvailable && enhancementPolicy.modalDepth,
                 navigationInProgress = navigationInProgress,
             )
+            val hasLiveModalDepthEntry = overlayHost.entries.any {
+                it.modal && it.depthRole == OverlayDepthRole.Modal
+            }
             val depthActive = shouldShowModalDepth(
                 entries = overlayHost.entries,
                 pageEligible = depthEligible,
@@ -117,6 +120,7 @@ fun GlassBackground(
             val depthProgress = rememberModalDepthProgress(
                 active = depthActive,
                 allowAnimation = layerBudgetAvailable,
+                snapToZero = !hasLiveModalDepthEntry || navigationInProgress,
             )
             val maxDepthPx = with(LocalDensity.current) { resolveModalDepthRadiusDp().toPx() }
             // While a modal overlay is up, the page below is hidden from accessibility services and

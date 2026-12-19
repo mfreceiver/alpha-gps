@@ -189,4 +189,9 @@ class GlassModalDepthPolicyTest {
         assertEquals(0.dp, resolveModalDepthRadiusDp((-2).dp))
         assertEquals(8.dp, resolveModalDepthRadiusDp(12.dp))
     }
+
+    @Test
+    fun defaultModalDepthBudgetDeniesExtraBlurLayerUntilOptedIn() {
+        assertFalse(ModalDepthBudget().layerBudgetAvailable)
+    }
 }

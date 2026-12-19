@@ -68,6 +68,19 @@ class GlassOverlayHost internal constructor() {
     /** Focus group of the page content below the overlays (see GlassOverlayFocus.kt). */
     internal val pageFocus = OverlayFocusHandle()
 
+    /** Active navigation transitions reported from inside navigation entries. */
+    private val activeNavigationTransitions = mutableStateListOf<Any>()
+
+    internal val hasActiveNavigationTransition: Boolean get() = activeNavigationTransitions.isNotEmpty()
+
+    internal fun setNavigationTransitionActive(owner: Any, active: Boolean) {
+        if (active) {
+            if (owner !in activeNavigationTransitions) activeNavigationTransitions.add(owner)
+        } else {
+            activeNavigationTransitions.remove(owner)
+        }
+    }
+
     /** Active page owners that opted into modal depth blur (e.g. [GlassPageScaffold]). */
     private val depthEligiblePages = mutableStateListOf<Any>()
 
@@ -161,6 +174,7 @@ class GlassOverlayHost internal constructor() {
     }
 
     internal fun dispose() {
+        activeNavigationTransitions.clear()
         depthEligiblePages.clear()
         entries.toList().forEach(::remove)
         focusMemory.clear()

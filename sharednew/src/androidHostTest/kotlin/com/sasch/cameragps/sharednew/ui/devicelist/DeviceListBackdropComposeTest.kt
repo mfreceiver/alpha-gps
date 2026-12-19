@@ -2,6 +2,9 @@ package com.sasch.cameragps.sharednew.ui.devicelist
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.material3.Text
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -446,6 +449,95 @@ class DeviceListBackdropComposeTest {
             "last card $lastCard must stop cleanly above footer $help",
             lastCard.bottom <= help.top + 1f,
         )
+    }
+
+    @Test
+    fun missingPermissionsCardAndScanButtonStackWithoutOverlap() {
+        var addClicks = 0
+        compose.setContent {
+            CameraGpsTheme(darkTheme = false, glassRenderMode = GlassRenderMode.Solid) {
+                Box(Modifier.size(390.dp, 720.dp)) {
+                    GlassBackground {
+                        SharedDevicesScreen(
+                            title = "Cameras",
+                            listState = LazyListState(),
+                            scrollUnderTopBar = false,
+                            topBarActions = {},
+                        ) { innerPadding ->
+                            DeviceListLayout(
+                                onNeedHelp = {},
+                                topInset = innerPadding.calculateTopPadding(),
+                                scrollUnderTopBar = false,
+                                header = {
+                                    Box(Modifier.fillMaxWidth().height(60.dp)) {
+                                        Text("Missing permissions")
+                                    }
+                                    AddCameraButton { addClicks++ }
+                                },
+                            ) { _ ->
+                                Box(Modifier.fillMaxWidth())
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+        val permissions = compose.onNodeWithText("Missing permissions").fetchSemanticsNode().boundsInRoot
+        val addCamera = compose.onNodeWithText("Add camera").fetchSemanticsNode().boundsInRoot
+        assertTrue(
+            "permissions card $permissions must sit above add button $addCamera without overlapping",
+            permissions.bottom <= addCamera.top + 1f,
+        )
+        compose.onNodeWithText("Add camera").performClick()
+        assertEquals(1, addClicks)
+    }
+
+    @Test
+    fun tappingBlankSpaceUnderCollapsedTopBarDoesNotClickScrolledCard() {
+        val listState = LazyListState()
+        var cardClicks = 0
+        compose.setContent {
+            CameraGpsTheme(darkTheme = false, glassRenderMode = GlassRenderMode.Blur) {
+                Box(Modifier.size(390.dp, 720.dp).testTag("window")) {
+                    GlassBackground(contentIsBackdropSource = false) {
+                        SharedDevicesScreen(
+                            title = "Cameras",
+                            listState = listState,
+                            scrollUnderTopBar = true,
+                            topBarActions = {},
+                        ) { innerPadding ->
+                            DeviceListLayout(
+                                onNeedHelp = {},
+                                topInset = innerPadding.calculateTopPadding(),
+                                scrollUnderTopBar = true,
+                                header = { AddCameraButton {} },
+                            ) { contentPadding ->
+                                SharedDeviceList(
+                                    devices = sampleDevices(20),
+                                    items = emptyMap(),
+                                    contentPadding = contentPadding,
+                                    listState = listState,
+                                    onConnect = { cardClicks++ },
+                                    onOpenInfo = {},
+                                    onOpenDetails = { cardClicks++ },
+                                    onOpenTroubleshooting = {},
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+        compose.runOnIdle { listState.requestScrollToItem(6, 0) }
+        compose.waitForIdle()
+        compose.onNodeWithTag("window").performTouchInput {
+            click(Offset(x = width * 0.2f, y = 20f))
+        }
+        compose.runOnIdle {
+            assertEquals(0, cardClicks)
+        }
     }
 
     private fun sampleDevices(count: Int): List<BluetoothDeviceInfo> = List(count) { index ->

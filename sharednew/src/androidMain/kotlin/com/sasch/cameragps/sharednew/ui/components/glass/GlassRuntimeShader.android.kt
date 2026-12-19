@@ -11,20 +11,16 @@ import com.diamondedge.logging.logging
 
 private const val LOG_TAG = "GlassRefraction"
 
-@Volatile
-private var runtimeShaderDisabled: Boolean = false
-
 /** Safe API 31+ gate: never touches `RuntimeShader` or triggers API 33+ class loading. */
 internal fun isRuntimeShaderApiAvailable(): Boolean =
-    Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !runtimeShaderDisabled
+    Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
 
 /** Returns only the exception class name so logs never leak messages, paths, or data. */
 internal fun sanitizeShaderError(error: Throwable): String =
     error::class.simpleName ?: "Throwable"
 
-internal fun markRuntimeShaderDisabled(stage: String, error: Throwable) {
-    runtimeShaderDisabled = true
-    logging(LOG_TAG).w { "Optical refraction disabled during $stage: ${sanitizeShaderError(error)}" }
+internal fun logRuntimeShaderFailure(stage: String, error: Throwable) {
+    logging(LOG_TAG).w { "Optical refraction disabled for instance during $stage: ${sanitizeShaderError(error)}" }
 }
 
 /**
@@ -118,7 +114,7 @@ internal object GlassRuntimeShaderApi33 {
     fun createShader(): Any? = try {
         RuntimeShader(AGSL_SOURCE)
     } catch (error: Throwable) {
-        markRuntimeShaderDisabled("compile", error)
+        logRuntimeShaderFailure("compile", error)
         null
     }
 
@@ -146,7 +142,7 @@ internal object GlassRuntimeShaderApi33 {
         shader.setFloatUniform("uTint", tint.red, tint.green, tint.blue, tint.alpha)
         AndroidRenderEffect.createRuntimeShaderEffect(shader, INPUT_SHADER_NAME).asComposeRenderEffect()
     } catch (error: Throwable) {
-        markRuntimeShaderDisabled("effect", error)
+        logRuntimeShaderFailure("effect", error)
         null
     }
 }

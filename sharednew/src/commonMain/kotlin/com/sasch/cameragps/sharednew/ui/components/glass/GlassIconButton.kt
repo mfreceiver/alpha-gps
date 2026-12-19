@@ -5,6 +5,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.ripple
@@ -31,6 +32,7 @@ import com.sasch.cameragps.sharednew.ui.theme.AlphaColors
 import com.sasch.cameragps.sharednew.ui.theme.AlphaDimens
 import com.sasch.cameragps.sharednew.ui.theme.AlphaTheme
 import com.sasch.cameragps.sharednew.ui.theme.GlassLevel
+import com.sasch.cameragps.sharednew.ui.theme.GlassOpticalRole
 
 /**
  * Emphasis of an icon-only button (design page 7):
@@ -107,11 +109,23 @@ fun GlassIconButton(
                 onClick = onClick,
             )
             .motionPress(interaction, enabled)
-            .then(if (container != null) Modifier.glass(container, CircleShape) else Modifier.clip(CircleShape))
+            .then(if (container != null) Modifier else Modifier.clip(CircleShape))
             .glassPressFeedback(interaction, enabled, viewer = container == GlassLevel.Viewer)
-            .indication(interaction, ripple(bounded = true)),
+            .indication(
+                interaction,
+                ripple(bounded = container == null, radius = if (container != null) target / 2 else Dp.Unspecified),
+            ),
         contentAlignment = Alignment.Center,
     ) {
+        if (container != null) {
+            GlassSurface(
+                modifier = Modifier.matchParentSize(),
+                level = container,
+                shape = CircleShape,
+                opticalRole = GlassOpticalRole.IconButton,
+                contentPadding = PaddingValues(0.dp),
+            ) {}
+        }
         Image(
             painter = icon,
             contentDescription = contentDescription,

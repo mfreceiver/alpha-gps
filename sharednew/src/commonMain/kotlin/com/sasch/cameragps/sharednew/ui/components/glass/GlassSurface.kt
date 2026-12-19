@@ -192,6 +192,7 @@ fun GlassSurface(
     contentPadding: PaddingValues = PaddingValues(0.dp),
     contentAlignment: Alignment = Alignment.TopStart,
     tint: Color = Color.Transparent,
+    shadow: Boolean = true,
     opticalRole: GlassOpticalRole = GlassOpticalRole.None,
     content: @Composable BoxScope.() -> Unit,
 ) {
@@ -213,7 +214,7 @@ fun GlassSurface(
             modifier = modifier
                 .then(clickModifier)
                 .motionPress(interaction, enabled && onClick != null)
-                .glass(level, shape, tint = tint)
+                .glass(level, shape, shadow = shadow, tint = tint)
                 .then(if (onClick != null) Modifier.indication(interaction, ripple()) else Modifier)
                 .padding(contentPadding),
             contentAlignment = contentAlignment,
@@ -232,7 +233,7 @@ fun GlassSurface(
     val backdrop = LocalGlassBackdrop.current
     val depth = LocalGlassDepth.current
     val token = GlassTokens.of(level, colors.isDark)
-    val paint = resolveGlassPaint(token, AlphaTheme.glassRenderMode, backdrop != null, depth, tint, shadow = true)
+    val paint = resolveGlassPaint(token, AlphaTheme.glassRenderMode, backdrop != null, depth, tint, shadow = shadow)
     val opticalPlan = resolveGlassOpticalPlan(
         token = token,
         role = opticalRole,
