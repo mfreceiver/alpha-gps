@@ -39,6 +39,14 @@ PASS=0
 FAILED=0
 SCENARIOS=0
 SEEN=' '
+# 宿主导出的 GIT_*（命令级配置 GIT_CONFIG_PARAMETERS、配置文件覆盖 GIT_CONFIG、成对的 GIT_CONFIG_KEY_n、
+# 模板目录 GIT_TEMPLATE_DIR、定位类 GIT_DIR 等）按前缀整体从本测试进程里摘掉：沙箱里的 git、被直接调用的
+# 两个钩子（钩子内部也调 git）、读本检出的那几条命令看到的是同一份不读宿主全局/系统配置的环境。本测试按需
+# 在单次调用上显式给 GIT_EDITOR，所以它不在清除之列。
+while IFS= read -r v; do [[ "$v" == GIT_EDITOR ]] || unset "$v"; done < <(compgen -e | grep '^GIT_' || true)
+export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_ATTR_NOSYSTEM=1
+export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.excludesFile GIT_CONFIG_VALUE_0=/dev/null
+export GIT_TERMINAL_PROMPT=0 GIT_MERGE_AUTOEDIT=no
 SB=$(mktemp -d "${TMPDIR:-/tmp}/alphagps-git-hooks-test.XXXXXX")
 trap 'rm -rf -- "$SB"' EXIT
 
@@ -56,9 +64,8 @@ check() { # check <场景> <描述> <命令…>：通过计数，失败也计数
   fi
 }
 
-g() { # 沙箱里的 git：不读本机的全局与系统配置，也不受宿主的命令级配置（GIT_CONFIG_PARAMETERS）与配置文件覆盖
-      # （GIT_CONFIG）影响（两者都会压过沙箱仓库自己的 core.hooksPath），不交互
-  env -u GIT_CONFIG_PARAMETERS -u GIT_CONFIG GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 git "$@"
+g() { # 沙箱里的 git：环境已在文件开头整体隔离（不读宿主的全局/系统配置与忽略规则，不交互），等价于 git
+  git "$@"
 }
 
 DIR=''

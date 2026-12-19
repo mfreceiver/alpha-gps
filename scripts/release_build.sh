@@ -48,6 +48,21 @@ on_exit() {
 }
 trap on_exit EXIT
 
+# 历史视图固定为对象库里的真实图：领先提交核对、指纹扫描、推送看的是同一份历史。仓库里的替换引用
+# （refs/replace、宿主另设的 GIT_REPLACE_REF_BASE）与 grafts（info/grafts、GIT_GRAFT_FILE）都能把
+# 「改了又改回去」的提交从 rev-list / diff-tree 里藏掉，让核对对着被改写的历史放行、推送却发真实对象。
+# 两个变量对之后的每条 git 命令（含扫描器的子进程）生效。
+export GIT_NO_REPLACE_OBJECTS=1 GIT_NO_LAZY_FETCH=1 GIT_GRAFT_FILE=/dev/null
+# 新版 git 只要读到 grafts 文件（包括上面的 /dev/null，仓库自己没有 grafts 时也一样）就往 stderr 打过时提示，
+# 每条解析提交的命令都会打一遍。用命令级配置全局关掉，不在每次调用上散落 -c advice.graftFileDeprecated=false；
+# 宿主已有的 GIT_CONFIG_COUNT 成对配置原样保留，这里只追加一条（只影响这一个 advice 键）。
+if [[ -n "${GIT_CONFIG_COUNT:-}" && ! "${GIT_CONFIG_COUNT}" =~ ^[0-9]+$ ]]; then
+  echo "FATAL release_build: 环境变量 GIT_CONFIG_COUNT 不是整数，无法追加命令级配置" >&2
+  exit 1
+fi
+GCC_IDX=$(( ${GIT_CONFIG_COUNT:-0} ))
+export "GIT_CONFIG_KEY_${GCC_IDX}=advice.graftFileDeprecated" "GIT_CONFIG_VALUE_${GCC_IDX}=false" GIT_CONFIG_COUNT=$(( GCC_IDX + 1 ))
+
 SCRIPT_REAL=$(readlink -f -- "${BASH_SOURCE[0]}")
 REPO_ROOT=$(cd "$(dirname "$SCRIPT_REAL")/.." && pwd)
 cd "$REPO_ROOT"
@@ -165,6 +180,9 @@ gh_resp_note() { # <响应体文件>：替代响应体本身的摘要（只报�
   [[ -f "$1" ]] && n=$(wc -c < "$1")
   printf '响应体 %s 字节，不打印' "$n"
 }
+# 服务端返回的字段（ls-remote 输出、release / 资产表的 id、state、size、digest）不进日志：失败诊断只写
+# 本地已知值与固定文案；HTTP 码只回显三位数字（来自 curl 的 -w 输出），其它形态一律 n/a。
+gh_http_note() { [[ "${1:-}" =~ ^[0-9]{3}$ ]] && printf '%s' "$1" || printf 'n/a'; }
 
 # gh_preflight：本地前置检查（在构建/任何对外动作之前执行；失败 = 尚未发布任何东西的普通失败）
 gh_preflight() {
@@ -248,8 +266,7 @@ publish_release() {
     || fail "GitHub 对账：读取 release/$APK_NAME 大小失败"
 
   # 先固定待推送对象（含 annotated tag 本体），扫描与推送使用同一批对象 ID。
-  # 保留三个固定环境变量不变；对会解析 commit/pack 对象并触发 git 2.47+ grafts 过时提示的调用关闭 advice.graftFileDeprecated。
-  export GIT_NO_REPLACE_OBJECTS=1 GIT_NO_LAZY_FETCH=1 GIT_GRAFT_FILE=/dev/null
+  # 历史视图（GIT_NO_REPLACE_OBJECTS / GIT_NO_LAZY_FETCH / GIT_GRAFT_FILE）已在脚本开头全局固定。
   tag_ref="refs/tags/$TAG_NAME"
   tag_oid="$(git rev-parse --verify "$tag_ref")" || fail "本地 tag $TAG_NAME 不可解析"
   LOCAL_SHA="$(git -c advice.graftFileDeprecated=false rev-parse --verify "$tag_oid^{commit}")" || fail "本地 tag $TAG_NAME 未指向 commit"
@@ -271,8 +288,10 @@ publish_release() {
     $2 == t { plain = $1 }
     END { if (peeled != "") print peeled; else if (plain != "") print plain }' <<<"$REMOTE_OUT")"
   if [[ -n "$REMOTE_SHA" ]]; then
+    [[ "$REMOTE_SHA" =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]] \
+      || fail "GitHub 远端 tag 查询返回的 $TAG_NAME 不是对象 ID（ls-remote 输出异常，不回显；fail-closed）"
     [[ "$REMOTE_SHA" == "$LOCAL_SHA" ]] \
-      || fail "GitHub 远端 tag $TAG_NAME 指向 $REMOTE_SHA ≠ 本地 $LOCAL_SHA（禁止移动已发布 tag）"
+      || fail "GitHub 远端 tag $TAG_NAME 指向别的提交（本地 $LOCAL_SHA；远端值不回显；禁止移动已发布 tag）"
     log "GitHub 远端 tag $TAG_NAME 已存在且同 commit → 跳过 tag push"
   else
     timeout 120 git -c advice.graftFileDeprecated=false -c push.followTags=false push --no-recurse-submodules "$GH_URL" "$tag_oid:$tag_ref" \
@@ -295,12 +314,12 @@ publish_release() {
   log "GitHub release"
   local REL_ID="" HTTP RC=0 GETF="$GH_WORK/rel_get.json" RESPF="$GH_WORK/rel_resp.json" BODYF="$GH_WORK/rel_body.json"
   HTTP="$(gh_api api "$GETF" "$GH_API/releases/tags/$TAG_NAME")" || RC=$?
-  [[ "$RC" -eq 0 ]] || fail "GitHub release 查询失败（rc=$RC, HTTP=${HTTP:-n/a}）"
+  [[ "$RC" -eq 0 ]] || fail "GitHub release 查询失败（rc=$RC, HTTP=$(gh_http_note "$HTTP")）"
   if [[ "$HTTP" == "200" ]]; then
     REL_ID="$(rl_gh_release_field "$GETF" id)" || fail "GitHub release 查询响应无有效 id"
     log "GitHub 已有 tag $TAG_NAME 的 release（id=$REL_ID）→ 复用并做资产对账"
   elif [[ "$HTTP" != "404" ]]; then
-    fail "GitHub release 查询失败: HTTP $HTTP（$(gh_resp_note "$GETF")）"
+    fail "GitHub release 查询失败: HTTP $(gh_http_note "$HTTP")（$(gh_resp_note "$GETF")）"
   else
     log "GitHub 无 tag $TAG_NAME 的 release → 新建"
     python3 -c "
@@ -310,7 +329,7 @@ print(json.dumps({'tag_name': '$TAG_NAME', 'name': '$TAG_NAME', 'body': 'alpha-g
     RC=0
     HTTP="$(gh_api api "$RESPF" -X POST -H 'Content-Type: application/json' -d @"$BODYF" "$GH_API/releases")" || RC=$?
     [[ "$RC" -eq 0 && "$HTTP" == "201" ]] \
-      || fail "GitHub release 创建失败（rc=$RC, HTTP=${HTTP:-n/a}；$(gh_resp_note "$RESPF")）"
+      || fail "GitHub release 创建失败（rc=$RC, HTTP=$(gh_http_note "$HTTP")；$(gh_resp_note "$RESPF")）"
     REL_ID="$(rl_gh_release_field "$RESPF" id)" || fail "GitHub release 创建响应无有效 id"
   fi
 
@@ -319,7 +338,7 @@ print(json.dumps({'tag_name': '$TAG_NAME', 'name': '$TAG_NAME', 'body': 'alpha-g
   fetch_asset_line() { # 重新枚举 release，输出本次 APK 资产行（0/1 行）
     RC=0
     HTTP="$(gh_api api "$VF" "$GH_API/releases/$REL_ID")" || RC=$?
-    [[ "$RC" -eq 0 && "$HTTP" == "200" ]] || { gh_err "GitHub release 资产表查询失败: HTTP ${HTTP:-n/a}"; return 1; }
+    [[ "$RC" -eq 0 && "$HTTP" == "200" ]] || { gh_err "GitHub release 资产表查询失败: HTTP $(gh_http_note "$HTTP")"; return 1; }
     local all; all="$(rl_gh_release_field "$VF" assets)" || { gh_err "GitHub 资产表解析失败"; return 1; }
     awk -F'\t' -v n="$APK_NAME" '$1==n' <<<"$all"
   }
@@ -328,12 +347,13 @@ print(json.dumps({'tag_name': '$TAG_NAME', 'name': '$TAG_NAME', 'body': 'alpha-g
     [[ "$(wc -l <<<"$ASSET_LINE")" -eq 1 ]] || fail "GitHub 资产表同名资产出现多次: $APK_NAME"
     local a_size a_sha a_state
     a_size=$(cut -f2 <<<"$ASSET_LINE"); a_sha=$(cut -f3 <<<"$ASSET_LINE"); a_state=$(cut -f4 <<<"$ASSET_LINE")
+    # 以下失败分支不回显服务端字段（state / size / digest 原样进日志等于让响应体内容绕过「不打印响应体」）
     [[ "$a_state" == uploaded ]] \
-      || fail "GitHub 资产 $APK_NAME 状态为 '$a_state'（非 uploaded，疑似残缺上传）；请在 GitHub release 页手工删除后重跑"
+      || fail "GitHub 资产 $APK_NAME 在远端的状态不是 uploaded（服务端 state 不回显；疑似残缺上传）；请在 GitHub release 页手工删除后重跑"
     [[ "$a_size" == "$lsize" ]] \
-      || fail "GitHub 远端资产同名但内容不一致: $APK_NAME（size 远端 $a_size ≠ 本地 $lsize），中止"
+      || fail "GitHub 远端资产同名但内容不一致: $APK_NAME（远端 size 与本地 $lsize 字节不同，远端值不回显），中止"
     if [[ "$a_sha" != "-" && "$a_sha" != "$lsha" ]]; then
-      fail "GitHub 远端资产同名但 sha256 不一致: $APK_NAME（远端 digest $a_sha ≠ 本地 $lsha），中止"
+      fail "GitHub 远端资产同名但 sha256 不一致: $APK_NAME（与本地 $lsha 不同，远端 digest 不回显），中止"
     fi
     log "GitHub 已存在同名资产且 size/digest 一致: $APK_NAME → 跳过上传，进入下载对账"
   else
@@ -342,12 +362,12 @@ print(json.dumps({'tag_name': '$TAG_NAME', 'name': '$TAG_NAME', 'body': 'alpha-g
     HTTP="$(gh_api upload "$UPF" -m 600 -X POST -H 'Content-Type: application/vnd.android.package-archive' \
       --data-binary @"$RELEASE_DIR/$APK_NAME" "$GH_UPLOAD/releases/$REL_ID/assets?name=$APK_NAME")" || RC=$?
     [[ "$RC" -eq 0 && "$HTTP" == "201" ]] \
-      || fail "GitHub 资产上传失败: $APK_NAME（rc=$RC, HTTP=${HTTP:-n/a}；$(gh_resp_note "$UPF")）"
-    pass "GitHub 资产上传 OK: $APK_NAME（HTTP $HTTP）"
+      || fail "GitHub 资产上传失败: $APK_NAME（rc=$RC, HTTP=$(gh_http_note "$HTTP")；$(gh_resp_note "$UPF")）"
+    pass "GitHub 资产上传 OK: $APK_NAME（HTTP $(gh_http_note "$HTTP")）"
     ASSET_LINE="$(fetch_asset_line)" || fail "GitHub 上传后资产枚举失败（fail-closed）"
     [[ -n "$ASSET_LINE" ]] || fail "GitHub 上传后资产表中找不到 $APK_NAME（fail-closed）"
     [[ "$(cut -f4 <<<"$ASSET_LINE")" == uploaded && "$(cut -f2 <<<"$ASSET_LINE")" == "$lsize" ]] \
-      || fail "GitHub 上传后资产状态/size 异常: $(cut -f2,4 <<<"$ASSET_LINE")"
+      || fail "GitHub 上传后资产状态或 size 与本地不一致: $APK_NAME（本地 $lsize 字节；服务端 state / size 不回显）"
   fi
 
   # ④ 对账：下载 browser_download_url（手动走一跳）重算 sha256
@@ -479,14 +499,17 @@ if (( PUBLISH_ONLY )); then
     #   - 只比 tag 与 HEAD 两端的树会漏掉「改了再改回去」的提交，而这些提交同样会被推出去；
     #   - --no-renames：scripts/ 外的文件挪进 scripts/ 时，被删掉的旧路径也要被拦下；
     #   - -m：合并提交相对任一父提交的改动都算数（默认不显示合并提交的差异）；
+    #   - --root：合并进来的无关根提交相对「空树」列出整棵树（不带它时根提交的差异为空，
+    #     一份与 tag 的树相同的无关历史会被静默推送公开）；
     #   - git 命令失败 ≠ 没有改动：读不到改动清单就拒绝（fail-closed）。
-    git merge-base --is-ancestor "$TAG_COMMIT" HEAD \
+    # 历史视图（替换引用 / grafts）由脚本开头的全局环境固定为真实图，这里的核对与推送看到同一份历史。
+    git -c advice.graftFileDeprecated=false merge-base --is-ancestor "$TAG_COMMIT" HEAD \
       || fail "$MODE_FLAG：tag $TAG_NAME 不在 HEAD 的历史上（切回 tag 所在提交重跑）"
-    AHEAD_COMMITS=$(git rev-list "$TAG_COMMIT..HEAD") \
+    AHEAD_COMMITS=$(git -c advice.graftFileDeprecated=false rev-list "$TAG_COMMIT..HEAD") \
       || fail "$MODE_FLAG：列不出 tag $TAG_NAME 之后的提交（git rev-list 失败）"
     for c in $AHEAD_COMMITS; do
       AHEAD_RC=0
-      AHEAD_PATHS="$(git -c core.quotePath=false diff-tree --no-commit-id --name-only --no-renames -r -m "$c")" \
+      AHEAD_PATHS="$(git -c core.quotePath=false -c advice.graftFileDeprecated=false diff-tree --root --no-commit-id --name-only --no-renames -r -m "$c")" \
         || AHEAD_RC=$?
       [[ "$AHEAD_RC" -eq 0 ]] \
         || fail "$MODE_FLAG：读取 tag $TAG_NAME 之后提交 ${c:0:8} 的改动清单失败（git diff-tree rc=$AHEAD_RC），fail-closed"

@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # 离线自测：发版自测共用的沙箱 git 隔离（scripts/release_test_pass_stub.sh 的 sb_git_hermetic / sb_git_init）。
 # 宿主环境里的命令级配置（GIT_CONFIG_PARAMETERS）、配置文件覆盖（GIT_CONFIG）、模板目录（GIT_TEMPLATE_DIR）
-# 与成对的环境配置（GIT_CONFIG_KEY_n / VALUE_n）会压过或绕开夹具写进沙箱仓库的配置：这里用合成的
+# 与成对的环境配置（GIT_CONFIG_KEY_n / VALUE_n）会压过或绕开夹具写进沙箱仓库的配置；定位类变量（GIT_DIR、
+# GIT_WORK_TREE、GIT_INDEX_FILE、GIT_OBJECT_DIRECTORY…）会让 git 把仓库建到夹具之外；宿主另设的 grafts
+# （GIT_GRAFT_FILE）与替换引用（refs/replace、GIT_REPLACE_REF_BASE）会改写沙箱看到的历史：这里用合成的
 # 「宿主来源」逐条守住（沙箱既不被宿主改写，也不改写宿主文件）。所有内容都是合成的，只在临时目录里运行，
 # 不访问网络，不读真实仓库。
 # 运行：bash scripts/sandbox_git_hermetic_test.sh
@@ -67,6 +69,50 @@ echo "== 场景 6: 三种来源同时注入 =="
 check "GIT_CONFIG_PARAMETERS + GIT_CONFIG + GIT_TEMPLATE_DIR 同时注入：沙箱仍自洽" in_hostile all \
   "GIT_CONFIG_PARAMETERS='core.excludesFile=$HOST/ignore' 'core.hooksPath=$HOST/tpl/hooks'" \
   "GIT_CONFIG=$HOST/gitconfig" "GIT_TEMPLATE_DIR=$HOST/tpl"
+
+echo "== 场景 7: 宿主的定位类变量（GIT_DIR / GIT_WORK_TREE / GIT_INDEX_FILE / GIT_OBJECT_DIRECTORY…） =="
+mkdir -p "$HOST/elsewhere"
+# sb_git_init 自己的核对：没先调 sb_git_hermetic、宿主又设了 GIT_DIR 时，仓库建到了别处 → 以 1 失败并点名
+( export "GIT_DIR=$HOST/elsewhere/stray.git"
+  sb_git_init "$TMP/repo-stray" ) >"$TMP/stray.out" 2>&1; STRAY_RC=$?
+check "没先隔离：GIT_DIR 把仓库建到夹具之外时 sb_git_init 以 1 失败" test "$STRAY_RC" -eq 1
+check "没先隔离：失败说明点名夹具目录与 sb_git_hermetic" grep -q '没有建在夹具目录.*sb_git_hermetic' "$TMP/stray.out"
+rm -rf -- "$HOST/elsewhere"
+in_hostile loc "GIT_DIR=$HOST/elsewhere/.git" "GIT_WORK_TREE=$HOST/elsewhere" "GIT_INDEX_FILE=$HOST/elsewhere/index" \
+  "GIT_OBJECT_DIRECTORY=$HOST/elsewhere/objects" "GIT_ALTERNATE_OBJECT_DIRECTORIES=$HOST/elsewhere/objs2" \
+  "GIT_COMMON_DIR=$HOST/elsewhere/common" "GIT_NAMESPACE=hostns" >"$TMP/loc.out" 2>&1
+check "定位类变量同时指向夹具之外：沙箱仓库仍建在夹具目录里且自洽" test $? -eq 0
+sed 's/^/       /' "$TMP/loc.out" | grep -v '^ok' | head -n 3
+check "定位类变量指向的宿主目录没有被写入任何东西" test ! -e "$HOST/elsewhere"
+echo "== 场景 8: 宿主另设的 grafts 与替换引用（GIT_GRAFT_FILE / GIT_REPLACE_REF_BASE / 仓库里的 info/grafts 与 refs/replace） =="
+view_case() { # view_case <环境赋值...>：三提交历史 T → X（加 note）→ Y（删 note），四条改写历史的渠道都布下，
+  # 沙箱隔离后 rev-list / diff-tree 仍看到真实历史（X 的改动可见）
+  local repo=$TMP/repo-view T X Y
+  rm -rf -- "$repo" "$HOST/elsewhere"
+  ( (( $# )) && export "$@"
+    sb_git_hermetic
+    sb_git_init "$repo" || return 1
+    echo base > "$repo/f"; git -C "$repo" add f; git -C "$repo" commit -qm base; T=$(git -C "$repo" rev-parse HEAD)
+    echo x > "$repo/note"; git -C "$repo" add note; git -C "$repo" commit -qm x; X=$(git -C "$repo" rev-parse HEAD)
+    git -C "$repo" rm -q note; git -C "$repo" commit -qm y; Y=$(git -C "$repo" rev-parse HEAD)
+    mkdir -p "$HOST/elsewhere"
+    printf '%s %s\n' "$Y" "$T" > "$repo/.git/info/grafts"   # Y 的父提交改成 T：X 从 rev-list 里消失
+    printf '%s %s\n' "$Y" "$T" > "$HOST/elsewhere/graftfile"
+    # 布下 grafts 之后 git 2.47+ 每次解析对象都打印过时提示，这里只关提示（不影响 grafts 是否生效）
+    vg() { git -c advice.graftFileDeprecated=false "$@"; }
+    vg -C "$repo" update-ref "refs/replace/$X" "$T"          # X 换成 T：Y 的差异变空
+    vg -C "$repo" update-ref "refs/replace-host/$X" "$T"
+    [[ $(vg -C "$repo" rev-list "$T..HEAD" | wc -l) -eq 2 ]] \
+      || { echo "    改写历史的渠道生效了：rev-list 只看到 $(vg -C "$repo" rev-list "$T..HEAD" | wc -l) 个提交" >&2; return 1; }
+    [[ "$(vg -C "$repo" diff-tree --no-commit-id --name-only --no-renames -r -m "$Y")" == note ]] \
+      || { echo "    改写历史的渠道生效了：Y 相对父提交的差异为空" >&2; return 1; }
+    [[ "$(vg -C "$repo" diff-tree --no-commit-id --name-only --no-renames -r -m "$X")" == note ]] || return 1
+    rm -rf -- "$HOST/elsewhere"
+  )
+}
+check "仓库里的 info/grafts 与 refs/replace：沙箱仍看到真实历史" view_case
+check "宿主的 GIT_GRAFT_FILE 与 GIT_REPLACE_REF_BASE：沙箱仍看到真实历史" \
+  view_case "GIT_GRAFT_FILE=$HOST/elsewhere/graftfile" "GIT_REPLACE_REF_BASE=refs/replace-host"
 
 echo
 SCENARIOS=$(grep -c '^echo "== 场景' -- "$0")

@@ -281,6 +281,13 @@ def grel(r):
              "browser_download_url": "https://github.com/mfreceiver/alpha-gps/releases/download/%s/%s" % (r["tag"], a["name"])}
         if os.environ.get("FAKE_GH_BAD_URL"):
             d["browser_download_url"] = "https://evil.example.org/mfreceiver/alpha-gps/releases/download/%s/%s" % (r["tag"], a["name"])
+        # FAKE_GH_ASSET_ECHO：往资产表的服务端字段里塞合成标记——state / size 对全部资产生效；
+        # after 只作用于本次运行新建的 release（上传后复查资产表那一步）。脚本不得把这些字段写进日志。
+        echo = os.environ.get("FAKE_GH_ASSET_ECHO", "")
+        if echo == "state" or (echo == "after" and r.get("fresh")):
+            d["state"] = "STATE-MARKER-7f3a"
+        elif echo == "size":
+            d["size"] = "SIZE-MARKER-7f3a"
         if dm == "none":
             pass
         elif dm == "wrong":
@@ -304,7 +311,7 @@ def handle(u, m):
         if path == GH + "/releases" and m == "POST":
             if env.get("FAKE_GH_FAIL") == "create":
                 return 422, {}, err_body(b'{"message":"Validation Failed"}')
-            state["gh"] = {"id": 21, "tag": json.loads(open(body_file(), "rb").read())["tag_name"], "assets": []}
+            state["gh"] = {"id": 21, "tag": json.loads(open(body_file(), "rb").read())["tag_name"], "assets": [], "fresh": True}
             return 201, {}, j(grel(state["gh"]))
         if path == GH + "/releases/21" and m == "GET":
             return 200, {}, j(grel(state["gh"]))
@@ -395,6 +402,12 @@ case "$sub" in
       if [[ "$dest" == "$CANON" ]]; then
         echo "git $sub $dest ${args[di+1]:-}" >> "$FAKE_DIR/events.log"   # 共用事件流（见 fake curl）
         args[di]=${FAKE_GH_BARE:?}
+        # FAKE_GIT_LSREMOTE_RAW=1：发布步骤里带 `^{}` 剥壳模式的那次 ls-remote 不透传，直接返回一行非对象 ID 的输出
+        if [[ -n "${FAKE_GIT_LSREMOTE_RAW:-}" ]]; then
+          for a in "${args[@]}"; do
+            [[ "$a" == refs/tags/*'^{}' ]] && { printf 'NOT-AN-OID-MARKER\trefs/tags/v0.1.2\n'; exit 0; }
+          done
+        fi
       else
         case "$dest" in
           github|gh|*://*|*@*) echo "BLOCKED $sub dest=$dest" >> "$FAKE_DIR/gitwire.log"
@@ -426,6 +439,24 @@ fi
 exec "${FAKE_REAL_MKTEMP:?}" "$@"
 MKSHIM
 chmod +x "$SHIM/mktemp"
+
+# fake awk：FAKE_AWK_FAIL_TAG=1 时让远端 tag 解析那一次调用（`awk -v t=refs/tags/<tag> …`）以 42 失败，其余调用透传——
+# 验证发布子 shell 里未受保护的命令失败会立即中止（退出码 1、不推送、不发请求），而不是带着空变量继续发布。
+REAL_AWK=$(command -v awk)
+cat > "$SHIM/awk" <<'AWKSHIM'
+#!/usr/bin/env bash
+if [[ "${FAKE_AWK_FAIL_TAG:-}" == 1 ]]; then
+  prev=""
+  for a in "$@"; do
+    if [[ "$prev" == -v && "$a" == t=refs/tags/* ]]; then
+      echo "fake awk: 模拟远端 tag 解析失败（rc=42）" >&2; exit 42
+    fi
+    prev=$a
+  done
+fi
+exec "${FAKE_REAL_AWK:?}" "$@"
+AWKSHIM
+chmod +x "$SHIM/awk"
 
 cat > "$TMP/logq.py" <<'PYEOF'
 import json, sys
@@ -485,7 +516,8 @@ AAPT
 }
 
 fake_reset() { FAKE_DIR=$TMP/fake; rm -rf -- "$FAKE_DIR"; mkdir -p "$FAKE_DIR"; FAKE_LOG=$FAKE_DIR/req.jsonl; : > "$FAKE_LOG"; export FAKE_DIR FAKE_LOG; }
-fake_clear_env() { unset FAKE_GH_FAIL FAKE_GH_DIGEST FAKE_GH_REDIR_HOST FAKE_GH_REDIR_LOCATION FAKE_GH_DOUBLE FAKE_GH_TAMPER FAKE_GH_BAD_URL FAKE_GH_TAG_STATUS FAKE_GH_DOUBLE_BODY FAKE_GH_ERR_BODY FAKE_AAPT_HOOK FAKE_GIT_FAIL_SUB FAKE_MKTEMP_FAIL; }
+fake_clear_env() { unset FAKE_GH_FAIL FAKE_GH_DIGEST FAKE_GH_REDIR_HOST FAKE_GH_REDIR_LOCATION FAKE_GH_DOUBLE FAKE_GH_TAMPER FAKE_GH_BAD_URL FAKE_GH_TAG_STATUS FAKE_GH_DOUBLE_BODY FAKE_GH_ERR_BODY FAKE_AAPT_HOOK FAKE_GIT_FAIL_SUB FAKE_MKTEMP_FAIL \
+  FAKE_GH_ASSET_ECHO FAKE_GIT_LSREMOTE_RAW FAKE_AWK_FAIL_TAG; }
 
 rb() { # rb <SB> <输出文件> <release_build.sh 参数...>   （FAKE_* 由调用方 export 或前缀传入）
   # 沙箱内 git 的全局配置 = 沙箱 HOME/.gitconfig（只含凭据 store），不读宿主全局/系统配置。
@@ -493,10 +525,13 @@ rb() { # rb <SB> <输出文件> <release_build.sh 参数...>   （FAKE_* 由调�
   : > "$FAKE_LOG"; : > "$FAKE_DIR/gitwire.log"; : > "$FAKE_DIR/events.log"
   local -a envu=(GIT_CONFIG_NOSYSTEM=1 "GIT_CONFIG_GLOBAL=$SB/home/.gitconfig")
   [[ -n "${RB_SHELLOPTS:-}" ]] && envu+=(SHELLOPTS=xtrace)   # 以 SHELLOPTS=xtrace 启动（含子 shell 继承）
+  # 去掉测试进程为夹具固定的三个历史视图变量：发版脚本要靠自己的全局固定看到真实历史（只靠宿主环境的
+  # 旧脚本会漏检），不能让夹具的环境替它补上。
   # RB_BASH_FLAGS（如 -x）：用 `bash -x scripts/release_build.sh` 启动
   # shellcheck disable=SC2086
-  ( cd "$SB" && env "${envu[@]}" PATH="$SHIM:$SB/home/jdk/bin:$PATH" HOME="$SB/home" JAVA_HOME="$SB/home/jdk" \
-      FAKE_GH_BARE="$SB-github.git" FAKE_REAL_GIT="$REAL_GIT" FAKE_REAL_MKTEMP="$REAL_MKTEMP" \
+  ( cd "$SB" && env -u GIT_NO_REPLACE_OBJECTS -u GIT_NO_LAZY_FETCH -u GIT_GRAFT_FILE "${envu[@]}" \
+      PATH="$SHIM:$SB/home/jdk/bin:$PATH" HOME="$SB/home" JAVA_HOME="$SB/home/jdk" \
+      FAKE_GH_BARE="$SB-github.git" FAKE_REAL_GIT="$REAL_GIT" FAKE_REAL_MKTEMP="$REAL_MKTEMP" FAKE_REAL_AWK="$REAL_AWK" \
       DSH_KEYSTORE_PASSWORD=x DSH_KEY_PASSWORD=x AAPT_CODE=$FIXTURE_CODE AAPT_VNAME=$FIXTURE_NAME \
       timeout 120 bash ${RB_BASH_FLAGS:-} scripts/release_build.sh 0.1.2 "$@" ) > "$out" 2>&1
 }
@@ -611,6 +646,22 @@ check "该路径未上传" no_sum "uploads.github.com"
 seed_gh_asset same
 FAKE_GH_DIGEST=none rb "$TMP/s6" "$TMP/s8e.log" --publish-only; RC=$?
 check "无 digest、内容相同 → 下载对账通过，退出码 0（跳过上传）" test "$RC" -eq 0
+# 资产表的服务端字段（state / size）不进日志：失败诊断只写本地值与固定措辞（字段值可能被服务端回显成任意内容）
+seed_gh_asset same
+FAKE_GH_ASSET_ECHO=state rb "$TMP/s6" "$TMP/s8f.log" --publish-only; RC=$?
+check "远端资产 state 不是 uploaded → 退出码 1" test "$RC" -eq 1
+check "报告状态不是 uploaded，且不回显服务端 state" bash -c 'grep -q "状态不是 uploaded" "$1" && ! grep -q "MARKER" "$1"' _ "$TMP/s8f.log"
+check "该路径未上传" no_sum "uploads.github.com"
+seed_gh_asset same
+FAKE_GH_ASSET_ECHO=size rb "$TMP/s6" "$TMP/s8g.log" --publish-only; RC=$?
+check "远端资产 size 与本地不同 → 退出码 1，且不回显服务端 size" \
+  bash -c '[[ "$1" -eq 1 ]] && grep -q "内容不一致" "$2" && ! grep -q "MARKER" "$2"' _ "$RC" "$TMP/s8g.log"
+check "该路径未上传" no_sum "uploads.github.com"
+make_sb s8h; fake_reset; fake_clear_env   # 新建 release + 上传后的资产表复查
+FAKE_GH_ASSET_ECHO=after rb "$TMP/s8h" "$TMP/s8h.log" --publish-only; RC=$?
+check "上传后资产 state 异常 → 退出码 1，且不回显服务端 state" \
+  bash -c '[[ "$1" -eq 1 ]] && grep -q "上传后资产状态或 size 与本地不一致" "$2" && ! grep -q "MARKER" "$2"' _ "$RC" "$TMP/s8h.log"
+check "该路径已经上传过一次（失败发生在上传之后的复查）" bash -c 'grep -q "POST uploads.github.com" "$1"' _ <(summ)
 
 echo "== 场景 9: GitHub 失败 → 退出码 1，已完成部分不回滚，提示重跑 =="
 make_sb s10; fake_reset; fake_clear_env
@@ -796,6 +847,22 @@ sb_commit() { ( cd "$1" && shift && git -c user.email=t@t -c user.name=t "$@" );
 fail_closed() { # fail_closed <rc>：退出码 1、零 git 传输、零 API 请求
   [[ "$1" -eq 1 ]] && ! grep -q -E 'ls-remote|push|BLOCKED' "$FAKE_DIR/gitwire.log" && test ! -s "$FAKE_LOG"
 }
+no_push_no_api() { # 允许只读的 ls-remote 发生过，但不推送、不拒绝、零 API 请求
+  ! grep -q -E 'push|BLOCKED' "$FAKE_DIR/gitwire.log" && test ! -s "$FAKE_LOG"
+}
+pinned_env() { # pinned_env <FAKE_GIT_ENV_LOG 文件> <必须出现的子命令,逗号分隔>：日志里每一次 git 调用都带
+  # GIT_NO_REPLACE_OBJECTS=1 GIT_NO_LAZY_FETCH=1 GIT_GRAFT_FILE=/dev/null（门禁、扫描、推送看到同一份历史）
+  python3 - "$1" "$2" <<'PY'
+import sys
+rows = [line.rstrip("\n").split("\t") for line in open(sys.argv[1])]
+assert rows, "no git calls logged"
+bad = [r for r in rows if r[1:] != ["1", "1", "/dev/null"]]
+assert not bad, f"history view not pinned: {bad}"
+subs = {r[0] for r in rows}
+missing = {s for s in sys.argv[2].split(",") if s} - subs
+assert not missing, f"missing subcmds: {sorted(missing)} in {sorted(subs)}"
+PY
+}
 
 echo "== 场景 15b: HEAD 领先 tag 的门禁逐提交核对（挪动 / 加了又删 / 合并 / git 失败） =="
 make_sb s16e; fake_reset; fake_clear_env
@@ -809,8 +876,10 @@ make_sb s16f; fake_reset; fake_clear_env
 printf 'note\n' > "$TMP/s16f/root-note.txt"
 sb_commit "$TMP/s16f" add -- root-note.txt && sb_commit "$TMP/s16f" commit -qm add-note \
   && sb_commit "$TMP/s16f" rm -q -- root-note.txt && sb_commit "$TMP/s16f" commit -qm drop-note
-rb "$TMP/s16f" "$TMP/s16f.log" --publish-only; RC=$?
+FAKE_GIT_ENV_LOG="$TMP/s16f.env" rb "$TMP/s16f" "$TMP/s16f.log" --publish-only; RC=$?
 check "根目录文件加了又删（两端树无差异）→ 退出码 1，零请求零传输" fail_closed "$RC"
+check "门禁的 rev-list / diff-tree 与推送看到同一份历史（全部 git 调用都带三个固定对象变量）" \
+  pinned_env "$TMP/s16f.env" rev-list,diff-tree
 check "报告中途提交触碰的根目录文件（root-note.txt）" bash -c 'grep -q "scripts/ 之外的文件（root-note.txt）" "$1"' _ "$TMP/s16f.log"
 merge_sides() { # merge_sides <沙箱> <evil|空>：从 tag 拉两条只改 scripts/ 的分支并做 --no-ff 合并；evil 时合并提交夹带 scripts/ 外的改动
   local SB=$1 evil=$2
@@ -839,6 +908,68 @@ FAKE_GIT_FAIL_SUB=diff-tree rb "$TMP/s16i" "$TMP/s16i.log" --publish-only; RC=$?
 check "读不到领先提交的改动清单（git diff-tree 失败）→ 退出码 1，零请求零传输" fail_closed "$RC"
 check "报告改动清单读取失败（fail-closed）" grep -q "改动清单失败" "$TMP/s16i.log"
 
+# 历史视图：仓库自带 grafts / 替换引用时，门禁与推送必须看到同一份（对象库里的真实）历史，中途提交不能被藏掉
+add_drop() { # add_drop <沙箱>：tag 之后根目录文件加了又删
+  local SB=$1
+  printf 'note\n' > "$SB/root-note.txt"
+  sb_commit "$SB" add -- root-note.txt && sb_commit "$SB" commit -qm add-note \
+    && sb_commit "$SB" rm -q -- root-note.txt && sb_commit "$SB" commit -qm drop-note
+}
+view_paths() { # view_paths <env -u 的变量> <沙箱>：去掉该固定变量后的历史视图里，tag 之后各提交的改动清单
+  # 按旧门禁的读法（逐提交 diff-tree，不加 --root）；输出为空表示这种视图把「加了又删」的提交藏干净了
+  local c
+  env -u "$1" git -C "$2" rev-list "$TAGV..HEAD" 2>/dev/null | while IFS= read -r c; do
+    env -u "$1" git -C "$2" diff-tree --no-commit-id --name-only --no-renames -r -m "$c" 2>/dev/null
+  done
+}
+pinned_paths() { # pinned_paths <沙箱>：固定视图（测试进程导出的三个变量）下 tag 之后各提交的改动清单
+  local c
+  git -C "$1" rev-list "$TAGV..HEAD" 2>/dev/null | while IFS= read -r c; do
+    git -C "$1" diff-tree --no-commit-id --name-only --no-renames -r -m "$c" 2>/dev/null
+  done
+}
+see_note() { # see_note <改动清单>：清单里有 root-note.txt
+  [[ -n "$1" ]] && grep -q "root-note.txt" <<<"$1"
+}
+make_sb s16n; fake_reset; fake_clear_env
+add_drop "$TMP/s16n"
+mkdir -p "$TMP/s16n/.git/info"
+printf '%s %s\n' "$(git -C "$TMP/s16n" rev-parse HEAD)" "$(git -C "$TMP/s16n" rev-parse "$TAGV")" > "$TMP/s16n/.git/info/grafts"
+VH=$(view_paths GIT_GRAFT_FILE "$TMP/s16n")
+if [[ -z "$VH" ]]; then
+  PP=$(pinned_paths "$TMP/s16n")
+  check "控制探针：固定视图下能看到这笔提交的改动（root-note.txt）" see_note "$PP"
+  rb "$TMP/s16n" "$TMP/s16n.log" --publish-only; RC=$?
+  check "带 info/grafts（把加了又删的提交从历史里接掉）→ 退出码 1，零请求零传输" fail_closed "$RC"
+  check "报告被 grafts 藏掉的那笔提交改了根目录文件（root-note.txt）" \
+    bash -c 'grep -q "scripts/ 之外的文件（root-note.txt）" "$1"' _ "$TMP/s16n.log"
+  check "日志没有 grafts 过时提示" bash -c '! grep -Eq "^[[:space:]]*(提示：|hint:).*(info/grafts|graftFileDeprecated)" "$1"' _ "$TMP/s16n.log"
+else
+  echo "SKIP - info/grafts 场景: 当前 git（$("$REAL_GIT" --version)）不再按 grafts 改写历史（改动清单 ${#VH} 字节非空），跳过"
+fi
+make_sb s16p; fake_reset; fake_clear_env
+add_drop "$TMP/s16p"
+# 替换引用把「加了又删」的第一笔提交换成一笔同树的无害提交（父提交与树都与 tag 相同）：门禁看到的两笔提交都没有差异
+SUB=$(git -C "$TMP/s16p" commit-tree "$(git -C "$TMP/s16p" rev-parse "$TAGV^{tree}")" -p "$TAGV" -m substitute)
+git -C "$TMP/s16p" replace "$(git -C "$TMP/s16p" rev-parse HEAD~1)" "$SUB"
+VR=$(view_paths GIT_NO_REPLACE_OBJECTS "$TMP/s16p")
+check "控制探针：启用替换引用后 tag 之后各提交的改动清单为空（旧门禁看不到 root-note.txt）" test -z "$VR"
+PP=$(pinned_paths "$TMP/s16p")
+check "控制探针：固定视图下能看到这笔提交的改动（root-note.txt）" see_note "$PP"
+FAKE_GIT_ENV_LOG="$TMP/s16p.env" rb "$TMP/s16p" "$TMP/s16p.log" --publish-only; RC=$?
+check "带替换引用（refs/replace/… 把加了又删的提交换成 tag）→ 退出码 1，零请求零传输" fail_closed "$RC"
+check "报告被替换引用藏掉的那笔提交改了根目录文件（root-note.txt）" \
+  bash -c 'grep -q "scripts/ 之外的文件（root-note.txt）" "$1"' _ "$TMP/s16p.log"
+check "门禁与推送的全部 git 调用都带三个固定对象变量" pinned_env "$TMP/s16p.env" rev-list,diff-tree
+# 树内容与 tag 相同的无关根提交被合并进来：它没有父提交，diff-tree 不加 --root 时改动清单为空
+make_sb s16q; fake_reset; fake_clear_env
+BR=$(git -C "$TMP/s16q" symbolic-ref --short HEAD)
+( cd "$TMP/s16q" && git checkout -q --orphan alien "$TAGV" && git -c user.email=t@t -c user.name=t commit -qm alien-root \
+    && git checkout -q "$BR" && git -c user.email=t@t -c user.name=t merge -q --no-ff --no-edit --allow-unrelated-histories alien )
+rb "$TMP/s16q" "$TMP/s16q.log" --publish-only; RC=$?
+check "合并进树内容相同的无关根提交 → 退出码 1，零请求零传输" fail_closed "$RC"
+check "报告该根提交整棵树里的 scripts/ 外文件（.gitignore）" grep -q "scripts/ 之外的文件（.gitignore）" "$TMP/s16q.log"
+
 echo "== 场景 15c: 退出码只有 0 / 1 =="
 make_sb s16j; fake_reset; fake_clear_env
 rm -rf -- "$TMP/s16j/.git"
@@ -854,6 +985,16 @@ FAKE_MKTEMP_FAIL=1 rb "$TMP/s16m" "$TMP/s16m.log" --publish-only; RC=$?
 check "发布临时目录建不出来（mktemp -d 失败）→ 退出码 1" test "$RC" -eq 1
 check "输出『GitHub 发布步骤失败』" grep -q "GitHub 发布步骤失败" "$TMP/s16m.log"
 check "临时目录失败时零传输零请求" fail_closed "$RC"
+make_sb s16r; fake_reset; fake_clear_env
+FAKE_GIT_LSREMOTE_RAW=1 rb "$TMP/s16r" "$TMP/s16r.log" --publish-only; RC=$?   # 远端 tag 查询返回一行非对象 ID
+check "ls-remote 返回非对象 ID → 退出码 1" test "$RC" -eq 1
+check "不推送、不发 API 请求" no_push_no_api
+check "报告远端 tag 值不是对象 ID，且不回显该值" bash -c 'grep -q "不是对象 ID" "$1" && ! grep -q "MARKER" "$1"' _ "$TMP/s16r.log"
+make_sb s16s; fake_reset; fake_clear_env
+FAKE_AWK_FAIL_TAG=1 rb "$TMP/s16s" "$TMP/s16s.log" --publish-only; RC=$?
+check "发布子 shell 里未受保护的命令失败（远端 tag 解析 awk rc=42）→ 退出码 1" test "$RC" -eq 1
+check "失败后不推送、不发 API 请求" no_push_no_api
+check "输出『GitHub 发布步骤失败』并带子步骤 rc=42" bash -c 'grep -q "GitHub 发布步骤失败（子步骤 rc=42" "$1"' _ "$TMP/s16s.log"
 
 echo "== 场景 16: 脚本变异验证（证明重定向用例能检出弱实现） =="
 make_sb mutA; fake_reset; fake_clear_env
@@ -1401,7 +1542,8 @@ check "s25 样本不命中（仅普通日志行）" no_grafts_advice "$TMP/s25_s
 check "s25 样本不命中（仅参数回显含 advice.graftFileDeprecated=false）" no_grafts_advice "$TMP/s25_sample_arg_echo"
 check "s25 样本不命中（仅普通日志行含 info/grafts）" no_grafts_advice "$TMP/s25_sample_plain_grafts"
 PROBE_REV=$(git -C "$TMP/s25" rev-parse --verify "refs/tags/$TAGV")
-( cd "$TMP/s25" && HOME="$TMP/s25/home" GIT_GRAFT_FILE=/dev/null "$REAL_GIT" rev-parse --verify "$PROBE_REV^{commit}" ) >/dev/null 2>"$TMP/s25_probe.err"
+# 探针在 advice 打开的条件下跑（去掉测试进程为夹具关提示用的成对配置），如实反映当前 git 的默认行为
+( cd "$TMP/s25" && env -u GIT_CONFIG_COUNT HOME="$TMP/s25/home" GIT_GRAFT_FILE=/dev/null "$REAL_GIT" rev-parse --verify "$PROBE_REV^{commit}" ) >/dev/null 2>"$TMP/s25_probe.err"
 PROBE_LINES=$(wc -l < "$TMP/s25_probe.err" | tr -d ' ')
 echo "控制探针: GIT_GRAFT_FILE=/dev/null git rev-parse <rev>^{commit} → stderr=${PROBE_LINES} 行 (git=$("$REAL_GIT" --version))"
 if (( PROBE_LINES > 0 )) && has_grafts_advice "$TMP/s25_probe.err"; then
@@ -1421,6 +1563,9 @@ if (( PROBE_LINES > 0 )) && has_grafts_advice "$TMP/s25_probe.err"; then
     check_s25_env "$TMP/s25_push.env" "rev-parse,symbolic-ref,rev-list,cat-file,ls-remote,push" ""
   check "s25c（幂等路径）：扫描、远端查询与分支登记的全部 git 调用仍带 GIT_NO_REPLACE_OBJECTS=1 GIT_NO_LAZY_FETCH=1 GIT_GRAFT_FILE=/dev/null" \
     check_s25_env "$TMP/s25_idem.env" "rev-parse,rev-list,symbolic-ref,cat-file,ls-remote" "push"
+  # 25d：历史视图在脚本开头全局固定——前置检查与门禁阶段（最后一次 config 之前）的 git 调用与推送看到同一份历史
+  check "s25d：前置与门禁阶段的全部 git 调用同样带三个固定对象变量（门禁与推送同一份历史视图）" \
+    pinned_env "$TMP/s25_push.env" ""
 else
   echo "SKIP - 场景 23: 当前 git 未对 GIT_GRAFT_FILE=/dev/null 打印 grafts 过时提示（控制探针 stderr=${PROBE_LINES} 行），跳过 grafts 回归断言"
 fi
