@@ -369,6 +369,15 @@ class GlassComponentLogicTest {
     }
 
     @Test
+    fun scaledGlassRimBrushPreservesGradientWithinUnitRange() {
+        val token = GlassTokens.LightFloat
+        assertEquals(glassRimBrush(token).hashCode(), glassRimBrush(token, 1f).hashCode())
+        // Clamped outside 0..1 without throwing.
+        glassRimBrush(token, -0.5f)
+        glassRimBrush(token, 1.5f)
+    }
+
+    @Test
     fun capsuleGlassRolesMapToTints() {
         assertEquals(com.sasch.cameragps.sharednew.ui.theme.GlassTintRole.Accent, capsuleGlassTintRole(CapsuleRole.Primary))
         assertEquals(com.sasch.cameragps.sharednew.ui.theme.GlassTintRole.Accent, capsuleGlassTintRole(CapsuleRole.GlassPrimary))

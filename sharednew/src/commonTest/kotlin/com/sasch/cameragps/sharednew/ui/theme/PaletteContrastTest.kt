@@ -315,6 +315,35 @@ class PaletteContrastTest {
     }
 
     @Test
+    fun viewerSheetNestedBlockAndOptionsStayReadable() {
+        val viewer = GlassTokens.Viewer
+        val failures = mutableListOf<String>()
+        listOf(light, dark).forEach { c ->
+            val blockPlain = Contrast.over(viewer.fill, c.viewerSheet)
+            val blockSheen = Contrast.over(GlassHighlight.copy(alpha = viewer.sheen), blockPlain)
+            val blockSurfaces = listOf(blockPlain, blockSheen)
+            listOf(GlassTintRole.Neutral, GlassTintRole.Accent).forEach { tintRole ->
+                val tint = GlassTints.of(tintRole, c).tint
+                val optionFill = tintOver(tint, viewer.fill)
+                val optionPlain = blockSurfaces.map { Contrast.over(optionFill, it) }
+                val optionSheen = optionPlain.map { Contrast.over(GlassHighlight.copy(alpha = viewer.sheen), it) }
+                val optionSurfaces = optionPlain + optionSheen
+                listOf(
+                    Triple("onPhoto", c.onPhoto, Contrast.AA_TEXT),
+                    Triple("onPhotoSecondary", c.onPhotoSecondary, Contrast.AA_TEXT),
+                    Triple("onPhotoMuted", c.onPhotoMuted, Contrast.AA_LARGE),
+                ).forEach { (roleName, fg, min) ->
+                    val ratio = minRatio(fg, optionSurfaces)
+                    if (ratio < min) {
+                        failures += "dark=${c.isDark} viewerSheet->Viewer->$tintRole $roleName: $ratio < $min"
+                    }
+                }
+            }
+        }
+        assertTrue(failures.isEmpty(), failures.joinToString("\n"))
+    }
+
+    @Test
     fun warningIconMeetsNonTextContrastOnAllLevels() {
         listOf(light, dark).forEach { c ->
             listOf(GlassLevel.Card, GlassLevel.Float, GlassLevel.Modal).forEach { level ->

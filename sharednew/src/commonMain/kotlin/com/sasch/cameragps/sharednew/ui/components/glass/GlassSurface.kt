@@ -2,7 +2,6 @@ package com.sasch.cameragps.sharednew.ui.components.glass
 
 import androidx.compose.foundation.indication
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -24,10 +23,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
@@ -41,6 +38,7 @@ import com.sasch.cameragps.sharednew.ui.theme.AlphaSpacing
 import com.sasch.cameragps.sharednew.ui.theme.AlphaTheme
 import com.sasch.cameragps.sharednew.ui.theme.GlassHighlight
 import com.sasch.cameragps.sharednew.ui.theme.GlassLevel
+import com.sasch.cameragps.sharednew.ui.theme.GlassOpticalRole
 import com.sasch.cameragps.sharednew.ui.theme.GlassRenderMode
 import com.sasch.cameragps.sharednew.ui.theme.GlassShadowToken
 import com.sasch.cameragps.sharednew.ui.theme.GlassToken
@@ -119,12 +117,18 @@ fun Modifier.glass(
     val backdrop = LocalGlassBackdrop.current
     val token = GlassTokens.of(level, colors.isDark)
     val paint = resolveGlassPaint(token, AlphaTheme.glassRenderMode, backdrop != null, LocalGlassDepth.current, tint, shadow)
+    val noise = effectiveGlassNoise(
+        token = token,
+        blurActive = paint.blur,
+        capabilities = LocalGlassCapabilities.current,
+        enhanced = false,
+    )
     val baseColor = colors.backdropBase
     val solid = tintOver(tint, token.solidFill)
-    val style = remember(token, baseColor, paint.fill, solid) {
+    val style = remember(token, baseColor, paint.fill, solid, noise) {
         HazeBlurStyle {
             blurRadius(token.blurRadius)
-            noiseFactor(token.noise)
+            noiseFactor(noise)
             backgroundColor(baseColor)
             // One SrcOver tint lets Haze fuse noise + tint into a single shader pass (API 33+).
             colorEffects(listOf(HazeColorEffect.tint(paint.fill)))
@@ -148,41 +152,23 @@ fun Modifier.glass(
         .then(shadowModifier)
         .clip(shape)
         .then(fillModifier)
-        .drawWithCache {
-            val sheen = Brush.verticalGradient(
-                0f to GlassHighlight.copy(alpha = token.sheen),
-                0.55f to Color.Transparent,
-            )
-            val band = token.bandHeight.toPx().coerceAtMost(size.height * 0.3f)
-            val highlight = Brush.verticalGradient(
-                0f to token.innerHighlight,
-                1f to Color.Transparent,
-                startY = 0f,
-                endY = band,
-            )
-            val innerShadow = Brush.verticalGradient(
-                0f to Color.Transparent,
-                1f to token.innerShadow,
-                startY = size.height - band,
-                endY = size.height,
-            )
-            onDrawBehind {
-                drawRect(sheen)
-                drawRect(highlight, size = Size(size.width, band))
-                drawRect(innerShadow, topLeft = Offset(0f, size.height - band), size = Size(size.width, band))
-            }
-        }
-        .border(width = token.rimWidth, brush = glassRimBrush(token), shape = shape)
+        .glassHighlightsAndRim(token, shape, rimScale = 1f)
 }
 
 /** Edge light: white [GlassToken.rimTop] at top-start → [GlassToken.rimBottom] → dark rim at bottom-end. */
-fun glassRimBrush(token: GlassToken): Brush = Brush.linearGradient(
-    0f to GlassHighlight.copy(alpha = token.rimTop),
-    0.45f to GlassHighlight.copy(alpha = token.rimBottom),
-    1f to token.rimShade,
-    start = Offset.Zero,
-    end = Offset.Infinite,
-)
+fun glassRimBrush(token: GlassToken): Brush = glassRimBrush(token, scale = 1f)
+
+/** Edge light scaled by [scale] (used while enhanced optical fresnel/specular is active). */
+internal fun glassRimBrush(token: GlassToken, scale: Float): Brush {
+    val s = scale.coerceIn(0f, 1f)
+    return Brush.linearGradient(
+        0f to GlassHighlight.copy(alpha = token.rimTop * s),
+        0.45f to GlassHighlight.copy(alpha = token.rimBottom * s),
+        1f to token.rimShade.copy(alpha = token.rimShade.alpha * s),
+        start = Offset.Zero,
+        end = Offset.Infinite,
+    )
+}
 
 private fun GlassShadowToken.asShadow() = Shadow(radius = blur, color = color, offset = DpOffset(0.dp, offsetY))
 
@@ -206,6 +192,7 @@ fun GlassSurface(
     contentPadding: PaddingValues = PaddingValues(0.dp),
     contentAlignment: Alignment = Alignment.TopStart,
     tint: Color = Color.Transparent,
+    opticalRole: GlassOpticalRole = GlassOpticalRole.None,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
@@ -221,20 +208,78 @@ fun GlassSurface(
     } else {
         Modifier
     }
+    if (opticalRole == GlassOpticalRole.None) {
+        Box(
+            modifier = modifier
+                .then(clickModifier)
+                .motionPress(interaction, enabled && onClick != null)
+                .glass(level, shape, tint = tint)
+                .then(if (onClick != null) Modifier.indication(interaction, ripple()) else Modifier)
+                .padding(contentPadding),
+            contentAlignment = contentAlignment,
+        ) {
+            CompositionLocalProvider(
+                LocalContentColor provides glassContentColor(level),
+                LocalGlassDepth provides LocalGlassDepth.current + 1,
+            ) {
+                content()
+            }
+        }
+        return
+    }
+
+    val colors = AlphaTheme.colors
+    val backdrop = LocalGlassBackdrop.current
+    val depth = LocalGlassDepth.current
+    val token = GlassTokens.of(level, colors.isDark)
+    val paint = resolveGlassPaint(token, AlphaTheme.glassRenderMode, backdrop != null, depth, tint, shadow = true)
+    val opticalPlan = resolveGlassOpticalPlan(
+        token = token,
+        role = opticalRole,
+        dark = colors.isDark,
+        blurActive = paint.blur,
+        depth = depth,
+        capabilities = LocalGlassCapabilities.current,
+        policy = LocalGlassEnhancementPolicy.current,
+    )
+    val opticalKey = remember { Any() }
+    val shadowModifier = if (paint.shadow) {
+        Modifier
+            .dropShadow(shape, token.ambientShadow.asShadow())
+            .dropShadow(shape, token.keyShadow.asShadow())
+    } else {
+        Modifier
+    }
     Box(
         modifier = modifier
             .then(clickModifier)
             .motionPress(interaction, enabled && onClick != null)
-            .glass(level, shape, tint = tint)
-            .then(if (onClick != null) Modifier.indication(interaction, ripple()) else Modifier)
-            .padding(contentPadding),
+            .then(shadowModifier)
+            .clip(shape)
+            .then(if (onClick != null) Modifier.indication(interaction, ripple()) else Modifier),
         contentAlignment = contentAlignment,
     ) {
-        CompositionLocalProvider(
-            LocalContentColor provides glassContentColor(level),
-            LocalGlassDepth provides LocalGlassDepth.current + 1,
+        GlassMaterialLayer(
+            modifier = Modifier.matchParentSize(),
+            backdrop = backdrop,
+            token = token,
+            paint = paint,
+            baseColor = colors.backdropBase,
+            solid = tintOver(tint, token.solidFill),
+            shape = shape,
+            opticalPlan = opticalPlan,
+            opticalKey = opticalKey,
+        )
+        Box(
+            modifier = Modifier.padding(contentPadding),
+            contentAlignment = contentAlignment,
         ) {
-            content()
+            CompositionLocalProvider(
+                LocalContentColor provides glassContentColor(level),
+                LocalGlassDepth provides depth + 1,
+            ) {
+                content()
+            }
         }
     }
 }

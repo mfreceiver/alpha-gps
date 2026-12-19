@@ -6,6 +6,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.staticCompositionLocalOf
+import com.sasch.cameragps.sharednew.ui.components.glass.LocalGlassCapabilities
+import com.sasch.cameragps.sharednew.ui.components.glass.rememberGlassCapabilities
 
 /** Palette of the enclosing [CameraGpsTheme]; light palette when read outside one (tests). */
 val LocalAlphaColors = staticCompositionLocalOf { LightAlphaColors }
@@ -33,9 +35,11 @@ fun CameraGpsTheme(
     content: @Composable () -> Unit,
 ) {
     val colors = if (darkTheme) DarkAlphaColors else LightAlphaColors
+    val glassCapabilities = rememberGlassCapabilities()
     CompositionLocalProvider(
         LocalAlphaColors provides colors,
         LocalGlassRenderMode provides glassRenderMode,
+        LocalGlassCapabilities provides glassCapabilities,
     ) {
         MaterialTheme(
             colorScheme = if (darkTheme) DarkColorScheme else LightColorScheme,

@@ -6,6 +6,7 @@ import com.sasch.cameragps.sharednew.ui.components.glass.dialogButtonRoles
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
@@ -80,5 +81,65 @@ class GlassTokensTest {
         assertTrue(AlphaDimens.minTouchTarget >= 48.dp)
         assertTrue(AlphaDimens.minDenseTouchTarget >= 40.dp)
         assertEquals(318.dp, AlphaDimens.dialogWidth)
+    }
+
+    @Test
+    fun opticalAndScrollEdgeAndDepthTokensFollowSpec() {
+        assertEquals(0.68f, GlassTokens.scrollEdge.peakAlpha, 0.0001f)
+        assertEquals(0.92f, GlassTokens.scrollEdge.midAlphaFactor, 0.0001f)
+        assertEquals(0.78f, GlassTokens.scrollEdge.lowAlphaFactor, 0.0001f)
+        assertEquals(6.dp, GlassTokens.modalDepth.radius)
+
+        assertNull(GlassTokens.optics(GlassOpticalRole.None, dark = false))
+        assertNull(GlassTokens.optics(GlassOpticalRole.None, dark = true))
+
+        val lightTop = GlassTokens.optics(GlassOpticalRole.TopBar, dark = false)!!
+        val darkTop = GlassTokens.optics(GlassOpticalRole.TopBar, dark = true)!!
+        assertEquals(8.dp, lightTop.rim)
+        assertEquals(6.dp, lightTop.bend)
+        assertEquals(10.dp, lightTop.preBlur)
+        assertEquals(1.10f, lightTop.saturation, 0.0001f)
+        assertEquals(0.065f, lightTop.fresnel, 0.0001f)
+        assertEquals(0.075f, lightTop.specular, 0.0001f)
+        assertEquals(0.075f * 0.75f, darkTop.specular, 0.0001f)
+        assertEquals(0.65f, lightTop.existingRimScale, 0.0001f)
+
+        val floating = GlassTokens.optics(GlassOpticalRole.FloatingBar, dark = false)!!
+        assertEquals(9.dp, floating.rim)
+        assertEquals(7.dp, floating.bend)
+        assertEquals(12.dp, floating.preBlur)
+        assertEquals(1.08f, floating.saturation, 0.0001f)
+        assertEquals(0.055f, floating.fresnel, 0.0001f)
+        assertEquals(0.065f, floating.specular, 0.0001f)
+        assertEquals(0.065f * 0.75f, GlassTokens.optics(GlassOpticalRole.FloatingBar, dark = true)!!.specular, 0.0001f)
+
+        val icon = GlassTokens.optics(GlassOpticalRole.IconButton, dark = false)!!
+        assertEquals(7.dp, icon.rim)
+        assertEquals(5.dp, icon.bend)
+        assertEquals(8.dp, icon.preBlur)
+        assertEquals(1.08f, icon.saturation, 0.0001f)
+        assertEquals(0.060f, icon.fresnel, 0.0001f)
+        assertEquals(0.080f, icon.specular, 0.0001f)
+        assertEquals(0.080f * 0.75f, GlassTokens.optics(GlassOpticalRole.IconButton, dark = true)!!.specular, 0.0001f)
+
+        val segmented = GlassTokens.optics(GlassOpticalRole.SegmentedThumb, dark = false)!!
+        assertEquals(6.dp, segmented.rim)
+        assertEquals(4.dp, segmented.bend)
+        assertEquals(8.dp, segmented.preBlur)
+        assertEquals(1.06f, segmented.saturation, 0.0001f)
+        assertEquals(0.045f, segmented.fresnel, 0.0001f)
+        assertEquals(0.055f, segmented.specular, 0.0001f)
+        assertEquals(0.055f * 0.75f, GlassTokens.optics(GlassOpticalRole.SegmentedThumb, dark = true)!!.specular, 0.0001f)
+
+        val viewerLight = GlassTokens.optics(GlassOpticalRole.ViewerChrome, dark = false)!!
+        val viewerDark = GlassTokens.optics(GlassOpticalRole.ViewerChrome, dark = true)!!
+        assertEquals(viewerDark, viewerLight)
+        assertEquals(8.dp, viewerDark.rim)
+        assertEquals(5.dp, viewerDark.bend)
+        assertEquals(14.dp, viewerDark.preBlur)
+        assertEquals(1.00f, viewerDark.saturation, 0.0001f)
+        assertEquals(0.035f, viewerDark.fresnel, 0.0001f)
+        assertEquals(0.045f * 0.75f, viewerDark.specular, 0.0001f)
+        assertEquals(0.65f, viewerDark.existingRimScale, 0.0001f)
     }
 }

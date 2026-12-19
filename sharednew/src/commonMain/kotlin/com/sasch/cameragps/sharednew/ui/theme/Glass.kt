@@ -71,10 +71,10 @@ object GlassTokens {
 
     val LightCard = GlassToken(
         blurRadius = 20.dp,
-        fill = Color(0xFFFFFCFF).copy(alpha = 0.57f),
+        fill = Color(0xFFFFFCFF).copy(alpha = 0.53f),
         solidFill = Color(0xFFF8F5FC).copy(alpha = 0.95f),
         rimTop = 0.95f, rimBottom = 0.30f, rimShade = LightShadow.copy(alpha = 0.08f), rimWidth = 1.5.dp,
-        sheen = 0.18f,
+        sheen = 0.15f,
         innerHighlight = White.copy(alpha = 0.70f), innerShadow = LightShadow.copy(alpha = 0.05f), bandHeight = 6.dp,
         noise = 0.04f,
         ambientShadow = GlassShadowToken(8.dp, 24.dp, LightShadow.copy(alpha = 0.09f)),
@@ -82,10 +82,10 @@ object GlassTokens {
     )
     val LightFloat = GlassToken(
         blurRadius = 28.dp,
-        fill = Color(0xFFFAF8FE).copy(alpha = 0.78f),
+        fill = Color(0xFFFAF8FE).copy(alpha = 0.74f),
         solidFill = Color(0xFFF8F6FD).copy(alpha = 0.97f),
         rimTop = 0.95f, rimBottom = 0.36f, rimShade = LightShadow.copy(alpha = 0.10f), rimWidth = 1.5.dp,
-        sheen = 0.13f,
+        sheen = 0.11f,
         innerHighlight = White.copy(alpha = 0.80f), innerShadow = LightShadow.copy(alpha = 0.06f), bandHeight = 6.dp,
         noise = 0.05f,
         ambientShadow = GlassShadowToken(10.dp, 28.dp, LightShadow.copy(alpha = 0.14f)),
@@ -154,7 +154,107 @@ object GlassTokens {
         GlassLevel.Modal -> if (dark) DarkModal else LightModal
         GlassLevel.Viewer -> Viewer
     }
+
+    /** Scroll edge transition gradient parameters shared across scrolling containers. */
+    val scrollEdge: GlassScrollEdgeToken = GlassScrollEdgeToken(
+        peakAlpha = 0.68f,
+        midAlphaFactor = 0.92f,
+        lowAlphaFactor = 0.78f,
+    )
+
+    /** Backdrop blur radius applied to the page layer beneath a modal surface. */
+    val modalDepth: GlassDepthToken = GlassDepthToken(radius = 6.dp)
+
+    /**
+     * Optical refraction / highlight token for [role] in the given theme, or null for
+     * [GlassOpticalRole.None]. Dark mode scales [GlassOpticsToken.specular] by `0.75f`;
+     * [GlassOpticalRole.ViewerChrome] is always dark and keeps saturation neutral (`1.0f`).
+     */
+    fun optics(role: GlassOpticalRole, dark: Boolean): GlassOpticsToken? = when (role) {
+        GlassOpticalRole.None -> null
+        GlassOpticalRole.TopBar -> opticsToken(
+            rim = 8.dp, bend = 6.dp, preBlur = 10.dp,
+            saturation = 1.10f, fresnel = 0.065f, specular = 0.075f,
+            dark = dark, existingRimScale = 0.65f,
+        )
+        GlassOpticalRole.FloatingBar -> opticsToken(
+            rim = 9.dp, bend = 7.dp, preBlur = 12.dp,
+            saturation = 1.08f, fresnel = 0.055f, specular = 0.065f,
+            dark = dark, existingRimScale = 0.65f,
+        )
+        GlassOpticalRole.IconButton -> opticsToken(
+            rim = 7.dp, bend = 5.dp, preBlur = 8.dp,
+            saturation = 1.08f, fresnel = 0.060f, specular = 0.080f,
+            dark = dark, existingRimScale = 0.65f,
+        )
+        GlassOpticalRole.SegmentedThumb -> opticsToken(
+            rim = 6.dp, bend = 4.dp, preBlur = 8.dp,
+            saturation = 1.06f, fresnel = 0.045f, specular = 0.055f,
+            dark = dark, existingRimScale = 0.65f,
+        )
+        GlassOpticalRole.ViewerChrome -> opticsToken(
+            rim = 8.dp, bend = 5.dp, preBlur = 14.dp,
+            saturation = 1.00f, fresnel = 0.035f, specular = 0.045f,
+            dark = true, existingRimScale = 0.65f,
+        )
+    }
+
+    private fun opticsToken(
+        rim: Dp,
+        bend: Dp,
+        preBlur: Dp,
+        saturation: Float,
+        fresnel: Float,
+        specular: Float,
+        dark: Boolean,
+        existingRimScale: Float,
+    ): GlassOpticsToken = GlassOpticsToken(
+        rim = rim,
+        bend = bend,
+        preBlur = preBlur,
+        saturation = saturation,
+        fresnel = fresnel,
+        specular = if (dark) specular * 0.75f else specular,
+        existingRimScale = existingRimScale,
+    )
 }
+
+/** Semantic optical role opting a glass surface into API 33+ edge refraction and highlight. */
+enum class GlassOpticalRole { None, TopBar, FloatingBar, IconButton, SegmentedThumb, ViewerChrome }
+
+/**
+ * Optical lens and highlight parameters for a single glass role.
+ *
+ * @param rim edge band width where refraction and fresnel ramp in.
+ * @param bend maximum inward refraction displacement before geometry clamping.
+ * @param preBlur Haze backdrop blur radius used underneath the optical shader.
+ * @param saturation local saturation multiplier inside the rim (with highlight protection).
+ * @param fresnel edge fresnel intensity.
+ * @param specular directional highlight intensity.
+ * @param existingRimScale multiplier applied to the existing vector rim while enhanced is active.
+ */
+@Immutable
+data class GlassOpticsToken(
+    val rim: Dp,
+    val bend: Dp,
+    val preBlur: Dp,
+    val saturation: Float,
+    val fresnel: Float,
+    val specular: Float,
+    val existingRimScale: Float,
+)
+
+/** Scroll edge fade parameters for surfaces floating above scrolling content. */
+@Immutable
+data class GlassScrollEdgeToken(
+    val peakAlpha: Float,
+    val midAlphaFactor: Float,
+    val lowAlphaFactor: Float,
+)
+
+/** Depth blur token applied behind modal overlays. */
+@Immutable
+data class GlassDepthToken(val radius: Dp)
 
 /**
  * Semantic tint laid over a glass fill (glass buttons, the switch "on" track, the segmented

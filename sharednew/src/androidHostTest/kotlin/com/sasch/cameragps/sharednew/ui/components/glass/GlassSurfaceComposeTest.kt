@@ -21,6 +21,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.unit.dp
 import com.sasch.cameragps.sharednew.ui.theme.CameraGpsTheme
 import com.sasch.cameragps.sharednew.ui.theme.GlassHighlight
+import com.sasch.cameragps.sharednew.ui.theme.GlassOpticalRole
 import com.sasch.cameragps.sharednew.ui.theme.GlassRenderMode
 import com.sasch.cameragps.sharednew.ui.theme.GlassTokens
 import kotlin.math.abs
@@ -62,20 +63,62 @@ class GlassSurfaceComposeTest {
         assertTrue("Solid fill checkerboard spread: $spread", spread < 10.0)
     }
 
-    private fun render(mode: GlassRenderMode = GlassRenderMode.Blur, nested: Boolean = false) {
+    @Test
+    fun opticalRoleSurfaceBlursTopLevel() {
+        render(
+            opticalRole = GlassOpticalRole.TopBar,
+            capabilitiesOverride = GlassCapabilities(
+                sdkInt = 35,
+                hardwareAccelerated = true,
+                lowRam = false,
+                powerSave = false,
+            ),
+        )
+        compose.waitForIdle()
+        val topSpread = surfacePixels().spread
+        assertTrue("Optical top-level checkerboard spread: $topSpread", topSpread < 12.0)
+    }
+
+    @Test
+    fun opticalRoleSurfaceStaysUnblurredWhenNested() {
+        render(
+            nested = true,
+            opticalRole = GlassOpticalRole.TopBar,
+            capabilitiesOverride = GlassCapabilities(
+                sdkInt = 35,
+                hardwareAccelerated = true,
+                lowRam = false,
+                powerSave = false,
+            ),
+        )
+        compose.waitForIdle()
+        val nestedSpread = surfacePixels().spread
+        assertTrue("Optical nested checkerboard spread: $nestedSpread", nestedSpread > 35.0)
+    }
+
+    private fun render(
+        mode: GlassRenderMode = GlassRenderMode.Blur,
+        nested: Boolean = false,
+        opticalRole: GlassOpticalRole = GlassOpticalRole.None,
+        capabilitiesOverride: GlassCapabilities? = null,
+    ) {
         compose.setContent {
             CameraGpsTheme(darkTheme = false, glassRenderMode = mode) {
                 val backdrop = rememberGlassBackdrop()
-                CompositionLocalProvider(LocalGlassBackdrop provides backdrop) {
+                val caps = capabilitiesOverride ?: LocalGlassCapabilities.current
+                CompositionLocalProvider(
+                    LocalGlassBackdrop provides backdrop,
+                    LocalGlassCapabilities provides caps,
+                ) {
                     Box(Modifier.size(192.dp), contentAlignment = Alignment.Center) {
                         Checkerboard(Modifier.fillMaxSize().glassSource(backdrop, zIndex = 0f))
                         if (nested) {
                             GlassSurface(Modifier.size(160.dp), contentAlignment = Alignment.Center) {
                                 Checkerboard(Modifier.fillMaxSize())
-                                TestSurface()
+                                TestSurface(opticalRole)
                             }
                         } else {
-                            TestSurface()
+                            TestSurface(opticalRole)
                         }
                     }
                 }
@@ -84,8 +127,16 @@ class GlassSurfaceComposeTest {
     }
 
     @Composable
-    private fun TestSurface() {
-        GlassSurface(Modifier.size(120.dp).testTag("glass_surface")) {}
+    private fun TestSurface(opticalRole: GlassOpticalRole = GlassOpticalRole.None) {
+        val sizeModifier = if (opticalRole == GlassOpticalRole.None) {
+            Modifier.size(120.dp)
+        } else {
+            Modifier.size(120.dp, 64.dp)
+        }
+        GlassSurface(
+            modifier = sizeModifier.testTag("glass_surface"),
+            opticalRole = opticalRole,
+        ) {}
     }
 
     @Composable

@@ -21,6 +21,7 @@ import dev.chrisbanes.haze.hazeSource
 @Stable
 class GlassBackdrop internal constructor() {
     internal val hazeState = HazeState()
+    internal val opticalBudget = GlassOpticalBudget()
 }
 
 /**
