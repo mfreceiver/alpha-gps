@@ -23,9 +23,12 @@ STUB
 # 等价于 git init（未给 -b 时分支固定 main），随后写入仓库级配置：core.hooksPath=/dev/null
 # （不跑任何钩子，包括宿主全局 hooksPath 指向的 pre-commit；不加 --no-verify）、
 # commit/tag/push.gpgsign=false、user.name/user.email（提交不依赖宿主身份）。
-# 仓库必须建在 <目录> 里：init 之后核对 .git（bare 则 HEAD/objects）确实在夹具目录内，不在就以 1 失败
-# （定位类变量 GIT_DIR / GIT_WORK_TREE / GIT_INDEX_FILE / GIT_OBJECT_DIRECTORY 等未清掉时，git init 会把
-# 仓库建到别处并返回 0）。调用方先调 sb_git_hermetic。
+# 仓库必须建在 <目录> 里，分两道：① 动 git 之前先看环境——只要还有名单之外的 GIT_*（定位类 GIT_DIR /
+# GIT_WORK_TREE / GIT_INDEX_FILE / GIT_OBJECT_DIRECTORY…、命令级配置等宿主注入的变量）就以 1 失败，
+# 夹具之外一个字节都不写（没先调 sb_git_hermetic 时 git init 会把仓库建到别处并返回 0；夹具里已有旧 .git
+# 时事后只看文件是否存在会被骗过；夹具里的 .git 是指向别处的 gitfile 时也在这里拒绝）；② init 之后用
+# rev-parse --absolute-git-dir 核对实际 git 目录就是夹具里的那个。名单 = sb_git_hermetic 自己设的那一组。调用方先调
+# sb_git_hermetic。
 sb_git_init() {
   local bare=() branch=main dir=""
   while (( $# )); do
@@ -37,14 +40,26 @@ sb_git_init() {
     shift
   done
   [[ -n "$dir" ]] || { echo "sb_git_init: 缺目录" >&2; return 2; }
-  git -c init.defaultBranch="$branch" init -q "${bare[@]}" "$dir" || return 1
-  local ok=0
-  if (( ${#bare[@]} )); then
-    [[ -f "$dir/HEAD" && -d "$dir/objects" ]] && ok=1
-  else
-    [[ -f "$dir/.git/HEAD" && -d "$dir/.git/objects" ]] && ok=1
+  local v stray=''
+  while IFS= read -r v; do stray=$v; done < <(compgen -e | grep '^GIT_' \
+    | grep -vE '^GIT_(CONFIG_NOSYSTEM|CONFIG_GLOBAL|ATTR_NOSYSTEM|CONFIG_COUNT|CONFIG_KEY_[0-9]+|CONFIG_VALUE_[0-9]+|NO_REPLACE_OBJECTS|NO_LAZY_FETCH|GRAFT_FILE|TERMINAL_PROMPT|MERGE_AUTOEDIT|AUTHOR_NAME|AUTHOR_EMAIL|COMMITTER_NAME|COMMITTER_EMAIL)$' \
+    || true)
+  if [[ -n "$stray" ]]; then
+    echo "sb_git_init: 仓库没有建在夹具目录 $dir 里就先被拦下：环境里还有名单之外的 GIT_*（$stray），先调 sb_git_hermetic 清掉宿主注入的变量" >&2
+    return 1
   fi
-  (( ok )) || { echo "sb_git_init: 仓库没有建在夹具目录 $dir 里（先调 sb_git_hermetic 清掉 GIT_DIR 等定位变量）" >&2; return 1; }
+  # 夹具里的 .git 是一个文件（gitfile）时，init 会去重新初始化它指向的那个别处的仓库：同样在动 git 之前拒绝
+  if [[ -f "$dir/.git" ]]; then
+    echo "sb_git_init: 仓库没有建在夹具目录 $dir 里：夹具里的 .git 是指向别处的文件（gitfile），不是本目录自己的仓库" >&2
+    return 1
+  fi
+  git -c init.defaultBranch="$branch" init -q "${bare[@]}" "$dir" || return 1
+  local want got=''
+  want="$(cd "$dir" && pwd -P)" || return 1
+  (( ${#bare[@]} )) || want="$want/.git"
+  got="$(git -C "$dir" rev-parse --absolute-git-dir 2>/dev/null)" || got=''
+  [[ "$got" == "$want" ]] \
+    || { echo "sb_git_init: 仓库没有建在夹具目录 $dir 里（实际 git 目录在别处；先调 sb_git_hermetic，并检查夹具里的 .git 不是指向别处的文件）" >&2; return 1; }
   (( ${#bare[@]} )) && return 0
   git -C "$dir" config core.hooksPath /dev/null || return 1
   git -C "$dir" config commit.gpgsign false || return 1

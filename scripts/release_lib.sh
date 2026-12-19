@@ -107,23 +107,24 @@ for c in url:
 if "@" in url:
     fail("URL 含 '@'（userinfo 旁路）")
 if not url.startswith("https://"):
-    fail(f"URL 必须以小写 'https://' 开头（scheme 大小写严格），实际开头: {url[:12]!r}")
+    fail("URL 必须以小写 'https://' 开头（scheme 大小写严格）")
 p = urlsplit(url)
 if p.scheme != "https":
-    fail(f"scheme 必须是 https，实际 '{p.scheme or '(空)'}'")
+    fail("scheme 必须是 https")
 if p.username is not None or p.password is not None:
     fail("URL 含 userinfo（username/password）")
 if p.netloc != host:
-    fail(f"host:port 必须精确等于 '{host}'，实际 '{p.netloc}'")
+    fail(f"host:port 必须精确等于期望值（不匹配，实际长度 {len(p.netloc)}）")
 expected_path = f"/{repo}/releases/download/{tag}/{asset}"
 if p.path != expected_path:
-    fail(f"path 必须精确等于 '{expected_path}'，实际 '{p.path}'")
+    fail(f"path 必须精确等于 /<owner/repo>/releases/download/<tag>/<资产名>（不匹配，实际长度 {len(p.path)}）")
 if p.query or p.fragment:
     fail("query/fragment 必须为空")
 sys.exit(0)
 PY
   then
-    rl_fail "资产 URL 校验失败: $(printf '%s' "$url" | rl_gh_url_display)（fail-closed）"
+    # URL 来自服务端（资产表的 browser_download_url）：失败说明只报本地资产名与上一行的失败项，不回显 URL
+    rl_fail "资产 URL 校验失败: $asset（fail-closed，不记录服务端返回的 URL）"
     return 1
   fi
 }

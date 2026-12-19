@@ -60,7 +60,8 @@ if [[ -n "${GIT_CONFIG_COUNT:-}" && ! "${GIT_CONFIG_COUNT}" =~ ^[0-9]+$ ]]; then
   echo "FATAL release_build: 环境变量 GIT_CONFIG_COUNT 不是整数，无法追加命令级配置" >&2
   exit 1
 fi
-GCC_IDX=$(( ${GIT_CONFIG_COUNT:-0} ))
+# git 把这个值按十进制读（08 = 已有 8 对）；bash 算术展开会把带前导零的数当八进制，所以强制按十进制
+GCC_IDX=$(( 10#${GIT_CONFIG_COUNT:-0} ))
 export "GIT_CONFIG_KEY_${GCC_IDX}=advice.graftFileDeprecated" "GIT_CONFIG_VALUE_${GCC_IDX}=false" GIT_CONFIG_COUNT=$(( GCC_IDX + 1 ))
 
 SCRIPT_REAL=$(readlink -f -- "${BASH_SOURCE[0]}")
@@ -338,7 +339,7 @@ print(json.dumps({'tag_name': '$TAG_NAME', 'name': '$TAG_NAME', 'body': 'alpha-g
   fetch_asset_line() { # 重新枚举 release，输出本次 APK 资产行（0/1 行）
     RC=0
     HTTP="$(gh_api api "$VF" "$GH_API/releases/$REL_ID")" || RC=$?
-    [[ "$RC" -eq 0 && "$HTTP" == "200" ]] || { gh_err "GitHub release 资产表查询失败: HTTP $(gh_http_note "$HTTP")"; return 1; }
+    [[ "$RC" -eq 0 && "$HTTP" == "200" ]] || { gh_err "GitHub release 资产表查询失败（rc=$RC, HTTP=$(gh_http_note "$HTTP")）"; return 1; }
     local all; all="$(rl_gh_release_field "$VF" assets)" || { gh_err "GitHub 资产表解析失败"; return 1; }
     awk -F'\t' -v n="$APK_NAME" '$1==n' <<<"$all"
   }

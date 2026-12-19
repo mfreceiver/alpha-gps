@@ -281,6 +281,10 @@ def grel(r):
              "browser_download_url": "https://github.com/mfreceiver/alpha-gps/releases/download/%s/%s" % (r["tag"], a["name"])}
         if os.environ.get("FAKE_GH_BAD_URL"):
             d["browser_download_url"] = "https://evil.example.org/mfreceiver/alpha-gps/releases/download/%s/%s" % (r["tag"], a["name"])
+        # FAKE_GH_URL_PATH_MARK：browser_download_url 的路径段来自服务端，这里换成带合成标记的路径（同源校验必须
+        # 拒绝，且不把路径写进日志）
+        if os.environ.get("FAKE_GH_URL_PATH_MARK"):
+            d["browser_download_url"] = "https://github.com/mfreceiver/alpha-gps/releases/download/%s/URLPATH-MARKER-7f3a" % (r["tag"])
         # FAKE_GH_ASSET_ECHO：往资产表的服务端字段里塞合成标记——state / size 对全部资产生效；
         # after 只作用于本次运行新建的 release（上传后复查资产表那一步）。脚本不得把这些字段写进日志。
         echo = os.environ.get("FAKE_GH_ASSET_ECHO", "")
@@ -354,6 +358,14 @@ def handle(u, m):
 
 cur, m = url, method
 log(cur, m)
+# FAKE_GH_CURL_RC=<阶段>：这一次请求像 curl 连接失败一样以 6 退出（不写 HTTP 码、不写响应文件）。
+# assets = 资产表查询，download = 资产下载首跳。脚本的失败诊断必须同时留下 curl 退出码与 HTTP 码（此时 n/a）。
+def curl_rc_hit(c):
+    st = os.environ.get("FAKE_GH_CURL_RC", "")
+    return (st == "assets" and c.startswith("https://api.github.com/") and re.search(r"/releases/21(\?|$)", c) is not None) \
+        or (st == "download" and c.startswith("https://github.com/mfreceiver/alpha-gps/releases/download/"))
+if curl_rc_hit(cur):
+    sys.exit(6)
 code, hdrs, body = handle(cur, m)
 hops = 0
 while follow and 300 <= code < 400 and "location" in hdrs and hops < 5:   # -L：跟随并记录（供检出违规）
@@ -417,7 +429,10 @@ case "$sub" in
     fi ;;
 esac
 if [[ -n "${FAKE_GIT_ENV_LOG:-}" ]]; then
-  printf '%s\t%s\t%s\t%s\n' "${sub:-_}" "${GIT_NO_REPLACE_OBJECTS:-}" "${GIT_NO_LAZY_FETCH:-}" "${GIT_GRAFT_FILE:-}" >> "$FAKE_GIT_ENV_LOG"
+  # FAKE_GIT_ENV_GCC=1：再记两列 GIT_CONFIG_COUNT / GIT_CONFIG_KEY_8（发版脚本追加自己的命令级配置之后的值）
+  printf '%s\t%s\t%s\t%s' "${sub:-_}" "${GIT_NO_REPLACE_OBJECTS:-}" "${GIT_NO_LAZY_FETCH:-}" "${GIT_GRAFT_FILE:-}" >> "$FAKE_GIT_ENV_LOG"
+  if [[ -n "${FAKE_GIT_ENV_GCC:-}" ]]; then printf '\t%s\t%s' "${GIT_CONFIG_COUNT:-}" "${GIT_CONFIG_KEY_8:-}" >> "$FAKE_GIT_ENV_LOG"; fi
+  printf '\n' >> "$FAKE_GIT_ENV_LOG"
 fi
 # FAKE_GIT_FAIL_SUB=<子命令>：该子命令一律以 42 失败（验证脚本把 git 命令失败当作「读不到」而不是「没有改动」）
 if [[ -n "${FAKE_GIT_FAIL_SUB:-}" && "$sub" == "$FAKE_GIT_FAIL_SUB" ]]; then
@@ -516,7 +531,7 @@ AAPT
 }
 
 fake_reset() { FAKE_DIR=$TMP/fake; rm -rf -- "$FAKE_DIR"; mkdir -p "$FAKE_DIR"; FAKE_LOG=$FAKE_DIR/req.jsonl; : > "$FAKE_LOG"; export FAKE_DIR FAKE_LOG; }
-fake_clear_env() { unset FAKE_GH_FAIL FAKE_GH_DIGEST FAKE_GH_REDIR_HOST FAKE_GH_REDIR_LOCATION FAKE_GH_DOUBLE FAKE_GH_TAMPER FAKE_GH_BAD_URL FAKE_GH_TAG_STATUS FAKE_GH_DOUBLE_BODY FAKE_GH_ERR_BODY FAKE_AAPT_HOOK FAKE_GIT_FAIL_SUB FAKE_MKTEMP_FAIL \
+fake_clear_env() { unset FAKE_GH_FAIL FAKE_GH_DIGEST FAKE_GH_REDIR_HOST FAKE_GH_REDIR_LOCATION FAKE_GH_DOUBLE FAKE_GH_TAMPER FAKE_GH_BAD_URL FAKE_GH_URL_PATH_MARK FAKE_GH_CURL_RC FAKE_GH_TAG_STATUS FAKE_GH_DOUBLE_BODY FAKE_GH_ERR_BODY FAKE_AAPT_HOOK FAKE_GIT_FAIL_SUB FAKE_MKTEMP_FAIL \
   FAKE_GH_ASSET_ECHO FAKE_GIT_LSREMOTE_RAW FAKE_AWK_FAIL_TAG; }
 
 rb() { # rb <SB> <输出文件> <release_build.sh 参数...>   （FAKE_* 由调用方 export 或前缀传入）
@@ -662,6 +677,17 @@ FAKE_GH_ASSET_ECHO=after rb "$TMP/s8h" "$TMP/s8h.log" --publish-only; RC=$?
 check "上传后资产 state 异常 → 退出码 1，且不回显服务端 state" \
   bash -c '[[ "$1" -eq 1 ]] && grep -q "上传后资产状态或 size 与本地不一致" "$2" && ! grep -q "MARKER" "$2"' _ "$RC" "$TMP/s8h.log"
 check "该路径已经上传过一次（失败发生在上传之后的复查）" bash -c 'grep -q "POST uploads.github.com" "$1"' _ <(summ)
+# 资产 URL 的路径来自服务端：同源校验失败时不回显 URL（路径可能被回显成任意内容），只报失败项与本地资产名
+fake_reset; fake_clear_env; seed_gh_asset same   # 沿用场景 6 的沙箱（归档与远端同名资产内容相同）
+FAKE_GH_URL_PATH_MARK=1 rb "$TMP/s6" "$TMP/s8i.log" --publish-only; RC=$?
+check "资产 URL 路径与期望不符 → 退出码 1，且不回显服务端 URL 路径" \
+  bash -c '[[ "$1" -eq 1 ]] && grep -q "未通过同源校验" "$2" && ! grep -q "MARKER" "$2"' _ "$RC" "$TMP/s8i.log"
+check "该路径未上传" no_sum "uploads.github.com"
+# 资产表查询本身连接失败（curl 退出码 6、没有 HTTP 码）：诊断必须留下 curl 退出码
+make_sb s8j; fake_reset; fake_clear_env
+FAKE_GH_CURL_RC=assets rb "$TMP/s8j" "$TMP/s8j.log" --publish-only; RC=$?
+check "资产表查询 curl 失败 → 退出码 1" test "$RC" -eq 1
+check "诊断同时给出 curl 退出码 6 与 HTTP n/a" grep -q '资产表查询失败.*rc=6.*HTTP=n/a' "$TMP/s8j.log"
 
 echo "== 场景 9: GitHub 失败 → 退出码 1，已完成部分不回滚，提示重跑 =="
 make_sb s10; fake_reset; fake_clear_env
@@ -1612,6 +1638,18 @@ check "变异O 被检出：顺序断言失败（推分支晚于建 release）" o
 make_sb s24r; fake_reset; fake_clear_env
 rb "$TMP/s24r" "$TMP/s24r.log" --publish-only; RC=$?
 check "真实脚本：退出码 0 且顺序断言成立" bash -c 'test "$1" -eq 0' _ "$RC" && order_is "$FAKE_DIR/events.log" "${ORDER_PATS[@]:1}"
+
+echo "== 场景 25: 宿主带着前导零的 GIT_CONFIG_COUNT（08）时追加命令级配置 =="
+# git 按十进制读 GIT_CONFIG_COUNT（08 = 已有 8 对）；脚本的算术展开若把 08 当八进制，会以 1 退出（第三轮复捡出的回归）
+make_sb s26; fake_reset; fake_clear_env
+# git 要求 0..7 每一对都完整（中间缺键名会直接报错），0 / 1 两对沿用夹具自己的值
+GIT_CONFIG_COUNT=08 GIT_CONFIG_KEY_2=x.k2 GIT_CONFIG_VALUE_2=v2 GIT_CONFIG_KEY_3=x.k3 GIT_CONFIG_VALUE_3=v3 \
+  GIT_CONFIG_KEY_4=x.k4 GIT_CONFIG_VALUE_4=v4 GIT_CONFIG_KEY_5=x.k5 GIT_CONFIG_VALUE_5=v5 GIT_CONFIG_KEY_6=x.k6 GIT_CONFIG_VALUE_6=v6 \
+  GIT_CONFIG_KEY_7=advice.detachedHead GIT_CONFIG_VALUE_7=false FAKE_GIT_ENV_LOG="$TMP/s26.env" FAKE_GIT_ENV_GCC=1 \
+  rb "$TMP/s26" "$TMP/s26.log" --publish-only; RC=$?
+check "GIT_CONFIG_COUNT=08 → 正常发布，退出码 0" test "$RC" -eq 0
+check "子进程 git 看到 GIT_CONFIG_COUNT=9 且第 8 项是 advice.graftFileDeprecated（08 按十进制）" \
+  awk -F'\t' '$5 != "9" || $6 != "advice.graftFileDeprecated" { bad = 1 } END { exit (bad || NR == 0) }' "$TMP/s26.env"
 
 echo
 SCENARIOS=$(grep -c '^echo "== 场景' -- "$0")

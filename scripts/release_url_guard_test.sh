@@ -134,6 +134,18 @@ check "变异B（path 前缀匹配）放行前缀拼接用例（rc=0 才证明�
 # 反向锚点：真实库仍放行合法 URL。
 accept "真实库再次放行合法 URL" "https://$H$P"
 
+echo "== 场景 16: 拒绝说明不回显 URL 里的主机 / 路径（服务端返回的内容不进日志） =="
+# 资产 URL 由服务端返回：失败说明只报哪一项不满足，不回显实际的主机 / 路径 / scheme（可能被回显成任意内容）
+out=$(assert_asset_url_trusted "https://$H/$RP/releases/download/$TAG/PATH-MARKER-9c1e" "$H" "$RP" "$TAG" "$ASSET" 2>"$TMP/err"); rc=$?
+check "拒绝: 路径带标记（与期望的资产名不符）" test "$rc" -ne 0
+check "拒绝说明点名 path 一项，且不含路径标记" bash -c 'grep -q "path" "$1" && ! grep -q "PATH-MARKER" "$1"' _ "$TMP/err"
+out=$(assert_asset_url_trusted "https://HOST-MARKER-9c1e$P" "$H" "$RP" "$TAG" "$ASSET" 2>"$TMP/err"); rc=$?
+check "拒绝: 主机带标记" test "$rc" -ne 0
+check "拒绝说明点名 host 一项，且不含主机标记" bash -c 'grep -q "host" "$1" && ! grep -q "HOST-MARKER" "$1"' _ "$TMP/err"
+out=$(assert_asset_url_trusted "HTTP-MARKER-9c1e://$H$P" "$H" "$RP" "$TAG" "$ASSET" 2>"$TMP/err"); rc=$?
+check "拒绝: scheme 不是 https" test "$rc" -ne 0
+check "拒绝说明不含 URL 开头的原文" bash -c '! grep -q "MARKER" "$1"' _ "$TMP/err"
+
 echo
 SCENARIOS=$(grep -c '^echo "== 场景' -- "$0")
 TOTAL=$((PASS+FAILED))

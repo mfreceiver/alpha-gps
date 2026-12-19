@@ -75,8 +75,26 @@ mkdir -p "$HOST/elsewhere"
 # sb_git_init 自己的核对：没先调 sb_git_hermetic、宿主又设了 GIT_DIR 时，仓库建到了别处 → 以 1 失败并点名
 ( export "GIT_DIR=$HOST/elsewhere/stray.git"
   sb_git_init "$TMP/repo-stray" ) >"$TMP/stray.out" 2>&1; STRAY_RC=$?
-check "没先隔离：GIT_DIR 把仓库建到夹具之外时 sb_git_init 以 1 失败" test "$STRAY_RC" -eq 1
+check "没先隔离：GIT_DIR 指向夹具之外时 sb_git_init 以 1 失败" test "$STRAY_RC" -eq 1
 check "没先隔离：失败说明点名夹具目录与 sb_git_hermetic" grep -q '没有建在夹具目录.*sb_git_hermetic' "$TMP/stray.out"
+check "没先隔离：夹具之外没有被建出任何东西（动 git 之前就拒绝）" test ! -e "$HOST/elsewhere/stray.git"
+rm -rf -- "$HOST/elsewhere"
+# 夹具目录里已经有一个旧 .git 时，只看「.git/HEAD 存在」的核对会被骗过（git init 返回 0）：合成一个夹具外的
+# 裸仓库，夹具里放一个只有 HEAD / objects 的旧 .git，再只设 GIT_DIR 调 sb_git_init → 必须失败，裸仓库前后摘要一致
+sb_digest() { find "$1" -type f -print0 | sort -z | xargs -0 cat | sha256sum | cut -d' ' -f1; }
+( sb_git_hermetic; git init -q --bare "$HOST/elsewhere/stray.git" )
+STALE_BEFORE=$(sb_digest "$HOST/elsewhere")
+mkdir -p "$TMP/repo-stale/.git/objects"; echo 'ref: refs/heads/main' > "$TMP/repo-stale/.git/HEAD"
+( export "GIT_DIR=$HOST/elsewhere/stray.git"; sb_git_init "$TMP/repo-stale" ) >"$TMP/stale.out" 2>&1; STALE_RC=$?
+check "夹具里已有旧 .git + 宿主 GIT_DIR：sb_git_init 以 1 失败并点名 sb_git_hermetic" \
+  bash -c '[[ "$1" -eq 1 ]] && grep -q "没有建在夹具目录.*sb_git_hermetic" "$2"' _ "$STALE_RC" "$TMP/stale.out"
+check "夹具外的裸仓库没有被写入（前后摘要一致）" test "$STALE_BEFORE" = "$(sb_digest "$HOST/elsewhere")"
+# 环境干净、但夹具里的 .git 是指向别处的 gitfile：init 之后核对实际 git 目录不在夹具里 → 以 1 失败
+mkdir -p "$TMP/repo-gitfile"; printf 'gitdir: %s\n' "$HOST/elsewhere/stray.git" > "$TMP/repo-gitfile/.git"
+( sb_git_hermetic; sb_git_init "$TMP/repo-gitfile" ) >"$TMP/gitfile.out" 2>&1; GITFILE_RC=$?
+check "夹具里的 .git 文件指向夹具之外：sb_git_init 以 1 失败并点名夹具目录" \
+  bash -c '[[ "$1" -eq 1 ]] && grep -q "没有建在夹具目录" "$2"' _ "$GITFILE_RC" "$TMP/gitfile.out"
+check "裸仓库仍未被写入" test "$STALE_BEFORE" = "$(sb_digest "$HOST/elsewhere")"
 rm -rf -- "$HOST/elsewhere"
 in_hostile loc "GIT_DIR=$HOST/elsewhere/.git" "GIT_WORK_TREE=$HOST/elsewhere" "GIT_INDEX_FILE=$HOST/elsewhere/index" \
   "GIT_OBJECT_DIRECTORY=$HOST/elsewhere/objects" "GIT_ALTERNATE_OBJECT_DIRECTORIES=$HOST/elsewhere/objs2" \
