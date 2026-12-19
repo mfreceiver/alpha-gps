@@ -61,7 +61,7 @@ cd "$REPO_ROOT"
 source "$REPO_ROOT/scripts/release_lib.sh"   # rl_log_filter / parse_version_code_props / expected_code_for_tag / assert_code_monotonic
 
 # 统一日志出口：从这一行起，脚本自己和它启动的每个程序（git / python / curl / keytool …）的 stderr 都先经
-# rl_log_filter 再到真正的 stderr（原 stderr 留在 fd 9，出口进程写回它）。失败说明只由脚本自己的固定文案
+# rl_log_filter 再到真正的 stderr（原 stderr 只留在出口进程手里，子程序拿不到绕过出口的旁路）。失败说明只由脚本自己的固定文案
 # 与本地已知值组成；程序原样打出的 URL / 主机在这里打码，任何单条调用点都不必再各自记得「先净化再打印」。
 # 出口起在子进程里（rl_log_filter_start），EXIT trap（on_exit）退出前收回（rl_log_filter_stop）。
 rl_log_filter_start || exit 1
@@ -392,7 +392,7 @@ publish_release() {
   [[ "$RC" -eq 0 ]] || fail "GitHub release 查询失败（rc=$RC, HTTP=$(gh_http_note "$HTTP")）"
   if [[ "$HTTP" == "200" ]]; then
     REL_ID="$(rl_gh_release_field "$GETF" id)" || fail "GitHub release 查询响应无有效 id"
-    log "GitHub 已有 tag $TAG_NAME 的 release（id=$REL_ID）→ 复用并做资产对账"
+    log "GitHub 已有 tag $TAG_NAME 的 release → 复用并做资产对账"   # 服务端返回的 release ID 不进日志
   elif [[ "$HTTP" != "404" ]]; then
     fail "GitHub release 查询失败: HTTP $(gh_http_note "$HTTP")（$(gh_resp_note "$GETF")）"
   else
@@ -701,7 +701,16 @@ log "构建 :app:assembleRelease（versionName=$EMBED_NAME）"
 export SIGNING_KEYSTORE_PATH SIGNING_KEY_ALIAS
 export SIGNING_KEY_PASSWORD=$DSH_KEY_PASSWORD
 export SIGNING_STORE_PASSWORD=$DSH_KEYSTORE_PASSWORD
-./gradlew --no-daemon :app:assembleRelease --console=plain || fail "构建失败"
+# 构建程序的输出不直接继承到日志：整段写进一次性文件，成功即删；失败只回显经 rl_log_filter 的末尾
+# （统一出口只管 stderr，构建程序的 stdout 另有一条通路）
+BUILD_LOG=$(mktemp "${TMPDIR:-/tmp}/rlbuild.XXXXXX") || fail "无法创建构建日志的临时文件（mktemp 失败）"
+BUILD_RC=0
+./gradlew --no-daemon :app:assembleRelease --console=plain >"$BUILD_LOG" 2>&1 || BUILD_RC=$?
+if (( BUILD_RC != 0 )); then
+  tail -n 60 -- "$BUILD_LOG" | rl_log_filter >&2 || true
+  fail "构建失败（gradle 退出码 $BUILD_RC；完整构建日志：$BUILD_LOG）"
+fi
+rm -f -- "$BUILD_LOG"
 restore_gradle || fail "构建成功但版本注入还原失败（备份保留在 $GRADLE_BAK，请人工恢复）"
 EXIT_RESTORE=""   # 已还原，EXIT trap 不再负责
 # 注入 helper 只注入 versionName；还原后 gradle.properties 的 code 必须与注入前一致

@@ -46,6 +46,9 @@
 #   场景 23 grafts 过时提示回归：控制探针（诚实跳过）、--publish-only（推分支+幂等跳推、双语）无提示、固定对象三变量不丢
 #   场景 24 --publish 从构建走到发布：假 gradlew 产出 APK，同一事件流里 构建 → 推 tag → 推分支 → 建 release → 上传
 #   场景 24b 脚本变异：砍掉 --publish 的发布调用 / 分支 push 挪到建 release 之后，两条断言都必须检出
+#   （场景 25–29 见各段标题：重定向白名单、资产表校验、历史视图、版本唯一性、不是 git 工作区）
+#   场景 30 git 网络命令（ls-remote / push）与凭据助手的原始诊断不进日志：失败说明只有阶段、退出码、类别与行数
+#   场景 31 复用已有 release 的进度不回显服务端的 release ID（先输出进度、随后才失败的整次运行也在扫描之内）
 set -uo pipefail
 
 HERE=$(cd "$(dirname "$(readlink -f -- "${BASH_SOURCE[0]}")")" && pwd)
@@ -322,11 +325,13 @@ def handle(u, m):
                 return 422, {}, err_body(b'{"message":"Validation Failed"}')
             state["gh"] = {"id": 21, "tag": json.loads(open(body_file(), "rb").read())["tag_name"], "assets": [], "fresh": True}
             return 201, {}, j(grel(state["gh"]))
-        if path == GH + "/releases/21" and m == "GET":
+        mm = re.fullmatch(GH + r"/releases/(\d+)", path)   # 资产表 / 上传都按 state 里的 release ID 匹配（不写死 21）
+        if mm and m == "GET" and state.get("gh") and int(mm.group(1)) == state["gh"]["id"]:
             return 200, {}, j(grel(state["gh"]))
         return 599, {}, b"UNHANDLED api " + u.encode()
     if host == "uploads.github.com":
-        if path == GH + "/releases/21/assets" and m == "POST":
+        mm = re.fullmatch(GH + r"/releases/(\d+)/assets", path)
+        if mm and m == "POST" and state.get("gh") and int(mm.group(1)) == state["gh"]["id"]:
             if env.get("FAKE_GH_FAIL") == "upload":
                 return 500, {}, err_body(b'{"message":"upload boom"}')
             p = body_path(); name = q["name"][0]
@@ -367,7 +372,7 @@ log(cur, m)
 # assets = 资产表查询，download = 资产下载首跳。脚本的失败诊断必须同时留下 curl 退出码与 HTTP 码（此时 n/a）。
 def curl_rc_hit(c):
     st = os.environ.get("FAKE_GH_CURL_RC", "")
-    return (st == "assets" and c.startswith("https://api.github.com/") and re.search(r"/releases/21(\?|$)", c) is not None) \
+    return (st == "assets" and c.startswith("https://api.github.com/") and re.search(r"/releases/\d+(\?|$)", c) is not None) \
         or (st == "download" and c.startswith("https://github.com/mfreceiver/alpha-gps/releases/download/")) \
         or (st == "download2" and "/github-production-release-asset/" in c and not c.startswith("https://github.com/"))
 if curl_rc_hit(cur):
@@ -1694,7 +1699,7 @@ echo "== 场景 26: 失败诊断的四个来源都不回显服务端字段（熔
 # 拒绝说明回显了主机；③ curl 的 stderr 原样进日志（-sS 下失败诊断带着本次请求的主机与 URL）；④ 下载失败的
 # 诊断丢了 curl 退出码与 HTTP 码。合成的服务端标记一律以 MARKER 命名，日志里出现任何一个即失败。
 no_mark() { ! grep -q -E 'MARKER|Traceback' -- "$1"; }      # no_mark <日志文件>
-has_diag() { grep -q -E -- "$2" -- "$1"; }                  # has_diag <日志文件> <正则>
+has_diag() { grep -q -E -- "$2" "$1"; }                    # has_diag <日志文件> <正则>（只读这一个文件：多写一个 -- 会连名为 -- 的文件一起读）
 
 # ① 畸形资产 URL：主机段带全角 '@'（ASCII '@' 检查拦不住），urlsplit 做 NFKC 归一化时抛 ValueError
 make_sb s26a; fake_reset; fake_clear_env
@@ -1831,6 +1836,9 @@ echo "== 场景 30: git 网络命令与凭据助手的原始诊断不进日志 =
 ACCT=srv-acct-9Qx7; EVH=git.internal.example.org
 gn_diag() { grep -qF "git 网络命令失败（阶段: $1；git rc=$2；类别: $3；远端消息 $4 行" "$5"; }   # gn_diag <阶段> <rc> <类别> <行数> <日志>
 no_raw() { ! grep -q -F -e "remote:" -e "$ACCT" -e "$EVH" -e "could not read" -e "[new tag]" "$1"; }   # no_raw <日志>
+# rc_no_raw <退出码> <期望> <日志>：退出码与「原文不进日志」记成同一条受计数的断言（写成 `check … test … && no_raw` 的话，
+# && 之后的 no_raw 在 check 返回之后才跑，结果不计入失败数）
+rc_no_raw() { [[ "$1" -eq "$2" ]] && no_raw "$3"; }
 push_fail="To https://github.com/mfreceiver/alpha-gps.git"$'\n'"remote: Permission to mfreceiver/alpha-gps.git denied to $ACCT."$'\n'"fatal: unable to access 'https://$EVH/repos/x/y.git/': The requested URL returned error: 403"
 make_sb s30a; fake_reset; fake_clear_env
 FAKE_GIT_FAIL_SUB=push FAKE_GIT_FAIL_STDERR=$push_fail rb "$TMP/s30a" "$TMP/s30a.log" --publish-only; RC=$?
@@ -1842,28 +1850,28 @@ check "push 失败：零 API 请求、未上传（GitHub 步骤在推送处中�
 net_fail="fatal: unable to access 'https://$EVH/repos/x/y.git/': Could not resolve host: $EVH"
 make_sb s30b; fake_reset; fake_clear_env
 FAKE_GIT_FAIL_SUB=push FAKE_GIT_FAIL_STDERR=$net_fail rb "$TMP/s30b" "$TMP/s30b.log" --publish-only; RC=$?
-check "push 失败（解析不了主机）：退出码 1，原文不进日志" test "$RC" -eq 1 && no_raw "$TMP/s30b.log"
+check "push 失败（解析不了主机）：退出码 1，原文不进日志" rc_no_raw "$RC" 1 "$TMP/s30b.log"
 check "push 失败（解析不了主机）：类别 网络/连接失败，远端消息 0 行" gn_diag "推 tag" 42 "网络/连接失败" 0 "$TMP/s30b.log"
 rej_fail="To https://github.com/mfreceiver/alpha-gps.git"$'\n'" ! [remote rejected] $TAGV -> $TAGV (protected tag"$'\n'"remote: error: GH008: block"$'\n'"error: failed to push some refs to 'https://$EVH/x.git'"
 make_sb s30c; fake_reset; fake_clear_env
 FAKE_GIT_FAIL_SUB=push FAKE_GIT_FAIL_STDERR=$rej_fail rb "$TMP/s30c" "$TMP/s30c.log" --publish-only; RC=$?
-check "push 失败（远端拒绝）：退出码 1，原文不进日志" test "$RC" -eq 1 && no_raw "$TMP/s30c.log"
+check "push 失败（远端拒绝）：退出码 1，原文不进日志" rc_no_raw "$RC" 1 "$TMP/s30c.log"
 check "push 失败（远端拒绝）：类别 远端拒绝，远端消息 1 行" gn_diag "推 tag" 42 "远端拒绝（非快进或受保护）" 1 "$TMP/s30c.log"
 odd_fail="fatal: weird thing happened near https://$EVH/zzz"$'\n'"remote: a"$'\n'"remote: b"
 make_sb s30d; fake_reset; fake_clear_env
 FAKE_GIT_FAIL_SUB=push FAKE_GIT_FAIL_STDERR=$odd_fail rb "$TMP/s30d" "$TMP/s30d.log" --publish-only; RC=$?
-check "push 失败（类别未知）：退出码 1，原文不进日志" test "$RC" -eq 1 && no_raw "$TMP/s30d.log"
+check "push 失败（类别未知）：退出码 1，原文不进日志" rc_no_raw "$RC" 1 "$TMP/s30d.log"
 check "push 失败（类别未知）：类别 其它，远端消息 2 行" gn_diag "推 tag" 42 "其它" 2 "$TMP/s30d.log"
 push_ok="To https://github.com/mfreceiver/alpha-gps.git"$'\n'" * [new tag]         $TAGV -> $TAGV"$'\n'"remote: Support for password authentication was removed on August 13, 2021."$'\n'"remote: hello $ACCT"
 make_sb s30e; fake_reset; fake_clear_env
 FAKE_GIT_PUSH_STDERR=$push_ok rb "$TMP/s30e" "$TMP/s30e.log" --publish-only; RC=$?
-check "push 成功：退出码 0，git 的进度与 remote: 文本不进日志" test "$RC" -eq 0 && no_raw "$TMP/s30e.log"
+check "push 成功：退出码 0，git 的进度与 remote: 文本不进日志" rc_no_raw "$RC" 0 "$TMP/s30e.log"
 check "push 成功：推送确实发生、资产已上传（断言不是因为没走到推送）" bash -c 'grep -q "git push $2" "$1/events.log" && test -s "$1/blobs/$3"' _ "$FAKE_DIR" "$CANON" "$APKN"
 # 版本唯一性的远端 tag 查询（构建 + tag 模式）：ls-remote 的 stderr 同样不继承
 lsr_fail="remote: GH008: whisper $ACCT"$'\n'"fatal: unable to access 'https://$EVH/x.git/': The requested URL returned error: 503"
 make_sb s30f; fake_reset; fake_clear_env; make_build_sb s30f
 FAKE_GIT_FAIL_SUB=ls-remote FAKE_GIT_FAIL_STDERR=$lsr_fail rb "$TMP/s30f" "$TMP/s30f.log"; RC=$?
-check "构建 + tag 模式查询远端 tag 失败：退出码 1，原文不进日志" test "$RC" -eq 1 && no_raw "$TMP/s30f.log"
+check "构建 + tag 模式查询远端 tag 失败：退出码 1，原文不进日志" rc_no_raw "$RC" 1 "$TMP/s30f.log"
 check "查询远端 tag 失败：固定说明 + 类别 网络/连接失败 + 远端消息 1 行" bash -c 'grep -q "FAIL 查询远端 tag 失败（网络/权限），fail-closed 拒绝发版" "$1" && grep -qF "阶段: 版本唯一性：查询远端 tag；git rc=42；类别: 网络/连接失败；远端消息 1 行" "$1"' _ "$TMP/s30f.log"
 check "查询远端 tag 失败：没有构建、零 API 请求" bash -c '! grep -q gradlew "$1/events.log" && [[ ! -s "$2" ]]' _ "$FAKE_DIR" "$FAKE_LOG"
 # 凭据助手：credential fill 失败时 git / 助手的 stderr 不进日志（固定说明仍在）
@@ -1877,7 +1885,10 @@ sed -i 's|{ timeout "$secs" git "$@" > "$out" 2>\&1; } \|\| rc=$?|{ timeout "$se
 check "变异G 前置：sed 确实改动了脚本" bash -c '! diff -q "$1" "$2" >/dev/null' _ "$HERE/release_build.sh" "$TMP/s30m/scripts/release_build.sh"
 retag "$TMP/s30m"
 FAKE_GIT_FAIL_SUB=push FAKE_GIT_FAIL_STDERR=$push_fail rb "$TMP/s30m" "$TMP/s30m.log" --publish-only; RC=$?
-check "变异G（git 网络命令的 stderr 重新继承）：远端文本 / 账号 / 诱饵主机出现在日志里（用例能检出）" bash -c 'grep -q -F -e "remote:" -e "$2" -e "$3" "$1"' _ "$TMP/s30m.log" "$ACCT" "$EVH"
+# 三项分开查：`grep -e A -e B -e C` 任一命中就算过的话，少了一项也看不出来
+check "变异G（git 网络命令的 stderr 重新继承）：远端文本出现在日志里" grep -q -F "remote:" "$TMP/s30m.log"
+check "变异G：账号出现在日志里" grep -q -F "$ACCT" "$TMP/s30m.log"
+check "变异G：诱饵主机出现在日志里" grep -q -F "$EVH" "$TMP/s30m.log"
 # 变异：credential fill 重新继承 stderr（去掉 2> "$tmp"）→ 助手提示出现在日志里
 make_sb s30n; fake_reset; fake_clear_env
 sed -i 's#| timeout 15 git credential fill 2> "$tmp" )"#| timeout 15 git credential fill )"#' "$TMP/s30n/scripts/release_build.sh"
@@ -1886,6 +1897,21 @@ retag "$TMP/s30n"
 FAKE_GIT_CRED_FAIL=$ACCT rb "$TMP/s30n" "$TMP/s30n.log" --publish-only; RC=$?
 check "变异H（credential fill 重新继承 stderr）：助手提示出现在日志里（用例能检出）" grep -q "pass show github.com/$ACCT" "$TMP/s30n.log"
 unset ACCT EVH
+
+echo "== 场景 31: 复用已有 release 的进度不回显服务端的 release ID（先输出进度、随后才失败的整次运行也在扫描之内） =="
+# release ID 是合法的响应字段，曾经经脚本自己的 stdout（不是 stderr，出口管不到）进入失败运行的日志。
+# 远端已有同 tag 的 release（合成的大号 ID 当标记）→ 复用 → 资产表查询失败：进度与失败说明都不留 ID
+make_sb s31; fake_reset; fake_clear_env
+python3 - "$FAKE_DIR/state.json" <<'PY'
+import json, sys
+json.dump({"gh": {"id": 693418270563, "tag": "v0.1.2", "assets": []}}, open(sys.argv[1], "w"))
+PY
+FAKE_GH_CURL_RC=assets rb "$TMP/s31" "$TMP/s31.log" --publish-only; RC=$?
+check "复用路径上资产表查询失败：退出码 1" test "$RC" -eq 1
+check "进度说明是「已有 release → 复用」" grep -q "已有 tag $TAGV 的 release → 复用" "$TMP/s31.log"
+check "进度与失败说明都不含 release ID（stdout+stderr；「id=」字样也不出现）" bash -c '! grep -q -e "$2" -e "id=" "$1"' _ "$TMP/s31.log" 693418270563
+check "失败说明带阶段与 curl 退出码（HTTP n/a）" has_diag "$TMP/s31.log" "资产表查询失败.*rc=6.*HTTP=n/a"
+check "没有上传、没有改动远端 release 的资产表" bash -c '! grep -q "uploads.github.com" "$1" && ! -e "$2/blobs/$3"' _ "$FAKE_LOG" "$FAKE_DIR" "$APKN"
 
 echo
 SCENARIOS=$(grep -c '^echo "== 场景' -- "$0")

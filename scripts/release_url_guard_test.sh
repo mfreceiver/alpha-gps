@@ -24,6 +24,7 @@
 #   场景 17  统一日志出口 rl_log_filter（release_build.sh 的全部 stderr 经它出去）
 #   场景 18  rl_gh_url_allowed 的拒绝说明不回显 URL 片段；畸形 netloc 不抛异常
 #   场景 19  rl_log_filter_start / rl_log_filter_stop：收回时日志已排空；后台子进程攥着 stderr 时至多等 5 秒
+#   场景 20  出口运行期间子程序拿不到通向原 stderr 的旁路 fd（本 shell 不保存原 stderr 的副本）；收回后不再有输出
 #   （场景 16–19 与 release_github_test.sh 场景 26–29 是同一份修复的单元面与接线面）
 set -uo pipefail
 
@@ -241,6 +242,28 @@ run_mini "后台子进程攥着 stderr 不放（sleep 8）→ 等 5 秒后照常
 run_mini "非 0 退出码原样传出" 'exit 0' 7 4
 ( source "$LIB"; rl_log_filter_stop ); rc=$?
 check "没有启动过出口时 rl_log_filter_stop 什么都不做（rc=0）" test "$rc" -eq 0
+
+echo "== 场景 20: 出口运行期间子程序拿不到通向原 stderr 的旁路 fd；收回后不再有输出 =="
+# 原 stderr 曾经留在 fd 9 上：exec 出去的子程序（git / curl / python）继承得到一条绕过出口的旁路。
+# 现在本 shell 不保存它的副本——子程序看到的 fd 集合与没起出口时完全一样，写 9 号也写不进去
+base_fds=$(bash -c 'ls /proc/self/fd | sort')
+cat > "$TMP/fds.sh" <<'FDS'
+source "$1"
+rl_log_filter_start || exit 9
+bash -c 'ls /proc/self/fd | sort' > "$2"
+python3 -c 'import os; print("\n".join(sorted(os.listdir("/proc/self/fd"))))' > "$3"
+bash -c 'echo leak >&9' 2>/dev/null; echo "write9=$?" > "$4"
+echo "before-stop: Could not resolve host: GUARD-MARKER-7d2b.example.net" >&2
+rl_log_filter_stop
+echo "after-stop: MUST-NOT-APPEAR" >&2
+FDS
+bash "$TMP/fds.sh" "$LIB" "$TMP/fds.bash" "$TMP/fds.python" "$TMP/fds.w9" >"$TMP/fds.out" 2>&1; rc=$?
+check "起出口 → 子程序看 fd → 收回：rc=0" test "$rc" -eq 0
+check "出口运行期间 exec 出去的 bash 看到的 fd 集合与没起出口时相同（没有旁路 fd）" test "$base_fds" = "$(cat "$TMP/fds.bash")"
+check "出口运行期间 exec 出去的 python 看到的 fd 集合与没起出口时相同（没有旁路 fd）" test "$base_fds" = "$(cat "$TMP/fds.python")"
+check "子程序往 9 号 fd 写：写不进去（出口运行期间不存在这条旁路）" grep -qx write9=1 "$TMP/fds.w9"
+check "收回之前的 stderr 经出口打码" grep -qxF 'before-stop: Could not resolve host: [host]' "$TMP/fds.out"
+check "收回之后 stderr 丢弃：之后写的行不出现" bash -c '! grep -q MUST-NOT-APPEAR "$1"' _ "$TMP/fds.out"
 
 echo
 SCENARIOS=$(grep -c '^echo "== 场景' -- "$0")

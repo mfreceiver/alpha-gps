@@ -666,27 +666,28 @@ if pending:
 }
 
 
-# rl_log_filter_start   把当前 shell 的 stderr 接到统一日志出口：原 stderr 留在 fd 9；出口用 coproc 起在子进程里
-#   （读 stdin = 从此以后所有程序的 stderr，写 fd 9；它自己的 stdout 是一条只传一行「done」的通知管道）。
-#   起不来时 rc=1（调用方 fail-closed）。调用方必须在退出前调 rl_log_filter_stop。
+# rl_log_filter_start   把当前 shell 的 stderr 接到统一日志出口：出口用 coproc 起在子进程里，趁本 shell 的 stderr
+#   还是原样时启动（读 stdin = 从此以后所有程序的 stderr，写回原 stderr；它自己的 stdout 是一条只传一行
+#   「done」的通知管道），然后本 shell 的 stderr 换成出口的读入端。原 stderr 只留在出口进程手里：本 shell
+#   不保存它的副本（保存成 fd 的话会被 exec 出去的子程序继承，得到一条绕过出口的旁路；coproc 自己的两个
+#   fd 是 bash 的内部 fd，带 close-on-exec，子程序看不到）。起不来时 rc=1（调用方 fail-closed，此时 stderr
+#   还是原样）。调用方必须在退出前调 rl_log_filter_stop。
 rl_log_filter_start() {
-  exec 9>&2
-  if ! coproc LOG_FILTER { rl_log_filter >&9; echo done; }; then
-    exec 2>&9 9>&-
+  if ! coproc LOG_FILTER { rl_log_filter >&2; echo done; }; then
     echo "FATAL release_lib: 统一日志出口启动失败（coproc），不再继续" >&2
     return 1
   fi
   exec 2>&"${LOG_FILTER[1]}"
 }
 
-# rl_log_filter_stop   收回原 stderr、关掉本进程手里的写端，等出口写完手里最后几行后发出的通知，至多 5 秒：
-#   后台子进程（如 Gradle 守护进程）若继承了这条管道，EOF 会迟迟不来，不能卡住退出（出口进程留给它，
-#   等它关闭 stderr 后自行退出）。不能用 `wait` 包在管道里计时：管道左侧是子 shell，等不到父 shell 的子进程。
-#   没有启动过出口（或已经收回）时什么都不做；不改调用方的退出码。
+# rl_log_filter_stop   关掉本 shell 手里的写端（stderr 从此丢弃：收回之后脚本不再有输出），等出口写完手里
+#   最后几行后发出的通知，至多 5 秒：后台子进程（如 Gradle 守护进程）若继承了这条管道，EOF 会迟迟不来，
+#   不能卡住退出（出口进程留给它，等它关闭 stderr 后自行退出）。不能用 `wait` 包在管道里计时：管道左侧是
+#   子 shell，等不到父 shell 的子进程。没有启动过出口（或已经收回）时什么都不做；不改调用方的退出码。
 rl_log_filter_stop() {
   [[ -n "${LOG_FILTER_PID:-}" ]] || return 0
   LOG_FILTER_PID=""
-  exec 2>&9 9>&-
+  exec 2>/dev/null
   eval "exec ${LOG_FILTER[1]}>&-" 2>/dev/null || true
   IFS= read -r -t 5 -u "${LOG_FILTER[0]}" _ || true
   return 0
