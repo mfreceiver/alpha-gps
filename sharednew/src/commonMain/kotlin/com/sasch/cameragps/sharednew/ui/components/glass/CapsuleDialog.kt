@@ -227,6 +227,7 @@ fun CapsuleDialog(
         scrim = AlphaTheme.colors.scrim,
         returnFocus = anchor?.focusHandle,
         replacementKey = LocalDialogOverlayKey.current,
+        depthRole = OverlayDepthRole.Modal,
     ) { entry ->
         val onDismissRequest = host.guardAction(entry, onDismissRequest)
         NavigationBackHandler(
