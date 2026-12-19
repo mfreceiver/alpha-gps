@@ -22,7 +22,6 @@ INJECT=$HERE/release_version_inject.sh
 BUILD=$HERE/../app/build.gradle.kts
 
 TMP=$(mktemp -d)
-sb_git_root "$TMP"   # 可信夹具根：sb_git_init 只在本次 mktemp 的目录之下建仓库
 trap 'rm -rf -- "$TMP"' EXIT
 mkdir -p "$TMP/shim" "$TMP/work"
 # 沙箱 HOME：keystore 占位（keytool 已被 shim，只需文件存在）
@@ -179,10 +178,11 @@ echo "== 场景 8b: 构建程序自己打印的外部诊断不直接进日志（
 # 构建程序有独立的 stdout 通路（不经 stderr 出口）：它打印的依赖地址、内部主机曾经原样出现在发布脚本的日志里。
 # 失败时只公开固定阶段、退出码与一次性构建日志的本地路径；末尾几十行经出口打码后再写出
 clean_shims
+mkdir -p "$TMP/tmp8" "$TMP/tmp9"   # 发版脚本的一次性文件都建在 TMPDIR 下：成功路径的清理按文件查，不只看日志提示
 SB8=$(setup_sandbox 'echo "resolving https://build-fixture.example.invalid/package/module"; echo "server said https://build-fixture.example.invalid/upstream?token=DECOYTOKEN-7f3a" >&2; exit 1')
 make_keytool_shim "$SB8"
 ( cd "$SB8" && PATH="$SB8/home/jdk/bin:$TMP/shim:$PATH" HOME="$SB8/home" JAVA_HOME="$SB8/home/jdk" \
-    DSH_KEYSTORE_PASSWORD=x DSH_KEY_PASSWORD=x \
+    DSH_KEYSTORE_PASSWORD=x DSH_KEY_PASSWORD=x TMPDIR="$TMP/tmp8" \
     bash scripts/release_build.sh 9.9.9 --allow-dirty ) > "$TMP/parent8.log" 2>&1
 RC=$?
 check "构建失败：退出码 1" test "$RC" -eq 1
@@ -193,16 +193,18 @@ check "构建程序 stderr 上的地址与查询串不进日志（打码后只�
 BUILD_LOG8=$(sed -nE 's/.*完整构建日志：([^）)]*).*/\1/p' "$TMP/parent8.log" | tail -1)
 check "失败说明给出一次性构建日志的本地路径，且文件还在" test -n "$BUILD_LOG8" -a -f "$BUILD_LOG8"
 check "完整构建日志里保留原始诊断（供本机排查）" grep -q -F "build-fixture.example.invalid/package/module" "$BUILD_LOG8"
+check "一次性构建日志建在 TMPDIR 下（不是别处）" bash -c '[[ "$1" == "$2/"* ]]' _ "$BUILD_LOG8" "$TMP/tmp8"
 clean_shims
 SB9=$(setup_sandbox 'echo "downloaded https://deps-fixture.example.invalid/lib.jar"; exit 0')
 make_keytool_shim "$SB9"
 ( cd "$SB9" && PATH="$SB9/home/jdk/bin:$TMP/shim:$PATH" HOME="$SB9/home" JAVA_HOME="$SB9/home/jdk" \
-    DSH_KEYSTORE_PASSWORD=x DSH_KEY_PASSWORD=x \
+    DSH_KEYSTORE_PASSWORD=x DSH_KEY_PASSWORD=x TMPDIR="$TMP/tmp9" \
     bash scripts/release_build.sh 9.9.9 --allow-dirty ) > "$TMP/parent9.log" 2>&1
 RC=$?
 check "构建成功：退出码 0（走到归档之后才因无签名等前置失败也算，见下一条）" test "$RC" -eq 0 -o "$RC" -eq 1
 check "成功路径：构建程序的输出一个字都不进日志" bash -c '! grep -q -e "deps-fixture" -e "example.invalid" -e "downloaded" "$1"' _ "$TMP/parent9.log"
-check "成功路径：构建日志随归档一起清理，不留在临时目录" bash -c '! grep -q "完整构建日志" "$1"' _ "$TMP/parent9.log"
+check "成功路径：构建日志随归档一起清理，不留在临时目录（按文件查，不只看日志提示）" \
+  bash -c '! grep -q "完整构建日志" "$1" && [[ -z "$(ls -A -- "$2")" ]]' _ "$TMP/parent9.log" "$TMP/tmp9"
 
 echo "== 场景 9: 构建成功但还原 mv 失败 → 终止且备份保留 =="
 clean_shims

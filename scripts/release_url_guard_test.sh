@@ -163,6 +163,8 @@ printf '%s\n' 'curl: (6) Could not resolve host: HOST-MARKER-9c1e.example.org' \
   "fatal: unable to access 'https://URL-MARKER-9c1e.example.org/a/b?token=TOKEN-MARKER-9c1e'" \
   'GET https://github.com/mfreceiver/alpha-gps/releases/download/PATH-MARKER-9c1e/x.apk?X-Amz-Signature=QUERY-MARKER-9c1e -> 200' \
   'FAIL 读取 gradle.properties 失败: app-release.apk release.jks local.env v0.17.1' \
+  'GET https://github.com/org/PATH2-MARKER-9c1e/x.apk -> 200' \
+  'x https://uploads.github.com/repos/PATH3-MARKER-9c1e' \
   'plain line without anything' \
   'FAIL GitHub 远端不存在：git remote add github https://github.com/mfreceiver/alpha-gps.git' > "$TMP/lf.in"
 lf < "$TMP/lf.in" > "$TMP/lf.out"; rc=$?
@@ -176,8 +178,10 @@ check "非白名单 URL 整个换成 [url]（query 里的 token 一并消失）"
 check "白名单主机的 URL 只留主机，路径与 query 换成省略号" grep -qxF 'GET https://github.com/[…] -> 200' "$TMP/lf.out"
 check "没有网络提示词的文件名、版本号原样" grep -qxF 'FAIL 读取 gradle.properties 失败: app-release.apk release.jks local.env v0.17.1' "$TMP/lf.out"
 check "普通行原样" grep -qxF 'plain line without anything' "$TMP/lf.out"
-check "白名单主机上没有 userinfo / query / fragment 的 URL（脚本自己的提示）原样保留" \
-  grep -qxF 'FAIL GitHub 远端不存在：git remote add github https://github.com/mfreceiver/alpha-gps.git' "$TMP/lf.out"
+check "白名单主机上没有 userinfo / query / fragment 的 URL：同样只留主机（路径可能是服务端选定的内容）" \
+  grep -qxF 'FAIL GitHub 远端不存在：git remote add github https://github.com/[…]' "$TMP/lf.out"
+check "白名单主机、只有路径没有 query 的 URL：路径换成省略号" grep -qxF 'GET https://github.com/[…] -> 200' "$TMP/lf.out"
+check "uploads 主机只有路径的 URL：同样只留主机" grep -qxF 'x https://uploads.github.com/[…]' "$TMP/lf.out"
 printf 'no trailing newline, host: TRAIL-MARKER-9c1e.example.org' | lf > "$TMP/lf.out"
 check "末尾没有换行的输入：输出也没有换行" test "$(wc -c < "$TMP/lf.out")" -eq "$(printf 'no trailing newline, host: [host]' | wc -c)"
 printf '' | lf > "$TMP/lf.out"; rc=$?

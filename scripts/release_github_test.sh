@@ -59,7 +59,6 @@ LIB=$HERE/release_lib.sh
 source "$LIB"
 
 TMP=$(mktemp -d)
-sb_git_root "$TMP"   # 可信夹具根：sb_git_init 只在本次 mktemp 的目录之下建仓库
 # 兜底：镜像本脚本自身的 stderr（结束时原样回显，不吞）。shell 展开错误（bad substitution 等）
 # 发生在 check 的参数展开阶段，不进 PASS/FAILED 计数，脚本会假绿（2026-11 曾出现
 # ${#"$(...)"} 写法导致断言静默丢失）。退出前核对镜像文件，发现此类错误一律判失败。
@@ -1118,12 +1117,14 @@ check "净化: 超长截断后非空（防空输出碰巧通过）" test "${#OUT
 check "净化: 路径里的 '@' 之前内容也丢弃（保守）" bash -c '! grep -q "$2" <<<"$1"' _ "$(disp "https://github.com/x/$FAKE_TOK@y")" "$FAKE_TOK"
 
 VR_DIR=$TMP/vr; VR_LIB=$LIB
-vr() { # vr <setup 片段(在新建的沙箱仓库里 eval)> [ENV=val ...] → VR_RC / VR_OUT / $TMP/vr.err（git 配置隔离：无全局/系统配置）
+vr() { # vr <setup 片段(在新建的沙箱仓库里 eval)> [ENV=val ...] → VR_RC / VR_OUT / $TMP/vr.err / $TMP/vr.out
+      # （git 配置隔离：无全局/系统配置）VR_OUT = stdout 里不是提示行（不以 ">>> " 开头）的部分
   local setup=$1; shift
   rm -rf -- "$VR_DIR"; sb_git_init "$VR_DIR"
   ( cd "$VR_DIR" && git remote add github "$CANON" && eval "$setup" ) >/dev/null 2>&1
-  VR_OUT=$( cd "$VR_DIR" && env GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 "$@" \
-      bash -c 'source "$1"; rl_gh_verify_remote github && echo "PIN=$RL_GH_PINNED_URL"' _ "$VR_LIB" 2>"$TMP/vr.err" ); VR_RC=$?
+  ( cd "$VR_DIR" && env GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 "$@" \
+      bash -c 'source "$1"; rl_gh_verify_remote github && echo "PIN=$RL_GH_PINNED_URL"' _ "$VR_LIB" 2>"$TMP/vr.err" ) >"$TMP/vr.out"; VR_RC=$?
+  VR_OUT=$(grep -v '^>>> ' "$TMP/vr.out")
 }
 vr_ok() { vr "$2" "${@:3}"; check "目的地放行: $1" test "$VR_RC" -eq 0 -a "$VR_OUT" == "PIN=$CANON"; }
 vr_bad() { # vr_bad <desc> <setup> <stderr 需含的正则> [ENV...]
@@ -1131,6 +1132,10 @@ vr_bad() { # vr_bad <desc> <setup> <stderr 需含的正则> [ENV...]
   check "目的地拒绝: $1" test "$VR_RC" -ne 0 -a -z "$VR_OUT"
   check "目的地拒绝: $1 → 错误含 /$3/" grep -q -E -- "$3" "$TMP/vr.err"
   check "目的地拒绝: $1 → 错误不含令牌" bash -c '! grep -q "$2" "$1"' _ "$TMP/vr.err" "$FAKE_TOK"
+  # stderr 上的白名单 URL 只留主机（完整地址只在 stdout 的提示行里）
+  check "目的地拒绝: $1 → stderr 里的白名单 URL 只留主机（路径换成 … 或 […]）" bash -c '! grep -o -E "https://[a-z.]*github\.com/(\[…\]|…|[^ …）)\[]*)" "$1" | grep -v -x -E "https://[a-z.]*github\.com/(\[…\]|…)"' _ "$TMP/vr.err"
+  check "目的地拒绝: $1 → stderr 不含期望的公开地址" bash -c '! grep -q -F -- "$1" "$2"' _ "$CANON" "$TMP/vr.err"
+  check "目的地拒绝: $1 → stdout 提示行给出期望的公开地址" bash -c 'grep -q -E -- "^>>> 期望的 GitHub 远端 .github.：.*必须精确为 $1" "$2"' _ "$CANON" "$TMP/vr.out"
 }
 vr_ok "基线：url/pushurl 均为公开 URL（无 pushurl）" ':'
 vr_ok "url 无 .git 后缀（规范等价）" 'git config remote.github.url "${CANON%.git}"'
@@ -1161,8 +1166,9 @@ vr_bad "多个 pushurl 均含令牌" 'git config --add remote.github.pushurl "ht
 vr_bad "url 末尾斜杠" 'git config remote.github.url "$CANON/"' '必须精确为'
 vr_bad "url 大小写主机" 'git config remote.github.url https://GitHub.com/mfreceiver/alpha-gps.git' '必须精确为'
 vr_bad "url 指向上游 Saschl" 'git config remote.github.url https://github.com/Saschl/alpha-gps.git' '必须精确为'
-( cd "$VR_DIR" && env GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 bash -c 'source "$1"; rl_gh_verify_remote nosuch' _ "$LIB" ) >/dev/null 2>"$TMP/vr.err"; rc=$?
-check "远端不存在 → 非零，提示 git remote add nosuch $CANON" bash -c '[[ "$1" -ne 0 ]] && grep -q "git remote add nosuch $2" "$3"' _ "$rc" "$CANON" "$TMP/vr.err"
+( cd "$VR_DIR" && env GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 bash -c 'source "$1"; rl_gh_verify_remote nosuch' _ "$LIB" ) >"$TMP/vr.out" 2>"$TMP/vr.err"; rc=$?
+check "远端不存在 → 非零，提示 git remote add nosuch $CANON（stdout 提示行）" bash -c '[[ "$1" -ne 0 ]] && grep -q ">>> GitHub 远端 .nosuch. 不存在.*git remote add nosuch $2" "$3"' _ "$rc" "$CANON" "$TMP/vr.out"
+check "远端不存在 → stderr 只有固定说明、不含公开地址" bash -c 'grep -q "GitHub 远端 .nosuch. 不存在" "$1" && ! grep -q "github.com/" "$1"' _ "$TMP/vr.err"
 
 # 库级变异：弱实现必须放过对应绕过（证明矩阵用例有效）
 MV=$TMP/lib_mv.sh
@@ -1176,7 +1182,7 @@ check "变异V1（只验 fetch 侧 = 原缺陷）放行 split pushurl（rc=0 才
 mvlib -e 's/if \[\[ "\$n" != 1 \]\]; then/if false; then/' -e 's/canon=\$(rl_gh_canon_url "\$list")/canon=$(rl_gh_canon_url "$(head -1 <<<"$list")")/'
 VR_LIB=$MV; vr 'git config --add remote.github.pushurl "$CANON"; git config --add remote.github.pushurl https://example.invalid/x.git'
 check "变异V2（只看第一条、无数量检查）放行多 pushurl（rc=0）" test "$VR_RC" -eq 0
-mvlib -e 's/rl_gh_url_unrewritten "\$cf" || return 1/:/'
+mvlib -e '/rl_gh_url_unrewritten "\$cf"/d'
 VR_LIB=$MV; vr 'git config remote.github.url gh:x; git config "url.$CANON.insteadOf" gh:x; git config url.https://example.invalid/.pushInsteadOf https://github.com/'
 check "变异V3（不检查字面量改写规则）放行别名+pushInsteadOf（rc=0）" test "$VR_RC" -eq 0
 mvlib -e 's/^rl_gh_canon_url() {$/rl_gh_canon_url() { case "${1-}" in "https:\/\/github.com\/mfreceiver\/"*) printf "%s\\n" "$RL_GH_CANON_URL"; return 0;; esac/'
@@ -1297,16 +1303,16 @@ for tc in "${TOKCASES[@]}"; do
   check "令牌用例[$desc]: 日志含 FAIL 但不含令牌（stdout+stderr）" bash -c 'grep -q FAIL "$1" && ! grep -q "$2" "$1"' _ "$TMP/t$ti.log" "$FAKE_TOK"
   check "令牌用例[$desc]: 无 git 传输调用" no_gh_transport
 done
-check "令牌用例: 错误里的 URL 已净化（仍能看到 github.com 主机，便于排查）" grep -q "https://github.com/mfreceiver/alpha-gps.git" "$TMP/t1.log"
+check "令牌用例: 日志里仍能看到期望的公开地址，便于排查（来自 stdout 的提示行）" grep -q -E "^>>> 期望的 GitHub 远端 .*必须精确为 https://github.com/mfreceiver/alpha-gps.git" "$TMP/t1.log"
 check "入库脚本不再打印未净化的 \$raw" bash -c '! grep -n -E "实际: \$raw|\$raw" "$1"' _ "$HERE/release_build.sh"
-# 变异：净化函数退化为原样输出。日志有两层：rl_gh_url_display（调用点）与统一日志出口 rl_log_filter（stderr 总出口）。
+# 变异：净化函数退化为原样输出。日志有两层：rl_gh_url_host_display（调用点，只留主机）与统一日志出口 rl_log_filter（stderr 总出口）。
 # 只砍第一层 → 出口仍把带 userinfo 的 URL 换成 https://github.com/[…]，日志里看不到令牌（第一层的用例此时挡不住，
 # 但结果仍是安全的）；两层都砍 → 令牌出现在日志中（证明「不含令牌」的断言在两层都失效时能检出）。
-LIBOV='rl_gh_url_display() { cat; }'
+LIBOV='rl_gh_url_host_display() { cat; }'
 tok_case tm1 "userinfo 令牌" remote set-url github "https://$FAKE_TOK@github.com/mfreceiver/alpha-gps.git"
-check "变异T1（只砍调用点的净化）：统一日志出口仍把令牌换成 https://github.com/[…]" \
+check "变异T1（只砍调用点的净化）：统一日志出口仍把带 userinfo 的 URL 换成 https://github.com/[…]" \
   bash -c '! grep -q "$2" "$1" && grep -qF "https://github.com/[…]" "$1"' _ "$TMP/tm1.log" "$FAKE_TOK"
-LIBOV='rl_gh_url_display() { cat; }; rl_log_filter() { cat; }'
+LIBOV='rl_gh_url_host_display() { cat; }; rl_log_filter() { cat; }'
 tok_case tm2 "userinfo 令牌" remote set-url github "https://$FAKE_TOK@github.com/mfreceiver/alpha-gps.git"
 check "变异T2（两层都砍）：令牌出现在日志中（用例能检出）" grep -q "$FAKE_TOK" "$TMP/tm2.log"
 unset LIBOV
@@ -1911,7 +1917,7 @@ check "复用路径上资产表查询失败：退出码 1" test "$RC" -eq 1
 check "进度说明是「已有 release → 复用」" grep -q "已有 tag $TAGV 的 release → 复用" "$TMP/s31.log"
 check "进度与失败说明都不含 release ID（stdout+stderr；「id=」字样也不出现）" bash -c '! grep -q -e "$2" -e "id=" "$1"' _ "$TMP/s31.log" 693418270563
 check "失败说明带阶段与 curl 退出码（HTTP n/a）" has_diag "$TMP/s31.log" "资产表查询失败.*rc=6.*HTTP=n/a"
-check "没有上传、没有改动远端 release 的资产表" bash -c '! grep -q "uploads.github.com" "$1" && ! -e "$2/blobs/$3"' _ "$FAKE_LOG" "$FAKE_DIR" "$APKN"
+check "没有上传、没有改动远端 release 的资产表" bash -c '! grep -q "uploads.github.com" "$1" && test ! -e "$2/blobs/$3"' _ "$FAKE_LOG" "$FAKE_DIR" "$APKN"
 
 echo
 SCENARIOS=$(grep -c '^echo "== 场景' -- "$0")

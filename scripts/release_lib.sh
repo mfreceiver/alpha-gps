@@ -9,6 +9,7 @@
 
 rl_fail() { echo "FAIL $1" >&2; }   # 注意：调用方必须紧跟 `return 1`（在 `||` 里不会替调用方退出函数）
 rl_warn() { echo "WARN $1" >&2; }
+rl_log() { echo ">>> $1"; }   # stdout 上的进度/提示：脚本自己的、只含本地已知值与固定公开地址（不经 rl_log_filter）
 
 # rl_check_apk_arm64 <apk路径>
 #   APK native ABI 检查（纯函数，zipfile 只读）：lib/ 下所有文件条目必须位于
@@ -607,8 +608,8 @@ PY
 # rl_log_filter   stdin=发版脚本的 stderr 流 → stdout（接回真正的 stderr）。发版脚本的统一日志出口：
 #   脚本里所有程序（git / python / curl / keytool …）的 stderr 与脚本自己的 FAIL / WARN 都经这里再出去。
 #   两条打码规则，只删不加（行数、行序、非 UTF-8 字节原样保留）：
-#     ① URL 记号（scheme://…）：主机在白名单内 → 只留 https://<主机>/[…]（路径与 query 可能带着服务端
-#        选定的内容）；其余一律换成 [url]；
+#     ① URL 记号（scheme://…）：主机在白名单内 → 只留 https://<主机>/[…]（路径、query 与 fragment 可能带着
+#        服务端选定的内容，不管有没有 query / fragment / userinfo，一律不留）；其余一律换成 [url]；
 #     ② 紧跟在网络提示词（host / hostname / netloc / server / proxy / connect / resolve / 主机 / 服务器）
 #        后面的域名形态记号（curl 的 "Could not resolve host: X"、"Connected to X"、Python 的
 #        "netloc 'X' contains …"）：不在白名单内换成 [host]。没有这些提示词的文件名、包名、版本号
@@ -638,9 +639,9 @@ def url_sub(m):
         return URL_MARK
     if h not in SAFE_HOSTS:
         return URL_MARK
-    # 白名单主机上，凭据与签名只会出现在 userinfo / query / fragment 里；三样都没有的 URL 是公开地址
-    # （脚本自己的提示里就有 https://github.com/<仓库>.git），原样保留，便于排查。
-    return "https://" + h + ELIDED if ("?" in u or "#" in u or "@" in u) else u
+    # 白名单主机也只留主机：stderr 上的 URL 来自外部程序与失败说明，路径同样可能是服务端选定的内容。
+    # 脚本自己要给人看的公开地址（release 页、git remote add 提示）走 stdout 的 log，不经过这里。
+    return "https://" + h + ELIDED
 
 def cue_sub(m):
     return m.group(0) if m.group(4).lower() in SAFE_HOSTS else m.group(1) + m.group(2) + m.group(3) + HOST_MARK
@@ -747,9 +748,40 @@ rl_gh_urls_describe() {
   printf '%s' "$out"
 }
 
+# rl_gh_url_host_display   （stdin: URL）→ stdout 只留 scheme 与主机：stderr 上的说明不带路径、userinfo 与 query
+rl_gh_url_host_display() {
+  python3 -c '
+import sys
+u = sys.stdin.read()
+scheme, rest = "", u
+if "://" in u:
+    scheme, _, rest = u.partition("://")
+    if not scheme.isalnum():
+        scheme = "?"
+if "@" in rest:
+    rest = rest[rest.rindex("@") + 1:]
+for sep in "/?#":
+    if sep in rest:
+        rest = rest.split(sep, 1)[0]
+host = "".join(c if 0x20 <= ord(c) < 0x7F else "?" for c in rest)
+host = host if len(host) <= 60 else host[:60] + "..."
+sys.stdout.write((scheme + "://" if scheme else "") + host)'
+}
+
+# rl_gh_urls_hosts <换行分隔的 URL 列表>   → stdout 只列主机的逗号分隔展示（最多 3 条）
+rl_gh_urls_hosts() {
+  local line out="" n=0
+  while IFS= read -r line; do
+    n=$((n+1)); (( n <= 3 )) || break
+    out+="${out:+, }$(printf '%s' "$line" | rl_gh_url_host_display)"
+  done <<<"${1-}"
+  printf '%s' "$out"
+}
+
 # rl_gh_single_canon <标签> <换行分隔的 URL 列表>
 #   列表必须**恰好一条**且等于允许的公开 URL（rl_gh_canon_url），否则 fail-closed（0 条/多条/不符）。
-#   stdout 输出规范 URL。错误中的 URL 一律净化（见 rl_gh_url_display）。
+#   stdout 输出规范 URL。错误说明（stderr）里的 URL 只列主机（见 rl_gh_url_host_display）；期望的完整公开地址
+#   由调用方 rl_gh_verify_remote 写在 stdout 的提示行里（见 rl_gh_verify_hint）。
 rl_gh_single_canon() {
   local label=${1:-} list=${2-} n canon
   if [[ -z "$list" ]]; then
@@ -757,11 +789,11 @@ rl_gh_single_canon() {
   fi
   n=$(printf '%s\n' "$list" | wc -l | tr -d ' ')
   if [[ "$n" != 1 ]]; then
-    rl_fail "GitHub 远端 $label 有效目的地有 $n 个（必须恰好 1 个且等于 $RL_GH_CANON_URL；净化后: $(rl_gh_urls_describe "$list")）（fail-closed）"
+    rl_fail "GitHub 远端 $label 有效目的地有 $n 个（必须恰好 1 个且等于期望的公开地址，见上一行提示；实际只列主机: $(rl_gh_urls_hosts "$list")）（fail-closed）"
     return 1
   fi
   canon=$(rl_gh_canon_url "$list") || {
-    rl_fail "GitHub 远端 $label 有效目的地必须精确为 $RL_GH_CANON_URL（或无 .git 后缀的等价形式）（实际，已净化: $(printf '%s' "$list" | rl_gh_url_display)）（fail-closed）"
+    rl_fail "GitHub 远端 $label 有效目的地必须精确为期望的公开地址（或无 .git 后缀的等价形式，见上一行提示）（实际只列主机: $(printf '%s' "$list" | rl_gh_url_host_display)）（fail-closed）"
     return 1
   }
   printf '%s\n' "$canon"
@@ -786,8 +818,9 @@ for ent in r.stdout.split(b"\0"):
     key, _, val = ent.partition(b"\n")
     if url.startswith(val):
         kind = "pushInsteadOf" if key.lower().endswith(b".pushinsteadof") else "insteadOf"
-        shown = "".join(chr(c) if 0x20 <= c < 0x7F else "?" for c in val.split(b"@")[-1][:60])
-        bad.append(f"{kind}(值前缀 '{shown}')")
+        # 说明里只列规则值的主机（去掉 userinfo 与路径）：stderr 上不出现 URL 路径
+        shown = "".join(chr(c) if 0x20 <= c < 0x7F else "?" for c in val.split(b"@")[-1].split(b"/")[0].split(b"?")[0][:60])
+        bad.append(f"{kind}(值的主机 '{shown}')")
 if bad:
     sys.stderr.write("FAIL GitHub 目的地: 存在会改写公开 URL 的 url.<base>.insteadOf/pushInsteadOf 规则 "
                      + ", ".join(bad) + "，fail-closed\n")
@@ -803,21 +836,25 @@ PY
 #     ④ 规范 URL 字面量本身不被任何 insteadOf/pushInsteadOf 规则改写（rl_gh_url_unrewritten）
 #   调用方随后对 RL_GH_PINNED_URL **字面量**做 ls-remote/push（不再经远端名，从而 remote.<名>.push/
 #   mirror/pushurl 等一切远端级配置都不再参与目的地决策）。任一不符 → rc=1（fail-closed）。
+rl_gh_verify_hint() {  # 目的地被拒时在 stdout 给出期望的公开地址（stderr 上只留固定说明，不带 URL 路径）
+  rl_log "期望的 GitHub 远端 '$1'：fetch 与 push 都必须精确为 $RL_GH_CANON_URL（或无 .git 后缀的等价形式）"
+}
 rl_gh_verify_remote() {
   local remote=${1:-} fetch_list push_list cf cp
   RL_GH_PINNED_URL=""
   [[ -n "$remote" ]] || { rl_fail "GitHub 远端名为空（fail-closed）"; return 1; }
   fetch_list=$(git remote get-url --all "$remote" 2>/dev/null) || {
-    rl_fail "GitHub 远端 '$remote' 不存在（fail-closed，脚本不自动创建）。请先执行: git remote add $remote $RL_GH_CANON_URL"
+    rl_log "GitHub 远端 '$remote' 不存在（fail-closed，脚本不自动创建）。请先执行: git remote add $remote $RL_GH_CANON_URL"
+    rl_fail "GitHub 远端 '$remote' 不存在（fail-closed，脚本不自动创建）；补齐命令见上一行"
     return 1
   }
   push_list=$(git remote get-url --push --all "$remote" 2>/dev/null) || {
-    rl_fail "GitHub 远端 '$remote' 的 push 目的地解析失败（fail-closed）"; return 1
+    rl_fail "GitHub 远端 '$remote' 的 push 目的地解析失败（fail-closed）"; rl_gh_verify_hint "$remote"; return 1
   }
-  cf=$(rl_gh_single_canon "fetch($remote)" "$fetch_list") || return 1
-  cp=$(rl_gh_single_canon "push($remote)" "$push_list") || return 1
-  [[ "$cf" == "$cp" ]] || { rl_fail "GitHub 远端 '$remote' fetch/push 目的地不一致（fail-closed）"; return 1; }
-  rl_gh_url_unrewritten "$cf" || return 1
+  cf=$(rl_gh_single_canon "fetch($remote)" "$fetch_list") || { rl_gh_verify_hint "$remote"; return 1; }
+  cp=$(rl_gh_single_canon "push($remote)" "$push_list") || { rl_gh_verify_hint "$remote"; return 1; }
+  [[ "$cf" == "$cp" ]] || { rl_fail "GitHub 远端 '$remote' fetch/push 目的地不一致（fail-closed）"; rl_gh_verify_hint "$remote"; return 1; }
+  rl_gh_url_unrewritten "$cf" || { rl_gh_verify_hint "$remote"; return 1; }
   RL_GH_PINNED_URL=$cf
   return 0
 }

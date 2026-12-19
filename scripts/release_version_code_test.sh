@@ -47,7 +47,6 @@ FIXTURE_CODE=3      # wiring 沙箱模板 gradle.properties 的 versionCode（�
 FIXTURE_NAME=0.1.2  # 同上，versionName
 
 TMP=$(mktemp -d)
-sb_git_root "$TMP"   # 可信夹具根：sb_git_init 只在本次 mktemp 的目录之下建仓库
 trap 'rm -rf -- "$TMP"' EXIT
 
 PASS=0; FAILED=0
