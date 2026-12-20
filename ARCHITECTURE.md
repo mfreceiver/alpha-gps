@@ -111,6 +111,7 @@ architecture-guard: FAIL (基线外 1 处，过期键 0 条)
 - Wi-Fi 架构与生命周期：[docs/wifi-architecture.md](docs/wifi-architecture.md)
 - 蓝牙首次配对、建联与握手规格：[docs/design/ble-connection/README.md](docs/design/ble-connection/README.md)
 - 调试虚拟相机：[docs/debug-virtual-camera.md](docs/debug-virtual-camera.md)
+- 索尼相机的时间、时区与夏令时（上游调查原文，各文开头有收录说明）：[docs/sony-time-sync-investigation.md](docs/sony-time-sync-investigation.md)、[docs/sony-dst-issue-314.md](docs/sony-dst-issue-314.md)、[docs/sony-firmware-dst-comparison.md](docs/sony-firmware-dst-comparison.md)
 - 动效与动态背景：[docs/design/motion/README.md](docs/design/motion/README.md)
 - 界面架构的所有者决定：[docs/ui-architecture-plan-2026-12.md](docs/ui-architecture-plan-2026-12.md) §0
 - 规约（构建发版、后台与退出语义、组件库用法）：[AGENTS.md](AGENTS.md)
