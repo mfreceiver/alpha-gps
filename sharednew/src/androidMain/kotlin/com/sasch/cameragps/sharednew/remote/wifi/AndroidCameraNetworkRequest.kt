@@ -8,7 +8,6 @@ import android.net.MacAddress
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
-import android.net.wifi.WifiManager
 import android.net.wifi.WifiNetworkSpecifier
 import android.os.Build
 import kotlinx.coroutines.channels.Channel
@@ -35,7 +34,7 @@ internal class AndroidCameraNetworkRequest(context: Context, credentials: Camera
     }
 
     init {
-        if (!context.getSystemService(WifiManager::class.java).isWifiEnabled) {
+        if (!isWifiEnabled(context)) {
             throw WifiRemoteConnectException(WifiRemoteFailure.WifiDisabled)
         }
         if (Build.VERSION.SDK_INT <= 32 && !context.getSystemService(LocationManager::class.java).isLocationEnabled) {

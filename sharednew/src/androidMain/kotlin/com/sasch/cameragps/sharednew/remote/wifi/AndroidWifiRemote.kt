@@ -6,6 +6,7 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
+import android.content.pm.PackageManager
 import android.net.wifi.WifiManager
 import android.os.Build
 import com.sasch.cameragps.sharednew.bluetooth.session.CameraSessionOrchestrator
@@ -83,15 +84,22 @@ private class PermissionMappedPreconditions(private val delegate: WifiPreconditi
         catch (_: SecurityException) { throw WifiRemoteConnectException(WifiRemoteFailure.NetworkPermissionDenied) }
 }
 
+/** Wi-Fi hardware is optional (manifest); a device without it is reported as Wi-Fi being off. */
+internal fun hasWifiHardware(context: Context): Boolean =
+    context.packageManager.hasSystemFeature(PackageManager.FEATURE_WIFI)
+
+/** Wi-Fi is usable: the device has the hardware and the radio is on. */
+internal fun isWifiEnabled(context: Context): Boolean =
+    hasWifiHardware(context) && context.getSystemService(WifiManager::class.java)?.isWifiEnabled == true
+
 /**
  * Phone-side radio state for the pre-BLE preflight. Mirrors the guards of
  * [AndroidCameraNetworkRequest] (which stay in place as the late fallback) but runs before the
  * camera is woken over BLE, so a disabled Wi-Fi fails in milliseconds instead of after the wake-up.
  */
-private class AndroidWifiPreconditions(context: Context) : WifiPreconditions {
+internal class AndroidWifiPreconditions(context: Context) : WifiPreconditions {
     private val appContext = context.applicationContext
-    override suspend fun isWifiEnabled(): Boolean =
-        appContext.getSystemService(WifiManager::class.java).isWifiEnabled
+    override suspend fun isWifiEnabled(): Boolean = isWifiEnabled(appContext)
     override suspend fun isLocationEnabled(): Boolean =
         Build.VERSION.SDK_INT > 32 ||
             appContext.getSystemService(LocationManager::class.java).isLocationEnabled
