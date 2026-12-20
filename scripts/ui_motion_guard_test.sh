@@ -64,5 +64,9 @@ guard "$R" --strict; check "--strict 反例：基线计数高于现状被拒" te
 printf '1 %s\n' "$FIXTURE" >"$R/$BASELINE"
 guard "$R" --strict; check "--strict 正例：基线计数与现状一致通过" test "$RC" -eq 0
 
+# 扫描到 0 个受管文件视为失败（退出码 2），不因「没有可扫对象」而通过
+E=$TMP/empty; mkdir -p "$E/$SHARED/ui/theme" "$E/$SHARED/ui/components/motion" "$E/$APP_UI" "$E/$DEBUG_UI" "$E/$ANDROID" "$E/docs"
+guard "$E" --strict; check "空目录 → 退出码 2（扫描了 0 个文件）" bash -c '[ "$1" -eq 2 ] && grep -q "扫描了 0 个文件" "$2"' _ "$RC" "$TMP/err"
+
 echo "ui_motion_guard_test: $PASS passed, $FAILED failed"
 [ "$FAILED" -eq 0 ]

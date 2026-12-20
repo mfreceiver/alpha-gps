@@ -7,11 +7,14 @@
 #   5. 指纹扫描命中 → 不推送、不建 release，远端保持原样
 #   6. 远端同名 tag 指向不同提交 → 拒绝移动；构建模式下远端已有同名 tag → 构建前拒绝
 #      （含对照：stderr 有干扰行、stdout 为空 → 视为不存在；查询失败 → 退出码 1）
-#   7. 口令与假 token 不进 stdout/stderr（含 bash -x）
+#   7. 口令与假 token 不进 stdout/stderr（含 bash -x），也不进任何 curl 参数
 #   8. 发布 APK 只含 arm64-v8a（release_assert_apk.sh 一正一反）
 #   9. 版本注入：成功改写并还原；失败不留半截改动
 #  10. release.local.env：远端名、keystore/alias 覆盖键的白名单校验
 #  11. git 网络命令或凭据助手失败 → 退出码 1，日志只有固定说明，不回显原始输出
+#  12. 下载重定向到非白名单主机 / 第二跳仍重定向 / API 错误体不回显 / 同名不同 sha 资产 /
+#      HEAD 领先 tag：只改 scripts/ 放行，「加了又删」scripts/ 外的文件拒绝
+#  13. 指纹扫描器（合成 token、绝对路径、字节码路径）与 rl_log_filter 打码
 set -uo pipefail
 
 HERE=$(cd "$(dirname "$(readlink -f -- "${BASH_SOURCE[0]}")")" && pwd)
@@ -20,7 +23,7 @@ sb_git_hermetic
 # shellcheck source=release_lib.sh
 source "$HERE/release_lib.sh"
 
-TMP=$(mktemp -d)
+TMP=$(mktemp -d) || { echo "release_test: 无法创建临时目录（mktemp -d 失败），中止" >&2; exit 2; }
 SELF_STDERR=$TMP/self_stderr.log
 exec 3>&2 2>"$SELF_STDERR"
 trap 'cat -- "$SELF_STDERR" >&3 2>/dev/null || true; rm -rf -- "$TMP"' EXIT
@@ -94,6 +97,8 @@ def grel(r):
 def handle(u, m):
     sp = urlsplit(u); host, path, q = sp.netloc, sp.path, parse_qs(sp.query)
     GH = "/repos/mfreceiver/alpha-gps"
+    if host == "api.github.com" and m == "GET" and os.environ.get("FAKE_GH_API_ERROR"):
+        return 500, {}, ("SERVER-ONLY " + os.environ["FAKE_GH_API_ERROR"]).encode()
     if host == "api.github.com":
         if re.fullmatch(GH + r"/releases/tags/(.+)", path) and m == "GET":
             r = state["gh"]
@@ -115,8 +120,12 @@ def handle(u, m):
     if host == "github.com":
         mm = re.fullmatch(r"/mfreceiver/alpha-gps/releases/download/([^/]+)/([^/]+)", path)
         if mm:
+            if os.environ.get("FAKE_GH_REDIRECT"):
+                return 302, {"location": "https://%s/%s" % (os.environ["FAKE_GH_REDIRECT"], mm.group(2))}, b""
             return 302, {"location": "https://release-assets.githubusercontent.com/github-production-release-asset/1/%s?X-Amz-Signature=zzz" % mm.group(2)}, b""
     if path.startswith("/github-production-release-asset/"):
+        if os.environ.get("FAKE_GH_HOP2"):
+            return 302, {"location": "https://release-assets.githubusercontent.com/again"}, b""
         p = os.path.join(D, "blobs", path.rsplit("/", 1)[1])
         return (200, {}, open(p, "rb").read()) if os.path.exists(p) else (404, {}, b"")
     return 599, {}, b"UNHANDLED " + u.encode()
@@ -211,6 +220,7 @@ PY
 
 make_sb() {
   local SB=$TMP/$1 sha_col
+  [[ -d "$TMP" && "$SB" == "$TMP/"?* ]] || { echo "test-setup: 沙箱目录不在夹具根之下，中止" >&2; exit 2; }
   rm -rf -- "$SB" "$SB-github.git"
   mkdir -p "$SB/scripts" "$SB/app" "$SB/home/jdk/bin" "$SB/home/.gradle" "$SB/home/.config/alphagps/signing" \
            "$SB/sdk/build-tools/33.0.0" "$SB/release"
@@ -280,9 +290,10 @@ check "全链路退出码 0" test "$RC" -eq 0
 check "远端收到 tag 与 main 分支" test "$(gh_tags "$TMP/s1-github.git")" == "refs/tags/$TAGV" -a "$(gh_heads "$TMP/s1-github.git")" == "refs/heads/main"
 check "建 release 且上传到 uploads.github.com" bash -c 'grep -q "curl POST api.github.com/repos/mfreceiver/alpha-gps/releases$" "$1" && grep -q "curl POST uploads.github.com/" "$1"' _ "$FAKE_DIR/events.log"
 check "下载对账通过且资产 sha256 一致" bash -c 'grep -q "GitHub 资产对账通过" "$1" && [[ "$(sha256sum "$2" | awk "{print \$1}")" == "$3" ]]' _ "$TMP/s1.log" "$FAKE_DIR/blobs/$APKN" "$LSHA"
+check "下载对账请求确实发出（首跳 github.com、二跳 CDN）" bash -c 'grep -q "curl GET github.com/mfreceiver/alpha-gps/releases/download/" "$1" && grep -q "curl GET release-assets.githubusercontent.com/" "$1"' _ "$FAKE_DIR/events.log"
 rb "$TMP/s1" "$TMP/s1r.log" --publish-only; RC=$?
 check "幂等重跑退出码 0" test "$RC" -eq 0
-check "幂等重跑跳过 push/建 release/上传" bash -c 'grep -q "跳过 tag push" "$1" && grep -q "跳过分支 push" "$1" && grep -q "跳过上传" "$1" && ! grep -q "POST api.github.com/repos/mfreceiver/alpha-gps/releases$" "$2" && ! grep -q "uploads.github.com" "$2"' _ "$TMP/s1r.log" "$FAKE_DIR/events.log"
+check "幂等重跑跳过 push/建 release/上传" bash -c 'grep -q "跳过 tag push" "$1" && grep -q "跳过分支 push" "$1" && grep -q "跳过上传" "$1" && ! grep -q "POST api.github.com/repos/mfreceiver/alpha-gps/releases$" "$2" && ! grep -q "uploads.github.com" "$2" && ! grep -q "^git push " "$2"' _ "$TMP/s1r.log" "$FAKE_DIR/events.log"
 
 # ── 2. GitHub 远端不存在 / 地址不规范 ───────────────────────────────────────
 echo "== 2. GitHub 远端缺失或非规范地址 =="
@@ -335,10 +346,12 @@ check "远端无 tag/分支且零 API 请求" test -z "$(gh_tags "$TMP/s5-github
 echo "== 6. 远端同名 tag 冲突与构建模式唯一性 =="
 make_sb s6a; fake_reset; fake_clear
 ( cd "$TMP/s6a" && git push -q "$TMP/s6a-github.git" "$TAGV" )
+S6A_OID=$(git -C "$TMP/s6a-github.git" rev-parse "refs/tags/$TAGV")
 echo change >> "$TMP/s6a/README.md"
 ( cd "$TMP/s6a" && git add README.md ); retag "$TMP/s6a"
 rb "$TMP/s6a" "$TMP/s6a.log" --publish-only; RC=$?
 check "publish-only 远端同名 tag 指向不同提交 → 拒绝移动" bash -c '[[ "$1" -eq 1 ]] && grep -q "禁止移动已发布 tag" "$2" && ! grep -q "POST " "$3"' _ "$RC" "$TMP/s6a.log" "$FAKE_DIR/events.log"
+check "拒绝移动后远端 tag 未动、分支未推、零 push" bash -c '[ "$(git -C "$1" rev-parse "refs/tags/$3")" = "$2" ] && [ -z "$(git -C "$1" for-each-ref refs/heads)" ] && ! grep -q "^git push " "$4"' _ "$TMP/s6a-github.git" "$S6A_OID" "$TAGV" "$FAKE_DIR/events.log"
 
 make_sb s6b; make_build_sb s6b; fake_reset; fake_clear
 ( cd "$TMP/s6b" && git push -q "$TMP/s6b-github.git" "HEAD:refs/tags/$TAGV" )
@@ -360,6 +373,14 @@ RB_BASH_FLAGS=-x rb "$TMP/s1" "$TMP/s7.log" --publish-only; RC=$?
 check "bash -x 下全流程退出码 0" test "$RC" -eq 0
 check "正常日志不含口令与假 token" bash -c '! grep -qE "fake-store-password|fake-key-password|$2" "$1"' _ "$TMP/s1.log" "$GH_TOKEN_VALUE"
 check "bash -x 日志不含口令与假 token" bash -c '! grep -qE "fake-store-password|fake-key-password|$2" "$1"' _ "$TMP/s7.log" "$GH_TOKEN_VALUE"
+check "口令与假 token 不进任何 curl 参数" bash -c '! grep -qE "fake-store-password|fake-key-password|$2" "$1"' _ "$FAKE_DIR/argv.log" "$GH_TOKEN_VALUE"
+check "认证只经 -K - 配置流（curl 参数里没有 -u / Authorization）" bash -c '! grep -qE "(^| )-u |Authorization:|Bearer " "$1" && grep -q -- "-K -" "$1"' _ "$FAKE_DIR/argv.log"
+check "下载对账请求不带 Authorization" python3 - "$FAKE_LOG" <<'PY'
+import json, sys
+rows = [json.loads(line) for line in open(sys.argv[1]) if line.strip()]
+downloads = [r for r in rows if "/releases/download/" in r["url"] or "release-assets.githubusercontent.com" in r["url"]]
+sys.exit(0 if len(downloads) >= 2 and not any(r["auth"] for r in downloads) else 1)
+PY
 
 # ── 8. 发布 APK 只含 arm64-v8a ──────────────────────────────────────────────
 echo "== 8. release_assert_apk ABI 检查 =="
@@ -369,6 +390,9 @@ mkapk "$TMP/s1/bad.apk" "lib/x86_64/libbad.so"
 check "仅 arm64-v8a → release_assert_apk 退出码 0" test $? -eq 0
 ( cd "$TMP/s1" && AAPT_CODE=$FIXTURE_CODE AAPT_VNAME=$FIXTURE_NAME bash scripts/release_assert_apk.sh bad.apk "v$FIXTURE_NAME" "$FIXTURE_CODE" "$PIN" ) >"$TMP/s8.err" 2>&1; RC=$?
 check "含 x86_64 → release_assert_apk 非零且报 ABI 错误" bash -c '[[ "$1" -ne 0 ]] && grep -qE "x86_64|BAD_ABI|arm64-v8a" "$2"' _ "$RC" "$TMP/s8.err"
+mkapk "$TMP/s1/lang.apk" "$CR/values-de/strings.cvr"
+( cd "$TMP/s1" && AAPT_CODE=$FIXTURE_CODE AAPT_VNAME=$FIXTURE_NAME bash scripts/release_assert_apk.sh lang.apk "v$FIXTURE_NAME" "$FIXTURE_CODE" "$PIN" ) >"$TMP/s8lang.err" 2>&1; RC=$?
+check "含第三种语言 → release_assert_apk 非零且报语言目录" bash -c '[[ "$1" -ne 0 ]] && grep -q "已移除语言" "$2"' _ "$RC" "$TMP/s8lang.err"
 
 # ── 9. 版本注入（inject / restore / 失败自动还原）──────────────────────────
 echo "== 9. 版本注入成功还原与失败不留半截改动 =="
@@ -382,6 +406,13 @@ mkdir -p "$TMP/badshim"
 printf '#!/usr/bin/env bash\nexit 1\n' > "$TMP/badshim/sed"; chmod +x "$TMP/badshim/sed"
 PATH="$TMP/badshim:$PATH" bash "$HERE/release_version_inject.sh" inject "$WG" v9.9.9 >/dev/null 2>&1; RC=$?
 check "sed 失败 → 非零退出、源文件逐字节还原、无残留备份" bash -c '[[ "$1" -ne 0 ]] && cmp -s "$2" "$3" && [[ ! -e "$3.release-bak" ]]' _ "$RC" "$ORIG" "$WG"
+cp -- "$ORIG" "$WG.release-bak"
+bash "$HERE/release_version_inject.sh" inject "$WG" v9.9.9 >/dev/null 2>&1; RC=$?
+check "残留备份 → inject 拒绝、源文件不动、备份仍在" bash -c '[[ "$1" -ne 0 ]] && cmp -s "$2" "$3" && [[ -f "$3.release-bak" ]]' _ "$RC" "$ORIG" "$WG"
+printf '#!/usr/bin/env bash\nexit 1\n' > "$TMP/badshim/mv"; chmod +x "$TMP/badshim/mv"
+PATH="$TMP/badshim:$PATH" bash "$HERE/release_version_inject.sh" restore "$WG" >"$TMP/inj.err" 2>&1; RC=$?
+check "还原失败（mv 失败）→ 非零退出、备份保留、提示人工恢复" bash -c '[[ "$1" -ne 0 ]] && [[ -f "$2.release-bak" ]] && grep -q "备份已保留" "$3"' _ "$RC" "$WG" "$TMP/inj.err"
+rm -f -- "$WG.release-bak"
 
 # ── 10. release.local.env 白名单校验 ───────────────────────────────────────
 echo "== 10. release.local.env 读取与白名单校验 =="
@@ -412,6 +443,57 @@ check "ls-remote 失败 → 退出码 1、固定说明、不回显原文" bash -
 make_sb s11b; fake_reset; fake_clear
 FAKE_GIT_CRED_FAIL="$DECOY" rb "$TMP/s11b" "$TMP/s11b.log" --publish-only; RC=$?
 check "credential fill 失败 → 退出码 1、固定说明、不回显原文" bash -c '[[ "$1" -eq 1 ]] && grep -q "git credential fill 失败" "$2" && ! grep -q "$3" "$2"' _ "$RC" "$TMP/s11b.log" "$DECOY"
+
+# ── 12. 下载重定向 / API 错误体 / 同名资产 / HEAD 领先 tag ─────────────────────
+echo "== 12. 下载重定向、API 错误体、同名资产与 HEAD 领先 tag =="
+MARK="SERVER-ONLY-MARKER-7c1e"
+make_sb s12a; fake_reset; fake_clear
+FAKE_GH_REDIRECT=cdn.fixture.invalid rb "$TMP/s12a" "$TMP/s12a.log" --publish-only; RC=$?
+check "重定向到非白名单主机 → 退出码 1、不跟随、不回显主机" bash -c '[[ "$1" -eq 1 ]] && grep -q "重定向目标未通过" "$2" && ! grep -q "cdn.fixture.invalid" "$2" && ! grep -q "重定向一跳" "$2"' _ "$RC" "$TMP/s12a.log"
+make_sb s12b; fake_reset; fake_clear
+FAKE_GH_HOP2=1 rb "$TMP/s12b" "$TMP/s12b.log" --publish-only; RC=$?
+check "第二跳仍重定向 → 退出码 1 且中止" bash -c '[[ "$1" -eq 1 ]] && grep -q "第二跳仍重定向" "$2"' _ "$RC" "$TMP/s12b.log"
+make_sb s12c; fake_reset; fake_clear
+printf '{"gh": {"id": 21, "tag": "%s", "assets": [{"name": "%s", "size": %s, "sha": "%064d", "state": "uploaded"}]}}\n' \
+  "$TAGV" "$APKN" "$(wc -c < "$TMP/s12c/release/$APKN")" 0 > "$FAKE_DIR/state.json"
+rb "$TMP/s12c" "$TMP/s12c.log" --publish-only; RC=$?
+check "同名不同 sha256 的远端资产 → 退出码 1 且不上传" bash -c '[[ "$1" -eq 1 ]] && grep -q "sha256 不一致" "$2" && ! grep -q "curl POST uploads" "$3"' _ "$RC" "$TMP/s12c.log" "$FAKE_DIR/events.log"
+make_sb s12d; fake_reset; fake_clear
+FAKE_GH_API_ERROR="$MARK" rb "$TMP/s12d" "$TMP/s12d.log" --publish-only; RC=$?
+check "release 查询 HTTP 500 → 退出码 1、不回显响应体" bash -c '[[ "$1" -eq 1 ]] && grep -q "release 查询失败" "$2" && ! grep -q "$3" "$2"' _ "$RC" "$TMP/s12d.log" "$MARK"
+make_sb s12e; fake_reset; fake_clear
+( cd "$TMP/s12e" && printf '# scripts-only fix\n' >> scripts/release_build.sh && git add -A . && git -c user.email=t@t -c user.name=t commit -qm "scripts fix" )
+rb "$TMP/s12e" "$TMP/s12e.log" --publish-only; RC=$?
+check "HEAD 领先 tag 但只改 scripts/ → 放行" test "$RC" -eq 0
+make_sb s12f; fake_reset; fake_clear
+( cd "$TMP/s12f" && echo x > app/Extra.kt && git add -A . && git -c user.email=t@t -c user.name=t commit -qm add \
+    && git rm -q app/Extra.kt && git -c user.email=t@t -c user.name=t commit -qm remove )
+rb "$TMP/s12f" "$TMP/s12f.log" --publish-only; RC=$?
+check "HEAD 领先 tag 且「加了又删」scripts/ 外的文件 → 退出码 1、零 push" bash -c '[[ "$1" -eq 1 ]] && grep -q "改了 scripts/ 之外的文件" "$2" && ! grep -q "^git push " "$3"' _ "$RC" "$TMP/s12f.log" "$FAKE_DIR/events.log"
+
+# ── 13. 指纹扫描器规则与 rl_log_filter 打码 ───────────────────────────────────
+echo "== 13. 指纹扫描器规则与 rl_log_filter 打码 =="
+SCAN=$TMP/scan; mkdir -p "$SCAN/scripts"; cp -- "$HERE/release_fingerprint_scan.py" "$SCAN/scripts/"
+sb_git_init "$SCAN" >/dev/null
+scan_head() { ( cd "$SCAN" && PYTHONDONTWRITEBYTECODE=1 python3 scripts/release_fingerprint_scan.py "$(git rev-parse HEAD)" ) >"$TMP/scan.out" 2>&1; }
+scan_commit() { ( cd "$SCAN" && git add -A . && git -c user.email=t@t -c user.name=t commit -qm "$1" ); }
+echo clean > "$SCAN/f.txt"; scan_commit clean; scan_head
+check "干净提交 → 扫描通过" test $? -eq 0
+printf 'token %s\n' "ghp_""$(printf 'A%.0s' {1..36})" > "$SCAN/tok.txt"; scan_commit tok; scan_head; RC=$?
+check "合成 GitHub token → github-token 命中" bash -c '[[ "$1" -ne 0 ]] && grep -q "github-token 命中" "$2"' _ "$RC" "$TMP/scan.out"
+git -C "$SCAN" reset -q --hard HEAD~1
+printf 'path %s/x\n' "/ho""me/fixture-owner" > "$SCAN/path.txt"; scan_commit path; scan_head; RC=$?
+check "绝对路径 → home 命中" bash -c '[[ "$1" -ne 0 ]] && grep -q "home 命中" "$2"' _ "$RC" "$TMP/scan.out"
+git -C "$SCAN" reset -q --hard HEAD~1
+mkdir -p "$SCAN/scripts/__pycache__"; head -c 64 /dev/zero > "$SCAN/scripts/__pycache__/x.cpython-313.pyc"; scan_commit bytecode; scan_head; RC=$?
+check "字节码路径 → bytecode 命中" bash -c '[[ "$1" -ne 0 ]] && grep -q "bytecode 命中" "$2"' _ "$RC" "$TMP/scan.out"
+git -C "$SCAN" reset -q --hard HEAD~1
+log_filter_masks() { # 在当前 shell 里跑：函数来自本文件 source 的 release_lib.sh
+  local got
+  got=$(printf '%s\n' "GET https://build.fixture.invalid/part)PATH-MARKER/resource" "Connected to build.fixture.invalid" | rl_log_filter)
+  [[ "$got" == *"GET [url]"* && "$got" == *"Connected to [host]"* && "$got" != *PATH-MARKER* && "$got" != *fixture.invalid* ]]
+}
+check "rl_log_filter：普通 URL 与网络提示主机打码" log_filter_masks
 
 echo
 TOTAL=$((PASS+FAILED))

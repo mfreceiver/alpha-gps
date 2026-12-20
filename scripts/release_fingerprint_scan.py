@@ -1018,6 +1018,9 @@ PRIVATE_NETWORK_HOST = re.compile(
 TEST_SOURCE_PATH = re.compile(
     rb"^(?:app|sharednew)/src/(?:test|androidTest|commonTest|androidHostTest)/"
 )
+# Python 字节码（*.pyc / *.pyo，或 __pycache__/ 目录下的任何文件）里嵌着导入时的检出绝对路径，
+# 前面恰好是长度字节，「/home/」规则看不到边界；内容又是二进制，所以按路径整类拦下（D-059）。
+BYTECODE_PATH = re.compile(rb"(?:^|/)__pycache__/|[^/]*\.py[co]\Z")
 
 
 def private_network_test_fixture(path, category, value):
@@ -1181,6 +1184,9 @@ def check_objects(object_ids, roots, fingerprints, content_ids=None, path_hits=N
                 if any(value in lowered for value in fingerprints):
                     findings.add((oid, b"tree", "配置指纹"))
                     tree_hits.setdefault(oid, set()).add((path, "配置指纹"))
+                if BYTECODE_PATH.search(path):
+                    findings.add((oid, b"tree", "bytecode"))
+                    tree_hits.setdefault(oid, set()).add((path, "bytecode"))
                 for category, _, _ in generic_matches(path):
                     findings.add((oid, b"tree", category))
                     tree_hits.setdefault(oid, set()).add((path, category))

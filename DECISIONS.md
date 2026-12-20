@@ -67,6 +67,7 @@
 | D-056 | 发版自测的沙箱隔离与日志出口收敛到最小必要：不再为夹具路径上的符号链接、隔离之后又被改动的环境、子进程继承的描述符集合做预检 | 2026-12-19 所有者 | 现行 |
 | D-057 | 发版脚本失败日志的回显残余记为已知限制，不再做第十轮复核 | 2026-12-20 所有者 | 现行 |
 | D-058 | 验收过程拆解为单人版（发版自测、守卫自测、流程规则、审计记录、门禁组成五组全拆） | 2026-12-20 所有者 | 现行 |
+| D-059 | 指纹扫描器按路径整类拦下 Python 字节码（`__pycache__/`、`*.pyc` / `*.pyo`） | 2026-12-20 所有者 | 现行 |
 
 ## 回填的既有决定（2026-12-05 记录）
 
@@ -842,11 +843,22 @@ D-001 到 D-007 在本次记录之前就已经生效，散落在 `AGENTS.md`、`
   3. **流程规则**：`AGENTS.md`「工作规则」改写为单人版，旧「工作规则」里的任务前声明、三级风险、熔断后强制第三方分析、强制独立复审与签收、逐批指定模型等条自本条起由新版 `AGENTS.md` 取代。
   4. **审计记录**：`docs/audit-2026-12-plan.md` 自 2026-12-20 起封存停更，不再写按轮次的复核记录。
   5. **门禁组成**：`scripts/check.sh` 默认跑编排自测、`scripts/verify_ui.sh`、`scripts/architecture_guard.sh --strict`、登记的离线自测、`:sharednew:testAndroidHostTest :app:testDebugUnitTest :app:compileReleaseKotlin` 与 `scripts/lint_gate.sh`；`scripts/check.sh --full` 另加 `assembleDebug`、仪器测试编译与 Kover 报告，发版前跑一次。
-- **落地记录（2026-12-20，`a3ae4cf1` 至 `6dedab54`）**：7 个旧发版自测与 `sandbox_git_hermetic_test.sh`（共 8 个文件、4,851 行）合并为 `scripts/release_test.sh`（419 行、38 条断言），保留 `scripts/release_test_pass_stub.sh`；7 个守卫与入口自测 5,064 行减到 579 行，`scripts/check_test.sh` 522 行减到 91 行；`scripts/*_test.sh` 合计 10,437 行减到 1,089 行。同批修掉 `scripts/release_build.sh` 的一个缺陷：构建模式查询远端同名 tag 时把 git 的 stderr 与 stdout 合在一起判断，结果恒为「不存在」，现在只按 stdout 判断、远端已有同名 tag 时构建前就拒绝。D-009 里「每次 `scripts/check.sh` 重算并打印行覆盖」自本条起改为仅 `scripts/check.sh --full` 生成。
+- **落地记录（2026-12-20，`a3ae4cf1` 至 `6dedab54`）**：7 个旧发版自测与 `sandbox_git_hermetic_test.sh`（共 8 个文件、4,851 行）合并为 `scripts/release_test.sh`（419 行、38 条断言），保留 `scripts/release_test_pass_stub.sh`；7 个守卫与入口自测 5,064 行减到 579 行，`scripts/check_test.sh` 522 行减到 91 行；`scripts/*_test.sh` 合计 10,437 行减到 1,089 行。同批修掉 `scripts/release_build.sh` 的一个缺陷：构建模式查询远端同名 tag 时把 git 的 stderr 与 stdout 合在一起判断，结果恒为「不存在」，现在只按 stdout 判断、远端已有同名 tag 时构建前就拒绝。D-009 里「每次 `scripts/check.sh` 重算并打印行覆盖」自本条起改为仅 `scripts/check.sh --full` 生成。补强（2026-12-20，独立评估后的原待办 #141–#144）：两个自测的临时目录创建失败即退出；发版自测补上假 curl 参数里的口令检查、下载请求确实发出、幂等重跑零 push、远端 tag 未动等断言与失败路径用例，`scripts/release_test.sh` 增至 501 行、57 条断言，`scripts/*_test.sh` 合计 1,200 行；指纹扫描器按路径拦下 Python 字节码（D-059）。
 - **依据与代价**：放弃的保护包括：发版脚本与守卫的回归检出会变晚；独立复审不再默认执行；按轮次的审计记录停更，不再保留逐轮签收材料。换取的是日常改动与交付回到单人可维护的成本。
 - **放弃方案**：维持现状（重流程与约 1 万行自测）；只瘦身测试不改编流程（文档规则仍会要求已拆除的复审与签收动作）。
 - **验证入口**：`AGENTS.md`「工作规则」与「构建与发版要点」；`scripts/check.sh`；`docs/audit-2026-12-plan.md`；`DECISIONS.md` D-057。
 - **取代哪条**：取代 `AGENTS.md` 旧「工作规则」及 D-019 / D-021 / D-049 / D-054 中与之冲突的部分（保留 `AGENTS.md` 不写具体模型名、发版须所有者确认、推送前指纹扫描、D-023 子会话失败暂停派发与 D-032 不做真机验证）。
+
+### D-059 指纹扫描器按路径拦下 Python 字节码
+
+- **记录日期**：2026-12-20。
+- **决定日期或既有来源**：2026-12-20 所有者同意 `docs/todo.md` #144 的处理（D-054：改约束先记一条）。
+- **动机**：2026-12-20 合并时一次 `git add -A` 把 `scripts/__pycache__/` 下的 `.pyc` 提交了进去，文件里嵌着检出的绝对路径。通用 `/home/` 规则要求前一个字节不是字母数字，字节码里路径前恰好是长度字节，全量扫描没有报命中，靠独立评估人工发现后才在推送前移除（`e8b5a519`）。
+- **决定**：`scripts/release_fingerprint_scan.py` 新增路径类规则 `bytecode`：路径里有 `__pycache__/` 目录段，或文件名以 `.pyc` / `.pyo` 结尾，即算命中。全量模式（发版前）与新增对象模式（pre-push 钩子）都生效。`.gitignore` 的 `__pycache__/` 保留，作为第一道防线。
+- **依据与代价**：对全部可达历史（`main` 与全部 tag）试扫零命中；唯一带字节码路径的提交 `1b8c8ad2` 在推送前已被改写掉，不在任何分支或 tag 上。代价是仓库不能入库任何 Python 字节码；目前没有需要入库的场景。
+- **放弃方案**：只靠 `.gitignore`（挡不住 `git add -f` 与别的机器）；放宽 `/home/` 规则的前导边界（波及大量正常文本，误命中不可控）。
+- **验证入口**：`scripts/release_test.sh`（扫描器用例）、`scripts/git_hooks_test.sh`（pre-push 拒收新增 `.pyc`）。
+- **取代哪条**：无（新增；补 D-035、D-043 指纹类别清单的缺项）。
 
 ## 技术记录（不是决定，只追加）
 

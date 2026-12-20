@@ -56,6 +56,11 @@ fresh; run error-exit-0
 check "报告有 Error 但 Gradle 退出 0 → 仍 FAIL" bash -c '[ "$1" -eq 1 ] && [[ "$2" == *"lint: FAIL"* ]]' _ "$STATUS" "$OUT"
 fresh; run missing-report
 check "缺 sharednew 报告 → FAIL" bash -c '[ "$1" -eq 1 ] && [[ "$2" == *"缺少报告"* ]]' _ "$STATUS" "$OUT"
+# 预放的旧干净报告不算数：门禁先清掉上一次的报告再跑 Gradle。
+fresh; mkdir -p "$TMP/repo/sharednew/build/reports"
+printf '<?xml version="1.0" encoding="UTF-8"?>\n<issues format="6">\n</issues>\n' >"$TMP/repo/sharednew/build/reports/lint-results-androidMain.xml"
+run missing-report
+check "预放的旧干净报告不替代本次报告 → FAIL" bash -c '[ "$1" -eq 1 ] && [[ "$2" == *"缺少报告"* ]]' _ "$STATUS" "$OUT"
 # lint_gate.sh 不接收命令行参数，验证其自身前置校验（无可执行 gradlew）。
 fresh; rm -f "$TMP/repo/gradlew"; run clean
 check "前置校验：无可执行 gradlew → FAIL" bash -c '[ "$1" -eq 1 ] && [[ "$2" == *"lint: FAIL"* ]]' _ "$STATUS" "$OUT"

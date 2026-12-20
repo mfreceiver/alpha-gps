@@ -87,11 +87,25 @@ commit_more new.txt 'plain' 'docs: 干净新提交'
 push
 check "pre-push 放行远端已有历史命中时的干净新提交" bash -c '[ "$1" -eq 0 ] && [ "$2" = "$3" ]' _ "$RC" "$(remote_main)" "$(head_of)"
 
-# pre-push：只删除远端引用跳过扫描
+# pre-push：只删除远端引用跳过扫描（先确认 tag 真的推到了远端）
 git -C "$DIR" tag -a -m '发布说明' clean-tag
 push clean-tag
+check "pre-push 放行注解 tag 并建到远端" bash -c '[ "$1" -eq 0 ] && [ -n "$(git -C "$2" rev-parse -q --verify refs/tags/clean-tag)" ]' _ "$RC" "$REMOTE"
 git -C "$DIR" push -q origin ":refs/tags/clean-tag" >"$SB/out" 2>&1 && RC=0 || RC=$?
 check "pre-push 删除远端引用跳过扫描并成功" bash -c '[ "$1" -eq 0 ] && ! grep -q "指纹扫描" "$2"' _ "$RC" "$SB/out"
+
+# pre-push：注解 tag 的消息里命中同样拒绝；新增的 Python 字节码按路径拒绝
+git -C "$DIR" tag -a -m "联系 ${FP_MAIL}" leak-tag
+push leak-tag
+check "pre-push 拒收注解 tag 消息里的指纹，远端无此 tag" \
+  bash -c '[ "$1" -ne 0 ] && [ -z "$(git -C "$2" rev-parse -q --verify refs/tags/leak-tag)" ] && ! grep -qF -- "$3" "$4"' _ "$RC" "$REMOTE" "$FP_MAIL" "$SB/out"
+git -C "$DIR" tag -d leak-tag >/dev/null
+BASE_HEAD=$(head_of)
+commit_more mod.pyc 'bin' 'chore: 加字节码'
+push
+check "pre-push 拒收新增的 Python 字节码，远端不动" \
+  bash -c '[ "$1" -ne 0 ] && [ "$2" = "$3" ]' _ "$RC" "$(remote_main)" "$BASE_HEAD"
+git -C "$DIR" reset -q --hard HEAD~1
 
 # pre-push：扫描器缺失或自身出错一律拒绝（fail-closed）
 mkdir -p "$SB/noscanner" "$SB/badscanner/hooks"

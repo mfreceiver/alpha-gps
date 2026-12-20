@@ -5,7 +5,7 @@ set -uo pipefail
 
 HERE=$(cd "$(dirname "$(readlink -f -- "${BASH_SOURCE[0]}")")" && pwd)
 GUARD=$HERE/ui_style_guard.sh
-TMP=$(mktemp -d)
+TMP=$(mktemp -d) || exit 2
 trap 'rm -rf -- "$TMP"' EXIT
 
 SN=sharednew/src/commonMain/kotlin/com/sasch/cameragps/sharednew
@@ -54,6 +54,10 @@ printf '2 %s\n' "$SN/ui/page/Legacy.kt" >"$R/$BASE"
 guard "$R" --strict; check "--strict 反例：基线计数高于现状被拒" test "$RC" -eq 1
 printf '1 %s\n' "$SN/ui/page/Legacy.kt" >"$R/$BASE"
 guard "$R" --strict; check "--strict 正例：基线计数与现状一致通过" test "$RC" -eq 0
+
+# 扫描到 0 个受管文件视为失败（退出码 2），不因「没有可扫对象」而通过
+R=$(new_repo empty); find "$R" -type f -name '*.kt' -delete
+guard "$R"; check "空目录 → 退出码 2（扫描了 0 个文件）" bash -c '[ "$1" -eq 2 ] && grep -q "扫描了 0 个文件" "$2"' _ "$RC" "$TMP/err"
 
 echo "ui_style_guard_test: $PASS passed, $FAILED failed"
 [ "$FAILED" -eq 0 ]
