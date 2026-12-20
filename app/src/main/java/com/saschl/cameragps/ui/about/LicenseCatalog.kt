@@ -28,7 +28,7 @@ internal object LicenseCatalog {
     /** Mirrors docs/legal-notes.md section 5 (third-party component list). */
     val entries: List<LicenseEntry> = listOf(
         LicenseEntry("app", "AlphaGPS", "GPL-3.0", GPL_ASSET, Res.string.m9_licenses_purpose_app),
-        LicenseEntry("libheif", "libheif 1.23.5", "LGPL-3.0-or-later", LIBHEIF_ASSET, Res.string.m9_licenses_purpose_heif),
+        LicenseEntry("libheif", "libheif 1.23.7", "LGPL-3.0-or-later", LIBHEIF_ASSET, Res.string.m9_licenses_purpose_heif),
         LicenseEntry("libde265", "libde265 1.1.3", "LGPL-3.0-or-later", LIBDE265_ASSET, Res.string.m9_licenses_purpose_heif),
         LicenseEntry("kotlin", "Kotlin, kotlinx.serialization / coroutines / datetime", "Apache-2.0", APACHE_ASSET),
         LicenseEntry("compose", "Jetpack Compose, Compose Multiplatform", "Apache-2.0", APACHE_ASSET),

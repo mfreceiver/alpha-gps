@@ -1,11 +1,11 @@
-Alpha GPS uses libheif 1.23.5 and libde265 1.1.3, under LGPL-3.0-or-later.
+AlphaGPS uses libheif 1.23.7 and libde265 1.1.3, under LGPL-3.0-or-later.
 Copyright notices and full license texts are in the accompanying COPYING files.
 The libraries are built from source and dynamically linked as separate .so files.
 Only HEVC decoding is enabled; HEVC encoders are not included.
 
 Unmodified upstream sources are pinned as submodules in heif/src/main/cpp/vendor:
 libheif: https://github.com/strukturag/libheif
-Version: v1.23.5, commit: 413e2a87e6a70b3eccc3a3adc5801179dd2d9e00
+Version: v1.23.7, commit: 12a259a5882dd99d45ec5fc77e296a3b620d1e2e
 libde265: https://github.com/strukturag/libde265
 Version: v1.1.3, commit: ba62bf4cfb3242f3bf0a45617ff09e35236e4d82
 
