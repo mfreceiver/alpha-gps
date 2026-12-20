@@ -108,6 +108,23 @@ class SonyPtpShutterTest : WifiLoggingTest() {
     }
 
     @Test
+    fun ordinaryCaptureAcceptsConfirmationAfterThirtySecondExposure() = runTest {
+        val transport = Transport()
+        val eventConnection = TestEventConnection()
+        val monitor = PtpIpEventMonitor(eventConnection, backgroundScope)
+        val queue = PtpIpCommandQueue(transport, backgroundScope)
+        val shutter = SonyPtpShutter(queue, ready(), monitor, halfPressHoldMs = 0)
+        (1..4).forEach(transport::response)
+        val result = async { shutter.captureStill() }
+        advanceTimeBy(34_000)
+        eventConnection.captured()
+        assertEquals(SonyPtpCaptureResult.CaptureEventObserved, result.await())
+        assertEquals(34_000L, testScheduler.currentTime)
+        queue.close()
+        monitor.close()
+    }
+
+    @Test
     fun cancellationDuringHalfPressReleasesWithoutTakingPhoto() = runTest {
         val transport = Transport()
         val queue = PtpIpCommandQueue(transport, backgroundScope)

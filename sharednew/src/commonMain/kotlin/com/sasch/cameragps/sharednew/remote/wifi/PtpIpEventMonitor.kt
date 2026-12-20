@@ -64,7 +64,8 @@ internal class PtpIpEventMonitor(
         }
     }
 
-    suspend fun awaitCapture(timeoutMs: Long = 20_000): Boolean {
+    // A 30 s exposure finishes about 31.5 s after full press (Sony ILCE-7, 20 s cap in bulb).
+    suspend fun awaitCapture(timeoutMs: Long = 35_000): Boolean {
         if (closed.value) return false
         val result = withTimeoutOrNull(timeoutMs) {
             events.first { it is PtpIpEventSignal.Closed ||
