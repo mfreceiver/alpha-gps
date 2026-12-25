@@ -2,6 +2,8 @@
 
 # AlphaGPS
 
+[![Release](https://img.shields.io/github/v/release/mfreceiver/alpha-gps?display_name=tag&sort=semver)](https://github.com/mfreceiver/alpha-gps/releases)
+
 **通过蓝牙向索尼 Alpha 相机写入 GPS 位置与时间，并通过相机 Wi-Fi 浏览、下载照片。**
 
 AlphaGPS 是 [Saschl/alpha-gps](https://github.com/Saschl/alpha-gps)（GPL-3.0）的个人定制分支，
