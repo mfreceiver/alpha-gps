@@ -8,6 +8,20 @@ import kotlin.test.assertTrue
 
 class WhatsNewStateTest {
     @Test
+    fun maintenanceReleaseShowsOnceAfterUpgrade() {
+        var stored = "1.0.0"
+        fun launch() = WhatsNewState("v1.0.1", stored, false) { stored = it }
+
+        val state = launch()
+        assertTrue(state.pending)
+        assertEquals("1.0.1", state.release?.version)
+        assertEquals(1, state.release!!.highlights.size)
+        state.dismiss()
+        assertEquals("1.0.1", stored)
+        assertFalse(launch().pending)
+    }
+
+    @Test
     fun existingInstallWithoutTrackingSeesNotesUntilDismissed() {
         var stored: String? = null
         fun launch() =

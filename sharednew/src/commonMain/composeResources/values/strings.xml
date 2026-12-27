@@ -301,6 +301,7 @@
 
     <!-- In-app release notes. -->
     <string name="whats_new_title">What’s new</string>
+    <string name="whats_new_101_build">This maintenance update refreshes the build tools. Camera pairings, settings and photo folders are stored as before.</string>
     <string name="whats_new_171_zv1">Improved Wi-Fi compatibility for the Sony ZV-1 and other older Sony cameras, including photo transfer.</string>
     <string name="whats_new_171_rx0">Fixed repeated Bluetooth disconnections during location sharing with cameras such as the Sony RX0 II when Always On is disabled.</string>
     <string name="whats_new_090_device_page">Redesigned camera page: see when the camera last confirmed a GPS write, next to a larger picture of the camera.</string>

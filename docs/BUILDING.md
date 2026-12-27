@@ -28,7 +28,7 @@ sdkmanager "platform-tools" "platforms;android-37.0" "platforms;android-37.1" "n
 ```bash
 git submodule update --init --recursive            # 首次检出、或子模块指针变化后必须执行
 git submodule status --recursive                   # 每行以空格开头表示与记录一致；- 表示未初始化，+ 表示检出的提交与记录不一致
-./gradlew --version                                # 显示 Gradle 9.8.2，Daemon JVM 为 JetBrains 21（Launcher JVM 为本机启动用 Java）
+./gradlew --version                                # 显示 Gradle 9.9.4，Daemon JVM 为 JetBrains 21（Launcher JVM 为本机启动用 Java）
 ./gradlew :app:assembleDebug
 find app/build/outputs/apk/debug -name '*.apk'     # app-debug.apk
 ```
