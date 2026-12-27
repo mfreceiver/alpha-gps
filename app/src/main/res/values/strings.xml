@@ -3,6 +3,8 @@
     <string name="foreground_service_notification">Transmitting location data to %1$d cameras</string>
     <string name="foreground_service_notification_single_title">Connected to camera</string>
     <string name="foreground_service_notification_single_camera_name">Camera</string>
+    <string name="notification_connected_title">Camera connected</string>
+    <string name="notification_transfer_inactive">Location transfer is not active</string>
     <string name="app_standby_title">Standby</string>
     <string name="app_standby_content">Waiting for camera to connect</string>
     <string name="notification_channel_name">Transmission state</string>

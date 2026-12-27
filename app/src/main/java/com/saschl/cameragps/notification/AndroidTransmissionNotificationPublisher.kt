@@ -23,7 +23,7 @@ internal class AndroidTransmissionNotificationPublisher(
     override suspend fun showStatus(cameraCount: Int, cameraName: String?, connectedDevices: Set<String>) {
         val disconnected = (previousConnectedDevices - connectedDevices).isNotEmpty()
         previousConnectedDevices = connectedDevices.toSet()
-        publish(cameraCount, cameraName, disconnected)
+        publish(cameraCount, cameraName, disconnected, connectedDevices.isNotEmpty())
     }
 
     override suspend fun show(cameraCount: Int) = publish(cameraCount)
@@ -35,7 +35,7 @@ internal class AndroidTransmissionNotificationPublisher(
     // A foreground service must retain its notification even with no transmitting cameras.
     override fun showIdle() = publish(0)
 
-    private fun publish(cameraCount: Int, singleCameraName: String? = null, actualDisconnect: Boolean? = null) {
+    private fun publish(cameraCount: Int, singleCameraName: String? = null, actualDisconnect: Boolean? = null, hasConnectedDevices: Boolean = false) {
         // A disabled disconnect-alert channel must not block foreground status updates.
         val decreasing = actualDisconnect ?: (cameraCount < previousCameraCount)
         val disconnectAlert = decreasing &&
@@ -46,6 +46,12 @@ internal class AndroidTransmissionNotificationPublisher(
             else -> NotificationsHelper.NOTIFICATION_CHANNEL_ID
         }
         val notification = when {
+            cameraCount == 0 && hasConnectedDevices -> NotificationsHelper.buildNotification(
+                context,
+                context.getString(com.saschl.cameragps.R.string.notification_connected_title),
+                context.getString(com.saschl.cameragps.R.string.notification_transfer_inactive),
+                channelId,
+            )
             cameraCount == 0 -> NotificationsHelper.buildWaitingNotification(context, channelId)
             cameraCount == 1 -> NotificationsHelper.buildSingleCameraNotification(
                 context,

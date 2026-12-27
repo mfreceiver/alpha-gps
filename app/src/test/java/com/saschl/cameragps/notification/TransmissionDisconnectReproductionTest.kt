@@ -2,6 +2,7 @@ package com.saschl.cameragps.notification
 
 import android.app.Notification
 import androidx.test.core.app.ApplicationProvider
+import com.saschl.cameragps.R
 import com.sasch.cameragps.sharednew.bluetooth.BleSessionPhase
 import com.sasch.cameragps.sharednew.bluetooth.session.CameraSession
 import com.sasch.cameragps.sharednew.notification.TransmissionNotificationCoordinator
@@ -40,6 +41,8 @@ class TransmissionDisconnectReproductionTest {
         sending.value = false
         runCurrent()
         assertNotEquals(NotificationsHelper.DISCONNECT_NOTIFICATION_CHANNEL, updates.last().channelId)
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        assertEquals(context.getString(R.string.notification_transfer_inactive), updates.last().extras.getCharSequence(Notification.EXTRA_TEXT)?.toString())
         sending.value = true
         runCurrent()
         assertNotEquals(NotificationsHelper.DISCONNECT_NOTIFICATION_CHANNEL, updates.last().channelId)

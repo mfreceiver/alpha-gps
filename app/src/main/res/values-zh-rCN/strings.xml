@@ -4,6 +4,8 @@
     <string name="foreground_service_notification">正在向 %1$d 台相机传输位置数据</string>
     <string name="foreground_service_notification_single_title">已与相机建联</string>
     <string name="foreground_service_notification_single_camera_name">相机</string>
+    <string name="notification_connected_title">相机已连接</string>
+    <string name="notification_transfer_inactive">位置传输未进行</string>
     <string name="app_standby_title">待机</string>
     <string name="app_standby_content">等待相机连接</string>
     <string name="notification_channel_name">传输状态</string>
