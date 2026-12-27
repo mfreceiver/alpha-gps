@@ -64,6 +64,16 @@ class AndroidDownloadHistoryTest {
         history.record(identity, 12)
         assertEquals(setOf(identity), history.existing(setOf(identity)))
         assertEquals(1, queries)
+        val dbFile = context.noBackupFilesDir.resolve("wifi_download_history.db")
+        assertTrue(dbFile.isFile)
+        SQLiteDatabase.openDatabase(dbFile.path, null, SQLiteDatabase.OPEN_READONLY).use { db ->
+            db.rawQuery("SELECT digest, media_id FROM history", null).use { cursor ->
+                assertTrue(cursor.moveToFirst())
+                assertTrue(cursor.getString(0).matches(Regex("[0-9a-f]{64}")))
+                assertEquals(12L, cursor.getLong(1))
+                assertFalse(cursor.moveToNext())
+            }
+        }
         val contents = prefs.all.toString()
         assertFalse(contents.contains("DSC0001"))
         assertFalse(contents.contains("CAMERA"))
@@ -90,21 +100,4 @@ class AndroidDownloadHistoryTest {
         history.setEnabled(true)
         assertTrue(history.existing(setOf(identity)).isEmpty())
     }
-    @Test fun legacyRecordsMigrateOnceAndClearRemovesThem() = runBlocking {
-        val history = AndroidDownloadHistory(context) { it }
-        history.setEnabled(true)
-        history.record(identity, 12)
-        val path = context.noBackupFilesDir.resolve("wifi_download_history.db").path
-        val digest = SQLiteDatabase.openDatabase(path, null, SQLiteDatabase.OPEN_READONLY).use { db ->
-            db.rawQuery("SELECT digest FROM history", null).use { check(it.moveToFirst()); it.getString(0) }
-        }
-        history.clear()
-        check(prefs.edit().putString("h_$digest", "1:12").commit())
-        val migrated = AndroidDownloadHistory(context) { it }
-        assertEquals(setOf(identity), migrated.existing(setOf(identity)))
-        assertFalse(prefs.contains("h_$digest"))
-        migrated.clear()
-        assertTrue(AndroidDownloadHistory(context) { it }.existing(setOf(identity)).isEmpty())
-    }
-
 }

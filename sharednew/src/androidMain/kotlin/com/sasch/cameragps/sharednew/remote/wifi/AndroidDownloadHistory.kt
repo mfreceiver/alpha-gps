@@ -5,6 +5,8 @@ import android.database.sqlite.SQLiteDatabase
 import android.provider.MediaStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
@@ -15,10 +17,16 @@ import java.io.DataOutputStream
 import java.security.MessageDigest
 
 /** Private, bounded records. The only persisted values are opaque identity digests and gallery row IDs. */
-internal class AndroidDownloadHistory(
+internal class AndroidDownloadHistory private constructor(
     context: Context,
-    private val findExisting: (Set<Long>) -> Set<Long> = { ids -> queryExisting(context.applicationContext, ids) },
+    private val findExisting: (Set<Long>) -> Set<Long>,
+    private val onIndexQuery: () -> Unit,
 ) : DownloadHistory {
+    constructor(context: Context, findExisting: (Set<Long>) -> Set<Long> = { ids -> queryExisting(context.applicationContext, ids) }) :
+        this(context, findExisting, {})
+
+    internal constructor(context: Context, onIndexQuery: () -> Unit, findExisting: (Set<Long>) -> Set<Long>) :
+        this(context, findExisting, onIndexQuery)
     private val preferences = context.getSharedPreferences("wifi_download_history", Context.MODE_PRIVATE)
     private val database by lazy { openDatabase(context.applicationContext) }
 
@@ -66,11 +74,20 @@ internal class AndroidDownloadHistory(
         withContext(Dispatchers.IO) {
             lock.withLock {
                 if (!mutableEnabled.value || identities.isEmpty()) return@withLock emptySet()
-                val candidates = identities.mapNotNull { identity ->
-                    database.rawQuery("SELECT media_id FROM history WHERE digest = ?", arrayOf(digest(identity))).use { cursor ->
-                        if (cursor.moveToFirst()) identity to cursor.getLong(0) else null
+                val index = HashMap<String, Long>()
+                onIndexQuery()
+                database.rawQuery("SELECT digest, media_id FROM history", null).use { cursor ->
+                    while (cursor.moveToNext()) {
+                        currentCoroutineContext().ensureActive()
+                        index[cursor.getString(0)] = cursor.getLong(1)
                     }
                 }
+                val candidates = ArrayList<Pair<WifiDownloadHistoryIdentity, Long>>()
+                identities.forEachIndexed { position, identity ->
+                    if (position % 64 == 0) currentCoroutineContext().ensureActive()
+                    index[digest(identity)]?.let { candidates.add(identity to it) }
+                }
+                currentCoroutineContext().ensureActive()
                 if (candidates.isEmpty()) return@withLock emptySet()
                 val present = try { findExisting(candidates.map { it.second }.toSet()) }
                 catch (cancelled: CancellationException) { throw cancelled }
@@ -81,7 +98,6 @@ internal class AndroidDownloadHistory(
 
     private companion object {
         const val ENABLED = "enabled"
-        const val PREFIX = "h_"
         const val LIMIT = 10_000
 
         fun digest(identity: WifiDownloadHistoryIdentity): String {
@@ -113,33 +129,10 @@ internal class AndroidDownloadHistory(
             val db = SQLiteDatabase.openOrCreateDatabase(context.noBackupFilesDir.resolve("wifi_download_history.db"), null)
             db.rawQuery("PRAGMA secure_delete = ON", null).use { it.moveToFirst() }
             db.execSQL("CREATE TABLE IF NOT EXISTS history (seq INTEGER PRIMARY KEY AUTOINCREMENT, digest TEXT NOT NULL UNIQUE, media_id INTEGER NOT NULL)")
-            db.execSQL("CREATE TABLE IF NOT EXISTS metadata (count INTEGER NOT NULL, migrated INTEGER NOT NULL)")
-            db.execSQL("INSERT INTO metadata SELECT 0, 0 WHERE NOT EXISTS (SELECT 1 FROM metadata)")
+            db.execSQL("CREATE TABLE IF NOT EXISTS metadata (count INTEGER NOT NULL)")
+            db.execSQL("INSERT INTO metadata SELECT 0 WHERE NOT EXISTS (SELECT 1 FROM metadata)")
             db.execSQL("CREATE TRIGGER IF NOT EXISTS history_insert AFTER INSERT ON history BEGIN UPDATE metadata SET count = count + 1; END")
             db.execSQL("CREATE TRIGGER IF NOT EXISTS history_delete AFTER DELETE ON history BEGIN UPDATE metadata SET count = count - 1; END")
-            val preferences = context.getSharedPreferences("wifi_download_history", Context.MODE_PRIVATE)
-            val legacy = preferences.all.filterKeys { it.startsWith(PREFIX) }
-            if (legacy.isNotEmpty()) {
-                db.beginTransaction()
-                try {
-                    val migrated = db.rawQuery("SELECT migrated FROM metadata", null).use { it.moveToFirst(); it.getInt(0) != 0 }
-                    if (!migrated && preferences.getBoolean(ENABLED, false)) {
-                        legacy.mapNotNull { (key, value) ->
-                            val parts = (value as? String)?.split(':') ?: return@mapNotNull null
-                            val order = parts.getOrNull(0)?.toLongOrNull() ?: return@mapNotNull null
-                            val id = parts.getOrNull(1)?.toLongOrNull()?.takeIf { it >= 0 } ?: return@mapNotNull null
-                            Triple(key.removePrefix(PREFIX), order, id)
-                        }.sortedBy { it.second }.takeLast(LIMIT).forEach { (key, _, id) ->
-                            db.execSQL("INSERT OR IGNORE INTO history(digest, media_id) VALUES (?, ?)", arrayOf<Any>(key, id))
-                        }
-                    }
-                    db.execSQL("UPDATE metadata SET migrated = 1")
-                    db.setTransactionSuccessful()
-                } finally { db.endTransaction() }
-                val edit = preferences.edit()
-                legacy.keys.forEach(edit::remove)
-                check(edit.commit())
-            }
             return db
         }
 
