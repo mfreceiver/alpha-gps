@@ -417,7 +417,8 @@ private class SonyWifiConnection(
             val session = withTimeoutOrNull(45.seconds) {
                 val ptp = coroutineScope {
                     val handshake = sessionScope.async {
-                        val ptp = PtpIpSessionOpener(connections, sessionScope).open(clientGuid, "AlphaGPS")
+                        val ptp = PtpIpSessionOpener(connections, sessionScope, networkLost = disconnected)
+                            .open(clientGuid, "AlphaGPS")
                             ?: throw WifiRemoteConnectException(WifiRemoteFailure.CameraUnavailable)
                         // Claim ownership before exposing the result to the loss race.
                         opened = ptp
@@ -427,10 +428,24 @@ private class SonyWifiConnection(
                     }
                     val lost = async { disconnected.first { it } }
                     try {
-                        select {
+                        select<PtpIpOpenedSession> {
                             lost.onAwait { throw WifiRemoteConnectException(WifiRemoteFailure.NetworkLost) }
                             handshake.onAwait { it }
                         }
+                    } catch (cancelled: CancellationException) {
+                        handshake.cancel()
+                        withContext(NonCancellable) {
+                            coroutineScope {
+                                val cleanupLoss = async { disconnected.first { it } }
+                                try {
+                                    select<Unit> {
+                                        handshake.onJoin { }
+                                        cleanupLoss.onAwait { }
+                                    }
+                                } finally { cleanupLoss.cancel() }
+                            }
+                        }
+                        throw cancelled
                     } finally {
                         handshake.cancel()
                         lost.cancel()

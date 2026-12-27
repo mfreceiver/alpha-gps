@@ -10,7 +10,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -143,12 +145,14 @@ internal class PtpIpSessionOpener(
     private val connectionFactory: PtpIpConnectionFactory,
     private val scope: CoroutineScope,
     private val timeoutMs: Long = 20_000,
+    private val networkLost: StateFlow<Boolean>? = null,
 ) {
     private val log = logging("PtpIpSessionOpener")
 
     suspend fun open(clientGuid: ByteArray, clientName: String): PtpIpOpenedSession? {
         var command: PtpIpPacketConnection? = null
         var event: PtpIpPacketConnection? = null
+        var cancelledOpening = false
         try {
             val ack = withTimeoutOrNull(timeoutMs.milliseconds) {
                 log.i { "Wi-Fi PTP opening command channel" }
@@ -173,6 +177,9 @@ internal class PtpIpSessionOpener(
             return session
         } catch (cancelled: CancellationException) {
             log.i { "Wi-Fi PTP opening cancelled: ${cancelled.message}" }
+            // Ordinary cancellation keeps network leases until partial channels are closed.
+            // A later network loss may still transfer the cleanup to the detached owner.
+            cancelledOpening = true
             throw cancelled
         } catch (failure: WifiRemoteConnectException) {
             log.w { "Wi-Fi PTP connection failed: ${failure.failure}; cause=${failure.cause}" }
@@ -184,7 +191,15 @@ internal class PtpIpSessionOpener(
         } finally {
             if (event != null || command != null) withContext(NonCancellable) {
                 val cleanup = closeConnections(scope, listOfNotNull(event, command))
-                withTimeoutOrNull(1_000.milliseconds) { cleanup.await() }
+                if (cancelledOpening && networkLost != null) coroutineScope {
+                    val loss = async { networkLost.first { it } }
+                    try {
+                        select<Unit> {
+                            cleanup.onAwait { }
+                            loss.onAwait { withTimeoutOrNull(1_000.milliseconds) { cleanup.await() } }
+                        }
+                    } finally { loss.cancel() }
+                } else withTimeoutOrNull(1_000.milliseconds) { cleanup.await() }
             }
         }
     }

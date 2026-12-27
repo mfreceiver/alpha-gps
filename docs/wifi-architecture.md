@@ -627,8 +627,9 @@ the controller retires the session. Session cleanup attempts each packet connect
 once and starts both closes independently, isolating failures. On stream loss it waits at most one
 second for physical cleanup; a detached owner retains the old connections until their closes return,
 without touching a replacement session. A non-cancellable platform close may remain blocked beyond
-that deadline; the deadline does not force it to finish. A failed, timed-out or cancelled handshake
-uses the same independent cleanup and one-second wait, preserving the original failure or cancellation.
+that deadline; the deadline does not force it to finish. A failed or timed-out handshake uses independent cleanup and a one-second wait. During ordinary
+handshake cancellation, both partial channels close before the network leases are released; a
+subsequent network loss permits bounded handoff. The original failure or cancellation is preserved.
 A single automatic-request collector owns Ready and subsequent network events, so a queued loss
 cannot be missed during the transition to opening or session handoff. An event-stream failure after
 Ready retires the connection without escaping its owner. A selected-network loss also cancels an
