@@ -74,6 +74,38 @@ class GattConnectionRegistryTest {
     }
 
     @Test
+    fun `only matching successful location reply restores replacement budget`() = runBlocking {
+        val registry = GattConnectionRegistry<FakeGatt>()
+        val old = FakeGatt(1)
+        val current = FakeGatt(2)
+        val uuid = SonyBluetoothConstants.CHARACTERISTIC_UUID
+        val write = BleOperation.Write(uuid, byteArrayOf(1))
+        registry.register("AA", old)
+        registry.activate(old, "AA") {}
+        val first = BleOperationToken()
+        registry.startOperation("AA", write, first, ::unexpectedBusyRetry) { _, _ -> StartResult.Started }
+        val pending = registry.retireOperation("AA", first)!!
+        assertTrue(registry.finishReplacement("AA", pending, current))
+        registry.activate(current, "AA") {}
+        val handshake = BleOperationToken(isRequiredHandshakeStep = true)
+        registry.startOperation("AA", write, handshake, ::unexpectedBusyRetry) { _, _ -> StartResult.Started }
+        val success = BleTransportEvent.CharacteristicWritten("AA", uuid, BleOperationStatus.Success)
+        assertNotNull(registry.update(current, "AA") { it.complete(success) })
+        assertTrue(registry.entry("AA")!!.locationReplacementUsed)
+        val failed = BleOperationToken()
+        registry.startOperation("AA", write, failed, ::unexpectedBusyRetry) { _, _ -> StartResult.Started }
+        assertNull(registry.update(current, "AA") { it.complete(success.copy(characteristicUuid = "other")) })
+        assertNull(registry.update(old, "AA") { it.complete(success) })
+        assertNotNull(registry.update(current, "AA") { it.complete(success.copy(status = BleOperationStatus.Failure)) })
+        assertTrue(registry.entry("AA")!!.locationReplacementUsed)
+        val final = BleOperationToken()
+        registry.startOperation("AA", write, final, ::unexpectedBusyRetry) { _, _ -> StartResult.Started }
+        val retired = registry.retireOperation("AA", final)!!
+        assertFalse(retired.replacementPending)
+        assertFalse(registry.has("AA"))
+    }
+
+    @Test
     fun `replacement failure and retirement during creation release ownership`() = runBlocking {
         for (mode in 0..5) {
             val registry = GattConnectionRegistry<FakeGatt>()

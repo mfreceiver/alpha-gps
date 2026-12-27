@@ -430,7 +430,7 @@ class AndroidBleTransport(
         onMatched: (mtu: Int) -> Unit = {},
     ) {
         val delivered = registry.update(gatt, response.identifier) { entry ->
-            val event = entry.operation?.complete(response) ?: return@update false
+            val event = entry.complete(response) ?: return@update false
             onMatched(entry.mtu)
             eventChannel.trySend(event).isSuccess
         }
@@ -589,7 +589,7 @@ class AndroidBleTransport(
             val delivered = registry.update(gatt, address) { entry ->
                 val subscription = entry.operation?.request as? BleOperation.Subscribe ?: return@update false
                 val response = BleTransportEvent.SubscriptionChanged(address, characteristicUuid, subscription.enable, statusOf(status))
-                val event = entry.operation?.complete(response) ?: return@update false
+                val event = entry.complete(response) ?: return@update false
                 eventChannel.trySend(event).isSuccess
             }
             if (delivered != true) Timber.d("Ignoring stale, duplicate or unmatched ATT subscription response")

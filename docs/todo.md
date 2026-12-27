@@ -10,10 +10,6 @@
 
 最后整理：2026-12-27
 
-## P1
-
-- #146 限定连续未应答时的自动重连。相机在替换连接上再次写入超时不得触发第三次连接，成功回执后恢复替换机会，双机互不影响。依据 [阶段二](plan-1.0.md) 及 GattConnectionRegistry、LocationWriteTimeoutReplayTest。
-
 ## P2
 
 - #148 完善定位源恢复、可选精度限制、授权及启动异常。失效有界轮转，授权降级或撤销后旧位置不得出队，默认策略兼容，设备出现与消失顺序测试通过。依据 [阶段三](plan-1.0.md) 及 PlatformLocationSource、RebootReceiver。

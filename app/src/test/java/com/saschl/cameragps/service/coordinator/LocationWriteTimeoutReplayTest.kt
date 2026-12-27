@@ -88,4 +88,85 @@ class LocationWriteTimeoutReplayTest {
         first.cancel()
     }
 
+    @Test
+    fun consecutiveUnansweredWritesStopAfterOneReplacement() = runTest {
+        for (physicalSecondLoss in listOf(false, true)) {
+            val transport = ReplayGattTransport(backgroundScope)
+            val queue = BleOperationQueue(transport, backgroundScope, operationTimeoutMs = 100)
+            val events = mutableListOf<BleTransportEvent>()
+            backgroundScope.launch { transport.events.collect { events += it; queue.onTransportEvent(it) } }
+            transport.open("AA", 1)
+            val write = BleOperation.Write(SonyBluetoothConstants.CHARACTERISTIC_UUID, byteArrayOf(1))
+            transport.holdLocation += "AA"
+            val first = async { queue.execute("AA", write) }
+            runCurrent()
+            advanceTimeBy(101)
+            runCurrent()
+            assertEquals(BleOperationResult.Timeout, first.await())
+            transport.activate("AA")
+            transport.holdLocation += "AA"
+            val second = async { queue.execute("AA", write) }
+            runCurrent()
+            transport.deliverLateReply("AA")
+            runCurrent()
+            assertFalse(second.isCompleted)
+            if (physicalSecondLoss) transport.loseLink("AA") else advanceTimeBy(101)
+            runCurrent()
+            assertFalse("no third handle after consecutive unanswered writes", transport.hasHandle("AA"))
+            assertEquals(2, transport.handles.size)
+            assertEquals(2, events.count { it is BleTransportEvent.Disconnected })
+            second.cancel()
+        }
+    }
+
+    @Test
+    fun successfulReplacementWriteRestoresBudget() = runTest {
+        val transport = ReplayGattTransport(backgroundScope)
+        val queue = BleOperationQueue(transport, backgroundScope, operationTimeoutMs = 100)
+        backgroundScope.launch { transport.events.collect { queue.onTransportEvent(it) } }
+        transport.open("AA", 1)
+        val write = BleOperation.Write(SonyBluetoothConstants.CHARACTERISTIC_UUID, byteArrayOf(1))
+        transport.holdLocation += "AA"
+        val first = async { queue.execute("AA", write) }
+        runCurrent(); advanceTimeBy(101); runCurrent()
+        assertEquals(BleOperationResult.Timeout, first.await())
+        transport.activate("AA")
+        transport.holdLocation += "AA"
+        val success = async { queue.execute("AA", write) }
+        runCurrent(); transport.answer("AA"); runCurrent()
+        assertEquals(BleOperationResult.Success(), success.await())
+        transport.holdLocation += "AA"
+        val next = async { queue.execute("AA", write) }
+        runCurrent(); advanceTimeBy(101); runCurrent()
+        assertEquals(BleOperationResult.Timeout, next.await())
+        assertEquals(3, transport.handles.size)
+        assertTrue(transport.isParked("AA"))
+    }
+
+    @Test
+    fun replacementBudgetIsIndependentForEachCameraAndNewRequest() = runTest {
+        val transport = ReplayGattTransport(backgroundScope)
+        val queue = BleOperationQueue(transport, backgroundScope, operationTimeoutMs = 100)
+        backgroundScope.launch { transport.events.collect { queue.onTransportEvent(it) } }
+        transport.open("AA", 1); transport.open("BB", 2)
+        val write = BleOperation.Write(SonyBluetoothConstants.CHARACTERISTIC_UUID, byteArrayOf(1))
+        suspend fun timeout(address: String) {
+            transport.holdLocation += address
+            val result = async { queue.execute(address, write) }
+            runCurrent(); advanceTimeBy(101); runCurrent()
+            assertEquals(BleOperationResult.Timeout, result.await())
+        }
+        timeout("AA")
+        transport.activate("AA")
+        timeout("AA")
+        assertFalse(transport.hasHandle("AA"))
+        timeout("BB")
+        assertTrue(transport.isParked("BB"))
+        assertEquals(2, transport.handles.count { it.address == "BB" })
+        transport.open("AA", 3)
+        timeout("AA")
+        assertTrue(transport.isParked("AA"))
+        assertEquals(4, transport.handles.count { it.address == "AA" })
+    }
+
 }

@@ -3,6 +3,7 @@ package com.saschl.cameragps.service.transport
 import com.sasch.cameragps.sharednew.bluetooth.transport.BleConnectionHandle
 import com.sasch.cameragps.sharednew.bluetooth.transport.BleOperation
 import com.sasch.cameragps.sharednew.bluetooth.transport.BleOperationToken
+import com.sasch.cameragps.sharednew.bluetooth.transport.BleOperationStatus
 import com.sasch.cameragps.sharednew.bluetooth.transport.BleTransportEvent
 import com.sasch.cameragps.sharednew.bluetooth.transport.answers
 import com.sasch.cameragps.sharednew.bluetooth.transport.isLocationWrite
@@ -55,6 +56,17 @@ internal class GattConnectionRegistry<G : Any> {
             get() = operation?.let { it.started && !it.answered && it.token.isRequiredHandshakeStep } == true
         val hasUnansweredLocation: Boolean
             get() = operation?.let { it.started && it.request?.isLocationWrite() == true } == true
+
+        // A replacement must receive its own successful location response before another replacement.
+        var locationReplacementUsed = false
+        fun complete(response: BleTransportEvent.AttResponse): BleTransportEvent.OperationCompleted? {
+            val slot = operation ?: return null
+            val restoresBudget = !slot.token.isRequiredHandshakeStep && slot.request?.isLocationWrite() == true &&
+                response is BleTransportEvent.CharacteristicWritten && response.status == BleOperationStatus.Success
+            val completed = slot.complete(response) ?: return null
+            if (restoresBudget) locationReplacementUsed = false
+            return completed
+        }
 
         var replacementPending = false
         var isActive = false
@@ -133,7 +145,7 @@ internal class GattConnectionRegistry<G : Any> {
     /** Applies a current GATT's disconnect callback and publishes the loss under the same lock. */
     fun disconnectLink(gatt: G, address: String, onDisconnected: () -> Unit): Entry<G>? =
         update(gatt, address) {
-            val retired = if (it.hasUnansweredSetup) retire(address) else if (it.hasUnansweredLocation) markForReplacement(it) else null
+            val retired = if (it.hasUnansweredSetup) retire(address) else if (it.hasUnansweredLocation) retireLocation(address, it) else null
             it.isActive = false
             it.mtu = 23
             it.disconnectedReported = true
@@ -149,11 +161,16 @@ internal class GattConnectionRegistry<G : Any> {
         val entry = connections[address] ?: return null
         if (token.isRequiredHandshakeStep) return retire(address)
         if (!entry.isActive) return null
-        markForReplacement(entry)
+        retireLocation(address, entry)
         entry.isActive = false
         entry.disconnectedReported = true
         reportLinkLoss(address, onLocationDisconnected)
         entry
+    }
+
+    private fun retireLocation(address: String, entry: Entry<G>): Entry<G> {
+        if (entry.locationReplacementUsed) return checkNotNull(retire(address))
+        return markForReplacement(entry)
     }
 
     private fun markForReplacement(entry: Entry<G>): Entry<G> {
@@ -168,7 +185,7 @@ internal class GattConnectionRegistry<G : Any> {
         if (replacement == null) {
             connections.remove(address)
         } else {
-            connections[address] = Entry(replacement).also { it.disconnectedReported = true }
+            connections[address] = Entry(replacement).also { it.disconnectedReported = true; it.locationReplacementUsed = true }
         }
         replacement != null
     }

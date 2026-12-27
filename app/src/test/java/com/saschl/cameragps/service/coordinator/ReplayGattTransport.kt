@@ -169,7 +169,7 @@ internal class ReplayGattTransport(private val scope: CoroutineScope) : BlePerip
             if (handle.closes > 0) callbacksOnClosedHandles += handle.address
             if (handle.pending !== reply) return@update
             handle.pending = null
-            entry.operation?.complete(reply.answer)?.let(::emit)
+            entry.complete(reply.answer)?.let(::emit)
         }
     }
 
