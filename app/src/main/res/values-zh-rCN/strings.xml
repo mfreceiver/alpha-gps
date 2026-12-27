@@ -16,8 +16,10 @@
     <string name="notification_delivery_waiting_write">等待写入位置</string>
     <string name="notification_delivery_written">位置写入已确认</string>
     <string name="notification_delivery_failed">位置写入失败</string>
-    <string name="notification_delivery_disabled_camera">相机报告位置联动已关闭</string>
+    <string name="notification_delivery_disabled_camera">相机报告位置联动已关闭。请在相机设置中开启位置联动。</string>
     <string name="notification_delivery_unknown">位置状态暂不可用</string>
     <string name="notification_connected_count">已连接 %1$d 台相机</string>
+    <string name="notification_failed_count">位置写入失败：%1$d 台</string>
+    <string name="notification_camera_disabled_count">%1$d 台相机报告位置联动已关闭。请在相机设置中开启位置联动。</string>
     <string name="notification_confirmed_count">%2$d 台相机中 %1$d 台已确认写入位置</string>
 </resources>

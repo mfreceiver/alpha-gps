@@ -48,7 +48,11 @@ internal class AndroidTransmissionNotificationPublisher(
             else -> NotificationsHelper.buildNotification(
                 context,
                 context.getString(R.string.notification_connected_count, connected.size),
-                context.getString(R.string.notification_confirmed_count, status.confirmedCount, connected.size),
+                buildList {
+                    add(context.getString(R.string.notification_confirmed_count, status.confirmedCount, connected.size))
+                    if (status.failedCount > 0) add(context.getString(R.string.notification_failed_count, status.failedCount))
+                    if (status.cameraDisabledCount > 0) add(context.getString(R.string.notification_camera_disabled_count, status.cameraDisabledCount))
+                }.joinToString("\n"),
                 channelId,
                 silent,
             )

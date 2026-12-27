@@ -70,6 +70,8 @@ class TransmissionNotificationCoordinator(
         val singleCameraName: String?,
         val singleDelivery: LocationDeliveryState?,
         val confirmedCount: Int,
+        val failedCount: Int = 0,
+        val cameraDisabledCount: Int = 0,
     )
 
     data class Status(
@@ -104,6 +106,8 @@ class TransmissionNotificationCoordinator(
                 singleId?.let { names[it] },
                 singleId?.let { statuses[it]?.delivery },
                 connected.count { statuses[it]?.delivery == LocationDeliveryState.Written },
+                connected.count { statuses[it]?.delivery == LocationDeliveryState.WriteFailed },
+                connected.count { statuses[it]?.delivery == LocationDeliveryState.DisabledByCamera },
             )
         } else null
         if (delivery != null) Status(0, null, connected, delivery)

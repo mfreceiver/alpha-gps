@@ -66,6 +66,56 @@ class TransmissionDisconnectReproductionTest {
     }
 
     @Test
+    fun multiCameraFailureAndLinkingOffRefreshWithoutChangingConfirmedCount() = runTest {
+        val updates = mutableListOf<Notification>()
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val publisher = AndroidTransmissionNotificationPublisher(context, isChannelEnabled = { true }) { _, n -> updates += n }
+        val statuses = MutableStateFlow(mapOf(
+            "A" to CameraLiveStatus("A", delivery = LocationDeliveryState.Written),
+            "B" to CameraLiveStatus("B", delivery = LocationDeliveryState.WaitingForWrite),
+        ))
+        TransmissionNotificationCoordinator(backgroundScope, MutableStateFlow(emptyMap()), MutableStateFlow(false),
+            publisher = publisher, connectedDevices = MutableStateFlow(setOf("A", "B")), liveStatuses = statuses).start()
+        runCurrent()
+        val initialCount = updates.size
+        statuses.value = statuses.value + ("B" to statuses.value.getValue("B").copy(delivery = LocationDeliveryState.WriteFailed))
+        runCurrent()
+        assertEquals(initialCount + 1, updates.size)
+        org.junit.Assert.assertTrue(updates.last().extras.getString(Notification.EXTRA_TEXT)!!.contains("failed", ignoreCase = true))
+        statuses.value = statuses.value + ("B" to statuses.value.getValue("B").copy(delivery = LocationDeliveryState.DisabledByCamera))
+        runCurrent()
+        assertEquals(initialCount + 2, updates.size)
+        val text = updates.last().extras.getString(Notification.EXTRA_TEXT)!!
+        org.junit.Assert.assertTrue(text.contains("off", ignoreCase = true))
+        org.junit.Assert.assertTrue(text.contains("enable", ignoreCase = true))
+    }
+
+    @Test
+    fun multiCameraShowsCountsAndGuidanceInBothLanguages() = runTest {
+        val base = ApplicationProvider.getApplicationContext<android.content.Context>()
+        for (locale in listOf(java.util.Locale.ENGLISH, java.util.Locale.SIMPLIFIED_CHINESE)) {
+            val configuration = android.content.res.Configuration(base.resources.configuration).apply { setLocale(locale) }
+            val context = base.createConfigurationContext(configuration)
+            val updates = mutableListOf<Notification>()
+            val publisher = AndroidTransmissionNotificationPublisher(context, isChannelEnabled = { true }) { _, n -> updates += n }
+            val statuses = mapOf(
+                "A" to CameraLiveStatus("A", delivery = LocationDeliveryState.Written),
+                "B" to CameraLiveStatus("B", delivery = LocationDeliveryState.WriteFailed),
+                "C" to CameraLiveStatus("C", delivery = LocationDeliveryState.DisabledByCamera),
+            )
+            TransmissionNotificationCoordinator(backgroundScope, MutableStateFlow(emptyMap()), MutableStateFlow(false),
+                publisher = publisher, connectedDevices = MutableStateFlow(statuses.keys), liveStatuses = MutableStateFlow(statuses)).start()
+            runCurrent()
+            val notification = updates.last()
+            assertEquals(context.getString(R.string.notification_connected_count, 3), notification.extras.getString(Notification.EXTRA_TITLE))
+            val text = notification.extras.getString(Notification.EXTRA_TEXT)!!
+            org.junit.Assert.assertTrue(text.contains(context.getString(R.string.notification_confirmed_count, 1, 3)))
+            org.junit.Assert.assertTrue(text.contains(context.getString(R.string.notification_failed_count, 1)))
+            org.junit.Assert.assertTrue(text.contains(context.getString(R.string.notification_camera_disabled_count, 1)))
+        }
+    }
+
+    @Test
     fun disconnectAndReconnectBeforeCollectorRunsStillAlerts() = runTest {
         val updates = mutableListOf<Notification>()
         val publisher = AndroidTransmissionNotificationPublisher(
