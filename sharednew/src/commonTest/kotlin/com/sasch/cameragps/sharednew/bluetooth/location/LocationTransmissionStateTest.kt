@@ -28,6 +28,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 import kotlin.time.Clock
 
@@ -768,6 +769,90 @@ class LocationTransmissionStateTest {
         f.manager.onDeviceReady("A")
         runCurrent()
         assertEquals(LocationFixAvailability.ApproximateAuthorization, f.availability.last())
+    }
+
+    @Test
+    fun appOpNotificationImmediatelyRetiresPacketBeforeAuthorizationRecheck() = runTest {
+        val f = Fixture(backgroundScope)
+        f.manager.onDeviceReady("A")
+        runCurrent()
+        f.source.locations.emit(fix())
+        runCurrent()
+        val old = f.port.predicates.last()
+        f.manager.onAppOpNotification()
+        f.manager.onAppOpNotification()
+        assertFalse(old(), "old BUSY retry must be retired before the main-thread recheck")
+    }
+
+    @Test
+    fun rapidAppOpChangesRetireBusyRetryAndAcceptOnlyLaterFixes() = runTest {
+        val attempts = mutableListOf<List<Byte>>()
+        val base = object : TestBleTransport() {
+            override val events = emptyFlow<BleTransportEvent>()
+            override fun isConnected(identifier: String) = true
+            override fun hasCharacteristic(identifier: String, characteristicUuid: String) = true
+            override fun supportsWriteWithResponse(identifier: String, characteristicUuid: String) = true
+        }
+        val transport = object : BlePeripheralTransport by base {
+            override suspend fun initiateOperation(identifier: String, operation: BleOperation, token: BleOperationToken, canRetry: () -> Boolean): Boolean {
+                val packet = (operation as BleOperation.Write).value.toList()
+                attempts += packet
+                delay(100)
+                if (canRetry()) attempts += packet
+                return false
+            }
+        }
+        val queue = BleOperationQueue(transport, backgroundScope)
+        val port = object : FakePort() {
+            override fun writeLatestLocation(identifier: String, value: ByteArray, canSend: () -> Boolean) =
+                queue.enqueueLatestLocation(identifier, BleOperation.Write(SonyBluetoothConstants.CHARACTERISTIC_UUID, value), canSend)
+        }
+        var elapsed = 1_000L
+        val source = FakeSource().apply { this.elapsed = { elapsed } }
+        val manager = LocationTransmissionManager(source, { setOf("A") }, { null }, port, backgroundScope)
+        manager.onDeviceReady("A")
+        runCurrent()
+        val old = fix().copy(elapsedRealtimeMillis = 999)
+        source.locations.emit(old)
+        runCurrent()
+        assertEquals(1, attempts.size)
+        source.precise = false
+        manager.onAppOpNotification()
+        source.precise = true
+        manager.onAppOpNotification()
+        manager.onAppOpAuthorizationChanged()
+        manager.onAppOpAuthorizationChanged()
+        runCurrent()
+        assertEquals(2, source.startCalls, "coalesced rechecks must not register again")
+        source.locations.emit(old.copy(elapsedRealtimeMillis = 1_000))
+        runCurrent()
+        elapsed = 1_001
+        source.locations.emit(old.copy(latitude = 53.0, elapsedRealtimeMillis = 1_001))
+        runCurrent()
+        advanceTimeBy(100)
+        runCurrent()
+        assertEquals(2, attempts.size)
+        assertNotEquals(attempts[0], attempts[1])
+    }
+
+    @Test
+    fun defaultPolicyKeepsGenuineCoarseAuthorizationWorkingAfterAppOpChange() = runTest {
+        val f = Fixture(backgroundScope)
+        var elapsed = 1_000L
+        f.source.elapsed = { elapsed }
+        f.source.precise = false
+        f.manager.onDeviceReady("A")
+        runCurrent()
+        f.source.locations.emit(fix().copy(elapsedRealtimeMillis = 999))
+        runCurrent()
+        assertEquals(1, f.port.writes)
+        f.manager.onAppOpNotification()
+        f.manager.onAppOpAuthorizationChanged()
+        runCurrent()
+        elapsed++
+        f.source.locations.emit(fix().copy(elapsedRealtimeMillis = elapsed))
+        runCurrent()
+        assertEquals(2, f.port.writes)
     }
 
     @Test

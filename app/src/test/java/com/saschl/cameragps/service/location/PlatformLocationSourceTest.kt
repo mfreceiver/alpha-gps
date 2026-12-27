@@ -259,6 +259,7 @@ class PlatformLocationSourceTest {
         runCurrent()
         assertEquals(1, writes)
         providers.denyRegistration = false
+        providers.fixes[LocationManager.GPS_PROVIDER] = GeoLocation(1.0, 2.0, 5.0, System.currentTimeMillis(), 0)
         manager.onAuthorizationChanged()
         runCurrent()
         assertTrue(manager.isActive.value)

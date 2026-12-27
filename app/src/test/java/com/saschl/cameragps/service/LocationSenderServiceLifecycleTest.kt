@@ -52,6 +52,8 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
+import org.robolectric.shadows.ShadowSystemClock
+import java.time.Duration
 
 /** The id the transmission notification is shown under, from the standby notification on. */
 private const val TRANSMISSION_NOTIFICATION_ID = 404
@@ -310,6 +312,7 @@ class LocationSenderServiceLifecycleTest {
             ops.setMode(op, uid, rig.app.packageName, android.app.AppOpsManager.MODE_ALLOWED)
         }
         assertTrue(rig.await { services.orchestrator.locationManager.isActive.value })
+        ShadowSystemClock.advanceBy(Duration.ofMillis(1))
         deliverFix(52.53, 13.41)
         assertTrue(cameraReceived(camera, 52.53, 13.41))
     }
@@ -327,6 +330,7 @@ class LocationSenderServiceLifecycleTest {
         assertNull(services.orchestrator.locationManager.latestFix.value)
         ops.setMode(android.app.AppOpsManager.OPSTR_FINE_LOCATION, uid, rig.app.packageName, android.app.AppOpsManager.MODE_ALLOWED)
         assertTrue(rig.await { services.orchestrator.locationManager.isActive.value })
+        ShadowSystemClock.advanceBy(Duration.ofMillis(1))
         deliverFix(52.53, 13.41)
         assertTrue(cameraReceived(camera, 52.53, 13.41))
     }
@@ -357,6 +361,7 @@ class LocationSenderServiceLifecycleTest {
         rig.grant(ACCESS_FINE_LOCATION, ACCESS_COARSE_LOCATION)
         services.setAppVisible(owner, true)
         assertTrue(rig.await { services.orchestrator.locationManager.isActive.value })
+        ShadowSystemClock.advanceBy(Duration.ofMillis(1))
         deliverFix(52.53, 13.41)
         assertTrue(cameraReceived(camera, 52.53, 13.41))
     }

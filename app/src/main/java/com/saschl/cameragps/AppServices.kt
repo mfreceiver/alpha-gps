@@ -43,6 +43,9 @@ import java.util.Locale
 import kotlin.time.Clock
 import timber.log.Timber
 
+internal fun isLocationAppOpChange(op: String?, packageName: String?, ownPackage: String): Boolean =
+    packageName == ownPackage && (op == AppOpsManager.OPSTR_FINE_LOCATION || op == AppOpsManager.OPSTR_COARSE_LOCATION)
+
 /**
  * App-scoped BLE/location graph (manual wiring — no DI framework). Owns the
  * shared orchestrator so the UI can observe it directly; [LocationSenderService]
@@ -187,8 +190,11 @@ class AppServices(context: Context) {
             precisionRestrictionEnabled = { PreferencesManager.isPreciseLocationOnly(appContext) },
         ).also { orchestrator ->
             val appOps = appContext.getSystemService(AppOpsManager::class.java)
-            val listener = AppOpsManager.OnOpChangedListener { _, _ ->
-                scope.launch { orchestrator.locationManager.onAuthorizationChanged() }
+            val listener = AppOpsManager.OnOpChangedListener { op, packageName ->
+                if (isLocationAppOpChange(op, packageName, appContext.packageName)) {
+                    orchestrator.locationManager.onAppOpNotification()
+                    scope.launch { orchestrator.locationManager.onAppOpAuthorizationChanged() }
+                }
             }
             appOps?.startWatchingMode(AppOpsManager.OPSTR_FINE_LOCATION, appContext.packageName, listener)
             appOps?.startWatchingMode(AppOpsManager.OPSTR_COARSE_LOCATION, appContext.packageName, listener)

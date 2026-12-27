@@ -17,6 +17,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlin.concurrent.atomics.AtomicReference
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -38,6 +40,7 @@ sealed interface LocationEvent {
  * All packet sends go through [port] (the queue-backed [BleGattPort]) so they
  * are serialized with every other BLE operation.
  */
+@OptIn(ExperimentalAtomicApi::class)
 class LocationTransmissionManager(
     private val source: LocationSource,
     private val readySessions: () -> Set<String>,
@@ -84,6 +87,10 @@ class LocationTransmissionManager(
     private var hasSessionLocation = false
     private var trackingRequested = false
     private var transmissionGeneration = 0L
+    private data class AuthorizationBoundary(val elapsed: Long?, val wall: Long)
+    private val authorizationBoundary = AtomicReference<AuthorizationBoundary?>(null)
+    private val processedBoundary = AtomicReference<AuthorizationBoundary?>(null)
+    private var authorizationLost = false
     private var restrictionActive = false
     private var retryJob: Job? = null
     private var collectJob: Job? = null
@@ -98,10 +105,41 @@ class LocationTransmissionManager(
     }
 
     /** Recheck after a platform authorization change or return from system settings. */
+    /** May be called on an AppOps binder thread, before the main-thread recheck. */
+    fun onAppOpNotification() {
+        markAuthorizationBoundary()
+    }
+
+    private fun markAuthorizationBoundary(): AuthorizationBoundary {
+        val elapsed = source.elapsedRealtimeMillis()
+        val wall = Clock.System.now().toEpochMilliseconds()
+        while (true) {
+            val previous = authorizationBoundary.load()
+            val next = AuthorizationBoundary(
+                if (elapsed != null && previous?.elapsed != null) maxOf(elapsed, previous.elapsed) else elapsed,
+                maxOf(wall, previous?.wall ?: wall),
+            )
+            if (authorizationBoundary.compareAndSet(previous, next)) return next
+        }
+    }
+
+    /** Process a previously recorded AppOp notification on the manager's owning thread. */
+    fun onAppOpAuthorizationChanged() {
+        val boundary = authorizationBoundary.load()
+        if (boundary !== processedBoundary.load()) {
+            stopUpdates()
+            latest = null
+            publishFix(null)
+            processedBoundary.store(boundary)
+        }
+        onAuthorizationChanged()
+    }
+
     fun onAuthorizationChanged() {
         if (isTransmissionAllowed()) {
             if (source.authorizationDenied?.value == true) stopForAuthorizationLoss()
             source.refreshAuthorization()
+            authorizationLost = false
             if (trackingRequested) {
                 updateTracking()
                 onPrecisionPolicyChanged()
@@ -112,6 +150,10 @@ class LocationTransmissionManager(
     }
 
     private fun stopForAuthorizationLoss() {
+        if (!authorizationLost) {
+            processedBoundary.store(markAuthorizationBoundary())
+            authorizationLost = true
+        }
         stopUpdates()
         latest = null
         publishFix(null)
@@ -259,6 +301,7 @@ class LocationTransmissionManager(
     }
 
     private fun onNewLocation(location: GeoLocation) {
+        if (!afterAuthorizationBoundary(location)) return
         // The display reports what the phone delivered, independently of transmission.
         publishFix(PhoneLocationFix(location.horizontalAccuracyMeters, location.timestampMillis))
         if (!isTransmissionAllowed() || !isFreshFix(location)) return
@@ -339,8 +382,9 @@ class LocationTransmissionManager(
             PlatformTimeZoneInfo(),
         )
         val generation = transmissionGeneration
+        val boundary = authorizationBoundary.load()
         val queued =
-            port.writeLatestLocation(identifier, packet) { generation == transmissionGeneration && canSend(location) }
+            port.writeLatestLocation(identifier, packet) { boundary === authorizationBoundary.load() && generation == transmissionGeneration && canSend(location) }
         if (queued) onPacketQueued(identifier)
         if (queued && _isActive.value) _isTransmitting.value = true
     }
@@ -370,7 +414,7 @@ class LocationTransmissionManager(
     }
 
     private fun canSend(location: GeoLocation): Boolean {
-        if (!_isActive.value || !authorized() || !isFreshFix(location)) return false
+        if (!_isActive.value || !authorized() || !isFreshFix(location) || !afterAuthorizationBoundary(location)) return false
         if (!precisionRestrictionEnabled()) return true
         // Each enqueue and each queue callback rechecks authorization independently.
         val precise = source.hasPreciseAuthorization()
@@ -387,4 +431,12 @@ class LocationTransmissionManager(
 
     private fun isFreshFix(location: GeoLocation): Boolean =
         source.isFresh(location, Clock.System.now().toEpochMilliseconds())
+
+    private fun afterAuthorizationBoundary(location: GeoLocation): Boolean {
+        val boundary = authorizationBoundary.load() ?: return true
+        if (boundary !== processedBoundary.load()) return false
+        val elapsed = location.elapsedRealtimeMillis
+        return if (elapsed != null && boundary.elapsed != null) elapsed > boundary.elapsed
+        else location.timestampMillis > boundary.wall
+    }
 }
