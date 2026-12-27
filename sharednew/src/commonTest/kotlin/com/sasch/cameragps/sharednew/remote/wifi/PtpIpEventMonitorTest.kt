@@ -61,6 +61,24 @@ class PtpIpEventMonitorTest : WifiLoggingTest() {
     }
 
     @Test
+    fun invalidEventFrameClosesSocketAndReleasesCaptureWaiter() = runTest {
+        val reads = Channel<ByteArray>(Channel.UNLIMITED)
+        var closed = false
+        val connection = CameraPtpIpConnection(object : CameraByteConnection {
+            override suspend fun write(bytes: ByteArray) = Unit
+            override suspend fun read() = reads.receiveCatching().getOrNull()
+            override suspend fun close() { closed = true; reads.close() }
+        })
+        val monitor = PtpIpEventMonitor(connection, backgroundScope)
+        val waiting = async(start = CoroutineStart.UNDISPATCHED) { monitor.awaitCapture() }
+        reads.send(byteArrayOf(7, 0, 0, 0, 8, 0, 0, 0))
+        runCurrent()
+        assertTrue(closed)
+        assertTrue(monitor.isClosed.value)
+        assertFalse(waiting.await())
+    }
+
+    @Test
     fun malformedEventIsRejected() {
         assertFailsWith<IllegalArgumentException> {
             PtpIpEvent.parse(PtpIpPacket(8, ByteArray(7)))

@@ -3,6 +3,9 @@ package com.sasch.cameragps.sharednew.remote.wifi
 /** The PTP/IP envelope shared by command and event connections. */
 internal data class PtpIpPacket(val type: Int, val body: ByteArray)
 
+internal class InvalidPtpIpPacketLength(length: Long) :
+    IllegalArgumentException("Invalid PTP/IP packet length: $length")
+
 /**
  * Incremental decoder: TCP may split a header or combine several packets in one read.
  * A length is checked before allocation so a bad camera/network packet cannot grow memory without bound.
@@ -30,8 +33,8 @@ internal class PtpIpPacketCodec(private val maxPacketBytes: Int = MAX_PACKET_BYT
                 if (headerSize < HEADER_BYTES) break
 
                 val length = readUInt32(header, 0)
-                require(length in HEADER_BYTES.toLong()..maxPacketBytes.toLong()) {
-                    "Invalid PTP/IP packet length: $length"
+                if (length !in HEADER_BYTES.toLong()..maxPacketBytes.toLong()) {
+                    throw InvalidPtpIpPacketLength(length)
                 }
                 frame = ByteArray(length.toInt()).also { header.copyInto(it) }
                 frameSize = HEADER_BYTES

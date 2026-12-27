@@ -90,6 +90,79 @@ class PtpIpCommandQueueTest : WifiLoggingTest() {
     }
 
     @Test
+    fun invalidFrameRetiresConnectionAndReleasesQueuedCaptures() = runTest {
+        val reads = Channel<ByteArray>(Channel.UNLIMITED)
+        val writes = mutableListOf<ByteArray>()
+        var closed = false
+        val transport = CameraPtpIpConnection(object : CameraByteConnection {
+            override suspend fun write(bytes: ByteArray) { writes += bytes }
+            override suspend fun read() = reads.receiveCatching().getOrNull()
+            override suspend fun close() { closed = true; reads.close() }
+        })
+        val queue = PtpIpCommandQueue(transport, backgroundScope)
+        val active = async { queue.executeNoData(0xD2C6) }
+        val parked = async { queue.executeNoData(0xD2C6) }
+        runCurrent()
+        // A split invalid length, followed by bytes that look like a valid response.
+        reads.send(byteArrayOf(7, 0, 0))
+        runCurrent()
+        assertTrue(!active.isCompleted)
+        reads.send(byteArrayOf(0, 7, 0, 0, 0) + PtpIpPacketCodec.encode(response(1)))
+        runCurrent()
+        assertTrue(closed)
+        assertTrue(queue.streamClosed.value)
+        assertEquals(PtpIpTransactionResult.Closed, active.await())
+        assertEquals(PtpIpTransactionResult.Closed, parked.await())
+        assertEquals(PtpIpTransactionResult.Closed, queue.executeNoData(0xD2C6))
+        assertEquals(1, writes.size, "no queued or automatic capture may be sent")
+        val freshReads = Channel<ByteArray>(Channel.UNLIMITED)
+        val freshWrites = mutableListOf<ByteArray>()
+        val fresh = CameraPtpIpConnection(object : CameraByteConnection {
+            override suspend fun write(bytes: ByteArray) { freshWrites += bytes }
+            override suspend fun read() = freshReads.receiveCatching().getOrNull()
+            override suspend fun close() { freshReads.close() }
+        })
+        val reconnected = PtpIpCommandQueue(fresh, backgroundScope)
+        val call = async { reconnected.executeNoData(0x1002) }
+        runCurrent()
+        freshReads.send(PtpIpPacketCodec.encode(response(1)))
+        runCurrent()
+        assertIs<PtpIpTransactionResult.Response>(call.await())
+        assertEquals(1, freshWrites.size)
+        reconnected.close()
+        fresh.close()
+    }
+
+    @Test
+    fun recoverableErrorKeepsConnectionUsableForFragmentedResponse() = runTest {
+        val reads = Channel<ByteArray>(Channel.UNLIMITED)
+        val writes = mutableListOf<ByteArray>()
+        val transport = CameraPtpIpConnection(object : CameraByteConnection {
+            override suspend fun write(bytes: ByteArray) { writes += bytes }
+            override suspend fun read() = reads.receiveCatching().getOrNull()
+            override suspend fun close() { reads.close() }
+        })
+        val queue = PtpIpCommandQueue(transport, backgroundScope)
+        val first = async { queue.executeNoData(0x1002) }
+        runCurrent()
+        reads.send(PtpIpPacketCodec.encode(response(2))) // valid frame, unexpected transaction
+        runCurrent()
+        assertIs<PtpIpTransactionResult.Failure>(first.await())
+        assertTrue(!queue.streamClosed.value)
+        val second = async { queue.executeNoData(0x1002) }
+        runCurrent()
+        // Fragmented valid response on the same connection.
+        val reply = PtpIpPacketCodec.encode(response(2))
+        reads.send(reply.copyOfRange(0, 3))
+        reads.send(reply.copyOfRange(3, reply.size))
+        runCurrent()
+        assertIs<PtpIpTransactionResult.Response>(second.await())
+        assertEquals(2, writes.size)
+        queue.close()
+        transport.close()
+    }
+
+    @Test
     fun rejectsResponseFromFutureTransaction() = runTest {
         val transport = FakeTransport()
         val queue = PtpIpCommandQueue(transport, backgroundScope)

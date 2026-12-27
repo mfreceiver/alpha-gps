@@ -1,5 +1,8 @@
 package com.sasch.cameragps.sharednew.remote.wifi
 
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
+
 internal interface CameraByteConnection {
     suspend fun write(bytes: ByteArray)
     suspend fun read(): ByteArray?
@@ -17,7 +20,19 @@ internal class CameraPtpIpConnection(private val connection: CameraByteConnectio
     override suspend fun receive(): PtpIpPacket {
         while (pending.isEmpty()) {
             val bytes = connection.read() ?: throw CameraByteStreamClosed()
-            pending.addAll(decoder.feed(bytes))
+            try {
+                pending.addAll(decoder.feed(bytes))
+            } catch (failure: InvalidPtpIpPacketLength) {
+                // The next frame boundary is unknown; this socket cannot be reused.
+                withContext(NonCancellable) {
+                    try {
+                        connection.close()
+                    } catch (_: Exception) {
+                        // The framing failure remains the reason for retiring the stream.
+                    }
+                }
+                throw CameraByteStreamClosed(failure)
+            }
         }
         return pending.removeFirst()
     }
