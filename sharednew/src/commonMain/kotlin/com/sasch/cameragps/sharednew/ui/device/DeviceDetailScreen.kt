@@ -15,6 +15,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -237,12 +238,12 @@ fun DeviceDetailContent(
     )
     val density = LocalDensity.current
     val toolbarHeight = with(density) { contentPadding.calculateTopPadding().toPx() }
-    val pageTop = remember { mutableStateOf(0f) }
+    val pageTop = remember { mutableFloatStateOf(0f) }
     // Where the tool buttons start: the notice bar is placed against this edge instead of against
     // a measured height, so page insets cannot shift it.
     val entriesTop = remember { WindowTopEdge() }
     val settingsFailedText = stringResource(Res.string.review_phone_settings_failed)
-    Box(modifier.fillMaxSize().onGloballyPositioned { pageTop.value = it.boundsInRoot().top }) {
+    Box(modifier.fillMaxSize().onGloballyPositioned { pageTop.floatValue = it.boundsInRoot().top }) {
         val onRecovery: (DeviceRecoveryAction) -> Unit = { action ->
             when (action) {
                 DeviceRecoveryAction.Connect ->
@@ -281,7 +282,7 @@ fun DeviceDetailContent(
                         onRemoteControl = onRemoteControl,
                         photoHandoffKey = photoHandoffKey,
                         remoteHandoffKey = remoteHandoffKey,
-                        toolbarBottom = { pageTop.value + toolbarHeight },
+                        toolbarBottom = { pageTop.floatValue + toolbarHeight },
                     )
                 }
             },

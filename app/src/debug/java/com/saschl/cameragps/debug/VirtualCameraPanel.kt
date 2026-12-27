@@ -13,6 +13,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.collectAsState
@@ -42,7 +43,7 @@ import timber.log.Timber
 internal fun VirtualCameraPanel(controller: VirtualCameraController) {
     val cameras by controller.cameras.collectAsState()
     val context = LocalContext.current.applicationContext
-    val resources = LocalContext.current.resources
+    val resources = LocalResources.current
     val services = remember(context) { AppServices.from(context) }
     var name by rememberSaveable { mutableStateOf("") }
     var removeMac by rememberSaveable { mutableStateOf<String?>(null) }
