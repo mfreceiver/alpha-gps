@@ -951,7 +951,7 @@
     <string name="device_delivery_waiting_write">Waiting for camera to confirm location write</string>
     <string name="precise_location_only_title">Require precise location</string>
     <string name="precise_location_only_summary">Only send locations with precise permission and a known horizontal accuracy of 30 m or better. Off by default.</string>
-    <string name="precision_approximate">Location restricted: allow precise location permission</string>
-    <string name="precision_unknown">Location restricted: accuracy is unknown</string>
-    <string name="precision_excessive">Location restricted: accuracy is worse than 30 m</string>
+    <string name="precision_approximate">Precise location permission needed</string>
+    <string name="precision_unknown">Accuracy unknown: location restricted</string>
+    <string name="precision_excessive">Accuracy worse than 30 m: location restricted</string>
 </resources>

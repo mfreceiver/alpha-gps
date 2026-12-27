@@ -56,10 +56,10 @@ internal class AndroidTransmissionNotificationPublisher(
                     if (status.failedCount > 0) add(context.getString(R.string.notification_failed_count, status.failedCount))
                     if (status.cameraDisabledCount > 0) add(context.getString(R.string.notification_camera_disabled_count, status.cameraDisabledCount))
                     when (status.restriction) {
-                    LocationDeliveryState.ApproximateAuthorization -> add(context.getString(R.string.notification_precision_approximate))
-                    LocationDeliveryState.UnknownAccuracy -> add(context.getString(R.string.notification_precision_unknown))
-                    LocationDeliveryState.ExcessiveAccuracyRadius -> add(context.getString(R.string.notification_precision_excessive))
-                    else -> Unit
+                        LocationDeliveryState.ApproximateAuthorization -> add(context.getString(R.string.notification_precision_approximate))
+                        LocationDeliveryState.UnknownAccuracy -> add(context.getString(R.string.notification_precision_unknown))
+                        LocationDeliveryState.ExcessiveAccuracyRadius -> add(context.getString(R.string.notification_precision_excessive))
+                        else -> Unit
                     }
                 }.joinToString("\n"),
                 channelId,
