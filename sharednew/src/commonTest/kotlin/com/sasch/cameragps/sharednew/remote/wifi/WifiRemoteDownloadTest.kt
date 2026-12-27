@@ -64,6 +64,44 @@ class WifiRemoteDownloadTest : WifiLoggingTest() {
     }
 
     @Test
+    fun largeHistoryRunsOffCallerAndCannotPublishAfterCancellation() = runTest {
+        val registry = CameraSessionRegistry()
+        val base = datedConnection()
+        val identity = downloadHistoryIdentity("camera", listOf(1), 1, base.photos.first(), 10, 11, WifiPhotoDownloadFormat.Original)!!
+        val lookupStarted = CompletableDeferred<Int>()
+        val gate = CompletableDeferred<Unit>()
+        val history = object : DownloadHistory {
+            override val enabled = MutableStateFlow(true)
+            override val revision = MutableStateFlow(0L)
+            override suspend fun setEnabled(value: Boolean) { enabled.value = value }
+            override suspend fun clear() { revision.value++ }
+            override suspend fun existing(identities: Set<WifiDownloadHistoryIdentity>): Set<WifiDownloadHistoryIdentity> {
+                lookupStarted.complete(identities.size)
+                gate.await()
+                return identities
+            }
+            override suspend fun record(identity: WifiDownloadHistoryIdentity, mediaId: Long) {}
+        }
+        val connection = object : WifiRemoteConnection by base {
+            override fun historyIdentitiesSnapshot(camera: String): suspend () -> Map<WifiPhotoDownload, WifiDownloadHistoryIdentity> = {
+                assertEquals(Dispatchers.Default, currentCoroutineContext()[ContinuationInterceptor])
+                (1L..100_000L).associate { originalFile(it) to identity }
+            }
+        }
+        val controller = WifiRemoteController(backgroundScope, registry, { _, _ -> connection }, {}, {}, downloadHistory = history)
+        controller.connect("camera", "127.0.0.1")
+        runCurrent()
+        controller.browseDates("camera")
+        runCurrent()
+        assertEquals(1, lookupStarted.await())
+        assertTrue(registry.get("camera")!!.wifiRemote.photoBrowser.loading)
+        controller.cancelPhotoOperation("camera")
+        gate.complete(Unit)
+        runCurrent()
+        assertTrue(registry.get("camera")!!.wifiRemote.photoBrowser.savedDownloads.isEmpty())
+    }
+
+    @Test
     fun clearingWhileHistoryLookupIsPendingCannotRestoreStaleMarkers() = runTest {
         val registry = CameraSessionRegistry()
         val base = datedConnection()
