@@ -384,7 +384,10 @@ class LocationTransmissionManager(
         val generation = transmissionGeneration
         val boundary = authorizationBoundary.load()
         val queued =
-            port.writeLatestLocation(identifier, packet) { boundary === authorizationBoundary.load() && generation == transmissionGeneration && canSend(location) }
+            port.writeLatestLocation(identifier, packet) {
+                boundary === authorizationBoundary.load() && generation == transmissionGeneration &&
+                    canSend(location) && generation == transmissionGeneration && boundary === authorizationBoundary.load()
+            }
         if (queued) onPacketQueued(identifier)
         if (queued && _isActive.value) _isTransmitting.value = true
     }

@@ -791,6 +791,22 @@ class LocationTransmissionStateTest {
     }
 
     @Test
+    fun appOpChangesDuringPreciseAuthorizationQueryRetireCurrentPredicate() = runTest {
+        val f = Fixture(backgroundScope)
+        f.restricted = true
+        f.manager.onDeviceReady("A")
+        runCurrent()
+        f.source.locations.emit(fix())
+        runCurrent()
+        val old = f.port.predicates.last()
+        f.source.onPreciseCheck = {
+            f.manager.onAppOpNotification()
+            f.manager.onAppOpNotification()
+        }
+        assertFalse(old(), "authorization changes during the query must retire this invocation")
+    }
+
+    @Test
     fun rapidAppOpChangesRetireBusyRetryAndAcceptOnlyLaterFixes() = runTest {
         val attempts = mutableListOf<List<Byte>>()
         val base = object : TestBleTransport() {
@@ -935,6 +951,7 @@ class LocationTransmissionStateTest {
         var canStart = true
         var precise = true
         var preciseChecks = 0
+        var onPreciseCheck: () -> Unit = {}
         var elapsed: () -> Long? = { null }
         var startCalls = 0
         override fun elapsedRealtimeMillis() = elapsed()
@@ -945,6 +962,7 @@ class LocationTransmissionStateTest {
         override fun stop() = Unit
         override fun hasPreciseAuthorization(): Boolean {
             preciseChecks++
+            onPreciseCheck()
             return precise
         }
     }
