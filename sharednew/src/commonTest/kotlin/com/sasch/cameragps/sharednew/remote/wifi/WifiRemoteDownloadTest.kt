@@ -1270,6 +1270,29 @@ class WifiRemoteDownloadTest : WifiLoggingTest() {
     }
 
     @Test
+    fun explicitRedownloadBypassesSavedFilterButNormalDownloadDoesNot() = runTest {
+        val registry = CameraSessionRegistry()
+        val connection = Connection().apply {
+            photos = listOf(WifiCameraPhoto(42, "ONE.JPG", 100, "image/jpeg", ""))
+            downloadResult.complete(WifiImageTransferState(WifiImageTransferStatus.Saved))
+        }
+        val controller = WifiRemoteController(backgroundScope, registry, { _, _ -> connection }, {}, {})
+        controller.connect("camera", "127.0.0.1")
+        runCurrent()
+        openFirstDay(controller)
+        controller.downloadPhotos("camera", listOf(originalFile(42)))
+        runCurrent()
+        controller.downloadPhotos("camera", listOf(originalFile(42)))
+        runCurrent()
+        assertEquals(1, connection.downloads)
+        controller.redownloadPhotos("camera", listOf(originalFile(42)))
+        runCurrent()
+        assertEquals(2, connection.downloads)
+        assertEquals(setOf(originalFile(42)), registry.get("camera")!!.wifiRemote.photoBrowser.savedDownloads)
+        controller.closeAndJoin()
+    }
+
+    @Test
     fun batchDownloadsRunSequentiallyAndTrackProgressAcrossConversions() = runTest {
         val registry = CameraSessionRegistry()
         val connection = batchConnection()

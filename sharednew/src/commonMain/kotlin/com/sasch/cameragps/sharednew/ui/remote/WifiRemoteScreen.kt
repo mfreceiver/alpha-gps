@@ -1054,6 +1054,7 @@ fun WifiRemoteScreen(viewModel: WifiRemoteViewModel, onConnect: (String) -> Unit
             showViewer ->
                 WifiPhotoViewer(
                     state, viewModel, onDownloadPhotos, downloadFormat,
+                    onRedownload = { downloads -> viewModel.controller.redownloadPhotos(viewModel.identifier, downloads) },
                     onDetailsVisibleChanged = onViewerDetailsVisibleChanged,
                     onClose = {
                         capturePhotoReturn()

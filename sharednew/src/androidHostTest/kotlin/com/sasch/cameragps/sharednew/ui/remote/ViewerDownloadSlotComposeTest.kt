@@ -125,6 +125,7 @@ class ViewerDownloadSlotComposeTest {
 
     private var selectedCount by mutableStateOf(0)
     private var cancellations = 0
+    private var redownloads = 0
     private var lastDownloads: List<WifiPhotoDownload>? = null
     private fun parts(case: Case, image: ImageBitmap?) = ViewerParts(
         title = "A.JPG", capturedAt = null, position = "1 / 1", selectedCount = selectedCount,
@@ -134,7 +135,7 @@ class ViewerDownloadSlotComposeTest {
         download = viewerDownloadState(case.capture, case.policy, case.saved, case.transfer, case.browserLoading),
         transfer = case.transfer, selected = false, selectEnabled = true,
         onBack = {}, onToggleSelected = {}, onDownload = { lastDownloads = it }, onCancel = { cancellations++ },
-        onOpenDetails = null,
+        onOpenDetails = null, onRedownload = { redownloads++ },
     )
 
     private var current by mutableStateOf(cases.first())
@@ -218,6 +219,15 @@ class ViewerDownloadSlotComposeTest {
         compose.waitForIdle()
         compose.onNodeWithText("Download failed. Any incomplete file was removed. You can retry the download.").assertExists()
         assertEquals(before, rowBounds())
+    }
+
+    @Test
+    fun savedPhotoHasExplicitRedownloadActionInTopBar() {
+        current = cases.first { it.name == "saved" }
+        redownloads = 0
+        show(WindowClass.Portrait, 1f)
+        compose.onNodeWithContentDescription("Download again").performClick()
+        compose.runOnIdle { assertEquals(1, redownloads) }
     }
 
     @Test

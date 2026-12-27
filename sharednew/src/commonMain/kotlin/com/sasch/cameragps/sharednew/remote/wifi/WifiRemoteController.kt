@@ -1376,7 +1376,14 @@ class WifiRemoteController internal constructor(
         downloadPhotos(identifier, listOf(WifiPhotoDownload(handle, format)))
     }
 
-    fun downloadPhotos(identifier: String, downloads: List<WifiPhotoDownload>) {
+    fun downloadPhotos(identifier: String, downloads: List<WifiPhotoDownload>) =
+        downloadPhotosInternal(identifier, downloads, allowSaved = false)
+
+    /** Explicit viewer action; normal and batch downloads continue to skip saved files. */
+    fun redownloadPhotos(identifier: String, downloads: List<WifiPhotoDownload>) =
+        downloadPhotosInternal(identifier, downloads, allowSaved = true)
+
+    private fun downloadPhotosInternal(identifier: String, downloads: List<WifiPhotoDownload>, allowSaved: Boolean) {
         val state = registry.get(identifier)?.wifiRemote ?: return
         if (!state.photoBrowser.open) return
         // Freeze the request against the current catalog generation so a batch that was
@@ -1385,7 +1392,7 @@ class WifiRemoteController internal constructor(
         val photos = photoCatalog
         val pending = downloads.distinct().filter { download ->
             val photo = photos[download.handle]
-            photo != null && photo.downloadable && download !in state.photoBrowser.savedDownloads &&
+            photo != null && photo.downloadable && (allowSaved || download !in state.photoBrowser.savedDownloads) &&
                     (download.format == WifiPhotoDownloadFormat.Original ||
                             (state.canConvertHeif && photo.mimeType == "image/heif"))
         }

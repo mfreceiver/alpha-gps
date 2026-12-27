@@ -192,6 +192,9 @@ import cameragps.sharednew.generated.resources.wifi_remote_browser_title
 import cameragps.sharednew.generated.resources.wifi_remote_conversion_failed
 import cameragps.sharednew.generated.resources.wifi_remote_converting_jpeg
 import cameragps.sharednew.generated.resources.wifi_remote_download
+import com.sasch.cameragps.sharednew.remote.wifi.WifiFormatPolicy
+import com.sasch.cameragps.sharednew.remote.wifi.planDownloads
+import cameragps.sharednew.generated.resources.history_redownload
 import cameragps.sharednew.generated.resources.wifi_remote_download_saved
 import cameragps.sharednew.generated.resources.wifi_remote_download_too_large
 import cameragps.sharednew.generated.resources.wifi_remote_photo_no_jpg
@@ -302,6 +305,7 @@ internal fun WifiPhotoViewer(
     viewModel: WifiRemoteViewModel,
     onDownload: (List<WifiPhotoDownload>) -> Unit,
     downloadFormat: WifiDownloadFormatSetting = WifiDownloadFormatSetting.Default,
+    onRedownload: (List<WifiPhotoDownload>) -> Unit = {},
     /**
      * The portrait details drawer was opened (true — called from the opening tap / swipe, before the
      * drawer's first frame) or closed (false — also when the viewer leaves composition with the
@@ -427,6 +431,15 @@ internal fun WifiPhotoViewer(
             onBack = onClose,
             onToggleSelected = { value -> current?.let { viewModel.setPhotoSelected(it.id, value) } },
             onDownload = { downloads -> viewModel.downloadSingleCapture(downloads, onDownload) },
+            onRedownload = {
+                current?.let { capture ->
+                    val preferred = planDownloads(listOf(capture), policy ?: WifiFormatPolicy.Original, emptySet()).downloads
+                    val downloads = preferred.ifEmpty {
+                        planDownloads(listOf(capture), WifiFormatPolicy.Original, emptySet()).downloads
+                    }
+                    viewModel.downloadSingleCapture(downloads, onRedownload)
+                }
+            },
             onCancel = { controller.cancelPhotoOperation(viewModel.identifier) },
             onOpenDetails = openDetails,
             showRawPreviewTag = current != null && isRawOnlyCapture(current) && shownImage != null,
@@ -573,6 +586,7 @@ internal class ViewerParts(
     val onToggleSelected: (Boolean) -> Unit,
     val onDownload: (List<WifiPhotoDownload>) -> Unit,
     val onCancel: () -> Unit,
+    val onRedownload: () -> Unit = {},
     /** Opens the portrait details drawer; null in the wide layouts (their panel is always shown). */
     val onOpenDetails: (() -> Unit)?,
     val showRawPreviewTag: Boolean = false,
@@ -863,6 +877,14 @@ private fun ViewerTopBar(
                 stringResource(Res.string.viewer_raw_preview_tag),
                 modifier = Modifier.widthIn(max = 120.dp), style = InfoTagStyle.OnPhoto,
             )
+            if (parts.download?.phase == ViewerDownloadPhase.Saved) {
+                GlassIconButton(
+                    painterResource(Res.drawable.download_24px),
+                    contentDescription = stringResource(Res.string.history_redownload),
+                    onClick = parts.onRedownload,
+                    container = GlassLevel.Viewer,
+                )
+            }
             if (showSelection) Box(Modifier.width(countSlotWidth), contentAlignment = Alignment.Center) {
                 if (parts.selectedCount > 0) MotionEnter(settled, shiftY = 0.dp) {
                     InfoTag(
