@@ -308,6 +308,7 @@ internal class SonyImageTransfer(
         var converting = false
         var destination: CameraImageDestination? = null
         var committed = false
+        var rejectedObjectFormat = false
         // Set by the wrapped failure sites below; the generic catch keeps it as Unknown.
         var failureReason: WifiTransferFailureReason = WifiTransferFailureReason.Unknown
         try {
@@ -361,6 +362,8 @@ internal class SonyImageTransfer(
                         throw transport
                     } catch (protocol: Exception) {
                         currentCoroutineContext().ensureActive()
+                        rejectedObjectFormat = !convert && protocol is PtpOperationRejected &&
+                                protocol.code == PtpResponse.INVALID_OBJECT_FORMAT
                         failureReason = WifiTransferFailureReason.Protocol
                         throw protocol
                     }
@@ -443,6 +446,19 @@ internal class SonyImageTransfer(
             log.w {
                 "download failed: ${failure::class.simpleName} reason=$failureReason"
             }
+            var cleanedRejectedObject = false
+            if (rejectedObjectFormat) {
+                cleanedRejectedObject = withContext(NonCancellable) {
+                    try {
+                        checkNotNull(destination).abort()
+                        destination = null
+                        true
+                    } catch (cleanup: Exception) {
+                        log.w { "download cleanup failed: ${cleanup::class.simpleName}" }
+                        false
+                    }
+                }
+            }
             val conversionReason = if (!converting) null else if (failure is InvalidHeifFileException) {
                 val cleaned = withContext(NonCancellable) {
                     try {
@@ -461,7 +477,8 @@ internal class SonyImageTransfer(
                 if (converting) WifiImageTransferStatus.ConversionFailed else WifiImageTransferStatus.Failed,
                 filename,
                 failureReason = if (converting) null else failureReason,
-                conversionFailureReason = conversionReason
+                conversionFailureReason = conversionReason,
+                skippableFileFailure = cleanedRejectedObject
             )
         } finally {
             withContext(NonCancellable) {

@@ -93,6 +93,7 @@ data class WifiImageTransferState(
     /** Set only for Failed results; null keeps the generic failure text. */
     val failureReason: WifiTransferFailureReason? = null,
     val conversionFailureReason: WifiConversionFailureReason? = null,
+    val skippableFileFailure: Boolean = false,
 ) {
     val busy: Boolean get() = status == WifiImageTransferStatus.Downloading || status == WifiImageTransferStatus.Converting
 }

@@ -68,6 +68,7 @@ class SonyImageTransferTest : WifiLoggingTest() {
         var shortChunk = false
         var oversizedChunk = false
         var rejected = false
+        var readRejection: Int? = null
         /** Codes the transport never answers, so the command queue times them out (Uncertain). */
         var hangCodes: Set<Int> = emptySet()
         /** Codes whose send fails, as a broken socket/protocol would. */
@@ -109,13 +110,14 @@ class SonyImageTransferTest : WifiLoggingTest() {
 
                 else -> null
             }
-            if (data != null && !rejected) {
+            val rejection = if (code == 0x101b || code == 0x9211) readRejection else null
+            if (data != null && !rejected && rejection == null) {
                 replies.send(PtpIpOperations.startData(id, data.size))
                 replies.send(PtpIpOperations.endData(id, data))
             }
             replies.send(
                 PtpIpPacket(
-                    7, number(if (rejected) 0x2019 else 0x2001, 2) + number(id.toLong(), 4) +
+                    7, number((rejection ?: if (rejected) 0x2019 else 0x2001).toLong(), 2) + number(id.toLong(), 4) +
                             if (code == 0x101b) number(data!!.size.toLong(), 4) else byteArrayOf()
                 )
             )
@@ -307,6 +309,22 @@ class SonyImageTransferTest : WifiLoggingTest() {
                 outputs.single().let { it.committed && !it.aborted && it.received == transport.size },
                 "Only the $field changed"
             )
+            queue.close()
+        }
+    }
+
+    @Test
+    fun rejectedObjectFormatIsSkippableOnlyAfterSuccessfulCleanup() = runTest {
+        for (cleanupFails in listOf(false, true)) {
+            val transport = Transport().apply { readRejection = PtpResponse.INVALID_OBJECT_FORMAT }
+            val queue = PtpIpCommandQueue(transport, backgroundScope)
+            val destination = Destination().apply { if (cleanupFails) abortFailure = IllegalStateException() }
+            val transfer = SonyImageTransfer(queue, ready()) { destination }
+            transfer.openCatalog()
+            val result = transfer.download(1L) {}
+            assertEquals(WifiImageTransferStatus.Failed, result.status)
+            assertEquals(!cleanupFails, result.skippableFileFailure)
+            assertTrue(destination.aborted)
             queue.close()
         }
     }
