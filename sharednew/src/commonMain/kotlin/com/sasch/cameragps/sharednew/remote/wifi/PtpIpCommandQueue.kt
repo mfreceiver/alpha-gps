@@ -5,6 +5,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -15,8 +17,10 @@ import kotlin.time.Duration.Companion.milliseconds
 
 /** One instance belongs to one TCP command connection. The transport performs socket I/O off Main. */
 internal interface PtpIpCommandTransport {
+    val streamLost: Boolean get() = false
     suspend fun send(packet: PtpIpPacket)
     suspend fun receive(): PtpIpPacket
+    suspend fun closeAfterStreamLoss() {}
 }
 
 internal sealed interface PtpIpTransactionResult {
@@ -44,7 +48,9 @@ internal class PtpIpCommandQueue(
     }
 
     private val log = logging("PtpIpCommandQueue")
-    private val requests = Channel<Pending>(64)
+    private val requests = Channel<Pending>(64, onUndeliveredElement = {
+        it.result.complete(PtpIpTransactionResult.Closed)
+    })
     private val _streamClosed = MutableStateFlow(false)
     val streamClosed = _streamClosed.asStateFlow()
     private var nextTransactionId = 1
@@ -89,6 +95,12 @@ internal class PtpIpCommandQueue(
                     }
                 } catch (_: TimeoutCancellationException) {
                     log.w { "Wi-Fi PTP command 0x${pending.code.toString(16)} timed out after ${pending.timeoutMs}ms" }
+                    if (transport.streamLost) {
+                        active = null
+                        pending.result.complete(PtpIpTransactionResult.Uncertain)
+                        _streamClosed.value = true
+                        break
+                    }
                     PtpIpTransactionResult.Uncertain
                 } catch (cancelled: CancellationException) {
                     throw cancelled
@@ -111,6 +123,9 @@ internal class PtpIpCommandQueue(
             while (true) {
                 val pending = requests.tryReceive().getOrNull() ?: break
                 pending.result.complete(PtpIpTransactionResult.Closed)
+            }
+            if (_streamClosed.value) withContext(NonCancellable) {
+                try { transport.closeAfterStreamLoss() } catch (_: Exception) { }
             }
         }
     }

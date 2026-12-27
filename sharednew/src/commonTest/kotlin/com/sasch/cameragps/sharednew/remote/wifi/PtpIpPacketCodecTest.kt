@@ -59,8 +59,8 @@ class PtpIpPacketCodecTest {
                 }
                 override suspend fun close() = Unit
             })
-            val failure = assertFailsWith<IllegalArgumentException> { connection.receive() }
-            assertEquals("Invalid PTP/IP packet length: $declared", failure.message)
+            val failure = assertFailsWith<CameraByteStreamClosed> { connection.receive() }
+            assertEquals("Invalid PTP/IP packet length: $declared", failure.cause?.message)
             assertEquals(1, reads, "a header declaring $declared bytes must not get its body requested")
         }
         // Exactly at the limit the header is accepted and the body is asked for.

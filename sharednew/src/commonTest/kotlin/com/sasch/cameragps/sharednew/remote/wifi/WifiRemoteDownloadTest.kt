@@ -1064,6 +1064,59 @@ class WifiRemoteDownloadTest : WifiLoggingTest() {
     }
 
     @Test
+    fun closingBlockedPreviewImmediatelyResumesThumbnails() = runTest {
+        val connection = pagedConnection()
+        val controller = WifiRemoteController(backgroundScope, CameraSessionRegistry(), { _, _ -> connection }, {}, {})
+        val model = WifiRemoteViewModel("camera", controller)
+        controller.connect("camera", "127.0.0.1")
+        runCurrent()
+        openFirstDay(controller)
+        val revision = controller.sessions.value["CAMERA"]!!.wifiRemote.photoBrowser.pageRevision
+        val delayed = CompletableDeferred<Unit>()
+        connection.screenPreviewGate = delayed
+        connection.ignorePreviewCancellation = true
+        model.openPhoto("photo:0")
+        runCurrent()
+        model.closePhoto()
+        controller.requestThumbnails("camera", revision, listOf("photo:1"), emptyList())
+        runCurrent()
+        assertEquals(listOf(3L), connection.thumbnailRequests)
+        delayed.complete(Unit)
+        runCurrent()
+        assertNull(controller.photoPreview.value)
+        controller.closeAndJoin()
+    }
+
+    @Test
+    fun stalePreviewCompletionDoesNotReleaseNewPreviewHold() = runTest {
+        val connection = pagedConnection()
+        val controller = WifiRemoteController(backgroundScope, CameraSessionRegistry(), { _, _ -> connection }, {}, {})
+        val model = WifiRemoteViewModel("camera", controller)
+        controller.connect("camera", "127.0.0.1")
+        runCurrent()
+        openFirstDay(controller)
+        val revision = controller.sessions.value["CAMERA"]!!.wifiRemote.photoBrowser.pageRevision
+        val old = CompletableDeferred<Unit>()
+        val latest = CompletableDeferred<Unit>()
+        connection.ignorePreviewCancellation = true
+        connection.screenPreviewGate = old
+        model.openPhoto("photo:0")
+        runCurrent()
+        connection.screenPreviewGate = latest
+        model.viewPhotoAt(1)
+        runCurrent()
+        controller.requestThumbnails("camera", revision, listOf("photo:2"), emptyList())
+        old.complete(Unit)
+        runCurrent()
+        assertTrue(connection.thumbnailRequests.isEmpty())
+        assertEquals(2L, controller.photoPreview.value!!.handle)
+        latest.complete(Unit)
+        runCurrent()
+        assertEquals(listOf(5L), connection.thumbnailRequests)
+        controller.closeAndJoin()
+    }
+
+    @Test
     fun downloadCancelsPendingPreviewAndDayChangeClearsIt() = runTest {
         val connection = twoDayConnection()
         val controller = WifiRemoteController(

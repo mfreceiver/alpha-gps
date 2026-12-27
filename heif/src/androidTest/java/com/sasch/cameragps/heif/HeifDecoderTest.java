@@ -68,6 +68,16 @@ public class HeifDecoderTest {
         } finally { source.delete(); }
     }
 
+    @Test public void memoryPreviewForwardsCancellationAndRecovers() throws Exception {
+        byte[] encoded = fixture("red-422-grid.hif");
+        int[] asks = {0};
+        assertThrows(IOException.class, () -> HeifDecoder.decodePreviewCancellable(
+            encoded, BUDGET, () -> ++asks[0] == 3));
+        assertEquals(3, asks[0]);
+        Bitmap recovered = HeifDecoder.decodePreviewCancellable(encoded, BUDGET, () -> false);
+        try { verifyRed(recovered, 256, 128); } finally { recovered.recycle(); }
+    }
+
     @Test public void thumbnailsApplyRotationAndRejectMalformedInput() throws Exception {
         byte[] encoded = fixture("red-422-10bit-rotated.hif");
         byte[] original = encoded.clone();

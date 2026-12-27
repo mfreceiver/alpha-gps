@@ -4,6 +4,10 @@ import com.sasch.cameragps.sharednew.database.logging.RemoteDiagnostics
 import androidx.compose.ui.graphics.ImageBitmap
 import com.diamondedge.logging.logging
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -18,6 +22,7 @@ import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
@@ -36,7 +41,7 @@ internal suspend fun openSonyWifiSession(
     http: SonyLiveViewHttpTransport,
     imageStore: CameraImageStore,
     decodeThumbnail: (ByteArray) -> ImageBitmap?,
-    decodePreview: (ByteArray) -> ImageBitmap?,
+    decodePreview: (ByteArray, () -> Boolean) -> ImageBitmap?,
     networkLost: Flow<Unit> = emptyFlow(),
     releaseNetwork: () -> Unit = {},
     browseOnly: Boolean = false,
@@ -63,7 +68,7 @@ private class SonyWifiConnection(
     private val http: SonyLiveViewHttpTransport,
     private val store: CameraImageStore,
     private val decodeThumbnail: (ByteArray) -> ImageBitmap?,
-    private val decodePreview: (ByteArray) -> ImageBitmap?,
+    private val decodePreview: (ByteArray, () -> Boolean) -> ImageBitmap?,
     networkLost: Flow<Unit>,
     private val releaseNetwork: () -> Unit,
     /** When set, the session starts (and stays) in ImageTransfer mode: no remote shooting, no live view. */
@@ -77,6 +82,14 @@ private class SonyWifiConnection(
     private val clientGuid = Random.nextBytes(16)
     private val disconnected = MutableStateFlow(false)
     private var current: Session? = null
+    private var ownedPtp: PtpIpOpenedSession? = null
+    private var networkIsLost = false
+
+    init {
+        protocolScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            networkLost.firstOrNull()?.let { networkLost() }
+        }
+    }
     private var lossMonitor: Job? = null
     private var separateTransfer = false
     private var closed = false
@@ -153,7 +166,14 @@ private class SonyWifiConnection(
                 current?.ready?.deviceInfo?.supports(SonyPtpOperation.SDIO_SET_EXT_DEVICE_PROP_VALUE) == true
     override val isPtpOpen: Boolean
         get() = !disconnected.value && current?.ptp?.events?.isClosed?.value == false
-    override val lost: Flow<Unit> = merge(networkLost.onEach { report?.record("network lost") }, disconnected.filter { it }.map { })
+    override fun networkLost() {
+        if (networkIsLost) return
+        networkIsLost = true
+        report?.record("network lost")
+        ownedPtp?.networkLost()
+        disconnected.value = true
+    }
+    override val lost: Flow<Unit> = disconnected.filter { it }.map { }
     override val propertyChangedEvents: Flow<Unit> = flow {
         val session = current ?: return@flow
         session.ptp.events.events.collect { signal ->
@@ -385,18 +405,56 @@ private class SonyWifiConnection(
             } finally {
                 lossMonitor = null
                 previous?.close()
+                ownedPtp = null
             }
         }
         currentCoroutineContext().ensureActive()
+        if (networkIsLost) throw WifiRemoteConnectException(WifiRemoteFailure.NetworkLost)
         val sessionScope =
             CoroutineScope(protocolScope.coroutineContext + SupervisorJob(protocolScope.coroutineContext[Job]))
         var opened: PtpIpOpenedSession? = null
         try {
             val session = withTimeoutOrNull(45.seconds) {
-                val ptp =
-                    PtpIpSessionOpener(connections, sessionScope).open(clientGuid, "AlphaGPS")
-                        ?: throw WifiRemoteConnectException(WifiRemoteFailure.CameraUnavailable)
-                opened = ptp
+                val ptp = coroutineScope {
+                    val handshake = sessionScope.async {
+                        val ptp = PtpIpSessionOpener(connections, sessionScope, networkLost = disconnected)
+                            .open(clientGuid, "AlphaGPS")
+                            ?: throw WifiRemoteConnectException(WifiRemoteFailure.CameraUnavailable)
+                        // Claim ownership before exposing the result to the loss race.
+                        opened = ptp
+                        ownedPtp = ptp
+                        if (networkIsLost) ptp.networkLost()
+                        ptp
+                    }
+                    val lost = async { disconnected.first { it } }
+                    try {
+                        select<PtpIpOpenedSession> {
+                            lost.onAwait { throw WifiRemoteConnectException(WifiRemoteFailure.NetworkLost) }
+                            handshake.onAwait { it }
+                        }
+                    } catch (cancelled: CancellationException) {
+                        handshake.cancel()
+                        withContext(NonCancellable) {
+                            coroutineScope {
+                                val cleanupLoss = async { disconnected.first { it } }
+                                try {
+                                    select<Unit> {
+                                        handshake.onJoin { }
+                                        cleanupLoss.onAwait { }
+                                    }
+                                } finally { cleanupLoss.cancel() }
+                            }
+                        }
+                        throw cancelled
+                    } finally {
+                        handshake.cancel()
+                        lost.cancel()
+                    }
+                }
+                if (networkIsLost) {
+                    ptp.networkLost()
+                    throw WifiRemoteConnectException(WifiRemoteFailure.NetworkLost)
+                }
                 val ready = when (val init = ptp.initializeSony(purpose)) {
                     is SonyPtpInitializationResult.Ready -> init
                     is SonyPtpInitializationResult.Rejected -> {
@@ -432,17 +490,22 @@ private class SonyWifiConnection(
                 }
             }
         } catch (failure: Throwable) {
+            val lostAtFailure = networkIsLost
             withContext(NonCancellable) {
                 try {
                     opened?.close()
                 } finally {
                     sessionScope.cancel()
+                    ownedPtp = null
                 }
             }
             // The previous session is already detached and the replacement never arrived: the
             // connection is dead even if the caller swallows the exception. Flag it so the lost
             // watcher retires the session instead of leaving it Ready with no session behind it.
             disconnected.value = true
+            if (lostAtFailure && failure !is CancellationException) {
+                throw WifiRemoteConnectException(WifiRemoteFailure.NetworkLost)
+            }
             throw failure
         }
     }

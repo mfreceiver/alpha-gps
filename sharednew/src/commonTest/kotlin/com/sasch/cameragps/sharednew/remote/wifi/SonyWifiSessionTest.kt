@@ -2,14 +2,20 @@ package com.sasch.cameragps.sharednew.remote.wifi
 
 import com.sasch.cameragps.sharednew.bluetooth.session.CameraSessionRegistry
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -42,6 +48,8 @@ class SonyWifiSessionTest : WifiLoggingTest() {
         val operations = mutableListOf<Triple<Int, Int, List<Long>>>()
         val saved = mutableListOf<Byte>()
         var committed = false
+        var eventCloseGate: CompletableDeferred<Unit>? = null
+        var blockCloseResponse = false
 
         inner class Peer(val session: Int, val event: Boolean) : PtpIpPacketConnection {
             val replies = Channel<PtpIpPacket>(Channel.UNLIMITED)
@@ -56,6 +64,9 @@ class SonyWifiSessionTest : WifiLoggingTest() {
 
             override suspend fun close() {
                 closeCount++
+                if (event && session == 1) eventCloseGate?.let { gate ->
+                    withContext(NonCancellable) { gate.await() }
+                }
                 replies.close()
             }
 
@@ -82,6 +93,7 @@ class SonyWifiSessionTest : WifiLoggingTest() {
                 val id = read(6, 4).toInt()
                 val params = (10 until packet.body.size step 4).map { read(it, 4) }
                 operations += Triple(session, code, params)
+                if (code == 0x1003 && session == 1 && blockCloseResponse) return
                 if (code == 0x9210 && session == blockOpenSession) return
                 val rejected = (code == 0x9210 && session == rejectOpenSession) ||
                         (code == 0x9212 && params[1] == 0L && rejectExit)
@@ -161,7 +173,7 @@ class SonyWifiSessionTest : WifiLoggingTest() {
             return Peer(channels.size / 2 + 1, channels.size % 2 == 1).also { channels += it }
         }
 
-        suspend fun open(scope: CoroutineScope, browseOnly: Boolean = false): WifiRemoteConnection =
+        suspend fun open(scope: CoroutineScope, browseOnly: Boolean = false, networkLost: Flow<Unit> = emptyFlow()): WifiRemoteConnection =
             openSonyWifiSession(
                 this, scope, "192.168.1.1", {
                     previewOpened++
@@ -183,7 +195,7 @@ class SonyWifiSessionTest : WifiLoggingTest() {
 
                         override suspend fun abort() {}
                     }
-                }, { null }, { null }, releaseNetwork = { releaseCount++ }, browseOnly = browseOnly
+                }, { null }, { _, _ -> null }, networkLost = networkLost, releaseNetwork = { releaseCount++ }, browseOnly = browseOnly
             )
 
         fun openModes() = operations.filter { it.second == 0x9210 }.map { it.third }
@@ -477,6 +489,61 @@ class SonyWifiSessionTest : WifiLoggingTest() {
             } finally {
                 controller.closeAndJoin()
             }
+        }
+    }
+
+    @Test
+    fun networkLossWithoutPtpEofAllowsReconnectDuringBlockedClose() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val camera = Camera().apply { eventCloseGate = gate; blockCloseResponse = true }
+        val lost = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+        val registry = CameraSessionRegistry()
+        val controller = WifiRemoteController(backgroundScope, registry, { _, scope -> camera.open(scope, networkLost = lost) }, {}, {})
+        try {
+            controller.connect("camera", "192.168.1.1")
+            runCurrent()
+            assertEquals(WifiRemotePhase.Ready, registry.get("camera")!!.wifiRemote.phase)
+            assertTrue(lost.tryEmit(Unit))
+            advanceTimeBy(20_000)
+            runCurrent()
+            assertEquals(listOf(1, 1), camera.channels.map { it.closeCount })
+            assertEquals(0, camera.operations.count { it.first == 1 && it.second == 0x1003 })
+            controller.connect("camera", "192.168.1.1")
+            runCurrent()
+            assertEquals(4, camera.channels.size)
+            assertEquals(WifiRemotePhase.Ready, registry.get("camera")!!.wifiRemote.phase)
+            gate.complete(Unit)
+            runCurrent()
+            assertEquals(listOf(1, 1, 0, 0), camera.channels.map { it.closeCount })
+        } finally { gate.complete(Unit); controller.closeAndJoin() }
+    }
+
+    @Test
+    fun blockedOldEventCloseDoesNotPreventControllerReconnect() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val camera = Camera().apply { eventCloseGate = gate }
+        val registry = CameraSessionRegistry()
+        val controller = WifiRemoteController(backgroundScope, registry, { _, scope -> camera.open(scope) }, {}, {})
+        try {
+            controller.connect("camera", "192.168.1.1")
+            runCurrent()
+            assertEquals(WifiRemotePhase.Ready, registry.get("camera")!!.wifiRemote.phase)
+            camera.channels[1].replies.close()
+            runCurrent()
+            assertEquals(1, camera.channels[0].closeCount)
+            advanceTimeBy(1_001)
+            runCurrent()
+            controller.connect("camera", "192.168.1.1")
+            runCurrent()
+            assertEquals(WifiRemotePhase.Ready, registry.get("camera")!!.wifiRemote.phase)
+            assertEquals(4, camera.channels.size)
+            gate.complete(Unit)
+            runCurrent()
+            assertEquals(WifiRemotePhase.Ready, registry.get("camera")!!.wifiRemote.phase)
+            assertEquals(listOf(1, 1, 0, 0), camera.channels.map { it.closeCount })
+        } finally {
+            gate.complete(Unit)
+            controller.closeAndJoin()
         }
     }
 

@@ -1,17 +1,23 @@
 package com.sasch.cameragps.sharednew.remote.wifi
 
 import android.net.Network
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.async
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.SocketException
 import java.net.SocketTimeoutException
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.net.SocketFactory
 
 internal class AndroidPtpIpConnectionFactory(
@@ -29,25 +35,44 @@ internal class AndroidPtpIpConnection(socket: Socket) : PtpIpPacketConnection by
     CameraPtpIpConnection(AndroidCameraByteConnection(socket))
 
 internal class AndroidCameraByteConnection(private val socket: Socket) : CameraByteConnection {
+    private val readMutex = Mutex()
+    private val readBuffer = ByteArray(16 * 1024)
+    private val retired = AtomicBoolean(false)
+    override val streamLost: Boolean get() = retired.get()
+
     override suspend fun write(bytes: ByteArray) = withContext(Dispatchers.IO) {
         try {
+            if (retired.get()) throw CameraByteStreamClosed()
             socket.getOutputStream().write(bytes)
         } catch (failure: IOException) {
             throw CameraByteStreamClosed(failure)
         }
     }
 
-    override suspend fun read(): ByteArray? = withContext(Dispatchers.IO) {
-        val buffer = ByteArray(16 * 1024)
-        while (true) {
-            currentCoroutineContext().ensureActive()
-            val count = try { socket.getInputStream().read(buffer) }
-            catch (_: SocketTimeoutException) { continue }
-            catch (failure: IOException) { throw CameraByteStreamClosed(failure) }
-            return@withContext if (count < 0) null else buffer.copyOf(count)
+    override suspend fun read(): ByteArray? {
+        var consumed = false
+        try {
+            return withContext(Dispatchers.IO) {
+                readMutex.withLock {
+                    while (true) {
+                        currentCoroutineContext().ensureActive()
+                        val count = try { socket.getInputStream().read(readBuffer) }
+                        catch (_: SocketTimeoutException) { continue }
+                        catch (failure: IOException) { throw CameraByteStreamClosed(failure) }
+                        if (count > 0) consumed = true
+                        return@withLock if (count < 0) null else readBuffer.copyOf(count)
+                    }
+                    @Suppress("UNREACHABLE_CODE")
+                    null
+                }
+            }
+        } catch (cancelled: CancellationException) {
+            if (consumed) {
+                retired.set(true)
+                // The owner publishes stream loss before closing the socket.
+            }
+            throw cancelled
         }
-        @Suppress("UNREACHABLE_CODE")
-        null
     }
 
     override suspend fun close() = withContext(NonCancellable + Dispatchers.IO) { socket.close() }
@@ -64,11 +89,22 @@ internal class AndroidCameraByteConnection(private val socket: Socket) : CameraB
                     AndroidCameraByteConnection(opened)
                 }
             } catch (failure: Throwable) {
-                withContext(NonCancellable + Dispatchers.IO) {
-                    try {
-                        socket?.close()
-                    } catch (cleanup: Exception) {
-                        failure.addSuppressed(cleanup)
+                // Native close can block despite cancellation. The independent task owns the
+                // socket after timeout; fast failures are still attached to the original error.
+                socket?.let { failedSocket ->
+                    val cleanup = CoroutineScope(Dispatchers.IO).async {
+                        runCatching { failedSocket.close() }.exceptionOrNull()
+                    }
+                    // Cancellation can arrive during the bounded wait below, after an
+                    // ordinary connect failure. Register before any suspension so the
+                    // opener owns the physical close throughout that entire window.
+                    currentCoroutineContext()[PendingConnectCleanup]?.tasks?.add(cleanup)
+                    val cleanupFailure = withContext(NonCancellable) {
+                        // Keep time for the opener to close the other channel independently.
+                        withTimeoutOrNull(100) { cleanup.await() }
+                    }
+                    if (cleanupFailure != null && cleanupFailure !== failure) {
+                        failure.addSuppressed(cleanupFailure)
                     }
                 }
                 currentCoroutineContext().ensureActive()

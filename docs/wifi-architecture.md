@@ -430,6 +430,13 @@ cancellation arrives during a successful commit, that photo can still be reporte
 batch checks cancellation before starting the next photo. The optional history write runs outside
 the commit block. Cancelling that write leaves the published photo intact and counted as saved.
 
+Screen HEIF preview decoding is separate from original downloads and serialized by a shared permit.
+Cancelled callers stop waiting immediately; queued callers do not submit captured image bytes to the
+worker, while a running native decode retains the permit until it returns. Cancellation is checked
+at the native decoder's checkpoints, not guaranteed to interrupt a codec call already in progress.
+Closing or replacing the preview also releases its thumbnail hold exactly once, so old results cannot
+replace the current preview and thumbnail loading can resume.
+
 ## Live status and photo metadata (data layer only)
 
 Two read-only data layers sit beside the Wi-Fi remote. Neither draws UI; pages consume their flows.
@@ -630,6 +637,47 @@ Connection failures and feature failures are distinct. An unexpected network or 
 loss ends the connection; a failed preview can leave capture available. Browser/transfer errors stay
 in their feature state so the user can retry or return. Shutter timeouts remain uncertain rather
 than prompting a blind retry.
+
+An invalid PTP frame, EOF, or a cancelled Android read after consuming bytes retires the affected
+stream: framing cannot be recovered safely. The command queue releases active and queued waiters
+before physical socket cleanup, including a request handed to a worker that has not yet resumed.
+Event-stream loss and the selected network's loss notification also close the command queue before
+the controller retires the session. Session cleanup attempts each packet connection
+once and starts both closes independently, isolating failures. On stream loss it waits at most one
+second for physical cleanup; a detached owner retains the old connections until their closes return,
+without touching a replacement session. A non-cancellable platform close may remain blocked beyond
+that deadline; the deadline does not force it to finish. A failed or timed-out handshake uses independent cleanup and a one-second wait. During ordinary
+handshake cancellation, both partial channels close before the network leases are released; a
+subsequent network loss permits bounded handoff. The original failure or cancellation is preserved.
+A single automatic-request collector owns Ready and subsequent network events, so a queued loss
+cannot be missed during the transition to opening or session handoff. An event-stream failure after
+Ready retires the connection without escaping its owner. A selected-network loss also cancels an
+in-progress PTP handshake without waiting for a blocked TCP connect; the old handshake retains
+ownership of late resources and transfers any opened connection to cleanup before handoff,
+and Sony initialization reports NetworkLost when that signal caused its failure.
+The selected network is observed by its connection owner independently of UI loss collectors, including
+while a session is opening, closing, or being replaced. Automatic requests forward Lost/Unavailable
+into that owner during opening; loss cancels the opening attempt and bounds waiting for its cleanup
+to one second. Ordinary cancellation still waits for camera cleanup before releasing the lease, but
+a subsequent loss switches that wait to the same bound. A failed Android TCP connect transfers its
+raw socket to independent IO cleanup, since even `Socket.close` may block. It waits at most 100 ms, leaving the handshake time to retire its other channel, and attaches a promptly reported cleanup exception to the original failure; a later cleanup
+error cannot be attached after return. On cancellation the handshake retains the pending raw socket
+cleanup alongside the packet connections, so an online cancellation waits for physical close while
+the other channel closes independently; a subsequent loss bounds that wait. Late cleanup owns only
+its old resources. Normal session close waits for both closes.
+Reconnection is user initiated; queued actions are never replayed.
+Live-view assembly preserves fragmented frames and padding while transferring owned complete reads;
+the bounded downstream stream drops older frames for a slow consumer, retaining their order.
+
+The host-only `LiveViewAllocationProbeTest` provides a repeatable decoder allocation comparison:
+it constructs an 18,176-byte padded JPEG payload in 4,096-byte chunks before measurement, warms up
+500 frames, then uses the JVM thread allocation counter for 2,000 decoded frames. On 2026-12-27,
+the `e4343e85` decoder allocated 74,989,872 bytes and the integrated decoder 38,640,488 bytes
+(about 48.5% less). Both runs used this same probe and host; the baseline run substituted only the
+decoder from that revision. Re-run with `./gradlew :sharednew:testAndroidHostTest --tests
+'*LiveViewAllocationProbeTest'` and read `LIVE_VIEW_ALLOC_BYTES` from its test XML. This is cumulative
+allocation on the decoder thread, not peak memory, end-to-end network allocation, elapsed-time,
+device frame rate or power; no device performance measurement was made.
 
 On Android, both Browse and RemoteControl open their PTP sockets through
 `AndroidCameraByteConnection`. A `SocketException` in the cause chain with

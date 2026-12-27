@@ -105,7 +105,7 @@ internal class SonyImageTransfer(
     private val capabilities: SonyPtpInitializationResult.Ready,
     events: PtpIpEventMonitor? = null,
     private val decodeNonJpegThumbnail: (ByteArray) -> ImageBitmap? = { null },
-    private val decodePreview: (ByteArray) -> ImageBitmap? = { null },
+    private val decodePreview: (ByteArray, () -> Boolean) -> ImageBitmap? = { _, _ -> null },
     private val store: CameraImageStore,
 ) {
     private val log = logging("SonyImageTransfer")
@@ -261,8 +261,8 @@ internal class SonyImageTransfer(
         if (!catalog.hasThumbnails) return null
         return try {
             val bytes = catalog.preview(handle)
-            withContext(Dispatchers.Default) {
-                if (bytes.size >= 2 && bytes[0] == 0xff.toByte() && bytes[1] == 0xd8.toByte()) {
+            if (bytes.size >= 2 && bytes[0] == 0xff.toByte() && bytes[1] == 0xd8.toByte()) {
+                withContext(Dispatchers.Default) {
                     val jpeg = SonyJpeg.inspect(bytes)
                     require(
                         jpeg.width <= 4096 && jpeg.height <= 4096 &&
@@ -270,8 +270,8 @@ internal class SonyImageTransfer(
                     )
                     bytes.copyOf(jpeg.byteCount).decodeToImageBitmap()
                         .rotateByExifOrientation(jpeg.orientation)
-                } else decodePreview(bytes)
-            }
+                }
+            } else decodeScreenPreview { cancelled -> decodePreview(bytes, cancelled) }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {

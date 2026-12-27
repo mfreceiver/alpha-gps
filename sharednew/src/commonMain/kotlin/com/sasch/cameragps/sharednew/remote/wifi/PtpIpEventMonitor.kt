@@ -4,6 +4,8 @@ import com.diamondedge.logging.logging
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -37,6 +39,7 @@ internal sealed interface PtpIpEventSignal {
 internal class PtpIpEventMonitor(
     private val connection: PtpIpPacketConnection,
     scope: CoroutineScope,
+    private val onStreamFailure: () -> Unit = {},
 ) {
     private val signals = MutableSharedFlow<PtpIpEventSignal>(
         extraBufferCapacity = 32, onBufferOverflow = BufferOverflow.DROP_OLDEST)
@@ -44,6 +47,7 @@ internal class PtpIpEventMonitor(
     private val closed = MutableStateFlow(false)
     val isClosed = closed.asStateFlow()
     private val worker = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+        var failed = false
         try {
             while (true) {
                 val packet = connection.receive()
@@ -57,10 +61,15 @@ internal class PtpIpEventMonitor(
             throw cancelled
         } catch (failure: Exception) {
             logging("PtpIpEventMonitor").w { "Wi-Fi PTP event channel failed: ${failure.message}" }
-            // The owning session observes Closed and tears down its command connection.
+            failed = true
+            // Stop the command lane before a queued operation can be sent.
+            onStreamFailure()
         } finally {
             closed.value = true
             signals.tryEmit(PtpIpEventSignal.Closed)
+            if (failed) withContext(NonCancellable) {
+                try { connection.close() } catch (_: Exception) { }
+            }
         }
     }
 

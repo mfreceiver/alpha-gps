@@ -13,6 +13,9 @@ import com.sasch.cameragps.sharednew.bluetooth.session.CameraSessionOrchestrator
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.merge
 import java.net.InetAddress
 
 fun createAndroidWifiRemoteController(
@@ -30,8 +33,8 @@ fun createAndroidWifiRemoteController(
             connector.openOnNetwork(network, host, sessionScope, WifiSessionPurpose.Browse)
         },
         preconditions = AndroidWifiPreconditions(context),
-        openCameraWithPurpose = { network, host, sessionScope, purpose ->
-            connector.openOnNetwork(network, host, sessionScope, purpose)
+        openCameraWithLoss = { network, host, sessionScope, purpose, lost ->
+            connector.openOnNetwork(network, host, sessionScope, purpose, lost)
         },
     )
     val platform = AndroidWifiAutomaticConnector(automatic)
@@ -151,6 +154,7 @@ private class AndroidWifiRemoteConnector(
         host: String,
         scope: CoroutineScope,
         purpose: WifiSessionPurpose = WifiSessionPurpose.Browse,
+        requestLost: Flow<Unit> = emptyFlow(),
     ): WifiRemoteConnection {
         val address = InetAddress.getByName(host) // Validated literal; never performs a hostname lookup.
         val links = connectivity.getLinkProperties(network)
@@ -174,7 +178,7 @@ private class AndroidWifiRemoteConnector(
         return openSonyWifiSession(
             AndroidPtpIpConnectionFactory(network, host), scope, host,
             AndroidCameraHttpTransport(network.socketFactory), imageStore,
-            ::decodeAndroidCameraThumbnail, ::decodeAndroidCameraPreview, losses.receiveAsFlow(),
+            ::decodeAndroidCameraThumbnail, ::decodeAndroidCameraPreview, merge(losses.receiveAsFlow(), requestLost),
             releaseNetwork = { connectivity.unregisterNetworkCallback(callback); losses.close() },
             browseOnly = (purpose == WifiSessionPurpose.Browse),
         )

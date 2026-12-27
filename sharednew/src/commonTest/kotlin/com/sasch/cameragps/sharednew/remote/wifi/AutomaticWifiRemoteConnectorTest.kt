@@ -77,6 +77,66 @@ class AutomaticWifiRemoteConnectorTest {
     }
 
     @Test
+    fun cancellationDuringOpeningWaitsForCameraCleanupBeforeReleasingNetwork() = runTest {
+        val request = Request().apply { ready() }
+        val cleanup = CompletableDeferred<Unit>()
+        val connector = AutomaticWifiRemoteConnector({ credentials() }, { request }, { _, _, _ ->
+            try { awaitCancellation() } finally { withContext(NonCancellable) { cleanup.await() } }
+        })
+        val attempt = launch { connector.open("id", backgroundScope) {} }
+        try {
+            runCurrent()
+            attempt.cancel()
+            runCurrent()
+            assertEquals(0, request.closes)
+            cleanup.complete(Unit)
+            attempt.join()
+            assertEquals(1, request.closes)
+        } finally { cleanup.complete(Unit); attempt.cancelAndJoin() }
+    }
+
+    @Test
+    fun lateOpenedConnectionIsClosedBeforeCancelledAttemptReleasesNetwork() = runTest {
+        val request = Request().apply { ready() }
+        val gate = CompletableDeferred<Unit>()
+        val connection = Connection(request)
+        val connector = AutomaticWifiRemoteConnector({ credentials() }, { request }, { _, _, _ ->
+            withContext(NonCancellable) { gate.await(); connection }
+        })
+        val attempt = launch { connector.open("id", backgroundScope) {} }
+        try {
+            runCurrent()
+            attempt.cancel()
+            runCurrent()
+            assertEquals(0, request.closes)
+            gate.complete(Unit)
+            attempt.join()
+            assertTrue(connection.closed)
+            assertEquals(1, request.closes)
+        } finally { gate.complete(Unit); attempt.cancelAndJoin() }
+    }
+
+    @Test
+    fun lossDuringOpeningCancelsAttemptAndBoundsLeaseRelease() = runTest {
+        val request = Request().apply { ready() }
+        val cleanup = CompletableDeferred<Unit>()
+        val connector = AutomaticWifiRemoteConnector({ credentials() }, { request }, { _, _, _ ->
+            try { awaitCancellation() } finally { withContext(NonCancellable) { cleanup.await() } }
+        })
+        val attempt = async { runCatching { connector.open("id", backgroundScope) {} } }
+        runCurrent()
+        request.channel.send(CameraNetworkEvent.Lost("camera-network"))
+        runCurrent()
+        advanceTimeBy(1_001)
+        runCurrent()
+        try {
+            assertTrue(attempt.isCompleted, "Lost network must release the attempt within one second")
+            assertEquals(WifiRemoteFailure.NetworkLost, (attempt.await().exceptionOrNull() as WifiRemoteConnectException).failure)
+            assertEquals(1, request.closes)
+        } finally { cleanup.complete(Unit); attempt.cancelAndJoin() }
+    }
+
+    @Test
     fun deniedOrFailedJoinDoesNotOpenOrRetry() = runTest {
         val request = Request().apply { channel.trySend(CameraNetworkEvent.Unavailable) }
         val connector = AutomaticWifiRemoteConnector({ credentials() }, { request }, { _, _, _ -> error("No network") })

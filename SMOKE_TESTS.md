@@ -44,6 +44,12 @@
 - 模拟观察器注册或查询挂起，验证两秒后图库仍能打开，清空记录不等待媒体查询。模拟相册新增无关照片、删除已恢复照片、媒体库重建后复用行号和代次、回前台。删除后复核超时应允许普通下载，保留本次会话的保存标记。明确行号时只查询相关媒体，无法确定行号时重新核验已恢复记录。清空历史或观察器失效后，迟到的查询不得恢复旧标记。
 - 验证十万项目录的后台身份匹配、取消与旧代次隔离；已保存的 JPG+RAW 在「每次询问」下重新下载时可分别提交 JPG、RAW 或全部原件。历史默认关闭，仅保存在本机；设备结果按 D-032 / D-061 豁免记录。
 
+#### 通信失流、取景与预览（自动 1）
+
+- `PtpIpCommandQueueTest`、`PtpIpEventMonitorTest`、`PtpIpSessionOpenerTest`、`AndroidPtpIpConnectionTest` 与 `SonyWifiSessionTest` 覆盖畸形帧、超时读丢片、事件失流、网络先失联与 EOF：立即释放等待者（含交接窗口），排队动作不发送；关闭异常不重复尝试，失流或握手失败、超时时一个物理关闭阻塞不妨碍另一通道关闭和有界退出，旧清理不影响用户重连后的新会话，握手错误分类与取消保留。正常关闭及在线握手取消仍等待两通道清理，等待中失联可有界退出；`IndependentPhase5HandshakeProbe` 覆盖租约释放顺序、握手超时、迟到 socket 隔离以及原始 socket 关闭阻塞时的在线取消和后续失联。`AutomaticWifiRemoteConnectorTest` 与 `Phase5BoundaryProbe` 另覆盖自动请求 Ready 后立即失联、交付前失联、事件流异常、握手和初始化中失联、主动取消与延迟返回的连接、退出和模式切换中失联、原始 TCP 建连失败后的阻塞关闭；`Phase5SelectedTcpReviewProbe` 覆盖所选网络失联时 TCP 建连阻塞与租约释放，`AndroidCameraConnectionFailureTest` 覆盖快速关闭异常保留；TCP 使用真实 IO 与真实时间同步。
+- `SonyLiveViewFrameDecoderTest`、`SonyLiveViewStreamTest`、`CameraHttpTransportTest` 覆盖碎片、填充、读取块所有权与慢消费者丢帧顺序；`PreviewDecodeTest` 和 `WifiRemoteDownloadTest` 覆盖预览取消、原生并发上限、旧图隔离与缩略图暂停归零。下载、历史、跳过及持久集合回归继续运行。
+- 用 `:heif:externalNativeBuildDebug :heif:compileDebugAndroidTestSources` 编译双 ABI JNI 和 HEIF 仪器测试；仅编译不证明原生取消运行时行为或真实相机兼容性。设备测试仍按 D-032 豁免。
+
 #### 位置状态与通知（自动 1，D-062）
 
 - 用主机测试模拟两台相机握手完成、尚无定位、拿到定位、分别成功和失败。清单与详情只显示各自的回执，通知不能把第二台也计为成功。联动关闭时显示相机的报告，保留 BLE 发送尝试。

@@ -13,7 +13,9 @@ internal data class SonyLiveViewFrame(
 internal class SonyLiveViewFrameDecoder(private val maxFrameBytes: Int = 4 * 1024 * 1024) {
     private val header = ByteArray(16)
     private var headerBytes = 0
-    private var frame: ByteArray? = null
+    private var image: ByteArray? = null
+    private var focal = ByteArray(0)
+    private var frameSize = 0
     private var frameBytes = 0
     private var imageOffset = 0
     private var imageSize = 0
@@ -26,7 +28,7 @@ internal class SonyLiveViewFrameDecoder(private val maxFrameBytes: Int = 4 * 102
         val result = mutableListOf<SonyLiveViewFrame>()
         var source = 0
         while (source < input.size) {
-            if (frame == null) {
+            if (image == null) {
                 val copy = minOf(16 - headerBytes, input.size - source)
                 input.copyInto(header, headerBytes, source, source + copy)
                 headerBytes += copy
@@ -47,27 +49,37 @@ internal class SonyLiveViewFrameDecoder(private val maxFrameBytes: Int = 4 * 102
                     imageOffset + imageSize <= focalOffset) { "Overlapping live-view regions" }
                 val total = maxOf(imageOffset + imageSize,
                     if (focalSize > 0) focalOffset + focalSize else 16)
-                frame = ByteArray(total).also { header.copyInto(it) }
+                image = ByteArray(imageSize)
+                focal = ByteArray(focalSize)
+                frameSize = total
                 frameBytes = 16
                 headerBytes = 0
             }
 
-            val target = frame!!
-            val copy = minOf(target.size - frameBytes, input.size - source)
-            input.copyInto(target, frameBytes, source, source + copy)
+            val target = image!!
+            val copy = minOf(frameSize - frameBytes, input.size - source)
+            fun copyRegion(destination: ByteArray, regionOffset: Int) {
+                val start = maxOf(frameBytes, regionOffset)
+                val end = minOf(frameBytes + copy, regionOffset + destination.size)
+                if (start < end) {
+                    input.copyInto(destination, start - regionOffset, source + start - frameBytes,
+                        source + end - frameBytes)
+                }
+            }
+            copyRegion(target, imageOffset)
+            copyRegion(focal, focalOffset)
             frameBytes += copy
             source += copy
-            if (frameBytes == target.size) {
-                val image = target.copyOfRange(imageOffset, imageOffset + imageSize)
-                val jpeg = SonyJpeg.inspect(image)
+            if (frameBytes == frameSize) {
+                val jpeg = SonyJpeg.inspect(target)
                 result += SonyLiveViewFrame(
-                    imageBytes = image.copyOf(jpeg.byteCount),
-                    focalMetadata = if (focalSize > 0) target.copyOfRange(focalOffset, focalOffset + focalSize)
-                    else ByteArray(0),
+                    imageBytes = if (jpeg.byteCount == target.size) target else target.copyOf(jpeg.byteCount),
+                    focalMetadata = focal,
                     width = jpeg.width,
                     height = jpeg.height,
                 )
-                frame = null
+                image = null
+                focal = ByteArray(0)
                 frameBytes = 0
             }
         }
@@ -76,7 +88,8 @@ internal class SonyLiveViewFrameDecoder(private val maxFrameBytes: Int = 4 * 102
 
     fun reset() {
         headerBytes = 0
-        frame = null
+        image = null
+        focal = ByteArray(0)
         frameBytes = 0
     }
 

@@ -90,8 +90,11 @@ private class CameraHttpBody(private val connection: CameraByteConnection) : Son
         }
         val limit = if (chunked) chunkRemaining else remaining ?: Long.MAX_VALUE
         val count = minOf((buffer.size - offset).toLong(), 16 * 1024L, limit).toInt()
-        val bytes = buffer.copyOfRange(offset, offset + count)
-        offset += count
+        val bytes = if (offset == 0 && count == buffer.size) {
+            // The connection transfers ownership, and no framing bytes remain in this buffer.
+            buffer.also { buffer = ByteArray(0) }
+        } else buffer.copyOfRange(offset, offset + count)
+        offset = if (buffer.isEmpty()) 0 else offset + count
         if (chunked) chunkRemaining -= count else remaining = remaining?.minus(count)
         bytes
     }
