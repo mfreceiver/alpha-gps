@@ -79,6 +79,8 @@ internal interface WifiRemoteConnection {
         WifiImageTransferState(WifiImageTransferStatus.Failed)
 
     fun historyIdentities(camera: String): Map<WifiPhotoDownload, WifiDownloadHistoryIdentity> = emptyMap()
+    fun historyIdentitiesSnapshot(camera: String): suspend () -> Map<WifiPhotoDownload, WifiDownloadHistoryIdentity> =
+        { historyIdentities(camera) }
     fun configureDownloadHistory(camera: String, history: DownloadHistory?) {}
 
     suspend fun closePhotoBrowser() {}
@@ -220,6 +222,7 @@ class WifiRemoteController internal constructor(
     /** Delay without a newly decoded live-view frame before freezing the last frame and marking `liveViewPaused`. */
     private val liveViewStaleTimeoutMs: Long = 2_000L,
     private val downloadHistory: DownloadHistory? = null,
+    private val historyDispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) {
     private val log = logging("WifiRemoteController")
 
@@ -922,19 +925,38 @@ class WifiRemoteController internal constructor(
             val history = downloadHistory
             if (history != null && history.enabled.value) {
                 val revision = history.revision.value
-                val identities = connection.historyIdentities(id)
-                val existing = try { history.existing(identities.values.toSet()) }
-                catch (cancelled: CancellationException) { throw cancelled }
-                catch (_: Exception) { emptySet() }
-                if (history.enabled.value && history.revision.value == revision) {
-                    restoredDownloads = identities.filterValues { it in existing }.keys
+                val snapshot = connection.historyIdentitiesSnapshot(id)
+                val matched = withContext(historyDispatcher) {
+                    try {
+                        val identities = snapshot()
+                        val context = currentCoroutineContext()
+                        val candidates = HashSet<WifiDownloadHistoryIdentity>()
+                        identities.values.forEachIndexed { index, identity ->
+                            if (index % 128 == 0) context.ensureActive()
+                            candidates.add(identity)
+                        }
+                        val existing = history.existing(candidates)
+                        var matched: Set<WifiPhotoDownload> = SavedDownloads.empty
+                        identities.entries.forEachIndexed { index, entry ->
+                            if (index % 128 == 0) context.ensureActive()
+                            if (entry.value in existing) matched = matched.withSavedDownload(entry.key)
+                        }
+                        matched
+                    } catch (cancelled: CancellationException) { throw cancelled }
+                    catch (_: Exception) { emptySet() }
                 }
+                if (history.enabled.value && history.revision.value == revision &&
+                    browserGeneration == generation && _owner.value == id) {
+                    restoredDownloads = matched
+                }
+
             }
+            if (browserGeneration != generation || _owner.value != id) return@photoWork
             updateReady(id) {
                 it.copy(
                     photoBrowser = it.photoBrowser.copy(
                         dates = dates, totalObjects = dates.sumOf { group -> group.count },
-                        savedDownloads = sessionSavedDownloads + restoredDownloads,
+                        savedDownloads = restoredDownloads,
                         pageRevision = it.photoBrowser.pageRevision + 1
                     )
                 )

@@ -5,6 +5,9 @@ import com.sasch.cameragps.sharednew.bluetooth.session.CameraSessionRegistry
 import com.sasch.cameragps.sharednew.ui.remote.WifiRemoteViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlin.coroutines.ContinuationInterceptor
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineStart
@@ -37,6 +40,30 @@ import kotlin.time.Duration.Companion.seconds
 @OptIn(ExperimentalCoroutinesApi::class)
 class WifiRemoteDownloadTest : WifiLoggingTest() {
     @Test
+    fun historyLookupRunsOnBackgroundDispatcher() = runTest {
+        val registry = CameraSessionRegistry()
+        val base = datedConnection()
+        val dispatcher = CompletableDeferred<Any?>()
+        val history = object : DownloadHistory {
+            override val enabled = MutableStateFlow(true)
+            override val revision = MutableStateFlow(0L)
+            override suspend fun setEnabled(value: Boolean) { enabled.value = value }
+            override suspend fun clear() { revision.value++ }
+            override suspend fun existing(identities: Set<WifiDownloadHistoryIdentity>): Set<WifiDownloadHistoryIdentity> {
+                dispatcher.complete(currentCoroutineContext()[ContinuationInterceptor])
+                return emptySet()
+            }
+            override suspend fun record(identity: WifiDownloadHistoryIdentity, mediaId: Long) {}
+        }
+        val controller = WifiRemoteController(backgroundScope, registry, { _, _ -> base }, {}, {}, downloadHistory = history)
+        controller.connect("camera", "127.0.0.1")
+        runCurrent()
+        controller.browseDates("camera")
+        runCurrent()
+        assertEquals(Dispatchers.Default, dispatcher.await())
+    }
+
+    @Test
     fun clearingWhileHistoryLookupIsPendingCannotRestoreStaleMarkers() = runTest {
         val registry = CameraSessionRegistry()
         val base = datedConnection()
@@ -54,9 +81,10 @@ class WifiRemoteDownloadTest : WifiLoggingTest() {
             override suspend fun record(identity: WifiDownloadHistoryIdentity, mediaId: Long) {}
         }
         val connection = object : WifiRemoteConnection by base {
-            override fun historyIdentities(camera: String) = mapOf(originalFile(1L) to identity)
+            override fun historyIdentitiesSnapshot(camera: String): suspend () -> Map<WifiPhotoDownload, WifiDownloadHistoryIdentity> =
+                { mapOf(originalFile(1L) to identity) }
         }
-        val controller = WifiRemoteController(backgroundScope, registry, { _, _ -> connection }, {}, {}, downloadHistory = history)
+        val controller = WifiRemoteController(backgroundScope, registry, { _, _ -> connection }, {}, {}, downloadHistory = history, historyDispatcher = testScheduler.let { kotlinx.coroutines.test.StandardTestDispatcher(it) })
         controller.connect("camera", "127.0.0.1")
         runCurrent()
         controller.browseDates("camera")
@@ -65,6 +93,40 @@ class WifiRemoteDownloadTest : WifiLoggingTest() {
         gate.complete(Unit)
         runCurrent()
         assertTrue(registry.get("camera")!!.wifiRemote.photoBrowser.savedDownloads.isEmpty())
+    }
+
+    @Test
+    fun oldCatalogHistoryCannotPublishAfterGenerationChanges() = runTest {
+        val registry = CameraSessionRegistry()
+        val base = datedConnection()
+        val identity = downloadHistoryIdentity("camera", listOf(1), 1, base.photos.first(), 10, 11, WifiPhotoDownloadFormat.Original)!!
+        val gate = CompletableDeferred<Unit>()
+        val history = object : DownloadHistory {
+            override val enabled = MutableStateFlow(true)
+            override val revision = MutableStateFlow(0L)
+            override suspend fun setEnabled(value: Boolean) { enabled.value = value }
+            override suspend fun clear() { revision.value++ }
+            override suspend fun existing(identities: Set<WifiDownloadHistoryIdentity>): Set<WifiDownloadHistoryIdentity> {
+                gate.await()
+                return identities
+            }
+            override suspend fun record(identity: WifiDownloadHistoryIdentity, mediaId: Long) {}
+        }
+        val connection = object : WifiRemoteConnection by base {
+            override fun historyIdentitiesSnapshot(camera: String): suspend () -> Map<WifiPhotoDownload, WifiDownloadHistoryIdentity> =
+                { mapOf(originalFile(1L) to identity) }
+        }
+        val controller = WifiRemoteController(backgroundScope, registry, { _, _ -> connection }, {}, {},
+            downloadHistory = history, historyDispatcher = kotlinx.coroutines.test.StandardTestDispatcher(testScheduler))
+        controller.connect("camera", "127.0.0.1")
+        runCurrent()
+        controller.browseDates("camera")
+        runCurrent()
+        controller.browseDates("camera")
+        gate.complete(Unit)
+        runCurrent()
+        assertTrue(registry.get("camera")!!.wifiRemote.photoBrowser.savedDownloads.isEmpty())
+        assertTrue(registry.get("camera")!!.wifiRemote.photoBrowser.dates.isEmpty())
     }
 
     @Test
@@ -81,9 +143,10 @@ class WifiRemoteDownloadTest : WifiLoggingTest() {
             override suspend fun record(identity: WifiDownloadHistoryIdentity, mediaId: Long) {}
         }
         val connection = object : WifiRemoteConnection by base {
-            override fun historyIdentities(camera: String) = mapOf(originalFile(1L) to identity)
+            override fun historyIdentitiesSnapshot(camera: String): suspend () -> Map<WifiPhotoDownload, WifiDownloadHistoryIdentity> =
+                { mapOf(originalFile(1L) to identity) }
         }
-        val controller = WifiRemoteController(backgroundScope, registry, { _, _ -> connection }, {}, {}, downloadHistory = history)
+        val controller = WifiRemoteController(backgroundScope, registry, { _, _ -> connection }, {}, {}, downloadHistory = history, historyDispatcher = testScheduler.let { kotlinx.coroutines.test.StandardTestDispatcher(it) })
         controller.connect("camera", "127.0.0.1")
         runCurrent()
         controller.browseDates("camera")

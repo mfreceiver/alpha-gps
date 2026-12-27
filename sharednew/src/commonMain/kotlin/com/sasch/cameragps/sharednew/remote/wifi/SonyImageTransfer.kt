@@ -137,6 +137,9 @@ internal class SonyImageTransfer(
     fun historyIdentities(camera: String): Map<WifiPhotoDownload, WifiDownloadHistoryIdentity> =
         catalog?.historyIdentities(camera) ?: emptyMap()
 
+    fun historyIdentitiesSnapshot(camera: String): suspend () -> Map<WifiPhotoDownload, WifiDownloadHistoryIdentity> =
+        catalog?.historyIdentitiesSnapshot(camera) ?: { emptyMap() }
+
     private var modeRequested = false
     private var snapshot = CatalogSnapshot.EMPTY
     private var pagePhotos = emptyMap<Long, WifiCameraPhoto>()

@@ -3,6 +3,8 @@ package com.sasch.cameragps.sharednew.remote.wifi
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import kotlin.time.Instant
@@ -22,15 +24,18 @@ internal data class SonyContentBatch(
 
 internal fun catalogDownloadIdentities(
     camera: String, media: List<Byte>, slot: Int, files: Collection<SonyContentFile>,
+    checkpoint: () -> Unit = {},
 ): Map<WifiPhotoDownload, WifiDownloadHistoryIdentity> = buildMap {
     if (media.size == 128 && (media.take(64).all { it == 0.toByte() } ||
                 media.drop(64).all { it == 0.toByte() })) return@buildMap
-    for (file in files) {
+    val sharedMedia = media.toList()
+    for ((index, file) in files.withIndex()) {
+        if (index % 128 == 0) checkpoint()
         val formats = if (file.photo.mimeType == "image/heif")
             listOf(WifiPhotoDownloadFormat.Original, WifiPhotoDownloadFormat.Jpeg)
         else listOf(WifiPhotoDownloadFormat.Original)
         for (format in formats) {
-            val identity = downloadHistoryIdentity(camera, media, slot, file.photo, file.created, file.modified, format)
+            val identity = downloadHistoryIdentity(camera, sharedMedia, slot, file.photo, file.created, file.modified, format, copyMedia = false)
             if (identity != null) put(WifiPhotoDownload(file.photo.handle, format), identity)
         }
     }
@@ -129,7 +134,7 @@ internal class SonyContentCatalog(
     private var requested = false
     private var enabled = false
     private var identity: List<Byte>? = null
-    private val files = linkedMapOf<Long, SonyContentFile>()
+    private var files = linkedMapOf<Long, SonyContentFile>()
     private var captures = emptyList<WifiCameraCapture>()
 
     /** Reads the whole card catalog (100 entries per request) and returns its captures, newest first. */
@@ -140,7 +145,7 @@ internal class SonyContentCatalog(
             enabled = true
         }
         identity = null
-        files.clear()
+        files = linkedMapOf()
         captures = emptyList()
         var cursor = 0L
         while (true) {
@@ -161,6 +166,17 @@ internal class SonyContentCatalog(
 
     fun historyIdentities(camera: String): Map<WifiPhotoDownload, WifiDownloadHistoryIdentity> =
         catalogDownloadIdentities(camera, identity ?: return emptyMap(), 1, files.values)
+
+    fun historyIdentitiesSnapshot(camera: String): suspend () -> Map<WifiPhotoDownload, WifiDownloadHistoryIdentity> {
+        val media = identity
+        val snapshot = files
+        return {
+            val context = currentCoroutineContext()
+            if (media == null) emptyMap() else catalogDownloadIdentities(camera, media, 1, snapshot.values) {
+                context.ensureActive()
+            }
+        }
+    }
 
     fun historyIdentity(camera: String, handle: Long, format: WifiPhotoDownloadFormat): WifiDownloadHistoryIdentity? {
         val file = files[handle] ?: return null
@@ -223,7 +239,7 @@ internal class SonyContentCatalog(
         control(false)
         requested = false
         enabled = false
-        files.clear()
+        files = linkedMapOf()
         captures = emptyList()
     }
 

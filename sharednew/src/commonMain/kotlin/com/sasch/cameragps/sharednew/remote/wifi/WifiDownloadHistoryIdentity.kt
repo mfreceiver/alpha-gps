@@ -26,13 +26,14 @@ internal fun downloadHistoryIdentity(
     created: Long,
     modified: Long,
     format: WifiPhotoDownloadFormat,
+    copyMedia: Boolean = true,
 ): WifiDownloadHistoryIdentity? {
     if (camera.isBlank() || media.isEmpty() || media.all { it == 0.toByte() } ||
         slot !in 1..2 || photo.filename.isBlank() || photo.size <= 0 ||
         photo.mimeType.isBlank() || photo.capturedAt.isBlank() || created <= 0 || modified <= 0
     ) return null
     return WifiDownloadHistoryIdentity(
-        camera.uppercase(), media.toList(), slot, photo.handle, photo.filename, photo.size,
+        camera.uppercase(), if (copyMedia) media.toList() else media, slot, photo.handle, photo.filename, photo.size,
         photo.mimeType, photo.capturedAt, created, modified, format,
     )
 }

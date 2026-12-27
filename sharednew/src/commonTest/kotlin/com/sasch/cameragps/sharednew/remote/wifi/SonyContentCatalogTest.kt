@@ -288,7 +288,9 @@ class SonyContentCatalogTest : WifiLoggingTest() {
         cardIdentity = 1
         returnedTimestamp = 3000L
         paginated = true
+        val previousSnapshot = transfer.historyIdentitiesSnapshot("camera")
         val paginatedDates = transfer.openCatalog()
+        assertEquals(4, previousSnapshot().size, "Refresh must not mutate the captured history snapshot")
         assertEquals(101, paginatedDates.sumOf { it.count })
         assertEquals(0x923c to listOf(1099L, 0L, 100L, 1L, 0L), requests.last())
         val catalogRequests = requests.count { it.first == 0x923c }
