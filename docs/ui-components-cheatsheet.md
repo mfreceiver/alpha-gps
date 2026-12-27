@@ -79,9 +79,11 @@ CapsuleButton("下载", onClick, role = CapsuleRole.GlassPrimary, glassLevel = G
 CapsuleButton("连接", onClick, role = CapsuleRole.Tonal, glass = true)                            // N12 玻璃变体
 
 GlassIconButton(icon: Painter, contentDescription: String?, onClick, modifier = Modifier, enabled = true,
-                emphasis = IconEmphasis.Standard, touchTarget = 48.dp, container: GlassLevel? = null, tint = Unspecified)
+                emphasis = IconEmphasis.Standard, touchTarget = 48.dp, container: GlassLevel? = null, tint = Unspecified,
+                tooltipLabel: String? = contentDescription)
 // IconEmphasis { Standard, Primary, Subtle, Danger }；长按显示页内 tooltip（不开窗口）
 ```
+- `GlassIconButton` 长按默认显示动作名。若提示还包含操作范围，用 `tooltipLabel` 指定，并通过按钮的 `stateDescription` 向读屏用户提供相同信息。例如预览页只重新下载已保存的 JPG 时，提示为「重新下载 JPG」。
 - `CapsuleButton` 的文字默认**折行**（`maxLines = Int.MAX_VALUE`，逐行居中）：窄屏或 200% 字号下按钮随文字长高，不出现省略号；`CapsuleSize` 只定最小高度 / 圆角 / 内边距，折行后仍 ≥ 48 dp 可点。只有明确要求单行或限高的调用方才显式传 `maxLines`（`CapsuleDialog` 横排按钮传 1、竖排折行）。`MotionControlComposeTest.defaultCapsuleGrowsToFitTranslatedLabelAtDoubleScale` 守住 150 dp / 2× 字号下中英文都不截断。
 
 ```kotlin
