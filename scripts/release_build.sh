@@ -164,6 +164,17 @@ EMBED_NAME="v$VERSION_NAME"          # 产物 manifest 期望 versionName（仓�
 TAG_NAME="v$VERSION_NAME"
 APK_NAME="alpha-gps-$VERSION_NAME.apk"
 
+# 正文必须来自即将发布的提交；发布前校验，避免推送后才发现遗漏。
+if (( PUBLISH || PUBLISH_ONLY )); then
+  NOTES_REF=HEAD
+  (( PUBLISH_ONLY )) && NOTES_REF="refs/tags/$TAG_NAME"
+  RELEASE_NOTES=$(git show "$NOTES_REF:release-notes/$TAG_NAME.md" 2>/dev/null) \
+    || fail "缺少 $NOTES_REF 的 release-notes/$TAG_NAME.md"
+  python3 -c 'import re,sys; s=sys.stdin.read().strip(); sys.exit(0 if s and re.search(r"[\w\u4e00-\u9fff]", s) and not re.fullmatch(r"(?is)(?:todo|tbd|待补充|占位|alpha-?gps[\s-]*v?[0-9.]+)[.!。\s]*", s) else 1)' <<<"$RELEASE_NOTES" \
+    || fail "版本说明为空或仅含占位文字"
+fi
+
+
 # ─── 环境兜底 ────────────────────────────────────────────────────────────
 DSH_JAVA_HOME="${HOME}/jdk/jdk-21.0.12+8"
 if [[ -z "${JAVA_HOME:-}" || ! -x "${JAVA_HOME:-}/bin/java" ]] && [[ -x "$DSH_JAVA_HOME/bin/java" ]]; then
@@ -413,10 +424,7 @@ publish_release() {
     fail "GitHub release 查询失败: HTTP $(gh_http_note "$HTTP")（$(gh_resp_note "$GETF")）"
   else
     log "GitHub 无 tag $TAG_NAME 的 release → 新建"
-    python3 -c "
-import json
-print(json.dumps({'tag_name': '$TAG_NAME', 'name': '$TAG_NAME', 'body': 'alpha-gps $TAG_NAME'}))
-" > "$BODYF" || fail "GitHub release 请求体生成失败"
+    python3 -c 'import json,sys; print(json.dumps({"tag_name": sys.argv[1], "name": sys.argv[1], "body": sys.stdin.read().rstrip()}))' "$TAG_NAME" <<<"$RELEASE_NOTES" > "$BODYF" || fail "GitHub release 请求体生成失败"
     RC=0
     HTTP="$(gh_api api "$RESPF" -X POST -H 'Content-Type: application/json' -d @"$BODYF" "$GH_API/releases")" || RC=$?
     [[ "$RC" -eq 0 && "$HTTP" == "201" ]] \

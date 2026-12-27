@@ -104,7 +104,8 @@ def handle(u, m):
             r = state["gh"]
             return (200, {}, json.dumps(grel(r)).encode()) if r else (404, {}, b'{"message":"Not Found"}')
         if path == GH + "/releases" and m == "POST":
-            state["gh"] = {"id": 21, "tag": json.loads(open(body_file(), "rb").read())["tag_name"], "assets": []}
+            payload = json.loads(open(body_file(), "rb").read())
+            state["gh"] = {"id": 21, "tag": payload["tag_name"], "body": payload["body"], "assets": []}
             return 201, {}, json.dumps(grel(state["gh"])).encode()
         mm = re.fullmatch(GH + r"/releases/(\d+)", path)
         if mm and m == "GET" and state.get("gh") and int(mm.group(1)) == state["gh"]["id"]:
@@ -223,9 +224,10 @@ make_sb() {
   [[ -d "$TMP" && "$SB" == "$TMP/"?* ]] || { echo "test-setup: 沙箱目录不在夹具根之下，中止" >&2; exit 2; }
   rm -rf -- "$SB" "$SB-github.git"
   mkdir -p "$SB/scripts" "$SB/app" "$SB/home/jdk/bin" "$SB/home/.gradle" "$SB/home/.config/alphagps/signing" \
-           "$SB/sdk/build-tools/33.0.0" "$SB/release"
+           "$SB/sdk/build-tools/33.0.0" "$SB/release" "$SB/release-notes"
   cp -- "$HERE/release_build.sh" "$HERE/release_version_inject.sh" "$HERE/release_lib.sh" \
         "$HERE/release_assert_apk.sh" "$HERE/release_fingerprint_scan.py" "$SB/scripts/"
+  printf '%s\n' '修复相机连接后的位置同步。' > "$SB/release-notes/v0.1.2.md"
   printf '/home/\n/scripts/release.fingerprints\n' > "$SB/.gitignore"
   printf 'org.gradle.jvmargs=-Xmx1m\nalphagps.versionCode=%s\n' "$FIXTURE_CODE" > "$SB/gradle.properties"
   printf '        applicationId = "cn.vectory.alphagps"\n        versionName = "%s"\n' "$FIXTURE_NAME" > "$SB/app/build.gradle.kts"
@@ -287,6 +289,7 @@ echo "== 1. --publish-only 全链路成功与幂等重跑 =="
 make_sb s1; fake_reset; fake_clear
 rb "$TMP/s1" "$TMP/s1.log" --publish-only; RC=$?
 check "全链路退出码 0" test "$RC" -eq 0
+check "发布正文来自版本说明" python3 -c 'import json,sys; assert json.load(open(sys.argv[1]))["gh"]["body"] == "修复相机连接后的位置同步。"' "$FAKE_DIR/state.json"
 check "远端收到 tag 与 main 分支" test "$(gh_tags "$TMP/s1-github.git")" == "refs/tags/$TAGV" -a "$(gh_heads "$TMP/s1-github.git")" == "refs/heads/main"
 check "建 release 且上传到 uploads.github.com" bash -c 'grep -q "curl POST api.github.com/repos/mfreceiver/alpha-gps/releases$" "$1" && grep -q "curl POST uploads.github.com/" "$1"' _ "$FAKE_DIR/events.log"
 check "下载对账通过且资产 sha256 一致" bash -c 'grep -q "GitHub 资产对账通过" "$1" && [[ "$(sha256sum "$2" | awk "{print \$1}")" == "$3" ]]' _ "$TMP/s1.log" "$FAKE_DIR/blobs/$APKN" "$LSHA"
@@ -294,6 +297,18 @@ check "下载对账请求确实发出（首跳 github.com、二跳 CDN）" bash 
 rb "$TMP/s1" "$TMP/s1r.log" --publish-only; RC=$?
 check "幂等重跑退出码 0" test "$RC" -eq 0
 check "幂等重跑跳过 push/建 release/上传" bash -c 'grep -q "跳过 tag push" "$1" && grep -q "跳过分支 push" "$1" && grep -q "跳过上传" "$1" && ! grep -q "POST api.github.com/repos/mfreceiver/alpha-gps/releases$" "$2" && ! grep -q "uploads.github.com" "$2" && ! grep -q "^git push " "$2"' _ "$TMP/s1r.log" "$FAKE_DIR/events.log"
+
+# 版本说明缺失或占位时，不得发生网络操作。
+make_sb notes_missing; fake_reset; fake_clear
+git -C "$TMP/notes_missing" rm -q release-notes/v0.1.2.md
+retag "$TMP/notes_missing"
+rb "$TMP/notes_missing" "$TMP/notes_missing.log" --publish-only; RC=$?
+check "缺失版本说明 → 发布前拒绝" test "$RC" -eq 1 -a ! -s "$FAKE_DIR/gitwire.log" -a ! -s "$FAKE_LOG"
+make_sb notes_placeholder; fake_reset; fake_clear
+printf 'TODO\n' > "$TMP/notes_placeholder/release-notes/v0.1.2.md"
+retag "$TMP/notes_placeholder"
+rb "$TMP/notes_placeholder" "$TMP/notes_placeholder.log" --publish-only; RC=$?
+check "占位版本说明 → 发布前拒绝" test "$RC" -eq 1 -a ! -s "$FAKE_DIR/gitwire.log" -a ! -s "$FAKE_LOG"
 
 # ── 2. GitHub 远端不存在 / 地址不规范 ───────────────────────────────────────
 echo "== 2. GitHub 远端缺失或非规范地址 =="
