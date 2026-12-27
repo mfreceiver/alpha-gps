@@ -94,9 +94,9 @@ internal class PtpIpCommandQueue(
                 } catch (_: TimeoutCancellationException) {
                     log.w { "Wi-Fi PTP command 0x${pending.code.toString(16)} timed out after ${pending.timeoutMs}ms" }
                     if (transport.streamLost) {
-                        _streamClosed.value = true
-                        pending.result.complete(PtpIpTransactionResult.Uncertain)
                         active = null
+                        pending.result.complete(PtpIpTransactionResult.Uncertain)
+                        _streamClosed.value = true
                         break
                     }
                     PtpIpTransactionResult.Uncertain

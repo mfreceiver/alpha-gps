@@ -2,7 +2,11 @@ package com.sasch.cameragps.sharednew.remote.wifi
 
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -14,6 +18,34 @@ import kotlin.test.assertContentEquals
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class PtpIpCommandQueueTest : WifiLoggingTest() {
+    @Test
+    fun lostStreamTimeoutCompletesUncertainBeforeImmediateClose() = runTest {
+        val sent = mutableListOf<PtpIpPacket>()
+        val transport = object : PtpIpCommandTransport {
+            override val streamLost = true
+            override suspend fun send(packet: PtpIpPacket) { sent += packet }
+            override suspend fun receive(): PtpIpPacket = awaitCancellation()
+        }
+        val queue = PtpIpCommandQueue(transport, backgroundScope, timeoutMs = 100)
+        var notified = false
+        val observer = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            queue.streamClosed.first { it }
+            notified = true
+            queue.close()
+        }
+        val active = async { queue.executeNoData(0x1002) }
+        val capture = async { queue.executeNoData(0xD2C6) }
+        runCurrent()
+        advanceTimeBy(100)
+        runCurrent()
+        assertTrue(notified)
+        assertEquals(PtpIpTransactionResult.Uncertain, active.await())
+        assertEquals(PtpIpTransactionResult.Closed, capture.await())
+        assertEquals(PtpIpTransactionResult.Closed, queue.executeNoData(0xD2C6))
+        assertEquals(1, sent.size)
+        observer.cancel()
+    }
+
     private class FakeTransport : PtpIpCommandTransport {
         val sent = mutableListOf<PtpIpPacket>()
         val replies = Channel<PtpIpPacket>(Channel.UNLIMITED)
