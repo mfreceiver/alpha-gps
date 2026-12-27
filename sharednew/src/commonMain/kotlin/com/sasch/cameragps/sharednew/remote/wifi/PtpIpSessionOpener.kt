@@ -20,6 +20,7 @@ import kotlin.time.Duration.Companion.milliseconds
 /** Native socket implementation must bind both connections to the selected camera network. */
 internal interface PtpIpPacketConnection : PtpIpCommandTransport {
     suspend fun close()
+    override suspend fun closeAfterStreamLoss() = close()
 }
 
 internal fun interface PtpIpConnectionFactory {

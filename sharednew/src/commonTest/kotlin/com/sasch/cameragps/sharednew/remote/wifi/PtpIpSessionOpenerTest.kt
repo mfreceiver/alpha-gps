@@ -1,5 +1,6 @@
 package com.sasch.cameragps.sharednew.remote.wifi
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
@@ -75,10 +76,12 @@ class PtpIpSessionOpenerTest : WifiLoggingTest() {
             val command = FakeConnection().apply { replies.trySend(commandAck()) }
             val eventReads = Channel<ByteArray>(Channel.UNLIMITED)
             var eventClosed = false
+            val closeEntered = CompletableDeferred<Unit>()
+            val allowClose = CompletableDeferred<Unit>()
             val event = CameraPtpIpConnection(object : CameraByteConnection {
                 override suspend fun write(bytes: ByteArray) = Unit
                 override suspend fun read(): ByteArray? = eventReads.receiveCatching().getOrNull()
-                override suspend fun close() { eventClosed = true; eventReads.close() }
+                override suspend fun close() { closeEntered.complete(Unit); allowClose.await(); eventClosed = true; eventReads.close() }
             })
             eventReads.send(PtpIpPacketCodec.encode(PtpIpPacket(PtpIpHandshake.INIT_EVENT_ACK, byteArrayOf())))
             val connections = ArrayDeque<PtpIpPacketConnection>(listOf(command, event))
@@ -103,12 +106,18 @@ class PtpIpSessionOpenerTest : WifiLoggingTest() {
             runCurrent()
             eventReads.send(byteArrayOf(7, 0, 0, 0, 0, 0, 0, 0))
             runCurrent()
-            assertTrue(capture.isCompleted, "capture must be released immediately; closeFirst=$closeFirst")
-            assertEquals(PtpIpTransactionResult.Closed, capture.await())
-            assertTrue(initialization.isCompleted)
+            try {
+                assertTrue(closeEntered.isCompleted)
+                command.replies.send(PtpIpPacket(PtpIpPacketType.OPERATION_RESPONSE, byteArrayOf(1, 0x20, 3, 0, 0, 0)))
+                runCurrent()
+                assertTrue(capture.isCompleted, "capture must be released immediately; closeFirst=$closeFirst")
+                assertEquals(PtpIpTransactionResult.Closed, capture.await())
+                assertTrue(initialization.isCompleted)
+                assertEquals(4, command.sent.size, "queued capture and CloseSession must not be sent")
+            } finally { allowClose.complete(Unit) }
+            runCurrent()
             assertTrue(command.closed)
             assertTrue(eventClosed)
-            assertEquals(4, command.sent.size, "queued capture and CloseSession must not be sent")
             close?.await()
             session.close()
         }

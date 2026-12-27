@@ -5,6 +5,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -17,6 +19,7 @@ import kotlin.time.Duration.Companion.milliseconds
 internal interface PtpIpCommandTransport {
     suspend fun send(packet: PtpIpPacket)
     suspend fun receive(): PtpIpPacket
+    suspend fun closeAfterStreamLoss() {}
 }
 
 internal sealed interface PtpIpTransactionResult {
@@ -111,6 +114,9 @@ internal class PtpIpCommandQueue(
             while (true) {
                 val pending = requests.tryReceive().getOrNull() ?: break
                 pending.result.complete(PtpIpTransactionResult.Closed)
+            }
+            if (_streamClosed.value) withContext(NonCancellable) {
+                try { transport.closeAfterStreamLoss() } catch (_: Exception) { }
             }
         }
     }
