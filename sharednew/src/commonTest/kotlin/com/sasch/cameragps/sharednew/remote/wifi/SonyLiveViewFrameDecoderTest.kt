@@ -45,6 +45,37 @@ class SonyLiveViewFrameDecoderTest {
     }
 
     @Test
+    fun imageBeforeMetadataWithGapsAndFragmentationKeepsOwnedResults() {
+        val jpeg = testJpeg()
+        val metadata = byteArrayOf(5, 6, 7)
+        val imageOffset = 21
+        val focalOffset = imageOffset + jpeg.size + 9
+        val header = ByteArray(16)
+        listOf(imageOffset, jpeg.size, focalOffset, metadata.size).forEachIndexed { index, value ->
+            (0..3).forEach { byte -> header[index * 4 + byte] = (value ushr (byte * 8)).toByte() }
+        }
+        val bytes = header + ByteArray(5) + jpeg + ByteArray(9) + metadata
+        val decoder = SonyLiveViewFrameDecoder(128)
+        val results = bytes.flatMap { decoder.feed(byteArrayOf(it)) }
+        val first = results.single()
+        decoder.feed(bytes)
+        bytes.fill(0)
+        assertContentEquals(jpeg, first.imageBytes)
+        assertContentEquals(metadata, first.focalMetadata)
+    }
+
+    @Test
+    fun resetDiscardsPartialFrameAndRejectsOverlap() {
+        val decoder = SonyLiveViewFrameDecoder(128)
+        val input = frame(testJpeg(), byteArrayOf(1, 2))
+        decoder.feed(input.copyOfRange(0, 20))
+        decoder.reset()
+        assertContentEquals(testJpeg(), decoder.feed(input).single().imageBytes)
+        val overlap = input.copyOf().also { it[8] = 17 }
+        assertFailsWith<IllegalArgumentException> { decoder.feed(overlap) }
+    }
+
+    @Test
     fun rejectsOversizedOrWrappedExtentsBeforeAllocation() {
         val decoder = SonyLiveViewFrameDecoder(128)
         val tooLarge = frame(byteArrayOf(1)).copyOf().also { it[4] = 127 }
