@@ -367,7 +367,9 @@ The Wi-Fi screen enters the grouped browser automatically once the session is re
   Only one physical media query runs at a time, outside the SQLite lock. If the provider ignores
   cancellation, new lookups and writes can skip history until the query returns. During browsing, a reverse index maps changed media IDs to restored files.
   Unknown IDs, more than 256 pending IDs or a return to the foreground trigger a background
-  check of all restored files. Current-session saves remain marked across these checks.
+  check of all restored files. A failed or unavailable recheck, or one that exceeds two seconds,
+  drops only the affected restored markers so the files remain downloadable. Current-session
+  saves remain marked across these checks.
 - **Batch settlement.** The ViewModel records the submitted selection, the downloads and the skip
   counts. It observes session updates even when the grid is absent. Once the files in the attempt
   are saved, it removes the submitted captures from the selection, including those skipped for an
