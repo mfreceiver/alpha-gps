@@ -204,6 +204,7 @@ internal class AndroidDownloadHistory private constructor(
         }
 
         fun queryMedia(context: Context, ids: Set<Long>): Map<Long, String> = buildMap {
+            val versions = mutableMapOf<String, String?>()
             ids.chunked(500).forEach { chunk ->
                 val selection = "${MediaStore.MediaColumns._ID} IN (${chunk.joinToString(",") { "?" }}) AND ${MediaStore.MediaColumns.IS_PENDING} = 0 AND ${MediaStore.MediaColumns.IS_TRASHED} = 0"
                 val columns = arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.VOLUME_NAME,
@@ -218,9 +219,14 @@ internal class AndroidDownloadHistory private constructor(
                         val size = it.getLong(3)
                         val mime = it.getString(4)
                         if (volume.isNullOrBlank() || generation <= 0 || size <= 0 || mime.isNullOrBlank()) continue
+                        if (!versions.containsKey(volume)) {
+                            versions[volume] = try { MediaStore.getVersion(context, volume).takeIf { version -> version.isNotBlank() } }
+                            catch (_: Exception) { null }
+                        }
+                        val version = versions[volume] ?: continue
                         val bytes = ByteArrayOutputStream()
                         DataOutputStream(bytes).use { data ->
-                            data.writeUTF(volume); data.writeLong(generation); data.writeLong(size); data.writeUTF(mime)
+                            data.writeUTF(volume); data.writeUTF(version); data.writeLong(generation); data.writeLong(size); data.writeUTF(mime)
                         }
                         put(it.getLong(0), MessageDigest.getInstance("SHA-256").digest(bytes.toByteArray()).joinToString("") { b -> "%02x".format(b) })
                     }

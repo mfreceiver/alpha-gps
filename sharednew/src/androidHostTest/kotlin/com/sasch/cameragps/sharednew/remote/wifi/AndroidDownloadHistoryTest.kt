@@ -1,6 +1,8 @@
 package com.sasch.cameragps.sharednew.remote.wifi
 
 import android.content.Context
+import android.content.Intent
+import android.os.Bundle
 import android.content.ContextWrapper
 import android.content.SharedPreferences
 import android.content.ContentProvider
@@ -94,6 +96,9 @@ class AndroidDownloadHistoryTest {
         val present = mutableSetOf(12L, 13L)
         val provider = object : ContentProvider() {
             override fun onCreate() = true
+            override fun call(method: String, arg: String?, extras: Bundle?): Bundle? =
+                if (method == "get_version") Bundle().apply { putString(Intent.EXTRA_TEXT, "test-version") }
+                else super.call(method, arg, extras)
             override fun getType(uri: Uri): String? = null
             override fun insert(uri: Uri, values: ContentValues?): Uri? = null
             override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?) = 0
@@ -126,6 +131,9 @@ class AndroidDownloadHistoryTest {
         var generation = 10L
         val provider = object : ContentProvider() {
             override fun onCreate() = true
+            override fun call(method: String, arg: String?, extras: Bundle?): Bundle? =
+                if (method == "get_version") Bundle().apply { putString(Intent.EXTRA_TEXT, "test-version") }
+                else super.call(method, arg, extras)
             override fun getType(uri: Uri): String? = null
             override fun insert(uri: Uri, values: ContentValues?): Uri? = null
             override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?) = 0
