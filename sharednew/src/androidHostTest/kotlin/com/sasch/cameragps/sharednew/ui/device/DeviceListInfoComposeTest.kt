@@ -3,6 +3,7 @@ package com.sasch.cameragps.sharednew.ui.device
 import android.content.Context
 import android.provider.Settings
 import androidx.compose.foundation.layout.Column
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -31,12 +32,14 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.test.core.app.ApplicationProvider
+import androidx.lifecycle.ViewModelStore
 import cameragps.sharednew.generated.resources.Res
 import cameragps.sharednew.generated.resources.m2_info_rename
 import com.sasch.cameragps.sharednew.bluetooth.BleSessionPhase
 import com.sasch.cameragps.sharednew.bluetooth.BluetoothDeviceInfo
 import com.sasch.cameragps.sharednew.bluetooth.session.CameraSession
 import com.sasch.cameragps.sharednew.bluetooth.session.CameraSettingState
+import com.sasch.cameragps.sharednew.bluetooth.status.CameraLiveStatus
 import com.sasch.cameragps.sharednew.bluetooth.status.LocationDeliveryState
 import com.sasch.cameragps.sharednew.bluetooth.status.TimeSyncOutcome
 import com.sasch.cameragps.sharednew.bluetooth.status.TimeSyncStatus
@@ -45,6 +48,8 @@ import com.sasch.cameragps.sharednew.ui.components.glass.GlassBackground
 import com.sasch.cameragps.sharednew.ui.components.glass.StatusLine
 import com.sasch.cameragps.sharednew.ui.components.glass.StatusTone
 import com.sasch.cameragps.sharednew.ui.components.motion.ProvideAlphaMotion
+import com.sasch.cameragps.sharednew.ui.devicelist.DeviceListDataSource
+import com.sasch.cameragps.sharednew.ui.devicelist.DeviceListViewModel
 import com.sasch.cameragps.sharednew.ui.devicelist.DeviceListItem
 import com.sasch.cameragps.sharednew.ui.devicelist.SharedDeviceList
 import com.sasch.cameragps.sharednew.ui.theme.AlphaType
@@ -53,6 +58,8 @@ import com.sasch.cameragps.sharednew.ui.theme.LightAlphaColors
 import java.time.LocalDateTime
 import java.time.ZoneId
 import kotlin.time.Clock
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flowOf
 import org.jetbrains.compose.resources.stringResource
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -158,6 +165,76 @@ class DeviceListInfoComposeTest {
         showList(onOpenDetails = {}, onOpenInfo = {}, items = mapOf(camera.identifier to item(transmissionActive = true)))
         compose.onAllNodesWithText("Sending location").assertCountEquals(1)
         compose.onAllNodesWithText("Location transfer inactive").assertCountEquals(0)
+    }
+
+    @Test
+    fun failedLocationSourceStartStillShowsTheConnectedCamerasDelivery() {
+        val id = camera.identifier
+        val sessions = MutableStateFlow(mapOf(id to CameraSession(id, BleSessionPhase.Transmitting)))
+        val source = object : DeviceListDataSource {
+            override val sessions = sessions
+            // AndroidDeviceListDataSource exposes locationManager.isActive here: start() failed.
+            override val transmissionActive = MutableStateFlow(false)
+            override val deviceSettings = flowOf(listOf(CameraDevice(mac = id)))
+            override val liveStatuses = MutableStateFlow(mapOf(id to CameraLiveStatus(id, delivery = LocationDeliveryState.WaitingForFix)))
+        }
+        val model = DeviceListViewModel(source)
+        val store = ViewModelStore().apply { put("devices", model) }
+        try {
+            compose.setContent {
+                val items by model.items.collectAsState()
+                CameraGpsTheme {
+                    GlassBackground {
+                        SharedDeviceList(
+                            devices = listOf(camera.copy(isConnected = true)),
+                            items = items.orEmpty(), statusReady = items != null,
+                            onConnect = {}, onOpenInfo = {}, onOpenDetails = {}, onOpenTroubleshooting = {},
+                        )
+                    }
+                }
+            }
+            compose.waitUntil(5_000) { model.items.value != null }
+            compose.onNodeWithText("Waiting for phone location").assertExists()
+            compose.onAllNodesWithText("Location transfer inactive").assertCountEquals(0)
+            compose.runOnIdle { sessions.value = emptyMap() }
+            compose.waitUntil(5_000) { model.items.value?.get(id)?.delivery == null }
+            compose.onNodeWithText("Location transfer inactive").assertExists()
+            compose.onAllNodesWithText("Waiting for phone location").assertCountEquals(0)
+        } finally {
+            store.clear()
+        }
+    }
+
+    @Test
+    fun deliveryDoesNotOverrideLoadingUnsavedOrCameraDisabledStates() {
+        var saved by mutableStateOf(true)
+        var ready by mutableStateOf(false)
+        var disabled by mutableStateOf(false)
+        compose.setContent {
+            CameraGpsTheme {
+                GlassBackground {
+                    SharedDeviceList(
+                        devices = listOf(camera.copy(isConnected = true, isSaved = saved)),
+                        items = mapOf(camera.identifier to item(false).copy(
+                            delivery = LocationDeliveryState.WaitingForFix,
+                            locationDisabledByCamera = disabled,
+                        )),
+                        statusReady = ready,
+                        onConnect = {}, onOpenInfo = {}, onOpenDetails = {}, onOpenTroubleshooting = {},
+                    )
+                }
+            }
+        }
+        compose.onAllNodesWithText("Waiting for phone location").assertCountEquals(0)
+        compose.onAllNodesWithText("Location transfer inactive").assertCountEquals(0)
+        compose.runOnIdle { saved = false; ready = true }
+        compose.onNodeWithText("Disconnected").assertExists()
+        compose.onAllNodesWithText("Waiting for phone location").assertCountEquals(0)
+        compose.runOnIdle { saved = true; disabled = true }
+        compose.onNodeWithText(
+            "The camera reports location linking is off. Enable Location Info. Link in the camera settings.",
+        ).assertExists()
+        compose.onAllNodesWithText("Waiting for phone location").assertCountEquals(0)
     }
 
     @Test

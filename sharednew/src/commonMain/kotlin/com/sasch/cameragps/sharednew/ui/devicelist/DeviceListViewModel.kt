@@ -124,7 +124,7 @@ class DeviceListViewModel(
                 isShutterActive = session?.shutterSequenceActive == true,
                 locationDisabledByCamera = session?.locationDisabledByCamera == true,
                 lastWriteAtMillis = live[identifier]?.lastWriteAtMillis,
-                delivery = live[identifier]?.delivery,
+                delivery = live[identifier]?.delivery?.takeIf { session?.isLocationReady == true },
             )
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), initialValue = null)

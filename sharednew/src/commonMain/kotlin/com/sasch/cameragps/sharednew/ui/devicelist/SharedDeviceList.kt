@@ -317,13 +317,11 @@ internal fun DeviceCard(
                     wallClock = wallClock,
                 )
                 val writeAge = ageText(relativeAge(item?.lastWriteAtMillis, now))
-                // "Sending" / "inactive" is read from the item alone. While the items are still
-                // unknown a saved row shows no status at all: a missing item must not read as
-                // "inactive". Unsaved rows keep their static tap hint either way.
+                // A per-camera delivery state takes precedence over the global location source.
+                // While items are unknown, saved rows make no claim; unsaved rows keep their hint.
                 val status = when {
                     !device.isSaved -> RowStatus.TapToConnect
                     !statusReady || locationDisabled -> null
-                    !isTransmissionActive -> RowStatus.Inactive
                     else -> when (item?.delivery) {
                         LocationDeliveryState.WaitingForFix -> RowStatus.WaitingForFix
                         LocationDeliveryState.Expired -> RowStatus.Expired
@@ -331,7 +329,7 @@ internal fun DeviceCard(
                         LocationDeliveryState.Written -> RowStatus.Sending
                         LocationDeliveryState.WriteFailed -> RowStatus.Failed
                         LocationDeliveryState.DisabledByCamera -> null
-                        null -> RowStatus.Unknown
+                        null -> if (isTransmissionActive) RowStatus.Unknown else RowStatus.Inactive
                     }
                 }
                 val statusText = when (status) {
