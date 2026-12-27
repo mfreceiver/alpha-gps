@@ -31,6 +31,30 @@ class CameraHttpTransportTest : WifiLoggingTest() {
         stream.close()
         assertTrue(connection.closed)
     }
+    @Test fun wholeBodyChunkTransfersOwnershipWithoutCopying() = runTest {
+        val body = ByteArray(16 * 1024) { it.toByte() }
+        val connection = object : CameraByteConnection {
+            val chunks = ArrayDeque(listOf("HTTP/1.1 200 OK\r\n\r\n".encodeToByteArray(), body))
+            override suspend fun write(bytes: ByteArray) = Unit
+            override suspend fun read() = chunks.removeFirstOrNull()
+            override suspend fun close() = Unit
+        }
+        val stream = CameraHttpTransport { _, _ -> connection }.open(
+            SonyLiveViewEndpoint.fromUrl("http://192.168.0.1/live", "192.168.0.1")
+        )
+        assertSame(body, stream.read())
+        assertNull(stream.read())
+    }
+    @Test fun returnedChunksStayOwnedAcrossReadsAndChunkBoundaries() = runTest {
+        val stream = open(Connection("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n3\r\ndef\r\n0\r\n\r\n", 1024))
+        val first = stream.read()!!
+        val second = stream.read()!!
+        assertContentEquals("abc".encodeToByteArray(), first)
+        assertContentEquals("def".encodeToByteArray(), second)
+        second.fill(0)
+        assertContentEquals("abc".encodeToByteArray(), first)
+        assertNull(stream.read())
+    }
     @Test fun contentLengthStopsBeforeTrailingBytes() = runTest {
         assertEquals("abc", open(Connection("HTTP/1.0 200 OK\r\nContent-Length: 3\r\n\r\nabcEXTRA", 1024)).body())
     }

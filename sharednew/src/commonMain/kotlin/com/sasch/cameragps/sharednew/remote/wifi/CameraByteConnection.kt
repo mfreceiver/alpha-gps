@@ -5,6 +5,7 @@ import kotlinx.coroutines.withContext
 
 internal interface CameraByteConnection {
     suspend fun write(bytes: ByteArray)
+    /** Each returned array is owned by the caller and remains valid after later reads. */
     suspend fun read(): ByteArray?
     suspend fun close()
 }
