@@ -26,6 +26,37 @@ import kotlin.test.assertTrue
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class BleOperationQueueTest {
+    @Test
+    fun locationWriteTimeoutRetiresItsTokenButRefusalAndOtherWritesDoNot() = runTest {
+        val transport = Transport(refused = "refused")
+        val started = mutableListOf<BleOperationToken>()
+        val queue = BleOperationQueue(transport, backgroundScope, operationTimeoutMs = 100,
+            onOperationStarted = { _, _, token -> started += token })
+        val refused = async { queue.execute("A", BleOperation.Write("refused", byteArrayOf(1))) }
+        runCurrent()
+        assertEquals(BleOperationResult.NotInitiated, refused.await())
+        val other = async { queue.execute("A", BleOperation.Write("other", byteArrayOf(1))) }
+        runCurrent()
+        advanceTimeBy(101)
+        runCurrent()
+        assertEquals(BleOperationResult.Timeout, other.await())
+        assertTrue(transport.retired.isEmpty())
+        val location = async { queue.execute("A", BleOperation.Write(Sony.CHARACTERISTIC_UUID, byteArrayOf(1))) }
+        runCurrent()
+        advanceTimeBy(101)
+        runCurrent()
+        assertEquals(BleOperationResult.Timeout, location.await())
+        assertEquals(listOf(started.last()), transport.retired)
+
+        val refusingLocation = Transport(refused = Sony.CHARACTERISTIC_UUID)
+        val otherQueue = BleOperationQueue(refusingLocation, backgroundScope, operationTimeoutMs = 100)
+        val notStarted = async { otherQueue.execute("B", BleOperation.Write(Sony.CHARACTERISTIC_UUID, byteArrayOf(1))) }
+        runCurrent()
+        assertEquals(BleOperationResult.NotInitiated, notStarted.await())
+        advanceTimeBy(101)
+        runCurrent()
+        assertTrue(refusingLocation.retired.isEmpty())
+    }
     /** [refused] names a write the transport refuses to start; every other operation is accepted and never answered. */
     private class Transport(private val refused: String? = null) : TestBleTransport() {
         override val events = emptyFlow<BleTransportEvent>()

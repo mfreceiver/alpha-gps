@@ -29,6 +29,65 @@ class GattConnectionRegistryTest {
     private class FakeGatt(val id: Int)
 
     @Test
+    fun `location timeout retires only unanswered originating handle and reports link loss`() = runBlocking {
+        val registry = GattConnectionRegistry<FakeGatt>()
+        val old = FakeGatt(1)
+        val replacement = FakeGatt(2)
+        val token = BleOperationToken()
+        val uuid = SonyBluetoothConstants.CHARACTERISTIC_UUID
+        val write = BleOperation.Write(uuid, byteArrayOf(1))
+        var reports = 0
+        assertTrue(registry.register("AA", old))
+        assertTrue(registry.activate(old, "AA") {})
+        assertFalse(registry.startOperation("AA", write, token, ::unexpectedBusyRetry) { _, _ -> StartResult.Rejected })
+        assertNull(registry.retireOperation("AA", token) { reports++ })
+        assertTrue(registry.startOperation("AA", write, token, ::unexpectedBusyRetry) { _, _ -> StartResult.Started })
+        assertSame(old, registry.retireOperation("AA", token) { reports++ }?.gatt)
+        assertEquals(1, reports)
+        assertEquals(1L, registry.linkEpoch("AA"))
+        assertTrue(registry.register("AA", replacement))
+        assertTrue(registry.activate(replacement, "AA") {})
+        assertNull(registry.retireOperation("AA", token) { reports++ })
+        assertNull(registry.update(old, "AA") { it.operation?.complete(
+            BleTransportEvent.CharacteristicWritten("AA", uuid, BleOperationStatus.Success)) })
+        assertSame(replacement, registry.entry("AA")?.gatt)
+        assertEquals(1, reports)
+    }
+
+    @Test
+    fun `consumed location response prevents timeout retirement`() = runBlocking {
+        val registry = GattConnectionRegistry<FakeGatt>()
+        val gatt = FakeGatt(1)
+        val token = BleOperationToken()
+        val uuid = SonyBluetoothConstants.CHARACTERISTIC_UUID
+        assertTrue(registry.register("AA", gatt))
+        assertTrue(registry.activate(gatt, "AA") {})
+        assertTrue(registry.startOperation("AA", BleOperation.Write(uuid, byteArrayOf(1)), token, ::unexpectedBusyRetry) { _, _ -> StartResult.Started })
+        assertSame(token, registry.update(gatt, "AA") { it.operation?.complete(
+            BleTransportEvent.CharacteristicWritten("AA", uuid, BleOperationStatus.Success)) }?.token)
+        assertNull(registry.retireOperation("AA", token) { error("answered write must not disconnect") })
+        assertSame(gatt, registry.entry("AA")?.gatt)
+    }
+
+    @Test
+    fun `unanswered ordinary write cannot be replaced by a new write on the same handle`() = runBlocking {
+        val registry = GattConnectionRegistry<FakeGatt>()
+        val gatt = FakeGatt(1)
+        val old = BleOperationToken()
+        val fresh = BleOperationToken()
+        val uuid = SonyBluetoothConstants.CHARACTERISTIC_UUID
+        val write = BleOperation.Write(uuid, byteArrayOf(1))
+        val answer = BleTransportEvent.CharacteristicWritten("AA", uuid.uppercase(), BleOperationStatus.Success)
+        assertTrue(registry.register("AA", gatt))
+        assertTrue(registry.activate(gatt, "AA") {})
+        assertTrue(registry.startOperation("AA", write, old, ::unexpectedBusyRetry) { _, _ -> StartResult.Started })
+        assertFalse(registry.startOperation("AA", write, fresh, ::unexpectedBusyRetry) { _, _ -> StartResult.Started })
+        assertSame(old, registry.update(gatt, "AA") { it.operation?.complete(answer) }?.token)
+        assertTrue(registry.startOperation("AA", write, fresh, ::unexpectedBusyRetry) { _, _ -> StartResult.Started })
+        assertSame(fresh, registry.update(gatt, "AA") { it.operation?.complete(answer) }?.token)
+    }
+
+    @Test
     fun `register refuses a duplicate address and reports it`() {
         val registry = GattConnectionRegistry<FakeGatt>()
         val first = FakeGatt(1)

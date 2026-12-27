@@ -74,7 +74,8 @@ internal fun wifiMtuRequestFor(cachedMtu: Int?): Int? {
  * the state (or events) of the connection that owns the address now.
  *
  * An ordinary disconnect parks the handle for autoConnect. Unanswered GPS setup
- * operations require a fresh handle so their callbacks cannot answer a later step.
+ * operations and unanswered location writes require a fresh handle so their callbacks cannot
+ * answer a later operation.
  */
 class AndroidBleTransport(
     private val context: Context,
@@ -368,8 +369,12 @@ class AndroidBleTransport(
     }
 
     override fun retireUnansweredOperation(identifier: String, token: BleOperationToken) {
-        val connection = registry.retireOperation(identifier.uppercase(), token) ?: return
-        Timber.w("Retiring GATT after an unanswered GPS setup operation")
+        val address = identifier.uppercase()
+        val connection = registry.retireOperation(address, token) {
+            eventChannel.trySend(BleTransportEvent.Disconnected(address, statusCode = null,
+                statusUnavailableReason = "unanswered location write"))
+        } ?: return
+        Timber.w("Retiring GATT after an unanswered GPS operation")
         closeGatt(connection.gatt)
     }
 

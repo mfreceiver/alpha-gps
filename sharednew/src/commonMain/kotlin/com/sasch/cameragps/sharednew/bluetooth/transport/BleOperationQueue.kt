@@ -1,6 +1,7 @@
 package com.sasch.cameragps.sharednew.bluetooth.transport
 
 import com.diamondedge.logging.logging
+import com.sasch.cameragps.sharednew.bluetooth.SonyBluetoothConstants
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -23,6 +24,9 @@ sealed interface BleOperation {
     data object DiscoverServices : BleOperation
     data class RequestMtu(val mtu: Int) : BleOperation
 }
+
+fun BleOperation.isLocationWrite(): Boolean = this is BleOperation.Write &&
+    characteristicUuid.equals(SonyBluetoothConstants.CHARACTERISTIC_UUID, ignoreCase = true)
 
 sealed interface BleOperationResult {
     data class Success(val value: ByteArray? = null) : BleOperationResult
@@ -239,6 +243,9 @@ class BleOperationQueue(
             val inFlight = pending === queued
             log.w { "${queued.operation.describe()} on $identifier timed out (inFlight=$inFlight)" }
             if (inFlight) {
+                if (!queued.token.isRequiredHandshakeStep && queued.operation.isLocationWrite()) {
+                    transport.retireUnansweredOperation(identifier, queued.token)
+                }
                 if (queued.token.isRequiredHandshakeStep) {
                     transport.retireUnansweredOperation(identifier, queued.token)
                     if (lanes[identifier] === this) lanes.remove(identifier)

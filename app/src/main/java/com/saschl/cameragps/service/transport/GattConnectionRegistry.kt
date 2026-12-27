@@ -5,6 +5,7 @@ import com.sasch.cameragps.sharednew.bluetooth.transport.BleOperation
 import com.sasch.cameragps.sharednew.bluetooth.transport.BleOperationToken
 import com.sasch.cameragps.sharednew.bluetooth.transport.BleTransportEvent
 import com.sasch.cameragps.sharednew.bluetooth.transport.answers
+import com.sasch.cameragps.sharednew.bluetooth.transport.isLocationWrite
 import java.util.Collections
 import java.util.WeakHashMap
 
@@ -52,6 +53,8 @@ internal class GattConnectionRegistry<G : Any> {
         var operation: Operation? = null
         val hasUnansweredSetup: Boolean
             get() = operation?.let { it.started && !it.answered && it.token.isRequiredHandshakeStep } == true
+        val hasUnansweredLocation: Boolean
+            get() = operation?.let { it.started && it.request?.isLocationWrite() == true } == true
 
         var isActive = false
         var mtu = 23
@@ -129,7 +132,7 @@ internal class GattConnectionRegistry<G : Any> {
     /** Applies a current GATT's disconnect callback and publishes the loss under the same lock. */
     fun disconnectLink(gatt: G, address: String, onDisconnected: () -> Unit): Entry<G>? =
         update(gatt, address) {
-            val retired = if (it.hasUnansweredSetup) retire(address) else null
+            val retired = if (it.hasUnansweredSetup || it.hasUnansweredLocation) retire(address) else null
             it.isActive = false
             it.mtu = 23
             it.disconnectedReported = true
@@ -137,11 +140,14 @@ internal class GattConnectionRegistry<G : Any> {
             retired
         }
 
-    /** Retire only the handle that accepted this operation, even if its answer is already queued. */
-    fun retireOperation(address: String, token: BleOperationToken): Entry<G>? = synchronized(lock) {
+    /** Setup keeps its existing deadline semantics; location retirement requires an unanswered slot. */
+    fun retireOperation(address: String, token: BleOperationToken, onLocationDisconnected: () -> Unit = {}): Entry<G>? = synchronized(lock) {
         val operation = connections[address]?.operation ?: return null
         if (!operation.started || operation.token !== token) return null
-        retire(address)
+        if (!token.isRequiredHandshakeStep && operation.request?.isLocationWrite() != true) return null
+        val entry = retire(address) ?: return null
+        if (!token.isRequiredHandshakeStep && entry.isActive) reportLinkLoss(address, onLocationDisconnected)
+        entry
     }
 
     /**
@@ -160,7 +166,7 @@ internal class GattConnectionRegistry<G : Any> {
         try {
             val entry = synchronized(lock) {
                 val entry = connections[address] ?: return false
-                if (!entry.isActive || entry.hasUnansweredSetup) return false
+                if (!entry.isActive || entry.hasUnansweredSetup || entry.hasUnansweredLocation) return false
                 entry.operation = responseSlot
                 val result = start(entry.gatt, false)
                 responseSlot.started = result == StartResult.Started

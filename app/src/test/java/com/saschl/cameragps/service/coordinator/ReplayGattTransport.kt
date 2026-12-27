@@ -38,6 +38,7 @@ internal class ReplayGattTransport(private val scope: CoroutineScope) : BlePerip
     }
     val handles = mutableListOf<Handle>()
     val holdConfig = mutableSetOf<String>()
+    val holdLocation = mutableSetOf<String>()
     val radioAbsent = mutableSetOf<String>()
     val overlappingOperations = mutableListOf<String>()
     val callbacksOnClosedHandles = mutableListOf<String>()
@@ -96,7 +97,9 @@ internal class ReplayGattTransport(private val scope: CoroutineScope) : BlePerip
         }
 
     override fun retireUnansweredOperation(identifier: String, token: BleOperationToken) {
-        val entry = registry.retireOperation(identifier, token) ?: return
+        val entry = registry.retireOperation(identifier, token) {
+            emit(BleTransportEvent.Disconnected(identifier, statusCode = null))
+        } ?: return
         requiredTimeoutCloses++
         close(entry.gatt)
     }
@@ -128,8 +131,9 @@ internal class ReplayGattTransport(private val scope: CoroutineScope) : BlePerip
             val reply = Reply(response(identifier, operation), token)
             handle.pending = reply
             handle.lastReply = reply
-            val held = operation is BleOperation.Read && operation.characteristicUuid == Sony.CHARACTERISTIC_READ_UUID &&
-                holdConfig.remove(identifier)
+            val held = (operation is BleOperation.Read && operation.characteristicUuid == Sony.CHARACTERISTIC_READ_UUID &&
+                holdConfig.remove(identifier)) || (operation is BleOperation.Write &&
+                operation.characteristicUuid == Sony.CHARACTERISTIC_UUID && holdLocation.remove(identifier))
             if (!held) scope.launch {
                 delay(REPLY_DELAY_MS)
                 if (handle.pending === reply) deliver(handle, reply)
