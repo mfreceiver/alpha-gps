@@ -5,6 +5,7 @@ import android.content.Context
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
+import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import com.sasch.cameragps.sharednew.bluetooth.SonyBluetoothConstants.LOCATION_UPDATE_INTERVAL_MS
@@ -15,11 +16,12 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.receiveAsFlow
 import timber.log.Timber
 
-/** Platform LocationManager plumbing. The shared manager owns delivery and retry policy. */
+/** Platform provider selection and recovery; the shared manager owns fix delivery. */
 class PlatformLocationSource internal constructor(
     private val providers: PlatformLocationProviders,
     private val elapsedNow: () -> Long,
     private val wallNow: () -> Long,
+    private val scheduler: LocationRetryScheduler = MainLocationRetryScheduler(),
 ) : LocationSource {
     constructor(context: Context) : this(
         AndroidLocationProviders(context), SystemClock::elapsedRealtime, System::currentTimeMillis,
@@ -28,63 +30,126 @@ class PlatformLocationSource internal constructor(
     private val locationChannel = Channel<GeoLocation>(Channel.UNLIMITED)
     override val locations: Flow<GeoLocation> = locationChannel.receiveAsFlow()
 
+    private val lock = Any()
     private var registration: (() -> Unit)? = null
+    private var retry: (() -> Unit)? = null
     private var generation = 0L
+    private var active = false
+    private var retryDelayMs = INITIAL_RETRY_MS
+    private var recoveryInProgress = false
+    private var recoveryStartedAt = 0L
 
     override fun elapsedRealtimeMillis(): Long = elapsedNow()
 
-    override fun start(): Boolean {
-        if (registration != null) return true
-        val owner = ++generation
-        // Register the first provider that is enabled and accepts the registration. A provider
-        // that vanishes between the check and the registration (IllegalArgumentException) falls
-        // through to the next one; a denied permission ends the search for all of them.
-        for (provider in PROVIDERS) {
-            val enabled = try {
-                providers.isEnabled(provider)
-            } catch (_: SecurityException) {
-                false // Location permission is gone; no provider can be used.
-            } catch (_: IllegalArgumentException) {
-                false // Provider is absent on this device.
-            }
-            if (!enabled) continue
-            registration = try {
-                providers.register(provider) { if (owner == generation) locationChannel.trySend(it) }
-            } catch (e: SecurityException) {
-                Timber.w(e, "Location registration denied")
-                return false
-            } catch (e: IllegalArgumentException) {
-                Timber.w(e, "Location provider unavailable during registration: $provider")
-                continue
-            }
-            break
+    override fun start(): Boolean = synchronized(lock) {
+        if (active) return true
+        active = true
+        if (!registerProvider()) {
+            active = false
+            return false
         }
-        if (registration == null) return false
 
         // A stale candidate must never hide a fresh one. Prefer the most recent fix.
         val now = wallNow()
         val initial = PROVIDERS.mapNotNull { name ->
             try {
                 providers.lastKnown(name)?.takeIf { isFresh(it, now) }
-            } catch (_: SecurityException) {
-                null
+            } catch (e: SecurityException) {
+                Timber.w(e, "Location permission lost while reading last known fix")
+                generation++
+                active = false
+                removeRegistration()
+                return false
             } catch (_: IllegalArgumentException) {
-                null // Provider is absent on this device.
+                null
             }
         }.maxByOrNull { it.elapsedRealtimeMillis ?: it.timestampMillis }
         if (initial != null) locationChannel.trySend(initial)
-        return true
+        true
     }
 
-    override fun stop() {
+    // Caller holds lock. A security failure retires recovery until the owner starts again.
+    private fun registerProvider(excluded: String? = null): Boolean {
+        for (provider in PROVIDERS) {
+            if (provider == excluded) continue
+            try {
+                if (!providers.isEnabled(provider)) continue
+                val owner = ++generation
+                registration = providers.register(provider, { fix ->
+                    synchronized(lock) {
+                        if (active && owner == generation) {
+                            if (recoveryInProgress && elapsedNow() - recoveryStartedAt >= MAX_RETRY_MS && isFresh(fix, wallNow())) {
+                                recoveryInProgress = false
+                                retryDelayMs = INITIAL_RETRY_MS
+                            }
+                            locationChannel.trySend(fix)
+                        }
+                    }
+                }, {
+                    synchronized(lock) {
+                        if (active && owner == generation) providerInvalid(provider)
+                    }
+                })
+                return true
+            } catch (e: SecurityException) {
+                Timber.w(e, "Location registration denied")
+                active = false
+                return false
+            } catch (e: IllegalArgumentException) {
+                generation++
+                Timber.w(e, "Location provider unavailable during registration: $provider")
+            }
+        }
+        return false
+    }
+
+    private fun providerInvalid(provider: String) {
         generation++
+        removeRegistration()
+        if (!active) return
+        if (recoveryInProgress) {
+            scheduleRetry()
+        } else {
+            recoveryInProgress = true
+            recoveryStartedAt = elapsedNow()
+            if (!registerProvider(excluded = provider) && active) scheduleRetry()
+        }
+    }
+
+    private fun scheduleRetry() {
+        val owner = generation
+        val delay = retryDelayMs
+        retryDelayMs = (retryDelayMs * 2).coerceAtMost(MAX_RETRY_MS)
+        retry = scheduler.schedule(delay) {
+            synchronized(lock) {
+                if (!active || owner != generation) return@synchronized
+                retry = null
+                if (!registerProvider() && active) {
+                    scheduleRetry()
+                }
+            }
+        }
+    }
+
+    private fun removeRegistration() {
         val unregister = registration
         registration = null
         try {
             unregister?.invoke()
         } catch (e: SecurityException) {
             Timber.w(e, "Location permission lost during removal")
+            active = false
         }
+    }
+
+    override fun stop() = synchronized(lock) {
+        active = false
+        generation++
+        retry?.invoke()
+        retry = null
+        removeRegistration()
+        retryDelayMs = INITIAL_RETRY_MS
+        recoveryInProgress = false
         while (locationChannel.tryReceive().isSuccess) {
             // Clear fixes buffered for the registration that just ended.
         }
@@ -93,16 +158,31 @@ class PlatformLocationSource internal constructor(
     override fun hasPreciseAuthorization(): Boolean = true
 
     private companion object {
+        private const val INITIAL_RETRY_MS = 5_000L
+        private const val MAX_RETRY_MS = 60_000L
         private val PROVIDERS = listOf(
             LocationManager.FUSED_PROVIDER, LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER,
         )
     }
 }
 
+internal fun interface LocationRetryScheduler {
+    fun schedule(delayMillis: Long, task: () -> Unit): () -> Unit
+}
+
+private class MainLocationRetryScheduler : LocationRetryScheduler {
+    private val handler = Handler(Looper.getMainLooper())
+    override fun schedule(delayMillis: Long, task: () -> Unit): () -> Unit {
+        val runnable = Runnable(task)
+        handler.postDelayed(runnable, delayMillis)
+        return { handler.removeCallbacks(runnable) }
+    }
+}
+
 internal interface PlatformLocationProviders {
     fun isEnabled(provider: String): Boolean
     fun lastKnown(provider: String): GeoLocation?
-    fun register(provider: String, onLocation: (GeoLocation) -> Unit): () -> Unit
+    fun register(provider: String, onLocation: (GeoLocation) -> Unit, onInvalid: () -> Unit): () -> Unit
 }
 
 @SuppressLint("MissingPermission")
@@ -113,9 +193,17 @@ private class AndroidLocationProviders(context: Context) : PlatformLocationProvi
 
     override fun lastKnown(provider: String) = manager?.getLastKnownLocation(provider)?.toFix()
 
-    override fun register(provider: String, onLocation: (GeoLocation) -> Unit): () -> Unit {
+    override fun register(provider: String, onLocation: (GeoLocation) -> Unit, onInvalid: () -> Unit): () -> Unit {
         val locationManager = requireNotNull(manager)
-        val listener = LocationListener { onLocation(it.toFix()) }
+        val listener = object : LocationListener {
+            override fun onLocationChanged(location: Location) = onLocation(location.toFix())
+            override fun onProviderDisabled(provider: String) = onInvalid()
+            @Deprecated("Deprecated in Android")
+            override fun onStatusChanged(provider: String?, status: Int, extras: android.os.Bundle?) {
+                @Suppress("DEPRECATION")
+                if (status == android.location.LocationProvider.OUT_OF_SERVICE) onInvalid()
+            }
+        }
         // Zero minimum distance lets a stationary phone keep refreshing the fix.
         locationManager.requestLocationUpdates(
             provider, LOCATION_UPDATE_INTERVAL_MS, 0f, listener, Looper.getMainLooper(),
