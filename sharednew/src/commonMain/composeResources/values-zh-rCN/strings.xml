@@ -666,7 +666,8 @@
     <string name="r_download_format">下载格式</string>
     <string name="r_download_format_hint">单张下载与批量下载都按此设置。</string>
     <string name="r_format_ask">每次询问</string>
-    <string name="r_format_ask_desc">下载时选择 JPG、RAW 或两者。</string>
+    <string name="r_format_ask_desc">下载时选择格式或全部原件（包括 HEIF）。</string>
+    <string name="r_format_all_originals">全部原件</string>
     <string name="r_format_raw_desc">只下载 RAW；没有 RAW 的照片会被跳过，并在汇总里提示，不会改下 JPG。</string>
     <string name="r_format_jpg_raw_desc">下载照片的全部原始文件（JPG、HEIF 与 RAW）。</string>
     <string name="r_ask_title">选择下载格式</string>

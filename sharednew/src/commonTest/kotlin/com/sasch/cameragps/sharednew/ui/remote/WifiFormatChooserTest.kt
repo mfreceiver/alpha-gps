@@ -7,11 +7,11 @@ import kotlin.test.assertNull
 
 class WifiFormatChooserTest {
     private fun option(policy: WifiFormatPolicy, enabled: Boolean = true) =
-        FormatChooserOption(policy, policy.choiceLabel(), "", enabled)
+        FormatChooserOption(policy, policy.choiceLabel("All originals"), "", enabled)
 
     @Test
-    fun labelsAreTheFormatNames() {
-        assertEquals(listOf("JPG", "RAW", "JPG + RAW"), listOf(WifiFormatPolicy.JpegOnly, WifiFormatPolicy.RawOnly, WifiFormatPolicy.Original).map { it.choiceLabel() })
+    fun labelsUseTheSuppliedOriginalsTranslation() {
+        assertEquals(listOf("JPG", "RAW", "All originals"), listOf(WifiFormatPolicy.JpegOnly, WifiFormatPolicy.RawOnly, WifiFormatPolicy.Original).map { it.choiceLabel("All originals") })
     }
 
     @Test

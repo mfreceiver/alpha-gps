@@ -12,6 +12,7 @@ import cameragps.sharednew.generated.resources.Res
 import cameragps.sharednew.generated.resources.cancel_button
 import cameragps.sharednew.generated.resources.r_ask_batch_option_desc
 import cameragps.sharednew.generated.resources.r_ask_title
+import cameragps.sharednew.generated.resources.r_format_all_originals
 import cameragps.sharednew.generated.resources.wifi_remote_batch_download_none
 import cameragps.sharednew.generated.resources.wifi_remote_batch_skip_hint
 import cameragps.sharednew.generated.resources.wifi_remote_download
@@ -31,11 +32,11 @@ internal data class FormatChooserOption(
     val enabled: Boolean = true,
 )
 
-/** Fixed format name of a policy for the batch chooser (format names are not localized). */
-internal fun WifiFormatPolicy.choiceLabel(): String = when (this) {
+/** Policy label for the batch chooser; the original policy is localized. */
+internal fun WifiFormatPolicy.choiceLabel(allOriginals: String): String = when (this) {
     WifiFormatPolicy.JpegOnly -> "JPG"
     WifiFormatPolicy.RawOnly -> "RAW"
-    WifiFormatPolicy.Original -> "JPG + RAW"
+    WifiFormatPolicy.Original -> allOriginals
 }
 
 /**
@@ -90,13 +91,13 @@ internal fun singleChooserOptions(choices: List<WifiFormatChoice>): List<FormatC
     choices.map { choice ->
         FormatChooserOption(
             policy = choice.policy,
-            label = choice.formatText() ?: choice.policy.choiceLabel(),
+            label = choice.formatText() ?: choice.policy.choiceLabel(stringResource(Res.string.r_format_all_originals)),
             description = formatByteSize(choice.plan.totalBytes),
         )
     }
 
 /**
- * Batch rows: JPG, RAW and JPG+RAW, each "N files · size" plus how many selected photos it would skip
+ * Batch rows: JPG, RAW and all originals, each "N files · size" plus how many selected photos it would skip
  * and why (e.g. "2 will be skipped (2 without RAW)"); a choice that fetches nothing is disabled.
  */
 @Composable
@@ -113,7 +114,7 @@ internal fun batchChooserOptions(choices: List<WifiFormatChoice>): List<FormatCh
         } else null
         FormatChooserOption(
             policy = choice.policy,
-            label = choice.policy.choiceLabel(),
+            label = choice.policy.choiceLabel(stringResource(Res.string.r_format_all_originals)),
             description = listOfNotNull(fetches, skips).joinToString(" · "),
             enabled = choice.available,
         )

@@ -698,7 +698,8 @@
     <string name="r_download_format">Download format</string>
     <string name="r_download_format_hint">Used by single-photo and batch downloads.</string>
     <string name="r_format_ask">Ask each time</string>
-    <string name="r_format_ask_desc">Choose JPG, RAW or both when you download.</string>
+    <string name="r_format_ask_desc">Choose a format or all originals (including HEIF) when you download.</string>
+    <string name="r_format_all_originals">All originals</string>
     <string name="r_format_raw_desc">Only the RAW is downloaded. Photos without a RAW are skipped and listed in the summary; no JPG is fetched instead.</string>
     <string name="r_format_jpg_raw_desc">Every original file of the photo (JPG, HEIF and RAW).</string>
     <string name="r_ask_title">Download format</string>

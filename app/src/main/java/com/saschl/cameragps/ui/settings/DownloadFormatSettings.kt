@@ -17,6 +17,7 @@ import cameragps.sharednew.generated.resources.m9_download_format_jpeg_desc
 import cameragps.sharednew.generated.resources.r_download_format
 import cameragps.sharednew.generated.resources.r_download_format_hint
 import cameragps.sharednew.generated.resources.r_format_ask
+import cameragps.sharednew.generated.resources.r_format_all_originals
 import cameragps.sharednew.generated.resources.r_format_ask_desc
 import cameragps.sharednew.generated.resources.r_format_jpg_raw_desc
 import cameragps.sharednew.generated.resources.r_format_raw_desc
@@ -28,12 +29,12 @@ import com.saschl.cameragps.utils.PreferencesManager
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
 
-/** Label and explanation of each download format option (format names are not localized). */
-private fun WifiDownloadFormatSetting.labelText(ask: String): String = when (this) {
+/** Label of each download format option. */
+private fun WifiDownloadFormatSetting.labelText(ask: String, allOriginals: String): String = when (this) {
     WifiDownloadFormatSetting.Ask -> ask
     WifiDownloadFormatSetting.Jpg -> "JPG"
     WifiDownloadFormatSetting.Raw -> "RAW"
-    WifiDownloadFormatSetting.JpgRaw -> "JPG + RAW"
+    WifiDownloadFormatSetting.JpgRaw -> allOriginals
 }
 
 private val WifiDownloadFormatSetting.description: StringResource
@@ -46,7 +47,7 @@ private val WifiDownloadFormatSetting.description: StringResource
 
 /**
  * Rows of the "Photo transfer" settings group: the download format used by single and batch
- * downloads — ask each time (default), JPG, RAW or JPG + RAW. Stored under the existing key
+ * downloads — ask each time (default), JPG, RAW or all originals. Stored under the existing key
  * `wifi_default_download_format` ([PreferencesManager.wifiDownloadFormat]).
  */
 @Composable
@@ -67,10 +68,11 @@ internal fun DownloadFormatSettingsRows() {
     }
     var format by remember { mutableStateOf(PreferencesManager.wifiDownloadFormat(context)) }
     val askLabel = stringResource(Res.string.r_format_ask)
+    val allOriginalsLabel = stringResource(Res.string.r_format_all_originals)
     Column(Modifier.selectableGroup()) {
         WifiDownloadFormatSetting.entries.forEach { option ->
             SharedRadioOption(
-                label = option.labelText(askLabel),
+                label = option.labelText(askLabel, allOriginalsLabel),
                 description = stringResource(option.description),
                 selected = format == option,
                 onClick = {

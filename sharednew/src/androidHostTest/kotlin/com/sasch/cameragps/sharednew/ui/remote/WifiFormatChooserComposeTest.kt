@@ -146,10 +146,42 @@ class WifiFormatChooserComposeTest {
         compose.onNodeWithText("JPG").assertIsSelected().assertIsEnabled()
         compose.onNodeWithText("1 files · 4.8 MB · 1 will be skipped (1 without JPG)").assertExists()
         compose.onNodeWithText("RAW").assertIsNotEnabled()
-        compose.onNodeWithText("JPG + RAW").performClick()
+        compose.onNodeWithText("All originals").performClick()
         compose.onNodeWithText("Download").performClick()
         compose.waitForIdle()
         assertEquals(WifiFormatPolicy.Original, confirmed)
+    }
+
+    @Test
+    @Config(qualifiers = "zh-rCN-w411dp-h891dp")
+    fun batchOriginalsLabelIsChineseAndIncludesHeif() {
+        val heif = WifiCameraPhoto(5, "H.HIF", 1_000_000, "image/heif", "", captureId = "h")
+        var confirmed: WifiFormatPolicy? = null
+        compose.setContent {
+            CameraGpsTheme {
+                GlassBackground {
+                    WifiFormatChooserDialog(
+                        options = batchChooserOptions(batchFormatChoices(listOf(WifiCameraCapture("h", listOf(heif))), emptySet())),
+                        onConfirm = { confirmed = it }, onDismiss = {},
+                    )
+                }
+            }
+        }
+        compose.onNodeWithText("全部原件").assertIsSelected().assertIsEnabled()
+        compose.onNodeWithText("下载").performClick()
+        assertEquals(WifiFormatPolicy.Original, confirmed)
+    }
+
+    @Test
+    fun heifAndRawSinglePhotoShowsActualFormatsAndDownloadsBoth() {
+        val heif = WifiCameraPhoto(5, "H.HIF", 1_000_000, "image/heif", "", captureId = "h")
+        val heifRaw = raw.copy(handle = 6, captureId = "h")
+        val downloads = mutableListOf<List<WifiPhotoDownload>>()
+        showViewer(WifiCameraCapture("h", listOf(heif, heifRaw)), downloads)
+        compose.onNodeWithText("Download").performClick()
+        compose.onNodeWithText("HEIF + RAW").performClick()
+        compose.onAllNodesWithText("Download").onLast().performClick()
+        assertEquals(listOf(listOf(originalFile(5), originalFile(6))), downloads)
     }
 
     private fun androidx.compose.ui.test.SemanticsNodeInteractionCollection.assertCountEquals0() {
