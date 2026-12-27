@@ -84,6 +84,7 @@ class LocationTransmissionManager(
     private var hasSessionLocation = false
     private var trackingRequested = false
     private var transmissionGeneration = 0L
+    private var restrictionActive = false
     private var retryJob: Job? = null
     private var collectJob: Job? = null
     private var periodicJob: Job? = null
@@ -101,7 +102,10 @@ class LocationTransmissionManager(
         if (isTransmissionAllowed()) {
             if (source.authorizationDenied?.value == true) stopForAuthorizationLoss()
             source.refreshAuthorization()
-            if (trackingRequested) updateTracking()
+            if (trackingRequested) {
+                updateTracking()
+                onPrecisionPolicyChanged()
+            }
         } else {
             stopForAuthorizationLoss()
         }
@@ -215,6 +219,7 @@ class LocationTransmissionManager(
 
     private fun stopUpdates() {
         transmissionGeneration++
+        restrictionActive = false
         _isTransmitting.value = false
         retryJob?.cancel()
         retryJob = null
@@ -238,7 +243,13 @@ class LocationTransmissionManager(
         publishAvailability()
         val current = latest
         if (current != null && canSend(current)) {
-            if (previous != LocationFixAvailability.Fresh) sendToReadySessions(current)
+            if (previous != LocationFixAvailability.Fresh) {
+                if (!hasSessionLocation) {
+                    hasSessionLocation = true
+                    _events.trySend(LocationEvent.FirstFixAcquired)
+                }
+                sendToReadySessions(current)
+            }
         } else _isTransmitting.value = false
     }
 
@@ -284,13 +295,14 @@ class LocationTransmissionManager(
 
     internal fun publishAvailability() {
         val current = latest
-        val availability = if (!_isActive.value) {
+        val availability = if (!_isActive.value && !(trackingRequested && authorized() && precisionRestrictionEnabled() && !source.hasPreciseAuthorization())) {
             LocationFixAvailability.WaitingForFix
         } else {
             val enabled = precisionRestrictionEnabled()
             val precise = !enabled || source.hasPreciseAuthorization()
             when {
                 !precise -> LocationFixAvailability.ApproximateAuthorization
+                !_isActive.value -> LocationFixAvailability.WaitingForFix
                 current == null -> LocationFixAvailability.WaitingForFix
                 !isTransmissionAllowed() || !isFreshFix(current) -> LocationFixAvailability.Expired
                 else -> when (locationPrecisionRestriction(enabled, precise, current.horizontalAccuracyMeters)) {
@@ -301,6 +313,9 @@ class LocationTransmissionManager(
                 }
             }
         }
+        setRestrictionActive(availability == LocationFixAvailability.ApproximateAuthorization ||
+            availability == LocationFixAvailability.UnknownAccuracy ||
+            availability == LocationFixAvailability.ExcessiveAccuracyRadius)
         lastAvailability = availability
         onFixAvailabilityChanged(availability)
     }
@@ -359,8 +374,15 @@ class LocationTransmissionManager(
         if (!precisionRestrictionEnabled()) return true
         // Each enqueue and each queue callback rechecks authorization independently.
         val precise = source.hasPreciseAuthorization()
-        if (locationPrecisionRestriction(true, precise, location.horizontalAccuracyMeters) != null) return false
-        return latest?.let { locationPrecisionRestriction(true, precise, it.horizontalAccuracyMeters) == null } != false
+        val restricted = locationPrecisionRestriction(true, precise, location.horizontalAccuracyMeters) != null ||
+            latest?.let { locationPrecisionRestriction(true, precise, it.horizontalAccuracyMeters) != null } == true
+        if (restricted) setRestrictionActive(true)
+        return !restricted
+    }
+
+    private fun setRestrictionActive(active: Boolean) {
+        if (active && !restrictionActive) transmissionGeneration++
+        restrictionActive = active
     }
 
     private fun isFreshFix(location: GeoLocation): Boolean =

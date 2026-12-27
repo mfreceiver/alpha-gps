@@ -11,9 +11,11 @@ import com.sasch.cameragps.sharednew.bluetooth.SonyBluetoothConstants
 import com.sasch.cameragps.sharednew.bluetooth.coordinator.BleGattPort
 import com.sasch.cameragps.sharednew.bluetooth.transport.*
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.async
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.test.TestScope
@@ -574,7 +576,8 @@ class LocationTransmissionStateTest {
             f.manager.publishAvailability()
             assertEquals(1, f.source.preciseChecks)
         }
-        val queued = f.port.predicates.first()
+        f.manager.onDeviceReady("A")
+        val queued = f.port.predicates.last()
         f.source.preciseChecks = 0
         assertTrue(queued())
         assertEquals(1, f.source.preciseChecks)
@@ -646,12 +649,12 @@ class LocationTransmissionStateTest {
         f.restricted = true
         assertFalse(first())
         f.source.precise = true
-        assertTrue(first())
+        assertFalse(first(), "an authorization restriction permanently retires the packet")
         f.source.locations.emit(fix().copy(horizontalAccuracyMeters = 50.0, timestampMillis = fix().timestampMillis + 1))
         runCurrent()
         assertFalse(first())
         f.restricted = false
-        assertTrue(first())
+        assertFalse(first(), "disabling the restriction cannot revive a retired packet")
     }
 
     @Test
@@ -695,6 +698,115 @@ class LocationTransmissionStateTest {
         hub.onGpsWriteResult("A", true, oldEpoch)
         runCurrent()
         for (id in ready) assertEquals(LocationDeliveryState.WaitingForWrite, hub.statusOf(id)!!.delivery)
+    }
+
+    @Test
+    fun restrictedFixPermanentlyRetiresEarlierQueuedPacket() = runTest {
+        val f = Fixture(backgroundScope)
+        f.restricted = true
+        f.manager.onDeviceReady("A")
+        runCurrent()
+        f.source.locations.emit(fix().copy(horizontalAccuracyMeters = 10.0))
+        runCurrent()
+        val old = f.port.predicates.last()
+        f.source.locations.emit(fix().copy(horizontalAccuracyMeters = 50.0, timestampMillis = fix().timestampMillis + 1))
+        runCurrent()
+        f.source.locations.emit(fix().copy(horizontalAccuracyMeters = 20.0, timestampMillis = fix().timestampMillis + 2))
+        runCurrent()
+        assertFalse(old(), "a restricted fix must retire the earlier packet even after recovery")
+    }
+
+    @Test
+    fun busyRetryDoesNotSendOldPacketAfterRestrictedFixAndRecovery() = runTest {
+        val attempts = mutableListOf<List<Byte>>()
+        val base = object : TestBleTransport() {
+            override val events = emptyFlow<BleTransportEvent>()
+            override fun isConnected(identifier: String) = true
+            override fun hasCharacteristic(identifier: String, characteristicUuid: String) = true
+            override fun supportsWriteWithResponse(identifier: String, characteristicUuid: String) = true
+        }
+        val transport = object : BlePeripheralTransport by base {
+            override suspend fun initiateOperation(identifier: String, operation: BleOperation, token: BleOperationToken, canRetry: () -> Boolean): Boolean {
+                val packet = (operation as BleOperation.Write).value.toList()
+                attempts += packet
+                delay(100)
+                if (canRetry()) attempts += packet
+                return false
+            }
+        }
+        val queue = BleOperationQueue(transport, backgroundScope)
+        val port = object : FakePort() {
+            override fun writeLatestLocation(identifier: String, value: ByteArray, canSend: () -> Boolean) =
+                queue.enqueueLatestLocation(identifier, BleOperation.Write(SonyBluetoothConstants.CHARACTERISTIC_UUID, value), canSend)
+        }
+        val source = FakeSource()
+        val manager = LocationTransmissionManager(source, { setOf("A") }, { null }, port, backgroundScope,
+            precisionRestrictionEnabled = { true })
+        manager.onDeviceReady("A")
+        runCurrent()
+        val first = fix()
+        source.locations.emit(first.copy(horizontalAccuracyMeters = 10.0))
+        runCurrent()
+        assertEquals(1, attempts.size)
+        val old = attempts.single()
+        source.locations.emit(first.copy(horizontalAccuracyMeters = 50.0, timestampMillis = first.timestampMillis + 1))
+        runCurrent()
+        source.locations.emit(first.copy(latitude = 53.0, horizontalAccuracyMeters = 20.0, timestampMillis = first.timestampMillis + 2))
+        runCurrent()
+        advanceTimeBy(100)
+        runCurrent()
+        assertEquals(1, attempts.count { it == old })
+        assertEquals(2, attempts.size, "the recovered location should enter the lane")
+    }
+
+    @Test
+    fun approximateAuthorizationWinsWhenRegistrationFails() = runTest {
+        val f = Fixture(backgroundScope)
+        f.restricted = true
+        f.source.precise = false
+        f.source.canStart = false
+        f.manager.onDeviceReady("A")
+        runCurrent()
+        assertEquals(LocationFixAvailability.ApproximateAuthorization, f.availability.last())
+    }
+
+    @Test
+    fun authorizationChangeImmediatelyUpdatesPrecisionAndRetiresQueuedPacket() = runTest {
+        val f = Fixture(backgroundScope)
+        f.restricted = true
+        f.manager.onDeviceReady("A")
+        runCurrent()
+        f.source.locations.emit(fix())
+        runCurrent()
+        val old = f.port.predicates.last()
+        f.source.precise = false
+        f.manager.onAuthorizationChanged()
+        assertEquals(LocationFixAvailability.ApproximateAuthorization, f.availability.last())
+        f.source.precise = true
+        f.manager.onAuthorizationChanged()
+        assertFalse(old())
+        assertEquals(LocationFixAvailability.Fresh, f.availability.last())
+    }
+
+    @Test
+    fun acceptingPreviouslyRestrictedFixEmitsFirstFixOnlyOnce() = runTest {
+        val f = Fixture(backgroundScope)
+        f.restricted = true
+        f.manager.onDeviceReady("A")
+        runCurrent()
+        f.source.locations.emit(fix().copy(horizontalAccuracyMeters = 50.0))
+        runCurrent()
+        f.restricted = false
+        f.manager.onPrecisionPolicyChanged()
+        val first = async { f.manager.events.first() }
+        runCurrent()
+        assertTrue(first.isCompleted)
+        assertEquals(LocationEvent.FirstFixAcquired, first.await())
+        f.manager.onPrecisionPolicyChanged()
+        val second = async { f.manager.events.first() }
+        runCurrent()
+        assertFalse(second.isCompleted)
+        second.cancel()
     }
 
     private class Fixture(scope: CoroutineScope, observer: ((PhoneLocationFix?) -> Unit)? = null) {
