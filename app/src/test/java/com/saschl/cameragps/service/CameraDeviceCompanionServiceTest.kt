@@ -8,6 +8,7 @@ import android.bluetooth.BluetoothDevice
 import android.companion.AssociatedDevice
 import android.companion.AssociationInfo
 import android.companion.CompanionDeviceManager
+import android.companion.DevicePresenceEvent
 import android.content.ComponentName
 import android.content.Intent
 import android.net.MacAddress
@@ -62,7 +63,8 @@ private const val STARTED_LOG = "Starting LocationSenderService for presence of 
  * The app's graphs ([AppServices]) a test builds for its own are registered with the rig, which
  * cancels them, and the app's own graph, when the test ends.
  *
- * The API 36 entry (`onDevicePresenceEvent`) is not reached by this runner; it needs a device.
+ * Android 15's framework contains the later public presence callback, so the tests invoke that
+ * actual entry directly on this host. This does not simulate Android 16's system delivery.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = CameraGpsApplication::class)
@@ -244,6 +246,84 @@ class CameraDeviceCompanionServiceTest {
         assertNull("more than one start went out", rig.startedRequest())
     }
 
+    @Test
+    fun `presence events cancel only the departed association and a later appearance starts it again`() {
+        associate(1, cameraA)
+        associate(2, cameraB)
+        event(1, DevicePresenceEvent.EVENT_BLE_APPEARED)
+        val first = checkNotNull(service.presenceRequest(1))
+        event(2, DevicePresenceEvent.EVENT_BLE_APPEARED)
+        val second = checkNotNull(service.presenceRequest(2))
+        assertTrue(rig.await { reachedTheWait.isCompleted })
+
+        event(1, DevicePresenceEvent.EVENT_BT_DISCONNECTED)
+        event(1, DevicePresenceEvent.EVENT_BT_CONNECTED)
+        event(1, DevicePresenceEvent.EVENT_SELF_MANAGED_APPEARED)
+        event(1, DevicePresenceEvent.EVENT_SELF_MANAGED_DISAPPEARED)
+        event(1, -100)
+        event(99, DevicePresenceEvent.EVENT_BLE_APPEARED)
+        event(99, DevicePresenceEvent.EVENT_BLE_DISAPPEARED)
+        assertSame(first, service.presenceRequest(1))
+        assertSame(second, service.presenceRequest(2))
+
+        event(1, DevicePresenceEvent.EVENT_BLE_DISAPPEARED)
+        assertTrue(finished(first))
+        assertTrue(first.isCancelled)
+        assertSame(second, service.presenceRequest(2))
+        event(1, DevicePresenceEvent.EVENT_BLE_APPEARED)
+        val returned = checkNotNull(service.presenceRequest(1))
+        assertNotSame(first, returned)
+        preferencesLoaded.complete()
+        assertTrue(finished(returned))
+        assertTrue(finished(second))
+        val starts = listOfNotNull(rig.startedRequest(), rig.startedRequest())
+        assertEquals(
+            mapOf(cameraA.uppercase() to 1, cameraB.uppercase() to 2),
+            starts.associate { it.getStringExtra("address") to it.getIntExtra("connectionAssociationId", 0) },
+        )
+        assertTrue(starts.all { it.component == ComponentName(rig.app.packageName, LocationSenderService::class.java.name) })
+        assertTrue(starts.all { it.getStringExtra("connectionSource") == "Presence" })
+        assertNull(rig.startedRequest())
+    }
+
+    @Test
+    fun `presence disappearance cancels a waiting request even after Bluetooth permission is revoked`() {
+        associate(1, cameraA)
+        event(1, DevicePresenceEvent.EVENT_BLE_APPEARED)
+        val request = checkNotNull(service.presenceRequest(1))
+        assertTrue(rig.await { reachedTheWait.isCompleted })
+        rig.deny(BLUETOOTH_CONNECT)
+        event(1, DevicePresenceEvent.EVENT_BLE_DISAPPEARED)
+        assertTrue(finished(request))
+        assertTrue(request.isCancelled)
+        preferencesLoaded.complete()
+        assertNull(rig.startedRequest())
+    }
+
+    @Test
+    fun `presence disappearance is delivered for the matching association when sender is running`() {
+        associate(1, cameraA)
+        associate(2, cameraB)
+        LocationSenderService.isRunning = true
+        event(1, DevicePresenceEvent.EVENT_BT_DISCONNECTED)
+        assertNull(rig.startedRequest())
+        event(2, DevicePresenceEvent.EVENT_BLE_DISAPPEARED)
+        val lost = checkNotNull(rig.startedRequest())
+        assertEquals(ComponentName(rig.app.packageName, LocationSenderService::class.java.name), lost.component)
+        assertEquals(cameraB.uppercase(), lost.getStringExtra("address"))
+        assertEquals("PresenceLost", lost.getStringExtra("connectionSource"))
+        assertEquals(2, lost.getIntExtra("connectionAssociationId", 0))
+        assertNull(rig.startedRequest())
+    }
+
+    @Test
+    fun `presence event respects persisted manual disconnect after process rebuild`() {
+        val request = presenceAfterRebuild(1, cameraA, enabled = false, useEvent = true)
+        assertTrue(finished(request))
+        assertFalse(request.isCancelled)
+        assertNull(rig.startedRequest())
+    }
+
     /**
      * The end of one process and the start of the next, for the camera at [address] the user
      * switched off or left on in the first.
@@ -257,7 +337,7 @@ class CameraDeviceCompanionServiceTest {
      *
      * What comes back is the request the report raised, for the caller to follow to its end.
      */
-    private fun presenceAfterRebuild(id: Int, address: String, enabled: Boolean): Job {
+    private fun presenceAfterRebuild(id: Int, address: String, enabled: Boolean, useEvent: Boolean = false): Job {
         val camera = associate(id, address)
         val firstProcessDatabase = checkNotNull(rig.database()) { "the first process has no database" }
         val previousProcess = graph()
@@ -279,7 +359,7 @@ class CameraDeviceCompanionServiceTest {
 
         // The next process reports the camera to the service; its callback builds the app's graph.
         preferencesLoaded.complete()
-        service.onDeviceAppeared(camera)
+        if (useEvent) event(id, DevicePresenceEvent.EVENT_BLE_APPEARED) else service.onDeviceAppeared(camera)
         val request = checkNotNull(service.presenceRequest(id)) { "the callback raised no request" }
 
         val nextProcess = rig.app.services
@@ -305,6 +385,10 @@ class CameraDeviceCompanionServiceTest {
     private fun appeared(camera: AssociationInfo): Job {
         service.onDeviceAppeared(camera)
         return checkNotNull(service.presenceRequest(camera.id)) { "the callback raised no request" }
+    }
+
+    private fun event(id: Int, kind: Int) {
+        service.onDevicePresenceEvent(DevicePresenceEvent(id, kind, null))
     }
 
     /** Runs the main thread until [request] has run to its end. */
