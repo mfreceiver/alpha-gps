@@ -11,6 +11,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.filter
@@ -203,17 +205,31 @@ internal class PtpIpSessionOpener(
             log.w { "Wi-Fi PTP handshake failed: ${failure.message}" }
             return null
         } finally {
-            if (event != null || command != null || pendingConnectCleanup.tasks.isNotEmpty()) withContext(NonCancellable) {
-                val cleanup = closeConnections(scope, listOfNotNull(event, command), pendingConnectCleanup.tasks)
-                if (cancelledOpening && networkLost != null) coroutineScope {
-                    val loss = async { networkLost.first { it } }
+            if (event != null || command != null || pendingConnectCleanup.tasks.isNotEmpty()) {
+                val cleanup = closeConnections(scope, listOfNotNull(event, command))
+                suspend fun awaitCancelledCleanup() = withContext(NonCancellable) {
+                    val all = closeConnections(scope, emptyList(), listOf(cleanup) + pendingConnectCleanup.tasks)
+                    if (networkLost != null) coroutineScope {
+                        val loss = async { networkLost.first { it } }
+                        try {
+                            select<Unit> {
+                                all.onAwait { }
+                                loss.onAwait { withTimeoutOrNull(1_000.milliseconds) { all.await() } }
+                            }
+                        } finally { loss.cancel() }
+                    } else withTimeoutOrNull(1_000.milliseconds) { all.await() }
+                }
+                if (cancelledOpening) {
+                    awaitCancelledCleanup()
+                } else {
                     try {
-                        select<Unit> {
-                            cleanup.onAwait { }
-                            loss.onAwait { withTimeoutOrNull(1_000.milliseconds) { cleanup.await() } }
-                        }
-                    } finally { loss.cancel() }
-                } else withTimeoutOrNull(1_000.milliseconds) { cleanup.await() }
+                        withTimeoutOrNull(1_000.milliseconds) { cleanup.await() }
+                        currentCoroutineContext().ensureActive()
+                    } catch (cancelled: CancellationException) {
+                        awaitCancelledCleanup()
+                        throw cancelled
+                    }
+                }
             }
         }
     }

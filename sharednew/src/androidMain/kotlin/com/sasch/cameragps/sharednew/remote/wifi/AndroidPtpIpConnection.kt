@@ -8,7 +8,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.sync.Mutex
@@ -96,9 +95,10 @@ internal class AndroidCameraByteConnection(private val socket: Socket) : CameraB
                     val cleanup = CoroutineScope(Dispatchers.IO).async {
                         runCatching { failedSocket.close() }.exceptionOrNull()
                     }
-                    if (failure is CancellationException || !currentCoroutineContext().isActive) {
-                        currentCoroutineContext()[PendingConnectCleanup]?.tasks?.add(cleanup)
-                    }
+                    // Cancellation can arrive during the bounded wait below, after an
+                    // ordinary connect failure. Register before any suspension so the
+                    // opener owns the physical close throughout that entire window.
+                    currentCoroutineContext()[PendingConnectCleanup]?.tasks?.add(cleanup)
                     val cleanupFailure = withContext(NonCancellable) {
                         // Keep time for the opener to close the other channel independently.
                         withTimeoutOrNull(100) { cleanup.await() }
