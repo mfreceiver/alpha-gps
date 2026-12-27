@@ -1,5 +1,6 @@
 package com.sasch.cameragps.sharednew.remote.wifi
 
+import com.sasch.cameragps.heif.InvalidHeifFileException as NativeInvalidHeifFileException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -18,6 +19,8 @@ internal class AndroidCameraJpegDestination private constructor(
 ) : CameraImageDestination {
     private var jpeg: File? = null
     private var output: CameraImageDestination? = null
+    override var conversionFailed: Boolean = false
+        private set
 
     override suspend fun write(bytes: ByteArray) = withContext(Dispatchers.IO) {
         currentCoroutineContext().ensureActive()
@@ -38,7 +41,18 @@ internal class AndroidCameraJpegDestination private constructor(
             stream.close()
             currentCoroutineContext().ensureActive()
             val target = File.createTempFile("alpha-jpeg-", ".jpg", source.parentFile).also { jpeg = it }
-            convert(source, target)
+            try {
+                convert(source, target)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (invalid: NativeInvalidHeifFileException) {
+                currentCoroutineContext().ensureActive()
+                throw InvalidHeifFileException(invalid)
+            } catch (failure: Exception) {
+                currentCoroutineContext().ensureActive()
+                conversionFailed = true
+                throw failure
+            }
             currentCoroutineContext().ensureActive()
             require(target.length() > 0)
             val convertedInfo = info.copy(
@@ -83,8 +97,10 @@ internal class AndroidCameraJpegDestination private constructor(
                 } catch (_: Exception) {
                 }
             } finally {
-                source.delete()
-                jpeg?.delete()
+                val sourceRemoved = source.delete() || !source.exists()
+                val jpegFile = jpeg
+                val jpegRemoved = jpegFile == null || jpegFile.delete() || !jpegFile.exists()
+                check(sourceRemoved && jpegRemoved) { "Could not remove conversion files" }
             }
         }
         Unit

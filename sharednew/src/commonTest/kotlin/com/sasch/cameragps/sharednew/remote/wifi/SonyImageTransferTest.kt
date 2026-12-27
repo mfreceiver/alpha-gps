@@ -411,6 +411,60 @@ class SonyImageTransferTest : WifiLoggingTest() {
     }
 
     @Test
+    fun conversionClassificationRequiresSuccessfulCleanup() = runTest {
+        for (cleanupFails in listOf(false, true)) {
+            val transport = Transport().apply { metadata = mapOf(1L to info(size.toLong(), "DSC.HIF", 0xb110)) }
+            val queue = PtpIpCommandQueue(transport, backgroundScope)
+            val output = object : CameraImageDestination {
+                override suspend fun write(bytes: ByteArray) = Unit
+                override suspend fun prepare() { throw InvalidHeifFileException() }
+                override suspend fun commit() = Unit
+                override suspend fun abort() { if (cleanupFails) error("cleanup") }
+            }
+            val store = object : CameraImageStore {
+                override val canConvertHeif = true
+                override suspend fun create(info: SonyImageInfo) = output
+                override suspend fun createJpeg(info: SonyImageInfo) = output
+            }
+            val transfer = SonyImageTransfer(queue, ready(), store = store)
+            val dates = transfer.openCatalog()
+            transfer.dayPhotos(dates.single().key)
+            val result = transfer.download(1, WifiPhotoDownloadFormat.Jpeg) {}
+            assertEquals(WifiImageTransferStatus.ConversionFailed, result.status)
+            assertEquals(null, result.failureReason)
+            assertEquals(if (cleanupFails) WifiConversionFailureReason.Unknown else WifiConversionFailureReason.InvalidFile,
+                result.conversionFailureReason)
+            queue.close()
+        }
+    }
+
+    @Test
+    fun unknownDecoderFailureIsNotTreatedAsBadFileOrStorage() = runTest {
+        val transport = Transport().apply { metadata = mapOf(1L to info(size.toLong(), "DSC.HIF", 0xb110)) }
+        val queue = PtpIpCommandQueue(transport, backgroundScope)
+        val output = object : CameraImageDestination {
+            override val conversionFailed = true
+            override suspend fun write(bytes: ByteArray) = Unit
+            override suspend fun prepare() { error("decoder failure") }
+            override suspend fun commit() = Unit
+            override suspend fun abort() = Unit
+        }
+        val store = object : CameraImageStore {
+            override val canConvertHeif = true
+            override suspend fun create(info: SonyImageInfo) = output
+            override suspend fun createJpeg(info: SonyImageInfo) = output
+        }
+        val transfer = SonyImageTransfer(queue, ready(), store = store)
+        val dates = transfer.openCatalog()
+        transfer.dayPhotos(dates.single().key)
+        val result = transfer.download(1, WifiPhotoDownloadFormat.Jpeg) {}
+        assertEquals(WifiImageTransferStatus.ConversionFailed, result.status)
+        assertEquals(WifiConversionFailureReason.Unknown, result.conversionFailureReason)
+        assertNull(result.failureReason)
+        queue.close()
+    }
+
+    @Test
     fun convertedCopyIsReportedUnderTheNameOfTheFileItIsSavedAs() = runTest {
         val transport = Transport().apply {
             metadata = mapOf(1L to info(size.toLong(), "DSC0123.ALBUM.HIF", 0xb110))
@@ -1265,6 +1319,7 @@ class SonyImageTransferTest : WifiLoggingTest() {
                     failed.failureReason,
                     "format=$format stage=$stage",
                 )
+                if (expectConversionFailed) assertEquals(WifiConversionFailureReason.Storage, failed.conversionFailureReason)
                 assertTrue(first.aborted, "format=$format stage=$stage must abort failed destination")
                 assertFalse(first.committed, "format=$format stage=$stage must not commit failed destination")
 
@@ -1362,6 +1417,7 @@ class SonyImageTransferTest : WifiLoggingTest() {
                     state.failureReason,
                     "format=$format throwOnTimeout=$throwOnTimeout",
                 )
+                if (isJpeg) assertEquals(WifiConversionFailureReason.Timeout, state.conversionFailureReason)
                 assertTrue(aborted, "format=$format throwOnTimeout=$throwOnTimeout must abort")
                 assertFalse(committed, "format=$format throwOnTimeout=$throwOnTimeout must not commit")
                 queue.close()

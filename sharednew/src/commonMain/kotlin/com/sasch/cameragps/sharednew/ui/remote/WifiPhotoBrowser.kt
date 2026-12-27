@@ -105,6 +105,9 @@ import cameragps.sharednew.generated.resources.d1_tile_too_large
 import cameragps.sharednew.generated.resources.d1_tile_limit_short
 import cameragps.sharednew.generated.resources.d1_tile_saved
 import cameragps.sharednew.generated.resources.wifi_remote_conversion_failed
+import cameragps.sharednew.generated.resources.wifi_remote_conversion_invalid
+import cameragps.sharednew.generated.resources.wifi_remote_conversion_timeout
+import cameragps.sharednew.generated.resources.wifi_remote_conversion_storage
 import cameragps.sharednew.generated.resources.wifi_remote_converting_jpeg
 import cameragps.sharednew.generated.resources.wifi_remote_preview_unavailable
 import cameragps.sharednew.generated.resources.wifi_remote_storage_permission
@@ -122,6 +125,7 @@ import com.sasch.cameragps.sharednew.remote.wifi.WifiImageTransferState
 import com.sasch.cameragps.sharednew.remote.wifi.WifiImageTransferStatus
 import com.sasch.cameragps.sharednew.remote.wifi.WifiPhotoDownload
 import com.sasch.cameragps.sharednew.remote.wifi.WifiRemoteState
+import com.sasch.cameragps.sharednew.remote.wifi.WifiConversionFailureReason
 import com.sasch.cameragps.sharednew.remote.wifi.WifiTransferFailureReason
 import com.sasch.cameragps.sharednew.remote.wifi.WifiDownloadFormatSetting
 import com.sasch.cameragps.sharednew.remote.wifi.WifiFormatPolicy
@@ -960,7 +964,7 @@ private fun PhotoTransferStatus(transfer: WifiImageTransferState) {
                 StatusText(stringResource(Res.string.wifi_remote_converting_jpeg), statusColor, statusMotion)
                 GlassProgressLinear(Modifier.fillMaxWidth())
             }
-            WifiImageTransferStatus.ConversionFailed -> StatusText(stringResource(Res.string.wifi_remote_conversion_failed), statusColor, statusMotion)
+            WifiImageTransferStatus.ConversionFailed -> StatusText(conversionFailureText(transfer), statusColor, statusMotion)
             WifiImageTransferStatus.Saved -> StatusText(stringResource(Res.string.wifi_remote_transfer_saved, transfer.filename), statusColor, statusMotion)
             WifiImageTransferStatus.Failed -> Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 StatusText(
@@ -1044,3 +1048,13 @@ private class VisibleBatchPlanCache<S, P, D, R> {
         return value
     }
 }
+
+@Composable
+internal fun conversionFailureText(transfer: WifiImageTransferState): String = stringResource(
+    when (transfer.conversionFailureReason) {
+        WifiConversionFailureReason.InvalidFile -> Res.string.wifi_remote_conversion_invalid
+        WifiConversionFailureReason.Timeout -> Res.string.wifi_remote_conversion_timeout
+        WifiConversionFailureReason.Storage -> Res.string.wifi_remote_conversion_storage
+        null, WifiConversionFailureReason.Unknown -> Res.string.wifi_remote_conversion_failed
+    }
+)

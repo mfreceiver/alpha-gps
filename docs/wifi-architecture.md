@@ -395,7 +395,11 @@ write(bytes), repeatedly → prepare() → cancellation check → commit()
 
 On supported Android versions (API 31+), the photo is written into a pending MediaStore entry.
 Commit closes the stream and clears `IS_PENDING`, exposing that same file to the gallery. The
-explicit HEIF conversion path uses temporary files that are cleaned up separately.
+explicit HEIF conversion path uses temporary files that are cleaned up separately. Native invalid or
+unsupported HEIF input is carried as a typed error; it is marked as an invalid file only after
+cleanup succeeds. Conversion timeout, storage failure and unknown errors remain distinct, and
+`ConversionFailed` remains the visible transfer status. Current UI plans never request conversion,
+so this classification alone does not provide a reachable batch skip action.
 
 Once commit starts it runs inside `NonCancellable`, allowing the app to determine whether the save
 succeeded and retain a completed photo. Cancellation is checked before that boundary. If

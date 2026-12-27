@@ -6,15 +6,17 @@
 
 namespace alpha {
 namespace {
-void check(heif_error error) {
+void check(heif_error error, bool fileError = true) {
     if (error.code != heif_error_Ok) {
+        if (fileError && (error.code == heif_error_Invalid_input || error.code == heif_error_Unsupported_filetype))
+            throw InvalidHeifFile("Invalid or unsupported HEIF file");
         throw std::runtime_error("HEIF decode error " + std::to_string(error.code) + "/" +
                                  std::to_string(error.subcode));
     }
 }
 void initialize() {
     static std::once_flag initialized;
-    std::call_once(initialized, [] { check(heif_init(nullptr)); });
+    std::call_once(initialized, [] { check(heif_init(nullptr), false); });
 }
 }
 
@@ -70,7 +72,7 @@ Image decodeHeif(const char* path, const uint8_t* bytes, size_t length, int maxD
               std::max(1, decodedWidth * maxDimension / longest),
               std::max(1, decodedHeight * maxDimension / longest), nullptr);
         Image scaledImage(scaled, heif_image_release);
-        check(scaleError);
+        check(scaleError, false);
         image = std::move(scaledImage);
     }
     return image;

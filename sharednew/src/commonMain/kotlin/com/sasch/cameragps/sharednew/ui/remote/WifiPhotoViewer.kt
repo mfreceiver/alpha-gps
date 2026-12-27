@@ -1879,7 +1879,7 @@ private fun viewerTransferNotice(transfer: WifiImageTransferState): String? = wh
             null, WifiTransferFailureReason.Unknown -> Res.string.wifi_remote_transfer_failed
         }
     )
-    WifiImageTransferStatus.ConversionFailed -> stringResource(Res.string.wifi_remote_conversion_failed)
+    WifiImageTransferStatus.ConversionFailed -> conversionFailureText(transfer)
     WifiImageTransferStatus.Cancelled -> stringResource(Res.string.wifi_remote_transfer_cancelled)
     WifiImageTransferStatus.PermissionDenied -> stringResource(Res.string.wifi_remote_storage_permission)
     else -> null

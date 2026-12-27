@@ -43,6 +43,10 @@ int main(int argc, char** argv) {
         require(!previewBytes.empty(), "Missing preview fixture");
         verifyRed(alpha::decodeHeif(nullptr, previewBytes.data(), previewBytes.size(), 640, memory, neverCancel), 640, 320);
         verifyRed(alpha::decodeHeif(nullptr, previewBytes.data(), previewBytes.size(), 2048, memory, neverCancel), 2048, 1024);
+        bool invalidFile = false;
+        try { alpha::decodeHeif(nullptr, bytes.data(), 20, 0, memory, neverCancel); }
+        catch (const alpha::InvalidHeifFile&) { invalidFile = true; }
+        require(invalidFile, "Malformed HEIF must use the typed file error");
         rejects([&] { alpha::decodeHeif(nullptr, bytes.data(), 20, 0, memory, neverCancel); });
         rejects([&] { alpha::decodeHeif(file.c_str(), nullptr, 0, 0, 1, neverCancel); });
         rejects([&] { alpha::decodeHeif(file.c_str(), nullptr, 0, 0, memory, [] { return true; }); });

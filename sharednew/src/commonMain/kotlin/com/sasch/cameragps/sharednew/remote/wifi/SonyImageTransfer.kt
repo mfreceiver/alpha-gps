@@ -19,6 +19,7 @@ import kotlin.time.Duration.Companion.seconds
 
 internal interface CameraImageDestination {
     suspend fun write(bytes: ByteArray)
+    val conversionFailed: Boolean get() = false
     suspend fun prepare() {}
     suspend fun commit()
 
@@ -300,7 +301,8 @@ internal class SonyImageTransfer(
             )
         val convert = format == WifiPhotoDownloadFormat.Jpeg
         if (convert && (photo.mimeType != "image/heif" || !store.canConvertHeif)) {
-            return WifiImageTransferState(WifiImageTransferStatus.ConversionFailed, photo.filename)
+            return WifiImageTransferState(WifiImageTransferStatus.ConversionFailed, photo.filename,
+                conversionFailureReason = WifiConversionFailureReason.Unknown)
         }
         val filename = if (convert) photo.filename.substringBeforeLast('.') + ".jpg" else photo.filename
         var converting = false
@@ -392,7 +394,8 @@ internal class SonyImageTransfer(
                     throw cancelled
                 } catch (storage: Exception) {
                     currentCoroutineContext().ensureActive()
-                    failureReason = WifiTransferFailureReason.Storage
+                    failureReason = if (storage is InvalidHeifFileException || output.conversionFailed)
+                        WifiTransferFailureReason.Unknown else WifiTransferFailureReason.Storage
                     throw storage
                 }
                 currentCoroutineContext().ensureActive()
@@ -421,7 +424,8 @@ internal class SonyImageTransfer(
             return WifiImageTransferState(
                 if (converting) WifiImageTransferStatus.ConversionFailed else WifiImageTransferStatus.Failed,
                 filename,
-                failureReason = if (converting) null else WifiTransferFailureReason.Timeout
+                failureReason = if (converting) null else WifiTransferFailureReason.Timeout,
+                conversionFailureReason = if (converting) WifiConversionFailureReason.Timeout else null
             )
         } catch (cancelled: CancellationException) {
             if (committed) return WifiImageTransferState(
@@ -439,10 +443,25 @@ internal class SonyImageTransfer(
             log.w {
                 "download failed: ${failure::class.simpleName} reason=$failureReason"
             }
+            val conversionReason = if (!converting) null else if (failure is InvalidHeifFileException) {
+                val cleaned = withContext(NonCancellable) {
+                    try {
+                        destination?.abort()
+                        destination = null
+                        true
+                    } catch (cleanup: Exception) {
+                        log.w { "download cleanup failed: ${cleanup::class.simpleName}" }
+                        false
+                    }
+                }
+                if (cleaned) WifiConversionFailureReason.InvalidFile else WifiConversionFailureReason.Unknown
+            } else if (failureReason == WifiTransferFailureReason.Storage) WifiConversionFailureReason.Storage
+            else WifiConversionFailureReason.Unknown
             return WifiImageTransferState(
                 if (converting) WifiImageTransferStatus.ConversionFailed else WifiImageTransferStatus.Failed,
                 filename,
-                failureReason = if (converting) null else failureReason
+                failureReason = if (converting) null else failureReason,
+                conversionFailureReason = conversionReason
             )
         } finally {
             withContext(NonCancellable) {

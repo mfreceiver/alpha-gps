@@ -75,6 +75,10 @@ enum class WifiImageTransferStatus { Idle, Downloading, Converting, Saved, Cance
 /** Actionable cause of a [WifiImageTransferStatus.Failed] transfer. */
 enum class WifiTransferFailureReason { CatalogChanged, Timeout, Storage, Protocol, Unknown }
 
+enum class WifiConversionFailureReason { InvalidFile, Timeout, Storage, Unknown }
+
+internal class InvalidHeifFileException(cause: Throwable? = null) : Exception(cause)
+
 enum class WifiPhotoDownloadFormat { Original, Jpeg }
 
 data class WifiPhotoDownload(val handle: Long, val format: WifiPhotoDownloadFormat = WifiPhotoDownloadFormat.Original)
@@ -88,6 +92,7 @@ data class WifiImageTransferState(
     val totalFiles: Int = 0,
     /** Set only for Failed results; null keeps the generic failure text. */
     val failureReason: WifiTransferFailureReason? = null,
+    val conversionFailureReason: WifiConversionFailureReason? = null,
 ) {
     val busy: Boolean get() = status == WifiImageTransferStatus.Downloading || status == WifiImageTransferStatus.Converting
 }

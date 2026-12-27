@@ -465,6 +465,9 @@
     <string name="wifi_remote_default_download_format">Default download format</string>
     <string name="wifi_remote_default_download_format_jpeg">JPG only</string>
     <string name="wifi_remote_converting_jpeg">Converting to JPEG…</string>
+    <string name="wifi_remote_conversion_invalid">This HEIF file is damaged or unsupported. You can download the original file.</string>
+    <string name="wifi_remote_conversion_timeout">JPEG conversion timed out. Try again.</string>
+    <string name="wifi_remote_conversion_storage">Could not save the JPEG copy. Check available storage.</string>
     <string name="wifi_remote_conversion_failed">Could not create a JPEG copy. This phone may not support the HEIF format or have enough memory or storage. You can download the original HEIF instead.</string>
     <string name="wifi_remote_download_format_size">Download %1$s (%2$s)</string>
     <string name="wifi_remote_photo_no_jpg">This photo has no JPG.</string>

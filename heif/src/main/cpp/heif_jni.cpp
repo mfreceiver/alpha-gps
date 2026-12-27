@@ -17,6 +17,11 @@ void throwIo(JNIEnv* env, const char* message) {
     auto protect(JNIEnv *env, F action) noexcept -> decltype(action()) {
         try {
             return action();
+        } catch (const alpha::InvalidHeifFile &failure) {
+            if (!env->ExceptionCheck()) {
+                const auto type = env->FindClass("com/sasch/cameragps/heif/InvalidHeifFileException");
+                if (type) env->ThrowNew(type, failure.what());
+            }
         } catch (const std::bad_alloc &) {
             throwIo(env, "Insufficient memory for HEIF decode");
         } catch (const std::exception &failure) {
