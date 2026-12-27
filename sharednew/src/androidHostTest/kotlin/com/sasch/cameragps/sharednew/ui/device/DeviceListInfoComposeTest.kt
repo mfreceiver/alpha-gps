@@ -275,11 +275,11 @@ class DeviceListInfoComposeTest {
                 }
             }
         }
-        compose.onNodeWithText("Location restricted: allow precise location permission").assertExists()
+        compose.onNodeWithText("Precise location permission needed").assertExists()
         compose.runOnIdle { delivery = LocationDeliveryState.UnknownAccuracy }
-        compose.onNodeWithText("Location restricted: accuracy is unknown").assertExists()
+        compose.onNodeWithText("Accuracy unknown: location restricted").assertExists()
         compose.runOnIdle { delivery = LocationDeliveryState.ExcessiveAccuracyRadius }
-        compose.onNodeWithText("Location restricted: accuracy is worse than 30 m").assertExists()
+        compose.onNodeWithText("Accuracy worse than 30 m: location restricted").assertExists()
         compose.onAllNodesWithText("Sending location", substring = true).assertCountEquals(0)
     }
 
