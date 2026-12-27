@@ -90,8 +90,12 @@ internal fun writeEncodedJpeg(open: () -> OutputStream, encode: (OutputStream) -
     }
 }
 
-private fun copyPhotoExif(source: File, target: File, width: Int, height: Int) {
-    val exif = HeifDecoder.readExif(source.absolutePath)
+internal fun copyPhotoExif(
+    source: File, target: File, width: Int, height: Int,
+    readExif: (String) -> ByteArray = HeifDecoder::readExif,
+    saveExif: (ExifInterface) -> Unit = { it.saveAttributes() },
+) {
+    val exif = readExif(source.absolutePath)
     val original = if (exif.isEmpty()) null else exif.inputStream().use {
         ExifInterface(it, ExifInterface.STREAM_TYPE_EXIF_DATA_ONLY)
     }
@@ -104,7 +108,11 @@ private fun copyPhotoExif(source: File, target: File, width: Int, height: Int) {
     jpeg.setAttribute(ExifInterface.TAG_PIXEL_X_DIMENSION, width.toString())
     jpeg.setAttribute(ExifInterface.TAG_PIXEL_Y_DIMENSION, height.toString())
     jpeg.setAttribute(ExifInterface.TAG_COLOR_SPACE, "1")
-    jpeg.saveAttributes()
+    try {
+        saveExif(jpeg)
+    } catch (failure: IOException) {
+        throw JpegStorageException(failure)
+    }
 }
 
 private val PHOTO_EXIF_TAGS = listOf(
