@@ -1035,9 +1035,28 @@ class WifiRemoteController internal constructor(
                                 withContext(historyDispatcher) {
                                     val candidates = verified.candidates(ids)
                                     if (candidates.isEmpty()) emptySet<WifiPhotoDownload>() else {
-                                        val existing = try { history.revalidate(candidates.values.associate { it.first to it.second }) }
-                                        catch (cancelled: CancellationException) { throw cancelled }
-                                        catch (_: Exception) { emptySet() }
+                                        // Keep a stuck provider outside the observer, and retain its slot until it
+                                        // really exits. A timed-out result must never publish into this session.
+                                        val existing: Set<WifiDownloadHistoryIdentity> = if (!initialHistoryLock.tryLock()) emptySet() else {
+                                            val lookup = initialHistoryScope.async {
+                                                history.revalidate(candidates.values.associate { it.first to it.second })
+                                            }
+                                            lookup.invokeOnCompletion { initialHistoryLock.unlock() }
+                                            val timeout = CoroutineScope(SupervisorJob() + historyTimeoutDispatcher).async {
+                                                delay(2_000L)
+                                            }
+                                            try {
+                                                select {
+                                                    lookup.onAwait { it }
+                                                    timeout.onAwait { emptySet() }
+                                                }
+                                            } catch (cancelled: CancellationException) { throw cancelled }
+                                            catch (_: Exception) { emptySet() }
+                                            finally {
+                                                lookup.cancel()
+                                                timeout.cancel()
+                                            }
+                                        }
                                         val context = currentCoroutineContext()
                                         buildSet<WifiPhotoDownload> {
                                             candidates.entries.forEachIndexed { index, entry ->
