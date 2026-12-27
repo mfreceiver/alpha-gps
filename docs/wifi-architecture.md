@@ -343,8 +343,8 @@ The Wi-Fi screen enters the grouped browser automatically once the session is re
   range within the day. The floating download button follows the settings' download format
   (`WifiDownloadFormatSetting`, key `wifi_default_download_format`): JPG plans one JPG per capture,
   RAW one RAW (ARW) per capture — captures without that format are skipped and counted (`NoJpeg` /
-  `NoRaw`), never replaced by another format — and JPG + RAW downloads every original file. "Ask each
-  time" (the default since 0.3.1) opens an in-page chooser (JPG / RAW / JPG + RAW, each planned by the
+  `NoRaw`), never replaced by another format — and All originals includes HEIF without conversion. "Ask each
+  time" (the default since 0.3.1) opens an in-page chooser (JPG / RAW / All originals, each planned by the
   same `planDownloads` with its count, size and skips) before the batch starts, and the viewer asks the
   same way only when the photo has more than one format. Each pick is used once.
 - **Saved snapshots and planning.** Each successful file publishes an immutable, structurally shared
@@ -352,6 +352,14 @@ The Wi-Fi screen enters the grouped browser automatically once the session is re
   While a transfer hides the batch button, saved-file updates do not rebuild its plan. When the
   button returns, the last plan is reused if its inputs are unchanged, otherwise it is rebuilt from
   the latest saved snapshot.
+- **Optional download history.** By default, “Only unsaved” uses the current session alone.
+  When enabled, the private SQLite database in the no-backup directory keeps up to 10,000 entries.
+  Each entry links a digest of the camera, card, database and file identity to a MediaStore row ID
+  and a digest of its metadata. These are identity checks, not hashes of photo contents. Missing
+  evidence leaves the file downloadable. The viewer also supports explicit re-download.
+  The controller matches a stable catalog snapshot off the main thread. Only a successful gallery
+  commit can add a record. Clearing history or disabling it invalidates pending writes and removes
+  restored markers without removing current-session saves or gallery files.
 - **Batch settlement.** The ViewModel records the submitted selection, the downloads and the skip
   counts. It observes session updates even when the grid is absent. Once the files in the attempt
   are saved, it removes the submitted captures from the selection, including those skipped for an
