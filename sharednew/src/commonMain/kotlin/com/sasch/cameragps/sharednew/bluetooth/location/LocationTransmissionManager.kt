@@ -215,6 +215,7 @@ class LocationTransmissionManager(
     internal fun publishAvailability() {
         val current = latest
         onFixAvailabilityChanged(when {
+            !_isActive.value -> LocationFixAvailability.WaitingForFix
             current == null -> LocationFixAvailability.WaitingForFix
             canSend(current) -> LocationFixAvailability.Fresh
             else -> LocationFixAvailability.Expired

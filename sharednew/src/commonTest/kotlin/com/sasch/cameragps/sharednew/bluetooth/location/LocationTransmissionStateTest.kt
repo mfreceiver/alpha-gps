@@ -379,6 +379,7 @@ class LocationTransmissionStateTest {
     @Test
     fun retriesFailedRegistrationOnlyWhileAReadyCameraNeedsTracking() = runTest {
         val f = Fixture(backgroundScope)
+        f.source.elapsed = { testScheduler.currentTime }
         f.source.canStart = false
         f.manager.onDeviceReady("A")
         runCurrent()
@@ -390,7 +391,7 @@ class LocationTransmissionStateTest {
         runCurrent()
         assertTrue(f.manager.isActive.value)
         assertEquals(2, f.source.startCalls)
-        f.source.locations.emit(fix())
+        f.source.locations.emit(fix().copy(elapsedRealtimeMillis = testScheduler.currentTime))
         runCurrent()
         assertEquals(listOf("A"), f.queued)
 
@@ -401,11 +402,29 @@ class LocationTransmissionStateTest {
         f.ready += "A"
         f.manager.onDeviceReady("A")
         assertEquals(3, f.source.startCalls)
+        assertEquals(LocationFixAvailability.WaitingForFix, f.availability.last())
+        assertEquals(listOf("A"), f.queued, "failed registration must not send the cached fix")
+
+        f.source.canStart = true
+        advanceTimeBy(SonyBluetoothConstants.LOCATION_UPDATE_INTERVAL_MS)
+        runCurrent()
+        assertTrue(f.manager.isActive.value)
+        advanceTimeBy(SonyBluetoothConstants.LOCATION_UPDATE_INTERVAL_MS)
+        runCurrent()
+        assertEquals(LocationFixAvailability.Fresh, f.availability.last())
+        assertEquals(listOf("A", "A"), f.queued, "the periodic tick sends the cached fix after recovery")
+
+        f.ready.clear()
+        f.manager.updateTracking()
+        f.source.canStart = false
+        f.ready += "A"
+        f.manager.onDeviceReady("A")
+        assertEquals(5, f.source.startCalls)
         f.ready.clear()
         f.manager.updateTracking()
         advanceTimeBy(30_000)
         runCurrent()
-        assertEquals(3, f.source.startCalls)
+        assertEquals(5, f.source.startCalls)
     }
 
     @Test
@@ -485,9 +504,11 @@ class LocationTransmissionStateTest {
         var allowed = true
         val queued = mutableListOf<String>()
         val fixes = mutableListOf<PhoneLocationFix?>()
+        val availability = mutableListOf<LocationFixAvailability>()
         val manager = LocationTransmissionManager(
             source, { ready }, { null }, port, scope, { allowed },
             onPacketQueued = { queued += it },
+            onFixAvailabilityChanged = { availability += it },
             onFixObserved = {
                 fixes += it
                 if (observer != null) {
