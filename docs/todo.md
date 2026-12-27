@@ -12,7 +12,6 @@
 
 ## P2
 
-- #148 完善定位源恢复、可选精度限制、授权及启动异常。失效有界轮转，授权降级或撤销后旧位置不得出队，默认策略兼容，设备出现与消失顺序测试通过。依据 [阶段三](plan-1.0.md) 及 PlatformLocationSource、RebootReceiver。
 - #149 优化图库索引、批量计划、保存记录和缩略图统计。验证大图库复用、下载中免重算、有界统计、重复滚动。依据 [阶段四](plan-1.0.md) 及 WifiRemoteController、WifiPhotoBrowser。
 - #150 修复部分下载后的隐藏选择与累计统计，完善失败分类、格式说明和可选本地下载历史。验证跨日、重试、取消、换卡和清除记录。依据 [阶段四](plan-1.0.md) 及 WifiRemoteScreen、WifiFormatPolicy。
 - #151 完善 PTP/IP 失帧退出、HEIF 取消及并发、取景数据复制。验证超时丢分片及事件失流后立即释放等待者、排队动作不再发送、取消后输入不积压、旧图隔离及慢消费者丢帧顺序。依据 [阶段五](plan-1.0.md) 及 PtpIpCommandQueue、heif_jni.cpp、SonyLiveViewFrameDecoder。

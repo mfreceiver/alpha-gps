@@ -104,7 +104,6 @@ class LocationTransmissionManager(
         }
     }
 
-    /** Recheck after a platform authorization change or return from system settings. */
     /** May be called on an AppOps binder thread, before the main-thread recheck. */
     fun onAppOpNotification() {
         markAuthorizationBoundary()
@@ -135,6 +134,7 @@ class LocationTransmissionManager(
         onAuthorizationChanged()
     }
 
+    /** Recheck after a platform authorization change or return from system settings. */
     fun onAuthorizationChanged() {
         if (isTransmissionAllowed()) {
             if (source.authorizationDenied?.value == true) stopForAuthorizationLoss()
