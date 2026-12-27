@@ -433,6 +433,7 @@ internal fun WifiPhotoViewer(
             onDownload = { downloads -> viewModel.downloadSingleCapture(downloads, onDownload) },
             onRedownload = { downloads -> viewModel.downloadSingleCapture(downloads, onRedownload) },
             redownloadPolicy = policy,
+            savedDownloads = browser.savedDownloads,
             onCancel = { controller.cancelPhotoOperation(viewModel.identifier) },
             onOpenDetails = openDetails,
             showRawPreviewTag = current != null && isRawOnlyCapture(current) && shownImage != null,
@@ -581,6 +582,7 @@ internal class ViewerParts(
     val onCancel: () -> Unit,
     val onRedownload: (List<WifiPhotoDownload>) -> Unit = {},
     val redownloadPolicy: WifiFormatPolicy? = WifiFormatPolicy.Original,
+    val savedDownloads: Set<WifiPhotoDownload> = emptySet(),
     /** Opens the portrait details drawer; null in the wide layouts (their panel is always shown). */
     val onOpenDetails: (() -> Unit)?,
     val showRawPreviewTag: Boolean = false,
@@ -824,10 +826,16 @@ private fun ViewerTopBar(
     modifier: Modifier = Modifier,
 ) {
     var askingRedownload by remember(parts.capture?.id) { mutableStateOf(false) }
-    val redownload = parts.capture?.let {
-        viewerDownloadState(it, parts.redownloadPolicy, emptySet(), parts.transfer, false)
+    LaunchedEffect(parts.selectEnabled, parts.transfer.busy) {
+        if (!parts.selectEnabled || parts.transfer.busy) askingRedownload = false
     }
-    if (askingRedownload && redownload?.asks == true) {
+    val savedCapture = parts.capture?.let { capture ->
+        capture.copy(files = capture.files.filter { WifiPhotoDownload(it.handle) in parts.savedDownloads })
+    }?.takeIf { it.files.isNotEmpty() }
+    val redownload = savedCapture?.let {
+        viewerDownloadState(it, parts.redownloadPolicy, emptySet(), WifiImageTransferState(), false)
+    }
+    if (askingRedownload && parts.selectEnabled && !parts.transfer.busy && redownload?.asks == true) {
         WifiFormatChooserDialog(
             options = singleChooserOptions(redownload.choices),
             onConfirm = { policy ->
@@ -886,10 +894,11 @@ private fun ViewerTopBar(
                 stringResource(Res.string.viewer_raw_preview_tag),
                 modifier = Modifier.widthIn(max = 120.dp), style = InfoTagStyle.OnPhoto,
             )
-            if (parts.download?.phase == ViewerDownloadPhase.Saved) {
+            if (redownload?.downloads?.isNotEmpty() == true || redownload?.asks == true) {
                 GlassIconButton(
                     painterResource(Res.drawable.download_24px),
                     contentDescription = stringResource(Res.string.history_redownload),
+                    enabled = parts.selectEnabled && !parts.transfer.busy,
                     onClick = {
                         if (redownload?.asks == true) askingRedownload = true
                         else if (redownload?.downloads?.isNotEmpty() == true) parts.onRedownload(redownload.downloads)

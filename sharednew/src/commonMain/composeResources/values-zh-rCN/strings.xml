@@ -407,7 +407,7 @@
     <string name="wifi_remote_photo_captured">已拍摄：%1$s</string>
     <string name="wifi_remote_download_format">下载 %1$s</string>
     <string name="wifi_remote_photo_close">关闭</string>
-    <string name="wifi_remote_browser_hint">将原始 JPEG、RAW 和 HEIF 文件下载到手机相册。较新的相机仅浏览卡槽 1。相机上的文件会保留。请在下载完成前保持此页面打开。「仅未保存」依据本次会话及开启后的本地历史；打开已保存照片可重新下载。</string>
+    <string name="wifi_remote_browser_hint">将原始 JPEG、RAW 和 HEIF 文件下载到手机相册。较新的相机仅浏览卡槽 1。相机上的文件会保留。请在下载完成前保持此页面打开。「仅未保存」会保留含未保存文件的照片（包括超限文件），依据本次会话及开启后的本地历史；打开已保存照片可重新下载。</string>
     <string name="wifi_remote_browser_loading">正在读取相机照片…</string>
     <string name="wifi_remote_browser_failed">无法读取相机照片或切换传输模式。请重试；如果相机正忙，请断开连接后重新连接。</string>
     <string name="wifi_remote_browser_empty">该日期下没有支持的照片。</string>

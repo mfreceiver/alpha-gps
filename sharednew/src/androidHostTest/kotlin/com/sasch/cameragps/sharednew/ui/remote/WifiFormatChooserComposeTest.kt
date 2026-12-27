@@ -23,6 +23,7 @@ import com.sasch.cameragps.sharednew.remote.wifi.PhotoMetadataState
 import com.sasch.cameragps.sharednew.remote.wifi.WifiCameraCapture
 import com.sasch.cameragps.sharednew.remote.wifi.WifiCameraPhoto
 import com.sasch.cameragps.sharednew.remote.wifi.WifiFormatPolicy
+import com.sasch.cameragps.sharednew.remote.wifi.WifiImageTransferStatus
 import com.sasch.cameragps.sharednew.remote.wifi.WifiImageTransferState
 import com.sasch.cameragps.sharednew.remote.wifi.WifiPhotoDownload
 import com.sasch.cameragps.sharednew.remote.wifi.batchFormatChoices
@@ -58,16 +59,16 @@ class WifiFormatChooserComposeTest {
     private val pair = WifiCameraCapture("a", listOf(jpg, raw))
     private val jpgOnly = WifiCameraCapture("j", listOf(jpg.copy(handle = 3, captureId = "j")))
 
-    private fun showViewer(capture: WifiCameraCapture, downloads: MutableList<List<WifiPhotoDownload>>, saved: Set<WifiPhotoDownload> = emptySet()) {
+    private fun showViewer(capture: WifiCameraCapture, downloads: MutableList<List<WifiPhotoDownload>>, saved: Set<WifiPhotoDownload> = emptySet(), transfer: WifiImageTransferState = WifiImageTransferState()) {
         val parts = ViewerParts(
             title = "A.JPG", capturedAt = null, position = "1 / 1", selectedCount = 0,
             info = viewerInfoStrip(capture, null),
             capture = capture, image = null as ImageBitmap?,
             metadata = MutableStateFlow<PhotoMetadataState>(PhotoMetadataState.Idle),
-            download = viewerDownloadState(capture, null, saved, WifiImageTransferState(), browserLoading = false),
-            transfer = WifiImageTransferState(), selected = false, selectEnabled = true,
+            download = viewerDownloadState(capture, null, saved, transfer, browserLoading = false),
+            transfer = transfer, selected = false, selectEnabled = true,
             onBack = {}, onToggleSelected = {}, onDownload = { downloads += it }, onCancel = {},
-            onOpenDetails = null, onRedownload = { downloads += it }, redownloadPolicy = null,
+            onOpenDetails = null, onRedownload = { downloads += it }, redownloadPolicy = null, savedDownloads = saved,
         )
         // Only the photo fills its area; the strip / filmstrip slots keep their own size so the
         // download row below stays on screen.
@@ -121,6 +122,63 @@ class WifiFormatChooserComposeTest {
         compose.onNodeWithText("JPG").performClick()
         compose.onAllNodesWithText("Download").onLast().performClick()
         assertEquals(listOf(originalFile(1)), downloads.last())
+    }
+
+    @Test
+    fun partiallySavedPairRedownloadsOnlySavedJpgAndNormalDownloadStillGetsRaw() {
+        val downloads = mutableListOf<List<WifiPhotoDownload>>()
+        showViewer(pair, downloads, setOf(originalFile(1)))
+        compose.onNodeWithContentDescription("Download again").performClick()
+        assertEquals(listOf(listOf(originalFile(1))), downloads)
+        compose.onNodeWithText("Download").performClick()
+        assertEquals(listOf(originalFile(2)), downloads.last())
+    }
+
+    @Test
+    fun savedJpgCanBeDownloadedAgainWhenRawIsTooLarge() {
+        val downloads = mutableListOf<List<WifiPhotoDownload>>()
+        showViewer(WifiCameraCapture("a", listOf(jpg, raw.copy(downloadable = false))), downloads, setOf(originalFile(1)))
+        compose.onNodeWithContentDescription("Download again").performClick()
+        assertEquals(listOf(listOf(originalFile(1))), downloads)
+    }
+
+    @Test
+    fun redownloadIsDisabledWhileTransferIsBusy() {
+        val downloads = mutableListOf<List<WifiPhotoDownload>>()
+        showViewer(pair, downloads, setOf(originalFile(1)), WifiImageTransferState(WifiImageTransferStatus.Downloading))
+        compose.onNodeWithContentDescription("Download again").assertIsNotEnabled()
+        assertTrue(downloads.isEmpty())
+    }
+
+    @Test
+    fun redownloadChooserDoesNotFollowAnotherCapture() {
+        val downloads = mutableListOf<List<WifiPhotoDownload>>()
+        var current by mutableStateOf(pair)
+        val saved = setOf(originalFile(1), originalFile(2), originalFile(3))
+        val photo: @Composable (Modifier) -> Unit = { modifier -> Box(modifier.fillMaxSize()) }
+        val slot: @Composable (Modifier) -> Unit = { modifier -> Box(modifier) }
+        compose.setContent {
+            val capture = current
+            val parts = ViewerParts(
+                title = capture.name, capturedAt = null, position = null, selectedCount = 0,
+                info = viewerInfoStrip(capture, null), capture = capture, image = null,
+                metadata = remember { MutableStateFlow<PhotoMetadataState>(PhotoMetadataState.Idle) },
+                download = viewerDownloadState(capture, null, saved, WifiImageTransferState(), false),
+                transfer = WifiImageTransferState(), selected = false, selectEnabled = true,
+                onBack = {}, onToggleSelected = {}, onDownload = {}, onCancel = {}, onOpenDetails = null,
+                onRedownload = { downloads += it }, redownloadPolicy = null, savedDownloads = saved,
+            )
+            val focus = remember { FocusRequester() }
+            CameraGpsTheme { GlassBackground {
+                ViewerBody(WindowClass.Portrait, parts, ViewerDrawerState(false), focus, photo, slot, slot)
+            } }
+        }
+        compose.onNodeWithContentDescription("Download again").performClick()
+        compose.onNodeWithText("Download format").assertExists()
+        compose.runOnIdle { current = jpgOnly }
+        compose.onAllNodesWithText("Download format").assertCountEquals0()
+        compose.onNodeWithContentDescription("Download again").performClick()
+        assertEquals(listOf(listOf(originalFile(3))), downloads)
     }
 
     @Test

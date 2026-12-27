@@ -135,7 +135,7 @@ class ViewerDownloadSlotComposeTest {
         download = viewerDownloadState(case.capture, case.policy, case.saved, case.transfer, case.browserLoading),
         transfer = case.transfer, selected = false, selectEnabled = true,
         onBack = {}, onToggleSelected = {}, onDownload = { lastDownloads = it }, onCancel = { cancellations++ },
-        onOpenDetails = null, onRedownload = { redownloads++ },
+        onOpenDetails = null, onRedownload = { redownloads++ }, savedDownloads = case.saved,
     )
 
     private var current by mutableStateOf(cases.first())
