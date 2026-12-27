@@ -87,6 +87,11 @@ internal class PtpIpOpenedSession(
     suspend fun initializeSony(purpose: SonySessionPurpose = SonySessionPurpose.RemoteShooting): SonyPtpInitializationResult =
         sonyInitializer.initialize(purpose)
 
+    fun networkLost() {
+        loss.complete(Unit)
+        commands.close()
+    }
+
     suspend fun close() {
         val shouldClose = closeMutex.withLock {
             if (closing) false else { closing = true; true }

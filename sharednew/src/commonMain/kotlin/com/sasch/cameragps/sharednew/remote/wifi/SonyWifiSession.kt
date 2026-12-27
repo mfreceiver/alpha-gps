@@ -153,7 +153,10 @@ private class SonyWifiConnection(
                 current?.ready?.deviceInfo?.supports(SonyPtpOperation.SDIO_SET_EXT_DEVICE_PROP_VALUE) == true
     override val isPtpOpen: Boolean
         get() = !disconnected.value && current?.ptp?.events?.isClosed?.value == false
-    override val lost: Flow<Unit> = merge(networkLost.onEach { report?.record("network lost") }, disconnected.filter { it }.map { })
+    override val lost: Flow<Unit> = merge(networkLost.onEach {
+        report?.record("network lost")
+        current?.ptp?.networkLost()
+    }, disconnected.filter { it }.map { })
     override val propertyChangedEvents: Flow<Unit> = flow {
         val session = current ?: return@flow
         session.ptp.events.events.collect { signal ->
