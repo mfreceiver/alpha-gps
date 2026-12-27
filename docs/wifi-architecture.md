@@ -356,7 +356,8 @@ The Wi-Fi screen enters the grouped browser automatically once the session is re
   When enabled, the private SQLite database in the no-backup directory keeps up to 10,000 entries.
   Each entry links a digest of the camera, card, database and file identity to a MediaStore row ID
   and a digest of its metadata, including the MediaStore version for that volume. A database
-  rebuild invalidates the previous generation identifiers. The digest excludes photo contents. Missing
+  rebuild invalidates the previous generation identifiers. A lookup accepts rows only from volumes
+  whose version is available and unchanged before and after the query. The digest excludes photo contents. Missing
   evidence leaves the file downloadable. The viewer also supports explicit re-download.
   The controller matches a stable catalog snapshot off the main thread. Only a successful gallery
   commit can add a record. Clearing history or disabling it invalidates pending writes and removes
@@ -424,7 +425,8 @@ must confirm removal of the pending entry before this failure can be offered as 
 Once commit starts it runs inside `NonCancellable`, allowing the app to determine whether the save
 succeeded and retain a completed photo. Cancellation is checked before that boundary. If
 cancellation arrives during a successful commit, that photo can still be reported as saved; the
-batch checks cancellation before starting the next photo.
+batch checks cancellation before starting the next photo. The optional history write runs outside
+the commit block. Cancelling that write leaves the published photo intact and counted as saved.
 
 ## Live status and photo metadata (data layer only)
 
