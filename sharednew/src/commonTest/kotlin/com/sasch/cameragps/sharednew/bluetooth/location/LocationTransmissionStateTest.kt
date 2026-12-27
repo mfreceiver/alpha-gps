@@ -9,6 +9,9 @@ import com.sasch.cameragps.sharednew.bluetooth.status.CameraLiveStatusHub
 import com.sasch.cameragps.sharednew.bluetooth.status.LocationDeliveryState
 import com.sasch.cameragps.sharednew.bluetooth.SonyBluetoothConstants
 import com.sasch.cameragps.sharednew.bluetooth.coordinator.BleGattPort
+import com.sasch.cameragps.sharednew.bluetooth.transport.*
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.async
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -496,6 +499,48 @@ class LocationTransmissionStateTest {
         assertEquals(LocationDeliveryState.WaitingForWrite, delivery("B"))
     }
 
+    @Test
+    fun queuedFixIsRetiredAcrossAuthorizationLossAndRecovery() = runTest {
+        val transport = object : TestBleTransport() {
+            override val events = emptyFlow<BleTransportEvent>()
+            override fun supportsWriteWithResponse(identifier: String, characteristicUuid: String) = true
+            val writes = mutableListOf<ByteArray>()
+            override fun isConnected(identifier: String) = true
+            override fun hasCharacteristic(identifier: String, characteristicUuid: String) = true
+            override fun initiateRead(identifier: String, characteristicUuid: String) = true
+            override fun initiateWrite(identifier: String, characteristicUuid: String, value: ByteArray): Boolean {
+                writes += value
+                return true
+            }
+        }
+        val queue = BleOperationQueue(transport, backgroundScope)
+        val port = object : FakePort() {
+            override fun writeLatestLocation(identifier: String, value: ByteArray, canSend: () -> Boolean) =
+                queue.enqueueLatestLocation(identifier, BleOperation.Write(SonyBluetoothConstants.CHARACTERISTIC_UUID, value), canSend)
+        }
+        val source = FakeSource()
+        var allowed = true
+        val manager = LocationTransmissionManager(source, { setOf("A") }, { null }, port, backgroundScope, { allowed })
+        val blocking = async { queue.execute("A", BleOperation.Read("busy")) }
+        runCurrent()
+        manager.onDeviceReady("A")
+        runCurrent()
+        source.locations.emit(fix())
+        runCurrent()
+        allowed = false
+        manager.onAuthorizationChanged()
+        allowed = true
+        manager.onAuthorizationChanged()
+        runCurrent()
+        queue.onTransportEvent(transport.correlate(BleTransportEvent.CharacteristicRead("A", "busy", byteArrayOf(), BleOperationStatus.Success)))
+        blocking.await()
+        runCurrent()
+        assertTrue(transport.writes.isEmpty(), "retired authorization must invalidate the parked location")
+        source.locations.emit(fix().copy(latitude = 53.0))
+        runCurrent()
+        assertEquals(1, transport.writes.size)
+    }
+
     private class Fixture(scope: CoroutineScope, observer: ((PhoneLocationFix?) -> Unit)? = null) {
         var observerFailures = 0
         val source = FakeSource()
@@ -537,7 +582,7 @@ class LocationTransmissionStateTest {
         override fun hasPreciseAuthorization() = true
     }
 
-    private class FakePort : BleGattPort {
+    private open class FakePort : BleGattPort {
         override fun setAutoCorrectionState(
             identifier: String,
             setting: com.sasch.cameragps.sharednew.bluetooth.session.CameraAutoCorrectionSetting,

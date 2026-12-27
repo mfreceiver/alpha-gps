@@ -81,6 +81,7 @@ class LocationTransmissionManager(
     private var latest: GeoLocation? = null
     private var hasSessionLocation = false
     private var trackingRequested = false
+    private var transmissionGeneration = 0L
     private var retryJob: Job? = null
     private var collectJob: Job? = null
     private var periodicJob: Job? = null
@@ -209,6 +210,7 @@ class LocationTransmissionManager(
     }
 
     private fun stopUpdates() {
+        transmissionGeneration++
         _isTransmitting.value = false
         retryJob?.cancel()
         retryJob = null
@@ -278,8 +280,9 @@ class LocationTransmissionManager(
             location.longitude,
             PlatformTimeZoneInfo(),
         )
+        val generation = transmissionGeneration
         val queued =
-            port.writeLatestLocation(identifier, packet) { canSend(location) }
+            port.writeLatestLocation(identifier, packet) { generation == transmissionGeneration && canSend(location) }
         if (queued) onPacketQueued(identifier)
         if (queued && _isActive.value) _isTransmitting.value = true
     }
