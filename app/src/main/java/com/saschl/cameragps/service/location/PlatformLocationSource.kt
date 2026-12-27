@@ -123,7 +123,7 @@ class PlatformLocationSource internal constructor(
         } else {
             recoveryInProgress = true
             recoveryStartedAt = elapsedNow()
-            if (!registerProvider(excluded = provider) && active) scheduleRetry(after = provider)
+            if (!registerProvider(excluded = provider, after = provider) && active) scheduleRetry(after = provider)
         }
     }
 

@@ -94,6 +94,22 @@ class PlatformLocationSourceTest {
     }
 
     @Test
+    fun `stable recovery still rotates past the failed provider`() {
+        val providers = FakeProviders()
+        val scheduler = FakeScheduler()
+        providers.enabled += listOf(LocationManager.FUSED_PROVIDER, LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
+        var now = 0L
+        val source = PlatformLocationSource(providers, { now }, { 1_000_000 }, scheduler)
+        assertTrue(source.start())
+        providers.invalidCallbacks[0]()
+        now = 60_000L
+        providers.locationCallbacks[1](GeoLocation(1.0, 2.0, 5.0, 1_000_000, now))
+        providers.invalidCallbacks[1]()
+        assertEquals(listOf(LocationManager.FUSED_PROVIDER, LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER), providers.registrations)
+        source.stop()
+    }
+
+    @Test
     fun `single invalid provider remains eligible for delayed retry`() {
         val providers = FakeProviders()
         val scheduler = FakeScheduler()
