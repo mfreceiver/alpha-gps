@@ -38,7 +38,7 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
@@ -371,8 +371,8 @@ internal fun GlassTooltip(text: String, anchor: GlassAnchorState) {
                     shape = AlphaShapes.capsule,
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                 ) {
-                    // The button's contentDescription already speaks this text; keep TalkBack quiet.
-                    Text(text, style = AlphaType.Caption, color = AlphaTheme.colors.textPrimary, modifier = Modifier.clearAndSetSemantics { })
+                    // The button supplies the spoken label and state; keep TalkBack quiet here.
+                    Text(text, style = AlphaType.Caption, color = AlphaTheme.colors.textPrimary, modifier = Modifier.semantics { hideFromAccessibility() })
                 }
             }
         }

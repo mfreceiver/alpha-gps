@@ -8,6 +8,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Constraints
 import cameragps.sharednew.generated.resources.m7_viewer_download_busy
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassSnackbarDuration
@@ -195,6 +196,7 @@ import cameragps.sharednew.generated.resources.wifi_remote_download
 import com.sasch.cameragps.sharednew.remote.wifi.WifiFormatPolicy
 import com.sasch.cameragps.sharednew.remote.wifi.planDownloads
 import cameragps.sharednew.generated.resources.history_redownload
+import cameragps.sharednew.generated.resources.history_redownload_format
 import cameragps.sharednew.generated.resources.wifi_remote_download_saved
 import cameragps.sharednew.generated.resources.wifi_remote_download_too_large
 import cameragps.sharednew.generated.resources.wifi_remote_photo_no_jpg
@@ -224,6 +226,7 @@ import com.sasch.cameragps.sharednew.remote.wifi.WifiPhotoDownload
 import com.sasch.cameragps.sharednew.remote.wifi.WifiRemoteState
 import com.sasch.cameragps.sharednew.remote.wifi.WifiTransferFailureReason
 import com.sasch.cameragps.sharednew.remote.wifi.formatBadge
+import com.sasch.cameragps.sharednew.remote.wifi.formatLabel
 import com.sasch.cameragps.sharednew.remote.wifi.formatByteSize
 import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleButton
 import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleRole
@@ -895,9 +898,18 @@ private fun ViewerTopBar(
                 modifier = Modifier.widthIn(max = 120.dp), style = InfoTagStyle.OnPhoto,
             )
             if (redownload?.downloads?.isNotEmpty() == true || redownload?.asks == true) {
+                val downloads = redownload?.downloads.orEmpty()
+                val files = parts.capture?.files.orEmpty()
+                val selectedFiles = files.filter { file -> downloads.any { it.handle == file.handle } }
+                val formatHint = if (redownload?.asks == false && selectedFiles.isNotEmpty() && selectedFiles.size < files.size) {
+                    val formats = selectedFiles.map { if (it.formatLabel == "JPEG") "JPG" else it.formatLabel }.distinct().joinToString(" + ")
+                    stringResource(Res.string.history_redownload_format, formats)
+                } else null
                 GlassIconButton(
                     painterResource(Res.drawable.download_24px),
                     contentDescription = stringResource(Res.string.history_redownload),
+                    modifier = if (formatHint != null) Modifier.semantics { stateDescription = formatHint } else Modifier,
+                    tooltipLabel = formatHint ?: stringResource(Res.string.history_redownload),
                     enabled = parts.selectEnabled && !parts.transfer.busy,
                     onClick = {
                         if (redownload?.asks == true) askingRedownload = true

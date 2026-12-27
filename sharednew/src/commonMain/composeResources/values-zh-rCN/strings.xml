@@ -935,6 +935,7 @@
     <string name="history_clear_description">仅清除历史记录，不删除照片；本次会话的下载标记保留。</string>
     <string name="history_error">无法更新下载记录，请重试。</string>
     <string name="history_cleared">下载记录已清空。</string>
+    <string name="history_redownload_format">重新下载 %1$s</string>
     <string name="history_redownload">重新下载</string>
     <string name="history_filter_scope">隐藏本次会话已保存或本地历史已记住的全部可下载文件；历史不会匹配身份信息不足的文件。</string>
 </resources>

@@ -78,6 +78,7 @@ fun GlassIconButton(
     touchTarget: Dp = AlphaDimens.minTouchTarget,
     container: GlassLevel? = null,
     tint: Color = Color.Unspecified,
+    tooltipLabel: String? = contentDescription,
 ) {
     val colors = AlphaTheme.colors
     val resolvedTint = if (enabled && tint.isSpecified) tint else iconButtonTint(emphasis, colors, enabled, container == GlassLevel.Viewer)
@@ -86,7 +87,7 @@ fun GlassIconButton(
     val interaction = remember { MutableInteractionSource() }
     val anchor = rememberGlassAnchor()
     var tooltip by remember { mutableStateOf(false) }
-    val label = contentDescription?.takeIf { it.isNotEmpty() }
+    val label = tooltipLabel?.takeIf { it.isNotEmpty() }
     if (tooltip && label != null) {
         GlassTooltip(label, anchor)
         LaunchedEffect(Unit) {

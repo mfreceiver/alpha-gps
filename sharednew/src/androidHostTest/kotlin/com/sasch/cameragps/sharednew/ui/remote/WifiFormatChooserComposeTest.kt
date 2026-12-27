@@ -10,6 +10,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
@@ -141,6 +146,40 @@ class WifiFormatChooserComposeTest {
         compose.onNodeWithContentDescription("Download again").performClick()
         assertEquals(listOf(listOf(originalFile(1))), downloads)
     }
+
+    private fun assertPartialRedownloadHint(capture: WifiCameraCapture, action: String, hint: String) {
+        val downloads = mutableListOf<List<WifiPhotoDownload>>()
+        showViewer(capture, downloads, setOf(originalFile(1)))
+        val button = compose.onNodeWithContentDescription(action)
+        button.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, hint))
+        compose.mainClock.autoAdvance = false
+        button.performTouchInput { longClick() }
+        compose.mainClock.advanceTimeByFrame()
+        compose.onNodeWithText(hint).assertExists()
+        compose.mainClock.autoAdvance = true
+        button.performClick()
+        assertEquals(listOf(listOf(originalFile(1))), downloads)
+    }
+
+    @Test
+    @Config(qualifiers = "en-w320dp-h720dp")
+    fun partiallySavedPairExplainsActualRedownloadInEnglish() =
+        assertPartialRedownloadHint(pair, "Download again", "Download JPG again")
+
+    @Test
+    @Config(qualifiers = "zh-rCN-w320dp-h720dp")
+    fun partiallySavedPairExplainsActualRedownloadInChinese() =
+        assertPartialRedownloadHint(pair, "重新下载", "重新下载 JPG")
+
+    @Test
+    @Config(qualifiers = "en-w320dp-h720dp")
+    fun oversizedRawExplainsActualRedownloadInEnglish() =
+        assertPartialRedownloadHint(WifiCameraCapture("a", listOf(jpg, raw.copy(downloadable = false))), "Download again", "Download JPG again")
+
+    @Test
+    @Config(qualifiers = "zh-rCN-w320dp-h720dp")
+    fun oversizedRawExplainsActualRedownloadInChinese() =
+        assertPartialRedownloadHint(WifiCameraCapture("a", listOf(jpg, raw.copy(downloadable = false))), "重新下载", "重新下载 JPG")
 
     @Test
     fun redownloadIsDisabledWhileTransferIsBusy() {

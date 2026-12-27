@@ -967,6 +967,7 @@
     <string name="history_clear_description">Removes remembered records, not photos. Current session downloads remain marked.</string>
     <string name="history_error">Could not update download history. Please try again.</string>
     <string name="history_cleared">Download history cleared.</string>
+    <string name="history_redownload_format">Download %1$s again</string>
     <string name="history_redownload">Download again</string>
     <string name="history_filter_scope">Hides captures whose downloadable files were saved in this session or remembered in local history. History cannot match files without reliable identity.</string>
 </resources>
