@@ -347,6 +347,11 @@ The Wi-Fi screen enters the grouped browser automatically once the session is re
   time" (the default since 0.3.1) opens an in-page chooser (JPG / RAW / JPG + RAW, each planned by the
   same `planDownloads` with its count, size and skips) before the batch starts, and the viewer asks the
   same way only when the photo has more than one format. Each pick is used once.
+- **Saved snapshots and planning.** Each successful file publishes an immutable, structurally shared
+  saved-download set; older states remain unchanged and duplicate file/format pairs are ignored.
+  While a transfer hides the batch button, saved-file updates do not rebuild its plan. When the
+  button returns, the last plan is reused if its inputs are unchanged, otherwise it is rebuilt from
+  the latest saved snapshot.
 - **Batch settlement.** The ViewModel records the submitted selection, the downloads and the skip
   counts. It observes session updates even when the grid is absent. Once the files in the attempt
   are saved, it removes the submitted captures from the selection, including those skipped for an

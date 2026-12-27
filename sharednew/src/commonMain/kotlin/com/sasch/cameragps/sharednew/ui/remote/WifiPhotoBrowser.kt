@@ -296,7 +296,7 @@ internal fun WifiPhotoBrowser(
     // JPG-only fetches the JPGs, RAW-only the RAWs (captures without one are skipped and counted),
     // JPG+RAW everything. "Ask each time" plans JPG+RAW for the button (is there anything at all?) and
     // lets the chooser plan each format.
-    val plan = remember(selection, policy, browser.savedDownloads) {
+    val plan = rememberVisibleBatchPlan(transfer.busy, selection, policy, browser.savedDownloads) {
         viewModel.batchPlan(policy ?: WifiFormatPolicy.Original, state)
     }
     var askingBatchFormat by remember { mutableStateOf(false) }
@@ -560,7 +560,7 @@ internal fun WifiPhotoBrowser(
                 // The glass primary capsule floats on its own: no extra bar ring around it and no
                 // dark glow (the old Primary-in-GlassFloatingBar read as a thick dark outline).
                 val actionLabel = when {
-                    plan.files.isEmpty() -> Res.string.wifi_remote_batch_download_none
+                    plan!!.files.isEmpty() -> Res.string.wifi_remote_batch_download_none
                     policy == null -> Res.string.r_batch_download_ask
                     policy == WifiFormatPolicy.JpegOnly -> Res.string.wifi_remote_batch_download_jpg
                     policy == WifiFormatPolicy.RawOnly -> Res.string.wifi_remote_batch_download_raw
@@ -595,7 +595,7 @@ internal fun WifiPhotoBrowser(
     }
     // The batch format chooser (in-page dialog). It follows the live selection and closes by itself
     // when there is no longer anything to ask about (selection ended, a transfer started, setting changed).
-    val askOpen = askingBatchFormat && policy == null && selecting && !busy && !transfer.busy && plan.files.isNotEmpty()
+    val askOpen = askingBatchFormat && policy == null && selecting && !busy && !transfer.busy && plan?.files?.isNotEmpty() == true
     if (askOpen) {
         WifiFormatChooserDialog(
             options = batchChooserOptions(remember(selection, browser.savedDownloads) {
@@ -1016,3 +1016,27 @@ internal fun tileSpinnerVisible(
     thumbnailsLoading: Boolean,
     transferBusy: Boolean,
 ): Boolean = browserLoading || (thumbnailsLoading && !transferBusy)
+
+/** A busy transfer hides the action; do not observe its changing saved set until it returns. */
+@Composable
+internal fun <S, P, D, R> rememberVisibleBatchPlan(
+    busy: Boolean, selection: S, policy: P, saved: D, calculate: () -> R,
+): R? {
+    val cache = remember { VisibleBatchPlanCache<S, P, D, R>() }
+    if (busy) return null
+    return cache.get(selection, policy, saved, calculate)
+}
+
+private class VisibleBatchPlanCache<S, P, D, R> {
+    private var keys: Triple<S, P, D>? = null
+    private var value: R? = null
+
+    fun get(selection: S, policy: P, saved: D, calculate: () -> R): R? {
+        val next = Triple(selection, policy, saved)
+        if (keys != next) {
+            value = calculate()
+            keys = next
+        }
+        return value
+    }
+}

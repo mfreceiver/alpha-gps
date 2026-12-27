@@ -1417,7 +1417,7 @@ class WifiRemoteController internal constructor(
                             completedFiles = index + if (saved) 1 else 0, totalFiles = pending.size
                         ),
                         photoBrowser = it.photoBrowser.copy(
-                            savedDownloads = if (saved) it.photoBrowser.savedDownloads + download
+                            savedDownloads = if (saved) it.photoBrowser.savedDownloads.withSavedDownload(download)
                             else it.photoBrowser.savedDownloads
                         )
                     )
