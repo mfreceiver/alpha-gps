@@ -84,7 +84,7 @@ internal class AndroidCameraImageStore(private val context: Context) : CameraIma
                     } catch (_: Exception) {
                     }
                 } finally {
-                    resolver.delete(uri, null, null)
+                    check(resolver.delete(uri, null, null) == 1) { "Pending gallery entry was not removed" }
                 }
                 Unit
             }

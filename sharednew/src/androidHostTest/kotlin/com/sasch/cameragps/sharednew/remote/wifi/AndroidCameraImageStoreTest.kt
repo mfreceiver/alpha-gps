@@ -63,6 +63,15 @@ class AndroidCameraImageStoreTest {
     }
 
     @Test
+    fun abortRejectsUnconfirmedGalleryDeletion() = runBlocking {
+        val gallery = Gallery(context.contentResolver) { FailingOutputStream(8) }
+        val destination = AndroidCameraImageStore(context).create(info)
+        gallery.deleteResult = 0
+        assertFailsWith<IllegalStateException> { destination.abort() }
+        Unit
+    }
+
+    @Test
     fun entryThatCannotBeOpenedSurfacesTheFailureAndIsDeregistered() = runBlocking {
         val gallery = Gallery(context.contentResolver) { throw FileNotFoundException("Permission denied") }
 
@@ -131,6 +140,7 @@ class AndroidCameraImageStoreTest {
         val rows = mutableListOf<Uri>()
         val removed = mutableListOf<Uri>()
         val published = mutableListOf<ContentValues>()
+        var deleteResult = 1
 
         init {
             ShadowContentResolver.registerProviderInternal(MediaStore.AUTHORITY, this)
@@ -158,7 +168,7 @@ class AndroidCameraImageStoreTest {
 
         override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int {
             removed += uri
-            return 1
+            return deleteResult
         }
 
         override fun update(
