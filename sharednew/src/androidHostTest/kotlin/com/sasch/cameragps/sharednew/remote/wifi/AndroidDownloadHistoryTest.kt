@@ -89,6 +89,22 @@ class AndroidDownloadHistoryTest {
         assertTrue(reopened.existing(setOf(identity)).isEmpty())
     }
 
+    @Test fun staleDownloadCannotRestoreHistoryAfterClearOrDisable() = runBlocking {
+        val history = AndroidDownloadHistory(context) { it }
+        history.setEnabled(true)
+        val beforeClear = history.revision.value
+        history.clear()
+        history.record(identity, 12, beforeClear)
+        assertTrue(history.existing(setOf(identity)).isEmpty())
+        val beforeDisable = history.revision.value
+        history.setEnabled(false)
+        history.setEnabled(true)
+        history.record(identity, 12, beforeDisable)
+        assertTrue(history.existing(setOf(identity)).isEmpty())
+        history.record(identity, 12, history.revision.value)
+        assertEquals(setOf(identity), history.existing(setOf(identity)))
+    }
+
     @Test fun failedPreferenceCommitStillInvalidatesRecordsAlreadyDeleted() = runBlocking {
         val original = AndroidDownloadHistory(context) { it }
         original.setEnabled(true)

@@ -53,7 +53,7 @@ class WifiRemoteDownloadTest : WifiLoggingTest() {
                 dispatcher.complete(currentCoroutineContext()[ContinuationInterceptor])
                 return emptySet()
             }
-            override suspend fun record(identity: WifiDownloadHistoryIdentity, mediaId: Long) {}
+            override suspend fun record(identity: WifiDownloadHistoryIdentity, mediaId: Long, expectedRevision: Long) {}
         }
         val controller = WifiRemoteController(backgroundScope, registry, { _, _ -> base }, {}, {}, downloadHistory = history)
         controller.connect("camera", "127.0.0.1")
@@ -80,7 +80,7 @@ class WifiRemoteDownloadTest : WifiLoggingTest() {
                 gate.await()
                 return identities
             }
-            override suspend fun record(identity: WifiDownloadHistoryIdentity, mediaId: Long) {}
+            override suspend fun record(identity: WifiDownloadHistoryIdentity, mediaId: Long, expectedRevision: Long) {}
         }
         val connection = object : WifiRemoteConnection by base {
             override fun historyIdentitiesSnapshot(camera: String): suspend () -> Map<WifiPhotoDownload, WifiDownloadHistoryIdentity> = {
@@ -116,7 +116,7 @@ class WifiRemoteDownloadTest : WifiLoggingTest() {
                 gate.await()
                 return identities
             }
-            override suspend fun record(identity: WifiDownloadHistoryIdentity, mediaId: Long) {}
+            override suspend fun record(identity: WifiDownloadHistoryIdentity, mediaId: Long, expectedRevision: Long) {}
         }
         val connection = object : WifiRemoteConnection by base {
             override fun historyIdentitiesSnapshot(camera: String): suspend () -> Map<WifiPhotoDownload, WifiDownloadHistoryIdentity> =
@@ -148,7 +148,7 @@ class WifiRemoteDownloadTest : WifiLoggingTest() {
                 gate.await()
                 return identities
             }
-            override suspend fun record(identity: WifiDownloadHistoryIdentity, mediaId: Long) {}
+            override suspend fun record(identity: WifiDownloadHistoryIdentity, mediaId: Long, expectedRevision: Long) {}
         }
         val connection = object : WifiRemoteConnection by base {
             override fun historyIdentitiesSnapshot(camera: String): suspend () -> Map<WifiPhotoDownload, WifiDownloadHistoryIdentity> =
@@ -178,7 +178,7 @@ class WifiRemoteDownloadTest : WifiLoggingTest() {
             override suspend fun setEnabled(value: Boolean) { enabled.value = value; revision.value++ }
             override suspend fun clear() { revision.value++ }
             override suspend fun existing(identities: Set<WifiDownloadHistoryIdentity>) = identities
-            override suspend fun record(identity: WifiDownloadHistoryIdentity, mediaId: Long) {}
+            override suspend fun record(identity: WifiDownloadHistoryIdentity, mediaId: Long, expectedRevision: Long) {}
         }
         val connection = object : WifiRemoteConnection by base {
             override fun historyIdentitiesSnapshot(camera: String): suspend () -> Map<WifiPhotoDownload, WifiDownloadHistoryIdentity> =

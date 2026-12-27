@@ -12,5 +12,5 @@ interface DownloadHistoryControl {
 internal interface DownloadHistory : DownloadHistoryControl {
     val revision: StateFlow<Long>
     suspend fun existing(identities: Set<WifiDownloadHistoryIdentity>): Set<WifiDownloadHistoryIdentity>
-    suspend fun record(identity: WifiDownloadHistoryIdentity, mediaId: Long)
+    suspend fun record(identity: WifiDownloadHistoryIdentity, mediaId: Long, expectedRevision: Long = revision.value)
 }

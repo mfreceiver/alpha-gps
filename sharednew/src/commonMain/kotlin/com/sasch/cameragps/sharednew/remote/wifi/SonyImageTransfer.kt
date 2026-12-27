@@ -306,6 +306,9 @@ internal class SonyImageTransfer(
         format: WifiPhotoDownloadFormat = WifiPhotoDownloadFormat.Original,
         onProgress: (WifiImageTransferState) -> Unit
     ): WifiImageTransferState {
+        val history = downloadHistory
+        val historyRevision = history?.revision?.value
+        val historyAtStart = history?.takeIf { it.enabled.value }
         // Downloads may target any file from the opened catalog, not only the current page.
         val photo = (catalog?.file(handle)
             ?: snapshot.captures.asSequence().flatMap { it.files }.singleOrNull { it.handle == handle })
@@ -423,12 +426,12 @@ internal class SonyImageTransfer(
                         committed = true
                         destination = null
                         val camera = historyCamera
-                        val history = downloadHistory
+                        val history = historyAtStart
                         val mediaId = output.committedMediaId
-                        if (camera != null && history != null && mediaId != null) {
+                        if (camera != null && history != null && historyRevision != null && mediaId != null) {
                             val identity = catalog?.historyIdentity(camera, handle, format)
                             if (identity != null) try {
-                                history.record(identity, mediaId)
+                                history.record(identity, mediaId, historyRevision)
                             } catch (_: Exception) {
                                 // A published photo stays saved even when history storage fails.
                             }

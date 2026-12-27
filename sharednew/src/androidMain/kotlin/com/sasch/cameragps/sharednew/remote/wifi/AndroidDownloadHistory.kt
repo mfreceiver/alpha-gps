@@ -57,10 +57,10 @@ internal class AndroidDownloadHistory private constructor(
         }
     }
 
-    override suspend fun record(identity: WifiDownloadHistoryIdentity, mediaId: Long) = withContext(Dispatchers.IO) {
+    override suspend fun record(identity: WifiDownloadHistoryIdentity, mediaId: Long, expectedRevision: Long) = withContext(Dispatchers.IO) {
         if (mediaId < 0) return@withContext
         lock.withLock {
-            if (!mutableEnabled.value) return@withLock
+            if (!mutableEnabled.value || mutableRevision.value != expectedRevision) return@withLock
             val db = database
             db.beginTransaction()
             try {

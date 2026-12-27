@@ -191,7 +191,7 @@ class SonyContentCatalogTest : WifiLoggingTest() {
             override suspend fun setEnabled(value: Boolean) { enabled.value = value }
             override suspend fun clear() { revision.value++ }
             override suspend fun existing(identities: Set<WifiDownloadHistoryIdentity>) = emptySet<WifiDownloadHistoryIdentity>()
-            override suspend fun record(identity: WifiDownloadHistoryIdentity, mediaId: Long) {
+            override suspend fun record(identity: WifiDownloadHistoryIdentity, mediaId: Long, expectedRevision: Long) {
                 if (failHistory) error("history write failed")
                 assertTrue(committed)
                 recorded += identity to mediaId
