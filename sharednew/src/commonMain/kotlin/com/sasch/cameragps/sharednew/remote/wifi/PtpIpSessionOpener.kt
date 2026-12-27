@@ -36,8 +36,8 @@ private class OwnedPacketConnection(private val delegate: PtpIpPacketConnection)
     override suspend fun close() = withContext(NonCancellable) {
         closeMutex.withLock {
             if (!closed) {
-                delegate.close()
                 closed = true
+                delegate.close()
             }
         }
     }
@@ -87,11 +87,8 @@ internal class PtpIpOpenedSession(
                 } finally {
                     commands.close()
                     events.close()
-                    try {
-                        eventConnection.close()
-                    } finally {
-                        commandConnection.close()
-                    }
+                    try { eventConnection.close() } catch (_: Exception) { }
+                    try { commandConnection.close() } catch (_: Exception) { }
                 }
             } finally {
                 closed.complete(Unit)

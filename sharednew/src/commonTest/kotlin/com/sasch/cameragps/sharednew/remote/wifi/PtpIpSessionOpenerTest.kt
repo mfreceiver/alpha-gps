@@ -16,6 +16,28 @@ import kotlin.test.assertTrue
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class PtpIpSessionOpenerTest : WifiLoggingTest() {
+    @Test
+    fun closeFailureIsAttemptedOnceAndDoesNotPreventOtherChannelClose() = runTest {
+        val command = FakeConnection().apply { replies.trySend(commandAck()) }
+        val eventBase = FakeConnection().apply { replies.trySend(PtpIpPacket(PtpIpHandshake.INIT_EVENT_ACK, byteArrayOf())) }
+        var eventCloseCalls = 0
+        val event = object : PtpIpPacketConnection by eventBase {
+            override suspend fun close() {
+                eventCloseCalls++
+                eventBase.close()
+                throw IllegalStateException("close failed after release")
+            }
+        }
+        val connections = ArrayDeque<PtpIpPacketConnection>(listOf(command, event))
+        val session = assertNotNull(PtpIpSessionOpener(
+            PtpIpConnectionFactory { connections.removeFirst() }, backgroundScope,
+        ).open(ByteArray(16), "AlphaGPS"))
+        eventBase.replies.close()
+        runCurrent()
+        session.close()
+        assertEquals(1, eventCloseCalls)
+        assertTrue(command.closed)
+    }
     private class FakeConnection : PtpIpPacketConnection {
         val sent = mutableListOf<PtpIpPacket>()
         val replies = Channel<PtpIpPacket>(Channel.UNLIMITED)
