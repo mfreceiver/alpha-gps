@@ -67,6 +67,24 @@ class SonyContentCatalogTest : WifiLoggingTest() {
     }
 
     @Test
+    fun historyRejectsMissingPhysicalCardIdEvenWhenDatabaseIdIsPresent() {
+        fun parsed(physical: Byte, database: Byte): SonyContentBatch {
+            val bytes = batch(content(42, 1000, jpeg))
+            bytes.fill(physical, 12, 76)
+            bytes.fill(database, 76, 140)
+            return SonyContentParser.parse(bytes)
+        }
+        val unknownCard = parsed(0, 7)
+        val replacedCard = parsed(0, 7)
+        assertEquals(emptyMap(), catalogDownloadIdentities("camera", unknownCard.mediaIdentity, unknownCard.slot, unknownCard.files))
+        assertEquals(emptyMap(), catalogDownloadIdentities("camera", replacedCard.mediaIdentity, replacedCard.slot, replacedCard.files))
+        val unknownDatabase = parsed(1, 0)
+        assertEquals(emptyMap(), catalogDownloadIdentities("camera", unknownDatabase.mediaIdentity, unknownDatabase.slot, unknownDatabase.files))
+        val knownCard = parsed(1, 7)
+        assertTrue(catalogDownloadIdentities("camera", knownCard.mediaIdentity, knownCard.slot, knownCard.files).isNotEmpty())
+    }
+
+    @Test
     fun skipsVideoAndAudioMetadataOnMixedCardsWithoutLosingFollowingPhoto() {
         val video = file(5, 0xb982, "PRIVATE/CLIP.MP4").dropLast(8).toByteArray() +
                 number(1, 4) + ByteArray(19 * 4) + number(1, 4) + ByteArray(4 * 4)

@@ -23,6 +23,8 @@ internal data class SonyContentBatch(
 internal fun catalogDownloadIdentities(
     camera: String, media: List<Byte>, slot: Int, files: Collection<SonyContentFile>,
 ): Map<WifiPhotoDownload, WifiDownloadHistoryIdentity> = buildMap {
+    if (media.size == 128 && (media.take(64).all { it == 0.toByte() } ||
+                media.drop(64).all { it == 0.toByte() })) return@buildMap
     for (file in files) {
         val formats = if (file.photo.mimeType == "image/heif")
             listOf(WifiPhotoDownloadFormat.Original, WifiPhotoDownloadFormat.Jpeg)
@@ -162,7 +164,10 @@ internal class SonyContentCatalog(
 
     fun historyIdentity(camera: String, handle: Long, format: WifiPhotoDownloadFormat): WifiDownloadHistoryIdentity? {
         val file = files[handle] ?: return null
-        return downloadHistoryIdentity(camera, identity ?: return null, 1, file.photo, file.created, file.modified, format)
+        val media = identity ?: return null
+        if (media.size != 128 || media.take(64).all { it == 0.toByte() } ||
+            media.drop(64).all { it == 0.toByte() }) return null
+        return downloadHistoryIdentity(camera, media, 1, file.photo, file.created, file.modified, format)
     }
 
     /** Full-catalog lookup so downloads are not limited to the currently displayed page. */
