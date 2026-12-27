@@ -2,11 +2,14 @@ package com.sasch.cameragps.sharednew.remote.wifi
 
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -173,6 +176,169 @@ class IndependentPhase5HandshakeProbe : WifiLoggingTest() {
         assertEquals(1, commandCloses)
         assertEquals(1, eventCloses)
         assertEquals(listOf("selected release", "request release"), attempt.order)
+    }
+
+    @Test
+    fun onlineCancellationDuringSecondTcpConnectKeepsLeasesUntilRawSocketCloses() = runBlocking {
+        val connectingJob = CompletableDeferred<Job>()
+        val connectStarted = CompletableDeferred<Unit>()
+        val closeStarted = CompletableDeferred<Unit>()
+        val closeFinished = CompletableDeferred<Unit>()
+        val finishConnect = CountDownLatch(1)
+        val finishClose = CountDownLatch(1)
+        val rawCloseCalls = AtomicInteger()
+        val writes = AtomicInteger()
+        var commandCloseCalls = 0
+        val rawSocket = object : Socket() {
+            override fun connect(endpoint: SocketAddress?, timeout: Int) {
+                connectStarted.complete(Unit)
+                check(finishConnect.await(8, TimeUnit.SECONDS))
+            }
+
+            override fun setSoTimeout(timeout: Int) = Unit
+
+            override fun getOutputStream(): OutputStream {
+                writes.incrementAndGet()
+                error("cancelled socket must not be used")
+            }
+
+            override fun close() {
+                rawCloseCalls.incrementAndGet()
+                closeStarted.complete(Unit)
+                check(finishClose.await(8, TimeUnit.SECONDS))
+                closeFinished.complete(Unit)
+            }
+        }
+        val sockets = object : SocketFactory() {
+            override fun createSocket(): Socket = rawSocket
+            override fun createSocket(host: String?, port: Int): Socket = error("unexpected overload")
+            override fun createSocket(address: InetAddress?, port: Int): Socket = error("unexpected overload")
+            override fun createSocket(host: String?, port: Int, local: InetAddress?, localPort: Int): Socket =
+                error("unexpected overload")
+            override fun createSocket(address: InetAddress?, port: Int, local: InetAddress?, localPort: Int): Socket =
+                error("unexpected overload")
+        }
+        val command = Command { commandCloseCalls++ }
+        var connects = 0
+        val attempt = Attempt {
+            if (connects++ == 0) {
+                command
+            } else {
+                connectingJob.complete(currentCoroutineContext().job)
+                CameraPtpIpConnection(AndroidCameraByteConnection.open(sockets, "192.168.1.1", 15740))
+            }
+        }
+        val opening = async { attempt.open(this) }
+        val early = try {
+            withTimeout(2_000) { connectStarted.await() }
+            opening.cancel()
+            withTimeout(2_000) {
+                val job = connectingJob.await()
+                while (!job.isCancelled) delay(1)
+            }
+            finishConnect.countDown()
+            withTimeout(2_000) { closeStarted.await() }
+            val completed = withTimeoutOrNull(1_500) { opening.join(); true } ?: false
+            println("online cancellation while event socket close is blocked: completed=$completed, " +
+                "leases=${attempt.order}, command closes=$commandCloseCalls, raw close finished=${closeFinished.isCompleted}")
+            completed to attempt.order.toList()
+        } finally {
+            finishConnect.countDown()
+            finishClose.countDown()
+        }
+        withTimeout(2_000) {
+            closeFinished.await()
+            opening.join()
+        }
+        assertEquals(1, rawCloseCalls.get())
+        assertEquals(1, commandCloseCalls)
+        assertEquals(0, writes.get())
+        assertEquals(listOf("selected release", "request release"), attempt.order)
+        assertEquals(false to emptyList<String>(), early, "Both leases must outlive the blocked event socket close")
+    }
+
+    @Test
+    fun lossWhileOnlineCancellationWaitsForBlockedRawSocketReleasesLeases() = runBlocking {
+        val connectingJob = CompletableDeferred<Job>()
+        val connectStarted = CompletableDeferred<Unit>()
+        val closeStarted = CompletableDeferred<Unit>()
+        val closeFinished = CompletableDeferred<Unit>()
+        val commandClosed = CompletableDeferred<Unit>()
+        val finishConnect = CountDownLatch(1)
+        val finishClose = CountDownLatch(1)
+        val rawCloseCalls = AtomicInteger()
+        val writes = AtomicInteger()
+        var commandCloseCalls = 0
+        val rawSocket = object : Socket() {
+            override fun connect(endpoint: SocketAddress?, timeout: Int) {
+                connectStarted.complete(Unit)
+                check(finishConnect.await(8, TimeUnit.SECONDS))
+            }
+
+            override fun setSoTimeout(timeout: Int) = Unit
+
+            override fun getOutputStream(): OutputStream {
+                writes.incrementAndGet()
+                error("cancelled socket must not be used")
+            }
+
+            override fun close() {
+                rawCloseCalls.incrementAndGet()
+                closeStarted.complete(Unit)
+                check(finishClose.await(8, TimeUnit.SECONDS))
+                closeFinished.complete(Unit)
+            }
+        }
+        val sockets = object : SocketFactory() {
+            override fun createSocket(): Socket = rawSocket
+            override fun createSocket(host: String?, port: Int): Socket = error("unexpected overload")
+            override fun createSocket(address: InetAddress?, port: Int): Socket = error("unexpected overload")
+            override fun createSocket(host: String?, port: Int, local: InetAddress?, localPort: Int): Socket =
+                error("unexpected overload")
+            override fun createSocket(address: InetAddress?, port: Int, local: InetAddress?, localPort: Int): Socket =
+                error("unexpected overload")
+        }
+        val command = Command { commandCloseCalls++; commandClosed.complete(Unit) }
+        var connects = 0
+        val attempt = Attempt {
+            if (connects++ == 0) {
+                command
+            } else {
+                connectingJob.complete(currentCoroutineContext().job)
+                CameraPtpIpConnection(AndroidCameraByteConnection.open(sockets, "192.168.1.1", 15740))
+            }
+        }
+        val opening = async { attempt.open(this) }
+        val early = try {
+            withTimeout(2_000) { connectStarted.await() }
+            opening.cancel()
+            withTimeout(2_000) {
+                val job = connectingJob.await()
+                while (!job.isCancelled) delay(1)
+            }
+            finishConnect.countDown()
+            withTimeout(2_000) { closeStarted.await() }
+            withTimeout(2_000) { commandClosed.await() }
+            assertFalse(opening.isCompleted)
+            assertEquals(emptyList(), attempt.order)
+            attempt.networkLoss.send(Unit)
+            val completed = withTimeoutOrNull(2_500) { opening.join(); true } ?: false
+            println("online cancellation while event socket close is blocked: completed=$completed, " +
+                "leases=${attempt.order}, command closes=$commandCloseCalls, raw close finished=${closeFinished.isCompleted}")
+            completed to attempt.order.toList()
+        } finally {
+            finishConnect.countDown()
+            finishClose.countDown()
+        }
+        withTimeout(2_000) {
+            closeFinished.await()
+            opening.join()
+        }
+        assertEquals(1, rawCloseCalls.get())
+        assertEquals(1, commandCloseCalls)
+        assertEquals(0, writes.get())
+        assertEquals(listOf("selected release", "request release"), attempt.order)
+        assertEquals(true to listOf("selected release", "request release"), early, "Network loss must bound the wait for the blocked socket close")
     }
 
     @Test

@@ -24,6 +24,15 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.coroutines.AbstractCoroutineContextElement
+import kotlin.coroutines.CoroutineContext
+
+// A failed native connect may still own a socket after its bounded error cleanup.
+// The opener waits for it alongside the already established channels on cancellation.
+internal class PendingConnectCleanup : AbstractCoroutineContextElement(Key) {
+    companion object Key : CoroutineContext.Key<PendingConnectCleanup>
+    val tasks = mutableListOf<Deferred<*>>()
+}
 
 /** Native socket implementation must bind both connections to the selected camera network. */
 internal interface PtpIpPacketConnection : PtpIpCommandTransport {
@@ -55,13 +64,17 @@ private class OwnedPacketConnection(private val delegate: PtpIpPacketConnection)
 
 // The detached job owns these connections until all physical closes finish, even if
 // the caller stops waiting. Each channel must be able to close independently.
-private fun closeConnections(scope: CoroutineScope, connections: List<PtpIpPacketConnection>): Deferred<Unit> {
+private fun closeConnections(
+    scope: CoroutineScope,
+    connections: List<PtpIpPacketConnection>,
+    pending: List<Deferred<*>> = emptyList(),
+): Deferred<Unit> {
     val cleanupJob = SupervisorJob()
     val cleanupScope = CoroutineScope(scope.coroutineContext + cleanupJob)
     val cleanup = cleanupScope.async {
-        connections.map { connection ->
+        (connections.map { connection ->
             async { try { connection.close() } catch (_: Exception) { } }
-        }.awaitAll()
+        } + pending).awaitAll()
         Unit
     }
     cleanup.invokeOnCompletion { cleanupJob.cancel() }
@@ -150,19 +163,20 @@ internal class PtpIpSessionOpener(
     private val log = logging("PtpIpSessionOpener")
 
     suspend fun open(clientGuid: ByteArray, clientName: String): PtpIpOpenedSession? {
+        val pendingConnectCleanup = PendingConnectCleanup()
         var command: PtpIpPacketConnection? = null
         var event: PtpIpPacketConnection? = null
         var cancelledOpening = false
         try {
             val ack = withTimeoutOrNull(timeoutMs.milliseconds) {
                 log.i { "Wi-Fi PTP opening command channel" }
-                val commandChannel = OwnedPacketConnection(connectionFactory.connect()).also { command = it }
+                val commandChannel = OwnedPacketConnection(withContext(pendingConnectCleanup) { connectionFactory.connect() }).also { command = it }
                 log.i { "Wi-Fi PTP sending command handshake" }
                 commandChannel.send(PtpIpHandshake.commandRequest(clientGuid, clientName))
                 val response = PtpIpHandshake.parseCommandAck(commandChannel.receive())
                 log.i { "Wi-Fi PTP command acknowledged; opening event channel" }
 
-                val eventChannel = OwnedPacketConnection(connectionFactory.connect()).also { event = it }
+                val eventChannel = OwnedPacketConnection(withContext(pendingConnectCleanup) { connectionFactory.connect() }).also { event = it }
                 eventChannel.send(PtpIpHandshake.eventRequest(response.connectionNumber))
                 require(eventChannel.receive().type == PtpIpHandshake.INIT_EVENT_ACK)
                 log.i { "Wi-Fi PTP event handshake acknowledged" }
@@ -189,8 +203,8 @@ internal class PtpIpSessionOpener(
             log.w { "Wi-Fi PTP handshake failed: ${failure.message}" }
             return null
         } finally {
-            if (event != null || command != null) withContext(NonCancellable) {
-                val cleanup = closeConnections(scope, listOfNotNull(event, command))
+            if (event != null || command != null || pendingConnectCleanup.tasks.isNotEmpty()) withContext(NonCancellable) {
+                val cleanup = closeConnections(scope, listOfNotNull(event, command), pendingConnectCleanup.tasks)
                 if (cancelledOpening && networkLost != null) coroutineScope {
                     val loss = async { networkLost.first { it } }
                     try {

@@ -642,7 +642,10 @@ into that owner during opening; loss cancels the opening attempt and bounds wait
 to one second. Ordinary cancellation still waits for camera cleanup before releasing the lease, but
 a subsequent loss switches that wait to the same bound. A failed Android TCP connect transfers its
 raw socket to independent IO cleanup, since even `Socket.close` may block. It waits at most 100 ms, leaving the handshake time to retire its other channel, and attaches a promptly reported cleanup exception to the original failure; a later cleanup
-error cannot be attached after return. Late cleanup owns only its old resources. Normal session close waits for both closes.
+error cannot be attached after return. On cancellation the handshake retains the pending raw socket
+cleanup alongside the packet connections, so an online cancellation waits for physical close while
+the other channel closes independently; a subsequent loss bounds that wait. Late cleanup owns only
+its old resources. Normal session close waits for both closes.
 Reconnection is user initiated; queued actions are never replayed.
 Live-view assembly preserves fragmented frames and padding while transferring owned complete reads;
 the bounded downstream stream drops older frames for a slow consumer, retaining their order.
