@@ -371,6 +371,7 @@ class WifiRemoteController internal constructor(
     private var browserGeneration = 0L
     /** Full handle index of pages that loaded successfully within the current generation. */
     private var photoCatalog = emptyMap<Long, WifiCameraPhoto>()
+    private var previewIndex: PreviewCaptureIndex? = null
     private var captureRequests: Channel<Unit>? = null
 
     /**
@@ -886,6 +887,7 @@ class WifiRemoteController internal constructor(
             coverDemand.value = CoverDemand(-1L, emptyList())
             failedCoverHandles.clear()
             photoCatalog = emptyMap()
+            previewIndex = null
             _thumbnails.value = emptyMap()
             _dateCoverThumbnails.value = emptyMap()
             updateReady(id) { it.copy(hasLiveView = false, liveViewPaused = false) }
@@ -949,6 +951,7 @@ class WifiRemoteController internal constructor(
                 )
             }
             val captures = groupCameraPhotos(page.photos)
+            previewIndex = PreviewCaptureIndex(id, browserGeneration, revision, dateKey, page.photos, captures)
             // Nothing is fetched until the grid reports its viewport (see requestThumbnails); a viewer
             // crossing into this page names the capture it is about to show instead.
             preferredPhotoIndex?.let { captures.getOrNull(it) }?.let { shown ->
@@ -973,6 +976,7 @@ class WifiRemoteController internal constructor(
             state.imageTransfer.busy
         ) return
         clearPhotoPreview(id)
+        previewIndex = null
         thumbJob?.cancel()
         _thumbnails.value = emptyMap()
         updateReady(id) {
@@ -1261,12 +1265,15 @@ class WifiRemoteController internal constructor(
         val state = registry.get(id)?.wifiRemote ?: return
         val connection = activeConnection ?: return
         val parent = sessionScope ?: return
-        val capture = groupCameraPhotos(state.photoBrowser.photos)
-            .firstOrNull { it.preview.handle == handle } ?: return
         if (_owner.value != id || state.phase != WifiRemotePhase.Ready ||
             !state.photoBrowser.open || state.imageTransfer.busy ||
             _photoPreview.value?.handle == handle
         ) return
+        val browser = state.photoBrowser
+        val index = previewIndex?.takeIf { it.matches(id, browser) }
+            ?: PreviewCaptureIndex(id, browser.browserGeneration, browser.pageRevision, browser.dateKey,
+                browser.photos, groupCameraPhotos(browser.photos)).also { previewIndex = it }
+        val capture = index.find(handle) ?: return
         clearPhotoPreview(id)
         _photoPreview.value = WifiPhotoPreview(handle)
         holdThumbnails()
@@ -1445,6 +1452,7 @@ class WifiRemoteController internal constructor(
             failedCoverHandles.clear()
             connection.closePhotoBrowser()
             photoCatalog = emptyMap()
+            previewIndex = null
             _thumbnails.value = emptyMap()
             _dateCoverThumbnails.value = emptyMap()
             updateReady(id) {
@@ -1748,6 +1756,7 @@ class WifiRemoteController internal constructor(
             thumbnailHolds.value = 0
             photoPreviewJob = null
             photoCatalog = emptyMap()
+            previewIndex = null
             metadataLoader.clear()
             _photoPreview.value = null
             _thumbnails.value = emptyMap()

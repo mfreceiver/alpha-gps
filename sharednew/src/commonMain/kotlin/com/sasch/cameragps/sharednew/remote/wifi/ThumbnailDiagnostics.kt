@@ -18,14 +18,9 @@ internal data class ThumbnailSample(
 
 /** Pure aggregation of one browser page's thumbnail fetches into a single log line. */
 internal fun thumbnailPageSummary(page: Int, expected: Int, samples: List<ThumbnailSample>): String {
-    val requestTotalMs = samples.sumOf { it.requestMs }
-    val bytesTotal = samples.sumOf { it.bytes }
-    val bitmapEstBytes = samples.mapNotNull { it.bitmapBytes }.sum()
-    val avgMs = if (samples.isEmpty()) 0L else requestTotalMs / samples.size
-    val maxMs = samples.maxOfOrNull { it.requestMs } ?: 0L
-    return "page=$page photos=$expected fetched=${samples.size} " +
-            "reqTotalMs=$requestTotalMs reqAvgMs=$avgMs reqMaxMs=$maxMs " +
-            "bytesTotal=$bytesTotal bitmapEstBytes=$bitmapEstBytes"
+    val stats = ThumbnailPageStats(page, expected)
+    samples.forEach(stats::record)
+    return stats.summaryLine()
 }
 
 /**
@@ -45,26 +40,41 @@ internal fun thumbnailCancelledLine(page: Int, completed: Int, expected: Int): S
  * page is switched away from or the coroutine is cancelled.
  */
 internal class ThumbnailPageStats(private val page: Int, private val expected: Int) {
-    private val samples = mutableListOf<ThumbnailSample>()
+    private var count = 0
+    private var requestTotalMs = 0L
+    private var bytesTotal = 0L
+    private var bitmapEstBytes = 0L
+    private var maxMs: Long? = null
     private var reported = false
 
-    val completed: Int get() = samples.size
+    val completed: Int get() = count
 
     fun record(sample: ThumbnailSample) {
-        samples += sample
+        count++
+        requestTotalMs += sample.requestMs
+        bytesTotal += sample.bytes
+        bitmapEstBytes += sample.bitmapBytes ?: 0L
+        maxMs = maxMs?.let { maxOf(it, sample.requestMs) } ?: sample.requestMs
     }
 
     /** Page summary, returned at most once, and only once a thumbnail arrived. */
     fun takeSummary(): String? {
-        if (reported || samples.isEmpty()) return null
+        if (reported || count == 0) return null
         reported = true
-        return thumbnailPageSummary(page, expected, samples)
+        return summaryLine()
+    }
+
+    internal fun summaryLine(): String {
+        val avgMs = if (count == 0) 0L else requestTotalMs / count
+        return "page=$page photos=$expected fetched=$count " +
+                "reqTotalMs=$requestTotalMs reqAvgMs=$avgMs reqMaxMs=${maxMs ?: 0L} " +
+                "bytesTotal=$bytesTotal bitmapEstBytes=$bitmapEstBytes"
     }
 
     /** Cancellation line, at most once, and never after the summary was taken. */
     fun takeCancelled(): String? {
         if (reported) return null
         reported = true
-        return thumbnailCancelledLine(page, samples.size, expected)
+        return thumbnailCancelledLine(page, count, expected)
     }
 }

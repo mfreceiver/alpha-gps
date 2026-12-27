@@ -36,6 +36,57 @@ import kotlin.time.Duration.Companion.seconds
 @OptIn(ExperimentalCoroutinesApi::class)
 class WifiRemoteDownloadTest : WifiLoggingTest() {
     @Test
+    fun previewIndexTracksDayReloadAndCatalogRefreshWithReusedHandles() = runTest {
+        fun photo(handle: Long, date: String, id: String, mime: String) =
+            WifiCameraPhoto(handle, "$id.$mime", 100, mime, date, captureId = id)
+        val connection = Connection().apply {
+            photos = listOf(
+                photo(42, "20240501T100000", "a", "image/jpeg"),
+                photo(43, "20240501T100000", "a", "image/x-sony-arw"),
+                photo(42, "20240502T100000", "b", "image/jpeg"),
+                photo(44, "20240502T100000", "b", "image/x-sony-arw"),
+            )
+            unavailablePreviews += 42L
+        }
+        val controller = WifiRemoteController(backgroundScope, CameraSessionRegistry(), { _, _ -> connection }, {}, {})
+        controller.connect("camera", "127.0.0.1")
+        runCurrent()
+        controller.browseDates("camera")
+        runCurrent()
+        controller.browseDate("camera", "2024-05-01")
+        runCurrent()
+        controller.showPhotoPreview("camera", 42)
+        runCurrent()
+        assertEquals(listOf(42L, 43L), connection.screenPreviewRequests)
+        controller.browseDate("camera", "2024-05-02")
+        runCurrent()
+        controller.showPhotoPreview("camera", 42)
+        runCurrent()
+        assertEquals(listOf(42L, 43L, 42L, 44L), connection.screenPreviewRequests)
+        connection.photos = listOf(
+            photo(42, "20240502T100000", "c", "image/jpeg"),
+            photo(45, "20240502T100000", "c", "image/x-sony-arw"),
+        )
+        controller.browseDate("camera", "2024-05-02")
+        runCurrent()
+        controller.showPhotoPreview("camera", 42)
+        runCurrent()
+        assertEquals(listOf(42L, 43L, 42L, 44L, 42L, 45L), connection.screenPreviewRequests)
+        connection.photos = listOf(
+            photo(42, "20240502T100000", "d", "image/jpeg"),
+            photo(46, "20240502T100000", "d", "image/x-sony-arw"),
+        )
+        controller.browseDates("camera")
+        runCurrent()
+        controller.browseDate("camera", "2024-05-02")
+        runCurrent()
+        controller.showPhotoPreview("camera", 42)
+        runCurrent()
+        assertEquals(listOf(42L, 43L, 42L, 44L, 42L, 45L, 42L, 46L), connection.screenPreviewRequests)
+        controller.closeAndJoin()
+    }
+
+    @Test
     fun dateBrowsingKeepsOneGenerationAndNeverReEnumeratesTheCard() = runTest {
         val registry = CameraSessionRegistry()
         val connection = datedConnection()

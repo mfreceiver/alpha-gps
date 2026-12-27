@@ -11,6 +11,25 @@ class WifiCameraCaptureTest {
             1024, mime, "2026-09-23T12:00:00", captureId = captureId)
 
     @Test
+    fun previewIndexUsesFirstMatchAndOnlyItsPublishedPage() {
+        val first = photo(42, "image/jpeg", "first")
+        val second = photo(42, "image/jpeg", "second")
+        val photos = listOf(first, second)
+        val captures = groupCameraPhotos(photos)
+        val index = PreviewCaptureIndex("CAMERA", 2, 3, "day", photos, captures)
+        val browser = WifiPhotoBrowserState(browserGeneration = 2, pageRevision = 3,
+            dateKey = "day", photos = photos)
+        assertEquals(captures.first(), index.find(42))
+        assertEquals(null, index.find(999))
+        assertTrue(index.matches("CAMERA", browser))
+        assertFalse(index.matches("OTHER", browser))
+        assertFalse(index.matches("CAMERA", browser.copy(browserGeneration = 4)))
+        assertFalse(index.matches("CAMERA", browser.copy(pageRevision = 4)))
+        assertFalse(index.matches("CAMERA", browser.copy(dateKey = "other")))
+        assertFalse(index.matches("CAMERA", browser.copy(photos = photos.toList())))
+    }
+
+    @Test
     fun groupsByCameraIdentityAndPrefersJpegOrHeifOverRawRegardlessOfFileOrder() {
         val heif = photo(1, "image/heif", "content:1:42")
         val raw = photo(2, "image/x-sony-arw", "content:1:42")

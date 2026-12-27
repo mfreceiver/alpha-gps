@@ -59,6 +59,22 @@ class ThumbnailDiagnosticsTest {
     }
 
     @Test
+    fun repeatedSamplesKeepExactTotalsAndCancellationExcludesSummary() {
+        val stats = ThumbnailPageStats(7, 3)
+        repeat(100_000) { stats.record(ThumbnailSample(4, 9, if (it % 2 == 0) 20 else null)) }
+        assertEquals(100_000, stats.completed)
+        assertEquals(
+            "page=7 photos=3 fetched=100000 reqTotalMs=400000 reqAvgMs=4 reqMaxMs=4 " +
+                "bytesTotal=900000 bitmapEstBytes=1000000", stats.takeSummary()
+        )
+        assertNull(stats.takeCancelled())
+        val cancelled = ThumbnailPageStats(7, 3)
+        repeat(20) { cancelled.record(ThumbnailSample(1, 2)) }
+        assertEquals("page=7 cancelled after 20/3 thumbnails", cancelled.takeCancelled())
+        assertNull(cancelled.takeSummary())
+    }
+
+    @Test
     fun batchLineReportsFetchedOfRequestedAndTimings() {
         assertEquals(
             "page=60 batch=2 n=11/12 reqMs=640 wallMs=700 bytes=120000",

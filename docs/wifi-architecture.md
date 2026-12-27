@@ -326,6 +326,9 @@ The Wi-Fi screen enters the grouped browser automatically once the session is re
   demand carries the revision, and a refresh bumps the generation (selection snapshots and range
   gestures are rejected on either change). This is the same mechanism as for pages before, keyed by
   day instead of `(day, offset)`.
+  The controller reuses the day's capture grouping for a preview-handle index, keyed by owner,
+  generation, revision, date and the published photo-list identity. A new page or catalog cannot
+  reuse an old capture even when a handle repeats; duplicate preview handles retain first-match order.
 - **Viewport-driven thumbnails.** The grid reports its visible captures plus two rows of margin
   (`requestThumbnails`). One serial loader per day takes at most 12 per batch, re-checks before every
   request that the tile is still wanted (fast scrolling drops not-yet-started requests; the request
@@ -334,6 +337,8 @@ The Wi-Fi screen enters the grouped browser automatically once the session is re
   budget. On insertion, inactive-page images are evicted first, then active offscreen, margin and,
   if necessary, visible images; ties follow insertion order. An image larger than the budget is not
   cached, and evicted images can be fetched again.
+  Page diagnostics retain only count, sums and maximum, so repeated fetches do not accumulate
+  samples; a summary and cancellation report remain mutually exclusive and are emitted at most once.
 - **Selection and download.** Long-press selects; dragging after a long-press selects a contiguous
   range within the day. The floating download button follows the settings' download format
   (`WifiDownloadFormatSetting`, key `wifi_default_download_format`): JPG plans one JPG per capture,

@@ -30,3 +30,26 @@ internal val WifiCameraPhoto.formatLabel: String
         "image/heif" -> "HEIF"
         else -> filename.substringAfterLast('.').uppercase()
     }
+
+/** One published page; the first capture with a preview handle wins, as in a linear search. */
+internal class PreviewCaptureIndex(
+    private val owner: String,
+    private val generation: Long,
+    private val revision: Long,
+    private val dateKey: String?,
+    private val photos: List<WifiCameraPhoto>,
+    captures: List<WifiCameraCapture>,
+) {
+    private val byHandle = buildMap {
+        for (capture in captures) {
+            val handle = capture.preview.handle
+            if (handle !in this) put(handle, capture)
+        }
+    }
+
+    fun matches(owner: String, browser: WifiPhotoBrowserState): Boolean =
+        this.owner == owner && generation == browser.browserGeneration &&
+            revision == browser.pageRevision && dateKey == browser.dateKey && photos === browser.photos
+
+    fun find(handle: Long): WifiCameraCapture? = byHandle[handle]
+}
