@@ -42,6 +42,30 @@ import kotlin.time.Duration.Companion.seconds
 @OptIn(ExperimentalCoroutinesApi::class)
 class WifiRemoteDownloadTest : WifiLoggingTest() {
     @Test
+    fun duplicateBrowseCannotDiscardAcceptedCatalog() = runTest {
+        val registry = CameraSessionRegistry()
+        val base = datedConnection()
+        val release = CompletableDeferred<Unit>()
+        val connection = object : WifiRemoteConnection by base {
+            override suspend fun openCatalog(): List<DateGroup> {
+                release.await()
+                return base.openCatalog()
+            }
+        }
+        val controller = WifiRemoteController(backgroundScope, registry, { _, _ -> connection }, {}, {})
+        controller.connect("camera", "127.0.0.1")
+        runCurrent()
+        controller.browseDates("camera")
+        runCurrent()
+        controller.browseDates("camera")
+        release.complete(Unit)
+        runCurrent()
+        val browser = registry.get("camera")!!.wifiRemote.photoBrowser
+        assertTrue(browser.open && !browser.loading && browser.dates.isNotEmpty())
+        controller.closeAndJoin()
+    }
+
+    @Test
     fun initialHistoryObserverThatNeverRegistersDoesNotBlockGallery() = runTest {
         val registry = CameraSessionRegistry()
         val base = datedConnection()
@@ -652,18 +676,24 @@ class WifiRemoteDownloadTest : WifiLoggingTest() {
         val base = datedConnection()
         val identity = downloadHistoryIdentity("camera", listOf(1), 1, base.photos.first(), 10, 11, WifiPhotoDownloadFormat.Original)!!
         val gate = CompletableDeferred<Unit>()
+        val secondCatalog = CompletableDeferred<Unit>()
+        var catalogCalls = 0
         val history = object : DownloadHistory {
             override val enabled = MutableStateFlow(true)
             override val revision = MutableStateFlow(0L)
             override suspend fun setEnabled(value: Boolean) { enabled.value = value }
             override suspend fun clear() { revision.value++ }
             override suspend fun existing(identities: Set<WifiDownloadHistoryIdentity>): Set<WifiDownloadHistoryIdentity> {
-                gate.await()
+                withContext(NonCancellable) { gate.await() }
                 return identities
             }
             override suspend fun record(identity: WifiDownloadHistoryIdentity, mediaId: Long, expectedRevision: Long) {}
         }
         val connection = object : WifiRemoteConnection by base {
+            override suspend fun openCatalog(): List<DateGroup> {
+                if (++catalogCalls == 2) secondCatalog.await()
+                return base.openCatalog()
+            }
             override fun historyIdentitiesSnapshot(camera: String): suspend () -> Map<WifiPhotoDownload, WifiDownloadHistoryIdentity> =
                 { mapOf(originalFile(1L) to identity) }
         }
@@ -673,11 +703,16 @@ class WifiRemoteDownloadTest : WifiLoggingTest() {
         runCurrent()
         controller.browseDates("camera")
         runCurrent()
+        controller.cancelPhotoOperation("camera")
+        runCurrent()
         controller.browseDates("camera")
+        runCurrent()
+        assertEquals(2, catalogCalls)
         gate.complete(Unit)
         runCurrent()
         assertTrue(registry.get("camera")!!.wifiRemote.photoBrowser.savedDownloads.isEmpty())
         assertTrue(registry.get("camera")!!.wifiRemote.photoBrowser.dates.isEmpty())
+        secondCatalog.complete(Unit)
     }
 
     @Test

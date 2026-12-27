@@ -960,8 +960,9 @@ class WifiRemoteController internal constructor(
      * can simply be retried.
      */
     fun browseDates(identifier: String) {
-        val generation = ++browserGeneration
+        var generation = 0L
         photoWork(identifier, { state ->
+            generation = ++browserGeneration
             state.copy(
                 photoBrowser = state.photoBrowser.copy(
                     open = true, loading = true, failed = false, browserGeneration = generation,
