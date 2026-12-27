@@ -42,6 +42,12 @@
 - 主机测试覆盖跨日选择和重试累计、单文件失败绑定、原件格式、取消与目录代次；清空本地历史后只保留本会话保存标记。换卡或物理卡、数据库身份缺失时不得恢复记录。
 - 验证十万项目录的后台身份匹配、取消与旧代次隔离；已保存的 JPG+RAW 在「每次询问」下重新下载时可分别提交 JPG、RAW 或全部原件。历史默认关闭，仅保存在本机；设备结果按 D-032 / D-061 豁免记录。
 
+#### 通信失流、取景与预览（自动 1）
+
+- `PtpIpCommandQueueTest`、`PtpIpEventMonitorTest`、`PtpIpSessionOpenerTest`、`AndroidPtpIpConnectionTest` 与 `SonyWifiSessionTest` 覆盖畸形帧、超时读丢片、事件失流与 EOF：立即释放等待者，排队动作不发送，连接关闭后允许用户重连。保留连接只关闭一次的断言。
+- `SonyLiveViewFrameDecoderTest`、`SonyLiveViewStreamTest`、`CameraHttpTransportTest` 覆盖碎片、填充、读取块所有权与慢消费者丢帧顺序；`PreviewDecodeTest` 和 `WifiRemoteDownloadTest` 覆盖预览取消、原生并发上限、旧图隔离与缩略图暂停归零。下载、历史、跳过及持久集合回归继续运行。
+- 用 `:heif:externalNativeBuildDebug :heif:compileDebugAndroidTestSources` 编译双 ABI JNI 和 HEIF 仪器测试；仅编译不证明原生取消运行时行为或真实相机兼容性。设备测试仍按 D-032 豁免。
+
 #### 位置状态与通知（自动 1，D-062）
 
 - 用主机测试模拟两台相机握手完成、尚无定位、拿到定位、分别成功和失败。清单与详情只显示各自的回执，通知不能把第二台也计为成功。联动关闭时显示相机的报告，保留 BLE 发送尝试。

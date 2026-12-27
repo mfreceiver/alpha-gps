@@ -411,6 +411,13 @@ succeeded and retain a completed photo. Cancellation is checked before that boun
 cancellation arrives during a successful commit, that photo can still be reported as saved; the
 batch checks cancellation before starting the next photo.
 
+Screen HEIF preview decoding is separate from original downloads and serialized by a shared permit.
+Cancelled callers stop waiting immediately; queued callers do not submit captured image bytes to the
+worker, while a running native decode retains the permit until it returns. Cancellation is checked
+at the native decoder's checkpoints, not guaranteed to interrupt a codec call already in progress.
+Closing or replacing the preview also releases its thumbnail hold exactly once, so old results cannot
+replace the current preview and thumbnail loading can resume.
+
 ## Live status and photo metadata (data layer only)
 
 Two read-only data layers sit beside the Wi-Fi remote. Neither draws UI; pages consume their flows.
@@ -611,6 +618,23 @@ Connection failures and feature failures are distinct. An unexpected network or 
 loss ends the connection; a failed preview can leave capture available. Browser/transfer errors stay
 in their feature state so the user can retry or return. Shutter timeouts remain uncertain rather
 than prompting a blind retry.
+
+An invalid PTP frame, EOF, or a cancelled Android read after consuming bytes retires the affected
+stream: framing cannot be recovered safely. The command queue releases active and queued waiters
+before physical socket cleanup, event-stream loss also closes the command queue, and session cleanup
+closes each packet connection once. Reconnection is user initiated; queued actions are never replayed.
+Live-view assembly preserves fragmented frames and padding while transferring owned complete reads;
+the bounded downstream stream drops older frames for a slow consumer, retaining their order.
+
+The host-only `LiveViewAllocationProbeTest` provides a repeatable decoder allocation comparison:
+it constructs an 18,176-byte padded JPEG payload in 4,096-byte chunks before measurement, warms up
+500 frames, then uses the JVM thread allocation counter for 2,000 decoded frames. On 2026-12-27,
+the `e4343e85` decoder allocated 74,989,872 bytes and the integrated decoder 38,640,488 bytes
+(about 48.5% less). Both runs used this same probe and host; the baseline run substituted only the
+decoder from that revision. Re-run with `./gradlew :sharednew:testAndroidHostTest --tests
+'*LiveViewAllocationProbeTest'` and read `LIVE_VIEW_ALLOC_BYTES` from its test XML. This is cumulative
+allocation on the decoder thread, not peak memory, end-to-end network allocation, elapsed-time,
+device frame rate or power; no device performance measurement was made.
 
 On Android, both Browse and RemoteControl open their PTP sockets through
 `AndroidCameraByteConnection`. A `SocketException` in the cause chain with
