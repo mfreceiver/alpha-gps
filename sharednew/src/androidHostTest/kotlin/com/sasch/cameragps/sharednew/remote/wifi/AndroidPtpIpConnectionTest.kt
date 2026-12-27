@@ -8,6 +8,7 @@ import kotlin.concurrent.thread
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
@@ -20,10 +21,11 @@ class AndroidPtpIpConnectionTest : WifiLoggingTest() {
     fun cancelledReadThatConsumesBytesRetiresSocketBeforeNextCommand() = runBlocking {
         val started = java.util.concurrent.CountDownLatch(1)
         val release = java.util.concurrent.CountDownLatch(1)
+        val closed = CompletableDeferred<Unit>()
         val writes = java.util.concurrent.atomic.AtomicInteger()
         val socket = object : Socket() {
             @Volatile var retired = false
-            override fun close() { retired = true; release.countDown() }
+            override fun close() { retired = true; release.countDown(); closed.complete(Unit) }
             override fun getOutputStream() = object : java.io.OutputStream() {
                 override fun write(b: Int) { if (retired) throw java.io.IOException(); writes.incrementAndGet() }
                 override fun write(b: ByteArray, off: Int, len: Int) {
@@ -52,6 +54,7 @@ class AndroidPtpIpConnectionTest : WifiLoggingTest() {
             assertEquals(PtpIpTransactionResult.Uncertain, queue.executeNoData(0x1002))
             assertEquals(PtpIpTransactionResult.Closed, queue.executeNoData(0xD2C6))
             assertEquals(1, writes.get())
+            withTimeout(1_000) { closed.await() }
             kotlin.test.assertTrue(socket.retired)
         } finally {
             queue.close()
@@ -64,10 +67,11 @@ class AndroidPtpIpConnectionTest : WifiLoggingTest() {
     fun cancelledReadThatConsumesBytesReportsStreamLossWithoutAnotherCommand() = runBlocking {
         val started = java.util.concurrent.CountDownLatch(1)
         val release = java.util.concurrent.CountDownLatch(1)
+        val closed = CompletableDeferred<Unit>()
         val writes = java.util.concurrent.atomic.AtomicInteger()
         val socket = object : Socket() {
             @Volatile var retired = false
-            override fun close() { retired = true; release.countDown() }
+            override fun close() { retired = true; release.countDown(); closed.complete(Unit) }
             override fun getOutputStream() = object : java.io.OutputStream() {
                 override fun write(b: Int) { if (retired) throw java.io.IOException(); writes.incrementAndGet() }
                 override fun write(b: ByteArray, off: Int, len: Int) {
@@ -105,6 +109,7 @@ class AndroidPtpIpConnectionTest : WifiLoggingTest() {
             kotlin.test.assertTrue(queue.streamClosed.value)
             assertEquals("command", withTimeout(1_000) { loss.await() })
             assertEquals(1, writes.get())
+            withTimeout(1_000) { closed.await() }
             kotlin.test.assertTrue(socket.retired)
         } finally {
             queue.close()
