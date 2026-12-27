@@ -269,6 +269,7 @@ class WifiRemoteController internal constructor(
     private val _photoPreview = MutableStateFlow<WifiPhotoPreview?>(null)
     val photoPreview = _photoPreview.asStateFlow()
     private var photoPreviewJob: Job? = null
+    private var releasePhotoPreviewHold: (() -> Unit)? = null
     private var sessionScope: CoroutineScope? = null
     private var activeConnection: WifiRemoteConnection? = null
     private var controlLinkLost = false
@@ -1363,6 +1364,11 @@ class WifiRemoteController internal constructor(
         clearPhotoPreview(id)
         _photoPreview.value = WifiPhotoPreview(handle)
         holdThumbnails()
+        val released = MutableStateFlow(false)
+        val releaseHold = {
+            if (released.compareAndSet(false, true)) releaseThumbnails()
+        }
+        releasePhotoPreviewHold = releaseHold
         photoPreviewJob = parent.launch {
             var image: ImageBitmap? = null
             for (photo in capture.previewCandidates) {
@@ -1382,7 +1388,7 @@ class WifiRemoteController internal constructor(
             currentCoroutineContext().ensureActive()
             _photoPreview.value = WifiPhotoPreview(handle, image, loading = false)
             if (image == null) log.d { "Camera screen preview unavailable; retaining thumbnail" }
-        }.also { it.invokeOnCompletion { releaseThumbnails() } }
+        }.also { it.invokeOnCompletion { releaseHold() } }
     }
 
     /**
@@ -1414,6 +1420,8 @@ class WifiRemoteController internal constructor(
 
     fun clearPhotoPreview(identifier: String) {
         if (!_owner.value.equals(identifier, true)) return
+        releasePhotoPreviewHold?.invoke()
+        releasePhotoPreviewHold = null
         photoPreviewJob?.cancel()
         photoPreviewJob = null
         _photoPreview.value = null
@@ -1602,6 +1610,8 @@ class WifiRemoteController internal constructor(
         if (_owner.value != id || state.phase != WifiRemotePhase.Ready || !state.canTransferImages ||
             state.capture == WifiCaptureStatus.Shooting || photoJob != null
         ) return
+        releasePhotoPreviewHold?.invoke()
+        releasePhotoPreviewHold = null
         photoPreviewJob?.cancel()
         photoPreviewJob = null
         metadataLoader.interrupt()
@@ -1853,6 +1863,8 @@ class WifiRemoteController internal constructor(
             coverDemand.value = CoverDemand(-1L, emptyList())
             failedCoverHandles.clear()
             _thumbnailsLoading.value = false
+            releasePhotoPreviewHold?.invoke()
+            releasePhotoPreviewHold = null
             thumbnailHolds.value = 0
             photoPreviewJob = null
             photoCatalog = emptyMap()
