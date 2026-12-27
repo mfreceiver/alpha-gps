@@ -757,7 +757,8 @@
     <string name="guide_startup_cause">“Cnct. while Power OFF” keeps Bluetooth awake while the camera is turned off.</string>
     <string name="viewer_raw_preview_tag">Preview</string>
     <string name="viewer_also_download_raw">Also download RAW</string>
-    <string name="wifi_remote_batch_retry_failed">Retry failed</string>
+    <string name="wifi_remote_batch_retry_failed">Retry remaining</string>
+    <string name="wifi_remote_batch_retry_total">This attempt: downloaded %1$d. Batch total: downloaded %2$d, skipped %3$d.</string>
     <string name="remote_entry">Remote shooting</string>
     <string name="remote_chooser_title">Remote shooting</string>
     <string name="remote_mode_ble_title">Bluetooth shutter</string>

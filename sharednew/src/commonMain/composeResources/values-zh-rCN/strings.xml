@@ -725,7 +725,8 @@
     <string name="guide_startup_cause">相机开启了“关机时连接”，关机状态下仍保持蓝牙唤醒。</string>
     <string name="viewer_raw_preview_tag">预览图</string>
     <string name="viewer_also_download_raw">也下载 RAW</string>
-    <string name="wifi_remote_batch_retry_failed">重试失败项</string>
+    <string name="wifi_remote_batch_retry_failed">重试未完成项</string>
+    <string name="wifi_remote_batch_retry_total">本次下载 %1$d 个；批次累计下载 %2$d 个，跳过 %3$d 个。</string>
     <string name="remote_entry">遥控拍摄</string>
     <string name="remote_chooser_title">遥控拍摄</string>
     <string name="remote_mode_ble_title">蓝牙快门</string>

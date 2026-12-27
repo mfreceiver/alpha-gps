@@ -167,6 +167,7 @@ import com.sasch.cameragps.sharednew.ui.theme.AlphaType
 import com.sasch.cameragps.sharednew.ui.theme.GlassLevel
 import com.sasch.cameragps.sharednew.ui.theme.MotionTokens
 import cameragps.sharednew.generated.resources.wifi_remote_back_busy
+import cameragps.sharednew.generated.resources.wifi_remote_batch_retry_total
 import cameragps.sharednew.generated.resources.wifi_remote_batch_retry_failed
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -537,7 +538,10 @@ internal fun WifiPhotoBrowser(
                 }
                 summary != null -> TransferFloatingBar(transferMotion) {
                     Text(
-                        if (summary.skippedCount == 0) stringResource(
+                        if (result.total != null) stringResource(
+                            Res.string.wifi_remote_batch_retry_total, summary.downloaded,
+                            result.total.downloaded, result.total.skippedCount,
+                        ) else if (summary.skippedCount == 0) stringResource(
                             Res.string.wifi_remote_batch_summary_no_skip, summary.downloaded
                         ) else stringResource(
                             Res.string.wifi_remote_batch_summary, summary.downloaded,

@@ -250,6 +250,31 @@ class WifiPhotoBrowserComposeTest {
     }
 
     @Test
+    fun retryResultShowsAttemptAndOriginalBatchTotal() {
+        val photos = dayPhotos().take(2)
+        showBrowser(WifiPhotoBrowserState(photos = photos))
+        compose.runOnIdle {
+            viewModel.togglePhotoSelection("capture-1")
+            viewModel.togglePhotoSelection("capture-2")
+            viewModel.requestBatchDownload(com.sasch.cameragps.sharednew.remote.wifi.WifiFormatPolicy.Original,
+                registry.get(cameraId)!!.wifiRemote) { }
+            registry.updateIfPresent(cameraId) { it.copy(wifiRemote = it.wifiRemote.copy(
+                imageTransfer = WifiImageTransferState(WifiImageTransferStatus.Failed),
+                photoBrowser = it.wifiRemote.photoBrowser.copy(savedDownloads = setOf(originalFile(1))),
+            )) }
+        }
+        compose.waitForIdle()
+        compose.runOnIdle {
+            viewModel.retryFailedBatchDownloads(registry.get(cameraId)!!.wifiRemote) { }
+            registry.updateIfPresent(cameraId) { it.copy(wifiRemote = it.wifiRemote.copy(
+                imageTransfer = WifiImageTransferState(WifiImageTransferStatus.Saved, completedFiles = 1, totalFiles = 1),
+                photoBrowser = it.wifiRemote.photoBrowser.copy(savedDownloads = setOf(originalFile(1), originalFile(2))),
+            )) }
+        }
+        compose.onNodeWithText("This attempt: downloaded 1. Batch total: downloaded 2, skipped 0.").assertExists()
+    }
+
+    @Test
     fun attemptsAndFailuresDoNotReplanTheSelectionUntilTheSavedFilesChange() {
         val photos = dayPhotos()
         val attemptedPhoto = photos.first()

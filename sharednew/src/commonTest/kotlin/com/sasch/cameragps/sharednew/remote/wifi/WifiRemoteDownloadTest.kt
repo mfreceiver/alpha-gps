@@ -581,6 +581,50 @@ class WifiRemoteDownloadTest : WifiLoggingTest() {
         assertEquals(WifiImageTransferStatus.Saved, state().imageTransfer.status)
         assertEquals(setOf("big"), model.selectedPhotoIds, "a selection made after submission survives the retry")
         assertEquals(WifiBatchSummary(2, emptyMap()), model.batchResult?.summary)
+        assertEquals(WifiBatchSummary(3, emptyMap()), model.batchResult?.total, "the original batch total includes the first partial save")
+        controller.closeAndJoin()
+    }
+
+    @Test
+    fun retryTotalRetainsCrossDaySavesAndOriginalSkipsAcrossCancellation() = runTest {
+        val registry = CameraSessionRegistry()
+        val connection = twoDayConnection().apply {
+            photos = photos.filterNot { it.handle == 7L }
+            downloadResults = Channel(Channel.UNLIMITED)
+        }
+        val controller = WifiRemoteController(backgroundScope, registry, { _, _ -> connection }, {}, {})
+        val model = WifiRemoteViewModel("camera", controller, testScheduler.timeSource, backgroundScope)
+        fun state() = registry.get("camera")!!.wifiRemote
+        val download: (List<WifiPhotoDownload>) -> Unit = { controller.downloadPhotos("camera", it) }
+        controller.connect("camera", "127.0.0.1")
+        runCurrent()
+        controller.browseDates("camera")
+        runCurrent()
+        controller.browseDate("camera", "2024-05-02")
+        runCurrent()
+        model.togglePhotoSelection("photo:0")
+        controller.showDates("camera")
+        runCurrent()
+        controller.browseDate("camera", "2024-05-01")
+        runCurrent()
+        model.togglePhotoSelection("photo:2")
+        model.togglePhotoSelection("photo:3")
+        model.requestBatchDownload(WifiFormatPolicy.RawOnly, state(), download)
+        runCurrent()
+        connection.downloadResults!!.send(WifiImageTransferState(WifiImageTransferStatus.Saved))
+        connection.downloadResults!!.send(WifiImageTransferState(WifiImageTransferStatus.Failed))
+        runCurrent()
+        model.retryFailedBatchDownloads(state(), download)
+        runCurrent()
+        controller.cancelPhotoOperation("camera")
+        runCurrent()
+        model.retryFailedBatchDownloads(state(), download)
+        runCurrent()
+        connection.downloadResults!!.send(WifiImageTransferState(WifiImageTransferStatus.Saved))
+        runCurrent()
+        val skips = mapOf(WifiSkipReason.NoRaw to 1)
+        assertEquals(WifiBatchSummary(1, skips), model.batchResult?.summary)
+        assertEquals(WifiBatchSummary(2, skips), model.batchResult?.total)
         controller.closeAndJoin()
     }
 

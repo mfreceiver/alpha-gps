@@ -126,7 +126,7 @@ internal fun shouldAutoConnectOnEntry(
 
 private val entryLog = logging("WifiBrowseEntry")
 
-internal class WifiBatchResult(val summary: WifiBatchSummary) {
+internal class WifiBatchResult(val summary: WifiBatchSummary, val total: WifiBatchSummary? = null) {
     var shownAt: TimeMark? = null
 }
 
@@ -488,11 +488,13 @@ class WifiRemoteViewModel internal constructor(
     private data class BatchAttempt(
         val downloads: List<WifiPhotoDownload>,
         val precedingTransfer: WifiImageTransferState,
+        val retry: Boolean,
     )
 
     private var pendingBatch by mutableStateOf<PendingBatch?>(null)
     internal val protectedBatchSelection: Set<String> get() = pendingBatch?.selection.orEmpty()
     private var batchAttempt: BatchAttempt? = null
+    private var batchAttemptsStarted = 0
     private var batchObserver: Job? = null
 
     private fun stopBatchObservation() {
@@ -504,6 +506,7 @@ class WifiRemoteViewModel internal constructor(
     internal fun clearPendingBatchRetry() {
         stopBatchObservation()
         pendingBatch = null
+        batchAttemptsStarted = 0
     }
 
     /** Failed or uncompleted files from the latest batch in the current catalog. */
@@ -538,7 +541,8 @@ class WifiRemoteViewModel internal constructor(
         val batch = checkNotNull(pendingBatch)
         stopBatchObservation()
         recordBatchSummary(WifiBatchSummary(downloads.size, batch.skipped))
-        batchAttempt = BatchAttempt(downloads, state.imageTransfer)
+        batchAttempt = BatchAttempt(downloads, state.imageTransfer, retry = batchAttemptsStarted > 0)
+        batchAttemptsStarted++
         batchObserver = (observerScope ?: viewModelScope).launch {
             controller.sessions.collect { noteBatchCompletion() }
         }
@@ -599,7 +603,10 @@ class WifiRemoteViewModel internal constructor(
             state.photoBrowser.savedDownloads.containsAll(attempt.downloads)
         ) {
             clearPendingBatchRetry()
-            settleBatch(WifiBatchSummary(transfer.completedFiles, batch.skipped), batch.selection, transfer)
+            val total = if (attempt.retry) WifiBatchSummary(
+                batch.downloads.toSet().count { it in state.photoBrowser.savedDownloads }, batch.skipped,
+            ) else null
+            settleBatch(WifiBatchSummary(transfer.completedFiles, batch.skipped), batch.selection, transfer, total)
         }
     }
 
@@ -607,12 +614,13 @@ class WifiRemoteViewModel internal constructor(
         summary: WifiBatchSummary,
         selection: Set<String>,
         transfer: WifiImageTransferState? = null,
+        total: WifiBatchSummary? = null,
     ) {
         endRangeSelection()
         selectedPhotos = selectedPhotos - selection
         settledTransfer = transfer
         batchSummary = summary
-        batchResult = WifiBatchResult(summary)
+        batchResult = WifiBatchResult(summary, total)
     }
 
     /** Consumed batch saves must never reappear as a generic transfer line after dismissal. */
