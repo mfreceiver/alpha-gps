@@ -75,6 +75,42 @@ class PlatformLocationSourceTest {
     }
 
     @Test
+    fun `repeated invalidation rotates retries through enabled providers`() {
+        val providers = FakeProviders()
+        val scheduler = FakeScheduler()
+        providers.enabled += listOf(LocationManager.FUSED_PROVIDER, LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
+        val source = PlatformLocationSource(providers, { 45_000 }, { 1_000_000 }, scheduler)
+        assertTrue(source.start())
+        providers.invalidCallbacks[0]() // fused -> GPS immediately
+        providers.invalidCallbacks[1]() // GPS -> delayed NETWORK
+        assertEquals(listOf(5_000L), scheduler.delays)
+        scheduler.runNext()
+        assertEquals(listOf(LocationManager.FUSED_PROVIDER, LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER), providers.registrations)
+        providers.invalidCallbacks[2]() // NETWORK -> delayed fused
+        assertEquals(listOf(5_000L, 10_000L), scheduler.delays)
+        scheduler.runNext()
+        assertEquals(LocationManager.FUSED_PROVIDER, providers.registrations.last())
+        source.stop()
+    }
+
+    @Test
+    fun `single invalid provider remains eligible for delayed retry`() {
+        val providers = FakeProviders()
+        val scheduler = FakeScheduler()
+        providers.enabled += LocationManager.GPS_PROVIDER
+        val source = PlatformLocationSource(providers, { 45_000 }, { 1_000_000 }, scheduler)
+        assertTrue(source.start())
+        providers.invalidCallbacks[0]()
+        scheduler.runNext()
+        assertEquals(listOf(LocationManager.GPS_PROVIDER, LocationManager.GPS_PROVIDER), providers.registrations)
+        providers.invalidCallbacks[1]()
+        assertEquals(listOf(5_000L, 10_000L), scheduler.delays)
+        scheduler.runNext()
+        assertEquals(3, providers.registrations.size)
+        source.stop()
+    }
+
+    @Test
     fun `unavailable providers retry with capped backoff then recover and stop cancels`() {
         val providers = FakeProviders()
         val scheduler = FakeScheduler()

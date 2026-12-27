@@ -76,8 +76,10 @@ class PlatformLocationSource internal constructor(
     }
 
     // Caller holds lock. A security failure retires recovery until the owner starts again.
-    private fun registerProvider(excluded: String? = null): Boolean {
-        for (provider in PROVIDERS) {
+    private fun registerProvider(excluded: String? = null, after: String? = null): Boolean {
+        val start = after?.let { (PROVIDERS.indexOf(it) + 1) % PROVIDERS.size } ?: 0
+        for (offset in PROVIDERS.indices) {
+            val provider = PROVIDERS[(start + offset) % PROVIDERS.size]
             if (provider == excluded) continue
             try {
                 if (!providers.isEnabled(provider)) continue
@@ -117,15 +119,15 @@ class PlatformLocationSource internal constructor(
         removeRegistration()
         if (!active) return
         if (recoveryInProgress) {
-            scheduleRetry()
+            scheduleRetry(after = provider)
         } else {
             recoveryInProgress = true
             recoveryStartedAt = elapsedNow()
-            if (!registerProvider(excluded = provider) && active) scheduleRetry()
+            if (!registerProvider(excluded = provider) && active) scheduleRetry(after = provider)
         }
     }
 
-    private fun scheduleRetry() {
+    private fun scheduleRetry(after: String) {
         val owner = generation
         val delay = retryDelayMs
         retryDelayMs = (retryDelayMs * 2).coerceAtMost(MAX_RETRY_MS)
@@ -133,8 +135,8 @@ class PlatformLocationSource internal constructor(
             synchronized(lock) {
                 if (!active || owner != generation) return@synchronized
                 retry = null
-                if (!registerProvider() && active) {
-                    scheduleRetry()
+                if (!registerProvider(after = after) && active) {
+                    scheduleRetry(after = after)
                 }
             }
         }
