@@ -21,6 +21,8 @@ import android.os.Looper
 import android.net.Uri
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.buffer
+import kotlinx.coroutines.channels.Channel
 
 /** Private, bounded records. The only persisted values are opaque identity digests and gallery row IDs. */
 internal class AndroidDownloadHistory private constructor(
@@ -31,12 +33,18 @@ internal class AndroidDownloadHistory private constructor(
     override val mediaChanges = callbackFlow {
         val resolver = context.applicationContext.contentResolver
         val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
-            override fun onChange(selfChange: Boolean) { trySend(Unit) }
+            override fun onChange(selfChange: Boolean) { trySend(null) }
+            override fun onChange(selfChange: Boolean, uri: Uri?) {
+                val parts = uri?.pathSegments
+                val id = if (uri?.authority == MediaStore.AUTHORITY && parts?.size == 4 &&
+                    parts[1] == "images" && parts[2] == "media") parts[3].toLongOrNull()?.takeIf { it >= 0 } else null
+                trySend(id)
+            }
         }
         resolver.registerContentObserver(Uri.parse("content://${MediaStore.AUTHORITY}"), true, observer)
-        trySend(Unit)
+        trySend(null)
         awaitClose { resolver.unregisterContentObserver(observer) }
-    }
+    }.buffer(Channel.UNLIMITED)
     constructor(context: Context) : this(context, { ids -> queryMedia(context.applicationContext, ids) }, {})
 
     constructor(context: Context, findExisting: (Set<Long>) -> Set<Long>) :
@@ -94,10 +102,10 @@ internal class AndroidDownloadHistory private constructor(
         }
     }
 
-    override suspend fun existing(identities: Set<WifiDownloadHistoryIdentity>): Set<WifiDownloadHistoryIdentity> =
+    override suspend fun snapshot(identities: Set<WifiDownloadHistoryIdentity>): Map<WifiDownloadHistoryIdentity, MediaFingerprint?> =
         withContext(Dispatchers.IO) {
             lock.withLock {
-                if (!mutableEnabled.value || identities.isEmpty()) return@withLock emptySet()
+                if (!mutableEnabled.value || identities.isEmpty()) return@withLock emptyMap()
                 val index = HashMap<String, Pair<Long, String>>()
                 onIndexQuery()
                 database.rawQuery("SELECT digest, media_id, media_digest FROM history", null).use { cursor ->
@@ -112,11 +120,22 @@ internal class AndroidDownloadHistory private constructor(
                     index[digest(identity)]?.let { candidates.add(identity to it) }
                 }
                 currentCoroutineContext().ensureActive()
-                if (candidates.isEmpty()) return@withLock emptySet()
+                if (candidates.isEmpty()) return@withLock emptyMap()
                 val present = try { findMedia(candidates.map { it.second.first }.toSet()) }
                 catch (cancelled: CancellationException) { throw cancelled }
-                catch (_: Exception) { return@withLock emptySet() }
-                candidates.filter { present[it.second.first] == it.second.second }.mapTo(mutableSetOf()) { it.first }
+                catch (_: Exception) { return@withLock emptyMap() }
+                candidates.filter { present[it.second.first] == it.second.second }.associate { it.first to MediaFingerprint(it.second.first, it.second.second) }
+            }
+        }
+
+    override suspend fun existing(identities: Set<WifiDownloadHistoryIdentity>): Set<WifiDownloadHistoryIdentity> = snapshot(identities).keys
+
+    override suspend fun revalidate(records: Map<WifiDownloadHistoryIdentity, MediaFingerprint?>): Set<WifiDownloadHistoryIdentity> =
+        withContext(Dispatchers.IO) {
+            lock.withLock {
+                if (!mutableEnabled.value || records.isEmpty()) return@withLock emptySet()
+                val present = findMedia(records.values.mapNotNull { it?.id }.toSet())
+                records.filterValues { it != null && present[it.id] == it.digest }.keys
             }
         }
 

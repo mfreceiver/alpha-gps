@@ -40,17 +40,40 @@ class AndroidDownloadHistoryTest {
 
     @Test fun mediaObserverReportsVolumeChangesAndUnregistersOnCancellation() = runBlocking {
         val history = AndroidDownloadHistory(context)
-        val events = Channel<Unit>(Channel.UNLIMITED)
-        val job = launch(start = CoroutineStart.UNDISPATCHED) { history.mediaChanges.collect { events.send(Unit) } }
+        val events = Channel<Long?>(Channel.UNLIMITED)
+        val job = launch(start = CoroutineStart.UNDISPATCHED) { history.mediaChanges.collect { events.send(it) } }
         withTimeout(2_000) { events.receive() }
         context.contentResolver.notifyChange(Uri.parse("content://media/external_primary/images/media/12"), null)
         shadowOf(Looper.getMainLooper()).idle()
-        withTimeout(2_000) { events.receive() }
+        assertEquals(12L, withTimeout(2_000) { events.receive() })
         job.cancelAndJoin()
         context.contentResolver.notifyChange(Uri.parse("content://media/external_primary/images/media/12"), null)
         shadowOf(Looper.getMainLooper()).idle()
         yield()
         assertTrue(events.tryReceive().isFailure)
+    }
+
+    @Test fun revalidationUsesVerifiedIdsWithoutScanningHistory() = runBlocking {
+        var scans = 0
+        val lookups = mutableListOf<Set<Long>>()
+        val present = mutableSetOf(12L, 13L)
+        val history = AndroidDownloadHistory(context, { scans++ }) { ids ->
+            lookups += ids
+            ids intersect present
+        }
+        history.setEnabled(false)
+        history.setEnabled(true)
+        val second = identity.copy(handle = 43)
+        history.record(identity, 12)
+        history.record(second, 13)
+        val snapshot = history.snapshot(setOf(identity, second))
+        assertEquals(1, scans)
+        lookups.clear()
+        present.remove(12)
+        assertTrue(history.revalidate(snapshot.filterKeys { it == identity }).isEmpty())
+        assertEquals(listOf(setOf(12L)), lookups)
+        assertEquals(1, scans)
+        history.setEnabled(false)
     }
 
     @Test fun realMediaStoreLookupBatchesCandidatesOffMainThread() = runBlocking {
