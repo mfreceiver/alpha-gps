@@ -315,7 +315,7 @@ internal fun DeviceCard(
                 // "inactive". Unsaved rows keep their static tap hint either way.
                 val status = when {
                     !device.isSaved -> RowStatus.TapToConnect
-                    !statusReady -> null
+                    !statusReady || locationDisabled -> null
                     isTransmissionActive -> RowStatus.Sending
                     else -> RowStatus.Inactive
                 }

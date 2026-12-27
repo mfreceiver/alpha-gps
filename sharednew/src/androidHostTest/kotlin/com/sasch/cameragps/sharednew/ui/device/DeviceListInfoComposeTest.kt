@@ -230,6 +230,13 @@ class DeviceListInfoComposeTest {
     }
 
     @Test
+    fun cameraReportedDisabledNeverShowsSendingAlongsideWarning() {
+        val paused = item(transmissionActive = true).copy(locationDisabledByCamera = true)
+        showList(onOpenDetails = {}, onOpenInfo = {}, items = mapOf(camera.identifier to paused))
+        compose.onAllNodesWithText("Sending location", substring = true).assertCountEquals(0)
+    }
+
+    @Test
     fun tappingTheCardOpensTheDevicePage() {
         var details = 0
         var info = 0
