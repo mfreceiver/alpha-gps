@@ -18,7 +18,7 @@ import java.security.MessageDigest
 internal class AndroidDownloadHistory(
     private val preferences: SharedPreferences,
     private val findExisting: (Set<Long>) -> Set<Long>,
-) {
+) : DownloadHistory {
     constructor(context: Context) : this(
         context.getSharedPreferences("wifi_download_history", Context.MODE_PRIVATE),
         { ids -> queryExisting(context.applicationContext, ids) },
@@ -26,12 +26,12 @@ internal class AndroidDownloadHistory(
 
     private val lock = Mutex()
     private val mutableEnabled = MutableStateFlow(preferences.getBoolean(ENABLED, false))
-    val enabled = mutableEnabled.asStateFlow()
+    override val enabled = mutableEnabled.asStateFlow()
     private val mutableRevision = MutableStateFlow(0L)
     /** Changes when previously restored results must be discarded. */
-    val revision = mutableRevision.asStateFlow()
+    override val revision = mutableRevision.asStateFlow()
 
-    suspend fun setEnabled(value: Boolean) = withContext(Dispatchers.IO) {
+    override suspend fun setEnabled(value: Boolean) = withContext(Dispatchers.IO) {
         lock.withLock {
             val edit = preferences.edit().putBoolean(ENABLED, value)
             if (!value) preferences.all.keys.filter { it.startsWith(PREFIX) }.forEach(edit::remove)
@@ -41,16 +41,17 @@ internal class AndroidDownloadHistory(
         }
     }
 
-    suspend fun clear() = withContext(Dispatchers.IO) {
+    override suspend fun clear() = withContext(Dispatchers.IO) {
         lock.withLock {
             val edit = preferences.edit()
             preferences.all.keys.filter { it.startsWith(PREFIX) }.forEach(edit::remove)
             check(edit.commit())
             mutableRevision.value++
+            Unit
         }
     }
 
-    suspend fun record(identity: WifiDownloadHistoryIdentity, mediaId: Long) = withContext(Dispatchers.IO) {
+    override suspend fun record(identity: WifiDownloadHistoryIdentity, mediaId: Long) = withContext(Dispatchers.IO) {
         if (mediaId < 0) return@withContext
         lock.withLock {
             if (!mutableEnabled.value) return@withLock
@@ -67,7 +68,7 @@ internal class AndroidDownloadHistory(
         }
     }
 
-    suspend fun existing(identities: Set<WifiDownloadHistoryIdentity>): Set<WifiDownloadHistoryIdentity> =
+    override suspend fun existing(identities: Set<WifiDownloadHistoryIdentity>): Set<WifiDownloadHistoryIdentity> =
         withContext(Dispatchers.IO) {
             lock.withLock {
                 if (!mutableEnabled.value || identities.isEmpty()) return@withLock emptySet()
@@ -122,3 +123,6 @@ internal class AndroidDownloadHistory(
         }
     }
 }
+
+/** Create once for the application and share with the Wi-Fi controller. */
+fun createAndroidDownloadHistory(context: Context): DownloadHistoryControl = AndroidDownloadHistory(context.applicationContext)

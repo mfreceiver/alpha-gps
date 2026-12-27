@@ -26,6 +26,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
@@ -76,6 +77,9 @@ internal interface WifiRemoteConnection {
         onProgress: (WifiImageTransferState) -> Unit
     ): WifiImageTransferState =
         WifiImageTransferState(WifiImageTransferStatus.Failed)
+
+    fun historyIdentities(camera: String): Map<WifiPhotoDownload, WifiDownloadHistoryIdentity> = emptyMap()
+    fun configureDownloadHistory(camera: String, history: DownloadHistory?) {}
 
     suspend fun closePhotoBrowser() {}
 
@@ -215,6 +219,7 @@ class WifiRemoteController internal constructor(
         { pixels, width, height, checkpoint -> letterboxBarCounts(pixels, width, height, checkpoint) },
     /** Delay without a newly decoded live-view frame before freezing the last frame and marking `liveViewPaused`. */
     private val liveViewStaleTimeoutMs: Long = 2_000L,
+    private val downloadHistory: DownloadHistory? = null,
 ) {
     private val log = logging("WifiRemoteController")
 
@@ -372,6 +377,25 @@ class WifiRemoteController internal constructor(
     /** Full handle index of pages that loaded successfully within the current generation. */
     private var photoCatalog = emptyMap<Long, WifiCameraPhoto>()
     private var previewIndex: PreviewCaptureIndex? = null
+    private var sessionSavedDownloads = emptySet<WifiPhotoDownload>()
+    private var restoredDownloads = emptySet<WifiPhotoDownload>()
+
+    init {
+        downloadHistory?.let { history ->
+            scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                history.revision.drop(1).collect {
+                    val toRemove = restoredDownloads - sessionSavedDownloads
+                    restoredDownloads = emptySet()
+                    val id = _owner.value ?: return@collect
+                    updateReady(id) { state ->
+                        state.copy(photoBrowser = state.photoBrowser.copy(
+                            savedDownloads = state.photoBrowser.savedDownloads - toRemove
+                        ))
+                    }
+                }
+            }
+        }
+    }
     private var captureRequests: Channel<Unit>? = null
 
     /**
@@ -892,10 +916,25 @@ class WifiRemoteController internal constructor(
             _dateCoverThumbnails.value = emptyMap()
             updateReady(id) { it.copy(hasLiveView = false, liveViewPaused = false) }
             val dates = connection.openCatalog()
+            sessionSavedDownloads = emptySet()
+            restoredDownloads = emptySet()
+            connection.configureDownloadHistory(id, downloadHistory)
+            val history = downloadHistory
+            if (history != null && history.enabled.value) {
+                val revision = history.revision.value
+                val identities = connection.historyIdentities(id)
+                val existing = try { history.existing(identities.values.toSet()) }
+                catch (cancelled: CancellationException) { throw cancelled }
+                catch (_: Exception) { emptySet() }
+                if (history.enabled.value && history.revision.value == revision) {
+                    restoredDownloads = identities.filterValues { it in existing }.keys
+                }
+            }
             updateReady(id) {
                 it.copy(
                     photoBrowser = it.photoBrowser.copy(
                         dates = dates, totalObjects = dates.sumOf { group -> group.count },
+                        savedDownloads = sessionSavedDownloads + restoredDownloads,
                         pageRevision = it.photoBrowser.pageRevision + 1
                     )
                 )
@@ -1405,6 +1444,7 @@ class WifiRemoteController internal constructor(
                 val saved = result.status == WifiImageTransferStatus.Saved
                 if (!saved) currentCoroutineContext().ensureActive()
                 val cancelledAfterSave = saved && !currentCoroutineContext().isActive
+                if (saved) sessionSavedDownloads = sessionSavedDownloads.withSavedDownload(download)
                 updateReady(id) {
                     it.copy(
                         imageTransfer = result.copy(
