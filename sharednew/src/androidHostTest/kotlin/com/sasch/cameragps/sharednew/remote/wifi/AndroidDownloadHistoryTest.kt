@@ -16,6 +16,10 @@ import org.robolectric.shadows.ShadowContentResolver
 import android.database.sqlite.SQLiteDatabase
 import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
@@ -66,6 +70,74 @@ class AndroidDownloadHistoryTest {
         shadowOf(Looper.getMainLooper()).idle()
         assertEquals(null, withTimeout(2_000) { events.receive() })
         job.cancelAndJoin()
+    }
+
+    @Test fun blockedMediaLookupDoesNotHoldHistoryLockAcrossClear() = runBlocking {
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        var block = false
+        val history = AndroidDownloadHistory(context) { ids ->
+            if (block) { started.countDown(); release.await(5, TimeUnit.SECONDS) }
+            ids
+        }
+        history.setEnabled(true)
+        history.record(identity, 12)
+        block = true
+        val lookup = async(Dispatchers.IO) { history.snapshot(setOf(identity)) }
+        try {
+            assertTrue(started.await(2, TimeUnit.SECONDS))
+            withTimeout(500) { history.clear() }
+        } finally {
+            release.countDown()
+            lookup.await()
+        }
+        assertTrue(history.existing(setOf(identity)).isEmpty())
+    }
+
+    @Test fun cancelledBlockedRecordDoesNotBlockClearOrWriteBackLate() = runBlocking {
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val calls = java.util.concurrent.atomic.AtomicInteger()
+        val history = AndroidDownloadHistory(context) { ids ->
+            calls.incrementAndGet()
+            started.countDown()
+            release.await(5, TimeUnit.SECONDS)
+            ids
+        }
+        history.setEnabled(true)
+        val record = launch(Dispatchers.IO) { history.record(identity, 12) }
+        try {
+            assertTrue(started.await(2, TimeUnit.SECONDS))
+            withTimeout(1_000) { record.cancelAndJoin(); history.clear() }
+            withTimeout(1_000) { history.record(identity.copy(handle = 43), 13) }
+            assertEquals(1, calls.get())
+        } finally { release.countDown() }
+        assertTrue(history.existing(setOf(identity)).isEmpty())
+    }
+
+    @Test fun revalidationWaitsForBusyQueryWithoutDiscardingValidMarkers() = runBlocking {
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        var block = false
+        val history = AndroidDownloadHistory(context) { ids ->
+            if (block) { started.countDown(); release.await(5, TimeUnit.SECONDS) }
+            ids
+        }
+        history.setEnabled(true)
+        history.record(identity, 12)
+        val records = history.snapshot(setOf(identity))
+        block = true
+        val first = async(Dispatchers.IO) { history.snapshot(setOf(identity)) }
+        try {
+            assertTrue(started.await(2, TimeUnit.SECONDS))
+            val second = async(Dispatchers.IO) { history.revalidate(records) }
+            kotlinx.coroutines.delay(350)
+            assertFalse(second.isCompleted)
+            release.countDown()
+            assertEquals(setOf(identity), withTimeout(2_000) { second.await() })
+            first.await()
+        } finally { release.countDown() }
+        Unit
     }
 
     @Test fun revalidationUsesVerifiedIdsWithoutScanningHistory() = runBlocking {

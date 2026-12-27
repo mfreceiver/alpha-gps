@@ -42,6 +42,95 @@ import kotlin.time.Duration.Companion.seconds
 @OptIn(ExperimentalCoroutinesApi::class)
 class WifiRemoteDownloadTest : WifiLoggingTest() {
     @Test
+    fun initialHistoryObserverThatNeverRegistersDoesNotBlockGallery() = runTest {
+        val registry = CameraSessionRegistry()
+        val base = datedConnection()
+        val history = object : DownloadHistory {
+            override val enabled = MutableStateFlow(true)
+            override val revision = MutableStateFlow(0L)
+            override val mediaChanges: Flow<Long?> = flow { awaitCancellation() }
+            override suspend fun setEnabled(value: Boolean) { enabled.value = value }
+            override suspend fun clear() { revision.value++ }
+            override suspend fun existing(identities: Set<WifiDownloadHistoryIdentity>) = identities
+            override suspend fun record(identity: WifiDownloadHistoryIdentity, mediaId: Long, expectedRevision: Long) {}
+        }
+        val controller = WifiRemoteController(backgroundScope, registry, { _, _ -> base }, {}, {}, downloadHistory = history,
+            historyDispatcher = kotlinx.coroutines.test.StandardTestDispatcher(testScheduler),
+            historyTimeoutDispatcher = kotlinx.coroutines.test.StandardTestDispatcher(testScheduler))
+        controller.connect("camera", "127.0.0.1")
+        runCurrent()
+        controller.browseDates("camera")
+        runCurrent()
+        advanceTimeBy(2_100)
+        runCurrent()
+        assertFalse(registry.get("camera")!!.wifiRemote.photoBrowser.loading)
+        assertTrue(registry.get("camera")!!.wifiRemote.photoBrowser.dates.isNotEmpty())
+    }
+
+    @Test
+    fun timedOutHistoryCannotRestoreAfterItsUncancellableLookupReturns() = runTest {
+        val registry = CameraSessionRegistry()
+        val base = datedConnection()
+        val identity = downloadHistoryIdentity("camera", listOf(1), 1, base.photos.first(), 10, 11, WifiPhotoDownloadFormat.Original)!!
+        val release = CompletableDeferred<Unit>()
+        val history = object : DownloadHistory {
+            override val enabled = MutableStateFlow(true)
+            override val revision = MutableStateFlow(0L)
+            override suspend fun setEnabled(value: Boolean) { enabled.value = value }
+            override suspend fun clear() { revision.value++ }
+            override suspend fun existing(identities: Set<WifiDownloadHistoryIdentity>): Set<WifiDownloadHistoryIdentity> =
+                withContext(NonCancellable) { release.await(); identities }
+            override suspend fun record(identity: WifiDownloadHistoryIdentity, mediaId: Long, expectedRevision: Long) {}
+        }
+        val connection = object : WifiRemoteConnection by base {
+            override fun historyIdentitiesSnapshot(camera: String): suspend () -> Map<WifiPhotoDownload, WifiDownloadHistoryIdentity> =
+                { mapOf(originalFile(1L) to identity) }
+        }
+        val dispatcher = kotlinx.coroutines.test.StandardTestDispatcher(testScheduler)
+        val controller = WifiRemoteController(backgroundScope, registry, { _, _ -> connection }, {}, {}, downloadHistory = history,
+            historyDispatcher = dispatcher, initialHistoryTimeoutMs = 100, historyTimeoutDispatcher = dispatcher)
+        controller.connect("camera", "127.0.0.1")
+        runCurrent()
+        controller.browseDates("camera")
+        runCurrent()
+        advanceTimeBy(101)
+        runCurrent()
+        assertFalse(registry.get("camera")!!.wifiRemote.photoBrowser.loading)
+        release.complete(Unit)
+        runCurrent()
+        assertTrue(registry.get("camera")!!.wifiRemote.photoBrowser.savedDownloads.isEmpty())
+        controller.leavePhotoBrowser("camera")
+        runCurrent()
+    }
+
+    @Test
+    fun observerFailureAbandonsPendingInitialLookupImmediately() = runTest {
+        val registry = CameraSessionRegistry()
+        val base = datedConnection()
+        val failed = CompletableDeferred<Unit>()
+        val history = object : DownloadHistory {
+            override val enabled = MutableStateFlow(true)
+            override val revision = MutableStateFlow(0L)
+            override val mediaChanges: Flow<Long?> = flow { emit(null); failed.await(); error("observer failed") }
+            override suspend fun setEnabled(value: Boolean) { enabled.value = value }
+            override suspend fun clear() { revision.value++ }
+            override suspend fun existing(identities: Set<WifiDownloadHistoryIdentity>): Set<WifiDownloadHistoryIdentity> { awaitCancellation() }
+            override suspend fun record(identity: WifiDownloadHistoryIdentity, mediaId: Long, expectedRevision: Long) {}
+        }
+        val dispatcher = kotlinx.coroutines.test.StandardTestDispatcher(testScheduler)
+        val controller = WifiRemoteController(backgroundScope, registry, { _, _ -> base }, {}, {}, downloadHistory = history,
+            historyDispatcher = dispatcher, historyTimeoutDispatcher = dispatcher)
+        controller.connect("camera", "127.0.0.1")
+        runCurrent()
+        controller.browseDates("camera")
+        runCurrent()
+        failed.complete(Unit)
+        runCurrent()
+        assertFalse(registry.get("camera")!!.wifiRemote.photoBrowser.loading)
+        assertTrue(registry.get("camera")!!.wifiRemote.photoBrowser.dates.isNotEmpty())
+    }
+
+    @Test
     fun mediaChangesRevalidateOnlyRestoredMarkersAndStopAfterClosingBrowser() = runTest {
         val registry = CameraSessionRegistry()
         val base = datedConnection()

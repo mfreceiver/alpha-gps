@@ -15,6 +15,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
@@ -32,6 +33,8 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.yield
@@ -265,6 +268,8 @@ class WifiRemoteController internal constructor(
     private val liveViewStaleTimeoutMs: Long = 2_000L,
     private val downloadHistory: DownloadHistory? = null,
     private val historyDispatcher: CoroutineDispatcher = Dispatchers.Default,
+    private val initialHistoryTimeoutMs: Long = 2_000L,
+    private val historyTimeoutDispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) {
     private val log = logging("WifiRemoteController")
 
@@ -276,6 +281,10 @@ class WifiRemoteController internal constructor(
      * loader) and tracked in [diagnosticJobs] (main-thread only) so [cancelDiagnostics] can stop them.
      */
     private val diagnosticsScope = CoroutineScope(SupervisorJob() + diagnosticsDispatcher)
+    // A stuck provider must not become a child that delays the browser's cancellation.
+    // Keep the slot until the detached operation actually exits, even after cancellation.
+    private val initialHistoryScope = CoroutineScope(SupervisorJob() + historyDispatcher)
+    private val initialHistoryLock = Mutex()
     private val diagnosticJobs = ArrayList<Job>()
 
     private fun cancelDiagnostics() {
@@ -989,6 +998,7 @@ class WifiRemoteController internal constructor(
             if (history != null && history.enabled.value) {
                 val registered = CompletableDeferred<Boolean>()
                 val initialLookupComplete = CompletableDeferred<Unit>()
+                val observationEnded = CompletableDeferred<Unit>()
                 val signals = Channel<Unit>(Channel.CONFLATED)
                 mediaChangeSignals = signals
                 pendingMediaIds = mutableSetOf()
@@ -1008,6 +1018,7 @@ class WifiRemoteController internal constructor(
                             catch (_: Exception) {
                                 observationFailed = true
                                 registered.complete(false)
+                                observationEnded.complete(Unit)
                                 invalidateRestoredDownloads()
                             }
                         }
@@ -1054,13 +1065,19 @@ class WifiRemoteController internal constructor(
                         }
                     }
                 }
-                val observing = if (mediaObservationJob != null) registered.await() else false
-                val revision = initialRevision
-                if (observing) {
-                    for (attempt in 0 until 3) {
-                        val epoch = mediaObservationEpoch
-                        val matched = try {
-                            withContext(historyDispatcher) {
+                val timeout = CoroutineScope(SupervisorJob() + historyTimeoutDispatcher).async { delay(initialHistoryTimeoutMs) }
+                var timedOut = false
+                try {
+                    val observing = if (mediaObservationJob != null) select {
+                        registered.onAwait { it }
+                        timeout.onAwait { timedOut = true; false }
+                    } else false
+                    val revision = initialRevision
+                    if (observing) {
+                        for (attempt in 0 until 3) {
+                            val epoch = mediaObservationEpoch
+                            if (!initialHistoryLock.tryLock()) break
+                            val lookup = initialHistoryScope.async {
                                 val identities = snapshot()
                                 val context = currentCoroutineContext()
                                 val candidates = HashSet<WifiDownloadHistoryIdentity>()
@@ -1080,16 +1097,30 @@ class WifiRemoteController internal constructor(
                                 }
                                 result to saved
                             }
-                        } catch (cancelled: CancellationException) { throw cancelled }
-                        catch (_: Exception) { RestoredHistoryIndex() to SavedDownloads.empty }
-                        if (observationFailed || !history.enabled.value || history.revision.value != revision ||
-                            browserGeneration != generation || _owner.value != id) break
-                        if (epoch == mediaObservationEpoch) {
-                            verified = matched.first
-                            restoredDownloads = matched.second
-                            break
+                            lookup.invokeOnCompletion { initialHistoryLock.unlock() }
+                            val matched = try {
+                                select<Pair<RestoredHistoryIndex, Set<WifiPhotoDownload>>?> {
+                                    lookup.onAwait { it }
+                                    observationEnded.onAwait { null }
+                                    timeout.onAwait { timedOut = true; null }
+                                }
+                            } catch (cancelled: CancellationException) { throw cancelled }
+                            catch (_: Exception) { null }
+                            finally { lookup.cancel() }
+                            if (matched == null) break
+                            if (observationFailed || !history.enabled.value || history.revision.value != revision ||
+                                browserGeneration != generation || _owner.value != id) break
+                            if (epoch == mediaObservationEpoch) {
+                                verified = matched.first
+                                restoredDownloads = matched.second
+                                break
+                            }
                         }
                     }
+                } finally { timeout.cancel() }
+                if (timedOut || observationFailed) {
+                    mediaObservationJob?.cancel()
+                    mediaObservationJob = null
                 }
                 initialLookupComplete.complete(Unit)
             }

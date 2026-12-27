@@ -18,16 +18,22 @@ import java.security.MessageDigest
 import android.database.ContentObserver
 import android.os.Handler
 import android.os.Looper
+import android.os.CancellationSignal
 import android.net.Uri
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.sync.Semaphore
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** Private, bounded records. The only persisted values are opaque identity digests and gallery row IDs. */
 internal class AndroidDownloadHistory private constructor(
     context: Context,
-    private val findMedia: (Set<Long>) -> Map<Long, String>,
+    private val findMedia: (Set<Long>, CancellationSignal) -> Map<Long, String>,
     private val onIndexQuery: () -> Unit,
 ) : DownloadHistory {
     override val mediaChanges = callbackFlow {
@@ -53,27 +59,46 @@ internal class AndroidDownloadHistory private constructor(
                 changed(id)
             }
         }
-        resolver.registerContentObserver(Uri.parse("content://${MediaStore.AUTHORITY}"), true, observer)
-        trySend(null)
+        val closed = AtomicBoolean(false)
+        val registrationStarted = registrationBusy.compareAndSet(false, true)
+        if (!registrationStarted) {
+            close(IllegalStateException("Media observer registration busy"))
+        } else {
+            registrationExecutor.execute {
+                try {
+                    resolver.registerContentObserver(Uri.parse("content://${MediaStore.AUTHORITY}"), true, observer)
+                    if (closed.get()) resolver.unregisterContentObserver(observer) else trySend(null)
+                } catch (error: Exception) {
+                    close(error)
+                } finally {
+                    registrationBusy.set(false)
+                }
+            }
+        }
         launch {
             for (ignored in wake) {
                 val batch = synchronized(guard) { pending.also { pending = mutableSetOf() } }
                 if (batch == null) send(null) else batch.forEach { send(it) }
             }
         }
-        awaitClose { resolver.unregisterContentObserver(observer); wake.close() }
+        awaitClose {
+            closed.set(true)
+            if (registrationStarted) registrationExecutor.execute { runCatching { resolver.unregisterContentObserver(observer) } }
+            wake.close()
+        }
     }
-    constructor(context: Context) : this(context, { ids -> queryMedia(context.applicationContext, ids) }, {})
+    constructor(context: Context) : this(context, { ids, signal -> queryMedia(context.applicationContext, ids, signal) }, {})
 
     constructor(context: Context, findExisting: (Set<Long>) -> Set<Long>) :
-        this(context, { ids -> findExisting(ids).associateWith { it.toString() } }, {})
+        this(context, { ids, _ -> findExisting(ids).associateWith { it.toString() } }, {})
 
     internal constructor(context: Context, onIndexQuery: () -> Unit, findExisting: (Set<Long>) -> Set<Long>) :
-        this(context, { ids -> findExisting(ids).associateWith { it.toString() } }, onIndexQuery)
+        this(context, { ids, _ -> findExisting(ids).associateWith { it.toString() } }, onIndexQuery)
     private val preferences = context.getSharedPreferences("wifi_download_history", Context.MODE_PRIVATE)
     private val database by lazy { openDatabase(context.applicationContext) }
 
     private val lock = Mutex()
+    private var recordGeneration = 0L
     private val mutableEnabled = MutableStateFlow(preferences.getBoolean(ENABLED, false))
     override val enabled = mutableEnabled.asStateFlow()
     private val mutableRevision = MutableStateFlow(0L)
@@ -100,14 +125,36 @@ internal class AndroidDownloadHistory private constructor(
         }
     }
 
+    // A provider can ignore cancellation forever. The single physical query slot stays occupied
+    // until it returns. Initial matching and recording fail closed after a short wait;
+    // revalidation waits cancellably so temporary contention does not erase valid markers.
+    private suspend fun lookupMedia(ids: Set<Long>, waitForSlot: Boolean = false): Map<Long, String> {
+        if (waitForSlot) queryPermit.acquire()
+        else if (withTimeoutOrNull(250) { queryPermit.acquire(); true } != true) return emptyMap()
+        return suspendCancellableCoroutine { continuation ->
+            val signal = CancellationSignal()
+            continuation.invokeOnCancellation {
+                if (cancellationBusy.compareAndSet(false, true)) cancellationExecutor.execute {
+                    try { signal.cancel() } finally { cancellationBusy.set(false) }
+                }
+            }
+            queryExecutor.execute {
+                val result = runCatching { findMedia(ids, signal) }
+                queryPermit.release()
+                continuation.resumeWith(result)
+            }
+        }
+    }
+
     override suspend fun record(identity: WifiDownloadHistoryIdentity, mediaId: Long, expectedRevision: Long) = withContext(Dispatchers.IO) {
-        if (mediaId < 0) return@withContext
+        if (mediaId < 0 || !mutableEnabled.value || mutableRevision.value != expectedRevision) return@withContext
+        val mediaDigest = try { withTimeoutOrNull(2_000) { lookupMedia(setOf(mediaId))[mediaId] } }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { null }
+        if (mediaDigest == null) return@withContext
         lock.withLock {
+            currentCoroutineContext().ensureActive()
             if (!mutableEnabled.value || mutableRevision.value != expectedRevision) return@withLock
-            val mediaDigest = try { findMedia(setOf(mediaId))[mediaId] }
-                catch (cancelled: CancellationException) { throw cancelled }
-                catch (_: Exception) { null }
-            if (mediaDigest == null) return@withLock
             val db = database
             db.beginTransaction()
             try {
@@ -117,13 +164,18 @@ internal class AndroidDownloadHistory private constructor(
                 db.execSQL("DELETE FROM history WHERE seq = (SELECT seq FROM history ORDER BY seq LIMIT 1) AND (SELECT count FROM metadata) > $LIMIT")
                 db.setTransactionSuccessful()
             } finally { db.endTransaction() }
+            recordGeneration++
         }
     }
 
     override suspend fun snapshot(identities: Set<WifiDownloadHistoryIdentity>): Map<WifiDownloadHistoryIdentity, MediaFingerprint?> =
         withContext(Dispatchers.IO) {
-            lock.withLock {
-                if (!mutableEnabled.value || identities.isEmpty()) return@withLock emptyMap()
+            val revisionAtStart: Long
+            val recordsAtStart: Long
+            val candidates = lock.withLock {
+                if (!mutableEnabled.value || identities.isEmpty()) return@withContext emptyMap()
+                revisionAtStart = mutableRevision.value
+                recordsAtStart = recordGeneration
                 val index = HashMap<String, Pair<Long, String>>()
                 onIndexQuery()
                 database.rawQuery("SELECT digest, media_id, media_digest FROM history", null).use { cursor ->
@@ -132,34 +184,45 @@ internal class AndroidDownloadHistory private constructor(
                         if (!cursor.isNull(2)) index[cursor.getString(0)] = cursor.getLong(1) to cursor.getString(2)
                     }
                 }
-                val candidates = ArrayList<Pair<WifiDownloadHistoryIdentity, Pair<Long, String>>>()
+                val result = ArrayList<Pair<WifiDownloadHistoryIdentity, Pair<Long, String>>>()
                 identities.forEachIndexed { position, identity ->
                     if (position % 64 == 0) currentCoroutineContext().ensureActive()
-                    index[digest(identity)]?.let { candidates.add(identity to it) }
+                    index[digest(identity)]?.let { result.add(identity to it) }
                 }
-                currentCoroutineContext().ensureActive()
-                if (candidates.isEmpty()) return@withLock emptyMap()
-                val present = try { findMedia(candidates.map { it.second.first }.toSet()) }
-                catch (cancelled: CancellationException) { throw cancelled }
-                catch (_: Exception) { return@withLock emptyMap() }
-                candidates.filter { present[it.second.first] == it.second.second }.associate { it.first to MediaFingerprint(it.second.first, it.second.second) }
+                result
             }
+            currentCoroutineContext().ensureActive()
+            if (candidates.isEmpty()) return@withContext emptyMap()
+            val present = try { lookupMedia(candidates.map { it.second.first }.toSet()) }
+                catch (cancelled: CancellationException) { throw cancelled }
+                catch (_: Exception) { return@withContext emptyMap() }
+            val unchanged = lock.withLock {
+                mutableEnabled.value && mutableRevision.value == revisionAtStart && recordGeneration == recordsAtStart
+            }
+            if (!unchanged) return@withContext emptyMap()
+            candidates.filter { present[it.second.first] == it.second.second }.associate { it.first to MediaFingerprint(it.second.first, it.second.second) }
         }
 
     override suspend fun existing(identities: Set<WifiDownloadHistoryIdentity>): Set<WifiDownloadHistoryIdentity> = snapshot(identities).keys
 
     override suspend fun revalidate(records: Map<WifiDownloadHistoryIdentity, MediaFingerprint?>): Set<WifiDownloadHistoryIdentity> =
         withContext(Dispatchers.IO) {
-            lock.withLock {
-                if (!mutableEnabled.value || records.isEmpty()) return@withLock emptySet()
-                val present = findMedia(records.values.mapNotNull { it?.id }.toSet())
-                records.filterValues { it != null && present[it.id] == it.digest }.keys
-            }
+            if (!mutableEnabled.value || records.isEmpty()) return@withContext emptySet()
+            val revisionAtStart = mutableRevision.value
+            val present = lookupMedia(records.values.mapNotNull { it?.id }.toSet(), waitForSlot = true)
+            if (!mutableEnabled.value || mutableRevision.value != revisionAtStart) return@withContext emptySet()
+            records.filterValues { it != null && present[it.id] == it.digest }.keys
         }
 
     private companion object {
         const val ENABLED = "enabled"
         const val LIMIT = 10_000
+        val registrationBusy = AtomicBoolean(false)
+        val registrationExecutor = Executors.newSingleThreadExecutor { runnable -> Thread(runnable, "AlphaHistoryObserver").apply { isDaemon = true } }
+        val queryPermit = Semaphore(1)
+        val cancellationBusy = AtomicBoolean(false)
+        val cancellationExecutor = Executors.newSingleThreadExecutor { runnable -> Thread(runnable, "AlphaHistoryCancel").apply { isDaemon = true } }
+        val queryExecutor = Executors.newSingleThreadExecutor { runnable -> Thread(runnable, "AlphaHistoryQuery").apply { isDaemon = true } }
 
         fun digest(identity: WifiDownloadHistoryIdentity): String {
             val bytes = ByteArrayOutputStream()
@@ -203,14 +266,14 @@ internal class AndroidDownloadHistory private constructor(
             return db
         }
 
-        fun queryMedia(context: Context, ids: Set<Long>): Map<Long, String> = buildMap {
+        fun queryMedia(context: Context, ids: Set<Long>, signal: CancellationSignal): Map<Long, String> = buildMap {
             val versions = mutableMapOf<String, String?>()
             ids.chunked(500).forEach { chunk ->
                 val selection = "${MediaStore.MediaColumns._ID} IN (${chunk.joinToString(",") { "?" }}) AND ${MediaStore.MediaColumns.IS_PENDING} = 0 AND ${MediaStore.MediaColumns.IS_TRASHED} = 0"
                 val columns = arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.VOLUME_NAME,
                     MediaStore.MediaColumns.GENERATION_ADDED, MediaStore.MediaColumns.SIZE, MediaStore.MediaColumns.MIME_TYPE)
                 val cursor = checkNotNull(context.contentResolver.query(MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
-                    columns, selection, chunk.map(Long::toString).toTypedArray(), null))
+                    columns, selection, chunk.map(Long::toString).toTypedArray(), null, signal))
                 cursor.use {
                     while (it.moveToNext()) {
                         if ((0..4).any(it::isNull)) continue
