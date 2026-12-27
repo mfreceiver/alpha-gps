@@ -36,6 +36,16 @@ class AndroidCameraImageStoreTest {
     private val info = SonyImageInfo(8, "DSC0123.JPG", "image/jpeg", "20260924T100000")
 
     @Test
+    fun publishedRowIsAvailableOnlyAfterSuccessfulCommit() = runBlocking {
+        Gallery(context.contentResolver) { java.io.ByteArrayOutputStream() }
+        val destination = AndroidCameraImageStore(context).create(info)
+        assertEquals(null, destination.committedMediaId)
+        destination.write(byteArrayOf(1, 2, 3))
+        destination.commit()
+        assertEquals(1L, destination.committedMediaId)
+    }
+
+    @Test
     fun writeFailingMidwaySurfacesTheFailureAndAbortRemovesThePendingEntry() = runBlocking {
         val stream = FailingOutputStream(acceptedBytes = 4)
         val gallery = Gallery(context.contentResolver) { stream }

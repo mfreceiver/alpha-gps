@@ -21,6 +21,7 @@ internal class AndroidCameraJpegDestination private constructor(
     private var output: CameraImageDestination? = null
     override var conversionFailed: Boolean = false
         private set
+    override val committedMediaId: Long? get() = output?.committedMediaId
 
     override suspend fun write(bytes: ByteArray) = withContext(Dispatchers.IO) {
         currentCoroutineContext().ensureActive()

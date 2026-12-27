@@ -51,6 +51,7 @@ internal class AndroidCameraImageStore(private val context: Context) : CameraIma
         }
         return object : CameraImageDestination {
             private var committed = false
+            override val committedMediaId: Long? get() = if (committed) uri.lastPathSegment?.toLongOrNull() else null
             override suspend fun write(bytes: ByteArray) = withContext(Dispatchers.IO) {
                 currentCoroutineContext().ensureActive()
                 try {

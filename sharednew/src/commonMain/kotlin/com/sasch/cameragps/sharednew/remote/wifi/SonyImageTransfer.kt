@@ -18,6 +18,7 @@ import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
 internal interface CameraImageDestination {
+    val committedMediaId: Long? get() = null
     suspend fun write(bytes: ByteArray)
     val conversionFailed: Boolean get() = false
     suspend fun prepare() {}
