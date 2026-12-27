@@ -11,7 +11,51 @@ import kotlin.test.assertEquals
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 
-class AndroidPtpIpConnectionTest {
+class AndroidPtpIpConnectionTest : WifiLoggingTest() {
+    @Test
+    fun cancelledReadThatConsumesBytesRetiresSocketBeforeNextCommand() = runBlocking {
+        val started = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        val writes = java.util.concurrent.atomic.AtomicInteger()
+        val socket = object : Socket() {
+            @Volatile var retired = false
+            override fun close() { retired = true; release.countDown() }
+            override fun getOutputStream() = object : java.io.OutputStream() {
+                override fun write(b: Int) { if (retired) throw java.io.IOException(); writes.incrementAndGet() }
+                override fun write(b: ByteArray, off: Int, len: Int) {
+                    if (retired) throw java.io.IOException()
+                    writes.incrementAndGet()
+                }
+            }
+            override fun getInputStream() = object : java.io.InputStream() {
+                override fun read(): Int = error("bulk read expected")
+                override fun read(b: ByteArray, off: Int, len: Int): Int {
+                    started.countDown()
+                    release.await()
+                    byteArrayOf(14, 0, 0, 0).copyInto(b, off)
+                    return 4
+                }
+            }
+        }
+        val transport = AndroidPtpIpConnection(socket)
+        val queue = PtpIpCommandQueue(transport, this, timeoutMs = 100)
+        val releaser = thread {
+            started.await()
+            Thread.sleep(250)
+            release.countDown()
+        }
+        try {
+            assertEquals(PtpIpTransactionResult.Uncertain, queue.executeNoData(0x1002))
+            assertEquals(PtpIpTransactionResult.Closed, queue.executeNoData(0xD2C6))
+            assertEquals(1, writes.get())
+            kotlin.test.assertTrue(socket.retired)
+        } finally {
+            queue.close()
+            transport.close()
+            releaser.join()
+        }
+    }
+
     @Test
     fun byteReadsRemainOwnedAfterLaterReads() = runBlocking {
         val input = object : java.io.InputStream() {

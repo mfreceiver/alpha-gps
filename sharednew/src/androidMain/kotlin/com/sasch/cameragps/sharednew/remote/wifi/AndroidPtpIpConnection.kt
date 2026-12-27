@@ -14,6 +14,7 @@ import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.SocketException
 import java.net.SocketTimeoutException
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.net.SocketFactory
 
 internal class AndroidPtpIpConnectionFactory(
@@ -33,26 +34,42 @@ internal class AndroidPtpIpConnection(socket: Socket) : PtpIpPacketConnection by
 internal class AndroidCameraByteConnection(private val socket: Socket) : CameraByteConnection {
     private val readMutex = Mutex()
     private val readBuffer = ByteArray(16 * 1024)
+    private val retired = AtomicBoolean(false)
 
     override suspend fun write(bytes: ByteArray) = withContext(Dispatchers.IO) {
         try {
+            if (retired.get()) throw CameraByteStreamClosed()
             socket.getOutputStream().write(bytes)
         } catch (failure: IOException) {
             throw CameraByteStreamClosed(failure)
         }
     }
 
-    override suspend fun read(): ByteArray? = withContext(Dispatchers.IO) {
-        readMutex.withLock {
-            while (true) {
-                currentCoroutineContext().ensureActive()
-                val count = try { socket.getInputStream().read(readBuffer) }
-                catch (_: SocketTimeoutException) { continue }
-                catch (failure: IOException) { throw CameraByteStreamClosed(failure) }
-                return@withLock if (count < 0) null else readBuffer.copyOf(count)
+    override suspend fun read(): ByteArray? {
+        var consumed = false
+        try {
+            return withContext(Dispatchers.IO) {
+                readMutex.withLock {
+                    while (true) {
+                        currentCoroutineContext().ensureActive()
+                        val count = try { socket.getInputStream().read(readBuffer) }
+                        catch (_: SocketTimeoutException) { continue }
+                        catch (failure: IOException) { throw CameraByteStreamClosed(failure) }
+                        if (count > 0) consumed = true
+                        return@withLock if (count < 0) null else readBuffer.copyOf(count)
+                    }
+                    @Suppress("UNREACHABLE_CODE")
+                    null
+                }
             }
-            @Suppress("UNREACHABLE_CODE")
-            null
+        } catch (cancelled: CancellationException) {
+            if (consumed) {
+                retired.set(true)
+                withContext(NonCancellable + Dispatchers.IO) {
+                    try { socket.close() } catch (_: IOException) { }
+                }
+            }
+            throw cancelled
         }
     }
 
