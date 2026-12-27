@@ -1,6 +1,7 @@
 package com.sasch.cameragps.sharednew.remote.wifi
 
 internal interface CameraByteConnection {
+    val streamLost: Boolean get() = false
     suspend fun write(bytes: ByteArray)
     /** Each returned array is owned by the caller and remains valid after later reads. */
     suspend fun read(): ByteArray?
@@ -10,6 +11,7 @@ internal interface CameraByteConnection {
 internal class CameraByteStreamClosed(cause: Throwable? = null) : Exception("Camera socket stream closed", cause)
 
 internal class CameraPtpIpConnection(private val connection: CameraByteConnection) : PtpIpPacketConnection {
+    override val streamLost: Boolean get() = connection.streamLost
     private val decoder = PtpIpPacketCodec()
     private val pending = ArrayDeque<PtpIpPacket>()
 

@@ -17,6 +17,7 @@ import kotlin.time.Duration.Companion.milliseconds
 
 /** One instance belongs to one TCP command connection. The transport performs socket I/O off Main. */
 internal interface PtpIpCommandTransport {
+    val streamLost: Boolean get() = false
     suspend fun send(packet: PtpIpPacket)
     suspend fun receive(): PtpIpPacket
     suspend fun closeAfterStreamLoss() {}
@@ -92,6 +93,12 @@ internal class PtpIpCommandQueue(
                     }
                 } catch (_: TimeoutCancellationException) {
                     log.w { "Wi-Fi PTP command 0x${pending.code.toString(16)} timed out after ${pending.timeoutMs}ms" }
+                    if (transport.streamLost) {
+                        _streamClosed.value = true
+                        pending.result.complete(PtpIpTransactionResult.Uncertain)
+                        active = null
+                        break
+                    }
                     PtpIpTransactionResult.Uncertain
                 } catch (cancelled: CancellationException) {
                     throw cancelled

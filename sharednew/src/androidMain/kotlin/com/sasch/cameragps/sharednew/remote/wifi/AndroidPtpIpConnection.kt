@@ -35,6 +35,7 @@ internal class AndroidCameraByteConnection(private val socket: Socket) : CameraB
     private val readMutex = Mutex()
     private val readBuffer = ByteArray(16 * 1024)
     private val retired = AtomicBoolean(false)
+    override val streamLost: Boolean get() = retired.get()
 
     override suspend fun write(bytes: ByteArray) = withContext(Dispatchers.IO) {
         try {
@@ -65,9 +66,7 @@ internal class AndroidCameraByteConnection(private val socket: Socket) : CameraB
         } catch (cancelled: CancellationException) {
             if (consumed) {
                 retired.set(true)
-                withContext(NonCancellable + Dispatchers.IO) {
-                    try { socket.close() } catch (_: IOException) { }
-                }
+                // The owner publishes stream loss before closing the socket.
             }
             throw cancelled
         }

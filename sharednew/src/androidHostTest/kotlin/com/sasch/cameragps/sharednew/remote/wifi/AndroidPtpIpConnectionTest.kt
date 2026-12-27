@@ -8,6 +8,10 @@ import kotlin.concurrent.thread
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 
@@ -52,6 +56,60 @@ class AndroidPtpIpConnectionTest : WifiLoggingTest() {
         } finally {
             queue.close()
             transport.close()
+            releaser.join()
+        }
+    }
+
+    @Test
+    fun cancelledReadThatConsumesBytesReportsStreamLossWithoutAnotherCommand() = runBlocking {
+        val started = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        val writes = java.util.concurrent.atomic.AtomicInteger()
+        val socket = object : Socket() {
+            @Volatile var retired = false
+            override fun close() { retired = true; release.countDown() }
+            override fun getOutputStream() = object : java.io.OutputStream() {
+                override fun write(b: Int) { if (retired) throw java.io.IOException(); writes.incrementAndGet() }
+                override fun write(b: ByteArray, off: Int, len: Int) {
+                    if (retired) throw java.io.IOException()
+                    writes.incrementAndGet()
+                }
+            }
+            override fun getInputStream() = object : java.io.InputStream() {
+                override fun read(): Int = error("bulk read expected")
+                override fun read(b: ByteArray, off: Int, len: Int): Int {
+                    started.countDown()
+                    release.await()
+                    byteArrayOf(14, 0, 0, 0).copyInto(b, off)
+                    return 4
+                }
+            }
+        }
+        val transport = AndroidPtpIpConnection(socket)
+        val queue = PtpIpCommandQueue(transport, this, timeoutMs = 100)
+        val eventReads = Channel<PtpIpPacket>()
+        val event = object : PtpIpPacketConnection {
+            override suspend fun send(packet: PtpIpPacket) = Unit
+            override suspend fun receive(): PtpIpPacket = eventReads.receive()
+            override suspend fun close() { eventReads.close() }
+        }
+        val session = PtpIpOpenedSession(PtpIpCommandAck(1, ByteArray(16), "camera", 1), queue, transport, event, this)
+        val loss = async(start = CoroutineStart.UNDISPATCHED) { session.streamLoss.first() }
+        val releaser = thread {
+            started.await()
+            Thread.sleep(250)
+            release.countDown()
+        }
+        try {
+            assertEquals(PtpIpTransactionResult.Uncertain, queue.executeNoData(0x1002))
+            kotlin.test.assertTrue(queue.streamClosed.value)
+            assertEquals("command", withTimeout(1_000) { loss.await() })
+            assertEquals(1, writes.get())
+            kotlin.test.assertTrue(socket.retired)
+        } finally {
+            queue.close()
+            loss.cancel()
+            session.close()
             releaser.join()
         }
     }
