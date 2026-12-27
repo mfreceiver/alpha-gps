@@ -5,12 +5,17 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -50,10 +55,14 @@ internal class PtpIpOpenedSession(
     val commands: PtpIpCommandQueue,
     private val commandConnection: PtpIpPacketConnection,
     val eventConnection: PtpIpPacketConnection,
-    scope: CoroutineScope,
+    private val scope: CoroutineScope,
 ) {
     private val sonyInitializer = SonyPtpInitializer(commands)
-    val events = PtpIpEventMonitor(eventConnection, scope) { commands.close() }
+    private val loss = CompletableDeferred<Unit>()
+    val events = PtpIpEventMonitor(eventConnection, scope) {
+        loss.complete(Unit)
+        commands.close()
+    }
     val streamLoss = merge(
         events.isClosed.filter { it }.map { "event" },
         commands.streamClosed.filter { it }.map { "command" },
@@ -61,8 +70,13 @@ internal class PtpIpOpenedSession(
     private val closeMutex = Mutex()
     private var closing = false
     private val closed = CompletableDeferred<Unit>()
+    private val commandLossWatcher: Job
 
     init {
+        commandLossWatcher = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            commands.streamClosed.first { it }
+            loss.complete(Unit)
+        }
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             streamLoss.first()
             close()
@@ -87,10 +101,25 @@ internal class PtpIpOpenedSession(
                 } finally {
                     commands.close()
                     events.close()
-                    try { eventConnection.close() } catch (_: Exception) { }
-                    try { commandConnection.close() } catch (_: Exception) { }
+                    // Detached ownership allows a non-cancellable socket close to finish after
+                    // a lost session has been retired, without holding up a new session.
+                    val cleanupJob = SupervisorJob()
+                    val cleanupScope = CoroutineScope(scope.coroutineContext + cleanupJob)
+                    val cleanup = cleanupScope.async {
+                        listOf(eventConnection, commandConnection).map { connection ->
+                            async { try { connection.close() } catch (_: Exception) { } }
+                        }.awaitAll()
+                    }
+                    cleanup.invokeOnCompletion { cleanupJob.cancel() }
+                    select<Unit> {
+                        cleanup.onAwait { }
+                        loss.onAwait {
+                            withTimeoutOrNull(1_000.milliseconds) { cleanup.await() }
+                        }
+                    }
                 }
             } finally {
+                commandLossWatcher.cancel()
                 closed.complete(Unit)
             }
         }

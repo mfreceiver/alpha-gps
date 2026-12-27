@@ -621,8 +621,13 @@ than prompting a blind retry.
 
 An invalid PTP frame, EOF, or a cancelled Android read after consuming bytes retires the affected
 stream: framing cannot be recovered safely. The command queue releases active and queued waiters
-before physical socket cleanup, event-stream loss also closes the command queue, and session cleanup
-closes each packet connection once. Reconnection is user initiated; queued actions are never replayed.
+before physical socket cleanup, including a request handed to a worker that has not yet resumed.
+Event-stream loss also closes the command queue. Session cleanup attempts each packet connection
+once and starts both closes independently, isolating failures. On stream loss it waits at most one
+second for physical cleanup; a detached owner retains the old connections until their closes return,
+without touching a replacement session. A non-cancellable platform close may remain blocked beyond
+that deadline; the deadline does not force it to finish. Normal session close waits for both closes.
+Reconnection is user initiated; queued actions are never replayed.
 Live-view assembly preserves fragmented frames and padding while transferring owned complete reads;
 the bounded downstream stream drops older frames for a slow consumer, retaining their order.
 

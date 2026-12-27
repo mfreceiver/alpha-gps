@@ -2,7 +2,9 @@ package com.sasch.cameragps.sharednew.remote.wifi
 
 import com.sasch.cameragps.sharednew.bluetooth.session.CameraSessionRegistry
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
@@ -10,6 +12,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -42,6 +45,7 @@ class SonyWifiSessionTest : WifiLoggingTest() {
         val operations = mutableListOf<Triple<Int, Int, List<Long>>>()
         val saved = mutableListOf<Byte>()
         var committed = false
+        var eventCloseGate: CompletableDeferred<Unit>? = null
 
         inner class Peer(val session: Int, val event: Boolean) : PtpIpPacketConnection {
             val replies = Channel<PtpIpPacket>(Channel.UNLIMITED)
@@ -56,6 +60,9 @@ class SonyWifiSessionTest : WifiLoggingTest() {
 
             override suspend fun close() {
                 closeCount++
+                if (event && session == 1) eventCloseGate?.let { gate ->
+                    withContext(NonCancellable) { gate.await() }
+                }
                 replies.close()
             }
 
@@ -477,6 +484,35 @@ class SonyWifiSessionTest : WifiLoggingTest() {
             } finally {
                 controller.closeAndJoin()
             }
+        }
+    }
+
+    @Test
+    fun blockedOldEventCloseDoesNotPreventControllerReconnect() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val camera = Camera().apply { eventCloseGate = gate }
+        val registry = CameraSessionRegistry()
+        val controller = WifiRemoteController(backgroundScope, registry, { _, scope -> camera.open(scope) }, {}, {})
+        try {
+            controller.connect("camera", "192.168.1.1")
+            runCurrent()
+            assertEquals(WifiRemotePhase.Ready, registry.get("camera")!!.wifiRemote.phase)
+            camera.channels[1].replies.close()
+            runCurrent()
+            assertEquals(1, camera.channels[0].closeCount)
+            advanceTimeBy(1_001)
+            runCurrent()
+            controller.connect("camera", "192.168.1.1")
+            runCurrent()
+            assertEquals(WifiRemotePhase.Ready, registry.get("camera")!!.wifiRemote.phase)
+            assertEquals(4, camera.channels.size)
+            gate.complete(Unit)
+            runCurrent()
+            assertEquals(WifiRemotePhase.Ready, registry.get("camera")!!.wifiRemote.phase)
+            assertEquals(listOf(1, 1, 0, 0), camera.channels.map { it.closeCount })
+        } finally {
+            gate.complete(Unit)
+            controller.closeAndJoin()
         }
     }
 

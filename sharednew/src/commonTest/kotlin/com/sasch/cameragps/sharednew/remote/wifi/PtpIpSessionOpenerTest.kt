@@ -2,8 +2,11 @@ package com.sasch.cameragps.sharednew.remote.wifi
 
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
@@ -16,6 +19,62 @@ import kotlin.test.assertTrue
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class PtpIpSessionOpenerTest : WifiLoggingTest() {
+    @Test
+    fun normalCloseWaitsForBothPhysicalCloses() = runTest {
+        val command = FakeConnection().apply { replies.trySend(commandAck()) }
+        val eventBase = FakeConnection().apply { replies.trySend(PtpIpPacket(PtpIpHandshake.INIT_EVENT_ACK, byteArrayOf())) }
+        val release = CompletableDeferred<Unit>()
+        val event = object : PtpIpPacketConnection by eventBase {
+            override suspend fun close() { release.await(); eventBase.close() }
+        }
+        val connections = ArrayDeque<PtpIpPacketConnection>(listOf(command, event))
+        val session = assertNotNull(PtpIpSessionOpener(
+            PtpIpConnectionFactory { connections.removeFirst() }, backgroundScope,
+        ).open(ByteArray(16), "AlphaGPS"))
+        val closing = async { session.close() }
+        try {
+            advanceTimeBy(2_000)
+            runCurrent()
+            assertTrue(command.closed)
+            assertTrue(!closing.isCompleted)
+        } finally { release.complete(Unit) }
+        closing.await()
+        assertTrue(eventBase.closed)
+    }
+    @Test
+    fun lostEventBlockedCloseDoesNotBlockCommandCloseOrNextSession() = runTest {
+        val command = FakeConnection().apply { replies.trySend(commandAck()) }
+        val eventBase = FakeConnection().apply { replies.trySend(PtpIpPacket(PtpIpHandshake.INIT_EVENT_ACK, byteArrayOf())) }
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val event = object : PtpIpPacketConnection by eventBase {
+            override suspend fun close() = withContext(NonCancellable) {
+                entered.complete(Unit)
+                release.await()
+                eventBase.close()
+            }
+        }
+        val nextCommand = FakeConnection().apply { replies.trySend(commandAck()) }
+        val nextEvent = FakeConnection().apply { replies.trySend(PtpIpPacket(PtpIpHandshake.INIT_EVENT_ACK, byteArrayOf())) }
+        val connections = ArrayDeque<PtpIpPacketConnection>(listOf(command, event, nextCommand, nextEvent))
+        val opener = PtpIpSessionOpener(PtpIpConnectionFactory { connections.removeFirst() }, backgroundScope)
+        val session = assertNotNull(opener.open(ByteArray(16), "AlphaGPS"))
+        try {
+            eventBase.replies.close()
+            runCurrent()
+            assertTrue(entered.isCompleted)
+            val closing = async { session.close() }
+            advanceTimeBy(2_000)
+            runCurrent()
+            assertTrue(command.closed, "command close must start independently")
+            assertTrue(closing.isCompleted, "blocked physical close must not indefinitely prevent reconnect")
+            closing.await()
+            assertNotNull(opener.open(ByteArray(16), "AlphaGPS")).close()
+        } finally {
+            release.complete(Unit)
+            runCurrent()
+        }
+    }
     @Test
     fun closeFailureIsAttemptedOnceAndDoesNotPreventOtherChannelClose() = runTest {
         val command = FakeConnection().apply { replies.trySend(commandAck()) }
@@ -130,7 +189,8 @@ class PtpIpSessionOpenerTest : WifiLoggingTest() {
             runCurrent()
             try {
                 assertTrue(closeEntered.isCompleted)
-                command.replies.send(PtpIpPacket(PtpIpPacketType.OPERATION_RESPONSE, byteArrayOf(1, 0x20, 3, 0, 0, 0)))
+                // Independent cleanup may already have physically closed the command channel.
+                command.replies.trySend(PtpIpPacket(PtpIpPacketType.OPERATION_RESPONSE, byteArrayOf(1, 0x20, 3, 0, 0, 0)))
                 runCurrent()
                 assertTrue(capture.isCompleted, "capture must be released immediately; closeFirst=$closeFirst")
                 assertEquals(PtpIpTransactionResult.Closed, capture.await())
