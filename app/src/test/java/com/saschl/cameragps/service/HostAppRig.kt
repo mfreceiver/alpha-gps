@@ -356,8 +356,10 @@ internal class HostAppRig(
  */
 @Implements(Service::class)
 class LocationForegroundServiceTypeShadow : ShadowService() {
+    companion object { var restricted = false }
     @Implementation(minSdk = 34)
     override fun startForeground(id: Int, notification: Notification, foregroundServiceType: Int) {
+        if (restricted) throw android.app.ForegroundServiceStartNotAllowedException("start restricted")
         val app = RuntimeEnvironment.getApplication()
         val located = listOf(ACCESS_FINE_LOCATION, ACCESS_COARSE_LOCATION).any {
             ContextCompat.checkSelfPermission(app, it) == PackageManager.PERMISSION_GRANTED

@@ -451,6 +451,11 @@ class LocationSenderService : LifecycleService() {
                 NotificationsHelper.buildWaitingNotification(this),
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION or ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE,
             )
+        } catch (e: android.app.ForegroundServiceStartNotAllowedException) {
+            Timber.w(e, "Foreground service promotion restricted")
+            isRunning = false
+            stopSelf()
+            return false
         } catch (e: SecurityException) {
             Timber.e("Failed to start foreground service due to missing permissions: ${e.message}")
             isRunning = false
