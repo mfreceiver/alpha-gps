@@ -96,6 +96,8 @@ architecture-guard: FAIL (基线外 1 处，过期键 0 条)
 
 **相机 Wi-Fi → 手机存储。** `WifiRemoteController` 是 Wi-Fi 会话的所有者：会话归属与代纪（owner / epoch）、前后台计时、后台下载最多保留多久，都在这里裁决。Android 专有的网络访问在 `sharednew/src/androidMain/`（`AndroidPtpIpConnection`、HTTP 传输，以及 `AndroidWifiRemote.kt` 里的工厂 `createAndroidWifiRemoteController`）；浏览与下载由 `SonyContentCatalog`、`SonyImageTransfer` 完成；落盘经 `CameraImageStore`（实现是 `AndroidCameraImageStore`），需要转码时走 heif。Wi-Fi 默认只在应用可见时保留；例外是已接受的单张或批量下载，它们在后台保留到任务结束。划走任务卡或在根页按返回是明确退出，下载也立即取消。完整规则与时限见 `AGENTS.md`「Android 后台与退出语义」。
 
+**下载历史。** `AppServices` 持有可选的本地 `DownloadHistory`，设置页控制启用与清除，Android 实现用私有 SQLite 保存身份摘要和已提交的媒体行。相机目录提供卡、数据库及文件信息；证据不足不恢复标记。控制器按目录代次在后台匹配稳定快照，将跨会话记录与本会话保存区分；清除历史时保留本会话标记。查看器允许用户明确重新下载，格式仍遵循设置。落盘成功后才登记历史；历史查询及存储失败不应中止照片传输。详见 `docs/wifi-architecture.md`。
+
 **退出。** `AppExitGate` 给每次退出清理盖上有归属（owner）与代纪（epoch）的戳：旧 Activity 的迟到回调、已退休的退出流的迟到回调都被拒绝，新的连接请求可以取消尚未执行的退出。完整规则见 `AGENTS.md`「Android 后台与退出语义」。
 
 **移除设备与系统驻留。** `DeviceDisassociationCoordinator` 协调设备解绑：无论是平台直接拒绝解绑且此前已停掉驻留（`presenceStopped`），还是解绑调用返回 `Success` 但随后复查仍发现原关联存在（`stopPresenceRequested`）并尝试恢复驻留，两种情况下 `DeviceRemovalOutcome.Rejected.presenceRestored` 均仅代表向系统恢复驻留观察的启动入口（`startPresenceObservation`）正常返回，不承诺系统之后持续有效，也不改变任何用户提示；不引入长期轮询或恢复登记表，也不按地址盲目补停，以避免误伤同址重新配对的新关联。
