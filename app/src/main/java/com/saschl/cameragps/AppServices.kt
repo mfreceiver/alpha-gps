@@ -16,6 +16,7 @@ import com.sasch.cameragps.sharednew.database.LogDatabase
 import com.sasch.cameragps.sharednew.database.devices.CameraDeviceDAO
 import com.sasch.cameragps.sharednew.database.getDatabaseBuilder
 import com.sasch.cameragps.sharednew.remote.wifi.createAndroidWifiRemoteController
+import com.sasch.cameragps.sharednew.remote.wifi.createAndroidDownloadHistory
 import com.sasch.cameragps.sharednew.ui.components.motion.BackdropClock
 import com.sasch.cameragps.sharednew.ui.components.motion.BackdropFrameReport
 import com.sasch.cameragps.sharednew.ui.components.motion.BackdropPerfMonitor
@@ -234,10 +235,12 @@ class AppServices(context: Context) {
     val pairingFailedDevice: StateFlow<String?> = _pairingFailedDevice
 
     private var appVisible = true
+    val downloadHistory by lazy { createAndroidDownloadHistory(appContext) }
     private val wifiRemoteDelegate = lazy {
         val deviceInfoWriteLock = Mutex()
         createAndroidWifiRemoteController(
             appContext, scope, orchestrator, virtualPhotos = DebugHooks.overrides?.let { it::virtualPhotos },
+            downloadHistory = downloadHistory,
         ) { mac, model, firmware ->
             val readAtMillis = Clock.System.now().toEpochMilliseconds()
             scope.launch {

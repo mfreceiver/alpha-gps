@@ -1,6 +1,14 @@
 package com.sasch.cameragps.sharednew.remote.wifi
 
 import android.content.Context
+import android.content.ContentProvider
+import android.content.ContentValues
+import android.database.Cursor
+import android.database.MatrixCursor
+import android.net.Uri
+import android.provider.MediaStore
+import android.os.Looper
+import org.robolectric.shadows.ShadowContentResolver
 import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.runBlocking
 import org.junit.Test
@@ -18,6 +26,32 @@ class AndroidDownloadHistoryTest {
     private val prefs = context.getSharedPreferences("history-test", Context.MODE_PRIVATE).also { it.edit().clear().commit() }
     private val photo = WifiCameraPhoto(42, "DSC0001.JPG", 1234, "image/jpeg", "2026-12-27T10:00:00")
     private val identity = downloadHistoryIdentity("camera", listOf(1), 1, photo, 100, 101, WifiPhotoDownloadFormat.Original)!!
+
+    @Test fun realMediaStoreLookupBatchesCandidatesOffMainThread() = runBlocking {
+        val selections = mutableListOf<List<String>>()
+        val provider = object : ContentProvider() {
+            override fun onCreate() = true
+            override fun getType(uri: Uri): String? = null
+            override fun insert(uri: Uri, values: ContentValues?): Uri? = null
+            override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?) = 0
+            override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?) = 0
+            override fun query(uri: Uri, projection: Array<out String>?, selection: String?, selectionArgs: Array<out String>?, sortOrder: String?): Cursor {
+                assertTrue(Looper.myLooper() != Looper.getMainLooper())
+                selections += requireNotNull(selectionArgs).toList()
+                return MatrixCursor(arrayOf(MediaStore.MediaColumns._ID)).apply { addRow(arrayOf(12L)) }
+            }
+        }
+        ShadowContentResolver.registerProviderInternal(MediaStore.AUTHORITY, provider)
+        val history = AndroidDownloadHistory(context)
+        history.setEnabled(false)
+        history.setEnabled(true)
+        val second = identity.copy(handle = 43)
+        history.record(identity, 12)
+        history.record(second, 13)
+        assertEquals(setOf(identity), history.existing(setOf(identity, second)))
+        assertEquals(setOf("12", "13"), selections.single().toSet())
+        history.setEnabled(false)
+    }
 
     @Test fun disabledByDefaultPersistsOnlyDigestAndIdAndClearDoesNotDeletePhotos() = runBlocking {
         var queries = 0

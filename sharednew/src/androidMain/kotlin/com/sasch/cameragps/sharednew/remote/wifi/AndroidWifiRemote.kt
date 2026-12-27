@@ -19,6 +19,7 @@ fun createAndroidWifiRemoteController(
     context: Context, scope: CoroutineScope,
     orchestrator: CameraSessionOrchestrator,
     virtualPhotos: ((String) -> VirtualPhotoLibrary?)? = null,
+    downloadHistory: DownloadHistoryControl = createAndroidDownloadHistory(context),
     onDeviceInfoRead: (String, String?, String?) -> Unit = { _, _, _ -> },
 ): WifiRemoteController {
     val connector = AndroidWifiRemoteConnector(context.applicationContext)
@@ -42,6 +43,7 @@ fun createAndroidWifiRemoteController(
         sessionConnector,
         onDeviceInfoRead = onDeviceInfoRead,
         onUserCancelRequested = orchestrator::noteWifiPreparationCancelledByUser,
+        downloadHistory = requireNotNull(downloadHistory as? DownloadHistory),
     )
 }
 
