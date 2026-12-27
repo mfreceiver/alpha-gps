@@ -47,11 +47,12 @@ class LocationTransmissionStateTest {
     @Test
     fun requiresQueuedLocationAndClearsOnDisconnectOrAppDisable() = runTest {
         val f = Fixture(backgroundScope)
+        f.source.elapsed = { testScheduler.currentTime }
         f.manager.onDeviceReady("A")
         runCurrent()
         assertTrue(f.manager.isActive.value)
         assertFalse(f.manager.isTransmitting.value)
-        f.source.locations.emit(fix())
+        f.source.locations.emit(fix().copy(elapsedRealtimeMillis = testScheduler.currentTime))
         runCurrent()
         assertTrue(f.manager.isTransmitting.value)
         f.allowed = false
@@ -60,7 +61,12 @@ class LocationTransmissionStateTest {
         f.allowed = true
         f.manager.onDeviceReady("A")
         runCurrent()
-        f.source.locations.emit(fix())
+        // A point stamped at the authorization boundary is still ineligible.
+        f.source.locations.emit(fix().copy(elapsedRealtimeMillis = testScheduler.currentTime))
+        runCurrent()
+        assertFalse(f.manager.isTransmitting.value)
+        advanceTimeBy(1)
+        f.source.locations.emit(fix().copy(elapsedRealtimeMillis = testScheduler.currentTime))
         runCurrent()
         assertTrue(f.manager.isTransmitting.value)
         f.ready.clear()
