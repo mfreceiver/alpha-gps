@@ -1,6 +1,8 @@
 package com.sasch.cameragps.sharednew.remote.wifi
 
 import android.net.Network
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -86,11 +88,11 @@ internal class AndroidCameraByteConnection(private val socket: Socket) : CameraB
                     AndroidCameraByteConnection(opened)
                 }
             } catch (failure: Throwable) {
-                withContext(NonCancellable + Dispatchers.IO) {
-                    try {
-                        socket?.close()
-                    } catch (cleanup: Exception) {
-                        failure.addSuppressed(cleanup)
+                // Socket.close may block in native code even under coroutine cancellation.
+                // Transfer the failed socket to independent IO cleanup before reporting failure.
+                socket?.let { failedSocket ->
+                    CoroutineScope(Dispatchers.IO).launch {
+                        try { failedSocket.close() } catch (_: Exception) { }
                     }
                 }
                 currentCoroutineContext().ensureActive()

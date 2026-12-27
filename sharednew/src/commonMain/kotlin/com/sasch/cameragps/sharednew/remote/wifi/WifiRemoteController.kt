@@ -104,6 +104,7 @@ internal interface WifiRemoteConnection {
     val liveViewFrames: Flow<WifiLiveViewFrame> get() = images.map { WifiLiveViewFrame(it) }
     fun liveViewFrames(diagnostics: WifiLiveViewDiagnostics): Flow<WifiLiveViewFrame> = liveViewFrames
     val lost: Flow<Unit>
+    fun networkLost() {}
     val isPtpOpen: Boolean get() = true
     val propertyChangedEvents: Flow<Unit> get() = emptyFlow()
     suspend fun probeProperties(): PropertyProbeStatus = PropertyProbeStatus.Unsupported

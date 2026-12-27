@@ -629,7 +629,13 @@ second for physical cleanup; a detached owner retains the old connections until 
 without touching a replacement session. A non-cancellable platform close may remain blocked beyond
 that deadline; the deadline does not force it to finish. A failed, timed-out or cancelled handshake
 uses the same independent cleanup and one-second wait, preserving the original failure or cancellation.
-Normal session close waits for both closes.
+The selected network is observed by its connection owner independently of UI loss collectors, including
+while a session is opening, closing, or being replaced. Automatic requests forward Lost/Unavailable
+into that owner during opening; loss cancels the opening attempt and bounds waiting for its cleanup
+to one second. Ordinary cancellation still waits for camera cleanup before releasing the lease, but
+a subsequent loss switches that wait to the same bound. A failed Android TCP connect transfers its
+raw socket to independent IO cleanup, since even `Socket.close` may block. Late cleanup owns only
+its old resources. Normal session close waits for both closes.
 Reconnection is user initiated; queued actions are never replayed.
 Live-view assembly preserves fragmented frames and padding while transferring owned complete reads;
 the bounded downstream stream drops older frames for a slow consumer, retaining their order.

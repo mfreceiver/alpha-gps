@@ -2,6 +2,7 @@ package com.sasch.cameragps.sharednew.remote.wifi
 
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.selects.select
 
 internal sealed interface CameraNetworkEvent<out N> {
     data class Available<N>(val network: N) : CameraNetworkEvent<N>
@@ -35,6 +36,7 @@ internal class AutomaticWifiRemoteConnector<N>(
     private val joinTimeoutMs: Long = 60_000,
     private val preconditions: WifiPreconditions? = null,
     private val openCameraWithPurpose: (suspend (N, String, CoroutineScope, WifiSessionPurpose) -> WifiRemoteConnection)? = null,
+    private val openCameraWithLoss: (suspend (N, String, CoroutineScope, WifiSessionPurpose, Flow<Unit>) -> WifiRemoteConnection)? = null,
 ) : WifiAutomaticConnector {
     /** The controller checks these before publishing a phase or claiming BLE controls. */
     override val phonePreconditions: WifiPreconditions? get() = preconditions
@@ -63,6 +65,9 @@ internal class AutomaticWifiRemoteConnector<N>(
         val requested = request(prepare(identifier)
             ?: throw WifiRemoteConnectException(WifiRemoteFailure.CameraSetupFailed))
         var connection: WifiRemoteConnection? = null
+        var opening: Deferred<WifiRemoteConnection>? = null
+        val requestLost = MutableStateFlow(false)
+        val networkScope = CoroutineScope(scope.coroutineContext + SupervisorJob())
         try {
             onPhase(WifiRemotePhase.AwaitingNetworkApproval)
             var available = false
@@ -81,21 +86,62 @@ internal class AutomaticWifiRemoteConnector<N>(
                 } as CameraNetworkEvent.Ready<N>
             } ?: throw WifiRemoteConnectException(if (available) WifiRemoteFailure.CameraAddressUnavailable
                 else WifiRemoteFailure.NetworkJoinFailed)
-            onPhase(WifiRemotePhase.OpeningSession)
-            val opened = openCameraWithPurpose?.invoke(ready.network, ready.host, scope, purpose)
-                ?: openCamera(ready.network, ready.host, scope)
-            connection = opened
-            return object : WifiRemoteConnection by opened {
-                override val lost = merge(opened.lost, requested.events.filter {
+            networkScope.launch(start = CoroutineStart.UNDISPATCHED) {
+                requested.events.first {
                     it == CameraNetworkEvent.Unavailable || it is CameraNetworkEvent.Lost && it.network == ready.network
-                }.map { Unit })
+                }
+                requestLost.value = true
+                connection?.networkLost()
+            }
+            onPhase(WifiRemotePhase.OpeningSession)
+            val openingTask = networkScope.async {
+                val result = openCameraWithLoss?.invoke(ready.network, ready.host, scope, purpose, requestLost.filter { it }.map { Unit })
+                    ?: openCameraWithPurpose?.invoke(ready.network, ready.host, scope, purpose)
+                    ?: openCamera(ready.network, ready.host, scope)
+                if (requestLost.value || !currentCoroutineContext().isActive) {
+                    if (requestLost.value) result.networkLost()
+                    withContext(NonCancellable) { result.close() }
+                    currentCoroutineContext().ensureActive()
+                    throw WifiRemoteConnectException(WifiRemoteFailure.NetworkLost)
+                }
+                connection = result
+                result
+            }
+            opening = openingTask
+            val lost = networkScope.async { requestLost.first { it } }
+            val opened = try {
+                select {
+                    openingTask.onAwait { it }
+                    lost.onAwait {
+                        throw WifiRemoteConnectException(WifiRemoteFailure.NetworkLost)
+                    }
+                }
+            } finally { lost.cancel() }
+            connection = opened
+            if (requestLost.value) opened.networkLost()
+            return object : WifiRemoteConnection by opened {
+                override val lost = merge(opened.lost, requestLost.filter { it }.map { Unit })
                 override suspend fun close() {
-                    try { opened.close() } finally { requested.close() }
+                    try { opened.close() } finally { networkScope.cancel(); requested.close() }
                 }
             }
         } catch (failure: Throwable) {
             withContext(NonCancellable) {
-                try { connection?.close() } finally { requested.close() }
+                try {
+                    opening?.let { task ->
+                        task.cancel()
+                        if (!task.isCompleted) {
+                            val loss = networkScope.async { requestLost.first { it } }
+                            try {
+                                select<Unit> {
+                                    task.onJoin { }
+                                    loss.onAwait { withTimeoutOrNull(1_000) { task.join() } }
+                                }
+                            } finally { loss.cancel() }
+                        }
+                    }
+                    connection?.close()
+                } finally { networkScope.cancel(); requested.close() }
             }
             throw failure
         }
