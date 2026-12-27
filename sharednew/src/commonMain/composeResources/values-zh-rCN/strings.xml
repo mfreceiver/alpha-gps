@@ -121,7 +121,7 @@
     <string name="is_there_documenation">有文档说明吗？</string>
     <string name="is_there_documenation_answer">文档与问题反馈：</string>
     <string name="how_about_privacy">隐私保护如何？</string>
-    <string name="how_about_privacy_answer">应用本身不收集或上传任何数据，也没有崩溃上报或统计功能。位置来自系统定位服务（GPS，以及系统在可用时提供的网络/融合定位，其运作方式由系统与设备厂商决定）；时间来自系统时钟，时区与夏令时偏移来自系统设置。应用不单独保存定位历史或轨迹；位置与时间只通过蓝牙发送给您配对的相机，相机断开连接后采集即会停止。蓝牙连接也支持快门操作。浏览和下载照片、实时取景与遥控相机使用相机自身的 Wi-Fi，点对点传输，不经互联网。用相机拍摄的照片可能包含相机写入的定位信息。下载的照片仅保存在本机。点击 GitHub、上游作者赞助页或排障中的 Sony 官方帮助链接时，将由浏览器打开，适用对应站点自己的隐私政策。不会向开发者或任何第三方发送任何内容。</string>
+    <string name="how_about_privacy_answer">应用本身不收集或上传任何数据，也没有崩溃上报或统计功能。位置来自系统定位服务（GPS，以及系统在可用时提供的网络/融合定位，其运作方式由系统与设备厂商决定）；时间来自系统时钟，时区与夏令时偏移来自系统设置。应用不单独保存定位历史或轨迹；位置与时间只通过蓝牙发送给您配对的相机，相机断开连接后采集即会停止。蓝牙连接也支持快门操作。浏览和下载照片、实时取景与遥控相机使用相机自身的 Wi-Fi，点对点传输，不经互联网。用相机拍摄的照片可能包含相机写入的定位信息。下载的照片仅保存在本机。点击 GitHub、上游作者赞助页或排障中的 Sony 官方帮助链接时，将由浏览器打开，适用对应站点自己的隐私政策。不会向开发者或任何第三方发送任何内容。 可选下载历史默认关闭。开启后仅在本机私有保存身份摘要和相册行标识，不保存文件名。可在设置中清空或关闭，均不删除照片。</string>
     <string name="app_standby_title">待机</string>
     <string name="app_standby_content">等待相机连接</string>
     <string name="enable_auto_start_description">开启后设备重启时自动重连所有已保存且启用的相机；应用更新后的自动重连仅受应用总开关控制。</string>
@@ -407,7 +407,7 @@
     <string name="wifi_remote_photo_captured">已拍摄：%1$s</string>
     <string name="wifi_remote_download_format">下载 %1$s</string>
     <string name="wifi_remote_photo_close">关闭</string>
-    <string name="wifi_remote_browser_hint">将原始 JPEG、RAW 和 HEIF 文件下载到手机相册。较新的相机仅浏览卡槽 1。相机上的文件会保留。请在下载完成前保持此页面打开。</string>
+    <string name="wifi_remote_browser_hint">将原始 JPEG、RAW 和 HEIF 文件下载到手机相册。较新的相机仅浏览卡槽 1。相机上的文件会保留。请在下载完成前保持此页面打开。「仅未保存」依据本次会话及开启后的本地历史；打开已保存照片可重新下载。</string>
     <string name="wifi_remote_browser_loading">正在读取相机照片…</string>
     <string name="wifi_remote_browser_failed">无法读取相机照片或切换传输模式。请重试；如果相机正忙，请断开连接后重新连接。</string>
     <string name="wifi_remote_browser_empty">该日期下没有支持的照片。</string>
@@ -515,7 +515,7 @@
     <string name="m9_privacy_use_bluetooth">蓝牙与附近设备</string>
     <string name="m9_privacy_use_bluetooth_desc">用于发现、配对和连接相机，发送位置与时间，以及操作蓝牙快门。</string>
     <string name="m9_privacy_use_wifi">相机 Wi-Fi 与本地网络</string>
-    <string name="m9_privacy_use_wifi_desc">仅用于连接相机自身的 Wi-Fi 以浏览和下载照片、实时取景和遥控相机，点对点传输，不经互联网。</string>
+    <string name="m9_privacy_use_wifi_desc">仅用于连接相机自身的 Wi-Fi 以浏览和下载照片、实时取景和遥控相机，点对点传输，不经互联网。 可选下载历史默认关闭。开启后仅在本机私有保存身份摘要和相册行标识，不保存文件名。可在设置中清空或关闭，均不删除照片。</string>
     <string name="m9_privacy_use_notifications">通知</string>
     <string name="m9_privacy_use_notifications_desc">仅用于显示连接与同步状态。</string>
     <string name="m9_privacy_use_logs">日志</string>
@@ -929,4 +929,12 @@
     <string name="precision_excessive">位置受限：定位精度超过 30 米</string>
     <string name="wifi_remote_batch_skip_continue">跳过此项并继续</string>
     <string name="wifi_remote_transfer_file_format_rejected">相机不接受此文件的格式。</string>
+    <string name="history_title">记住下载记录</string>
+    <string name="history_description">默认关闭。开启后在本机私有保存跨会话记录；关闭会清除记录，不删除相册中的照片。</string>
+    <string name="history_clear">清空下载记录</string>
+    <string name="history_clear_description">仅清除历史记录，不删除照片；本次会话的下载标记保留。</string>
+    <string name="history_error">无法更新下载记录，请重试。</string>
+    <string name="history_cleared">下载记录已清空。</string>
+    <string name="history_redownload">重新下载</string>
+    <string name="history_filter_scope">隐藏本次会话已保存或本地历史已记住的全部可下载文件；历史不会匹配身份信息不足的文件。</string>
 </resources>

@@ -31,6 +31,7 @@ import cameragps.sharednew.generated.resources.Res
 import cameragps.sharednew.generated.resources.arrow_back_24px
 import cameragps.sharednew.generated.resources.back
 import cameragps.sharednew.generated.resources.close_24px
+import cameragps.sharednew.generated.resources.history_filter_scope
 import cameragps.sharednew.generated.resources.mw_filter_only_unsaved
 import cameragps.sharednew.generated.resources.mw_options_grid_size
 import cameragps.sharednew.generated.resources.mw_options_labels
@@ -242,6 +243,7 @@ private fun WifiGridOptionsPopover(
                 OptionSwitch(stringResource(Res.string.mw_filter_only_unsaved), options.onlyUnsaved) {
                     onChange(options.copy(onlyUnsaved = it))
                 }
+                Text(stringResource(Res.string.history_filter_scope), style = AlphaType.Caption, color = AlphaTheme.colors.textSecondary)
             }
         }
     }

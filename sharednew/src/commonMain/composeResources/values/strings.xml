@@ -257,7 +257,7 @@
     <string name="language_german">Deutsch</string>
     <string name="language_chinese">简体中文</string>
     <string name="how_about_privacy">How about privacy?</string>
-    <string name="how_about_privacy_answer">The app itself does not collect or upload any data, and it has no crash reporting or analytics. Position comes from the system location service (GPS, and network or fused positioning where available); time comes from the system clock, and time zone and daylight-saving offsets from system settings. Positioning depends on the system and device vendor, not this app. The app keeps no separate location history or tracks of its own; position and time are only sent over Bluetooth to the camera you have paired, and collection stops as soon as the camera disconnects. The Bluetooth connection also supports the shutter. Browsing and downloading photos, live view and remote camera control use the camera's own Wi-Fi, point to point, without going through the internet. Photos you take with the camera may contain location data the camera wrote into them. Photos you download are saved only on this device. Links to GitHub, the upstream author's sponsor page and Sony's official troubleshooting help open in your browser when selected and are covered by those sites' own privacy policies. Nothing is sent to the developer or any third party.</string>
+    <string name="how_about_privacy_answer">The app itself does not collect or upload any data, and it has no crash reporting or analytics. Position comes from the system location service (GPS, and network or fused positioning where available); time comes from the system clock, and time zone and daylight-saving offsets from system settings. Positioning depends on the system and device vendor, not this app. The app keeps no separate location history or tracks of its own; position and time are only sent over Bluetooth to the camera you have paired, and collection stops as soon as the camera disconnects. The Bluetooth connection also supports the shutter. Browsing and downloading photos, live view and remote camera control use the camera's own Wi-Fi, point to point, without going through the internet. Photos you take with the camera may contain location data the camera wrote into them. Photos you download are saved only on this device. Links to GitHub, the upstream author's sponsor page and Sony's official troubleshooting help open in your browser when selected and are covered by those sites' own privacy policies. Nothing is sent to the developer or any third party. Optional download history is off by default. When enabled, private local records contain identity digests and gallery row IDs, not filenames. Clear it in Settings or turn it off; neither deletes photos.</string>
     <!-- Device management strings -->
     <string name="device_management">Device Management</string>
     <string name="no_devices_found">No devices found</string>
@@ -442,7 +442,7 @@
     <string name="wifi_remote_photo_captured">Captured: %1$s</string>
     <string name="wifi_remote_download_format">Download %1$s</string>
     <string name="wifi_remote_photo_close">Close</string>
-    <string name="wifi_remote_browser_hint">Download original JPEG, RAW and HEIF files to your photo library. Browses card slot 1 on newer cameras. Files stay on the camera. Keep this screen open until the download finishes.</string>
+    <string name="wifi_remote_browser_hint">Download original JPEG, RAW and HEIF files to your photo library. Browses card slot 1 on newer cameras. Files stay on the camera. Keep this screen open until the download finishes. The Only unsaved filter uses this session and, if enabled, private download history. Open a saved photo to download it again.</string>
     <string name="wifi_remote_browser_loading">Reading camera photos…</string>
     <string name="wifi_remote_browser_failed">Could not read camera photos or change transfer mode. Retry, or disconnect and reconnect if the camera is busy.</string>
     <string name="wifi_remote_browser_empty">No supported photos on this date.</string>
@@ -547,7 +547,7 @@
     <string name="m9_privacy_use_bluetooth">Bluetooth and nearby devices</string>
     <string name="m9_privacy_use_bluetooth_desc">Used to find, pair with and connect to your camera, send location and time, and operate the Bluetooth shutter.</string>
     <string name="m9_privacy_use_wifi">Camera Wi-Fi and local network</string>
-    <string name="m9_privacy_use_wifi_desc">Used only to connect to the camera\'s own Wi-Fi for browsing and downloading photos, live view and remote control, point to point and not through the internet.</string>
+    <string name="m9_privacy_use_wifi_desc">Used only to connect to the camera\'s own Wi-Fi for browsing and downloading photos, live view and remote control, point to point and not through the internet. Optional download history is off by default. When enabled, private local records contain identity digests and gallery row IDs, not filenames. Clear it in Settings or turn it off; neither deletes photos.</string>
     <string name="m9_privacy_use_notifications">Notifications</string>
     <string name="m9_privacy_use_notifications_desc">Used only to show the connection and sync status.</string>
     <string name="m9_privacy_use_logs">Logs</string>
@@ -961,4 +961,12 @@
     <string name="precision_excessive">Accuracy worse than 30 m: location restricted</string>
     <string name="wifi_remote_batch_skip_continue">Skip this item and continue</string>
     <string name="wifi_remote_transfer_file_format_rejected">The camera rejected this file’s format.</string>
+    <string name="history_title">Remember downloads</string>
+    <string name="history_description">Off by default. Keeps a private local history across sessions. Turning this off clears it; photos stay in your gallery.</string>
+    <string name="history_clear">Clear download history</string>
+    <string name="history_clear_description">Removes remembered records, not photos. Current session downloads remain marked.</string>
+    <string name="history_error">Could not update download history. Please try again.</string>
+    <string name="history_cleared">Download history cleared.</string>
+    <string name="history_redownload">Download again</string>
+    <string name="history_filter_scope">Hides captures whose downloadable files were saved in this session or remembered in local history. History cannot match files without reliable identity.</string>
 </resources>

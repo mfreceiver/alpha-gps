@@ -353,6 +353,7 @@ class MainActivity : AppCompatActivity() {
                         glassNavEntry(AppDestination.Settings) {
                             SettingsScreen(
                                 whatsNew = whatsNew,
+                                downloadHistory = AppServices.from(context).downloadHistory,
                                 onBackClick = {
                                     popBackStackIfPossible()
                                 },

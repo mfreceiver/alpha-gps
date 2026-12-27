@@ -991,8 +991,8 @@ private fun PhotoTransferStatus(transfer: WifiImageTransferState) {
                     statusColor,
                     statusMotion,
                 )
-                // Already-saved files are session-memory only: re-downloading after a reconnect
-                // duplicates them, so connection-related failures warn about that explicitly.
+                // History is optional and cannot identify every file; reconnecting and downloading
+                // again can create copies, so connection failures warn about that explicitly.
                 if (transfer.failureReason == WifiTransferFailureReason.Timeout ||
                     (transfer.failureReason == WifiTransferFailureReason.Protocol && !transfer.skippableFileFailure)
                 ) {

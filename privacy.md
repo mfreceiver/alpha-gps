@@ -28,7 +28,12 @@ system and the device vendor's settings, not by this app.
 - **Camera Wi-Fi / local network** — used only to connect to the camera's own Wi-Fi to browse and
   download photos, use live view, and control remote shooting and available camera settings. This
   connection is point to point and does not go through the internet.
-  Downloaded photos are saved to your device's gallery; nothing is uploaded.
+  Downloaded photos are saved to your device's gallery; nothing is uploaded. Optional download
+  history is off by default. When enabled, it stores bounded private identity digests and gallery
+  row IDs on the device to recognize downloads in later sessions. The app checks that the gallery
+  item still exists. It does not store filenames in this history. Clear it in Settings or turn the
+  feature off to remove its records; neither action deletes photos. The history is excluded from
+  backup.
 - **Notifications** — used only to show the connection and synchronization status of the
   foreground service.
 - **Logs** — kept only on your device. The logs do not contain precise coordinates. Copying or

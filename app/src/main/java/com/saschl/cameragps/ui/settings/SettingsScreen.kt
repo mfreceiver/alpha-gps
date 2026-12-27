@@ -3,6 +3,12 @@ package com.saschl.cameragps.ui.settings
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.navigation3.runtime.NavEntry
 import androidx.navigation3.runtime.NavKey
@@ -22,6 +28,12 @@ import cameragps.sharednew.generated.resources.r_settings_group_background
 import cameragps.sharednew.generated.resources.r_settings_group_general
 import cameragps.sharednew.generated.resources.r_settings_group_help
 import cameragps.sharednew.generated.resources.settings
+import cameragps.sharednew.generated.resources.history_title
+import cameragps.sharednew.generated.resources.history_description
+import cameragps.sharednew.generated.resources.history_clear
+import cameragps.sharednew.generated.resources.history_clear_description
+import cameragps.sharednew.generated.resources.history_error
+import cameragps.sharednew.generated.resources.history_cleared
 import com.sasch.cameragps.sharednew.ui.components.glass.rememberGlassSnackbarHostState
 import com.sasch.cameragps.sharednew.ui.components.glass.isScrolledUnderTopBar
 import com.sasch.cameragps.sharednew.ui.settings.SharedLanguageSettingsCard
@@ -29,6 +41,10 @@ import com.sasch.cameragps.sharednew.ui.settings.SharedSettingsColumn
 import com.sasch.cameragps.sharednew.ui.settings.SharedSettingsGroup
 import com.sasch.cameragps.sharednew.ui.settings.SharedSettingsNavRow
 import com.sasch.cameragps.sharednew.ui.settings.SharedSettingsScreen
+import com.sasch.cameragps.sharednew.ui.settings.SharedToggleRow
+import com.sasch.cameragps.sharednew.remote.wifi.DownloadHistoryControl
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 import com.sasch.cameragps.sharednew.whatsnew.WhatsNewSettingsRow
 import com.sasch.cameragps.sharednew.whatsnew.WhatsNewState
 import com.saschl.cameragps.DebugHooks
@@ -40,6 +56,7 @@ import org.jetbrains.compose.resources.stringResource
 @Composable
 fun SettingsScreen(
     whatsNew: WhatsNewState,
+    downloadHistory: DownloadHistoryControl,
     onBackClick: () -> Unit,
     onHelpClick: () -> Unit = {},
     onLogsClick: () -> Unit = {},
@@ -68,6 +85,7 @@ fun SettingsScreen(
                 NavEntry(SettingsDestination.Overview) {
                     SettingsOverviewScreen(
                         whatsNew = whatsNew,
+                        downloadHistory = downloadHistory,
                         onBackClick = { navigateBack(SettingsDestination.Overview) },
                         onHelpClick = onHelpClick,
                         onLogsClick = onLogsClick,
@@ -108,6 +126,7 @@ fun SettingsScreen(
 @Composable
 private fun SettingsOverviewScreen(
     whatsNew: WhatsNewState,
+    downloadHistory: DownloadHistoryControl,
     onBackClick: () -> Unit,
     onHelpClick: () -> Unit,
     onLogsClick: () -> Unit,
@@ -136,6 +155,41 @@ private fun SettingsOverviewScreen(
             }
             SharedSettingsGroup(title = stringResource(Res.string.m9_photo_transfer_title)) {
                 DownloadFormatSettingsRows()
+                val historyEnabled by downloadHistory.enabled.collectAsState()
+                var historyBusy by remember { mutableStateOf(false) }
+                val scope = rememberCoroutineScope()
+                val error = stringResource(Res.string.history_error)
+                val cleared = stringResource(Res.string.history_cleared)
+                SharedToggleRow(
+                    title = stringResource(Res.string.history_title),
+                    description = stringResource(Res.string.history_description),
+                    checked = historyEnabled,
+                    enabled = !historyBusy,
+                    onCheckedChange = { enabled ->
+                        historyBusy = true
+                        scope.launch {
+                            try { downloadHistory.setEnabled(enabled) }
+                            catch (e: CancellationException) { throw e }
+                            catch (_: Exception) { snackbar.show(error) }
+                            finally { historyBusy = false }
+                        }
+                    },
+                )
+                SharedSettingsNavRow(
+                    title = stringResource(Res.string.history_clear),
+                    description = stringResource(Res.string.history_clear_description),
+                    onClick = {
+                        if (!historyBusy) {
+                            historyBusy = true
+                            scope.launch {
+                                try { downloadHistory.clear(); snackbar.show(cleared) }
+                                catch (e: CancellationException) { throw e }
+                                catch (_: Exception) { snackbar.show(error) }
+                                finally { historyBusy = false }
+                            }
+                        }
+                    },
+                )
             }
             SharedSettingsGroup(title = stringResource(Res.string.r_settings_group_background)) {
                 SharedSettingsNavRow(
