@@ -98,7 +98,7 @@ class DeviceMotionComposeTest {
         val strip = compose.onNodeWithTag("device_indicator_strip")
         val stripBefore = bounds(strip)
         changePage(presentation(BleSessionPhase.Transmitting, paused = true))
-        val paused = compose.onNodeWithText("Location transfer paused · Bluetooth still connected")
+        val paused = compose.onNodeWithText("Camera reports location linking is off · Bluetooth connected")
         compose.onNodeWithText("Bluetooth connected · GPS write status unknown").assertDoesNotExist()
         val startingY = bounds(paused).top
         assertEquals(stripBefore, bounds(strip))
@@ -472,7 +472,7 @@ class DeviceMotionComposeTest {
 
         changePage(presentation(BleSessionPhase.Transmitting, paused = true))
         cancel.assertDoesNotExist()
-        val paused = compose.onNodeWithText("Location transfer paused · Bluetooth still connected")
+        val paused = compose.onNodeWithText("Camera reports location linking is off · Bluetooth connected")
         val pausedBounds = bounds(paused)
         val strip = compose.onNodeWithTag("device_indicator_strip")
         val stripBounds = bounds(strip)

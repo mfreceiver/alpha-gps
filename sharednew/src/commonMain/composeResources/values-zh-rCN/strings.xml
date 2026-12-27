@@ -264,7 +264,7 @@
     <string name="rename_camera_title">重命名</string>
     <string name="rename_camera_label">相机名称</string>
     <string name="rename_camera_save">保存</string>
-    <string name="location_linking_disabled_by_camera">相机已禁用位置关联。请在相机设置中启用“位置信息链接”以恢复。</string>
+    <string name="location_linking_disabled_by_camera">相机报告位置关联已关闭。请在相机设置中启用“位置信息链接”。</string>
     <string name="rename_camera_hint">此名称仅在 AlphaGPS 内使用。</string>
     <string name="guide_startup_title">相机开机慢或屏幕黑屏</string>
     <string name="guide_startup_description">在某些相机上，若开启关机时连接智能手机功能，当启用 AlphaGPS 时可能会导致开机变慢。</string>
@@ -883,7 +883,7 @@
     <string name="device_hero_waiting_for_camera">等待相机确认首次写入</string>
     <string name="device_hero_waiting_for_phone">等待手机定位</string>
     <string name="device_hero_write_unknown">定位写入状态未知</string>
-    <string name="device_hero_paused">位置传输已暂停 · 蓝牙仍连接</string>
+    <string name="device_hero_paused">相机报告位置关联已关闭 · 蓝牙已连接</string>
     <string name="device_hero_enable_location">请在相机上开启位置联动。</string>
     <string name="device_hero_unpaired">需要蓝牙配对</string>
     <string name="device_hero_pair_instruction">点「连接」开始配对。</string>
@@ -915,4 +915,6 @@
     <string name="review_link_open_failed">没有可打开此链接的应用。</string>
     <string name="review_license_loading">正在读取许可…</string>
     <string name="review_license_missing">未找到该许可。</string>
+    <string name="device_hero_expired">手机定位已过期</string>
+    <string name="device_delivery_waiting_write">等待相机确认位置写入</string>
 </resources>

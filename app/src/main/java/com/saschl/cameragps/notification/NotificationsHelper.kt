@@ -149,10 +149,12 @@ internal object NotificationsHelper {
         context: Context,
         title: String,
         content: String,
-        channelId: String = DISCONNECT_NOTIFICATION_CHANNEL
+        channelId: String = DISCONNECT_NOTIFICATION_CHANNEL,
+        silent: Boolean = false,
     ): Notification {
         return NotificationCompat.Builder(context, channelId)
             .setOngoing(true)
+            .setSilent(silent)
             .setContentTitle(title)
             .setContentText(content)
             .setSmallIcon(R.drawable.ic_gps_fixed)

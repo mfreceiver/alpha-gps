@@ -48,6 +48,8 @@ import cameragps.sharednew.generated.resources.device_connection_connect
 import cameragps.sharednew.generated.resources.device_hero_auth_failed
 import cameragps.sharednew.generated.resources.device_hero_bluetooth_off
 import cameragps.sharednew.generated.resources.device_hero_bond_lost
+import cameragps.sharednew.generated.resources.device_hero_expired
+import cameragps.sharednew.generated.resources.device_delivery_waiting_write
 import cameragps.sharednew.generated.resources.device_hero_enable_location
 import cameragps.sharednew.generated.resources.device_hero_fix_auth
 import cameragps.sharednew.generated.resources.device_hero_fix_bluetooth
@@ -72,7 +74,6 @@ import cameragps.sharednew.generated.resources.device_hero_time_unconfirmed
 import cameragps.sharednew.generated.resources.device_hero_time_unconfirmed_age
 import cameragps.sharednew.generated.resources.device_hero_unknown
 import cameragps.sharednew.generated.resources.device_hero_unpaired
-import cameragps.sharednew.generated.resources.device_hero_waiting_for_camera
 import cameragps.sharednew.generated.resources.device_hero_waiting_for_phone
 import cameragps.sharednew.generated.resources.device_hero_write_count
 import cameragps.sharednew.generated.resources.device_hero_write_unknown
@@ -301,7 +302,8 @@ private fun DeviceResultRow(
                     )
                 }
                 val showPreviousWrite = model.connected &&
-                    (model.receipt !is GpsReceipt.Written || model.state == DevicePageState.LocationWriteFailure)
+                    (model.receipt !is GpsReceipt.Written || model.state == DevicePageState.LocationWriteFailure ||
+                        model.state == DevicePageState.LocationPaused)
                 val previousWrite = if (showPreviousWrite) ageText(model.lastConfirmedWrite) else null
                 val previousWriteMotion = Modifier.motionReplacement(previousWrite != null)
                 if (previousWrite != null) {
@@ -411,8 +413,9 @@ private fun connectedReceiptText(model: DevicePagePresentation): String? {
         } else {
             stringResource(Res.string.device_hero_written_ago, ageText(receipt.age).orEmpty())
         }
-        GpsReceipt.WaitingForCamera -> stringResource(Res.string.device_hero_waiting_for_camera)
+        GpsReceipt.WaitingForCamera -> stringResource(Res.string.device_delivery_waiting_write)
         GpsReceipt.WaitingForPhone -> stringResource(Res.string.device_hero_waiting_for_phone)
+        GpsReceipt.Expired -> stringResource(Res.string.device_hero_expired)
         GpsReceipt.Unknown -> stringResource(Res.string.device_hero_write_unknown)
     }
 }

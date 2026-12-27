@@ -2,6 +2,9 @@ package com.sasch.cameragps.sharednew.notification
 
 import com.sasch.cameragps.sharednew.bluetooth.BleSessionPhase
 import com.sasch.cameragps.sharednew.bluetooth.session.CameraSession
+import com.sasch.cameragps.sharednew.bluetooth.status.CameraLiveStatus
+import com.sasch.cameragps.sharednew.bluetooth.status.LocationDeliveryState
+import com.sasch.cameragps.sharednew.bluetooth.status.GpsWriteStats
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -183,6 +186,44 @@ class TransmissionNotificationCoordinatorTest {
         f.sessions.value = mapOf("AA:BB" to ready("AA:BB"))
         runCurrent()
         assertEquals(listOf<String?>(null), f.publisher.singleUpdates)
+    }
+
+    @Test
+    fun deliverySnapshotsUseConnectedDevicesAndIgnoreUnrelatedTelemetry() = runTest {
+        val sessions = MutableStateFlow<Map<String, CameraSession>>(emptyMap())
+        val transmitting = MutableStateFlow(false)
+        val connected = MutableStateFlow(setOf("A"))
+        val names = MutableStateFlow(mapOf("A" to "Alpha"))
+        val statuses = MutableStateFlow(mapOf("A" to CameraLiveStatus("A", delivery = LocationDeliveryState.WaitingForFix)))
+        val snapshots = mutableListOf<TransmissionNotificationCoordinator.DeliveryStatus>()
+        val publisher = object : TransmissionNotificationCoordinator.Publisher {
+            override suspend fun show(cameraCount: Int) = Unit
+            override fun showIdle() = Unit
+            override suspend fun showDeliveryStatus(status: TransmissionNotificationCoordinator.DeliveryStatus) {
+                snapshots += status
+            }
+        }
+        TransmissionNotificationCoordinator(backgroundScope, sessions, transmitting, publisher = publisher,
+            deviceNames = names, connectedDevices = connected, liveStatuses = statuses).start()
+        runCurrent()
+        assertEquals(TransmissionNotificationCoordinator.DeliveryStatus(setOf("A"), "Alpha", LocationDeliveryState.WaitingForFix, 0), snapshots.last())
+        statuses.value = mapOf("A" to statuses.value.getValue("A").copy(rssiDbm = -60, gps = GpsWriteStats(writtenCount = 4)))
+        runCurrent()
+        assertEquals(1, snapshots.size)
+        statuses.value = mapOf("A" to statuses.value.getValue("A").copy(delivery = LocationDeliveryState.Written))
+        connected.value = setOf("A", "B")
+        runCurrent()
+        assertEquals(1, snapshots.last().confirmedCount)
+        assertEquals(2, snapshots.last().connectedDevices.size)
+        statuses.value = statuses.value + ("B" to CameraLiveStatus("B", delivery = LocationDeliveryState.WaitingForWrite))
+        runCurrent()
+        assertEquals(1, snapshots.last().confirmedCount)
+        statuses.value = statuses.value + ("A" to statuses.value.getValue("A").copy(delivery = LocationDeliveryState.Expired))
+        runCurrent()
+        assertEquals(0, snapshots.last().confirmedCount)
+        connected.value = setOf("B")
+        runCurrent()
+        assertEquals(LocationDeliveryState.WaitingForWrite, snapshots.last().singleDelivery)
     }
 
     private class NamedFixture(scope: CoroutineScope) {

@@ -1,6 +1,8 @@
 package com.sasch.cameragps.sharednew.notification
 
 import com.sasch.cameragps.sharednew.bluetooth.session.CameraSession
+import com.sasch.cameragps.sharednew.bluetooth.status.CameraLiveStatus
+import com.sasch.cameragps.sharednew.bluetooth.status.LocationDeliveryState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
@@ -8,7 +10,6 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOf
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -25,6 +26,7 @@ class TransmissionNotificationCoordinator(
     // rename of the single ready camera refreshes the notification without a count change.
     deviceNames: Flow<Map<String, String>> = flowOf(emptyMap()),
     connectedDevices: Flow<Set<String>> = flowOf(emptySet()),
+    liveStatuses: Flow<Map<String, CameraLiveStatus>>? = null,
 ) {
     interface Publisher {
         /** Replace the existing status notification; return after the native operation completes. */
@@ -35,6 +37,11 @@ class TransmissionNotificationCoordinator(
          * falls back to the platform's generic "camera" label.
          */
         suspend fun showSingleCamera(cameraCount: Int, cameraName: String?) = show(cameraCount)
+
+        /** Platforms that render delivery details can override this without changing legacy callers. */
+        suspend fun showDeliveryStatus(status: DeliveryStatus) {
+            showStatus(status.connectedDevices.size, status.singleCameraName, status.connectedDevices)
+        }
 
         /** Android keeps a waiting foreground notification; iOS removes its status. */
         fun showIdle()
@@ -50,7 +57,19 @@ class TransmissionNotificationCoordinator(
     }
 
     /** What the status notification currently renders. Equality gates re-publishing. */
-    data class Status(val cameraCount: Int, val singleCameraName: String?, val connectedDevices: Set<String> = emptySet())
+    data class DeliveryStatus(
+        val connectedDevices: Set<String>,
+        val singleCameraName: String?,
+        val singleDelivery: LocationDeliveryState?,
+        val confirmedCount: Int,
+    )
+
+    data class Status(
+        val cameraCount: Int,
+        val singleCameraName: String?,
+        val connectedDevices: Set<String> = emptySet(),
+        val delivery: DeliveryStatus? = null,
+    )
 
     val transmittingCameraCount: StateFlow<Int> =
         combine(sessions, transmitting) { current, active ->
@@ -58,20 +77,34 @@ class TransmissionNotificationCoordinator(
         }.stateIn(scope, SharingStarted.Eagerly, 0)
 
     private val gates = combine(enabled, authorized) { isEnabled, isAuthorized -> isEnabled && isAuthorized }
+    private val connectionStatus = combine(connectedDevices, liveStatuses ?: flowOf(null)) { connected, statuses ->
+        connected to statuses
+    }
     private val visibleStatus: StateFlow<Status> = combine(
-        sessions, transmitting, gates, deviceNames, connectedDevices,
-    ) { current, active, allowed, names, connected ->
+        sessions, transmitting, gates, deviceNames, connectionStatus,
+    ) { current, active, allowed, names, connection ->
+        val (connected, statuses) = connection
         val visible = if (allowed && active) current.values.count { it.isLocationReady } else 0
         val singleName = if (visible == 1) {
             current.values.filter { it.isLocationReady }.singleOrNull()?.identifier
                 ?.let { names[it] }
         } else null
-        Status(visible, singleName, connected)
+        val delivery = if (allowed && statuses != null) {
+            val singleId = connected.singleOrNull()
+            DeliveryStatus(
+                connected.toSet(),
+                singleId?.let { names[it] },
+                singleId?.let { statuses[it]?.delivery },
+                connected.count { statuses[it]?.delivery == LocationDeliveryState.Written },
+            )
+        } else null
+        if (delivery != null) Status(0, null, connected, delivery)
+        else Status(visible, singleName, connected)
     }.stateIn(scope, SharingStarted.Eagerly, Status(0, null))
 
-    val visibleCameraCount: StateFlow<Int> = visibleStatus
-        .map { it.cameraCount }
-        .stateIn(scope, SharingStarted.Eagerly, 0)
+    val visibleCameraCount: StateFlow<Int> = combine(sessions, transmitting, gates) { current, active, allowed ->
+        if (active && allowed) current.values.count { it.isLocationReady } else 0
+    }.stateIn(scope, SharingStarted.Eagerly, 0)
 
     private var publishingJob: Job? = null
 
@@ -82,7 +115,9 @@ class TransmissionNotificationCoordinator(
             // Finish an in-flight native post before showing idle on disconnect/disable,
             // otherwise that late post can overwrite the waiting state or reappear on iOS.
             visibleStatus.collect { status ->
-                publisher.showStatus(status.cameraCount, status.singleCameraName, status.connectedDevices)
+                val delivery = status.delivery
+                if (delivery != null) publisher.showDeliveryStatus(delivery)
+                else publisher.showStatus(status.cameraCount, status.singleCameraName, status.connectedDevices)
             }
         }.also { publishingJob = it }
     }

@@ -3,6 +3,10 @@ package com.sasch.cameragps.sharednew.bluetooth.location
 import com.diamondedge.logging.FixedLogLevel
 import com.diamondedge.logging.KmLogging
 import com.diamondedge.logging.PlatformLogger
+import com.sasch.cameragps.sharednew.bluetooth.BleSessionPhase
+import com.sasch.cameragps.sharednew.bluetooth.session.CameraSessionRegistry
+import com.sasch.cameragps.sharednew.bluetooth.status.CameraLiveStatusHub
+import com.sasch.cameragps.sharednew.bluetooth.status.LocationDeliveryState
 import com.sasch.cameragps.sharednew.bluetooth.SonyBluetoothConstants
 import com.sasch.cameragps.sharednew.bluetooth.coordinator.BleGattPort
 import kotlinx.coroutines.CancellationException
@@ -402,6 +406,75 @@ class LocationTransmissionStateTest {
         advanceTimeBy(30_000)
         runCurrent()
         assertEquals(3, f.source.startCalls)
+    }
+
+    @Test
+    fun deliveryTracksUsableFixAndIndependentCameraResultsAcrossExpiry() = runTest {
+        val registry = CameraSessionRegistry()
+        val hub = CameraLiveStatusHub(registry, backgroundScope)
+        val source = FakeSource().apply { elapsed = { testScheduler.currentTime } }
+        val port = FakePort()
+        val ready = mutableSetOf("A", "B")
+        for (id in ready) {
+            hub.onSessionStarted(id)
+            registry.upsert(id) { it.copy(phase = BleSessionPhase.Transmitting) }
+        }
+        val manager = LocationTransmissionManager(
+            source, { ready }, { null }, port, backgroundScope,
+            onPacketQueued = hub::onGpsQueued,
+            onFixAvailabilityChanged = hub::onFixAvailabilityChanged,
+        )
+        fun delivery(id: String) = hub.statusOf(id)!!.delivery
+        manager.onDeviceReady("A")
+        runCurrent()
+        assertEquals(LocationDeliveryState.WaitingForFix, delivery("A"))
+        source.locations.emit(sample(ageMillis = 30_001, accuracyMeters = 5.0))
+        runCurrent()
+        assertEquals(LocationDeliveryState.WaitingForFix, delivery("A"), "observed stale fix is not usable")
+        source.locations.emit(sample(ageMillis = 0, accuracyMeters = 5.0))
+        runCurrent()
+        assertEquals(LocationDeliveryState.WaitingForWrite, delivery("A"))
+        assertEquals(LocationDeliveryState.WaitingForWrite, delivery("B"))
+        hub.onGpsWriteResult("A", true)
+        hub.onGpsWriteResult("B", false)
+        runCurrent()
+        assertEquals(LocationDeliveryState.Written, delivery("A"))
+        assertEquals(LocationDeliveryState.WriteFailed, delivery("B"))
+        advanceTimeBy(5_000)
+        runCurrent()
+        assertEquals(LocationDeliveryState.Written, delivery("A"), "periodic enqueue retains acknowledgement")
+        val oldWrite = hub.gpsWriteEpoch("A")
+        advanceTimeBy(30_000)
+        runCurrent()
+        assertEquals(LocationDeliveryState.Expired, delivery("A"))
+        assertEquals(LocationDeliveryState.Expired, delivery("B"))
+        source.locations.emit(sample(ageMillis = 0, accuracyMeters = 5.0))
+        runCurrent()
+        assertEquals(LocationDeliveryState.WaitingForWrite, delivery("A"))
+        assertEquals(LocationDeliveryState.WaitingForWrite, delivery("B"))
+        assertEquals(1, hub.statusOf("A")!!.gps.writtenCount)
+        hub.onGpsWriteResult("A", true, oldWrite)
+        runCurrent()
+        assertEquals(LocationDeliveryState.WaitingForWrite, delivery("A"), "late acknowledgement belongs to expired fix")
+        hub.onGpsWriteResult("B", true)
+        runCurrent()
+        assertEquals(LocationDeliveryState.WaitingForWrite, delivery("A"))
+        assertEquals(LocationDeliveryState.Written, delivery("B"))
+        registry.upsert("B") { it.copy(locationDisabledByCamera = true) }
+        runCurrent()
+        assertEquals(LocationDeliveryState.DisabledByCamera, delivery("B"))
+        val before = port.writes
+        advanceTimeBy(5_000)
+        runCurrent()
+        assertEquals(before + 2, port.writes, "camera advisory must not stop writes")
+        registry.upsert("B") { it.copy(phase = BleSessionPhase.Disconnected) }
+        hub.onSessionEnded("B")
+        runCurrent()
+        assertEquals(null, delivery("B"))
+        hub.onSessionStarted("B")
+        registry.upsert("B") { it.copy(phase = BleSessionPhase.Transmitting, locationDisabledByCamera = false) }
+        runCurrent()
+        assertEquals(LocationDeliveryState.WaitingForWrite, delivery("B"))
     }
 
     private class Fixture(scope: CoroutineScope, observer: ((PhoneLocationFix?) -> Unit)? = null) {

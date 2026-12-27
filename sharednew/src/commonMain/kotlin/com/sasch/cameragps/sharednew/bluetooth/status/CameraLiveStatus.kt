@@ -23,6 +23,8 @@ data class CameraLiveStatus(
     val mtu: Int? = null,
     /** Most recent BLE connection/handshake failure, cleared on a new attempt or manual disconnect. */
     val lastFailure: BleFailure? = null,
+    /** Current delivery status for a transmitting session; null when not transmitting. */
+    val delivery: LocationDeliveryState? = null,
 ) {
     /** Convenience: the 4-step signal bucket of [rssiDbm]. */
     val signalLevel: SignalLevel get() = signalLevelFromRssi(rssiDbm)
@@ -31,6 +33,11 @@ data class CameraLiveStatus(
     val lastWriteAtMillis: Long? get() = gps.lastWriteAtMillis
 
     val connected: Boolean get() = phase != BleSessionPhase.Disconnected && phase != BleSessionPhase.Error
+}
+
+/** Current phone-fix and per-camera write state. */
+enum class LocationDeliveryState {
+    WaitingForFix, Expired, WaitingForWrite, Written, WriteFailed, DisabledByCamera,
 }
 
 /** Four visible steps plus [Unknown] (no reading). [bars] is 0..4, ready to draw. */

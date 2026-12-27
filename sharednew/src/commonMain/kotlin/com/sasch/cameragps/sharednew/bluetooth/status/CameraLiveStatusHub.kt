@@ -2,6 +2,7 @@ package com.sasch.cameragps.sharednew.bluetooth.status
 
 import com.sasch.cameragps.sharednew.bluetooth.BleFailure
 import com.sasch.cameragps.sharednew.bluetooth.BleSessionPhase
+import com.sasch.cameragps.sharednew.bluetooth.location.LocationFixAvailability
 import com.sasch.cameragps.sharednew.bluetooth.location.PhoneLocationFix
 import com.sasch.cameragps.sharednew.bluetooth.session.CameraSession
 import com.sasch.cameragps.sharednew.bluetooth.session.CameraSessionRegistry
@@ -61,16 +62,19 @@ class CameraLiveStatusHub(
     private data class Telemetry(
         val timeSync: TimeSyncStatus = TimeSyncStatus(),
         val gps: GpsWriteStats = GpsWriteStats(),
+        val deliveryResult: LocationDeliveryState? = null,
+        val deliveryEpoch: Any = Any(),
         val rssiDbm: Int? = null,
         val rssiAtMillis: Long? = null,
     )
 
     private val telemetry = MutableStateFlow<Map<String, Telemetry>>(emptyMap())
+    private val fixAvailability = MutableStateFlow(LocationFixAvailability.WaitingForFix)
     private val lastPersisted = mutableMapOf<String, Long>()
 
     val statuses: StateFlow<Map<String, CameraLiveStatus>> =
-        combine(registry.sessions, registry.failures, telemetry) { sessions, failures, telemetry ->
-            join(sessions, failures, telemetry)
+        combine(registry.sessions, registry.failures, telemetry, fixAvailability) { sessions, failures, telemetry, availability ->
+            join(sessions, failures, telemetry, availability)
         }.stateIn(scope, SharingStarted.Eagerly, emptyMap())
 
     /** Status of one camera; emits only when it changes. `null` while the camera is unknown. */
@@ -95,12 +99,21 @@ class CameraLiveStatusHub(
         _phoneLocation.value = fix
     }
 
+    internal fun onFixAvailabilityChanged(availability: LocationFixAvailability) {
+        if (availability != LocationFixAvailability.Fresh && fixAvailability.value == LocationFixAvailability.Fresh) {
+            telemetry.update { all -> all.mapValues { (_, value) -> value.copy(deliveryResult = null, deliveryEpoch = Any()) } }
+        }
+        fixAvailability.value = availability
+    }
+
     // ---- Recorders (internal: fed by the orchestrator and Wi-Fi controller) ----
 
     /** A new BLE link: counters, signal and time-sync result restart; timestamps stay. */
     internal fun onSessionStarted(address: String) = edit(address) {
         it.copy(
             timeSync = TimeSyncStatus(),
+            deliveryResult = null,
+            deliveryEpoch = Any(),
             gps = it.gps.copy(queuedCount = 0, writtenCount = 0, failedCount = 0),
             rssiDbm = null,
             rssiAtMillis = null,
@@ -115,6 +128,8 @@ class CameraLiveStatusHub(
             it.copy(
                 rssiDbm = null,
                 rssiAtMillis = null,
+                deliveryResult = null,
+                deliveryEpoch = Any(),
                 // A correction cut off by the disconnect may or may not have reached the camera.
                 timeSync = if (it.timeSync.outcome == TimeSyncOutcome.InProgress)
                     it.timeSync.copy(outcome = TimeSyncOutcome.Unconfirmed) else it.timeSync,
@@ -128,12 +143,21 @@ class CameraLiveStatusHub(
         it.copy(gps = it.gps.copy(queuedCount = it.gps.queuedCount + 1))
     }
 
+    /** Captured at GATT start so a late callback cannot confirm a later freshness period. */
+    internal fun gpsWriteEpoch(address: String): Any {
+        edit(address) { it }
+        return telemetry.value.getValue(address.uppercase()).deliveryEpoch
+    }
+
     /** The GATT write of a location packet finished: [success] means the camera acknowledged it. */
-    internal fun onGpsWriteResult(address: String, success: Boolean) {
+    internal fun onGpsWriteResult(address: String, success: Boolean, epoch: Any? = null) {
         val now = clock()
         edit(address) {
-            if (success) it.copy(gps = it.gps.copy(writtenCount = it.gps.writtenCount + 1, lastWriteAtMillis = now))
-            else it.copy(gps = it.gps.copy(failedCount = it.gps.failedCount + 1, lastFailureAtMillis = now))
+            val result = if (fixAvailability.value == LocationFixAvailability.Fresh && (epoch == null || epoch === it.deliveryEpoch)) {
+                if (success) LocationDeliveryState.Written else LocationDeliveryState.WriteFailed
+            } else it.deliveryResult
+            if (success) it.copy(gps = it.gps.copy(writtenCount = it.gps.writtenCount + 1, lastWriteAtMillis = now), deliveryResult = result)
+            else it.copy(gps = it.gps.copy(failedCount = it.gps.failedCount + 1, lastFailureAtMillis = now), deliveryResult = result)
         }
         if (success) persist(address.uppercase(), now, force = false)
     }
@@ -178,6 +202,7 @@ class CameraLiveStatusHub(
         sessions: Map<String, CameraSession>,
         failures: Map<String, BleFailure>,
         telemetry: Map<String, Telemetry>,
+        availability: LocationFixAvailability,
     ): Map<String, CameraLiveStatus> {
         val result = LinkedHashMap<String, CameraLiveStatus>()
         for (id in telemetry.keys + sessions.keys + failures.keys) {
@@ -192,6 +217,13 @@ class CameraLiveStatusHub(
                 rssiAtMillis = t.rssiAtMillis,
                 mtu = session?.mtu,
                 lastFailure = session?.failure ?: failures[id],
+                delivery = when {
+                    session?.phase != BleSessionPhase.Transmitting -> null
+                    session.locationDisabledByCamera -> LocationDeliveryState.DisabledByCamera
+                    availability == LocationFixAvailability.WaitingForFix -> LocationDeliveryState.WaitingForFix
+                    availability == LocationFixAvailability.Expired -> LocationDeliveryState.Expired
+                    else -> t.deliveryResult ?: LocationDeliveryState.WaitingForWrite
+                },
             )
         }
         return result

@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModelStore
 import com.sasch.cameragps.sharednew.bluetooth.BleSessionPhase
 import com.sasch.cameragps.sharednew.bluetooth.session.CameraSession
 import com.sasch.cameragps.sharednew.bluetooth.status.CameraLiveStatus
+import com.sasch.cameragps.sharednew.bluetooth.status.LocationDeliveryState
 import com.sasch.cameragps.sharednew.bluetooth.status.GpsWriteStats
 import com.sasch.cameragps.sharednew.database.devices.CameraDevice
 import kotlinx.coroutines.Dispatchers
@@ -181,6 +182,38 @@ class DeviceListViewModelTest {
             assertEquals("Kitchen", sending.customName)
             assertEquals(1_000, sending.lastWriteAtMillis)
             assertTrue(sending.isTransmissionActive)
+        } finally {
+            store.clear()
+            backgroundScope.cancel()
+            runCurrent()
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test
+    fun deliveryChangesRefreshOnlyTheAffectedCameraWithinTheSameMinute() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val store = ViewModelStore()
+        try {
+            val live = MutableStateFlow(mapOf(
+                "A" to status("A", lastWriteAt = 60_000).copy(delivery = LocationDeliveryState.Written),
+                "B" to status("B", lastWriteAt = 60_000).copy(delivery = LocationDeliveryState.WaitingForFix),
+            ))
+            val source = object : DeviceListDataSource {
+                override val sessions = MutableStateFlow(mapOf("A" to CameraSession("A", BleSessionPhase.Transmitting), "B" to CameraSession("B", BleSessionPhase.Transmitting)))
+                override val transmissionActive = MutableStateFlow(true)
+                override val deviceSettings = flowOf(emptyList<CameraDevice>())
+                override val liveStatuses = live
+            }
+            val model = DeviceListViewModel(source)
+            store.put("devices", model)
+            backgroundScope.launch { model.items.collect() }
+            runCurrent()
+            live.value = live.value + ("A" to live.value.getValue("A").copy(delivery = LocationDeliveryState.Expired))
+            runCurrent()
+            assertEquals(LocationDeliveryState.Expired, model.items.value?.getValue("A")?.delivery)
+            assertEquals(LocationDeliveryState.WaitingForFix, model.items.value?.getValue("B")?.delivery)
+            assertEquals(60_000L, model.items.value?.getValue("A")?.lastWriteAtMillis)
         } finally {
             store.clear()
             backgroundScope.cancel()

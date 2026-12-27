@@ -5,6 +5,7 @@ import com.sasch.cameragps.sharednew.bluetooth.BleSessionPhase
 import com.sasch.cameragps.sharednew.bluetooth.location.PhoneLocationFix
 import com.sasch.cameragps.sharednew.bluetooth.session.CameraSession
 import com.sasch.cameragps.sharednew.bluetooth.status.CameraLiveStatus
+import com.sasch.cameragps.sharednew.bluetooth.status.LocationDeliveryState
 import com.sasch.cameragps.sharednew.bluetooth.status.SignalLevel
 import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleRole
 import com.sasch.cameragps.sharednew.ui.help.GuideTopic
@@ -165,6 +166,7 @@ internal sealed interface GpsReceipt {
     data class Written(val age: RelativeAge) : GpsReceipt
     data object WaitingForCamera : GpsReceipt
     data object WaitingForPhone : GpsReceipt
+    data object Expired : GpsReceipt
     data object Unknown : GpsReceipt
 }
 
@@ -216,13 +218,16 @@ internal fun devicePagePresentation(
     val current = live?.takeIf { connected && it.phase == BleSessionPhase.Transmitting }
     val gps = current?.gps
     val lastWrite = relativeAge(live?.lastWriteAtMillis, nowMillis)
-    val locationLevel = locationSignalLevel(phoneFix?.accuracyMeters, phoneFix?.timeMillis, nowMillis)
+    val delivery = current?.delivery
+    val locationLevel = if (delivery == LocationDeliveryState.Expired || delivery == LocationDeliveryState.WaitingForFix)
+        LocationSignalLevel.Unknown else locationSignalLevel(phoneFix?.accuracyMeters, phoneFix?.timeMillis, nowMillis)
     val accuracy = phoneFix?.accuracyMeters?.takeUnless { locationLevel == LocationSignalLevel.Unknown }
     val weak = isSignalWeak(current?.rssiDbm, current?.rssiAtMillis, nowMillis)
     val failedAt = gps?.lastFailureAtMillis
     val writtenAt = gps?.lastWriteAtMillis
-    val writeFailed = gps != null && gps.failedCount > 0 && failedAt != null &&
-        (writtenAt == null || failedAt > writtenAt)
+    val writeFailed = delivery == LocationDeliveryState.WriteFailed ||
+        (delivery == null && gps != null && gps.failedCount > 0 && failedAt != null &&
+            (writtenAt == null || failedAt > writtenAt))
     val timeSync = timeSyncInfo(current?.timeSync, nowMillis)
     val lastLinkFailure = requestFailure ?: session?.failure?.reason ?: live?.lastFailure?.reason
     val linkFailure = when {
@@ -243,18 +248,18 @@ internal fun devicePagePresentation(
             else -> DevicePageState.Disconnected
         }
         ConnectionHeadline.Connected -> when {
-            session?.locationDisabledByCamera == true -> DevicePageState.LocationPaused
+            session?.locationDisabledByCamera == true || delivery == LocationDeliveryState.DisabledByCamera -> DevicePageState.LocationPaused
             writeFailed -> DevicePageState.LocationWriteFailure
             weak -> DevicePageState.WeakSignal
             else -> DevicePageState.Connected
         }
     }
-    val receipt = when {
-        gps == null -> GpsReceipt.Unknown
-        gps.writtenCount > 0 && lastWrite != RelativeAge.Never -> GpsReceipt.Written(lastWrite)
-        gps.writtenCount > 0 -> GpsReceipt.Unknown
-        accuracy != null -> GpsReceipt.WaitingForCamera
-        else -> GpsReceipt.WaitingForPhone
+    val receipt = when (delivery) {
+        LocationDeliveryState.WaitingForFix -> GpsReceipt.WaitingForPhone
+        LocationDeliveryState.Expired -> GpsReceipt.Expired
+        LocationDeliveryState.WaitingForWrite -> GpsReceipt.WaitingForCamera
+        LocationDeliveryState.Written -> if (lastWrite != RelativeAge.Never) GpsReceipt.Written(lastWrite) else GpsReceipt.Unknown
+        LocationDeliveryState.WriteFailed, LocationDeliveryState.DisabledByCamera, null -> GpsReceipt.Unknown
     }
     val guide = when (state) {
         DevicePageState.LocationPaused -> if (remoteRecovery) GuideTopic.Remote else GuideTopic.LocationLink

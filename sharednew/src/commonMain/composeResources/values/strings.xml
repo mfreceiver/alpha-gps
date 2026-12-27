@@ -3,7 +3,7 @@
     <string name="add_camera">Add camera</string>
     <string name="device_list_need_help">Need help?</string>
 
-    <string name="location_linking_disabled_by_camera">Location linking is disabled by the camera. Enable Location Info. Link in the camera settings to resume.</string>
+    <string name="location_linking_disabled_by_camera">The camera reports location linking is off. Enable Location Info. Link in the camera settings.</string>
     <!-- Renaming a camera. -->
     <string name="rename_camera_title">Rename</string>
     <string name="rename_camera_label">Camera name</string>
@@ -915,7 +915,7 @@
     <string name="device_hero_waiting_for_camera">Waiting for camera to confirm the first write</string>
     <string name="device_hero_waiting_for_phone">Waiting for phone location</string>
     <string name="device_hero_write_unknown">GPS write status unknown</string>
-    <string name="device_hero_paused">Location transfer paused · Bluetooth still connected</string>
+    <string name="device_hero_paused">Camera reports location linking is off · Bluetooth connected</string>
     <string name="device_hero_enable_location">Turn on Location Link on the camera.</string>
     <string name="device_hero_unpaired">Bluetooth pairing required</string>
     <string name="device_hero_pair_instruction">Tap Connect to start pairing.</string>
@@ -947,4 +947,6 @@
     <string name="review_link_open_failed">No app could open this link.</string>
     <string name="review_license_loading">Loading license…</string>
     <string name="review_license_missing">This license could not be found.</string>
+    <string name="device_hero_expired">Phone location expired</string>
+    <string name="device_delivery_waiting_write">Waiting for camera to confirm location write</string>
 </resources>

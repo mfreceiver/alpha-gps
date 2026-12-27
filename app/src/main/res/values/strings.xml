@@ -9,4 +9,13 @@
     <string name="app_standby_content">Waiting for camera to connect</string>
     <string name="notification_channel_name">Transmission state</string>
     <string name="disconnect_notification_channel_name">device disconnected</string>
+    <string name="notification_delivery_waiting_fix">Waiting for phone location</string>
+    <string name="notification_delivery_expired">Phone location has expired</string>
+    <string name="notification_delivery_waiting_write">Waiting to write location</string>
+    <string name="notification_delivery_written">Location write confirmed</string>
+    <string name="notification_delivery_failed">Location write failed</string>
+    <string name="notification_delivery_disabled_camera">Camera reports location linking is off</string>
+    <string name="notification_delivery_unknown">Location status unavailable</string>
+    <string name="notification_connected_count">%1$d cameras connected</string>
+    <string name="notification_confirmed_count">Location write confirmed for %1$d of %2$d cameras</string>
 </resources>

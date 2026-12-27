@@ -61,6 +61,7 @@ import com.sasch.cameragps.sharednew.bluetooth.session.CameraAutoCorrectionContr
 import com.sasch.cameragps.sharednew.bluetooth.session.CameraAutoCorrectionSetting
 import com.sasch.cameragps.sharednew.bluetooth.session.CameraSession
 import com.sasch.cameragps.sharednew.bluetooth.status.CameraLiveStatus
+import com.sasch.cameragps.sharednew.bluetooth.status.LocationDeliveryState
 import com.sasch.cameragps.sharednew.bluetooth.status.GpsWriteStats
 import com.sasch.cameragps.sharednew.bluetooth.status.TimeSyncOutcome
 import com.sasch.cameragps.sharednew.bluetooth.status.TimeSyncStatus
@@ -101,6 +102,7 @@ class DeviceHeroComposeTest {
         session.phase,
         timeSync = TimeSyncStatus(TimeSyncOutcome.Applied, now - 60_000),
         gps = GpsWriteStats(writtenCount = 12, lastWriteAtMillis = now - 2_000),
+        delivery = LocationDeliveryState.Written,
         rssiDbm = -73,
         rssiAtMillis = now,
     )
@@ -236,6 +238,7 @@ class DeviceHeroComposeTest {
                 timeSync = TimeSyncStatus(TimeSyncOutcome.Rejected, now),
                 rssiDbm = -90,
                 gps = live.gps.copy(failedCount = 1, lastFailureAtMillis = now),
+                delivery = LocationDeliveryState.WriteFailed,
             ),
         )
         render(scale = 2f)
@@ -685,12 +688,12 @@ class DeviceHeroComposeTest {
             Triple(presentation(camera = null, status = live.copy(lastFailure = BleFailure(BleFailureReason.BluetoothOff))),
                 "Phone Bluetooth is off", "Connect"),
             Triple(presentation(camera = session.copy(locationDisabledByCamera = true)),
-                "Location transfer paused · Bluetooth still connected", "Fix steps"),
+                "Camera reports location linking is off · Bluetooth connected", "Fix steps"),
             Triple(presentation(status = live.copy(rssiDbm = -90)), "Weak Bluetooth signal. Move closer to the camera.", null),
             Triple(presentation(camera = null, bond = DeviceBondSnapshot.Unbonded), "Bluetooth pairing required", "Connect"),
             Triple(presentation(pending = PendingConnection.Disconnecting), "Disconnecting Bluetooth…", null),
             Triple(
-                presentation(status = live.copy(gps = live.gps.copy(failedCount = 1, lastFailureAtMillis = now))),
+                presentation(status = live.copy(delivery = LocationDeliveryState.WriteFailed, gps = live.gps.copy(failedCount = 1, lastFailureAtMillis = now))),
                 "GPS write failed",
                 "Fix steps",
             ),
@@ -892,6 +895,20 @@ class DeviceHeroComposeTest {
     }
 
     @Test
+    fun expiredAndRecoveredLocationKeepPreviousReceiptSeparate() {
+        page = presentation(status = live.copy(delivery = LocationDeliveryState.Expired))
+        render()
+        compose.onNodeWithText("Phone location expired").assertIsDisplayed()
+        compose.onAllNodesWithText("GPS written just now").assertCountEquals(0)
+        compose.onNodeWithText("Previous confirmed write · Just now").assertExists()
+        compose.runOnIdle { page = presentation(status = live.copy(delivery = LocationDeliveryState.WaitingForWrite)) }
+        compose.onNodeWithText("Waiting for camera to confirm location write").assertExists()
+        compose.onAllNodesWithText("GPS written just now").assertCountEquals(0)
+        compose.runOnIdle { page = presentation(status = live.copy(delivery = LocationDeliveryState.Written)) }
+        compose.onNodeWithText("GPS written just now").assertExists()
+    }
+
+    @Test
     fun resultTitleIsOnlyLiveRegionWhenReceiptAgeChanges() {
         val liveRegion = SemanticsMatcher.keyIsDefined(SemanticsProperties.LiveRegion)
         val inCard = hasAnyAncestor(hasTestTag("device_status_card"))
@@ -1064,6 +1081,7 @@ class DeviceHeroComposeTest {
                 timeSync = TimeSyncStatus(TimeSyncOutcome.Rejected, now),
                 rssiDbm = -90,
                 gps = live.gps.copy(failedCount = 1, lastFailureAtMillis = now),
+                delivery = LocationDeliveryState.WriteFailed,
             ),
         )
         renderInBox(width = 640.dp, height = 360.dp, topInset = 0.dp, scale = 2f, glassRenderMode = GlassRenderMode.Solid)

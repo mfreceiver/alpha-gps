@@ -9,6 +9,7 @@ import com.sasch.cameragps.sharednew.bluetooth.BleFailureStage
 import com.sasch.cameragps.sharednew.bluetooth.BleSessionPhase
 import com.sasch.cameragps.sharednew.bluetooth.location.GeoLocation
 import com.sasch.cameragps.sharednew.bluetooth.location.LocationSource
+import com.sasch.cameragps.sharednew.bluetooth.status.LocationDeliveryState
 import com.sasch.cameragps.sharednew.bluetooth.status.TimeSyncOutcome
 import com.sasch.cameragps.sharednew.bluetooth.transport.BleOperation
 import com.sasch.cameragps.sharednew.bluetooth.transport.BleOperationStatus
@@ -790,6 +791,33 @@ class CameraLocationLinkingTest {
         assertEquals(DevicePageState.Disconnected, page.state)
         assertEquals(DeviceRecoveryAction.Connect, page.recovery)
         f.orchestrator.shutdownAll()
+    }
+
+    @Test
+    fun liveDeliveryUsesRealPerCameraGattResults() = runTest {
+        val f = Fixture(backgroundScope)
+        f.connect("A")
+        f.connect("B")
+        runCurrent()
+        fun delivery(id: String) = f.orchestrator.liveStatus.statusOf(id)!!.delivery
+        assertEquals(LocationDeliveryState.WaitingForFix, delivery("A"))
+        f.transport.holdLocationWrites = true
+        f.fix()
+        runCurrent()
+        assertEquals(LocationDeliveryState.WaitingForWrite, delivery("A"))
+        assertEquals(LocationDeliveryState.WaitingForWrite, delivery("B"))
+        f.transport.completeWrite("A", Sony.CHARACTERISTIC_UUID)
+        f.transport.completeWrite("B", Sony.CHARACTERISTIC_UUID, BleOperationStatus.Failure)
+        runCurrent()
+        assertEquals(LocationDeliveryState.Written, delivery("A"))
+        assertEquals(LocationDeliveryState.WriteFailed, delivery("B"))
+        f.notify("B", Sony.CHARACTERISTIC_LOCATION_ENABLED_IN_CAMERA, byteArrayOf(3, 1, 2, 0))
+        runCurrent()
+        assertEquals(LocationDeliveryState.DisabledByCamera, delivery("B"))
+        val count = f.transport.locationWrites().size
+        advanceTimeBy(Sony.LOCATION_UPDATE_INTERVAL_MS)
+        runCurrent()
+        assertEquals(count + 2, f.transport.locationWrites().size)
     }
 
     @Test

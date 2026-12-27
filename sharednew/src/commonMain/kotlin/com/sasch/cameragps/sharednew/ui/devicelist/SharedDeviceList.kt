@@ -40,6 +40,12 @@ import androidx.compose.ui.unit.dp
 import cameragps.sharednew.generated.resources.Res
 import cameragps.sharednew.generated.resources.camera_24px
 import cameragps.sharednew.generated.resources.cancel
+import cameragps.sharednew.generated.resources.device_delivery_waiting_write
+import cameragps.sharednew.generated.resources.device_hero_expired
+import cameragps.sharednew.generated.resources.device_hero_previous_write_line
+import cameragps.sharednew.generated.resources.device_hero_waiting_for_phone
+import cameragps.sharednew.generated.resources.device_hero_write_unknown
+import cameragps.sharednew.generated.resources.q_alert_location_write_failed
 import cameragps.sharednew.generated.resources.enable_pairing_mode_continue
 import cameragps.sharednew.generated.resources.enable_pairing_mode_message
 import cameragps.sharednew.generated.resources.enable_pairing_mode_title
@@ -57,6 +63,7 @@ import cameragps.sharednew.generated.resources.review_location_idle
 import cameragps.sharednew.generated.resources.review_location_sending
 import cameragps.sharednew.generated.resources.tap_to_connect
 import com.sasch.cameragps.sharednew.bluetooth.BluetoothDeviceInfo
+import com.sasch.cameragps.sharednew.bluetooth.status.LocationDeliveryState
 import com.sasch.cameragps.sharednew.ui.components.ScrollbarLazyColumn
 import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleButton
 import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleDialog
@@ -251,7 +258,7 @@ private fun SectionHeader(title: String, modifier: Modifier = Modifier) {
 }
 
 /** What a row's status line says. Also the key of its replacement animation. */
-private enum class RowStatus { TapToConnect, Sending, Inactive }
+private enum class RowStatus { TapToConnect, Sending, Inactive, WaitingForFix, Expired, WaitingForWrite, Failed, Unknown }
 
 @Composable
 internal fun DeviceCard(
@@ -273,7 +280,7 @@ internal fun DeviceCard(
     )
     val colors = AlphaTheme.colors
     val isTransmissionActive = item?.isTransmissionActive == true
-    val locationDisabled = item?.locationDisabledByCamera == true
+    val locationDisabled = item?.locationDisabledByCamera == true || item?.delivery == LocationDeliveryState.DisabledByCamera
     val hasProblem = !device.isPaired || locationDisabled
     val settled = rememberCompositionSettled()
     GlassSurface(
@@ -316,8 +323,16 @@ internal fun DeviceCard(
                 val status = when {
                     !device.isSaved -> RowStatus.TapToConnect
                     !statusReady || locationDisabled -> null
-                    isTransmissionActive -> RowStatus.Sending
-                    else -> RowStatus.Inactive
+                    !isTransmissionActive -> RowStatus.Inactive
+                    else -> when (item?.delivery) {
+                        LocationDeliveryState.WaitingForFix -> RowStatus.WaitingForFix
+                        LocationDeliveryState.Expired -> RowStatus.Expired
+                        LocationDeliveryState.WaitingForWrite -> RowStatus.WaitingForWrite
+                        LocationDeliveryState.Written -> RowStatus.Sending
+                        LocationDeliveryState.WriteFailed -> RowStatus.Failed
+                        LocationDeliveryState.DisabledByCamera -> null
+                        null -> RowStatus.Unknown
+                    }
                 }
                 val statusText = when (status) {
                     RowStatus.TapToConnect -> stringResource(Res.string.tap_to_connect)
@@ -325,15 +340,31 @@ internal fun DeviceCard(
                         writeAge?.let { stringResource(Res.string.m2_list_syncing_ago, it) }
                             ?: stringResource(Res.string.review_location_sending)
                     RowStatus.Inactive -> stringResource(Res.string.review_location_idle)
+                    RowStatus.WaitingForFix -> stringResource(Res.string.device_hero_waiting_for_phone)
+                    RowStatus.Expired -> stringResource(Res.string.device_hero_expired)
+                    RowStatus.WaitingForWrite -> stringResource(Res.string.device_delivery_waiting_write)
+                    RowStatus.Failed -> stringResource(Res.string.q_alert_location_write_failed)
+                    RowStatus.Unknown -> stringResource(Res.string.device_hero_write_unknown)
                     null -> ""
                 }
                 // The replacement is keyed on the status, so an age update does not replay it.
                 if (status != null) {
                     StatusLine(
                         title = statusText,
-                        tone = if (status == RowStatus.Sending) StatusTone.Success else StatusTone.Neutral,
+                        tone = when (status) {
+                            RowStatus.Sending -> StatusTone.Success
+                            RowStatus.Failed, RowStatus.Expired -> StatusTone.Warning
+                            else -> StatusTone.Neutral
+                        },
                         modifier = Modifier.motionReplacement(status),
                         compact = true,
+                    )
+                }
+                if (device.isConnected && statusReady && item != null && status != RowStatus.Sending && writeAge != null) {
+                    Text(
+                        stringResource(Res.string.device_hero_previous_write_line, writeAge),
+                        style = AlphaType.Caption,
+                        color = colors.textSecondary,
                     )
                 }
                 // A problem shows in the tile's colour; its explanation stays in a text colour, as on

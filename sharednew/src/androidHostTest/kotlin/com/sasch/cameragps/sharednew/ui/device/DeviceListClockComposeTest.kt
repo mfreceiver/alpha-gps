@@ -8,6 +8,7 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import com.sasch.cameragps.sharednew.bluetooth.BluetoothDeviceInfo
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassBackground
+import com.sasch.cameragps.sharednew.bluetooth.status.LocationDeliveryState
 import com.sasch.cameragps.sharednew.ui.devicelist.DeviceListItem
 import com.sasch.cameragps.sharednew.ui.devicelist.SharedDeviceList
 import com.sasch.cameragps.sharednew.ui.theme.CameraGpsTheme
@@ -46,6 +47,7 @@ class DeviceListClockComposeTest {
         customName = null,
         isAlwaysOnEnabled = false,
         isTransmissionActive = true,
+        delivery = LocationDeliveryState.Written,
         isRemoteFeatureActive = false,
         isShutterActive = false,
         lastWriteAtMillis = lastWriteAtMillis,

@@ -5,6 +5,8 @@ import androidx.test.core.app.ApplicationProvider
 import com.saschl.cameragps.R
 import com.sasch.cameragps.sharednew.bluetooth.BleSessionPhase
 import com.sasch.cameragps.sharednew.bluetooth.session.CameraSession
+import com.sasch.cameragps.sharednew.bluetooth.status.CameraLiveStatus
+import com.sasch.cameragps.sharednew.bluetooth.status.LocationDeliveryState
 import com.sasch.cameragps.sharednew.notification.TransmissionNotificationCoordinator
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -21,6 +23,45 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35])
 @OptIn(ExperimentalCoroutinesApi::class)
 class TransmissionDisconnectReproductionTest {
+    @Test
+    fun connectedCameraDeliveryStatesAndActualDisconnectAreIndependent() = runTest {
+        val updates = mutableListOf<Notification>()
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val publisher = AndroidTransmissionNotificationPublisher(context, isChannelEnabled = { true }) { _, n -> updates += n }
+        val connected = MutableStateFlow(setOf("A"))
+        val statuses = MutableStateFlow(mapOf("A" to CameraLiveStatus("A", delivery = LocationDeliveryState.WaitingForFix)))
+        val sessions = MutableStateFlow<Map<String, CameraSession>>(emptyMap())
+        val sending = MutableStateFlow(false)
+        TransmissionNotificationCoordinator(backgroundScope, sessions, sending, publisher = publisher,
+            connectedDevices = connected, liveStatuses = statuses,
+            deviceNames = MutableStateFlow(mapOf("A" to "Alpha"))).start()
+        runCurrent()
+        assertEquals("Alpha", updates.last().extras.getString(Notification.EXTRA_TITLE))
+        val cases = listOf(
+            LocationDeliveryState.WaitingForFix to R.string.notification_delivery_waiting_fix,
+            LocationDeliveryState.WaitingForWrite to R.string.notification_delivery_waiting_write,
+            LocationDeliveryState.Written to R.string.notification_delivery_written,
+            LocationDeliveryState.Expired to R.string.notification_delivery_expired,
+            LocationDeliveryState.WriteFailed to R.string.notification_delivery_failed,
+            LocationDeliveryState.DisabledByCamera to R.string.notification_delivery_disabled_camera,
+            LocationDeliveryState.Written to R.string.notification_delivery_written,
+        )
+        for ((state, text) in cases) {
+            statuses.value = mapOf("A" to CameraLiveStatus("A", delivery = state))
+            runCurrent()
+            assertEquals(context.getString(text), updates.last().extras.getString(Notification.EXTRA_TEXT))
+            assertNotEquals(NotificationsHelper.DISCONNECT_NOTIFICATION_CHANNEL, updates.last().channelId)
+        }
+        connected.value = setOf("A", "B")
+        statuses.value = statuses.value + ("B" to CameraLiveStatus("B", delivery = LocationDeliveryState.WaitingForWrite))
+        runCurrent()
+        assertEquals(context.getString(R.string.notification_confirmed_count, 1, 2), updates.last().extras.getString(Notification.EXTRA_TEXT))
+        connected.value = setOf("B")
+        runCurrent()
+        assertEquals(NotificationsHelper.DISCONNECT_NOTIFICATION_CHANNEL, updates.last().channelId)
+        assertEquals(context.getString(R.string.notification_delivery_waiting_write), updates.last().extras.getString(Notification.EXTRA_TEXT))
+    }
+
     @Test
     fun locationLossRecoveryAndTwoRealDisconnectsUseTheRightChannel() = runTest {
         val updates = mutableListOf<Notification>()

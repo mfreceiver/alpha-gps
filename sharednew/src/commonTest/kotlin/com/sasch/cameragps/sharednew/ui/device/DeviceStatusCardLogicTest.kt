@@ -6,6 +6,7 @@ import com.sasch.cameragps.sharednew.bluetooth.BleSessionPhase
 import com.sasch.cameragps.sharednew.bluetooth.location.PhoneLocationFix
 import com.sasch.cameragps.sharednew.bluetooth.session.CameraSession
 import com.sasch.cameragps.sharednew.bluetooth.status.CameraLiveStatus
+import com.sasch.cameragps.sharednew.bluetooth.status.LocationDeliveryState
 import com.sasch.cameragps.sharednew.bluetooth.status.GpsWriteStats
 import com.sasch.cameragps.sharednew.bluetooth.status.TimeSyncOutcome
 import com.sasch.cameragps.sharednew.bluetooth.status.TimeSyncStatus
@@ -78,22 +79,38 @@ class DeviceStatusCardLogicTest {
 
     @Test
     fun onlyAConfirmedWriteInThisLinkBecomesTheCurrentResult() {
-        val retained = current.copy(gps = GpsWriteStats(queuedCount = 1, lastWriteAtMillis = now - 1_000))
+        val retained = current.copy(delivery = LocationDeliveryState.WaitingForWrite, gps = GpsWriteStats(queuedCount = 1, lastWriteAtMillis = now - 1_000))
         val firstWritePending = presentation(live = retained, fix = PhoneLocationFix(4.0, now - 1_000))
         assertEquals(GpsReceipt.WaitingForCamera, firstWritePending.receipt)
         assertEquals(RelativeAge.JustNow, firstWritePending.lastConfirmedWrite)
-        assertEquals(GpsReceipt.WaitingForPhone, presentation(live = retained).receipt)
+        assertEquals(GpsReceipt.WaitingForPhone, presentation(live = retained.copy(delivery = LocationDeliveryState.WaitingForFix)).receipt)
         assertEquals(
             GpsReceipt.WaitingForPhone,
-            presentation(live = retained, fix = PhoneLocationFix(4.0, now - LOCATION_FIX_MAX_AGE_MILLIS - 1)).receipt,
+            presentation(live = retained.copy(delivery = LocationDeliveryState.WaitingForFix), fix = PhoneLocationFix(4.0, now - LOCATION_FIX_MAX_AGE_MILLIS - 1)).receipt,
         )
         assertEquals(GpsReceipt.Unknown, presentation(live = null).receipt)
         assertEquals(GpsReceipt.Unknown, presentation(live = retained.copy(phase = BleSessionPhase.Connecting)).receipt)
 
-        val acknowledged = current.copy(gps = GpsWriteStats(writtenCount = 1, lastWriteAtMillis = now - 59_999))
+        val acknowledged = current.copy(delivery = LocationDeliveryState.Written, gps = GpsWriteStats(writtenCount = 1, lastWriteAtMillis = now - 59_999))
         assertEquals(GpsReceipt.Written(RelativeAge.JustNow), presentation(live = acknowledged).receipt)
         val minute = acknowledged.copy(gps = acknowledged.gps.copy(lastWriteAtMillis = now - 60_000))
         assertEquals(GpsReceipt.Written(RelativeAge.Minutes(1)), presentation(live = minute).receipt)
+    }
+
+    @Test
+    fun expiredAndRecoveredFixDoNotReuseHistoricalWrite() {
+        val historical = current.copy(gps = GpsWriteStats(writtenCount = 1, lastWriteAtMillis = now - 1_000))
+        val fix = PhoneLocationFix(4.0, now)
+        val expired = presentation(live = historical.copy(delivery = LocationDeliveryState.Expired), fix = fix)
+        assertEquals(LocationSignalLevel.Unknown, expired.phoneLocationLevel)
+        assertNull(expired.phoneAccuracyMeters)
+        assertEquals(GpsReceipt.Expired, expired.receipt)
+        assertEquals(RelativeAge.JustNow, expired.lastConfirmedWrite)
+        val waiting = presentation(live = historical.copy(delivery = LocationDeliveryState.WaitingForWrite), fix = fix)
+        assertEquals(GpsReceipt.WaitingForCamera, waiting.receipt)
+        assertEquals(GpsReceipt.Written(RelativeAge.JustNow), presentation(live = historical.copy(delivery = LocationDeliveryState.Written)).receipt)
+        assertEquals(DevicePageState.LocationWriteFailure, presentation(live = historical.copy(delivery = LocationDeliveryState.WriteFailed)).state)
+        assertEquals(DevicePageState.LocationPaused, presentation(live = historical.copy(delivery = LocationDeliveryState.DisabledByCamera)).state)
     }
 
     @Test
@@ -186,7 +203,7 @@ class DeviceStatusCardLogicTest {
 
     @Test
     fun onlyFreshWeakSignalChangesTheStateWhileKeepingTheGpsReceipt() {
-        val weak = current.copy(rssiDbm = -86, rssiAtMillis = now, gps = GpsWriteStats(writtenCount = 1, lastWriteAtMillis = now))
+        val weak = current.copy(delivery = LocationDeliveryState.Written, rssiDbm = -86, rssiAtMillis = now, gps = GpsWriteStats(writtenCount = 1, lastWriteAtMillis = now))
         val fresh = presentation(live = weak)
         assertEquals(DevicePageState.WeakSignal, fresh.state)
         assertEquals(GpsReceipt.Written(RelativeAge.JustNow), fresh.receipt)

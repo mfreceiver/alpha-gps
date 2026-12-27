@@ -10,10 +10,6 @@
 
 最后整理：2026-12-27
 
-## P1
-
-- #146 统一设备清单、详情和通知的定位状态。无首点、过期、联动关闭、双机与恢复不误报断开，保留写入和真实断开提醒。依据 [阶段二](plan-1.0.md) 及 AndroidDeviceListDataSource、TransmissionNotificationCoordinator。
-
 ## P2
 
 - #148 完善定位源恢复、可选精度限制、授权及启动异常。失效有界重试，撤权停止，默认策略兼容，设备出现与消失顺序测试通过。依据 [阶段三](plan-1.0.md) 及 PlatformLocationSource、RebootReceiver。

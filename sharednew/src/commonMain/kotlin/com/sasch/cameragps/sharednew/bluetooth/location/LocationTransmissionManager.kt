@@ -20,6 +20,8 @@ import kotlinx.coroutines.launch
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.milliseconds
 
+enum class LocationFixAvailability { WaitingForFix, Fresh, Expired }
+
 sealed interface LocationEvent {
     /** First fix of the session was accepted. */
     data object FirstFixAcquired : LocationEvent
@@ -51,6 +53,7 @@ class LocationTransmissionManager(
      * gating) and with null on [shutdown]. Never influences what is sent or when.
      */
     private val onFixObserved: (PhoneLocationFix?) -> Unit = {},
+    private val onFixAvailabilityChanged: (LocationFixAvailability) -> Unit = {},
 ) {
     private val log = logging("LocationTransmissionManager")
 
@@ -87,6 +90,7 @@ class LocationTransmissionManager(
      */
     fun onDeviceReady(identifier: String) {
         startIfNeeded()
+        publishAvailability()
         sendImmediateIfCached(identifier.uppercase())
     }
 
@@ -150,6 +154,7 @@ class LocationTransmissionManager(
         periodicJob = scope.launch {
             while (isActive) {
                 delay(SonyBluetoothConstants.LOCATION_UPDATE_INTERVAL_MS.milliseconds)
+                publishAvailability()
                 val current = latest?.takeIf(::isFreshFix)
                 if (current != null) {
                     log.d { "Periodic timer – sending location to ready sessions" }
@@ -179,6 +184,7 @@ class LocationTransmissionManager(
         periodicJob = null
         _isActive.value = false
         hasSessionLocation = false
+        onFixAvailabilityChanged(LocationFixAvailability.WaitingForFix)
     }
 
     private fun onNewLocation(location: GeoLocation) {
@@ -186,11 +192,13 @@ class LocationTransmissionManager(
         publishFix(PhoneLocationFix(location.horizontalAccuracyMeters, location.timestampMillis))
         if (!isTransmissionAllowed() || !isFreshFix(location)) return
         val current = latest
+        publishAvailability()
         if (!shouldUpdateLocation(location, current)) return
 
         val hadSessionLocation = hasSessionLocation
         hasSessionLocation = true
         latest = location
+        publishAvailability()
 
         // Send right away when there was no usable fix yet; otherwise the
         // periodic loop picks the new fix up on its next tick.
@@ -202,6 +210,15 @@ class LocationTransmissionManager(
         if (!hadSessionLocation) {
             _events.trySend(LocationEvent.FirstFixAcquired)
         }
+    }
+
+    internal fun publishAvailability() {
+        val current = latest
+        onFixAvailabilityChanged(when {
+            current == null -> LocationFixAvailability.WaitingForFix
+            canSend(current) -> LocationFixAvailability.Fresh
+            else -> LocationFixAvailability.Expired
+        })
     }
 
     private fun sendImmediateIfCached(identifier: String) {

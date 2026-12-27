@@ -20,6 +20,7 @@ import com.sasch.cameragps.sharednew.bluetooth.status.SignalMonitoringLease
 import com.sasch.cameragps.sharednew.bluetooth.transport.BleOperation
 import com.sasch.cameragps.sharednew.bluetooth.transport.BleOperationQueue
 import com.sasch.cameragps.sharednew.bluetooth.transport.BleOperationResult
+import com.sasch.cameragps.sharednew.bluetooth.transport.BleOperationToken
 import com.sasch.cameragps.sharednew.bluetooth.transport.BleOperationStatus
 import com.sasch.cameragps.sharednew.bluetooth.transport.BlePeripheralTransport
 import com.sasch.cameragps.sharednew.bluetooth.transport.BleTransportEvent
@@ -119,15 +120,30 @@ class CameraSessionOrchestrator(
 
     private val rssiMonitor = RssiMonitor(transport, registry, scope, report = { id, rssi -> liveStatus.onRssi(id, rssi) })
 
+    private val locationWriteEpochs = mutableMapOf<String, Pair<BleOperationToken, Any>>()
+
     private val queue: BleOperationQueue =
         BleOperationQueue(transport, scope, onOperationFinished = { id, operation, result, token ->
             // Only the GATT outcome counts as "written"; queueing is counted separately.
             handshakes.onOperationFinished(operation, result, token)
             if (operation is BleOperation.Write && result !is BleOperationResult.Cancelled &&
                 operation.characteristicUuid.equals(SonyBluetoothConstants.CHARACTERISTIC_UUID, true)
-            ) liveStatus.onGpsWriteResult(id, result is BleOperationResult.Success)
+            ) {
+                locationManager.publishAvailability()
+                val started = locationWriteEpochs[id]?.takeIf { it.first == token }
+                if (started != null) locationWriteEpochs.remove(id)
+                // A missing start cannot establish that the result belongs to this fix period.
+                val epoch = started?.second ?: Any()
+                liveStatus.onGpsWriteResult(id, result is BleOperationResult.Success, epoch)
+            }
         }, onOperationStarted = { id, operation, token ->
             handshakes.onOperationStarted(id, operation, token)
+            if (operation is BleOperation.Write &&
+                operation.characteristicUuid.equals(SonyBluetoothConstants.CHARACTERISTIC_UUID, true)
+            ) {
+                locationManager.publishAvailability()
+                locationWriteEpochs[id] = token to liveStatus.gpsWriteEpoch(id)
+            }
         },
             shouldExecute = { id, operation, binding ->
                 if (binding is HandshakeRound && !isCurrentRound(id, binding)) {
@@ -176,6 +192,7 @@ class CameraSessionOrchestrator(
         isTransmissionAllowed = isTransmissionAllowed,
         onPacketQueued = { id -> liveStatus.onGpsQueued(id) },
         onFixObserved = { fix -> liveStatus.onPhoneLocationFix(fix) },
+        onFixAvailabilityChanged = liveStatus::onFixAvailabilityChanged,
     )
 
     /**
@@ -384,6 +401,7 @@ class CameraSessionOrchestrator(
         sessionCoordinator.clearSession(id)
         registry.markBleDisconnected(id)
         locationManager.updateTracking()
+        locationWriteEpochs.remove(id)
         liveStatus.onSessionEnded(id)
     }
 
@@ -397,6 +415,7 @@ class CameraSessionOrchestrator(
         timeSync.clearAll()
         sessionCoordinator.clearAllSessions()
         queue.shutdown("shutdown")
+        locationWriteEpochs.clear()
         locationManager.shutdown()
         rssiMonitor.shutdown()
         if (preserveFailures) registry.clearSessions() else registry.clear()
@@ -695,6 +714,7 @@ class CameraSessionOrchestrator(
             _connectedDevices.value = _connectedDevices.value - id
             sessionCoordinator.clearSession(id)
             locationManager.updateTracking()
+            locationWriteEpochs.remove(id)
             liveStatus.onSessionEnded(id)
             _events.tryEmit(OrchestratorEvent.DeviceDisconnected(id))
         }

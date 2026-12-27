@@ -37,6 +37,7 @@ import com.sasch.cameragps.sharednew.bluetooth.BleSessionPhase
 import com.sasch.cameragps.sharednew.bluetooth.BluetoothDeviceInfo
 import com.sasch.cameragps.sharednew.bluetooth.session.CameraSession
 import com.sasch.cameragps.sharednew.bluetooth.session.CameraSettingState
+import com.sasch.cameragps.sharednew.bluetooth.status.LocationDeliveryState
 import com.sasch.cameragps.sharednew.bluetooth.status.TimeSyncOutcome
 import com.sasch.cameragps.sharednew.bluetooth.status.TimeSyncStatus
 import com.sasch.cameragps.sharednew.database.devices.CameraDevice
@@ -115,6 +116,7 @@ class DeviceListInfoComposeTest {
         customName = null,
         isAlwaysOnEnabled = false,
         isTransmissionActive = transmissionActive,
+        delivery = if (transmissionActive) LocationDeliveryState.Written else null,
         isRemoteFeatureActive = false,
         isShutterActive = false,
     )
@@ -156,6 +158,37 @@ class DeviceListInfoComposeTest {
         showList(onOpenDetails = {}, onOpenInfo = {}, items = mapOf(camera.identifier to item(transmissionActive = true)))
         compose.onAllNodesWithText("Sending location").assertCountEquals(1)
         compose.onAllNodesWithText("Location transfer inactive").assertCountEquals(0)
+    }
+
+    @Test
+    fun deliveryChangesReplaceTheRowStatusWithoutReusingAnOldReceipt() {
+        var delivery by mutableStateOf(LocationDeliveryState.Written)
+        compose.setContent {
+            CameraGpsTheme {
+                GlassBackground {
+                    SharedDeviceList(
+                        devices = listOf(camera.copy(isConnected = true)),
+                        items = mapOf(camera.identifier to item(true).copy(delivery = delivery, lastWriteAtMillis = 1_000)),
+                        onConnect = {}, onOpenInfo = {}, onOpenDetails = {}, onOpenTroubleshooting = {},
+                    )
+                }
+            }
+        }
+        compose.onNodeWithText("Sending location", substring = true).assertExists()
+        compose.runOnIdle { delivery = LocationDeliveryState.Expired }
+        compose.onNodeWithText("Phone location expired").assertExists()
+        compose.onAllNodesWithText("Sending location", substring = true).assertCountEquals(0)
+        compose.runOnIdle { delivery = LocationDeliveryState.WaitingForWrite }
+        compose.onNodeWithText("Waiting for camera to confirm location write").assertExists()
+        compose.runOnIdle { delivery = LocationDeliveryState.WriteFailed }
+        compose.onNodeWithText("GPS write failed", substring = true).assertExists()
+    }
+
+    @Test
+    fun activeLinkWithoutDeliveryDataDoesNotClaimSuccess() {
+        showList(onOpenDetails = {}, onOpenInfo = {}, items = mapOf(camera.identifier to item(true).copy(delivery = null)))
+        compose.onNodeWithText("GPS write status unknown").assertExists()
+        compose.onAllNodesWithText("Sending location", substring = true).assertCountEquals(0)
     }
 
     @Test
@@ -224,7 +257,7 @@ class DeviceListInfoComposeTest {
         val paused = item(transmissionActive = false).copy(locationDisabledByCamera = true)
         showList(onOpenDetails = {}, onOpenInfo = {}, items = mapOf(camera.identifier to paused))
         val explanation = textLayout(
-            "Location linking is disabled by the camera. Enable Location Info. Link in the camera settings to resume.",
+            "The camera reports location linking is off. Enable Location Info. Link in the camera settings.",
         ).layoutInput.style
         assertEquals(LightAlphaColors.warningText, explanation.color)
     }
@@ -531,6 +564,7 @@ class DeviceListInfoComposeTest {
                                 customName = null,
                                 isAlwaysOnEnabled = false,
                                 isTransmissionActive = true,
+                                delivery = LocationDeliveryState.Written,
                                 isRemoteFeatureActive = false,
                                 isShutterActive = false,
                                 lastWriteAtMillis = Clock.System.now().toEpochMilliseconds() - 3 * 60_000L,

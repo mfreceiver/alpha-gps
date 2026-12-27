@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.sasch.cameragps.sharednew.bluetooth.session.CameraSession
 import com.sasch.cameragps.sharednew.bluetooth.status.CameraLiveStatus
+import com.sasch.cameragps.sharednew.bluetooth.status.LocationDeliveryState
 import com.sasch.cameragps.sharednew.database.devices.CameraDevice
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
@@ -50,18 +51,21 @@ data class DeviceListItem(
     val locationDisabledByCamera: Boolean = false,
     /** Last camera-acknowledged GPS write (epoch ms); null = none seen. */
     val lastWriteAtMillis: Long? = null,
+    val delivery: LocationDeliveryState? = null,
 )
 
 /** The live-status values a list row shows, reduced so unrelated status churn (RSSI) is ignored. */
 internal data class DeviceLiveSlice(
     val lastWriteAtMillis: Long?,
+    val delivery: LocationDeliveryState?,
 ) {
     /**
      * Rows show the write age in whole minutes, so a newer write within the same minute is not a
      * visible change and must not recompose the card (writes land about once a second).
      */
     fun sameDisplayAs(other: DeviceLiveSlice): Boolean =
-        lastWriteAtMillis?.div(MINUTE_MILLIS) == other.lastWriteAtMillis?.div(MINUTE_MILLIS)
+        delivery == other.delivery &&
+            lastWriteAtMillis?.div(MINUTE_MILLIS) == other.lastWriteAtMillis?.div(MINUTE_MILLIS)
 
     private companion object {
         const val MINUTE_MILLIS = 60_000L
@@ -71,7 +75,7 @@ internal data class DeviceLiveSlice(
 internal fun liveSlicesOf(
     statuses: Map<String, CameraLiveStatus>,
 ): Map<String, DeviceLiveSlice> = statuses.mapValues { (_, status) ->
-    DeviceLiveSlice(lastWriteAtMillis = status.lastWriteAtMillis)
+    DeviceLiveSlice(lastWriteAtMillis = status.lastWriteAtMillis, delivery = status.delivery)
 }
 
 internal fun sameDisplay(a: Map<String, DeviceLiveSlice>, b: Map<String, DeviceLiveSlice>): Boolean =
@@ -120,6 +124,7 @@ class DeviceListViewModel(
                 isShutterActive = session?.shutterSequenceActive == true,
                 locationDisabledByCamera = session?.locationDisabledByCamera == true,
                 lastWriteAtMillis = live[identifier]?.lastWriteAtMillis,
+                delivery = live[identifier]?.delivery,
             )
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), initialValue = null)
