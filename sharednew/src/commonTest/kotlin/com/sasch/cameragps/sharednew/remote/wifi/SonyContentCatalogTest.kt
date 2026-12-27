@@ -185,6 +185,8 @@ class SonyContentCatalogTest : WifiLoggingTest() {
         var received = 0
         val recorded = mutableListOf<Pair<WifiDownloadHistoryIdentity, Long>>()
         var failHistory = false
+        var clearOnCommit = false
+        var recordedRevision: Long? = null
         val history = object : DownloadHistory {
             override val enabled = MutableStateFlow(true)
             override val revision = MutableStateFlow(0L)
@@ -194,7 +196,8 @@ class SonyContentCatalogTest : WifiLoggingTest() {
             override suspend fun record(identity: WifiDownloadHistoryIdentity, mediaId: Long, expectedRevision: Long) {
                 if (failHistory) error("history write failed")
                 assertTrue(committed)
-                recorded += identity to mediaId
+                recordedRevision = expectedRevision
+                if (expectedRevision == revision.value) recorded += identity to mediaId
             }
         }
         val transfer = SonyImageTransfer(queue, ready, events, decodeNonJpegThumbnail = { bytes ->
@@ -214,6 +217,7 @@ class SonyContentCatalogTest : WifiLoggingTest() {
                 override suspend fun commit() {
                     committed = true
                     published = true
+                    if (clearOnCommit) history.clear()
                 }
 
                 override suspend fun abort() {
@@ -287,6 +291,12 @@ class SonyContentCatalogTest : WifiLoggingTest() {
         // Restore the card before exercising the paginated catalog.
         cardIdentity = 1
         returnedTimestamp = 3000L
+        clearOnCommit = true
+        assertEquals(WifiImageTransferStatus.Saved, transfer.download(handle) {}.status)
+        assertEquals(0L, recordedRevision, "The task must pass the revision captured before publication")
+        assertEquals(1L, history.revision.value)
+        assertEquals(1, recorded.size, "Clearing after publication must prevent the old task from restoring history")
+        clearOnCommit = false
         paginated = true
         val previousSnapshot = transfer.historyIdentitiesSnapshot("camera")
         val paginatedDates = transfer.openCatalog()
