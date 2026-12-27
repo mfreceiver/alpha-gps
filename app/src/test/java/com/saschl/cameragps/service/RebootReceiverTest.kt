@@ -13,6 +13,14 @@ import org.junit.Test
 class RebootReceiverTest {
 
     @Test
+    fun `rejected starts and null receipt safely fail and later starts can succeed`() {
+        assertFalse(startBootService { throw SecurityException("permission changed") })
+        assertFalse(startBootService { throw IllegalStateException("background start restricted") })
+        assertFalse(startBootService { null })
+        assertTrue(startBootService { android.content.ComponentName("test", "Service") })
+    }
+
+    @Test
     fun `package replaced reconnects an enabled camera when the app is on`() {
         assertTrue(
             shouldAutoStartAfter(

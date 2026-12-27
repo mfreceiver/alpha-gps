@@ -3,7 +3,6 @@ package com.saschl.cameragps.service
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import androidx.core.content.ContextCompat
 import com.saschl.cameragps.AppServices
 import com.saschl.cameragps.service.coordinator.DeviceConnectionSource
 import com.saschl.cameragps.utils.PreferencesManager
@@ -29,7 +28,7 @@ class RebootReceiver : BroadcastReceiver() {
             serviceIntent.putBootConnectionRequests(
                 AppServices.from(context).connectionRequests.snapshotRequests(DeviceConnectionSource.Boot),
             )
-            ContextCompat.startForegroundService(context, serviceIntent)
+            startBootService { context.startForegroundService(serviceIntent) }
         }
     }
 }
@@ -50,3 +49,15 @@ internal fun shouldAutoStartAfter(
         Intent.ACTION_MY_PACKAGE_REPLACED == action ||
             (Intent.ACTION_BOOT_COMPLETED == action && autoStartAfterBootEnabled)
         )
+
+internal fun startBootService(start: () -> android.content.ComponentName?): Boolean = try {
+    (start() != null).also { started ->
+        if (!started) Timber.w("LocationSenderService start returned no component")
+    }
+} catch (e: SecurityException) {
+    Timber.w(e, "LocationSenderService start denied")
+    false
+} catch (e: IllegalStateException) {
+    Timber.w(e, "LocationSenderService start restricted")
+    false
+}
