@@ -206,7 +206,7 @@ internal fun WifiPhotoBrowser(
         )
     }
     val captures = visibleIndex.captures
-    LaunchedEffect(gridOptions.onlyUnsaved, browser.savedDownloads) {
+    LaunchedEffect(gridOptions.onlyUnsaved, browser.savedDownloads, viewModel.protectedBatchSelection) {
         if (gridOptions.onlyUnsaved) {
             viewModel.pruneHiddenSelection(onlyUnsaved = true, saved = browser.savedDownloads)
         }

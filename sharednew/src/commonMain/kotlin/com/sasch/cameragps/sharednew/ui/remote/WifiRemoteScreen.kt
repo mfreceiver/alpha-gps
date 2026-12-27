@@ -491,6 +491,7 @@ class WifiRemoteViewModel internal constructor(
     )
 
     private var pendingBatch by mutableStateOf<PendingBatch?>(null)
+    internal val protectedBatchSelection: Set<String> get() = pendingBatch?.selection.orEmpty()
     private var batchAttempt: BatchAttempt? = null
     private var batchObserver: Job? = null
 

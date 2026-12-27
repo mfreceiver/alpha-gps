@@ -357,7 +357,8 @@ The Wi-Fi screen enters the grouped browser automatically once the session is re
   are saved, it removes the submitted captures from the selection, including those skipped for an
   unavailable format, saved files or the size limit. An empty plan records a local result with zero
   downloads and removes the same selection. Failed or cancelled attempts preserve selection,
-  including when a partial save hides tiles under “only unsaved.” A successful retry removes the
+  including when a partial save hides tiles under “only unsaved.” Once retry protection is cleared,
+  the active filter prunes fully saved hidden selections again. A successful retry removes the
   original selection snapshot, reports the files saved by that retry and keeps the original skip
   counts.
 - **Batch result row.** The grid has one result row with download and skip counts and a dismiss

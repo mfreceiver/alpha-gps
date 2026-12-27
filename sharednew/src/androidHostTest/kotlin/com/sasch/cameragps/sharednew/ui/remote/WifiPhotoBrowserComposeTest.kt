@@ -227,6 +227,29 @@ class WifiPhotoBrowserComposeTest {
     }
 
     @Test
+    fun dismissingPartialFailurePrunesSavedSelectionWhenFiltered() {
+        val photos = dayPhotos().take(2)
+        showBrowser(WifiPhotoBrowserState(photos = photos), options = WifiGridOptions(onlyUnsaved = true))
+        compose.runOnIdle {
+            viewModel.togglePhotoSelection("capture-1")
+            viewModel.togglePhotoSelection("capture-2")
+            val state = registry.get(cameraId)!!.wifiRemote
+            viewModel.requestBatchDownload(com.sasch.cameragps.sharednew.remote.wifi.WifiFormatPolicy.Original, state) { }
+            registry.updateIfPresent(cameraId) {
+                it.copy(wifiRemote = it.wifiRemote.copy(
+                    imageTransfer = WifiImageTransferState(WifiImageTransferStatus.Failed),
+                    photoBrowser = it.wifiRemote.photoBrowser.copy(savedDownloads = setOf(originalFile(1))),
+                ))
+            }
+        }
+        compose.waitForIdle()
+        assertEquals(setOf("capture-1", "capture-2"), viewModel.selectedPhotoIds)
+        compose.runOnIdle { viewModel.dismissTransferResult() }
+        compose.waitForIdle()
+        assertEquals(setOf("capture-2"), viewModel.selectedPhotoIds)
+    }
+
+    @Test
     fun attemptsAndFailuresDoNotReplanTheSelectionUntilTheSavedFilesChange() {
         val photos = dayPhotos()
         val attemptedPhoto = photos.first()
