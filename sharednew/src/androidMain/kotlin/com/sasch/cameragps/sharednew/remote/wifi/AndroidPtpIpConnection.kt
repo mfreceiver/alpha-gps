@@ -7,6 +7,8 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.Socket
@@ -29,6 +31,9 @@ internal class AndroidPtpIpConnection(socket: Socket) : PtpIpPacketConnection by
     CameraPtpIpConnection(AndroidCameraByteConnection(socket))
 
 internal class AndroidCameraByteConnection(private val socket: Socket) : CameraByteConnection {
+    private val readMutex = Mutex()
+    private val readBuffer = ByteArray(16 * 1024)
+
     override suspend fun write(bytes: ByteArray) = withContext(Dispatchers.IO) {
         try {
             socket.getOutputStream().write(bytes)
@@ -38,16 +43,17 @@ internal class AndroidCameraByteConnection(private val socket: Socket) : CameraB
     }
 
     override suspend fun read(): ByteArray? = withContext(Dispatchers.IO) {
-        val buffer = ByteArray(16 * 1024)
-        while (true) {
-            currentCoroutineContext().ensureActive()
-            val count = try { socket.getInputStream().read(buffer) }
-            catch (_: SocketTimeoutException) { continue }
-            catch (failure: IOException) { throw CameraByteStreamClosed(failure) }
-            return@withContext if (count < 0) null else buffer.copyOf(count)
+        readMutex.withLock {
+            while (true) {
+                currentCoroutineContext().ensureActive()
+                val count = try { socket.getInputStream().read(readBuffer) }
+                catch (_: SocketTimeoutException) { continue }
+                catch (failure: IOException) { throw CameraByteStreamClosed(failure) }
+                return@withLock if (count < 0) null else readBuffer.copyOf(count)
+            }
+            @Suppress("UNREACHABLE_CODE")
+            null
         }
-        @Suppress("UNREACHABLE_CODE")
-        null
     }
 
     override suspend fun close() = withContext(NonCancellable + Dispatchers.IO) { socket.close() }

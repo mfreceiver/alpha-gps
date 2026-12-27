@@ -13,6 +13,32 @@ import kotlinx.coroutines.withTimeout
 
 class AndroidPtpIpConnectionTest {
     @Test
+    fun byteReadsRemainOwnedAfterLaterReads() = runBlocking {
+        val input = object : java.io.InputStream() {
+            var next = 0
+            override fun read(): Int = error("bulk read expected")
+            override fun read(bytes: ByteArray, offset: Int, length: Int): Int {
+                if (next == 0) {
+                    next++
+                    throw java.net.SocketTimeoutException()
+                }
+                if (next == 3) return -1
+                bytes[offset] = (next++).toByte()
+                return 1
+            }
+        }
+        val socket = object : Socket() {
+            override fun getInputStream(): java.io.InputStream = input
+        }
+        val connection = AndroidCameraByteConnection(socket)
+        val first = connection.read()!!
+        val second = connection.read()!!
+        assertContentEquals(byteArrayOf(1), first)
+        assertContentEquals(byteArrayOf(2), second)
+        assertEquals(null, connection.read())
+    }
+
+    @Test
     fun preservesPacketsAcrossFragmentedAndCombinedTcpReads() = runBlocking {
         ServerSocket(0).use { server ->
             val first = PtpIpPacket(7, byteArrayOf(1, 2, 3))
