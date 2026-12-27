@@ -174,6 +174,13 @@ private class SonyWifiConnection(
         return checkNotNull(current).transfer.openCatalog()
     }
 
+    override fun configureDownloadHistory(camera: String, history: DownloadHistory?) {
+        current?.transfer?.configureDownloadHistory(camera, history)
+    }
+
+    override fun historyIdentities(camera: String) =
+        current?.transfer?.historyIdentities(camera) ?: emptyMap()
+
     override suspend fun dayPhotos(dateKey: String) =
         checkNotNull(current).transfer.dayPhotos(dateKey)
 

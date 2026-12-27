@@ -20,6 +20,20 @@ internal data class SonyContentBatch(
     val files: List<SonyContentFile>,
 )
 
+internal fun catalogDownloadIdentities(
+    camera: String, media: List<Byte>, slot: Int, files: Collection<SonyContentFile>,
+): Map<WifiPhotoDownload, WifiDownloadHistoryIdentity> = buildMap {
+    for (file in files) {
+        val formats = if (file.photo.mimeType == "image/heif")
+            listOf(WifiPhotoDownloadFormat.Original, WifiPhotoDownloadFormat.Jpeg)
+        else listOf(WifiPhotoDownloadFormat.Original)
+        for (format in formats) {
+            val identity = downloadHistoryIdentity(camera, media, slot, file.photo, file.created, file.modified, format)
+            if (identity != null) put(WifiPhotoDownload(file.photo.handle, format), identity)
+        }
+    }
+}
+
 /** Version-4 content records, including optional video/audio fields on mixed cards. */
 internal object SonyContentParser {
     fun parse(data: ByteArray): SonyContentBatch {
@@ -141,6 +155,14 @@ internal class SonyContentCatalog(
         }
         captures = groupCameraPhotos(files.values.sortedByDescending { it.created }.map { it.photo })
         return captures
+    }
+
+    fun historyIdentities(camera: String): Map<WifiPhotoDownload, WifiDownloadHistoryIdentity> =
+        catalogDownloadIdentities(camera, identity ?: return emptyMap(), 1, files.values)
+
+    fun historyIdentity(camera: String, handle: Long, format: WifiPhotoDownloadFormat): WifiDownloadHistoryIdentity? {
+        val file = files[handle] ?: return null
+        return downloadHistoryIdentity(camera, identity ?: return null, 1, file.photo, file.created, file.modified, format)
     }
 
     /** Full-catalog lookup so downloads are not limited to the currently displayed page. */

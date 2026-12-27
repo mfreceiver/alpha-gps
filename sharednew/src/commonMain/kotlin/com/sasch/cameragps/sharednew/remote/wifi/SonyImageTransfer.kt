@@ -126,6 +126,17 @@ internal class SonyImageTransfer(
                 GET_PARTIAL_OBJECT
             )) &&
             capabilities.extendedInfo.supportsProperty(TRANSFER_ENABLED)
+    private var historyCamera: String? = null
+    private var downloadHistory: DownloadHistory? = null
+
+    fun configureDownloadHistory(camera: String, history: DownloadHistory?) {
+        historyCamera = camera
+        downloadHistory = history
+    }
+
+    fun historyIdentities(camera: String): Map<WifiPhotoDownload, WifiDownloadHistoryIdentity> =
+        catalog?.historyIdentities(camera) ?: emptyMap()
+
     private var modeRequested = false
     private var snapshot = CatalogSnapshot.EMPTY
     private var pagePhotos = emptyMap<Long, WifiCameraPhoto>()
@@ -408,6 +419,17 @@ internal class SonyImageTransfer(
                         output.commit()
                         committed = true
                         destination = null
+                        val camera = historyCamera
+                        val history = downloadHistory
+                        val mediaId = output.committedMediaId
+                        if (camera != null && history != null && mediaId != null) {
+                            val identity = catalog?.historyIdentity(camera, handle, format)
+                            if (identity != null) try {
+                                history.record(identity, mediaId)
+                            } catch (_: Exception) {
+                                // A published photo stays saved even when history storage fails.
+                            }
+                        }
                     }
                 } catch (cancelled: CancellationException) {
                     throw cancelled

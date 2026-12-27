@@ -19,6 +19,15 @@ class WifiDownloadHistoryIdentityTest {
         format: WifiPhotoDownloadFormat = WifiPhotoDownloadFormat.Original,
     ) = downloadHistoryIdentity(camera, media, slot, file, created, modified, format)
 
+    @Test fun catalogHistoryKeysUseCardEvidenceAndFileFormat() {
+        val file = SonyContentFile(photo.copy(mimeType = "image/heif"), 100, 101)
+        val identities = catalogDownloadIdentities("camera", card, 1, listOf(file))
+        assertEquals(setOf(WifiPhotoDownload(42, WifiPhotoDownloadFormat.Original),
+            WifiPhotoDownload(42, WifiPhotoDownloadFormat.Jpeg)), identities.keys)
+        assertEquals(emptyMap(), catalogDownloadIdentities("camera", emptyList(), 1, listOf(file)))
+        assertNotEquals(identities, catalogDownloadIdentities("camera", listOf(3), 1, listOf(file)))
+    }
+
     @Test fun identityRequiresReliableEvidence() {
         assertNull(identity(camera = ""))
         assertNull(identity(media = emptyList()))

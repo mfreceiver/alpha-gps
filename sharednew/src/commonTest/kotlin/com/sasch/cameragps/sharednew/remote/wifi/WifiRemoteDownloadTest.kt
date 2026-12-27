@@ -36,6 +36,37 @@ import kotlin.time.Duration.Companion.seconds
 @OptIn(ExperimentalCoroutinesApi::class)
 class WifiRemoteDownloadTest : WifiLoggingTest() {
     @Test
+    fun clearingWhileHistoryLookupIsPendingCannotRestoreStaleMarkers() = runTest {
+        val registry = CameraSessionRegistry()
+        val base = datedConnection()
+        val identity = downloadHistoryIdentity("camera", listOf(1), 1, base.photos.first(), 10, 11, WifiPhotoDownloadFormat.Original)!!
+        val gate = CompletableDeferred<Unit>()
+        val history = object : DownloadHistory {
+            override val enabled = MutableStateFlow(true)
+            override val revision = MutableStateFlow(0L)
+            override suspend fun setEnabled(value: Boolean) { enabled.value = value; revision.value++ }
+            override suspend fun clear() { revision.value++ }
+            override suspend fun existing(identities: Set<WifiDownloadHistoryIdentity>): Set<WifiDownloadHistoryIdentity> {
+                gate.await()
+                return identities
+            }
+            override suspend fun record(identity: WifiDownloadHistoryIdentity, mediaId: Long) {}
+        }
+        val connection = object : WifiRemoteConnection by base {
+            override fun historyIdentities(camera: String) = mapOf(originalFile(1L) to identity)
+        }
+        val controller = WifiRemoteController(backgroundScope, registry, { _, _ -> connection }, {}, {}, downloadHistory = history)
+        controller.connect("camera", "127.0.0.1")
+        runCurrent()
+        controller.browseDates("camera")
+        runCurrent()
+        history.clear()
+        gate.complete(Unit)
+        runCurrent()
+        assertTrue(registry.get("camera")!!.wifiRemote.photoBrowser.savedDownloads.isEmpty())
+    }
+
+    @Test
     fun clearingHistoryRemovesRestoredMarkersButKeepsThisSessionDownloads() = runTest {
         val registry = CameraSessionRegistry()
         val base = datedConnection()

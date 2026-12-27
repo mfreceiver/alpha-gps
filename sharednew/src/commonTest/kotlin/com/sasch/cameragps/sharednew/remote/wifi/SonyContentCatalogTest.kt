@@ -1,6 +1,7 @@
 package com.sasch.cameragps.sharednew.remote.wifi
 
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -164,6 +165,20 @@ class SonyContentCatalogTest : WifiLoggingTest() {
         var committed = false
         var aborted = false
         var received = 0
+        val recorded = mutableListOf<Pair<WifiDownloadHistoryIdentity, Long>>()
+        var failHistory = false
+        val history = object : DownloadHistory {
+            override val enabled = MutableStateFlow(true)
+            override val revision = MutableStateFlow(0L)
+            override suspend fun setEnabled(value: Boolean) { enabled.value = value }
+            override suspend fun clear() { revision.value++ }
+            override suspend fun existing(identities: Set<WifiDownloadHistoryIdentity>) = emptySet<WifiDownloadHistoryIdentity>()
+            override suspend fun record(identity: WifiDownloadHistoryIdentity, mediaId: Long) {
+                if (failHistory) error("history write failed")
+                assertTrue(committed)
+                recorded += identity to mediaId
+            }
+        }
         val transfer = SonyImageTransfer(queue, ready, events, decodeNonJpegThumbnail = { bytes ->
             decodedThumbnail = bytes
             null
@@ -172,12 +187,15 @@ class SonyContentCatalogTest : WifiLoggingTest() {
             null
         }) {
             object : CameraImageDestination {
+                private var published = false
+                override val committedMediaId: Long? get() = if (published) 7 else null
                 override suspend fun write(bytes: ByteArray) {
                     received += bytes.size
                 }
 
                 override suspend fun commit() {
                     committed = true
+                    published = true
                 }
 
                 override suspend fun abort() {
@@ -187,6 +205,7 @@ class SonyContentCatalogTest : WifiLoggingTest() {
         }
         assertTrue(transfer.supported)
         val dates = transfer.openCatalog()
+        transfer.configureDownloadHistory("camera", history)
         val page = transfer.dayPhotos(dates.first().key)
         val handle = page.photos.first { it.mimeType == "image/x-sony-arw" }.handle
         val previewHandle = page.photos.first { it.mimeType == "image/jpeg" }.handle
@@ -217,6 +236,8 @@ class SonyContentCatalogTest : WifiLoggingTest() {
         previewResponse = 0x2001
         assertEquals(WifiImageTransferStatus.Saved, transfer.download(handle) {}.status)
         assertTrue(committed)
+        assertEquals(7L, recorded.single().second)
+        assertEquals(transfer.historyIdentities("camera").getValue(WifiPhotoDownload(handle, WifiPhotoDownloadFormat.Original)), recorded.single().first)
         assertEquals(600_000, received)
         assertEquals(
             listOf(42L, 0x01000002L, 0L, 0L, 524288L),
@@ -244,6 +265,7 @@ class SonyContentCatalogTest : WifiLoggingTest() {
         assertTrue(aborted)
         cardIdentity = 2
         assertEquals(WifiImageTransferStatus.Failed, transfer.download(handle) {}.status)
+        assertEquals(1, recorded.size, "Failed transfers must not add history")
         // Restore the card before exercising the paginated catalog.
         cardIdentity = 1
         returnedTimestamp = 3000L
@@ -259,7 +281,8 @@ class SonyContentCatalogTest : WifiLoggingTest() {
         assertEquals(1L, allDay.photos.last().handle and 0xffffffffL)
         assertEquals(false, allDay.hasMore)
         assertEquals(catalogRequests, requests.count { it.first == 0x923c })
-        // Off-day download: a handle from any catalog entry is resolvable.
+        // Off-day download still succeeds if recording the committed file fails.
+        failHistory = true
         val firstPageHandle = allDay.photos.first().handle
         assertEquals(WifiImageTransferStatus.Saved, transfer.download(firstPageHandle) {}.status)
         transfer.closeBrowser()
