@@ -337,7 +337,9 @@ class LocationSenderServiceLifecycleTest {
     @Test
     fun `foreground promotion restriction stops service and a later start succeeds`() {
         val camera = virtualCamera(photoLibrary = false)
-        val intent = connectIntent(camera)
+        val request = requireNotNull(services.connectionRequests.request(camera, DeviceConnectionSource.Connect))
+        val receipt = services.connectionRequests.deliver(request) { null }
+        val intent = request.serviceIntent(rig.app)
         LocationForegroundServiceTypeShadow.restricted = true
         try {
             val service = rig.startService(LocationSenderService::class.java, intent)
@@ -345,11 +347,14 @@ class LocationSenderServiceLifecycleTest {
             assertTrue(shadowOf(service).isStoppedBySelf)
             assertFalse(LocationSenderService.isRunning)
             assertFalse(services.transport.isConnected(camera))
+            val terminal = runBlocking { withTimeoutOrNull(2_000) { receipt.awaitTerminal() } }
+            assertEquals(DeviceConnectionTerminal(request.id, DeviceConnectionOutcome.Failed(BleFailureReason.Unknown)), terminal)
         } finally {
             LocationForegroundServiceTypeShadow.restricted = false
         }
-        val again = rig.startService(LocationSenderService::class.java, intent)
-        assertEquals(Service.START_REDELIVER_INTENT, again.onStartCommand(intent, 0, 2))
+        val againIntent = connectIntent(camera)
+        val again = rig.startService(LocationSenderService::class.java, againIntent)
+        assertEquals(Service.START_REDELIVER_INTENT, again.onStartCommand(againIntent, 0, 2))
         assertTrue(rig.await { session(camera)?.phase == BleSessionPhase.Transmitting })
     }
 

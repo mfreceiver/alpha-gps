@@ -160,11 +160,11 @@ class LocationSenderService : LifecycleService() {
     }
 
     @SuppressLint("MissingPermission")
-    private fun startForegroundSession(): Boolean {
+    private fun startForegroundSession(): BleFailureReason? {
         eventSoundPlayer = EventSoundPlayer(this)
         NotificationsHelper.createNotificationChannel(this)
 
-        if (!startAsForegroundService()) return false
+        startAsForegroundService()?.let { return it }
         hasForegroundSession = true
 
         lifecycleScope.launch {
@@ -184,7 +184,7 @@ class LocationSenderService : LifecycleService() {
                 }.toMap()
             },
         ).start()
-        return true
+        return null
     }
 
     /** Task removal cancels even a download, but BLE/GPS and this foreground service survive. */
@@ -233,13 +233,14 @@ class LocationSenderService : LifecycleService() {
             return START_NOT_STICKY
         }
 
-        if (!hasForegroundSession && !startForegroundSession()) {
-            if (command is ServiceCommand.Connect) {
-                services.connectionRequests.finishDelivery(
-                    command.request, DeviceConnectionOutcome.Failed(BleFailureReason.PermissionMissing),
-                )
+        if (!hasForegroundSession) {
+            val failure = startForegroundSession()
+            if (failure != null) {
+                if (command is ServiceCommand.Connect) {
+                    services.connectionRequests.finishDelivery(command.request, DeviceConnectionOutcome.Failed(failure))
+                }
+                return START_NOT_STICKY
             }
-            return START_NOT_STICKY
         }
 
         serviceConnections.receivedStart(startId)
@@ -443,7 +444,7 @@ class LocationSenderService : LifecycleService() {
         }
     }
 
-    private fun startAsForegroundService(): Boolean {
+    private fun startAsForegroundService(): BleFailureReason? {
         try {
             ServiceCompat.startForeground(
                 this,
@@ -455,15 +456,15 @@ class LocationSenderService : LifecycleService() {
             Timber.w(e, "Foreground service promotion restricted")
             isRunning = false
             stopSelf()
-            return false
+            return BleFailureReason.Unknown
         } catch (e: SecurityException) {
             Timber.e("Failed to start foreground service due to missing permissions: ${e.message}")
             isRunning = false
             stopSelf()
-            return false
+            return BleFailureReason.PermissionMissing
         }
         isRunning = true
-        return true
+        return null
     }
 
     @RequiresPermission(Manifest.permission.BLUETOOTH_CONNECT)
