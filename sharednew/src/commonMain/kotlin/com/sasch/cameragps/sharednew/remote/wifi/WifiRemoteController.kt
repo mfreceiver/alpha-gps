@@ -281,6 +281,7 @@ class WifiRemoteController internal constructor(
 
     /** Activity visibility is app-owned, not tied to the browser composition's lifetime. */
     fun onAppVisibilityChanged(visible: Boolean) {
+        if (visible && !isForeground) invalidateRestoredDownloads()
         if (!visible && isForeground) foregroundEpoch++
         isForeground = visible
         applyBackgroundPolicy()
@@ -382,19 +383,24 @@ class WifiRemoteController internal constructor(
     private var previewIndex: PreviewCaptureIndex? = null
     private var sessionSavedDownloads = emptySet<WifiPhotoDownload>()
     private var restoredDownloads = emptySet<WifiPhotoDownload>()
+    private var mediaObservationEpoch = 0L
+    private var mediaObservationJob: Job? = null
+
+    private fun invalidateRestoredDownloads() {
+        mediaObservationEpoch++
+        val toRemove = restoredDownloads - sessionSavedDownloads
+        restoredDownloads = emptySet()
+        val id = _owner.value ?: return
+        updateReady(id) { state -> state.copy(photoBrowser = state.photoBrowser.copy(
+            savedDownloads = state.photoBrowser.savedDownloads - toRemove
+        )) }
+    }
 
     init {
         downloadHistory?.let { history ->
             scope.launch(start = CoroutineStart.UNDISPATCHED) {
                 history.revision.drop(1).collect {
-                    val toRemove = restoredDownloads - sessionSavedDownloads
-                    restoredDownloads = emptySet()
-                    val id = _owner.value ?: return@collect
-                    updateReady(id) { state ->
-                        state.copy(photoBrowser = state.photoBrowser.copy(
-                            savedDownloads = state.photoBrowser.savedDownloads - toRemove
-                        ))
-                    }
+                    invalidateRestoredDownloads()
                 }
             }
         }
@@ -902,6 +908,9 @@ class WifiRemoteController internal constructor(
                 )
             )
         }) { id, connection ->
+            mediaObservationJob?.cancel()
+            mediaObservationJob = null
+            mediaObservationEpoch++
             clearPhotoPreview(id)
             previewJob?.cancelAndJoin()
             previewJob = null
@@ -924,9 +933,25 @@ class WifiRemoteController internal constructor(
             connection.configureDownloadHistory(id, downloadHistory)
             val history = downloadHistory
             if (history != null && history.enabled.value) {
+                val registered = CompletableDeferred<Boolean>()
+                mediaObservationJob = sessionScope?.launch(start = CoroutineStart.UNDISPATCHED) {
+                    try {
+                        history.mediaChanges.collect {
+                            if (!registered.isCompleted) registered.complete(true) else invalidateRestoredDownloads()
+                        }
+                        registered.complete(false)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        registered.complete(false)
+                        invalidateRestoredDownloads()
+                    }
+                }
+                val observing = if (mediaObservationJob != null) registered.await() else false
                 val revision = history.revision.value
+                val observationEpoch = mediaObservationEpoch
                 val snapshot = connection.historyIdentitiesSnapshot(id)
-                val matched = withContext(historyDispatcher) {
+                val matched = if (!observing) emptySet() else withContext(historyDispatcher) {
                     try {
                         val identities = snapshot()
                         val context = currentCoroutineContext()
@@ -945,7 +970,7 @@ class WifiRemoteController internal constructor(
                     } catch (cancelled: CancellationException) { throw cancelled }
                     catch (_: Exception) { emptySet() }
                 }
-                if (history.enabled.value && history.revision.value == revision &&
+                if (observationEpoch == mediaObservationEpoch && history.enabled.value && history.revision.value == revision &&
                     browserGeneration == generation && _owner.value == id) {
                     restoredDownloads = matched
                 }
@@ -1510,6 +1535,9 @@ class WifiRemoteController internal constructor(
                     )
                 )
             }) { id, connection ->
+            mediaObservationJob?.cancel()
+            mediaObservationJob = null
+            mediaObservationEpoch++
             clearPhotoPreview(id)
             previewJob?.cancelAndJoin()
             previewJob = null
@@ -1807,6 +1835,9 @@ class WifiRemoteController internal constructor(
             log.w { "Wi-Fi remote attempt=$attempt failed: ${failed.message}" }
         }
         finally {
+            mediaObservationJob?.cancel()
+            mediaObservationJob = null
+            mediaObservationEpoch++
             cancelDiagnostics()
             sessionScope = null
             activeConnection = null

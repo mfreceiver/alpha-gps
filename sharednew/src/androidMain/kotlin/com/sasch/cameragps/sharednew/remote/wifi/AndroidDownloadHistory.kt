@@ -15,6 +15,12 @@ import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
 import java.security.MessageDigest
+import android.database.ContentObserver
+import android.os.Handler
+import android.os.Looper
+import android.net.Uri
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.callbackFlow
 
 /** Private, bounded records. The only persisted values are opaque identity digests and gallery row IDs. */
 internal class AndroidDownloadHistory private constructor(
@@ -22,6 +28,15 @@ internal class AndroidDownloadHistory private constructor(
     private val findMedia: (Set<Long>) -> Map<Long, String>,
     private val onIndexQuery: () -> Unit,
 ) : DownloadHistory {
+    override val mediaChanges = callbackFlow {
+        val resolver = context.applicationContext.contentResolver
+        val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) { trySend(Unit) }
+        }
+        resolver.registerContentObserver(Uri.parse("content://${MediaStore.AUTHORITY}"), true, observer)
+        trySend(Unit)
+        awaitClose { resolver.unregisterContentObserver(observer) }
+    }
     constructor(context: Context) : this(context, { ids -> queryMedia(context.applicationContext, ids) }, {})
 
     constructor(context: Context, findExisting: (Set<Long>) -> Set<Long>) :

@@ -16,9 +16,11 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -39,6 +41,73 @@ import kotlin.time.Duration.Companion.seconds
 /** Browsing the camera's photos and downloading them. */
 @OptIn(ExperimentalCoroutinesApi::class)
 class WifiRemoteDownloadTest : WifiLoggingTest() {
+    @Test
+    fun mediaChangesInvalidateOnlyRestoredMarkersAndStopAfterClosingBrowser() = runTest {
+        val registry = CameraSessionRegistry()
+        val base = datedConnection()
+        val identity = downloadHistoryIdentity("camera", listOf(1), 1, base.photos.first(), 10, 11, WifiPhotoDownloadFormat.Original)!!
+        val changes = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+        val history = object : DownloadHistory {
+            override val enabled = MutableStateFlow(true)
+            override val revision = MutableStateFlow(0L)
+            override val mediaChanges: Flow<Unit> = changes.onStart { emit(Unit) }
+            override suspend fun setEnabled(value: Boolean) { enabled.value = value; revision.value++ }
+            override suspend fun clear() { revision.value++ }
+            override suspend fun existing(identities: Set<WifiDownloadHistoryIdentity>) = identities
+            override suspend fun record(identity: WifiDownloadHistoryIdentity, mediaId: Long, expectedRevision: Long) {}
+        }
+        val connection = object : WifiRemoteConnection by base {
+            override fun historyIdentitiesSnapshot(camera: String): suspend () -> Map<WifiPhotoDownload, WifiDownloadHistoryIdentity> = { mapOf(originalFile(1L) to identity) }
+        }
+        val controller = WifiRemoteController(backgroundScope, registry, { _, _ -> connection }, {}, {}, downloadHistory = history, historyDispatcher = kotlinx.coroutines.test.StandardTestDispatcher(testScheduler))
+        controller.connect("camera", "127.0.0.1")
+        runCurrent()
+        controller.browseDates("camera")
+        runCurrent()
+        assertEquals(setOf(originalFile(1L)), registry.get("camera")!!.wifiRemote.photoBrowser.savedDownloads)
+        controller.browseDate("camera", "2024-05-01")
+        runCurrent()
+        base.downloadResult.complete(WifiImageTransferState(WifiImageTransferStatus.Saved))
+        controller.downloadPhoto("camera", 2L)
+        runCurrent()
+        changes.emit(Unit)
+        runCurrent()
+        assertEquals(setOf(originalFile(2L)), registry.get("camera")!!.wifiRemote.photoBrowser.savedDownloads)
+        controller.leavePhotoBrowser("camera")
+        runCurrent()
+        assertEquals(0, changes.subscriptionCount.value)
+    }
+
+    @Test
+    fun mediaChangeDuringLookupCannotRestoreStaleMarkers() = runTest {
+        val registry = CameraSessionRegistry()
+        val base = datedConnection()
+        val identity = downloadHistoryIdentity("camera", listOf(1), 1, base.photos.first(), 10, 11, WifiPhotoDownloadFormat.Original)!!
+        val changes = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+        val gate = CompletableDeferred<Unit>()
+        val history = object : DownloadHistory {
+            override val enabled = MutableStateFlow(true)
+            override val revision = MutableStateFlow(0L)
+            override val mediaChanges: Flow<Unit> = changes.onStart { emit(Unit) }
+            override suspend fun setEnabled(value: Boolean) { enabled.value = value }
+            override suspend fun clear() { revision.value++ }
+            override suspend fun existing(identities: Set<WifiDownloadHistoryIdentity>): Set<WifiDownloadHistoryIdentity> { gate.await(); return identities }
+            override suspend fun record(identity: WifiDownloadHistoryIdentity, mediaId: Long, expectedRevision: Long) {}
+        }
+        val connection = object : WifiRemoteConnection by base {
+            override fun historyIdentitiesSnapshot(camera: String): suspend () -> Map<WifiPhotoDownload, WifiDownloadHistoryIdentity> = { mapOf(originalFile(1L) to identity) }
+        }
+        val controller = WifiRemoteController(backgroundScope, registry, { _, _ -> connection }, {}, {}, downloadHistory = history, historyDispatcher = kotlinx.coroutines.test.StandardTestDispatcher(testScheduler))
+        controller.connect("camera", "127.0.0.1")
+        runCurrent()
+        controller.browseDates("camera")
+        runCurrent()
+        changes.emit(Unit)
+        runCurrent()
+        gate.complete(Unit)
+        runCurrent()
+        assertTrue(registry.get("camera")!!.wifiRemote.photoBrowser.savedDownloads.isEmpty())
+    }
     @Test
     fun historyLookupRunsOnBackgroundDispatcher() = runTest {
         val registry = CameraSessionRegistry()

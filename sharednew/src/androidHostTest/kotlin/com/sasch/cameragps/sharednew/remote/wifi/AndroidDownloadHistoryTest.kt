@@ -14,6 +14,13 @@ import org.robolectric.shadows.ShadowContentResolver
 import android.database.sqlite.SQLiteDatabase
 import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.yield
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.withTimeout
+import org.robolectric.Shadows.shadowOf
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -30,6 +37,21 @@ class AndroidDownloadHistoryTest {
     private val prefs = context.getSharedPreferences("wifi_download_history", Context.MODE_PRIVATE).also { it.edit().clear().commit(); context.noBackupFilesDir.resolve("wifi_download_history.db").delete() }
     private val photo = WifiCameraPhoto(42, "DSC0001.JPG", 1234, "image/jpeg", "2026-12-27T10:00:00")
     private val identity = downloadHistoryIdentity("camera", listOf(1), 1, photo, 100, 101, WifiPhotoDownloadFormat.Original)!!
+
+    @Test fun mediaObserverReportsVolumeChangesAndUnregistersOnCancellation() = runBlocking {
+        val history = AndroidDownloadHistory(context)
+        val events = Channel<Unit>(Channel.UNLIMITED)
+        val job = launch(start = CoroutineStart.UNDISPATCHED) { history.mediaChanges.collect { events.send(Unit) } }
+        withTimeout(2_000) { events.receive() }
+        context.contentResolver.notifyChange(Uri.parse("content://media/external_primary/images/media/12"), null)
+        shadowOf(Looper.getMainLooper()).idle()
+        withTimeout(2_000) { events.receive() }
+        job.cancelAndJoin()
+        context.contentResolver.notifyChange(Uri.parse("content://media/external_primary/images/media/12"), null)
+        shadowOf(Looper.getMainLooper()).idle()
+        yield()
+        assertTrue(events.tryReceive().isFailure)
+    }
 
     @Test fun realMediaStoreLookupBatchesCandidatesOffMainThread() = runBlocking {
         val selections = mutableListOf<List<String>>()
