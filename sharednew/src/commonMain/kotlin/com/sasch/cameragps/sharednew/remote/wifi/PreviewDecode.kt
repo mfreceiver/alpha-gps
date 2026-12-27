@@ -1,5 +1,6 @@
 package com.sasch.cameragps.sharednew.remote.wifi
 
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -8,22 +9,39 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Semaphore
 
-// A native decoder may ignore cancellation until it returns. Keep its worker independent of the
-// caller so cancellation releases the viewer immediately, but never run two such decodes at once.
-@OptIn(ExperimentalCoroutinesApi::class)
-private val previewDecodeScope = CoroutineScope(SupervisorJob() + Dispatchers.Default.limitedParallelism(1))
+internal class PreviewDecodeCoordinator(dispatcher: CoroutineDispatcher) {
+    private val scope = CoroutineScope(SupervisorJob() + dispatcher)
+    private val permit = Semaphore(1)
 
-internal suspend fun <T> decodeScreenPreview(decode: (() -> Boolean) -> T): T {
-    val caller = currentCoroutineContext()[Job] ?: error("Preview requires a job")
-    caller.ensureActive()
-    val work = previewDecodeScope.async {
+    suspend fun <T> decode(decode: (() -> Boolean) -> T): T {
+        val caller = currentCoroutineContext()[Job] ?: error("Preview requires a job")
         caller.ensureActive()
-        decode { !caller.isActive }
-    }
-    return try {
-        work.await()
-    } finally {
-        work.cancel()
+        // Waiting callers never submit their captured image to the worker queue.
+        permit.acquire()
+        val work = try {
+            scope.async {
+                caller.ensureActive()
+                decode { !caller.isActive }
+            }
+        } catch (failure: Throwable) {
+            permit.release()
+            throw failure
+        }
+        // Completion also covers cancellation before the dispatched coroutine starts. If native
+        // decoding is already running, completion waits until it really returns.
+        work.invokeOnCompletion { permit.release() }
+        return try {
+            work.await()
+        } finally {
+            work.cancel()
+        }
     }
 }
+
+@OptIn(ExperimentalCoroutinesApi::class)
+private val previewDecoder = PreviewDecodeCoordinator(Dispatchers.Default.limitedParallelism(1))
+
+internal suspend fun <T> decodeScreenPreview(decode: (() -> Boolean) -> T): T =
+    previewDecoder.decode(decode)
