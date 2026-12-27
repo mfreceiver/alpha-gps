@@ -115,6 +115,10 @@ class CameraSessionOrchestrator(
     /** Transport-confirmed links, independent of handshake and location transmission. */
     val connectedDevices: StateFlow<Set<String>> = _connectedDevices.asStateFlow()
 
+    private val _linkLosses = MutableSharedFlow<String>(extraBufferCapacity = 64)
+    /** One event for each transport-confirmed link loss; never replays to a new subscriber. */
+    val linkLosses: SharedFlow<String> = _linkLosses
+
     /** Per-camera live status (time correction, GPS write counters, signal, MTU); read-only for UI. */
     val liveStatus = CameraLiveStatusHub(registry, scope, persistence = statusPersistence)
 
@@ -423,13 +427,15 @@ class CameraSessionOrchestrator(
 
     // ---- Transport event routing ----
 
-    private fun handleTransportEvent(event: BleTransportEvent, matched: BleTransportRouting.Matched?) {
+    private suspend fun handleTransportEvent(event: BleTransportEvent, matched: BleTransportRouting.Matched?) {
         when (event) {
             is BleTransportEvent.Connected -> handleConnected(event.identifier)
 
             is BleTransportEvent.Disconnected -> {
                 val id = event.identifier.uppercase()
+                val wasConnected = id in _connectedDevices.value
                 _connectedDevices.value = _connectedDevices.value - id
+                if (wasConnected) _linkLosses.emit(id)
                 val previousPhase = registry.get(id)?.phase
                 val failure = if (event.isManual) null else mapDisconnectFailure(event.statusCode, previousPhase)
                 val link = linkDiagnostics[id]
@@ -711,7 +717,9 @@ class CameraSessionOrchestrator(
         log.w { "Required GPS setup failed in ${registry.get(id)?.phase}: ${result.summaryLabel()}" }
         failHandshake(id, round, if (timeout) BleFailureReason.Timeout else BleFailureReason.GattFailure)
         if (handleRetired) {
+            val wasConnected = id in _connectedDevices.value
             _connectedDevices.value = _connectedDevices.value - id
+            if (wasConnected) scope.launch(start = CoroutineStart.UNDISPATCHED) { _linkLosses.emit(id) }
             sessionCoordinator.clearSession(id)
             locationManager.updateTracking()
             locationWriteEpochs.remove(id)

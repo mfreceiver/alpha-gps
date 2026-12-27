@@ -9,6 +9,7 @@
     <string name="app_standby_title">待机</string>
     <string name="app_standby_content">等待相机连接</string>
     <string name="notification_channel_name">传输状态</string>
+    <string name="notification_device_disconnected">相机已断开连接</string>
     <string name="disconnect_notification_channel_name">设备已断开</string>
     <string name="notification_delivery_waiting_fix">等待手机定位</string>
     <string name="notification_delivery_expired">手机定位已过期</string>

@@ -491,6 +491,30 @@ class CameraLocationLinkingTest {
     }
 
     @Test
+    fun linkLossEventsOnlyForConnectedLinksAndNeverReplay() = runTest {
+        val f = Fixture(backgroundScope)
+        val losses = mutableListOf<String>()
+        f.transport.emit(BleTransportEvent.Disconnected("A", null))
+        runCurrent()
+        f.connect("A")
+        runCurrent()
+        f.transport.connected.remove("A")
+        f.transport.emit(BleTransportEvent.Disconnected("A", null))
+        runCurrent()
+        backgroundScope.launch(start = CoroutineStart.UNDISPATCHED) { f.orchestrator.linkLosses.collect { losses += it } }
+        assertEquals(emptyList(), losses)
+        f.connect("A")
+        runCurrent()
+        f.transport.connected.remove("A")
+        f.transport.emit(BleTransportEvent.Disconnected("A", null))
+        f.transport.emit(BleTransportEvent.Disconnected("A", null))
+        f.connect("A")
+        runCurrent()
+        assertEquals(listOf("A"), losses)
+        assertEquals(setOf("A"), f.orchestrator.connectedDevices.value)
+    }
+
+    @Test
     fun transportConnectedSetSurvivesHandshakeFailureAndTracksEachLink() = runTest {
         val f = Fixture(backgroundScope)
         f.transport.refusedSetup = Sony.CHARACTERISTIC_ENABLE_UNLOCK_GPS_COMMAND

@@ -3,6 +3,7 @@ package com.sasch.cameragps.sharednew.notification
 import com.sasch.cameragps.sharednew.bluetooth.session.CameraSession
 import com.sasch.cameragps.sharednew.bluetooth.status.CameraLiveStatus
 import com.sasch.cameragps.sharednew.bluetooth.status.LocationDeliveryState
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
@@ -10,6 +11,9 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -27,6 +31,7 @@ class TransmissionNotificationCoordinator(
     deviceNames: Flow<Map<String, String>> = flowOf(emptyMap()),
     connectedDevices: Flow<Set<String>> = flowOf(emptySet()),
     liveStatuses: Flow<Map<String, CameraLiveStatus>>? = null,
+    private val linkLosses: Flow<String> = emptyFlow(),
 ) {
     interface Publisher {
         /** Replace the existing status notification; return after the native operation completes. */
@@ -42,6 +47,9 @@ class TransmissionNotificationCoordinator(
         suspend fun showDeliveryStatus(status: DeliveryStatus) {
             showStatus(status.connectedDevices.size, status.singleCameraName, status.connectedDevices)
         }
+
+        /** A transport-confirmed link was lost; never inferred from a status snapshot. */
+        suspend fun showDisconnect(status: Status) = Unit
 
         /** Android keeps a waiting foreground notification; iOS removes its status. */
         fun showIdle()
@@ -111,13 +119,21 @@ class TransmissionNotificationCoordinator(
     /** Cancel the returned job before platform teardown to prevent further notification updates. */
     fun start(): Job {
         publishingJob?.let { return it }
-        return scope.launch {
+        return scope.launch(start = CoroutineStart.UNDISPATCHED) {
             // Finish an in-flight native post before showing idle on disconnect/disable,
             // otherwise that late post can overwrite the waiting state or reappear on iOS.
+            val mutex = Mutex()
+            launch(start = CoroutineStart.UNDISPATCHED) {
+                linkLosses.collect {
+                    mutex.withLock { publisher.showDisconnect(visibleStatus.value) }
+                }
+            }
             visibleStatus.collect { status ->
-                val delivery = status.delivery
-                if (delivery != null) publisher.showDeliveryStatus(delivery)
-                else publisher.showStatus(status.cameraCount, status.singleCameraName, status.connectedDevices)
+                mutex.withLock {
+                    val delivery = status.delivery
+                    if (delivery != null) publisher.showDeliveryStatus(delivery)
+                    else publisher.showStatus(status.cameraCount, status.singleCameraName, status.connectedDevices)
+                }
             }
         }.also { publishingJob = it }
     }

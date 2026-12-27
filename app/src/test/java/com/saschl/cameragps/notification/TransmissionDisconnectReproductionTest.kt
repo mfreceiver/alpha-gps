@@ -9,6 +9,7 @@ import com.sasch.cameragps.sharednew.bluetooth.status.CameraLiveStatus
 import com.sasch.cameragps.sharednew.bluetooth.status.LocationDeliveryState
 import com.sasch.cameragps.sharednew.notification.TransmissionNotificationCoordinator
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -28,12 +29,13 @@ class TransmissionDisconnectReproductionTest {
         val updates = mutableListOf<Notification>()
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         val publisher = AndroidTransmissionNotificationPublisher(context, isChannelEnabled = { true }) { _, n -> updates += n }
+        val losses = MutableSharedFlow<String>(extraBufferCapacity = 16)
         val connected = MutableStateFlow(setOf("A"))
         val statuses = MutableStateFlow(mapOf("A" to CameraLiveStatus("A", delivery = LocationDeliveryState.WaitingForFix)))
         val sessions = MutableStateFlow<Map<String, CameraSession>>(emptyMap())
         val sending = MutableStateFlow(false)
         TransmissionNotificationCoordinator(backgroundScope, sessions, sending, publisher = publisher,
-            connectedDevices = connected, liveStatuses = statuses,
+            connectedDevices = connected, liveStatuses = statuses, linkLosses = losses,
             deviceNames = MutableStateFlow(mapOf("A" to "Alpha"))).start()
         runCurrent()
         assertEquals("Alpha", updates.last().extras.getString(Notification.EXTRA_TITLE))
@@ -57,9 +59,29 @@ class TransmissionDisconnectReproductionTest {
         runCurrent()
         assertEquals(context.getString(R.string.notification_confirmed_count, 1, 2), updates.last().extras.getString(Notification.EXTRA_TEXT))
         connected.value = setOf("B")
+        losses.tryEmit("A")
         runCurrent()
-        assertEquals(NotificationsHelper.DISCONNECT_NOTIFICATION_CHANNEL, updates.last().channelId)
-        assertEquals(context.getString(R.string.notification_delivery_waiting_write), updates.last().extras.getString(Notification.EXTRA_TEXT))
+        assertEquals(1, updates.count { it.channelId == NotificationsHelper.DISCONNECT_NOTIFICATION_CHANNEL })
+        assertEquals(context.getString(R.string.notification_delivery_waiting_write), updates.last { it.channelId != NotificationsHelper.DISCONNECT_NOTIFICATION_CHANNEL }.extras.getString(Notification.EXTRA_TEXT))
+    }
+
+    @Test
+    fun disconnectAndReconnectBeforeCollectorRunsStillAlerts() = runTest {
+        val updates = mutableListOf<Notification>()
+        val publisher = AndroidTransmissionNotificationPublisher(
+            ApplicationProvider.getApplicationContext(), isChannelEnabled = { true },
+        ) { _, notification -> updates += notification }
+        val losses = MutableSharedFlow<String>(extraBufferCapacity = 16)
+        val connected = MutableStateFlow(setOf("A"))
+        TransmissionNotificationCoordinator(backgroundScope, MutableStateFlow(emptyMap()), MutableStateFlow(false),
+            publisher = publisher, connectedDevices = connected,
+            liveStatuses = MutableStateFlow(emptyMap()), linkLosses = losses).start()
+        runCurrent()
+        connected.value = emptySet()
+        losses.tryEmit("A")
+        connected.value = setOf("A")
+        runCurrent()
+        assertEquals(1, updates.count { it.channelId == NotificationsHelper.DISCONNECT_NOTIFICATION_CHANNEL })
     }
 
     @Test
@@ -71,9 +93,10 @@ class TransmissionDisconnectReproductionTest {
         ) { _, notification -> updates += notification }
         val sessions = MutableStateFlow<Map<String, CameraSession>>(emptyMap())
         val sending = MutableStateFlow(false)
+        val losses = MutableSharedFlow<String>(extraBufferCapacity = 16)
         val connected = MutableStateFlow<Set<String>>(emptySet())
         TransmissionNotificationCoordinator(backgroundScope, sessions, sending, publisher = publisher,
-            connectedDevices = connected).start()
+            connectedDevices = connected, linkLosses = losses).start()
         runCurrent()
         connected.value = setOf("A", "B")
         sessions.value = listOf("A", "B").associateWith { CameraSession(it, BleSessionPhase.Transmitting) }
@@ -88,16 +111,18 @@ class TransmissionDisconnectReproductionTest {
         runCurrent()
         assertNotEquals(NotificationsHelper.DISCONNECT_NOTIFICATION_CHANNEL, updates.last().channelId)
         connected.value = setOf("B")
+        losses.tryEmit("A")
         sessions.value = mapOf("B" to CameraSession("B", BleSessionPhase.Transmitting))
         runCurrent()
-        assertEquals(NotificationsHelper.DISCONNECT_NOTIFICATION_CHANNEL, updates.last().channelId)
+        assertEquals(1, updates.count { it.channelId == NotificationsHelper.DISCONNECT_NOTIFICATION_CHANNEL })
         // Losing the phone fix while B is still connected is not another disconnect.
         sending.value = false
         runCurrent()
         assertNotEquals(NotificationsHelper.DISCONNECT_NOTIFICATION_CHANNEL, updates.last().channelId)
         connected.value = emptySet()
+        losses.tryEmit("B")
         sessions.value = emptyMap()
         runCurrent()
-        assertEquals(NotificationsHelper.DISCONNECT_NOTIFICATION_CHANNEL, updates.last().channelId)
+        assertEquals(2, updates.count { it.channelId == NotificationsHelper.DISCONNECT_NOTIFICATION_CHANNEL })
     }
 }
