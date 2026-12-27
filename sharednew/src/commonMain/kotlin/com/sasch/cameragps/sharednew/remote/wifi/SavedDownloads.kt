@@ -37,6 +37,11 @@ internal class SavedDownloads private constructor(private val root: Node?, overr
         return SavedDownloads(insert(root, value), size + 1)
     }
 
+    fun remove(value: WifiPhotoDownload): SavedDownloads {
+        if (!contains(value)) return this
+        return SavedDownloads(delete(root!!, value), size - 1)
+    }
+
     companion object {
         private val Node?.height: Int get() = this?.height ?: 0
         private fun compare(a: WifiPhotoDownload, b: WifiPhotoDownload): Int =
@@ -46,6 +51,21 @@ internal class SavedDownloads private constructor(private val root: Node?, overr
             if (node == null) return Node(value)
             val n = if (compare(value, node.value) < 0) Node(node.value, insert(node.left, value), node.right)
                 else Node(node.value, node.left, insert(node.right, value))
+            return rebalance(n)
+        }
+
+        private fun delete(node: Node, value: WifiPhotoDownload): Node? {
+            val order = compare(value, node.value)
+            if (order < 0) return rebalance(Node(node.value, delete(node.left!!, value), node.right))
+            if (order > 0) return rebalance(Node(node.value, node.left, delete(node.right!!, value)))
+            if (node.left == null) return node.right
+            if (node.right == null) return node.left
+            var successor = node.right
+            while (successor!!.left != null) successor = successor.left
+            return rebalance(Node(successor.value, node.left, delete(node.right, successor.value)))
+        }
+
+        private fun rebalance(n: Node): Node {
             val balance = n.left.height - n.right.height
             if (balance > 1) {
                 val left = n.left!!
@@ -72,4 +92,10 @@ internal class SavedDownloads private constructor(private val root: Node?, overr
 internal fun Set<WifiPhotoDownload>.withSavedDownload(value: WifiPhotoDownload): Set<WifiPhotoDownload> {
     val persistent = this as? SavedDownloads ?: fold(SavedDownloads.empty) { set, item -> set.add(item) }
     return persistent.add(value)
+}
+
+internal fun Set<WifiPhotoDownload>.withoutSavedDownload(value: WifiPhotoDownload): Set<WifiPhotoDownload> {
+    if (value !in this) return this
+    val persistent = this as? SavedDownloads ?: fold(SavedDownloads.empty) { set, item -> set.add(item) }
+    return persistent.remove(value)
 }

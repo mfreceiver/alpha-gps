@@ -154,6 +154,57 @@ class WifiRemoteDownloadTest : WifiLoggingTest() {
     }
 
     @Test
+    fun unrelatedNotificationDuringRevalidationDoesNotDiscardDeletionOrTriggerFullQuery() = runTest {
+        val registry = CameraSessionRegistry()
+        val base = datedConnection()
+        val first = downloadHistoryIdentity("camera", listOf(1), 1, base.photos.first(), 10, 11, WifiPhotoDownloadFormat.Original)!!
+        val second = first.copy(handle = 2L)
+        val changes = MutableSharedFlow<Long?>(extraBufferCapacity = 10)
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val requests = mutableListOf<Set<WifiDownloadHistoryIdentity>>()
+        val history = object : DownloadHistory {
+            override val enabled = MutableStateFlow(true)
+            override val revision = MutableStateFlow(0L)
+            override val mediaChanges: Flow<Long?> = changes.onStart { emit(null) }
+            override suspend fun setEnabled(value: Boolean) { enabled.value = value }
+            override suspend fun clear() { revision.value++ }
+            override suspend fun existing(identities: Set<WifiDownloadHistoryIdentity>) = identities
+            override suspend fun snapshot(identities: Set<WifiDownloadHistoryIdentity>) =
+                mapOf(first to MediaFingerprint(10, "one"), second to MediaFingerprint(20, "two"))
+            override suspend fun revalidate(records: Map<WifiDownloadHistoryIdentity, MediaFingerprint?>): Set<WifiDownloadHistoryIdentity> {
+                requests += records.keys
+                entered.complete(Unit)
+                release.await()
+                return records.keys - first
+            }
+            override suspend fun record(identity: WifiDownloadHistoryIdentity, mediaId: Long, expectedRevision: Long) {}
+        }
+        val connection = object : WifiRemoteConnection by base {
+            override fun historyIdentitiesSnapshot(camera: String): suspend () -> Map<WifiPhotoDownload, WifiDownloadHistoryIdentity> =
+                { mapOf(originalFile(1L) to first, originalFile(2L) to second) }
+        }
+        val controller = WifiRemoteController(backgroundScope, registry, { _, _ -> connection }, {}, {}, downloadHistory = history, historyDispatcher = kotlinx.coroutines.test.StandardTestDispatcher(testScheduler))
+        controller.connect("camera", "127.0.0.1")
+        runCurrent()
+        controller.browseDates("camera")
+        runCurrent()
+        changes.emit(10L)
+        runCurrent()
+        advanceTimeBy(300)
+        runCurrent()
+        assertTrue(entered.isCompleted)
+        changes.emit(99L)
+        runCurrent()
+        release.complete(Unit)
+        runCurrent()
+        assertEquals(setOf(originalFile(2L)), registry.get("camera")!!.wifiRemote.photoBrowser.savedDownloads)
+        advanceTimeBy(300)
+        runCurrent()
+        assertEquals(listOf(setOf(first)), requests)
+    }
+
+    @Test
     fun restoredMediaIndexHandlesLargeCatalogAndSharedMediaIds() = runTest {
         val base = datedConnection()
         val identity = downloadHistoryIdentity("camera", listOf(1), 1, base.photos.first(), 10, 11, WifiPhotoDownloadFormat.Original)!!

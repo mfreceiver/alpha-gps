@@ -1019,7 +1019,6 @@ class WifiRemoteController internal constructor(
                             pendingMediaIds = mutableSetOf()
                             if (!history.enabled.value || observationFailed || history.revision.value != initialRevision) continue
                             val revision = history.revision.value
-                            val epoch = mediaObservationEpoch
                             val removed = try {
                                 withContext(historyDispatcher) {
                                     val candidates = verified.candidates(ids)
@@ -1038,14 +1037,19 @@ class WifiRemoteController internal constructor(
                                 }
                             } catch (cancelled: CancellationException) { throw cancelled }
                             catch (_: Exception) { null }
-                            if (epoch != mediaObservationEpoch) { signalMediaChange(null); continue }
                             if (removed != null && removed.isNotEmpty() && !observationFailed && history.enabled.value &&
                                 history.revision.value == revision && browserGeneration == generation && _owner.value == id) {
-                                removed.forEach(verified::remove)
-                                restoredDownloads = restoredDownloads - removed
-                                updateReady(id) { state -> state.copy(photoBrowser = state.photoBrowser.copy(
-                                    savedDownloads = state.photoBrowser.savedDownloads - (removed - sessionSavedDownloads)
-                                )) }
+                                removed.forEach { download ->
+                                    verified.remove(download)
+                                    restoredDownloads = restoredDownloads.withoutSavedDownload(download)
+                                }
+                                updateReady(id) { state ->
+                                    var saved = state.photoBrowser.savedDownloads
+                                    removed.forEach { download ->
+                                        if (download !in sessionSavedDownloads) saved = saved.withoutSavedDownload(download)
+                                    }
+                                    state.copy(photoBrowser = state.photoBrowser.copy(savedDownloads = saved))
+                                }
                             }
                         }
                     }
