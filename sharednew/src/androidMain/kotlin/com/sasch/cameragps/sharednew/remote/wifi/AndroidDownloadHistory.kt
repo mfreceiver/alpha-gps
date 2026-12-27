@@ -39,10 +39,13 @@ internal class AndroidDownloadHistory private constructor(
 
     override suspend fun setEnabled(value: Boolean) = withContext(Dispatchers.IO) {
         lock.withLock {
-            if (!value) database.delete("history", null, null)
+            if (!value) {
+                database.delete("history", null, null)
+                // Invalidate even if persisting the switch fails after the delete succeeded.
+                mutableRevision.value++
+            }
             check(preferences.edit().putBoolean(ENABLED, value).commit())
             mutableEnabled.value = value
-            if (!value) mutableRevision.value++
         }
     }
 

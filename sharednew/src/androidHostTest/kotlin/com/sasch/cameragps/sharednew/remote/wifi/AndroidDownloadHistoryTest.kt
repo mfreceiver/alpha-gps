@@ -1,6 +1,8 @@
 package com.sasch.cameragps.sharednew.remote.wifi
 
 import android.content.Context
+import android.content.ContextWrapper
+import android.content.SharedPreferences
 import android.content.ContentProvider
 import android.content.ContentValues
 import android.database.Cursor
@@ -17,6 +19,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -84,6 +87,34 @@ class AndroidDownloadHistoryTest {
         reopened.clear()
         assertEquals(beforeClear + 1, reopened.revision.value)
         assertTrue(reopened.existing(setOf(identity)).isEmpty())
+    }
+
+    @Test fun failedPreferenceCommitStillInvalidatesRecordsAlreadyDeleted() = runBlocking {
+        val original = AndroidDownloadHistory(context) { it }
+        original.setEnabled(true)
+        original.record(identity, 12)
+        val failingContext = object : ContextWrapper(context) {
+            override fun getSharedPreferences(name: String, mode: Int): SharedPreferences {
+                val actual = super.getSharedPreferences(name, mode)
+                return object : SharedPreferences by actual {
+                    override fun edit(): SharedPreferences.Editor {
+                        val editor = actual.edit()
+                        return object : SharedPreferences.Editor by editor {
+                            override fun putBoolean(key: String?, value: Boolean): SharedPreferences.Editor {
+                                editor.putBoolean(key, value)
+                                return this
+                            }
+                            override fun commit(): Boolean { editor.commit(); return false }
+                        }
+                    }
+                }
+            }
+        }
+        val history = AndroidDownloadHistory(failingContext) { it }
+        val before = history.revision.value
+        assertFailsWith<IllegalStateException> { history.setEnabled(false) }
+        assertEquals(before + 1, history.revision.value)
+        assertTrue(history.existing(setOf(identity)).isEmpty())
     }
 
     @Test fun missingAndFailedLookupNeverMarksSavedAndDisablingClearsHistory() = runBlocking {
