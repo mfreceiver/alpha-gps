@@ -61,7 +61,7 @@ class HistoryResolverTest {
         val gallery = Gallery()
         gallery.rows[12] = false to false
         ShadowContentResolver.registerProviderInternal("media", gallery)
-        val history = AndroidDownloadHistory(context)
+        val history = AndroidDownloadHistory(context, setOf("external_primary", "1234-5678"))
         history.setEnabled(true)
         val photo = WifiCameraPhoto(42, "DSC0001.JPG", 1234, "image/jpeg", "2026-12-27T10:00:00")
         val identity = downloadHistoryIdentity("camera", listOf(1), 1, photo, 100, 101, WifiPhotoDownloadFormat.Original)!!
@@ -79,7 +79,7 @@ class HistoryResolverTest {
         gallery.rows.putAll((1L..3L).associateWith { false to false })
         gallery.volumes[3] = "1234-5678"
         ShadowContentResolver.registerProviderInternal("media", gallery)
-        val history = AndroidDownloadHistory(context)
+        val history = AndroidDownloadHistory(context, setOf("external_primary", "1234-5678"))
         history.setEnabled(true)
         val photo = WifiCameraPhoto(42, "DSC0001.JPG", 1234, "image/jpeg", "2026-12-27T10:00:00")
         val identity = downloadHistoryIdentity("camera", listOf(1), 1, photo, 100, 101, WifiPhotoDownloadFormat.Original)!!
@@ -88,7 +88,7 @@ class HistoryResolverTest {
         gallery.versionCalls.clear()
         assertEquals(identities.toSet(), history.existing(identities.toSet()))
         assertEquals(setOf("external_primary", "1234-5678"), gallery.versionCalls.toSet())
-        assertEquals(2, gallery.versionCalls.size)
+        assertEquals(4, gallery.versionCalls.size)
         gallery.version = null
         gallery.versionCalls.clear()
         assertTrue(history.existing(identities.toSet()).isEmpty())
@@ -104,7 +104,7 @@ class HistoryResolverTest {
         context.noBackupFilesDir.resolve("wifi_download_history.db").delete()
         val gallery = Gallery()
         ShadowContentResolver.registerProviderInternal("media", gallery)
-        val history = AndroidDownloadHistory(context)
+        val history = AndroidDownloadHistory(context, setOf("external_primary", "1234-5678"))
         history.setEnabled(true)
         val photo = WifiCameraPhoto(42, "DSC0001.JPG", 1234, "image/jpeg", "2026-12-27T10:00:00")
         val identity = downloadHistoryIdentity("camera", listOf(1), 1, photo, 100, 101, WifiPhotoDownloadFormat.Original)!!

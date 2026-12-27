@@ -87,7 +87,10 @@ internal class AndroidDownloadHistory private constructor(
             wake.close()
         }
     }
-    constructor(context: Context) : this(context, { ids, signal -> queryMedia(context.applicationContext, ids, signal) }, {})
+    constructor(context: Context) : this(context, { ids, signal -> queryMedia(context.applicationContext, ids, signal, MediaStore.getExternalVolumeNames(context) + MediaStore.VOLUME_EXTERNAL_PRIMARY) }, {})
+
+    internal constructor(context: Context, volumes: Set<String>) :
+        this(context, { ids, signal -> queryMedia(context.applicationContext, ids, signal, volumes) }, {})
 
     constructor(context: Context, findExisting: (Set<Long>) -> Set<Long>) :
         this(context, { ids, _ -> findExisting(ids).associateWith { it.toString() } }, {})
@@ -129,20 +132,32 @@ internal class AndroidDownloadHistory private constructor(
     // until it returns. Initial matching and recording fail closed after a short wait;
     // revalidation waits cancellably so temporary contention does not erase valid markers.
     private suspend fun lookupMedia(ids: Set<Long>, waitForSlot: Boolean = false): Map<Long, String> {
-        if (waitForSlot) queryPermit.acquire()
-        else if (withTimeoutOrNull(250) { queryPermit.acquire(); true } != true) return emptyMap()
-        return suspendCancellableCoroutine { continuation ->
-            val signal = CancellationSignal()
-            continuation.invokeOnCancellation {
-                if (cancellationBusy.compareAndSet(false, true)) cancellationExecutor.execute {
-                    try { signal.cancel() } finally { cancellationBusy.set(false) }
+        var ownsPermit = false
+        try {
+            if (waitForSlot) {
+                queryPermit.acquire()
+                ownsPermit = true
+            } else if (withTimeoutOrNull(250) {
+                    queryPermit.acquire()
+                    ownsPermit = true
+                    true
+                } != true) return emptyMap()
+            return suspendCancellableCoroutine { continuation ->
+                val signal = CancellationSignal()
+                continuation.invokeOnCancellation {
+                    if (cancellationBusy.compareAndSet(false, true)) cancellationExecutor.execute {
+                        try { signal.cancel() } finally { cancellationBusy.set(false) }
+                    }
                 }
+                queryExecutor.execute {
+                    val result = runCatching { findMedia(ids, signal) }
+                    queryPermit.release()
+                    continuation.resumeWith(result)
+                }
+                ownsPermit = false // The worker owns the permit until the physical query ends.
             }
-            queryExecutor.execute {
-                val result = runCatching { findMedia(ids, signal) }
-                queryPermit.release()
-                continuation.resumeWith(result)
-            }
+        } finally {
+            if (ownsPermit) queryPermit.release()
         }
     }
 
@@ -266,8 +281,13 @@ internal class AndroidDownloadHistory private constructor(
             return db
         }
 
-        fun queryMedia(context: Context, ids: Set<Long>, signal: CancellationSignal): Map<Long, String> = buildMap {
-            val versions = mutableMapOf<String, String?>()
+        fun queryMedia(context: Context, ids: Set<Long>, signal: CancellationSignal, volumes: Set<String>): Map<Long, String> {
+            fun version(volume: String): String? = try {
+                MediaStore.getVersion(context, volume).takeIf { it.isNotBlank() }
+            } catch (_: Exception) { null }
+            val before = volumes.associateWith(::version)
+            data class Row(val id: Long, val volume: String, val generation: Long, val size: Long, val mime: String)
+            val rows = mutableListOf<Row>()
             ids.chunked(500).forEach { chunk ->
                 val selection = "${MediaStore.MediaColumns._ID} IN (${chunk.joinToString(",") { "?" }}) AND ${MediaStore.MediaColumns.IS_PENDING} = 0 AND ${MediaStore.MediaColumns.IS_TRASHED} = 0"
                 val columns = arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.VOLUME_NAME,
@@ -282,17 +302,22 @@ internal class AndroidDownloadHistory private constructor(
                         val size = it.getLong(3)
                         val mime = it.getString(4)
                         if (volume.isNullOrBlank() || generation <= 0 || size <= 0 || mime.isNullOrBlank()) continue
-                        if (!versions.containsKey(volume)) {
-                            versions[volume] = try { MediaStore.getVersion(context, volume).takeIf { version -> version.isNotBlank() } }
-                            catch (_: Exception) { null }
-                        }
-                        val version = versions[volume] ?: continue
-                        val bytes = ByteArrayOutputStream()
-                        DataOutputStream(bytes).use { data ->
-                            data.writeUTF(volume); data.writeUTF(version); data.writeLong(generation); data.writeLong(size); data.writeUTF(mime)
-                        }
-                        put(it.getLong(0), MessageDigest.getInstance("SHA-256").digest(bytes.toByteArray()).joinToString("") { b -> "%02x".format(b) })
+                        rows.add(Row(it.getLong(0), volume, generation, size, mime))
                     }
+                }
+            }
+            val stable = rows.map { it.volume }.toSet().associateWith { volume ->
+                val initial = before[volume]
+                if (initial != null && version(volume) == initial) initial else null
+            }
+            return buildMap {
+                rows.forEach { row ->
+                    val version = stable[row.volume] ?: return@forEach
+                    val bytes = ByteArrayOutputStream()
+                    DataOutputStream(bytes).use { data ->
+                        data.writeUTF(row.volume); data.writeUTF(version); data.writeLong(row.generation); data.writeLong(row.size); data.writeUTF(row.mime)
+                    }
+                    put(row.id, MessageDigest.getInstance("SHA-256").digest(bytes.toByteArray()).joinToString("") { b -> "%02x".format(b) })
                 }
             }
         }
