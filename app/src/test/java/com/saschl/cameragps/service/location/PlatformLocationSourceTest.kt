@@ -22,6 +22,22 @@ class PlatformLocationSourceTest {
     )
 
     @Test
+    fun `registration retains its permission level until stopped`() {
+        val providers = FakeProviders()
+        providers.enabled += LocationManager.GPS_PROVIDER
+        var permission = "fine"
+        val source = PlatformLocationSource(providers, { 0 }, { 0 }, FakeScheduler(), { permission })
+        assertTrue(source.start())
+        permission = "coarse"
+        assertEquals("fine", source.requiredPermission())
+        source.stop()
+        assertEquals("coarse", source.requiredPermission())
+        assertTrue(source.start())
+        assertEquals("coarse", source.requiredPermission())
+        source.stop()
+    }
+
+    @Test
     fun `registration recovers from disabled provider and permission loss with one fresh seed`() = runBlocking {
         val providers = FakeProviders()
         val source = PlatformLocationSource(providers, { 45_000 }, { 1_000_000 }, FakeScheduler())

@@ -1,6 +1,8 @@
 package com.saschl.cameragps.service.location
 
 import android.annotation.SuppressLint
+import android.Manifest
+import android.content.pm.PackageManager
 import android.content.Context
 import android.location.Location
 import android.location.LocationListener
@@ -24,9 +26,14 @@ class PlatformLocationSource internal constructor(
     private val elapsedNow: () -> Long,
     private val wallNow: () -> Long,
     private val scheduler: LocationRetryScheduler = MainLocationRetryScheduler(),
+    private val registrationPermission: () -> String? = { null },
 ) : LocationSource {
     constructor(context: Context) : this(
         AndroidLocationProviders(context), SystemClock::elapsedRealtime, System::currentTimeMillis,
+        registrationPermission = {
+            if (context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED)
+                Manifest.permission.ACCESS_FINE_LOCATION else Manifest.permission.ACCESS_COARSE_LOCATION
+        },
     )
 
     private val locationChannel = Channel<GeoLocation>(Channel.UNLIMITED)
@@ -41,6 +48,10 @@ class PlatformLocationSource internal constructor(
     private var retry: (() -> Unit)? = null
     private var generation = 0L
     private var active = false
+    private var registeredPermission: String? = null
+
+    /** Permission level used when the current registration began. */
+    fun requiredPermission(): String? = synchronized(lock) { registeredPermission ?: registrationPermission() }
     private var retryDelayMs = INITIAL_RETRY_MS
     private var recoveryInProgress = false
     private var recoveryStartedAt = 0L
@@ -50,8 +61,10 @@ class PlatformLocationSource internal constructor(
     override fun start(): Boolean = synchronized(lock) {
         if (active) return true
         active = true
+        registeredPermission = registrationPermission()
         if (!registerProvider()) {
             active = false
+            registeredPermission = null
             return false
         }
 
@@ -66,6 +79,7 @@ class PlatformLocationSource internal constructor(
                 generation++
                 active = false
                 removeRegistration()
+                registeredPermission = null
                 return false
             } catch (_: IllegalArgumentException) {
                 null
@@ -156,6 +170,7 @@ class PlatformLocationSource internal constructor(
 
     override fun stop() = synchronized(lock) {
         active = false
+        registeredPermission = null
         generation++
         retry?.invoke()
         retry = null

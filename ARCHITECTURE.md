@@ -86,7 +86,7 @@ architecture-guard: FAIL (基线外 1 处，过期键 0 条)
 
 ## 3. 资源归谁管
 
-**位置 → 相机（蓝牙）。** 前台定位服务 `LocationSenderService` 承载这条路径，部件由 `AppServices` 装配。`PlatformLocationSource`（实现 `LocationSource`）选择平台提供程序，失效时切换或限频重选，撤权及停止时清理注册与重试，授权拒绝通知管理器清除缓存并停止发送；Android 监听定位 AppOps 变化并在应用回到前台时重查授权，给出定位 → `LocationTransmissionManager` 按新鲜度与精度决定是否采用，并周期重发 → `LocationPacketBuilder` 编码 → `CameraSessionOrchestrator` 经传输层写进相机。有连接需求时，蓝牙与定位在后台继续：Home、锁屏、切换应用、划走任务卡都不主动断开。
+**位置 → 相机（蓝牙）。** 前台定位服务 `LocationSenderService` 承载这条路径，部件由 `AppServices` 装配。`PlatformLocationSource`（实现 `LocationSource`）选择平台提供程序，失效时切换或限频重选，撤权及停止时清理注册与重试，授权拒绝通知管理器清除缓存并停止发送；Android 按当前注册使用的精确或粗略级别检查定位授权，监听定位 AppOps 变化并在应用回到前台时重查；追踪停止时退休已排队位置，给出定位 → `LocationTransmissionManager` 按新鲜度与精度决定是否采用，并周期重发 → `LocationPacketBuilder` 编码 → `CameraSessionOrchestrator` 经传输层写进相机。有连接需求时，蓝牙与定位在后台继续：Home、锁屏、切换应用、划走任务卡都不主动断开。
 
 **位置状态。** 传输管理器提供可用定位的新鲜度，`CameraLiveStatusHub` 将它与每台相机的联动报告、当前连接的写入回执合并，供清单、详情与前台通知展示。定位过期后保留历史回执，恢复时需等待新的写入确认。相机报告联动关闭只改变提示，不阻止应用尝试发送。常驻通知依据当前连接集合展示建联数及每机回执汇总。编排器在已连接设备断开时单独发出一次事件，触发可清除的断连提醒。即使同一相机立即重连、连接集合的中间状态被合并，也能收到提醒。订阅时不重放历史事件。握手出错、定位过期或写入失败均不能单独触发断连提醒。见 D-062。
 

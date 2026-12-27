@@ -315,6 +315,33 @@ class LocationSenderServiceLifecycleTest {
     }
 
     @Test
+    fun `fine app op denial clears a precise cached fix even when coarse remains allowed`() {
+        val camera = virtualCamera(photoLibrary = false)
+        startConnectedService(camera)
+        deliverFix(52.52, 13.40)
+        assertTrue(cameraReceived(camera, 52.52, 13.40))
+        val ops = shadowOf(rig.app.getSystemService(android.app.AppOpsManager::class.java))
+        val uid = android.os.Process.myUid()
+        ops.setMode(android.app.AppOpsManager.OPSTR_FINE_LOCATION, uid, rig.app.packageName, android.app.AppOpsManager.MODE_IGNORED)
+        assertTrue(rig.await { !services.orchestrator.locationManager.isActive.value })
+        assertNull(services.orchestrator.locationManager.latestFix.value)
+        ops.setMode(android.app.AppOpsManager.OPSTR_FINE_LOCATION, uid, rig.app.packageName, android.app.AppOpsManager.MODE_ALLOWED)
+        assertTrue(rig.await { services.orchestrator.locationManager.isActive.value })
+        deliverFix(52.53, 13.41)
+        assertTrue(cameraReceived(camera, 52.53, 13.41))
+    }
+
+    @Test
+    fun `coarse authorization continues when fine permission is absent`() {
+        rig.deny(ACCESS_FINE_LOCATION)
+        rig.grant(ACCESS_COARSE_LOCATION)
+        val camera = virtualCamera(photoLibrary = false)
+        startConnectedService(camera)
+        deliverFix(52.52, 13.40)
+        assertTrue(cameraReceived(camera, 52.52, 13.40))
+    }
+
+    @Test
     fun `returning to app after location permission is restored restarts the existing camera`() {
         val camera = virtualCamera(photoLibrary = false)
         startConnectedService(camera)

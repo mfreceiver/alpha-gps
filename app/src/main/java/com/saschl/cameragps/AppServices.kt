@@ -169,15 +169,17 @@ class AppServices(context: Context) {
     }
 
     private val orchestratorDelegate = lazy {
+        val locationSource = createLocationSource(appContext)
         CameraSessionOrchestrator(
             transport = transport,
-            locationSource = createLocationSource(appContext),
+            locationSource = locationSource,
             deviceDao = deviceDao,
             scope = scope,
             isTransmissionAllowed = {
-                listOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION).any {
-                    PermissionChecker.checkSelfPermission(appContext, it) == PermissionChecker.PERMISSION_GRANTED
-                }
+                // LocationManager registers with fine access when the runtime grant includes it.
+                // A denied fine AppOp must not be masked by an allowed coarse AppOp.
+                val permission = locationSource.requiredPermission()
+                permission != null && PermissionChecker.checkSelfPermission(appContext, permission) == PermissionChecker.PERMISSION_GRANTED
             },
             // On Android the first auth error can mean encryption is still re-establishing.
             pairingPolicy = PairingRetryPolicy(firstRetryDelayMs = 0),
