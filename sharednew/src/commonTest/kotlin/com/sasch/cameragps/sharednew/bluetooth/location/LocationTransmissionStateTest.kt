@@ -542,6 +542,61 @@ class LocationTransmissionStateTest {
     }
 
     @Test
+    fun disabledPrecisionPolicyNeverChecksPreciseAuthorizationOnHotPaths() = runTest {
+        val f = Fixture(backgroundScope)
+        f.source.precise = false
+        f.manager.onDeviceReady("A")
+        runCurrent()
+        f.source.locations.emit(fix())
+        runCurrent()
+        f.ready += "B"
+        f.manager.onDeviceReady("B")
+        f.manager.publishAvailability()
+        f.manager.onPrecisionPolicyChanged()
+        advanceTimeBy(SonyBluetoothConstants.LOCATION_UPDATE_INTERVAL_MS)
+        runCurrent()
+        assertTrue(f.port.predicates.last()())
+        assertTrue(f.port.writes >= 2)
+        assertEquals(0, f.source.preciseChecks)
+    }
+
+    @Test
+    fun oneAvailabilityDecisionReadsAuthorizationAtMostOnceAndQueueRechecksIndependently() = runTest {
+        val f = Fixture(backgroundScope)
+        f.restricted = true
+        f.manager.onDeviceReady("A")
+        runCurrent()
+        f.source.locations.emit(fix())
+        runCurrent()
+        for (precise in listOf(true, false, true)) {
+            f.source.precise = precise
+            f.source.preciseChecks = 0
+            f.manager.publishAvailability()
+            assertEquals(1, f.source.preciseChecks)
+        }
+        val queued = f.port.predicates.first()
+        f.source.preciseChecks = 0
+        assertTrue(queued())
+        assertEquals(1, f.source.preciseChecks)
+        f.source.precise = false
+        f.source.preciseChecks = 0
+        assertFalse(queued())
+        assertEquals(1, f.source.preciseChecks)
+        f.source.precise = true
+        for ((accuracy, expected) in listOf(
+            0.0 to LocationFixAvailability.UnknownAccuracy,
+            50.0 to LocationFixAvailability.ExcessiveAccuracyRadius,
+        )) {
+            f.source.locations.emit(fix().copy(horizontalAccuracyMeters = accuracy, timestampMillis = fix().timestampMillis + 1))
+            runCurrent()
+            f.source.preciseChecks = 0
+            f.manager.publishAvailability()
+            assertEquals(1, f.source.preciseChecks)
+            assertEquals(expected, f.availabilities.last())
+        }
+    }
+
+    @Test
     fun precisionRestrictionRechecksCachedAndPeriodicFixesAndRecovers() = runTest {
         val source = FakeSource().apply { elapsed = { testScheduler.currentTime } }
         val port = FakePort()
@@ -652,11 +707,12 @@ class LocationTransmissionStateTest {
         val queued = mutableListOf<String>()
         val fixes = mutableListOf<PhoneLocationFix?>()
         val availability = mutableListOf<LocationFixAvailability>()
+        val availabilities = mutableListOf<LocationFixAvailability>()
         val manager = LocationTransmissionManager(
             source, { ready }, { null }, port, scope, { allowed },
             precisionRestrictionEnabled = { restricted },
+            onFixAvailabilityChanged = { availabilities += it; availability += it },
             onPacketQueued = { queued += it },
-            onFixAvailabilityChanged = { availability += it },
             onFixObserved = {
                 fixes += it
                 if (observer != null) {
@@ -675,6 +731,7 @@ class LocationTransmissionStateTest {
         override val locations = MutableSharedFlow<GeoLocation>()
         var canStart = true
         var precise = true
+        var preciseChecks = 0
         var elapsed: () -> Long? = { null }
         var startCalls = 0
         override fun elapsedRealtimeMillis() = elapsed()
@@ -683,7 +740,10 @@ class LocationTransmissionStateTest {
             return canStart
         }
         override fun stop() = Unit
-        override fun hasPreciseAuthorization() = precise
+        override fun hasPreciseAuthorization(): Boolean {
+            preciseChecks++
+            return precise
+        }
     }
 
     private open class FakePort : BleGattPort {

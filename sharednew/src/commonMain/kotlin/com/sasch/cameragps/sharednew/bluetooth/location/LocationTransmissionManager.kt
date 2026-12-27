@@ -242,8 +242,10 @@ class LocationTransmissionManager(
         } else _isTransmitting.value = false
     }
 
-    private fun restriction(location: GeoLocation): LocationPrecisionRestriction? =
-        locationPrecisionRestriction(precisionRestrictionEnabled(), source.hasPreciseAuthorization(), location.horizontalAccuracyMeters)
+    private fun restriction(location: GeoLocation): LocationPrecisionRestriction? {
+        if (!precisionRestrictionEnabled()) return null
+        return locationPrecisionRestriction(true, source.hasPreciseAuthorization(), location.horizontalAccuracyMeters)
+    }
 
     private fun onNewLocation(location: GeoLocation) {
         // The display reports what the phone delivered, independently of transmission.
@@ -259,8 +261,9 @@ class LocationTransmissionManager(
             publishAvailability()
             return
         }
-        if (current != null && !isAtLeastAsNew(location, current)) return
-        if (!shouldUpdateLocation(location, current) && (current == null || canSend(current))) return
+        if (precisionRestrictionEnabled() && current != null && !isAtLeastAsNew(location, current)) return
+        if (!shouldUpdateLocation(location, current) &&
+            (!precisionRestrictionEnabled() || current == null || canSend(current))) return
 
         val hadSessionLocation = hasSessionLocation
         hasSessionLocation = true
@@ -281,16 +284,22 @@ class LocationTransmissionManager(
 
     internal fun publishAvailability() {
         val current = latest
-        val availability = when {
-            !_isActive.value -> LocationFixAvailability.WaitingForFix
-            precisionRestrictionEnabled() && !source.hasPreciseAuthorization() -> LocationFixAvailability.ApproximateAuthorization
-            current == null -> LocationFixAvailability.WaitingForFix
-            !isTransmissionAllowed() -> LocationFixAvailability.Expired
-            !isFreshFix(current) -> LocationFixAvailability.Expired
-            restriction(current) == LocationPrecisionRestriction.ApproximateAuthorization -> LocationFixAvailability.ApproximateAuthorization
-            restriction(current) == LocationPrecisionRestriction.UnknownAccuracy -> LocationFixAvailability.UnknownAccuracy
-            restriction(current) == LocationPrecisionRestriction.ExcessiveAccuracyRadius -> LocationFixAvailability.ExcessiveAccuracyRadius
-            else -> LocationFixAvailability.Fresh
+        val availability = if (!_isActive.value) {
+            LocationFixAvailability.WaitingForFix
+        } else {
+            val enabled = precisionRestrictionEnabled()
+            val precise = !enabled || source.hasPreciseAuthorization()
+            when {
+                !precise -> LocationFixAvailability.ApproximateAuthorization
+                current == null -> LocationFixAvailability.WaitingForFix
+                !isTransmissionAllowed() || !isFreshFix(current) -> LocationFixAvailability.Expired
+                else -> when (locationPrecisionRestriction(enabled, precise, current.horizontalAccuracyMeters)) {
+                    LocationPrecisionRestriction.ApproximateAuthorization -> LocationFixAvailability.ApproximateAuthorization
+                    LocationPrecisionRestriction.UnknownAccuracy -> LocationFixAvailability.UnknownAccuracy
+                    LocationPrecisionRestriction.ExcessiveAccuracyRadius -> LocationFixAvailability.ExcessiveAccuracyRadius
+                    null -> LocationFixAvailability.Fresh
+                }
+            }
         }
         lastAvailability = availability
         onFixAvailabilityChanged(availability)
@@ -345,9 +354,14 @@ class LocationTransmissionManager(
         return sampleDelta > MAX_LOCATION_FIX_AGE_MS
     }
 
-    private fun canSend(location: GeoLocation): Boolean =
-        _isActive.value && authorized() && isFreshFix(location) && restriction(location) == null &&
-            (latest?.let { restriction(it) == null } != false)
+    private fun canSend(location: GeoLocation): Boolean {
+        if (!_isActive.value || !authorized() || !isFreshFix(location)) return false
+        if (!precisionRestrictionEnabled()) return true
+        // Each enqueue and each queue callback rechecks authorization independently.
+        val precise = source.hasPreciseAuthorization()
+        if (locationPrecisionRestriction(true, precise, location.horizontalAccuracyMeters) != null) return false
+        return latest?.let { locationPrecisionRestriction(true, precise, it.horizontalAccuracyMeters) == null } != false
+    }
 
     private fun isFreshFix(location: GeoLocation): Boolean =
         source.isFresh(location, Clock.System.now().toEpochMilliseconds())
