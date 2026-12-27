@@ -9,8 +9,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.runBlocking
 import java.io.File
+import java.io.IOException
+import java.io.OutputStream
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
@@ -28,6 +31,37 @@ class AndroidHeifConverterTest {
         override fun isLoggingInfo() = false
         override fun isLoggingWarning() = true
         override fun isLoggingError() = true
+    }
+
+    @Test
+    fun encodingClassifiesOnlyObservedOutputIoFailuresAsStorage() {
+        assertFailsWith<JpegStorageException> { writeEncodedJpeg({ throw IOException("open") }) { true } }
+        assertFailsWith<JpegStorageException> {
+            writeEncodedJpeg({ object : OutputStream() {
+                override fun write(b: Int) = Unit
+                override fun close() { throw IOException("close") }
+            } }) { true }
+        }
+        fun brokenOutput() = object : OutputStream() {
+            override fun write(b: Int) { throw IOException("write") }
+        }
+        assertFailsWith<JpegStorageException> {
+            writeEncodedJpeg(::brokenOutput) { it.write(1); true }
+        }
+        assertFailsWith<JpegStorageException> {
+            writeEncodedJpeg(::brokenOutput) { try { it.write(1) } catch (_: IOException) { }; true }
+        }
+        assertFailsWith<IllegalStateException> {
+            writeEncodedJpeg({ java.io.ByteArrayOutputStream() }) { false }
+        }
+        val cancelled = CancellationException("cancelled")
+        val result = assertFailsWith<CancellationException> {
+            writeEncodedJpeg(::brokenOutput) {
+                try { it.write(1) } catch (_: IOException) { }
+                throw cancelled
+            }
+        }
+        assertTrue(result === cancelled)
     }
 
     @Test

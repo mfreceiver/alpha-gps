@@ -45,6 +45,9 @@ internal class AndroidCameraJpegDestination private constructor(
                 convert(source, target)
             } catch (cancelled: CancellationException) {
                 throw cancelled
+            } catch (storage: JpegStorageException) {
+                currentCoroutineContext().ensureActive()
+                throw storage
             } catch (invalid: NativeInvalidHeifFileException) {
                 currentCoroutineContext().ensureActive()
                 throw InvalidHeifFileException(invalid)

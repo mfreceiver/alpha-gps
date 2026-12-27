@@ -463,12 +463,19 @@ class AndroidCameraJpegDestinationTest : WifiLoggingTest() {
             }
             val queue = PtpIpCommandQueue(transport, this)
             var nextGalleryFactory: () -> CameraImageDestination = { Destination() }
+            var failEncodingWrite = false
             val store = object : CameraImageStore {
                 override val canConvertHeif = true
                 override suspend fun create(info: SonyImageInfo): CameraImageDestination = nextGalleryFactory()
                 override suspend fun createJpeg(info: SonyImageInfo): CameraImageDestination =
                     AndroidCameraJpegDestination.create(directory, info, this) { source, target ->
-                        target.writeBytes(source.readBytes())
+                        if (failEncodingWrite) {
+                            writeEncodedJpeg({ object : OutputStream() {
+                                override fun write(b: Int) { throw IOException("storage full") }
+                            } }) { stream ->
+                                try { stream.write(1); true } catch (_: IOException) { false }
+                            }
+                        } else target.writeBytes(source.readBytes())
                     }
             }
             val transfer = SonyImageTransfer(queue, ready, store = store)
@@ -530,6 +537,15 @@ class AndroidCameraJpegDestinationTest : WifiLoggingTest() {
             assertTrue(failedPendingAborted)
             assertFalse(failedPendingCommitted)
             assertTrue(directory.listFiles()!!.isEmpty())
+
+            // Bitmap.compress may report false after its output stream threw an I/O error.
+            failEncodingWrite = true
+            val encodingFailed = transfer.download(1L, WifiPhotoDownloadFormat.Jpeg) {}
+            assertEquals(WifiImageTransferStatus.ConversionFailed, encodingFailed.status)
+            assertEquals(WifiConversionFailureReason.Storage, encodingFailed.conversionFailureReason)
+            assertNull(encodingFailed.failureReason)
+            assertTrue(directory.listFiles()!!.isEmpty())
+            failEncodingWrite = false
 
             val recoveredOutput = Destination()
             nextGalleryFactory = { recoveredOutput }

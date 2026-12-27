@@ -12,6 +12,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
+import java.io.OutputStream
 
 /**
  * [onCancelCheck] hears every time the decoder asks whether the transfer still wants the photo, with the
@@ -37,7 +38,7 @@ internal suspend fun convertAndroidHeifToJpeg(source: File, target: File, onCanc
             try {
                 currentCoroutineContext().ensureActive()
                 stage = "encoding JPEG"
-                target.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.JPEG, 95, it)) }
+                writeEncodedJpeg({ target.outputStream() }) { bitmap.compress(Bitmap.CompressFormat.JPEG, 95, it) }
                 currentCoroutineContext().ensureActive()
                 stage = "copying EXIF"
                 copyPhotoExif(source, target, bitmap.width, bitmap.height)
@@ -54,6 +55,39 @@ internal suspend fun convertAndroidHeifToJpeg(source: File, target: File, onCanc
         } catch (failure: OutOfMemoryError) {
             throw IOException("Insufficient memory for HEIF conversion", failure)
         }
+}
+
+internal class JpegStorageException(cause: IOException) : IOException("JPEG output storage failed", cause)
+
+internal fun writeEncodedJpeg(open: () -> OutputStream, encode: (OutputStream) -> Boolean) {
+    val stream = try {
+        open()
+    } catch (failure: IOException) {
+        throw JpegStorageException(failure)
+    }
+    var writeFailure: IOException? = null
+    fun record(failure: IOException): Nothing {
+        if (writeFailure == null) writeFailure = failure
+        throw failure
+    }
+    val tracked = object : OutputStream() {
+        override fun write(value: Int) { try { stream.write(value) } catch (e: IOException) { record(e) } }
+        override fun write(bytes: ByteArray, offset: Int, length: Int) {
+            try { stream.write(bytes, offset, length) } catch (e: IOException) { record(e) }
+        }
+        override fun flush() { try { stream.flush() } catch (e: IOException) { record(e) } }
+        override fun close() { try { stream.close() } catch (e: IOException) { record(e) } }
+    }
+    try {
+        val encoded = tracked.use { encode(it) }
+        writeFailure?.let { throw JpegStorageException(it) }
+        check(encoded)
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (failure: Exception) {
+        writeFailure?.let { throw JpegStorageException(it) }
+        throw failure
+    }
 }
 
 private fun copyPhotoExif(source: File, target: File, width: Int, height: Int) {
