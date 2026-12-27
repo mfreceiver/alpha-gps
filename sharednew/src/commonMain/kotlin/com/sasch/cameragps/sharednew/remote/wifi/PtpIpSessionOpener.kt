@@ -3,6 +3,7 @@ package com.sasch.cameragps.sharednew.remote.wifi
 import com.diamondedge.logging.logging
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -48,6 +49,21 @@ private class OwnedPacketConnection(private val delegate: PtpIpPacketConnection)
     }
 
     override suspend fun closeAfterStreamLoss() = close()
+}
+
+// The detached job owns these connections until all physical closes finish, even if
+// the caller stops waiting. Each channel must be able to close independently.
+private fun closeConnections(scope: CoroutineScope, connections: List<PtpIpPacketConnection>): Deferred<Unit> {
+    val cleanupJob = SupervisorJob()
+    val cleanupScope = CoroutineScope(scope.coroutineContext + cleanupJob)
+    val cleanup = cleanupScope.async {
+        connections.map { connection ->
+            async { try { connection.close() } catch (_: Exception) { } }
+        }.awaitAll()
+        Unit
+    }
+    cleanup.invokeOnCompletion { cleanupJob.cancel() }
+    return cleanup
 }
 
 internal class PtpIpOpenedSession(
@@ -106,16 +122,7 @@ internal class PtpIpOpenedSession(
                 } finally {
                     commands.close()
                     events.close()
-                    // Detached ownership allows a non-cancellable socket close to finish after
-                    // a lost session has been retired, without holding up a new session.
-                    val cleanupJob = SupervisorJob()
-                    val cleanupScope = CoroutineScope(scope.coroutineContext + cleanupJob)
-                    val cleanup = cleanupScope.async {
-                        listOf(eventConnection, commandConnection).map { connection ->
-                            async { try { connection.close() } catch (_: Exception) { } }
-                        }.awaitAll()
-                    }
-                    cleanup.invokeOnCompletion { cleanupJob.cancel() }
+                    val cleanup = closeConnections(scope, listOf(eventConnection, commandConnection))
                     select<Unit> {
                         cleanup.onAwait { }
                         loss.onAwait {
@@ -176,11 +183,8 @@ internal class PtpIpSessionOpener(
             return null
         } finally {
             if (event != null || command != null) withContext(NonCancellable) {
-                try {
-                    event?.close()
-                } finally {
-                    command?.close()
-                }
+                val cleanup = closeConnections(scope, listOfNotNull(event, command))
+                withTimeoutOrNull(1_000.milliseconds) { cleanup.await() }
             }
         }
     }

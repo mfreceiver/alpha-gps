@@ -507,6 +507,7 @@ class SonyWifiSessionTest : WifiLoggingTest() {
             advanceTimeBy(20_000)
             runCurrent()
             assertEquals(listOf(1, 1), camera.channels.map { it.closeCount })
+            assertEquals(0, camera.operations.count { it.first == 1 && it.second == 0x1003 })
             controller.connect("camera", "192.168.1.1")
             runCurrent()
             assertEquals(4, camera.channels.size)

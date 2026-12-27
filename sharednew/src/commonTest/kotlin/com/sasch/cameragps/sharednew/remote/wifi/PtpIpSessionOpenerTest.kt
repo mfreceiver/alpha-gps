@@ -20,6 +20,67 @@ import kotlin.test.assertTrue
 @OptIn(ExperimentalCoroutinesApi::class)
 class PtpIpSessionOpenerTest : WifiLoggingTest() {
     @Test
+    fun invalidEventHandshakeClosesCommandDespiteBlockedEventClose() = runTest {
+        val command = FakeConnection().apply { replies.trySend(commandAck()) }
+        val eventBase = FakeConnection().apply { replies.trySend(PtpIpPacket(0, byteArrayOf())) }
+        val gate = CompletableDeferred<Unit>()
+        var eventCloses = 0
+        val event = object : PtpIpPacketConnection by eventBase {
+            override suspend fun close() = withContext(NonCancellable) { eventCloses++; gate.await(); eventBase.close() }
+        }
+        val connections = ArrayDeque<PtpIpPacketConnection>(listOf(command, event))
+        val opening = async { PtpIpSessionOpener(PtpIpConnectionFactory { connections.removeFirst() }, backgroundScope).open(ByteArray(16), "AlphaGPS") }
+        try {
+            advanceTimeBy(2_000); runCurrent()
+            assertTrue(command.closed)
+            assertTrue(opening.isCompleted)
+            assertNull(opening.await())
+            assertEquals(1, eventCloses)
+        } finally { gate.complete(Unit); runCurrent() }
+        assertTrue(eventBase.closed)
+    }
+
+    @Test
+    fun handshakeCleanupFailurePreservesTypedConnectionFailure() = runTest {
+        val base = FakeConnection().apply { replies.trySend(commandAck()) }
+        var closes = 0
+        val command = object : PtpIpPacketConnection by base {
+            override suspend fun close() { closes++; base.close(); error("close failed") }
+        }
+        val expected = WifiRemoteConnectException(WifiRemoteFailure.NetworkBlockedByVpn)
+        var connects = 0
+        val opener = PtpIpSessionOpener(PtpIpConnectionFactory { if (connects++ == 0) command else throw expected }, backgroundScope)
+        assertSame(expected, assertFailsWith<WifiRemoteConnectException> { opener.open(ByteArray(16), "AlphaGPS") })
+        assertEquals(1, closes)
+    }
+
+    @Test
+    fun cancelledOrTimedOutHandshakeBoundsCleanupAndClosesEachChannelOnce() = runTest {
+        for (cancel in listOf(false, true)) {
+            val command = FakeConnection().apply { replies.trySend(commandAck()) }
+            val eventBase = FakeConnection()
+            val gate = CompletableDeferred<Unit>()
+            var eventCloses = 0
+            val event = object : PtpIpPacketConnection by eventBase {
+                override suspend fun close() = withContext(NonCancellable) { eventCloses++; gate.await(); eventBase.close() }
+            }
+            val connections = ArrayDeque<PtpIpPacketConnection>(listOf(command, event))
+            val opening = async { PtpIpSessionOpener(PtpIpConnectionFactory { connections.removeFirst() }, backgroundScope, 100).open(ByteArray(16), "AlphaGPS") }
+            try {
+                runCurrent()
+                if (cancel) opening.cancel() else advanceTimeBy(100)
+                runCurrent()
+                assertTrue(command.closed)
+                advanceTimeBy(1_001); runCurrent()
+                assertTrue(opening.isCompleted)
+                if (cancel) assertTrue(opening.isCancelled) else assertNull(opening.await())
+                assertEquals(1, eventCloses)
+            } finally { gate.complete(Unit); runCurrent() }
+            assertTrue(eventBase.closed)
+        }
+    }
+
+    @Test
     fun normalCloseWaitsForBothPhysicalCloses() = runTest {
         val command = FakeConnection().apply { replies.trySend(commandAck()) }
         val eventBase = FakeConnection().apply { replies.trySend(PtpIpPacket(PtpIpHandshake.INIT_EVENT_ACK, byteArrayOf())) }
