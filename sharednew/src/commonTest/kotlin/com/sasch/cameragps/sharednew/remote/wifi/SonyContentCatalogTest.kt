@@ -203,7 +203,7 @@ class SonyContentCatalogTest : WifiLoggingTest() {
         val transfer = SonyImageTransfer(queue, ready, events, decodeNonJpegThumbnail = { bytes ->
             decodedThumbnail = bytes
             null
-        }, decodePreview = { bytes ->
+        }, decodePreview = { bytes, _ ->
             decodedPreview = bytes
             null
         }) {

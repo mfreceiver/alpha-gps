@@ -140,7 +140,7 @@ private:
 }
 
     jobject decodeMemory(JNIEnv *env, jclass decoder, jbyteArray encoded, jlong memoryBudget,
-            jsize maxBytes, int maxDimension) {
+            jsize maxBytes, int maxDimension, jobject callback) {
         const auto length = encoded ? env->GetArrayLength(encoded) : 0;
         if (memoryBudget <= 0 || length <= 0 || length > maxBytes) {
             throwIo(env, "Invalid HEIF preview");
@@ -149,10 +149,10 @@ private:
         const ByteArrayElements bytes(env, encoded);
         if (env->ExceptionCheck()) return nullptr;
         if (!bytes.get()) throw std::bad_alloc();
+        Cancellation cancelled(env, callback);
+        if (env->ExceptionCheck()) return nullptr;
         const auto image = alpha::decodeHeif(nullptr, bytes.get(), length, maxDimension,
-                memoryBudget, [] {
-                    return false;
-                });
+                memoryBudget, [&] { return cancelled(); });
         return bitmapFromImage(env, decoder, image.get());
     }
 }
@@ -180,15 +180,15 @@ extern "C" JNIEXPORT jobject JNICALL
 Java_com_sasch_cameragps_heif_HeifDecoder_decodeThumbnail(JNIEnv* env, jclass decoder, jbyteArray encoded,
                                                        jlong memoryBudget) {
     return protect(env, [&] {
-        return decodeMemory(env, decoder, encoded, memoryBudget, 512 * 1024, 640);
+        return decodeMemory(env, decoder, encoded, memoryBudget, 512 * 1024, 640, nullptr);
     });
 }
 
 extern "C" JNIEXPORT jobject JNICALL
-Java_com_sasch_cameragps_heif_HeifDecoder_decodePreview(JNIEnv *env, jclass decoder, jbyteArray encoded,
-        jlong memoryBudget) {
+Java_com_sasch_cameragps_heif_HeifDecoder_decodePreviewCancellable(JNIEnv *env, jclass decoder, jbyteArray encoded,
+        jlong memoryBudget, jobject callback) {
     return protect(env, [&] {
-        return decodeMemory(env, decoder, encoded, memoryBudget, 8 * 1024 * 1024, 2048);
+        return decodeMemory(env, decoder, encoded, memoryBudget, 8 * 1024 * 1024, 2048, callback);
     });
 }
 

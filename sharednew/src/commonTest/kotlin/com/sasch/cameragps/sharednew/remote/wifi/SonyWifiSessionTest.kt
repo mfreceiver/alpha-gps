@@ -183,7 +183,7 @@ class SonyWifiSessionTest : WifiLoggingTest() {
 
                         override suspend fun abort() {}
                     }
-                }, { null }, { null }, releaseNetwork = { releaseCount++ }, browseOnly = browseOnly
+                }, { null }, { _, _ -> null }, releaseNetwork = { releaseCount++ }, browseOnly = browseOnly
             )
 
         fun openModes() = operations.filter { it.second == 0x9210 }.map { it.third }

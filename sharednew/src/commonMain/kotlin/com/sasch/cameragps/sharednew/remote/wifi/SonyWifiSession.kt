@@ -36,7 +36,7 @@ internal suspend fun openSonyWifiSession(
     http: SonyLiveViewHttpTransport,
     imageStore: CameraImageStore,
     decodeThumbnail: (ByteArray) -> ImageBitmap?,
-    decodePreview: (ByteArray) -> ImageBitmap?,
+    decodePreview: (ByteArray, () -> Boolean) -> ImageBitmap?,
     networkLost: Flow<Unit> = emptyFlow(),
     releaseNetwork: () -> Unit = {},
     browseOnly: Boolean = false,
@@ -63,7 +63,7 @@ private class SonyWifiConnection(
     private val http: SonyLiveViewHttpTransport,
     private val store: CameraImageStore,
     private val decodeThumbnail: (ByteArray) -> ImageBitmap?,
-    private val decodePreview: (ByteArray) -> ImageBitmap?,
+    private val decodePreview: (ByteArray, () -> Boolean) -> ImageBitmap?,
     networkLost: Flow<Unit>,
     private val releaseNetwork: () -> Unit,
     /** When set, the session starts (and stays) in ImageTransfer mode: no remote shooting, no live view. */
