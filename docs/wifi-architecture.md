@@ -360,6 +360,10 @@ The Wi-Fi screen enters the grouped browser automatically once the session is re
   The controller matches a stable catalog snapshot off the main thread. Only a successful gallery
   commit can add a record. Clearing history or disabling it invalidates pending writes and removes
   restored markers without removing current-session saves or gallery files.
+  If media changes invalidate all three initial matching attempts, the catalog opens without
+  restored markers. During browsing, a reverse index maps changed media IDs to restored files.
+  Unknown IDs, more than 256 pending IDs or a return to the foreground trigger a background
+  check of all restored files. Current-session saves remain marked across these checks.
 - **Batch settlement.** The ViewModel records the submitted selection, the downloads and the skip
   counts. It observes session updates even when the grid is absent. Once the files in the attempt
   are saved, it removes the submitted captures from the selection, including those skipped for an
