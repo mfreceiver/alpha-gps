@@ -115,8 +115,11 @@ object PreferencesManager {
 
     fun isPreciseLocationOnly(context: Context): Boolean = isPreciseLocationOnly(getPreferences(context))
 
-    internal fun isPreciseLocationOnly(preferences: SharedPreferences): Boolean =
-        preferences.all[KEY_PRECISE_LOCATION_ONLY] as? Boolean ?: false
+    internal fun isPreciseLocationOnly(preferences: SharedPreferences): Boolean = try {
+        preferences.getBoolean(KEY_PRECISE_LOCATION_ONLY, false)
+    } catch (_: ClassCastException) {
+        false
+    }
 
     fun setPreciseLocationOnly(context: Context, enabled: Boolean) =
         setPreciseLocationOnly(getPreferences(context), enabled)
