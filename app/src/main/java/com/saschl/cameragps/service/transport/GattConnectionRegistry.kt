@@ -56,6 +56,7 @@ internal class GattConnectionRegistry<G : Any> {
         val hasUnansweredLocation: Boolean
             get() = operation?.let { it.started && it.request?.isLocationWrite() == true } == true
 
+        var replacementPending = false
         var isActive = false
         var mtu = 23
 
@@ -132,7 +133,7 @@ internal class GattConnectionRegistry<G : Any> {
     /** Applies a current GATT's disconnect callback and publishes the loss under the same lock. */
     fun disconnectLink(gatt: G, address: String, onDisconnected: () -> Unit): Entry<G>? =
         update(gatt, address) {
-            val retired = if (it.hasUnansweredSetup || it.hasUnansweredLocation) retire(address) else null
+            val retired = if (it.hasUnansweredSetup) retire(address) else if (it.hasUnansweredLocation) markForReplacement(it) else null
             it.isActive = false
             it.mtu = 23
             it.disconnectedReported = true
@@ -145,9 +146,47 @@ internal class GattConnectionRegistry<G : Any> {
         val operation = connections[address]?.operation ?: return null
         if (!operation.started || operation.token !== token) return null
         if (!token.isRequiredHandshakeStep && operation.request?.isLocationWrite() != true) return null
-        val entry = retire(address) ?: return null
-        if (!token.isRequiredHandshakeStep && entry.isActive) reportLinkLoss(address, onLocationDisconnected)
+        val entry = connections[address] ?: return null
+        if (token.isRequiredHandshakeStep) return retire(address)
+        if (!entry.isActive) return null
+        markForReplacement(entry)
+        entry.isActive = false
+        entry.disconnectedReported = true
+        reportLinkLoss(address, onLocationDisconnected)
         entry
+    }
+
+    private fun markForReplacement(entry: Entry<G>): Entry<G> {
+        entry.replacementPending = true
+        retiredGatts.add(entry.gatt)
+        return entry
+    }
+
+    /** Complete the replacement only while the original request still owns the address. */
+    fun finishReplacement(address: String, expected: Entry<G>, replacement: G?): Boolean = synchronized(lock) {
+        if (connections[address] !== expected || !expected.replacementPending) return false
+        if (replacement == null) {
+            connections.remove(address)
+        } else {
+            connections[address] = Entry(replacement).also { it.disconnectedReported = true }
+        }
+        replacement != null
+    }
+
+    /** Explicit pause cancels any pending replacement or tainted active handle. */
+    fun pauseTainted(address: String): Pair<Entry<G>, Boolean>? = synchronized(lock) {
+        val entry = connections[address] ?: return null
+        if (!entry.replacementPending && !entry.hasUnansweredLocation) return null
+        val wasActive = entry.isActive
+        connections.remove(address)
+        retiredGatts.add(entry.gatt)
+        entry to wasActive
+    }
+
+    /** Atomically pause an ordinary handle or remove a tainted one. */
+    fun pauseForUser(address: String): Pair<Entry<G>?, Boolean> = synchronized(lock) {
+        val tainted = pauseTainted(address)
+        if (tainted != null) tainted.first to tainted.second else null to pause(address)
     }
 
     /**

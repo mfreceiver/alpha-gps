@@ -76,7 +76,7 @@ internal class ReplayGattTransport(private val scope: CoroutineScope) : BlePerip
             handle.pending = null
             emit(BleTransportEvent.Disconnected(address, statusCode = null))
         }
-        retired?.let { close(it.gatt) }
+        retired?.let { if (it.replacementPending) replace(address, it) else close(it.gatt) }
     }
 
     fun disconnect(address: String): Boolean {
@@ -101,7 +101,16 @@ internal class ReplayGattTransport(private val scope: CoroutineScope) : BlePerip
             emit(BleTransportEvent.Disconnected(identifier, statusCode = null))
         } ?: return
         requiredTimeoutCloses++
+        if (entry.replacementPending) replace(identifier, entry) else close(entry.gatt)
+    }
+
+    private fun replace(address: String, entry: GattConnectionRegistry.Entry<Handle>) {
         close(entry.gatt)
+        val replacement = Handle(address, entry.gatt.association)
+        if (registry.finishReplacement(address, entry, replacement)) {
+            replacement.opens++
+            handles += replacement
+        } else close(replacement)
     }
 
     private fun close(handle: Handle) {

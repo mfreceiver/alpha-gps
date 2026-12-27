@@ -90,7 +90,7 @@ class AndroidBleTransport(
     private val registry = GattConnectionRegistry<BluetoothGatt>()
     override val events: Flow<BleTransportEvent> = eventChannel.receiveAsFlow().filter { event ->
         // The channel may still contain a Connected from a handle just retired by a timeout.
-        event !is BleTransportEvent.Connected || registry.entry(event.identifier)?.handle === event.handle
+        event !is BleTransportEvent.Connected || registry.entry(event.identifier)?.let { !it.replacementPending && it.handle === event.handle } == true
     }
 
     fun connect(mac: String): Boolean = connectWithResult(mac) == ConnectStartResult.Started
@@ -114,28 +114,7 @@ class AndroidBleTransport(
                 Timber.w("Device %s is not paired (bondState=%d). Cannot connect.", address, device.bondState)
                 return ConnectStartResult.BondLost
             }
-            val gatt: BluetoothGatt = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.CINNAMON_BUN) {
-                device.connectGatt(
-                    BluetoothGattConnectionSettings.Builder()
-                        .setAutoConnectEnabled(true)
-                        .setTransport(BluetoothDevice.TRANSPORT_LE)
-                        .setAutomaticMtuEnabled(true)
-                        .build(),
-                    context.mainExecutor,
-                    gattCallback
-                )
-            } else {
-                // Same serialization as the new API's main executor: a main-looper handler
-                // keeps every legacy callback ordered with the registry's own monitor use.
-                device.connectGatt(
-                    context,
-                    true,
-                    gattCallback,
-                    BluetoothDevice.TRANSPORT_LE,
-                    BluetoothDevice.PHY_LE_1M,
-                    Handler(Looper.getMainLooper())
-                )
-            } ?: return ConnectStartResult.GattFailure
+            val gatt = createGatt(device) ?: return ConnectStartResult.GattFailure
             if (!registry.register(address, gatt)) {
                 // Lost a connect race for this address: the older handle keeps it.
                 runCatching { gatt.close() }
@@ -146,6 +125,43 @@ class AndroidBleTransport(
         }
 
         return ConnectStartResult.Started
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun createGatt(device: BluetoothDevice): BluetoothGatt? {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.CINNAMON_BUN) {
+            device.connectGatt(
+                BluetoothGattConnectionSettings.Builder()
+                    .setAutoConnectEnabled(true)
+                    .setTransport(BluetoothDevice.TRANSPORT_LE)
+                    .setAutomaticMtuEnabled(true)
+                    .build(),
+                context.mainExecutor,
+                gattCallback
+            )
+        } else {
+            // Same serialization as the new API's main executor: a main-looper handler
+            // keeps every legacy callback ordered with the registry's own monitor use.
+            device.connectGatt(
+                context,
+                true,
+                gattCallback,
+                BluetoothDevice.TRANSPORT_LE,
+                BluetoothDevice.PHY_LE_1M,
+                Handler(Looper.getMainLooper())
+            )
+        }
+    }
+
+    private fun replaceRetiredLocation(address: String, entry: GattConnectionRegistry.Entry<BluetoothGatt>) {
+        closeGatt(entry.gatt)
+        val replacement = try {
+            createGatt(entry.gatt.device)
+        } catch (e: RuntimeException) {
+            Timber.w(e, "Unable to replace retired GATT for %s", address)
+            null
+        }
+        if (!registry.finishReplacement(address, entry, replacement) && replacement != null) closeGatt(replacement)
     }
 
     /** `true` if a GATT handle exists for this device (connected or waiting for autoConnect). */
@@ -188,7 +204,9 @@ class AndroidBleTransport(
      */
     override fun pauseDevice(mac: String) {
         val address = mac.uppercase()
-        if (registry.pause(address)) {
+        val (tainted, wasActive) = registry.pauseForUser(address)
+        if (tainted != null) closeGatt(tainted.gatt)
+        if (wasActive) {
             eventChannel.trySend(
                 BleTransportEvent.Disconnected(
                     address,
@@ -375,7 +393,7 @@ class AndroidBleTransport(
                 statusUnavailableReason = "unanswered location write"))
         } ?: return
         Timber.w("Retiring GATT after an unanswered GPS operation")
-        closeGatt(connection.gatt)
+        if (connection.replacementPending) replaceRetiredLocation(address, connection) else closeGatt(connection.gatt)
     }
 
     /**
@@ -472,7 +490,7 @@ class AndroidBleTransport(
                     }
                     eventChannel.trySend(BleTransportEvent.Disconnected(address, status))
                 }
-                retired?.let { closeGatt(it.gatt) }
+                retired?.let { if (it.replacementPending) replaceRetiredLocation(address, it) else closeGatt(it.gatt) }
                 return
             }
 

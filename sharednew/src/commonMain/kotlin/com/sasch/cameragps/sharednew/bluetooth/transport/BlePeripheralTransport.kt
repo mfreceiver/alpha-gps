@@ -175,7 +175,7 @@ interface BlePeripheralTransport {
      * Retire the physical handle that started this unanswered operation before the queue advances.
      * Only the handle that owns [token] may be retired. Required handshake retirement leaves
      * cleanup to the orchestrator. An unanswered location write reports the terminated link;
-     * neither path starts a replacement.
+     * the platform may replace its retired location handle while preserving connection demand.
      */
     fun retireUnansweredOperation(identifier: String, token: BleOperationToken)
 }

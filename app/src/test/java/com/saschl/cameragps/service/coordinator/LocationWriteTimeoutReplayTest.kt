@@ -42,11 +42,12 @@ class LocationWriteTimeoutReplayTest {
         advanceTimeBy(101)
         runCurrent()
         assertEquals(BleOperationResult.Timeout, first.await())
-        assertFalse(transport.hasHandle("AA"))
+        assertTrue(transport.hasHandle("AA"))
+        assertTrue(transport.isParked("AA"))
         assertEquals(1, transport.handles.first().closes)
         assertEquals(1, events.count { it is BleTransportEvent.Disconnected })
 
-        transport.open("AA", 2)
+        transport.activate("AA")
         transport.holdLocation += "AA"
         val second = async { queue.execute("AA", write) }
         runCurrent()
@@ -58,4 +59,33 @@ class LocationWriteTimeoutReplayTest {
         assertEquals(BleOperationResult.Success(), second.await())
         assertTrue(transport.callbacksOnClosedHandles.isEmpty())
     }
+    @Test
+    fun physicalDisconnectReplacesHandleWithoutWaitingForPresenceEvent() = runTest {
+        val transport = ReplayGattTransport(backgroundScope)
+        val queue = BleOperationQueue(transport, backgroundScope, operationTimeoutMs = 100)
+        backgroundScope.launch { transport.events.collect { queue.onTransportEvent(it) } }
+        transport.open("AA", 1)
+        transport.holdLocation += "AA"
+        val write = BleOperation.Write(SonyBluetoothConstants.CHARACTERISTIC_UUID, byteArrayOf(1))
+        val first = async { queue.execute("AA", write) }
+        runCurrent()
+        transport.loseLink("AA")
+        runCurrent()
+        assertTrue(transport.isParked("AA"))
+        assertEquals(2, transport.handles.size)
+        assertEquals(1, transport.handles.first().closes)
+        transport.radioAbsent.remove("AA")
+        transport.activate("AA")
+        transport.holdLocation += "AA"
+        val second = async { queue.execute("AA", write) }
+        runCurrent()
+        transport.deliverLateReply("AA")
+        runCurrent()
+        assertFalse(second.isCompleted)
+        transport.answer("AA")
+        runCurrent()
+        assertEquals(BleOperationResult.Success(), second.await())
+        first.cancel()
+    }
+
 }

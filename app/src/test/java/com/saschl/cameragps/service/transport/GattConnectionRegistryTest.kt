@@ -29,6 +29,25 @@ class GattConnectionRegistryTest {
     private class FakeGatt(val id: Int)
 
     @Test
+    fun `physical disconnect with unanswered location keeps autoConnect handle parked`() = runBlocking {
+        val registry = GattConnectionRegistry<FakeGatt>()
+        val gatt = FakeGatt(1)
+        val token = BleOperationToken()
+        val write = BleOperation.Write(SonyBluetoothConstants.CHARACTERISTIC_UUID, byteArrayOf(1))
+        assertTrue(registry.register("AA", gatt))
+        assertTrue(registry.activate(gatt, "AA") {})
+        assertTrue(registry.startOperation("AA", write, token, ::unexpectedBusyRetry) { _, _ -> StartResult.Started })
+        val retired = registry.disconnectLink(gatt, "AA") {}!!
+        assertTrue(retired.replacementPending)
+        assertNull(registry.update(gatt, "AA") { it })
+        val replacement = FakeGatt(2)
+        assertTrue(registry.finishReplacement("AA", retired, replacement))
+        assertSame(replacement, registry.entry("AA")?.gatt)
+        assertFalse(registry.isActive("AA"))
+        assertTrue(registry.entry("AA")!!.disconnectedReported)
+    }
+
+    @Test
     fun `location timeout retires only unanswered originating handle and reports link loss`() = runBlocking {
         val registry = GattConnectionRegistry<FakeGatt>()
         val old = FakeGatt(1)
@@ -45,13 +64,59 @@ class GattConnectionRegistryTest {
         assertSame(old, registry.retireOperation("AA", token) { reports++ }?.gatt)
         assertEquals(1, reports)
         assertEquals(1L, registry.linkEpoch("AA"))
-        assertTrue(registry.register("AA", replacement))
+        assertTrue(registry.finishReplacement("AA", registry.entry("AA")!!, replacement))
         assertTrue(registry.activate(replacement, "AA") {})
         assertNull(registry.retireOperation("AA", token) { reports++ })
         assertNull(registry.update(old, "AA") { it.operation?.complete(
             BleTransportEvent.CharacteristicWritten("AA", uuid, BleOperationStatus.Success)) })
         assertSame(replacement, registry.entry("AA")?.gatt)
         assertEquals(1, reports)
+    }
+
+    @Test
+    fun `replacement failure and retirement during creation release ownership`() = runBlocking {
+        for (mode in 0..5) {
+            val registry = GattConnectionRegistry<FakeGatt>()
+            val old = FakeGatt(1)
+            val token = BleOperationToken()
+            registry.register("AA", old)
+            registry.activate(old, "AA") {}
+            registry.startOperation("AA", BleOperation.Write(SonyBluetoothConstants.CHARACTERISTIC_UUID, byteArrayOf(1)), token, ::unexpectedBusyRetry) { _, _ -> StartResult.Started }
+            val pending = registry.retireOperation("AA", token)!!
+            when (mode) {
+                0 -> assertFalse(registry.finishReplacement("AA", pending, null))
+                1 -> { registry.retire("AA"); assertFalse(registry.finishReplacement("AA", pending, FakeGatt(2))) }
+                2 -> { registry.retireAll(); assertFalse(registry.finishReplacement("AA", pending, FakeGatt(2))) }
+                3 -> { registry.pauseForUser("AA"); assertFalse(registry.finishReplacement("AA", pending, FakeGatt(2))) }
+                4 -> { registry.retireParkedHandle("AA", {}) { error("disconnect already reported") }; assertFalse(registry.finishReplacement("AA", pending, FakeGatt(2))) }
+                else -> {
+                    registry.retire("AA")
+                    val newer = FakeGatt(3)
+                    assertTrue(registry.register("AA", newer))
+                    assertFalse(registry.finishReplacement("AA", pending, FakeGatt(2)))
+                    assertSame(newer, registry.entry("AA")?.gatt)
+                    registry.retire("AA")
+                }
+            }
+            assertFalse(registry.has("AA"))
+            assertTrue(registry.register("AA", FakeGatt(4)))
+        }
+    }
+
+    @Test
+    fun `pause removes tainted active handle and prevents timeout reconnection`() = runBlocking {
+        val registry = GattConnectionRegistry<FakeGatt>()
+        val old = FakeGatt(1)
+        val token = BleOperationToken()
+        registry.register("AA", old)
+        registry.activate(old, "AA") {}
+        registry.startOperation("AA", BleOperation.Write(SonyBluetoothConstants.CHARACTERISTIC_UUID, byteArrayOf(1)), token, ::unexpectedBusyRetry) { _, _ -> StartResult.Started }
+        val (removed, wasActive) = registry.pauseForUser("AA")
+        assertSame(old, removed?.gatt)
+        assertTrue(wasActive)
+        assertNull(registry.retireOperation("AA", token))
+        assertNull(registry.update(old, "AA") { it })
+        assertFalse(registry.has("AA"))
     }
 
     @Test
