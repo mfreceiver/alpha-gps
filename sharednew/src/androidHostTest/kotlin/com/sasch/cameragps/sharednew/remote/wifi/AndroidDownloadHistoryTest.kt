@@ -9,6 +9,7 @@ import android.net.Uri
 import android.provider.MediaStore
 import android.os.Looper
 import org.robolectric.shadows.ShadowContentResolver
+import android.database.sqlite.SQLiteDatabase
 import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.runBlocking
 import org.junit.Test
@@ -23,7 +24,7 @@ import kotlin.test.assertTrue
 @Config(sdk = [35])
 class AndroidDownloadHistoryTest {
     private val context: Context = ApplicationProvider.getApplicationContext()
-    private val prefs = context.getSharedPreferences("history-test", Context.MODE_PRIVATE).also { it.edit().clear().commit() }
+    private val prefs = context.getSharedPreferences("wifi_download_history", Context.MODE_PRIVATE).also { it.edit().clear().commit(); context.noBackupFilesDir.resolve("wifi_download_history.db").delete() }
     private val photo = WifiCameraPhoto(42, "DSC0001.JPG", 1234, "image/jpeg", "2026-12-27T10:00:00")
     private val identity = downloadHistoryIdentity("camera", listOf(1), 1, photo, 100, 101, WifiPhotoDownloadFormat.Original)!!
 
@@ -55,7 +56,7 @@ class AndroidDownloadHistoryTest {
 
     @Test fun disabledByDefaultPersistsOnlyDigestAndIdAndClearDoesNotDeletePhotos() = runBlocking {
         var queries = 0
-        val history = AndroidDownloadHistory(prefs) { ids -> queries++; ids }
+        val history = AndroidDownloadHistory(context) { ids -> queries++; ids }
         assertFalse(history.enabled.value)
         history.record(identity, 12)
         assertTrue(history.existing(setOf(identity)).isEmpty())
@@ -66,7 +67,7 @@ class AndroidDownloadHistoryTest {
         val contents = prefs.all.toString()
         assertFalse(contents.contains("DSC0001"))
         assertFalse(contents.contains("CAMERA"))
-        val reopened = AndroidDownloadHistory(prefs) { it }
+        val reopened = AndroidDownloadHistory(context) { it }
         assertTrue(reopened.enabled.value)
         assertEquals(setOf(identity), reopened.existing(setOf(identity)))
         val beforeClear = reopened.revision.value
@@ -77,7 +78,7 @@ class AndroidDownloadHistoryTest {
 
     @Test fun missingAndFailedLookupNeverMarksSavedAndDisablingClearsHistory() = runBlocking {
         var fail = false
-        val history = AndroidDownloadHistory(prefs) { ids -> if (fail) error("query") else ids - 12L }
+        val history = AndroidDownloadHistory(context) { ids -> if (fail) error("query") else ids - 12L }
         history.setEnabled(true)
         history.record(identity, 12)
         assertTrue(history.existing(setOf(identity)).isEmpty())
@@ -89,4 +90,21 @@ class AndroidDownloadHistoryTest {
         history.setEnabled(true)
         assertTrue(history.existing(setOf(identity)).isEmpty())
     }
+    @Test fun legacyRecordsMigrateOnceAndClearRemovesThem() = runBlocking {
+        val history = AndroidDownloadHistory(context) { it }
+        history.setEnabled(true)
+        history.record(identity, 12)
+        val path = context.noBackupFilesDir.resolve("wifi_download_history.db").path
+        val digest = SQLiteDatabase.openDatabase(path, null, SQLiteDatabase.OPEN_READONLY).use { db ->
+            db.rawQuery("SELECT digest FROM history", null).use { check(it.moveToFirst()); it.getString(0) }
+        }
+        history.clear()
+        check(prefs.edit().putString("h_$digest", "1:12").commit())
+        val migrated = AndroidDownloadHistory(context) { it }
+        assertEquals(setOf(identity), migrated.existing(setOf(identity)))
+        assertFalse(prefs.contains("h_$digest"))
+        migrated.clear()
+        assertTrue(AndroidDownloadHistory(context) { it }.existing(setOf(identity)).isEmpty())
+    }
+
 }

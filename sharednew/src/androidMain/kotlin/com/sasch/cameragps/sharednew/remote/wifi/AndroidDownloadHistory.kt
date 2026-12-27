@@ -1,7 +1,7 @@
 package com.sasch.cameragps.sharednew.remote.wifi
 
 import android.content.Context
-import android.content.SharedPreferences
+import android.database.sqlite.SQLiteDatabase
 import android.provider.MediaStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -16,13 +16,11 @@ import java.security.MessageDigest
 
 /** Private, bounded records. The only persisted values are opaque identity digests and gallery row IDs. */
 internal class AndroidDownloadHistory(
-    private val preferences: SharedPreferences,
-    private val findExisting: (Set<Long>) -> Set<Long>,
+    context: Context,
+    private val findExisting: (Set<Long>) -> Set<Long> = { ids -> queryExisting(context.applicationContext, ids) },
 ) : DownloadHistory {
-    constructor(context: Context) : this(
-        context.getSharedPreferences("wifi_download_history", Context.MODE_PRIVATE),
-        { ids -> queryExisting(context.applicationContext, ids) },
-    )
+    private val preferences = context.getSharedPreferences("wifi_download_history", Context.MODE_PRIVATE)
+    private val database by lazy { openDatabase(context.applicationContext) }
 
     private val lock = Mutex()
     private val mutableEnabled = MutableStateFlow(preferences.getBoolean(ENABLED, false))
@@ -33,9 +31,8 @@ internal class AndroidDownloadHistory(
 
     override suspend fun setEnabled(value: Boolean) = withContext(Dispatchers.IO) {
         lock.withLock {
-            val edit = preferences.edit().putBoolean(ENABLED, value)
-            if (!value) preferences.all.keys.filter { it.startsWith(PREFIX) }.forEach(edit::remove)
-            check(edit.commit())
+            if (!value) database.delete("history", null, null)
+            check(preferences.edit().putBoolean(ENABLED, value).commit())
             mutableEnabled.value = value
             if (!value) mutableRevision.value++
         }
@@ -43,9 +40,7 @@ internal class AndroidDownloadHistory(
 
     override suspend fun clear() = withContext(Dispatchers.IO) {
         lock.withLock {
-            val edit = preferences.edit()
-            preferences.all.keys.filter { it.startsWith(PREFIX) }.forEach(edit::remove)
-            check(edit.commit())
+            database.delete("history", null, null)
             mutableRevision.value++
             Unit
         }
@@ -55,16 +50,15 @@ internal class AndroidDownloadHistory(
         if (mediaId < 0) return@withContext
         lock.withLock {
             if (!mutableEnabled.value) return@withLock
-            val key = PREFIX + digest(identity)
-            val entries = preferences.all.filterKeys { it.startsWith(PREFIX) }.toList()
-            val next = (entries.mapNotNull { (_, value) -> (value as? String)?.substringBefore(':')?.toLongOrNull() }
-                .maxOrNull() ?: 0L) + 1
-            val edit = preferences.edit().putString(key, "$next:$mediaId")
-            entries.filter { it.first != key }.sortedBy { (_, value) ->
-                (value as? String)?.substringBefore(':')?.toLongOrNull() ?: Long.MIN_VALUE
-            }.take((entries.count { it.first != key } + 1 - LIMIT).coerceAtLeast(0))
-                .forEach { edit.remove(it.first) }
-            check(edit.commit())
+            val db = database
+            db.beginTransaction()
+            try {
+                val key = digest(identity)
+                db.delete("history", "digest = ?", arrayOf(key))
+                db.execSQL("INSERT INTO history(digest, media_id) VALUES (?, ?)", arrayOf<Any>(key, mediaId))
+                db.execSQL("DELETE FROM history WHERE seq = (SELECT seq FROM history ORDER BY seq LIMIT 1) AND (SELECT count FROM metadata) > $LIMIT")
+                db.setTransactionSuccessful()
+            } finally { db.endTransaction() }
         }
     }
 
@@ -73,8 +67,9 @@ internal class AndroidDownloadHistory(
             lock.withLock {
                 if (!mutableEnabled.value || identities.isEmpty()) return@withLock emptySet()
                 val candidates = identities.mapNotNull { identity ->
-                    val value = preferences.getString(PREFIX + digest(identity), null)
-                    value?.substringAfter(':', "")?.toLongOrNull()?.takeIf { it >= 0 }?.let { identity to it }
+                    database.rawQuery("SELECT media_id FROM history WHERE digest = ?", arrayOf(digest(identity))).use { cursor ->
+                        if (cursor.moveToFirst()) identity to cursor.getLong(0) else null
+                    }
                 }
                 if (candidates.isEmpty()) return@withLock emptySet()
                 val present = try { findExisting(candidates.map { it.second }.toSet()) }
@@ -107,13 +102,50 @@ internal class AndroidDownloadHistory(
                 data.writeLong(identity.modified)
                 field(identity.format.name)
             }
-            return MessageDigest.getInstance("SHA-256").digest(bytes.toByteArray())
-                .joinToString("") { "%02x".format(it.toInt() and 255) }
+            val hash = MessageDigest.getInstance("SHA-256").digest(bytes.toByteArray())
+            val hex = "0123456789abcdef"
+            return buildString(hash.size * 2) {
+                hash.forEach { byte -> val value = byte.toInt() and 255; append(hex[value ushr 4]); append(hex[value and 15]) }
+            }
+        }
+
+        fun openDatabase(context: Context): SQLiteDatabase {
+            val db = SQLiteDatabase.openOrCreateDatabase(context.noBackupFilesDir.resolve("wifi_download_history.db"), null)
+            db.rawQuery("PRAGMA secure_delete = ON", null).use { it.moveToFirst() }
+            db.execSQL("CREATE TABLE IF NOT EXISTS history (seq INTEGER PRIMARY KEY AUTOINCREMENT, digest TEXT NOT NULL UNIQUE, media_id INTEGER NOT NULL)")
+            db.execSQL("CREATE TABLE IF NOT EXISTS metadata (count INTEGER NOT NULL, migrated INTEGER NOT NULL)")
+            db.execSQL("INSERT INTO metadata SELECT 0, 0 WHERE NOT EXISTS (SELECT 1 FROM metadata)")
+            db.execSQL("CREATE TRIGGER IF NOT EXISTS history_insert AFTER INSERT ON history BEGIN UPDATE metadata SET count = count + 1; END")
+            db.execSQL("CREATE TRIGGER IF NOT EXISTS history_delete AFTER DELETE ON history BEGIN UPDATE metadata SET count = count - 1; END")
+            val preferences = context.getSharedPreferences("wifi_download_history", Context.MODE_PRIVATE)
+            val legacy = preferences.all.filterKeys { it.startsWith(PREFIX) }
+            if (legacy.isNotEmpty()) {
+                db.beginTransaction()
+                try {
+                    val migrated = db.rawQuery("SELECT migrated FROM metadata", null).use { it.moveToFirst(); it.getInt(0) != 0 }
+                    if (!migrated && preferences.getBoolean(ENABLED, false)) {
+                        legacy.mapNotNull { (key, value) ->
+                            val parts = (value as? String)?.split(':') ?: return@mapNotNull null
+                            val order = parts.getOrNull(0)?.toLongOrNull() ?: return@mapNotNull null
+                            val id = parts.getOrNull(1)?.toLongOrNull()?.takeIf { it >= 0 } ?: return@mapNotNull null
+                            Triple(key.removePrefix(PREFIX), order, id)
+                        }.sortedBy { it.second }.takeLast(LIMIT).forEach { (key, _, id) ->
+                            db.execSQL("INSERT OR IGNORE INTO history(digest, media_id) VALUES (?, ?)", arrayOf<Any>(key, id))
+                        }
+                    }
+                    db.execSQL("UPDATE metadata SET migrated = 1")
+                    db.setTransactionSuccessful()
+                } finally { db.endTransaction() }
+                val edit = preferences.edit()
+                legacy.keys.forEach(edit::remove)
+                check(edit.commit())
+            }
+            return db
         }
 
         fun queryExisting(context: Context, ids: Set<Long>): Set<Long> = buildSet {
             ids.chunked(500).forEach { chunk ->
-                val selection = "${MediaStore.MediaColumns._ID} IN (${chunk.joinToString(",") { "?" }})"
+                val selection = "${MediaStore.MediaColumns._ID} IN (${chunk.joinToString(",") { "?" }}) AND ${MediaStore.MediaColumns.IS_PENDING} = 0 AND ${MediaStore.MediaColumns.IS_TRASHED} = 0"
                 val cursor = checkNotNull(context.contentResolver.query(
                     MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
                     arrayOf(MediaStore.MediaColumns._ID), selection, chunk.map(Long::toString).toTypedArray(), null,
