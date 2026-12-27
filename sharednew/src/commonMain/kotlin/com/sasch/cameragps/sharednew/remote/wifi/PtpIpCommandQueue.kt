@@ -48,7 +48,9 @@ internal class PtpIpCommandQueue(
     }
 
     private val log = logging("PtpIpCommandQueue")
-    private val requests = Channel<Pending>(64)
+    private val requests = Channel<Pending>(64, onUndeliveredElement = {
+        it.result.complete(PtpIpTransactionResult.Closed)
+    })
     private val _streamClosed = MutableStateFlow(false)
     val streamClosed = _streamClosed.asStateFlow()
     private var nextTransactionId = 1

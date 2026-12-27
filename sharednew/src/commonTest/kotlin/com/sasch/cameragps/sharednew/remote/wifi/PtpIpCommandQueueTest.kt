@@ -1,6 +1,7 @@
 package com.sasch.cameragps.sharednew.remote.wifi
 
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.Channel
@@ -18,6 +19,18 @@ import kotlin.test.assertContentEquals
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class PtpIpCommandQueueTest : WifiLoggingTest() {
+    @Test
+    fun closeDuringHandoffReleasesCallerWithoutSendingCapture() = runTest {
+        val transport = FakeTransport()
+        val queue = PtpIpCommandQueue(transport, backgroundScope)
+        runCurrent() // Worker waits for a request.
+        val capture = async(start = CoroutineStart.UNDISPATCHED) { queue.executeNoData(0xD2C6) }
+        queue.close() // Request was handed to the worker, which has not resumed yet.
+        runCurrent()
+        assertTrue(capture.isCompleted)
+        assertEquals(PtpIpTransactionResult.Closed, capture.await())
+        assertTrue(transport.sent.isEmpty())
+    }
     @Test
     fun lostStreamTimeoutCompletesUncertainBeforeImmediateClose() = runTest {
         val sent = mutableListOf<PtpIpPacket>()
