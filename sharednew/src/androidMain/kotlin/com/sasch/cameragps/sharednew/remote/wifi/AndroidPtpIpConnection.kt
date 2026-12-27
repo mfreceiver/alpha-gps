@@ -2,13 +2,14 @@ package com.sasch.cameragps.sharednew.remote.wifi
 
 import android.net.Network
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.async
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.IOException
@@ -88,11 +89,18 @@ internal class AndroidCameraByteConnection(private val socket: Socket) : CameraB
                     AndroidCameraByteConnection(opened)
                 }
             } catch (failure: Throwable) {
-                // Socket.close may block in native code even under coroutine cancellation.
-                // Transfer the failed socket to independent IO cleanup before reporting failure.
+                // Native close can block despite cancellation. The independent task owns the
+                // socket after timeout; fast failures are still attached to the original error.
                 socket?.let { failedSocket ->
-                    CoroutineScope(Dispatchers.IO).launch {
-                        try { failedSocket.close() } catch (_: Exception) { }
+                    val cleanup = CoroutineScope(Dispatchers.IO).async {
+                        runCatching { failedSocket.close() }.exceptionOrNull()
+                    }
+                    val cleanupFailure = withContext(NonCancellable) {
+                        // Keep time for the opener to close the other channel independently.
+                        withTimeoutOrNull(100) { cleanup.await() }
+                    }
+                    if (cleanupFailure != null && cleanupFailure !== failure) {
+                        failure.addSuppressed(cleanupFailure)
                     }
                 }
                 currentCoroutineContext().ensureActive()

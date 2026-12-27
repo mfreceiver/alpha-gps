@@ -632,15 +632,16 @@ uses the same independent cleanup and one-second wait, preserving the original f
 A single automatic-request collector owns Ready and subsequent network events, so a queued loss
 cannot be missed during the transition to opening or session handoff. An event-stream failure after
 Ready retires the connection without escaping its owner. A selected-network loss also cancels an
-in-progress PTP handshake; the handshake transfers any opened connection to cleanup before handoff,
+in-progress PTP handshake without waiting for a blocked TCP connect; the old handshake retains
+ownership of late resources and transfers any opened connection to cleanup before handoff,
 and Sony initialization reports NetworkLost when that signal caused its failure.
 The selected network is observed by its connection owner independently of UI loss collectors, including
 while a session is opening, closing, or being replaced. Automatic requests forward Lost/Unavailable
 into that owner during opening; loss cancels the opening attempt and bounds waiting for its cleanup
 to one second. Ordinary cancellation still waits for camera cleanup before releasing the lease, but
 a subsequent loss switches that wait to the same bound. A failed Android TCP connect transfers its
-raw socket to independent IO cleanup, since even `Socket.close` may block. Late cleanup owns only
-its old resources. Normal session close waits for both closes.
+raw socket to independent IO cleanup, since even `Socket.close` may block. It waits at most 100 ms, leaving the handshake time to retire its other channel, and attaches a promptly reported cleanup exception to the original failure; a later cleanup
+error cannot be attached after return. Late cleanup owns only its old resources. Normal session close waits for both closes.
 Reconnection is user initiated; queued actions are never replayed.
 Live-view assembly preserves fragmented frames and padding while transferring owned complete reads;
 the bounded downstream stream drops older frames for a slow consumer, retaining their order.

@@ -44,7 +44,7 @@
 
 #### 通信失流、取景与预览（自动 1）
 
-- `PtpIpCommandQueueTest`、`PtpIpEventMonitorTest`、`PtpIpSessionOpenerTest`、`AndroidPtpIpConnectionTest` 与 `SonyWifiSessionTest` 覆盖畸形帧、超时读丢片、事件失流、网络先失联与 EOF：立即释放等待者（含交接窗口），排队动作不发送；关闭异常不重复尝试，失流或握手失败、超时、取消时一个物理关闭阻塞不妨碍另一通道关闭和有界退出，旧清理不影响用户重连后的新会话，握手错误分类与取消保留。正常关闭仍等待物理清理。`AutomaticWifiRemoteConnectorTest` 与 `Phase5BoundaryProbe` 另覆盖自动请求 Ready 后立即失联、交付前失联、事件流异常、握手和初始化中失联、主动取消与延迟返回的连接、退出和模式切换中失联、原始 TCP 建连失败后的阻塞关闭；TCP 使用真实 IO 与真实时间同步。
+- `PtpIpCommandQueueTest`、`PtpIpEventMonitorTest`、`PtpIpSessionOpenerTest`、`AndroidPtpIpConnectionTest` 与 `SonyWifiSessionTest` 覆盖畸形帧、超时读丢片、事件失流、网络先失联与 EOF：立即释放等待者（含交接窗口），排队动作不发送；关闭异常不重复尝试，失流或握手失败、超时、取消时一个物理关闭阻塞不妨碍另一通道关闭和有界退出，旧清理不影响用户重连后的新会话，握手错误分类与取消保留。正常关闭仍等待物理清理。`AutomaticWifiRemoteConnectorTest` 与 `Phase5BoundaryProbe` 另覆盖自动请求 Ready 后立即失联、交付前失联、事件流异常、握手和初始化中失联、主动取消与延迟返回的连接、退出和模式切换中失联、原始 TCP 建连失败后的阻塞关闭；`Phase5SelectedTcpReviewProbe` 覆盖所选网络失联时 TCP 建连阻塞与租约释放，`AndroidCameraConnectionFailureTest` 覆盖快速关闭异常保留；TCP 使用真实 IO 与真实时间同步。
 - `SonyLiveViewFrameDecoderTest`、`SonyLiveViewStreamTest`、`CameraHttpTransportTest` 覆盖碎片、填充、读取块所有权与慢消费者丢帧顺序；`PreviewDecodeTest` 和 `WifiRemoteDownloadTest` 覆盖预览取消、原生并发上限、旧图隔离与缩略图暂停归零。下载、历史、跳过及持久集合回归继续运行。
 - 用 `:heif:externalNativeBuildDebug :heif:compileDebugAndroidTestSources` 编译双 ABI JNI 和 HEIF 仪器测试；仅编译不证明原生取消运行时行为或真实相机兼容性。设备测试仍按 D-032 豁免。
 
