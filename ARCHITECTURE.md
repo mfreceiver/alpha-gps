@@ -90,6 +90,8 @@ architecture-guard: FAIL (基线外 1 处，过期键 0 条)
 
 **位置状态。** 传输管理器提供可用定位的新鲜度，`CameraLiveStatusHub` 将它与每台相机的联动报告、当前连接的写入回执合并，供清单、详情与前台通知展示。定位过期后保留历史回执，恢复时需等待新的写入确认。相机报告联动关闭只改变提示，不阻止应用尝试发送。常驻通知依据当前连接集合展示建联数及每机回执汇总。编排器在已连接设备断开时单独发出一次事件，触发可清除的断连提醒。即使同一相机立即重连、连接集合的中间状态被合并，也能收到提醒。订阅时不重放历史事件。握手出错、定位过期或写入失败均不能单独触发断连提醒。见 D-062。
 
+**位置写入与重连。** Android 的写入回调不能区分同一特征的两次写入。DD11 已发出且尚未收到回执时，超时或物理断开均淘汰原 GATT，旧回调不再参与匹配。传输层只为原连接需求尝试一次 autoConnect 替换，按原注册项身份核对所有权。手动断开、设备移除或服务关闭后不安装替换句柄。创建失败时清除占位，后续可由用户或设备出现事件重新连接。
+
 **相机 Wi-Fi → 手机存储。** `WifiRemoteController` 是 Wi-Fi 会话的所有者：会话归属与代纪（owner / epoch）、前后台计时、后台下载最多保留多久，都在这里裁决。Android 专有的网络访问在 `sharednew/src/androidMain/`（`AndroidPtpIpConnection`、HTTP 传输，以及 `AndroidWifiRemote.kt` 里的工厂 `createAndroidWifiRemoteController`）；浏览与下载由 `SonyContentCatalog`、`SonyImageTransfer` 完成；落盘经 `CameraImageStore`（实现是 `AndroidCameraImageStore`），需要转码时走 heif。Wi-Fi 默认只在应用可见时保留；例外是已接受的单张或批量下载，它们在后台保留到任务结束。划走任务卡或在根页按返回是明确退出，下载也立即取消。完整规则与时限见 `AGENTS.md`「Android 后台与退出语义」。
 
 **退出。** `AppExitGate` 给每次退出清理盖上有归属（owner）与代纪（epoch）的戳：旧 Activity 的迟到回调、已退休的退出流的迟到回调都被拒绝，新的连接请求可以取消尚未执行的退出。完整规则见 `AGENTS.md`「Android 后台与退出语义」。

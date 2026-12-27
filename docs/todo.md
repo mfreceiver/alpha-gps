@@ -10,10 +10,6 @@
 
 最后整理：2026-12-27
 
-## P1
-
-- #146 补齐定位展示和通知复审反例。旧 GATT 超时回调不能确认新写入，写入中正常掉线保留自动重连机会，快速重连仍提醒一次，定位源未注册时各入口一致，多机异常应刷新。依据 [阶段二](plan-1.0.md)、GattConnectionRegistry、TransmissionNotificationCoordinator 和 SharedDeviceList。
-
 ## P2
 
 - #148 完善定位源恢复、可选精度限制、授权及启动异常。失效有界轮转，授权降级或撤销后旧位置不得出队，默认策略兼容，设备出现与消失顺序测试通过。依据 [阶段三](plan-1.0.md) 及 PlatformLocationSource、RebootReceiver。
