@@ -27,6 +27,24 @@ internal fun interface PtpIpConnectionFactory {
     suspend fun connect(): PtpIpPacketConnection
 }
 
+/** Queue and session cleanup can race; both share one physical close. */
+private class OwnedPacketConnection(private val delegate: PtpIpPacketConnection) :
+    PtpIpPacketConnection by delegate {
+    private val closeMutex = Mutex()
+    private var closed = false
+
+    override suspend fun close() = withContext(NonCancellable) {
+        closeMutex.withLock {
+            if (!closed) {
+                delegate.close()
+                closed = true
+            }
+        }
+    }
+
+    override suspend fun closeAfterStreamLoss() = close()
+}
+
 internal class PtpIpOpenedSession(
     val camera: PtpIpCommandAck,
     val commands: PtpIpCommandQueue,
@@ -96,13 +114,13 @@ internal class PtpIpSessionOpener(
         try {
             val ack = withTimeoutOrNull(timeoutMs.milliseconds) {
                 log.i { "Wi-Fi PTP opening command channel" }
-                val commandChannel = connectionFactory.connect().also { command = it }
+                val commandChannel = OwnedPacketConnection(connectionFactory.connect()).also { command = it }
                 log.i { "Wi-Fi PTP sending command handshake" }
                 commandChannel.send(PtpIpHandshake.commandRequest(clientGuid, clientName))
                 val response = PtpIpHandshake.parseCommandAck(commandChannel.receive())
                 log.i { "Wi-Fi PTP command acknowledged; opening event channel" }
 
-                val eventChannel = connectionFactory.connect().also { event = it }
+                val eventChannel = OwnedPacketConnection(connectionFactory.connect()).also { event = it }
                 eventChannel.send(PtpIpHandshake.eventRequest(response.connectionNumber))
                 require(eventChannel.receive().type == PtpIpHandshake.INIT_EVENT_ACK)
                 log.i { "Wi-Fi PTP event handshake acknowledged" }
