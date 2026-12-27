@@ -33,6 +33,7 @@ class AndroidDownloadHistoryTest {
 
     @Test fun realMediaStoreLookupBatchesCandidatesOffMainThread() = runBlocking {
         val selections = mutableListOf<List<String>>()
+        val present = mutableSetOf(12L, 13L)
         val provider = object : ContentProvider() {
             override fun onCreate() = true
             override fun getType(uri: Uri): String? = null
@@ -42,7 +43,11 @@ class AndroidDownloadHistoryTest {
             override fun query(uri: Uri, projection: Array<out String>?, selection: String?, selectionArgs: Array<out String>?, sortOrder: String?): Cursor {
                 assertTrue(Looper.myLooper() != Looper.getMainLooper())
                 selections += requireNotNull(selectionArgs).toList()
-                return MatrixCursor(arrayOf(MediaStore.MediaColumns._ID)).apply { addRow(arrayOf(12L)) }
+                return MatrixCursor(requireNotNull(projection)).apply {
+                    requireNotNull(selectionArgs).map(String::toLong).filter { it in present }.forEach { id ->
+                        addRow(arrayOf<Any>(id, "external_primary", 1L, 1234L, "image/jpeg"))
+                    }
+                }
             }
         }
         ShadowContentResolver.registerProviderInternal(MediaStore.AUTHORITY, provider)
@@ -52,9 +57,42 @@ class AndroidDownloadHistoryTest {
         val second = identity.copy(handle = 43)
         history.record(identity, 12)
         history.record(second, 13)
+        present.remove(13L)
+        selections.clear()
         assertEquals(setOf(identity), history.existing(setOf(identity, second)))
         assertEquals(setOf("12", "13"), selections.single().toSet())
         history.setEnabled(false)
+    }
+
+    @Test fun reusedMediaIdMustNotRestoreOldHistory() = runBlocking {
+        var generation = 10L
+        val provider = object : ContentProvider() {
+            override fun onCreate() = true
+            override fun getType(uri: Uri): String? = null
+            override fun insert(uri: Uri, values: ContentValues?): Uri? = null
+            override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?) = 0
+            override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?) = 0
+            override fun query(uri: Uri, projection: Array<out String>?, selection: String?, selectionArgs: Array<out String>?, sortOrder: String?): Cursor {
+                val columns = requireNotNull(projection)
+                return MatrixCursor(columns).apply {
+                    addRow(columns.map<String, Any?> { column -> when (column) {
+                        MediaStore.MediaColumns._ID -> 12L
+                        MediaStore.MediaColumns.GENERATION_ADDED -> generation
+                        MediaStore.MediaColumns.VOLUME_NAME -> "external_primary"
+                        MediaStore.MediaColumns.SIZE -> 1234L
+                        MediaStore.MediaColumns.MIME_TYPE -> "image/jpeg"
+                        else -> null
+                    } }.toTypedArray())
+                }
+            }
+        }
+        ShadowContentResolver.registerProviderInternal(MediaStore.AUTHORITY, provider)
+        val history = AndroidDownloadHistory(context)
+        history.setEnabled(true)
+        history.record(identity, 12)
+        assertEquals(setOf(identity), history.existing(setOf(identity)))
+        generation++
+        assertTrue(history.existing(setOf(identity)).isEmpty())
     }
 
     @Test fun disabledByDefaultPersistsOnlyDigestAndIdAndClearDoesNotDeletePhotos() = runBlocking {
@@ -66,7 +104,7 @@ class AndroidDownloadHistoryTest {
         history.setEnabled(true)
         history.record(identity, 12)
         assertEquals(setOf(identity), history.existing(setOf(identity)))
-        assertEquals(1, queries)
+        assertEquals(2, queries)
         val dbFile = context.noBackupFilesDir.resolve("wifi_download_history.db")
         assertTrue(dbFile.isFile)
         SQLiteDatabase.openDatabase(dbFile.path, null, SQLiteDatabase.OPEN_READONLY).use { db ->

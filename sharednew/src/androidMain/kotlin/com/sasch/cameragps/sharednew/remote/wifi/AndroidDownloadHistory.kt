@@ -19,14 +19,16 @@ import java.security.MessageDigest
 /** Private, bounded records. The only persisted values are opaque identity digests and gallery row IDs. */
 internal class AndroidDownloadHistory private constructor(
     context: Context,
-    private val findExisting: (Set<Long>) -> Set<Long>,
+    private val findMedia: (Set<Long>) -> Map<Long, String>,
     private val onIndexQuery: () -> Unit,
 ) : DownloadHistory {
-    constructor(context: Context, findExisting: (Set<Long>) -> Set<Long> = { ids -> queryExisting(context.applicationContext, ids) }) :
-        this(context, findExisting, {})
+    constructor(context: Context) : this(context, { ids -> queryMedia(context.applicationContext, ids) }, {})
+
+    constructor(context: Context, findExisting: (Set<Long>) -> Set<Long>) :
+        this(context, { ids -> findExisting(ids).associateWith { it.toString() } }, {})
 
     internal constructor(context: Context, onIndexQuery: () -> Unit, findExisting: (Set<Long>) -> Set<Long>) :
-        this(context, findExisting, onIndexQuery)
+        this(context, { ids -> findExisting(ids).associateWith { it.toString() } }, onIndexQuery)
     private val preferences = context.getSharedPreferences("wifi_download_history", Context.MODE_PRIVATE)
     private val database by lazy { openDatabase(context.applicationContext) }
 
@@ -61,12 +63,16 @@ internal class AndroidDownloadHistory private constructor(
         if (mediaId < 0) return@withContext
         lock.withLock {
             if (!mutableEnabled.value || mutableRevision.value != expectedRevision) return@withLock
+            val mediaDigest = try { findMedia(setOf(mediaId))[mediaId] }
+                catch (cancelled: CancellationException) { throw cancelled }
+                catch (_: Exception) { null }
+            if (mediaDigest == null) return@withLock
             val db = database
             db.beginTransaction()
             try {
                 val key = digest(identity)
                 db.delete("history", "digest = ?", arrayOf(key))
-                db.execSQL("INSERT INTO history(digest, media_id) VALUES (?, ?)", arrayOf<Any>(key, mediaId))
+                db.execSQL("INSERT INTO history(digest, media_id, media_digest) VALUES (?, ?, ?)", arrayOf<Any>(key, mediaId, mediaDigest))
                 db.execSQL("DELETE FROM history WHERE seq = (SELECT seq FROM history ORDER BY seq LIMIT 1) AND (SELECT count FROM metadata) > $LIMIT")
                 db.setTransactionSuccessful()
             } finally { db.endTransaction() }
@@ -77,25 +83,25 @@ internal class AndroidDownloadHistory private constructor(
         withContext(Dispatchers.IO) {
             lock.withLock {
                 if (!mutableEnabled.value || identities.isEmpty()) return@withLock emptySet()
-                val index = HashMap<String, Long>()
+                val index = HashMap<String, Pair<Long, String>>()
                 onIndexQuery()
-                database.rawQuery("SELECT digest, media_id FROM history", null).use { cursor ->
+                database.rawQuery("SELECT digest, media_id, media_digest FROM history", null).use { cursor ->
                     while (cursor.moveToNext()) {
                         currentCoroutineContext().ensureActive()
-                        index[cursor.getString(0)] = cursor.getLong(1)
+                        if (!cursor.isNull(2)) index[cursor.getString(0)] = cursor.getLong(1) to cursor.getString(2)
                     }
                 }
-                val candidates = ArrayList<Pair<WifiDownloadHistoryIdentity, Long>>()
+                val candidates = ArrayList<Pair<WifiDownloadHistoryIdentity, Pair<Long, String>>>()
                 identities.forEachIndexed { position, identity ->
                     if (position % 64 == 0) currentCoroutineContext().ensureActive()
                     index[digest(identity)]?.let { candidates.add(identity to it) }
                 }
                 currentCoroutineContext().ensureActive()
                 if (candidates.isEmpty()) return@withLock emptySet()
-                val present = try { findExisting(candidates.map { it.second }.toSet()) }
+                val present = try { findMedia(candidates.map { it.second.first }.toSet()) }
                 catch (cancelled: CancellationException) { throw cancelled }
                 catch (_: Exception) { return@withLock emptySet() }
-                candidates.filter { it.second in present }.mapTo(mutableSetOf()) { it.first }
+                candidates.filter { present[it.second.first] == it.second.second }.mapTo(mutableSetOf()) { it.first }
             }
         }
 
@@ -132,6 +138,12 @@ internal class AndroidDownloadHistory private constructor(
             val db = SQLiteDatabase.openOrCreateDatabase(context.noBackupFilesDir.resolve("wifi_download_history.db"), null)
             db.rawQuery("PRAGMA secure_delete = ON", null).use { it.moveToFirst() }
             db.execSQL("CREATE TABLE IF NOT EXISTS history (seq INTEGER PRIMARY KEY AUTOINCREMENT, digest TEXT NOT NULL UNIQUE, media_id INTEGER NOT NULL)")
+            val hasDigest = db.rawQuery("PRAGMA table_info(history)", null).use { cursor ->
+                var found = false
+                while (cursor.moveToNext()) if (cursor.getString(1) == "media_digest") found = true
+                found
+            }
+            if (!hasDigest) db.execSQL("ALTER TABLE history ADD COLUMN media_digest TEXT")
             db.execSQL("CREATE TABLE IF NOT EXISTS metadata (count INTEGER NOT NULL)")
             db.execSQL("INSERT INTO metadata SELECT 0 WHERE NOT EXISTS (SELECT 1 FROM metadata)")
             db.execSQL("CREATE TRIGGER IF NOT EXISTS history_insert AFTER INSERT ON history BEGIN UPDATE metadata SET count = count + 1; END")
@@ -139,14 +151,28 @@ internal class AndroidDownloadHistory private constructor(
             return db
         }
 
-        fun queryExisting(context: Context, ids: Set<Long>): Set<Long> = buildSet {
+        fun queryMedia(context: Context, ids: Set<Long>): Map<Long, String> = buildMap {
             ids.chunked(500).forEach { chunk ->
                 val selection = "${MediaStore.MediaColumns._ID} IN (${chunk.joinToString(",") { "?" }}) AND ${MediaStore.MediaColumns.IS_PENDING} = 0 AND ${MediaStore.MediaColumns.IS_TRASHED} = 0"
-                val cursor = checkNotNull(context.contentResolver.query(
-                    MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
-                    arrayOf(MediaStore.MediaColumns._ID), selection, chunk.map(Long::toString).toTypedArray(), null,
-                ))
-                cursor.use { while (it.moveToNext()) add(it.getLong(0)) }
+                val columns = arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.VOLUME_NAME,
+                    MediaStore.MediaColumns.GENERATION_ADDED, MediaStore.MediaColumns.SIZE, MediaStore.MediaColumns.MIME_TYPE)
+                val cursor = checkNotNull(context.contentResolver.query(MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                    columns, selection, chunk.map(Long::toString).toTypedArray(), null))
+                cursor.use {
+                    while (it.moveToNext()) {
+                        if ((0..4).any(it::isNull)) continue
+                        val volume = it.getString(1)
+                        val generation = it.getLong(2)
+                        val size = it.getLong(3)
+                        val mime = it.getString(4)
+                        if (volume.isNullOrBlank() || generation <= 0 || size <= 0 || mime.isNullOrBlank()) continue
+                        val bytes = ByteArrayOutputStream()
+                        DataOutputStream(bytes).use { data ->
+                            data.writeUTF(volume); data.writeLong(generation); data.writeLong(size); data.writeUTF(mime)
+                        }
+                        put(it.getLong(0), MessageDigest.getInstance("SHA-256").digest(bytes.toByteArray()).joinToString("") { b -> "%02x".format(b) })
+                    }
+                }
             }
         }
     }

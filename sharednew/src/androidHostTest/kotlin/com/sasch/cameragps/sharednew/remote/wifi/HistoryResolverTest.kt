@@ -31,8 +31,8 @@ class HistoryResolverTest {
             if (chunks.size == failAt) error("query failed")
             check(selection!!.contains("${MediaStore.MediaColumns.IS_PENDING} = 0"))
             check(selection.contains("${MediaStore.MediaColumns.IS_TRASHED} = 0"))
-            return MatrixCursor(arrayOf(MediaStore.MediaColumns._ID)).apply {
-                ids.filter { rows[it] == (false to false) }.forEach { addRow(arrayOf(it)) }
+            return MatrixCursor(requireNotNull(projection)).apply {
+                ids.filter { rows[it] == (false to false) }.forEach { addRow(arrayOf<Any>(it, "external_primary", 1L, 1234L, "image/jpeg")) }
             }
         }
         override fun getType(uri: Uri): String? = null
@@ -52,7 +52,8 @@ class HistoryResolverTest {
         val photo = WifiCameraPhoto(42, "DSC0001.JPG", 1234, "image/jpeg", "2026-12-27T10:00:00")
         val identity = downloadHistoryIdentity("camera", listOf(1), 1, photo, 100, 101, WifiPhotoDownloadFormat.Original)!!
         val identities = (0 until 503).map { identity.copy(handle = it.toLong()) }
-        identities.forEachIndexed { index, item -> history.record(item, index.toLong()); gallery.rows[index.toLong()] = false to false }
+        identities.forEachIndexed { index, item -> gallery.rows[index.toLong()] = false to false; history.record(item, index.toLong()) }
+        gallery.chunks.clear()
         gallery.rows.remove(0)
         gallery.rows[1] = true to false
         gallery.rows[2] = false to true

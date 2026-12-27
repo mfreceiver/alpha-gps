@@ -70,6 +70,7 @@ class HistoryBaselineTest {
         val history = AndroidDownloadHistory(context) { mediaQueries++; it }
         history.setEnabled(true)
         history.record(identity, 1)
+        mediaQueries = 0
         val entered = CountDownLatch(1)
         val resume = CountDownLatch(1)
         val candidates = object : AbstractSet<WifiDownloadHistoryIdentity>() {
