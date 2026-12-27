@@ -496,7 +496,9 @@ class WifiRemoteViewModel internal constructor(
     internal val protectedBatchSelection: Set<String> get() = pendingBatch?.selection.orEmpty()
     private var batchAttempt: BatchAttempt? = null
     private var batchAttemptsStarted = 0
-    private var skippableFailure by mutableStateOf<Pair<WifiImageTransferState, WifiPhotoDownload>?>(null)
+    internal class SkippableBatchFailure(val transfer: WifiImageTransferState, val download: WifiPhotoDownload)
+
+    private var skippableFailure by mutableStateOf<SkippableBatchFailure?>(null)
     private var batchObserver: Job? = null
 
     private fun stopBatchObservation() {
@@ -523,17 +525,20 @@ class WifiRemoteViewModel internal constructor(
 
     internal fun canSkipFailedBatchFile(state: WifiRemoteState): Boolean {
         val failure = skippableFailure ?: return false
-        return state.imageTransfer === failure.first && state.imageTransfer.skippableFileFailure &&
-                retryableBatchDownloads(state).let { it.size > 1 && it.first() == failure.second }
+        return state.imageTransfer === failure.transfer && state.imageTransfer.skippableFileFailure &&
+                retryableBatchDownloads(state).let { it.size > 1 && it.first() == failure.download }
     }
 
-    internal fun skipFailedBatchFile(onDownload: (List<WifiPhotoDownload>) -> Unit) {
+    internal fun skippableBatchFailure(state: WifiRemoteState): SkippableBatchFailure? =
+        skippableFailure?.takeIf { canSkipFailedBatchFile(state) }
+
+    internal fun skipFailedBatchFile(expectedFailure: SkippableBatchFailure, onDownload: (List<WifiPhotoDownload>) -> Unit) {
         val liveState = sessionState() ?: return
-        if (!canSkipFailedBatchFile(liveState)) return
+        if (skippableFailure !== expectedFailure || !canSkipFailedBatchFile(liveState)) return
         val failure = checkNotNull(skippableFailure)
         val batch = checkNotNull(pendingBatch)
         skippableFailure = null
-        pendingBatch = batch.copy(userSkipped = batch.userSkipped + failure.second)
+        pendingBatch = batch.copy(userSkipped = batch.userSkipped + failure.download)
         startBatchAttempt(retryableBatchDownloads(liveState), liveState, onDownload)
     }
 
@@ -621,7 +626,7 @@ class WifiRemoteViewModel internal constructor(
         stopBatchObservation()
         if (transfer.status == WifiImageTransferStatus.Failed && transfer.skippableFileFailure) {
             val remaining = attempt.downloads.filter { it !in state.photoBrowser.savedDownloads }
-            if (remaining.size > 1) skippableFailure = transfer to remaining.first()
+            if (remaining.size > 1) skippableFailure = SkippableBatchFailure(transfer, remaining.first())
         }
         if (transfer.status == WifiImageTransferStatus.Saved &&
             state.photoBrowser.savedDownloads.containsAll(attempt.downloads)

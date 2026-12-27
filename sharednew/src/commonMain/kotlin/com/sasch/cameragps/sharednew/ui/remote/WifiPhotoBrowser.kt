@@ -522,10 +522,10 @@ internal fun WifiPhotoBrowser(
                     TransferFloatingBar(transferMotion) {
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             PhotoTransferStatus(transfer)
-                            if (viewModel.canSkipFailedBatchFile(state)) {
+                            viewModel.skippableBatchFailure(state)?.let { failure ->
                                 CapsuleButton(
                                     text = stringResource(Res.string.wifi_remote_batch_skip_continue),
-                                    onClick = { viewModel.skipFailedBatchFile(onDownload) },
+                                    onClick = { viewModel.skipFailedBatchFile(failure, onDownload) },
                                     role = CapsuleRole.Secondary,
                                     size = CapsuleSize.Small,
                                 )

@@ -568,8 +568,9 @@ class WifiRemoteDownloadTest : WifiLoggingTest() {
         assertFalse(model.canSkipFailedBatchFile(state().copy(imageTransfer =
             state().imageTransfer.copy(skippableFileFailure = false))))
         val before = connection.downloadedHandles.toList()
-        model.skipFailedBatchFile(download)
-        model.skipFailedBatchFile(download)
+        val confirmedFailure = checkNotNull(model.skippableBatchFailure(state()))
+        model.skipFailedBatchFile(confirmedFailure, download)
+        model.skipFailedBatchFile(confirmedFailure, download)
         runCurrent()
         connection.downloadResults!!.send(WifiImageTransferState(WifiImageTransferStatus.Saved))
         runCurrent()
@@ -577,6 +578,49 @@ class WifiRemoteDownloadTest : WifiLoggingTest() {
         assertFalse(connection.downloadedHandles.last() in before)
         assertEquals(2, model.batchResult?.total?.downloaded)
         assertEquals(1, model.batchResult?.total?.skippedCount)
+        controller.closeAndJoin()
+    }
+
+    @Test
+    fun staleSkipCallbackCannotSkipAnotherFailureOrRetriedSameFile() = runTest {
+        val registry = CameraSessionRegistry()
+        val connection = plannerConnection().apply { downloadResults = Channel(Channel.UNLIMITED) }
+        val controller = WifiRemoteController(backgroundScope, registry, { _, _ -> connection }, {}, {})
+        val model = WifiRemoteViewModel("camera", controller, testScheduler.timeSource, backgroundScope)
+        fun state() = registry.get("camera")!!.wifiRemote
+        val download: (List<WifiPhotoDownload>) -> Unit = { controller.downloadPhotos("camera", it) }
+        controller.connect("camera", "127.0.0.1")
+        runCurrent()
+        openFirstDay(controller)
+        listOf("h", "jr", "big").forEach { model.togglePhotoSelection(it) }
+        model.requestBatchDownload(WifiFormatPolicy.Original, state(), download)
+        runCurrent()
+        connection.downloadResults!!.send(WifiImageTransferState(WifiImageTransferStatus.Failed, skippableFileFailure = true))
+        runCurrent()
+        assertTrue(model.canSkipFailedBatchFile(state()))
+        val originalFailure = checkNotNull(model.skippableBatchFailure(state()))
+        val oldCallback = { model.skipFailedBatchFile(originalFailure, download) }
+        model.retryFailedBatchDownloads(state(), download)
+        runCurrent()
+        connection.downloadResults!!.send(WifiImageTransferState(WifiImageTransferStatus.Failed, skippableFileFailure = true))
+        runCurrent()
+        val count = connection.downloadedHandles.size
+        oldCallback()
+        runCurrent()
+        assertEquals(count, connection.downloadedHandles.size, "a previous failure of the same file needs fresh confirmation")
+        assertTrue(model.canSkipFailedBatchFile(state()))
+        model.skipFailedBatchFile(checkNotNull(model.skippableBatchFailure(state())), download)
+        runCurrent()
+        connection.downloadResults!!.send(WifiImageTransferState(WifiImageTransferStatus.Failed, skippableFileFailure = true))
+        runCurrent()
+        val afterNextFailure = connection.downloadedHandles.size
+        oldCallback()
+        runCurrent()
+        assertEquals(afterNextFailure, connection.downloadedHandles.size, "a previous file's callback must not skip this file")
+        assertTrue(model.canSkipFailedBatchFile(state()))
+        model.skipFailedBatchFile(checkNotNull(model.skippableBatchFailure(state())), download)
+        runCurrent()
+        assertEquals(afterNextFailure + 1, connection.downloadedHandles.size)
         controller.closeAndJoin()
     }
 
