@@ -629,6 +629,11 @@ second for physical cleanup; a detached owner retains the old connections until 
 without touching a replacement session. A non-cancellable platform close may remain blocked beyond
 that deadline; the deadline does not force it to finish. A failed, timed-out or cancelled handshake
 uses the same independent cleanup and one-second wait, preserving the original failure or cancellation.
+A single automatic-request collector owns Ready and subsequent network events, so a queued loss
+cannot be missed during the transition to opening or session handoff. An event-stream failure after
+Ready retires the connection without escaping its owner. A selected-network loss also cancels an
+in-progress PTP handshake; the handshake transfers any opened connection to cleanup before handoff,
+and Sony initialization reports NetworkLost when that signal caused its failure.
 The selected network is observed by its connection owner independently of UI loss collectors, including
 while a session is opening, closing, or being replaced. Automatic requests forward Lost/Unavailable
 into that owner during opening; loss cancels the opening attempt and bounds waiting for its cleanup

@@ -4,6 +4,10 @@ import com.sasch.cameragps.sharednew.database.logging.RemoteDiagnostics
 import androidx.compose.ui.graphics.ImageBitmap
 import com.diamondedge.logging.logging
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -411,11 +415,27 @@ private class SonyWifiConnection(
         var opened: PtpIpOpenedSession? = null
         try {
             val session = withTimeoutOrNull(45.seconds) {
-                val ptp =
-                    PtpIpSessionOpener(connections, sessionScope).open(clientGuid, "AlphaGPS")
-                        ?: throw WifiRemoteConnectException(WifiRemoteFailure.CameraUnavailable)
-                opened = ptp
-                ownedPtp = ptp
+                val ptp = coroutineScope {
+                    val handshake = async {
+                        val ptp = PtpIpSessionOpener(connections, sessionScope).open(clientGuid, "AlphaGPS")
+                            ?: throw WifiRemoteConnectException(WifiRemoteFailure.CameraUnavailable)
+                        // Claim ownership before exposing the result to the loss race.
+                        opened = ptp
+                        ownedPtp = ptp
+                        if (networkIsLost) ptp.networkLost()
+                        ptp
+                    }
+                    val lost = async { disconnected.first { it } }
+                    try {
+                        select {
+                            lost.onAwait { throw WifiRemoteConnectException(WifiRemoteFailure.NetworkLost) }
+                            handshake.onAwait { it }
+                        }
+                    } finally {
+                        handshake.cancel()
+                        lost.cancel()
+                    }
+                }
                 if (networkIsLost) {
                     ptp.networkLost()
                     throw WifiRemoteConnectException(WifiRemoteFailure.NetworkLost)
@@ -455,6 +475,7 @@ private class SonyWifiConnection(
                 }
             }
         } catch (failure: Throwable) {
+            val lostAtFailure = networkIsLost
             withContext(NonCancellable) {
                 try {
                     opened?.close()
@@ -467,6 +488,9 @@ private class SonyWifiConnection(
             // connection is dead even if the caller swallows the exception. Flag it so the lost
             // watcher retires the session instead of leaving it Ready with no session behind it.
             disconnected.value = true
+            if (lostAtFailure && failure !is CancellationException) {
+                throw WifiRemoteConnectException(WifiRemoteFailure.NetworkLost)
+            }
             throw failure
         }
     }

@@ -2,6 +2,7 @@ package com.sasch.cameragps.sharednew.remote.wifi
 
 import com.sasch.cameragps.sharednew.bluetooth.session.CameraSessionRegistry
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -45,6 +46,7 @@ class Phase5BoundaryProbe : WifiLoggingTest() {
             s.flatMap { number(it.code.toLong(), 2).toList() }.toByteArray() + byteArrayOf(0, 0)
 
     private inner class Camera : PtpIpConnectionFactory {
+        var stallCommandHandshake = false
         var version = "3.00"
         var mediaServer = "Enable"
         var vendorOpen = true
@@ -88,6 +90,7 @@ class Phase5BoundaryProbe : WifiLoggingTest() {
 
             override suspend fun send(packet: PtpIpPacket) {
                 if (packet.type == 1) {
+                    if (stallCommandHandshake) return
                     replies.send(
                         PtpIpPacket(
                             2, number(session.toLong(), 4) + ByteArray(16) +
@@ -229,6 +232,164 @@ class Phase5BoundaryProbe : WifiLoggingTest() {
         var closes = 0
         init { channel.trySend(CameraNetworkEvent.Ready("selected", "192.168.1.1")) }
         override fun close() { closes++; channel.close() }
+    }
+
+    @Test
+    fun reviewLossAlreadyQueuedBeforeOpeningKeepsNetworkLostCategory() = runTest {
+        val request = Request().apply { channel.trySend(CameraNetworkEvent.Lost("selected")) }
+        var opens = 0
+        val automatic = AutomaticWifiRemoteConnector(
+            { CameraWifiCredentials("camera", "test-password", null) },
+            { request },
+            { _, _, _ -> error("loss-aware opener required") },
+            openCameraWithLoss = { _, _, _, _, _ ->
+                opens++
+                throw WifiRemoteConnectException(WifiRemoteFailure.JoinCameraWifi)
+            },
+        )
+        val failure = assertFailsWith<WifiRemoteConnectException> {
+            automatic.open("camera", backgroundScope, WifiSessionPurpose.Browse) {}
+        }
+        println("loss queued after Ready: opens=$opens request closes=${request.closes} failure=${failure.failure}")
+        assertEquals(1, request.closes)
+        assertEquals(WifiRemoteFailure.NetworkLost, failure.failure)
+        assertEquals(0, opens)
+    }
+
+    @Test
+    fun reviewLossBeforeCallerReceivesOpenedConnectionDoesNotPublishDeadSession() = runTest {
+        val request = Request()
+        val camera = Camera()
+        val automatic = AutomaticWifiRemoteConnector(
+            { CameraWifiCredentials("camera", "test-password", null) },
+            { request },
+            { _, _, _ -> error("loss-aware opener required") },
+            openCameraWithLoss = { _, _, scope, _, lost ->
+                camera.open(scope, networkLost = lost).also {
+                    check(request.channel.trySend(CameraNetworkEvent.Lost("selected")).isSuccess)
+                }
+            },
+        )
+        val attempt = runCatching { automatic.open("camera", backgroundScope) {} }
+        val opened = attempt.getOrNull()
+        try {
+            println("loss at open handoff: returned=${opened != null} ptpOpen=${opened?.isPtpOpen} request closes=${request.closes}")
+            assertEquals(WifiRemoteFailure.NetworkLost, (attempt.exceptionOrNull() as? WifiRemoteConnectException)?.failure)
+            assertEquals(1, request.closes)
+        } finally { opened?.close() }
+    }
+
+    @Test
+    fun reviewSelectedNetworkLossDuringSonyInitializationKeepsNetworkLostCategory() = runTest {
+        val camera = Camera().apply { blockOpenSession = 1 }
+        val networkLoss = Channel<Unit>(Channel.CONFLATED)
+        val attempt = async { runCatching { camera.open(backgroundScope, networkLost = networkLoss.receiveAsFlow()) } }
+        try {
+            runCurrent()
+            assertTrue(camera.operations.any { it.second == 0x9210 })
+            networkLoss.send(Unit)
+            runCurrent()
+            assertTrue(attempt.isCompleted)
+            val failure = attempt.await().exceptionOrNull() as WifiRemoteConnectException
+            println("selected network lost during initialization: failure=${failure.failure} closes=${camera.channels.map { it.closeCount }} releases=${camera.releaseCount}")
+            assertEquals(listOf(1, 1), camera.channels.map { it.closeCount })
+            assertEquals(1, camera.releaseCount)
+            assertEquals(WifiRemoteFailure.NetworkLost, failure.failure)
+        } finally { attempt.cancelAndJoin() }
+    }
+
+    @Test
+    fun reviewSelectedNetworkLossDuringHandshakeRetiresPromptly() = runTest {
+        val camera = Camera().apply { stallCommandHandshake = true }
+        val networkLoss = Channel<Unit>(Channel.CONFLATED)
+        val attempt = async { runCatching { camera.open(backgroundScope, networkLost = networkLoss.receiveAsFlow()) } }
+        try {
+            runCurrent()
+            assertEquals(1, camera.channels.size)
+            networkLoss.send(Unit)
+            advanceTimeBy(1_001)
+            runCurrent()
+            val completedOnLoss = attempt.isCompleted
+            val releasesOnLoss = camera.releaseCount
+            advanceTimeBy(20_000)
+            runCurrent()
+            val failure = attempt.await().exceptionOrNull() as WifiRemoteConnectException
+            println("selected network lost during handshake: releasedAtOneSecond=$releasesOnLoss eventualFailure=${failure.failure}")
+            assertTrue(completedOnLoss, "Selected network loss should retire the pending handshake")
+            assertEquals(WifiRemoteFailure.NetworkLost, failure.failure)
+        } finally { attempt.cancelAndJoin() }
+    }
+
+    @Test
+    fun reviewRequestEventStreamFailureRetiresConnectionWithoutEscapingScope() = runTest {
+        val request = Request()
+        val camera = Camera()
+        val uncaught = mutableListOf<Throwable>()
+        val scope = CoroutineScope(backgroundScope.coroutineContext + CoroutineExceptionHandler { _, failure -> uncaught += failure })
+        val automatic = AutomaticWifiRemoteConnector(
+            { CameraWifiCredentials("camera", "test-password", null) },
+            { request },
+            { _, _, _ -> error("loss-aware opener required") },
+            openCameraWithLoss = { _, _, sessionScope, _, lost -> camera.open(sessionScope, networkLost = lost) },
+        )
+        val registry = CameraSessionRegistry()
+        val controller = WifiRemoteController(scope, registry, { _, _ -> error("manual") }, {}, {}, automatic)
+        try {
+            controller.connectAutomatically("camera")
+            runCurrent()
+            assertEquals(WifiRemotePhase.Ready, registry.get("camera")!!.wifiRemote.phase)
+            request.channel.close(WifiRemoteConnectException(WifiRemoteFailure.NetworkLost))
+            runCurrent()
+            val state = registry.get("camera")!!.wifiRemote
+            println("request stream failure: phase=${state.phase}, uncaught=${uncaught.map { (it as? WifiRemoteConnectException)?.failure }}, request closes=${request.closes}")
+            assertEquals(emptyList(), uncaught)
+            assertEquals(WifiRemoteFailure.NetworkLost, state.failure)
+            assertEquals(1, request.closes)
+        } finally { controller.closeAndJoin() }
+    }
+
+    @Test
+    fun reviewLateConnectionAfterCancelThenLossLeavesReplacementLeaseIntact() = runTest {
+        val oldCamera = Camera()
+        val newCamera = Camera()
+        val handoff = CompletableDeferred<Unit>()
+        val requests = mutableListOf<Request>()
+        var opens = 0
+        val automatic = AutomaticWifiRemoteConnector(
+            { CameraWifiCredentials("camera", "test-password", null) },
+            { Request().also { requests += it } },
+            { _, _, _ -> error("loss-aware opener required") },
+            openCameraWithLoss = { _, _, scope, _, lost ->
+                if (opens++ == 0) {
+                    val old = oldCamera.open(scope, networkLost = lost)
+                    withContext(NonCancellable) { handoff.await(); old }
+                } else newCamera.open(scope, networkLost = lost)
+            },
+        )
+        val first = async { automatic.open("camera", backgroundScope) {} }
+        try {
+            runCurrent()
+            assertEquals(2, oldCamera.channels.size)
+            first.cancel()
+            runCurrent()
+            assertEquals(0, requests.single().closes)
+            requests.single().channel.send(CameraNetworkEvent.Lost("selected"))
+            runCurrent()
+            advanceTimeBy(1_001)
+            runCurrent()
+            assertTrue(first.isCompleted)
+            assertEquals(1, requests.single().closes)
+            val replacement = automatic.open("camera", backgroundScope) {}
+            try {
+                handoff.complete(Unit)
+                runCurrent()
+                assertEquals(listOf(1, 1), oldCamera.channels.map { it.closeCount })
+                assertEquals(1, oldCamera.releaseCount)
+                assertEquals(listOf(1, 0), requests.map { it.closes })
+                assertEquals(listOf(0, 0), newCamera.channels.map { it.closeCount })
+                assertTrue(replacement.isPtpOpen)
+            } finally { replacement.close() }
+        } finally { handoff.complete(Unit); first.cancelAndJoin() }
     }
 
     @Test
@@ -401,8 +562,9 @@ class Phase5BoundaryProbe : WifiLoggingTest() {
     fun eventTcpConnectFailureShouldNotSerializeWithRawSocketClose() = runBlocking {
         val rawCloseStarted = CountDownLatch(1)
         val rawCloseRelease = CountDownLatch(1)
+        val refused = ConnectException("fixture refused event TCP connect")
         val rawEventSocket = object : Socket() {
-            override fun connect(endpoint: SocketAddress?, timeout: Int) { throw ConnectException("fixture refused event TCP connect") }
+            override fun connect(endpoint: SocketAddress?, timeout: Int) { throw refused }
             override fun close() {
                 rawCloseStarted.countDown()
                 check(rawCloseRelease.await(10, TimeUnit.SECONDS))
@@ -438,6 +600,9 @@ class Phase5BoundaryProbe : WifiLoggingTest() {
             println("failed event TCP connect: command closes=$commandCloses, completed=${opening.isCompleted}")
             assertEquals(1, commandCloses, "Command channel should close independently of the event socket")
             assertTrue(opening.isCompleted)
+            val failure = opening.await().exceptionOrNull() as WifiRemoteConnectException
+            assertEquals(WifiRemoteFailure.NetworkConnectionFailed, failure.failure)
+            assertEquals(refused.message, (failure.cause as ConnectException).message)
         } finally {
             rawCloseRelease.countDown()
             cleanupScope.cancel()

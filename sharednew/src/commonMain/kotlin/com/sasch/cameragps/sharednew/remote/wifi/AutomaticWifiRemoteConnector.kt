@@ -71,28 +71,48 @@ internal class AutomaticWifiRemoteConnector<N>(
         try {
             onPhase(WifiRemotePhase.AwaitingNetworkApproval)
             var available = false
-            val ready = withTimeoutOrNull(joinTimeoutMs) {
-                requested.events.first { event ->
-                    when (event) {
-                        is CameraNetworkEvent.Available -> {
-                            available = true
-                            onPhase(WifiRemotePhase.JoiningNetwork)
-                            false
-                        }
-                        is CameraNetworkEvent.Ready -> true
-                        is CameraNetworkEvent.Lost -> throw WifiRemoteConnectException(WifiRemoteFailure.NetworkLost)
-                        CameraNetworkEvent.Unavailable -> throw WifiRemoteConnectException(WifiRemoteFailure.NetworkJoinFailed)
-                    }
-                } as CameraNetworkEvent.Ready<N>
-            } ?: throw WifiRemoteConnectException(if (available) WifiRemoteFailure.CameraAddressUnavailable
-                else WifiRemoteFailure.NetworkJoinFailed)
+            var selected: N? = null
+            val readySignal = CompletableDeferred<CameraNetworkEvent.Ready<N>>()
             networkScope.launch(start = CoroutineStart.UNDISPATCHED) {
-                requested.events.first {
-                    it == CameraNetworkEvent.Unavailable || it is CameraNetworkEvent.Lost && it.network == ready.network
+                try {
+                    requested.events.collect { event ->
+                        when (event) {
+                            is CameraNetworkEvent.Available -> if (!readySignal.isCompleted) {
+                                available = true
+                                onPhase(WifiRemotePhase.JoiningNetwork)
+                            }
+                            is CameraNetworkEvent.Ready -> if (!readySignal.isCompleted) {
+                                selected = event.network
+                                readySignal.complete(event)
+                            }
+                            is CameraNetworkEvent.Lost -> if (!readySignal.isCompleted) {
+                                readySignal.completeExceptionally(WifiRemoteConnectException(WifiRemoteFailure.NetworkLost))
+                            } else if (event.network == selected) {
+                                requestLost.value = true
+                                connection?.networkLost()
+                            }
+                            CameraNetworkEvent.Unavailable -> if (!readySignal.isCompleted) {
+                                readySignal.completeExceptionally(WifiRemoteConnectException(WifiRemoteFailure.NetworkJoinFailed))
+                            } else {
+                                requestLost.value = true
+                                connection?.networkLost()
+                            }
+                        }
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Throwable) {
+                    if (!readySignal.isCompleted) readySignal.completeExceptionally(failure)
+                    else {
+                        requestLost.value = true
+                        connection?.networkLost()
+                    }
                 }
-                requestLost.value = true
-                connection?.networkLost()
             }
+            val ready = withTimeoutOrNull(joinTimeoutMs) { readySignal.await() }
+                ?: throw WifiRemoteConnectException(if (available) WifiRemoteFailure.CameraAddressUnavailable
+                    else WifiRemoteFailure.NetworkJoinFailed)
+            if (requestLost.value) throw WifiRemoteConnectException(WifiRemoteFailure.NetworkLost)
             onPhase(WifiRemotePhase.OpeningSession)
             val openingTask = networkScope.async {
                 val result = openCameraWithLoss?.invoke(ready.network, ready.host, scope, purpose, requestLost.filter { it }.map { Unit })
@@ -118,7 +138,11 @@ internal class AutomaticWifiRemoteConnector<N>(
                 }
             } finally { lost.cancel() }
             connection = opened
-            if (requestLost.value) opened.networkLost()
+            yield() // Let already-delivered network callbacks retire the session before handoff.
+            if (requestLost.value) {
+                opened.networkLost()
+                throw WifiRemoteConnectException(WifiRemoteFailure.NetworkLost)
+            }
             return object : WifiRemoteConnection by opened {
                 override val lost = merge(opened.lost, requestLost.filter { it }.map { Unit })
                 override suspend fun close() {
