@@ -416,7 +416,7 @@ private class SonyWifiConnection(
         try {
             val session = withTimeoutOrNull(45.seconds) {
                 val ptp = coroutineScope {
-                    val handshake = async {
+                    val handshake = sessionScope.async {
                         val ptp = PtpIpSessionOpener(connections, sessionScope).open(clientGuid, "AlphaGPS")
                             ?: throw WifiRemoteConnectException(WifiRemoteFailure.CameraUnavailable)
                         // Claim ownership before exposing the result to the loss race.
