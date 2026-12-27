@@ -44,7 +44,7 @@ class LocationTransmissionManager(
     private val configFor: (String) -> LocationDataConfig?,
     private val port: BleGattPort,
     private val scope: CoroutineScope,
-    /** iOS: app-level transmission toggle. Android: always allowed. */
+    /** Platform transmission and authorization gate. */
     private val isTransmissionAllowed: () -> Boolean = { true },
     /** Called with the device identifier each time a location packet was accepted into the BLE queue (never the packet). */
     private val onPacketQueued: (String) -> Unit = {},
@@ -80,15 +80,44 @@ class LocationTransmissionManager(
 
     private var latest: GeoLocation? = null
     private var hasSessionLocation = false
+    private var trackingRequested = false
     private var retryJob: Job? = null
     private var collectJob: Job? = null
     private var periodicJob: Job? = null
+
+    init {
+        source.authorizationDenied?.let { denied ->
+            scope.launch {
+                denied.collect { if (it) stopForAuthorizationLoss() }
+            }
+        }
+    }
+
+    /** Recheck after a platform authorization change or return from system settings. */
+    fun onAuthorizationChanged() {
+        if (isTransmissionAllowed()) {
+            if (source.authorizationDenied?.value == true) stopForAuthorizationLoss()
+            source.refreshAuthorization()
+            if (trackingRequested) updateTracking()
+        } else {
+            stopForAuthorizationLoss()
+        }
+    }
+
+    private fun stopForAuthorizationLoss() {
+        stopUpdates()
+        latest = null
+        publishFix(null)
+    }
+
+    private fun authorized() = isTransmissionAllowed() && source.authorizationDenied?.value != true
 
     /**
      * A device finished its handshake: make sure tracking runs and give the
      * camera a cached fix immediately instead of waiting for the next tick.
      */
     fun onDeviceReady(identifier: String) {
+        trackingRequested = true
         startIfNeeded()
         publishAvailability()
         sendImmediateIfCached(identifier.uppercase())
@@ -99,7 +128,10 @@ class LocationTransmissionManager(
      * app-enable toggles; stops everything when no ready session remains.
      */
     fun updateTracking() {
-        if (readySessions().isEmpty() || !isTransmissionAllowed()) {
+        trackingRequested = readySessions().isNotEmpty()
+        if (!authorized()) {
+            stopForAuthorizationLoss()
+        } else if (readySessions().isEmpty()) {
             stopUpdates()
         } else {
             startIfNeeded()
@@ -108,6 +140,7 @@ class LocationTransmissionManager(
 
     /** Tear down all location state (service destroy / force shutdown). */
     fun shutdown() {
+        trackingRequested = false
         stopUpdates()
         latest = null
         publishFix(null)
@@ -126,9 +159,10 @@ class LocationTransmissionManager(
     }
 
     private fun startIfNeeded() {
-        if (!isTransmissionAllowed()) return
+        if (!authorized()) return
         if (readySessions().isEmpty()) return
         if (retryJob != null || tryStart()) return
+        if (!authorized()) return
 
         // Registration can fail while settings or permissions are changing. Only retry
         // while a ready camera still needs the source.
@@ -136,7 +170,7 @@ class LocationTransmissionManager(
         retryJob = scope.launch {
             while (isActive) {
                 delay(SonyBluetoothConstants.LOCATION_UPDATE_INTERVAL_MS.milliseconds)
-                if (readySessions().isEmpty() || !isTransmissionAllowed() || tryStart()) break
+                if (readySessions().isEmpty() || !authorized() || tryStart()) break
             }
             retryJob = null
         }
@@ -154,6 +188,10 @@ class LocationTransmissionManager(
         periodicJob = scope.launch {
             while (isActive) {
                 delay(SonyBluetoothConstants.LOCATION_UPDATE_INTERVAL_MS.milliseconds)
+                if (!authorized()) {
+                    stopForAuthorizationLoss()
+                    break
+                }
                 publishAvailability()
                 val current = latest?.takeIf(::isFreshFix)
                 if (current != null) {
@@ -266,7 +304,7 @@ class LocationTransmissionManager(
     }
 
     private fun canSend(location: GeoLocation): Boolean =
-        _isActive.value && isTransmissionAllowed() && isFreshFix(location)
+        _isActive.value && authorized() && isFreshFix(location)
 
     private fun isFreshFix(location: GeoLocation): Boolean =
         source.isFresh(location, Clock.System.now().toEpochMilliseconds())

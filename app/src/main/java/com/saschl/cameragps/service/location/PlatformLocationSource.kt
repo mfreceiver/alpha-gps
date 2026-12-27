@@ -13,6 +13,8 @@ import com.sasch.cameragps.sharednew.bluetooth.location.GeoLocation
 import com.sasch.cameragps.sharednew.bluetooth.location.LocationSource
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import timber.log.Timber
 
@@ -29,6 +31,10 @@ class PlatformLocationSource internal constructor(
 
     private val locationChannel = Channel<GeoLocation>(Channel.UNLIMITED)
     override val locations: Flow<GeoLocation> = locationChannel.receiveAsFlow()
+
+    private val denied = MutableStateFlow(false)
+    override val authorizationDenied: StateFlow<Boolean> = denied
+    override fun refreshAuthorization() { denied.value = false }
 
     private val lock = Any()
     private var registration: (() -> Unit)? = null
@@ -56,6 +62,7 @@ class PlatformLocationSource internal constructor(
                 providers.lastKnown(name)?.takeIf { isFresh(it, now) }
             } catch (e: SecurityException) {
                 Timber.w(e, "Location permission lost while reading last known fix")
+                denied.value = true
                 generation++
                 active = false
                 removeRegistration()
@@ -93,6 +100,8 @@ class PlatformLocationSource internal constructor(
                 return true
             } catch (e: SecurityException) {
                 Timber.w(e, "Location registration denied")
+                denied.value = true
+                generation++
                 active = false
                 return false
             } catch (e: IllegalArgumentException) {
@@ -138,6 +147,7 @@ class PlatformLocationSource internal constructor(
             unregister?.invoke()
         } catch (e: SecurityException) {
             Timber.w(e, "Location permission lost during removal")
+            denied.value = true
             active = false
         }
     }

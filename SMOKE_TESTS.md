@@ -29,7 +29,7 @@
 - **前置**：JDK 21、Android SDK、NDK 与 CMake；具体版本与安装步骤见 [README.md](README.md) 的构建前置条件。不需要设备。
 - **操作**：在仓库根目录运行 `scripts/check.sh`（默认：主机测试、release Kotlin 编译与各守卫；发版前加 `--full`，另含调试包、仪器测试编译与覆盖率报告）。
 - **可观察结果**：末行是 `check: PASS (...)`（含 `architecture-guard` 与 `lint-gate`）；输出里有 `sharednew:testAndroidHostTest：N 个测试（本次执行）` 和 `app:testDebugUnitTest：N 个测试（本次执行）`（2026-12-05 的基线是 1,582 与 259），`verify_ui: PASS (2 guards, 2 self-tests)`，`architecture-guard: PASS (...)`，以及 `lint: PASS (errors=0, warnings=app N / sharednew M)`（2026-12-06 的告警基线为 app 40 / sharednew 15）。测试数应当只随测试的增减而变化；明显不对时要查原因。`scripts/check.sh --full` 另跑 `assembleDebug`、仪器测试编译与 Kover 覆盖率报告，并打印 `行覆盖：NN.NN%（a / b 行）`（只记录，见下面「覆盖率报告」）。
-- **定位恢复补充**：`PlatformLocationSourceTest` 用假提供程序与虚拟调度验证停用切换、有限退避、撤权、旧回调隔离与停止清理；`RebootReceiverTest` 覆盖启动被拒、空回执及开关条件。
+- **定位恢复补充**：`PlatformLocationSourceTest` 用假提供程序与虚拟调度验证停用切换、有限退避、撤权、旧回调隔离与停止清理，并以真实发送管理器验证撤权停发与恢复；`LocationSenderServiceLifecycleTest` 覆盖已有相机时的授权恢复及前台提升受限；`RebootReceiverTest` 覆盖启动被拒、空回执及开关条件。
 - **是否可用虚拟设备**：不需要设备。
 - **失败证据位置**：失败时末行是 `check: FAIL (<哪一段> exit=<退出码>)`，输出里有该段的 `FAILED exit=N` 行，以及它打印的日志目录（名字以 `alphagps-check.` 开头；成功时自动删除，失败时保留）。退出码的含义：某一段自己失败时原样返回它的退出码；3 = 入口配置有误（例如有自测没登记）；4 = 测试证据不对（测试没有真实执行，或结果读不到、个数为 0）；5 = 命令成功了但日志没写进去（同时出现 `RECORD-FAILED`）。
 - **什么时候跑**：批次交付前跑 `scripts/check.sh`，发版前跑 `scripts/check.sh --full`（开发过程中跑定向测试，见 D-058）。

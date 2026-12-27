@@ -1,6 +1,7 @@
 package com.sasch.cameragps.sharednew.bluetooth.location
 
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.StateFlow
 
 /**
  * A platform-neutral location fix.
@@ -23,6 +24,10 @@ interface LocationSource {
 
     /** Hot stream of fixes while started. Emissions may come from any thread/looper. */
     val locations: Flow<GeoLocation>
+
+    /** A platform registration was denied. Remains set until an explicit authorization refresh. */
+    val authorizationDenied: StateFlow<Boolean>? get() = null
+    fun refreshAuthorization() = Unit
 
     /**
      * Start delivering fixes. Idempotent. Android also fires its one-shot

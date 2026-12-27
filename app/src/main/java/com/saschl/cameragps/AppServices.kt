@@ -1,11 +1,14 @@
 package com.saschl.cameragps
 
+import android.Manifest
 import android.app.ActivityManager
+import android.app.AppOpsManager
 import android.bluetooth.BluetoothManager
 import android.companion.CompanionDeviceManager
 import android.content.Context
 import android.os.SystemClock
 import androidx.core.content.getSystemService
+import androidx.core.content.PermissionChecker
 import com.sasch.cameragps.sharednew.bluetooth.session.CameraSessionOrchestrator
 import com.sasch.cameragps.sharednew.bluetooth.session.OrchestratorEvent
 import com.sasch.cameragps.sharednew.bluetooth.session.PairingRetryPolicy
@@ -165,16 +168,27 @@ class AppServices(context: Context) {
         DebugHooks.overrides?.createTransport(appContext, bluetoothManager) { real } ?: real
     }
 
-    val orchestrator: CameraSessionOrchestrator by lazy {
+    private val orchestratorDelegate = lazy {
         CameraSessionOrchestrator(
             transport = transport,
             locationSource = createLocationSource(appContext),
             deviceDao = deviceDao,
             scope = scope,
+            isTransmissionAllowed = {
+                listOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION).any {
+                    PermissionChecker.checkSelfPermission(appContext, it) == PermissionChecker.PERMISSION_GRANTED
+                }
+            },
             // On Android the first auth error can mean encryption is still re-establishing.
             pairingPolicy = PairingRetryPolicy(firstRetryDelayMs = 0),
             statusPersistence = SharedPrefsCameraStatusPersistence(appContext),
         ).also { orchestrator ->
+            val appOps = appContext.getSystemService(AppOpsManager::class.java)
+            val listener = AppOpsManager.OnOpChangedListener { _, _ ->
+                scope.launch { orchestrator.locationManager.onAuthorizationChanged() }
+            }
+            appOps?.startWatchingMode(AppOpsManager.OPSTR_FINE_LOCATION, appContext.packageName, listener)
+            appOps?.startWatchingMode(AppOpsManager.OPSTR_COARSE_LOCATION, appContext.packageName, listener)
             orchestrator.start()
             DebugHooks.overrides?.bindSession(orchestrator)
             scope.launch {
@@ -194,6 +208,8 @@ class AppServices(context: Context) {
             }
         }
     }
+
+    val orchestrator: CameraSessionOrchestrator by orchestratorDelegate
 
     /**
      * Address of the last device whose pairing was rejected by the camera (auth
@@ -270,6 +286,7 @@ class AppServices(context: Context) {
     fun setAppVisible(owner: Any, visible: Boolean) {
         if (activityOwner !== owner) return
         appVisible = visible
+        if (visible && orchestratorDelegate.isInitialized()) orchestrator.locationManager.onAuthorizationChanged()
         if (wifiRemoteDelegate.isInitialized()) wifiRemote.onAppVisibilityChanged(visible)
     }
 

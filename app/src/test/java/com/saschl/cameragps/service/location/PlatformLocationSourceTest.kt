@@ -2,6 +2,8 @@ package com.saschl.cameragps.service.location
 
 import android.location.LocationManager
 import com.sasch.cameragps.sharednew.bluetooth.location.GeoLocation
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -11,6 +13,14 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PlatformLocationSourceTest {
+    @org.junit.Before
+    fun disableLogging() = com.diamondedge.logging.KmLogging.setLoggers()
+
+    @org.junit.After
+    fun restoreLogging() = com.diamondedge.logging.KmLogging.setLoggers(
+        com.diamondedge.logging.PlatformLogger(com.diamondedge.logging.FixedLogLevel(true)),
+    )
+
     @Test
     fun `registration recovers from disabled provider and permission loss with one fresh seed`() = runBlocking {
         val providers = FakeProviders()
@@ -147,6 +157,91 @@ class PlatformLocationSourceTest {
         source.stop()
     }
 
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test
+    fun `manager stops sending cached fixes when recovery loses permission`() = kotlinx.coroutines.test.runTest {
+        val providers = FakeProviders()
+        val scheduler = FakeScheduler()
+        providers.enabled += LocationManager.GPS_PROVIDER
+        val source = PlatformLocationSource(providers, { testScheduler.currentTime }, { System.currentTimeMillis() }, scheduler)
+        var writes = 0
+        val port = java.lang.reflect.Proxy.newProxyInstance(
+            com.sasch.cameragps.sharednew.bluetooth.coordinator.BleGattPort::class.java.classLoader,
+            arrayOf(com.sasch.cameragps.sharednew.bluetooth.coordinator.BleGattPort::class.java),
+        ) { _, method, _ ->
+            if (method.name == "writeLatestLocation") writes++
+            if (method.returnType == Boolean::class.javaPrimitiveType) true else null
+        } as com.sasch.cameragps.sharednew.bluetooth.coordinator.BleGattPort
+        val manager = com.sasch.cameragps.sharednew.bluetooth.location.LocationTransmissionManager(
+            source, { setOf("A") }, { null }, port, backgroundScope,
+        )
+        manager.onDeviceReady("A")
+        runCurrent()
+        providers.locationCallbacks[0](GeoLocation(1.0, 2.0, 5.0, System.currentTimeMillis(), 0))
+        runCurrent()
+        assertEquals(1, writes)
+        providers.enabled.clear()
+        providers.invalidCallbacks[0]()
+        providers.enabled += LocationManager.GPS_PROVIDER
+        providers.denyRegistration = true
+        scheduler.runNext()
+        runCurrent()
+        assertFalse(manager.isActive.value)
+        advanceTimeBy(5_001)
+        runCurrent()
+        assertEquals(1, writes)
+        providers.denyRegistration = false
+        manager.onAuthorizationChanged()
+        runCurrent()
+        assertTrue(manager.isActive.value)
+        assertEquals(1, writes) // The pre-revocation fix must not be replayed.
+        providers.locationCallbacks[0](GeoLocation(9.0, 2.0, 5.0, System.currentTimeMillis(), testScheduler.currentTime))
+        runCurrent()
+        assertEquals(1, writes) // Old registration is retired.
+        providers.locationCallbacks.last()(GeoLocation(2.0, 2.0, 5.0, System.currentTimeMillis(), testScheduler.currentTime))
+        runCurrent()
+        assertEquals(2, writes)
+        manager.shutdown()
+    }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test
+    fun `first registration denied does not retry until authorization is refreshed`() = kotlinx.coroutines.test.runTest {
+        val providers = FakeProviders()
+        val scheduler = FakeScheduler()
+        providers.enabled += LocationManager.GPS_PROVIDER
+        providers.denyRegistration = true
+        val source = PlatformLocationSource(providers, { testScheduler.currentTime }, { System.currentTimeMillis() }, scheduler)
+        val port = java.lang.reflect.Proxy.newProxyInstance(
+            com.sasch.cameragps.sharednew.bluetooth.coordinator.BleGattPort::class.java.classLoader,
+            arrayOf(com.sasch.cameragps.sharednew.bluetooth.coordinator.BleGattPort::class.java),
+        ) { _, method, _ -> if (method.returnType == Boolean::class.javaPrimitiveType) true else null }
+            as com.sasch.cameragps.sharednew.bluetooth.coordinator.BleGattPort
+        var allowed = true
+        val manager = com.sasch.cameragps.sharednew.bluetooth.location.LocationTransmissionManager(
+            source, { setOf("A") }, { null }, port, backgroundScope, { allowed },
+        )
+        manager.onDeviceReady("A")
+        runCurrent()
+        assertEquals(1, providers.attempts)
+        advanceTimeBy(30_000)
+        runCurrent()
+        assertEquals(1, providers.attempts)
+        allowed = false
+        manager.onAuthorizationChanged()
+        providers.denyRegistration = false
+        allowed = true
+        manager.onAuthorizationChanged()
+        runCurrent()
+        assertTrue(manager.isActive.value)
+        assertEquals(2, providers.attempts)
+        manager.shutdown()
+        manager.onAuthorizationChanged()
+        runCurrent()
+        assertFalse(manager.isActive.value)
+        assertEquals(2, providers.attempts)
+    }
+
     private class FakeScheduler : LocationRetryScheduler {
         val delays = mutableListOf<Long>()
         private var task: (() -> Unit)? = null
@@ -168,6 +263,7 @@ class PlatformLocationSourceTest {
         val enabled = mutableSetOf<String>()
         val registrations = mutableListOf<String>()
         val fixes = mutableMapOf<String, GeoLocation>()
+        var attempts = 0
         var denyRegistration = false
         var denyLastKnown = false
         val unavailableRegistration = mutableSetOf<String>()
@@ -182,6 +278,7 @@ class PlatformLocationSourceTest {
         }
 
         override fun register(provider: String, onLocation: (GeoLocation) -> Unit, onInvalid: () -> Unit): () -> Unit {
+            attempts++
             if (denyRegistration) throw SecurityException("permission denied")
             if (provider in unavailableRegistration) throw IllegalArgumentException("provider unavailable")
             registrations += provider
