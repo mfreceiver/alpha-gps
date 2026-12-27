@@ -355,13 +355,16 @@ The Wi-Fi screen enters the grouped browser automatically once the session is re
 - **Optional download history.** By default, “Only unsaved” uses the current session alone.
   When enabled, the private SQLite database in the no-backup directory keeps up to 10,000 entries.
   Each entry links a digest of the camera, card, database and file identity to a MediaStore row ID
-  and a digest of its metadata. These are identity checks, not hashes of photo contents. Missing
+  and a digest of its metadata, including the MediaStore version for that volume. A database
+  rebuild invalidates the previous generation identifiers. The digest excludes photo contents. Missing
   evidence leaves the file downloadable. The viewer also supports explicit re-download.
   The controller matches a stable catalog snapshot off the main thread. Only a successful gallery
   commit can add a record. Clearing history or disabling it invalidates pending writes and removes
   restored markers without removing current-session saves or gallery files.
-  If media changes invalidate all three initial matching attempts, the catalog opens without
-  restored markers. During browsing, a reverse index maps changed media IDs to restored files.
+  Initial recovery has a two-second total budget including observer registration. If time runs
+  out or media changes invalidate all three attempts, the catalog opens without restored markers.
+  Only one physical media query runs at a time, outside the SQLite lock. If the provider ignores
+  cancellation, new lookups and writes can skip history until the query returns. During browsing, a reverse index maps changed media IDs to restored files.
   Unknown IDs, more than 256 pending IDs or a return to the foreground trigger a background
   check of all restored files. Current-session saves remain marked across these checks.
 - **Batch settlement.** The ViewModel records the submitted selection, the downloads and the skip
