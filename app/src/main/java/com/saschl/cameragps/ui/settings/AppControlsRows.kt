@@ -12,6 +12,8 @@ import androidx.compose.ui.platform.LocalContext
 import cameragps.sharednew.generated.resources.Res
 import cameragps.sharednew.generated.resources.dynamic_background_summary
 import cameragps.sharednew.generated.resources.dynamic_background_title
+import cameragps.sharednew.generated.resources.precise_location_only_title
+import cameragps.sharednew.generated.resources.precise_location_only_summary
 import cameragps.sharednew.generated.resources.enable_app
 import cameragps.sharednew.generated.resources.enable_app_description
 import cameragps.sharednew.generated.resources.enable_auto_start
@@ -24,6 +26,7 @@ import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleButton
 import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleRole
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassSnackbarHostState
 import com.sasch.cameragps.sharednew.ui.settings.SharedToggleRow
+import com.saschl.cameragps.AppServices
 import com.saschl.cameragps.service.LocationSenderService
 import com.saschl.cameragps.utils.PreferencesManager
 import org.jetbrains.compose.resources.stringResource
@@ -47,6 +50,22 @@ internal fun AppEnabledRow() {
             isAppEnabled = enabled
             PreferencesManager.setAppEnabled(context, enabled)
             context.stopService(Intent(context.applicationContext, LocationSenderService::class.java))
+        },
+    )
+}
+
+@Composable
+internal fun PreciseLocationOnlyRow() {
+    val context = LocalContext.current
+    var enabled by remember(context) { mutableStateOf(PreferencesManager.isPreciseLocationOnly(context)) }
+    SharedToggleRow(
+        title = stringResource(Res.string.precise_location_only_title),
+        description = stringResource(Res.string.precise_location_only_summary),
+        checked = enabled,
+        onCheckedChange = {
+            PreferencesManager.setPreciseLocationOnly(context, it)
+            enabled = it
+            AppServices.from(context).refreshLocationPrecisionIfStarted()
         },
     )
 }

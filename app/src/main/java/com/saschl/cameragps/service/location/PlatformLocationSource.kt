@@ -182,7 +182,7 @@ class PlatformLocationSource internal constructor(
         }
     }
 
-    override fun hasPreciseAuthorization(): Boolean = true
+    override fun hasPreciseAuthorization(): Boolean = providers.hasPreciseAuthorization()
 
     private companion object {
         private const val INITIAL_RETRY_MS = 5_000L
@@ -207,6 +207,7 @@ private class MainLocationRetryScheduler : LocationRetryScheduler {
 }
 
 internal interface PlatformLocationProviders {
+    fun hasPreciseAuthorization(): Boolean
     fun isEnabled(provider: String): Boolean
     fun lastKnown(provider: String): GeoLocation?
     fun register(provider: String, onLocation: (GeoLocation) -> Unit, onInvalid: () -> Unit): () -> Unit
@@ -215,6 +216,10 @@ internal interface PlatformLocationProviders {
 @SuppressLint("MissingPermission")
 private class AndroidLocationProviders(context: Context) : PlatformLocationProviders {
     private val manager = context.getSystemService(LocationManager::class.java)
+    private val appContext = context.applicationContext
+
+    override fun hasPreciseAuthorization(): Boolean =
+        appContext.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
 
     override fun isEnabled(provider: String) = manager?.isProviderEnabled(provider) == true
 
@@ -239,6 +244,6 @@ private class AndroidLocationProviders(context: Context) : PlatformLocationProvi
     }
 
     private fun Location.toFix() = GeoLocation(
-        latitude, longitude, accuracy.toDouble(), time, elapsedRealtimeNanos / 1_000_000L,
+        latitude, longitude, if (hasAccuracy()) accuracy.toDouble() else 0.0, time, elapsedRealtimeNanos / 1_000_000L,
     )
 }

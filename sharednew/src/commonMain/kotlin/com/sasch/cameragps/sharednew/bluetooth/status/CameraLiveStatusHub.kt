@@ -222,6 +222,9 @@ class CameraLiveStatusHub(
                     session.locationDisabledByCamera -> LocationDeliveryState.DisabledByCamera
                     availability == LocationFixAvailability.WaitingForFix -> LocationDeliveryState.WaitingForFix
                     availability == LocationFixAvailability.Expired -> LocationDeliveryState.Expired
+                    availability == LocationFixAvailability.ApproximateAuthorization -> LocationDeliveryState.ApproximateAuthorization
+                    availability == LocationFixAvailability.UnknownAccuracy -> LocationDeliveryState.UnknownAccuracy
+                    availability == LocationFixAvailability.ExcessiveAccuracyRadius -> LocationDeliveryState.ExcessiveAccuracyRadius
                     else -> t.deliveryResult ?: LocationDeliveryState.WaitingForWrite
                 },
             )

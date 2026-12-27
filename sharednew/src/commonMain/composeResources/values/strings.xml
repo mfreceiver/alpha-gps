@@ -949,4 +949,9 @@
     <string name="review_license_missing">This license could not be found.</string>
     <string name="device_hero_expired">Phone location expired</string>
     <string name="device_delivery_waiting_write">Waiting for camera to confirm location write</string>
+    <string name="precise_location_only_title">Require precise location</string>
+    <string name="precise_location_only_summary">Only send locations with precise permission and a known horizontal accuracy of 30 m or better. Off by default.</string>
+    <string name="precision_approximate">Location restricted: allow precise location permission</string>
+    <string name="precision_unknown">Location restricted: accuracy is unknown</string>
+    <string name="precision_excessive">Location restricted: accuracy is worse than 30 m</string>
 </resources>

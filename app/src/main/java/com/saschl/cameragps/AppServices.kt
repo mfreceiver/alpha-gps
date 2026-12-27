@@ -184,6 +184,7 @@ class AppServices(context: Context) {
             // On Android the first auth error can mean encryption is still re-establishing.
             pairingPolicy = PairingRetryPolicy(firstRetryDelayMs = 0),
             statusPersistence = SharedPrefsCameraStatusPersistence(appContext),
+            precisionRestrictionEnabled = { PreferencesManager.isPreciseLocationOnly(appContext) },
         ).also { orchestrator ->
             val appOps = appContext.getSystemService(AppOpsManager::class.java)
             val listener = AppOpsManager.OnOpChangedListener { _, _ ->
@@ -212,6 +213,10 @@ class AppServices(context: Context) {
     }
 
     val orchestrator: CameraSessionOrchestrator by orchestratorDelegate
+
+    fun refreshLocationPrecisionIfStarted() {
+        if (orchestratorDelegate.isInitialized()) orchestrator.locationManager.onPrecisionPolicyChanged()
+    }
 
     /**
      * Address of the last device whose pairing was rejected by the camera (auth

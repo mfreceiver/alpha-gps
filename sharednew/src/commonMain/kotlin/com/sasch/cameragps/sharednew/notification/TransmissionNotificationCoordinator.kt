@@ -72,6 +72,7 @@ class TransmissionNotificationCoordinator(
         val confirmedCount: Int,
         val failedCount: Int = 0,
         val cameraDisabledCount: Int = 0,
+        val restriction: LocationDeliveryState? = null,
     )
 
     data class Status(
@@ -108,6 +109,10 @@ class TransmissionNotificationCoordinator(
                 connected.count { statuses[it]?.delivery == LocationDeliveryState.Written },
                 connected.count { statuses[it]?.delivery == LocationDeliveryState.WriteFailed },
                 connected.count { statuses[it]?.delivery == LocationDeliveryState.DisabledByCamera },
+                connected.asSequence().mapNotNull { statuses[it]?.delivery }.firstOrNull {
+                    it == LocationDeliveryState.ApproximateAuthorization ||
+                        it == LocationDeliveryState.UnknownAccuracy || it == LocationDeliveryState.ExcessiveAccuracyRadius
+                },
             )
         } else null
         if (delivery != null) Status(0, null, connected, delivery)

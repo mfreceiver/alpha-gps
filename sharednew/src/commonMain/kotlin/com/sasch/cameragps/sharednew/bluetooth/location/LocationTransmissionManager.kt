@@ -20,7 +20,7 @@ import kotlinx.coroutines.launch
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.milliseconds
 
-enum class LocationFixAvailability { WaitingForFix, Fresh, Expired }
+enum class LocationFixAvailability { WaitingForFix, Fresh, Expired, ApproximateAuthorization, UnknownAccuracy, ExcessiveAccuracyRadius }
 
 sealed interface LocationEvent {
     /** First fix of the session was accepted. */
@@ -54,6 +54,7 @@ class LocationTransmissionManager(
      */
     private val onFixObserved: (PhoneLocationFix?) -> Unit = {},
     private val onFixAvailabilityChanged: (LocationFixAvailability) -> Unit = {},
+    private val precisionRestrictionEnabled: () -> Boolean = { false },
 ) {
     private val log = logging("LocationTransmissionManager")
 
@@ -79,6 +80,7 @@ class LocationTransmissionManager(
     val isTransmitting: StateFlow<Boolean> = _isTransmitting
 
     private var latest: GeoLocation? = null
+    private var lastAvailability = LocationFixAvailability.WaitingForFix
     private var hasSessionLocation = false
     private var trackingRequested = false
     private var transmissionGeneration = 0L
@@ -194,15 +196,17 @@ class LocationTransmissionManager(
                     break
                 }
                 publishAvailability()
-                val current = latest?.takeIf(::isFreshFix)
+                val current = latest?.takeIf(::canSend)
                 if (current != null) {
                     log.d { "Periodic timer – sending location to ready sessions" }
                     runCatching { sendToReadySessions(current) }
                         .onFailure { log.e(it, msg = { "Error sending location" }) }
                 } else {
                     _isTransmitting.value = false
-                    log.w { "Periodic timer – no fresh location available to send" }
-                    _events.trySend(LocationEvent.NoLocationAvailable)
+                    if (latest?.let(::isFreshFix) != true) {
+                        log.w { "Periodic timer – no fresh location available to send" }
+                        _events.trySend(LocationEvent.NoLocationAvailable)
+                    }
                 }
             }
         }
@@ -224,8 +228,22 @@ class LocationTransmissionManager(
         periodicJob = null
         _isActive.value = false
         hasSessionLocation = false
-        onFixAvailabilityChanged(LocationFixAvailability.WaitingForFix)
+        lastAvailability = LocationFixAvailability.WaitingForFix
+        onFixAvailabilityChanged(lastAvailability)
     }
+
+    /** Recheck immediately after a setting or authorization change. */
+    fun onPrecisionPolicyChanged() {
+        val previous = lastAvailability
+        publishAvailability()
+        val current = latest
+        if (current != null && canSend(current)) {
+            if (previous != LocationFixAvailability.Fresh) sendToReadySessions(current)
+        } else _isTransmitting.value = false
+    }
+
+    private fun restriction(location: GeoLocation): LocationPrecisionRestriction? =
+        locationPrecisionRestriction(precisionRestrictionEnabled(), source.hasPreciseAuthorization(), location.horizontalAccuracyMeters)
 
     private fun onNewLocation(location: GeoLocation) {
         // The display reports what the phone delivered, independently of transmission.
@@ -233,7 +251,16 @@ class LocationTransmissionManager(
         if (!isTransmissionAllowed() || !isFreshFix(location)) return
         val current = latest
         publishAvailability()
-        if (!shouldUpdateLocation(location, current)) return
+        // Under the restriction a newer unusable fix must retire the old sendable fix.
+        if (precisionRestrictionEnabled() && restriction(location) != null) {
+            if (current != null && !isAtLeastAsNew(location, current)) return
+            latest = location
+            _isTransmitting.value = false
+            publishAvailability()
+            return
+        }
+        if (current != null && !isAtLeastAsNew(location, current)) return
+        if (!shouldUpdateLocation(location, current) && (current == null || canSend(current))) return
 
         val hadSessionLocation = hasSessionLocation
         hasSessionLocation = true
@@ -242,7 +269,7 @@ class LocationTransmissionManager(
 
         // Send right away when there was no usable fix yet; otherwise the
         // periodic loop picks the new fix up on its next tick.
-        if (current == null || !isFreshFix(current)) {
+        if (current == null || !canSend(current)) {
             runCatching { sendToReadySessions(location) }
                 .onFailure { log.e(it, msg = { "Error sending location" }) }
         }
@@ -254,12 +281,19 @@ class LocationTransmissionManager(
 
     internal fun publishAvailability() {
         val current = latest
-        onFixAvailabilityChanged(when {
+        val availability = when {
             !_isActive.value -> LocationFixAvailability.WaitingForFix
+            precisionRestrictionEnabled() && !source.hasPreciseAuthorization() -> LocationFixAvailability.ApproximateAuthorization
             current == null -> LocationFixAvailability.WaitingForFix
-            canSend(current) -> LocationFixAvailability.Fresh
-            else -> LocationFixAvailability.Expired
-        })
+            !isTransmissionAllowed() -> LocationFixAvailability.Expired
+            !isFreshFix(current) -> LocationFixAvailability.Expired
+            restriction(current) == LocationPrecisionRestriction.ApproximateAuthorization -> LocationFixAvailability.ApproximateAuthorization
+            restriction(current) == LocationPrecisionRestriction.UnknownAccuracy -> LocationFixAvailability.UnknownAccuracy
+            restriction(current) == LocationPrecisionRestriction.ExcessiveAccuracyRadius -> LocationFixAvailability.ExcessiveAccuracyRadius
+            else -> LocationFixAvailability.Fresh
+        }
+        lastAvailability = availability
+        onFixAvailabilityChanged(availability)
     }
 
     private fun sendImmediateIfCached(identifier: String) {
@@ -287,6 +321,11 @@ class LocationTransmissionManager(
         if (queued && _isActive.value) _isTransmitting.value = true
     }
 
+    private fun isAtLeastAsNew(new: GeoLocation, current: GeoLocation): Boolean =
+        if (new.elapsedRealtimeMillis != null && current.elapsedRealtimeMillis != null)
+            new.elapsedRealtimeMillis >= current.elapsedRealtimeMillis
+        else new.timestampMillis >= current.timestampMillis
+
     private fun shouldUpdateLocation(new: GeoLocation, current: GeoLocation?): Boolean {
         current ?: return true
         val newElapsed = new.elapsedRealtimeMillis
@@ -307,7 +346,8 @@ class LocationTransmissionManager(
     }
 
     private fun canSend(location: GeoLocation): Boolean =
-        _isActive.value && authorized() && isFreshFix(location)
+        _isActive.value && authorized() && isFreshFix(location) && restriction(location) == null &&
+            (latest?.let { restriction(it) == null } != false)
 
     private fun isFreshFix(location: GeoLocation): Boolean =
         source.isFresh(location, Clock.System.now().toEpochMilliseconds())

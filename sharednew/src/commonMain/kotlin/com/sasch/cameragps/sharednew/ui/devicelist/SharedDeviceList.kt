@@ -63,6 +63,9 @@ import cameragps.sharednew.generated.resources.review_location_idle
 import cameragps.sharednew.generated.resources.review_location_sending
 import cameragps.sharednew.generated.resources.tap_to_connect
 import com.sasch.cameragps.sharednew.bluetooth.BluetoothDeviceInfo
+import cameragps.sharednew.generated.resources.precision_approximate
+import cameragps.sharednew.generated.resources.precision_unknown
+import cameragps.sharednew.generated.resources.precision_excessive
 import com.sasch.cameragps.sharednew.bluetooth.status.LocationDeliveryState
 import com.sasch.cameragps.sharednew.ui.components.ScrollbarLazyColumn
 import com.sasch.cameragps.sharednew.ui.components.glass.CapsuleButton
@@ -258,7 +261,7 @@ private fun SectionHeader(title: String, modifier: Modifier = Modifier) {
 }
 
 /** What a row's status line says. Also the key of its replacement animation. */
-private enum class RowStatus { TapToConnect, Sending, Inactive, WaitingForFix, Expired, WaitingForWrite, Failed, Unknown }
+private enum class RowStatus { TapToConnect, Sending, Inactive, WaitingForFix, Expired, WaitingForWrite, Failed, Unknown, Approximate, AccuracyUnknown, AccuracyExcessive }
 
 @Composable
 internal fun DeviceCard(
@@ -330,6 +333,9 @@ internal fun DeviceCard(
                         LocationDeliveryState.WriteFailed -> RowStatus.Failed
                         LocationDeliveryState.DisabledByCamera -> null
                         null -> if (isTransmissionActive) RowStatus.Unknown else RowStatus.Inactive
+                        LocationDeliveryState.ApproximateAuthorization -> RowStatus.Approximate
+                        LocationDeliveryState.UnknownAccuracy -> RowStatus.AccuracyUnknown
+                        LocationDeliveryState.ExcessiveAccuracyRadius -> RowStatus.AccuracyExcessive
                     }
                 }
                 val statusText = when (status) {
@@ -343,6 +349,9 @@ internal fun DeviceCard(
                     RowStatus.WaitingForWrite -> stringResource(Res.string.device_delivery_waiting_write)
                     RowStatus.Failed -> stringResource(Res.string.q_alert_location_write_failed)
                     RowStatus.Unknown -> stringResource(Res.string.device_hero_write_unknown)
+                    RowStatus.Approximate -> stringResource(Res.string.precision_approximate)
+                    RowStatus.AccuracyUnknown -> stringResource(Res.string.precision_unknown)
+                    RowStatus.AccuracyExcessive -> stringResource(Res.string.precision_excessive)
                     null -> ""
                 }
                 // The replacement is keyed on the status, so an age update does not replay it.
@@ -351,7 +360,7 @@ internal fun DeviceCard(
                         title = statusText,
                         tone = when (status) {
                             RowStatus.Sending -> StatusTone.Success
-                            RowStatus.Failed, RowStatus.Expired -> StatusTone.Warning
+                            RowStatus.Failed, RowStatus.Expired, RowStatus.Approximate, RowStatus.AccuracyUnknown, RowStatus.AccuracyExcessive -> StatusTone.Warning
                             else -> StatusTone.Neutral
                         },
                         modifier = Modifier.motionReplacement(status),

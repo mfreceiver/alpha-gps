@@ -38,6 +38,7 @@ data class CameraLiveStatus(
 /** Current phone-fix and per-camera write state. */
 enum class LocationDeliveryState {
     WaitingForFix, Expired, WaitingForWrite, Written, WriteFailed, DisabledByCamera,
+    ApproximateAuthorization, UnknownAccuracy, ExcessiveAccuracyRadius,
 }
 
 /** Four visible steps plus [Unknown] (no reading). [bars] is 0..4, ready to draw. */

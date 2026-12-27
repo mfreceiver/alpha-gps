@@ -18,6 +18,7 @@ object PreferencesManager {
     private const val KEY_LOG_LEVEL = "log_level"
     private const val KEY_IGNORE_PERMISSIONS = "ignore_permissions"
     private const val KEY_HAPTICS_ENABLED = "haptics_enabled"
+    internal const val KEY_PRECISE_LOCATION_ONLY = "precise_location_only"
     internal const val KEY_DYNAMIC_BACKGROUND_ENABLED = "dynamic_background_enabled"
     internal const val KEY_WIFI_DEFAULT_DOWNLOAD_FORMAT = "wifi_default_download_format"
     private const val KEY_TRANSMISSION_EVENT_SOUNDS_ENABLED = "transmission_event_sounds_enabled"
@@ -110,6 +111,18 @@ object PreferencesManager {
 
     fun isHapticsEnabled(context: Context): Boolean {
         return getPreferences(context).getBoolean(KEY_HAPTICS_ENABLED, true)
+    }
+
+    fun isPreciseLocationOnly(context: Context): Boolean = isPreciseLocationOnly(getPreferences(context))
+
+    internal fun isPreciseLocationOnly(preferences: SharedPreferences): Boolean =
+        preferences.all[KEY_PRECISE_LOCATION_ONLY] as? Boolean ?: false
+
+    fun setPreciseLocationOnly(context: Context, enabled: Boolean) =
+        setPreciseLocationOnly(getPreferences(context), enabled)
+
+    internal fun setPreciseLocationOnly(preferences: SharedPreferences, enabled: Boolean) {
+        preferences.edit { putBoolean(KEY_PRECISE_LOCATION_ONLY, enabled) }
     }
 
     fun isDynamicBackgroundEnabled(context: Context): Boolean =

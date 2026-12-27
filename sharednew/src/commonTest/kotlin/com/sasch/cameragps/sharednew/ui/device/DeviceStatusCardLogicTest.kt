@@ -98,6 +98,21 @@ class DeviceStatusCardLogicTest {
     }
 
     @Test
+    fun precisionRestrictionsAreDistinctFromConfirmedWrites() {
+        val expected = mapOf(
+            LocationDeliveryState.ApproximateAuthorization to GpsReceipt.Approximate,
+            LocationDeliveryState.UnknownAccuracy to GpsReceipt.AccuracyUnknown,
+            LocationDeliveryState.ExcessiveAccuracyRadius to GpsReceipt.AccuracyExcessive,
+        )
+        for ((delivery, receipt) in expected) {
+            val model = presentation(live = current.copy(delivery = delivery, gps = GpsWriteStats(writtenCount = 1, lastWriteAtMillis = now)))
+            assertEquals(DevicePageState.Connected, model.state)
+            assertEquals(receipt, model.receipt)
+            assertEquals(RelativeAge.JustNow, model.lastConfirmedWrite)
+        }
+    }
+
+    @Test
     fun expiredAndRecoveredFixDoNotReuseHistoricalWrite() {
         val historical = current.copy(gps = GpsWriteStats(writtenCount = 1, lastWriteAtMillis = now - 1_000))
         val fix = PhoneLocationFix(4.0, now)

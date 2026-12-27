@@ -52,7 +52,7 @@ interface LocationSource {
         return age <= MAX_LOCATION_FIX_AGE_MS
     }
 
-    /** iOS: `CLAccuracyAuthorizationFullAccuracy`. Android: always `true`. */
+    /** Whether the platform currently grants precise location authorization. */
     fun hasPreciseAuthorization(): Boolean
 }
 

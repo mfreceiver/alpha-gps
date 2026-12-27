@@ -328,6 +328,7 @@ class PlatformLocationSourceTest {
     }
 
     private class FakeProviders : PlatformLocationProviders {
+        override fun hasPreciseAuthorization() = true
         val enabled = mutableSetOf<String>()
         val registrations = mutableListOf<String>()
         val fixes = mutableMapOf<String, GeoLocation>()

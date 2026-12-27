@@ -21,4 +21,7 @@
     <string name="notification_failed_count">Location write failed: %1$d</string>
     <string name="notification_camera_disabled_count">Cameras reporting location linking off: %1$d. Enable it in camera settings.</string>
     <string name="notification_confirmed_count">Location writes confirmed: %1$d of %2$d</string>
+    <string name="notification_precision_approximate">Location restricted: allow precise location permission</string>
+    <string name="notification_precision_unknown">Location restricted: accuracy is unknown</string>
+    <string name="notification_precision_excessive">Location restricted: accuracy is worse than 30 m</string>
 </resources>

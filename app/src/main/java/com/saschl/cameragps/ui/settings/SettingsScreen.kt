@@ -131,6 +131,7 @@ private fun SettingsOverviewScreen(
                 SharedLanguageSettingsCard()
                 HapticsRow()
                 DynamicBackgroundRow()
+                PreciseLocationOnlyRow()
                 ResetWelcomeButton(snackbar)
             }
             SharedSettingsGroup(title = stringResource(Res.string.m9_photo_transfer_title)) {

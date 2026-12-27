@@ -196,6 +196,11 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        AppServices.from(this).refreshLocationPrecisionIfStarted()
+    }
+
     override fun onStart() {
         super.onStart()
         AppServices.from(this).setAppVisible(this, true)

@@ -84,6 +84,7 @@ class CameraSessionOrchestrator(
     attemptNowMs: () -> Long = ::attemptClockMs,
     /** Receives the one-line attempt summaries; the default logs each at INFO. */
     attemptSink: ((String) -> Unit)? = null,
+    precisionRestrictionEnabled: () -> Boolean = { false },
 ) : CameraAutoCorrectionControls {
     private val log = logging("CameraSessionOrchestrator")
 
@@ -197,6 +198,7 @@ class CameraSessionOrchestrator(
         onPacketQueued = { id -> liveStatus.onGpsQueued(id) },
         onFixObserved = { fix -> liveStatus.onPhoneLocationFix(fix) },
         onFixAvailabilityChanged = liveStatus::onFixAvailabilityChanged,
+        precisionRestrictionEnabled = precisionRestrictionEnabled,
     )
 
     /**

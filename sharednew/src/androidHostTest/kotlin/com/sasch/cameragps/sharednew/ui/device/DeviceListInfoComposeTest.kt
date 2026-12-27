@@ -262,6 +262,28 @@ class DeviceListInfoComposeTest {
     }
 
     @Test
+    fun precisionRestrictionsReplaceTheSendingStatus() {
+        var delivery by mutableStateOf(LocationDeliveryState.ApproximateAuthorization)
+        compose.setContent {
+            CameraGpsTheme {
+                GlassBackground {
+                    SharedDeviceList(
+                        devices = listOf(camera.copy(isConnected = true)),
+                        items = mapOf(camera.identifier to item(true).copy(delivery = delivery)),
+                        onConnect = {}, onOpenInfo = {}, onOpenDetails = {}, onOpenTroubleshooting = {},
+                    )
+                }
+            }
+        }
+        compose.onNodeWithText("Location restricted: allow precise location permission").assertExists()
+        compose.runOnIdle { delivery = LocationDeliveryState.UnknownAccuracy }
+        compose.onNodeWithText("Location restricted: accuracy is unknown").assertExists()
+        compose.runOnIdle { delivery = LocationDeliveryState.ExcessiveAccuracyRadius }
+        compose.onNodeWithText("Location restricted: accuracy is worse than 30 m").assertExists()
+        compose.onAllNodesWithText("Sending location", substring = true).assertCountEquals(0)
+    }
+
+    @Test
     fun activeLinkWithoutDeliveryDataDoesNotClaimSuccess() {
         showList(onOpenDetails = {}, onOpenInfo = {}, items = mapOf(camera.identifier to item(true).copy(delivery = null)))
         compose.onNodeWithText("GPS write status unknown").assertExists()

@@ -41,6 +41,9 @@ internal class AndroidTransmissionNotificationPublisher(
                     LocationDeliveryState.Written -> R.string.notification_delivery_written
                     LocationDeliveryState.WriteFailed -> R.string.notification_delivery_failed
                     LocationDeliveryState.DisabledByCamera -> R.string.notification_delivery_disabled_camera
+                    LocationDeliveryState.ApproximateAuthorization -> R.string.notification_precision_approximate
+                    LocationDeliveryState.UnknownAccuracy -> R.string.notification_precision_unknown
+                    LocationDeliveryState.ExcessiveAccuracyRadius -> R.string.notification_precision_excessive
                     null -> R.string.notification_delivery_unknown
                 })
                 NotificationsHelper.buildNotification(context, name, text, channelId, silent)
@@ -52,6 +55,12 @@ internal class AndroidTransmissionNotificationPublisher(
                     add(context.getString(R.string.notification_confirmed_count, status.confirmedCount, connected.size))
                     if (status.failedCount > 0) add(context.getString(R.string.notification_failed_count, status.failedCount))
                     if (status.cameraDisabledCount > 0) add(context.getString(R.string.notification_camera_disabled_count, status.cameraDisabledCount))
+                    when (status.restriction) {
+                    LocationDeliveryState.ApproximateAuthorization -> add(context.getString(R.string.notification_precision_approximate))
+                    LocationDeliveryState.UnknownAccuracy -> add(context.getString(R.string.notification_precision_unknown))
+                    LocationDeliveryState.ExcessiveAccuracyRadius -> add(context.getString(R.string.notification_precision_excessive))
+                    else -> Unit
+                    }
                 }.joinToString("\n"),
                 channelId,
                 silent,

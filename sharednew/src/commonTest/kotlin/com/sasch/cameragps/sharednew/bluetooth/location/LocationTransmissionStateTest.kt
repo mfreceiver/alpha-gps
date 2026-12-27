@@ -541,17 +541,120 @@ class LocationTransmissionStateTest {
         assertEquals(1, transport.writes.size)
     }
 
+    @Test
+    fun precisionRestrictionRechecksCachedAndPeriodicFixesAndRecovers() = runTest {
+        val source = FakeSource().apply { elapsed = { testScheduler.currentTime } }
+        val port = FakePort()
+        val ready = mutableSetOf("A")
+        var restricted = false
+        val states = mutableListOf<LocationFixAvailability>()
+        val manager = LocationTransmissionManager(
+            source, { ready }, { null }, port, backgroundScope,
+            precisionRestrictionEnabled = { restricted },
+            onFixAvailabilityChanged = { states += it },
+        )
+        manager.onDeviceReady("A")
+        runCurrent()
+        source.locations.emit(sample(0, 50.0))
+        runCurrent()
+        assertEquals(1, port.writes)
+        restricted = true
+        manager.onPrecisionPolicyChanged()
+        assertEquals(LocationFixAvailability.ExcessiveAccuracyRadius, states.last())
+        ready += "B"
+        manager.onDeviceReady("B")
+        advanceTimeBy(5_000)
+        runCurrent()
+        assertEquals(1, port.writes)
+        source.locations.emit(sample(0, 30.0))
+        runCurrent()
+        assertEquals(LocationFixAvailability.Fresh, states.last())
+        assertEquals(3, port.writes)
+        source.precise = false
+        manager.onPrecisionPolicyChanged()
+        assertEquals(LocationFixAvailability.ApproximateAuthorization, states.last())
+        advanceTimeBy(5_000)
+        runCurrent()
+        assertEquals(3, port.writes)
+    }
+
+    @Test
+    fun queuedFixIsRecheckedAfterPolicyAuthorizationAndNewFixChange() = runTest {
+        val f = Fixture(backgroundScope)
+        f.manager.onDeviceReady("A")
+        runCurrent()
+        f.source.locations.emit(fix())
+        runCurrent()
+        val first = f.port.predicates.last()
+        assertTrue(first())
+        f.source.precise = false
+        f.restricted = true
+        assertFalse(first())
+        f.source.precise = true
+        assertTrue(first())
+        f.source.locations.emit(fix().copy(horizontalAccuracyMeters = 50.0, timestampMillis = fix().timestampMillis + 1))
+        runCurrent()
+        assertFalse(first())
+        f.restricted = false
+        assertTrue(first())
+    }
+
+    @Test
+    fun restrictionInvalidatesBothCamerasAndOldAcknowledgements() = runTest {
+        val registry = CameraSessionRegistry()
+        val hub = CameraLiveStatusHub(registry, backgroundScope)
+        val source = FakeSource().apply { elapsed = { testScheduler.currentTime } }
+        val ready = setOf("A", "B")
+        val port = FakePort()
+        var restricted = false
+        for (id in ready) {
+            hub.onSessionStarted(id)
+            registry.upsert(id) { it.copy(phase = BleSessionPhase.Transmitting) }
+        }
+        val manager = LocationTransmissionManager(source, { ready }, { null }, port, backgroundScope,
+            onFixAvailabilityChanged = hub::onFixAvailabilityChanged,
+            precisionRestrictionEnabled = { restricted })
+        manager.onDeviceReady("A")
+        runCurrent()
+        source.locations.emit(sample(0, 45.0))
+        runCurrent()
+        hub.onGpsWriteResult("A", true)
+        hub.onGpsWriteResult("B", true)
+        val oldEpoch = hub.gpsWriteEpoch("A")
+        runCurrent()
+        assertEquals(LocationDeliveryState.Written, hub.statusOf("A")!!.delivery)
+        restricted = true
+        manager.onPrecisionPolicyChanged()
+        runCurrent()
+        for (id in ready) assertEquals(LocationDeliveryState.ExcessiveAccuracyRadius, hub.statusOf(id)!!.delivery)
+        source.locations.emit(sample(0, 0.0))
+        runCurrent()
+        assertEquals(LocationDeliveryState.UnknownAccuracy, hub.statusOf("B")!!.delivery)
+        source.precise = false
+        manager.onPrecisionPolicyChanged()
+        runCurrent()
+        assertEquals(LocationDeliveryState.ApproximateAuthorization, hub.statusOf("A")!!.delivery)
+        source.precise = true
+        source.locations.emit(sample(0, 20.0))
+        runCurrent()
+        hub.onGpsWriteResult("A", true, oldEpoch)
+        runCurrent()
+        for (id in ready) assertEquals(LocationDeliveryState.WaitingForWrite, hub.statusOf(id)!!.delivery)
+    }
+
     private class Fixture(scope: CoroutineScope, observer: ((PhoneLocationFix?) -> Unit)? = null) {
         var observerFailures = 0
         val source = FakeSource()
         val port = FakePort()
         val ready = mutableSetOf("A")
         var allowed = true
+        var restricted = false
         val queued = mutableListOf<String>()
         val fixes = mutableListOf<PhoneLocationFix?>()
         val availability = mutableListOf<LocationFixAvailability>()
         val manager = LocationTransmissionManager(
             source, { ready }, { null }, port, scope, { allowed },
+            precisionRestrictionEnabled = { restricted },
             onPacketQueued = { queued += it },
             onFixAvailabilityChanged = { availability += it },
             onFixObserved = {
@@ -571,6 +674,7 @@ class LocationTransmissionStateTest {
     private class FakeSource : LocationSource {
         override val locations = MutableSharedFlow<GeoLocation>()
         var canStart = true
+        var precise = true
         var elapsed: () -> Long? = { null }
         var startCalls = 0
         override fun elapsedRealtimeMillis() = elapsed()
@@ -579,7 +683,7 @@ class LocationTransmissionStateTest {
             return canStart
         }
         override fun stop() = Unit
-        override fun hasPreciseAuthorization() = true
+        override fun hasPreciseAuthorization() = precise
     }
 
     private open class FakePort : BleGattPort {
@@ -591,6 +695,11 @@ class LocationTransmissionStateTest {
         var acceptWrites = true
         var writes = 0
         val packets = mutableListOf<List<Byte>>()
+        val predicates = mutableListOf<() -> Boolean>()
+        override fun writeLatestLocation(identifier: String, value: ByteArray, canSend: () -> Boolean): Boolean {
+            predicates += canSend
+            return canSend() && writeCharacteristic(identifier, SonyBluetoothConstants.CHARACTERISTIC_UUID, value)
+        }
         override fun writeCharacteristic(
             identifier: String,
             characteristicUuid: String,

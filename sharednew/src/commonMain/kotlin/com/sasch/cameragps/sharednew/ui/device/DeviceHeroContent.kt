@@ -1,5 +1,8 @@
 package com.sasch.cameragps.sharednew.ui.device
 
+import cameragps.sharednew.generated.resources.precision_approximate
+import cameragps.sharednew.generated.resources.precision_unknown
+import cameragps.sharednew.generated.resources.precision_excessive
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
@@ -416,6 +419,9 @@ private fun connectedReceiptText(model: DevicePagePresentation): String? {
         GpsReceipt.WaitingForCamera -> stringResource(Res.string.device_delivery_waiting_write)
         GpsReceipt.WaitingForPhone -> stringResource(Res.string.device_hero_waiting_for_phone)
         GpsReceipt.Expired -> stringResource(Res.string.device_hero_expired)
+        GpsReceipt.Approximate -> stringResource(Res.string.precision_approximate)
+        GpsReceipt.AccuracyUnknown -> stringResource(Res.string.precision_unknown)
+        GpsReceipt.AccuracyExcessive -> stringResource(Res.string.precision_excessive)
         GpsReceipt.Unknown -> stringResource(Res.string.device_hero_write_unknown)
     }
 }

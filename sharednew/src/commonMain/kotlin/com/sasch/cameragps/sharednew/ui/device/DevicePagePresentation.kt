@@ -166,6 +166,9 @@ internal sealed interface GpsReceipt {
     data class Written(val age: RelativeAge) : GpsReceipt
     data object WaitingForCamera : GpsReceipt
     data object WaitingForPhone : GpsReceipt
+    data object Approximate : GpsReceipt
+    data object AccuracyUnknown : GpsReceipt
+    data object AccuracyExcessive : GpsReceipt
     data object Expired : GpsReceipt
     data object Unknown : GpsReceipt
 }
@@ -257,6 +260,9 @@ internal fun devicePagePresentation(
     val receipt = when (delivery) {
         LocationDeliveryState.WaitingForFix -> GpsReceipt.WaitingForPhone
         LocationDeliveryState.Expired -> GpsReceipt.Expired
+        LocationDeliveryState.ApproximateAuthorization -> GpsReceipt.Approximate
+        LocationDeliveryState.UnknownAccuracy -> GpsReceipt.AccuracyUnknown
+        LocationDeliveryState.ExcessiveAccuracyRadius -> GpsReceipt.AccuracyExcessive
         LocationDeliveryState.WaitingForWrite -> GpsReceipt.WaitingForCamera
         LocationDeliveryState.Written -> if (lastWrite != RelativeAge.Never) GpsReceipt.Written(lastWrite) else GpsReceipt.Unknown
         LocationDeliveryState.WriteFailed, LocationDeliveryState.DisabledByCamera, null -> GpsReceipt.Unknown
