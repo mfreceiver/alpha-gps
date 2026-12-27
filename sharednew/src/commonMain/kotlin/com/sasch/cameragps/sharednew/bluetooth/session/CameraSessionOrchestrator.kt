@@ -41,6 +41,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -107,6 +109,10 @@ class CameraSessionOrchestrator(
     private val wifiPreparations = mutableMapOf<String, WifiPreparation>()
 
     val registry = CameraSessionRegistry()
+
+    private val _connectedDevices = MutableStateFlow<Set<String>>(emptySet())
+    /** Transport-confirmed links, independent of handshake and location transmission. */
+    val connectedDevices: StateFlow<Set<String>> = _connectedDevices.asStateFlow()
 
     /** Per-camera live status (time correction, GPS write counters, signal, MTU); read-only for UI. */
     val liveStatus = CameraLiveStatusHub(registry, scope, persistence = statusPersistence)
@@ -368,6 +374,7 @@ class CameraSessionOrchestrator(
 
     fun clearDevice(identifier: String) {
         val id = identifier.uppercase()
+        if (!transport.isConnected(id)) _connectedDevices.value = _connectedDevices.value - id
         linkDiagnostics.remove(id)
         statusSubscriptionRetries.remove(id)?.cancel()
         handshakes.retire(id)
@@ -381,6 +388,7 @@ class CameraSessionOrchestrator(
     }
 
     fun shutdownAll(preserveFailures: Boolean = false) {
+        _connectedDevices.value = emptySet()
         linkDiagnostics.clear()
         statusSubscriptionRetries.values.forEach { it.cancel() }
         statusSubscriptionRetries.clear()
@@ -402,6 +410,7 @@ class CameraSessionOrchestrator(
 
             is BleTransportEvent.Disconnected -> {
                 val id = event.identifier.uppercase()
+                _connectedDevices.value = _connectedDevices.value - id
                 val previousPhase = registry.get(id)?.phase
                 val failure = if (event.isManual) null else mapDisconnectFailure(event.statusCode, previousPhase)
                 val link = linkDiagnostics[id]
@@ -475,6 +484,7 @@ class CameraSessionOrchestrator(
 
     private fun handleConnected(identifier: String) {
         val id = identifier.uppercase()
+        _connectedDevices.value = _connectedDevices.value + id
         linkDiagnostics.getOrPut(id) { LinkDiagnostics(connectRequestedAtMs = null) }.wasConnected = true
         registry.clearFailure(id)
         autoCorrection.clear(id)
@@ -682,6 +692,7 @@ class CameraSessionOrchestrator(
         log.w { "Required GPS setup failed in ${registry.get(id)?.phase}: ${result.summaryLabel()}" }
         failHandshake(id, round, if (timeout) BleFailureReason.Timeout else BleFailureReason.GattFailure)
         if (handleRetired) {
+            _connectedDevices.value = _connectedDevices.value - id
             sessionCoordinator.clearSession(id)
             locationManager.updateTracking()
             liveStatus.onSessionEnded(id)

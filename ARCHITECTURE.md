@@ -88,6 +88,8 @@ architecture-guard: FAIL (基线外 1 处，过期键 0 条)
 
 **位置 → 相机（蓝牙）。** 前台定位服务 `LocationSenderService` 承载这条路径，部件由 `AppServices` 装配。`PlatformLocationSource`（实现 `LocationSource`）给出定位 → `LocationTransmissionManager` 按新鲜度与精度决定是否采用，并周期重发 → `LocationPacketBuilder` 编码 → `CameraSessionOrchestrator` 经传输层写进相机。有连接需求时，蓝牙与定位在后台继续：Home、锁屏、切换应用、划走任务卡都不主动断开。
 
+通知的发送数量仍由就绪会话和定位发送状态决定；断连提醒单独使用编排器从传输连接与断开事件维护的设备集合。握手出错、定位过期或写入失败不代表链路断开。
+
 **相机 Wi-Fi → 手机存储。** `WifiRemoteController` 是 Wi-Fi 会话的所有者：会话归属与代纪（owner / epoch）、前后台计时、后台下载最多保留多久，都在这里裁决。Android 专有的网络访问在 `sharednew/src/androidMain/`（`AndroidPtpIpConnection`、HTTP 传输，以及 `AndroidWifiRemote.kt` 里的工厂 `createAndroidWifiRemoteController`）；浏览与下载由 `SonyContentCatalog`、`SonyImageTransfer` 完成；落盘经 `CameraImageStore`（实现是 `AndroidCameraImageStore`），需要转码时走 heif。Wi-Fi 默认只在应用可见时保留；例外是已接受的单张或批量下载，它们在后台保留到任务结束。划走任务卡或在根页按返回是明确退出，下载也立即取消。完整规则与时限见 `AGENTS.md`「Android 后台与退出语义」。
 
 **退出。** `AppExitGate` 给每次退出清理盖上有归属（owner）与代纪（epoch）的戳：旧 Activity 的迟到回调、已退休的退出流的迟到回调都被拒绝，新的连接请求可以取消尚未执行的退出。完整规则见 `AGENTS.md`「Android 后台与退出语义」。

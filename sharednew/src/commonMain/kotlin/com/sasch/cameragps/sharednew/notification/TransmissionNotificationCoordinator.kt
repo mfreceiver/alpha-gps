@@ -24,6 +24,7 @@ class TransmissionNotificationCoordinator(
     // Resolved display names by uppercase MAC. Merged into the published status so a
     // rename of the single ready camera refreshes the notification without a count change.
     deviceNames: Flow<Map<String, String>> = flowOf(emptyMap()),
+    connectedDevices: Flow<Set<String>> = flowOf(emptySet()),
 ) {
     interface Publisher {
         /** Replace the existing status notification; return after the native operation completes. */
@@ -37,25 +38,35 @@ class TransmissionNotificationCoordinator(
 
         /** Android keeps a waiting foreground notification; iOS removes its status. */
         fun showIdle()
+
+        /** A snapshot includes actual transport links, independently of the sending count. */
+        suspend fun showStatus(cameraCount: Int, cameraName: String?, connectedDevices: Set<String>) {
+            when (cameraCount) {
+                0 -> showIdle()
+                1 -> showSingleCamera(cameraCount, cameraName)
+                else -> show(cameraCount)
+            }
+        }
     }
 
     /** What the status notification currently renders. Equality gates re-publishing. */
-    data class Status(val cameraCount: Int, val singleCameraName: String?)
+    data class Status(val cameraCount: Int, val singleCameraName: String?, val connectedDevices: Set<String> = emptySet())
 
     val transmittingCameraCount: StateFlow<Int> =
         combine(sessions, transmitting) { current, active ->
             if (active) current.values.count { it.isLocationReady } else 0
         }.stateIn(scope, SharingStarted.Eagerly, 0)
 
+    private val gates = combine(enabled, authorized) { isEnabled, isAuthorized -> isEnabled && isAuthorized }
     private val visibleStatus: StateFlow<Status> = combine(
-        transmittingCameraCount, enabled, authorized, sessions, deviceNames,
-    ) { count, isEnabled, isAuthorized, current, names ->
-        val visible = if (isEnabled && isAuthorized) count else 0
+        sessions, transmitting, gates, deviceNames, connectedDevices,
+    ) { current, active, allowed, names, connected ->
+        val visible = if (allowed && active) current.values.count { it.isLocationReady } else 0
         val singleName = if (visible == 1) {
             current.values.filter { it.isLocationReady }.singleOrNull()?.identifier
                 ?.let { names[it] }
         } else null
-        Status(visible, singleName)
+        Status(visible, singleName, connected)
     }.stateIn(scope, SharingStarted.Eagerly, Status(0, null))
 
     val visibleCameraCount: StateFlow<Int> = visibleStatus
@@ -71,11 +82,7 @@ class TransmissionNotificationCoordinator(
             // Finish an in-flight native post before showing idle on disconnect/disable,
             // otherwise that late post can overwrite the waiting state or reappear on iOS.
             visibleStatus.collect { status ->
-                when {
-                    status.cameraCount == 0 -> publisher.showIdle()
-                    status.cameraCount == 1 -> publisher.showSingleCamera(1, status.singleCameraName)
-                    else -> publisher.show(status.cameraCount)
-                }
+                publisher.showStatus(status.cameraCount, status.singleCameraName, status.connectedDevices)
             }
         }.also { publishingJob = it }
     }

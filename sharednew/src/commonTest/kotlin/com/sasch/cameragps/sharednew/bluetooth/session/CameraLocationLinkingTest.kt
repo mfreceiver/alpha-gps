@@ -490,6 +490,28 @@ class CameraLocationLinkingTest {
     }
 
     @Test
+    fun transportConnectedSetSurvivesHandshakeFailureAndTracksEachLink() = runTest {
+        val f = Fixture(backgroundScope)
+        f.transport.refusedSetup = Sony.CHARACTERISTIC_ENABLE_UNLOCK_GPS_COMMAND
+        f.connect("A")
+        runCurrent()
+        assertEquals(setOf("A"), f.orchestrator.connectedDevices.value)
+        assertEquals(BleSessionPhase.Error, f.session("A").phase)
+        f.transport.refusedSetup = null
+        f.connect("B")
+        runCurrent()
+        assertEquals(setOf("A", "B"), f.orchestrator.connectedDevices.value)
+        f.transport.connected.remove("A")
+        f.transport.emit(BleTransportEvent.Disconnected("A", null))
+        runCurrent()
+        assertEquals(setOf("B"), f.orchestrator.connectedDevices.value)
+        f.transport.connected.remove("B")
+        f.transport.emit(BleTransportEvent.Disconnected("B", null))
+        runCurrent()
+        assertEquals(emptySet(), f.orchestrator.connectedDevices.value)
+    }
+
+    @Test
     fun transmissionNotificationWaitsForFirstLocationAndDoesNotRepeatForGpsUpdates() = runTest {
         val f = Fixture(backgroundScope)
         val updates = mutableListOf<Int>()

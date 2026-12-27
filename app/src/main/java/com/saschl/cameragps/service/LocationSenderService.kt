@@ -174,6 +174,7 @@ class LocationSenderService : LifecycleService() {
             scope = lifecycleScope,
             sessions = orchestrator.sessions,
             transmitting = orchestrator.locationManager.isTransmitting,
+            connectedDevices = orchestrator.connectedDevices,
             publisher = AndroidTransmissionNotificationPublisher(this),
             deviceNames = services.deviceDao.observeAllDevices().map { devices ->
                 devices.mapNotNull { device ->
