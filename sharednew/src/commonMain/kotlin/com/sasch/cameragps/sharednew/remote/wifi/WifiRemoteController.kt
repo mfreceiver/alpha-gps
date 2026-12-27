@@ -38,6 +38,48 @@ import kotlinx.coroutines.yield
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 
+/** Built off the caller thread; exclusively owned by the current browser generation afterward. */
+internal class RestoredHistoryIndex {
+    private val all = mutableMapOf<WifiPhotoDownload, Pair<WifiDownloadHistoryIdentity, MediaFingerprint?>>()
+    private val byMediaId = mutableMapOf<Long, MutableMap<WifiPhotoDownload, Pair<WifiDownloadHistoryIdentity, MediaFingerprint?>>>()
+    private val unknown = mutableMapOf<WifiPhotoDownload, Pair<WifiDownloadHistoryIdentity, MediaFingerprint?>>()
+
+    fun add(photo: WifiPhotoDownload, record: Pair<WifiDownloadHistoryIdentity, MediaFingerprint?>) {
+        all[photo] = record
+        val id = record.second?.id
+        if (id == null) unknown[photo] = record else byMediaId.getOrPut(id) { mutableMapOf() }[photo] = record
+    }
+
+    fun remove(photo: WifiPhotoDownload) {
+        val record = all.remove(photo) ?: return
+        val id = record.second?.id
+        if (id == null) unknown.remove(photo) else byMediaId[id]?.let { entries ->
+            entries.remove(photo)
+            if (entries.isEmpty()) byMediaId.remove(id)
+        }
+    }
+
+    suspend fun candidates(ids: Set<Long>?): Map<WifiPhotoDownload, Pair<WifiDownloadHistoryIdentity, MediaFingerprint?>> {
+        val result = mutableMapOf<WifiPhotoDownload, Pair<WifiDownloadHistoryIdentity, MediaFingerprint?>>()
+        val context = currentCoroutineContext()
+        var count = 0
+        fun addEntries(entries: Map<WifiPhotoDownload, Pair<WifiDownloadHistoryIdentity, MediaFingerprint?>>) {
+            entries.forEach { (photo, record) ->
+                if (count++ % 128 == 0) context.ensureActive()
+                result[photo] = record
+            }
+        }
+        if (ids == null) addEntries(all) else {
+            addEntries(unknown)
+            ids.forEach { id ->
+                context.ensureActive()
+                byMediaId[id]?.let(::addEntries)
+            }
+        }
+        return result
+    }
+}
+
 internal interface WifiRemoteConnection {
     val cameraName: String
     val deviceInfo: PtpDeviceInfo? get() = null
@@ -390,7 +432,10 @@ class WifiRemoteController internal constructor(
 
     private fun signalMediaChange(id: Long?) {
         mediaObservationEpoch++
-        if (id == null) pendingMediaIds = null else pendingMediaIds?.add(id)
+        if (id == null) pendingMediaIds = null else pendingMediaIds?.let { ids ->
+            ids.add(id)
+            if (ids.size > 256) pendingMediaIds = null
+        }
         mediaChangeSignals?.trySend(Unit)
     }
 
@@ -948,8 +993,9 @@ class WifiRemoteController internal constructor(
                 mediaChangeSignals = signals
                 pendingMediaIds = mutableSetOf()
                 val snapshot = connection.historyIdentitiesSnapshot(id)
-                var verified = emptyMap<WifiPhotoDownload, Pair<WifiDownloadHistoryIdentity, MediaFingerprint?>>()
+                var verified = RestoredHistoryIndex()
                 var observationFailed = false
+                val initialRevision = history.revision.value
                 mediaObservationJob = sessionScope?.launch(start = CoroutineStart.UNDISPATCHED) {
                     coroutineScope {
                         launch(start = CoroutineStart.UNDISPATCHED) {
@@ -971,22 +1017,32 @@ class WifiRemoteController internal constructor(
                             while (signals.tryReceive().isSuccess) { }
                             val ids = pendingMediaIds
                             pendingMediaIds = mutableSetOf()
-                            val candidates = verified.filter { (photo, record) ->
-                                photo in restoredDownloads && (ids == null || record.second == null || record.second!!.id in ids)
-                            }
-                            if (candidates.isEmpty() || !history.enabled.value || observationFailed) continue
+                            if (!history.enabled.value || observationFailed || history.revision.value != initialRevision) continue
                             val revision = history.revision.value
                             val epoch = mediaObservationEpoch
-                            val existing = try {
-                                withContext(historyDispatcher) { history.revalidate(candidates.values.associate { it.first to it.second }) }
+                            val removed = try {
+                                withContext(historyDispatcher) {
+                                    val candidates = verified.candidates(ids)
+                                    if (candidates.isEmpty()) emptySet<WifiPhotoDownload>() else {
+                                        val existing = try { history.revalidate(candidates.values.associate { it.first to it.second }) }
+                                        catch (cancelled: CancellationException) { throw cancelled }
+                                        catch (_: Exception) { emptySet() }
+                                        val context = currentCoroutineContext()
+                                        buildSet<WifiPhotoDownload> {
+                                            candidates.entries.forEachIndexed { index, entry ->
+                                                if (index % 128 == 0) context.ensureActive()
+                                                if (entry.value.first !in existing) add(entry.key)
+                                            }
+                                        }
+                                    }
+                                }
                             } catch (cancelled: CancellationException) { throw cancelled }
-                            catch (_: Exception) { emptySet() }
+                            catch (_: Exception) { null }
                             if (epoch != mediaObservationEpoch) { signalMediaChange(null); continue }
-                            if (!observationFailed && history.enabled.value && history.revision.value == revision &&
-                                browserGeneration == generation && _owner.value == id) {
-                                val removed = candidates.filterValues { it.first !in existing }.keys
+                            if (removed != null && removed.isNotEmpty() && !observationFailed && history.enabled.value &&
+                                history.revision.value == revision && browserGeneration == generation && _owner.value == id) {
+                                removed.forEach(verified::remove)
                                 restoredDownloads = restoredDownloads - removed
-                                verified = verified - removed
                                 updateReady(id) { state -> state.copy(photoBrowser = state.photoBrowser.copy(
                                     savedDownloads = state.photoBrowser.savedDownloads - (removed - sessionSavedDownloads)
                                 )) }
@@ -995,9 +1051,9 @@ class WifiRemoteController internal constructor(
                     }
                 }
                 val observing = if (mediaObservationJob != null) registered.await() else false
-                val revision = history.revision.value
+                val revision = initialRevision
                 if (observing) {
-                    do {
+                    for (attempt in 0 until 3) {
                         val epoch = mediaObservationEpoch
                         val matched = try {
                             withContext(historyDispatcher) {
@@ -1009,19 +1065,19 @@ class WifiRemoteController internal constructor(
                                     candidates.add(identity)
                                 }
                                 val existing = history.snapshot(candidates)
-                                val result = mutableMapOf<WifiPhotoDownload, Pair<WifiDownloadHistoryIdentity, MediaFingerprint?>>()
+                                val result = RestoredHistoryIndex()
                                 var saved: Set<WifiPhotoDownload> = SavedDownloads.empty
                                 identities.entries.forEachIndexed { index, entry ->
                                     if (index % 128 == 0) context.ensureActive()
                                     if (entry.value in existing) {
-                                        result[entry.key] = entry.value to existing[entry.value]
+                                        result.add(entry.key, entry.value to existing[entry.value])
                                         saved = saved.withSavedDownload(entry.key)
                                     }
                                 }
                                 result to saved
                             }
                         } catch (cancelled: CancellationException) { throw cancelled }
-                        catch (_: Exception) { emptyMap<WifiPhotoDownload, Pair<WifiDownloadHistoryIdentity, MediaFingerprint?>>() to SavedDownloads.empty }
+                        catch (_: Exception) { RestoredHistoryIndex() to SavedDownloads.empty }
                         if (observationFailed || !history.enabled.value || history.revision.value != revision ||
                             browserGeneration != generation || _owner.value != id) break
                         if (epoch == mediaObservationEpoch) {
@@ -1029,7 +1085,7 @@ class WifiRemoteController internal constructor(
                             restoredDownloads = matched.second
                             break
                         }
-                    } while (true)
+                    }
                 }
                 initialLookupComplete.complete(Unit)
             }

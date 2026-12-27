@@ -53,6 +53,19 @@ class AndroidDownloadHistoryTest {
         assertTrue(events.tryReceive().isFailure)
     }
 
+    @Test fun observerBurstFallsBackToUnknownChange() = runBlocking {
+        val history = AndroidDownloadHistory(context)
+        val events = Channel<Long?>(Channel.UNLIMITED)
+        val job = launch(start = CoroutineStart.UNDISPATCHED) { history.mediaChanges.collect { events.send(it) } }
+        withTimeout(2_000) { events.receive() }
+        repeat(300) { id ->
+            context.contentResolver.notifyChange(Uri.parse("content://media/external_primary/images/media/$id"), null)
+        }
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(null, withTimeout(2_000) { events.receive() })
+        job.cancelAndJoin()
+    }
+
     @Test fun revalidationUsesVerifiedIdsWithoutScanningHistory() = runBlocking {
         var scans = 0
         val lookups = mutableListOf<Set<Long>>()

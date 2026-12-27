@@ -21,8 +21,8 @@ import android.os.Looper
 import android.net.Uri
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.callbackFlow
-import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.launch
 
 /** Private, bounded records. The only persisted values are opaque identity digests and gallery row IDs. */
 internal class AndroidDownloadHistory private constructor(
@@ -32,19 +32,37 @@ internal class AndroidDownloadHistory private constructor(
 ) : DownloadHistory {
     override val mediaChanges = callbackFlow {
         val resolver = context.applicationContext.contentResolver
+        val wake = Channel<Unit>(Channel.CONFLATED)
+        val guard = Any()
+        var pending: MutableSet<Long>? = mutableSetOf()
+        fun changed(id: Long?) {
+            synchronized(guard) {
+                if (id == null) pending = null else pending?.let { ids ->
+                    ids.add(id)
+                    if (ids.size > 256) pending = null
+                }
+            }
+            wake.trySend(Unit)
+        }
         val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
-            override fun onChange(selfChange: Boolean) { trySend(null) }
+            override fun onChange(selfChange: Boolean) { changed(null) }
             override fun onChange(selfChange: Boolean, uri: Uri?) {
                 val parts = uri?.pathSegments
                 val id = if (uri?.authority == MediaStore.AUTHORITY && parts?.size == 4 &&
                     parts[1] == "images" && parts[2] == "media") parts[3].toLongOrNull()?.takeIf { it >= 0 } else null
-                trySend(id)
+                changed(id)
             }
         }
         resolver.registerContentObserver(Uri.parse("content://${MediaStore.AUTHORITY}"), true, observer)
         trySend(null)
-        awaitClose { resolver.unregisterContentObserver(observer) }
-    }.buffer(Channel.UNLIMITED)
+        launch {
+            for (ignored in wake) {
+                val batch = synchronized(guard) { pending.also { pending = mutableSetOf() } }
+                if (batch == null) send(null) else batch.forEach { send(it) }
+            }
+        }
+        awaitClose { resolver.unregisterContentObserver(observer); wake.close() }
+    }
     constructor(context: Context) : this(context, { ids -> queryMedia(context.applicationContext, ids) }, {})
 
     constructor(context: Context, findExisting: (Set<Long>) -> Set<Long>) :
