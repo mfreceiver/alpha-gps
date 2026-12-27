@@ -1,6 +1,7 @@
 package com.sasch.cameragps.sharednew.remote.wifi
 
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -66,6 +67,51 @@ class PtpIpSessionOpenerTest : WifiLoggingTest() {
             opener.open(ByteArray(16), "AlphaGPS")
         })
         assertTrue(command.closed)
+    }
+
+    @Test
+    fun badEventFrameAbortsCommandsEvenWhenNormalCloseAlreadyStarted() = runTest {
+        for (closeFirst in listOf(false, true)) {
+            val command = FakeConnection().apply { replies.trySend(commandAck()) }
+            val eventReads = Channel<ByteArray>(Channel.UNLIMITED)
+            var eventClosed = false
+            val event = CameraPtpIpConnection(object : CameraByteConnection {
+                override suspend fun write(bytes: ByteArray) = Unit
+                override suspend fun read(): ByteArray? = eventReads.receiveCatching().getOrNull()
+                override suspend fun close() { eventClosed = true; eventReads.close() }
+            })
+            eventReads.send(PtpIpPacketCodec.encode(PtpIpPacket(PtpIpHandshake.INIT_EVENT_ACK, byteArrayOf())))
+            val connections = ArrayDeque<PtpIpPacketConnection>(listOf(command, event))
+            val session = assertNotNull(PtpIpSessionOpener(
+                PtpIpConnectionFactory { connections.removeFirst() }, backgroundScope,
+            ).open(ByteArray(16), "AlphaGPS"))
+            val operations = listOf(0x1001, 0x1002, 0x1003, 0x9201, 0x9202)
+            val info = byteArrayOf(100, 0, 6, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0,
+                operations.size.toByte(), 0, 0, 0) +
+                operations.flatMap { listOf(it.toByte(), (it ushr 8).toByte()) }.toByteArray()
+            command.replies.send(PtpIpPacket(PtpIpPacketType.START_DATA,
+                byteArrayOf(1, 0, 0, 0, info.size.toByte(), 0, 0, 0, 0, 0, 0, 0)))
+            command.replies.send(PtpIpPacket(PtpIpPacketType.END_DATA, byteArrayOf(1, 0, 0, 0) + info))
+            command.replies.send(PtpIpPacket(PtpIpPacketType.OPERATION_RESPONSE, byteArrayOf(1, 0x20, 1, 0, 0, 0)))
+            command.replies.send(PtpIpPacket(PtpIpPacketType.OPERATION_RESPONSE, byteArrayOf(1, 0x20, 2, 0, 0, 0)))
+            val initialization = async { session.initializeSony() }
+            runCurrent() // OpenSession succeeded; the next initialization command is pending.
+            assertEquals(4, command.sent.size) // handshake plus three commands
+            val capture = async { session.commands.executeNoData(0xD2C6) }
+            runCurrent()
+            val close = if (closeFirst) async { session.close() } else null
+            runCurrent()
+            eventReads.send(byteArrayOf(7, 0, 0, 0, 0, 0, 0, 0))
+            runCurrent()
+            assertTrue(capture.isCompleted, "capture must be released immediately; closeFirst=$closeFirst")
+            assertEquals(PtpIpTransactionResult.Closed, capture.await())
+            assertTrue(initialization.isCompleted)
+            assertTrue(command.closed)
+            assertTrue(eventClosed)
+            assertEquals(4, command.sent.size, "queued capture and CloseSession must not be sent")
+            close?.await()
+            session.close()
+        }
     }
 
     @Test

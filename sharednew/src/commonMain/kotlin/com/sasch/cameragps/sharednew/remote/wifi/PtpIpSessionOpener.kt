@@ -11,6 +11,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.time.Duration.Companion.milliseconds
@@ -32,11 +34,12 @@ internal class PtpIpOpenedSession(
     scope: CoroutineScope,
 ) {
     private val sonyInitializer = SonyPtpInitializer(commands)
-    val events = PtpIpEventMonitor(eventConnection, scope)
+    val events = PtpIpEventMonitor(eventConnection, scope) { commands.close() }
     val streamLoss = merge(
         events.isClosed.filter { it }.map { "event" },
         commands.streamClosed.filter { it }.map { "command" },
     )
+    private val closeMutex = Mutex()
     private var closing = false
     private val closed = CompletableDeferred<Unit>()
 
@@ -52,10 +55,12 @@ internal class PtpIpOpenedSession(
         sonyInitializer.initialize(purpose)
 
     suspend fun close() {
-        if (closing) {
+        val shouldClose = closeMutex.withLock {
+            if (closing) false else { closing = true; true }
+        }
+        if (!shouldClose) {
             closed.await(); return
         }
-        closing = true
         withContext(NonCancellable) {
             try {
                 try {
