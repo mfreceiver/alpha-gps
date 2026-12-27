@@ -16,6 +16,7 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onLast
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import com.sasch.cameragps.sharednew.remote.wifi.PhotoMetadataState
@@ -57,16 +58,16 @@ class WifiFormatChooserComposeTest {
     private val pair = WifiCameraCapture("a", listOf(jpg, raw))
     private val jpgOnly = WifiCameraCapture("j", listOf(jpg.copy(handle = 3, captureId = "j")))
 
-    private fun showViewer(capture: WifiCameraCapture, downloads: MutableList<List<WifiPhotoDownload>>) {
+    private fun showViewer(capture: WifiCameraCapture, downloads: MutableList<List<WifiPhotoDownload>>, saved: Set<WifiPhotoDownload> = emptySet()) {
         val parts = ViewerParts(
             title = "A.JPG", capturedAt = null, position = "1 / 1", selectedCount = 0,
             info = viewerInfoStrip(capture, null),
             capture = capture, image = null as ImageBitmap?,
             metadata = MutableStateFlow<PhotoMetadataState>(PhotoMetadataState.Idle),
-            download = viewerDownloadState(capture, null, emptySet(), WifiImageTransferState(), browserLoading = false),
+            download = viewerDownloadState(capture, null, saved, WifiImageTransferState(), browserLoading = false),
             transfer = WifiImageTransferState(), selected = false, selectEnabled = true,
             onBack = {}, onToggleSelected = {}, onDownload = { downloads += it }, onCancel = {},
-            onOpenDetails = null,
+            onOpenDetails = null, onRedownload = { downloads += it }, redownloadPolicy = null,
         )
         // Only the photo fills its area; the strip / filmstrip slots keep their own size so the
         // download row below stays on screen.
@@ -100,6 +101,26 @@ class WifiFormatChooserComposeTest {
         compose.waitForIdle()
         assertEquals(listOf(listOf(originalFile(2))), downloads)
         compose.onAllNodesWithText("Download format").assertCountEquals0()
+    }
+
+    @Test
+    fun redownloadOfSavedPairAsksAndSubmitsOnlyTheSelectedFormat() {
+        val downloads = mutableListOf<List<WifiPhotoDownload>>()
+        showViewer(pair, downloads, setOf(originalFile(1), originalFile(2)))
+        compose.onNodeWithContentDescription("Download again").performClick()
+        compose.onNodeWithText("Download format").assertExists()
+        assertTrue(downloads.isEmpty())
+        compose.onNodeWithText("RAW").performClick()
+        compose.onAllNodesWithText("Download").onLast().performClick()
+        assertEquals(listOf(listOf(originalFile(2))), downloads)
+        compose.onNodeWithContentDescription("Download again").performClick()
+        compose.onNodeWithText("JPG + RAW").performClick()
+        compose.onAllNodesWithText("Download").onLast().performClick()
+        assertEquals(listOf(listOf(originalFile(2)), listOf(originalFile(1), originalFile(2))), downloads)
+        compose.onNodeWithContentDescription("Download again").performClick()
+        compose.onNodeWithText("JPG").performClick()
+        compose.onAllNodesWithText("Download").onLast().performClick()
+        assertEquals(listOf(originalFile(1)), downloads.last())
     }
 
     @Test

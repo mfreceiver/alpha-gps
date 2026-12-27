@@ -431,15 +431,8 @@ internal fun WifiPhotoViewer(
             onBack = onClose,
             onToggleSelected = { value -> current?.let { viewModel.setPhotoSelected(it.id, value) } },
             onDownload = { downloads -> viewModel.downloadSingleCapture(downloads, onDownload) },
-            onRedownload = {
-                current?.let { capture ->
-                    val preferred = planDownloads(listOf(capture), policy ?: WifiFormatPolicy.Original, emptySet()).downloads
-                    val downloads = preferred.ifEmpty {
-                        planDownloads(listOf(capture), WifiFormatPolicy.Original, emptySet()).downloads
-                    }
-                    viewModel.downloadSingleCapture(downloads, onRedownload)
-                }
-            },
+            onRedownload = { downloads -> viewModel.downloadSingleCapture(downloads, onRedownload) },
+            redownloadPolicy = policy,
             onCancel = { controller.cancelPhotoOperation(viewModel.identifier) },
             onOpenDetails = openDetails,
             showRawPreviewTag = current != null && isRawOnlyCapture(current) && shownImage != null,
@@ -586,7 +579,8 @@ internal class ViewerParts(
     val onToggleSelected: (Boolean) -> Unit,
     val onDownload: (List<WifiPhotoDownload>) -> Unit,
     val onCancel: () -> Unit,
-    val onRedownload: () -> Unit = {},
+    val onRedownload: (List<WifiPhotoDownload>) -> Unit = {},
+    val redownloadPolicy: WifiFormatPolicy? = WifiFormatPolicy.Original,
     /** Opens the portrait details drawer; null in the wide layouts (their panel is always shown). */
     val onOpenDetails: (() -> Unit)?,
     val showRawPreviewTag: Boolean = false,
@@ -829,6 +823,21 @@ private fun ViewerTopBar(
     parts: ViewerParts,
     modifier: Modifier = Modifier,
 ) {
+    var askingRedownload by remember(parts.capture?.id) { mutableStateOf(false) }
+    val redownload = parts.capture?.let {
+        viewerDownloadState(it, parts.redownloadPolicy, emptySet(), parts.transfer, false)
+    }
+    if (askingRedownload && redownload?.asks == true) {
+        WifiFormatChooserDialog(
+            options = singleChooserOptions(redownload.choices),
+            onConfirm = { policy ->
+                askingRedownload = false
+                redownload.choices.firstOrNull { it.policy == policy }?.let { parts.onRedownload(it.plan.downloads) }
+            },
+            onDismiss = { askingRedownload = false },
+        )
+    }
+
     val settled = rememberCompositionSettled()
     BoxWithConstraints(modifier.fillMaxWidth()) {
         val positionMaxWidth = maxWidth * 0.25f
@@ -881,7 +890,10 @@ private fun ViewerTopBar(
                 GlassIconButton(
                     painterResource(Res.drawable.download_24px),
                     contentDescription = stringResource(Res.string.history_redownload),
-                    onClick = parts.onRedownload,
+                    onClick = {
+                        if (redownload?.asks == true) askingRedownload = true
+                        else if (redownload?.downloads?.isNotEmpty() == true) parts.onRedownload(redownload.downloads)
+                    },
                     container = GlassLevel.Viewer,
                 )
             }
