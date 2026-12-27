@@ -926,4 +926,6 @@
     <string name="precision_approximate">位置受限：请允许精确位置权限</string>
     <string name="precision_unknown">位置受限：定位精度未知</string>
     <string name="precision_excessive">位置受限：定位精度超过 30 米</string>
+    <string name="wifi_remote_batch_skip_continue">跳过此项并继续</string>
+    <string name="wifi_remote_transfer_file_format_rejected">相机不接受此文件的格式。</string>
 </resources>

@@ -201,6 +201,7 @@ import cameragps.sharednew.generated.resources.wifi_remote_transfer_cancel
 import cameragps.sharednew.generated.resources.wifi_remote_transfer_cancelled
 import cameragps.sharednew.generated.resources.wifi_remote_transfer_failed
 import cameragps.sharednew.generated.resources.wifi_remote_transfer_failed_catalog_changed
+import cameragps.sharednew.generated.resources.wifi_remote_transfer_file_format_rejected
 import cameragps.sharednew.generated.resources.wifi_remote_transfer_failed_protocol
 import cameragps.sharednew.generated.resources.wifi_remote_transfer_failed_storage
 import cameragps.sharednew.generated.resources.wifi_remote_transfer_failed_timeout
@@ -1871,7 +1872,8 @@ private fun ViewerSavedWithRaw(stacked: Boolean, onDownloadRaw: () -> Unit) {
 @Composable
 private fun viewerTransferNotice(transfer: WifiImageTransferState): String? = when (transfer.status) {
     WifiImageTransferStatus.Failed -> stringResource(
-        when (transfer.failureReason) {
+        if (transfer.skippableFileFailure) Res.string.wifi_remote_transfer_file_format_rejected
+        else when (transfer.failureReason) {
             WifiTransferFailureReason.CatalogChanged -> Res.string.wifi_remote_transfer_failed_catalog_changed
             WifiTransferFailureReason.Timeout -> Res.string.wifi_remote_transfer_failed_timeout
             WifiTransferFailureReason.Storage -> Res.string.wifi_remote_transfer_failed_storage

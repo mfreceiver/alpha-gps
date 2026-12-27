@@ -541,6 +541,46 @@ class WifiRemoteDownloadTest : WifiLoggingTest() {
     }
 
     @Test
+    fun explicitSkipContinuesOnlyRemainingFilesAndKeepsOriginalTotals() = runTest {
+        val registry = CameraSessionRegistry()
+        val connection = plannerConnection().apply { downloadResults = Channel(Channel.UNLIMITED) }
+        val controller = WifiRemoteController(backgroundScope, registry, { _, _ -> connection }, {}, {})
+        val model = WifiRemoteViewModel("camera", controller, testScheduler.timeSource, backgroundScope)
+        fun state() = registry.get("camera")!!.wifiRemote
+        val download: (List<WifiPhotoDownload>) -> Unit = { controller.downloadPhotos("camera", it) }
+        controller.connect("camera", "127.0.0.1")
+        runCurrent()
+        openFirstDay(controller)
+        model.togglePhotoSelection("h")
+        model.togglePhotoSelection("jr")
+        model.requestBatchDownload(WifiFormatPolicy.Original, state(), download)
+        runCurrent()
+        connection.downloadResults!!.send(WifiImageTransferState(WifiImageTransferStatus.Saved))
+        connection.downloadResults!!.send(WifiImageTransferState(WifiImageTransferStatus.Failed, skippableFileFailure = true))
+        runCurrent()
+        assertTrue(model.canSkipFailedBatchFile(state()))
+        val stale = state().copy(photoBrowser = state().photoBrowser.copy(
+            browserGeneration = state().photoBrowser.browserGeneration + 1))
+        assertFalse(model.canSkipFailedBatchFile(stale))
+        val remaining = model.retryableBatchDownloads(state())
+        assertFalse(model.canSkipFailedBatchFile(state().copy(photoBrowser = state().photoBrowser.copy(
+            savedDownloads = state().photoBrowser.savedDownloads + remaining.last()))))
+        assertFalse(model.canSkipFailedBatchFile(state().copy(imageTransfer =
+            state().imageTransfer.copy(skippableFileFailure = false))))
+        val before = connection.downloadedHandles.toList()
+        model.skipFailedBatchFile(download)
+        model.skipFailedBatchFile(download)
+        runCurrent()
+        connection.downloadResults!!.send(WifiImageTransferState(WifiImageTransferStatus.Saved))
+        runCurrent()
+        assertEquals(before.size + 1, connection.downloadedHandles.size)
+        assertFalse(connection.downloadedHandles.last() in before)
+        assertEquals(2, model.batchResult?.total?.downloaded)
+        assertEquals(1, model.batchResult?.total?.skippedCount)
+        controller.closeAndJoin()
+    }
+
+    @Test
     fun failedAndCancelledBatchesKeepTheirSelectionUntilRetrySucceeds() = runTest {
         val registry = CameraSessionRegistry()
         val connection = plannerConnection()

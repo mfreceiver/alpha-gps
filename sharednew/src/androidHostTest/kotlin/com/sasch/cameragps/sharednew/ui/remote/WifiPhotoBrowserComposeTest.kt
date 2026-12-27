@@ -250,6 +250,26 @@ class WifiPhotoBrowserComposeTest {
     }
 
     @Test
+    fun rejectedFileOffersExplicitSkipAndOnlyContinuesRemainingFile() {
+        val photos = dayPhotos().take(3)
+        val calls = mutableListOf<List<WifiPhotoDownload>>()
+        showBrowser(WifiPhotoBrowserState(photos = photos), onDownload = { calls += it })
+        compose.runOnIdle {
+            photos.forEach { viewModel.togglePhotoSelection(it.captureId!!) }
+            viewModel.requestBatchDownload(com.sasch.cameragps.sharednew.remote.wifi.WifiFormatPolicy.Original,
+                registry.get(cameraId)!!.wifiRemote) { calls += it }
+            registry.updateIfPresent(cameraId) { it.copy(wifiRemote = it.wifiRemote.copy(
+                imageTransfer = WifiImageTransferState(WifiImageTransferStatus.Failed, skippableFileFailure = true),
+                photoBrowser = it.wifiRemote.photoBrowser.copy(savedDownloads = setOf(originalFile(1))),
+            )) }
+        }
+        compose.onNodeWithText("The camera rejected this file’s format.").assertExists()
+        compose.onNodeWithText("Skip this item and continue").assertExists().performClick()
+        compose.runOnIdle { assertEquals(listOf(originalFile(3)), calls.last()) }
+        compose.onNodeWithText("Skip this item and continue").assertDoesNotExist()
+    }
+
+    @Test
     fun retryResultShowsAttemptAndOriginalBatchTotal() {
         val photos = dayPhotos().take(2)
         showBrowser(WifiPhotoBrowserState(photos = photos))

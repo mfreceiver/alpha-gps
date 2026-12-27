@@ -272,8 +272,8 @@ internal fun singleFormatChoices(
 }
 
 /** Result line shown after a batch: how many files were downloaded, how many skipped. */
-internal data class WifiBatchSummary(val downloaded: Int, val skipped: Map<WifiSkipReason, Int>) {
-    val skippedCount: Int get() = skipped.values.sum()
+internal data class WifiBatchSummary(val downloaded: Int, val skipped: Map<WifiSkipReason, Int>, val userSkipped: Int = 0) {
+    val skippedCount: Int get() = skipped.values.sum() + userSkipped
 
     /**
      * The batch is settled: either it ran to the end — every submitted file is saved (a failure stops

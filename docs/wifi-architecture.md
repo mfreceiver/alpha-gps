@@ -361,6 +361,10 @@ The Wi-Fi screen enters the grouped browser automatically once the session is re
   the active filter prunes fully saved hidden selections again. A successful retry removes the
   original selection snapshot, reports both files saved by that retry and unique original-batch files
   saved overall, and keeps the original skip counts. The retry action includes all unfinished files.
+  When an original file read is explicitly rejected as invalid object format, cleanup succeeds and
+  later files remain in the same catalog generation, the user may instead skip that file and continue.
+  The skipped file stays excluded from retries and counts in the batch total; saved files are never
+  resent. Other failures stop the batch as before.
 - **Batch result row.** The grid has one result row with download and skip counts and a dismiss
   button. The format chooser still displays the skips each option would produce. When selection is
   empty, the normal date title returns and selection actions disappear. The result row has a
@@ -398,8 +402,9 @@ Commit closes the stream and clears `IS_PENDING`, exposing that same file to the
 explicit HEIF conversion path uses temporary files that are cleaned up separately. Native invalid or
 unsupported HEIF input is carried as a typed error; it is marked as an invalid file only after
 cleanup succeeds. Conversion timeout, storage failure and unknown errors remain distinct, and
-`ConversionFailed` remains the visible transfer status. Current UI plans never request conversion,
-so this classification alone does not provide a reachable batch skip action.
+`ConversionFailed` remains the visible transfer status. Current UI plans never request conversion;
+the batch skip action is instead limited to the explicit original-file read rejection above. MediaStore
+must confirm removal of the pending entry before this failure can be offered as skippable.
 
 Once commit starts it runs inside `NonCancellable`, allowing the app to determine whether the save
 succeeded and retain a completed photo. Cancellation is checked before that boundary. If

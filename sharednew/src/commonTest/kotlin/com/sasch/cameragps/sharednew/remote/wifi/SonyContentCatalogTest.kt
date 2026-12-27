@@ -96,6 +96,7 @@ class SonyContentCatalogTest : WifiLoggingTest() {
         var decodedThumbnail: ByteArray? = null
         var decodedPreview: ByteArray? = null
         var previewResponse = 0x2001L
+        var readResponse = 0x2001L
         val transport = object : PtpIpCommandTransport {
             override suspend fun receive() = replies.receive()
             override suspend fun send(packet: PtpIpPacket) {
@@ -123,7 +124,7 @@ class SonyContentCatalogTest : WifiLoggingTest() {
                     }.toTypedArray())
                     else batch(content(100, 1099, jpeg, raw), content(101, 1100, jpeg, raw))
 
-                    0x923d -> ByteArray(params.last().toInt()) { 7 }
+                    0x923d -> if (readResponse == 0x2001L) ByteArray(params.last().toInt()) { 7 } else null
                     0x923e -> if (params.last() == 1L || previewResponse == 0x2001L) heifThumbnail else null
                     0x9207 -> {
                         connection.packets.send(
@@ -145,7 +146,8 @@ class SonyContentCatalogTest : WifiLoggingTest() {
                     PtpIpPacket(
                         7,
                         number(
-                            if (code == 0x923e && params.last() == 2L) previewResponse else 0x2001,
+                            if (code == 0x923d) readResponse
+                            else if (code == 0x923e && params.last() == 2L) previewResponse else 0x2001,
                             2
                         ) + number(id.toLong(), 4) +
                                 if (code == 0x923d) number(returnedTimestamp, 8) else byteArrayOf()
@@ -232,6 +234,11 @@ class SonyContentCatalogTest : WifiLoggingTest() {
             requests.last { it.first == 0x923d }.second
         )
         assertEquals(0x923e to listOf(42L, 0x01000002L, 2L), requests.last())
+        readResponse = 0x200b
+        val rejected = transfer.download(handle) {}
+        assertEquals(WifiImageTransferStatus.Failed, rejected.status)
+        assertTrue(rejected.skippableFileFailure)
+        readResponse = 0x2001
         returnedTimestamp = 3001
         assertEquals(WifiImageTransferStatus.Failed, transfer.download(handle) {}.status)
         assertTrue(aborted)

@@ -330,6 +330,22 @@ class SonyImageTransferTest : WifiLoggingTest() {
     }
 
     @Test
+    fun otherReadRejectionsAreNotSkippable() = runTest {
+        for (code in listOf(0x2005, 0x2019, 0x2002)) {
+            val transport = Transport().apply { readRejection = code }
+            val queue = PtpIpCommandQueue(transport, backgroundScope)
+            val destination = Destination()
+            val transfer = SonyImageTransfer(queue, ready()) { destination }
+            transfer.openCatalog()
+            val result = transfer.download(1L) {}
+            assertEquals(WifiImageTransferStatus.Failed, result.status)
+            assertFalse(result.skippableFileFailure)
+            assertTrue(destination.aborted)
+            queue.close()
+        }
+    }
+
+    @Test
     fun downloadSavesAnEntryWhoseRereadRecordStillMatches() = runTest {
         val transport = Transport().apply { objectCount = 7; metadata = datedPair() }
         val queue = PtpIpCommandQueue(transport, backgroundScope)

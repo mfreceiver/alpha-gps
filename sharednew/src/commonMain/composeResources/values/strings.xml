@@ -958,4 +958,6 @@
     <string name="precision_approximate">Precise location permission needed</string>
     <string name="precision_unknown">Accuracy unknown: location restricted</string>
     <string name="precision_excessive">Accuracy worse than 30 m: location restricted</string>
+    <string name="wifi_remote_batch_skip_continue">Skip this item and continue</string>
+    <string name="wifi_remote_transfer_file_format_rejected">The camera rejected this file’s format.</string>
 </resources>

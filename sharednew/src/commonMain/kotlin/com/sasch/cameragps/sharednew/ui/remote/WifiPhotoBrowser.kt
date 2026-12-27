@@ -115,6 +115,7 @@ import cameragps.sharednew.generated.resources.wifi_remote_transfer_cancel
 import cameragps.sharednew.generated.resources.wifi_remote_transfer_cancelled
 import cameragps.sharednew.generated.resources.wifi_remote_transfer_failed
 import cameragps.sharednew.generated.resources.wifi_remote_transfer_failed_catalog_changed
+import cameragps.sharednew.generated.resources.wifi_remote_transfer_file_format_rejected
 import cameragps.sharednew.generated.resources.wifi_remote_transfer_failed_protocol
 import cameragps.sharednew.generated.resources.wifi_remote_transfer_failed_redownload_copy
 import cameragps.sharednew.generated.resources.wifi_remote_transfer_failed_storage
@@ -172,6 +173,7 @@ import com.sasch.cameragps.sharednew.ui.theme.GlassLevel
 import com.sasch.cameragps.sharednew.ui.theme.MotionTokens
 import cameragps.sharednew.generated.resources.wifi_remote_back_busy
 import cameragps.sharednew.generated.resources.wifi_remote_batch_retry_total
+import cameragps.sharednew.generated.resources.wifi_remote_batch_skip_continue
 import cameragps.sharednew.generated.resources.wifi_remote_batch_retry_failed
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -520,6 +522,14 @@ internal fun WifiPhotoBrowser(
                     TransferFloatingBar(transferMotion) {
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             PhotoTransferStatus(transfer)
+                            if (viewModel.canSkipFailedBatchFile(state)) {
+                                CapsuleButton(
+                                    text = stringResource(Res.string.wifi_remote_batch_skip_continue),
+                                    onClick = { viewModel.skipFailedBatchFile(onDownload) },
+                                    role = CapsuleRole.Secondary,
+                                    size = CapsuleSize.Small,
+                                )
+                            }
                             if (retryable.isNotEmpty()) {
                                 CapsuleButton(
                                     text = stringResource(Res.string.wifi_remote_batch_retry_failed),
@@ -969,7 +979,8 @@ private fun PhotoTransferStatus(transfer: WifiImageTransferState) {
             WifiImageTransferStatus.Failed -> Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 StatusText(
                     stringResource(
-                        when (transfer.failureReason) {
+                        if (transfer.skippableFileFailure) Res.string.wifi_remote_transfer_file_format_rejected
+                        else when (transfer.failureReason) {
                             WifiTransferFailureReason.CatalogChanged -> Res.string.wifi_remote_transfer_failed_catalog_changed
                             WifiTransferFailureReason.Timeout -> Res.string.wifi_remote_transfer_failed_timeout
                             WifiTransferFailureReason.Storage -> Res.string.wifi_remote_transfer_failed_storage
@@ -983,7 +994,7 @@ private fun PhotoTransferStatus(transfer: WifiImageTransferState) {
                 // Already-saved files are session-memory only: re-downloading after a reconnect
                 // duplicates them, so connection-related failures warn about that explicitly.
                 if (transfer.failureReason == WifiTransferFailureReason.Timeout ||
-                    transfer.failureReason == WifiTransferFailureReason.Protocol
+                    (transfer.failureReason == WifiTransferFailureReason.Protocol && !transfer.skippableFileFailure)
                 ) {
                     Text(
                         stringResource(Res.string.wifi_remote_transfer_failed_redownload_copy),
