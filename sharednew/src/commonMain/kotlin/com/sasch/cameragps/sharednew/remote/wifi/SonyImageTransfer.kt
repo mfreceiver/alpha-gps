@@ -425,17 +425,6 @@ internal class SonyImageTransfer(
                         output.commit()
                         committed = true
                         destination = null
-                        val camera = historyCamera
-                        val history = historyAtStart
-                        val mediaId = output.committedMediaId
-                        if (camera != null && history != null && historyRevision != null && mediaId != null) {
-                            val identity = catalog?.historyIdentity(camera, handle, format)
-                            if (identity != null) try {
-                                history.record(identity, mediaId, historyRevision)
-                            } catch (_: Exception) {
-                                // A published photo stays saved even when history storage fails.
-                            }
-                        }
                     }
                 } catch (cancelled: CancellationException) {
                     throw cancelled
@@ -443,6 +432,20 @@ internal class SonyImageTransfer(
                     currentCoroutineContext().ensureActive()
                     failureReason = WifiTransferFailureReason.Storage
                     throw storage
+                }
+                val camera = historyCamera
+                val history = historyAtStart
+                val mediaId = output.committedMediaId
+                if (camera != null && history != null && historyRevision != null && mediaId != null) {
+                    val identity = catalog?.historyIdentity(camera, handle, format)
+                    if (identity != null) try {
+                        currentCoroutineContext().ensureActive()
+                        history.record(identity, mediaId, historyRevision)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        // A published photo stays saved even when history storage fails.
+                    }
                 }
                 WifiImageTransferState(WifiImageTransferStatus.Saved, filename)
             }
