@@ -4,7 +4,7 @@
 
 [![Release](https://img.shields.io/github/v/release/mfreceiver/alpha-gps?display_name=tag&sort=semver)](https://github.com/mfreceiver/alpha-gps/releases)
 
-**通过蓝牙向索尼 Alpha 相机写入 GPS 位置与时间，并通过相机 Wi-Fi 浏览、下载照片。**
+**通过蓝牙向索尼 Alpha 相机写入 GPS 位置与时间，并提供蓝牙快门及相机 Wi-Fi 取景、遥控和照片传输。**
 
 AlphaGPS 是 [Saschl/alpha-gps](https://github.com/Saschl/alpha-gps)（GPL-3.0）的个人定制分支，
 由 mfreceiver 自 2026-11 起维护。不通过任何应用市场分发。
@@ -12,12 +12,14 @@ AlphaGPS 是 [Saschl/alpha-gps](https://github.com/Saschl/alpha-gps)（GPL-3.0�
 ## 功能
 
 - **GPS 位置与时间写入** —— 在获得授权后读取手机位置，经蓝牙低功耗（BLE）写入配对的索尼相机，
-  照片在相机端直接完成地理标记；时间与时区信息同步写入。
+  照片在相机端完成地理标记；时间来自手机系统时钟，时区与夏令时来自系统设置。校时和区域调整取决于相机能力及菜单设置。
+- **遥控拍摄** —— 支持 BLE 快门，以及相机 Wi-Fi 实时取景、快门和相机支持的拍摄参数（如快门速度、光圈、ISO、曝光补偿与白平衡）。可用功能和参数随相机及当前模式变化；部分机型的蓝牙遥控与位置联动可能互斥。
 - **相机 Wi-Fi 照片浏览与下载** —— 连接相机 Wi-Fi 后浏览相机内照片：
   - 按日期分组（最新在前）的图库，缩略图懒加载；
   - 多选与长按拖动跨日区间选择；
   - 下载格式：**每次询问**（默认）、**JPG**、**RAW** 或 **JPG + RAW**；不含所选格式的照片自动跳过，
-    并在结果汇总中计数。
+    并在结果汇总中计数。JPG 和 RAW 选项下载相应原件；JPG + RAW 下载全部原件，包括 HEIF，不自动转换。
+  - HEIF 预览会尝试解码；解码不可用时回退显示相机缩略图。原件下载独立于预览解码。
 - **后台保持与自动重连** —— 基于 companion device 的连接方式配合前台服务；可选“相机离开后待机”
   模式，保持服务就绪以自动重连。
 
@@ -50,7 +52,7 @@ AlphaGPS 是 [Saschl/alpha-gps](https://github.com/Saschl/alpha-gps)（GPL-3.0�
 ## 系统要求
 
 - Android 12（API 31）及以上。发布包仅支持 **arm64**（`arm64-v8a`），调试包额外支持 x86_64 模拟器原生运行。
-- 支持蓝牙位置联动的索尼相机（见上表）用于 GPS 写入；相机 Wi-Fi 用于照片浏览/下载。
+- 支持蓝牙位置联动的索尼相机（见上表）用于 GPS 写入；相机 Wi-Fi 用于照片浏览、下载和遥控；各功能取决于相机支持的能力。
 - 仅 Android：iOS 应用与 Apple 相关源集已从本仓库移除。
 
 ## 构建

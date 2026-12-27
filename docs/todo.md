@@ -13,7 +13,6 @@
 ## P1
 
 - #146 统一设备清单、详情和通知的定位状态。无首点、过期、联动关闭、双机与恢复不误报断开，保留写入和真实断开提醒。依据 [阶段二](plan-1.0.md) 及 AndroidDeviceListDataSource、TransmissionNotificationCoordinator。
-- #147 修复主机结果计数，消除已过期的能力、隐私和缓存说明。跳过用例单列，零实际执行拒绝通过，双语资源与可用入口一致。依据 [阶段一](plan-1.0.md) 及 scripts/check.sh、privacy.md、docs/wifi-architecture.md。
 
 ## P2
 

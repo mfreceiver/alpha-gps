@@ -29,7 +29,11 @@ for a in "$@"; do
       echo "> Task :${a#:}$sfx"
       d="$ROOT/$([[ $a == :sharednew:* ]] && echo sharednew/build/test-results/testAndroidHostTest || echo app/build/test-results/testDebugUnitTest)"
       mkdir -p "$d"
-      printf '<testsuite name="f" tests="2" skipped="0" failures="0" errors="0"><testcase name="a" classname="f"/></testsuite>\n' > "$d/TEST-fake.xml" ;;
+      if [[ $a == :app:* && -d $ROOT/app-fixtures ]]; then
+        cp "$ROOT"/app-fixtures/TEST-*.xml "$d/"
+      else
+        printf '<testsuite name="f" tests="2" skipped="0" failures="0" errors="0"><testcase name="a" classname="f"/></testsuite>\n' > "$d/TEST-fake.xml"
+      fi ;;
     :app:compileReleaseKotlin)
       echo "> Task :app:compileReleaseKotlin"
       d="$ROOT/app/build/intermediates/built_in_kotlinc/release/compileReleaseKotlin/classes"; mkdir -p "$d"
@@ -84,6 +88,43 @@ check "某一段失败立即结束：原样退出码、末行标明阶段、后�
 scenario not_run; touch "$SCEN/stale-app"; run_entry
 check "测试任务 UP-TO-DATE（未真实执行）：退出 4 且末行 FAIL(gradle-tests)" bash -c \
   '[ "$1" -eq 4 ] && [[ $(tail -n 1 "$2") == "check: FAIL (gradle-tests exit=4)" ]] && grep -q "UP-TO-DATE" "$2"' _ "$RC" "$OUT"
+scenario all_skipped; mkdir "$SCEN/app-fixtures"
+printf '<testsuite tests="2" skipped="2"/>\n' > "$SCEN/app-fixtures/TEST-skipped.xml"
+run_entry
+check "任务全部跳过：退出 4 且不跑 lint" bash -c \
+  '[ "$1" -eq 4 ] && [[ $(tail -n 1 "$2") == "check: FAIL (gradle-tests exit=4)" ]] && ! grep -q "^lint_gate.sh$" "$3"' _ "$RC" "$OUT" "$SCEN/record"
+scenario mixed; mkdir "$SCEN/app-fixtures"
+printf '<testsuite tests="3" skipped="2"/>\n' > "$SCEN/app-fixtures/TEST-one.xml"
+printf '<testsuite tests="2" skipped="1"/>\n' > "$SCEN/app-fixtures/TEST-two.xml"
+run_entry
+check "跨套件统计发现、执行与跳过" bash -c \
+  '[ "$1" -eq 0 ] && grep -q "app:testDebugUnitTest：2 个测试（本次执行）" "$2" && grep -q "发现 5，实际执行 2，跳过 3" "$2" && grep -q "合计：4 个测试" "$2" && grep -q "发现 7，实际执行 4，跳过 3" "$2"' _ "$RC" "$OUT"
+scenario testcase_skipped; mkdir "$SCEN/app-fixtures"
+printf '<testsuite tests="2"><testcase name="a"/><testcase name="b"><skipped/></testcase></testsuite>\n' > "$SCEN/app-fixtures/TEST-cases.xml"
+run_entry
+check "缺少套件跳过数时按用例扣除" bash -c \
+  '[ "$1" -eq 0 ] && grep -q "app:testDebugUnitTest：1 个测试（本次执行）" "$2" && grep -q "发现 2，实际执行 1，跳过 1" "$2"' _ "$RC" "$OUT"
+scenario conflicting_skipped; mkdir "$SCEN/app-fixtures"
+printf '<testsuite tests="2" skipped="0"><testcase name="a"/><testcase name="b"><skipped/></testcase></testsuite>\n' > "$SCEN/app-fixtures/TEST-conflict.xml"
+run_entry
+check "套件与用例跳过数冲突：退出 4" bash -c \
+  '[ "$1" -eq 4 ] && [[ $(tail -n 1 "$2") == "check: FAIL (gradle-tests exit=4)" ]]' _ "$RC" "$OUT"
+scenario malformed; mkdir "$SCEN/app-fixtures"
+printf '<testsuite tests="2" skipped="0"/>\n' > "$SCEN/app-fixtures/TEST-good.xml"
+printf '<testsuite tests="2" skipped="0">\n' > "$SCEN/app-fixtures/TEST-bad.xml"
+run_entry
+check "结果 XML 不可读：退出 4" bash -c \
+  '[ "$1" -eq 4 ] && [[ $(tail -n 1 "$2") == "check: FAIL (gradle-tests exit=4)" ]]' _ "$RC" "$OUT"
+scenario failed_xml; mkdir "$SCEN/app-fixtures"
+printf '<testsuite tests="2" skipped="0" failures="1" errors="0"/>\n' > "$SCEN/app-fixtures/TEST-fail.xml"
+run_entry
+check "Gradle 成功但结果含失败：退出 4" bash -c \
+  '[ "$1" -eq 4 ] && [[ $(tail -n 1 "$2") == "check: FAIL (gradle-tests exit=4)" ]]' _ "$RC" "$OUT"
+scenario invalid_counts; mkdir "$SCEN/app-fixtures"
+printf '<testsuite tests="1" skipped="2"/>\n' > "$SCEN/app-fixtures/TEST-invalid.xml"
+run_entry
+check "跳过数超过发现数：退出 4" bash -c \
+  '[ "$1" -eq 4 ] && [[ $(tail -n 1 "$2") == "check: FAIL (gradle-tests exit=4)" ]]' _ "$RC" "$OUT"
 scenario bad_arg; run_entry --unknown
 check "未知参数：退出 3 且末行 FAIL(setup)" bash -c \
   '[ "$1" -eq 3 ] && [[ $(tail -n 1 "$2") == "check: FAIL (setup exit=3)" ]]' _ "$RC" "$OUT"

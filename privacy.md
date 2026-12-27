@@ -19,15 +19,15 @@ system and the device vendor's settings, not by this app.
 
 ## How data is used
 
-- **Location** — read only with your permission, and only to write GPS position and time to the
-  Sony camera you have paired with the app. Position and time come from the system location
-  service (GPS, and network/fused positioning where the system provides it — outside this app's
-  control, depending on device and system settings). They are not uploaded anywhere and no
-  location history is kept.
-- **Bluetooth / nearby devices** — used only to discover, pair with and connect to your camera.
-  The app does not scan for or record other devices.
+- **Location and time** — position is read only with your permission from the system location
+  service (GPS and, where available, network/fused positioning) and sent to your paired Sony
+  camera. Time comes from the phone's system clock; time zone and daylight-saving offsets come
+  from its system settings. The app does not upload them or keep location history.
+- **Bluetooth / nearby devices** — used to discover, pair with and connect to your camera, send location and
+  time, and operate the Bluetooth shutter. The app does not scan for or record other devices.
 - **Camera Wi-Fi / local network** — used only to connect to the camera's own Wi-Fi to browse and
-  download photos. This connection is point to point and does not go through the internet.
+  download photos, use live view, and control remote shooting and available camera settings. This
+  connection is point to point and does not go through the internet.
   Downloaded photos are saved to your device's gallery; nothing is uploaded.
 - **Notifications** — used only to show the connection and synchronization status of the
   foreground service.
@@ -39,9 +39,9 @@ system and the device vendor's settings, not by this app.
 | Permission | Purpose | If denied |
 |---|---|---|
 | Location (`ACCESS_FINE_LOCATION` / `ACCESS_COARSE_LOCATION`, incl. background) | Read the phone's GPS position to write it to the camera | No location can be transmitted; photos will not be geotagged |
-| Bluetooth (`BLUETOOTH_CONNECT`) | Discover, pair with and connect to the camera | The camera cannot be found or connected |
+| Bluetooth (`BLUETOOTH_CONNECT`) | Discover, pair and connect; send location and time; operate the Bluetooth shutter | The camera cannot be found or connected |
 | Nearby Wi-Fi devices (`NEARBY_WIFI_DEVICES`) | Join/inspect the camera's Wi-Fi network | Automatic Wi-Fi connection to the camera is unavailable |
-| Local network / Wi-Fi state (`ACCESS_LOCAL_NETWORK`, `ACCESS_WIFI_STATE`, `CHANGE_WIFI_STATE`, `CHANGE_NETWORK_STATE`) | Connect to the camera's Wi-Fi and talk to it | Photos cannot be browsed or downloaded |
+| Local network / Wi-Fi state (`ACCESS_LOCAL_NETWORK`, `ACCESS_WIFI_STATE`, `CHANGE_WIFI_STATE`, `CHANGE_NETWORK_STATE`) | Connect to the camera's Wi-Fi and talk to it | Camera Wi-Fi browsing, downloads and remote control are unavailable |
 | Notifications (`POST_NOTIFICATIONS`) | Show the foreground-service status notification | The status notification is not shown; syncing still works |
 | Companion device (`REQUEST_OBSERVE_COMPANION_DEVICE_PRESENCE`, `REQUEST_COMPANION_START_FOREGROUND_SERVICES_FROM_BACKGROUND`) | Keep the camera association and restart the service when the camera returns | Reconnection when the camera comes back is limited |
 | Boot (`RECEIVE_BOOT_COMPLETED`) | Restart the location service after reboot | Transmission does not resume after reboot |
@@ -54,8 +54,9 @@ versions are no longer declared.
 ## External links
 
 The help and About pages link to the public GitHub repository (source code and issue tracker) and,
-on the About page only, to the upstream author's sponsor page. These open in your browser; once
-there, the linked sites' own privacy policies apply.
+on the About page only, to the upstream author's sponsor page. The connection troubleshooting
+guide also links to Sony's official help guides. These links open in your browser when you select
+them; the linked sites' own privacy policies apply.
 
 ## Data retention and deletion
 

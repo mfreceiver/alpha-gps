@@ -120,7 +120,7 @@
     <string name="help_faq_title">Help &amp; FAQ</string>
     <string name="help_close_description">Close</string>
     <string name="help_about_title">About AlphaGPS</string>
-    <string name="help_about_description">This app provides real-time GPS coordinates to your camera via Bluetooth, allowing for automatic geotagging of your photos without needing a camera's built-in GPS.</string>
+    <string name="help_about_description">AlphaGPS sends location and time to your paired camera over Bluetooth and supports a Bluetooth shutter. Camera Wi-Fi provides photo browsing and downloads, live view and remote control.</string>
     <string name="help_need_more_title">Need more help?</string>
     <string name="help_report_issue">Report an issue</string>
     <string name="help_need_more_description">For troubleshooting, open Settings → Help &amp; diagnostics → Activity log. You can also check the app’s permissions in your phone settings.</string>
@@ -257,7 +257,7 @@
     <string name="language_german">Deutsch</string>
     <string name="language_chinese">简体中文</string>
     <string name="how_about_privacy">How about privacy?</string>
-    <string name="how_about_privacy_answer">The app itself does not collect or upload any data, and it has no crash reporting or analytics. Position and time come from the system location service (GPS, and network or fused positioning where the system provides it — how those work is determined by the system and the device vendor's settings, not by this app). The app keeps no separate location history or tracks of its own; position and time are only sent over Bluetooth to the camera you have paired, and collection stops as soon as the camera disconnects. Browsing and downloading photos uses the camera's own Wi-Fi, point to point, without going through the internet. Photos you take with the camera may contain location data the camera wrote into them. Photos you download are saved only on this device. The external links on the About page (the GitHub project and the upstream author's sponsor page) open in your browser and are covered by those sites' own privacy policies. Nothing is sent to the developer or any third party.</string>
+    <string name="how_about_privacy_answer">The app itself does not collect or upload any data, and it has no crash reporting or analytics. Position comes from the system location service (GPS, and network or fused positioning where available); time comes from the system clock, and time zone and daylight-saving offsets from system settings. Positioning depends on the system and device vendor, not this app. The app keeps no separate location history or tracks of its own; position and time are only sent over Bluetooth to the camera you have paired, and collection stops as soon as the camera disconnects. The Bluetooth connection also supports the shutter. Browsing and downloading photos, live view and remote camera control use the camera's own Wi-Fi, point to point, without going through the internet. Photos you take with the camera may contain location data the camera wrote into them. Photos you download are saved only on this device. Links to GitHub, the upstream author's sponsor page and Sony's official troubleshooting help open in your browser when selected and are covered by those sites' own privacy policies. Nothing is sent to the developer or any third party.</string>
     <!-- Device management strings -->
     <string name="device_management">Device Management</string>
     <string name="no_devices_found">No devices found</string>
@@ -464,11 +464,8 @@
     <string name="wifi_remote_browse_unsupported">This camera does not advertise supported photo browsing.</string>
     <string name="wifi_remote_default_download_format">Default download format</string>
     <string name="wifi_remote_default_download_format_jpeg">JPG only</string>
-    <string name="wifi_remote_default_download_format_original">Original</string>
     <string name="wifi_remote_converting_jpeg">Converting to JPEG…</string>
     <string name="wifi_remote_conversion_failed">Could not create a JPEG copy. This phone may not support the HEIF format or have enough memory or storage. You can download the original HEIF instead.</string>
-    <string name="wifi_remote_default_download_format_jpeg_desc">RAW is hidden in the list, details and batches, and tapping Download saves the JPG. Photos that only have a RAW are the exception.</string>
-    <string name="wifi_remote_default_download_format_original_desc">Shows all formats. You choose before downloading.</string>
     <string name="wifi_remote_download_format_size">Download %1$s (%2$s)</string>
     <string name="wifi_remote_photo_no_jpg">This photo has no JPG.</string>
     <string name="wifi_remote_batch_download_jpg">Download %1$d JPG (%2$s)</string>
@@ -545,14 +542,14 @@
     <string name="m9_privacy_use_location">Location</string>
     <string name="m9_privacy_use_location_desc">Read only with your permission, only to write position and time to your paired camera. Not uploaded; no location history is kept.</string>
     <string name="m9_privacy_use_bluetooth">Bluetooth and nearby devices</string>
-    <string name="m9_privacy_use_bluetooth_desc">Used only to find, pair with and connect to your camera.</string>
+    <string name="m9_privacy_use_bluetooth_desc">Used to find, pair with and connect to your camera, send location and time, and operate the Bluetooth shutter.</string>
     <string name="m9_privacy_use_wifi">Camera Wi-Fi and local network</string>
-    <string name="m9_privacy_use_wifi_desc">Used only to connect to the camera\'s own Wi-Fi to browse and download photos, point to point and not through the internet.</string>
+    <string name="m9_privacy_use_wifi_desc">Used only to connect to the camera\'s own Wi-Fi for browsing and downloading photos, live view and remote control, point to point and not through the internet.</string>
     <string name="m9_privacy_use_notifications">Notifications</string>
     <string name="m9_privacy_use_notifications_desc">Used only to show the connection and sync status.</string>
     <string name="m9_privacy_use_logs">Logs</string>
     <string name="m9_privacy_use_logs_desc">Kept only on your device and without precise coordinates. Copying logs is up to you.</string>
-    <string name="m9_privacy_position_note">Position comes from Android\'s system location service (GPS, plus network or fused positioning where the system provides it). How that works is decided by the system and the device vendor, not by this app.</string>
+    <string name="m9_privacy_position_note">Position comes from Android\'s system location service (GPS, plus network or fused positioning where the system provides it). How that works is decided by the system and the device vendor, not by this app. Time comes from the system clock; time zone and daylight-saving offsets come from system settings.</string>
     <string name="m9_privacy_publisher">Publisher: mfreceiver · Effective 2026-11-10</string>
     <string name="m9_privacy_contact">Questions or feedback (GitHub Issues)</string>
     <string name="m9_privacy_full">Read the full privacy policy (GitHub)</string>

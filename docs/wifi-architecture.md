@@ -1,6 +1,6 @@
 # Wi-Fi architecture
 
-Alpha GPS uses Wi-Fi for live view, remote capture, and downloading photos. The phone joins the
+AlphaGPS uses Wi-Fi for live view, remote capture, and downloading photos. The phone joins the
 camera's Wi-Fi network, opens a control connection to the camera, and opens a separate HTTP stream
 for live-view images. Bluetooth can help start the camera's Wi-Fi and obtain its credentials; it
 does not carry the images.
@@ -203,8 +203,8 @@ unrelated to the handshake's connection number.
 The modern combined mode remains preferred. The separate mode is a compatibility path, and still
 requires usable transfer operations after initialization. Currently DD/DID discovery is through PTP
 only; there is no SSDP/HTTP description discovery or DLNA browsing backend. The ZV-1's actual
-behavior needs hardware confirmation; the existence of a Sony phone-transfer feature alone does not
-prove that this PTP path applies to it.
+behavior is unconfirmed; the existence of a Sony phone-transfer feature alone does not prove that
+this PTP path applies to it. Physical-device verification is waived by the owner (D-032).
 
 ## Live view and capture
 
@@ -330,8 +330,10 @@ The Wi-Fi screen enters the grouped browser automatically once the session is re
   (`requestThumbnails`). One serial loader per day takes at most 12 per batch, re-checks before every
   request that the tile is still wanted (fast scrolling drops not-yet-started requests; the request
   in flight is never cancelled), pauses while a download or preview holds the PTP queue, and stays
-  idle without a viewport. Because a day can now be long, decoded thumbnails beyond 300 are evicted
-  oldest-first (never the current demand) and are fetched again when scrolled back to.
+  idle without a viewport. Date covers and day-grid thumbnails share a 32 MiB estimated decoded-pixel
+  budget. On insertion, inactive-page images are evicted first, then active offscreen, margin and,
+  if necessary, visible images; ties follow insertion order. An image larger than the budget is not
+  cached, and evicted images can be fetched again.
 - **Selection and download.** Long-press selects; dragging after a long-press selects a contiguous
   range within the day. The floating download button follows the settings' download format
   (`WifiDownloadFormatSetting`, key `wifi_default_download_format`): JPG plans one JPG per capture,
@@ -374,14 +376,15 @@ write(bytes), repeatedly → prepare() → cancellation check → commit()
 ```
 
 - `write()` stores incoming bytes.
-- `prepare()` finishes any preparation, such as HEIF-to-JPEG conversion.
+- `prepare()` finishes any preparation. Normal UI download plans save original files, including HEIF;
+  the lower-level explicit `WifiPhotoDownloadFormat.Jpeg` path can instead invoke `createJpeg()`
+  and convert HEIF to JPEG during preparation.
 - `commit()` finishes publishing the completed photo to the phone's library.
 - `abort()` removes incomplete output; it does not remove a successfully committed photo.
 
-On modern Android, the photo is written into a pending MediaStore entry. Commit closes the stream
-and clears `IS_PENDING`, exposing that same file to the gallery. Older Android uses a temporary file
-followed by rename and a media scan. Conversion adds temporary files that are cleaned up
-separately.
+On supported Android versions (API 31+), the photo is written into a pending MediaStore entry.
+Commit closes the stream and clears `IS_PENDING`, exposing that same file to the gallery. The
+explicit HEIF conversion path uses temporary files that are cleaned up separately.
 
 Once commit starts it runs inside `NonCancellable`, allowing the app to determine whether the save
 succeeded and retain a completed photo. Cancellation is checked before that boundary. If
@@ -536,7 +539,7 @@ captured background epoch, session attempt and owner prevent a cancelled old dea
 a replacement session, including a same-camera reconnect. The timer is coroutine-scheduled, not an
 exact wakeup alarm: Android/OEM suspension or force-stop can delay execution or kill the process;
 FGS/network retention cannot promise survival against those policies. Real-device lock-screen and
-long-download testing remains required. Existing pending-write abort versus already-committed-file
+long-download behavior remains unverified; the owner waived physical-device testing under D-032. Existing pending-write abort versus already-committed-file
 semantics are unchanged.
 
 Explicit exit still passes through `AppExitGate`'s owner/epoch and frozen retirement snapshot;

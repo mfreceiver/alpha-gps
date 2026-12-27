@@ -120,15 +120,49 @@ clear_old_evidence() { # 运行前清掉上一次的测试结果与覆盖率报�
   fi
 }
 
-sum_tests() { # sum_tests <XML 文件…>：汇总每个文件里 <testsuite … tests="N"> 的 N
-  if [ $# -eq 0 ]; then echo 0; return 0; fi
-  cat -- "$@" | tr '\n' ' ' | awk '{
-    s = $0; n = 0
-    while (match(s, /<testsuite [^>]*/)) {
-      head = substr(s, RSTART, RLENGTH); s = substr(s, RSTART + RLENGTH)
-      if (match(head, / tests="[0-9]*"/)) { v = substr(head, RSTART, RLENGTH); gsub(/[^0-9]/, "", v); n += v }
-    }
-    print n + 0 }'
+sum_tests() { # sum_tests <XML 文件…>：按套件汇总发现、实际执行与跳过数
+  python3 - "$@" <<'PY'
+import sys
+import xml.etree.ElementTree as ET
+
+discovered = skipped = 0
+try:
+    for path in sys.argv[1:]:
+        root = ET.parse(path).getroot()
+        if root.tag not in ('testsuite', 'testsuites'):
+            raise ValueError('not a test report')
+        suites = [suite for suite in root.iter('testsuite')
+                  if not list(suite.iter('testsuite'))[1:]]
+        if not suites:
+            raise ValueError('no test suites')
+        for suite in suites:
+            def count(name, default=None):
+                value = suite.get(name, default)
+                if value is None or not value.isascii() or not value.isdigit():
+                    raise ValueError('invalid ' + name)
+                return int(value)
+            tests = count('tests')
+            cases = suite.findall('testcase')
+            case_skipped = sum(case.find('skipped') is not None for case in cases)
+            if suite.get('skipped') is None:
+                omitted = case_skipped
+            else:
+                omitted = count('skipped')
+                if cases and omitted != case_skipped:
+                    raise ValueError('conflicting skipped counts')
+            failures = count('failures', '0')
+            errors = count('errors', '0')
+            if omitted + failures + errors > tests or failures or errors:
+                raise ValueError('invalid or failing test results')
+            if any(node.tag in ('failure', 'error') for node in suite.iter()):
+                raise ValueError('failing test result')
+            discovered += tests
+            skipped += omitted
+except (OSError, ET.ParseError, ValueError, OverflowError) as exc:
+    print('无法读取测试结果：' + str(exc), file=sys.stderr)
+    sys.exit(1)
+print(discovered, discovered - skipped, skipped)
+PY
 }
 
 # release 变体必须真的编译一次（DECISIONS.md D-025）：调试源码不进 release 变体，只在调试包里被引用的接缝
@@ -166,7 +200,7 @@ verify_release_compiled() { # verify_release_compiled <Gradle 输出日志> <本
 }
 
 verify_tests_ran() { # verify_tests_ran <Gradle 输出日志>
-  local log=$1 spec task results line count files total=0
+  local log=$1 spec task results line counts count executed skipped files total=0 total_executed=0 total_skipped=0
   local -a lines=()
   for spec in "${TEST_SPECS[@]}"; do
     task=${spec%:*}
@@ -187,15 +221,23 @@ verify_tests_ran() { # verify_tests_ran <Gradle 输出日志>
     if [ "${#files[@]}" -eq 0 ]; then
       fail_evidence "$task 本次没有写出测试结果（$results 里没有 TEST-*.xml）"
     fi
-    count=$(sum_tests "${files[@]}") || fail_evidence "无法读取 $task 的测试结果：$results"
-    [[ $count =~ ^[0-9]+$ ]] || fail_evidence "无法汇总 $task 的测试结果（得到的是「$count」）：$results"
+    counts=$(sum_tests "${files[@]}") || fail_evidence "无法读取 $task 的测试结果：$results"
+    [[ $counts =~ ^[0-9]+\ [0-9]+\ [0-9]+$ ]] || fail_evidence "无法汇总 $task 的测试结果（得到的是「$counts」）：$results"
+    read -r count executed skipped <<< "$counts"
     if [ "$count" -eq 0 ]; then
       fail_evidence "$task 本次写出的结果里没有测试（0 个）"
     fi
-    printf '[check]   %s：%s 个测试（本次执行）\n' "$task" "$count"
+    if [ "$executed" -eq 0 ]; then
+      fail_evidence "$task 本次写出的测试全部跳过（发现 $count，跳过 $skipped）"
+    fi
+    printf '[check]   %s：%s 个测试（本次执行）\n' "$task" "$executed"
+    printf '[check]     发现 %s，实际执行 %s，跳过 %s\n' "$count" "$executed" "$skipped"
     total=$((total + count))
+    total_executed=$((total_executed + executed))
+    total_skipped=$((total_skipped + skipped))
   done
-  printf '[check]   合计：%s 个测试\n' "$total"
+  printf '[check]   合计：%s 个测试\n' "$total_executed"
+  printf '[check]     发现 %s，实际执行 %s，跳过 %s\n' "$total" "$total_executed" "$total_skipped"
   if [ "$FULL" -eq 1 ]; then
     if [ ! -s "$COVERAGE_XML" ] || [ ! -s "$COVERAGE_HTML" ]; then
       fail_evidence "本次没有生成覆盖率报告：$COVERAGE_XML、$COVERAGE_HTML"
