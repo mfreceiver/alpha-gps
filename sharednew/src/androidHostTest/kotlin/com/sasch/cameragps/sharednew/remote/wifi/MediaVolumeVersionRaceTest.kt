@@ -21,7 +21,7 @@ import kotlin.test.assertTrue
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
-class ReleaseMediaVersionProbe {
+class MediaVolumeVersionRaceTest {
     private class Gallery : ContentProvider() {
         val rows = mutableMapOf<Long, Pair<Boolean, Boolean>>()
         val chunks = mutableListOf<Int>()

@@ -1,7 +1,13 @@
 package com.sasch.cameragps.sharednew.remote.wifi
 
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -9,6 +15,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class SonyContentCatalogTest : WifiLoggingTest() {
     private fun number(value: Long, size: Int) = ByteArray(size) { (value ushr (8 * it)).toByte() }
     private fun file(
@@ -104,6 +111,15 @@ class SonyContentCatalogTest : WifiLoggingTest() {
 
     @Test
     fun versionFourUsesContentCommandsAndVendorEventBeforeListingAndDownload() = runTest {
+        contentCommandsScenario(cancelHistory = false)
+    }
+
+    @Test
+    fun cancellationAfterCommitDoesNotWaitForOptionalHistory() = runTest {
+        contentCommandsScenario(cancelHistory = true)
+    }
+
+    private suspend fun TestScope.contentCommandsScenario(cancelHistory: Boolean) {
         val connection = EventConnection()
         val events = PtpIpEventMonitor(connection, backgroundScope)
         val requests = mutableListOf<Pair<Int, List<Long>>>()
@@ -185,6 +201,7 @@ class SonyContentCatalogTest : WifiLoggingTest() {
         var received = 0
         val recorded = mutableListOf<Pair<WifiDownloadHistoryIdentity, Long>>()
         var failHistory = false
+        val recordingStarted = CompletableDeferred<Unit>()
         var clearOnCommit = false
         var recordedRevision: Long? = null
         val history = object : DownloadHistory {
@@ -196,6 +213,10 @@ class SonyContentCatalogTest : WifiLoggingTest() {
             override suspend fun record(identity: WifiDownloadHistoryIdentity, mediaId: Long, expectedRevision: Long) {
                 if (failHistory) error("history write failed")
                 assertTrue(committed)
+                if (cancelHistory) {
+                    recordingStarted.complete(Unit)
+                    delay(2_000)
+                }
                 recordedRevision = expectedRevision
                 if (expectedRevision == revision.value) recorded += identity to mediaId
             }
@@ -256,6 +277,21 @@ class SonyContentCatalogTest : WifiLoggingTest() {
             "Thumbnail remains available after rejected preview"
         )
         previewResponse = 0x2001
+        if (cancelHistory) {
+            val result = CompletableDeferred<WifiImageTransferState>()
+            val download = backgroundScope.launch { result.complete(transfer.download(handle) {}) }
+            recordingStarted.await()
+            download.cancel()
+            runCurrent()
+            val didClose = download.isCompleted
+            assertTrue(committed)
+            assertTrue(!aborted)
+            assertEquals(WifiImageTransferStatus.Saved, result.await().status)
+            advanceTimeBy(2_001)
+            runCurrent()
+            assertTrue(didClose, "committed download stays active until optional history has finished")
+            return
+        }
         assertEquals(WifiImageTransferStatus.Saved, transfer.download(handle) {}.status)
         assertTrue(committed)
         assertEquals(7L, recorded.single().second)
