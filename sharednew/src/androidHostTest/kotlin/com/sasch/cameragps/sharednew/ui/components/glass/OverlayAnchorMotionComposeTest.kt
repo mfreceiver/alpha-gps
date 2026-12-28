@@ -22,6 +22,7 @@ import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.ComposeUiTestConfig
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -52,7 +53,7 @@ class OverlayAnchorMotionComposeTest {
         override var scaleFactor by mutableFloatStateOf(1f)
     }
 
-    @get:Rule val compose = createComposeRule(effectContext = durationScale)
+    @get:Rule val compose = createComposeRule(ComposeUiTestConfig(effectContext = durationScale))
     private var expanded by mutableStateOf(false)
     private lateinit var host: GlassOverlayHost
     private lateinit var probe: LayoutCoordinates

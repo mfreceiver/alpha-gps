@@ -5,7 +5,6 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
-import android.os.Build
 import android.provider.Settings
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -76,13 +75,11 @@ fun AndroidWifiRemoteScreen(identifier: String, entryConnectAttempted: MutableSt
         onWifiSettings = {
             // Android 10+: the inline Wi-Fi panel keeps the user in flow; older devices (or a
             // missing panel activity) fall back to the full Wi-Fi settings screen.
-            if (Build.VERSION.SDK_INT >= 29) {
-                try {
-                    context.startActivity(Intent(Settings.Panel.ACTION_WIFI))
-                } catch (_: Exception) {
-                    context.startActivity(Intent(Settings.ACTION_WIFI_SETTINGS))
-                }
-            } else context.startActivity(Intent(Settings.ACTION_WIFI_SETTINGS))
+            try {
+                context.startActivity(Intent(Settings.Panel.ACTION_WIFI))
+            } catch (_: Exception) {
+                context.startActivity(Intent(Settings.ACTION_WIFI_SETTINGS))
+            }
         },
         downloadFormat = PreferencesManager.wifiDownloadFormat(context),
         gridOptions = gridOptions,

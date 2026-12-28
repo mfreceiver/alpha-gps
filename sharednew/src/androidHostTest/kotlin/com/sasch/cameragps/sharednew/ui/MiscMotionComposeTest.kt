@@ -42,6 +42,7 @@ import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.ComposeUiTestConfig
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
@@ -108,7 +109,7 @@ class MiscMotionComposeTest {
         override var scaleFactor by mutableFloatStateOf(1f)
     }
 
-    @get:Rule val compose = createComposeRule(effectContext = durationScale)
+    @get:Rule val compose = createComposeRule(ComposeUiTestConfig(effectContext = durationScale))
 
     @Test
     fun welcomeDotWidthsChangeInsideFixedSlotsAndSnapAtZeroScale() {

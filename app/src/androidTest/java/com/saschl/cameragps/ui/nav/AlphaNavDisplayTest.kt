@@ -39,6 +39,7 @@ import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.WindowInfo
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.test.ComposeUiTestConfig
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -83,7 +84,7 @@ class AlphaNavDisplayTest {
         override var scaleFactor by mutableFloatStateOf(1f)
     }
 
-    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>(effectContext = durationScale)
+    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>(ComposeUiTestConfig(effectContext = durationScale))
 
     private val routes = mutableStateListOf(Route.Home)
     private val mounted = mutableSetOf<Route>()

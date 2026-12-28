@@ -120,7 +120,6 @@ class DeviceDetailViewModel(
     }
 
     override fun onCleared() {
-        super.onCleared()
         visitAddress?.let { address -> visitId?.let { endVisit(address, it) } }
     }
 

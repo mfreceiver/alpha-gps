@@ -1,6 +1,7 @@
 package com.sasch.cameragps.sharednew.whatsnew
 
 import cameragps.sharednew.generated.resources.Res
+import cameragps.sharednew.generated.resources.whats_new_103_build
 import cameragps.sharednew.generated.resources.whats_new_102_build
 import cameragps.sharednew.generated.resources.whats_new_101_build
 import cameragps.sharednew.generated.resources.whats_new_0120_backdrop
@@ -70,6 +71,10 @@ data class ReleaseNotes(val version: String, val highlights: List<StringResource
 object ReleaseNotesCatalog {
     fun forVersion(version: String): ReleaseNotes? =
         when (version.removePrefix("v")) {
+            "1.0.3" -> ReleaseNotes(
+                version = "1.0.3",
+                highlights = listOf(Res.string.whats_new_103_build),
+            )
             "1.0.2" -> ReleaseNotes(
                 version = "1.0.2",
                 highlights = listOf(Res.string.whats_new_102_build),

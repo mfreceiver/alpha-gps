@@ -26,6 +26,7 @@ import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.ComposeUiTestConfig
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.unit.dp
@@ -56,7 +57,7 @@ class DeviceReflowComposeTest {
         override var scaleFactor by mutableFloatStateOf(1f)
     }
 
-    @get:Rule val compose = createComposeRule(effectContext = durationScale)
+    @get:Rule val compose = createComposeRule(ComposeUiTestConfig(effectContext = durationScale))
     private var page by mutableStateOf(
         devicePagePresentation(
             session = CameraSession("camera", BleSessionPhase.Transmitting),

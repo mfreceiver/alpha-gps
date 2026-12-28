@@ -21,6 +21,7 @@ import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.ComposeUiTestConfig
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.onRoot
@@ -54,7 +55,7 @@ class GlassSwitchComposeTest {
         override var scaleFactor by mutableFloatStateOf(1f)
     }
 
-    @get:Rule val compose = createComposeRule(effectContext = durationScale)
+    @get:Rule val compose = createComposeRule(ComposeUiTestConfig(effectContext = durationScale))
     private var checked by mutableStateOf(false)
     private var enabled by mutableStateOf(true)
     private val changes = mutableListOf<Boolean>()

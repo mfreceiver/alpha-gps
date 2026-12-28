@@ -19,17 +19,16 @@ coreSplashscreen = "1.2.0"
 lifecycle = "2.11.1"
 coroutines = "1.11.0"
 navigation3 = "1.2.0"
-kotlinxSerializationCore = "1.12.0"
+kotlinxSerializationCore = "1.13.0"
 appCompat = "1.8.0"
-composeMultiplatform = "1.12.2"
-material3Multiplatform = "1.12.0-alpha03"
+composeMultiplatform = "1.13.0"
+material3Multiplatform = "1.13.0"
 runner = "1.7.0"
 core = "1.7.0"
 sqlite = "2.7.1"
-kotlinxDatetime = "0.8.0"
-# Haze (Apache-2.0): backdrop blur for the glass components. 2.1.0 is built against
-# Compose Multiplatform 1.12.2 / Kotlin 2.4.21; re-verify when Compose is upgraded.
-haze = "2.1.0"
+kotlinxDatetime = "0.9.1"
+# Haze (Apache-2.0): re-verify glass rendering when Compose is upgraded.
+haze = "2.3.0"
 # Host (JVM) Compose UI tests of sharednew (glass overlay focus); 4.14.1 runs up to SDK 35.
 robolectric = "4.14.1"
 

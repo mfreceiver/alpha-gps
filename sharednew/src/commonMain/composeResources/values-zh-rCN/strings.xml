@@ -272,6 +272,7 @@
     <string name="whats_new_version">版本 %1$s</string>
     <string name="whats_new_close">知道了</string>
     <string name="whats_new_title">更新日志</string>
+    <string name="whats_new_103_build">更新了界面组件和日期时间库。相机定位和时间同步的数据格式保持不变。</string>
     <string name="whats_new_102_build">本次更新升级了 Android 界面和生命周期组件。相机配对记录、设置和照片目录的存储方式保持不变。</string>
     <string name="whats_new_101_build">本次更新升级了构建工具。相机配对记录、设置和照片目录的存储方式保持不变。</string>
     <string name="whats_new_171_zv1">改进了索尼 ZV-1 和其他较旧索尼相机的 Wi-Fi 兼容性，包括照片传输。</string>

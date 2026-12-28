@@ -3,7 +3,8 @@ package com.saschl.cameragps.ui.device
 import android.view.View
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.ComposeUiTestConfig
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -11,7 +12,7 @@ import org.junit.Test
 
 class WifiRemoteScreenAwakeTest {
     @get:Rule
-    val compose = createComposeRule()
+    val compose = createComposeRule(ComposeUiTestConfig())
 
     @Test
     fun activeSessionKeepsScreenOnAndDisconnectRestoresTimeout() {

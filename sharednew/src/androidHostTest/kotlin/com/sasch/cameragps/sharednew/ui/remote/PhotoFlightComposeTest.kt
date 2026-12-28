@@ -29,6 +29,7 @@ import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.ComposeUiTestConfig
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -87,7 +88,7 @@ class PhotoFlightComposeTest {
     private val durationScale = object : MotionDurationScale {
         override var scaleFactor by mutableFloatStateOf(1f)
     }
-    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>(effectContext = durationScale)
+    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>(ComposeUiTestConfig(effectContext = durationScale))
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val photos = (1L..30).map { handle ->
         WifiCameraPhoto(handle, "PHOTO_$handle.JPG", 200_000, "image/jpeg",

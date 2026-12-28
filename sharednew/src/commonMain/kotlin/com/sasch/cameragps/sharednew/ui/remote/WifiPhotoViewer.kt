@@ -345,7 +345,7 @@ internal fun WifiPhotoViewer(
     val windowClass = currentWindowClass()
     val portrait = windowClass == WindowClass.Portrait
     CameraGpsTheme(darkTheme = true, glassRenderMode = LocalGlassRenderMode.current) {
-        viewerCompositionProbe("viewer")
+        ViewerCompositionProbe("viewer")
         val count = captures.size
         val initialPage = (viewModel.viewedPhotoIndex ?: 0).coerceIn(0, maxOf(0, count - 1))
         val pager = rememberPagerState(initialPage = initialPage) { count }
@@ -688,7 +688,7 @@ private fun PortraitViewer(
     zoomState: ViewerZoomState,
     stripFocus: FocusRequester,
 ) {
-    viewerCompositionProbe("layout")
+    ViewerCompositionProbe("layout")
     Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
         ViewerTopBar(parts)
         // The bar is the details opener in this layout, so it is where the drawer returns focus.
@@ -779,7 +779,7 @@ private fun WideViewer(
     film: @Composable (Modifier) -> Unit,
     landscape: Boolean,
 ) {
-    viewerCompositionProbe("layout")
+    ViewerCompositionProbe("layout")
     BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
         val panelWidth: Dp = minOf(DetailsPanelWidth, maxWidth * 0.45f)
         Row(Modifier.fillMaxSize()) {
@@ -898,10 +898,10 @@ private fun ViewerTopBar(
                 modifier = Modifier.widthIn(max = 120.dp), style = InfoTagStyle.OnPhoto,
             )
             if (redownload?.downloads?.isNotEmpty() == true || redownload?.asks == true) {
-                val downloads = redownload?.downloads.orEmpty()
-                val files = parts.capture?.files.orEmpty()
+                val downloads = redownload.downloads
+                val files = parts.capture.files
                 val selectedFiles = files.filter { file -> downloads.any { it.handle == file.handle } }
-                val formatHint = if (redownload?.asks == false && selectedFiles.isNotEmpty() && selectedFiles.size < files.size) {
+                val formatHint = if (!redownload.asks && selectedFiles.isNotEmpty() && selectedFiles.size < files.size) {
                     val formats = selectedFiles.map { if (it.formatLabel == "JPEG") "JPG" else it.formatLabel }.distinct().joinToString(" + ")
                     stringResource(Res.string.history_redownload_format, formats)
                 } else null
@@ -912,8 +912,8 @@ private fun ViewerTopBar(
                     tooltipLabel = formatHint ?: stringResource(Res.string.history_redownload),
                     enabled = parts.selectEnabled && !parts.transfer.busy,
                     onClick = {
-                        if (redownload?.asks == true) askingRedownload = true
-                        else if (redownload?.downloads?.isNotEmpty() == true) parts.onRedownload(redownload.downloads)
+                        if (redownload.asks) askingRedownload = true
+                        else parts.onRedownload(downloads)
                     },
                     container = GlassLevel.Viewer,
                 )
@@ -957,7 +957,7 @@ internal fun ViewerPager(
 ) {
     val sceneHost = LocalSceneTransitionHost.current
     val browser = state.photoBrowser
-    viewerCompositionProbe("pager")
+    ViewerCompositionProbe("pager")
     if (captures.isEmpty()) {
         Box(modifier, contentAlignment = Alignment.Center) {
             Text(stringResource(Res.string.wifi_remote_browser_empty), color = AlphaTheme.colors.onPhoto, style = AlphaType.Body)
@@ -973,7 +973,7 @@ internal fun ViewerPager(
         userScrollEnabled = userScrollEnabled && isAtBase,
         key = { page -> captures[page].id },
     ) { page ->
-        viewerCompositionProbe("page")
+        ViewerCompositionProbe("page")
         val capture = captures[page]
         val preview = previewImage(capture)
         val thumbnail = thumbnailImage(capture)
@@ -2063,7 +2063,7 @@ internal fun ViewerFilmstrip(
     modifier: Modifier,
     highlighted: Int = current,
 ) {
-    viewerCompositionProbe("filmstrip")
+    ViewerCompositionProbe("filmstrip")
     val settled = rememberCompositionSettled()
     if (captures.size < 2) return
     MotionEnter(settled, modifier.height(FilmstripTouchTarget), shiftY = 0.dp) {
@@ -2162,7 +2162,7 @@ internal val LocalViewerCompositionProbe = staticCompositionLocalOf<((String) ->
 // Non-restartable, hence never skipped: it runs whenever the calling scope (re)composes.
 @Composable
 @NonRestartableComposable
-private fun viewerCompositionProbe(slot: String) {
+private fun ViewerCompositionProbe(slot: String) {
     val probe = LocalViewerCompositionProbe.current ?: return
     SideEffect { probe(slot) }
 }

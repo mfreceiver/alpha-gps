@@ -1,6 +1,7 @@
 package com.saschl.cameragps.debug
 
 import android.content.Context
+import androidx.core.content.edit
 import com.sasch.cameragps.sharednew.bluetooth.BleFailure
 import com.sasch.cameragps.sharednew.bluetooth.BleSessionPhase
 import com.sasch.cameragps.sharednew.bluetooth.session.CameraSession
@@ -215,9 +216,10 @@ internal class VirtualCameraController(
                 }.toMap()
 
                 override fun save(values: Map<String, String>) {
-                    val editor = prefs.edit().clear()
-                    values.forEach { (key, value) -> editor.putString(key, value) }
-                    editor.apply()
+                    prefs.edit {
+                        clear()
+                        values.forEach { (key, value) -> putString(key, value) }
+                    }
                 }
             }
         }

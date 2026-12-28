@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.MotionDurationScale
+import androidx.compose.ui.test.ComposeUiTestConfig
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import com.sasch.cameragps.sharednew.ui.components.motion.BackdropPerfPolicy.Reason
 import com.sasch.cameragps.sharednew.ui.components.motion.BackdropPerfPolicy.Tier
@@ -25,7 +26,7 @@ class BackdropPerfMonitorComposeTest {
     private val durationScale = object : MotionDurationScale {
         override var scaleFactor by mutableFloatStateOf(1f)
     }
-    @get:Rule val compose = createComposeRule(effectContext = durationScale)
+    @get:Rule val compose = createComposeRule(ComposeUiTestConfig(effectContext = durationScale))
 
     private val source = FakeSource()
     private val changes = mutableListOf<BackdropPerfPolicy.Change>()

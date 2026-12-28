@@ -55,6 +55,7 @@ import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.ComposeUiTestConfig
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -115,7 +116,7 @@ class GlassTopBarIslandComposeTest {
         override var scaleFactor by mutableFloatStateOf(1f)
     }
 
-    @get:Rule val compose = createComposeRule(effectContext = durationScale)
+    @get:Rule val compose = createComposeRule(ComposeUiTestConfig(effectContext = durationScale))
     private lateinit var scroll: ScrollState
     private var visible by mutableStateOf(true)
     private var dark by mutableStateOf(false)
@@ -682,9 +683,9 @@ class GlassTopBarIslandComposeTest {
                             .testTag("window"),
                     ) {
                         Column(Modifier.fillMaxWidth()) {
-                            comparisonBar("plain-bar", explicitDefaults = false, scrolled = scrolled)
+                            ComparisonBar("plain-bar", explicitDefaults = false, scrolled = scrolled)
                             Box(Modifier.height(40.dp))
-                            comparisonBar("explicit-bar", explicitDefaults = true, scrolled = scrolled)
+                            ComparisonBar("explicit-bar", explicitDefaults = true, scrolled = scrolled)
                         }
                     }
                 }
@@ -695,7 +696,7 @@ class GlassTopBarIslandComposeTest {
     }
 
     @Composable
-    private fun comparisonBar(tag: String, explicitDefaults: Boolean, scrolled: Boolean) {
+    private fun ComparisonBar(tag: String, explicitDefaults: Boolean, scrolled: Boolean) {
         if (explicitDefaults) {
             GlassTopBar(
                 title = "Photos",
@@ -854,12 +855,12 @@ class GlassTopBarIslandComposeTest {
                                 resolveRuns = tick
                             }
                             val navigation: (@Composable () -> Unit)? =
-                                if (back) ({ buttonIcon("Back") }) else null
+                                if (back) ({ ButtonIcon("Back") }) else null
                             GlassTopBar(
                                 title = if (localizedTitle) stringResource(Res.string.header_device_list) else title,
                                 subtitle = if (referenceFrame) null else "Identity",
                                 navigationIcon = navigation,
-                                actions = { repeat(actionCount) { buttonIcon("Action ${it + 1}") } },
+                                actions = { repeat(actionCount) { ButtonIcon("Action ${it + 1}") } },
                                 scrolled = scrolledState?.value ?: (scrolled == true),
                                 collapsedState = if (scrolled == null && scrolledState == null) {
                                     rememberTopBarCollapsed(scrollState)
@@ -922,7 +923,7 @@ class GlassTopBarIslandComposeTest {
     }
 
     @Composable
-    private fun buttonIcon(label: String) {
+    private fun ButtonIcon(label: String) {
         val icon = when (label) {
             "Back" -> Res.drawable.arrow_back_24px
             "Action 1" -> Res.drawable.settings_24px

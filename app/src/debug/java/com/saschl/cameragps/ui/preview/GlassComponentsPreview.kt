@@ -53,6 +53,7 @@ import com.sasch.cameragps.sharednew.ui.components.glass.GlassSwitch
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassTextField
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassTileAction
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassTopBar
+import com.sasch.cameragps.sharednew.ui.components.glass.rememberTopBarCollapsed
 import com.sasch.cameragps.sharednew.ui.components.glass.GlassWarningCard
 import com.sasch.cameragps.sharednew.ui.components.glass.IconEmphasis
 import com.sasch.cameragps.sharednew.ui.components.glass.InfoTag
@@ -266,7 +267,7 @@ private fun ComponentGallery(wide: Boolean = false) {
                 subtitle = "Component gallery",
                 navigationIcon = { GlassIconButton(painterResource(R.drawable.arrow_back_24px), "Back", onClick = {}) },
                 actions = { GlassIconButton(painterResource(R.drawable.settings_24px), "Settings", onClick = {}) },
-                scrolled = scroll.value > 0,
+                collapsedState = rememberTopBarCollapsed(scroll),
             )
             Column(
                 Modifier

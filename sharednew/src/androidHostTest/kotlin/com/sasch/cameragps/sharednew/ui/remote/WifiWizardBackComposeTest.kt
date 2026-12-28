@@ -14,6 +14,7 @@ import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.ComposeUiTestConfig
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -76,7 +77,7 @@ class WifiWizardBackComposeTest {
     private val durationScale = object : MotionDurationScale {
         override var scaleFactor by mutableFloatStateOf(1f)
     }
-    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>(effectContext = durationScale)
+    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>(ComposeUiTestConfig(effectContext = durationScale))
     private val backdrop = BackdropClock()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val registry = CameraSessionRegistry()

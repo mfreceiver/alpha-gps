@@ -1,6 +1,5 @@
 package com.saschl.cameragps.debug
 
-import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
@@ -8,6 +7,7 @@ import android.graphics.Paint
 import android.graphics.Shader
 import android.graphics.Typeface
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.core.graphics.createBitmap
 import com.sasch.cameragps.sharednew.remote.wifi.VirtualPhotoLibrary
 import com.sasch.cameragps.sharednew.remote.wifi.WifiCameraPhoto
 import java.time.LocalDate
@@ -51,7 +51,7 @@ internal class GeneratedPhotoLibrary(camera: VirtualCamera) : VirtualPhotoLibrar
         val scale = if (preview) 1 else 5
         val width = checkNotNull(photo.width) / scale
         val height = checkNotNull(photo.height) / scale
-        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val bitmap = createBitmap(width, height)
         val canvas = Canvas(bitmap)
         val hue = ((handle * 47 + colorOffset) % 360).toFloat()
         val start = Color.HSVToColor(floatArrayOf(hue, 0.72f, 0.55f))

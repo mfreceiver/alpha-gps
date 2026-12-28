@@ -40,6 +40,7 @@ import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.ComposeUiTestConfig
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -88,7 +89,7 @@ class RemoteViewerTopBarComposeTest {
     }
 
     @get:Rule
-    val compose = createComposeRule(effectContext = durationScale)
+    val compose = createComposeRule(ComposeUiTestConfig(effectContext = durationScale))
 
     private var cameraName by mutableStateOf("Camera")
     private var battery by mutableStateOf<Int?>(null)

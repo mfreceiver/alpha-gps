@@ -1,7 +1,6 @@
 package com.saschl.cameragps.ui.device
 
 import android.content.Intent
-import android.os.Build
 import android.provider.Settings
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -52,13 +51,11 @@ fun AndroidWifiRemoteControlScreen(
         visit = model.visit,
         onConnect = start,
         onWifiSettings = {
-            if (Build.VERSION.SDK_INT >= 29) {
-                try {
-                    context.startActivity(Intent(Settings.Panel.ACTION_WIFI))
-                } catch (_: Exception) {
-                    context.startActivity(Intent(Settings.ACTION_WIFI_SETTINGS))
-                }
-            } else context.startActivity(Intent(Settings.ACTION_WIFI_SETTINGS))
+            try {
+                context.startActivity(Intent(Settings.Panel.ACTION_WIFI))
+            } catch (_: Exception) {
+                context.startActivity(Intent(Settings.ACTION_WIFI_SETTINGS))
+            }
         },
         onClose = onClose,
         onFallbackToBle = onFallbackToBle,

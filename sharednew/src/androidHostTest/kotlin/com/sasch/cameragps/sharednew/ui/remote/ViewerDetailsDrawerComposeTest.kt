@@ -40,6 +40,7 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.ComposeUiTestConfig
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -134,7 +135,7 @@ class ViewerDetailsDrawerComposeTest : WifiLoggingTest() {
     }
 
     @get:Rule
-    val compose = createComposeRule(effectContext = durationScale)
+    val compose = createComposeRule(ComposeUiTestConfig(effectContext = durationScale))
 
     private lateinit var inputModes: InputModeManager
 

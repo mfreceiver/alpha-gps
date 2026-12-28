@@ -368,7 +368,7 @@ dependencies {
     // leaks in via commonMain carries Android natives; the -jvm variant extracts
     // its own desktop native library, letting BundledSQLiteDriver (Room migration
     // test) run on the JVM.
-    add("androidHostTestImplementation", "androidx.sqlite:sqlite-bundled-jvm:2.7.1")
+    add("androidHostTestImplementation", libs.androidx.sqlite.bundled.jvm)
 }
 
 room {

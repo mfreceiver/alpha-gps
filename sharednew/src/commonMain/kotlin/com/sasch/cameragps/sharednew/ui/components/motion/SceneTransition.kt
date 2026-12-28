@@ -58,7 +58,7 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.drawText
-import androidx.compose.ui.text.intl.LocaleList
+import androidx.compose.ui.platform.LocalLocaleList
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
@@ -648,7 +648,7 @@ internal fun rememberSceneTransitionHost(): SceneTransitionHost {
     val size = window.containerSize
     val density = LocalDensity.current
     val direction = LocalLayoutDirection.current
-    val locale = LocaleList.current
+    val locale = LocalLocaleList.current
     val policy = LocalMotionPolicy.current
     val animate = rememberUpdatedState(policy.animate)
     val latestPolicy = rememberUpdatedState(policy)
