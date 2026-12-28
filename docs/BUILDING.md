@@ -6,7 +6,7 @@
 - **可执行 Gradle wrapper 的 shell**：`./gradlew` 是 POSIX shell 脚本，Windows 在 WSL 或 Git Bash 下执行，或改用 `gradlew.bat`。
 - **启动 Java 与 JDK 21（JetBrains Runtime）**：Gradle wrapper（`./gradlew` / `gradlew.bat`）在启动阶段就需要 `JAVA_HOME` 或 `PATH` 里已有可用的 `java` 才能拉起 Gradle，继而按 `gradle/gradle-daemon-jvm.properties` 的要求经 `api.foojay.io` 自动下载 **JetBrains 21** 作为守护进程 JDK（需要联网，放到 Gradle 用户目录）。执行 `./gradlew --version` 时会分别打印两项：`Launcher JVM`（用于启动 wrapper 的本机 Java）与 `Daemon JVM`（按条件钉住的 JetBrains 21）。源码与 Kotlin JVM 目标仍为 **17**（`app/build.gradle.kts`），只装 JDK 17 但没有可用启动 Java 时 `./gradlew` 无法起步，也不匹配守护进程要求。
 - **Android SDK**：最低运行系统是 **Android 12（API 31）**；构建需安装 Command-line Tools（提供 `sdkmanager`）与 Platform-Tools（`adb`），并接受 SDK 许可，具体组件：
-  - 编译平台 `android-37.0` 与 `android-37.1`（`app` 与 `sharednew` 以 37.1 为 compileSdk，`heif` 模块以 37.0 为 compileSdk；确切包名以 `sdkmanager --list` 为准）；
+  - 编译平台 `android-37.2`（所有模块的 compileSdk 均为 37.2）；
   - Build Tools：仓库没有钉住版本，使用 AGP 自带的默认版本，缺失时 Gradle 自动下载；已安装的版本用 `sdkmanager --list` 核对；
   - NDK `29.0.14206865`（app 与 heif 两个模块的 `ndkVersion`）与 CMake `3.22.1`（`heif/build.gradle.kts` 的 `externalNativeBuild.cmake.version`）；缺失时 Gradle 自动下载。
 - **SDK 路径**：二选一——设置环境变量 `ANDROID_HOME`，或在仓库根目录写不入库的 `local.properties`。
@@ -20,7 +20,7 @@
 SDK 组件可以用命令行一次装齐：
 
 ```bash
-sdkmanager "platform-tools" "platforms;android-37.0" "platforms;android-37.1" "ndk;29.0.14206865" "cmake;3.22.1"
+sdkmanager "platform-tools" "platforms;android-37.2" "ndk;29.0.14206865" "cmake;3.22.1"
 ```
 
 ### 构建调试包

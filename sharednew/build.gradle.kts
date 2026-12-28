@@ -241,7 +241,7 @@ kotlin {
         namespace = "com.sasch.cameragps.sharednew"
         compileSdk {
             version = release(37) {
-                minorApiLevel = 1
+                minorApiLevel = 2
             }
         }
         minSdk = 31
@@ -288,6 +288,7 @@ kotlin {
                 implementation(libs.androidx.sqlite.bundled)
                 implementation(libs.logging)
                 implementation(libs.kotlinx.datetime)
+                implementation(libs.kotlinx.coroutines.core)
                 implementation(libs.androidx.lifecycle.viewmodel)
                 implementation(libs.lifecycle.runtime.compose)
                 // Glass components (ui/components/glass): backdrop blur. Kept internal to
@@ -314,6 +315,7 @@ kotlin {
                 // dependencies declared in commonMain.
                 // LanguagePreference.android.kt: per-app language below API 33.
                 implementation(libs.androidx.appcompat)
+                implementation(project.dependencies.platform(libs.androidx.compose.bom))
                 implementation(libs.androidx.activity.compose)
                 implementation(libs.androidx.exifinterface)
                 implementation(project(":heif"))
